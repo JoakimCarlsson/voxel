@@ -14,6 +14,7 @@
 const std = @import("std");
 const config = @import("../config.zig");
 const math = @import("../math.zig");
+const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
 
 const Vec3 = math.Vec3;
@@ -199,6 +200,9 @@ fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f3
 /// deliberately the first thing to replace: it is O(n^2) in bodies, and a
 /// collapse produces bodies by the hundred.
 pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem.Allocator) !Stats {
+    const zone = profile.begin(.narrowphase);
+    defer zone.end();
+
     out.clearRetainingCapacity();
     var stats: Stats = .{};
 

@@ -1,0 +1,574 @@
+//! Engine instrumentation: zone timers, event counters, and derived ratios.
+//!
+//! This exists because "the renderer is slow" is not an actionable statement,
+//! and guessing which part is slow wastes more time than measuring it. The
+//! output is designed to be read by a person *or* an agent and point straight
+//! at the cause, so it reports ratios rather than only totals: cost per ray,
+//! per DDA step, per contact. A raw millisecond total tells you where the time
+//! went; a ratio tells you *why*.
+//!
+//! Two tiers, because the useful counters live in the hottest loops:
+//!
+//!   * **Zones** are always compiled in. There are a few dozen per frame, so
+//!     the timer cost is irrelevant.
+//!   * **Fine counters** (`dda_steps`, `voxel_tests`, `chunk_lookups`) sit
+//!     inside per-voxel loops, where even a branch on a global would show up.
+//!     They compile to nothing unless the build enables them:
+//!     `zig build -Dprofile=true`.
+//!
+//! Timing uses the CPU timestamp counter, so a call site needs no `std.Io`
+//! handle. The tick rate is derived from the wall-clock duration of the whole
+//! measured run rather than a calibration sleep, which makes it exact for the
+//! window actually being measured.
+//!
+//! Single-threaded for now: the accumulators are plain integers, not atomics.
+//! When the phases are parallelised, each worker needs its own `Accumulators`
+//! and a merge at the phase barrier -- that is the same barrier the phase
+//! structure already provides.
+const std = @import("std");
+const builtin = @import("builtin");
+const options = @import("build_options");
+
+/// Whether the fine-grained per-voxel counters are compiled in.
+pub const fine = options.profile;
+
+/// A timed region of the frame. Order here is the order in the report, so
+/// keeping it roughly chronological makes the output readable top to bottom.
+pub const Zone = enum {
+    /// The whole frame, opened by the application loop. Everything else nests
+    /// inside it, which is what makes the "% frame" column meaningful.
+    frame,
+    /// Everything `World.step` does.
+    simulate,
+
+    // World phases, in the order `World.step` runs them.
+    collapse,
+    label,
+    refresh,
+    mass,
+    surface,
+    broadphase,
+    narrowphase,
+    solve,
+    warm_start,
+    integrate,
+    sleep,
+
+    // Output.
+    mesh,
+    render,
+    shade,
+    shadow,
+    present,
+
+    pub const count = @typeInfo(Zone).@"enum".fields.len;
+};
+
+/// Things worth counting. `frames` is special: the report divides by it.
+pub const Counter = enum {
+    frames,
+
+    // Rendering.
+    pixels,
+    rays_primary,
+    rays_shadow,
+    dda_steps,
+    chunk_lookups,
+    aabb_tests,
+
+    // Grid queries. `grid_rows_scanned` exists because a full-grid scan hidden
+    // inside an inner loop is invisible in a zone total but obvious here.
+    grid_bounds_scans,
+    grid_rows_scanned,
+
+    // World.
+    bodies,
+    bodies_dynamic,
+    bodies_awake,
+
+    // Physics.
+    contacts,
+    contacts_dropped,
+    contacts_warm_started,
+    solver_impulses,
+
+    // Destruction.
+    carved_voxels,
+    labeled_voxels,
+    components,
+    splits,
+    fragments,
+    dust_voxels,
+
+    // Meshing.
+    mesh_quads,
+    mesh_faces,
+
+    pub const count = @typeInfo(Counter).@"enum".fields.len;
+};
+
+/// Raw CPU timestamp. Monotonic per core; the engine is single-threaded here,
+/// and the run-length calibration absorbs any frequency scaling over the run.
+pub inline fn ticks() u64 {
+    if (builtin.cpu.arch == .x86_64) {
+        var lo: u32 = undefined;
+        var hi: u32 = undefined;
+        asm volatile ("rdtsc"
+            : [lo] "={eax}" (lo),
+              [hi] "={edx}" (hi),
+        );
+        return (@as(u64, hi) << 32) | @as(u64, lo);
+    }
+    // Other architectures fall back to no timing rather than to a wrong
+    // number. Counters still work, and they are the more useful half.
+    return 0;
+}
+
+pub const Accumulators = struct {
+    zone_ticks: [Zone.count]u64 = @splat(0),
+    zone_calls: [Zone.count]u64 = @splat(0),
+    /// Nesting depth per zone, so a re-entered zone is not double counted.
+    zone_depth: [Zone.count]u16 = @splat(0),
+    counters: [Counter.count]u64 = @splat(0),
+
+    /// Wall-clock and tick readings bracketing the measured run, used to turn
+    /// ticks into nanoseconds without a calibration sleep.
+    run_start_ns: i96 = 0,
+    run_start_ticks: u64 = 0,
+    run_ns: i96 = 0,
+    run_ticks: u64 = 0,
+
+    pub fn reset(self: *Accumulators) void {
+        self.* = .{};
+    }
+};
+
+/// The engine has exactly one profiler. A global is the honest shape for
+/// instrumentation: threading a profiler handle through every call site would
+/// change every signature in the engine to serve a diagnostic.
+pub var acc: Accumulators = .{};
+/// Zone timing is skipped entirely while this is false, so a shipping build
+/// pays one predictable branch per zone rather than a timer.
+pub var enabled: bool = false;
+
+/// Begin the measured run. `now_ns` comes from `std.Io.Timestamp`.
+pub fn beginRun(now_ns: i96) void {
+    acc.reset();
+    enabled = true;
+    acc.run_start_ns = now_ns;
+    acc.run_start_ticks = ticks();
+}
+
+pub fn endRun(now_ns: i96) void {
+    acc.run_ticks = ticks() -% acc.run_start_ticks;
+    acc.run_ns = now_ns - acc.run_start_ns;
+    enabled = false;
+}
+
+/// Nanoseconds per tick over the measured run, or 0 if unavailable.
+pub fn nsPerTick() f64 {
+    if (acc.run_ticks == 0 or acc.run_ns <= 0) return 0;
+    return @as(f64, @floatFromInt(acc.run_ns)) / @as(f64, @floatFromInt(acc.run_ticks));
+}
+
+pub const Scope = struct {
+    zone: Zone,
+    start: u64,
+
+    pub fn end(self: Scope) void {
+        if (!enabled) return;
+        const i = @intFromEnum(self.zone);
+        acc.zone_depth[i] -= 1;
+        // Only the outermost entry accumulates, so recursion cannot inflate it.
+        if (acc.zone_depth[i] == 0) {
+            acc.zone_ticks[i] +%= ticks() -% self.start;
+        }
+    }
+};
+
+/// `const z = profile.begin(.render); defer z.end();`
+pub inline fn begin(zone: Zone) Scope {
+    if (!enabled) return .{ .zone = zone, .start = 0 };
+    const i = @intFromEnum(zone);
+    acc.zone_calls[i] += 1;
+    acc.zone_depth[i] += 1;
+    return .{ .zone = zone, .start = ticks() };
+}
+
+pub inline fn count(c: Counter, n: u64) void {
+    if (!enabled) return;
+    acc.counters[@intFromEnum(c)] += n;
+}
+
+/// Counters in per-voxel loops. Compiles to nothing without `-Dprofile=true`,
+/// so the hot path is identical to an uninstrumented build.
+pub inline fn countFine(c: Counter, n: u64) void {
+    if (comptime !fine) return;
+    count(c, n);
+}
+
+pub fn get(c: Counter) u64 {
+    return acc.counters[@intFromEnum(c)];
+}
+
+pub fn zoneMs(z: Zone) f64 {
+    const ns = @as(f64, @floatFromInt(acc.zone_ticks[@intFromEnum(z)])) * nsPerTick();
+    return ns / 1e6;
+}
+
+pub fn frames() u64 {
+    return @max(get(.frames), 1);
+}
+
+// -- reporting ---------------------------------------------------------------
+
+/// A derived quantity: the numbers that actually localize a cost.
+///
+/// A total says "render took 72 ms". A ratio says "300 DDA steps per primary
+/// ray at 1.1 ns per step", which names both the cause and the fix. Anything
+/// added here should answer "why", not "how much".
+pub const Derived = struct {
+    name: []const u8,
+    value: f64,
+    unit: []const u8,
+    /// Short note on how to read it, so the number is self-explanatory in a
+    /// log an agent is reading without the source to hand.
+    hint: []const u8,
+};
+
+fn ratio(a: u64, b: u64) f64 {
+    if (b == 0) return 0;
+    return @as(f64, @floatFromInt(a)) / @as(f64, @floatFromInt(b));
+}
+
+/// Fill `out` with the derived metrics that are meaningful for this run.
+pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
+    const f = frames();
+    const rays = get(.rays_primary) + get(.rays_shadow);
+
+    try out.append(gpa, .{
+        .name = "frame_ms",
+        .value = zoneMs(.frame) / @as(f64, @floatFromInt(f)),
+        .unit = "ms",
+        .hint = "total per frame; 16.7 is 60 fps",
+    });
+    try out.append(gpa, .{
+        .name = "fps",
+        .value = if (zoneMs(.frame) > 0) 1000.0 * @as(f64, @floatFromInt(f)) / zoneMs(.frame) else 0,
+        .unit = "fps",
+        .hint = "derived from frame_ms",
+    });
+
+    if (get(.rays_primary) > 0) {
+        try out.append(gpa, .{
+            .name = "rays_per_pixel",
+            .value = ratio(rays, get(.pixels)),
+            .unit = "rays",
+            .hint = "primary + shadow; >2 means extra shading rays",
+        });
+        try out.append(gpa, .{
+            .name = "dda_steps_per_ray",
+            .value = ratio(get(.dda_steps), rays),
+            .unit = "steps",
+            .hint = "high means rays cross empty space one voxel at a time; wants empty-space skipping",
+        });
+        try out.append(gpa, .{
+            .name = "ns_per_ray",
+            .value = if (rays > 0)
+                zoneMs(.render) * 1e6 / @as(f64, @floatFromInt(rays))
+            else
+                0,
+            .unit = "ns",
+            .hint = "read this instead of ns_per_dda_step when dda_steps_per_ray is low: the cost is then per-ray setup, not traversal",
+        });
+        try out.append(gpa, .{
+            .name = "ns_per_dda_step",
+            .value = if (get(.dda_steps) > 0)
+                zoneMs(.render) * 1e6 / @as(f64, @floatFromInt(get(.dda_steps)))
+            else
+                0,
+            .unit = "ns",
+            .hint = "cost of one step; high means the per-step work is the problem, not the step count",
+        });
+        try out.append(gpa, .{
+            .name = "chunk_lookups_per_dda_step",
+            .value = ratio(get(.chunk_lookups), get(.dda_steps)),
+            .unit = "lookups",
+            .hint = "1.0 means a hash lookup every step; should approach 1/chunk_dim with a cached chunk pointer",
+        });
+        try out.append(gpa, .{
+            .name = "grid_rows_scanned_per_ray",
+            .value = ratio(get(.grid_rows_scanned), rays),
+            .unit = "rows",
+            .hint = "should be 0; anything above it means a full-grid scan is running per ray, which dwarfs the traversal",
+        });
+        try out.append(gpa, .{
+            .name = "aabb_tests_per_ray",
+            .value = ratio(get(.aabb_tests), rays),
+            .unit = "tests",
+            .hint = "equals body count without a spatial index for rays",
+        });
+    }
+
+    if (get(.contacts) > 0) {
+        try out.append(gpa, .{
+            .name = "contacts_per_frame",
+            .value = ratio(get(.contacts), f),
+            .unit = "contacts",
+            .hint = "solver cost scales with this times substeps",
+        });
+        try out.append(gpa, .{
+            .name = "warm_start_hit_rate",
+            .value = ratio(get(.contacts_warm_started), get(.contacts)),
+            .unit = "fraction",
+            .hint = "low on a settled scene means the contact set is flickering; bodies will not sleep",
+        });
+        try out.append(gpa, .{
+            .name = "us_per_contact",
+            .value = if (get(.contacts) > 0)
+                (zoneMs(.solve) + zoneMs(.narrowphase)) * 1000.0 /
+                    @as(f64, @floatFromInt(get(.contacts)))
+            else
+                0,
+            .unit = "us",
+            .hint = "narrowphase + solve divided by contacts",
+        });
+    }
+
+    if (get(.bodies) > 0) {
+        try out.append(gpa, .{
+            .name = "awake_fraction",
+            .value = ratio(get(.bodies_awake), get(.bodies_dynamic)),
+            .unit = "fraction",
+            .hint = "should fall towards 0 as a scene settles; stuck at 1 means sleeping is broken",
+        });
+    }
+
+    if (get(.mesh_quads) > 0) {
+        try out.append(gpa, .{
+            .name = "mesh_merge_ratio",
+            .value = ratio(get(.mesh_faces), get(.mesh_quads)),
+            .unit = "faces/quad",
+            .hint = "greedy meshing effectiveness; 1.0 means no merging happened",
+        });
+    }
+    if (!fine) {
+        try out.append(gpa, .{
+            .name = "fine_counters",
+            .value = 0,
+            .unit = "bool",
+            .hint = "per-voxel counters are compiled out; rebuild with -Dprofile=true for dda_steps and chunk_lookups",
+        });
+    }
+}
+
+/// Human-readable report.
+pub fn report(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
+    const f = frames();
+    const total = zoneMs(.frame);
+
+    try out.print(gpa, "profile: {d} frames, {d:.2} ms total", .{ f, total });
+    if (nsPerTick() == 0) {
+        try out.appendSlice(gpa, "  (no timer on this architecture)");
+    } else {
+        // Printed so a wrong tick rate is visible rather than silently
+        // scaling every number in the report.
+        try out.print(gpa, "  [timer {d:.3} GHz, wall {d:.1} ms]", .{
+            1.0 / nsPerTick(),
+            @as(f64, @floatFromInt(acc.run_ns)) / 1e6,
+        });
+    }
+    try out.appendSlice(gpa, "\n\nzones\n");
+    try out.print(gpa, "  {s:<14} {s:>9} {s:>9} {s:>7} {s:>10}\n", .{
+        "zone", "ms/frame", "total ms", "% frame", "calls/frame",
+    });
+
+    for (std.enums.values(Zone)) |z| {
+        const calls = acc.zone_calls[@intFromEnum(z)];
+        if (calls == 0) continue;
+        const ms = zoneMs(z);
+        try out.print(gpa, "  {s:<14} {d:>9.3} {d:>9.2} {d:>6.1}% {d:>10.1}\n", .{
+            @tagName(z),
+            ms / @as(f64, @floatFromInt(f)),
+            ms,
+            if (total > 0) 100.0 * ms / total else 0,
+            ratio(calls, f),
+        });
+    }
+
+    try out.appendSlice(gpa, "\ncounters (per frame)\n");
+    for (std.enums.values(Counter)) |c| {
+        if (c == .frames) continue;
+        const n = get(c);
+        if (n == 0) continue;
+        try out.print(gpa, "  {s:<24} {d:>14.1}  (total {d})\n", .{
+            @tagName(c), ratio(n, f), n,
+        });
+    }
+
+    var d: std.ArrayList(Derived) = .empty;
+    defer d.deinit(gpa);
+    try derived(&d, gpa);
+
+    try out.appendSlice(gpa, "\nderived\n");
+    for (d.items) |item| {
+        try out.print(gpa, "  {s:<28} {d:>12.3} {s:<9} {s}\n", .{
+            item.name, item.value, item.unit, item.hint,
+        });
+    }
+}
+
+/// Machine-readable report. One JSON object, stable key names, so a tool or an
+/// agent can diff two runs without parsing a table.
+pub fn reportJson(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
+    const f = frames();
+    try out.print(
+        gpa,
+        "{{\"frames\":{d},\"total_ms\":{d:.4},\"wall_ms\":{d:.4},\"timer_ghz\":{d:.4},\"fine_counters\":{},\"zones\":{{",
+        .{
+            f,
+            zoneMs(.frame),
+            @as(f64, @floatFromInt(acc.run_ns)) / 1e6,
+            if (nsPerTick() > 0) 1.0 / nsPerTick() else 0,
+            fine,
+        },
+    );
+
+    var first = true;
+    for (std.enums.values(Zone)) |z| {
+        if (acc.zone_calls[@intFromEnum(z)] == 0) continue;
+        if (!first) try out.append(gpa, ',');
+        first = false;
+        try out.print(gpa, "\"{s}\":{{\"ms_per_frame\":{d:.5},\"total_ms\":{d:.4},\"calls\":{d}}}", .{
+            @tagName(z),
+            zoneMs(z) / @as(f64, @floatFromInt(f)),
+            zoneMs(z),
+            acc.zone_calls[@intFromEnum(z)],
+        });
+    }
+
+    try out.appendSlice(gpa, "},\"counters\":{");
+    first = true;
+    for (std.enums.values(Counter)) |c| {
+        const n = get(c);
+        if (n == 0) continue;
+        if (!first) try out.append(gpa, ',');
+        first = false;
+        try out.print(gpa, "\"{s}\":{d}", .{ @tagName(c), n });
+    }
+
+    try out.appendSlice(gpa, "},\"derived\":{");
+    var d: std.ArrayList(Derived) = .empty;
+    defer d.deinit(gpa);
+    try derived(&d, gpa);
+    for (d.items, 0..) |item, i| {
+        if (i != 0) try out.append(gpa, ',');
+        try out.print(gpa, "\"{s}\":{{\"value\":{d:.5},\"unit\":\"{s}\",\"hint\":\"{s}\"}}", .{
+            item.name, item.value, item.unit, item.hint,
+        });
+    }
+    try out.appendSlice(gpa, "}}\n");
+}
+
+// -- tests -------------------------------------------------------------------
+
+const testing = std.testing;
+
+test "zones accumulate only while enabled" {
+    acc.reset();
+    enabled = false;
+    {
+        const z = begin(.render);
+        z.end();
+    }
+    try testing.expectEqual(@as(u64, 0), acc.zone_calls[@intFromEnum(Zone.render)]);
+
+    beginRun(0);
+    {
+        const z = begin(.render);
+        z.end();
+    }
+    endRun(1_000_000);
+    try testing.expectEqual(@as(u64, 1), acc.zone_calls[@intFromEnum(Zone.render)]);
+}
+
+test "nested zones are not double counted" {
+    beginRun(0);
+    {
+        const outer = begin(.solve);
+        {
+            const inner = begin(.solve);
+            inner.end();
+        }
+        outer.end();
+    }
+    endRun(1_000_000);
+
+    // Two entries, but only the outer span contributes time.
+    try testing.expectEqual(@as(u64, 2), acc.zone_calls[@intFromEnum(Zone.solve)]);
+    try testing.expectEqual(@as(u16, 0), acc.zone_depth[@intFromEnum(Zone.solve)]);
+}
+
+test "counters and ratios" {
+    beginRun(0);
+    count(.frames, 10);
+    count(.pixels, 1000);
+    count(.rays_primary, 1000);
+    count(.rays_shadow, 500);
+    endRun(1_000_000);
+
+    try testing.expectEqual(@as(u64, 10), get(.frames));
+    try testing.expectApproxEqAbs(@as(f64, 1.5), ratio(
+        get(.rays_primary) + get(.rays_shadow),
+        get(.pixels),
+    ), 1e-9);
+}
+
+test "report and json are produced and self consistent" {
+    const gpa = testing.allocator;
+    beginRun(0);
+    count(.frames, 4);
+    count(.pixels, 100);
+    count(.rays_primary, 100);
+    count(.dda_steps, 3000);
+    count(.contacts, 40);
+    count(.contacts_warm_started, 30);
+    count(.bodies, 2);
+    count(.bodies_dynamic, 2);
+    count(.bodies_awake, 1);
+    {
+        const z = begin(.frame);
+        z.end();
+    }
+    endRun(4_000_000);
+
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    try report(gpa, &text);
+    try testing.expect(std.mem.indexOf(u8, text.items, "dda_steps_per_ray") != null);
+    try testing.expect(std.mem.indexOf(u8, text.items, "warm_start_hit_rate") != null);
+
+    var json: std.ArrayList(u8) = .empty;
+    defer json.deinit(gpa);
+    try reportJson(gpa, &json);
+    // Valid JSON, and the numbers we put in come back out.
+    const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json.items, .{});
+    defer parsed.deinit();
+    try testing.expectEqual(@as(i64, 4), parsed.value.object.get("frames").?.integer);
+    try testing.expectEqual(
+        @as(i64, 3000),
+        parsed.value.object.get("counters").?.object.get("dda_steps").?.integer,
+    );
+    const dda = parsed.value.object.get("derived").?.object.get("dda_steps_per_ray").?;
+    try testing.expectApproxEqAbs(@as(f64, 30.0), dda.object.get("value").?.float, 1e-6);
+}
+
+test "derived metrics survive an empty run" {
+    const gpa = testing.allocator;
+    acc.reset();
+    var d: std.ArrayList(Derived) = .empty;
+    defer d.deinit(gpa);
+    try derived(&d, gpa);
+    // No divide-by-zero, no NaNs.
+    for (d.items) |item| try testing.expect(!std.math.isNan(item.value));
+}

@@ -15,6 +15,7 @@
 
 pub const math = @import("math.zig");
 pub const handle = @import("core/handle.zig");
+pub const profile = @import("core/profile.zig");
 pub const Handle = handle.Handle;
 pub const SlotMap = handle.SlotMap;
 
@@ -43,6 +44,7 @@ test {
     // its tests are pulled into the test binary.
     _ = math;
     _ = handle;
+    _ = profile;
     _ = config;
     _ = material;
     _ = Chunk;

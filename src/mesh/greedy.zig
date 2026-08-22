@@ -22,6 +22,7 @@ const std = @import("std");
 const config = @import("../config.zig");
 const math = @import("../math.zig");
 const Body = @import("../voxel/Body.zig");
+const profile = @import("../core/profile.zig");
 const Chunk = @import("../voxel/Chunk.zig");
 
 const Vec3 = math.Vec3;
@@ -181,6 +182,9 @@ fn meshChunkFace(
 
 /// Mesh a whole body into `out`.
 pub fn build(gpa: std.mem.Allocator, body: *const Body, out: *Mesh) !void {
+    const zone = profile.begin(.mesh);
+    defer zone.end();
+
     out.clear();
     var it = body.grid.chunks.iterator();
     while (it.next()) |e| {
@@ -191,6 +195,13 @@ pub fn build(gpa: std.mem.Allocator, body: *const Body, out: *Mesh) !void {
             try meshChunkFace(gpa, body, origin, chunk, @intCast(face), out);
         }
     }
+    recordMeshStats(out);
+}
+
+/// Records the mesher's output in the profile counters.
+fn recordMeshStats(out: *const Mesh) void {
+    profile.count(.mesh_quads, out.stats.quads);
+    profile.count(.mesh_faces, out.stats.faces);
 }
 
 /// The quad's four corners in the body's local metre space, wound

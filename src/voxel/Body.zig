@@ -71,6 +71,14 @@ dirty: bool = true,
 /// Solid voxels with at least one exposed face. The only voxels that can
 /// generate a contact or a triangle, so both the solver and the mesher want it.
 surface: std.ArrayList(IVec3) = .empty,
+/// Cached voxel-space bounds, rebuilt with the rest of the derived data.
+///
+/// `Grid.bounds` walks every chunk's occupancy bitset. That is cheap once per
+/// frame and ruinous per ray, and the raymarcher needs the bounds of every body
+/// for every ray. Measured: 4096 rows scanned per ray, 581 M per frame, which
+/// was 99% of frame time. `profile` counts it as `grid_rows_scanned` so the
+/// regression is visible if anything starts calling the uncached path again.
+bounds_cache: ?Grid.Bounds = null,
 
 pub fn init(pool: *Chunk.Pool, kind: Kind) Body {
     return .{ .grid = Grid.init(pool), .kind = kind };
@@ -252,10 +260,21 @@ pub const Aabb = struct {
     }
 };
 
+/// Voxel-space bounds, from the cache when it is valid.
+///
+/// Falls back to a full scan only when the body has been edited and not yet
+/// refreshed, which happens between a carve and the next `World.step`.
+pub fn voxelBounds(self: *const Body) ?Grid.Bounds {
+    if (!self.dirty) {
+        if (self.bounds_cache) |b| return b;
+    }
+    return self.grid.bounds();
+}
+
 /// World AABB, from the eight corners of the local voxel bounds. Loose under
 /// rotation, which is fine: it only has to be conservative for broadphase.
 pub fn worldAabb(self: *const Body) ?Aabb {
-    const b = self.grid.bounds() orelse return null;
+    const b = self.voxelBounds() orelse return null;
     const lo = Vec3.init(
         @as(f32, @floatFromInt(b.min.x)) * config.voxel_size,
         @as(f32, @floatFromInt(b.min.y)) * config.voxel_size,
@@ -309,6 +328,7 @@ pub fn rebuildSurface(self: *Body, gpa: std.mem.Allocator) !void {
 /// Rebuild everything derived from the voxels. Call after any destructive edit.
 pub fn refresh(self: *Body, gpa: std.mem.Allocator) !void {
     if (!self.dirty) return;
+    self.bounds_cache = self.grid.bounds();
     self.recomputeMass();
     try self.rebuildSurface(gpa);
     self.dirty = false;

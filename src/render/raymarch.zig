@@ -13,6 +13,7 @@ const std = @import("std");
 const config = @import("../config.zig");
 const material = @import("../voxel/material.zig");
 const math = @import("../math.zig");
+const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
 const World = @import("../World.zig");
 
@@ -131,7 +132,10 @@ const max_steps = 4096;
 
 /// March one body. Distances in and out are metres.
 pub fn traceBody(body: *const Body, id: Body.Id, ro: Vec3, rd: Vec3, max_t: f32) ?Hit {
-    const bounds = body.grid.bounds() orelse return null;
+    profile.countFine(.aabb_tests, 1);
+    // Cached. The uncached path scans every chunk's bitset, which at one call
+    // per ray costs orders of magnitude more than the traversal itself.
+    const bounds = body.voxelBounds() orelse return null;
 
     // Into the body's own voxel lattice, where every cell is exactly 1 unit.
     const o = body.worldToLocal(ro).scale(1.0 / config.voxel_size);
@@ -182,7 +186,14 @@ pub fn traceBody(body: *const Body, id: Body.Id, ro: Vec3, rd: Vec3, max_t: f32)
     var steps: u32 = 0;
     while (steps < max_steps) : (steps += 1) {
         if (t > limit) return null;
+        profile.countFine(.dda_steps, 1);
 
+        // Counted separately from the step, because the two have different
+        // fixes: if this lands at 1.0 lookups per step then the per-step hash
+        // lookup is the cost, and a cached chunk pointer fixes it. If it is
+        // already low, the step *count* is the problem and empty-space
+        // skipping is the fix.
+        profile.countFine(.chunk_lookups, 1);
         if (body.grid.isSolid(cell)) {
             var local_n = Vec3.zero;
             const sign: f32 = switch (axis) {
@@ -300,6 +311,7 @@ fn ground(ro: Vec3, rd: Vec3) ?struct { t: f32, color: Vec3 } {
 
 fn shade(world: *World, ro: Vec3, rd: Vec3) Vec3 {
     const far = 200.0;
+    profile.countFine(.rays_primary, 1);
     const hit = trace(world, ro, rd, far);
     const g = ground(ro, rd);
 
@@ -319,6 +331,7 @@ fn shade(world: *World, ro: Vec3, rd: Vec3) Vec3 {
         // it: start the shadow ray inside that same cell and it immediately
         // hits its own surface, which shows up as black speckle everywhere.
         const p = ro.add(rd.scale(h.t)).add(h.normal.scale(config.voxel_size * 1.01));
+        profile.countFine(.rays_shadow, 1);
         if (trace(world, p, sun.normalize(), 40.0) != null) lit = 0.0;
     }
 
@@ -329,6 +342,10 @@ fn shade(world: *World, ro: Vec3, rd: Vec3) Vec3 {
 
 /// Render the world into `fb`.
 pub fn render(world: *World, cam: Camera, fb: Framebuffer) void {
+    const zone = profile.begin(.render);
+    defer zone.end();
+    profile.count(.pixels, @as(u64, fb.width) * fb.height);
+
     const b = cam.basis();
     const aspect = @as(f32, @floatFromInt(fb.width)) / @as(f32, @floatFromInt(fb.height));
     const scale = @tan(cam.fov * 0.5);

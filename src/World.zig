@@ -23,6 +23,7 @@ const connectivity = @import("voxel/connectivity.zig");
 const contacts = @import("physics/contacts.zig");
 const edit = @import("voxel/edit.zig");
 const math = @import("math.zig");
+const profile = @import("core/profile.zig");
 const solver = @import("physics/solver.zig");
 const Body = @import("voxel/Body.zig");
 const Chunk = @import("voxel/Chunk.zig");
@@ -121,6 +122,7 @@ pub fn dynamicCount(self: *World) u32 {
 /// API for v0.1: a projectile is a sphere carve plus an impulse.
 pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
     var removed: u32 = 0;
+    defer profile.count(.carved_voxels, removed);
     var it = self.bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;
@@ -153,6 +155,9 @@ pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
 /// coordinates and orientation, and `recomputeMass` shifts its origin so the
 /// voxels do not move.
 fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
+    const zone = profile.begin(.collapse);
+    defer zone.end();
+
     const body = self.bodies.get(id) orelse return;
 
     var labeling = try connectivity.label(
@@ -225,10 +230,13 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
         // The fragment leaves with the velocity the parent had at that point.
         frag.vel = parent.velocityAt(frag.pos);
         frag.omega = parent.omega;
-        frag.dirty = true;
         frag.wake();
-        try frag.rebuildSurface(self.gpa);
-        frag.dirty = false;
+        // Go through `refresh` rather than rebuilding pieces by hand: it is the
+        // one place that populates *all* the derived data, including the bounds
+        // cache. Doing it manually here left every fragment without a cached
+        // bounds, so the raymarcher fell back to a full grid scan per ray.
+        frag.dirty = true;
+        try frag.refresh(self.gpa);
 
         parent.dirty = true;
         stats.fragments_created += 1;
@@ -251,6 +259,9 @@ fn largest(labeling: *const connectivity.Labeling) usize {
 
 /// Advance one fixed timestep.
 pub fn step(self: *World) !Stats {
+    const zone = profile.begin(.simulate);
+    defer zone.end();
+
     var stats: Stats = .{ .frame = self.frame };
 
     // Phase 2: collapse. Snapshot the dirty set first, because splitting adds
@@ -266,6 +277,8 @@ pub fn step(self: *World) !Stats {
 
     // Phase 3: refresh derived data.
     {
+        const refresh_zone = profile.begin(.refresh);
+        defer refresh_zone.end();
         var it = self.bodies.iterator();
         while (it.next()) |e| try e.ptr.refresh(self.gpa);
     }
@@ -287,6 +300,18 @@ pub fn step(self: *World) !Stats {
 
     stats.bodies = self.bodies.count();
     stats.dynamic = self.dynamicCount();
+
+    profile.count(.frames, 1);
+    profile.count(.bodies, stats.bodies);
+    profile.count(.bodies_dynamic, stats.dynamic);
+    profile.count(.bodies_awake, stats.awake);
+    profile.count(.contacts, stats.contacts);
+    profile.count(.contacts_dropped, stats.contacts_dropped);
+    profile.count(.contacts_warm_started, stats.warm_started);
+    profile.count(.splits, stats.splits);
+    profile.count(.fragments, stats.fragments_created);
+    profile.count(.dust_voxels, stats.dust_voxels);
+
     self.frame += 1;
     self.last = stats;
     return stats;

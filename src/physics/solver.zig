@@ -15,6 +15,7 @@ const std = @import("std");
 const config = @import("../config.zig");
 const contacts = @import("contacts.zig");
 const math = @import("../math.zig");
+const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
 
 const Vec3 = math.Vec3;
@@ -87,6 +88,9 @@ fn integrateVelocities(bodies: *Body.Map, h: f32) void {
 }
 
 fn integratePositions(bodies: *Body.Map, h: f32) void {
+    const zone = profile.begin(.integrate);
+    defer zone.end();
+
     var it = bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;
@@ -103,6 +107,9 @@ fn integratePositions(bodies: *Body.Map, h: f32) void {
 /// to compute the correction rather than rediscovering the whole load. Run once
 /// per substep, matching the TGS Soft structure.
 fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
+    const zone = profile.begin(.warm_start);
+    defer zone.end();
+
     const slice = list.slice();
     const a_ids = slice.items(.a);
     const b_ids = slice.items(.b);
@@ -191,6 +198,7 @@ fn solveContacts(
             const total = @max(normal_impulses[i] + delta, 0);
             const applied = total - normal_impulses[i];
             normal_impulses[i] = total;
+            profile.countFine(.solver_impulses, 1);
 
             const p = n.scale(applied);
             a.applyImpulse(p, pa);
@@ -223,6 +231,9 @@ fn solveContacts(
 /// Advance the simulation by one frame. Allocation-free and error-free: the
 /// contact list was sized in `World.init`.
 pub fn step(bodies: *Body.Map, list: *contacts.List, dt: f32) Stats {
+    const zone = profile.begin(.solve);
+    defer zone.end();
+
     var stats: Stats = .{ .contacts = @intCast(list.len) };
 
     const h = dt / @as(f32, @floatFromInt(config.substeps));

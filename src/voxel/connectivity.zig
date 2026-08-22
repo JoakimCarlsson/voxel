@@ -13,6 +13,7 @@
 const std = @import("std");
 const math = @import("../math.zig");
 const Chunk = @import("Chunk.zig");
+const profile = @import("../core/profile.zig");
 const Grid = @import("Grid.zig");
 const Body = @import("Body.zig");
 
@@ -119,6 +120,10 @@ const Visited = struct {
 /// comptime. Passing the predicate as a duck-typed value rather than a function
 /// pointer lets the check inline into the flood fill.
 pub fn label(gpa: std.mem.Allocator, grid: *const Grid, anchor: anytype) !Labeling {
+    const zone = profile.begin(.label);
+    defer zone.end();
+    profile.count(.labeled_voxels, grid.solid);
+
     var out: Labeling = .{};
     errdefer out.deinit(gpa);
 
@@ -151,6 +156,7 @@ pub fn label(gpa: std.mem.Allocator, grid: *const Grid, anchor: anytype) !Labeli
             }
         }
 
+        profile.count(.components, 1);
         try out.components.append(gpa, comp);
     }
     return out;

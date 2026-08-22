@@ -8,6 +8,7 @@
 const std = @import("std");
 const math = @import("../math.zig");
 const Chunk = @import("Chunk.zig");
+const profile = @import("../core/profile.zig");
 const IVec3 = math.IVec3;
 
 const Grid = @This();
@@ -107,6 +108,12 @@ pub const Bounds = struct {
 /// Tight AABB of solid voxels, or null when empty. Reads the occupancy bitsets
 /// rather than the material grid, so it touches 32x less memory.
 pub fn bounds(self: *const Grid) ?Bounds {
+    // This walks every chunk's whole occupancy bitset. Fine once per frame,
+    // ruinous per ray, so it is counted: `grid_rows_scanned_per_ray` in the
+    // profile report is 0 when nothing is calling it from a hot loop.
+    profile.countFine(.grid_bounds_scans, 1);
+    profile.countFine(.grid_rows_scanned, @as(u64, self.chunks.count()) * Chunk.row_count);
+
     var lo = IVec3.init(std.math.maxInt(i32), std.math.maxInt(i32), std.math.maxInt(i32));
     var hi = IVec3.init(std.math.minInt(i32), std.math.minInt(i32), std.math.minInt(i32));
     var any = false;
