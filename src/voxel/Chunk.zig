@@ -42,12 +42,49 @@ mat: [voxel_count]u8,
 rows: [row_count]Row,
 /// Number of solid voxels. Lets `Grid` free chunks the moment they empty.
 solid: u32,
+/// Coarse occupancy: one bit per `mip_block`-cubed block of this chunk.
+///
+/// For dim 32 and blocks of 8 that is 4x4x4 = exactly 64 bits, so the whole
+/// summary is one word. A raymarcher uses it to skip an empty block in one jump
+/// instead of stepping through 8 voxels of nothing, which matters because a
+/// hollow room's interior lives *inside* occupied chunks and so cannot be
+/// skipped at chunk granularity.
+///
+/// Maintained conservatively: `set` marks a block occupied immediately, `clear`
+/// never unmarks one. A stale bit can therefore only claim a block is occupied
+/// when it is empty, which costs a little skipping and can never let a ray pass
+/// through solid geometry. `rebuildMip` makes it exact again.
+mip: u64,
 
 pub const zeroed: Chunk = .{
     .mat = @splat(air),
     .rows = @splat(0),
     .solid = 0,
+    .mip = 0,
 };
+
+/// Edge length of a mip block, in voxels.
+pub const mip_block = 8;
+pub const mip_dim = dim / mip_block;
+
+comptime {
+    if (mip_dim * mip_dim * mip_dim > 64) {
+        @compileError("mip summary must fit in a u64");
+    }
+}
+
+/// Bit for the mip block containing a local voxel coordinate.
+pub inline fn mipBit(l: IVec3) u64 {
+    const bx: u6 = @intCast(@divTrunc(l.x, mip_block));
+    const by: u6 = @intCast(@divTrunc(l.y, mip_block));
+    const bz: u6 = @intCast(@divTrunc(l.z, mip_block));
+    return @as(u64, 1) << (bx + by * mip_dim + bz * mip_dim * mip_dim);
+}
+
+/// True if the mip block containing `l` might hold solid voxels.
+pub inline fn mipOccupied(self: *const Chunk, l: IVec3) bool {
+    return self.mip & mipBit(l) != 0;
+}
 
 pub inline fn voxelIndex(x: u32, y: u32, z: u32) u32 {
     return x | (y << dim_shift) | (z << (dim_shift * 2));
@@ -97,6 +134,7 @@ pub fn set(self: *Chunk, l: IVec3, m: u8) bool {
     const bit: Row = @as(Row, 1) << @intCast(x);
     if (now_solid) {
         self.rows[ri] |= bit;
+        self.mip |= mipBit(l);
         self.solid += 1;
     } else {
         self.rows[ri] &= ~bit;
@@ -111,6 +149,37 @@ pub inline fn clear(self: *Chunk, l: IVec3) bool {
 
 pub fn isEmpty(self: *const Chunk) bool {
     return self.solid == 0;
+}
+
+/// Recompute the mip summary exactly from the occupancy rows.
+///
+/// Cheap: one pass over the rows, no per-voxel work. Worth running whenever a
+/// body's derived data is rebuilt, so carving that empties a block lets rays
+/// skip it again.
+pub fn rebuildMip(self: *Chunk) void {
+    var mip: u64 = 0;
+    var z: u32 = 0;
+    while (z < dim) : (z += 1) {
+        var y: u32 = 0;
+        while (y < dim) : (y += 1) {
+            const row = self.rows[rowIndex(y, z)];
+            if (row == 0) continue;
+            const by: u6 = @intCast(y / mip_block);
+            const bz: u6 = @intCast(z / mip_block);
+            var bx: u6 = 0;
+            while (bx < mip_dim) : (bx += 1) {
+                const mask: Row = blk: {
+                    const width = mip_block;
+                    const ones: u64 = (@as(u64, 1) << width) - 1;
+                    break :blk @truncate(ones << @intCast(@as(u32, bx) * width));
+                };
+                if (row & mask != 0) {
+                    mip |= @as(u64, 1) << (bx + by * mip_dim + bz * mip_dim * mip_dim);
+                }
+            }
+        }
+    }
+    self.mip = mip;
 }
 
 /// Rebuild `rows` and `solid` from `mat`. Only needed after bulk writes that
@@ -132,6 +201,7 @@ pub fn rebuildOccupancy(self: *Chunk) void {
             self.solid += @popCount(row);
         }
     }
+    self.rebuildMip();
 }
 
 /// Solid voxel count straight off the bitset. Used to verify `solid` in tests
@@ -217,4 +287,66 @@ test "chunk and local coords floor for negatives" {
     const v = IVec3.init(-77, 5, 130);
     const rebuilt = chunkOrigin(chunkCoord(v)).add(localCoord(v));
     try std.testing.expect(rebuilt.eql(v));
+}
+
+test "mip marks the blocks that hold voxels" {
+    var c: Chunk = .zeroed;
+    try std.testing.expectEqual(@as(u64, 0), c.mip);
+
+    _ = c.set(IVec3.init(1, 2, 3), 1);
+    try std.testing.expect(c.mipOccupied(IVec3.init(0, 0, 0)));
+    try std.testing.expect(c.mipOccupied(IVec3.init(7, 7, 7)));
+    // A different block is untouched.
+    try std.testing.expect(!c.mipOccupied(IVec3.init(8, 8, 8)));
+
+    _ = c.set(IVec3.init(20, 20, 20), 1);
+    try std.testing.expect(c.mipOccupied(IVec3.init(23, 20, 21)));
+}
+
+test "mip is conservative on clear until rebuilt" {
+    var c: Chunk = .zeroed;
+    _ = c.set(IVec3.init(3, 3, 3), 1);
+    _ = c.clear(IVec3.init(3, 3, 3));
+
+    // Still marked: clearing must never make the mip claim empty, because a
+    // wrong "empty" would let a ray pass through solid voxels.
+    try std.testing.expect(c.mipOccupied(IVec3.init(3, 3, 3)));
+
+    c.rebuildMip();
+    try std.testing.expect(!c.mipOccupied(IVec3.init(3, 3, 3)));
+    try std.testing.expectEqual(@as(u64, 0), c.mip);
+}
+
+test "mip never claims empty where a voxel is solid" {
+    var c: Chunk = .zeroed;
+    var rng = std.Random.DefaultPrng.init(0x1a2b3c);
+    const r = rng.random();
+    for (0..2000) |_| {
+        _ = c.set(IVec3.init(
+            r.intRangeLessThan(i32, 0, dim),
+            r.intRangeLessThan(i32, 0, dim),
+            r.intRangeLessThan(i32, 0, dim),
+        ), 1);
+    }
+    c.rebuildMip();
+
+    var z: i32 = 0;
+    while (z < dim) : (z += 1) {
+        var y: i32 = 0;
+        while (y < dim) : (y += 1) {
+            var x: i32 = 0;
+            while (x < dim) : (x += 1) {
+                const l = IVec3.init(x, y, z);
+                if (c.isSolid(l)) try std.testing.expect(c.mipOccupied(l));
+            }
+        }
+    }
+}
+
+test "rebuildOccupancy also fixes the mip" {
+    var c: Chunk = .zeroed;
+    @memset(c.mat[0..10], 5);
+    c.rebuildOccupancy();
+    try std.testing.expect(c.mip != 0);
+    try std.testing.expect(c.mipOccupied(IVec3.init(0, 0, 0)));
 }

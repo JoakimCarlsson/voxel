@@ -21,10 +21,9 @@
 //! measured run rather than a calibration sleep, which makes it exact for the
 //! window actually being measured.
 //!
-//! Single-threaded for now: the accumulators are plain integers, not atomics.
-//! When the phases are parallelised, each worker needs its own `Accumulators`
-//! and a merge at the phase barrier -- that is the same barrier the phase
-//! structure already provides.
+//! Counters are thread-local and merged at a barrier, so the parallel render
+//! bands can each count without contending. Zones are main-thread only: they
+//! measure phases, and a phase is opened by the thread that owns the frame.
 const std = @import("std");
 const builtin = @import("builtin");
 const options = @import("build_options");
@@ -154,21 +153,39 @@ pub var enabled: bool = false;
 /// Begin the measured run. `now_ns` comes from `std.Io.Timestamp`.
 pub fn beginRun(now_ns: i96) void {
     acc.reset();
+    discardThread();
     enabled = true;
     acc.run_start_ns = now_ns;
     acc.run_start_ticks = ticks();
 }
 
 pub fn endRun(now_ns: i96) void {
+    flushThread();
     acc.run_ticks = ticks() -% acc.run_start_ticks;
     acc.run_ns = now_ns - acc.run_start_ns;
     enabled = false;
 }
 
+/// A finished measurement window, kept so the live overlay can display stable
+/// numbers while the next window is still filling up.
+pub var snapshot: Accumulators = .{};
+
+/// Close the current window into `snapshot` and start a new one. This is what
+/// an interactive loop calls every N frames to drive a live display.
+pub fn roll(now_ns: i96) void {
+    endRun(now_ns);
+    snapshot = acc;
+    beginRun(now_ns);
+}
+
 /// Nanoseconds per tick over the measured run, or 0 if unavailable.
+pub fn nsPerTickOf(a: *const Accumulators) f64 {
+    if (a.run_ticks == 0 or a.run_ns <= 0) return 0;
+    return @as(f64, @floatFromInt(a.run_ns)) / @as(f64, @floatFromInt(a.run_ticks));
+}
+
 pub fn nsPerTick() f64 {
-    if (acc.run_ticks == 0 or acc.run_ns <= 0) return 0;
-    return @as(f64, @floatFromInt(acc.run_ns)) / @as(f64, @floatFromInt(acc.run_ticks));
+    return nsPerTickOf(&acc);
 }
 
 pub const Scope = struct {
@@ -195,9 +212,27 @@ pub inline fn begin(zone: Zone) Scope {
     return .{ .zone = zone, .start = ticks() };
 }
 
+/// Counters accumulate per thread and are merged at a barrier.
+///
+/// The render fans out across worker threads, so a shared counter would either
+/// race or need an atomic per DDA step -- and the DDA step is the innermost loop
+/// in the engine. Thread-local accumulation costs a few instructions and the
+/// merge happens once per band.
+threadlocal var tls_counters: [Counter.count]u64 = @splat(0);
+
 pub inline fn count(c: Counter, n: u64) void {
     if (!enabled) return;
-    acc.counters[@intFromEnum(c)] += n;
+    tls_counters[@intFromEnum(c)] += n;
+}
+
+/// Merge this thread's counters into the shared accumulator. Called at the end
+/// of a worker band, and on the main thread before reading any counter.
+pub fn flushThread() void {
+    for (&tls_counters, 0..) |*v, i| {
+        if (v.* == 0) continue;
+        _ = @atomicRmw(u64, &acc.counters[i], .Add, v.*, .monotonic);
+        v.* = 0;
+    }
 }
 
 /// Counters in per-voxel loops. Compiles to nothing without `-Dprofile=true`,
@@ -207,17 +242,35 @@ pub inline fn countFine(c: Counter, n: u64) void {
     count(c, n);
 }
 
-pub fn get(c: Counter) u64 {
-    return acc.counters[@intFromEnum(c)];
+pub fn getOf(a: *const Accumulators, c: Counter) u64 {
+    return a.counters[@intFromEnum(c)];
 }
 
-pub fn zoneMs(z: Zone) f64 {
-    const ns = @as(f64, @floatFromInt(acc.zone_ticks[@intFromEnum(z)])) * nsPerTick();
+/// Reset the calling thread's pending counters without merging them. Used when
+/// a measurement window opens, so stale values cannot leak into it.
+pub fn discardThread() void {
+    tls_counters = @splat(0);
+}
+
+pub fn get(c: Counter) u64 {
+    return getOf(&acc, c);
+}
+
+pub fn zoneMsOf(a: *const Accumulators, z: Zone) f64 {
+    const ns = @as(f64, @floatFromInt(a.zone_ticks[@intFromEnum(z)])) * nsPerTickOf(a);
     return ns / 1e6;
 }
 
+pub fn zoneMs(z: Zone) f64 {
+    return zoneMsOf(&acc, z);
+}
+
+pub fn framesOf(a: *const Accumulators) u64 {
+    return @max(getOf(a, .frames), 1);
+}
+
 pub fn frames() u64 {
-    return @max(get(.frames), 1);
+    return framesOf(&acc);
 }
 
 // -- reporting ---------------------------------------------------------------
@@ -242,40 +295,44 @@ fn ratio(a: u64, b: u64) f64 {
 }
 
 /// Fill `out` with the derived metrics that are meaningful for this run.
-pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
-    const f = frames();
-    const rays = get(.rays_primary) + get(.rays_shadow);
+pub fn derivedOf(
+    a: *const Accumulators,
+    out: *std.ArrayList(Derived),
+    gpa: std.mem.Allocator,
+) !void {
+    const f = framesOf(a);
+    const rays = getOf(a, .rays_primary) + getOf(a, .rays_shadow);
 
     try out.append(gpa, .{
         .name = "frame_ms",
-        .value = zoneMs(.frame) / @as(f64, @floatFromInt(f)),
+        .value = zoneMsOf(a, .frame) / @as(f64, @floatFromInt(f)),
         .unit = "ms",
         .hint = "total per frame; 16.7 is 60 fps",
     });
     try out.append(gpa, .{
         .name = "fps",
-        .value = if (zoneMs(.frame) > 0) 1000.0 * @as(f64, @floatFromInt(f)) / zoneMs(.frame) else 0,
+        .value = if (zoneMsOf(a, .frame) > 0) 1000.0 * @as(f64, @floatFromInt(f)) / zoneMsOf(a, .frame) else 0,
         .unit = "fps",
         .hint = "derived from frame_ms",
     });
 
-    if (get(.rays_primary) > 0) {
+    if (getOf(a, .rays_primary) > 0) {
         try out.append(gpa, .{
             .name = "rays_per_pixel",
-            .value = ratio(rays, get(.pixels)),
+            .value = ratio(rays, getOf(a, .pixels)),
             .unit = "rays",
             .hint = "primary + shadow; >2 means extra shading rays",
         });
         try out.append(gpa, .{
             .name = "dda_steps_per_ray",
-            .value = ratio(get(.dda_steps), rays),
+            .value = ratio(getOf(a, .dda_steps), rays),
             .unit = "steps",
             .hint = "high means rays cross empty space one voxel at a time; wants empty-space skipping",
         });
         try out.append(gpa, .{
             .name = "ns_per_ray",
             .value = if (rays > 0)
-                zoneMs(.render) * 1e6 / @as(f64, @floatFromInt(rays))
+                zoneMsOf(a, .render) * 1e6 / @as(f64, @floatFromInt(rays))
             else
                 0,
             .unit = "ns",
@@ -283,8 +340,8 @@ pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
         });
         try out.append(gpa, .{
             .name = "ns_per_dda_step",
-            .value = if (get(.dda_steps) > 0)
-                zoneMs(.render) * 1e6 / @as(f64, @floatFromInt(get(.dda_steps)))
+            .value = if (getOf(a, .dda_steps) > 0)
+                zoneMsOf(a, .render) * 1e6 / @as(f64, @floatFromInt(getOf(a, .dda_steps)))
             else
                 0,
             .unit = "ns",
@@ -292,42 +349,42 @@ pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
         });
         try out.append(gpa, .{
             .name = "chunk_lookups_per_dda_step",
-            .value = ratio(get(.chunk_lookups), get(.dda_steps)),
+            .value = ratio(getOf(a, .chunk_lookups), getOf(a, .dda_steps)),
             .unit = "lookups",
             .hint = "1.0 means a hash lookup every step; should approach 1/chunk_dim with a cached chunk pointer",
         });
         try out.append(gpa, .{
             .name = "grid_rows_scanned_per_ray",
-            .value = ratio(get(.grid_rows_scanned), rays),
+            .value = ratio(getOf(a, .grid_rows_scanned), rays),
             .unit = "rows",
             .hint = "should be 0; anything above it means a full-grid scan is running per ray, which dwarfs the traversal",
         });
         try out.append(gpa, .{
             .name = "aabb_tests_per_ray",
-            .value = ratio(get(.aabb_tests), rays),
+            .value = ratio(getOf(a, .aabb_tests), rays),
             .unit = "tests",
             .hint = "equals body count without a spatial index for rays",
         });
     }
 
-    if (get(.contacts) > 0) {
+    if (getOf(a, .contacts) > 0) {
         try out.append(gpa, .{
             .name = "contacts_per_frame",
-            .value = ratio(get(.contacts), f),
+            .value = ratio(getOf(a, .contacts), f),
             .unit = "contacts",
             .hint = "solver cost scales with this times substeps",
         });
         try out.append(gpa, .{
             .name = "warm_start_hit_rate",
-            .value = ratio(get(.contacts_warm_started), get(.contacts)),
+            .value = ratio(getOf(a, .contacts_warm_started), getOf(a, .contacts)),
             .unit = "fraction",
             .hint = "low on a settled scene means the contact set is flickering; bodies will not sleep",
         });
         try out.append(gpa, .{
             .name = "us_per_contact",
-            .value = if (get(.contacts) > 0)
-                (zoneMs(.solve) + zoneMs(.narrowphase)) * 1000.0 /
-                    @as(f64, @floatFromInt(get(.contacts)))
+            .value = if (getOf(a, .contacts) > 0)
+                (zoneMsOf(a, .solve) + zoneMsOf(a, .narrowphase)) * 1000.0 /
+                    @as(f64, @floatFromInt(getOf(a, .contacts)))
             else
                 0,
             .unit = "us",
@@ -335,19 +392,19 @@ pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
         });
     }
 
-    if (get(.bodies) > 0) {
+    if (getOf(a, .bodies) > 0) {
         try out.append(gpa, .{
             .name = "awake_fraction",
-            .value = ratio(get(.bodies_awake), get(.bodies_dynamic)),
+            .value = ratio(getOf(a, .bodies_awake), getOf(a, .bodies_dynamic)),
             .unit = "fraction",
             .hint = "should fall towards 0 as a scene settles; stuck at 1 means sleeping is broken",
         });
     }
 
-    if (get(.mesh_quads) > 0) {
+    if (getOf(a, .mesh_quads) > 0) {
         try out.append(gpa, .{
             .name = "mesh_merge_ratio",
-            .value = ratio(get(.mesh_faces), get(.mesh_quads)),
+            .value = ratio(getOf(a, .mesh_faces), getOf(a, .mesh_quads)),
             .unit = "faces/quad",
             .hint = "greedy meshing effectiveness; 1.0 means no merging happened",
         });
@@ -362,20 +419,25 @@ pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
     }
 }
 
+/// Convenience wrapper over `derivedOf` for the live accumulator.
+pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
+    return derivedOf(&acc, out, gpa);
+}
+
 /// Human-readable report.
-pub fn report(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
-    const f = frames();
-    const total = zoneMs(.frame);
+pub fn reportOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
+    const f = framesOf(a);
+    const total = zoneMsOf(a, .frame);
 
     try out.print(gpa, "profile: {d} frames, {d:.2} ms total", .{ f, total });
-    if (nsPerTick() == 0) {
+    if (nsPerTickOf(a) == 0) {
         try out.appendSlice(gpa, "  (no timer on this architecture)");
     } else {
         // Printed so a wrong tick rate is visible rather than silently
         // scaling every number in the report.
         try out.print(gpa, "  [timer {d:.3} GHz, wall {d:.1} ms]", .{
-            1.0 / nsPerTick(),
-            @as(f64, @floatFromInt(acc.run_ns)) / 1e6,
+            1.0 / nsPerTickOf(a),
+            @as(f64, @floatFromInt(a.run_ns)) / 1e6,
         });
     }
     try out.appendSlice(gpa, "\n\nzones\n");
@@ -384,7 +446,7 @@ pub fn report(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
     });
 
     for (std.enums.values(Zone)) |z| {
-        const calls = acc.zone_calls[@intFromEnum(z)];
+        const calls = a.zone_calls[@intFromEnum(z)];
         if (calls == 0) continue;
         const ms = zoneMs(z);
         try out.print(gpa, "  {s:<14} {d:>9.3} {d:>9.2} {d:>6.1}% {d:>10.1}\n", .{
@@ -408,7 +470,7 @@ pub fn report(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
 
     var d: std.ArrayList(Derived) = .empty;
     defer d.deinit(gpa);
-    try derived(&d, gpa);
+    try derivedOf(a, &d, gpa);
 
     try out.appendSlice(gpa, "\nderived\n");
     for (d.items) |item| {
@@ -420,30 +482,34 @@ pub fn report(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
 
 /// Machine-readable report. One JSON object, stable key names, so a tool or an
 /// agent can diff two runs without parsing a table.
-pub fn reportJson(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
-    const f = frames();
+pub fn report(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
+    return reportOf(&acc, gpa, out);
+}
+
+pub fn reportJsonOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
+    const f = framesOf(a);
     try out.print(
         gpa,
         "{{\"frames\":{d},\"total_ms\":{d:.4},\"wall_ms\":{d:.4},\"timer_ghz\":{d:.4},\"fine_counters\":{},\"zones\":{{",
         .{
             f,
-            zoneMs(.frame),
-            @as(f64, @floatFromInt(acc.run_ns)) / 1e6,
-            if (nsPerTick() > 0) 1.0 / nsPerTick() else 0,
+            zoneMsOf(a, .frame),
+            @as(f64, @floatFromInt(a.run_ns)) / 1e6,
+            if (nsPerTickOf(a) > 0) 1.0 / nsPerTickOf(a) else 0,
             fine,
         },
     );
 
     var first = true;
     for (std.enums.values(Zone)) |z| {
-        if (acc.zone_calls[@intFromEnum(z)] == 0) continue;
+        if (a.zone_calls[@intFromEnum(z)] == 0) continue;
         if (!first) try out.append(gpa, ',');
         first = false;
         try out.print(gpa, "\"{s}\":{{\"ms_per_frame\":{d:.5},\"total_ms\":{d:.4},\"calls\":{d}}}", .{
             @tagName(z),
             zoneMs(z) / @as(f64, @floatFromInt(f)),
             zoneMs(z),
-            acc.zone_calls[@intFromEnum(z)],
+            a.zone_calls[@intFromEnum(z)],
         });
     }
 
@@ -460,7 +526,7 @@ pub fn reportJson(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
     try out.appendSlice(gpa, "},\"derived\":{");
     var d: std.ArrayList(Derived) = .empty;
     defer d.deinit(gpa);
-    try derived(&d, gpa);
+    try derivedOf(a, &d, gpa);
     for (d.items, 0..) |item, i| {
         if (i != 0) try out.append(gpa, ',');
         try out.print(gpa, "\"{s}\":{{\"value\":{d:.5},\"unit\":\"{s}\",\"hint\":\"{s}\"}}", .{
@@ -468,6 +534,10 @@ pub fn reportJson(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
         });
     }
     try out.appendSlice(gpa, "}}\n");
+}
+
+pub fn reportJson(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
+    return reportJsonOf(&acc, gpa, out);
 }
 
 // -- tests -------------------------------------------------------------------

@@ -16,6 +16,11 @@
 pub const math = @import("math.zig");
 pub const handle = @import("core/handle.zig");
 pub const profile = @import("core/profile.zig");
+
+pub const canvas = @import("ui/canvas.zig");
+pub const font = @import("ui/font.zig");
+pub const ui = @import("ui/ui.zig");
+pub const overlay = @import("ui/overlay.zig");
 pub const Handle = handle.Handle;
 pub const SlotMap = handle.SlotMap;
 
@@ -45,6 +50,10 @@ test {
     _ = math;
     _ = handle;
     _ = profile;
+    _ = canvas;
+    _ = font;
+    _ = ui;
+    _ = overlay;
     _ = config;
     _ = material;
     _ = Chunk;

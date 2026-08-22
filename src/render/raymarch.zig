@@ -15,6 +15,7 @@ const material = @import("../voxel/material.zig");
 const math = @import("../math.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
+const Chunk = @import("../voxel/Chunk.zig");
 const World = @import("../World.zig");
 
 const Vec3 = math.Vec3;
@@ -81,6 +82,21 @@ pub const Camera = struct {
         const limit = std.math.pi * 0.49;
         c.pitch = std.math.clamp(c.pitch + dpitch, -limit, limit);
     }
+};
+
+/// Render features, toggleable at runtime.
+///
+/// These exist so a cost can be bisected from the overlay: turn shadows off and
+/// the frame time delta *is* the shadow cost, no rebuild and no guessing.
+pub const Settings = struct {
+    shadows: bool = true,
+    ground_plane: bool = true,
+    /// How far a shadow ray travels before giving up.
+    shadow_distance: f32 = 40.0,
+    /// Far clip for primary rays.
+    max_distance: f32 = 200.0,
+
+    pub const default: Settings = .{};
 };
 
 pub const Hit = struct {
@@ -183,18 +199,61 @@ pub fn traceBody(body: *const Body, id: Body.Id, ro: Vec3, rd: Vec3, max_t: f32)
     var axis: u8 = if (span.t0 >= 0) span.axis else dominantAxis(d);
     var t = t_enter;
 
+    // The chunk the traversal is currently inside, so a step costs a bit test
+    // rather than a hash lookup. Absent chunks are skipped whole: 32 voxels of
+    // empty air are one jump, not 32 steps.
+    var cached_coord: IVec3 = .{ .x = std.math.minInt(i32), .y = 0, .z = 0 };
+    var cached_chunk: ?Chunk.Ptr = null;
+
     var steps: u32 = 0;
     while (steps < max_steps) : (steps += 1) {
         if (t > limit) return null;
         profile.countFine(.dda_steps, 1);
 
-        // Counted separately from the step, because the two have different
-        // fixes: if this lands at 1.0 lookups per step then the per-step hash
-        // lookup is the cost, and a cached chunk pointer fixes it. If it is
-        // already low, the step *count* is the problem and empty-space
-        // skipping is the fix.
-        profile.countFine(.chunk_lookups, 1);
-        if (body.grid.isSolid(cell)) {
+        const coord = Chunk.chunkCoord(cell);
+        if (!coord.eql(cached_coord)) {
+            cached_coord = coord;
+            cached_chunk = body.grid.chunkAt(coord);
+            // Counted separately from the step: at 1.0 lookups per step the
+            // hash lookup is the cost; well below 1.0 means the chunk cache is
+            // doing its job.
+            profile.countFine(.chunk_lookups, 1);
+        }
+
+        const chunk = cached_chunk orelse {
+            // Empty chunk: jump to the far side of it.
+            const exit = chunkExit(o, d, inv_d, coord);
+            if (!skipTo(exit, o, d, &t, &cell, &t_max, &axis, step, t_delta, limit)) {
+                if (!std.math.isFinite(exit.t) or !(exit.t > t)) {
+                    if (!advance(&cell, &t, &t_max, &axis, step, t_delta)) return null;
+                    continue;
+                }
+                return null;
+            }
+            continue;
+        };
+
+        const local = Chunk.localCoord(cell);
+
+        // Second level: an empty 8-cubed block inside an existing chunk.
+        if (!chunk.mipOccupied(local)) {
+            const block_origin = Chunk.chunkOrigin(coord).add(.{
+                .x = @divTrunc(local.x, Chunk.mip_block) * Chunk.mip_block,
+                .y = @divTrunc(local.y, Chunk.mip_block) * Chunk.mip_block,
+                .z = @divTrunc(local.z, Chunk.mip_block) * Chunk.mip_block,
+            });
+            const exit = boxExit(o, d, inv_d, block_origin.toVec3(), Chunk.mip_block);
+            if (!skipTo(exit, o, d, &t, &cell, &t_max, &axis, step, t_delta, limit)) {
+                if (!std.math.isFinite(exit.t) or !(exit.t > t)) {
+                    if (!advance(&cell, &t, &t_max, &axis, step, t_delta)) return null;
+                    continue;
+                }
+                return null;
+            }
+            continue;
+        }
+
+        if (chunk.isSolid(local)) {
             var local_n = Vec3.zero;
             const sign: f32 = switch (axis) {
                 0 => if (step.x > 0) -1 else 1,
@@ -209,33 +268,125 @@ pub fn traceBody(body: *const Body, id: Body.Id, ro: Vec3, rd: Vec3, max_t: f32)
             return .{
                 .t = t * config.voxel_size,
                 .normal = body.rot.rotate(local_n),
-                .mat = body.grid.at(cell),
+                .mat = chunk.get(local),
                 .body = id,
             };
         }
 
-        // Advance to the nearest lattice plane.
-        if (t_max.x < t_max.y and t_max.x < t_max.z) {
-            if (step.x == 0) return null;
-            cell.x += step.x;
-            t = t_max.x;
-            t_max.x += t_delta.x;
+        if (!advance(&cell, &t, &t_max, &axis, step, t_delta)) return null;
+    }
+    return null;
+}
+
+/// Jump the traversal to just past `exit`, re-seeding the DDA there.
+///
+/// Returns false when the jump is not usable (no forward progress, or the exit
+/// is beyond the ray's limit), leaving the caller to decide between a single
+/// step and giving up.
+fn skipTo(
+    exit: Exit,
+    o: Vec3,
+    d: Vec3,
+    t: *f32,
+    cell: *IVec3,
+    t_max: *Vec3,
+    axis: *u8,
+    step: IVec3,
+    t_delta: Vec3,
+    limit: f32,
+) bool {
+    if (!std.math.isFinite(exit.t) or !(exit.t > t.*)) return false;
+    // Land clear of the boundary plane; scaled with magnitude so it still lands
+    // inside the next cell at large distances.
+    const nudge = @max(1e-4, @abs(exit.t) * 1e-6);
+    const next = exit.t + nudge;
+    if (next > limit) return false;
+
+    t.* = next;
+    const q = o.add(d.scale(next));
+    cell.* = q.floorToI();
+    t_max.* = .{
+        .x = nextBoundary(q.x, cell.x, step.x, t_delta.x, next),
+        .y = nextBoundary(q.y, cell.y, step.y, t_delta.y, next),
+        .z = nextBoundary(q.z, cell.z, step.z, t_delta.z, next),
+    };
+    axis.* = exit.axis;
+    return true;
+}
+
+/// One DDA step to the nearest lattice plane. Returns false when the ray cannot
+/// advance (a zero direction component on the chosen axis).
+fn advance(
+    cell: *IVec3,
+    t: *f32,
+    t_max: *Vec3,
+    axis: *u8,
+    step: IVec3,
+    t_delta: Vec3,
+) bool {
+    if (t_max.x < t_max.y and t_max.x < t_max.z) {
+        if (step.x == 0) return false;
+        cell.x += step.x;
+        t.* = t_max.x;
+        t_max.x += t_delta.x;
+        axis.* = 0;
+    } else if (t_max.y < t_max.z) {
+        if (step.y == 0) return false;
+        cell.y += step.y;
+        t.* = t_max.y;
+        t_max.y += t_delta.y;
+        axis.* = 1;
+    } else {
+        if (step.z == 0) return false;
+        cell.z += step.z;
+        t.* = t_max.z;
+        t_max.z += t_delta.z;
+        axis.* = 2;
+    }
+    return true;
+}
+
+/// Distance along the ray to where it leaves an axis-aligned box of `size`
+/// voxels at `origin`, and which axis it leaves through.
+///
+/// Used at two levels: whole chunks that do not exist, and empty mip blocks
+/// inside chunks that do. The second one is what matters for a hollow building,
+/// whose interior air sits inside occupied chunks.
+/// Where a ray leaves a box, and through which axis.
+const Exit = struct { t: f32, axis: u8 };
+
+fn boxExit(o: Vec3, d: Vec3, inv_d: Vec3, origin: Vec3, dim: f32) Exit {
+    var best: f32 = std.math.inf(f32);
+    var axis: u8 = 0;
+    if (d.x != 0) {
+        const plane = if (d.x > 0) origin.x + dim else origin.x;
+        const t = (plane - o.x) * inv_d.x;
+        if (t < best) {
+            best = t;
             axis = 0;
-        } else if (t_max.y < t_max.z) {
-            if (step.y == 0) return null;
-            cell.y += step.y;
-            t = t_max.y;
-            t_max.y += t_delta.y;
+        }
+    }
+    if (d.y != 0) {
+        const plane = if (d.y > 0) origin.y + dim else origin.y;
+        const t = (plane - o.y) * inv_d.y;
+        if (t < best) {
+            best = t;
             axis = 1;
-        } else {
-            if (step.z == 0) return null;
-            cell.z += step.z;
-            t = t_max.z;
-            t_max.z += t_delta.z;
+        }
+    }
+    if (d.z != 0) {
+        const plane = if (d.z > 0) origin.z + dim else origin.z;
+        const t = (plane - o.z) * inv_d.z;
+        if (t < best) {
+            best = t;
             axis = 2;
         }
     }
-    return null;
+    return .{ .t = best, .axis = axis };
+}
+
+fn chunkExit(o: Vec3, d: Vec3, inv_d: Vec3, coord: IVec3) Exit {
+    return boxExit(o, d, inv_d, Chunk.chunkOrigin(coord).toVec3(), @floatFromInt(Chunk.dim));
 }
 
 fn nextBoundary(p: f32, cell: i32, step: i32, delta: f32, t_enter: f32) f32 {
@@ -309,11 +460,10 @@ fn ground(ro: Vec3, rd: Vec3) ?struct { t: f32, color: Vec3 } {
     return .{ .t = t, .color = base.scale(1 - fade).add(sky(rd).scale(fade)) };
 }
 
-fn shade(world: *World, ro: Vec3, rd: Vec3) Vec3 {
-    const far = 200.0;
+fn shade(world: *World, ro: Vec3, rd: Vec3, settings: Settings) Vec3 {
     profile.countFine(.rays_primary, 1);
-    const hit = trace(world, ro, rd, far);
-    const g = ground(ro, rd);
+    const hit = trace(world, ro, rd, settings.max_distance);
+    const g = if (settings.ground_plane) ground(ro, rd) else null;
 
     if (hit == null and g == null) return sky(rd);
     if (hit == null) return g.?.color;
@@ -326,13 +476,13 @@ fn shade(world: *World, ro: Vec3, rd: Vec3) Vec3 {
     // One shadow ray towards the sun. Cheap, and it is what makes the
     // destruction legible: holes read as holes.
     var lit: f32 = 1.0;
-    if (lambert > 0) {
+    if (settings.shadows and lambert > 0) {
         // The offset has to clear the voxel the ray just hit, not a fraction of
         // it: start the shadow ray inside that same cell and it immediately
         // hits its own surface, which shows up as black speckle everywhere.
         const p = ro.add(rd.scale(h.t)).add(h.normal.scale(config.voxel_size * 1.01));
         profile.countFine(.rays_shadow, 1);
-        if (trace(world, p, sun.normalize(), 40.0) != null) lit = 0.0;
+        if (trace(world, p, sun.normalize(), settings.shadow_distance) != null) lit = 0.0;
     }
 
     const ambient = 0.32 + 0.18 * h.normal.y;
@@ -341,17 +491,24 @@ fn shade(world: *World, ro: Vec3, rd: Vec3) Vec3 {
 }
 
 /// Render the world into `fb`.
-pub fn render(world: *World, cam: Camera, fb: Framebuffer) void {
-    const zone = profile.begin(.render);
-    defer zone.end();
-    profile.count(.pixels, @as(u64, fb.width) * fb.height);
-
+/// Render the rows in `[y0, y1)`.
+///
+/// Writes only to its own rows and reads everything else, which is what makes
+/// the parallel version safe without a lock: the bands partition the output.
+pub fn renderBand(
+    world: *World,
+    cam: Camera,
+    fb: Framebuffer,
+    settings: Settings,
+    y0: u32,
+    y1: u32,
+) void {
     const b = cam.basis();
     const aspect = @as(f32, @floatFromInt(fb.width)) / @as(f32, @floatFromInt(fb.height));
     const scale = @tan(cam.fov * 0.5);
 
-    var y: u32 = 0;
-    while (y < fb.height) : (y += 1) {
+    var y: u32 = y0;
+    while (y < y1) : (y += 1) {
         const py = (1.0 - 2.0 * (@as(f32, @floatFromInt(y)) + 0.5) /
             @as(f32, @floatFromInt(fb.height))) * scale;
         var x: u32 = 0;
@@ -362,10 +519,70 @@ pub fn render(world: *World, cam: Camera, fb: Framebuffer) void {
                 .add(b.right.scale(px))
                 .add(b.up.scale(py))
                 .normalize();
-            const c = shade(world, cam.pos, rd);
+            const c = shade(world, cam.pos, rd, settings);
             fb.at(x, y).* = pack(c.x, c.y, c.z);
         }
     }
+}
+
+pub fn render(world: *World, cam: Camera, fb: Framebuffer, settings: Settings) void {
+    const zone = profile.begin(.render);
+    defer zone.end();
+    profile.count(.pixels, @as(u64, fb.width) * fb.height);
+    renderBand(world, cam, fb, settings, 0, fb.height);
+}
+
+/// Band worker. Merges its thread-local counters before returning, so the
+/// totals are complete once the group has been awaited.
+fn bandTask(
+    world: *World,
+    cam: Camera,
+    fb: Framebuffer,
+    settings: Settings,
+    y0: u32,
+    y1: u32,
+) void {
+    renderBand(world, cam, fb, settings, y0, y1);
+    profile.flushThread();
+}
+
+/// Render across `bands` concurrent tasks.
+///
+/// A software raymarcher is close to perfectly parallel -- each pixel reads
+/// shared, immutable-for-the-frame state and writes one output word -- so this
+/// is the cheapest large win available, and the only way a 1080p framebuffer is
+/// affordable on the CPU.
+pub fn renderThreaded(
+    world: *World,
+    cam: Camera,
+    fb: Framebuffer,
+    settings: Settings,
+    io: std.Io,
+    bands: u32,
+) void {
+    const zone = profile.begin(.render);
+    defer zone.end();
+    profile.count(.pixels, @as(u64, fb.width) * fb.height);
+
+    const n = @max(bands, 1);
+    if (n == 1 or fb.height < n) {
+        renderBand(world, cam, fb, settings, 0, fb.height);
+        return;
+    }
+
+    var group: std.Io.Group = .init;
+    const rows_per_band = fb.height / n;
+
+    // The last band takes the remainder, and the calling thread renders one of
+    // the bands itself rather than idling while the workers run.
+    var i: u32 = 1;
+    while (i < n) : (i += 1) {
+        const y0 = i * rows_per_band;
+        const y1 = if (i + 1 == n) fb.height else (i + 1) * rows_per_band;
+        group.async(io, bandTask, .{ world, cam, fb, settings, y0, y1 });
+    }
+    renderBand(world, cam, fb, settings, 0, rows_per_band);
+    group.await(io) catch {};
 }
 
 /// Where the centre of the screen is pointing. This is how shooting works:
@@ -483,7 +700,7 @@ test "render fills every pixel" {
     defer fb.deinit(testing.allocator);
     @memset(fb.pixels, 0xdeadbeef);
 
-    render(&w, .{ .pos = Vec3.init(1, 2, 6), .yaw = 0, .pitch = -0.3 }, fb);
+    render(&w, .{ .pos = Vec3.init(1, 2, 6), .yaw = 0, .pitch = -0.3 }, fb, .default);
 
     var solid_pixels: u32 = 0;
     for (fb.pixels) |p| {

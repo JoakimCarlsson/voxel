@@ -9,6 +9,7 @@
 //! the window is.
 const std = @import("std");
 const builtin = @import("builtin");
+const profile = @import("../core/profile.zig");
 const windows = std.os.windows;
 
 // Only the handle types come from std; the scalar typedefs are spelled out here
@@ -101,6 +102,7 @@ extern "user32" fn PostQuitMessage(i32) callconv(.winapi) void;
 extern "user32" fn GetAsyncKeyState(i32) callconv(.winapi) i16;
 extern "user32" fn GetClientRect(HWND, *RECT) callconv(.winapi) BOOL;
 extern "user32" fn GetCursorPos(*POINT) callconv(.winapi) BOOL;
+extern "user32" fn ScreenToClient(HWND, *POINT) callconv(.winapi) BOOL;
 extern "user32" fn SetWindowTextA(HWND, [*:0]const u8) callconv(.winapi) BOOL;
 extern "user32" fn LoadCursorA(?HINSTANCE, usize) callconv(.winapi) ?*anyopaque;
 
@@ -153,6 +155,8 @@ pub const Key = struct {
     pub const s: i32 = 'S';
     pub const w: i32 = 'W';
     pub const p: i32 = 'P';
+    /// VK_F1
+    pub const f1: i32 = 0x70;
 };
 
 /// Set by the window procedure. There is exactly one window, so a file-scope
@@ -171,6 +175,10 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
     }
 }
 
+/// Upper bound on the composite buffer, so a maximised window on a very large
+/// display cannot allocate without limit.
+const max_composite_pixels = 3840 * 2160;
+
 pub const Window = struct {
     hwnd: HWND,
     hdc: HDC,
@@ -181,9 +189,17 @@ pub const Window = struct {
     last_cursor: POINT = .{},
     have_cursor: bool = false,
 
+    /// Client-resolution buffer used when something needs to draw at native
+    /// pixel size rather than being magnified along with the framebuffer.
+    gpa: std.mem.Allocator,
+    composite: []u32 = &.{},
+    composite_w: u32 = 0,
+    composite_h: u32 = 0,
+
     pub const Error = error{ RegisterClassFailed, CreateWindowFailed, NoDeviceContext };
 
     pub fn open(
+        gpa: std.mem.Allocator,
         title: [*:0]const u8,
         window_w: i32,
         window_h: i32,
@@ -229,6 +245,7 @@ pub const Window = struct {
         return .{
             .hwnd = hwnd,
             .hdc = hdc,
+            .gpa = gpa,
             .fb_width = fb_width,
             .fb_height = fb_height,
             .info = .{
@@ -252,6 +269,7 @@ pub const Window = struct {
     }
 
     pub fn close(self: *Window) void {
+        self.gpa.free(self.composite);
         _ = ReleaseDC(self.hwnd, self.hdc);
         _ = DestroyWindow(self.hwnd);
         self.* = undefined;
@@ -289,12 +307,139 @@ pub const Window = struct {
         };
     }
 
+    /// Cursor position in framebuffer pixels, or null when it is outside the
+    /// window. The framebuffer is stretched to the client area, so the UI needs
+    /// the position in *its* space, not the window's.
+    pub fn mousePos(self: *const Window) ?struct { x: i32, y: i32 } {
+        var p: POINT = .{};
+        if (GetCursorPos(&p) == 0) return null;
+        if (ScreenToClient(self.hwnd, &p) == 0) return null;
+
+        var rect: RECT = .{};
+        if (GetClientRect(self.hwnd, &rect) == 0) return null;
+        const cw = rect.right - rect.left;
+        const ch = rect.bottom - rect.top;
+        if (cw <= 0 or ch <= 0) return null;
+        if (p.x < 0 or p.y < 0 or p.x >= cw or p.y >= ch) return null;
+
+        return .{
+            .x = @divTrunc(p.x * @as(i32, @intCast(self.fb_width)), cw),
+            .y = @divTrunc(p.y * @as(i32, @intCast(self.fb_height)), ch),
+        };
+    }
+
     pub fn setTitle(self: *Window, title: [*:0]const u8) void {
         _ = SetWindowTextA(self.hwnd, title);
     }
 
+    /// Point the blit at a differently sized framebuffer. The scene is
+    /// re-allocated when the window resizes, so the DIB header has to follow.
+    pub fn setFramebufferSize(self: *Window, w: u32, h: u32) void {
+        self.fb_width = w;
+        self.fb_height = h;
+        self.info.bmiHeader.biWidth = @intCast(w);
+        self.info.bmiHeader.biHeight = -@as(i32, @intCast(h));
+    }
+
+    pub const Size = struct { w: u32, h: u32 };
+
+    pub fn clientSize(self: *const Window) ?Size {
+        var rect: RECT = .{};
+        if (GetClientRect(self.hwnd, &rect) == 0) return null;
+        const w = rect.right - rect.left;
+        const h = rect.bottom - rect.top;
+        if (w <= 0 or h <= 0) return null;
+        return .{ .w = @intCast(w), .h = @intCast(h) };
+    }
+
+    pub const Composite = struct {
+        pixels: []u32,
+        width: u32,
+        height: u32,
+    };
+
+    /// Upscale the scene into a client-resolution buffer and hand it back for
+    /// overlay drawing.
+    ///
+    /// Without this the UI would be drawn into the low-resolution framebuffer
+    /// and then magnified with it: at a 480x270 framebuffer in a 1780-wide
+    /// window every UI pixel becomes nearly four, which makes a compact panel
+    /// fill half the screen. Drawing the overlay here keeps the raymarcher
+    /// cheap and the text one pixel per dot.
+    pub fn beginComposite(self: *Window, scene: []const u32) !Composite {
+        const cs = self.clientSize() orelse return error.NoClientArea;
+        var w = cs.w;
+        var h = cs.h;
+        while (w * h > max_composite_pixels) {
+            w /= 2;
+            h /= 2;
+        }
+
+        if (w != self.composite_w or h != self.composite_h or self.composite.len == 0) {
+            const buf = try self.gpa.realloc(self.composite, w * h);
+            self.composite = buf;
+            self.composite_w = w;
+            self.composite_h = h;
+        }
+
+        // Nearest-neighbour upscale in fixed point: one add and one shift per
+        // pixel, no division in the inner loop.
+        const step_x: u32 = @intCast((@as(u64, self.fb_width) << 16) / w);
+        const step_y: u32 = @intCast((@as(u64, self.fb_height) << 16) / h);
+        var sy: u32 = 0;
+        var y: u32 = 0;
+        while (y < h) : (y += 1) {
+            const src_row = (sy >> 16) * self.fb_width;
+            const dst_row = y * w;
+            var sx: u32 = 0;
+            var x: u32 = 0;
+            while (x < w) : (x += 1) {
+                self.composite[dst_row + x] = scene[src_row + (sx >> 16)];
+                sx += step_x;
+            }
+            sy += step_y;
+        }
+        return .{ .pixels = self.composite, .width = w, .height = h };
+    }
+
+    /// Blit the composite buffer. Pairs with `beginComposite`.
+    pub fn presentComposite(self: *Window) void {
+        const zone = profile.begin(.present);
+        defer zone.end();
+
+        if (self.composite.len == 0) return;
+        var rect: RECT = .{};
+        if (GetClientRect(self.hwnd, &rect) == 0) return;
+        const w = rect.right - rect.left;
+        const h = rect.bottom - rect.top;
+        if (w <= 0 or h <= 0) return;
+
+        var info = self.info;
+        info.bmiHeader.biWidth = @intCast(self.composite_w);
+        info.bmiHeader.biHeight = -@as(i32, @intCast(self.composite_h));
+
+        _ = StretchDIBits(
+            self.hdc,
+            0,
+            0,
+            w,
+            h,
+            0,
+            0,
+            @intCast(self.composite_w),
+            @intCast(self.composite_h),
+            self.composite.ptr,
+            &info,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+    }
+
     /// Blit the framebuffer, stretched to the client area.
     pub fn present(self: *Window, pixels: []const u32) void {
+        const zone = profile.begin(.present);
+        defer zone.end();
+
         var rect: RECT = .{};
         _ = GetClientRect(self.hwnd, &rect);
         const w = rect.right - rect.left;

@@ -37,6 +37,14 @@ const Options = struct {
     warmup: usize = 0,
     /// Sever the wall before rendering the screenshot.
     shoot: bool = false,
+    /// Interactive render scale: client resolution is divided by this.
+    render_scale: u32 = 2,
+    /// Overlay pixel scale. 0 picks one from the window height, so the panel is
+    /// readable on a high-DPI display without being enormous on a small one.
+    ui_scale: u32 = 0,
+    /// Draw the debug overlay into the screenshot, for checking it without a
+    /// display.
+    overlay: bool = false,
     /// Screenshot camera: x,y,z,yaw,pitch. Defaults to a three-quarter view.
     cam: v.raymarch.Camera = .{
         .pos = Vec3.init(10.0, 6.0, 12.0),
@@ -64,7 +72,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (opts.headless or builtin.os.tag != .windows) {
         return runHeadless(gpa, io, opts);
     }
-    return runInteractive(gpa, opts);
+    return runInteractive(gpa, io, opts);
 }
 
 // -- screenshot --------------------------------------------------------------
@@ -83,8 +91,48 @@ fn runScreenshot(gpa: std.mem.Allocator, io: std.Io, opts: Options, path: []cons
     var fb = try v.raymarch.Framebuffer.init(gpa, opts.res_w, opts.res_h);
     defer fb.deinit(gpa);
 
-    v.raymarch.render(&world, opts.cam, fb);
-    drawCrosshair(fb);
+    var settings: v.raymarch.Settings = .default;
+
+    if (opts.overlay) {
+        // Fill one measurement window so the overlay has real numbers to show,
+        // then close it. Without this the panel would render "MEASURING...".
+        v.profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
+        for (0..20) |_| {
+            const z = v.profile.begin(.frame);
+            _ = try world.step();
+            v.raymarch.render(&world, opts.cam, fb, settings);
+            z.end();
+        }
+        v.profile.roll(std.Io.Timestamp.now(io, .awake).nanoseconds);
+    }
+
+    v.raymarch.render(&world, opts.cam, fb, settings);
+    var shot_canvas = v.canvas.Canvas.init(fb.pixels, fb.width, fb.height);
+    drawCrosshair(&shot_canvas);
+
+    if (opts.overlay) {
+        var state: v.overlay.State = .{};
+        // A synthetic frame-time trace, so the sparkline is not a flat line in
+        // a still image.
+        for (0..60) |i| {
+            const t: f32 = @floatFromInt(i);
+            state.pushFrameTime(6.0 + 3.0 * @sin(t * 0.35));
+        }
+        var ui: v.ui.Ui = .{};
+        ui.theme.scale = @intCast(@max(1, opts.ui_scale));
+        ui.beginFrame(v.canvas.Canvas.init(fb.pixels, fb.width, fb.height), .{});
+        v.overlay.draw(&ui, &state, &settings, &world, false, null);
+        ui.endFrame();
+    }
+
+    if (opts.overlay) {
+        // Print the same window the overlay is showing, so the two can be
+        // compared directly. If they ever disagree, one of them is lying.
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        try v.profile.reportOf(&v.profile.snapshot, gpa, &text);
+        log("{s}", .{text.items});
+    }
 
     try v.png.writeFile(gpa, io, path, fb.pixels, fb.width, fb.height);
     log("wrote {s} ({d}x{d}), bodies {d}, dynamic {d}", .{
@@ -94,7 +142,7 @@ fn runScreenshot(gpa: std.mem.Allocator, io: std.Io, opts: Options, path: []cons
 
 // -- interactive -------------------------------------------------------------
 
-fn runInteractive(gpa: std.mem.Allocator, opts: Options) !void {
+fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
     const Window = v.window.Window;
     const Key = v.window.Key;
 
@@ -105,20 +153,36 @@ fn runInteractive(gpa: std.mem.Allocator, opts: Options) !void {
     var fb = try v.raymarch.Framebuffer.init(gpa, opts.res_w, opts.res_h);
     defer fb.deinit(gpa);
 
-    var win = try Window.open("voxel-destruction", 1280, 720, opts.res_w, opts.res_h);
+    var win = try Window.open(gpa, "voxel-destruction", 1280, 720, opts.res_w, opts.res_h);
     defer win.close();
+
+    // The scene is raymarched at client resolution divided by this. 1 is native
+    // resolution; a CPU raymarcher at 1080p is 16x the pixels of 480x270, so
+    // this is the dial that decides whether the window keeps up.
+    var render_scale: u32 = opts.render_scale;
+    const bands = @as(u32, @intCast(std.Thread.getCpuCount() catch 1));
 
     var cam: v.raymarch.Camera = .{
         .pos = Vec3.init(3.0, 1.7, 11.0),
         .yaw = 0,
         .pitch = -0.05,
     };
+    var settings: v.raymarch.Settings = .default;
+
+    var ui: v.ui.Ui = .{};
+    var overlay: v.overlay.State = .{};
+    // Overlay pixel scale: a fixed apparent size, so the panel does not grow
+    // with the window. Auto-picked from window height for high-DPI displays.
+    const ui_scale_override: u32 = opts.ui_scale;
+    var overlay_edge = false;
+    var prev_mouse_down = false;
 
     log("controls", .{});
     log("  WASD          move             mouse (hold left)  look", .{});
     log("  arrows        look             space / ctrl       up / down", .{});
     log("  shift         move faster      F or right-click   shoot", .{});
-    log("  P             pause            Esc                quit", .{});
+    log("  F1            toggle overlay   P                  pause", .{});
+    log("  Esc           quit", .{});
 
     var paused = false;
     var pause_edge = false;
@@ -126,8 +190,46 @@ fn runInteractive(gpa: std.mem.Allocator, opts: Options) !void {
     var frame: u64 = 0;
     var title_timer: u32 = 0;
 
+    // The overlay displays a completed measurement window while the next one
+    // fills, so the numbers on screen hold still long enough to read.
+    v.profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
+    var window_frames: u32 = 0;
+
     while (win.pump()) {
         if (win.isDown(Key.escape)) break;
+        const frame_start = std.Io.Timestamp.now(io, .awake).nanoseconds;
+        const frame_zone = v.profile.begin(.frame);
+
+        // Keep the render target sized to the window. Reallocating only on an
+        // actual change means resizing costs nothing per frame.
+        const client = win.clientSize() orelse Window.Size{ .w = opts.res_w, .h = opts.res_h };
+        const want_w = @max(160, client.w / render_scale);
+        const want_h = @max(90, client.h / render_scale);
+        if (want_w != fb.width or want_h != fb.height) {
+            fb.deinit(gpa);
+            fb = try v.raymarch.Framebuffer.init(gpa, want_w, want_h);
+            win.setFramebufferSize(want_w, want_h);
+        }
+
+        // -- overlay input ---------------------------------------------------
+        const mouse = win.mousePos();
+        const mouse_down = win.isDown(Key.lbutton);
+        const ui_input: v.ui.Input = .{
+            .x = if (mouse) |m| m.x else -1,
+            .y = if (mouse) |m| m.y else -1,
+            .down = mouse_down,
+            .prev_down = prev_mouse_down,
+        };
+        prev_mouse_down = mouse_down;
+
+        if (win.isDown(Key.f1)) {
+            if (!overlay_edge) overlay.visible = !overlay.visible;
+            overlay_edge = true;
+        } else overlay_edge = false;
+
+        // While the pointer is over a widget the overlay owns it, so dragging a
+        // checkbox does not also swing the camera.
+        const ui_owns_mouse = overlay.visible and ui.hot != 0;
 
         // -- input -----------------------------------------------------------
         const speed: f32 = if (win.isDown(Key.shift)) 0.14 else 0.05;
@@ -151,7 +253,7 @@ fn runInteractive(gpa: std.mem.Allocator, opts: Options) !void {
         if (win.isDown(Key.down)) dpitch -= look_speed;
 
         const md = win.mouseDelta();
-        if (win.isDown(Key.lbutton)) {
+        if (mouse_down and !ui_owns_mouse) {
             dyaw += md.dx * 0.004;
             dpitch -= md.dy * 0.004;
         }
@@ -179,9 +281,48 @@ fn runInteractive(gpa: std.mem.Allocator, opts: Options) !void {
             _ = try world.step();
             frame += 1;
         }
-        v.raymarch.render(&world, cam, fb);
-        drawCrosshair(fb);
-        win.present(fb.pixels);
+        v.raymarch.renderThreaded(&world, cam, fb, settings, io, bands);
+
+        // Upscale to client resolution first, then draw the crosshair and the
+        // overlay into *that*. Drawing them into the framebuffer would magnify
+        // them along with the scene: at a 480x270 target in a 1780-wide window
+        // every UI pixel becomes nearly four, which is what made the panel fill
+        // half the screen.
+        if (win.beginComposite(fb.pixels)) |comp| {
+            var target = v.canvas.Canvas.init(comp.pixels, comp.width, comp.height);
+            drawCrosshair(&target);
+            if (overlay.visible) {
+                ui.theme.scale = @intCast(if (ui_scale_override > 0)
+                    ui_scale_override
+                else
+                    std.math.clamp(comp.height / 700, 1, 3));
+                ui.beginFrame(target, ui_input);
+                v.overlay.draw(&ui, &overlay, &settings, &world, paused, .{
+                    .render_w = fb.width,
+                    .render_h = fb.height,
+                    .client_w = client.w,
+                    .client_h = client.h,
+                    .scale = &render_scale,
+                    .threads = bands,
+                });
+                ui.endFrame();
+            }
+            win.presentComposite();
+        } else |_| {
+            // No client area (minimised): skip presenting this frame.
+        }
+
+        frame_zone.end();
+
+        const now = std.Io.Timestamp.now(io, .awake).nanoseconds;
+        overlay.pushFrameTime(@as(f32, @floatFromInt(now - frame_start)) / 1e6);
+
+        // Close the profiling window a few times a second.
+        window_frames += 1;
+        if (window_frames >= 20) {
+            window_frames = 0;
+            v.profile.roll(now);
+        }
 
         title_timer += 1;
         if (title_timer >= 15) {
@@ -196,20 +337,19 @@ fn runInteractive(gpa: std.mem.Allocator, opts: Options) !void {
             win.setTitle(title);
         }
     }
+    v.profile.endRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
 }
 
-/// A small crosshair, so it is obvious where a shot will land.
-fn drawCrosshair(fb: v.raymarch.Framebuffer) void {
-    const cx = fb.width / 2;
-    const cy = fb.height / 2;
-    const arm = 4;
-    var i: u32 = 0;
-    while (i <= arm) : (i += 1) {
-        if (cx + i < fb.width) fb.at(cx + i, cy).* = 0xffffff;
-        if (cx >= i) fb.at(cx - i, cy).* = 0xffffff;
-        if (cy + i < fb.height) fb.at(cx, cy + i).* = 0xffffff;
-        if (cy >= i) fb.at(cx, cy - i).* = 0xffffff;
-    }
+/// A small crosshair, so it is obvious where a shot will land. Drawn at native
+/// resolution, so it stays one pixel thick whatever the render scale is.
+fn drawCrosshair(target: *v.canvas.Canvas) void {
+    const cx = @divTrunc(target.width, 2);
+    const cy = @divTrunc(target.height, 2);
+    const arm = 6;
+    target.fill(.init(cx - arm, cy, arm * 2 + 1, 1), 0xffffff);
+    target.fill(.init(cx, cy - arm, 1, arm * 2 + 1), 0xffffff);
+    target.fill(.init(cx - 1, cy - 1, 3, 3), 0x000000);
+    target.fill(.init(cx, cy, 1, 1), 0xffffff);
 }
 
 // -- headless ----------------------------------------------------------------
@@ -403,7 +543,7 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
     defer it.deinit();
     _ = it.next(); // argv[0]
 
-    var pending: enum { none, frames, width, screenshot, warmup, cam } = .none;
+    var pending: enum { none, frames, width, screenshot, warmup, cam, ui_scale } = .none;
     while (it.next()) |arg| {
         switch (pending) {
             .frames => {
@@ -424,6 +564,11 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
             },
             .warmup => {
                 opts.warmup = try std.fmt.parseInt(usize, arg, 10);
+                pending = .none;
+                continue;
+            },
+            .ui_scale => {
+                opts.ui_scale = try std.fmt.parseInt(u32, arg, 10);
                 pending = .none;
                 continue;
             },
@@ -454,6 +599,12 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
             pending = .warmup;
         } else if (std.mem.eql(u8, arg, "--shoot")) {
             opts.shoot = true;
+        } else if (std.mem.eql(u8, arg, "--overlay")) {
+            opts.overlay = true;
+        } else if (std.mem.eql(u8, arg, "--native")) {
+            opts.render_scale = 1;
+        } else if (std.mem.eql(u8, arg, "--ui-scale")) {
+            pending = .ui_scale;
         } else if (std.mem.eql(u8, arg, "--cam")) {
             pending = .cam;
         }

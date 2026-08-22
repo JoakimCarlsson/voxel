@@ -328,6 +328,10 @@ pub fn rebuildSurface(self: *Body, gpa: std.mem.Allocator) !void {
 /// Rebuild everything derived from the voxels. Call after any destructive edit.
 pub fn refresh(self: *Body, gpa: std.mem.Allocator) !void {
     if (!self.dirty) return;
+    // Carving only ever marks mip blocks occupied, so an exact rebuild here is
+    // what lets emptied blocks be skipped again by the raymarcher.
+    var it = self.grid.chunks.valueIterator();
+    while (it.next()) |chunk| chunk.*.rebuildMip();
     self.bounds_cache = self.grid.bounds();
     self.recomputeMass();
     try self.rebuildSurface(gpa);

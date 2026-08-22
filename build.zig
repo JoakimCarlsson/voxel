@@ -2,7 +2,18 @@ const std = @import("std");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{});
+    // A software raymarcher in Debug is roughly 20x slower than ReleaseFast,
+    // which reads as "the engine is broken" rather than "this is a debug build",
+    // so the default is fast.
+    //
+    // Declared by hand rather than with `standardOptimizeOption`: passing that
+    // a `preferred_optimize_mode` makes it swap `-Doptimize=` for `-Drelease`,
+    // which silently breaks the flag everyone already types.
+    const optimize = b.option(
+        std.builtin.OptimizeMode,
+        "optimize",
+        "Prioritize performance, safety, or binary size (default: ReleaseFast)",
+    ) orelse .ReleaseFast;
 
     // Fine-grained per-voxel counters (`dda_steps`, `chunk_lookups`) live inside
     // the hottest loops, where even a branch on a global is measurable, so they

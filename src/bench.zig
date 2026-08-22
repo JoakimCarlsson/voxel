@@ -52,6 +52,18 @@ const scenes = [_]Scene{
         .cam = .{ .pos = Vec3.init(9, 7, 12), .yaw = -0.5, .pitch = -0.35 },
     },
     .{
+        .name = "room_close",
+        .stresses = "camera up against a wall: every pixel hits geometry and casts a shadow ray",
+        .setup = setupRoom,
+        .cam = .{ .pos = Vec3.init(3.0, 1.4, 6.6), .yaw = 0.1, .pitch = -0.1 },
+    },
+    .{
+        .name = "room_inside",
+        .stresses = "camera inside the room: long grazing rays along walls",
+        .setup = setupRoom,
+        .cam = .{ .pos = Vec3.init(3.0, 1.5, 3.0), .yaw = 0.6, .pitch = -0.05 },
+    },
+    .{
         .name = "pile",
         .stresses = "debris resting on debris: broadphase, contact count, sleeping",
         .setup = setupPile,
@@ -175,6 +187,9 @@ const Options = struct {
     render: bool = true,
     json: bool = false,
     only: ?[]const u8 = null,
+    settings: v.raymarch.Settings = .default,
+    /// Render bands. 0 means one per logical CPU.
+    threads: u32 = 0,
 };
 
 pub fn main(init: std.process.Init.Minimal) !void {
@@ -228,10 +243,15 @@ fn runScene(
     var fb = try v.raymarch.Framebuffer.init(gpa, opts.res_w, opts.res_h);
     defer fb.deinit(gpa);
 
+    const bands = if (opts.threads > 0)
+        opts.threads
+    else
+        @as(u32, @intCast(std.Thread.getCpuCount() catch 1));
+
     // Warm up outside the measured window so start-up transients (the first
     // collapse, bodies still falling) do not colour the steady-state numbers.
     for (0..scene.warmup) |_| _ = try world.step();
-    if (opts.render) v.raymarch.render(&world, scene.cam, fb);
+    if (opts.render) v.raymarch.renderThreaded(&world, scene.cam, fb, opts.settings, io, bands);
 
     v.profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
     for (0..opts.frames) |_| {
@@ -239,7 +259,9 @@ fn runScene(
         // share of the frame is a real percentage.
         const frame_zone = v.profile.begin(.frame);
         _ = try world.step();
-        if (opts.render) v.raymarch.render(&world, scene.cam, fb);
+        if (opts.render) {
+            v.raymarch.renderThreaded(&world, scene.cam, fb, opts.settings, io, bands);
+        }
         frame_zone.end();
     }
     v.profile.endRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
@@ -263,7 +285,7 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
     defer it.deinit();
     _ = it.next();
 
-    var pending: enum { none, frames, width, scene } = .none;
+    var pending: enum { none, frames, width, scene, threads } = .none;
     while (it.next()) |arg| {
         switch (pending) {
             .frames => {
@@ -282,12 +304,23 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
                 pending = .none;
                 continue;
             },
+            .threads => {
+                opts.threads = try std.fmt.parseInt(u32, arg, 10);
+                pending = .none;
+                continue;
+            },
             .none => {},
         }
         if (std.mem.eql(u8, arg, "--json")) {
             opts.json = true;
         } else if (std.mem.eql(u8, arg, "--no-render")) {
             opts.render = false;
+        } else if (std.mem.eql(u8, arg, "--threads")) {
+            pending = .threads;
+        } else if (std.mem.eql(u8, arg, "--no-shadows")) {
+            opts.settings.shadows = false;
+        } else if (std.mem.eql(u8, arg, "--no-shadows")) {
+            opts.settings.shadows = false;
         } else if (std.mem.eql(u8, arg, "--frames")) {
             pending = .frames;
         } else if (std.mem.eql(u8, arg, "--width")) {

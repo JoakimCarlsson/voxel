@@ -1,0 +1,651 @@
+//! Immediate-mode debug UI, in the spirit of Dear ImGui.
+//!
+//! No widget tree, no retained objects: every frame declares the whole UI by
+//! calling functions, and the only state that survives a frame is which widget
+//! is hovered and which is being pressed. Widget-owned values (a checkbox flag,
+//! whether a section is collapsed) live in the caller's own variables and are
+//! passed by pointer, so there is no hidden store to keep in sync.
+//!
+//! That style matters more for a debug tool than for an application UI: adding
+//! a readout or a toggle is one line at the call site, so instrumenting a new
+//! subsystem never involves plumbing.
+//!
+//! Rendering goes through `Canvas`, so this works on the software framebuffer
+//! the raymarcher already produces, with no GPU involvement.
+const std = @import("std");
+const canvas_mod = @import("canvas.zig");
+const font = @import("font.zig");
+
+const Canvas = canvas_mod.Canvas;
+const Color = canvas_mod.Color;
+const Rect = canvas_mod.Rect;
+const rgb = canvas_mod.rgb;
+
+pub const Input = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+    /// Primary button state this frame and last frame, so edges can be found
+    /// without the caller tracking them.
+    down: bool = false,
+    prev_down: bool = false,
+
+    pub fn pressed(self: Input) bool {
+        return self.down and !self.prev_down;
+    }
+    pub fn released(self: Input) bool {
+        return !self.down and self.prev_down;
+    }
+};
+
+pub const Theme = struct {
+    panel_bg: Color = rgb(12, 14, 18),
+    panel_alpha: f32 = 0.82,
+    panel_border: Color = rgb(60, 68, 82),
+    title_bg: Color = rgb(28, 34, 44),
+    text: Color = rgb(226, 230, 236),
+    text_dim: Color = rgb(150, 158, 170),
+    text_shadow: Color = rgb(0, 0, 0),
+    accent: Color = rgb(96, 176, 255),
+    good: Color = rgb(120, 210, 130),
+    warn: Color = rgb(240, 190, 90),
+    bad: Color = rgb(240, 110, 110),
+    widget_bg: Color = rgb(34, 40, 50),
+    widget_hot: Color = rgb(52, 62, 78),
+    widget_active: Color = rgb(70, 100, 140),
+
+    padding: i32 = 4,
+    row_gap: i32 = 2,
+    scale: i32 = 1,
+
+    pub fn rowHeight(t: Theme) i32 {
+        return font.glyph_h * t.scale + t.row_gap * 2;
+    }
+};
+
+/// Persisted across frames by the caller. Only hover/press tracking lives here.
+pub const Ui = struct {
+    canvas: Canvas = undefined,
+    input: Input = .{},
+    theme: Theme = .{},
+
+    /// Content area of the panel currently being filled.
+    content: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    cursor_y: i32 = 0,
+    saved_clip: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    in_panel: bool = false,
+    /// Bumped per widget so two widgets with the same label get distinct ids.
+    seq: u32 = 0,
+
+    hot: u64 = 0,
+    active: u64 = 0,
+
+    /// Scratch for formatted labels. Widgets format into this and draw
+    /// immediately, so nothing needs to be allocated per frame.
+    buf: [512]u8 = undefined,
+
+    pub fn beginFrame(self: *Ui, target: Canvas, input: Input) void {
+        self.canvas = target;
+        self.input = input;
+        self.seq = 0;
+        self.hot = 0;
+    }
+
+    /// Must be called after the last widget of the frame.
+    ///
+    /// The pressed widget is released *here*, not in `beginFrame`: a click is
+    /// detected on the release edge, so clearing `active` before the widgets run
+    /// would destroy the very state the click test needs.
+    pub fn endFrame(self: *Ui) void {
+        if (!self.input.down) self.active = 0;
+    }
+
+    fn id(self: *Ui, name: []const u8) u64 {
+        self.seq += 1;
+        var h = std.hash.Wyhash.init(self.seq);
+        h.update(name);
+        return h.final() | 1; // never 0, which means "nothing"
+    }
+
+    pub fn fmt(self: *Ui, comptime f: []const u8, args: anytype) []const u8 {
+        return std.fmt.bufPrint(&self.buf, f, args) catch blk: {
+            // A readout that does not fit is truncated rather than dropped:
+            // a partial number is more use than a blank row.
+            const tail = "..";
+            @memcpy(self.buf[self.buf.len - tail.len ..], tail);
+            break :blk &self.buf;
+        };
+    }
+
+    // -- panels --------------------------------------------------------------
+
+    pub fn beginPanel(self: *Ui, title: []const u8, r: Rect) void {
+        std.debug.assert(!self.in_panel);
+        self.in_panel = true;
+
+        const t = self.theme;
+        const title_h = t.rowHeight();
+
+        self.canvas.blend(r, t.panel_bg, t.panel_alpha);
+        self.canvas.fill(.init(r.x, r.y, r.w, title_h), t.title_bg);
+        self.canvas.outline(r, t.panel_border);
+        _ = font.draw(
+            &self.canvas,
+            r.x + t.padding,
+            r.y + t.row_gap,
+            title,
+            t.accent,
+            t.scale,
+        );
+
+        self.content = .init(
+            r.x + t.padding,
+            r.y + title_h,
+            r.w - 2 * t.padding,
+            r.h - title_h - t.padding,
+        );
+        self.cursor_y = self.content.y + t.row_gap;
+        self.saved_clip = self.canvas.pushClip(.init(
+            self.content.x,
+            self.content.y,
+            self.content.w,
+            self.content.h,
+        ));
+    }
+
+    pub fn endPanel(self: *Ui) void {
+        self.canvas.popClip(self.saved_clip);
+        self.in_panel = false;
+    }
+
+    /// Height a panel needs for `rows` rows plus its title, so callers can size
+    /// a panel without hard-coding pixel numbers.
+    pub fn panelHeight(self: *const Ui, rows: i32) i32 {
+        return self.theme.rowHeight() * (rows + 1) + self.theme.padding;
+    }
+
+    fn nextRow(self: *Ui, height: i32) Rect {
+        const r = Rect.init(self.content.x, self.cursor_y, self.content.w, height);
+        self.cursor_y += height + self.theme.row_gap;
+        return r;
+    }
+
+    // -- widgets -------------------------------------------------------------
+
+    pub fn label(self: *Ui, comptime f: []const u8, args: anytype) void {
+        self.labelColored(self.theme.text, f, args);
+    }
+
+    pub fn labelDim(self: *Ui, comptime f: []const u8, args: anytype) void {
+        self.labelColored(self.theme.text_dim, f, args);
+    }
+
+    pub fn labelColored(self: *Ui, color: Color, comptime f: []const u8, args: anytype) void {
+        const text = self.fmt(f, args);
+        const r = self.nextRow(font.glyph_h * self.theme.scale);
+        _ = font.drawShadowed(
+            &self.canvas,
+            r.x,
+            r.y,
+            text,
+            color,
+            self.theme.text_shadow,
+            self.theme.scale,
+        );
+    }
+
+    pub fn spacing(self: *Ui, rows: i32) void {
+        self.cursor_y += rows * self.theme.rowHeight();
+    }
+
+    pub fn separator(self: *Ui) void {
+        const r = self.nextRow(self.theme.row_gap + 1);
+        self.canvas.hline(r.x, r.y + @divTrunc(self.theme.row_gap, 2), r.w, self.theme.panel_border);
+    }
+
+    /// A labelled proportion bar with the value printed on top of it. Colour
+    /// shifts from good to bad as the fraction rises, so a hot zone is visible
+    /// without reading the number.
+    pub fn bar(self: *Ui, name: []const u8, frac: f32, comptime f: []const u8, args: anytype) void {
+        const t = self.theme;
+        const h = font.glyph_h * t.scale + 2;
+        const r = self.nextRow(h);
+        const clamped = std.math.clamp(frac, 0, 1);
+
+        self.canvas.fill(r, t.widget_bg);
+        const fill_w: i32 = @intFromFloat(@as(f32, @floatFromInt(r.w)) * clamped);
+        const color = if (clamped > 0.66)
+            t.bad
+        else if (clamped > 0.33)
+            t.warn
+        else
+            t.good;
+        self.canvas.fill(.init(r.x, r.y, fill_w, r.h), color);
+
+        _ = font.drawShadowed(&self.canvas, r.x + 2, r.y + 1, name, t.text, t.text_shadow, t.scale);
+
+        const value = self.fmt(f, args);
+        const w = font.measure(value, t.scale).w;
+        _ = font.drawShadowed(
+            &self.canvas,
+            r.right() - w - 2,
+            r.y + 1,
+            value,
+            t.text,
+            t.text_shadow,
+            t.scale,
+        );
+    }
+
+    /// Sparkline of recent samples, auto-scaled, with the newest on the right.
+    /// `limit` draws a reference line (the frame budget, typically).
+    pub fn plot(self: *Ui, name: []const u8, samples: []const f32, limit: f32, height: i32) void {
+        const t = self.theme;
+        const r = self.nextRow(height);
+        self.canvas.fill(r, t.widget_bg);
+
+        if (samples.len >= 2) {
+            var peak: f32 = limit;
+            for (samples) |s| peak = @max(peak, s);
+            if (peak <= 0) peak = 1;
+
+            // Reference line first, so the trace draws over it.
+            const ly = r.bottom() - 1 - @as(i32, @intFromFloat(
+                @as(f32, @floatFromInt(r.h - 2)) * (limit / peak),
+            ));
+            self.canvas.hline(r.x, ly, r.w, t.panel_border);
+
+            var prev_x: i32 = r.x;
+            var prev_y: i32 = 0;
+            for (samples, 0..) |s, i| {
+                const fx = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(samples.len - 1));
+                const x = r.x + @as(i32, @intFromFloat(fx * @as(f32, @floatFromInt(r.w - 1))));
+                const y = r.bottom() - 1 - @as(i32, @intFromFloat(
+                    @as(f32, @floatFromInt(r.h - 2)) * std.math.clamp(s / peak, 0, 1),
+                ));
+                if (i > 0) self.canvas.line(prev_x, prev_y, x, y, t.accent);
+                prev_x = x;
+                prev_y = y;
+            }
+            _ = font.drawShadowed(
+                &self.canvas,
+                r.x + 2,
+                r.y + 1,
+                self.fmt("{s} peak {d:.1}", .{ name, peak }),
+                t.text_dim,
+                t.text_shadow,
+                t.scale,
+            );
+        } else {
+            _ = font.drawShadowed(
+                &self.canvas,
+                r.x + 2,
+                r.y + 1,
+                name,
+                t.text_dim,
+                t.text_shadow,
+                t.scale,
+            );
+        }
+        self.canvas.outline(r, t.panel_border);
+    }
+
+    fn interact(self: *Ui, widget_id: u64, r: Rect) struct { hovered: bool, clicked: bool } {
+        const hovered = r.contains(self.input.x, self.input.y);
+        if (hovered) self.hot = widget_id;
+        if (hovered and self.input.pressed()) self.active = widget_id;
+
+        // A click counts on release inside the widget that was pressed, which is
+        // what lets a mis-click be cancelled by dragging away first.
+        const clicked = self.active == widget_id and hovered and self.input.released();
+        return .{ .hovered = hovered, .clicked = clicked };
+    }
+
+    pub fn button(self: *Ui, name: []const u8) bool {
+        const t = self.theme;
+        const r = self.nextRow(t.rowHeight());
+        const widget_id = self.id(name);
+        const s = self.interact(widget_id, r);
+
+        const bg = if (self.active == widget_id)
+            t.widget_active
+        else if (s.hovered)
+            t.widget_hot
+        else
+            t.widget_bg;
+        self.canvas.fill(r, bg);
+        self.canvas.outline(r, t.panel_border);
+        _ = font.drawShadowed(
+            &self.canvas,
+            r.x + t.padding,
+            r.y + t.row_gap,
+            name,
+            t.text,
+            t.text_shadow,
+            t.scale,
+        );
+        return s.clicked;
+    }
+
+    /// Returns true when toggled this frame.
+    pub fn checkbox(self: *Ui, name: []const u8, value: *bool) bool {
+        const t = self.theme;
+        const r = self.nextRow(t.rowHeight());
+        const widget_id = self.id(name);
+        const s = self.interact(widget_id, r);
+        if (s.clicked) value.* = !value.*;
+
+        const box = Rect.init(r.x, r.y + t.row_gap, font.glyph_h * t.scale, font.glyph_h * t.scale);
+        self.canvas.fill(box, if (s.hovered) t.widget_hot else t.widget_bg);
+        self.canvas.outline(box, t.panel_border);
+        if (value.*) self.canvas.fill(box.inset(2), t.accent);
+
+        _ = font.drawShadowed(
+            &self.canvas,
+            box.right() + t.padding,
+            r.y + t.row_gap,
+            name,
+            t.text,
+            t.text_shadow,
+            t.scale,
+        );
+        return s.clicked;
+    }
+
+    /// Collapsible section header. Returns true when the section is open, so the
+    /// body can be skipped entirely.
+    pub fn header(self: *Ui, name: []const u8, open: *bool) bool {
+        const t = self.theme;
+        const r = self.nextRow(t.rowHeight());
+        const widget_id = self.id(name);
+        const s = self.interact(widget_id, r);
+        if (s.clicked) open.* = !open.*;
+
+        self.canvas.fill(r, if (s.hovered) t.widget_hot else t.title_bg);
+        _ = font.drawShadowed(
+            &self.canvas,
+            r.x + t.padding,
+            r.y + t.row_gap,
+            self.fmt("{s} {s}", .{ if (open.*) "-" else "+", name }),
+            t.text,
+            t.text_shadow,
+            t.scale,
+        );
+        return open.*;
+    }
+};
+
+/// Fixed-size ring of recent samples, for `plot`. Small enough to live in a
+/// struct field, so no allocation is involved in graphing a value over time.
+pub fn History(comptime n: usize) type {
+    return struct {
+        samples: [n]f32 = @splat(0),
+        len: usize = 0,
+        next: usize = 0,
+        /// Chronological order, oldest first, so `plot` can draw it directly.
+        ordered: [n]f32 = @splat(0),
+
+        const Self = @This();
+
+        pub fn push(self: *Self, value: f32) void {
+            self.samples[self.next] = value;
+            self.next = (self.next + 1) % n;
+            if (self.len < n) self.len += 1;
+        }
+
+        /// Oldest-to-newest view of the samples.
+        pub fn slice(self: *Self) []const f32 {
+            const start = if (self.len < n) 0 else self.next;
+            for (0..self.len) |i| {
+                self.ordered[i] = self.samples[(start + i) % n];
+            }
+            return self.ordered[0..self.len];
+        }
+
+        pub fn latest(self: *const Self) f32 {
+            if (self.len == 0) return 0;
+            return self.samples[(self.next + n - 1) % n];
+        }
+
+        pub fn mean(self: *const Self) f32 {
+            if (self.len == 0) return 0;
+            var sum: f32 = 0;
+            for (0..self.len) |i| sum += self.samples[i];
+            return sum / @as(f32, @floatFromInt(self.len));
+        }
+    };
+}
+
+// -- tests -------------------------------------------------------------------
+
+const testing = std.testing;
+
+const Harness = struct {
+    pixels: []Color,
+    ui: Ui = .{},
+
+    fn init(gpa: std.mem.Allocator, w: u32, h: u32) !Harness {
+        const pixels = try gpa.alloc(Color, w * h);
+        @memset(pixels, 0);
+        return .{ .pixels = pixels };
+    }
+
+    fn deinit(self: *Harness, gpa: std.mem.Allocator) void {
+        gpa.free(self.pixels);
+    }
+
+    fn frame(self: *Harness, w: u32, h: u32, input: Input) void {
+        self.ui.beginFrame(Canvas.init(self.pixels, w, h), input);
+    }
+
+    fn endFrame(self: *Harness) void {
+        self.ui.endFrame();
+    }
+
+    fn painted(self: *const Harness) u32 {
+        var n: u32 = 0;
+        for (self.pixels) |p| {
+            if (p != 0) n += 1;
+        }
+        return n;
+    }
+};
+
+test "panel and label paint inside the panel only" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 200, 100);
+    defer h.deinit(gpa);
+
+    h.frame(200, 100, .{});
+    h.ui.beginPanel("PROFILE", .init(10, 10, 120, 60));
+    h.ui.label("FPS {d}", .{60});
+    h.ui.endPanel();
+
+    // Nothing painted outside the panel rect.
+    for (0..100) |y| {
+        for (0..200) |x| {
+            if (h.pixels[y * 200 + x] == 0) continue;
+            try testing.expect(x >= 10 and x < 130 and y >= 10 and y < 70);
+        }
+    }
+    try testing.expect(h.painted() > 100);
+}
+
+test "labels advance the cursor downwards" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 200, 200);
+    defer h.deinit(gpa);
+
+    h.frame(200, 200, .{});
+    h.ui.beginPanel("P", .init(0, 0, 200, 200));
+    const first = h.ui.cursor_y;
+    h.ui.label("A", .{});
+    const second = h.ui.cursor_y;
+    h.ui.label("B", .{});
+    const third = h.ui.cursor_y;
+    h.ui.endPanel();
+
+    try testing.expect(second > first);
+    try testing.expectEqual(second - first, third - second);
+}
+
+test "button reports a click only on release inside it" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 120, 60);
+    defer h.deinit(gpa);
+
+    // Where the button lands: first row of the panel at (0,0).
+    var probe = Ui{};
+    probe.beginFrame(Canvas.init(h.pixels, 120, 60), .{});
+    probe.beginPanel("P", .init(0, 0, 120, 60));
+    const row = probe.nextRow(probe.theme.rowHeight());
+    probe.endPanel();
+    const inside_x = row.x + 2;
+    const inside_y = row.y + 2;
+
+    // Press inside: not a click yet.
+    h.frame(120, 60, .{ .x = inside_x, .y = inside_y, .down = true, .prev_down = false });
+    h.ui.beginPanel("P", .init(0, 0, 120, 60));
+    try testing.expect(!h.ui.button("GO"));
+    h.ui.endPanel();
+    h.endFrame();
+
+    // Release inside: click.
+    h.frame(120, 60, .{ .x = inside_x, .y = inside_y, .down = false, .prev_down = true });
+    h.ui.beginPanel("P", .init(0, 0, 120, 60));
+    try testing.expect(h.ui.button("GO"));
+    h.ui.endPanel();
+    h.endFrame();
+}
+
+test "press then drag away cancels the click" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 120, 60);
+    defer h.deinit(gpa);
+
+    h.frame(120, 60, .{ .x = 5, .y = 15, .down = true, .prev_down = false });
+    h.ui.beginPanel("P", .init(0, 0, 120, 60));
+    _ = h.ui.button("GO");
+    h.ui.endPanel();
+    h.endFrame();
+
+    // Release far away from the widget.
+    h.frame(120, 60, .{ .x = 110, .y = 55, .down = false, .prev_down = true });
+    h.ui.beginPanel("P", .init(0, 0, 120, 60));
+    try testing.expect(!h.ui.button("GO"));
+    h.ui.endPanel();
+    h.endFrame();
+}
+
+test "checkbox toggles on click and header collapses" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 160, 80);
+    defer h.deinit(gpa);
+
+    var flag = false;
+    var open = true;
+
+    // Find the first row position the same way the widgets will.
+    var probe = Ui{};
+    probe.beginFrame(Canvas.init(h.pixels, 160, 80), .{});
+    probe.beginPanel("P", .init(0, 0, 160, 80));
+    const row = probe.nextRow(probe.theme.rowHeight());
+    probe.endPanel();
+
+    const press = Input{ .x = row.x + 2, .y = row.y + 2, .down = true, .prev_down = false };
+    const release = Input{ .x = row.x + 2, .y = row.y + 2, .down = false, .prev_down = true };
+
+    h.frame(160, 80, press);
+    h.ui.beginPanel("P", .init(0, 0, 160, 80));
+    _ = h.ui.checkbox("SHADOWS", &flag);
+    h.ui.endPanel();
+    h.endFrame();
+    try testing.expect(!flag);
+
+    h.frame(160, 80, release);
+    h.ui.beginPanel("P", .init(0, 0, 160, 80));
+    try testing.expect(h.ui.checkbox("SHADOWS", &flag));
+    h.ui.endPanel();
+    h.endFrame();
+    try testing.expect(flag);
+
+    // Same interaction on a header flips its open flag.
+    h.frame(160, 80, press);
+    h.ui.beginPanel("P", .init(0, 0, 160, 80));
+    _ = h.ui.header("ZONES", &open);
+    h.ui.endPanel();
+    h.endFrame();
+    h.frame(160, 80, release);
+    h.ui.beginPanel("P", .init(0, 0, 160, 80));
+    _ = h.ui.header("ZONES", &open);
+    h.ui.endPanel();
+    h.endFrame();
+    try testing.expect(!open);
+}
+
+test "widgets with the same label get different ids" {
+    var ui = Ui{};
+    const a = ui.id("SAME");
+    const b = ui.id("SAME");
+    try testing.expect(a != b);
+    try testing.expect(a != 0 and b != 0);
+}
+
+test "bar clamps out of range fractions" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 120, 60);
+    defer h.deinit(gpa);
+
+    h.frame(120, 60, .{});
+    h.ui.beginPanel("P", .init(0, 0, 120, 60));
+    h.ui.bar("OVER", 5.0, "{d}", .{5});
+    h.ui.bar("UNDER", -3.0, "{d}", .{-3});
+    h.ui.endPanel();
+    // Painting happened and nothing escaped the panel or crashed.
+    try testing.expect(h.painted() > 0);
+}
+
+test "plot handles empty, single and full sample sets" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 200, 100);
+    defer h.deinit(gpa);
+
+    var hist: History(8) = .{};
+    h.frame(200, 100, .{});
+    h.ui.beginPanel("P", .init(0, 0, 200, 100));
+    h.ui.plot("MS", hist.slice(), 16.7, 20); // empty
+    hist.push(4);
+    h.ui.plot("MS", hist.slice(), 16.7, 20); // single
+    for (0..20) |i| hist.push(@floatFromInt(i));
+    h.ui.plot("MS", hist.slice(), 16.7, 20); // wrapped
+    h.ui.endPanel();
+}
+
+test "history keeps chronological order and wraps" {
+    var hist: History(4) = .{};
+    try testing.expectEqual(@as(usize, 0), hist.slice().len);
+
+    hist.push(1);
+    hist.push(2);
+    try testing.expectEqualSlices(f32, &.{ 1, 2 }, hist.slice());
+    try testing.expectEqual(@as(f32, 2), hist.latest());
+
+    hist.push(3);
+    hist.push(4);
+    hist.push(5); // evicts 1
+    try testing.expectEqualSlices(f32, &.{ 2, 3, 4, 5 }, hist.slice());
+    try testing.expectEqual(@as(f32, 5), hist.latest());
+    try testing.expectEqual(@as(f32, 3.5), hist.mean());
+}
+
+test "overlong formatted labels are truncated, not dropped" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 64, 32);
+    defer h.deinit(gpa);
+
+    h.frame(64, 32, .{});
+    h.ui.beginPanel("P", .init(0, 0, 64, 32));
+    // 600 characters into a 512-byte buffer.
+    h.ui.label("{s}", .{"X" ** 600});
+    h.ui.endPanel();
+    try testing.expect(h.painted() > 0);
+}
