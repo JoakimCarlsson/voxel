@@ -1,15 +1,18 @@
-//! Connected-component labelling over a voxel grid, and the anchoring test that
-//! decides what falls.
+//! Connected-component labelling over a voxel grid.
 //!
-//! This is the collapse pass. After a destructive edit, label the components of
-//! the affected body: components still touching an anchor stay where they are,
-//! components that lost their connection become dynamic bodies. That alone is
-//! most of the feel of a destruction engine; the stress model is what turns
-//! "stands until disconnected" into "sags, groans, then goes".
+//! `label` partitions a grid's solid voxels into components and marks each one
+//! anchored or not, according to a caller-supplied predicate. `World.collapse`
+//! uses the result to decide what stays put and what becomes a falling body.
 //!
-//! Connectivity is 6-connected. 26-connectivity would keep structures joined
-//! through voxels that only touch at a corner, which reads as wrong: a wall
-//! hanging off a single diagonal contact should fall.
+//! Connectivity is 6-connected: voxels sharing a face are connected, voxels
+//! meeting only at an edge or corner are not.
+//!
+//! Every solid voxel appears in exactly one component. Component order and the
+//! order of voxels within a component are unspecified.
+//!
+//! Cost is proportional to the grid's solid voxel count, and the returned
+//! labelling holds one `IVec3` per solid voxel, so labelling a large body is not
+//! cheap. Callers label only bodies that changed.
 const std = @import("std");
 const math = @import("../math.zig");
 const Chunk = @import("Chunk.zig");
@@ -73,8 +76,8 @@ pub const Labeling = struct {
     }
 };
 
-/// Per-chunk visited bitset, mirroring the grid's own occupancy layout so the
-/// flood fill stays in the same access pattern as the data it walks.
+/// Visited set for the flood fill: one bitset per chunk, in the same layout as
+/// `Chunk.rows`, allocated lazily as the fill reaches each chunk.
 const Visited = struct {
     map: std.AutoHashMapUnmanaged(IVec3, *[Chunk.row_count]Chunk.Row) = .empty,
     gpa: std.mem.Allocator,
@@ -114,11 +117,21 @@ const Visited = struct {
     }
 };
 
-/// Label the components of `grid`.
+/// Partition `grid` into connected components.
 ///
-/// `anchor` is anything with a method `isAnchor(IVec3) bool`, checked at
-/// comptime. Passing the predicate as a duck-typed value rather than a function
-/// pointer lets the check inline into the flood fill.
+///   gpa:    allocator for the returned labelling and the fill's scratch state
+///   grid:   grid to label; not modified
+///   anchor: any value with a method `isAnchor(IVec3) bool`, resolved at
+///           comptime so the test inlines into the fill. See `NoAnchor` and
+///           `BelowHeight`.
+///
+/// Returns a `Labeling` the caller owns and must `deinit`. An empty grid yields
+/// zero components.
+///
+/// Errors: `error.OutOfMemory`; nothing is leaked on failure.
+///
+/// Complexity: O(solid voxels). Memory: one `IVec3` per solid voxel, plus one
+/// bitset per touched chunk.
 pub fn label(gpa: std.mem.Allocator, grid: *const Grid, anchor: anytype) !Labeling {
     const zone = profile.begin(.label);
     defer zone.end();
@@ -162,17 +175,18 @@ pub fn label(gpa: std.mem.Allocator, grid: *const Grid, anchor: anytype) !Labeli
     return out;
 }
 
-/// Anchors nothing: every component is free to fall. Useful for debris, which
-/// is already dynamic and has nothing to hold on to.
+/// Anchor predicate that anchors nothing, so every component is unanchored.
+/// Use for bodies that are already dynamic.
 pub const NoAnchor = struct {
     pub fn isAnchor(_: NoAnchor, _: IVec3) bool {
         return false;
     }
 };
 
-/// Anchors any voxel at or below a given lattice height. The demo room is
-/// anchored to its own base this way; a real scene would anchor to whatever the
-/// level marks as foundation.
+/// Anchor predicate that anchors any voxel at or below lattice height `y`.
+///
+/// Matches `Body.anchor_below`. A component containing at least one such voxel
+/// counts as held up.
 pub const BelowHeight = struct {
     y: i32,
 

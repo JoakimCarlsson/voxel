@@ -1,8 +1,14 @@
-//! Destructive edits.
+//! Destructive and constructive voxel edits on a `Body`.
 //!
-//! Carving never allocates: it only clears voxels, and `Grid.clear` returns
-//! chunks to the pool rather than taking from it. That is what keeps
-//! destruction usable inside the frame loop.
+//! Carving only clears voxels, so it never allocates and is safe inside the
+//! frame loop. Filling may allocate chunks and is intended for scene setup.
+//!
+//! Every function here sets `Body.dirty` when it changes anything. The caller
+//! must still run `Body.refresh` (or `World.step`, which does it) before the
+//! derived data is read.
+//!
+//! These functions edit voxels only. They do not relabel components, so a carve
+//! that severs a structure has no effect until the collapse pass runs.
 const std = @import("std");
 const config = @import("../config.zig");
 const math = @import("../math.zig");
@@ -22,8 +28,16 @@ pub const Result = struct {
 
 /// Remove every voxel whose centre lies inside a world-space sphere.
 ///
-/// The sphere stays a sphere under the body transform, so this works in local
-/// space and never has to transform per voxel.
+///   body:         body to carve; may be static or dynamic
+///   center_world: sphere centre in world metres
+///   radius:       sphere radius in metres; <= 0 is a no-op
+///
+/// Returns the number of voxels removed. Sets `body.dirty` if that is non-zero.
+///
+/// Works in the body's local space, so a rotated body is handled without
+/// transforming each voxel. Never allocates.
+///
+/// Complexity: O(voxels in the sphere's bounding box).
 pub fn carveSphere(body: *Body, center_world: Vec3, radius: f32) Result {
     if (radius <= 0) return .{};
     const center = body.worldToLocal(center_world);
@@ -49,7 +63,17 @@ pub fn carveSphere(body: *Body, center_world: Vec3, radius: f32) Result {
     return out;
 }
 
-/// Fill an inclusive voxel box. Used to build scenes, not during simulation.
+/// Fill an inclusive box of voxel coordinates with one material.
+///
+///   lo, hi: inclusive corners in voxel coordinates; `hi` must be >= `lo` per
+///           axis or nothing is written
+///   mat:    material index; air clears instead of filling
+///
+/// Returns the number of voxels whose occupancy changed. Sets `body.dirty` if
+/// that is non-zero.
+///
+/// Allocates chunks as needed. Errors: `error.OutOfMemory`, possibly after a
+/// partial fill.
 pub fn fillBox(gpa: std.mem.Allocator, body: *Body, lo: IVec3, hi: IVec3, mat: u8) !u32 {
     var added: u32 = 0;
     var z = lo.z;
@@ -66,8 +90,16 @@ pub fn fillBox(gpa: std.mem.Allocator, body: *Body, lo: IVec3, hi: IVec3, mat: u
     return added;
 }
 
-/// Hollow box: fills the box then clears its interior, leaving walls one voxel
-/// thick. This is how the demo room is built.
+/// Fill a box, then clear its interior, leaving a shell.
+///
+///   lo, hi:    inclusive corners in voxel coordinates
+///   thickness: wall thickness in voxels; a box smaller than twice this is left
+///              solid
+///   mat:       material index
+///
+/// Returns the net number of voxels added.
+///
+/// Errors: `error.OutOfMemory`.
 pub fn fillBoxShell(
     gpa: std.mem.Allocator,
     body: *Body,

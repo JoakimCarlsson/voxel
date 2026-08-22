@@ -1,5 +1,17 @@
-//! Minimal vector/quaternion math. Deliberately small: this engine needs
-//! positions, orientations and inertia, and nothing else.
+//! Vector, quaternion and matrix types.
+//!
+//! Only what the engine needs: positions, directions, orientations and inertia
+//! tensors. Single precision throughout.
+//!
+//! Conventions: right-handed, +Y up, angles in radians. `Quat` is expected to be
+//! unit length, and the operations that can denormalise it renormalise as they
+//! go. `Mat3` is row-major.
+//!
+//! `Vec3` and `IVec3` are `extern struct` so their layout is guaranteed, which
+//! matters where they are written to files or handed to a GPU.
+//!
+//! Degenerate inputs return a defined result rather than a NaN: normalising a
+//! zero vector gives zero, and inverting a singular matrix gives null.
 const std = @import("std");
 
 pub const Vec3 = extern struct {

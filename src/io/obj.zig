@@ -1,9 +1,14 @@
 //! Wavefront OBJ export.
 //!
-//! There is no renderer yet, so this is how the greedy mesher's output gets
-//! looked at: dump the world and open it in anything. It is also the debug view
-//! the spec calls for -- rasterized greedy meshes, no lighting -- just written
-//! to disk instead of to a swapchain.
+//! Meshes every body with `mesh/greedy.zig` and writes the result as world-space
+//! geometry: one `o` group per body, named by handle index and kind, and one
+//! four-vertex face per quad.
+//!
+//! Vertices are not shared between faces, so the output has four vertices per
+//! quad and no vertex normals, materials or texture coordinates. Body transforms
+//! are baked in, so the file is a snapshot and cannot be re-posed.
+//!
+//! Empty bodies are skipped entirely.
 const std = @import("std");
 const greedy = @import("../mesh/greedy.zig");
 const material = @import("../voxel/material.zig");
@@ -23,6 +28,12 @@ pub const Stats = struct {
 };
 
 /// Mesh every body in the world and serialize it as OBJ into `out`.
+/// Serialize the world as OBJ into `out`, appending to whatever is there.
+///
+/// Returns counts including the quad and face totals, whose ratio is the greedy
+/// mesher's merge factor.
+///
+/// Errors: `error.OutOfMemory`.
 pub fn writeWorld(gpa: std.mem.Allocator, world: *World, out: *std.ArrayList(u8)) !Stats {
     var stats: Stats = .{};
     var mesh: greedy.Mesh = .{};
@@ -62,10 +73,10 @@ pub fn writeWorld(gpa: std.mem.Allocator, world: *World, out: *std.ArrayList(u8)
     return stats;
 }
 
-/// Convenience wrapper that writes straight to a file.
+/// Serialize the world and write it to `path`, relative to the current
+/// directory, replacing any existing file.
 ///
-/// File I/O in Zig 0.16 goes through the `std.Io` interface rather than a
-/// global, so the caller passes one in the same way it passes an allocator.
+/// Errors: `error.OutOfMemory`, plus any file creation or write error.
 pub fn writeWorldToFile(
     gpa: std.mem.Allocator,
     io: std.Io,

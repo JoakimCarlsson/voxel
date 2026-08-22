@@ -1,34 +1,45 @@
 //! Benchmark harness.
 //!
-//! Runs fixed, deterministic scenes and reports the profiler's zones, counters
-//! and derived ratios. Built with the fine-grained counters compiled in, so
-//! `dda_steps`, `chunk_lookups` and friends are always available here without
-//! anyone having to remember a flag.
+//! Runs each scene in `scenes` for a fixed frame count and prints the profiler's
+//! zones, counters and derived ratios. Built by `zig build bench`, which pins
+//! ReleaseFast and enables the fine-grained counters, so the ray-level metrics
+//! are always present here.
 //!
-//! The point is that a regression or a hotspot should be diagnosable from the
-//! output alone. Read the `derived` block first: it answers *why* a number is
-//! large. Only then look at zone totals.
+//! Read the `derived` block first: those ratios say why a cost is what it is.
+//! Zone totals say only where the time went.
 //!
-//!   zig build bench                       all scenes, human readable
-//!   zig build bench -- --json             one JSON object per scene, diffable
-//!   zig build bench -- --scene pile       just one scene
-//!   zig build bench -- --frames 600       longer run
-//!   zig build bench -- --no-render        simulation cost only
+//! Scenes are fully deterministic -- fixed setup, no RNG, fixed camera -- so a
+//! difference between two runs of the same binary is measurement noise, and a
+//! difference between builds is a real change.
+//!
+//! Arguments:
+//!
+//!   --json           one JSON object per scene per line, for diffing
+//!   --scene NAME     run one scene
+//!   --frames N       frames per scene (default 180)
+//!   --width N        render width; height follows at 16:9
+//!   --threads N      render bands; 0 uses one per logical CPU
+//!   --no-render      simulate only, skipping the renderer
+//!   --no-shadows     render without shadow rays
 const std = @import("std");
 const v = @import("voxel");
 
 const Vec3 = v.math.Vec3;
 const IVec3 = v.math.IVec3;
 
-/// A scene is a deterministic setup plus a camera. No RNG anywhere, so two runs
-/// of the same binary produce the same numbers and a diff means something.
+/// One benchmark case: a world to build, a camera to view it from, and a
+/// description of what it is meant to stress.
 const Scene = struct {
+    /// Identifier, matched by `--scene`.
     name: []const u8,
-    /// What this scene is meant to stress, so the output explains itself.
+    /// What this case exercises, printed with the results.
     stresses: []const u8,
+    /// Builds the world. Must be deterministic.
     setup: *const fn (*v.World) anyerror!void,
     cam: v.raymarch.Camera,
-    /// Frames simulated before measurement starts, to reach a steady state.
+    /// Frames simulated before measurement begins, so start-up transients such
+    /// as the first collapse or bodies still falling do not colour the
+    /// steady-state figures.
     warmup: usize = 0,
 };
 
@@ -118,8 +129,8 @@ fn setupRoomCut(world: *v.World) !void {
     }
 }
 
-/// A tall column sliced at regular heights, so the collapse pass has to produce
-/// a stack of independent fragments in one frame.
+/// A tall column cut at regular heights, so one frame's collapse produces a
+/// stack of independent fragments.
 fn setupTower(world: *v.World) !void {
     const id = try world.addBody(.static);
     const body = world.get(id).?;
@@ -138,8 +149,10 @@ fn setupTower(world: *v.World) !void {
     }
 }
 
-/// Loose blocks dropped above the floor. This is the case that kills naive
-/// destruction engines: everything resting on everything, nothing sleeping.
+/// 72 loose blocks above a static floor, in two layers.
+///
+/// Stresses the parts that scale with body count: pair broadphase, contact
+/// count, and whether bodies resting on other bodies ever sleep.
 fn setupPile(world: *v.World) !void {
     const floor = try world.addBody(.static);
     {

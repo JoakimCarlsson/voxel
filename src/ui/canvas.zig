@@ -1,11 +1,24 @@
-//! 2D drawing primitives over a software framebuffer.
+//! 2D drawing primitives over a pixel buffer.
 //!
-//! Everything the debug UI draws goes through here: rectangles, outlines,
-//! lines, alpha blending and a clip rectangle. Kept separate from the UI layer
-//! so the renderer, the UI and anything else that wants to scribble on a frame
-//! share one implementation with one set of bounds checks.
+//! A `Canvas` borrows a pixel slice; it does not own or allocate. Pixels are
+//! `0x00RRGGBB`, row-major from the top.
+//!
+//! Every drawing call is clipped twice: to the canvas bounds and to the current
+//! clip rectangle. Drawing wholly or partly outside is legal and simply produces
+//! nothing, so callers never need to bounds-check coordinates.
+//!
+//! Clip rectangles nest by save and restore:
+//!
+//!     const prev = canvas.pushClip(rect);
+//!     defer canvas.popClip(prev);
+//!
+//! Coordinates are signed pixels, so a rectangle may start off-canvas.
+//!
+//! Thread safety: none.
 const std = @import("std");
 
+/// An axis-aligned rectangle in pixels. Covers `[x, x + w)` by `[y, y + h)`, so
+/// the right and bottom edges are exclusive.
 pub const Rect = struct {
     x: i32,
     y: i32,
@@ -43,13 +56,18 @@ pub const Rect = struct {
     }
 };
 
-/// 0x00RRGGBB, matching the framebuffer and the Windows DIB layout.
+/// A colour as `0x00RRGGBB`. The top byte is unused.
 pub const Color = u32;
 
+/// Pack 8-bit components into a `Color`.
 pub fn rgb(r: u8, g: u8, b: u8) Color {
     return (@as(Color, r) << 16) | (@as(Color, g) << 8) | @as(Color, b);
 }
 
+/// Linearly interpolate two colours per channel.
+///
+/// `t` is clamped to `[0, 1]`; 0 gives `a` and 1 gives `b` exactly. Interpolates
+/// in whatever space the values are in, with no gamma correction.
 pub fn lerpColor(a: Color, b: Color, t: f32) Color {
     const k = std.math.clamp(t, 0, 1);
     const ar: f32 = @floatFromInt((a >> 16) & 0xff);
@@ -66,13 +84,16 @@ pub fn lerpColor(a: Color, b: Color, t: f32) Color {
 }
 
 pub const Canvas = struct {
+    /// Borrowed pixel buffer, `width * height` entries.
     pixels: []Color,
     width: i32,
     height: i32,
-    /// Nothing is drawn outside this. Panels set it so their contents cannot
-    /// spill, which is also what makes scrolling possible later.
+    /// Current clip rectangle. Nothing is drawn outside it. Manage with
+    /// `pushClip` and `popClip` rather than assigning directly.
     clip: Rect,
 
+    /// Wrap a pixel buffer. `pixels.len` must be at least `width * height`.
+    /// The clip starts as the full canvas.
     pub fn init(pixels: []Color, width: u32, height: u32) Canvas {
         return .{
             .pixels = pixels,
@@ -82,33 +103,38 @@ pub const Canvas = struct {
         };
     }
 
+    /// The whole canvas as a rectangle.
     pub fn bounds(self: Canvas) Rect {
         return .init(0, 0, self.width, self.height);
     }
 
-    /// Narrow the clip to the intersection, returning the previous one so the
-    /// caller can restore it.
+    /// Intersect the clip with `r` and return the previous clip, to be handed
+    /// back to `popClip`. Clips only ever narrow.
     pub fn pushClip(self: *Canvas, r: Rect) Rect {
         const prev = self.clip;
         self.clip = self.clip.intersect(r);
         return prev;
     }
 
+    /// Restore a clip returned by `pushClip`.
     pub fn popClip(self: *Canvas, prev: Rect) void {
         self.clip = prev;
     }
 
+    /// Write one pixel, if it is inside both the clip and the canvas.
     pub inline fn set(self: *Canvas, x: i32, y: i32, color: Color) void {
         if (!self.clip.contains(x, y)) return;
         if (x < 0 or y < 0 or x >= self.width or y >= self.height) return;
         self.pixels[@intCast(y * self.width + x)] = color;
     }
 
+    /// Read one pixel. Returns 0 outside the canvas. Ignores the clip.
     pub fn get(self: Canvas, x: i32, y: i32) Color {
         if (x < 0 or y < 0 or x >= self.width or y >= self.height) return 0;
         return self.pixels[@intCast(y * self.width + x)];
     }
 
+    /// Fill a rectangle with an opaque colour. Row-at-a-time.
     pub fn fill(self: *Canvas, r: Rect, color: Color) void {
         const c = r.intersect(self.clip).intersect(self.bounds());
         if (c.isEmpty()) return;
@@ -119,8 +145,10 @@ pub const Canvas = struct {
         }
     }
 
-    /// Blend a colour over the existing contents. `alpha` is 0..1.
-    /// Panels use this so the scene stays visible behind the UI.
+    /// Blend a colour over a rectangle.
+    ///
+    /// `alpha` is clamped to `[0, 1]`; 1 is an opaque fill and 0 is a no-op.
+    /// Per-pixel, so it is slower than `fill`.
     pub fn blend(self: *Canvas, r: Rect, color: Color, alpha: f32) void {
         const a = std.math.clamp(alpha, 0, 1);
         if (a >= 1.0) return self.fill(r, color);
@@ -139,6 +167,7 @@ pub const Canvas = struct {
         }
     }
 
+    /// Draw a one-pixel border inside the edges of a rectangle.
     pub fn outline(self: *Canvas, r: Rect, color: Color) void {
         if (r.isEmpty()) return;
         self.fill(.init(r.x, r.y, r.w, 1), color);
@@ -147,15 +176,19 @@ pub const Canvas = struct {
         self.fill(.init(r.right() - 1, r.y, 1, r.h), color);
     }
 
+    /// Horizontal line of width `w` starting at (x, y).
     pub fn hline(self: *Canvas, x: i32, y: i32, w: i32, color: Color) void {
         self.fill(.init(x, y, w, 1), color);
     }
 
+    /// Vertical line of height `h` starting at (x, y).
     pub fn vline(self: *Canvas, x: i32, y: i32, h: i32, color: Color) void {
         self.fill(.init(x, y, 1, h), color);
     }
 
-    /// Bresenham, for plot lines.
+    /// One-pixel line between two points, inclusive of both ends.
+    ///
+    /// Bresenham, so it is aliased. A zero-length line draws a single pixel.
     pub fn line(self: *Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) void {
         var x = x0;
         var y = y0;

@@ -1,17 +1,48 @@
-//! Immediate-mode debug UI, in the spirit of Dear ImGui.
+//! Immediate-mode widgets, drawn through `Canvas`.
 //!
-//! No widget tree, no retained objects: every frame declares the whole UI by
-//! calling functions, and the only state that survives a frame is which widget
-//! is hovered and which is being pressed. Widget-owned values (a checkbox flag,
-//! whether a section is collapsed) live in the caller's own variables and are
-//! passed by pointer, so there is no hidden store to keep in sync.
+//! There is no widget tree and no retained widget objects. Each frame declares
+//! the entire UI by calling functions in order; widget-owned values live in the
+//! caller's variables and are passed by pointer.
 //!
-//! That style matters more for a debug tool than for an application UI: adding
-//! a readout or a toggle is one line at the call site, so instrumenting a new
-//! subsystem never involves plumbing.
+//! # Frame structure
 //!
-//! Rendering goes through `Canvas`, so this works on the software framebuffer
-//! the raymarcher already produces, with no GPU involvement.
+//!     ui.beginFrame(canvas, input);
+//!     ui.beginPanel("TITLE", rect);
+//!     ui.label("{d} FPS", .{fps});
+//!     if (ui.button("RESET")) reset();
+//!     _ = ui.checkbox("SHADOWS", &settings.shadows);
+//!     ui.endPanel();
+//!     ui.endFrame();
+//!
+//! `beginFrame` and `endFrame` are both required: `endFrame` releases the
+//! pressed widget, and a click is detected on the release edge, so skipping it
+//! leaves the UI stuck.
+//!
+//! Widgets stack downwards inside the current panel and are clipped to it.
+//! Exactly one panel may be open at a time.
+//!
+//! # Interaction
+//!
+//! The caller polls the pointer and passes both the current and previous button
+//! state in `Input`. A click is reported on release inside the widget that was
+//! pressed, so dragging away cancels it. `hot` is non-zero when the pointer is
+//! over a widget, which a caller can use to stop the pointer also driving a
+//! camera.
+//!
+//! Widget identity is the label plus a per-frame sequence number, so two widgets
+//! with the same label are still distinct, and a widget's identity changes if the
+//! call order changes within a frame.
+//!
+//! # State
+//!
+//! The `Ui` struct must persist across frames: it carries hover and press
+//! tracking. Everything else -- checkbox flags, section open flags, plot history
+//! -- belongs to the caller.
+//!
+//! Text is uppercase-folded by the font. Formatted labels are limited to 512
+//! bytes and truncate rather than fail.
+//!
+//! Thread safety: none.
 const std = @import("std");
 const canvas_mod = @import("canvas.zig");
 const font = @import("font.zig");
@@ -21,22 +52,30 @@ const Color = canvas_mod.Color;
 const Rect = canvas_mod.Rect;
 const rgb = canvas_mod.rgb;
 
+/// Pointer state for one frame.
 pub const Input = struct {
+    /// Pointer position in canvas pixels. Any coordinate outside the canvas, for
+    /// example -1, counts as "not over anything".
     x: i32 = 0,
     y: i32 = 0,
-    /// Primary button state this frame and last frame, so edges can be found
-    /// without the caller tracking them.
+    /// Primary button held this frame.
     down: bool = false,
+    /// Primary button held last frame. The caller keeps this; the UI needs both
+    /// to detect edges.
     prev_down: bool = false,
 
+    /// True on the frame the button goes down.
     pub fn pressed(self: Input) bool {
         return self.down and !self.prev_down;
     }
+    /// True on the frame the button goes up.
     pub fn released(self: Input) bool {
         return !self.down and self.prev_down;
     }
 };
 
+/// Colours and metrics. `scale` multiplies every pixel dimension, including
+/// text, so a caller can size the UI for the display it is on.
 pub const Theme = struct {
     panel_bg: Color = rgb(12, 14, 18),
     panel_alpha: f32 = 0.82,
@@ -57,32 +96,39 @@ pub const Theme = struct {
     row_gap: i32 = 2,
     scale: i32 = 1,
 
+    /// Height of a standard interactive row, including padding.
     pub fn rowHeight(t: Theme) i32 {
         return font.glyph_h * t.scale + t.row_gap * 2;
     }
 };
 
-/// Persisted across frames by the caller. Only hover/press tracking lives here.
+/// UI context. Must live across frames; only hover and press tracking persist.
 pub const Ui = struct {
     canvas: Canvas = undefined,
     input: Input = .{},
     theme: Theme = .{},
 
-    /// Content area of the panel currently being filled.
+    /// Content area of the open panel, excluding its title bar.
     content: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    /// Y coordinate the next widget will occupy.
     cursor_y: i32 = 0,
+    /// Clip rectangle to restore when the panel closes.
     saved_clip: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     in_panel: bool = false,
-    /// Bumped per widget so two widgets with the same label get distinct ids.
+    /// Widget counter within the frame, mixed into widget ids.
     seq: u32 = 0,
 
+    /// Id of the widget under the pointer this frame, or 0.
     hot: u64 = 0,
+    /// Id of the widget being pressed, or 0. Survives across frames until
+    /// release.
     active: u64 = 0,
 
-    /// Scratch for formatted labels. Widgets format into this and draw
-    /// immediately, so nothing needs to be allocated per frame.
+    /// Scratch for formatted text. Widgets format into it and draw immediately,
+    /// so no allocation is involved and the contents do not outlive the call.
     buf: [512]u8 = undefined,
 
+    /// Start a frame against `target`. Clears hover state; `active` persists.
     pub fn beginFrame(self: *Ui, target: Canvas, input: Input) void {
         self.canvas = target;
         self.input = input;
@@ -99,6 +145,7 @@ pub const Ui = struct {
         if (!self.input.down) self.active = 0;
     }
 
+    /// Widget id from a label and the frame's widget counter. Never 0.
     fn id(self: *Ui, name: []const u8) u64 {
         self.seq += 1;
         var h = std.hash.Wyhash.init(self.seq);
@@ -106,6 +153,10 @@ pub const Ui = struct {
         return h.final() | 1; // never 0, which means "nothing"
     }
 
+    /// Format into the shared scratch buffer.
+    ///
+    /// The result is valid until the next call on this `Ui`. Text longer than the
+    /// buffer is truncated with a trailing marker rather than dropped.
     pub fn fmt(self: *Ui, comptime f: []const u8, args: anytype) []const u8 {
         return std.fmt.bufPrint(&self.buf, f, args) catch blk: {
             // A readout that does not fit is truncated rather than dropped:
@@ -118,6 +169,11 @@ pub const Ui = struct {
 
     // -- panels --------------------------------------------------------------
 
+    /// Open a panel occupying `r`, drawing its background, border and title bar.
+    ///
+    /// Subsequent widgets stack downwards inside it and are clipped to it, so a
+    /// panel too short for its contents simply hides the overflow. Asserts no
+    /// panel is already open.
     pub fn beginPanel(self: *Ui, title: []const u8, r: Rect) void {
         std.debug.assert(!self.in_panel);
         self.in_panel = true;
@@ -152,17 +208,19 @@ pub const Ui = struct {
         ));
     }
 
+    /// Close the open panel and restore the previous clip.
     pub fn endPanel(self: *Ui) void {
         self.canvas.popClip(self.saved_clip);
         self.in_panel = false;
     }
 
-    /// Height a panel needs for `rows` rows plus its title, so callers can size
-    /// a panel without hard-coding pixel numbers.
+    /// Height in pixels a panel needs for `rows` standard rows plus its title
+    /// bar. Scales with the theme, so callers need no pixel constants.
     pub fn panelHeight(self: *const Ui, rows: i32) i32 {
         return self.theme.rowHeight() * (rows + 1) + self.theme.padding;
     }
 
+    /// Claim the next `height` pixels of the panel and advance the cursor.
     fn nextRow(self: *Ui, height: i32) Rect {
         const r = Rect.init(self.content.x, self.cursor_y, self.content.w, height);
         self.cursor_y += height + self.theme.row_gap;
@@ -171,14 +229,17 @@ pub const Ui = struct {
 
     // -- widgets -------------------------------------------------------------
 
+    /// Draw a line of formatted text in the normal colour.
     pub fn label(self: *Ui, comptime f: []const u8, args: anytype) void {
         self.labelColored(self.theme.text, f, args);
     }
 
+    /// Draw a line of formatted text in the muted colour.
     pub fn labelDim(self: *Ui, comptime f: []const u8, args: anytype) void {
         self.labelColored(self.theme.text_dim, f, args);
     }
 
+    /// Draw a line of formatted text in a given colour.
     pub fn labelColored(self: *Ui, color: Color, comptime f: []const u8, args: anytype) void {
         const text = self.fmt(f, args);
         const r = self.nextRow(font.glyph_h * self.theme.scale);
@@ -193,18 +254,23 @@ pub const Ui = struct {
         );
     }
 
+    /// Advance the cursor by `rows` standard row heights, drawing nothing.
     pub fn spacing(self: *Ui, rows: i32) void {
         self.cursor_y += rows * self.theme.rowHeight();
     }
 
+    /// Draw a horizontal rule across the panel.
     pub fn separator(self: *Ui) void {
         const r = self.nextRow(self.theme.row_gap + 1);
         self.canvas.hline(r.x, r.y + @divTrunc(self.theme.row_gap, 2), r.w, self.theme.panel_border);
     }
 
-    /// A labelled proportion bar with the value printed on top of it. Colour
-    /// shifts from good to bad as the fraction rises, so a hot zone is visible
-    /// without reading the number.
+    /// Draw a labelled proportion bar with a value printed at its right edge.
+    ///
+    ///   frac: fill fraction, clamped to `[0, 1]`
+    ///
+    /// The fill colour steps from good through warn to bad as `frac` rises, so a
+    /// dominant cost is visible without reading the number.
     pub fn bar(self: *Ui, name: []const u8, frac: f32, comptime f: []const u8, args: anytype) void {
         const t = self.theme;
         const h = font.glyph_h * t.scale + 2;
@@ -236,8 +302,14 @@ pub const Ui = struct {
         );
     }
 
-    /// Sparkline of recent samples, auto-scaled, with the newest on the right.
-    /// `limit` draws a reference line (the frame budget, typically).
+    /// Draw a sparkline of `samples`, oldest on the left.
+    ///
+    ///   limit:  value to draw a reference line at, and a floor for the vertical
+    ///           scale, so small variation does not fill the plot
+    ///   height: plot height in pixels
+    ///
+    /// The vertical axis is scaled to the larger of `limit` and the peak sample.
+    /// Fewer than two samples draws just the label.
     pub fn plot(self: *Ui, name: []const u8, samples: []const f32, limit: f32, height: i32) void {
         const t = self.theme;
         const r = self.nextRow(height);
@@ -289,6 +361,11 @@ pub const Ui = struct {
         self.canvas.outline(r, t.panel_border);
     }
 
+    /// Hover and click state for a widget occupying `r`.
+    ///
+    /// Records hover in `hot` and press in `active`. A click is reported on
+    /// release inside the same widget that was pressed, so dragging away first
+    /// cancels it.
     fn interact(self: *Ui, widget_id: u64, r: Rect) struct { hovered: bool, clicked: bool } {
         const hovered = r.contains(self.input.x, self.input.y);
         if (hovered) self.hot = widget_id;
@@ -300,6 +377,7 @@ pub const Ui = struct {
         return .{ .hovered = hovered, .clicked = clicked };
     }
 
+    /// Draw a button. Returns true on the frame it is clicked.
     pub fn button(self: *Ui, name: []const u8) bool {
         const t = self.theme;
         const r = self.nextRow(t.rowHeight());
@@ -326,7 +404,9 @@ pub const Ui = struct {
         return s.clicked;
     }
 
-    /// Returns true when toggled this frame.
+    /// Draw a checkbox bound to `value`, toggling it when clicked.
+    ///
+    /// Returns true on the frame it was toggled.
     pub fn checkbox(self: *Ui, name: []const u8, value: *bool) bool {
         const t = self.theme;
         const r = self.nextRow(t.rowHeight());
@@ -351,8 +431,12 @@ pub const Ui = struct {
         return s.clicked;
     }
 
-    /// Collapsible section header. Returns true when the section is open, so the
-    /// body can be skipped entirely.
+    /// Draw a collapsible section header bound to `open`, toggling it when
+    /// clicked.
+    ///
+    /// Returns the resulting state, so the section body can be skipped:
+    ///
+    ///     if (ui.header("ZONES", &state.zones_open)) { ... }
     pub fn header(self: *Ui, name: []const u8, open: *bool) bool {
         const t = self.theme;
         const r = self.nextRow(t.rowHeight());
@@ -374,8 +458,10 @@ pub const Ui = struct {
     }
 };
 
-/// Fixed-size ring of recent samples, for `plot`. Small enough to live in a
-/// struct field, so no allocation is involved in graphing a value over time.
+/// A fixed-capacity ring of the last `n` samples, for `plot`.
+///
+/// Inline storage, so graphing a value over time needs no allocation. Costs
+/// twice `n` floats: the ring plus a buffer `slice` unwraps into.
 pub fn History(comptime n: usize) type {
     return struct {
         samples: [n]f32 = @splat(0),
@@ -386,13 +472,17 @@ pub fn History(comptime n: usize) type {
 
         const Self = @This();
 
+        /// Append a sample, evicting the oldest once full.
         pub fn push(self: *Self, value: f32) void {
             self.samples[self.next] = value;
             self.next = (self.next + 1) % n;
             if (self.len < n) self.len += 1;
         }
 
-        /// Oldest-to-newest view of the samples.
+        /// Samples in order, oldest first.
+        ///
+        /// Rewrites an internal buffer, so the returned slice is valid until the
+        /// next call. Takes a mutable pointer for that reason.
         pub fn slice(self: *Self) []const f32 {
             const start = if (self.len < n) 0 else self.next;
             for (0..self.len) |i| {
@@ -401,11 +491,13 @@ pub fn History(comptime n: usize) type {
             return self.ordered[0..self.len];
         }
 
+        /// Most recent sample, or 0 when empty.
         pub fn latest(self: *const Self) f32 {
             if (self.len == 0) return 0;
             return self.samples[(self.next + n - 1) % n];
         }
 
+        /// Mean of the retained samples, or 0 when empty.
         pub fn mean(self: *const Self) f32 {
             if (self.len == 0) return 0;
             var sum: f32 = 0;

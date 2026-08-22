@@ -1,17 +1,23 @@
-//! Minimal PNG writer, for screenshots.
+//! Minimal PNG writer.
 //!
-//! Uses deflate "stored" blocks rather than real compression: the whole point
-//! is to get a frame out of the renderer into a file anyone can open, and an
-//! uncompressed PNG is a handful of lines with no dependency on a compressor.
-//! Screenshots are a few hundred kilobytes, which is irrelevant.
+//! Writes 8-bit truecolour RGB, no alpha, no interlacing. Input is `0x00RRGGBB`
+//! pixels, row-major from the top: the framebuffer format.
+//!
+//! The image data is wrapped in a valid zlib stream built from uncompressed
+//! deflate blocks, so there is no compressor dependency. Output is therefore
+//! roughly three bytes per pixel plus overhead, which is fine for screenshots
+//! and unsuitable for anything shipped.
 const std = @import("std");
 
 const signature = [8]u8{ 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
 
+/// Append a big-endian u32, the byte order PNG uses for lengths and CRCs.
 fn beU32(out: *std.ArrayList(u8), gpa: std.mem.Allocator, value: u32) !void {
     try out.appendSlice(gpa, &@as([4]u8, @bitCast(std.mem.nativeToBig(u32, value))));
 }
 
+/// Append one PNG chunk: length, four-byte type, data, then the CRC32 of the
+/// type and data together.
 fn chunk(out: *std.ArrayList(u8), gpa: std.mem.Allocator, kind: *const [4]u8, data: []const u8) !void {
     try beU32(out, gpa, @intCast(data.len));
     try out.appendSlice(gpa, kind);
@@ -23,7 +29,12 @@ fn chunk(out: *std.ArrayList(u8), gpa: std.mem.Allocator, kind: *const [4]u8, da
     try beU32(out, gpa, crc.final());
 }
 
-/// Wrap raw bytes in a zlib stream made of uncompressed deflate blocks.
+/// Wrap bytes in a zlib stream of uncompressed deflate blocks.
+///
+/// Emits a two-byte zlib header, then stored blocks of at most 65535 bytes each
+/// with the final one flagged, then the Adler-32 checksum of the input.
+///
+/// Caller owns the returned list. Errors: `error.OutOfMemory`.
 fn zlibStored(gpa: std.mem.Allocator, raw: []const u8) !std.ArrayList(u8) {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
@@ -49,7 +60,13 @@ fn zlibStored(gpa: std.mem.Allocator, raw: []const u8) !std.ArrayList(u8) {
     return out;
 }
 
-/// Encode a framebuffer of 0x00RRGGBB pixels as an 8-bit RGB PNG.
+/// Encode pixels as a PNG byte stream.
+///
+///   pixels: at least `width * height` entries, `0x00RRGGBB`, top row first
+///
+/// Caller owns the returned list. Asserts the buffer is large enough.
+///
+/// Errors: `error.OutOfMemory`.
 pub fn encode(
     gpa: std.mem.Allocator,
     pixels: []const u32,
@@ -94,6 +111,10 @@ pub fn encode(
     return out;
 }
 
+/// Encode pixels and write them to `path`, relative to the current directory,
+/// replacing any existing file.
+///
+/// Errors: `error.OutOfMemory`, plus any file creation or write error.
 pub fn writeFile(
     gpa: std.mem.Allocator,
     io: std.Io,

@@ -1,23 +1,34 @@
-//! Binary greedy meshing.
+//! Converts a body's voxels into a list of quads.
 //!
-//! Three steps, all of them bitwise:
+//! Emits one quad per maximal rectangle of coplanar, same-material voxel faces
+//! that are exposed to air. Interior and occluded faces are not emitted.
 //!
-//!   1. for one chunk, one face direction and one slice, build a mask of which
-//!      voxel faces are actually visible -- 32 faces per machine word;
-//!   2. find each maximal horizontal run of set bits with a matching material;
-//!   3. extend that run downwards for as long as the rows below contain it.
+//! # Algorithm
 //!
-//! This is the current state of the art for voxel meshing and it is not close:
-//! published implementations mesh a chunk in 50-200 microseconds, roughly 7x
-//! faster than naive greedy meshing, with up to half the triangles.
+//! Per chunk, per face direction, per slice along that axis:
 //!
-//! Zig is unusually good at expressing it, because `@ctz`, `@popCount` and
-//! sized integers (`Chunk.Row` is `u32` for a 32-voxel chunk, `u64` for a
-//! 64-voxel one) are all first-class rather than intrinsics behind a macro.
+//!   1. build a bitmask of visible faces, one machine word per row;
+//!   2. take the longest run of set bits with a matching material;
+//!   3. extend that run across following rows while they all contain it;
+//!   4. clear the covered bits and repeat.
 //!
-//! Quads do not merge across chunk boundaries. That is the standard trade: it
-//! costs a few percent more triangles and keeps the inner loop reading one
-//! chunk.
+//! Steps 1 and 3 are bitwise over `Chunk.Row`, so a row of 32 faces is handled
+//! in a few instructions.
+//!
+//! # Guarantees
+//!
+//! Every visible face is covered by exactly one quad; quads never overlap and
+//! never cover a face that is hidden or absent. Quads never span chunk
+//! boundaries, so a surface crossing one is split. Face culling *does* consider
+//! neighbouring chunks, so a boundary face between two solid chunks is correctly
+//! omitted.
+//!
+//! Output order is unspecified.
+//!
+//! # Coordinates
+//!
+//! `Quad.origin` is a voxel coordinate; `corners` converts a quad to local-space
+//! metres, wound counter-clockwise seen from outside.
 const std = @import("std");
 const config = @import("../config.zig");
 const math = @import("../math.zig");
@@ -29,15 +40,17 @@ const Vec3 = math.Vec3;
 const IVec3 = math.IVec3;
 const Row = Chunk.Row;
 
-/// A merged rectangle of coplanar voxel faces.
+/// A rectangle of merged, coplanar voxel faces.
 pub const Quad = struct {
-    /// Voxel-space coordinate of the quad's minimum corner.
+    /// Voxel coordinate of the quad's minimum corner.
     origin: IVec3,
-    /// Extent along the face's two in-plane axes, in voxels. Always >= 1.
+    /// Extent along the face's first in-plane axis, in voxels. Always >= 1.
     du: u16,
+    /// Extent along the face's second in-plane axis, in voxels. Always >= 1.
     dv: u16,
-    /// Index into `Body.neighbours`: which of the six faces this is.
+    /// Which of the six faces this is: an index into `Body.neighbours`.
     face: u8,
+    /// Material index shared by every voxel the quad covers.
     mat: u8,
 
     pub fn area(q: Quad) u32 {
@@ -46,9 +59,10 @@ pub const Quad = struct {
 };
 
 pub const Stats = struct {
+    /// Quads emitted.
     quads: u32 = 0,
-    /// Individual voxel faces the quads cover. `faces / quads` is the merge
-    /// ratio, which is the number worth watching.
+    /// Individual voxel faces those quads cover. Divided by `quads` this is the
+    /// merge ratio; 1.0 means no merging happened at all.
     faces: u32 = 0,
 
     pub fn mergeRatio(s: Stats) f32 {
@@ -72,18 +86,21 @@ pub const Mesh = struct {
     }
 };
 
-/// Which axis a face index is perpendicular to: 0 = x, 1 = y, 2 = z.
+/// Axis a face is perpendicular to: 0 for x, 1 for y, 2 for z.
 inline fn faceAxis(face: u8) u8 {
     return face / 2;
 }
 
-/// True for the +axis faces (odd indices in `Body.neighbours`).
+/// Whether a face points along the positive axis direction.
 inline fn facePositive(face: u8) bool {
     return face & 1 == 1;
 }
 
-/// Build a voxel coordinate from a slice index along `axis` plus the two
-/// in-plane coordinates. The in-plane axes are the remaining two, in order.
+/// Build a voxel coordinate from a position along `axis` and the two in-plane
+/// coordinates.
+///
+/// The in-plane axes are the other two, in ascending order: for axis x they are
+/// (y, z), for y they are (x, z), for z they are (x, y).
 inline fn compose(axis: u8, slice: i32, u: i32, v: i32) IVec3 {
     return switch (axis) {
         0 => IVec3.init(slice, u, v),
@@ -93,8 +110,9 @@ inline fn compose(axis: u8, slice: i32, u: i32, v: i32) IVec3 {
     };
 }
 
-/// A run of `w` bits starting at `u0`, without overflowing when the run covers
-/// the whole word.
+/// A mask of `w` consecutive set bits starting at bit `start`.
+///
+/// Handles `w == Chunk.dim`, where a naive shift would overflow.
 inline fn runMask(start: u32, w: u32) Row {
     if (w >= Chunk.dim) return Chunk.row_ones;
     const ones: u64 = (@as(u64, 1) << @intCast(w)) - 1;
@@ -180,7 +198,15 @@ fn meshChunkFace(
     }
 }
 
-/// Mesh a whole body into `out`.
+/// Mesh every chunk of `body` into `out`.
+///
+/// `out` is cleared first and its capacity retained, so repeated calls on the
+/// same mesh do not reallocate in the steady state.
+///
+/// Errors: `error.OutOfMemory`.
+///
+/// Complexity: O(chunks * 6 * dim^3) occupancy tests in the worst case, far less
+/// in practice since empty rows are skipped whole.
 pub fn build(gpa: std.mem.Allocator, body: *const Body, out: *Mesh) !void {
     const zone = profile.begin(.mesh);
     defer zone.end();
@@ -204,8 +230,11 @@ fn recordMeshStats(out: *const Mesh) void {
     profile.count(.mesh_faces, out.stats.faces);
 }
 
-/// The quad's four corners in the body's local metre space, wound
-/// counter-clockwise as seen from outside the surface.
+/// The quad's four corners in the body's local space, in metres.
+///
+/// Wound counter-clockwise as seen from outside the surface, so a renderer can
+/// back-face cull without consulting the normal. Use `Body.localToWorld` to put
+/// them in world space.
 pub fn corners(q: Quad) [4]Vec3 {
     const s = config.voxel_size;
     const axis = faceAxis(q.face);
@@ -257,6 +286,7 @@ pub fn corners(q: Quad) [4]Vec3 {
     return out;
 }
 
+/// Unit outward normal of a quad, in the body's local space.
 pub fn normal(q: Quad) Vec3 {
     return Body.neighbours[q.face].toVec3();
 }

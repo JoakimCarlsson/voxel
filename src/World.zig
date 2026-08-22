@@ -1,22 +1,35 @@
-//! The world: bodies, the frame loop, and the collapse pass that ties
-//! destruction to physics.
+//! Owns the bodies and runs the simulation.
 //!
-//! The frame is a sequence of phases with a hard boundary between them:
+//! `World` holds the body registry, the chunk pool every body draws from, the
+//! frame's contact list and the warm-start cache. Callers edit voxels (directly
+//! or via `carveSphere`), then call `step` once per fixed timestep.
 //!
-//!   1. apply edits        (callers do this before `step`, marking bodies dirty)
-//!   2. collapse           label dirty bodies, split off what came loose
-//!   3. refresh            rebuild mass properties and surface voxels
-//!   4. broadphase/contacts
-//!   5. solve substeps
-//!   6. sleep, and store impulses for next frame's warm start
+//! # Frame order
 //!
-//! Phases exist as separate functions rather than as one interleaved update
-//! because that is the seam parallelism goes in at: within a phase every worker
-//! either reads shared state or writes to thread-private storage, and across
-//! phases there is one barrier. Zig 0.16 moved concurrency into `std.Io`, so
-//! this is single-threaded for now -- but the shape is already the parallel one,
-//! and it is deterministic, which matters more while the collapse rules are
-//! still being tuned.
+//! `step` runs these phases in sequence:
+//!
+//!   1. collapse   relabel every dirty body, split off unsupported components
+//!   2. refresh    rebuild derived data for dirty bodies
+//!   3. contacts   broadphase and narrowphase
+//!   4. solve      substepped contact solve, then sleep bookkeeping
+//!   5. capture    store impulses for the next frame's warm start
+//!
+//! Phases are separate functions with no interleaving, which keeps the frame
+//! deterministic: the same inputs produce the same outputs.
+//!
+//! # Handles
+//!
+//! Collapse creates and destroys bodies inside phase 1, so a `*Body` obtained
+//! before `step` may dangle after it. Hold `Body.Id` across a step and re-resolve
+//! with `get`.
+//!
+//! # Allocation
+//!
+//! `init` reserves every frame-loop budget from `config.budget`. `step` still
+//! returns an error union because collapse allocates when it creates a fragment
+//! or labels a body; the solver and contact generation do not allocate.
+//!
+//! Thread safety: none.
 const std = @import("std");
 const config = @import("config.zig");
 const connectivity = @import("voxel/connectivity.zig");
@@ -33,24 +46,37 @@ const IVec3 = math.IVec3;
 
 const World = @This();
 
+/// What happened during one `step`.
 pub const Stats = struct {
+    /// Frame index this describes.
     frame: u64 = 0,
+    /// Live bodies after the step.
     bodies: u32 = 0,
+    /// Of those, how many are dynamic.
     dynamic: u32 = 0,
+    /// Dynamic bodies still simulating.
     awake: u32 = 0,
+    /// Dynamic bodies asleep.
     asleep: u32 = 0,
+    /// Contacts solved.
     contacts: u32 = 0,
+    /// Contacts discarded for exceeding `config.budget.contacts`.
     contacts_dropped: u32 = 0,
+    /// Contacts that inherited an impulse from the previous frame. A low ratio
+    /// on a settled scene means the contact set is unstable.
     warm_started: u32 = 0,
+    /// Deepest penetration observed during the solve, in metres.
     max_penetration: f32 = 0,
-    /// Bodies that came apart this frame.
+    /// Bodies that came apart, including a static body promoted to dynamic.
     splits: u32 = 0,
+    /// New dynamic bodies created by collapse.
     fragments_created: u32 = 0,
-    /// Fragments refused because the live-fragment budget was full. Reported,
-    /// never silent: a cap that quietly drops work reads as success when it is
-    /// not.
+    /// Components that would have become bodies but were refused because
+    /// `config.budget.fragments` was reached. Their voxels stay attached to the
+    /// parent.
     fragments_dropped: u32 = 0,
-    /// Voxels removed because their fragment was below `min_fragment_voxels`.
+    /// Voxels deleted because their component was smaller than
+    /// `config.min_fragment_voxels`.
     dust_voxels: u32 = 0,
 };
 
@@ -62,10 +88,13 @@ cache: contacts.Cache = .{},
 frame: u64 = 0,
 last: Stats = .{},
 
-/// Bodies whose voxels changed and which therefore need relabelling. Reused
-/// every frame so the collapse phase does not allocate.
+/// Scratch list of dirty body handles, snapshotted at the start of the collapse
+/// phase. Reused every frame so the phase does not allocate.
 dirty: std.ArrayList(Body.Id) = .empty,
 
+/// Create an empty world with every frame-loop budget reserved.
+///
+/// Errors: `error.OutOfMemory`.
 pub fn init(gpa: std.mem.Allocator) !World {
     var w: World = .{
         .gpa = gpa,
@@ -91,15 +120,24 @@ pub fn deinit(self: *World) void {
     self.* = undefined;
 }
 
+/// Create an empty body of the given kind and return its handle.
+///
+/// The body has no voxels; fill it via `edit`, then `refresh` or `step`.
+///
+/// Errors: `error.OutOfMemory`.
 pub fn addBody(self: *World, kind: Body.Kind) !Body.Id {
     const body = Body.init(&self.pool, kind);
     return try self.bodies.add(self.gpa, body);
 }
 
+/// Resolve a handle, or null if the body is gone.
+///
+/// The pointer is valid until the next `step` or `addBody`.
 pub fn get(self: *World, id: Body.Id) ?*Body {
     return self.bodies.get(id);
 }
 
+/// Destroy a body and return its chunks to the pool. No-op for a stale handle.
 pub fn removeBody(self: *World, id: Body.Id) void {
     if (self.bodies.remove(self.gpa, id)) |taken| {
         var b = taken;
@@ -107,6 +145,7 @@ pub fn removeBody(self: *World, id: Body.Id) void {
     }
 }
 
+/// Number of dynamic bodies. O(bodies).
 pub fn dynamicCount(self: *World) u32 {
     var n: u32 = 0;
     var it = self.bodies.iterator();
@@ -118,8 +157,15 @@ pub fn dynamicCount(self: *World) u32 {
 
 // -- destruction -------------------------------------------------------------
 
-/// Carve a sphere out of every body it touches. This is the whole destruction
-/// API for v0.1: a projectile is a sphere carve plus an impulse.
+/// Carve a world-space sphere out of every body it overlaps.
+///
+///   center: sphere centre in world metres
+///   radius: sphere radius in metres
+///
+/// Returns the total voxels removed. Wakes every body it touches and marks it
+/// dirty, so the next `step` relabels it. Never allocates.
+///
+/// Rejects bodies by bounding box first, so carving in empty space is cheap.
 pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
     var removed: u32 = 0;
     defer profile.count(.carved_voxels, removed);
@@ -146,14 +192,23 @@ pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
 
 // -- collapse ----------------------------------------------------------------
 
-/// Relabel one body and split off whatever is no longer held up.
+/// Relabel one body's components and split off those that are unsupported.
 ///
-/// The largest anchored component keeps the original body and its handle, so
-/// anything holding a reference to "the building" still refers to the building.
-/// Everything else becomes a new dynamic body at the same world position, which
-/// costs no voxel rebasing at all: the fragment keeps the parent's voxel
-/// coordinates and orientation, and `recomputeMass` shifts its origin so the
-/// voxels do not move.
+/// Outcomes, in order of precedence:
+///   - no components: the body is destroyed.
+///   - one component, unanchored, static: promoted to dynamic in place.
+///   - one component otherwise: nothing happens.
+///   - several components: the largest anchored one (or simply the largest, if
+///     none is anchored) keeps the body and its handle; each other becomes a
+///     new dynamic body, is deleted as dust, or is refused for budget.
+///
+/// A new fragment inherits the parent's orientation and voxel coordinates, and
+/// its velocity is the parent's velocity at the fragment's centre of mass, so
+/// nothing moves or accelerates at the moment of the split.
+///
+/// Errors: `error.OutOfMemory`.
+///
+/// Complexity: O(solid voxels of the body).
 fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
     const zone = profile.begin(.collapse);
     defer zone.end();
@@ -247,6 +302,7 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
     }
 }
 
+/// Index of the component with the most voxels. Asserts there is at least one.
 fn largest(labeling: *const connectivity.Labeling) usize {
     var best: usize = 0;
     for (labeling.components.items, 0..) |c, i| {
@@ -257,7 +313,13 @@ fn largest(labeling: *const connectivity.Labeling) usize {
 
 // -- frame -------------------------------------------------------------------
 
-/// Advance one fixed timestep.
+/// Advance the world by `config.dt`.
+///
+/// Runs the phases described at the top of this file and returns what happened.
+/// Bodies created by collapse are not relabelled again until the following
+/// frame.
+///
+/// Errors: `error.OutOfMemory` from collapse or refresh.
 pub fn step(self: *World) !Stats {
     const zone = profile.begin(.simulate);
     defer zone.end();

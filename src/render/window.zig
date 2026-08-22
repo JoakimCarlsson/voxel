@@ -1,12 +1,31 @@
-//! A Win32 window with a software framebuffer blitted into it.
+//! A Win32 window that presents a software framebuffer.
 //!
-//! Deliberately dependency-free: no GLFW, no SDL, no Vulkan SDK. The Win32
-//! functions are declared here directly, because that is a few dozen lines and
-//! saves the project from needing anything installed to be watchable.
+//! Windows only. The Win32 entry points are declared here directly, so the
+//! project needs no windowing library and no SDK install.
 //!
-//! The framebuffer is rendered at a fixed internal resolution and stretched to
-//! the window, which keeps the CPU cost of raymarching independent of how big
-//! the window is.
+//! # Presenting
+//!
+//! Two paths:
+//!
+//!   `present` blits the framebuffer stretched to the client area. Simple, and
+//!   anything drawn into the framebuffer is magnified with it.
+//!
+//!   `beginComposite` upscales the framebuffer into a client-resolution buffer
+//!   and returns it for drawing, then `presentComposite` blits that. Overlays
+//!   drawn into it stay at native pixel size regardless of render resolution.
+//!
+//! The framebuffer resolution is independent of the window: `setFramebufferSize`
+//! points the blit at a new one after the caller reallocates.
+//!
+//! # Input
+//!
+//! Polled, not event-driven: `isDown` reads current key state, `mousePos` and
+//! `mouseDelta` read the cursor. `pump` must be called once per frame to service
+//! the message queue, and returns false when the window wants to close.
+//!
+//! There is one window per process; the close flag is file-scope state.
+//!
+//! Thread safety: none. Call from the thread that created the window.
 const std = @import("std");
 const builtin = @import("builtin");
 const profile = @import("../core/profile.zig");
@@ -136,7 +155,7 @@ const BI_RGB: DWORD = 0;
 const IDC_ARROW: usize = 32512;
 const CW_USEDEFAULT: i32 = @bitCast(@as(u32, 0x80000000));
 
-/// Virtual key codes, only the ones this uses.
+/// Windows virtual key codes for the keys this engine reads.
 pub const Key = struct {
     pub const escape: i32 = 0x1B;
     pub const space: i32 = 0x20;
@@ -159,9 +178,8 @@ pub const Key = struct {
     pub const f1: i32 = 0x70;
 };
 
-/// Set by the window procedure. There is exactly one window, so a file-scope
-/// flag is simpler and clearer than stuffing a pointer into the window's extra
-/// bytes.
+/// Set by the window procedure when the window is closing, read by `pump`.
+/// File-scope because there is one window per process.
 var quit_requested: bool = false;
 
 fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.winapi) LRESULT {
@@ -175,8 +193,9 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
     }
 }
 
-/// Upper bound on the composite buffer, so a maximised window on a very large
-/// display cannot allocate without limit.
+/// Upper bound on composite buffer pixels. A client area larger than this is
+/// halved until it fits, so a very large display cannot force an unbounded
+/// allocation.
 const max_composite_pixels = 3840 * 2160;
 
 pub const Window = struct {
@@ -198,6 +217,15 @@ pub const Window = struct {
 
     pub const Error = error{ RegisterClassFailed, CreateWindowFailed, NoDeviceContext };
 
+    /// Create and show a window.
+    ///
+    ///   gpa:                 owns the composite buffer; freed by `close`
+    ///   title:               window title
+    ///   window_w, window_h:  initial outer size in pixels
+    ///   fb_width, fb_height: framebuffer size the blit expects
+    ///
+    /// Errors: the window class could not be registered, the window could not be
+    /// created, or no device context was available.
     pub fn open(
         gpa: std.mem.Allocator,
         title: [*:0]const u8,
@@ -268,6 +296,7 @@ pub const Window = struct {
         };
     }
 
+    /// Destroy the window and free the composite buffer.
     pub fn close(self: *Window) void {
         self.gpa.free(self.composite);
         _ = ReleaseDC(self.hwnd, self.hdc);
@@ -275,7 +304,9 @@ pub const Window = struct {
         self.* = undefined;
     }
 
-    /// Drain the message queue. Returns false once the window wants to close.
+    /// Service the message queue. Returns false once the window should close.
+    ///
+    /// Must be called once per frame; without it the window stops responding.
     pub fn pump(self: *Window) bool {
         _ = self;
         var msg: MSG = undefined;
@@ -287,12 +318,17 @@ pub const Window = struct {
         return !quit_requested;
     }
 
+    /// Whether a virtual key is currently held. See `Key`.
     pub fn isDown(_: *const Window, key: i32) bool {
         // High bit set means currently held.
         return (GetAsyncKeyState(key) & @as(i16, @bitCast(@as(u16, 0x8000)))) != 0;
     }
 
-    /// Mouse movement since the last call, in pixels.
+    /// Cursor movement in screen pixels since the previous call.
+    ///
+    /// Returns zero on the first call, since there is no previous position, and
+    /// zero if the cursor position is unavailable. Call at most once per frame:
+    /// each call consumes the delta.
     pub fn mouseDelta(self: *Window) struct { dx: f32, dy: f32 } {
         var p: POINT = .{};
         if (GetCursorPos(&p) == 0) return .{ .dx = 0, .dy = 0 };
@@ -328,6 +364,7 @@ pub const Window = struct {
         };
     }
 
+    /// Replace the window title.
     pub fn setTitle(self: *Window, title: [*:0]const u8) void {
         _ = SetWindowTextA(self.hwnd, title);
     }
@@ -343,6 +380,8 @@ pub const Window = struct {
 
     pub const Size = struct { w: u32, h: u32 };
 
+    /// Client area size in pixels, or null when the window has none, which is
+    /// the case while minimised.
     pub fn clientSize(self: *const Window) ?Size {
         var rect: RECT = .{};
         if (GetClientRect(self.hwnd, &rect) == 0) return null;

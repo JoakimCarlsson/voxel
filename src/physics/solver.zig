@@ -1,16 +1,31 @@
-//! Rigid body solver: substepping with soft constraints ("TGS Soft").
+//! Rigid body contact solver.
 //!
-//! Substeps rather than solver iterations. Catto's Solver2D study found this
-//! family best overall, and it is what Box2D v3 ships and what Gustafsson moved
-//! to for his newer voxel engine. The reason it matters here specifically: a
-//! destruction engine ends up with high mass ratios (a slab resting on gravel)
-//! and deep piles, which are exactly the cases where iterating a single step
-//! goes soft and sinks.
+//! Resolves a frame's contacts by applying impulses to body velocities, then
+//! integrating transforms. Gravity is applied here, not by the caller.
 //!
-//! Each substep: integrate velocity, solve every contact once against the
-//! *current* transforms, integrate position. A final relax pass solves once
-//! more with the bias disabled, which removes the energy the bias injected --
-//! without it, piles jitter and creep.
+//! Algorithm: substepped sequential impulses. One frame of `dt` is divided into
+//! `config.substeps` substeps; each substep integrates velocity, warm starts
+//! every contact from its accumulated impulse, solves every contact once
+//! against the transforms as they are at that instant, then integrates position.
+//! Normal constraints are compliant, parameterised by `config.contact_hertz`
+//! and `config.contact_damping`. Friction is Coulomb, clamped to
+//! `config.friction` times the normal impulse. After the substeps, one relax
+//! pass re-solves with the positional bias disabled.
+//!
+//! Units: metres, seconds, kilograms. Impulses are N.s.
+//!
+//! Preconditions:
+//!   - `contacts.generate` has run for this frame, against these bodies.
+//!   - Every body's mass properties are current (`Body.refresh`).
+//!
+//! Mutates: `Body.vel`, `Body.omega`, `Body.pos`, `Body.rot`, `Body.asleep`,
+//! `Body.sleep_timer`, and the accumulated impulses in the contact list.
+//! Static bodies are never moved.
+//!
+//! Allocation: none. Errors: none.
+//!
+//! Thread safety: single-threaded. Contacts touching a shared body are solved
+//! in sequence, and the solve order determines the result.
 const std = @import("std");
 const config = @import("../config.zig");
 const contacts = @import("contacts.zig");
@@ -20,21 +35,40 @@ const Body = @import("../voxel/Body.zig");
 
 const Vec3 = math.Vec3;
 
+/// Per-frame solver results, for diagnostics and for the caller's frame stats.
 pub const Stats = struct {
+    /// Dynamic bodies still simulating after the sleep check.
     awake: u32 = 0,
+    /// Dynamic bodies asleep after the sleep check.
     asleep: u32 = 0,
+    /// Contacts the solver was given.
     contacts: u32 = 0,
+    /// Deepest penetration seen at any contact during any substep, in metres.
+    /// Should stay near zero; a growing value means the solver is losing.
     max_penetration: f32 = 0,
 };
 
-/// Soft-constraint coefficients, derived once per substep length.
-/// `bias_rate` turns penetration into a target velocity; `mass_scale` and
-/// `impulse_scale` are what make the constraint compliant rather than rigid.
+/// Coefficients of a compliant (spring-damper) contact constraint, derived for
+/// one substep length.
+///
+/// A rigid constraint drives penetration to zero as fast as the impulse allows,
+/// which is unstable at high mass ratios. These three numbers turn it into a
+/// damped spring instead.
 const Soft = struct {
+    /// Penetration to target-velocity gain, in 1/s. Multiplied by a negative
+    /// separation to get the speed at which the constraint pushes apart.
     bias_rate: f32,
+    /// Scales the computed impulse. 1 is rigid.
     mass_scale: f32,
+    /// Fraction of the accumulated impulse subtracted each solve, which is what
+    /// lets the constraint relax. 0 is rigid.
     impulse_scale: f32,
 
+    /// Derive coefficients for a substep.
+    ///
+    ///   hertz:   constraint stiffness in Hz; must be well below 1/(2h)
+    ///   damping: dimensionless damping ratio; 1 is critical
+    ///   h:       substep length in seconds, > 0
     fn make(hertz: f32, damping: f32, h: f32) Soft {
         const omega = 2.0 * std.math.pi * hertz;
         const a1 = 2.0 * damping + h * omega;
@@ -47,14 +81,23 @@ const Soft = struct {
         };
     }
 
+    /// A fully rigid constraint: no bias, no compliance. Used by the relax pass.
     const rigid: Soft = .{ .bias_rate = 0, .mass_scale = 1, .impulse_scale = 0 };
 };
 
-/// Cap on how fast the bias may push bodies apart, so a deeply buried fragment
-/// is eased out over several frames instead of being launched.
+/// Maximum speed the positional bias may impart, in m/s.
+///
+/// Bounds the correction applied to a deeply penetrating contact, so recovery
+/// takes several frames instead of one large impulse.
 const max_bias_velocity: f32 = 3.0;
 
-/// Two unit vectors perpendicular to `n` and to each other.
+/// Orthonormal basis for the friction plane of a contact.
+///
+///   n: unit contact normal
+///
+/// Returns two unit vectors, mutually perpendicular and both perpendicular to
+/// `n`. The pair is deterministic for a given `n`, which matters because
+/// friction impulses accumulate against these axes across substeps and frames.
 fn tangentBasis(n: Vec3) [2]Vec3 {
     // Pick the axis least aligned with the normal to avoid a degenerate cross.
     const a: Vec3 = if (@abs(n.x) < 0.9) Vec3.init(1, 0, 0) else Vec3.init(0, 1, 0);
@@ -62,8 +105,16 @@ fn tangentBasis(n: Vec3) [2]Vec3 {
     return .{ t0, n.cross(t0) };
 }
 
-/// Effective mass along `dir` for a contact anchored at `ra` on `a` and `rb` on
-/// `b`. `b` may be null, meaning the immovable ground.
+/// Effective mass of a contact along one direction, in kg.
+///
+///   a:   the dynamic body
+///   b:   the other body, or null for the immovable ground plane
+///   ra:  world offset from `a`'s centre of mass to the contact point
+///   rb:  world offset from `b`'s centre of mass to the contact point
+///   dir: unit direction the impulse will act along
+///
+/// Returns the mass an impulse along `dir` acts against, including the angular
+/// term from both bodies, or 0 when neither body can move.
 fn effectiveMass(a: *const Body, b: ?*const Body, ra: Vec3, rb: Vec3, dir: Vec3) f32 {
     var k = a.inv_mass;
     const ia = a.invInertiaWorld();
@@ -78,6 +129,7 @@ fn effectiveMass(a: *const Body, b: ?*const Body, ra: Vec3, rb: Vec3, dir: Vec3)
     return if (k > 0) 1.0 / k else 0;
 }
 
+/// Apply gravity to every awake dynamic body for a substep of `h` seconds.
 fn integrateVelocities(bodies: *Body.Map, h: f32) void {
     var it = bodies.iterator();
     while (it.next()) |e| {
@@ -87,6 +139,10 @@ fn integrateVelocities(bodies: *Body.Map, h: f32) void {
     }
 }
 
+/// Advance transforms of every awake dynamic body by a substep of `h` seconds.
+///
+/// Orientation is integrated from angular velocity and renormalised, so
+/// repeated substeps cannot accumulate a non-unit quaternion.
 fn integratePositions(bodies: *Body.Map, h: f32) void {
     const zone = profile.begin(.integrate);
     defer zone.end();
@@ -100,12 +156,14 @@ fn integratePositions(bodies: *Body.Map, h: f32) void {
     }
 }
 
-/// Re-apply the accumulated impulses to the velocities before solving.
+/// Apply each contact's accumulated impulse to the body velocities.
 ///
-/// This is what warm starting actually means: the resting force a settled
-/// contact discovered last frame is applied immediately, so the solver only has
-/// to compute the correction rather than rediscovering the whole load. Run once
-/// per substep, matching the TGS Soft structure.
+/// Called once per substep, before `solveContacts`. The accumulated impulse is
+/// the load the contact was carrying, so applying it up front leaves the solve
+/// to compute only the correction. Contacts whose bodies no longer resolve are
+/// skipped.
+///
+/// Reads the accumulated impulses; does not modify them.
 fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
     const zone = profile.begin(.warm_start);
     defer zone.end();
@@ -138,6 +196,23 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
     }
 }
 
+/// Solve every contact once, in list order.
+///
+///   inv_h:    reciprocal of the substep length, in 1/s
+///   soft:     constraint coefficients; `Soft.rigid` disables compliance
+///   use_bias: apply the positional bias for penetrating contacts
+///   stats:    `max_penetration` is updated in place
+///
+/// For each contact: recomputes the separation from the bodies' current
+/// transforms, solves the normal constraint, then the two friction axes clamped
+/// to `config.friction` times the current normal impulse. Accumulated impulses
+/// are clamped to be non-negative along the normal, so a contact can push but
+/// never pull.
+///
+/// Contacts whose second body has been destroyed since generation are skipped;
+/// a stale handle resolves to null rather than a dangling pointer.
+///
+/// Complexity: O(contacts).
 fn solveContacts(
     bodies: *Body.Map,
     list: *contacts.List,
@@ -228,8 +303,21 @@ fn solveContacts(
     }
 }
 
-/// Advance the simulation by one frame. Allocation-free and error-free: the
-/// contact list was sized in `World.init`.
+/// Advance the bodies by one frame.
+///
+///   bodies: every body in the world; static bodies are read but not moved
+///   list:   this frame's contacts, from `contacts.generate`
+///   dt:     frame length in seconds, > 0
+///
+/// Returns per-frame counts and the worst penetration observed.
+///
+/// Runs `config.substeps` substeps, then one relax pass with the bias disabled
+/// so the bias-injected separation velocity does not survive into the next
+/// frame, then updates each dynamic body's sleep state.
+///
+/// Allocation-free and error-free: the contact list is sized in `World.init`.
+///
+/// Complexity: O(substeps * contacts + bodies).
 pub fn step(bodies: *Body.Map, list: *contacts.List, dt: f32) Stats {
     const zone = profile.begin(.solve);
     defer zone.end();

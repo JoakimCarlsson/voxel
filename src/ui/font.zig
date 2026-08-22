@@ -1,22 +1,32 @@
 //! Embedded 5x7 bitmap font.
 //!
-//! Authored as ASCII art and packed into a bit table at comptime, so the glyph
-//! data is reviewable and fixable by eye rather than being a wall of hex. Costs
-//! nothing at runtime: the table is built during compilation.
+//! Fixed width: every glyph occupies `glyph_w` by `glyph_h` pixels and advances
+//! by `advance`, so text width is exactly proportional to its length. `scale`
+//! multiplies both axes by an integer factor.
 //!
-//! Uppercase only; lowercase input is folded to uppercase when drawn. A debug
-//! overlay does not need a typeface, it needs legibility at one pixel per dot.
+//! Coverage is uppercase letters, digits and common punctuation. Lowercase is
+//! folded to uppercase. Any character with no glyph draws a hollow box, so a gap
+//! in coverage is visible rather than silent; control characters draw nothing.
+//!
+//! Glyphs are authored as ASCII art and packed into a bit table at comptime, so
+//! the data is reviewable and there is no runtime cost.
+//!
+//! Newlines are honoured by `draw` and `measure`; no other control character has
+//! any effect.
 const std = @import("std");
 const canvas = @import("canvas.zig");
 
 const Canvas = canvas.Canvas;
 const Color = canvas.Color;
 
+/// Glyph width in pixels at scale 1.
 pub const glyph_w = 5;
+/// Glyph height in pixels at scale 1.
 pub const glyph_h = 7;
-/// Horizontal step between glyph origins, including the 1px gap.
+/// Horizontal step between glyph origins at scale 1, including the inter-glyph
+/// gap.
 pub const advance = glyph_w + 1;
-/// Vertical step between baselines.
+/// Vertical step between lines at scale 1, including the inter-line gap.
 pub const line_height = glyph_h + 2;
 
 const Def = struct {
@@ -89,9 +99,11 @@ const defs = [_]Def{
     .{ .ch = '"', .art = .{ ".#.#.", ".#.#.", ".....", ".....", ".....", ".....", "....." } },
 };
 
+/// Glyph drawn for any character without a definition: a hollow box.
 const fallback: [glyph_h]u8 = .{ 0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111 };
 
-/// One byte per row, bit N set meaning column N is on.
+/// Glyph bitmaps indexed by ASCII code: one byte per row, bit N meaning column
+/// N is on. Built at comptime from `defs`.
 const table = blk: {
     // 60-odd glyphs times 7 rows times 5 columns of comptime iteration.
     @setEvalBranchQuota(20_000);
@@ -111,18 +123,27 @@ const table = blk: {
     break :blk t;
 };
 
+/// Map a byte to the code point whose glyph should be drawn: lowercase folds to
+/// uppercase, and anything non-ASCII maps to the fallback box.
 fn fold(ch: u8) u8 {
     if (ch >= 'a' and ch <= 'z') return ch - 'a' + 'A';
     if (ch >= 128) return 0x7f; // non-ASCII shows the fallback box
     return ch;
 }
 
+/// Glyph bitmap rows for a character. Never fails; unknown characters give the
+/// fallback box.
 pub fn rowsFor(ch: u8) [glyph_h]u8 {
     return table[fold(ch)];
 }
 
 pub const Size = struct { w: i32, h: i32 };
 
+/// Pixel size of `text` at `scale`, excluding the trailing inter-glyph gap and
+/// the trailing inter-line gap.
+///
+/// Multi-line text is measured to its widest line. The width is one pixel less
+/// than what `draw` returns, which includes the trailing gap.
 pub fn measure(text: []const u8, scale: i32) Size {
     var widest: i32 = 0;
     var line_w: i32 = 0;
@@ -142,7 +163,12 @@ pub fn measure(text: []const u8, scale: i32) Size {
     return .{ .w = widest, .h = lines * line_height * scale - 2 * scale };
 }
 
-/// Draw text with its top-left at (x, y). Returns the advance width used.
+/// Draw text with its top-left corner at (x, y).
+///
+///   scale: integer pixel multiplier; values below 1 are treated as 1
+///
+/// Returns the total advance width, including the trailing gap. Clipped by the
+/// canvas, so drawing off-canvas is safe.
 pub fn draw(target: *Canvas, x: i32, y: i32, text: []const u8, color: Color, scale: i32) i32 {
     const s = @max(scale, 1);
     var cx = x;
@@ -173,8 +199,10 @@ pub fn draw(target: *Canvas, x: i32, y: i32, text: []const u8, color: Color, sca
     return cx - x;
 }
 
-/// Draw with a one-pixel dark offset behind it, so text stays readable on top
-/// of a bright render without needing a solid background.
+/// Draw text twice: once offset by one pixel in `shadow`, then in `color`.
+///
+/// Keeps text legible over arbitrary content without a background fill. Returns
+/// the same advance width as `draw`.
 pub fn drawShadowed(
     target: *Canvas,
     x: i32,

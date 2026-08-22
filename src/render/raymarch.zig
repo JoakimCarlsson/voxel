@@ -1,14 +1,34 @@
 //! CPU voxel raymarcher.
 //!
-//! Marches a ray per pixel through each body's occupancy bitset with a 3D DDA
-//! (Amanatides & Woo). No meshing, no vertex buffers, no shape conversion: the
-//! voxels are traversed directly, which is the point of treating them as
-//! first-class rather than as a way to generate triangles.
+//! Renders a `World` into a `Framebuffer` by marching one primary ray per pixel
+//! through every body's voxel grid, with an optional shadow ray per hit. No
+//! meshing and no vertex data are involved.
 //!
-//! This runs on the CPU so that the engine is watchable with no GPU dependency
-//! at all. It is also not throwaway: the traversal is the same one the GPU
-//! compute shader needs, so this is the reference implementation to check that
-//! shader against later.
+//! # Traversal
+//!
+//! Per body: transform the ray into the body's voxel lattice, clip it to the
+//! body's bounds, then step cell to cell with a 3D DDA. Empty space is skipped
+//! at two granularities -- an absent chunk, then an empty `Chunk.mip_block` --
+//! by jumping to the far side of the empty region instead of stepping through it.
+//! The nearest hit across all bodies wins.
+//!
+//! Cost is therefore driven by three things, all of which the profiler reports
+//! per ray: bodies tested (`aabb_tests_per_ray`), cells stepped
+//! (`dda_steps_per_ray`), and rays cast (`rays_per_pixel`).
+//!
+//! # Conventions
+//!
+//! Distances passed in and returned are metres in world space. Bodies must have
+//! current bounds; a dirty body forces a full grid scan per ray, which is orders
+//! of magnitude slower.
+//!
+//! # Threading
+//!
+//! `renderThreaded` splits the framebuffer into horizontal bands and renders
+//! them concurrently. Bands partition the output, so no locking is needed; the
+//! world must not be mutated during a render.
+//!
+//! Pixels are `0x00RRGGBB`.
 const std = @import("std");
 const config = @import("../config.zig");
 const material = @import("../voxel/material.zig");
@@ -21,10 +41,11 @@ const World = @import("../World.zig");
 const Vec3 = math.Vec3;
 const IVec3 = math.IVec3;
 
+/// A CPU render target.
 pub const Framebuffer = struct {
     width: u32,
     height: u32,
-    /// 0x00RRGGBB, which is what a 32-bit BI_RGB DIB expects.
+    /// `width * height` pixels, row-major from the top, as `0x00RRGGBB`.
     pixels: []u32,
 
     pub fn init(gpa: std.mem.Allocator, width: u32, height: u32) !Framebuffer {
@@ -45,16 +66,20 @@ pub const Framebuffer = struct {
     }
 };
 
+/// A pinhole camera.
 pub const Camera = struct {
+    /// Eye position in world metres.
     pos: Vec3 = Vec3.init(3, 1.6, 9),
-    /// Radians. Zero looks down -Z.
+    /// Rotation about +Y in radians. Zero looks along -Z.
     yaw: f32 = 0,
+    /// Rotation above the horizon in radians, clamped by `look`.
     pitch: f32 = -0.1,
-    /// Vertical field of view, radians.
+    /// Vertical field of view in radians.
     fov: f32 = 1.1,
 
     pub const Basis = struct { forward: Vec3, right: Vec3, up: Vec3 };
 
+    /// Orthonormal camera basis derived from `yaw` and `pitch`.
     pub fn basis(c: Camera) Basis {
         const cp = @cos(c.pitch);
         const forward = Vec3.init(
@@ -66,8 +91,10 @@ pub const Camera = struct {
         return .{ .forward = forward, .right = right, .up = right.cross(forward) };
     }
 
-    /// Move relative to the camera's own facing, without letting the camera
-    /// tilt out of the horizontal plane.
+    /// Translate the camera, in metres.
+    ///
+    /// Forward and right are taken in the horizontal plane, so looking up or
+    /// down does not change where forward motion goes. Up is world up.
     pub fn move(c: *Camera, forward_amount: f32, right_amount: f32, up_amount: f32) void {
         const b = c.basis();
         const flat = Vec3.init(b.forward.x, 0, b.forward.z).normalize();
@@ -77,6 +104,9 @@ pub const Camera = struct {
             .add(Vec3.init(0, up_amount, 0));
     }
 
+    /// Rotate the camera by the given deltas in radians.
+    ///
+    /// Pitch is clamped just short of vertical, so the basis cannot degenerate.
     pub fn look(c: *Camera, dyaw: f32, dpitch: f32) void {
         c.yaw += dyaw;
         const limit = std.math.pi * 0.49;
@@ -84,37 +114,50 @@ pub const Camera = struct {
     }
 };
 
-/// Render features, toggleable at runtime.
+/// Render features, switchable at runtime.
 ///
-/// These exist so a cost can be bisected from the overlay: turn shadows off and
-/// the frame time delta *is* the shadow cost, no rebuild and no guessing.
+/// Each one is separately measurable: disabling it and comparing frame times
+/// gives its cost directly.
 pub const Settings = struct {
+    /// Cast one shadow ray towards the sun per lit hit. Roughly doubles ray
+    /// count on surfaces facing the light.
     shadows: bool = true,
+    /// Draw the infinite checkered plane at y = 0. Analytic, so it costs almost
+    /// nothing.
     ground_plane: bool = true,
-    /// How far a shadow ray travels before giving up.
+    /// Distance a shadow ray travels before it is treated as unoccluded, in
+    /// metres.
     shadow_distance: f32 = 40.0,
-    /// Far clip for primary rays.
+    /// Far clip for primary rays, in metres.
     max_distance: f32 = 200.0,
 
     pub const default: Settings = .{};
 };
 
+/// A ray intersection with a voxel.
 pub const Hit = struct {
-    /// Distance along the ray, in metres.
+    /// Distance from the ray origin, in metres.
     t: f32,
-    /// World-space surface normal.
+    /// Unit outward surface normal, in world space.
     normal: Vec3,
+    /// Material index of the voxel that was hit.
     mat: u8,
+    /// Body the voxel belongs to.
     body: Body.Id,
 };
 
-/// Ray against an axis-aligned box.
+/// Intersect a ray with an axis-aligned box.
 ///
-/// Returns entry and exit distances plus **which axis the entry plane belongs
-/// to**. That axis is not optional bookkeeping: a ray that hits geometry in the
-/// very first cell it enters has no previous DDA step to take a normal from, so
-/// the entry face is the only thing that knows which way the surface points.
-/// Works with infinities, so a zero direction component needs no special case.
+///   o:     ray origin
+///   inv_d: componentwise reciprocal of the direction; infinities are fine
+///   lo, hi: box corners
+///
+/// Returns entry distance, exit distance, and the axis of the entry plane, or
+/// null when the ray misses. `t0` is negative when the origin is inside.
+///
+/// The entry axis is not incidental: a ray that hits geometry in the first cell
+/// it enters has no previous step to take a surface normal from, and the entry
+/// face is the only thing that knows which way that surface points.
 fn slab(o: Vec3, inv_d: Vec3, lo: Vec3, hi: Vec3) ?struct { t0: f32, t1: f32, axis: u8 } {
     const tx0 = (lo.x - o.x) * inv_d.x;
     const tx1 = (hi.x - o.x) * inv_d.x;
@@ -143,10 +186,22 @@ fn slab(o: Vec3, inv_d: Vec3, lo: Vec3, hi: Vec3) ?struct { t0: f32, t1: f32, ax
     return .{ .t0 = t0, .t1 = t1, .axis = axis };
 }
 
-/// Hard cap on DDA steps, so a degenerate ray cannot spin forever.
+/// Upper bound on DDA steps per body, so a degenerate ray terminates.
+///
+/// Hitting it returns a miss, which shows up as a visible hole rather than a
+/// hang.
 const max_steps = 4096;
 
-/// March one body. Distances in and out are metres.
+/// March a ray through one body.
+///
+///   ro:    ray origin in world metres
+///   rd:    unit ray direction in world space
+///   max_t: farthest distance of interest, in metres
+///
+/// Returns the nearest hit within `max_t`, or null.
+///
+/// Requires `body.voxelBounds` to be cheap, meaning the body is not dirty;
+/// otherwise every call rescans the whole grid.
 pub fn traceBody(body: *const Body, id: Body.Id, ro: Vec3, rd: Vec3, max_t: f32) ?Hit {
     profile.countFine(.aabb_tests, 1);
     // Cached. The uncached path scans every chunk's bitset, which at one call
@@ -278,11 +333,12 @@ pub fn traceBody(body: *const Body, id: Body.Id, ro: Vec3, rd: Vec3, max_t: f32)
     return null;
 }
 
-/// Jump the traversal to just past `exit`, re-seeding the DDA there.
+/// Move the traversal to just past `exit` and re-seed the DDA there.
 ///
-/// Returns false when the jump is not usable (no forward progress, or the exit
-/// is beyond the ray's limit), leaving the caller to decide between a single
-/// step and giving up.
+/// Returns false when the jump is unusable -- no forward progress, or past the
+/// ray's limit -- leaving the caller to choose between a single step and giving
+/// up. Advancing slightly past the boundary is what guarantees the next
+/// iteration lands in a different cell and the loop terminates.
 fn skipTo(
     exit: Exit,
     o: Vec3,
@@ -314,8 +370,11 @@ fn skipTo(
     return true;
 }
 
-/// One DDA step to the nearest lattice plane. Returns false when the ray cannot
-/// advance (a zero direction component on the chosen axis).
+/// Take one DDA step to the nearest lattice plane, updating cell, distance,
+/// per-axis crossing distances and the last-crossed axis.
+///
+/// Returns false when the ray cannot advance, which happens only for a zero
+/// direction component on the chosen axis.
 fn advance(
     cell: *IVec3,
     t: *f32,
@@ -405,7 +464,10 @@ fn dominantAxis(d: Vec3) u8 {
     return 2;
 }
 
-/// Nearest hit across every body in the world.
+/// Nearest hit across every body in the world, or null.
+///
+/// Tests all bodies; there is no spatial index over them, so cost is linear in
+/// body count. The ground plane is not included.
 pub fn trace(world: *World, ro: Vec3, rd: Vec3, max_t: f32) ?Hit {
     var best: ?Hit = null;
     var limit = max_t;
@@ -445,7 +507,10 @@ fn sky(rd: Vec3) Vec3 {
     return Vec3.init(0.28, 0.42, 0.62).scale(t).add(Vec3.init(0.82, 0.85, 0.88).scale(1 - t));
 }
 
-/// Ground plane at y = 0, so falling debris has something to read against.
+/// Intersect the infinite plane at y = 0, analytically.
+///
+/// Returns the distance and shaded colour, or null when the ray points away
+/// from it. Colour fades to sky with distance so the horizon has no hard edge.
 fn ground(ro: Vec3, rd: Vec3) ?struct { t: f32, color: Vec3 } {
     if (rd.y >= -1e-6) return null;
     const t = -ro.y / rd.y;
@@ -491,10 +556,11 @@ fn shade(world: *World, ro: Vec3, rd: Vec3, settings: Settings) Vec3 {
 }
 
 /// Render the world into `fb`.
-/// Render the rows in `[y0, y1)`.
+/// Render the framebuffer rows in `[y0, y1)`.
 ///
-/// Writes only to its own rows and reads everything else, which is what makes
-/// the parallel version safe without a lock: the bands partition the output.
+/// Reads the world and writes only its own rows, so bands may run concurrently.
+/// Does not open a profiler zone or count pixels; callers do that once for the
+/// whole frame.
 pub fn renderBand(
     world: *World,
     cam: Camera,
@@ -525,6 +591,7 @@ pub fn renderBand(
     }
 }
 
+/// Render the whole framebuffer on the calling thread.
 pub fn render(world: *World, cam: Camera, fb: Framebuffer, settings: Settings) void {
     const zone = profile.begin(.render);
     defer zone.end();
@@ -532,8 +599,10 @@ pub fn render(world: *World, cam: Camera, fb: Framebuffer, settings: Settings) v
     renderBand(world, cam, fb, settings, 0, fb.height);
 }
 
-/// Band worker. Merges its thread-local counters before returning, so the
-/// totals are complete once the group has been awaited.
+/// Worker body for one band.
+///
+/// Flushes this thread's profiler counters before returning, so the totals are
+/// complete once the group has been awaited.
 fn bandTask(
     world: *World,
     cam: Camera,
@@ -546,12 +615,14 @@ fn bandTask(
     profile.flushThread();
 }
 
-/// Render across `bands` concurrent tasks.
+/// Render the framebuffer across `bands` concurrent tasks.
 ///
-/// A software raymarcher is close to perfectly parallel -- each pixel reads
-/// shared, immutable-for-the-frame state and writes one output word -- so this
-/// is the cheapest large win available, and the only way a 1080p framebuffer is
-/// affordable on the CPU.
+///   io:    provides the worker pool
+///   bands: number of horizontal bands; 1, or more than the row count, renders
+///          on the calling thread instead
+///
+/// The calling thread renders the first band rather than idling. The world must
+/// not be mutated for the duration.
 pub fn renderThreaded(
     world: *World,
     cam: Camera,
@@ -585,8 +656,10 @@ pub fn renderThreaded(
     group.await(io) catch {};
 }
 
-/// Where the centre of the screen is pointing. This is how shooting works:
-/// march the crosshair ray and carve a sphere at whatever it lands on.
+/// Trace a ray straight out of the camera and return what it hits.
+///
+/// Returns the world-space impact point and the hit, or null if nothing is
+/// within `max_t`. The ground plane is not included.
 pub fn pick(world: *World, cam: Camera, max_t: f32) ?struct { point: Vec3, hit: Hit } {
     const b = cam.basis();
     const h = trace(world, cam.pos, b.forward, max_t) orelse return null;

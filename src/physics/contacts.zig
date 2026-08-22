@@ -1,16 +1,35 @@
-//! Contact generation: voxels against voxels, on the CPU.
+//! Contact generation between voxel bodies.
 //!
-//! There is no GJK, no EPA, no convex decomposition and no hull generation,
-//! because the voxels already *are* the collision shape. That is the whole
-//! reason a voxel-native solver beats bolting a general-purpose engine on: a
-//! fragment that broke off two milliseconds ago needs no shape conversion
-//! before it can collide.
+//! Produces the contact list `physics/solver.zig` consumes. Collision is voxel
+//! against voxel: there is no convex hull, no GJK and no shape conversion, so a
+//! body created this frame can collide immediately.
 //!
-//! The approximation in use: a surface voxel of the moving body is treated as a
-//! sphere of radius `voxel_size/2` at its centre, tested against the other
-//! body's occupancy grid. Penetration is measured to the nearest *exposed* face
-//! of the occupied voxel it landed in, which is what keeps a voxel from being
-//! pushed sideways out of a wall it is resting on top of.
+//! # Model
+//!
+//! Each surface voxel of a moving body is treated as a sphere of radius
+//! `voxel_size / 2` at its centre, tested against the other body's occupancy
+//! grid. Separation is measured to the nearest *exposed* face of the voxel it
+//! landed in, so a voxel resting on a wall is pushed out along the surface
+//! normal rather than sideways through the wall.
+//!
+//! Contacts are generated up to `speculative_margin` before touching, and the
+//! solver handles the not-yet-touching case. This keeps the contact set stable
+//! between frames, which is what lets warm starting work and bodies sleep.
+//!
+//! # Pairs
+//!
+//! Only dynamic, awake bodies act as the first body. Every other body is tested
+//! against them, so dynamic-dynamic pairs are generated in both directions and
+//! produce two sets of contact points. Broadphase is an AABB sweep over all
+//! pairs, O(bodies^2).
+//!
+//! # Units and conventions
+//!
+//! Metres and seconds. A contact normal points out of body `b` and into body
+//! `a`. Negative separation means penetrating. The ground plane at y = 0 is not
+//! a body; contacts against it use `ground` as the second body.
+//!
+//! Thread safety: none.
 const std = @import("std");
 const config = @import("../config.zig");
 const math = @import("../math.zig");
@@ -20,8 +39,10 @@ const Body = @import("../voxel/Body.zig");
 const Vec3 = math.Vec3;
 const IVec3 = math.IVec3;
 
-/// The ground plane at y = 0 is not a body. Contacts against it use
-/// `Body.Id.none` as the second body.
+/// Sentinel second body meaning the infinite ground plane at y = 0.
+///
+/// The plane has infinite mass and no transform, so the solver treats a contact
+/// against it as one-sided.
 pub const ground = Body.Id.none;
 
 pub const Contact = struct {
@@ -49,8 +70,10 @@ pub const Contact = struct {
     tangent_impulse: [2]f32 = .{ 0, 0 },
 };
 
-/// Contacts are stored struct-of-arrays: substepping walks the whole contact
-/// set eight times a frame, touching a few fields at a time.
+/// The frame's contacts, stored struct-of-arrays.
+///
+/// The solver walks the whole set once per substep touching a few fields at a
+/// time, so a struct-of-arrays layout keeps each pass sequential in memory.
 pub const List = std.MultiArrayList(Contact);
 
 pub const Stats = struct {
@@ -65,19 +88,22 @@ pub const Stats = struct {
 
 const half = config.voxel_size * 0.5;
 
-/// Contacts are generated slightly before they touch. Two reasons: the solver
-/// has a speculative branch that stops motion which *would* close the gap, so
-/// nothing tunnels; and a contact that exists a frame early stops the contact
-/// set from flickering in and out, which is what prevents a resting body from
-/// being kicked awake by its own constraints every few frames.
+/// How far before touching a contact is generated, in metres.
+///
+/// A contact within this distance is created with positive separation; the
+/// solver only resists motion that would close the remaining gap. Larger values
+/// make the contact set more stable and slightly more expensive.
 pub const speculative_margin = config.voxel_size * 0.5;
 
-/// Accumulated impulses, carried from one frame to the next.
+/// Impulses carried from one frame to the next, keyed by contact identity.
 ///
-/// Without this, every frame starts each contact at zero impulse and has to
-/// rediscover the resting force from scratch. The residual jitter that leaves
-/// behind is small, but it is enough to keep a settled pile permanently awake,
-/// which is exactly the failure mode that kills debris performance.
+/// A contact is identified by (body a, body b, voxel of a). `generate` seeds a
+/// new contact from the matching entry, so a resting contact starts each frame
+/// already carrying its load instead of rediscovering it.
+///
+/// Usage: `generate` reads it; `capture` rewrites it after the solve. Both take
+/// an allocator. Entries for contacts that no longer exist are dropped by
+/// `capture`.
 pub const Cache = struct {
     const Key = struct {
         a: u32,
@@ -132,19 +158,19 @@ pub const Cache = struct {
     }
 };
 
-/// Signed distance from a world point to a body's voxel surface, plus the
-/// direction to push along. Negative separation means penetrating.
+/// Signed distance from a world point to a body's voxel surface.
 ///
-/// Two cases, and both matter:
+///   other: body to test against
+///   point: world-space point, normally a surface voxel centre
 ///
-///  * the point is inside a solid voxel -- measure to the nearest *exposed*
-///    face. Pushing out through a face with more solid behind it is how bodies
-///    get squeezed through walls.
-///  * the point is in empty space next to a solid voxel -- measure the gap.
-///    This is what makes contacts exist slightly before they touch, which keeps
-///    the contact set stable from frame to frame. Without it a resting body
-///    alternates between "no contact, free fall" and "deep penetration, large
-///    push-out", and warm starting turns that wobble into a launch.
+/// Returns the world-space push direction and the signed separation in metres:
+/// negative when penetrating, positive when within a voxel of the surface. Null
+/// when the point is neither inside nor adjacent to a solid voxel, and also when
+/// it is inside a voxel with no exposed face, since there is no direction to
+/// push such a point.
+///
+/// Only faces exposed to air are considered, so a point inside a wall is pushed
+/// out the way it came rather than deeper in.
 fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f32 } {
     const local = other.worldToLocal(point).scale(1.0 / config.voxel_size);
     const v = local.floorToI();
@@ -194,11 +220,20 @@ fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f3
     };
 }
 
-/// Generate all contacts for the frame.
+/// Build the frame's contact list.
 ///
-/// Broadphase is a plain AABB sweep over body pairs. Adequate at this scale and
-/// deliberately the first thing to replace: it is O(n^2) in bodies, and a
-/// collapse produces bodies by the hundred.
+///   bodies: every body in the world; surface lists and bounds must be current
+///   out:    cleared and refilled; capacity is retained
+///   cache:  previous frame's impulses, used to warm start
+///   gpa:    grows `out` if its capacity was not preallocated
+///
+/// Returns counts including how many contacts were dropped for exceeding
+/// `config.budget.contacts`, which is a budget decision rather than an error.
+///
+/// Errors: `error.OutOfMemory` only when `out` needs to grow.
+///
+/// Complexity: O(bodies^2) pair tests, plus O(surface voxels) per overlapping
+/// pair.
 pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem.Allocator) !Stats {
     const zone = profile.begin(.narrowphase);
     defer zone.end();

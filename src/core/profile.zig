@@ -1,29 +1,48 @@
-//! Engine instrumentation: zone timers, event counters, and derived ratios.
+//! Zone timers, event counters and derived ratios.
 //!
-//! This exists because "the renderer is slow" is not an actionable statement,
-//! and guessing which part is slow wastes more time than measuring it. The
-//! output is designed to be read by a person *or* an agent and point straight
-//! at the cause, so it reports ratios rather than only totals: cost per ray,
-//! per DDA step, per contact. A raw millisecond total tells you where the time
-//! went; a ratio tells you *why*.
+//! # Usage
 //!
-//! Two tiers, because the useful counters live in the hottest loops:
+//! Bracket a measurement window with `beginRun` and `endRun`, both taking a
+//! nanosecond timestamp from `std.Io.Timestamp`. Inside it:
 //!
-//!   * **Zones** are always compiled in. There are a few dozen per frame, so
-//!     the timer cost is irrelevant.
-//!   * **Fine counters** (`dda_steps`, `voxel_tests`, `chunk_lookups`) sit
-//!     inside per-voxel loops, where even a branch on a global would show up.
-//!     They compile to nothing unless the build enables them:
-//!     `zig build -Dprofile=true`.
+//!     const zone = profile.begin(.render);
+//!     defer zone.end();
+//!     profile.count(.pixels, n);
+//!     profile.countFine(.dda_steps, 1);
 //!
-//! Timing uses the CPU timestamp counter, so a call site needs no `std.Io`
-//! handle. The tick rate is derived from the wall-clock duration of the whole
-//! measured run rather than a calibration sleep, which makes it exact for the
-//! window actually being measured.
+//! Then `report` or `reportJson` for output, or `derived` for the ratios alone.
+//! An interactive loop calls `roll` instead of `endRun`, which closes the window
+//! into `snapshot` and opens a new one, so a display can read stable numbers.
 //!
-//! Counters are thread-local and merged at a barrier, so the parallel render
-//! bands can each count without contending. Zones are main-thread only: they
-//! measure phases, and a phase is opened by the thread that owns the frame.
+//! # Two tiers
+//!
+//! `count` is always compiled in; there are at most a few hundred calls a frame.
+//! `countFine` sits inside per-voxel loops and compiles to nothing unless the
+//! build sets `-Dprofile=true`, which `fine` reports. Code reading a fine
+//! counter must handle it being zero.
+//!
+//! # Derived ratios
+//!
+//! `derived` computes quantities that localise a cost rather than just sizing
+//! it: cost per ray, steps per ray, lookups per step. Each carries a `hint`
+//! describing what a bad value means, so output is interpretable without the
+//! source at hand. Adding a counter that makes a ratio meaningful should come
+//! with the ratio.
+//!
+//! # Timing
+//!
+//! Zone times come from the CPU timestamp counter, so a call site needs no
+//! `std.Io` handle. Ticks are converted using the measured wall-clock duration
+//! of the window itself, so the rate is exact for the interval reported and no
+//! calibration step is needed. `nsPerTick` returns 0 where there is no timer, in
+//! which case zone times read 0 and counters still work.
+//!
+//! # Thread safety
+//!
+//! Counters are thread-local and merged into the shared accumulator by
+//! `flushThread`, which a worker must call before it exits. Zones are
+//! main-thread only: they measure phases, and a phase is entered by the thread
+//! that owns the frame.
 const std = @import("std");
 const builtin = @import("builtin");
 const options = @import("build_options");
@@ -31,11 +50,13 @@ const options = @import("build_options");
 /// Whether the fine-grained per-voxel counters are compiled in.
 pub const fine = options.profile;
 
-/// A timed region of the frame. Order here is the order in the report, so
-/// keeping it roughly chronological makes the output readable top to bottom.
+/// A timed region. Report order follows declaration order, so keeping these
+/// roughly chronological makes the output readable top to bottom.
 pub const Zone = enum {
-    /// The whole frame, opened by the application loop. Everything else nests
-    /// inside it, which is what makes the "% frame" column meaningful.
+    /// The whole frame, opened by the application loop.
+    ///
+    /// Every other zone must nest inside this one, or the report's "% frame"
+    /// column is meaningless.
     frame,
     /// Everything `World.step` does.
     simulate,
@@ -63,7 +84,9 @@ pub const Zone = enum {
     pub const count = @typeInfo(Zone).@"enum".fields.len;
 };
 
-/// Things worth counting. `frames` is special: the report divides by it.
+/// A counted event. `frames` is special: per-frame figures divide by it, so
+/// exactly one `count(.frames, 1)` per frame is required for them to mean
+/// anything.
 pub const Counter = enum {
     frames,
 
@@ -106,8 +129,9 @@ pub const Counter = enum {
     pub const count = @typeInfo(Counter).@"enum".fields.len;
 };
 
-/// Raw CPU timestamp. Monotonic per core; the engine is single-threaded here,
-/// and the run-length calibration absorbs any frequency scaling over the run.
+/// Raw CPU timestamp counter, or 0 on architectures without one.
+///
+/// Monotonic per core, and unitless: convert with `nsPerTick`.
 pub inline fn ticks() u64 {
     if (builtin.cpu.arch == .x86_64) {
         var lo: u32 = undefined;
@@ -123,18 +147,25 @@ pub inline fn ticks() u64 {
     return 0;
 }
 
+/// One measurement window's totals.
 pub const Accumulators = struct {
+    /// Ticks accumulated per zone. Convert with `nsPerTickOf`.
     zone_ticks: [Zone.count]u64 = @splat(0),
+    /// Times each zone was entered.
     zone_calls: [Zone.count]u64 = @splat(0),
-    /// Nesting depth per zone, so a re-entered zone is not double counted.
+    /// Current nesting depth per zone, so a recursively entered zone is counted
+    /// once rather than once per level.
     zone_depth: [Zone.count]u16 = @splat(0),
+    /// Event totals, indexed by `Counter`.
     counters: [Counter.count]u64 = @splat(0),
 
-    /// Wall-clock and tick readings bracketing the measured run, used to turn
-    /// ticks into nanoseconds without a calibration sleep.
+    /// Wall-clock nanoseconds at `beginRun`.
     run_start_ns: i96 = 0,
+    /// Tick reading at `beginRun`.
     run_start_ticks: u64 = 0,
+    /// Wall-clock nanoseconds spanned by the window, set by `endRun`.
     run_ns: i96 = 0,
+    /// Ticks spanned by the window, set by `endRun`.
     run_ticks: u64 = 0,
 
     pub fn reset(self: *Accumulators) void {
@@ -142,15 +173,16 @@ pub const Accumulators = struct {
     }
 };
 
-/// The engine has exactly one profiler. A global is the honest shape for
-/// instrumentation: threading a profiler handle through every call site would
-/// change every signature in the engine to serve a diagnostic.
+/// The live measurement window. There is one profiler per process.
 pub var acc: Accumulators = .{};
-/// Zone timing is skipped entirely while this is false, so a shipping build
-/// pays one predictable branch per zone rather than a timer.
+
+/// Whether measurement is running. False makes `begin`, `count` and
+/// `countFine` cost one branch and nothing else.
 pub var enabled: bool = false;
 
-/// Begin the measured run. `now_ns` comes from `std.Io.Timestamp`.
+/// Start a measurement window, discarding any previous totals.
+///
+///   now_ns: current wall-clock nanoseconds, from `std.Io.Timestamp`
 pub fn beginRun(now_ns: i96) void {
     acc.reset();
     discardThread();
@@ -159,6 +191,10 @@ pub fn beginRun(now_ns: i96) void {
     acc.run_start_ticks = ticks();
 }
 
+/// End the measurement window and finalise the tick-to-nanosecond conversion.
+///
+/// Flushes the calling thread's pending counters. Worker threads must have
+/// flushed their own already, via `flushThread`.
 pub fn endRun(now_ns: i96) void {
     flushThread();
     acc.run_ticks = ticks() -% acc.run_start_ticks;
@@ -166,19 +202,20 @@ pub fn endRun(now_ns: i96) void {
     enabled = false;
 }
 
-/// A finished measurement window, kept so the live overlay can display stable
-/// numbers while the next window is still filling up.
+/// The most recently completed window, published by `roll`.
+///
+/// Lets a display read finished totals while the next window fills, instead of
+/// numbers that change mid-frame.
 pub var snapshot: Accumulators = .{};
 
-/// Close the current window into `snapshot` and start a new one. This is what
-/// an interactive loop calls every N frames to drive a live display.
+/// Close the current window into `snapshot` and immediately start a new one.
 pub fn roll(now_ns: i96) void {
     endRun(now_ns);
     snapshot = acc;
     beginRun(now_ns);
 }
 
-/// Nanoseconds per tick over the measured run, or 0 if unavailable.
+/// Nanoseconds per tick for a window, or 0 when it has no usable timing.
 pub fn nsPerTickOf(a: *const Accumulators) f64 {
     if (a.run_ticks == 0 or a.run_ns <= 0) return 0;
     return @as(f64, @floatFromInt(a.run_ns)) / @as(f64, @floatFromInt(a.run_ticks));
@@ -203,7 +240,10 @@ pub const Scope = struct {
     }
 };
 
-/// `const z = profile.begin(.render); defer z.end();`
+/// Enter a zone. Pair with `Scope.end`, normally via `defer`.
+///
+/// Zones may nest, including re-entering the same zone; only the outermost span
+/// contributes time.
 pub inline fn begin(zone: Zone) Scope {
     if (!enabled) return .{ .zone = zone, .start = 0 };
     const i = @intFromEnum(zone);
@@ -225,8 +265,11 @@ pub inline fn count(c: Counter, n: u64) void {
     tls_counters[@intFromEnum(c)] += n;
 }
 
-/// Merge this thread's counters into the shared accumulator. Called at the end
-/// of a worker band, and on the main thread before reading any counter.
+/// Merge the calling thread's pending counters into the shared accumulator and
+/// zero them.
+///
+/// Every worker thread must call this before it exits, or its counts are lost.
+/// Safe to call when measurement is stopped.
 pub fn flushThread() void {
     for (&tls_counters, 0..) |*v, i| {
         if (v.* == 0) continue;
@@ -235,8 +278,10 @@ pub fn flushThread() void {
     }
 }
 
-/// Counters in per-voxel loops. Compiles to nothing without `-Dprofile=true`,
-/// so the hot path is identical to an uninstrumented build.
+/// Add to a counter, but only in a build with `-Dprofile=true`.
+///
+/// For call sites inside per-voxel loops. Compiles to nothing otherwise, so the
+/// hot path is identical to an uninstrumented build.
 pub inline fn countFine(c: Counter, n: u64) void {
     if (comptime !fine) return;
     count(c, n);
@@ -246,8 +291,8 @@ pub fn getOf(a: *const Accumulators, c: Counter) u64 {
     return a.counters[@intFromEnum(c)];
 }
 
-/// Reset the calling thread's pending counters without merging them. Used when
-/// a measurement window opens, so stale values cannot leak into it.
+/// Drop the calling thread's pending counters without merging them, so values
+/// from before a window cannot leak into it.
 pub fn discardThread() void {
     tls_counters = @splat(0);
 }
@@ -275,17 +320,15 @@ pub fn frames() u64 {
 
 // -- reporting ---------------------------------------------------------------
 
-/// A derived quantity: the numbers that actually localize a cost.
-///
-/// A total says "render took 72 ms". A ratio says "300 DDA steps per primary
-/// ray at 1.1 ns per step", which names both the cause and the fix. Anything
-/// added here should answer "why", not "how much".
+/// A ratio computed from counters and zone times.
 pub const Derived = struct {
+    /// Stable identifier, also the JSON key. Do not rename casually: reports are
+    /// diffed across runs.
     name: []const u8,
     value: f64,
+    /// Unit of `value`, for display.
     unit: []const u8,
-    /// Short note on how to read it, so the number is self-explanatory in a
-    /// log an agent is reading without the source to hand.
+    /// One line on how to read the number and what a bad value implies.
     hint: []const u8,
 };
 
@@ -294,7 +337,12 @@ fn ratio(a: u64, b: u64) f64 {
     return @as(f64, @floatFromInt(a)) / @as(f64, @floatFromInt(b));
 }
 
-/// Fill `out` with the derived metrics that are meaningful for this run.
+/// Append the ratios that are meaningful for a window to `out`.
+///
+/// Metrics whose inputs were never counted are omitted rather than reported as
+/// zero, so an absent row means "not measured" and a zero means "measured zero".
+///
+/// Errors: `error.OutOfMemory`.
 pub fn derivedOf(
     a: *const Accumulators,
     out: *std.ArrayList(Derived),
@@ -420,11 +468,17 @@ pub fn derivedOf(
 }
 
 /// Convenience wrapper over `derivedOf` for the live accumulator.
+/// `derivedOf` for the live window.
 pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
     return derivedOf(&acc, out, gpa);
 }
 
-/// Human-readable report.
+/// Append a human-readable report to `out`: zones, counters, then ratios.
+///
+/// Includes the measured timer rate and the window's wall-clock duration, so a
+/// wrong tick rate is visible instead of silently scaling every figure.
+///
+/// Errors: `error.OutOfMemory`.
 pub fn reportOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
     const f = framesOf(a);
     const total = zoneMsOf(a, .frame);
@@ -480,12 +534,19 @@ pub fn reportOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayL
     }
 }
 
-/// Machine-readable report. One JSON object, stable key names, so a tool or an
-/// agent can diff two runs without parsing a table.
+/// `reportOf` for the live window.
 pub fn report(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
     return reportOf(&acc, gpa, out);
 }
 
+/// Append the same report to `out` as a single JSON object, terminated by a
+/// newline.
+///
+/// Keys are stable so two runs can be diffed. Shape:
+/// `{frames, total_ms, wall_ms, timer_ghz, fine_counters, zones{}, counters{},
+/// derived{}}`. Zones and counters that never fired are omitted.
+///
+/// Errors: `error.OutOfMemory`.
 pub fn reportJsonOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
     const f = framesOf(a);
     try out.print(
@@ -536,6 +597,7 @@ pub fn reportJsonOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.Ar
     try out.appendSlice(gpa, "}}\n");
 }
 
+/// `reportJsonOf` for the live window.
 pub fn reportJson(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
     return reportJsonOf(&acc, gpa, out);
 }

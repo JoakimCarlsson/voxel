@@ -1,19 +1,39 @@
-//! A rigid voxel body: one sparse grid plus the rigid-body state that moves it.
+//! A rigid voxel body: a sparse voxel grid plus the rigid-body state that moves
+//! it.
 //!
-//! Coordinate spaces, since every bug in this engine will start here:
+//! # Coordinate spaces
 //!
-//!   voxel     integer lattice coordinate, `IVec3`
-//!   local     metres, same axes as voxel space, origin at voxel origin
-//!   world     metres, global
+//!   voxel   integer lattice coordinate, `IVec3`, unbounded and signed
+//!   local   metres, same axes and origin as voxel space
+//!   world   metres, global
 //!
-//! `pos` is the world position of the *centre of mass*, not of the voxel
-//! origin, because rigid bodies rotate about their centre of mass. `com` is
-//! where that centre of mass sits in local space, so:
+//! The transform between local and world is
 //!
 //!   world = rot * (local - com) + pos
 //!
-//! Destruction moves the centre of mass, so `recomputeMass` also corrects `pos`
-//! to keep every remaining voxel exactly where it was in the world.
+//! `pos` is the world position of the **centre of mass**, not of the voxel
+//! origin, because a rigid body rotates about its centre of mass. `com` is where
+//! that point sits in local space. Conversions: `localToWorld`, `worldToLocal`,
+//! `voxelCenterWorld`, `worldToVoxel`.
+//!
+//! Because `com` moves when voxels are removed, `recomputeMass` also adjusts
+//! `pos` so the remaining voxels stay where they are in the world.
+//!
+//! # Derived data
+//!
+//! `surface`, `bounds_cache` and the mass properties are all derived from the
+//! voxels. Any code that edits voxels must set `dirty`; `refresh` rebuilds
+//! everything and clears it. Reading derived data while `dirty` is set gives
+//! stale answers, except `voxelBounds`, which falls back to a full scan.
+//!
+//! # Kinds
+//!
+//! A `.static` body is never integrated and has zero inverse mass and inertia,
+//! so impulses applied to it are ignored. A `.dynamic` body is integrated and
+//! solved. `World.collapse` promotes a static body to dynamic when it loses its
+//! last anchor.
+//!
+//! Thread safety: none.
 const std = @import("std");
 const config = @import("../config.zig");
 const handles = @import("../core/handle.zig");
@@ -29,10 +49,13 @@ const Mat3 = math.Mat3;
 
 const Body = @This();
 
-/// Generational handle to a body. Everything outside `Body.Map` refers to
-/// bodies this way, because collapse deletes and creates bodies mid-frame.
+/// Handle to a body, carrying a generation counter.
+///
+/// Everything outside `Map` refers to bodies by handle rather than pointer: the
+/// collapse pass destroys and creates bodies mid-frame, and a handle to a
+/// destroyed body resolves to null instead of dangling.
 pub const Id = handles.Handle(Body);
-/// The registry of live bodies.
+/// The registry of live bodies. Owns them; `World` owns the registry.
 pub const Map = handles.SlotMap(Body);
 
 pub const Kind = enum {
@@ -45,7 +68,7 @@ pub const Kind = enum {
 grid: Grid,
 kind: Kind,
 
-/// World position of the centre of mass.
+/// World position of the centre of mass, in metres.
 pos: Vec3 = .zero,
 rot: Quat = .identity,
 vel: Vec3 = .zero,
@@ -53,37 +76,46 @@ omega: Vec3 = .zero,
 
 mass: f32 = 0,
 inv_mass: f32 = 0,
-/// Centre of mass in local metres.
+/// Centre of mass in local space, in metres. Maintained by `recomputeMass`.
 com: Vec3 = .zero,
-/// Inverse inertia tensor in local space. Zero for static bodies.
+/// Inverse inertia tensor about the centre of mass, in local space.
+/// Zero for static bodies. Use `invInertiaWorld` for the world-space form.
 inv_inertia_local: Mat3 = .zero,
 
 asleep: bool = false,
 sleep_timer: f32 = 0,
 
-/// Voxels at or below this local lattice height count as anchored: they are
-/// what holds a static body up. The default anchors nothing, so any body that
-/// is not explicitly pinned to something will fall once it is cut free.
+/// Voxels at or below this local lattice height count as anchored, meaning they
+/// hold the body up. Read by `World.collapse` via `connectivity.BelowHeight`.
+///
+/// Defaults to `minInt`, which anchors nothing: an unpinned body falls as soon
+/// as it is relabelled.
 anchor_below: i32 = std.math.minInt(i32),
 
-/// Occupancy changed since `surface` and the mass properties were rebuilt.
+/// Set when voxels have changed and the derived data has not been rebuilt.
+/// Cleared by `refresh`. Any code that edits this body's voxels must set it.
 dirty: bool = true,
-/// Solid voxels with at least one exposed face. The only voxels that can
-/// generate a contact or a triangle, so both the solver and the mesher want it.
-surface: std.ArrayList(IVec3) = .empty,
-/// Cached voxel-space bounds, rebuilt with the rest of the derived data.
+/// Solid voxels with at least one face exposed to air, in voxel coordinates.
 ///
-/// `Grid.bounds` walks every chunk's occupancy bitset. That is cheap once per
-/// frame and ruinous per ray, and the raymarcher needs the bounds of every body
-/// for every ray. Measured: 4096 rows scanned per ray, 581 M per frame, which
-/// was 99% of frame time. `profile` counts it as `grid_rows_scanned` so the
-/// regression is visible if anything starts calling the uncached path again.
+/// Interior voxels can neither be seen nor touched, so contact generation and
+/// meshing only need these. Rebuilt by `rebuildSurface`.
+surface: std.ArrayList(IVec3) = .empty,
+/// Cached result of `Grid.bounds`, valid while `dirty` is false.
+///
+/// `Grid.bounds` is O(chunks * rows), which is fine once per frame and ruinous
+/// per ray. Read it through `voxelBounds`, never by calling `Grid.bounds`
+/// directly in a loop; `profile`'s `grid_rows_scanned` counter exists to catch
+/// that mistake.
 bounds_cache: ?Grid.Bounds = null,
 
+/// Create an empty body drawing chunks from `pool`, which must outlive it.
+///
+/// The body starts dirty with no voxels, no mass and an identity transform.
 pub fn init(pool: *Chunk.Pool, kind: Kind) Body {
     return .{ .grid = Grid.init(pool), .kind = kind };
 }
 
+/// Release the voxel grid back to the pool and free the surface list.
 pub fn deinit(self: *Body, gpa: std.mem.Allocator) void {
     self.grid.deinit(gpa);
     self.surface.deinit(gpa);
@@ -92,7 +124,7 @@ pub fn deinit(self: *Body, gpa: std.mem.Allocator) void {
 
 // -- coordinate spaces -------------------------------------------------------
 
-/// Centre of a voxel, in local metres.
+/// Centre of voxel `v` in local space, in metres.
 pub inline fn voxelCenter(v: IVec3) Vec3 {
     return Vec3.init(
         (@as(f32, @floatFromInt(v.x)) + 0.5) * config.voxel_size,
@@ -113,24 +145,39 @@ pub inline fn voxelCenterWorld(self: *const Body, v: IVec3) Vec3 {
     return self.localToWorld(voxelCenter(v));
 }
 
-/// Voxel containing a world point. The floor is what makes this exact at
-/// negative coordinates, which is where naive truncation goes wrong.
+/// Voxel coordinate containing world point `world`.
+///
+/// Floors rather than truncating, so it is correct for negative coordinates.
+/// Inverse of `voxelCenterWorld` up to the voxel it lands in.
 pub inline fn worldToVoxel(self: *const Body, world: Vec3) IVec3 {
     return self.worldToLocal(world).scale(1.0 / config.voxel_size).floorToI();
 }
 
-/// Rotate a world-space direction into local space.
+/// Rotate a world-space direction into local space. Ignores translation, so
+/// pass directions here and points to `worldToLocal`.
 pub inline fn dirToLocal(self: *const Body, dir: Vec3) Vec3 {
     return self.rot.rotateInv(dir);
 }
 
 // -- mass properties ---------------------------------------------------------
 
-/// Recompute mass, centre of mass and inertia from the voxels, and shift `pos`
-/// so the body does not visibly jump when its centre of mass moves.
+/// Recompute mass, centre of mass and inertia tensor from the voxels.
 ///
-/// Static bodies still get a centre of mass (the solver needs the space
-/// conversion) but keep zero inverse mass and inertia.
+/// Each voxel contributes its material density times the voxel volume, and the
+/// inertia includes both the parallel-axis term and each voxel's own box
+/// inertia.
+///
+/// Also adjusts `pos` by the change in `com`, so every remaining voxel keeps its
+/// world position. Without that, removing voxels would teleport the body.
+///
+/// Static bodies get a valid `mass` and `com` but zero `inv_mass` and
+/// `inv_inertia_local`, so impulses do not move them.
+///
+/// A body whose inertia tensor is singular (a single voxel, or a collinear
+/// sliver) falls back to the inertia of an equivalent sphere rather than
+/// producing infinities.
+///
+/// Complexity: two passes over the solid voxels.
 pub fn recomputeMass(self: *Body) void {
     const vol = config.voxelVolume();
     var total: f32 = 0;
@@ -197,7 +244,10 @@ pub fn recomputeMass(self: *Body) void {
     };
 }
 
-/// Inverse inertia in world space: R * I_local^-1 * R^T.
+/// Inverse inertia tensor in world space: `R * I_local^-1 * R^T`.
+///
+/// Zero for static bodies. Recomputed on each call, which involves two 3x3
+/// multiplies; hoist it out of inner loops.
 pub fn invInertiaWorld(self: *const Body) Mat3 {
     if (self.kind == .static) return .zero;
     const r = Mat3.fromQuat(self.rot);
@@ -206,12 +256,21 @@ pub fn invInertiaWorld(self: *const Body) Mat3 {
 
 // -- dynamics ----------------------------------------------------------------
 
-/// Velocity of the material point currently at `world`.
+/// Velocity of the material point currently at world position `world`, in m/s.
+///
+/// Includes the angular contribution. Always zero for static bodies.
 pub fn velocityAt(self: *const Body, world: Vec3) Vec3 {
     if (self.kind == .static) return .zero;
     return self.vel.add(self.omega.cross(world.sub(self.pos)));
 }
 
+/// Apply an impulse at a world-space point.
+///
+///   impulse: N.s in world space
+///   world:   application point in world metres
+///
+/// Changes both linear and angular velocity. No-op on static bodies and on any
+/// body with zero inverse mass.
 pub fn applyImpulse(self: *Body, impulse: Vec3, world: Vec3) void {
     if (self.kind == .static or self.inv_mass == 0) return;
     self.vel = self.vel.add(impulse.scale(self.inv_mass));
@@ -219,12 +278,23 @@ pub fn applyImpulse(self: *Body, impulse: Vec3, world: Vec3) void {
     self.omega = self.omega.add(self.invInertiaWorld().mulVec(r.cross(impulse)));
 }
 
+/// Clear the sleep state and restart the sleep timer.
+///
+/// Call after anything that should make a settled body reconsider: an edit, an
+/// impulse, or a neighbouring body being removed.
 pub fn wake(self: *Body) void {
     self.asleep = false;
     self.sleep_timer = 0;
 }
 
-/// Advance sleep bookkeeping. Returns true once the body is asleep.
+/// Advance the sleep timer by `dt` seconds and return whether the body is now
+/// asleep.
+///
+/// A body must stay below `config.sleep_linear` and `config.sleep_angular` for
+/// `config.sleep_time` continuously; any faster motion resets the timer. On
+/// falling asleep, velocities are zeroed so residual drift cannot accumulate.
+///
+/// Static bodies always report asleep.
 pub fn updateSleep(self: *Body, dt: f32) bool {
     if (self.kind == .static) return true;
     const still = self.vel.len() < config.sleep_linear and
@@ -245,6 +315,7 @@ pub fn updateSleep(self: *Body, dt: f32) bool {
 
 // -- geometry ----------------------------------------------------------------
 
+/// World-space axis-aligned bounding box, in metres.
 pub const Aabb = struct {
     min: Vec3,
     max: Vec3,
@@ -260,10 +331,11 @@ pub const Aabb = struct {
     }
 };
 
-/// Voxel-space bounds, from the cache when it is valid.
+/// Voxel-space bounds of the solid voxels, or null when the body is empty.
 ///
-/// Falls back to a full scan only when the body has been edited and not yet
-/// refreshed, which happens between a carve and the next `World.step`.
+/// Returns the cached value when `dirty` is false, which is O(1). While dirty it
+/// falls back to `Grid.bounds`, which is O(chunks * rows) -- so a caller in a
+/// hot loop should ensure the body has been refreshed first.
 pub fn voxelBounds(self: *const Body) ?Grid.Bounds {
     if (!self.dirty) {
         if (self.bounds_cache) |b| return b;
@@ -271,8 +343,11 @@ pub fn voxelBounds(self: *const Body) ?Grid.Bounds {
     return self.grid.bounds();
 }
 
-/// World AABB, from the eight corners of the local voxel bounds. Loose under
-/// rotation, which is fine: it only has to be conservative for broadphase.
+/// World-space bounding box, or null when the body is empty.
+///
+/// Computed from the eight corners of the local voxel bounds, so it is
+/// conservative but loose for a rotated body. Suitable for broadphase rejection,
+/// not for measurement.
 pub fn worldAabb(self: *const Body) ?Aabb {
     const b = self.voxelBounds() orelse return null;
     const lo = Vec3.init(
@@ -301,7 +376,10 @@ pub fn worldAabb(self: *const Body) ?Aabb {
     return .{ .min = out_min, .max = out_max };
 }
 
-/// The six axis-aligned neighbour offsets, in the order the mesher uses.
+/// The six face-adjacent voxel offsets, ordered -x, +x, -y, +y, -z, +z.
+///
+/// The order is load-bearing: `mesh/greedy.zig` and `physics/contacts.zig` both
+/// index it to identify a face, so entries must not be reordered.
 pub const neighbours = [6]IVec3{
     IVec3.init(-1, 0, 0),
     IVec3.init(1, 0, 0),
@@ -311,7 +389,13 @@ pub const neighbours = [6]IVec3{
     IVec3.init(0, 0, 1),
 };
 
-/// Rebuild the surface voxel list. Everything with at least one exposed face.
+/// Rebuild `surface` from the voxels.
+///
+/// Retains the list's capacity, so steady-state rebuilds do not allocate.
+///
+/// Errors: `error.OutOfMemory`.
+///
+/// Complexity: O(solid voxels * 6) occupancy queries.
 pub fn rebuildSurface(self: *Body, gpa: std.mem.Allocator) !void {
     self.surface.clearRetainingCapacity();
     var it = self.grid.solidIterator();
@@ -325,7 +409,13 @@ pub fn rebuildSurface(self: *Body, gpa: std.mem.Allocator) !void {
     }
 }
 
-/// Rebuild everything derived from the voxels. Call after any destructive edit.
+/// Rebuild every derived view of the voxels and clear `dirty`.
+///
+/// Returns immediately when not dirty, so calling it every frame for every body
+/// is cheap. Rebuilds each chunk's mip summary, the bounds cache, the mass
+/// properties and the surface list, in that order.
+///
+/// Errors: `error.OutOfMemory`. On failure `dirty` stays set.
 pub fn refresh(self: *Body, gpa: std.mem.Allocator) !void {
     if (!self.dirty) return;
     // Carving only ever marks mip blocks occupied, so an exact rebuild here is

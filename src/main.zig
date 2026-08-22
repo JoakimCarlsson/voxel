@@ -1,11 +1,29 @@
-//! voxel-destruction: interactive demo.
+//! Demo driver for the engine.
 //!
-//! Default run opens a window: one room, raymarched voxels, and you can shoot
-//! holes in it and watch the unsupported parts fall.
+//! Four modes, selected by argument:
 //!
-//! `--headless` runs the scripted version instead -- build the room, sever a
-//! wall, simulate, print the numbers. That is the one that works over a
-//! terminal and in CI.
+//!   (default)      open a window and run interactively (Windows only)
+//!   --headless     scripted run printing frame statistics
+//!   --screenshot P render one frame to a PNG at P and exit
+//!   --bench N      time N frames and print a summary
+//!
+//! On a non-Windows target the interactive mode is unavailable and the headless
+//! path runs instead.
+//!
+//! Arguments:
+//!
+//!   --frames N       frames to simulate in headless mode (default 300)
+//!   --width N        render width; height follows at 16:9
+//!   --native         interactive: render at full window resolution
+//!   --ui-scale N     overlay pixel scale; 0 derives one from window height
+//!   --obj            headless: also write OBJ snapshots to out/
+//!   --overlay        screenshot: draw the debug overlay into the image
+//!   --shoot          screenshot and bench: sever a wall before rendering
+//!   --warmup N       screenshot and bench: simulate N frames first
+//!   --cam x,y,z,yaw,pitch   screenshot camera
+//!
+//! The scene is one room: a floor and four walls of concrete, anchored to the
+//! floor, built by `buildRoom`.
 const std = @import("std");
 const builtin = @import("builtin");
 const v = @import("voxel");

@@ -1,17 +1,42 @@
 //! voxel-destruction: a voxel destruction engine.
 //!
-//! Architecture notes that the code assumes and does not re-explain:
+//! This is the public surface of the engine. Everything below is re-exported
+//! from here, so a consumer writes `@import("voxel").World` and nothing else.
 //!
-//!  * The scene is a set of voxel `Body`s, each a sparse-chunked dense material
-//!    grid with its own transform. There is no global octree.
-//!  * All chunks are the same size, so they come from a `MemoryPool` free list.
-//!    Sparsity is chunk allocation, not node structure.
-//!  * References to bodies are generational `Handle`s, never pointers. Bodies
-//!    are created and destroyed every frame by destruction; pointers would be
-//!    stale within one frame.
-//!  * Every frame-loop budget is preallocated in `World.init`. The frame loop
-//!    does not allocate and does not return errors. Running out of fragments is
-//!    a design decision (recycle/merge), not `error.OutOfMemory`.
+//! # Getting started
+//!
+//!     var world = try v.World.init(gpa);
+//!     defer world.deinit();
+//!
+//!     const id = try world.addBody(.static);
+//!     _ = try v.edit.fillBox(world.gpa, world.get(id).?, lo, hi, v.material.concrete);
+//!     try world.get(id).?.refresh(world.gpa);
+//!
+//!     _ = world.carveSphere(point, radius);
+//!     _ = try world.step();
+//!
+//! # Layout
+//!
+//!   config, math            constants and vector types
+//!   handle, profile         generational handles, instrumentation
+//!   Chunk, Grid, Body       voxel storage and rigid bodies
+//!   material, edit          material table and voxel edits
+//!   connectivity            component labelling, used by collapse
+//!   contacts, solver        collision and the contact solver
+//!   greedy                  voxel-to-quad meshing
+//!   raymarch, window        CPU renderer and the Win32 window
+//!   canvas, font, ui, overlay   immediate-mode debug UI
+//!   obj, png                file writers
+//!   World                   owns the bodies and runs the frame
+//!
+//! # Conventions
+//!
+//! Metres, seconds, kilograms, radians. Right-handed, +Y up. Allocators are
+//! passed explicitly and never stored globally, with one exception: `profile`,
+//! which is process-wide instrumentation.
+//!
+//! Nothing here is thread-safe unless its own documentation says so.
+//! `raymarch.renderThreaded` is the exception.
 
 pub const math = @import("math.zig");
 pub const handle = @import("core/handle.zig");

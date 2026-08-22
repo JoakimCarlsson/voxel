@@ -1,12 +1,19 @@
-//! The debug overlay: the profiler, drawn on top of the frame.
+//! The profiler overlay panel.
 //!
-//! Everything here reads the profiler's last completed measurement window, so
-//! what is on screen is the same data `zig build bench` prints. That matters:
-//! a HUD that computes its own numbers a different way is a second source of
-//! truth to be wrong.
+//! `draw` renders one panel showing frame time, a frame-time sparkline, per-zone
+//! bars, world and ray counters, and controls for render settings and
+//! resolution.
 //!
-//! The toggles are not decoration either. Turning shadows off and watching the
-//! frame time move *is* a measurement of what shadows cost, with no rebuild.
+//! Zone and counter figures come from `profile.snapshot`, the last completed
+//! measurement window, so the panel shows exactly the numbers `zig build bench`
+//! would print rather than recomputing them. Frame times come from the caller's
+//! `State.frame_ms` history instead, because they need per-frame resolution.
+//!
+//! Ray counters require a build with `-Dprofile=true`; without it the panel says
+//! so rather than showing zeros.
+//!
+//! Draw it into a canvas at window resolution, not into the render target: in the
+//! target it is magnified along with the scene.
 const std = @import("std");
 const profile = @import("../core/profile.zig");
 const canvas_mod = @import("canvas.zig");
@@ -17,47 +24,72 @@ const World = @import("../World.zig");
 
 pub const FrameHistory = ui_mod.History(120);
 
-/// Live render configuration, shown and adjusted by the overlay.
+/// Render configuration to display, and the resolution divisor to edit.
 ///
-/// Resolution is the single biggest dial on a CPU raymarcher -- 1080p is 16x the
-/// pixels of 480x270 -- so it belongs in the overlay next to the frame time it
-/// controls, not only on the command line.
+/// Pass null to `draw` to omit the section, which is what the screenshot path
+/// does since it has no window to describe.
 pub const Controls = struct {
+    /// Current render target size in pixels.
     render_w: u32,
     render_h: u32,
+    /// Current window client size in pixels.
     client_w: u32,
     client_h: u32,
-    /// Client resolution is divided by this to get the render resolution.
+    /// Divisor from client to render resolution. The overlay cycles it from 1 to
+    /// 4; the caller is responsible for reallocating the render target.
     scale: *u32,
+    /// Render bands in use, for display only.
     threads: u32,
 };
 
-/// Overlay state the caller keeps between frames.
+/// Overlay state the caller owns and keeps between frames.
 pub const State = struct {
+    /// Whether the caller should draw the panel at all. The overlay does not
+    /// check this; it is here so the flag lives with the rest of the state.
     visible: bool = true,
+    /// Whether the zones section is expanded.
     zones_open: bool = true,
+    /// Whether the detail section is expanded.
     detail_open: bool = true,
+    /// Recent frame times in milliseconds, for the sparkline and the headline
+    /// figure.
     frame_ms: FrameHistory = .{},
 
+    /// Record one frame's duration in milliseconds. Call once per frame.
     pub fn pushFrameTime(self: *State, ms: f32) void {
         self.frame_ms.push(ms);
     }
 };
 
+/// `a / b` as a float, or 0 when `b` is 0.
 fn ratio(a: u64, b: u64) f64 {
     if (b == 0) return 0;
     return @as(f64, @floatFromInt(a)) / @as(f64, @floatFromInt(b));
 }
 
-/// Number of rows the panel reserves. Overshooting is harmless (the panel is
-/// clipped); undershooting hides the bottom rows.
+/// Standard rows the panel reserves height for.
+///
+/// Overshooting is harmless; undershooting clips the bottom rows away, taking
+/// the controls with them.
 const rows = 30;
 
-/// Widest line the panel expects to hold, in characters. The panel is sized
-/// from this and the UI scale rather than from a pixel constant, so raising the
-/// scale on a high-DPI display widens the panel instead of clipping its text.
+/// Widest line the panel expects to hold, in characters.
+///
+/// The panel is sized from this and the UI scale rather than a pixel constant,
+/// so raising the scale widens the panel instead of clipping its text. A longer
+/// line than this will be clipped.
 const columns = 34;
 
+/// Draw the overlay panel.
+///
+///   state:    caller-owned overlay state, updated in place
+///   settings: render settings, edited by the checkboxes
+///   world:    read for the last frame's body and contact counts
+///   paused:   shown in the title
+///   controls: resolution and thread readouts, or null to omit the section
+///
+/// Must be called between `Ui.beginFrame` and `Ui.endFrame`. Opens and closes
+/// its own panel.
 pub fn draw(
     ui: *ui_mod.Ui,
     state: *State,
