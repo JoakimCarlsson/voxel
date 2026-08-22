@@ -970,7 +970,8 @@ pub const InstanceFns = struct {
     createDevice: *const fn (*PhysicalDevice, *const DeviceCreateInfo, ?*const anyopaque, *?*Device) callconv(.c) Result,
     getDeviceProcAddr: *const fn (*Device, [*:0]const u8) callconv(.c) ?PfnVoidFunction,
 
-    // Surface. Null when the surface extensions were not enabled.
+    /// Null when the surface extensions were not enabled at instance creation,
+    /// which is the headless case. The five that follow are the same.
     destroySurfaceKHR: ?*const fn (*Instance, SurfaceKHR, ?*const anyopaque) callconv(.c) void = null,
     getPhysicalDeviceSurfaceSupportKHR: ?*const fn (*PhysicalDevice, u32, SurfaceKHR, *Bool32) callconv(.c) Result = null,
     getPhysicalDeviceSurfaceCapabilitiesKHR: ?*const fn (*PhysicalDevice, SurfaceKHR, *SurfaceCapabilitiesKHR) callconv(.c) Result = null,
@@ -1095,11 +1096,7 @@ pub const DeviceFns = struct {
                 std.mem.eql(u8, field.name, "queuePresentKHR") or
                 std.mem.eql(u8, field.name, "getSwapchainImagesKHR");
             if (is_swapchain and !with_swapchain) {
-                // Headless: point at an unusable address rather than failing.
-                // `Gpu` never reaches a present path without a surface, and a
-                // missing swapchain extension must not stop the device coming
-                // up for offscreen rendering.
-                @field(fns, field.name) = @ptrFromInt(@alignOf(usize));
+                @field(fns, field.name) = @ptrCast(unreachable_entry_point);
             } else {
                 @field(fns, field.name) = @ptrCast(
                     ifns.getDeviceProcAddr(device, name) orelse return error.VulkanEntryPointMissing,
@@ -1109,6 +1106,13 @@ pub const DeviceFns = struct {
         return fns;
     }
 };
+
+/// Placeholder for a swapchain entry point on a headless device.
+///
+/// A missing swapchain extension must not stop the device coming up for
+/// offscreen rendering, and `Gpu` never reaches a present path without a
+/// surface, so the pointer is left unusable rather than the load failing.
+const unreachable_entry_point: *const anyopaque = @ptrFromInt(@alignOf(usize));
 
 /// `"createDevice"` -> `"CreateDevice"`, so a field name yields its Vulkan
 /// entry-point name without repeating the string.
@@ -1130,6 +1134,16 @@ pub fn apiVersion(major: u32, minor: u32, patch: u32) u32 {
 
 const testing = std.testing;
 
+// The loaders' bodies are `inline for`s over their own fields, so nothing
+// analyses them until something calls them -- which no test can do without a
+// driver. Taking their addresses forces it, which is the difference between a
+// wrong entry-point signature failing here and failing only in `zig build`.
+test "the dispatch tables compile" {
+    _ = &InstanceFns.load;
+    _ = &DeviceFns.load;
+    _ = &Lib.open;
+}
+
 test "entry point names derive from field names" {
     try testing.expectEqualStrings("CreateDevice", comptime upperFirst("createDevice"));
     try testing.expectEqualStrings(
@@ -1138,9 +1152,9 @@ test "entry point names derive from field names" {
     );
 }
 
+// The driver reads these by offset, so a dropped field corrupts silently
+// instead of crashing.
 test "struct layouts match the specification" {
-    // These are read by offset by the driver. A wrong size means a field was
-    // dropped, and the failure mode is silent corruption rather than a crash.
     try testing.expectEqual(@as(usize, 8), @sizeOf(Extent2D));
     try testing.expectEqual(@as(usize, 12), @sizeOf(Extent3D));
     try testing.expectEqual(@as(usize, 24), @sizeOf(MemoryRequirements));

@@ -79,6 +79,10 @@ const Counters = enum(u32) {
     const count = @typeInfo(Counters).@"enum".fields.len;
 };
 
+/// `u32`s the shader writes for the centre-of-frame hit: found, distance, body
+/// index, material.
+const pick_words = 4;
+
 /// Native window handles to present into.
 pub const Surface = struct {
     hinstance: *anyopaque,
@@ -88,8 +92,11 @@ pub const Surface = struct {
 pub const Options = struct {
     /// Window to present into. Null builds a headless device.
     surface: ?Surface = null,
-    /// Compile the per-ray counters into the raymarching shader. They cost a
-    /// handful of atomics per pixel, so they follow `-Dprofile`.
+    /// Compile the per-ray counters into the raymarching shader.
+    ///
+    /// Passed as the `COUNTERS` specialization constant, so the atomics vanish
+    /// from the shipped shader entirely rather than sitting behind a uniform
+    /// branch in the innermost loop. Follows `-Dprofile`.
     counters: bool = profile.fine,
     /// Wait for vertical blank. False uses the lowest-latency mode the surface
     /// offers, which is what a frame-time measurement wants.
@@ -171,6 +178,9 @@ swap_dirty: bool = false,
 
 cmd_pool: vk.CommandPool = vk.null_handle,
 cmd: *vk.CommandBuffer = undefined,
+/// Signalled when the submitted frame completes.
+///
+/// Created already signalled, so the first frame's wait needs no special case.
 fence: vk.Fence = vk.null_handle,
 image_available: vk.Semaphore = vk.null_handle,
 render_finished: vk.Semaphore = vk.null_handle,
@@ -278,34 +288,43 @@ pub fn open(gpa: std.mem.Allocator, opts: Options) Error!Gpu {
 
     try self.createCommandResources();
     try self.createPipelines();
+    try self.createReadbackBuffers();
 
-    // Bound once and never resized: five slots of counters, four of pick.
+    if (self.surface != vk.null_handle) try self.createSwapchain();
+    return self;
+}
+
+/// The counter, pick and host-readback buffers.
+///
+/// Their size is fixed by the shader's interface rather than by the scene, so
+/// unlike every other buffer here they are created once and never grow.
+fn createReadbackBuffers(self: *Gpu) Error!void {
+    const device_storage = vk.BufferUsageFlags.storage_buffer |
+        vk.BufferUsageFlags.transfer_src | vk.BufferUsageFlags.transfer_dst;
+    const host_visible = vk.MemoryPropertyFlags.host_visible |
+        vk.MemoryPropertyFlags.host_coherent;
+
     try self.ensureBuffer(
         &self.buf_counters,
         Counters.count * @sizeOf(u32),
-        vk.BufferUsageFlags.storage_buffer | vk.BufferUsageFlags.transfer_src |
-            vk.BufferUsageFlags.transfer_dst,
+        device_storage,
         vk.MemoryPropertyFlags.device_local,
         false,
     );
     try self.ensureBuffer(
         &self.buf_pick,
-        4 * @sizeOf(u32),
-        vk.BufferUsageFlags.storage_buffer | vk.BufferUsageFlags.transfer_src |
-            vk.BufferUsageFlags.transfer_dst,
+        pick_words * @sizeOf(u32),
+        device_storage,
         vk.MemoryPropertyFlags.device_local,
         false,
     );
     try self.ensureBuffer(
         &self.readback,
-        (Counters.count + 4) * @sizeOf(u32),
+        (Counters.count + pick_words) * @sizeOf(u32),
         vk.BufferUsageFlags.transfer_dst,
-        vk.MemoryPropertyFlags.host_visible | vk.MemoryPropertyFlags.host_coherent,
+        host_visible,
         true,
     );
-
-    if (self.surface != vk.null_handle) try self.createSwapchain();
-    return self;
 }
 
 pub fn close(self: *Gpu) void {
@@ -423,8 +442,6 @@ fn findQueueFamily(self: *Gpu, dev: *vk.PhysicalDevice) Error!?u32 {
 
     for (families[0..n], 0..) |f, i| {
         const index: u32 = @intCast(i);
-        // Transfer is implied by compute, but the copies are explicit enough
-        // that requiring the bit costs nothing and documents the need.
         if (f.queue_flags & vk.QueueFlags.compute == 0) continue;
         if (self.surface != vk.null_handle) {
             var supported: vk.Bool32 = 0;
@@ -478,7 +495,6 @@ fn createCommandResources(self: *Gpu) Error!void {
     try vk.check("vkAllocateCommandBuffers", d.allocateCommandBuffers(self.device, &alloc_info, &cmds));
     self.cmd = cmds[0];
 
-    // Signalled, so the first frame's wait passes without a special case.
     const fence_info = vk.FenceCreateInfo{ .flags = vk.FenceCreateFlags.signaled };
     try vk.check("vkCreateFence", d.createFence(self.device, &fence_info, null, &self.fence));
 
@@ -544,9 +560,6 @@ fn createPipelines(self: *Gpu) Error!void {
     self.raymarch_pipeline_layout = try self.pipelineLayout(self.raymarch_layout, @sizeOf(RaymarchPush));
     self.composite_pipeline_layout = try self.pipelineLayout(self.composite_layout, @sizeOf(CompositePush));
 
-    // `COUNTERS` is a specialization constant so the atomics vanish entirely
-    // from the shipped shader rather than sitting behind a uniform branch in
-    // the innermost loop.
     const counters: i32 = if (self.counters_enabled) 1 else 0;
     const entries = [_]vk.SpecializationMapEntry{
         .{ .constant_id = 0, .offset = 0, .size = @sizeOf(i32) },
@@ -628,9 +641,7 @@ fn createSwapchain(self: *Gpu) Error!void {
     try vk.check("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", self.ifns
         .getPhysicalDeviceSurfaceCapabilitiesKHR.?(self.phys, self.surface, &caps));
 
-    // A zero-sized current extent means the window is minimised; there is
-    // nothing to build until it comes back.
-    if (caps.current_extent.width == 0 or caps.current_extent.height == 0) {
+    if (minimised(caps)) {
         self.swap_extent = caps.current_extent;
         self.swap_dirty = true;
         return;
@@ -700,6 +711,12 @@ fn chooseFormat(self: *Gpu) Error!vk.SurfaceFormatKHR {
         if (self.supportsBlitDst(f.format)) return f;
     }
     return error.NoPresentableFormat;
+}
+
+/// Whether the window has no client area, which a zero-sized surface extent
+/// reports and which nothing can be built against until it comes back.
+fn minimised(caps: vk.SurfaceCapabilitiesKHR) bool {
+    return caps.current_extent.width == 0 or caps.current_extent.height == 0;
 }
 
 fn supportsBlitDst(self: *Gpu, format: vk.Format) bool {
@@ -810,8 +827,6 @@ fn ensureImage(self: *Gpu, img: *Img, width: u32, height: u32, usage: vk.Flags) 
 
     img.width = w;
     img.height = h;
-    // A fresh image has undefined contents, so the first barrier must come from
-    // `undefined` rather than pretend it holds anything.
     img.layout = .undefined;
 }
 
@@ -914,16 +929,16 @@ fn growStaging(self: *Gpu, need: vk.DeviceSize) Error!void {
     self.staging = fresh;
 }
 
-/// Copy the scene into device memory, re-uploading the voxel arrays only when
-/// they changed.
+/// Copy the scene into device memory.
+///
+/// Transforms move every frame and voxels rarely do, and `Scene.signature`
+/// covers exactly the second, so comparing it here is what keeps a still scene
+/// from re-sending its whole voxel set sixty times a second.
 fn uploadScene(self: *Gpu, scene: *Scene) Error!void {
     const storage = vk.BufferUsageFlags.storage_buffer;
     self.body_count = @intCast(scene.bodies.items.len);
     try self.stage(&self.buf_bodies, std.mem.sliceAsBytes(scene.bodies.items), storage);
 
-    // Transforms move every frame; voxels rarely do. `Scene.signature` covers
-    // exactly the second, so comparing it here is what keeps a still scene from
-    // re-sending its whole voxel set sixty times a second.
     if (self.uploaded_any and scene.signature == self.uploaded_signature) return;
     self.uploaded_signature = scene.signature;
     self.uploaded_any = true;
@@ -1039,15 +1054,7 @@ pub fn draw(
     overlay: ?*const Layer,
 ) Error!Frame {
     profile.count(.pixels, @as(u64, render_w) * render_h);
-
-    // Waiting for the previous frame is presentation cost, not render cost:
-    // with vsync on it is the display's pace, and putting it in the `render`
-    // zone would report a millisecond renderer as an eight-millisecond one.
-    {
-        const wait_zone = profile.begin(.present);
-        defer wait_zone.end();
-        try self.waitAndHarvest();
-    }
+    try self.awaitPreviousFrame();
 
     const zone = profile.begin(.render);
     defer zone.end();
@@ -1094,6 +1101,17 @@ pub fn draw(
     if (!present) return .{ .presented = false };
 
     return .{ .presented = try self.presentFrame(image_index) };
+}
+
+/// Block until the submitted frame completes, then harvest its readbacks.
+///
+/// Charged to the `present` zone rather than `render`: with vsync on this wait
+/// is the display's pace, and billing it to `render` reported a renderer that
+/// takes a millisecond as one that takes eight.
+fn awaitPreviousFrame(self: *Gpu) Error!void {
+    const zone = profile.begin(.present);
+    defer zone.end();
+    try self.waitAndHarvest();
 }
 
 fn waitAndHarvest(self: *Gpu) Error!void {
@@ -1211,55 +1229,8 @@ fn record(
     }
 
     self.flushCopies();
-
-    // Counters accumulate within a frame, so they start at zero every frame.
-    if (self.counters_enabled) {
-        d.cmdFillBuffer(self.cmd, self.buf_counters.handle, 0, Counters.count * @sizeOf(u32), 0);
-        const barrier = [_]vk.MemoryBarrier{.{
-            .src_access_mask = vk.AccessFlags.transfer_write,
-            .dst_access_mask = vk.AccessFlags.shader_read | vk.AccessFlags.shader_write,
-        }};
-        d.cmdPipelineBarrier(
-            self.cmd,
-            vk.PipelineStageFlags.transfer,
-            vk.PipelineStageFlags.compute_shader,
-            0,
-            1,
-            &barrier,
-            0,
-            null,
-            0,
-            null,
-        );
-    }
-
-    // -- raymarch --------------------------------------------------------
-    self.transition(
-        &self.scene_image,
-        .general,
-        vk.PipelineStageFlags.top_of_pipe,
-        vk.PipelineStageFlags.compute_shader,
-        0,
-        vk.AccessFlags.shader_write,
-    );
-
-    const b = cam.basis();
-    const push = RaymarchPush{
-        .cam_pos = .{ cam.pos.x, cam.pos.y, cam.pos.z, @tan(cam.fov * 0.5) },
-        .cam_fwd = .{
-            b.forward.x,                                                           b.forward.y, b.forward.z,
-            @as(f32, @floatFromInt(render_w)) / @as(f32, @floatFromInt(render_h)),
-        },
-        .cam_right = .{ b.right.x, b.right.y, b.right.z, settings.max_distance },
-        .cam_up = .{ b.up.x, b.up.y, b.up.z, settings.shadow_distance },
-        .dims = .{ render_w, render_h, self.body_count, settings.flags() },
-        .misc = .{ config.voxel_size, 0, 0, 0 },
-    };
-    d.cmdBindPipeline(self.cmd, .compute, self.raymarch_pipeline);
-    const rm_sets = [_]vk.DescriptorSet{self.raymarch_set};
-    d.cmdBindDescriptorSets(self.cmd, .compute, self.raymarch_pipeline_layout, 0, 1, &rm_sets, 0, null);
-    d.cmdPushConstants(self.cmd, self.raymarch_pipeline_layout, vk.ShaderStageFlags.compute, 0, @sizeOf(RaymarchPush), &push);
-    d.cmdDispatch(self.cmd, groups(render_w), groups(render_h), 1);
+    self.recordCounterReset();
+    self.recordRaymarch(cam, settings, render_w, render_h);
 
     if (present) {
         try self.recordComposite(overlay_used, image_index);
@@ -1273,10 +1244,74 @@ fn record(
     try vk.check("vkEndCommandBuffer", d.endCommandBuffer(self.cmd));
 }
 
+/// Zero the counter buffer, which the shader only ever adds to.
+fn recordCounterReset(self: *Gpu) void {
+    if (!self.counters_enabled) return;
+    const d = self.dfns;
+    d.cmdFillBuffer(self.cmd, self.buf_counters.handle, 0, Counters.count * @sizeOf(u32), 0);
+    const barrier = [_]vk.MemoryBarrier{.{
+        .src_access_mask = vk.AccessFlags.transfer_write,
+        .dst_access_mask = vk.AccessFlags.shader_read | vk.AccessFlags.shader_write,
+    }};
+    d.cmdPipelineBarrier(
+        self.cmd,
+        vk.PipelineStageFlags.transfer,
+        vk.PipelineStageFlags.compute_shader,
+        0,
+        1,
+        &barrier,
+        0,
+        null,
+        0,
+        null,
+    );
+}
+
+/// Dispatch the raymarcher over the render target.
+fn recordRaymarch(
+    self: *Gpu,
+    cam: view.Camera,
+    settings: view.Settings,
+    render_w: u32,
+    render_h: u32,
+) void {
+    const d = self.dfns;
+    self.transition(
+        &self.scene_image,
+        .general,
+        vk.PipelineStageFlags.top_of_pipe,
+        vk.PipelineStageFlags.compute_shader,
+        0,
+        vk.AccessFlags.shader_write,
+    );
+
+    const b = cam.basis();
+    const aspect = @as(f32, @floatFromInt(render_w)) / @as(f32, @floatFromInt(render_h));
+    const push = RaymarchPush{
+        .cam_pos = .{ cam.pos.x, cam.pos.y, cam.pos.z, @tan(cam.fov * 0.5) },
+        .cam_fwd = .{ b.forward.x, b.forward.y, b.forward.z, aspect },
+        .cam_right = .{ b.right.x, b.right.y, b.right.z, settings.max_distance },
+        .cam_up = .{ b.up.x, b.up.y, b.up.z, settings.shadow_distance },
+        .dims = .{ render_w, render_h, self.body_count, settings.flags() },
+        .misc = .{ config.voxel_size, 0, 0, 0 },
+    };
+    const sets = [_]vk.DescriptorSet{self.raymarch_set};
+    d.cmdBindPipeline(self.cmd, .compute, self.raymarch_pipeline);
+    d.cmdBindDescriptorSets(self.cmd, .compute, self.raymarch_pipeline_layout, 0, 1, &sets, 0, null);
+    d.cmdPushConstants(
+        self.cmd,
+        self.raymarch_pipeline_layout,
+        vk.ShaderStageFlags.compute,
+        0,
+        @sizeOf(RaymarchPush),
+        &push,
+    );
+    d.cmdDispatch(self.cmd, groups(render_w), groups(render_h), 1);
+}
+
 fn recordComposite(self: *Gpu, overlay_used: bool, image_index: u32) Error!void {
     const d = self.dfns;
 
-    // The scene the compositor reads must be finished being written.
     self.transition(
         &self.scene_image,
         .general,
@@ -1286,51 +1321,7 @@ fn recordComposite(self: *Gpu, overlay_used: bool, image_index: u32) Error!void 
         vk.AccessFlags.shader_read,
     );
 
-    if (overlay_used) {
-        self.transition(
-            &self.overlay_image,
-            .transfer_dst_optimal,
-            vk.PipelineStageFlags.top_of_pipe,
-            vk.PipelineStageFlags.transfer,
-            0,
-            vk.AccessFlags.transfer_write,
-        );
-        const region = [_]vk.BufferImageCopy{.{
-            .image_subresource = .{ .aspect_mask = vk.ImageAspectFlags.color },
-            .image_extent = .{
-                .width = self.overlay_image.width,
-                .height = self.overlay_image.height,
-                .depth = 1,
-            },
-        }};
-        d.cmdCopyBufferToImage(
-            self.cmd,
-            self.overlay_staging.handle,
-            self.overlay_image.handle,
-            .transfer_dst_optimal,
-            1,
-            &region,
-        );
-        self.transition(
-            &self.overlay_image,
-            .general,
-            vk.PipelineStageFlags.transfer,
-            vk.PipelineStageFlags.compute_shader,
-            vk.AccessFlags.transfer_write,
-            vk.AccessFlags.shader_read,
-        );
-    } else {
-        // The descriptor is still bound, so the image must be in a readable
-        // layout even when the shader is told to ignore it.
-        self.transition(
-            &self.overlay_image,
-            .general,
-            vk.PipelineStageFlags.top_of_pipe,
-            vk.PipelineStageFlags.compute_shader,
-            0,
-            vk.AccessFlags.shader_read,
-        );
-    }
+    self.recordOverlayLayer(overlay_used);
 
     self.transition(
         &self.present_image,
@@ -1356,7 +1347,67 @@ fn recordComposite(self: *Gpu, overlay_used: bool, image_index: u32) Error!void 
     d.cmdPushConstants(self.cmd, self.composite_pipeline_layout, vk.ShaderStageFlags.compute, 0, @sizeOf(CompositePush), &push);
     d.cmdDispatch(self.cmd, groups(self.present_image.width), groups(self.present_image.height), 1);
 
-    // -- blit to the swapchain -------------------------------------------
+    self.recordBlitToSwapchain(image_index);
+}
+
+/// Upload the debug UI layer, when there is one.
+///
+/// Either way the image ends in a layout the compositor can read: its
+/// descriptor is bound whether or not the shader is told to look at it.
+fn recordOverlayLayer(self: *Gpu, overlay_used: bool) void {
+    if (!overlay_used) {
+        self.transition(
+            &self.overlay_image,
+            .general,
+            vk.PipelineStageFlags.top_of_pipe,
+            vk.PipelineStageFlags.compute_shader,
+            0,
+            vk.AccessFlags.shader_read,
+        );
+        return;
+    }
+
+    self.transition(
+        &self.overlay_image,
+        .transfer_dst_optimal,
+        vk.PipelineStageFlags.top_of_pipe,
+        vk.PipelineStageFlags.transfer,
+        0,
+        vk.AccessFlags.transfer_write,
+    );
+    const region = [_]vk.BufferImageCopy{.{
+        .image_subresource = .{ .aspect_mask = vk.ImageAspectFlags.color },
+        .image_extent = .{
+            .width = self.overlay_image.width,
+            .height = self.overlay_image.height,
+            .depth = 1,
+        },
+    }};
+    self.dfns.cmdCopyBufferToImage(
+        self.cmd,
+        self.overlay_staging.handle,
+        self.overlay_image.handle,
+        .transfer_dst_optimal,
+        1,
+        &region,
+    );
+    self.transition(
+        &self.overlay_image,
+        .general,
+        vk.PipelineStageFlags.transfer,
+        vk.PipelineStageFlags.compute_shader,
+        vk.AccessFlags.transfer_write,
+        vk.AccessFlags.shader_read,
+    );
+}
+
+/// Blit the composited image onto the acquired swapchain image and leave it
+/// ready to present.
+///
+/// A blit rather than a copy because the two formats differ: see the module
+/// header.
+fn recordBlitToSwapchain(self: *Gpu, image_index: u32) void {
+    const d = self.dfns;
     self.transition(
         &self.present_image,
         .transfer_src_optimal,
@@ -1446,7 +1497,7 @@ fn recordReadback(self: *Gpu) void {
     const pick_region = [_]vk.BufferCopy{.{
         .src_offset = 0,
         .dst_offset = Counters.count * @sizeOf(u32),
-        .size = 4 * @sizeOf(u32),
+        .size = pick_words * @sizeOf(u32),
     }};
     d.cmdCopyBuffer(self.cmd, self.buf_pick.handle, self.readback.handle, 1, &pick_region);
 }
@@ -1508,13 +1559,15 @@ fn presentFrame(self: *Gpu, image_index: u32) Error!bool {
 /// final frame of a run unaccounted for. A measurement that ends with the last
 /// frame still in flight loses that frame's counters and its GPU time, so the
 /// benchmark harness calls this before closing its measurement window.
+///
+/// Clears the pending-frame flag, so a later `draw` cannot harvest the same
+/// frame a second time.
 pub fn finish(self: *Gpu) void {
     const fences = [_]vk.Fence{self.fence};
     _ = self.dfns.waitForFences(self.device, 1, &fences, 1, std.math.maxInt(u64));
     if (!self.timed_once) return;
     self.harvestReadback();
     self.harvestTimestamps();
-    // Harvested; a later `draw` must not count the same frame twice.
     self.timed_once = false;
 }
 
@@ -1597,16 +1650,13 @@ test "workgroup counts cover every pixel" {
     try testing.expectEqual(@as(u32, 34), groups(270));
 }
 
-test "push constants stay within the guaranteed range" {
-    // 128 bytes is the minimum `maxPushConstantsSize` every implementation
-    // must provide. Exceeding it would fail only on the machines that have it.
-    try testing.expect(@sizeOf(RaymarchPush) <= 128);
-    try testing.expect(@sizeOf(CompositePush) <= 128);
+test "push constants stay within the range every implementation guarantees" {
+    const guaranteed_push_constants_size = 128;
+    try testing.expect(@sizeOf(RaymarchPush) <= guaranteed_push_constants_size);
+    try testing.expect(@sizeOf(CompositePush) <= guaranteed_push_constants_size);
 }
 
-test "counter slots match the shader's constants" {
-    // raymarch.comp hardcodes these indices; they are the contract between the
-    // two files.
+test "counter slots match the C_ constants hardcoded in raymarch.comp" {
     try testing.expectEqual(@as(u32, 0), @intFromEnum(Counters.rays_primary));
     try testing.expectEqual(@as(u32, 1), @intFromEnum(Counters.rays_shadow));
     try testing.expectEqual(@as(u32, 2), @intFromEnum(Counters.dda_steps));

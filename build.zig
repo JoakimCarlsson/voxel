@@ -30,11 +30,11 @@ pub fn build(b: *std.Build) void {
 
     // -- engine module (two flavours: instrumented and not) ------------------
 
-    // `glslc` comes from the Vulkan SDK and is normally found on its own; this
-    // is for a compiler somewhere the search would not look.
-    const glslc = b.option([]const u8, "glslc", "Path to the glslc shader compiler");
-
-    // Shaders are compiled once and shared by both flavours of the engine.
+    const glslc = b.option(
+        []const u8,
+        "glslc",
+        "Path to the glslc shader compiler, when it is somewhere the search would not look",
+    );
     const shaders = compileShaders(b, glslc);
 
     const engine = b.addModule("voxel", .{
@@ -131,6 +131,13 @@ fn compileShaders(b: *std.Build, override: ?[]const u8) Shaders {
     };
 }
 
+/// Compile one shader.
+///
+/// The target environment matches the instance version `Gpu.zig` asks for. A
+/// null `glslc` means the search found nothing: the command is still created,
+/// but ordered behind a failing step so the reader gets `missing_glslc_message`
+/// rather than the operating system's `FileNotFound` on a command they never
+/// typed.
 fn compileShader(
     b: *std.Build,
     glslc: ?[]const u8,
@@ -138,19 +145,11 @@ fn compileShader(
     out: []const u8,
 ) std.Build.LazyPath {
     const cmd = b.addSystemCommand(&.{glslc orelse "glslc"});
-    // Optimise for performance and target Vulkan 1.1, matching the instance
-    // version requested in Gpu.zig.
     cmd.addArgs(&.{ "--target-env=vulkan1.1", "-O" });
     cmd.addFileArg(b.path(src));
     cmd.addArg("-o");
     const spv = cmd.addOutputFileArg(out);
-    // The shader is not a Zig source file, so nothing else makes the build
-    // notice an edit to it.
     cmd.has_side_effects = false;
-
-    // Fail with instructions rather than with the operating system's
-    // "FileNotFound" on a command the reader never typed. Ordering it before
-    // the compile means the message is what surfaces, not the failed spawn.
     if (glslc == null) cmd.step.dependOn(&b.addFail(missing_glslc_message).step);
     return spv;
 }
@@ -170,10 +169,11 @@ const missing_glslc_message =
 
 /// Locate `glslc`, or null when nothing on this machine has one.
 ///
-/// Four places, in order of how specific they are. The PATH search is done
-/// here rather than left to the process spawn so that a missing compiler is a
-/// message about the Vulkan SDK instead of a `FileNotFound` on a command the
-/// reader never typed.
+/// Four places, in order of how specific they are. The scan of
+/// `<drive>\VulkanSDK` is not redundant with `VULKAN_SDK`: the installer sets
+/// that variable only for shells started afterwards, and puts nothing on
+/// `PATH`, so the terminal that ran the install would otherwise be unable to
+/// build.
 fn findGlslc(b: *std.Build, override: ?[]const u8) ?[]const u8 {
     if (override) |p| return p;
 
@@ -185,8 +185,6 @@ fn findGlslc(b: *std.Build, override: ?[]const u8) ?[]const u8 {
         if (isFile(b, path)) return path;
     }
 
-    // A Windows SDK install that predates the current shell leaves no
-    // environment variable behind, but it does leave `<drive>\VulkanSDK\<version>`.
     if (builtin.os.tag == .windows) {
         const drive = b.graph.environ_map.get("SystemDrive") orelse "C:";
         if (newestSdkGlslc(b, b.fmt("{s}\\VulkanSDK", .{drive}), exe)) |path| return path;

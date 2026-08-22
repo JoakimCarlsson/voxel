@@ -133,6 +133,12 @@ the constants in the shader. The traversal itself is checked by its counters:
 `room_inside` must report `dda_steps_per_ray` 17.4 and `pile` must report
 `aabb_tests_per_ray` 73, both inherited from the CPU renderer this replaced.
 
+`vk.zig`'s dispatch tables are `inline for`s over their own fields, so nothing
+analyses their bodies until something calls them -- which no test can do without
+a driver. `test "the dispatch tables compile"` takes their addresses to force
+it. Without that, a wrong entry-point signature passes `zig build test` and
+fails `zig build`, which has happened once.
+
 ## Before you start
 
 Read `docs/decisions.md`. It records measurements and dead ends, including

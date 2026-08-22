@@ -50,10 +50,10 @@ pub const rows_per_chunk = Chunk.row_count;
 /// `u32`s of material per chunk: one byte per voxel, four to a word.
 pub const mat_words_per_chunk = Chunk.voxel_count / 4;
 
+// The shader hardcodes the voxel layout, because it cannot read Zig
+// constants. Changing one of these without changing `raymarch.comp` to match
+// fails the build here rather than rendering garbage.
 comptime {
-    // The shader hardcodes these; it cannot read Zig constants. Changing
-    // `Chunk.dim` or `Chunk.mip_block` must change the shader to match, so fail
-    // the build rather than render garbage.
     if (Chunk.dim != 32) @compileError("shaders/raymarch.comp assumes Chunk.dim == 32");
     if (Chunk.mip_block != 8) @compileError("shaders/raymarch.comp assumes Chunk.mip_block == 8");
     if (Chunk.Row != u32) @compileError("shaders/raymarch.comp assumes a u32 occupancy row");
@@ -212,8 +212,15 @@ fn appendChunk(self: *Scene, chunk: Chunk.Ptr) !u32 {
     });
     try self.rows.appendSlice(self.gpa, &chunk.rows);
 
-    // Four material bytes per word, in the same order the shader unpacks them:
-    // byte n of the word is voxel index `word * 4 + n`.
+    try self.packMaterials(chunk);
+    return slot;
+}
+
+/// Append one chunk's materials, four bytes to a word.
+///
+/// Byte `n` of a word is voxel index `word * 4 + n`, which is the order
+/// `cellMaterial` in the shader unpacks them in.
+fn packMaterials(self: *Scene, chunk: Chunk.Ptr) !void {
     const words = try self.mats.addManyAsSlice(self.gpa, mat_words_per_chunk);
     for (words, 0..) |*w, i| {
         const b = chunk.mat[i * 4 ..][0..4];
@@ -222,7 +229,6 @@ fn appendChunk(self: *Scene, chunk: Chunk.Ptr) !u32 {
             (@as(u32, b[2]) << 16) |
             (@as(u32, b[3]) << 24);
     }
-    return slot;
 }
 
 /// Rewrite only the fields that move, leaving the chunk tables alone.
@@ -288,7 +294,7 @@ fn slabWorld(gpa: std.mem.Allocator) !World {
     return w;
 }
 
-test "packing a slab produces one body and one chunk" {
+test "packing a 10x5x10 slab at the origin produces one body in one chunk" {
     var w = try slabWorld(testing.allocator);
     defer w.deinit();
 
@@ -301,7 +307,6 @@ test "packing a slab produces one body and one chunk" {
     try testing.expectEqual(@as(usize, rows_per_chunk), scene.rows.items.len);
     try testing.expectEqual(@as(usize, mat_words_per_chunk), scene.mats.items.len);
 
-    // A 10x5x10 slab at the origin lives in chunk (0, 0, 0) alone.
     const b = scene.bodies.items[0];
     try testing.expectEqual([4]i32{ 0, 0, 0, 0 }, b.bmin);
     try testing.expectEqual([4]i32{ 9, 4, 9, 0 }, b.bmax);
@@ -317,13 +322,11 @@ test "material bytes unpack the way the shader indexes them" {
     defer scene.deinit();
     _ = try scene.update(&w);
 
-    // Voxel (3, 2, 1) is solid concrete; reproduce the shader's unpack.
     const vi = Chunk.voxelIndex(3, 2, 1);
     const word = scene.mats.items[vi / 4];
     const byte: u8 = @truncate(word >> @intCast((vi % 4) * 8));
     try testing.expectEqual(material.concrete, byte);
 
-    // And the occupancy row the shader reads for the same voxel.
     const row = scene.rows.items[Chunk.rowIndex(2, 1)];
     try testing.expect(row & (@as(u32, 1) << 3) != 0);
 }
@@ -338,14 +341,12 @@ test "an unchanged world does not rebuild the voxel arrays" {
     try testing.expect(try scene.update(&w));
     try testing.expect(!try scene.update(&w));
 
-    // Moving a body is a transform change, not a topology change.
     var it = w.bodies.iterator();
     const first = it.next().?;
     first.ptr.pos = math.Vec3.init(1, 2, 3);
     try testing.expect(!try scene.update(&w));
     try testing.expectEqual(@as(f32, 2), scene.bodies.items[0].pos[1]);
 
-    // Carving is.
     _ = w.carveSphere(math.Vec3.init(1, 2, 3), 5.0);
     try testing.expect(try scene.update(&w));
 }

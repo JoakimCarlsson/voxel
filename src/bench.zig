@@ -250,8 +250,6 @@ fn runScene(
     defer world.deinit();
     try scene.setup(&world);
 
-    // Headless: a device with no surface, rendering into an image nobody
-    // presents. Everything the windowed path measures except the swapchain.
     var gpu: ?v.Gpu = if (opts.render)
         v.Gpu.open(gpa, .{ .surface = null }) catch |err| blk: {
             var buf: [256]u8 = undefined;
@@ -273,9 +271,6 @@ fn runScene(
     if (gpu) |*g| {
         _ = try packed_scene.update(&world);
         _ = try g.draw(&packed_scene, scene.cam, opts.settings, opts.res_w, opts.res_h, null);
-        // Drain the warm-up frame. Readbacks are one frame behind, so leaving
-        // it in flight would fold its counters into the first measured frame
-        // and report 121 frames of rays across 120 frames.
         g.finish();
     }
 
@@ -291,8 +286,6 @@ fn runScene(
         }
         frame_zone.end();
     }
-    // The last frame is still in flight; wait for it so its counters and
-    // timestamps land in this window rather than the next one.
     if (gpu) |*g| g.finish();
     v.profile.endRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
 

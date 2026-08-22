@@ -4,17 +4,24 @@
 //
 // The traversal is the same two-level DDA the engine has always used -- per
 // body, transform the ray into that body's voxel lattice, clip to its cached
-// bounds, then step cell to cell, skipping absent chunks and empty mip blocks
-// whole. See docs/rendering.md.
+// bounds, then step cell to cell. Empty space is jumped over rather than
+// stepped through, at two granularities: an absent chunk, and an empty mip
+// block inside a chunk that does exist. The second is the one that matters for
+// a hollow shell, whose interior air sits inside occupied chunks.
 //
 // Data comes from Scene.zig, which flattens the CPU-side hash map of chunks
 // into three flat arrays plus a dense per-body table of chunk indices. The
 // dense table replaces the hash lookup: a body spans a handful of chunks, so
 // indexing a small 3D array is cheaper and branch-free.
 //
+// The invocation at the centre of the frame also writes what it hit to `pick`,
+// which is how shooting works with no raymarcher left on the CPU.
+//
 // Layout constants below MUST match Chunk.zig. Scene.zig asserts that at
 // compile time, so a change to Chunk.dim fails the build rather than rendering
 // garbage.
+//
+// See docs/rendering.md.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -41,7 +48,11 @@ const int C_RAYS_SHADOW = 1;
 const int C_DDA_STEPS = 2;
 const int C_CHUNK_LOOKUPS = 3;
 const int C_AABB_TESTS = 4;
-const int C_SLOTS = 5;
+
+// How far past a hit surface a shadow ray starts, in voxels. It has to clear
+// the voxel that was just hit: start inside that same cell and the ray hits its
+// own surface, which reads as black speckle across every lit surface.
+const float SHADOW_BIAS_VOXELS = 1.01;
 
 struct Body {
     vec4 rot;   // orientation quaternion, xyzw
@@ -177,6 +188,88 @@ int dominantAxis(vec3 d) {
 
 // -- traversal ---------------------------------------------------------------
 
+// Amanatides & Woo state, in one body's voxel lattice.
+struct Dda {
+    ivec3 cell;
+    ivec3 step_dir;
+    vec3 t_max;
+    vec3 t_delta;
+    float t;      // distance along the ray, in cells
+    int axis;     // axis last crossed, which is where the surface normal comes from
+};
+
+Dda seed(vec3 o, vec3 d, ivec3 step_dir, vec3 t_delta, float t, int axis) {
+    vec3 p = o + d * t;
+    Dda dda;
+    dda.cell = ivec3(floor(p));
+    dda.step_dir = step_dir;
+    dda.t_delta = t_delta;
+    dda.t = t;
+    dda.axis = axis;
+    dda.t_max = vec3(
+        nextBoundary(p.x, dda.cell.x, step_dir.x, t_delta.x, t),
+        nextBoundary(p.y, dda.cell.y, step_dir.y, t_delta.y, t),
+        nextBoundary(p.z, dda.cell.z, step_dir.z, t_delta.z, t));
+    return dda;
+}
+
+// Move to the next cell along the nearest lattice plane. False when the ray
+// cannot advance, which happens only for a zero direction component on the
+// chosen axis.
+bool advance(inout Dda d) {
+    if (d.t_max.x < d.t_max.y && d.t_max.x < d.t_max.z) {
+        if (d.step_dir.x == 0) return false;
+        d.cell.x += d.step_dir.x; d.t = d.t_max.x; d.t_max.x += d.t_delta.x; d.axis = 0;
+    } else if (d.t_max.y < d.t_max.z) {
+        if (d.step_dir.y == 0) return false;
+        d.cell.y += d.step_dir.y; d.t = d.t_max.y; d.t_max.y += d.t_delta.y; d.axis = 1;
+    } else {
+        if (d.step_dir.z == 0) return false;
+        d.cell.z += d.step_dir.z; d.t = d.t_max.z; d.t_max.z += d.t_delta.z; d.axis = 2;
+    }
+    return true;
+}
+
+const int JUMP_RESEEDED = 0; // landed past the empty region
+const int JUMP_STALLED = 1;  // the jump makes no forward progress; step instead
+const int JUMP_BEYOND = 2;   // the far side is past the ray's limit
+
+// Re-seed the traversal just past `e`, skipping an empty region whole.
+//
+// Landing a nudge beyond the boundary plane is what guarantees the next
+// iteration is in a different cell and the loop terminates; the nudge scales
+// with magnitude so it still lands inside the next cell far from the origin.
+int jumpPast(inout Dda d, Exit e, vec3 o, vec3 dir, float limit) {
+    if (isinf(e.t) || !(e.t > d.t)) return JUMP_STALLED;
+    float next = e.t + max(1e-4, abs(e.t) * 1e-6);
+    if (next > limit) return JUMP_BEYOND;
+    d = seed(o, dir, d.step_dir, d.t_delta, next, e.axis);
+    return JUMP_RESEEDED;
+}
+
+struct Region { bool empty; vec3 origin; float dim; };
+
+// The empty box containing this cell, if there is one: an absent chunk, or an
+// empty mip block inside a chunk that does exist.
+Region emptyRegionAt(uint slot, ivec3 coord, ivec3 local) {
+    Region r;
+    r.empty = true;
+    if (slot == NO_CHUNK) {
+        r.origin = vec3(coord << CHUNK_SHIFT);
+        r.dim = float(CHUNK_DIM);
+        return r;
+    }
+    if (!mipOccupied(slot, local)) {
+        r.origin = vec3((coord << CHUNK_SHIFT) + (local / MIP_BLOCK) * MIP_BLOCK);
+        r.dim = float(MIP_BLOCK);
+        return r;
+    }
+    r.empty = false;
+    r.origin = vec3(0.0);
+    r.dim = 0.0;
+    return r;
+}
+
 struct Hit {
     float t;      // metres from the ray origin
     vec3 normal;  // unit world-space outward normal
@@ -195,137 +288,79 @@ Hit noHit() {
     return h;
 }
 
+vec3 faceNormal(int axis, ivec3 step_dir) {
+    vec3 n = vec3(0.0);
+    if (axis == 0) n.x = step_dir.x > 0 ? -1.0 : 1.0;
+    else if (axis == 1) n.y = step_dir.y > 0 ? -1.0 : 1.0;
+    else n.z = step_dir.z > 0 ? -1.0 : 1.0;
+    return n;
+}
+
 Hit traceBody(int index, vec3 ro, vec3 rd, float max_t) {
     Hit result = noHit();
     Body b = bodies[index];
     c_aabb += 1u;
 
     float vs = pc.misc.x;
-    vec3 o = quatRotateInv(b.rot, ro - b.pos.xyz) + b.com.xyz;
-    o /= vs;
+    vec3 o = (quatRotateInv(b.rot, ro - b.pos.xyz) + b.com.xyz) / vs;
     vec3 d = quatRotateInv(b.rot, rd);
     vec3 inv_d = vec3(
         d.x != 0.0 ? 1.0 / d.x : 1.0 / 0.0,
         d.y != 0.0 ? 1.0 / d.y : 1.0 / 0.0,
         d.z != 0.0 ? 1.0 / d.z : 1.0 / 0.0);
 
-    vec3 lo = vec3(b.bmin.xyz);
-    vec3 hi = vec3(b.bmax.xyz + ivec3(1));
-    Span span = slab(o, inv_d, lo, hi);
+    Span span = slab(o, inv_d, vec3(b.bmin.xyz), vec3(b.bmax.xyz + ivec3(1)));
     if (!span.hit) return result;
 
     float t_enter = max(span.t0, 0.0);
     float limit = min(span.t1, max_t / vs);
     if (t_enter > limit) return result;
 
-    vec3 p = o + d * t_enter;
-    ivec3 cell = ivec3(floor(p));
-    ivec3 step = ivec3(
+    ivec3 step_dir = ivec3(
         d.x > 0.0 ? 1 : (d.x < 0.0 ? -1 : 0),
         d.y > 0.0 ? 1 : (d.y < 0.0 ? -1 : 0),
         d.z > 0.0 ? 1 : (d.z < 0.0 ? -1 : 0));
-    vec3 t_delta = abs(inv_d);
-    vec3 t_max = vec3(
-        nextBoundary(p.x, cell.x, step.x, t_delta.x, t_enter),
-        nextBoundary(p.y, cell.y, step.y, t_delta.y, t_enter),
-        nextBoundary(p.z, cell.z, step.z, t_delta.z, t_enter));
 
-    int axis = span.t0 >= 0.0 ? span.axis : dominantAxis(d);
-    float t = t_enter;
+    // A ray that starts inside the box has no entry face, so its normal falls
+    // back to the dominant direction component. That only happens with the
+    // camera buried in geometry, where the normal is cosmetic.
+    int entry_axis = span.t0 >= 0.0 ? span.axis : dominantAxis(d);
+    Dda dda = seed(o, d, step_dir, abs(inv_d), t_enter, entry_axis);
 
-    // The chunk the traversal is inside, so a step costs a bit test rather than
-    // a table lookup.
     ivec3 cached_coord = ivec3(0x7fffffff);
     uint cached_slot = NO_CHUNK;
 
     for (int steps = 0; steps < MAX_STEPS; ++steps) {
-        if (t > limit) return result;
+        if (dda.t > limit) return result;
         c_dda += 1u;
 
-        ivec3 coord = cell >> CHUNK_SHIFT;
+        ivec3 coord = dda.cell >> CHUNK_SHIFT;
         if (coord != cached_coord) {
             cached_coord = coord;
             cached_slot = chunkSlot(b, coord);
             c_lookup += 1u;
         }
 
-        // Empty region: jump to its far side instead of stepping through it.
-        // Level one is an absent chunk, level two an empty mip block inside a
-        // chunk that does exist. Level two is the one that matters for a hollow
-        // shell, whose interior air sits inside occupied chunks.
-        bool skip = false;
-        vec3 skip_origin;
-        float skip_dim;
-        ivec3 local = cell & CHUNK_MASK;
-
-        if (cached_slot == NO_CHUNK) {
-            skip = true;
-            skip_origin = vec3(coord << CHUNK_SHIFT);
-            skip_dim = float(CHUNK_DIM);
-        } else if (!mipOccupied(cached_slot, local)) {
-            skip = true;
-            skip_origin = vec3((coord << CHUNK_SHIFT) + (local / MIP_BLOCK) * MIP_BLOCK);
-            skip_dim = float(MIP_BLOCK);
-        }
-
-        if (skip) {
-            Exit e = boxExit(o, d, inv_d, skip_origin, skip_dim);
-            // Land clear of the boundary plane, scaled with magnitude so the
-            // nudge still lands inside the next cell far from the origin.
-            float nudge = max(1e-4, abs(e.t) * 1e-6);
-            float next = e.t + nudge;
-            if (isinf(e.t) || !(e.t > t) || next > limit) {
-                if (isinf(e.t) || !(e.t > t)) {
-                    // No forward progress from the jump: take one plain step.
-                    if (t_max.x < t_max.y && t_max.x < t_max.z) {
-                        if (step.x == 0) return result;
-                        cell.x += step.x; t = t_max.x; t_max.x += t_delta.x; axis = 0;
-                    } else if (t_max.y < t_max.z) {
-                        if (step.y == 0) return result;
-                        cell.y += step.y; t = t_max.y; t_max.y += t_delta.y; axis = 1;
-                    } else {
-                        if (step.z == 0) return result;
-                        cell.z += step.z; t = t_max.z; t_max.z += t_delta.z; axis = 2;
-                    }
-                    continue;
-                }
-                return result;
-            }
-            t = next;
-            vec3 q = o + d * next;
-            cell = ivec3(floor(q));
-            t_max = vec3(
-                nextBoundary(q.x, cell.x, step.x, t_delta.x, next),
-                nextBoundary(q.y, cell.y, step.y, t_delta.y, next),
-                nextBoundary(q.z, cell.z, step.z, t_delta.z, next));
-            axis = e.axis;
+        ivec3 local = dda.cell & CHUNK_MASK;
+        Region region = emptyRegionAt(cached_slot, coord, local);
+        if (region.empty) {
+            Exit e = boxExit(o, d, inv_d, region.origin, region.dim);
+            int outcome = jumpPast(dda, e, o, d, limit);
+            if (outcome == JUMP_BEYOND) return result;
+            if (outcome == JUMP_STALLED && !advance(dda)) return result;
             continue;
         }
 
         if (cellSolid(cached_slot, local)) {
-            vec3 n = vec3(0.0);
-            if (axis == 0) n.x = step.x > 0 ? -1.0 : 1.0;
-            else if (axis == 1) n.y = step.y > 0 ? -1.0 : 1.0;
-            else n.z = step.z > 0 ? -1.0 : 1.0;
-
-            result.t = t * vs;
-            result.normal = quatRotate(b.rot, n);
+            result.t = dda.t * vs;
+            result.normal = quatRotate(b.rot, faceNormal(dda.axis, step_dir));
             result.mat = cellMaterial(cached_slot, local);
             result.body = index;
             result.hit = true;
             return result;
         }
 
-        if (t_max.x < t_max.y && t_max.x < t_max.z) {
-            if (step.x == 0) return result;
-            cell.x += step.x; t = t_max.x; t_max.x += t_delta.x; axis = 0;
-        } else if (t_max.y < t_max.z) {
-            if (step.y == 0) return result;
-            cell.y += step.y; t = t_max.y; t_max.y += t_delta.y; axis = 1;
-        } else {
-            if (step.z == 0) return result;
-            cell.z += step.z; t = t_max.z; t_max.z += t_delta.z; axis = 2;
-        }
+        if (!advance(dda)) return result;
     }
     return result;
 }
@@ -380,6 +415,15 @@ vec4 ground(vec3 ro, vec3 rd) {
     return vec4(mix(base, sky(rd), fade), t);
 }
 
+float sunlight(vec3 ro, vec3 rd, Hit h) {
+    float lambert = max(dot(h.normal, SUN), 0.0);
+    if ((pc.dims.w & FLAG_SHADOWS) == 0u || lambert <= 0.0) return lambert;
+
+    vec3 p = ro + rd * h.t + h.normal * (pc.misc.x * SHADOW_BIAS_VOXELS);
+    c_shadow += 1u;
+    return traceAny(p, SUN, pc.cam_up.w) ? 0.0 : lambert;
+}
+
 vec3 shade(vec3 ro, vec3 rd, out Hit primary) {
     c_primary += 1u;
     primary = trace(ro, rd, pc.cam_right.w);
@@ -389,24 +433,26 @@ vec3 shade(vec3 ro, vec3 rd, out Hit primary) {
     if (!primary.hit) return g.rgb;
     if (g.w >= 0.0 && g.w < primary.t) return g.rgb;
 
-    vec3 base = materialColor(primary.mat);
-    float lambert = max(dot(primary.normal, SUN), 0.0);
-
-    float lit = 1.0;
-    if ((pc.dims.w & FLAG_SHADOWS) != 0u && lambert > 0.0) {
-        // The offset has to clear the voxel that was just hit: start the shadow
-        // ray inside that same cell and it hits its own surface, which reads as
-        // black speckle across every lit surface.
-        vec3 p = ro + rd * primary.t + primary.normal * (pc.misc.x * 1.01);
-        c_shadow += 1u;
-        if (traceAny(p, SUN, pc.cam_up.w)) lit = 0.0;
-    }
-
     float ambient = 0.32 + 0.18 * primary.normal.y;
-    return base * (ambient + 0.85 * lambert * lit);
+    return materialColor(primary.mat) * (ambient + 0.85 * sunlight(ro, rd, primary));
 }
 
 // -- entry point -------------------------------------------------------------
+
+void writePick(Hit primary) {
+    pick[0] = primary.hit ? 1u : 0u;
+    pick[1] = floatBitsToUint(primary.t);
+    pick[2] = uint(max(primary.body, 0));
+    pick[3] = primary.mat;
+}
+
+void flushCounters() {
+    if (c_primary != 0u) atomicAdd(counters[C_RAYS_PRIMARY], c_primary);
+    if (c_shadow != 0u) atomicAdd(counters[C_RAYS_SHADOW], c_shadow);
+    if (c_dda != 0u) atomicAdd(counters[C_DDA_STEPS], c_dda);
+    if (c_lookup != 0u) atomicAdd(counters[C_CHUNK_LOOKUPS], c_lookup);
+    if (c_aabb != 0u) atomicAdd(counters[C_AABB_TESTS], c_aabb);
+}
 
 void main() {
     uvec2 size = pc.dims.xy;
@@ -424,20 +470,6 @@ void main() {
     vec3 color = shade(pc.cam_pos.xyz, rd, primary);
     imageStore(out_image, ivec2(id), vec4(clamp(color, 0.0, 1.0), 1.0));
 
-    // The centre pixel doubles as the pick ray: the CPU reads this back to
-    // decide where a shot lands, instead of keeping a second raymarcher for it.
-    if (id.x == size.x / 2u && id.y == size.y / 2u) {
-        pick[0] = primary.hit ? 1u : 0u;
-        pick[1] = floatBitsToUint(primary.t);
-        pick[2] = uint(max(primary.body, 0));
-        pick[3] = primary.mat;
-    }
-
-    if (COUNTERS != 0) {
-        if (c_primary != 0u) atomicAdd(counters[C_RAYS_PRIMARY], c_primary);
-        if (c_shadow != 0u) atomicAdd(counters[C_RAYS_SHADOW], c_shadow);
-        if (c_dda != 0u) atomicAdd(counters[C_DDA_STEPS], c_dda);
-        if (c_lookup != 0u) atomicAdd(counters[C_CHUNK_LOOKUPS], c_lookup);
-        if (c_aabb != 0u) atomicAdd(counters[C_AABB_TESTS], c_aabb);
-    }
+    if (id.x == size.x / 2u && id.y == size.y / 2u) writePick(primary);
+    if (COUNTERS != 0) flushCounters();
 }

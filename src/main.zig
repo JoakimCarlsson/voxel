@@ -110,8 +110,6 @@ fn runScreenshot(gpa: std.mem.Allocator, io: std.Io, opts: Options, path: []cons
     }
     for (0..opts.warmup) |_| _ = try world.step();
 
-    // No surface: the device renders into an image nobody presents, and
-    // `readScene` brings it back. This is also the path CI would take.
     var gpu = v.Gpu.open(gpa, .{ .surface = null }) catch |err| return reportGpuError(err);
     defer gpu.close();
 
@@ -141,8 +139,6 @@ fn runScreenshot(gpa: std.mem.Allocator, io: std.Io, opts: Options, path: []cons
     defer gpa.free(pixels);
     try gpu.readScene(pixels);
 
-    // The scene is on the CPU now, so the crosshair and the panel draw straight
-    // over it rather than through a layer.
     var shot_canvas = v.canvas.Canvas.init(pixels, opts.res_w, opts.res_h);
     drawCrosshair(&shot_canvas);
 
@@ -212,15 +208,9 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
     var scene = v.Scene.init(gpa);
     defer scene.deinit();
 
-    // The debug UI is drawn here, at client resolution, and blended over the
-    // upscaled scene by the compositor. Drawing it into the render target
-    // instead would magnify it along with the scene.
     var layer = v.Layer.init(gpa);
     defer layer.deinit();
 
-    // The scene is raymarched at client resolution divided by this. 1 is
-    // native; at 1080p that is 16x the pixels of 480x270, so this is still the
-    // dial that decides whether the window keeps up.
     var render_scale: u32 = opts.render_scale;
 
     var cam: v.view.Camera = .{
@@ -266,8 +256,6 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
         const render_w = @max(160, client.w / render_scale);
         const render_h = @max(90, client.h / render_scale);
 
-        // The UI lives at client resolution, so that is where the pointer has
-        // to be reported.
         win.setPointerSpace(client.w, client.h);
 
         // -- overlay input ---------------------------------------------------
@@ -324,10 +312,6 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
         } else pause_edge = false;
 
         // -- shoot -----------------------------------------------------------
-        //
-        // The centre-of-frame hit comes back from the shader that drew the last
-        // frame, so it is one frame old. That is invisible at sixty frames a
-        // second, and it is why there is no second raymarcher on the CPU.
         if (shoot_cooldown > 0) shoot_cooldown -= 1;
         if (shoot_cooldown == 0 and (win.isDown(Key.f) or win.isDown(Key.rbutton))) {
             if (gpu.pick) |p| {

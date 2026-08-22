@@ -108,11 +108,10 @@ test "an opaque fill is fully covered and keeps its colour" {
     layer.writeRgba(&buf);
     const i = (1 * 4 + 1) * 4;
     try testing.expectEqualSlices(u8, &.{ 0x20, 0x40, 0x80, 0xff }, buf[i..][0..4]);
-    // A pixel outside the fill stays clear.
     try testing.expectEqual(@as(u8, 0), buf[3]);
 }
 
-test "a blend leaves premultiplied colour and matching coverage" {
+test "a blend leaves premultiplied colour, and blending again cannot exceed opaque" {
     var layer = Layer.init(testing.allocator);
     defer layer.deinit();
     try layer.resize(2, 2);
@@ -121,12 +120,10 @@ test "a blend leaves premultiplied colour and matching coverage" {
     var c = layer.canvasFor();
     c.blend(c.bounds(), 0xffffff, 0.5);
 
-    // Premultiplied: half coverage of white leaves half-white, not white.
-    const p = layer.pixels[0];
-    try testing.expect((p >> 16 & 0xff) >= 126 and (p >> 16 & 0xff) <= 129);
+    const half_white = layer.pixels[0];
+    try testing.expect((half_white >> 16 & 0xff) >= 126 and (half_white >> 16 & 0xff) <= 129);
     try testing.expect(layer.alpha[0] >= 126 and layer.alpha[0] <= 129);
 
-    // Blending again accumulates coverage towards opaque without exceeding it.
     c.blend(c.bounds(), 0xffffff, 0.5);
     try testing.expect(layer.alpha[0] > 180 and layer.alpha[0] <= 255);
 }
