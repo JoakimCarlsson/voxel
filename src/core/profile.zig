@@ -92,6 +92,12 @@ pub const Counter = enum {
 
     // Rendering.
     pixels,
+    /// GPU nanoseconds between the timestamps bracketing the render passes.
+    ///
+    /// A duration in a counter rather than a zone, because zone times come from
+    /// the CPU timestamp counter and this one comes from the device's. Read it
+    /// through the `gpu_render_ms` ratio, which divides by frames.
+    gpu_render_ns,
     rays_primary,
     rays_shadow,
     dda_steps,
@@ -351,6 +357,16 @@ pub fn derivedOf(
     const f = framesOf(a);
     const rays = getOf(a, .rays_primary) + getOf(a, .rays_shadow);
 
+    // Rendering happens on the device, so its cost comes from the device's own
+    // timestamps. The `render` zone still exists and still means something --
+    // what the CPU spent preparing and waiting -- but dividing it by rays would
+    // be measuring the wrong clock.
+    const gpu_ns = getOf(a, .gpu_render_ns);
+    const render_ms = if (gpu_ns > 0)
+        @as(f64, @floatFromInt(gpu_ns)) / 1e6
+    else
+        zoneMsOf(a, .render);
+
     try out.append(gpa, .{
         .name = "frame_ms",
         .value = zoneMsOf(a, .frame) / @as(f64, @floatFromInt(f)),
@@ -363,6 +379,15 @@ pub fn derivedOf(
         .unit = "fps",
         .hint = "derived from frame_ms",
     });
+
+    if (gpu_ns > 0) {
+        try out.append(gpa, .{
+            .name = "gpu_render_ms",
+            .value = render_ms / @as(f64, @floatFromInt(f)),
+            .unit = "ms",
+            .hint = "device time in the render passes; compare against frame_ms to see whether the CPU or the GPU is the limit",
+        });
+    }
 
     if (getOf(a, .rays_primary) > 0) {
         try out.append(gpa, .{
@@ -379,17 +404,14 @@ pub fn derivedOf(
         });
         try out.append(gpa, .{
             .name = "ns_per_ray",
-            .value = if (rays > 0)
-                zoneMsOf(a, .render) * 1e6 / @as(f64, @floatFromInt(rays))
-            else
-                0,
+            .value = if (rays > 0) render_ms * 1e6 / @as(f64, @floatFromInt(rays)) else 0,
             .unit = "ns",
             .hint = "read this instead of ns_per_dda_step when dda_steps_per_ray is low: the cost is then per-ray setup, not traversal",
         });
         try out.append(gpa, .{
             .name = "ns_per_dda_step",
             .value = if (getOf(a, .dda_steps) > 0)
-                zoneMsOf(a, .render) * 1e6 / @as(f64, @floatFromInt(getOf(a, .dda_steps)))
+                render_ms * 1e6 / @as(f64, @floatFromInt(getOf(a, .dda_steps)))
             else
                 0,
             .unit = "ns",

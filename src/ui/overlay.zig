@@ -19,7 +19,7 @@ const profile = @import("../core/profile.zig");
 const canvas_mod = @import("canvas.zig");
 const font = @import("font.zig");
 const ui_mod = @import("ui.zig");
-const raymarch = @import("../render/raymarch.zig");
+const view = @import("../render/view.zig");
 const World = @import("../World.zig");
 
 pub const FrameHistory = ui_mod.History(120);
@@ -38,8 +38,8 @@ pub const Controls = struct {
     /// Divisor from client to render resolution. The overlay cycles it from 1 to
     /// 4; the caller is responsible for reallocating the render target.
     scale: *u32,
-    /// Render bands in use, for display only.
-    threads: u32,
+    /// Name of the device doing the rendering, for display only.
+    device: []const u8,
 };
 
 /// Overlay state the caller owns and keeps between frames.
@@ -93,7 +93,7 @@ const columns = 34;
 pub fn draw(
     ui: *ui_mod.Ui,
     state: *State,
-    settings: *raymarch.Settings,
+    settings: *view.Settings,
     world: *World,
     paused: bool,
     controls: ?Controls,
@@ -115,10 +115,14 @@ pub fn draw(
     const frame_total = profile.zoneMsOf(p, .frame);
     const frames: f64 = @floatFromInt(profile.framesOf(p));
     if (frame_total > 0) {
-        const render_ms = profile.zoneMsOf(p, .render);
+        // The render is on the device, so its bar is device time. The `render`
+        // zone alongside it is what the CPU spent submitting and waiting, which
+        // is a different question and a different clock.
+        const gpu_ms = @as(f64, @floatFromInt(profile.getOf(p, .gpu_render_ns))) / 1e6;
+        const render_ms = if (gpu_ms > 0) gpu_ms else profile.zoneMsOf(p, .render);
         const sim_ms = profile.zoneMsOf(p, .simulate);
         const present_ms = profile.zoneMsOf(p, .present);
-        ui.bar("RENDER", @floatCast(render_ms / frame_total), "{d:.2}", .{render_ms / frames});
+        ui.bar("GPU", @floatCast(render_ms / frame_total), "{d:.2}", .{render_ms / frames});
         ui.bar("SIMULATE", @floatCast(sim_ms / frame_total), "{d:.2}", .{sim_ms / frames});
         ui.bar("PRESENT", @floatCast(present_ms / frame_total), "{d:.2}", .{present_ms / frames});
     } else {
@@ -166,7 +170,8 @@ pub fn draw(
     ui.separator();
     if (controls) |c| {
         ui.label("RENDER {d}X{d}", .{ c.render_w, c.render_h });
-        ui.labelDim("WINDOW {d}X{d}  {d} THREADS", .{ c.client_w, c.client_h, c.threads });
+        ui.labelDim("WINDOW {d}X{d}", .{ c.client_w, c.client_h });
+        ui.labelDim("{s}", .{c.device});
         if (ui.button(ui.fmt("SCALE 1/{d} - CLICK TO CYCLE", .{c.scale.*}))) {
             c.scale.* = if (c.scale.* >= 4) 1 else c.scale.* + 1;
         }
@@ -195,7 +200,7 @@ test "overlay draws without a profiling run and without bodies" {
     profile.snapshot.reset();
 
     var state: State = .{};
-    var settings: raymarch.Settings = .default;
+    var settings: view.Settings = .default;
     var ui: ui_mod.Ui = .{};
 
     ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
@@ -238,7 +243,7 @@ test "overlay reflects a completed measurement window" {
 
     var state: State = .{};
     for (0..30) |i| state.pushFrameTime(@floatFromInt(i));
-    var settings: raymarch.Settings = .default;
+    var settings: view.Settings = .default;
     var ui: ui_mod.Ui = .{};
 
     ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
@@ -270,7 +275,7 @@ test "toggling a checkbox through the overlay changes render settings" {
     defer world.deinit();
 
     var state: State = .{};
-    var settings: raymarch.Settings = .default;
+    var settings: view.Settings = .default;
     var ui: ui_mod.Ui = .{};
 
     // Collapse both sections so the checkbox lands at a predictable row, then

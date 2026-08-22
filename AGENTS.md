@@ -15,13 +15,18 @@ zig build bench               # profiling scenes
 zig build run -- --headless   # scripted run, prints frame stats, no window
 ```
 
-Requires Zig 0.16.x; `zig version` to check. No other dependencies.
+Requires Zig 0.16.x (`zig version` to check) and `glslc` from the Vulkan SDK.
+The build finds it through `VULKAN_SDK`, the versioned directories under
+`<drive>\VulkanSDK`, or `PATH`, and says what to install if it finds none;
+`-Dglslc=<path>` overrides the search. Running additionally needs a Vulkan
+driver; the loader is opened at run time, so a machine without one still
+builds and still passes the test suite.
 
 Verify every change with `zig build test`. For anything touching performance,
 run `zig build bench` before and after and report the delta.
 
-Use `-Doptimize=Debug` only when debugging: Debug raymarching is roughly 20x
-slower, which reads as a broken engine rather than a debug build.
+Use `-Doptimize=Debug` only when debugging: the simulation in Debug is slow
+enough to read as a broken engine rather than a debug build.
 
 ## Non-negotiable invariants
 
@@ -56,6 +61,28 @@ wrong. None of them is recoverable by inspecting the code.
    refresh, contacts, solve, capture. Interleaving them costs determinism, which
    is what makes a misbehaving collapse debuggable.
 
+8. **`raymarch.comp` duplicates `Chunk`'s layout constants, and `Scene.zig`
+   asserts them.** A shader cannot read Zig constants, so `Chunk.dim`,
+   `Chunk.mip_block` and the row width are written out in GLSL. Change one
+   without changing the other and the build fails, which is the point; delete
+   the assertions and it renders garbage instead.
+
+9. **`Scene`'s change signature does not see a material-only edit.** It covers
+   each body's handle, solid count, chunk count and bounds, so a rewrite that
+   changes which material a voxel is without changing whether it is solid will
+   not be uploaded. Call `Scene.invalidate` after one. Nothing in the frame
+   loop does this today.
+
+10. **Device readbacks are one frame behind.** `Gpu.pick` and the shader's ray
+    counters describe the frame *before* the one being built. Code that needs
+    them to line up with the current world -- a measurement window closing, a
+    test -- must call `Gpu.finish` first.
+
+11. **The debug UI layer is premultiplied.** `Layer` clears to zero and
+    `Canvas.blend` mixes from there, which *is* premultiplied alpha, and
+    `composite.comp` relies on it. Adding an un-premultiply step at either end
+    darkens every translucent panel.
+
 ## Finding your way around
 
 `src/root.zig` is the module index. It is code, so unlike a list in this file it
@@ -69,7 +96,7 @@ Deeper background, loaded on demand:
 |---|---|
 | `docs/architecture.md` | data model, coordinate spaces, the frame, collapse |
 | `docs/physics.md` | collision model, contact generation, solver |
-| `docs/rendering.md` | raymarcher, resolutions, window, debug UI |
+| `docs/rendering.md` | Vulkan renderer, scene packing, resolutions, window, debug UI |
 | `docs/profiling.md` | how to diagnose performance, metric contract |
 | `docs/decisions.md` | what was tried, what was measured, what failed |
 | `docs/style.md` | code and documentation conventions |
@@ -81,8 +108,8 @@ Deeper background, loaded on demand:
   is process-wide instrumentation.
 - `Foo.zig` exposes type `Foo`; `lowercase.zig` is a namespace of functions.
 - Prefer larger cohesive files with their tests at the bottom.
-- Nothing is thread-safe unless its own documentation says so.
-  `raymarch.renderThreaded` is the exception.
+- Nothing is thread-safe unless its own documentation says so. Nothing in the
+  engine is currently an exception.
 - Documentation states contracts, not rationale. See `docs/style.md`.
 
 ## Testing
@@ -97,6 +124,14 @@ never claims empty where a voxel is solid".
 
 Rendering bugs here have twice been invisible to tests. For visual changes use
 `--screenshot` and look at the image.
+
+The renderer itself cannot be unit tested -- opening a device in a test would
+make the suite depend on a GPU. What *is* testable is checked instead: `Scene`
+packing against the layout the shader indexes, `Layer` premultiplication,
+`vk`'s struct sizes against the specification, and the counter slots against
+the constants in the shader. The traversal itself is checked by its counters:
+`room_inside` must report `dda_steps_per_ray` 17.4 and `pile` must report
+`aabb_tests_per_ray` 73, both inherited from the CPU renderer this replaced.
 
 ## Before you start
 

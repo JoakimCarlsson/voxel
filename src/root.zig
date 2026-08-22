@@ -24,7 +24,7 @@
 //!   connectivity            component labelling, used by collapse
 //!   contacts, solver        collision and the contact solver
 //!   greedy                  voxel-to-quad meshing
-//!   raymarch, window        CPU renderer and the Win32 window
+//!   view, Scene, Gpu, Layer, window   the Vulkan renderer and the Win32 window
 //!   canvas, font, ui, overlay   immediate-mode debug UI
 //!   obj, png                file writers
 //!   World                   owns the bodies and runs the frame
@@ -36,7 +36,6 @@
 //! which is process-wide instrumentation.
 //!
 //! Nothing here is thread-safe unless its own documentation says so.
-//! `raymarch.renderThreaded` is the exception.
 
 pub const math = @import("math.zig");
 pub const handle = @import("core/handle.zig");
@@ -62,7 +61,11 @@ pub const greedy = @import("mesh/greedy.zig");
 pub const World = @import("World.zig");
 pub const obj = @import("io/obj.zig");
 pub const png = @import("io/png.zig");
-pub const raymarch = @import("render/raymarch.zig");
+pub const vk = @import("render/vk.zig");
+pub const view = @import("render/view.zig");
+pub const Scene = @import("render/Scene.zig");
+pub const Layer = @import("render/Layer.zig");
+pub const Gpu = @import("render/Gpu.zig");
 /// Win32 only. `void` elsewhere, so the engine still builds on other targets.
 pub const window = if (@import("builtin").os.tag == .windows)
     @import("render/window.zig")
@@ -92,6 +95,10 @@ test {
     _ = World;
     _ = obj;
     _ = png;
-    _ = raymarch;
+    _ = vk;
+    _ = view;
+    _ = Scene;
+    _ = Layer;
+    _ = Gpu;
     _ = window;
 }

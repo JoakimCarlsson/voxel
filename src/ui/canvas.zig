@@ -86,6 +86,12 @@ pub fn lerpColor(a: Color, b: Color, t: f32) Color {
 pub const Canvas = struct {
     /// Borrowed pixel buffer, `width * height` entries.
     pixels: []Color,
+    /// Optional parallel coverage plane, `width * height` bytes. Null means the
+    /// canvas is opaque and nothing tracks coverage.
+    ///
+    /// Present only for a canvas that will be composited over something else --
+    /// the debug UI layer over the rendered scene. See `render/Layer.zig`.
+    alpha: ?[]u8 = null,
     width: i32,
     height: i32,
     /// Current clip rectangle. Nothing is drawn outside it. Manage with
@@ -101,6 +107,27 @@ pub const Canvas = struct {
             .height = @intCast(height),
             .clip = .init(0, 0, @intCast(width), @intCast(height)),
         };
+    }
+
+    /// Wrap a pixel buffer that also records per-pixel coverage.
+    ///
+    /// Both slices must hold at least `width * height` entries. Every drawing
+    /// call updates coverage alongside colour, so the result composites
+    /// correctly over an image this canvas cannot see.
+    pub fn initLayered(pixels: []Color, alpha: []u8, width: u32, height: u32) Canvas {
+        var c = init(pixels, width, height);
+        c.alpha = alpha;
+        return c;
+    }
+
+    /// Raise coverage at one index. Opaque drawing saturates it; a blend
+    /// accumulates `a + old * (1 - a)`, which is the alpha half of the same
+    /// "over" operator the colour goes through.
+    inline fn cover(self: *Canvas, i: usize, a: f32) void {
+        const plane = self.alpha orelse return;
+        const old: f32 = @floatFromInt(plane[i]);
+        const next = a * 255.0 + old * (1 - a);
+        plane[i] = @intFromFloat(@min(next, 255.0));
     }
 
     /// The whole canvas as a rectangle.
@@ -125,7 +152,9 @@ pub const Canvas = struct {
     pub inline fn set(self: *Canvas, x: i32, y: i32, color: Color) void {
         if (!self.clip.contains(x, y)) return;
         if (x < 0 or y < 0 or x >= self.width or y >= self.height) return;
-        self.pixels[@intCast(y * self.width + x)] = color;
+        const i: usize = @intCast(y * self.width + x);
+        self.pixels[i] = color;
+        self.cover(i, 1.0);
     }
 
     /// Read one pixel. Returns 0 outside the canvas. Ignores the clip.
@@ -141,7 +170,9 @@ pub const Canvas = struct {
         var y = c.y;
         while (y < c.bottom()) : (y += 1) {
             const row: usize = @intCast(y * self.width);
-            @memset(self.pixels[row + @as(usize, @intCast(c.x)) ..][0..@intCast(c.w)], color);
+            const start = row + @as(usize, @intCast(c.x));
+            @memset(self.pixels[start..][0..@intCast(c.w)], color);
+            if (self.alpha) |plane| @memset(plane[start..][0..@intCast(c.w)], 255);
         }
     }
 
@@ -163,6 +194,7 @@ pub const Canvas = struct {
             while (x < c.right()) : (x += 1) {
                 const i: usize = @intCast(y * self.width + x);
                 self.pixels[i] = lerpColor(self.pixels[i], color, a);
+                self.cover(i, a);
             }
         }
     }

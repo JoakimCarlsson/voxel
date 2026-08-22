@@ -18,7 +18,6 @@
 //!   --scene NAME     run one scene
 //!   --frames N       frames per scene (default 180)
 //!   --width N        render width; height follows at 16:9
-//!   --threads N      render bands; 0 uses one per logical CPU
 //!   --no-render      simulate only, skipping the renderer
 //!   --no-shadows     render without shadow rays
 const std = @import("std");
@@ -36,7 +35,7 @@ const Scene = struct {
     stresses: []const u8,
     /// Builds the world. Must be deterministic.
     setup: *const fn (*v.World) anyerror!void,
-    cam: v.raymarch.Camera,
+    cam: v.view.Camera,
     /// Frames simulated before measurement begins, so start-up transients such
     /// as the first collapse or bodies still falling do not colour the
     /// steady-state figures.
@@ -200,9 +199,7 @@ const Options = struct {
     render: bool = true,
     json: bool = false,
     only: ?[]const u8 = null,
-    settings: v.raymarch.Settings = .default,
-    /// Render bands. 0 means one per logical CPU.
-    threads: u32 = 0,
+    settings: v.view.Settings = .default,
 };
 
 pub fn main(init: std.process.Init.Minimal) !void {
@@ -253,18 +250,34 @@ fn runScene(
     defer world.deinit();
     try scene.setup(&world);
 
-    var fb = try v.raymarch.Framebuffer.init(gpa, opts.res_w, opts.res_h);
-    defer fb.deinit(gpa);
-
-    const bands = if (opts.threads > 0)
-        opts.threads
+    // Headless: a device with no surface, rendering into an image nobody
+    // presents. Everything the windowed path measures except the swapchain.
+    var gpu: ?v.Gpu = if (opts.render)
+        v.Gpu.open(gpa, .{ .surface = null }) catch |err| blk: {
+            var buf: [256]u8 = undefined;
+            std.debug.print("renderer unavailable ({s}); simulating only\n", .{
+                v.Gpu.describeError(err, &buf),
+            });
+            break :blk null;
+        }
     else
-        @as(u32, @intCast(std.Thread.getCpuCount() catch 1));
+        null;
+    defer if (gpu) |*g| g.close();
+
+    var packed_scene = v.Scene.init(gpa);
+    defer packed_scene.deinit();
 
     // Warm up outside the measured window so start-up transients (the first
     // collapse, bodies still falling) do not colour the steady-state numbers.
     for (0..scene.warmup) |_| _ = try world.step();
-    if (opts.render) v.raymarch.renderThreaded(&world, scene.cam, fb, opts.settings, io, bands);
+    if (gpu) |*g| {
+        _ = try packed_scene.update(&world);
+        _ = try g.draw(&packed_scene, scene.cam, opts.settings, opts.res_w, opts.res_h, null);
+        // Drain the warm-up frame. Readbacks are one frame behind, so leaving
+        // it in flight would fold its counters into the first measured frame
+        // and report 121 frames of rays across 120 frames.
+        g.finish();
+    }
 
     v.profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
     for (0..opts.frames) |_| {
@@ -272,11 +285,15 @@ fn runScene(
         // share of the frame is a real percentage.
         const frame_zone = v.profile.begin(.frame);
         _ = try world.step();
-        if (opts.render) {
-            v.raymarch.renderThreaded(&world, scene.cam, fb, opts.settings, io, bands);
+        if (gpu) |*g| {
+            _ = try packed_scene.update(&world);
+            _ = try g.draw(&packed_scene, scene.cam, opts.settings, opts.res_w, opts.res_h, null);
         }
         frame_zone.end();
     }
+    // The last frame is still in flight; wait for it so its counters and
+    // timestamps land in this window rather than the next one.
+    if (gpu) |*g| g.finish();
     v.profile.endRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
 
     if (opts.json) {
@@ -298,7 +315,7 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
     defer it.deinit();
     _ = it.next();
 
-    var pending: enum { none, frames, width, scene, threads } = .none;
+    var pending: enum { none, frames, width, scene } = .none;
     while (it.next()) |arg| {
         switch (pending) {
             .frames => {
@@ -317,21 +334,12 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
                 pending = .none;
                 continue;
             },
-            .threads => {
-                opts.threads = try std.fmt.parseInt(u32, arg, 10);
-                pending = .none;
-                continue;
-            },
             .none => {},
         }
         if (std.mem.eql(u8, arg, "--json")) {
             opts.json = true;
         } else if (std.mem.eql(u8, arg, "--no-render")) {
             opts.render = false;
-        } else if (std.mem.eql(u8, arg, "--threads")) {
-            pending = .threads;
-        } else if (std.mem.eql(u8, arg, "--no-shadows")) {
-            opts.settings.shadows = false;
         } else if (std.mem.eql(u8, arg, "--no-shadows")) {
             opts.settings.shadows = false;
         } else if (std.mem.eql(u8, arg, "--frames")) {

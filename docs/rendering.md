@@ -1,23 +1,67 @@
 # Rendering
 
-The renderer, the window and the debug UI, and how they relate.
+The Vulkan renderer, the window and the debug UI, and how they relate.
 
-Per-function contracts are in the module headers of `render/raymarch.zig`,
-`render/window.zig` and `src/ui/`. This file covers the parts that span them and
-the mistakes that have already been made.
+Per-function contracts are in the module headers of `render/Gpu.zig`,
+`render/Scene.zig`, `render/vk.zig`, `render/Layer.zig`, `render/window.zig` and
+`src/ui/`. This file covers the parts that span them and the mistakes that have
+already been made.
+
+## Shape of a frame
+
+Two compute dispatches and a blit. Nothing is rasterised: there is no render
+pass, no framebuffer object and no vertex data anywhere in the renderer.
+
+```
+World  --Scene.update-->  flat arrays  --staging copy-->  device buffers
+                                                              |
+                                            raymarch.comp  <--+
+                                                  |
+                                            scene_image (render resolution)
+                                                  |
+      Layer (debug UI, client resolution) --> composite.comp
+                                                  |
+                                            present_image (client resolution)
+                                                  |
+                                            vkCmdBlitImage --> swapchain image
+```
+
+`Gpu.draw` runs the whole sequence in one command buffer and one submit.
+
+## Packing the world
+
+The engine stores voxels as a hash map of chunk coordinate to chunk. A shader
+cannot walk a hash map, so `Scene.update` flattens it:
+
+| Array | Contents |
+|---|---|
+| `bodies` | transform, voxel bounds and chunk-table location, one per body |
+| `chunk_index` | per body, a dense 3D table of chunk slots over its chunk span |
+| `mips`, `rows` | `Chunk.mip` and `Chunk.rows`, verbatim |
+| `mats` | one material byte per voxel, four packed per `u32` |
+
+The dense chunk table is what replaces the hash lookup. A body spans a handful
+of chunks — the demo room is 2x1x2 — so indexing a small 3D array is cheaper
+than hashing and has no failure path; `Scene.no_chunk` marks an absent one.
+
+Transforms change every frame and voxels rarely do, so `Scene` keeps a
+signature over each body's handle, solid count, chunk count and bounds. `Gpu`
+re-uploads the voxel arrays only when it changes. **A material rewrite that does
+not change occupancy is invisible to that signature**; `Scene.invalidate` exists
+for it. Nothing in the frame loop does it today.
 
 ## Raymarcher
 
-One primary ray per pixel, plus one shadow ray per lit hit. No meshing, no
-vertex data.
+One primary ray per pixel, plus one shadow ray per lit hit.
 
 Per body: transform the ray into the body's voxel lattice, clip to the body's
 bounds, then step cell to cell with a 3D DDA. Nearest hit across all bodies
 wins. The ground plane is analytic and handled separately.
 
-Three things drive cost — bodies tested, cells stepped, and rays cast — and the
-profiler reports each per ray. `docs/profiling.md` defines them and what a bad
-value means.
+This is the same traversal the CPU raymarcher ran, ported line for line, and
+the counters agree: `room_inside` reports `dda_steps_per_ray` 17.37 against the
+CPU renderer's recorded 17.4, and `pile` reports `aabb_tests_per_ray` 72.95
+against its recorded 73. Those two numbers are the regression test for the port.
 
 ### Empty-space skipping
 
@@ -48,16 +92,12 @@ every ray hitting a flat wall got a garbage normal, the shadow-ray offset pushed
 *along* the wall instead of away, and the whole surface self-shadowed into black
 speckle.
 
-### Threading
+### Layout constants are duplicated in GLSL
 
-`renderThreaded` splits the framebuffer into horizontal bands and renders them
-concurrently through `std.Io.Group`. Bands partition the output, so no locking
-is needed — but the world must not be mutated during a render.
-
-Workers accumulate profiler counters thread-locally and call
-`profile.flushThread` before returning. A worker that forgets loses its counts.
-
-Measured scaling: 5.6x from 1 band to 16.
+`raymarch.comp` hardcodes `Chunk.dim`, `Chunk.mip_block` and the row width,
+because a shader cannot read Zig constants. `Scene.zig` asserts each of them at
+compile time, so changing `Chunk.dim` fails the build instead of rendering
+garbage.
 
 ## Two resolutions
 
@@ -65,33 +105,56 @@ Independent, and confusing them is why the overlay was once half the screen:
 
 - The **window** is whatever size the user made it.
 - The **render target** is the window divided by a scale divisor, default 2. The
-  scene is raymarched at that size and upscaled.
+  scene is raymarched at that size and upscaled by `composite.comp`.
 
-Render resolution dominates cost: 1080p is 16x the pixels of 480x270. The
-overlay exposes the divisor as a control.
-
-`main.zig` reallocates the framebuffer when the window size or divisor changes,
-and calls `Window.setFramebufferSize` so the blit follows.
+Render resolution still dominates render cost, though on a GPU the whole render
+now sits well under a millisecond at 1080p; see `docs/profiling.md`. The overlay
+exposes the divisor as a control.
 
 ## Presenting
 
-`Window` offers two paths:
+The compositor writes `present_image` in `R8G8B8A8_UNORM` and `vkCmdBlitImage`
+copies it to the acquired swapchain image.
 
-| Path | Behaviour |
-|---|---|
-| `present` | blit the framebuffer stretched to the client area |
-| `beginComposite` + `presentComposite` | upscale into a client-resolution buffer, draw into that, then blit |
+**The blit is not laziness.** A storage image's format qualifier in SPIR-V has to
+match its view, and the presentable format belongs to the surface, not to us. A
+copy between `R8G8B8A8_UNORM` and `B8G8R8A8_UNORM` would swap the red and blue
+channels; a blit converts. So the shader always writes one known format and the
+swapchain can be whatever the driver offers. `Gpu.chooseFormat` still rejects a
+format that cannot be a blit destination.
 
-**Overlays must use the composite path.** Drawn into the render target they are
-magnified with the scene: at a 480x270 target in an 1780-wide window every UI
-pixel becomes nearly four.
+`chooseFormat` also prefers a plain UNORM format over an sRGB one. The shader
+does not shade for a transfer function, so an sRGB swapchain would come out
+visibly darker than every screenshot the project has.
 
-The crosshair also draws into the composite, so it stays one pixel wide at any
-render scale.
+## One frame in flight
+
+`Gpu.draw` waits on the previous frame's fence before recording the next. That
+gives up some CPU/GPU overlap and buys three things:
+
+- descriptor sets can be rewritten every frame with no double buffering,
+- a buffer can be reallocated the moment the scene outgrows it,
+- the pick and counter readbacks are simply valid rather than needing a ring.
+
+The wait is accounted to the `present` zone, not `render`. With vsync on it *is*
+the display's pace, and charging it to `render` reported a renderer that takes
+0.14 ms as one that takes 3.6 ms.
+
+## Shooting reads back a pixel
+
+There is no CPU raymarcher any more, so "what is the player aiming at" is
+answered by the shader: the invocation at the centre of the frame writes its hit
+into a small buffer, which is copied to host memory and read at the start of the
+next frame.
+
+The consequence is that a pick is **one frame old**. At sixty frames a second
+that is well inside the reaction time of the hand pulling the trigger, and it
+removes the alternative — a second full traversal implementation on the CPU,
+which would have to be kept in agreement with the shader forever.
 
 ## Debug UI
 
-Four layers, each usable on its own:
+Five layers, each usable on its own:
 
 | File | Provides |
 |---|---|
@@ -99,6 +162,23 @@ Four layers, each usable on its own:
 | `ui/font.zig` | 5x7 bitmap font, glyphs authored as ASCII art, packed at comptime |
 | `ui/ui.zig` | immediate-mode widgets |
 | `ui/overlay.zig` | the profiler panel |
+| `render/Layer.zig` | the client-resolution surface all of it is drawn onto |
+
+### The UI is still drawn on the CPU
+
+It is a few hundred rectangles and 5x7 glyphs; putting it on the GPU would buy
+nothing. But it can no longer be drawn *into* the scene, because the scene is in
+device memory. So it is drawn into a `Layer` at client resolution and uploaded
+as an image the compositor blends over the upscaled scene.
+
+`Layer` is **premultiplied by construction**: `clear` zeroes the colour buffer
+and `Canvas.blend` mixes towards a colour starting from that zero, which is
+exactly premultiplied alpha. The composite is therefore `src + dst * (1 - a)`
+with no un-premultiply step, and none should be added.
+
+Coverage lives in a parallel byte plane (`Canvas.alpha`) rather than in the top
+byte of the colour, so every existing call site keeps its `0x00RRGGBB` colours
+and a canvas with no layer behind it behaves exactly as before.
 
 ### Immediate mode
 
@@ -125,6 +205,10 @@ labels are still distinct — and identity changes if call order changes.
 `ui.hot` is non-zero when the pointer is over a widget. `main.zig` uses it to
 stop the pointer also driving the camera.
 
+The pointer must be reported in the space the widgets live in, which is client
+resolution. `Window.setPointerSpace` is how the caller says so; get it wrong and
+every click lands at a fraction of where it looks.
+
 Panel size derives from a character count times `theme.scale`, not a pixel
 constant, so raising the scale widens the panel instead of clipping its text.
 
@@ -135,11 +219,26 @@ measurement window, so the panel shows exactly what `zig build bench` would
 print. A HUD that computed its own numbers a different way would be a second
 source of truth to be wrong.
 
+The `GPU` bar is device time from timestamp queries, not a zone. Zone times come
+from the CPU timestamp counter, and dividing one clock's total by the other's
+events would be meaningless.
+
 Frame times come from the caller's `State.frame_ms` history instead, because
 those need per-frame resolution.
 
 The checkboxes are diagnostics: turning shadows off and watching the frame time
 move *is* a measurement of what shadows cost.
+
+## Headless
+
+`Gpu.open` with no surface builds a device with no swapchain, renders into an
+image nobody presents, and `Gpu.readScene` copies it back as `0x00RRGGBB`
+pixels. This is the path `--screenshot` and `zig build bench` take, and it is
+the only one that works without a display.
+
+In that path the crosshair and the overlay are drawn straight onto the read-back
+pixels with a plain opaque `Canvas`, because by then the image is on the CPU
+anyway.
 
 ## Verifying visually
 

@@ -27,7 +27,7 @@ A `Chunk` is `dim`-cubed (32) and holds three views of the same voxels:
 | `mip` | is anything there | 512 voxels per bit |
 
 `mat` is only read when a material is actually needed. Connectivity, meshing,
-bounds and collision all read `rows`; the raymarcher reads `mip` to skip empty
+bounds and collision all read `rows`; the raymarching shader reads `mip` to skip empty
 space. Sparsity is which chunks exist, so a voxel write is a hash lookup plus an
 array store and never restructures anything.
 
@@ -110,7 +110,8 @@ makes a misbehaving collapse debuggable at all.
 
 Phase boundaries are also the seam for parallelism. Within a phase, work either
 reads shared state or writes to storage private to the worker; across phases
-there is one barrier. Only the renderer is threaded today.
+there is one barrier. Nothing is threaded today: the renderer used to be, and
+took its threading with it when it moved to the GPU.
 
 ## Collapse in detail
 
@@ -154,4 +155,5 @@ errors. `World.step` still returns an error union because collapse allocates.
   implementation to copy.
 - No spatial index over bodies. Broadphase and ray tests are both linear in
   body count; see `docs/profiling.md` for what that costs.
-- Simulation is single-threaded.
+- Simulation is single-threaded, and since the renderer moved to the GPU it is
+  the only thing on the CPU.

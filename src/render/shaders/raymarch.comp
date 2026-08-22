@@ -1,0 +1,443 @@
+#version 450
+
+// GPU voxel raymarcher: one primary ray per pixel, one shadow ray per lit hit.
+//
+// The traversal is the same two-level DDA the engine has always used -- per
+// body, transform the ray into that body's voxel lattice, clip to its cached
+// bounds, then step cell to cell, skipping absent chunks and empty mip blocks
+// whole. See docs/rendering.md.
+//
+// Data comes from Scene.zig, which flattens the CPU-side hash map of chunks
+// into three flat arrays plus a dense per-body table of chunk indices. The
+// dense table replaces the hash lookup: a body spans a handful of chunks, so
+// indexing a small 3D array is cheaper and branch-free.
+//
+// Layout constants below MUST match Chunk.zig. Scene.zig asserts that at
+// compile time, so a change to Chunk.dim fails the build rather than rendering
+// garbage.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+// Compile the profiling counters in. Off by default: an atomic in the DDA loop
+// costs more than it measures.
+layout(constant_id = 0) const int COUNTERS = 0;
+
+const int CHUNK_DIM = 32;
+const int CHUNK_SHIFT = 5;
+const int CHUNK_MASK = 31;
+const int MIP_BLOCK = 8;
+const int MIP_DIM = 4;
+const int ROWS_PER_CHUNK = 1024;      // CHUNK_DIM * CHUNK_DIM
+const int MAT_WORDS_PER_CHUNK = 8192; // CHUNK_DIM^3 / 4
+const uint NO_CHUNK = 0xffffffffu;
+const int MAX_STEPS = 4096;
+
+const uint FLAG_SHADOWS = 1u;
+const uint FLAG_GROUND = 2u;
+
+// Counter slots. Must match Counters in Gpu.zig.
+const int C_RAYS_PRIMARY = 0;
+const int C_RAYS_SHADOW = 1;
+const int C_DDA_STEPS = 2;
+const int C_CHUNK_LOOKUPS = 3;
+const int C_AABB_TESTS = 4;
+const int C_SLOTS = 5;
+
+struct Body {
+    vec4 rot;   // orientation quaternion, xyzw
+    vec4 pos;   // xyz: world position of the centre of mass
+    vec4 com;   // xyz: centre of mass in local metres
+    ivec4 bmin; // xyz: inclusive minimum solid voxel
+    ivec4 bmax; // xyz: inclusive maximum solid voxel
+    ivec4 cmin; // xyz: minimum chunk coordinate, w: offset into chunk_index
+    ivec4 cdim; // xyz: chunk table dimensions
+};
+
+layout(push_constant) uniform Push {
+    vec4 cam_pos;   // xyz eye in metres, w tan(fov / 2)
+    vec4 cam_fwd;   // xyz forward, w aspect ratio
+    vec4 cam_right; // xyz right, w far clip in metres
+    vec4 cam_up;    // xyz up, w shadow ray length in metres
+    uvec4 dims;     // width, height, body count, feature flags
+    vec4 misc;      // x voxel size in metres
+} pc;
+
+layout(binding = 0, rgba8) uniform writeonly image2D out_image;
+layout(std430, binding = 1) readonly buffer Bodies { Body bodies[]; };
+layout(std430, binding = 2) readonly buffer ChunkIndex { uint chunk_index[]; };
+layout(std430, binding = 3) readonly buffer Mips { uvec2 mips[]; };
+layout(std430, binding = 4) readonly buffer Rows { uint rows[]; };
+layout(std430, binding = 5) readonly buffer Mats { uint mats[]; };
+layout(std430, binding = 6) buffer CounterBuf { uint counters[]; };
+layout(std430, binding = 7) buffer PickBuf { uint pick[]; };
+
+// Per-invocation tallies, merged into `counters` with one atomic per pixel.
+uint c_primary = 0u;
+uint c_shadow = 0u;
+uint c_dda = 0u;
+uint c_lookup = 0u;
+uint c_aabb = 0u;
+
+// -- chunk access ------------------------------------------------------------
+
+// Index of the chunk at chunk coordinate `coord` within body `b`, or NO_CHUNK.
+uint chunkSlot(Body b, ivec3 coord) {
+    ivec3 rel = coord - b.cmin.xyz;
+    if (any(lessThan(rel, ivec3(0))) || any(greaterThanEqual(rel, b.cdim.xyz))) {
+        return NO_CHUNK;
+    }
+    int i = rel.x + b.cdim.x * (rel.y + b.cdim.y * rel.z);
+    return chunk_index[b.cmin.w + i];
+}
+
+bool mipOccupied(uint slot, ivec3 local) {
+    ivec3 blk = local / MIP_BLOCK;
+    int bit = blk.x + blk.y * MIP_DIM + blk.z * MIP_DIM * MIP_DIM;
+    uvec2 m = mips[slot];
+    return bit < 32 ? ((m.x >> bit) & 1u) != 0u : ((m.y >> (bit - 32)) & 1u) != 0u;
+}
+
+bool cellSolid(uint slot, ivec3 local) {
+    uint row = rows[slot * ROWS_PER_CHUNK + uint(local.y | (local.z << CHUNK_SHIFT))];
+    return ((row >> local.x) & 1u) != 0u;
+}
+
+uint cellMaterial(uint slot, ivec3 local) {
+    uint vi = uint(local.x | (local.y << CHUNK_SHIFT) | (local.z << (CHUNK_SHIFT * 2)));
+    uint word = mats[slot * MAT_WORDS_PER_CHUNK + (vi >> 2)];
+    return (word >> ((vi & 3u) * 8u)) & 0xffu;
+}
+
+// -- geometry ----------------------------------------------------------------
+
+vec3 quatRotate(vec4 q, vec3 v) {
+    vec3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+vec3 quatRotateInv(vec4 q, vec3 v) {
+    return quatRotate(vec4(-q.xyz, q.w), v);
+}
+
+struct Span { float t0; float t1; int axis; bool hit; };
+
+// Ray against an axis-aligned box. `axis` is the entry plane, which is the only
+// thing that knows the surface normal for a ray hitting geometry in the first
+// cell it enters.
+Span slab(vec3 o, vec3 inv_d, vec3 lo, vec3 hi) {
+    vec3 a = (lo - o) * inv_d;
+    vec3 b = (hi - o) * inv_d;
+    vec3 near = min(a, b);
+    vec3 far = max(a, b);
+
+    Span s;
+    s.t0 = near.x;
+    s.axis = 0;
+    if (near.y > s.t0) { s.t0 = near.y; s.axis = 1; }
+    if (near.z > s.t0) { s.t0 = near.z; s.axis = 2; }
+    s.t1 = min(min(far.x, far.y), far.z);
+    s.hit = s.t1 >= max(s.t0, 0.0);
+    return s;
+}
+
+struct Exit { float t; int axis; };
+
+// Where a ray leaves an axis-aligned box of `dim` cells at `origin`.
+Exit boxExit(vec3 o, vec3 d, vec3 inv_d, vec3 origin, float dim) {
+    Exit e;
+    e.t = 1.0 / 0.0;
+    e.axis = 0;
+    if (d.x != 0.0) {
+        float t = ((d.x > 0.0 ? origin.x + dim : origin.x) - o.x) * inv_d.x;
+        if (t < e.t) { e.t = t; e.axis = 0; }
+    }
+    if (d.y != 0.0) {
+        float t = ((d.y > 0.0 ? origin.y + dim : origin.y) - o.y) * inv_d.y;
+        if (t < e.t) { e.t = t; e.axis = 1; }
+    }
+    if (d.z != 0.0) {
+        float t = ((d.z > 0.0 ? origin.z + dim : origin.z) - o.z) * inv_d.z;
+        if (t < e.t) { e.t = t; e.axis = 2; }
+    }
+    return e;
+}
+
+float nextBoundary(float p, int cell, int step, float delta, float t_enter) {
+    if (step == 0) return 1.0 / 0.0;
+    float c = float(cell);
+    float frac = step > 0 ? (c + 1.0 - p) : (p - c);
+    return t_enter + frac * delta;
+}
+
+int dominantAxis(vec3 d) {
+    vec3 a = abs(d);
+    if (a.x >= a.y && a.x >= a.z) return 0;
+    return a.y >= a.z ? 1 : 2;
+}
+
+// -- traversal ---------------------------------------------------------------
+
+struct Hit {
+    float t;      // metres from the ray origin
+    vec3 normal;  // unit world-space outward normal
+    uint mat;     // material index
+    int body;     // index into `bodies`
+    bool hit;
+};
+
+Hit noHit() {
+    Hit h;
+    h.t = 0.0;
+    h.normal = vec3(0.0);
+    h.mat = 0u;
+    h.body = -1;
+    h.hit = false;
+    return h;
+}
+
+Hit traceBody(int index, vec3 ro, vec3 rd, float max_t) {
+    Hit result = noHit();
+    Body b = bodies[index];
+    c_aabb += 1u;
+
+    float vs = pc.misc.x;
+    vec3 o = quatRotateInv(b.rot, ro - b.pos.xyz) + b.com.xyz;
+    o /= vs;
+    vec3 d = quatRotateInv(b.rot, rd);
+    vec3 inv_d = vec3(
+        d.x != 0.0 ? 1.0 / d.x : 1.0 / 0.0,
+        d.y != 0.0 ? 1.0 / d.y : 1.0 / 0.0,
+        d.z != 0.0 ? 1.0 / d.z : 1.0 / 0.0);
+
+    vec3 lo = vec3(b.bmin.xyz);
+    vec3 hi = vec3(b.bmax.xyz + ivec3(1));
+    Span span = slab(o, inv_d, lo, hi);
+    if (!span.hit) return result;
+
+    float t_enter = max(span.t0, 0.0);
+    float limit = min(span.t1, max_t / vs);
+    if (t_enter > limit) return result;
+
+    vec3 p = o + d * t_enter;
+    ivec3 cell = ivec3(floor(p));
+    ivec3 step = ivec3(
+        d.x > 0.0 ? 1 : (d.x < 0.0 ? -1 : 0),
+        d.y > 0.0 ? 1 : (d.y < 0.0 ? -1 : 0),
+        d.z > 0.0 ? 1 : (d.z < 0.0 ? -1 : 0));
+    vec3 t_delta = abs(inv_d);
+    vec3 t_max = vec3(
+        nextBoundary(p.x, cell.x, step.x, t_delta.x, t_enter),
+        nextBoundary(p.y, cell.y, step.y, t_delta.y, t_enter),
+        nextBoundary(p.z, cell.z, step.z, t_delta.z, t_enter));
+
+    int axis = span.t0 >= 0.0 ? span.axis : dominantAxis(d);
+    float t = t_enter;
+
+    // The chunk the traversal is inside, so a step costs a bit test rather than
+    // a table lookup.
+    ivec3 cached_coord = ivec3(0x7fffffff);
+    uint cached_slot = NO_CHUNK;
+
+    for (int steps = 0; steps < MAX_STEPS; ++steps) {
+        if (t > limit) return result;
+        c_dda += 1u;
+
+        ivec3 coord = cell >> CHUNK_SHIFT;
+        if (coord != cached_coord) {
+            cached_coord = coord;
+            cached_slot = chunkSlot(b, coord);
+            c_lookup += 1u;
+        }
+
+        // Empty region: jump to its far side instead of stepping through it.
+        // Level one is an absent chunk, level two an empty mip block inside a
+        // chunk that does exist. Level two is the one that matters for a hollow
+        // shell, whose interior air sits inside occupied chunks.
+        bool skip = false;
+        vec3 skip_origin;
+        float skip_dim;
+        ivec3 local = cell & CHUNK_MASK;
+
+        if (cached_slot == NO_CHUNK) {
+            skip = true;
+            skip_origin = vec3(coord << CHUNK_SHIFT);
+            skip_dim = float(CHUNK_DIM);
+        } else if (!mipOccupied(cached_slot, local)) {
+            skip = true;
+            skip_origin = vec3((coord << CHUNK_SHIFT) + (local / MIP_BLOCK) * MIP_BLOCK);
+            skip_dim = float(MIP_BLOCK);
+        }
+
+        if (skip) {
+            Exit e = boxExit(o, d, inv_d, skip_origin, skip_dim);
+            // Land clear of the boundary plane, scaled with magnitude so the
+            // nudge still lands inside the next cell far from the origin.
+            float nudge = max(1e-4, abs(e.t) * 1e-6);
+            float next = e.t + nudge;
+            if (isinf(e.t) || !(e.t > t) || next > limit) {
+                if (isinf(e.t) || !(e.t > t)) {
+                    // No forward progress from the jump: take one plain step.
+                    if (t_max.x < t_max.y && t_max.x < t_max.z) {
+                        if (step.x == 0) return result;
+                        cell.x += step.x; t = t_max.x; t_max.x += t_delta.x; axis = 0;
+                    } else if (t_max.y < t_max.z) {
+                        if (step.y == 0) return result;
+                        cell.y += step.y; t = t_max.y; t_max.y += t_delta.y; axis = 1;
+                    } else {
+                        if (step.z == 0) return result;
+                        cell.z += step.z; t = t_max.z; t_max.z += t_delta.z; axis = 2;
+                    }
+                    continue;
+                }
+                return result;
+            }
+            t = next;
+            vec3 q = o + d * next;
+            cell = ivec3(floor(q));
+            t_max = vec3(
+                nextBoundary(q.x, cell.x, step.x, t_delta.x, next),
+                nextBoundary(q.y, cell.y, step.y, t_delta.y, next),
+                nextBoundary(q.z, cell.z, step.z, t_delta.z, next));
+            axis = e.axis;
+            continue;
+        }
+
+        if (cellSolid(cached_slot, local)) {
+            vec3 n = vec3(0.0);
+            if (axis == 0) n.x = step.x > 0 ? -1.0 : 1.0;
+            else if (axis == 1) n.y = step.y > 0 ? -1.0 : 1.0;
+            else n.z = step.z > 0 ? -1.0 : 1.0;
+
+            result.t = t * vs;
+            result.normal = quatRotate(b.rot, n);
+            result.mat = cellMaterial(cached_slot, local);
+            result.body = index;
+            result.hit = true;
+            return result;
+        }
+
+        if (t_max.x < t_max.y && t_max.x < t_max.z) {
+            if (step.x == 0) return result;
+            cell.x += step.x; t = t_max.x; t_max.x += t_delta.x; axis = 0;
+        } else if (t_max.y < t_max.z) {
+            if (step.y == 0) return result;
+            cell.y += step.y; t = t_max.y; t_max.y += t_delta.y; axis = 1;
+        } else {
+            if (step.z == 0) return result;
+            cell.z += step.z; t = t_max.z; t_max.z += t_delta.z; axis = 2;
+        }
+    }
+    return result;
+}
+
+Hit trace(vec3 ro, vec3 rd, float max_t) {
+    Hit best = noHit();
+    float limit = max_t;
+    int n = int(pc.dims.z);
+    for (int i = 0; i < n; ++i) {
+        Hit h = traceBody(i, ro, rd, limit);
+        if (h.hit && (!best.hit || h.t < best.t)) {
+            best = h;
+            limit = h.t;
+        }
+    }
+    return best;
+}
+
+bool traceAny(vec3 ro, vec3 rd, float max_t) {
+    int n = int(pc.dims.z);
+    for (int i = 0; i < n; ++i) {
+        if (traceBody(i, ro, rd, max_t).hit) return true;
+    }
+    return false;
+}
+
+// -- shading -----------------------------------------------------------------
+
+const vec3 SUN = normalize(vec3(0.45, 0.8, 0.35));
+
+vec3 materialColor(uint m) {
+    if (m == 1u) return vec3(0.72, 0.71, 0.68); // concrete
+    if (m == 2u) return vec3(0.55, 0.36, 0.20); // wood
+    return vec3(0.8, 0.2, 0.8);                 // unmistakable, so a bad index shows
+}
+
+vec3 sky(vec3 rd) {
+    float t = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
+    return mix(vec3(0.82, 0.85, 0.88), vec3(0.28, 0.42, 0.62), t);
+}
+
+// Infinite checkered plane at y = 0, fading to sky with distance so the horizon
+// has no hard edge. Returns t in .w, negative when the ray points away.
+vec4 ground(vec3 ro, vec3 rd) {
+    if (rd.y >= -1e-6) return vec4(0.0, 0.0, 0.0, -1.0);
+    float t = -ro.y / rd.y;
+    if (t <= 0.0) return vec4(0.0, 0.0, 0.0, -1.0);
+    vec3 p = ro + rd * t;
+    float checker = mod(floor(p.x * 0.5) + floor(p.z * 0.5), 2.0);
+    vec3 base = checker < 0.5 ? vec3(0.34, 0.35, 0.33) : vec3(0.28, 0.29, 0.27);
+    float fade = clamp(t / 60.0, 0.0, 1.0);
+    return vec4(mix(base, sky(rd), fade), t);
+}
+
+vec3 shade(vec3 ro, vec3 rd, out Hit primary) {
+    c_primary += 1u;
+    primary = trace(ro, rd, pc.cam_right.w);
+    vec4 g = (pc.dims.w & FLAG_GROUND) != 0u ? ground(ro, rd) : vec4(0.0, 0.0, 0.0, -1.0);
+
+    if (!primary.hit && g.w < 0.0) return sky(rd);
+    if (!primary.hit) return g.rgb;
+    if (g.w >= 0.0 && g.w < primary.t) return g.rgb;
+
+    vec3 base = materialColor(primary.mat);
+    float lambert = max(dot(primary.normal, SUN), 0.0);
+
+    float lit = 1.0;
+    if ((pc.dims.w & FLAG_SHADOWS) != 0u && lambert > 0.0) {
+        // The offset has to clear the voxel that was just hit: start the shadow
+        // ray inside that same cell and it hits its own surface, which reads as
+        // black speckle across every lit surface.
+        vec3 p = ro + rd * primary.t + primary.normal * (pc.misc.x * 1.01);
+        c_shadow += 1u;
+        if (traceAny(p, SUN, pc.cam_up.w)) lit = 0.0;
+    }
+
+    float ambient = 0.32 + 0.18 * primary.normal.y;
+    return base * (ambient + 0.85 * lambert * lit);
+}
+
+// -- entry point -------------------------------------------------------------
+
+void main() {
+    uvec2 size = pc.dims.xy;
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (id.x >= size.x || id.y >= size.y) return;
+
+    float scale = pc.cam_pos.w;
+    float aspect = pc.cam_fwd.w;
+    float px = (2.0 * (float(id.x) + 0.5) / float(size.x) - 1.0) * scale * aspect;
+    float py = (1.0 - 2.0 * (float(id.y) + 0.5) / float(size.y)) * scale;
+
+    vec3 rd = normalize(pc.cam_fwd.xyz + pc.cam_right.xyz * px + pc.cam_up.xyz * py);
+
+    Hit primary;
+    vec3 color = shade(pc.cam_pos.xyz, rd, primary);
+    imageStore(out_image, ivec2(id), vec4(clamp(color, 0.0, 1.0), 1.0));
+
+    // The centre pixel doubles as the pick ray: the CPU reads this back to
+    // decide where a shot lands, instead of keeping a second raymarcher for it.
+    if (id.x == size.x / 2u && id.y == size.y / 2u) {
+        pick[0] = primary.hit ? 1u : 0u;
+        pick[1] = floatBitsToUint(primary.t);
+        pick[2] = uint(max(primary.body, 0));
+        pick[3] = primary.mat;
+    }
+
+    if (COUNTERS != 0) {
+        if (c_primary != 0u) atomicAdd(counters[C_RAYS_PRIMARY], c_primary);
+        if (c_shadow != 0u) atomicAdd(counters[C_RAYS_SHADOW], c_shadow);
+        if (c_dda != 0u) atomicAdd(counters[C_DDA_STEPS], c_dda);
+        if (c_lookup != 0u) atomicAdd(counters[C_CHUNK_LOOKUPS], c_lookup);
+        if (c_aabb != 0u) atomicAdd(counters[C_AABB_TESTS], c_aabb);
+    }
+}

@@ -11,13 +11,37 @@ zig build bench -- --json            # one JSON object per scene, diffable
 zig build bench -- --scene pile      # one scene
 zig build bench -- --frames 600      # longer run
 zig build bench -- --width 1920      # different render resolution
-zig build bench -- --threads 1       # pin render bands
 zig build bench -- --no-render       # simulation only
 zig build bench -- --no-shadows      # measure what shadows cost
 ```
 
 `zig build bench` pins ReleaseFast and enables the fine-grained counters, so
 there is no flag to forget. For the demo, `-Dprofile=true` enables them there.
+
+The benchmark runs headless: a Vulkan device with no surface, rendering into
+an image nobody presents. If no device can be opened it says so and measures
+the simulation alone rather than refusing to run.
+
+## Two clocks
+
+Zones are CPU time, from the timestamp counter. The render is on the device,
+and its cost comes from Vulkan timestamp queries bracketing the two dispatches,
+reported as the `gpu_render_ns` counter and the `gpu_render_ms` ratio.
+
+`ns_per_ray` and `ns_per_dda_step` divide device time by device events, so they
+still mean what they always meant. **Do not divide the `render` zone by rays**:
+that zone is what the CPU spent recording and submitting, which is a different
+clock measuring a different thing.
+
+Waiting for the previous frame is charged to `present`, not `render`. With
+vsync on that wait is the display's pace; charging it to `render` reported a
+0.14 ms renderer as a 3.6 ms one.
+
+The ray counters (`rays_primary`, `rays_shadow`, `dda_steps`, `chunk_lookups`,
+`aabb_tests`) are tallied by the shader into a buffer and read back one frame
+later. The atomics that produce them are behind a specialization constant tied
+to `-Dprofile`, so they cost nothing in a shipped build -- and read as zero in
+one.
 
 ## How to read the output
 
@@ -52,12 +76,13 @@ derived{}}`, one object per scene per line.
 | Metric | A bad value means |
 |---|---|
 | `frame_ms`, `fps` | overall; 16.7 ms is 60 fps |
+| `gpu_render_ms` | device time in the render passes; compare with `frame_ms` to see which side is the limit |
 | `rays_per_pixel` | above ~2, extra shading rays |
 | `dda_steps_per_ray` | high: rays crawl empty space, wants empty-space skipping |
 | `ns_per_ray` | read this when steps/ray is low: cost is per-ray setup |
 | `ns_per_dda_step` | high: per-step work is wrong, not the step count |
 | `chunk_lookups_per_dda_step` | 1.0 means a hash lookup every step |
-| `grid_rows_scanned_per_ray` | must be 0; anything else is a full grid scan in a hot loop |
+| `grid_rows_scanned_per_ray` | must be 0; it is a CPU counter, and `Scene.update` is now the only thing that could trip it |
 | `aabb_tests_per_ray` | equals body count; wants a spatial index |
 | `contacts_per_frame` | solver cost scales with this times substeps |
 | `warm_start_hit_rate` | low on a settled scene: contact set flickering, bodies will not sleep |
@@ -89,26 +114,34 @@ player sees standing next to a wall — that mistake hid a 20 fps case behind a
 
 ## Current numbers
 
-1920x1080, all cores, both levels of skipping:
+RTX 4070 Ti, 200 frames per scene. `gpu` is device time in the render passes;
+`frame` is the whole frame, simulation included.
 
-| Scene | ms/frame | fps |
-|---|---|---|
-| `room` | 13.6 | 73 |
-| `room_close` | 17.5 | 57 |
-| `room_inside` | 51.4 | 19 |
-| `pile` | 227 | 4 |
+| Scene | 1920x1080 gpu | 1920x1080 frame | 960x540 gpu | 960x540 frame |
+|---|---|---|---|---|
+| `room` | 0.083 ms | 0.136 ms | 0.031 ms | 0.078 ms |
+| `room_cut` | 0.087 ms | 0.237 ms | 0.033 ms | 0.213 ms |
+| `tower` | 0.069 ms | 0.119 ms | 0.021 ms | 0.071 ms |
+| `room_close` | 0.153 ms | 0.212 ms | 0.040 ms | 0.087 ms |
+| `room_inside` | 0.499 ms | 0.556 ms | 0.125 ms | 0.181 ms |
+| `pile` | 1.674 ms | 2.508 ms | 0.435 ms | 2.540 ms |
 
-At 960x540, `room_inside` is 11.4 ms (88 fps) and `pile` is 59.6 ms (17 fps).
+**Read the last row.** `pile` costs the same 2.5 ms per frame at both
+resolutions, because what dominates it is the solver, which does not care how
+many pixels there are. Rendering stopped being the bottleneck in every scene at
+once; see `docs/decisions.md` for the before-and-after against the CPU renderer.
 
 ## Open bottlenecks
 
-In priority order:
+In priority order, which the move to Vulkan reordered:
 
-1. **`pile`: `aabb_tests_per_ray` = 73.** Every ray tests every body. Rays need a
-   spatial index over bodies. Largest single win available.
-2. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall still
-   step a lot. A third skip level or a distance field would help.
-3. **Sleeping.** See `docs/physics.md`.
+1. **Sleeping.** `awake_fraction` on `pile` and `room_cut`. Now the largest cost
+   in the heaviest scene. See `docs/physics.md`.
+2. **The simulation is single-threaded.** It is the only thing left on the CPU.
+3. **`pile`: `aabb_tests_per_ray` = 73.** Every ray tests every body; rays want
+   a spatial index. Demoted, not fixed.
+4. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall.
+   Demoted for the same reason.
 
 ## Adding instrumentation
 
@@ -135,6 +168,9 @@ Rules:
 - The `frame` zone must enclose everything, or the "% frame" column is
   meaningless. The application loop opens it, not `World.step`.
 - Worker threads must call `profile.flushThread` before exiting.
+- A device-side counter needs a slot in `Counters` in `render/Gpu.zig`, the
+  matching `C_` constant in `raymarch.comp`, and the readback size to grow.
+  The two lists are checked against each other by a test, not by the compiler.
 - Exactly one `count(.frames, 1)` per frame, or every per-frame figure is wrong.
 
 ## Caveats
@@ -146,3 +182,6 @@ Rules:
   interval reported.
 - The interactive overlay reads `profile.snapshot`, a completed window, so its
   numbers hold still long enough to read.
+- Device readbacks are one frame behind. A measurement window that ends with a
+  frame still in flight loses it; `Gpu.finish` drains one, which is why the
+  benchmark calls it around its warm-up frame and at the end of a run.

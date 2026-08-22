@@ -1,0 +1,42 @@
+#version 450
+
+// Upscale the raymarched scene to client resolution and blend the debug UI
+// over it.
+//
+// Two resolutions, and confusing them is why the overlay was once half the
+// screen: the scene is raymarched at the render target size, the UI is drawn at
+// client size. Upscaling here rather than drawing the UI into the scene is what
+// keeps a 5x7 glyph one pixel per dot at any render scale. See
+// docs/rendering.md.
+//
+// The overlay layer is premultiplied: `Canvas` blends towards a colour starting
+// from a cleared black buffer, which is exactly premultiplied alpha, so the
+// composite is a straight `src + dst * (1 - a)`.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform Push {
+    uvec4 dst;   // xy: target size, zw: scene size
+    uvec4 flags; // x: non-zero when the overlay layer should be blended
+} pc;
+
+layout(binding = 0, rgba8) uniform readonly image2D scene;
+layout(binding = 1, rgba8) uniform readonly image2D overlay;
+layout(binding = 2, rgba8) uniform writeonly image2D target;
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (id.x >= pc.dst.x || id.y >= pc.dst.y) return;
+
+    // Nearest-neighbour: the scene is already a low-resolution image, and a
+    // filtered upscale would only blur voxel edges that are meant to be crisp.
+    ivec2 src = ivec2((id * pc.dst.zw) / pc.dst.xy);
+    vec3 color = imageLoad(scene, src).rgb;
+
+    if (pc.flags.x != 0u) {
+        vec4 ui = imageLoad(overlay, ivec2(id));
+        color = ui.rgb + color * (1.0 - ui.a);
+    }
+
+    imageStore(target, ivec2(id), vec4(color, 1.0));
+}
