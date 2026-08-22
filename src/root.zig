@@ -30,6 +30,13 @@ pub const solver = @import("physics/solver.zig");
 pub const greedy = @import("mesh/greedy.zig");
 pub const World = @import("World.zig");
 pub const obj = @import("io/obj.zig");
+pub const png = @import("io/png.zig");
+pub const raymarch = @import("render/raymarch.zig");
+/// Win32 only. `void` elsewhere, so the engine still builds on other targets.
+pub const window = if (@import("builtin").os.tag == .windows)
+    @import("render/window.zig")
+else
+    void;
 
 test {
     // 0.16 dropped refAllDeclsRecursive; reference each module explicitly so
@@ -48,4 +55,7 @@ test {
     _ = greedy;
     _ = World;
     _ = obj;
+    _ = png;
+    _ = raymarch;
+    _ = window;
 }

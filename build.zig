@@ -20,6 +20,14 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "voxel", .module = engine }},
         }),
     });
+    // The window is raw Win32: no GLFW, no SDL, no Vulkan SDK.
+    if (target.result.os.tag == .windows) {
+        exe.root_module.linkSystemLibrary("user32", .{});
+        exe.root_module.linkSystemLibrary("gdi32", .{});
+        engine.linkSystemLibrary("user32", .{});
+        engine.linkSystemLibrary("gdi32", .{});
+    }
+
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
