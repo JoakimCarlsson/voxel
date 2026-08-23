@@ -101,7 +101,7 @@ for that reason. Parallelising it requires partitioning into islands first.
 
 ## Known problems
 
-Both are visible in `zig build bench`:
+Both are visible in `make bench`:
 
 - `awake_fraction` stays well above 0 on `room_cut` and `pile` long after they
   should have settled, with `warm_start_hit_rate` around 0.04–0.31. Something is

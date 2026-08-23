@@ -1,21 +1,21 @@
 # Profiling
 
 How to find out why something is slow, instead of guessing. The engine
-instruments itself; `src/core/profile.zig` is the implementation.
+instruments itself; `engine/src/core/profile.zig` is the implementation.
 
 ## Running it
 
 ```
-zig build bench                      # all scenes, human readable
-zig build bench -- --json            # one JSON object per scene, diffable
-zig build bench -- --scene pile      # one scene
-zig build bench -- --frames 600      # longer run
-zig build bench -- --width 1920      # different render resolution
-zig build bench -- --no-render       # simulation only
-zig build bench -- --no-shadows      # measure what shadows cost
+make bench                            # all scenes, human readable
+make bench ARGS="--json"              # one JSON object per scene, diffable
+make bench ARGS="--scene pile"        # one scene
+make bench ARGS="--frames 600"        # longer run
+make bench ARGS="--width 1920"        # different render resolution
+make bench ARGS="--no-render"         # simulation only
+make bench ARGS="--no-shadows"        # measure what shadows cost
 ```
 
-`zig build bench` pins ReleaseFast and enables the fine-grained counters, so
+`make bench` pins ReleaseFast and enables the fine-grained counters, so
 there is no flag to forget. For the demo, `-Dprofile=true` enables them there.
 
 The benchmark runs headless: a Vulkan device with no surface, rendering into
@@ -72,6 +72,17 @@ this is for.
 Names are stable, so two runs can be diffed. `--json` emits
 `{frames, total_ms, wall_ms, timer_ghz, fine_counters, zones{}, counters{},
 derived{}}`, one object per scene per line.
+
+The report goes to stdout and diagnostics to stderr, so a baseline is just a
+redirect:
+
+```
+make bench ARGS="--json" > baseline.json
+```
+
+Everything outside `zones` and the `*_ms`/`*_ns` fields is deterministic: two
+runs of the same binary produce identical `counters`, so a diff that shows only
+timings is noise and a diff that shows a counter is a real change.
 
 | Metric | A bad value means |
 |---|---|
@@ -159,7 +170,7 @@ build.
 
 Rules:
 
-- Add a variant to `Zone` or `Counter` in `src/core/profile.zig`. Declaration
+- Add a variant to `Zone` or `Counter` in `engine/src/core/profile.zig`. Declaration
   order is report order; keep zones roughly chronological.
 - **If a new counter makes a ratio meaningful, add the ratio** to `derivedOf`
   with a hint. A number without an interpretation is barely better than no

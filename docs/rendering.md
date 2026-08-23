@@ -3,8 +3,8 @@
 The Vulkan renderer, the window and the debug UI, and how they relate.
 
 Per-function contracts are in the module headers of `render/Gpu.zig`,
-`render/Scene.zig`, `render/vk.zig`, `render/Layer.zig`, `render/window.zig` and
-`src/ui/`. This file covers the parts that span them and the mistakes that have
+`render/Scene.zig`, `render/vk.zig`, `render/Layer.zig`, `platform/window.zig` and
+`ui/`. This file covers the parts that span them and the mistakes that have
 already been made.
 
 ## Shape of a frame
@@ -215,7 +215,7 @@ constant, so raising the scale widens the panel instead of clipping its text.
 ### The overlay reads the profiler
 
 Zone and counter figures come from `profile.snapshot`, the last completed
-measurement window, so the panel shows exactly what `zig build bench` would
+measurement window, so the panel shows exactly what `make bench` would
 print. A HUD that computed its own numbers a different way would be a second
 source of truth to be wrong.
 
@@ -233,7 +233,7 @@ move *is* a measurement of what shadows cost.
 
 `Gpu.open` with no surface builds a device with no swapchain, renders into an
 image nobody presents, and `Gpu.readScene` copies it back as `0x00RRGGBB`
-pixels. This is the path `--screenshot` and `zig build bench` take, and it is
+pixels. This is the path `--screenshot` and `make bench` take, and it is
 the only one that works without a display.
 
 In that path the crosshair and the overlay are drawn straight onto the read-back
@@ -245,8 +245,8 @@ anyway.
 Rendering bugs here have twice been invisible to tests. Use:
 
 ```
-zig build run -- --screenshot out/shot.png --width 900 --overlay \
-    --cam 7,9.5,10,-0.62,-0.85
+make run ARGS="--screenshot out/shot.png --width 900 --overlay \
+    --cam 7,9.5,10,-0.62,-0.85"
 ```
 
 `--overlay` also prints the same profile window the panel is showing, so the two

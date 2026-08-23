@@ -9,9 +9,11 @@ hand-written declarations. The only external tool is `glslc`, from the Vulkan
 SDK, to compile the two shaders.
 
 ```
-zig build run       # window: shoot the room
-zig build test      # the test suite, plain and instrumented
-zig build bench     # profiling scenes, headless
+make run          # window: shoot the room
+make test         # the test suite, plain and instrumented
+make bench        # profiling scenes, headless
+make engine-test  # the engine on its own
+make help         # every target
 ```
 
 `-Doptimize` defaults to `ReleaseFast`; pass `-Doptimize=Debug` to debug.
@@ -43,14 +45,14 @@ becomes nearly four, which made a compact panel fill half the screen.
 
 ## Profiling
 
-`zig build bench` runs deterministic scenes and reports zones, counters, and
+`make bench` runs deterministic scenes and reports zones, counters, and
 **derived ratios**. Read the derived block first: a total says where time went,
 a ratio says why, and each carries a hint about what a bad value means.
 
 ```
-zig build bench -- --json          # one object per scene, diffable
-zig build bench -- --scene pile    # one scene
-zig build bench -- --width 1920    # a different render resolution
+make bench ARGS="--json"          # one object per scene, diffable
+make bench ARGS="--scene pile"    # one scene
+make bench ARGS="--width 1920"    # a different render resolution
 ```
 
 Key metrics: `gpu_render_ms` (device time in the render passes),
@@ -61,7 +63,7 @@ settles).
 
 The ray counters are tallied by the shader itself and read back a frame later.
 They are compiled out by default -- both the Zig side and the shader's atomics;
-`zig build bench` enables them, or `-Dprofile=true` for the demo.
+`make bench` enables them, or `-Dprofile=true` for the demo.
 
 Measured on an RTX 4070 Ti at 1920x1080. `gpu` is device time in the render
 passes; `frame` is the whole frame, simulation included.
@@ -79,27 +81,48 @@ scene at once.
 
 ## Layout
 
+The engine is a Zig package with its own `build.zig`, and the game depends on it
+by path. The game imports the engine; the engine cannot import the game, because
+the engine package does not declare it — a compile error, not a convention.
+
 ```
-src/
-  config.zig          constants and budgets, all preallocated
-  math.zig            Vec3, IVec3, Quat, Mat3
-  core/handle.zig     generational handles and slot map
-  core/profile.zig    zones, counters, derived ratios
-  voxel/              Chunk, Grid, Body, material, edit, connectivity
-  physics/            contacts (voxel vs voxel), solver (TGS Soft)
-  mesh/greedy.zig     binary greedy meshing
-  render/vk.zig       hand-written Vulkan declarations, loaded at run time
-  render/Scene.zig    the world flattened into buffers a shader can walk
-  render/Gpu.zig      device, swapchain, two compute passes, readbacks
-  render/Layer.zig    premultiplied UI layer the compositor blends
-  render/view.zig     camera and render settings
-  render/shaders/     raymarch.comp (two-level DDA), composite.comp
-  render/window.zig   Win32 window and input
-  ui/                 canvas, 5x7 font, immediate-mode widgets, overlay
-  io/                 OBJ and PNG writers
-  World.zig           bodies, frame phases, collapse
-  bench.zig           benchmark scenes
+engine/                package "voxel", builds and tests on its own
+  build.zig
+  build.zig.zon
+  src/
+    config.zig           constants and budgets, all preallocated
+    math.zig             Vec3, IVec3, Quat, Mat3
+    core/handle.zig      generational handles and slot map
+    core/profile.zig     zones, counters, derived ratios
+    voxel/               Chunk, Grid, Body, material, edit, connectivity
+    physics/             contacts (voxel vs voxel), solver (TGS Soft)
+    mesh/greedy.zig      binary greedy meshing
+    render/vk.zig        hand-written Vulkan declarations, loaded at run time
+    render/Scene.zig     the world flattened into buffers a shader can walk
+    render/Gpu.zig       device, swapchain, two compute passes, readbacks
+    render/Layer.zig     premultiplied UI layer the compositor blends
+    render/view.zig      camera and render settings
+    render/shaders/      raymarch.comp (two-level DDA), composite.comp
+    platform/window.zig  Win32 window and input
+    ui/                  canvas, 5x7 font, immediate-mode widgets, overlay
+    io/                  OBJ and PNG writers
+    World.zig            bodies, frame phases, collapse
+    runtime.zig          the frame loop, which calls into a game
+
+game/src/              module "game"
+  scenes.zig           the room, and the sweep that severs its front wall
+  Player.zig           what the keys mean, and what shooting does
+  options.zig          the command line
+  modes/               interactive, headless, screenshot
+  main.zig             entry point
+
+tools/
+  bench.zig            benchmark scenes
 ```
+
+The engine owns the frame loop. A game supplies three methods -- `setup`,
+`input`, `drawUi` -- and `runtime.run` supplies the window, the device, the
+timestep and the overlay.
 
 ## Architecture
 

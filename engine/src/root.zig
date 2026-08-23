@@ -24,7 +24,9 @@
 //!   connectivity            component labelling, used by collapse
 //!   contacts, solver        collision and the contact solver
 //!   greedy                  voxel-to-quad meshing
-//!   view, Scene, Gpu, Layer, window   the Vulkan renderer and the Win32 window
+//!   view, Scene, Gpu, Layer      the Vulkan renderer
+//!   window                       the Win32 window (platform layer)
+//!   runtime                      the frame loop, which calls into a game
 //!   canvas, font, ui, overlay   immediate-mode debug UI
 //!   obj, png                file writers
 //!   World                   owns the bodies and runs the frame
@@ -68,7 +70,12 @@ pub const Layer = @import("render/Layer.zig");
 pub const Gpu = @import("render/Gpu.zig");
 /// Win32 only. `void` elsewhere, so the engine still builds on other targets.
 pub const window = if (@import("builtin").os.tag == .windows)
-    @import("render/window.zig")
+    @import("platform/window.zig")
+else
+    void;
+/// The interactive frame loop. Win32 only, for the same reason as `window`.
+pub const runtime = if (@import("builtin").os.tag == .windows)
+    @import("runtime.zig")
 else
     void;
 
@@ -101,4 +108,5 @@ test {
     _ = Layer;
     _ = Gpu;
     _ = window;
+    _ = runtime;
 }

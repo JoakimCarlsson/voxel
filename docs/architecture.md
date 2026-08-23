@@ -6,6 +6,63 @@ This is the view that is not in any single module header, because it spans
 several. Per-declaration detail — units, preconditions, complexity — lives in the
 headers themselves; read them for the module you are changing.
 
+## Engine and game
+
+`engine/` is a Zig package with its own `build.zig`; the root depends on it by
+path. `game` imports `voxel`; `voxel` cannot import `game`, because the engine
+package does not declare it — a compile error, not a convention to remember.
+
+`make engine-test` builds and tests the engine with no game in the graph at
+all.
+
+```
+tools/bench.zig ──┐
+                  ├──> game (scenes, Player, options, modes)
+                  │       │
+                  └───────┴──> voxel (the engine)
+```
+
+Layers inside the engine, each depending only downward — the arrangement Godot
+and Unreal both use:
+
+| Layer | Holds |
+|---|---|
+| `runtime` | the frame loop, which calls into a game |
+| `World` | bodies, frame phases, collapse |
+| `render`, `ui`, `mesh`, `io` | the renderer, the debug UI, meshing, file writers |
+| `voxel`, `physics` | storage and simulation |
+| `core`, `config`, `math` | handles, instrumentation, constants, vectors |
+| `platform` | the Win32 window — not a renderer concern |
+
+### Who owns the loop
+
+The engine. `runtime.run` opens the window and the device, owns the fixed
+timestep and the profiling window, draws the overlay, and calls three methods on
+the game type it was handed:
+
+```
+setup(*Game, *World) !void                       once, before the first frame
+input(*Game, *World, *view.Camera, Frame) !void  once per frame, before stepping
+drawUi(*Game, *canvas.Canvas) void               once per frame, window resolution
+```
+
+`run` is generic over the game type, so the hooks resolve at compile time and a
+missing one is a compile error.
+
+A game must not run its own accumulator; see `docs/decisions.md` for the
+timestep and why it belongs to the engine.
+
+### Which side does a thing belong on
+
+The test is whether a different game would want it.
+
+| Engine | Game |
+|---|---|
+| `Camera.move` | which key calls it |
+| `edit.fillBox` | the room it builds |
+| the profiler overlay | the crosshair |
+| `World.carveSphere` | the fire rate and the radius |
+
 ## The model
 
 The scene is a set of **bodies**. Each body is a sparse voxel volume plus rigid

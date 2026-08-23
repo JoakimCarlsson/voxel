@@ -12,6 +12,9 @@
 //! difference between two runs of the same binary is measurement noise, and a
 //! difference between builds is a real change.
 //!
+//! Results are written to stdout and diagnostics to stderr, so redirecting
+//! stdout to a file captures the report and nothing else.
+//!
 //! Arguments:
 //!
 //!   --json           one JSON object per scene per line, for diffing
@@ -22,6 +25,7 @@
 //!   --no-shadows     render without shadow rays
 const std = @import("std");
 const v = @import("voxel");
+const game_scenes = @import("game").scenes;
 
 const Vec3 = v.math.Vec3;
 const IVec3 = v.math.IVec3;
@@ -83,49 +87,18 @@ const scenes = [_]Scene{
 };
 
 // -- scenes ------------------------------------------------------------------
-
-const room_w = 60;
-const room_h = 30;
-const room_d = 60;
-const wall = 2;
-
-fn buildRoom(world: *v.World) !v.Body.Id {
-    const id = try world.addBody(.static);
-    const body = world.get(id).?;
-    const c = v.material.concrete;
-    body.anchor_below = wall - 1;
-
-    const gpa = world.gpa;
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, 0), IVec3.init(room_w - 1, wall - 1, room_d - 1), c);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, wall, 0), IVec3.init(wall - 1, room_h - 1, room_d - 1), c);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w - wall, wall, 0), IVec3.init(room_w - 1, room_h - 1, room_d - 1), c);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(wall, wall, 0), IVec3.init(room_w - wall - 1, room_h - 1, wall - 1), c);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(wall, wall, room_d - wall), IVec3.init(room_w - wall - 1, room_h - 1, room_d - 1), c);
-
-    try body.refresh(gpa);
-    body.dirty = false;
-    return id;
-}
+//
+// `room` and `room_cut` come from the game, so the numbers describe the
+// geometry the game runs. `tower` and `pile` are bench fixtures that no game
+// builds; they exist to stress labelling and the contact solver.
 
 fn setupRoom(world: *v.World) !void {
-    _ = try buildRoom(world);
+    _ = try game_scenes.room(world);
 }
 
 fn setupRoomCut(world: *v.World) !void {
-    const room = try buildRoom(world);
-    const cut_y = 22;
-    var x: i32 = wall;
-    while (x <= room_w - wall - 1) : (x += 3) {
-        const body = world.get(room) orelse break;
-        _ = world.carveSphere(body.voxelCenterWorld(IVec3.init(x, cut_y, wall / 2)), 0.22);
-    }
-    for ([_]i32{ wall, room_w - wall - 1 }) |edge| {
-        var y: i32 = cut_y;
-        while (y <= room_h - 1) : (y += 3) {
-            const body = world.get(room) orelse break;
-            _ = world.carveSphere(body.voxelCenterWorld(IVec3.init(edge, y, wall / 2)), 0.22);
-        }
-    }
+    const room = try game_scenes.room(world);
+    _ = game_scenes.severFrontWall(world, room);
 }
 
 /// A tall column cut at regular heights, so one frame's collapse produces a
@@ -236,7 +209,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         try runScene(gpa, io, opts, scene, &out);
     }
 
-    std.debug.print("{s}", .{out.items});
+    // Results go to stdout, so `--json` can be redirected to a file and
+    // diffed. Diagnostics keep using `std.debug.print`, which is stderr, and so
+    // stay out of that file.
+    try std.Io.File.stdout().writeStreamingAll(io, out.items);
 }
 
 fn runScene(

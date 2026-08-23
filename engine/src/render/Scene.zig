@@ -47,7 +47,6 @@ const Scene = @This();
 /// Slot value meaning "no chunk here". Matches `NO_CHUNK` in the shader.
 pub const no_chunk: u32 = 0xffff_ffff;
 
-
 /// `u32`s of occupancy per chunk: one bit per voxel, `Chunk.row_count` rows.
 pub const rows_per_chunk = Chunk.row_count;
 /// `u32`s of material per chunk: one byte per voxel, four to a word.

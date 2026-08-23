@@ -8,12 +8,22 @@ Read this file fully. Load `docs/` only when the task touches that area.
 ## Commands
 
 ```
-zig build                     # build (defaults to ReleaseFast)
-zig build test                # the test suite, plain and instrumented
-zig build run                 # interactive window
-zig build bench               # profiling scenes
-zig build run -- --headless   # scripted run, prints frame stats, no window
+make                # build (defaults to ReleaseFast)
+make test           # the test suite, plain and instrumented, plus the game's
+make engine-test    # the engine alone, with no game in the module graph
+make run            # interactive window
+make bench          # profiling scenes
+make headless       # scripted run, prints frame stats, no window
+make lint           # zig fmt --check
+make check          # lint, then every test
+make help           # every target
 ```
+
+There is no `build.zig` at the repository root: each package owns its own, under
+`engine/` and `game/`. `make` is the entry point. Without it, use
+`zig build --build-file game/build.zig`.
+
+Extra arguments go through `ARGS`: `make bench ARGS="--scene pile --json"`.
 
 Requires Zig 0.16.x (`zig version` to check) and `glslc` from the Vulkan SDK.
 The build finds it through `VULKAN_SDK`, the versioned directories under
@@ -22,8 +32,8 @@ The build finds it through `VULKAN_SDK`, the versioned directories under
 driver; the loader is opened at run time, so a machine without one still
 builds and still passes the test suite.
 
-Verify every change with `zig build test`. For anything touching performance,
-run `zig build bench` before and after and report the delta.
+Verify every change with `make test`. For anything touching performance,
+run `make bench` before and after and report the delta.
 
 Use `-Doptimize=Debug` only when debugging: the simulation in Debug is slow
 enough to read as a broken engine rather than a debug build.
@@ -83,12 +93,28 @@ wrong. None of them is recoverable by inspecting the code.
     `composite.comp` relies on it. Adding an un-premultiply step at either end
     darkens every translucent panel.
 
+12. **The engine must not know the game exists.** `game` imports `voxel`; never
+    the reverse. The compiler enforces the direction — Zig module graphs are
+    acyclic — but not the spirit: a room, a weapon, a key binding or a starting
+    camera in `engine/` compiles fine and is still wrong. The test is whether a
+    different game would want it. `Camera.move` is engine; which key calls it is
+    game. The overlay is engine, because it describes the engine's own numbers.
+
+13. **The engine owns the frame loop.** `runtime.run` drives the timestep and
+    calls the game's `setup`, `input` and `drawUi`. A game must not run its own
+    accumulator: the solver is stable only at `config.dt`, and the catch-up
+    policy in `runtime.zig` is what keeps that true at any frame rate.
+
 ## Finding your way around
 
-`src/root.zig` is the module index. It is code, so unlike a list in this file it
-cannot go stale — read it first, then the module header of whatever it points at.
-Module headers state units, preconditions, what mutates, allocation behaviour and
-thread safety.
+There are two modules, and two indexes. `engine/src/root.zig` indexes the engine
+(`voxel`); `game/src/root.zig` indexes the game. Both are code, so unlike a list
+in this file they cannot go stale — read the one for the side you are changing,
+then the module header of whatever it points at. Module headers state units,
+preconditions, what mutates, allocation behaviour and thread safety.
+
+`tools/bench.zig` is the third consumer. It imports both, because its `room` and
+`room_cut` scenes are the game's.
 
 Deeper background, loaded on demand:
 
@@ -114,7 +140,7 @@ Deeper background, loaded on demand:
 
 ## Testing
 
-Tests live at the bottom of the file they test. `zig build test` runs the suite
+Tests live at the bottom of the file they test. `make test` runs the suite
 twice, once with profiling counters compiled in, so instrumented code cannot rot.
 
 Write tests that pin behaviour which would otherwise regress silently. Worth
@@ -136,8 +162,8 @@ the constants in the shader. The traversal itself is checked by its counters:
 `vk.zig`'s dispatch tables are `inline for`s over their own fields, so nothing
 analyses their bodies until something calls them -- which no test can do without
 a driver. `test "the dispatch tables compile"` takes their addresses to force
-it. Without that, a wrong entry-point signature passes `zig build test` and
-fails `zig build`, which has happened once.
+it. Without that, a wrong entry-point signature passes `make test` and
+fails `make`, which has happened once.
 
 ## Before you start
 

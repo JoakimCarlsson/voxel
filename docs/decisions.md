@@ -285,6 +285,96 @@ algorithm. See `docs/style.md`. Rewriting the codebase to this standard surfaced
 three real bugs: a doc comment attached to the wrong function, a dropped function
 parameter, and a deleted constant.
 
+## Fixed timestep, with the surplus dropped
+
+**Considered:** stepping the solver by the real frame time.
+
+**Decided:** real time goes into an accumulator spent one whole `config.dt` at a
+time, with the remainder carried to the next frame. The solver is stable only at
+`config.dt`, so the frame rate decides how many steps run, never how big they
+are.
+
+Catch-up is capped at `runtime.max_steps_per_frame`, and the owed steps leave the
+accumulator whether or not they run. Dropping the surplus rather than carrying it
+is what makes an overloaded machine run in slow motion instead of accumulating a
+debt it can never repay and spiralling. A single frame contributes at most
+`runtime.max_frame_time`, so a resize, a breakpoint or a stalled swapchain is
+truncated instead of becoming a burst of steps.
+
+The same shape as Bullet's `stepSimulation(dt, maxSubSteps, fixedTimeStep)` and
+Unity's FixedUpdate backlog; the 0.25 s clamp is the one from Gaffer's "Fix Your
+Timestep".
+
+## Engine and game are separate modules
+
+**Considered:** one module with the game in `src/main.zig`, which is what this
+was. The engine was already free of game concepts, so the split looked like
+bookkeeping.
+
+**Decided:** two modules, `voxel` under `engine/` and `game` under `game/`, with
+`tools/bench.zig` importing both.
+
+What forced it was duplication, not tidiness. `buildRoom` and the sever sweep
+existed twice, in `src/main.zig` and `src/bench.zig`, because there was nowhere
+that both an entry point and the benchmark could reach. Nothing kept the copies
+equal, so the benchmark could quietly stop measuring the geometry the game runs.
+They had not yet diverged — every counter was identical after deduplicating —
+but only by luck.
+
+Zig module graphs are acyclic, so `game` importing `voxel` with no reverse import
+makes the direction a compile error rather than a convention. An engine file that
+reaches for a scene fails with `no module named 'game' available`.
+
+The engine owns the frame loop and calls the game, which is the arrangement
+Unreal, Unity and Godot all use. The reason it matters here is the timestep
+above: it is engine property, and a game running its own accumulator would
+reintroduce exactly the instability that entry describes. `runtime.run` is
+generic over the game type, so the three hooks inline and cost nothing.
+
+**Verified as a no-op:** every deterministic bench counter, the headless output,
+and the rendered screenshot are byte-identical across the change. Only
+`gpu_render_ns` moves, which is device wall-clock.
+
+## Two Zig packages, entered through a Makefile
+
+**Decided:** `engine/` and `game/` are each a Zig package with its own
+`build.zig` and `build.zig.zon`. The game depends on the engine by path:
+
+```zig
+.voxel = .{ .path = "../engine" },
+```
+
+`make engine-test` runs the engine suite with the game absent from the module
+graph entirely, which is what keeps the claim that the engine is standalone
+honest — a game concept that crept into the engine fails a build that cannot
+see the game. Publishing the engine is a url and a hash in place of the path.
+
+`game/build.zig` requests two engine instances differing in `-Dprofile`, and
+forwards `-Dglslc` only when given, so the engine's own four-place search still
+runs otherwise.
+
+The `Makefile` is the entry point, so the repository root holds no build
+scripts: each one lives beside what it builds. It shells nothing — every target
+is `zig build --build-file <pkg>/build.zig`, so no target depends on which
+shell make picks. It also carries the things that were previously tribal
+knowledge: `fmt`, `lint`, `check`, and `engine-test`.
+
+The cost is that `zig build` at the root no longer works, and `make` is now
+needed to build conveniently. `zig build --build-file game/build.zig` remains
+the escape hatch for anyone without it.
+
+**Two predictions here were wrong, both in the safe direction.** Instantiating
+one package twice with different options was expected to hit the "file exists in
+multiple modules" problem: it does not, because the instances go into different
+executables. A path dependency pointing upward (`../engine`) and a source file
+outside the package root (`../tools/bench.zig`) were both expected to be
+rejected: neither is.
+
+**`--prefix` is relative to the working directory, not the build root.** From
+the repository root, `--build-file game/build.zig --prefix ../zig-out` writes
+*outside the repository*. The Makefile uses `--prefix zig-out`, which lands at
+the root as before.
+
 ---
 
 ## Open, with the diagnosis already done
