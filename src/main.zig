@@ -41,6 +41,34 @@ const wall = 2;
 /// Height at which the scripted demo severs the front wall.
 const cut_y = 22;
 
+// -- fixed timestep ----------------------------------------------------------
+//
+// The solver is only stable at `config.dt`, so the frame rate must decide how
+// MANY steps run, never how big they are. Real elapsed time goes into an
+// accumulator that is spent one whole `config.dt` at a time; the sub-step
+// remainder stays put for the next frame, which is what keeps the long-run
+// average at exactly 1/dt steps per second whatever the fps.
+//
+// This is Bullet's `stepSimulation(dt, maxSubSteps, fixedTimeStep)` and Unity's
+// FixedUpdate backlog. Both cap the catch-up and let the surplus time drop, so
+// a machine that cannot simulate in real time runs in slow motion instead of
+// owing an ever-growing debt.
+
+/// Longest real interval one frame may contribute. A hitch -- a resize, a
+/// breakpoint, a stalled swapchain -- is truncated here rather than turning
+/// into a burst of steps. Gaffer's "Fix Your Timestep!" uses the same 0.25 s.
+const max_frame_time: f32 = 0.25;
+
+/// Fixed steps a single frame may run, Bullet's `maxSubSteps`. `world.step` is
+/// expensive (collapse, contacts, solve), so this is deliberately small: enough
+/// to absorb a brief hitch, low enough that a slow frame cannot multiply its
+/// own cost and spiral.
+const max_steps_per_frame: u32 = 4;
+
+/// Seconds between shots while fire is held. Was a frame count, which made the
+/// fire rate scale with fps too.
+const shoot_interval: f32 = 0.1;
+
 const Options = struct {
     headless: bool = false,
     frames: usize = 300,
@@ -238,9 +266,13 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
 
     var paused = false;
     var pause_edge = false;
-    var shoot_cooldown: u32 = 0;
+    var shoot_cooldown: f32 = 0;
     var frame: u64 = 0;
     var title_timer: u32 = 0;
+
+    // Unspent real time, always in `[0, config.dt)` after the step loop.
+    var accumulator: f32 = 0;
+    var prev_time = std.Io.Timestamp.now(io, .awake).nanoseconds;
 
     // The overlay displays a completed measurement window while the next one
     // fills, so the numbers on screen hold still long enough to read.
@@ -251,6 +283,12 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
         if (win.isDown(Key.escape)) break;
         const frame_start = std.Io.Timestamp.now(io, .awake).nanoseconds;
         const frame_zone = v.profile.begin(.frame);
+
+        const real_dt = @min(
+            @as(f32, @floatFromInt(frame_start - prev_time)) / 1e9,
+            max_frame_time,
+        );
+        prev_time = frame_start;
 
         const client = win.clientSize() orelse Window.Size{ .w = opts.res_w, .h = opts.res_h };
         const render_w = @max(160, client.w / render_scale);
@@ -279,7 +317,11 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
         const ui_owns_mouse = overlay.visible and ui.hot != 0;
 
         // -- input -----------------------------------------------------------
-        const speed: f32 = if (win.isDown(Key.shift)) 0.14 else 0.05;
+        // Metres and radians per second, scaled by the real frame time: the old
+        // per-frame constants made the camera fly at high fps too. The values
+        // are the originals multiplied by 60, so the feel at 60 fps is unchanged.
+        const units_per_sec: f32 = if (win.isDown(Key.shift)) 8.4 else 3.0;
+        const speed: f32 = units_per_sec * real_dt;
         var fwd: f32 = 0;
         var side: f32 = 0;
         var vert: f32 = 0;
@@ -291,7 +333,7 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
         if (win.isDown(Key.control)) vert -= speed;
         if (fwd != 0 or side != 0 or vert != 0) cam.move(fwd, side, vert);
 
-        const look_speed: f32 = 0.03;
+        const look_speed: f32 = 1.8 * real_dt;
         var dyaw: f32 = 0;
         var dpitch: f32 = 0;
         if (win.isDown(Key.left)) dyaw -= look_speed;
@@ -312,7 +354,7 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
         } else pause_edge = false;
 
         // -- shoot -----------------------------------------------------------
-        if (shoot_cooldown > 0) shoot_cooldown -= 1;
+        if (shoot_cooldown > 0) shoot_cooldown = @max(0, shoot_cooldown - real_dt);
         if (shoot_cooldown == 0 and (win.isDown(Key.f) or win.isDown(Key.rbutton))) {
             if (gpu.pick) |p| {
                 if (p.t <= 100.0) {
@@ -320,16 +362,36 @@ fn runInteractive(gpa: std.mem.Allocator, io: std.Io, opts: Options) !void {
                     // into the surface instead of grazing it.
                     const b = cam.basis();
                     const center = p.point(cam).add(b.forward.scale(0.12));
-                    if (world.carveSphere(center, 0.3) > 0) shoot_cooldown = 6;
+                    if (world.carveSphere(center, 0.3) > 0) shoot_cooldown = shoot_interval;
                 }
             }
         }
 
         // -- simulate and draw ----------------------------------------------
-        if (!paused) {
-            _ = try world.step();
-            frame += 1;
+        if (paused) {
+            // Time spent paused is not owed to the solver, and the pose on
+            // screen is exact, so nothing is extrapolated either.
+            accumulator = 0;
+        } else {
+            accumulator += real_dt;
+
+            // Steps owed, and how many of them this frame will actually run.
+            // The owed count leaves the accumulator either way -- capping the
+            // work drops the surplus rather than carrying a debt forward, which
+            // is what makes an overloaded frame slow the world down instead of
+            // starting a spiral.
+            const owed: u32 = @intFromFloat(accumulator / v.config.dt);
+            accumulator -= @as(f32, @floatFromInt(owed)) * v.config.dt;
+            const steps = @min(owed, max_steps_per_frame);
+            for (0..steps) |_| {
+                _ = try world.step();
+                frame += 1;
+            }
         }
+
+        // Everything the shader reads is drawn one accumulator-remainder ahead
+        // of the last step, so frames that ran no step still show motion.
+        scene.render_lag = accumulator;
         _ = try scene.update(&world);
 
         try layer.resize(client.w, client.h);

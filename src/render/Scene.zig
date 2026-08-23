@@ -39,11 +39,14 @@ const Chunk = @import("../voxel/Chunk.zig");
 const World = @import("../World.zig");
 
 const IVec3 = math.IVec3;
+const Vec3 = math.Vec3;
+const Quat = math.Quat;
 
 const Scene = @This();
 
 /// Slot value meaning "no chunk here". Matches `NO_CHUNK` in the shader.
 pub const no_chunk: u32 = 0xffff_ffff;
+
 
 /// `u32`s of occupancy per chunk: one bit per voxel, `Chunk.row_count` rows.
 pub const rows_per_chunk = Chunk.row_count;
@@ -81,6 +84,20 @@ pub const GpuBody = extern struct {
 comptime {
     if (@sizeOf(GpuBody) != 112) @compileError("GpuBody must stay std430-compatible");
 }
+
+/// Seconds of real time the newest physics pose is behind the frame being
+/// drawn, i.e. what is left in the caller's fixed-step accumulator.
+///
+/// The solver only ever lands on `config.dt` boundaries, so at any other frame
+/// rate the pose is stale by somewhere in `[0, config.dt)`. Transforms written
+/// to the GPU are pushed this far forward along each body's own velocity, the
+/// way Bullet advances a `btMotionState`, so motion stays smooth instead of
+/// repeating a pose on frames that ran no step. Physics state is untouched;
+/// only the shader's copy moves.
+///
+/// Left at zero the scene mirrors the solver exactly, which is what the
+/// headless paths and the tests want.
+render_lag: f32 = 0,
 
 gpa: std.mem.Allocator,
 
@@ -185,9 +202,10 @@ pub fn update(self: *Scene, world: *World) !bool {
         }
 
         try self.ids.append(self.gpa, e.id);
+        const pose = self.renderPose(body);
         try self.bodies.append(self.gpa, .{
-            .rot = .{ body.rot.x, body.rot.y, body.rot.z, body.rot.w },
-            .pos = .{ body.pos.x, body.pos.y, body.pos.z, 0 },
+            .rot = .{ pose.rot.x, pose.rot.y, pose.rot.z, pose.rot.w },
+            .pos = .{ pose.pos.x, pose.pos.y, pose.pos.z, 0 },
             .com = .{ body.com.x, body.com.y, body.com.z, 0 },
             .bmin = .{ bounds.min.x, bounds.min.y, bounds.min.z, 0 },
             .bmax = .{ bounds.max.x, bounds.max.y, bounds.max.z, 0 },
@@ -236,6 +254,21 @@ fn packMaterials(self: *Scene, chunk: Chunk.Ptr) !void {
 /// Iteration order over the slot map is stable while no body is added or
 /// removed, and the signature covers exactly that, so index `i` here is the
 /// same body as index `i` was during the last full build.
+/// Body transform as the shader should see it this frame: the solver's pose
+/// advanced by `render_lag`.
+///
+/// Static bodies never move, and a sleeping body has had its velocities zeroed,
+/// so both fall through unchanged.
+fn renderPose(self: *const Scene, body: *const Body) struct { pos: Vec3, rot: Quat } {
+    if (self.render_lag == 0 or body.kind == .static) {
+        return .{ .pos = body.pos, .rot = body.rot };
+    }
+    return .{
+        .pos = body.pos.add(body.vel.scale(self.render_lag)),
+        .rot = Quat.integrate(body.rot, body.omega, self.render_lag),
+    };
+}
+
 fn refreshTransforms(self: *Scene, world: *World) void {
     var i: usize = 0;
     var it = world.bodies.iterator();
@@ -243,8 +276,9 @@ fn refreshTransforms(self: *Scene, world: *World) void {
         if (e.ptr.voxelBounds() == null) continue;
         if (i >= self.bodies.items.len) break;
         const dst = &self.bodies.items[i];
-        dst.rot = .{ e.ptr.rot.x, e.ptr.rot.y, e.ptr.rot.z, e.ptr.rot.w };
-        dst.pos = .{ e.ptr.pos.x, e.ptr.pos.y, e.ptr.pos.z, 0 };
+        const pose = self.renderPose(e.ptr);
+        dst.rot = .{ pose.rot.x, pose.rot.y, pose.rot.z, pose.rot.w };
+        dst.pos = .{ pose.pos.x, pose.pos.y, pose.pos.z, 0 };
         dst.com = .{ e.ptr.com.x, e.ptr.com.y, e.ptr.com.z, 0 };
         i += 1;
     }
