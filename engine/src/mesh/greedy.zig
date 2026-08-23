@@ -279,9 +279,8 @@ pub fn corners(q: Quad) [4]Vec3 {
 /// Whether the corner order produced by `compose` must be reversed to wind
 /// counter-clockwise as seen from outside the face.
 ///
-/// The in-plane pair (u, v) is right-handed about the x and z axes
-/// (y x z = +x, x x y = +z) but left-handed about y (x x z = -y), so the y
-/// axis flips the opposite way from the other two.
+/// The in-plane pair (u, v) is right-handed about x and z but left-handed about
+/// y, so the y axis flips the opposite way from the other two.
 inline fn windingFlipped(axis: u8, positive: bool) bool {
     return if (axis == 1) positive else !positive;
 }

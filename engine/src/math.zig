@@ -64,10 +64,9 @@ pub const Vec3 = extern struct {
         const l = a.len();
         return if (l > 1e-20) a.scale(1.0 / l) else Vec3.zero;
     }
-    /// Component-wise floor, towards negative infinity: -0.5 becomes -1, not 0.
-    ///
-    /// This is what makes a world position map to the voxel containing it on
-    /// both sides of the origin.
+    /// Component-wise floor, towards negative infinity: -0.5 becomes -1, not 0,
+    /// so a position maps to the voxel containing it on both sides of the
+    /// origin.
     pub fn floorToI(a: Vec3) IVec3 {
         return .{
             .x = @intFromFloat(@floor(a.x)),

@@ -106,9 +106,7 @@ pub const Counter = enum {
 
     // Grid queries.
     grid_bounds_scans,
-    /// Grid rows touched by `Grid.bounds`. Must stay at 0 per ray: a full-grid
-    /// scan hidden inside an inner loop is invisible in a zone total but
-    /// obvious here.
+    /// Grid rows touched by `Grid.bounds`. Must stay at 0 per ray.
     grid_rows_scanned,
 
     // World.

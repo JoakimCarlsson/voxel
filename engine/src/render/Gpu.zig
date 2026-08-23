@@ -10,8 +10,8 @@
 //! pass, no framebuffer and no vertex data anywhere in this file.
 //!
 //! The composite is blitted onto the swapchain image rather than written into
-//! it: a storage image's SPIR-V format qualifier must match its view, while the
-//! presentable format is the surface's to choose. See `docs/decisions.md`.
+//! it directly, so the shader always writes `R8G8B8A8_UNORM` whatever format the
+//! surface offers. See `docs/decisions.md`.
 //!
 //! # Windowed and headless
 //!

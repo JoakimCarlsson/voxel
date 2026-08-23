@@ -11,9 +11,8 @@
 //!
 //! Options:
 //!
-//!   -Doptimize=  ReleaseFast by default. Declared by hand rather than through
-//!                `standardOptimizeOption`, which swaps `-Doptimize=` for
-//!                `-Drelease` as soon as it is given a preferred mode.
+//!   -Doptimize=  ReleaseFast by default. Declared by hand, not through
+//!                `standardOptimizeOption`; see `docs/decisions.md`.
 //!   -Dprofile=   compile the fine-grained per-voxel counters into the demo
 //!   -Dglslc=     path to the shader compiler, forwarded to the engine
 //!
@@ -21,8 +20,7 @@
 //!
 //!   run    the interactive demo
 //!   bench  the benchmark scenes, pinned to ReleaseFast with the fine counters
-//!          on rather than trusting the flags: a benchmark without either
-//!          measures nothing
+//!          on whatever the flags say
 //!   test   the engine's tests, those same tests again with the counters
 //!          compiled in, and the game's own
 const std = @import("std");
@@ -90,9 +88,8 @@ fn addDemo(
 
 /// Install the benchmark executable and declare the `bench` step.
 ///
-/// Pinned to ReleaseFast against the counter-enabled engine, whatever
-/// `-Doptimize` and `-Dprofile` say: a benchmark built in Debug, or without the
-/// per-voxel counters, reports numbers that mean nothing.
+/// Pinned to ReleaseFast against the counter-enabled engine, ignoring
+/// `-Doptimize` and `-Dprofile`.
 fn addBench(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -126,10 +123,7 @@ fn addBench(
 /// Declare the `test` step, and `test-profiled` which it depends on.
 ///
 /// `test` runs three suites: the engine's tests, the same tests against the
-/// counter-enabled engine so instrumented code cannot rot unnoticed, and the
-/// game's own, which are what catch an engine change that silently breaks a
-/// scene. The engine can still be tested alone from `engine/`, which is what
-/// keeps it honestly standalone.
+/// counter-enabled engine, and the game's own.
 fn addTests(
     b: *std.Build,
     engine: *std.Build.Module,

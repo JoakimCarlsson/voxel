@@ -87,11 +87,11 @@ fn look(cam: *v.view.Camera, frame: v.runtime.Frame) void {
 
 /// Advance the cooldown and fire if the trigger is held and it has expired.
 ///
-/// Carves a sphere of `shot_radius` centred 0.12 m past the pick point, so it
-/// bites into the surface instead of grazing it. A carve that removes voxels
-/// marks the body dirty and wakes it, so the next `World.step` relabels it, and
-/// starts a `shoot_interval` cooldown. A pick beyond `shot_range`, or one that
-/// removes nothing, does neither.
+/// Carves a sphere of `shot_radius` centred 0.12 m past the pick point, along
+/// the camera's forward axis. A carve that removes voxels marks the body dirty
+/// and wakes it, so the next `World.step` relabels it, and starts a
+/// `shoot_interval` cooldown. A pick beyond `shot_range`, or one that removes
+/// nothing, does neither.
 fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.Frame) void {
     const win = frame.win;
     if (self.cooldown > 0) self.cooldown = @max(0, self.cooldown - frame.dt);

@@ -6,16 +6,11 @@
 //!
 //! Options:
 //!
-//!   -Doptimize=  ReleaseFast by default, because the simulation in Debug is
-//!                slow enough to read as a broken engine rather than as a debug
-//!                build. Declared by hand rather than through
-//!                `standardOptimizeOption`, which swaps `-Doptimize=` for
-//!                `-Drelease` as soon as it is given a preferred mode.
-//!   -Dprofile=   compile the fine-grained per-voxel counters in. They sit in
-//!                the hottest loops, where even a branch on a global is
-//!                measurable, so they are out by default. The same flag sets
-//!                the shader's `COUNTERS` specialization constant, so the
-//!                device-side atomics go with them.
+//!   -Doptimize=  ReleaseFast by default. Declared by hand, not through
+//!                `standardOptimizeOption`; see `docs/decisions.md`.
+//!   -Dprofile=   compile the fine-grained per-voxel counters in, on both the
+//!                host and the device, where it sets the shader's `COUNTERS`
+//!                specialization constant. Off by default.
 //!   -Dglslc=     path to the shader compiler, when the search would not find it
 const std = @import("std");
 const builtin = @import("builtin");

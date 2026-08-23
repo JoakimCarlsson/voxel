@@ -170,10 +170,9 @@ times the pixels of 480x270.
 
 Defaults to ReleaseFast, since Debug raymarching looks like a broken engine.
 
-Implemented by declaring the option by hand. Passing
+Implemented by declaring the option by hand in both `build.zig` files. Passing
 `preferred_optimize_mode` to `standardOptimizeOption` replaces `-Doptimize=` with
-`-Drelease`, which silently breaks the flag everyone types — see the comment in
-`build.zig`.
+`-Drelease`, which silently breaks the flag everyone types.
 
 ## The renderer moved to Vulkan compute — 100x to 160x
 

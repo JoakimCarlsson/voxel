@@ -148,8 +148,7 @@ pub fn SlotMap(comptime T: type) type {
         ///
         /// `gpa` is only used to push the freed index onto the free list; with
         /// capacity reserved by `initCapacity` this never allocates. If that push
-        /// fails, the slot is simply never reused, which wastes a slot and can
-        /// corrupt nothing.
+        /// fails, the slot is simply never reused.
         pub fn remove(self: *Self, gpa: std.mem.Allocator, id: Id) ?T {
             if (id.isNone() or id.index >= self.slots.items.len) return null;
             if (self.gens.items[id.index] != id.gen) return null;

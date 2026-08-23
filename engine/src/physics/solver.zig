@@ -213,9 +213,6 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
 /// A contact that is not yet touching (positive separation) is resisted only as
 /// far as the motion would close the remaining gap within this substep.
 ///
-/// The body of the loop is written out rather than split into per-constraint
-/// helpers: see `docs/decisions.md`, "Solver inner loop stays one function".
-///
 /// Contacts whose second body has been destroyed since generation are skipped;
 /// a stale handle resolves to null rather than a dangling pointer.
 ///
