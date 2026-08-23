@@ -26,8 +26,8 @@ pub const FrameHistory = ui_mod.History(120);
 
 /// Render configuration to display, and the resolution divisor to edit.
 ///
-/// Pass null to `draw` to omit the section, which is what the screenshot path
-/// does since it has no window to describe.
+/// Pass null to `draw` to omit the section, for a caller with no window to
+/// describe.
 pub const Controls = struct {
     /// Current render target size in pixels.
     render_w: u32,

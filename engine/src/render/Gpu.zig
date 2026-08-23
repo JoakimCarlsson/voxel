@@ -19,8 +19,8 @@
 //!
 //! `open` with no surface builds a device with no swapchain and no present
 //! queue requirement. `draw` then renders offscreen only, and `readScene`
-//! copies the result back for a screenshot or a benchmark. This is the path
-//! `--screenshot`, `--headless` and `zig build bench` take.
+//! copies the result back. This is the path `make bench` takes, and the only
+//! one that works without a display.
 //!
 //! # One frame in flight
 //!
