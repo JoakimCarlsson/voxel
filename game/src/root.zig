@@ -11,7 +11,7 @@
 //!   scenes      the room, and the sweep that severs its front wall
 //!   Player      what the keys and the mouse mean, and what shooting does
 //!   options     the command line
-//!   modes       interactive, headless and screenshot run modes
+//!   modes       the interactive run mode
 //!
 //! Thread safety: none.
 
@@ -21,8 +21,6 @@ pub const options = @import("options.zig");
 
 pub const modes = struct {
     pub const interactive = @import("modes/interactive.zig");
-    pub const headless = @import("modes/headless.zig");
-    pub const screenshot = @import("modes/screenshot.zig");
 };
 
 test {

@@ -13,7 +13,6 @@ make test           # the test suite, plain and instrumented, plus the game's
 make engine-test    # the engine alone, with no game in the module graph
 make run            # interactive window
 make bench          # profiling scenes
-make headless       # scripted run, prints frame stats, no window
 make lint           # zig fmt --check
 make check          # lint, then every test
 make help           # every target
@@ -148,8 +147,9 @@ imitating: `Body` "recomputing mass keeps voxels in place in the world", `greedy
 "quads never overlap and cover every visible face exactly once", `Chunk` "mip
 never claims empty where a voxel is solid".
 
-Rendering bugs here have twice been invisible to tests. For visual changes use
-`--screenshot` and look at the image.
+Rendering bugs here have twice been invisible to tests, and there is no longer
+a screenshot mode to catch them. For visual changes, run `make run` and look at
+the window.
 
 The renderer itself cannot be unit tested -- opening a device in a test would
 make the suite depend on a GPU. What *is* testable is checked instead: `Scene`

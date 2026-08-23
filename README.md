@@ -11,7 +11,7 @@ SDK, to compile the two shaders.
 ```
 make run          # window: shoot the room
 make test         # the test suite, plain and instrumented
-make bench        # profiling scenes, headless
+make bench        # profiling scenes, no window
 make engine-test  # the engine on its own
 make help         # every target
 ```
@@ -113,7 +113,7 @@ game/src/              module "game"
   scenes.zig           the room, and the sweep that severs its front wall
   Player.zig           what the keys mean, and what shooting does
   options.zig          the command line
-  modes/               interactive, headless, screenshot
+  modes/               the interactive run mode
   main.zig             entry point
 
 tools/

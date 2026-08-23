@@ -233,23 +233,17 @@ move *is* a measurement of what shadows cost.
 
 `Gpu.open` with no surface builds a device with no swapchain, renders into an
 image nobody presents, and `Gpu.readScene` copies it back as `0x00RRGGBB`
-pixels. This is the path `--screenshot` and `make bench` take, and it is
-the only one that works without a display.
+pixels. This is the path `make bench` takes, and it is the only one that works
+without a display.
 
-In that path the crosshair and the overlay are drawn straight onto the read-back
-pixels with a plain opaque `Canvas`, because by then the image is on the CPU
-anyway.
+The engine still supports drawing a `Canvas` straight onto the read-back pixels,
+which is what a screenshot tool would use; nothing in the tree does today.
 
 ## Verifying visually
 
-Rendering bugs here have twice been invisible to tests. Use:
+Rendering bugs here have twice been invisible to tests, and there is no
+screenshot mode any more. Run `make run` and look at the window; `F1` shows the
+overlay.
 
-```
-make run ARGS="--screenshot out/shot.png --width 900 --overlay \
-    --cam 7,9.5,10,-0.62,-0.85"
-```
-
-`--overlay` also prints the same profile window the panel is showing, so the two
-can be compared. `--ui-scale 2` if you need to read small numbers — a 5-pixel
-`8` and `0` are genuinely hard to tell apart, which has caused one false bug
-report.
+`make run ARGS="--ui-scale 2"` if you need to read small numbers — a 5-pixel `8`
+and `0` are genuinely hard to tell apart, which has caused one false bug report.

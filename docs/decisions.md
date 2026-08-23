@@ -331,9 +331,10 @@ above: it is engine property, and a game running its own accumulator would
 reintroduce exactly the instability that entry describes. `runtime.run` is
 generic over the game type, so the three hooks inline and cost nothing.
 
-**Verified as a no-op:** every deterministic bench counter, the headless output,
-and the rendered screenshot are byte-identical across the change. Only
-`gpu_render_ns` moves, which is device wall-clock.
+**Verified as a no-op:** every deterministic bench counter was byte-identical
+across the change, as were the headless output and the rendered screenshot,
+using the headless and screenshot modes that existed at the time. Only
+`gpu_render_ns` moved, which is device wall-clock.
 
 ## Two Zig packages, entered through a Makefile
 

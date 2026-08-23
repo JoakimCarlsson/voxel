@@ -8,7 +8,7 @@ ARGS ?=
 OPTIMIZE ?= ReleaseFast
 OPT := -Doptimize=$(OPTIMIZE)
 
-.PHONY: all build run test engine-test bench headless screenshot fmt lint check clean help
+.PHONY: all build run test engine-test bench fmt lint check clean help
 
 all: build
 
@@ -27,13 +27,6 @@ engine-test:
 bench:
 	$(ZIG) build bench $(GAME) -- $(ARGS)
 
-headless:
-	$(ZIG) build run $(GAME) $(OPT) -- --headless $(ARGS)
-
-# `--overlay` images are not reproducible: the panel draws live timings.
-screenshot:
-	$(ZIG) build run $(GAME) $(OPT) -- --screenshot shot.png --shoot --warmup 30 $(ARGS)
-
 fmt:
 	$(ZIG) fmt engine game tools
 
@@ -46,4 +39,4 @@ clean:
 	rm -rf zig-out .zig-cache engine/.zig-cache engine/zig-out game/.zig-cache game/zig-out
 
 help:
-	@sed -n 's/^#>  //p' $(firstword $(MAKEFILE_LIST))
+	@grep -E '^[a-z][a-z-]*:' $(firstword $(MAKEFILE_LIST)) | cut -d: -f1
