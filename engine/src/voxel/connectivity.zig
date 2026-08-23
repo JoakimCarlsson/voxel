@@ -222,7 +222,6 @@ test "cutting a block in two produces one anchored and one floating piece" {
     var b = Body.init(&pool, .static);
     defer b.deinit(testing.allocator);
 
-    // A 5-wide column, 10 tall. Remove the slice at y == 5 to sever it.
     _ = try edit.fillBox(testing.allocator, &b, IVec3.init(0, 0, 0), IVec3.init(4, 9, 4), 1);
     _ = try edit.fillBox(testing.allocator, &b, IVec3.init(0, 5, 0), IVec3.init(4, 5, 4), 0);
 
@@ -235,7 +234,6 @@ test "cutting a block in two produces one anchored and one floating piece" {
 
     const anchored_idx = l.largestAnchored().?;
     const anchored = l.components.items[anchored_idx];
-    // The bottom five layers stay put; the top four fall.
     try testing.expectEqual(@as(u32, 5 * 5 * 5), anchored.size());
 
     const floating = l.components.items[1 - anchored_idx];
@@ -249,7 +247,6 @@ test "connectivity is 6-connected, not 26-connected" {
     var b = Body.init(&pool, .static);
     defer b.deinit(testing.allocator);
 
-    // Two voxels touching only at a corner must not count as connected.
     _ = try b.grid.set(testing.allocator, IVec3.init(0, 0, 0), 1);
     _ = try b.grid.set(testing.allocator, IVec3.init(1, 1, 1), 1);
 
@@ -264,7 +261,6 @@ test "components span chunk boundaries" {
     var b = Body.init(&pool, .static);
     defer b.deinit(testing.allocator);
 
-    // A bar crossing several chunks, including through negative coordinates.
     _ = try edit.fillBox(testing.allocator, &b, IVec3.init(-40, 0, 0), IVec3.init(40, 0, 0), 1);
 
     var l = try label(testing.allocator, &b.grid, NoAnchor{});

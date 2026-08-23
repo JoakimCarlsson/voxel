@@ -100,8 +100,6 @@ pub fn init(gpa: std.mem.Allocator) !World {
         .gpa = gpa,
         .bodies = try Body.Map.initCapacity(gpa, config.budget.bodies),
     };
-    // Preallocate every frame-loop budget here, so the frame loop itself never
-    // allocates and never has to report OutOfMemory.
     errdefer w.deinit();
     try w.contact_list.ensureTotalCapacity(gpa, config.budget.contacts);
     try w.dirty.ensureTotalCapacity(gpa, config.budget.bodies);
@@ -173,7 +171,6 @@ pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
     while (it.next()) |e| {
         const body = e.ptr;
         const box = body.worldAabb() orelse continue;
-        // Cheap sphere/AABB reject before touching voxels.
         const closest = Vec3.init(
             std.math.clamp(center.x, box.min.x, box.max.x),
             std.math.clamp(center.y, box.min.y, box.max.y),
@@ -204,7 +201,9 @@ pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
 ///
 /// A new fragment inherits the parent's orientation and voxel coordinates, and
 /// its velocity is the parent's velocity at the fragment's centre of mass, so
-/// nothing moves or accelerates at the moment of the split.
+/// nothing moves or accelerates at the moment of the split. It is refreshed
+/// before this returns, so it leaves with every derived field populated,
+/// including the bounds cache.
 ///
 /// Errors: `error.OutOfMemory`.
 ///
@@ -223,14 +222,11 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
     defer labeling.deinit(self.gpa);
 
     if (labeling.components.items.len == 0) {
-        // Every voxel is gone. The body is finished.
         self.removeBody(id);
         return;
     }
 
     if (labeling.components.items.len == 1) {
-        // Still one piece. If it lost its last anchor, the whole thing topples
-        // rather than hanging in the air.
         if (!labeling.components.items[0].anchored and body.kind == .static) {
             body.kind = .dynamic;
             body.dirty = true;
@@ -242,16 +238,12 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
 
     stats.splits += 1;
 
-    // Whatever stays behind: the largest anchored piece, or if nothing is
-    // anchored the largest piece, so the biggest chunk keeps the identity.
     const keep = labeling.largestAnchored() orelse largest(&labeling);
 
     for (labeling.components.items, 0..) |*comp, i| {
         if (i == keep) continue;
 
         if (comp.size() < config.min_fragment_voxels) {
-            // Dust. Simulating it would mean hundreds of one-voxel bodies that
-            // never sleep, so it is removed instead.
             for (comp.voxels.items) |v| _ = body.grid.clear(v);
             stats.dust_voxels += comp.size();
             body.dirty = true;
@@ -259,17 +251,12 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
         }
 
         if (self.dynamicCount() >= config.budget.fragments) {
-            // Budget full. The voxels stay attached to the parent rather than
-            // vanishing: visually wrong is better than silently deleting the
-            // world, and the count says it happened.
             stats.fragments_dropped += 1;
             continue;
         }
 
         const frag_id = try self.addBody(.dynamic);
         const frag = self.bodies.get(frag_id).?;
-        // Inherit the parent's frame exactly, so the voxel coordinates keep
-        // their meaning and nothing has to be rebased.
         const parent = self.bodies.get(id).?;
         frag.pos = parent.pos;
         frag.rot = parent.rot;
@@ -282,14 +269,9 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
         }
 
         frag.recomputeMass();
-        // The fragment leaves with the velocity the parent had at that point.
         frag.vel = parent.velocityAt(frag.pos);
         frag.omega = parent.omega;
         frag.wake();
-        // Go through `refresh` rather than rebuilding pieces by hand: it is the
-        // one place that populates *all* the derived data, including the bounds
-        // cache. Doing it manually here left every fragment without a cached
-        // bounds, so the raymarcher fell back to a full grid scan per ray.
         frag.dirty = true;
         try frag.refresh(self.gpa);
 
@@ -326,8 +308,6 @@ pub fn step(self: *World) !Stats {
 
     var stats: Stats = .{ .frame = self.frame };
 
-    // Phase 2: collapse. Snapshot the dirty set first, because splitting adds
-    // bodies and we must not relabel a fragment in the same frame it was born.
     self.dirty.clearRetainingCapacity();
     {
         var it = self.bodies.iterator();
@@ -337,7 +317,6 @@ pub fn step(self: *World) !Stats {
     }
     for (self.dirty.items) |id| try self.collapse(id, &stats);
 
-    // Phase 3: refresh derived data.
     {
         const refresh_zone = profile.begin(.refresh);
         defer refresh_zone.end();
@@ -345,19 +324,16 @@ pub fn step(self: *World) !Stats {
         while (it.next()) |e| try e.ptr.refresh(self.gpa);
     }
 
-    // Phase 4: contacts.
     const cstats = try contacts.generate(&self.bodies, &self.contact_list, &self.cache, self.gpa);
     stats.contacts = cstats.generated;
     stats.contacts_dropped = cstats.dropped;
     stats.warm_started = cstats.warm_started;
 
-    // Phase 5: solve.
     const sstats = solver.step(&self.bodies, &self.contact_list, config.dt);
     stats.awake = sstats.awake;
     stats.asleep = sstats.asleep;
     stats.max_penetration = sstats.max_penetration;
 
-    // Phase 6: remember impulses for next frame.
     try self.cache.capture(self.gpa, &self.contact_list);
 
     stats.bodies = self.bodies.count();
@@ -405,7 +381,6 @@ test "cutting a column in half drops the top as a new dynamic body" {
         try body.refresh(w.gpa);
     }
 
-    // Sever it at y == 10 by carving straight through.
     const body = w.get(id).?;
     const cut_at = body.voxelCenterWorld(IVec3.init(2, 10, 2));
     _ = w.carveSphere(cut_at, 4.0 * config.voxel_size);
@@ -417,13 +392,11 @@ test "cutting a column in half drops the top as a new dynamic body" {
     try testing.expectEqual(@as(u32, 1), stats.fragments_created);
     try testing.expectEqual(before_bodies + 1, w.bodies.count());
 
-    // The original still exists, is still static, and is the bottom half.
     const base = w.get(id).?;
     try testing.expectEqual(Body.Kind.static, base.kind);
     try testing.expect(base.grid.isSolid(IVec3.init(0, 0, 0)));
     try testing.expect(!base.grid.isSolid(IVec3.init(0, 19, 0)));
 
-    // The fragment is dynamic and holds the top.
     var found: ?*Body = null;
     var it = w.bodies.iterator();
     while (it.next()) |e| {
@@ -467,7 +440,6 @@ test "an unanchored body topples as a whole instead of hanging" {
     var w = try World.init(testing.allocator);
     defer w.deinit();
 
-    // A static slab with no anchor at all: nothing holds it up.
     const id = try w.addBody(.static);
     {
         const body = w.get(id).?;
@@ -489,7 +461,6 @@ test "tiny fragments become dust instead of bodies" {
     {
         const body = w.get(id).?;
         body.anchor_below = 0;
-        // An anchored block, plus two lone voxels floating away from it.
         _ = try edit.fillBox(w.gpa, body, IVec3.init(0, 0, 0), IVec3.init(5, 5, 5), material.concrete);
         _ = try body.grid.set(w.gpa, IVec3.init(20, 20, 20), material.concrete);
         _ = try body.grid.set(w.gpa, IVec3.init(25, 25, 25), material.concrete);
@@ -501,7 +472,6 @@ test "tiny fragments become dust instead of bodies" {
     try testing.expectEqual(@as(u32, 2), stats.dust_voxels);
     try testing.expectEqual(@as(u32, 0), stats.fragments_created);
     try testing.expect(!w.get(id).?.grid.isSolid(IVec3.init(20, 20, 20)));
-    // The anchored block is untouched.
     try testing.expect(w.get(id).?.grid.isSolid(IVec3.init(0, 0, 0)));
 }
 
@@ -546,7 +516,6 @@ test "splitting preserves total voxel count" {
     var it = w.bodies.iterator();
     while (it.next()) |e| total += e.ptr.grid.solid;
 
-    // Everything is accounted for: still attached, carved away, or dust.
     try testing.expectEqual(before, total + carved + stats.dust_voxels);
 }
 
@@ -564,16 +533,14 @@ test "fragments keep their world position across the split" {
         try body.refresh(w.gpa);
     }
 
-    // Where a voxel in the future fragment sits before the split.
     const probe = IVec3.init(1, 18, 1);
     const before = w.get(id).?.voxelCenterWorld(probe);
 
     const cut_at = w.get(id).?.voxelCenterWorld(IVec3.init(2, 10, 2));
     _ = w.carveSphere(cut_at, 4.0 * config.voxel_size);
 
-    // Collapse only, no integration, so any movement is the split's fault.
     var stats: Stats = .{};
-    self_collapse: {
+    {
         var dirty_ids: std.ArrayList(Body.Id) = .empty;
         defer dirty_ids.deinit(w.gpa);
         var it = w.bodies.iterator();
@@ -581,7 +548,6 @@ test "fragments keep their world position across the split" {
             if (e.ptr.dirty) try dirty_ids.append(w.gpa, e.id);
         }
         for (dirty_ids.items) |i| try w.collapse(i, &stats);
-        break :self_collapse;
     }
     try testing.expectEqual(@as(u32, 1), stats.fragments_created);
 

@@ -44,6 +44,40 @@ A destruction engine's normal case is high mass ratios and deep piles — a slab
 resting on gravel — which is where iterating one step goes soft and sinks. See
 `docs/physics.md` for the mechanism.
 
+## Solver inner loop stays one function
+
+**Considered:** splitting the body of `solver.solveContacts` into a `Frame`
+struct plus `solveNormal` and `solveFriction` helpers, so the normal and
+friction halves are named instead of separated by comments.
+
+**Measured:** `bench --scene pile`, solve zone, ms/frame.
+
+| variant | solve ms/frame |
+|---|---|
+| one function | 1.94, 1.96 |
+| split into helpers | 2.15, 2.13 |
+| split, helpers marked `inline` | 2.08, 2.06, 2.03 |
+
+**Decided:** keep it as one function.
+
+`inline` recovers about half the loss and the rest does not come back. The two
+halves are delimited by their own scopes and described in the function's doc
+comment, which is enough. This is the one place in the engine where a long
+function body is deliberate.
+
+## Voxel inertia: box, not point mass
+
+**Considered:** treating each voxel as a point mass, which drops the `m * s^2/6`
+self term from every contribution in `Body.recomputeMass` and makes the inner
+loop marginally cheaper.
+
+**Decided:** keep the box term.
+
+A point-mass tensor understates the inertia of a body whose voxels sit close to
+its own centre of mass, and the error is worst exactly where fragments are
+smallest. Small debris then spins far too freely. The term costs one add per
+diagonal element.
+
 ## Speculative contact margin
 
 **Symptom:** bodies rested at the correct height with near-zero penetration but

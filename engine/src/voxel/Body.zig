@@ -163,9 +163,10 @@ pub inline fn dirToLocal(self: *const Body, dir: Vec3) Vec3 {
 
 /// Recompute mass, centre of mass and inertia tensor from the voxels.
 ///
-/// Each voxel contributes its material density times the voxel volume, and the
-/// inertia includes both the parallel-axis term and each voxel's own box
-/// inertia.
+/// Each voxel contributes its material density times the voxel volume. Its
+/// inertia contribution is `m * ((r.r) * I - r (x) r) + m * s^2/6 * I`, where
+/// `r` is the offset from the centre of mass and `s` is `config.voxel_size`:
+/// the parallel-axis term plus the voxel's own box inertia.
 ///
 /// Also adjusts `pos` by the change in `com`, so every remaining voxel keeps its
 /// world position. Without that, removing voxels would teleport the body.
@@ -200,7 +201,6 @@ pub fn recomputeMass(self: *Body) void {
     }
 
     const new_com = weighted.scale(1.0 / total);
-    // Keep the voxels where they were in the world.
     self.pos = self.pos.add(self.rot.rotate(new_com.sub(old_com)));
     self.com = new_com;
     self.mass = total;
@@ -212,10 +212,6 @@ pub fn recomputeMass(self: *Body) void {
     }
     self.inv_mass = 1.0 / total;
 
-    // Inertia about the centre of mass: each voxel is a cube of side
-    // `voxel_size`, so it contributes its own box inertia plus the parallel
-    // axis term. Treating voxels as point masses instead makes small fragments
-    // spin far too freely.
     const self_term = config.voxel_size * config.voxel_size / 6.0;
     var inertia: Mat3 = .zero;
     var it2 = self.grid.solidIterator();
@@ -224,7 +220,6 @@ pub fn recomputeMass(self: *Body) void {
         if (m <= 0) continue;
         const r = voxelCenter(item.coord).sub(new_com);
         const rr = r.lenSq();
-        // m * ((r.r) * I - r (x) r) + m * s^2/6 * I
         inertia.m[0] += m * (rr - r.x * r.x + self_term);
         inertia.m[1] += m * (-r.x * r.y);
         inertia.m[2] += m * (-r.x * r.z);
@@ -237,8 +232,6 @@ pub fn recomputeMass(self: *Body) void {
     }
 
     self.inv_inertia_local = inertia.inverse() orelse blk: {
-        // Degenerate (a single voxel, or a perfectly collinear sliver). Fall
-        // back to a sphere of equivalent mass rather than refusing to simulate.
         const i = 0.4 * total * config.voxel_size * config.voxel_size;
         break :blk Mat3.diagonal(Vec3.splat(1.0 / i));
     };
@@ -320,12 +313,16 @@ pub const Aabb = struct {
     min: Vec3,
     max: Vec3,
 
+    /// Whether the two boxes share any point. Touching faces count as
+    /// overlapping.
     pub fn overlaps(a: Aabb, b: Aabb) bool {
         return a.min.x <= b.max.x and a.max.x >= b.min.x and
             a.min.y <= b.max.y and a.max.y >= b.min.y and
             a.min.z <= b.max.z and a.max.z >= b.min.z;
     }
 
+    /// The box grown by `m` metres on every side. A negative `m` shrinks it,
+    /// and past half the extent inverts it.
     pub fn expand(a: Aabb, m: f32) Aabb {
         return .{ .min = a.min.sub(Vec3.splat(m)), .max = a.max.add(Vec3.splat(m)) };
     }
@@ -418,8 +415,6 @@ pub fn rebuildSurface(self: *Body, gpa: std.mem.Allocator) !void {
 /// Errors: `error.OutOfMemory`. On failure `dirty` stays set.
 pub fn refresh(self: *Body, gpa: std.mem.Allocator) !void {
     if (!self.dirty) return;
-    // Carving only ever marks mip blocks occupied, so an exact rebuild here is
-    // what lets emptied blocks be skipped again by the raymarcher.
     var it = self.grid.chunks.valueIterator();
     while (it.next()) |chunk| chunk.*.rebuildMip();
     self.bounds_cache = self.grid.bounds();
@@ -457,7 +452,6 @@ test "mass and centre of mass of a cube" {
     const expected_mass = 64.0 * material.density(material.concrete) * config.voxelVolume();
     try testing.expectApproxEqRel(expected_mass, b.mass, 1e-5);
 
-    // Centre of a 4-voxel cube sits at 2 voxels along each axis.
     const c = 2.0 * config.voxel_size;
     try testing.expect(b.com.eqlApprox(Vec3.init(c, c, c), 1e-6));
     try testing.expect(b.inv_mass > 0);
@@ -473,11 +467,9 @@ test "recomputing mass keeps voxels in place in the world" {
     b.rot = Quat.fromAxisAngle(Vec3.init(0.4, 1, -0.2), 0.9);
     b.recomputeMass();
 
-    // A voxel that will survive the edit.
     const probe = IVec3.init(0, 0, 0);
     const before = b.voxelCenterWorld(probe);
 
-    // Remove a lopsided chunk, which moves the centre of mass a long way.
     var z: i32 = 3;
     while (z < 6) : (z += 1) {
         var y: i32 = 3;
@@ -507,7 +499,6 @@ test "static bodies have zero inverse mass and inertia" {
     try testing.expectEqual(@as(f32, 0), b.inv_mass);
     try testing.expect(b.velocityAt(Vec3.init(1, 2, 3)).eqlApprox(Vec3.zero, 0));
 
-    // Impulses on static bodies are ignored rather than moving the world.
     b.applyImpulse(Vec3.init(100, 100, 100), Vec3.zero);
     try testing.expect(b.vel.eqlApprox(Vec3.zero, 0));
 }
@@ -521,8 +512,6 @@ test "single voxel body still gets a usable inertia" {
     _ = try b.grid.set(testing.allocator, IVec3.zero, material.concrete);
     b.recomputeMass();
 
-    // A single cube has a genuine diagonal inertia, so this must not be the
-    // degenerate fallback path producing infinities.
     const inv = b.inv_inertia_local;
     try testing.expect(std.math.isFinite(inv.m[0]));
     try testing.expect(inv.m[0] > 0);
@@ -555,7 +544,6 @@ test "surface excludes fully enclosed voxels" {
     var b = Body.init(&pool, .dynamic);
     defer b.deinit(testing.allocator);
 
-    // 3x3x3 cube: 26 shell voxels, exactly one interior voxel.
     try makeCube(testing.allocator, &b, 3, material.concrete);
     try b.rebuildSurface(testing.allocator);
     try testing.expectEqual(@as(usize, 26), b.surface.items.len);
@@ -579,7 +567,6 @@ test "sleep engages only after the body settles" {
     while (t < config.sleep_time - config.dt) : (t += config.dt) {
         try testing.expect(!b.updateSleep(config.dt));
     }
-    // One more tick crosses the threshold.
     _ = b.updateSleep(config.dt);
     try testing.expect(b.asleep);
 

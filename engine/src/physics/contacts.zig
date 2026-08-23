@@ -179,22 +179,18 @@ fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f3
         local.y - @as(f32, @floatFromInt(v.y)),
         local.z - @as(f32, @floatFromInt(v.z)),
     );
-    // Distance from the point to each of the six faces of the voxel it is in,
-    // in the neighbour order of `Body.neighbours`.
-    const to_face = [6]f32{ frac.x, 1 - frac.x, frac.y, 1 - frac.y, frac.z, 1 - frac.z };
+    const to_face_by_neighbour = [6]f32{ frac.x, 1 - frac.x, frac.y, 1 - frac.y, frac.z, 1 - frac.z };
 
     if (other.grid.isSolid(v)) {
         var best: f32 = std.math.floatMax(f32);
         var best_i: ?usize = null;
         for (Body.neighbours, 0..) |n, i| {
             if (other.grid.isSolid(v.add(n))) continue;
-            if (to_face[i] < best) {
-                best = to_face[i];
+            if (to_face_by_neighbour[i] < best) {
+                best = to_face_by_neighbour[i];
                 best_i = i;
             }
         }
-        // Fully interior voxel: no exposed face to push out of. Skip rather
-        // than inventing a direction.
         const i = best_i orelse return null;
         return .{
             .normal = other.rot.rotate(Body.neighbours[i].toVec3()),
@@ -202,19 +198,17 @@ fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f3
         };
     }
 
-    // Empty voxel: look for a solid neighbour and measure the gap to it.
     var best: f32 = std.math.floatMax(f32);
     var best_i: ?usize = null;
     for (Body.neighbours, 0..) |n, i| {
         if (!other.grid.isSolid(v.add(n))) continue;
-        if (to_face[i] < best) {
-            best = to_face[i];
+        if (to_face_by_neighbour[i] < best) {
+            best = to_face_by_neighbour[i];
             best_i = i;
         }
     }
     const i = best_i orelse return null;
     return .{
-        // The face of the solid neighbour points back towards this voxel.
         .normal = other.rot.rotate(Body.neighbours[i].toVec3().neg()),
         .separation = best * config.voxel_size - half,
     };
@@ -247,24 +241,8 @@ pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem
         if (a.kind != .dynamic or a.asleep) continue;
         const a_box = a.worldAabb() orelse continue;
 
-        // Ground plane.
-        for (a.surface.items) |v| {
-            const p = a.voxelCenterWorld(v);
-            const depth = half - p.y;
-            if (depth <= -speculative_margin) continue;
-            try push(out, gpa, cache, &stats, .{
-                .a = entry.id,
-                .b = ground,
-                .voxel = v,
-                .point = p,
-                .normal = Vec3.init(0, 1, 0),
-                .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
-                .anchor_b = p,
-                .separation = -depth,
-            });
-        }
+        try groundContacts(out, gpa, cache, &stats, entry.id, a);
 
-        // Other bodies.
         var it2 = bodies.iterator();
         while (it2.next()) |other_entry| {
             if (other_entry.id.eql(entry.id)) continue;
@@ -297,6 +275,34 @@ pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem
         }
     }
     return stats;
+}
+
+/// Append `a`'s contacts against the ground plane at y = 0.
+///
+/// Errors: `error.OutOfMemory` only when `out` needs to grow.
+fn groundContacts(
+    out: *List,
+    gpa: std.mem.Allocator,
+    cache: *const Cache,
+    stats: *Stats,
+    id: Body.Id,
+    a: *const Body,
+) !void {
+    for (a.surface.items) |v| {
+        const p = a.voxelCenterWorld(v);
+        const depth = half - p.y;
+        if (depth <= -speculative_margin) continue;
+        try push(out, gpa, cache, stats, .{
+            .a = id,
+            .b = ground,
+            .voxel = v,
+            .point = p,
+            .normal = Vec3.init(0, 1, 0),
+            .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
+            .anchor_b = p,
+            .separation = -depth,
+        });
+    }
 }
 
 fn push(out: *List, gpa: std.mem.Allocator, cache: *const Cache, stats: *Stats, c: Contact) !void {
@@ -348,7 +354,6 @@ test "a voxel resting below the ground plane generates upward contacts" {
     defer f.deinit(gpa);
 
     const id = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(1, 1, 1));
-    // Push the box so its bottom layer straddles y = 0.
     f.bodies.get(id).?.pos.y -= config.voxel_size;
 
     const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
@@ -360,8 +365,6 @@ test "a voxel resting below the ground plane generates upward contacts" {
         const c = slice.get(i);
         try testing.expect(c.b.isNone());
         try testing.expect(c.normal.eqlApprox(Vec3.init(0, 1, 0), 1e-6));
-        // Contacts are generated up to `speculative_margin` before they touch,
-        // so separation may be positive; nothing beyond the margin appears.
         try testing.expect(c.separation < speculative_margin);
         if (c.separation < 0) penetrating += 1;
     }
@@ -386,7 +389,7 @@ test "static bodies never act as the moving side" {
     defer f.deinit(gpa);
 
     const id = try f.addBox(gpa, .static, IVec3.zero, IVec3.init(3, 3, 3));
-    f.bodies.get(id).?.pos.y -= 1.0; // deeply below the ground plane
+    f.bodies.get(id).?.pos.y -= 1.0;
 
     const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
     try testing.expectEqual(@as(u32, 0), stats.generated);
@@ -397,9 +400,7 @@ test "a dynamic box resting on a static box gets upward normals" {
     var f: Fixture = .{};
     defer f.deinit(gpa);
 
-    // Static slab occupying y in [0, 3].
     _ = try f.addBox(gpa, .static, IVec3.init(0, 0, 0), IVec3.init(9, 3, 9));
-    // Dynamic box directly above it, overlapping by a fraction of a voxel.
     const dyn = try f.addBox(gpa, .dynamic, IVec3.init(2, 4, 2), IVec3.init(5, 6, 5));
     f.bodies.get(dyn).?.pos.y -= config.voxel_size * 0.6;
 
@@ -411,7 +412,6 @@ test "a dynamic box resting on a static box gets upward normals" {
     for (0..f.contacts.len) |i| {
         const c = slice.get(i);
         if (c.b.isNone()) continue;
-        // Contacts against the slab must push the box up, not sideways.
         try testing.expect(c.normal.y > 0.9);
         found_up += 1;
     }
@@ -427,24 +427,19 @@ test "interior voxels of a thick body produce no contact direction" {
     _ = try edit.fillBox(gpa, &body, IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), material.concrete);
     try body.refresh(gpa);
 
-    // Deep inside the block: every face of the containing voxel is occupied.
     const deep = body.voxelCenterWorld(IVec3.init(5, 5, 5));
     try testing.expect(probe(&body, deep) == null);
 
-    // Just inside the top face: exposed, so it must report an upward normal
-    // and negative separation.
     const shallow = body.voxelCenterWorld(IVec3.init(5, 9, 5));
     const hit = probe(&body, shallow).?;
     try testing.expect(hit.normal.y > 0.9);
     try testing.expect(hit.separation < 0);
 
-    // Just above the top face: still an upward normal, but separated.
     const above = body.voxelCenterWorld(IVec3.init(5, 10, 5));
     const gap = probe(&body, above).?;
     try testing.expect(gap.normal.y > 0.9);
     try testing.expect(gap.separation > 0);
 
-    // Far away: nothing at all.
     try testing.expect(probe(&body, Vec3.init(50, 50, 50)) == null);
 
     body.deinit(gpa);
@@ -455,13 +450,10 @@ test "contact budget drops rather than failing" {
     var f: Fixture = .{};
     defer f.deinit(gpa);
 
-    // A wide slab well below the ground plane: every surface voxel wants a
-    // ground contact, far more than a tiny budget allows.
     const id = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(31, 1, 31));
     f.bodies.get(id).?.pos.y -= 0.5;
 
     var stats: Stats = .{};
-    // Fill the list to just under the cap by hand, then generate.
     const cap = config.budget.contacts;
     try f.contacts.ensureTotalCapacity(gpa, cap);
     while (f.contacts.len < cap) {

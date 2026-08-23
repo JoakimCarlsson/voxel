@@ -9,11 +9,9 @@
 //! the acquired swapchain image. Nothing is rasterised: there is no render
 //! pass, no framebuffer and no vertex data anywhere in this file.
 //!
-//! Blitting rather than compositing straight into the swapchain image is
-//! deliberate. A storage image's format qualifier in SPIR-V has to match its
-//! view, and the presentable format is chosen by the surface, not by us;
-//! `vkCmdBlitImage` converts formats properly, so the shader can always write
-//! `R8G8B8A8_UNORM` and the swapchain can be whatever the driver offers.
+//! The composite is blitted onto the swapchain image rather than written into
+//! it: a storage image's SPIR-V format qualifier must match its view, while the
+//! presentable format is the surface's to choose. See `docs/decisions.md`.
 //!
 //! # Windowed and headless
 //!
@@ -24,12 +22,11 @@
 //!
 //! # One frame in flight
 //!
-//! `draw` waits on the previous frame's fence before recording the next. That
-//! costs some overlap and buys three things: descriptor sets can be rewritten
-//! every frame without double buffering, a buffer can be reallocated the moment
-//! the scene outgrows it, and the pick and counter readbacks are simply valid
-//! rather than needing a per-frame ring. The GPU raymarch dominates the frame,
-//! so the lost overlap is small.
+//! `draw` waits on the previous frame's fence before recording the next, so
+//! code here may assume no frame is in flight: descriptor sets are rewritten
+//! every frame without double buffering, a buffer may be reallocated the moment
+//! the scene outgrows it, and the pick and counter readbacks are valid without
+//! a per-frame ring. See `docs/decisions.md`.
 //!
 //! # Readbacks
 //!
@@ -1105,9 +1102,8 @@ pub fn draw(
 
 /// Block until the submitted frame completes, then harvest its readbacks.
 ///
-/// Charged to the `present` zone rather than `render`: with vsync on this wait
-/// is the display's pace, and billing it to `render` reported a renderer that
-/// takes a millisecond as one that takes eight.
+/// Charged to the `present` zone, not `render`: with vsync on this wait is the
+/// display's pace rather than the renderer's.
 fn awaitPreviousFrame(self: *Gpu) Error!void {
     const zone = profile.begin(.present);
     defer zone.end();
@@ -1581,8 +1577,8 @@ fn groups(extent: u32) u32 {
 /// Copy the rendered scene image back to CPU memory as `0x00RRGGBB` pixels.
 ///
 /// `dst` must hold `width * height` pixels of the last rendered size. Blocks
-/// until the GPU is idle, so this is for screenshots and tests, not the frame
-/// loop.
+/// until the GPU is idle, so this is for tests and offline capture, not the
+/// frame loop.
 ///
 /// Errors: `error.VulkanCall`, `error.OutOfMemory`.
 pub fn readScene(self: *Gpu, dst: []u32) Error!void {

@@ -31,15 +31,15 @@ fn chunk(out: *std.ArrayList(u8), gpa: std.mem.Allocator, kind: *const [4]u8, da
 
 /// Wrap bytes in a zlib stream of uncompressed deflate blocks.
 ///
-/// Emits a two-byte zlib header, then stored blocks of at most 65535 bytes each
-/// with the final one flagged, then the Adler-32 checksum of the input.
+/// Emits the two-byte zlib header `78 01` (deflate, 32K window, no dictionary,
+/// default level), then stored blocks of at most 65535 bytes each with the
+/// final one flagged, then the Adler-32 checksum of the input.
 ///
 /// Caller owns the returned list. Errors: `error.OutOfMemory`.
 fn zlibStored(gpa: std.mem.Allocator, raw: []const u8) !std.ArrayList(u8) {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
 
-    // zlib header: deflate, 32K window, no dictionary, default level.
     try out.appendSlice(gpa, &[_]u8{ 0x78, 0x01 });
 
     const max_block = 65535;
@@ -64,6 +64,9 @@ fn zlibStored(gpa: std.mem.Allocator, raw: []const u8) !std.ArrayList(u8) {
 ///
 ///   pixels: at least `width * height` entries, `0x00RRGGBB`, top row first
 ///
+/// Every scanline is written with filter type 0 (none) and the result is stored
+/// uncompressed, so encoding is cheap and the file is large.
+///
 /// Caller owns the returned list. Asserts the buffer is large enough.
 ///
 /// Errors: `error.OutOfMemory`.
@@ -75,7 +78,6 @@ pub fn encode(
 ) !std.ArrayList(u8) {
     std.debug.assert(pixels.len >= width * height);
 
-    // Scanlines, each prefixed with filter type 0 (none).
     var raw: std.ArrayList(u8) = .empty;
     defer raw.deinit(gpa);
     try raw.ensureTotalCapacity(gpa, height * (1 + width * 3));
@@ -139,8 +141,6 @@ test "encodes a valid png header and chunk layout" {
 
     try testing.expect(std.mem.startsWith(u8, out.items, &signature));
 
-    // Walk the chunks and check the CRCs, which is the real test: a wrong CRC
-    // is the difference between a file that opens and one that does not.
     var i: usize = signature.len;
     var seen_ihdr = false;
     var seen_idat = false;
@@ -181,7 +181,6 @@ test "zlib stored stream round trips through the std inflater" {
     var stream = try zlibStored(gpa, &raw);
     defer stream.deinit(gpa);
 
-    // More than one block, so the multi-block path is actually exercised.
     try testing.expect(stream.items.len > 65535 + 16);
     try testing.expectEqual(@as(u32, std.hash.Adler32.hash(&raw)), std.mem.readInt(
         u32,

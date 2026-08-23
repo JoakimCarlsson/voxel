@@ -80,16 +80,49 @@ The test: does a caller who skips this sentence write a bug? If not, cut it.
 
 ## Comments in code
 
-Explain why a line is the way it is, when that is not evident. Do not narrate
-what the line does.
+There are no comments inside a function body. Not above a statement, not
+trailing at the end of a line, not narrating a step, not explaining a constant.
+Reaching for one means the code is too advanced: extract a named function, name
+the value, or simplify until the code says it itself.
 
-A comment marking a non-obvious constraint is worth keeping:
+The exceptions are directives the toolchain reads, such as `// zig fmt: off`.
+
+There are two ways out, and one of them is almost always available: hoist the
+note into the enclosing declaration's doc comment, or extract the block it
+describes into a function whose name and contract say the same thing.
+
+Wrong — a constraint buried beside the line it guards, where only someone
+already reading the implementation will find it:
 
 ```zig
 // Wrapping is intentional: 256 reuses of one slot before a stale handle can
 // alias again, which is far beyond one frame's lifetime.
 self.gens.items[id.index] +%= 1;
 ```
+
+Right — the same constraint, stated in the contract of the function that has
+it. This is `Map.remove` in `core/handle.zig`:
+
+```zig
+/// Remove the entry `id` refers to and return it by value, or null if it was
+/// already gone.
+///
+/// The generation is one byte and wraps, so a stale handle can alias a live
+/// one again only after 256 reuses of the same slot -- far beyond the lifetime
+/// of a handle held across a frame.
+pub fn remove(self: *Self, gpa: std.mem.Allocator, id: Id) ?T {
+```
+
+The reason did not disappear; it moved to where a caller reads it.
+
+Section-marker comments inside a long function (`// -- normal ---`) are the same
+smell with a different shape: the sections want to be functions. Where measuring
+says otherwise, say so — `solver.solveContacts` is one function on purpose, and
+`docs/decisions.md` records the number.
+
+Comments that group declarations are not covered by any of this. A `// Physics.`
+label over a run of enum members, or `// -- widgets ---` between two methods, is
+organising a declaration list, not narrating a function body.
 
 ## Naming
 

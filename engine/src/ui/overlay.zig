@@ -115,9 +115,6 @@ pub fn draw(
     const frame_total = profile.zoneMsOf(p, .frame);
     const frames: f64 = @floatFromInt(profile.framesOf(p));
     if (frame_total > 0) {
-        // The render is on the device, so its bar is device time. The `render`
-        // zone alongside it is what the CPU spent submitting and waiting, which
-        // is a different question and a different clock.
         const gpu_ms = @as(f64, @floatFromInt(profile.getOf(p, .gpu_render_ns))) / 1e6;
         const render_ms = if (gpu_ms > 0) gpu_ms else profile.zoneMsOf(p, .render);
         const sim_ms = profile.zoneMsOf(p, .simulate);
@@ -156,9 +153,6 @@ pub fn draw(
             const rays = profile.getOf(p, .rays_primary) + profile.getOf(p, .rays_shadow);
             ui.label("RAYS/PX {d:.2}", .{ratio(rays, profile.getOf(p, .pixels))});
             ui.label("STEPS/RAY {d:.2}", .{ratio(profile.getOf(p, .dda_steps), rays)});
-            // Both of these should be flat: rows above zero means a full grid
-            // scan in a hot loop, aabb climbing with body count means rays need
-            // a spatial index.
             ui.label("ROWS/RAY {d:.1}", .{ratio(profile.getOf(p, .grid_rows_scanned), rays)});
             ui.label("AABB/RAY {d:.1}", .{ratio(profile.getOf(p, .aabb_tests), rays)});
         } else {
@@ -225,7 +219,6 @@ test "overlay reflects a completed measurement window" {
     var world = try World.init(gpa);
     defer world.deinit();
 
-    // Fabricate a window: 10 frames, some render time, some counters.
     profile.beginRun(0);
     profile.count(.frames, 10);
     profile.count(.pixels, 1000);
@@ -251,7 +244,6 @@ test "overlay reflects a completed measurement window" {
     ui.endFrame();
 
     try testing.expectEqual(@as(u64, 10), profile.getOf(&profile.snapshot, .frames));
-    // The panel painted and stayed inside its own rect.
     var painted: u32 = 0;
     for (0..h) |y| {
         for (0..w) |x| {
@@ -278,8 +270,6 @@ test "toggling a checkbox through the overlay changes render settings" {
     var settings: view.Settings = .default;
     var ui: ui_mod.Ui = .{};
 
-    // Collapse both sections so the checkbox lands at a predictable row, then
-    // find where it is by running a probe frame and recording the cursor.
     state.zones_open = false;
     state.detail_open = false;
 
@@ -287,8 +277,6 @@ test "toggling a checkbox through the overlay changes render settings" {
     draw(&ui, &state, &settings, &world, false, null);
     ui.endFrame();
 
-    // Walk rows to find the SHADOWS checkbox: it is the first widget after the
-    // last separator, so search for the y where clicking flips the flag.
     var y: i32 = 6;
     var toggled = false;
     while (y < @as(i32, @intCast(h)) and !toggled) : (y += 1) {

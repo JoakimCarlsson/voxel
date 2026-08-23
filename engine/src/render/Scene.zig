@@ -89,13 +89,12 @@ comptime {
 ///
 /// The solver only ever lands on `config.dt` boundaries, so at any other frame
 /// rate the pose is stale by somewhere in `[0, config.dt)`. Transforms written
-/// to the GPU are pushed this far forward along each body's own velocity, the
-/// way Bullet advances a `btMotionState`, so motion stays smooth instead of
-/// repeating a pose on frames that ran no step. Physics state is untouched;
-/// only the shader's copy moves.
+/// to the GPU are pushed this far forward along each body's own velocity, so
+/// motion stays smooth instead of repeating a pose on frames that ran no step.
+/// Physics state is untouched; only the shader's copy moves.
 ///
-/// Left at zero the scene mirrors the solver exactly, which is what the
-/// headless paths and the tests want.
+/// Left at zero the scene mirrors the solver exactly, which is what
+/// `tools/bench.zig` and the tests need. See `docs/decisions.md`.
 render_lag: f32 = 0,
 
 gpa: std.mem.Allocator,
@@ -248,11 +247,6 @@ fn packMaterials(self: *Scene, chunk: Chunk.Ptr) !void {
     }
 }
 
-/// Rewrite only the fields that move, leaving the chunk tables alone.
-///
-/// Iteration order over the slot map is stable while no body is added or
-/// removed, and the signature covers exactly that, so index `i` here is the
-/// same body as index `i` was during the last full build.
 /// Body transform as the shader should see it this frame: the solver's pose
 /// advanced by `render_lag`.
 ///
@@ -268,6 +262,11 @@ fn renderPose(self: *const Scene, body: *const Body) struct { pos: Vec3, rot: Qu
     };
 }
 
+/// Rewrite only the fields that move, leaving the chunk tables alone.
+///
+/// Iteration order over the slot map is stable while no body is added or
+/// removed, and the signature covers exactly that, so index `i` here is the
+/// same body as index `i` was during the last full build.
 fn refreshTransforms(self: *Scene, world: *World) void {
     var i: usize = 0;
     var it = world.bodies.iterator();

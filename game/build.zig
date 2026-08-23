@@ -11,16 +11,24 @@
 //!
 //! Options:
 //!
-//!   -Doptimize=  ReleaseFast by default
+//!   -Doptimize=  ReleaseFast by default. Declared by hand rather than through
+//!                `standardOptimizeOption`, which swaps `-Doptimize=` for
+//!                `-Drelease` as soon as it is given a preferred mode.
 //!   -Dprofile=   compile the fine-grained per-voxel counters into the demo
 //!   -Dglslc=     path to the shader compiler, forwarded to the engine
+//!
+//! Steps:
+//!
+//!   run    the interactive demo
+//!   bench  the benchmark scenes, pinned to ReleaseFast with the fine counters
+//!          on rather than trusting the flags: a benchmark without either
+//!          measures nothing
+//!   test   the engine's tests, those same tests again with the counters
+//!          compiled in, and the game's own
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    // Declared by hand rather than with `standardOptimizeOption`: passing that
-    // a `preferred_optimize_mode` makes it swap `-Doptimize=` for `-Drelease`,
-    // which silently breaks the flag everyone already types.
     const optimize = b.option(
         std.builtin.OptimizeMode,
         "optimize",
@@ -39,25 +47,25 @@ pub fn build(b: *std.Build) void {
         "Path to the glslc shader compiler, when it is somewhere the search would not look",
     );
 
-    // -- engine, two flavours ------------------------------------------------
-
     const engine = engineModule(b, target, optimize, profile, glslc);
-
-    // Benchmarks are meaningless in Debug and useless without the fine
-    // counters, so the bench build pins both rather than trusting flags.
     const engine_bench = engineModule(b, target, .ReleaseFast, true, glslc);
-
-    // -- game module ---------------------------------------------------------
-    //
-    // The game imports the engine; the engine cannot import the game, because
-    // the engine package does not declare it as a dependency. That is a
-    // compile error, not a convention.
 
     const game = gameModule(b, target, optimize, engine);
     const game_bench = gameModule(b, target, .ReleaseFast, engine_bench);
 
-    // -- the demo ------------------------------------------------------------
+    addDemo(b, target, optimize, engine, game);
+    addBench(b, target, engine_bench, game_bench);
+    addTests(b, engine, engine_bench, game);
+}
 
+/// Install the demo executable and declare the `run` step.
+fn addDemo(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    engine: *std.Build.Module,
+    game: *std.Build.Module,
+) void {
     const exe = b.addExecutable(.{
         .name = "voxel-destruction",
         .root_module = b.createModule(.{
@@ -78,9 +86,19 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| run_cmd.addArgs(args);
     const run_step = b.step("run", "Run the interactive demo (window)");
     run_step.dependOn(&run_cmd.step);
+}
 
-    // -- benchmarks ----------------------------------------------------------
-
+/// Install the benchmark executable and declare the `bench` step.
+///
+/// Pinned to ReleaseFast against the counter-enabled engine, whatever
+/// `-Doptimize` and `-Dprofile` say: a benchmark built in Debug, or without the
+/// per-voxel counters, reports numbers that mean nothing.
+fn addBench(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    engine_bench: *std.Build.Module,
+    game_bench: *std.Build.Module,
+) void {
     const bench = b.addExecutable(.{
         .name = "bench",
         .root_module = b.createModule(.{
@@ -103,26 +121,30 @@ pub fn build(b: *std.Build) void {
         "Run benchmark scenes with profiling (ReleaseFast, fine counters on)",
     );
     bench_step.dependOn(&bench_cmd.step);
+}
 
-    // -- tests ---------------------------------------------------------------
-    //
-    // Built from the engine package's module, so `zig build test` here covers
-    // both sides. The engine can also be tested alone with `zig build test`
-    // from `engine/`, which is what keeps it honestly standalone.
-
+/// Declare the `test` step, and `test-profiled` which it depends on.
+///
+/// `test` runs three suites: the engine's tests, the same tests against the
+/// counter-enabled engine so instrumented code cannot rot unnoticed, and the
+/// game's own, which are what catch an engine change that silently breaks a
+/// scene. The engine can still be tested alone from `engine/`, which is what
+/// keeps it honestly standalone.
+fn addTests(
+    b: *std.Build,
+    engine: *std.Build.Module,
+    engine_bench: *std.Build.Module,
+    game: *std.Build.Module,
+) void {
     const test_step = b.step("test", "Run tests");
     const engine_tests = b.addTest(.{ .root_module = engine });
     test_step.dependOn(&b.addRunArtifact(engine_tests).step);
 
-    // Again with the fine counters compiled in, so the instrumented build
-    // cannot rot: it is easy to add a counter that only breaks there.
     const profiled_tests = b.addTest(.{ .root_module = engine_bench });
     const test_profiled_step = b.step("test-profiled", "Run tests with profiling counters enabled");
     test_profiled_step.dependOn(&b.addRunArtifact(profiled_tests).step);
     test_step.dependOn(test_profiled_step);
 
-    // The game's own tests: the scenes are the thing a silent change to the
-    // engine would break without any engine test noticing.
     const game_tests = b.addTest(.{ .root_module = game });
     test_step.dependOn(&b.addRunArtifact(game_tests).step);
 }
@@ -161,6 +183,9 @@ fn engineDep(
 }
 
 /// The game module, bound to one engine instance.
+///
+/// The dependency only goes this way: the engine package does not declare the
+/// game, so an engine module that tried to import it would not compile.
 fn gameModule(
     b: *std.Build,
     target: std.Build.ResolvedTarget,

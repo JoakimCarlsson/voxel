@@ -82,7 +82,6 @@ pub fn isSolid(self: *const Grid, v: IVec3) bool {
 pub fn set(self: *Grid, gpa: std.mem.Allocator, v: IVec3, m: u8) !bool {
     const coord = Chunk.chunkCoord(v);
     if (m == Chunk.air) {
-        // Never materialize a chunk just to write air into it.
         return self.clear(v);
     }
     const gop = try self.chunks.getOrPut(gpa, coord);
@@ -133,6 +132,8 @@ pub const Bounds = struct {
     /// Maximum solid voxel coordinate, inclusive.
     max: IVec3,
 
+    /// Extent in voxels along each axis. At least 1 per axis, since the
+    /// bounds are inclusive.
     pub fn size(b: Bounds) IVec3 {
         return .{
             .x = b.max.x - b.min.x + 1,
@@ -146,11 +147,10 @@ pub const Bounds = struct {
 ///
 /// Scans every chunk's occupancy rows, so this is O(chunks * row_count) and far
 /// too expensive to call per ray or per voxel. `Body` caches the result; use
-/// `Body.voxelBounds` instead of calling this in a loop.
+/// `Body.voxelBounds` instead of calling this in a loop. Each call is counted,
+/// so `grid_rows_scanned_per_ray` in the profile report reads 0 exactly when no
+/// hot loop is calling it.
 pub fn bounds(self: *const Grid) ?Bounds {
-    // This walks every chunk's whole occupancy bitset. Fine once per frame,
-    // ruinous per ray, so it is counted: `grid_rows_scanned_per_ray` in the
-    // profile report is 0 when nothing is calling it from a hot loop.
     profile.countFine(.grid_bounds_scans, 1);
     profile.countFine(.grid_rows_scanned, @as(u64, self.chunks.count()) * Chunk.row_count);
 
@@ -321,7 +321,6 @@ test "grid set and read across chunk boundaries" {
         try testing.expect(g.isSolid(p));
     }
     try testing.expectEqual(@as(u64, points.len), g.solid);
-    // (0,0,0) and (31,31,31) share a chunk; the rest are each their own.
     try testing.expectEqual(@as(u32, 4), g.chunkCount());
 
     try testing.expectEqual(@as(u8, 0), g.at(IVec3.init(5, 5, 5)));
@@ -339,7 +338,6 @@ test "clearing the last voxel frees the chunk" {
     try testing.expect(g.clear(IVec3.init(100, 100, 100)));
     try testing.expectEqual(@as(u32, 0), g.chunkCount());
     try testing.expectEqual(@as(u64, 0), g.solid);
-    // Clearing again is a no-op, not an error.
     try testing.expect(!g.clear(IVec3.init(100, 100, 100)));
 }
 

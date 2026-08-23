@@ -307,7 +307,6 @@ test "set and clear keep occupancy and count in sync" {
     try std.testing.expectEqual(@as(u8, 1), c.get(IVec3.init(3, 4, 5)));
     try std.testing.expectEqual(@as(u32, 1), c.solid);
 
-    // Same-occupancy material change reports no occupancy change.
     try std.testing.expect(!c.set(IVec3.init(3, 4, 5), 2));
     try std.testing.expectEqual(@as(u32, 1), c.solid);
 
@@ -347,7 +346,6 @@ test "chunk and local coords floor for negatives" {
     try std.testing.expect(chunkCoord(IVec3.init(-32, -33, 32)).eql(IVec3.init(-1, -2, 1)));
     try std.testing.expect(localCoord(IVec3.init(-32, -33, 32)).eql(IVec3.init(0, 31, 0)));
 
-    // origin + local reconstructs the world coordinate
     const v = IVec3.init(-77, 5, 130);
     const rebuilt = chunkOrigin(chunkCoord(v)).add(localCoord(v));
     try std.testing.expect(rebuilt.eql(v));
@@ -360,7 +358,6 @@ test "mip marks the blocks that hold voxels" {
     _ = c.set(IVec3.init(1, 2, 3), 1);
     try std.testing.expect(c.mipOccupied(IVec3.init(0, 0, 0)));
     try std.testing.expect(c.mipOccupied(IVec3.init(7, 7, 7)));
-    // A different block is untouched.
     try std.testing.expect(!c.mipOccupied(IVec3.init(8, 8, 8)));
 
     _ = c.set(IVec3.init(20, 20, 20), 1);
@@ -372,8 +369,6 @@ test "mip is conservative on clear until rebuilt" {
     _ = c.set(IVec3.init(3, 3, 3), 1);
     _ = c.clear(IVec3.init(3, 3, 3));
 
-    // Still marked: clearing must never make the mip claim empty, because a
-    // wrong "empty" would let a ray pass through solid voxels.
     try std.testing.expect(c.mipOccupied(IVec3.init(3, 3, 3)));
 
     c.rebuildMip();

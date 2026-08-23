@@ -37,7 +37,6 @@ pub const interactive_camera: v.view.Camera = .{
 /// errors for a `--ui-scale` that is not a number.
 pub fn parse(gpa: std.mem.Allocator, args: std.process.Args) !Options {
     var opts: Options = .{};
-    // Windows argv is WTF-16, so decoding it needs an allocator.
     var it = try args.iterateAllocator(gpa);
     defer it.deinit();
     _ = it.next(); // argv[0]

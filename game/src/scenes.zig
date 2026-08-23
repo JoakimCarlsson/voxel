@@ -15,12 +15,11 @@ const v = @import("voxel");
 
 const IVec3 = v.math.IVec3;
 
-/// Room dimensions in voxels.
-/// Interior extent of the room along X, in voxels, walls included.
+/// Extent of the room along X, in voxels, walls included.
 pub const room_w = 60;
 /// Height of the walls, in voxels, floor slab included.
 pub const room_h = 30;
-/// Interior extent along Z, in voxels, walls included.
+/// Extent of the room along Z, in voxels, walls included.
 pub const room_d = 60;
 /// Thickness of the floor slab and each wall, in voxels. Must be at least 1;
 /// `room` anchors everything below `wall`, so a value of 0 leaves the building
@@ -43,8 +42,6 @@ pub fn room(world: *v.World) !v.Body.Id {
     const body = world.get(id).?;
     const concrete = v.material.concrete;
 
-    // Anything in the floor slab counts as anchored: this is what holds the
-    // building up, and whatever loses its path to it falls.
     body.anchor_below = wall - 1;
 
     const gpa = world.gpa;
@@ -112,7 +109,6 @@ test "the room is anchored to its floor and holds together" {
     try testing.expectEqual(v.Body.Kind.static, body.kind);
     try testing.expect(body.grid.solid > 0);
 
-    // Nothing has been cut, so a step must not break anything off.
     const stats = try w.step();
     try testing.expectEqual(@as(u32, 0), stats.splits);
     try testing.expectEqual(@as(u32, 1), w.bodies.count());

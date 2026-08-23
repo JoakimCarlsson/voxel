@@ -6,31 +6,28 @@
 //!
 //! Options:
 //!
-//!   -Doptimize=  ReleaseFast by default
-//!   -Dprofile=   compile the fine-grained per-voxel counters in
+//!   -Doptimize=  ReleaseFast by default, because the simulation in Debug is
+//!                slow enough to read as a broken engine rather than as a debug
+//!                build. Declared by hand rather than through
+//!                `standardOptimizeOption`, which swaps `-Doptimize=` for
+//!                `-Drelease` as soon as it is given a preferred mode.
+//!   -Dprofile=   compile the fine-grained per-voxel counters in. They sit in
+//!                the hottest loops, where even a branch on a global is
+//!                measurable, so they are out by default. The same flag sets
+//!                the shader's `COUNTERS` specialization constant, so the
+//!                device-side atomics go with them.
 //!   -Dglslc=     path to the shader compiler, when the search would not find it
 const std = @import("std");
 const builtin = @import("builtin");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    // The simulation in Debug is slow enough to read as "the engine is broken"
-    // rather than "this is a debug build", so the default is fast. The renderer
-    // no longer cares -- it is on the device either way.
-    //
-    // Declared by hand rather than with `standardOptimizeOption`: passing that
-    // a `preferred_optimize_mode` makes it swap `-Doptimize=` for `-Drelease`,
-    // which silently breaks the flag everyone already types.
     const optimize = b.option(
         std.builtin.OptimizeMode,
         "optimize",
         "Prioritize performance, safety, or binary size (default: ReleaseFast)",
     ) orelse .ReleaseFast;
 
-    // Fine-grained per-voxel counters (`dda_steps`, `chunk_lookups`) live inside
-    // the hottest loops, where even a branch on a global is measurable, so they
-    // are compiled out by default. On the device side the same flag switches the
-    // shader's `COUNTERS` specialization constant, so the atomics vanish too.
     const profile = b.option(
         bool,
         "profile",

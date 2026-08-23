@@ -79,9 +79,7 @@ pub const runtime = if (@import("builtin").os.tag == .windows)
 else
     void;
 
-test {
-    // 0.16 dropped refAllDeclsRecursive; reference each module explicitly so
-    // its tests are pulled into the test binary.
+test "every engine module is referenced, so its tests are in the test binary" {
     _ = math;
     _ = handle;
     _ = profile;

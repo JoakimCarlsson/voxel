@@ -104,11 +104,12 @@ const fallback: [glyph_h]u8 = .{ 0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b
 
 /// Glyph bitmaps indexed by ASCII code: one byte per row, bit N meaning column
 /// N is on. Built at comptime from `defs`.
+///
+/// Codes below 32 are blank; any other code `defs` does not cover gets
+/// `fallback`.
 const table = blk: {
-    // 60-odd glyphs times 7 rows times 5 columns of comptime iteration.
     @setEvalBranchQuota(20_000);
     var t: [128][glyph_h]u8 = @splat(fallback);
-    // Control characters render as nothing rather than as a box.
     for (0..32) |i| t[i] = @splat(0);
     for (defs) |d| {
         var rows: [glyph_h]u8 = @splat(0);
@@ -158,7 +159,6 @@ pub fn measure(text: []const u8, scale: i32) Size {
         line_w += advance * scale;
     }
     widest = @max(widest, line_w);
-    // Trailing gap of the last glyph is not part of the visible width.
     if (widest > 0) widest -= scale;
     return .{ .w = widest, .h = lines * line_height * scale - 2 * scale };
 }
@@ -221,8 +221,6 @@ pub fn drawShadowed(
 const testing = std.testing;
 
 test "every defined glyph is exactly five columns wide" {
-    // The comptime table build would reject a bad row, so reaching here means
-    // the data is well formed. This asserts the invariant explicitly.
     inline for (defs) |d| {
         inline for (d.art) |art| {
             try testing.expectEqual(@as(usize, glyph_w), art.len);
@@ -265,7 +263,6 @@ test "measure matches what draw advances" {
 
     const text = "FPS 60";
     const used = draw(&c, 2, 2, text, 0xffffff, 1);
-    // draw returns the full advance; measure trims the trailing gap.
     try testing.expectEqual(measure(text, 1).w, used - 1);
 }
 
@@ -283,7 +280,6 @@ test "draw stays inside the canvas and paints something" {
     }
     try testing.expect(painted > 10);
 
-    // Drawing far off-canvas must not crash or write anywhere.
     @memset(pixels, 0);
     _ = draw(&c, -500, -500, "OFF", 0xffffff, 2);
     _ = draw(&c, 500, 500, "OFF", 0xffffff, 2);

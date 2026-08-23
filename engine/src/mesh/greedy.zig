@@ -132,7 +132,6 @@ fn meshChunkFace(
 
     var slice: i32 = 0;
     while (slice < Chunk.dim) : (slice += 1) {
-        // Step 1: visible-face mask for this slice, one word per v row.
         var mask: [Chunk.dim]Row = @splat(0);
         var mats: [Chunk.dim][Chunk.dim]u8 = @splat(@splat(0));
         var any = false;
@@ -145,9 +144,6 @@ fn meshChunkFace(
                 const local = compose(axis, slice, u, v);
                 if (!chunk.isSolid(local)) continue;
                 const world = chunk_origin.add(local);
-                // The neighbour lookup goes through the whole grid, not the
-                // chunk, so faces on a chunk boundary are culled correctly
-                // against the adjacent chunk instead of being drawn twice.
                 if (body.grid.isSolid(world.add(n))) continue;
                 row |= @as(Row, 1) << @intCast(u);
                 mats[@intCast(v)][@intCast(u)] = chunk.get(local);
@@ -157,7 +153,6 @@ fn meshChunkFace(
         }
         if (!any) continue;
 
-        // Steps 2 and 3: horizontal runs, then extend downwards.
         var vi: usize = 0;
         while (vi < Chunk.dim) : (vi += 1) {
             while (mask[vi] != 0) {
@@ -240,7 +235,6 @@ pub fn corners(q: Quad) [4]Vec3 {
     const axis = faceAxis(q.face);
     const positive = facePositive(q.face);
 
-    // The face plane sits on the far side of the voxel for +axis faces.
     const slice_i: i32 = switch (axis) {
         0 => q.origin.x,
         1 => q.origin.y,
@@ -274,16 +268,22 @@ pub fn corners(q: Quad) [4]Vec3 {
     var out: [4]Vec3 = undefined;
     for (p, 0..) |c, i| out[i] = c.toVec3().scale(s);
 
-    // Wind counter-clockwise as seen from outside. The in-plane pair (u, v) is
-    // right-handed for the x and z axes (y x z = +x, x x y = +z) but
-    // left-handed for y (x x z = -y), so the y axis flips the other way.
-    const flip = if (axis == 1) positive else !positive;
-    if (flip) {
+    if (windingFlipped(axis, positive)) {
         const t = out[1];
         out[1] = out[3];
         out[3] = t;
     }
     return out;
+}
+
+/// Whether the corner order produced by `compose` must be reversed to wind
+/// counter-clockwise as seen from outside the face.
+///
+/// The in-plane pair (u, v) is right-handed about the x and z axes
+/// (y x z = +x, x x y = +z) but left-handed about y (x x z = -y), so the y
+/// axis flips the opposite way from the other two.
+inline fn windingFlipped(axis: u8, positive: bool) bool {
+    return if (axis == 1) positive else !positive;
 }
 
 /// Unit outward normal of a quad, in the body's local space.
@@ -346,12 +346,9 @@ test "a flat slab merges each side into one quad" {
     const f = try Fix.make(testing.allocator);
     defer f.destroy();
 
-    // 8x1x8 slab, entirely inside one chunk.
     try f.box(IVec3.init(0, 0, 0), IVec3.init(7, 0, 7), material.concrete);
     try f.mesh_it();
 
-    // Top and bottom become one 8x8 quad each; the four sides become one
-    // 8x1 quad each. Naive meshing would emit 8*8*2 + 8*4 = 160 faces.
     try testing.expectEqual(@as(u32, 6), f.mesh.stats.quads);
     try testing.expectEqual(@as(u32, 64 * 2 + 8 * 4), f.mesh.stats.faces);
     try testing.expect(f.mesh.stats.mergeRatio() > 20);
@@ -361,7 +358,6 @@ test "interior faces are culled" {
     const f = try Fix.make(testing.allocator);
     defer f.destroy();
 
-    // A solid 10-cube: only the outer shell may produce faces.
     try f.box(IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), material.concrete);
     try f.mesh_it();
 
@@ -386,7 +382,6 @@ test "quads never overlap and cover every visible face exactly once" {
     try f.body.refresh(f.gpa);
     try f.mesh_it();
 
-    // Count visible faces directly, the slow obvious way.
     var expected: u32 = 0;
     var it = f.body.grid.solidIterator();
     while (it.next()) |item| {
@@ -396,7 +391,6 @@ test "quads never overlap and cover every visible face exactly once" {
     }
     try testing.expectEqual(expected, f.mesh.stats.faces);
 
-    // And check no face is claimed twice.
     const Key = struct { v: IVec3, face: u8 };
     var seen: std.AutoHashMapUnmanaged(Key, void) = .empty;
     defer seen.deinit(f.gpa);
@@ -430,7 +424,6 @@ test "different materials do not merge into one quad" {
     try f.box(IVec3.init(4, 0, 0), IVec3.init(7, 0, 0), material.wood);
     try f.mesh_it();
 
-    // Every quad is single-material, so the top face cannot be one 8x1 quad.
     var top: u32 = 0;
     for (f.mesh.quads.items) |q| {
         if (q.face == 3) top += 1;
@@ -442,7 +435,6 @@ test "faces on a chunk boundary are not drawn twice" {
     const f = try Fix.make(testing.allocator);
     defer f.destroy();
 
-    // A bar straddling the chunk boundary at x == 32.
     try f.box(IVec3.init(28, 0, 0), IVec3.init(36, 0, 0), material.concrete);
     try f.mesh_it();
 
@@ -469,8 +461,6 @@ test "quad corners lie on the voxel face and match the normal" {
         const c = corners(q);
         const n = normal(q);
 
-        // All four corners share the coordinate along the face axis, and it is
-        // the near or far side of the voxel depending on the direction.
         const axis = faceAxis(q.face);
         const expected: f32 = if (facePositive(q.face)) s else 0;
         for (c) |p| {
@@ -483,7 +473,6 @@ test "quad corners lie on the voxel face and match the normal" {
             try testing.expectApproxEqAbs(expected, along, 1e-6);
         }
 
-        // Winding: the cross product of two edges must point along the normal.
         const e0 = c[1].sub(c[0]);
         const e1 = c[3].sub(c[0]);
         try testing.expect(e0.cross(e1).normalize().dot(n) > 0.99);

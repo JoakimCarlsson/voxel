@@ -135,7 +135,9 @@ Deeper background, loaded on demand:
 - Prefer larger cohesive files with their tests at the bottom.
 - Nothing is thread-safe unless its own documentation says so. Nothing in the
   engine is currently an exception.
-- Documentation states contracts, not rationale. See `docs/style.md`.
+- Documentation states contracts, not rationale. No comments inside a function
+  body: hoist the note into the enclosing doc comment, or extract the block into
+  a named function. See `docs/style.md`.
 
 ## Testing
 

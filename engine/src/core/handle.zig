@@ -142,21 +142,21 @@ pub fn SlotMap(comptime T: type) type {
         /// whatever it owns. Bumps the slot generation, so every handle to it
         /// stops resolving.
         ///
+        /// The generation is one byte and wraps, so a stale handle can alias a
+        /// live one again only after 256 reuses of the same slot -- far beyond
+        /// the lifetime of a handle held across a frame.
+        ///
         /// `gpa` is only used to push the freed index onto the free list; with
         /// capacity reserved by `initCapacity` this never allocates. If that push
-        /// fails, the slot is simply never reused.
+        /// fails, the slot is simply never reused, which wastes a slot and can
+        /// corrupt nothing.
         pub fn remove(self: *Self, gpa: std.mem.Allocator, id: Id) ?T {
             if (id.isNone() or id.index >= self.slots.items.len) return null;
             if (self.gens.items[id.index] != id.gen) return null;
             const taken = self.slots.items[id.index] orelse return null;
             self.slots.items[id.index] = null;
-            // Wrapping is intentional: 256 reuses of one slot before a stale
-            // handle can alias again, which is far beyond one frame's lifetime.
             self.gens.items[id.index] +%= 1;
-            self.free.append(gpa, id.index) catch {
-                // Free list full and out of memory: the slot is simply never
-                // reused. Wastes a slot, cannot corrupt anything.
-            };
+            self.free.append(gpa, id.index) catch {};
             self.live -= 1;
             return taken;
         }
@@ -216,7 +216,6 @@ test "slot map add get remove" {
 
     try std.testing.expectEqual(@as(u32, 10), map.remove(gpa, a).?);
     try std.testing.expectEqual(@as(u32, 1), map.count());
-    // The stale handle no longer resolves.
     try std.testing.expect(map.get(a) == null);
     try std.testing.expect(map.remove(gpa, a) == null);
 }
@@ -230,7 +229,6 @@ test "slot map reuses slots but invalidates old handles" {
     _ = map.remove(gpa, a);
     const b = try map.add(gpa, 2);
 
-    // Same slot, different generation: this is the whole reason handles exist.
     try std.testing.expectEqual(a.index, b.index);
     try std.testing.expect(!a.eql(b));
     try std.testing.expect(map.get(a) == null);

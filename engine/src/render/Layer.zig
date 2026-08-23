@@ -1,11 +1,9 @@
 //! A client-resolution UI layer with an alpha channel, composited over the
 //! rendered scene by the GPU.
 //!
-//! The debug UI is still drawn on the CPU -- it is a few hundred rectangles and
-//! 5x7 glyphs, and putting it on the GPU would buy nothing -- but it can no
-//! longer be drawn *into* the scene, because the scene lives in device memory.
-//! So it is drawn here instead and blended over the upscaled scene in
-//! `composite.comp`.
+//! The debug UI is drawn on the CPU, into this layer. It cannot be drawn into
+//! the scene, which lives in device memory, so `composite.comp` blends the
+//! layer over the upscaled scene instead.
 //!
 //! # Premultiplied by construction
 //!

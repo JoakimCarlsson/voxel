@@ -238,8 +238,9 @@ pub const Window = struct {
     }
 
     /// Whether a virtual key is currently held. See `Key`.
+    ///
+    /// `GetAsyncKeyState` reports the held state in the high bit of its result.
     pub fn isDown(_: *const Window, key: i32) bool {
-        // High bit set means currently held.
         return (GetAsyncKeyState(key) & @as(i16, @bitCast(@as(u16, 0x8000)))) != 0;
     }
 
@@ -312,7 +313,5 @@ pub const Window = struct {
 };
 
 test "window module only builds on windows" {
-    // Nothing to test headlessly; this keeps the module referenced so it is
-    // type-checked by `zig build test` on Windows.
     try std.testing.expect(builtin.os.tag == .windows);
 }

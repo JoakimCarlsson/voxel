@@ -104,9 +104,11 @@ pub const Counter = enum {
     chunk_lookups,
     aabb_tests,
 
-    // Grid queries. `grid_rows_scanned` exists because a full-grid scan hidden
-    // inside an inner loop is invisible in a zone total but obvious here.
+    // Grid queries.
     grid_bounds_scans,
+    /// Grid rows touched by `Grid.bounds`. Must stay at 0 per ray: a full-grid
+    /// scan hidden inside an inner loop is invisible in a zone total but
+    /// obvious here.
     grid_rows_scanned,
 
     // World.
@@ -148,8 +150,6 @@ pub inline fn ticks() u64 {
         );
         return (@as(u64, hi) << 32) | @as(u64, lo);
     }
-    // Other architectures fall back to no timing rather than to a wrong
-    // number. Counters still work, and they are the more useful half.
     return 0;
 }
 
@@ -239,7 +239,6 @@ pub const Scope = struct {
         if (!enabled) return;
         const i = @intFromEnum(self.zone);
         acc.zone_depth[i] -= 1;
-        // Only the outermost entry accumulates, so recursion cannot inflate it.
         if (acc.zone_depth[i] == 0) {
             acc.zone_ticks[i] +%= ticks() -% self.start;
         }
@@ -357,10 +356,6 @@ pub fn derivedOf(
     const f = framesOf(a);
     const rays = getOf(a, .rays_primary) + getOf(a, .rays_shadow);
 
-    // Rendering happens on the device, so its cost comes from the device's own
-    // timestamps. The `render` zone still exists and still means something --
-    // what the CPU spent preparing and waiting -- but dividing it by rays would
-    // be measuring the wrong clock.
     const gpu_ns = getOf(a, .gpu_render_ns);
     const render_ms = if (gpu_ns > 0)
         @as(f64, @floatFromInt(gpu_ns)) / 1e6
@@ -489,7 +484,6 @@ pub fn derivedOf(
     }
 }
 
-/// Convenience wrapper over `derivedOf` for the live accumulator.
 /// `derivedOf` for the live window.
 pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
     return derivedOf(&acc, out, gpa);
@@ -509,8 +503,6 @@ pub fn reportOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayL
     if (nsPerTickOf(a) == 0) {
         try out.appendSlice(gpa, "  (no timer on this architecture)");
     } else {
-        // Printed so a wrong tick rate is visible rather than silently
-        // scaling every number in the report.
         try out.print(gpa, "  [timer {d:.3} GHz, wall {d:.1} ms]", .{
             1.0 / nsPerTickOf(a),
             @as(f64, @floatFromInt(a.run_ns)) / 1e6,
@@ -658,7 +650,6 @@ test "nested zones are not double counted" {
     }
     endRun(1_000_000);
 
-    // Two entries, but only the outer span contributes time.
     try testing.expectEqual(@as(u64, 2), acc.zone_calls[@intFromEnum(Zone.solve)]);
     try testing.expectEqual(@as(u16, 0), acc.zone_depth[@intFromEnum(Zone.solve)]);
 }
@@ -705,7 +696,6 @@ test "report and json are produced and self consistent" {
     var json: std.ArrayList(u8) = .empty;
     defer json.deinit(gpa);
     try reportJson(gpa, &json);
-    // Valid JSON, and the numbers we put in come back out.
     const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json.items, .{});
     defer parsed.deinit();
     try testing.expectEqual(@as(i64, 4), parsed.value.object.get("frames").?.integer);
@@ -723,6 +713,5 @@ test "derived metrics survive an empty run" {
     var d: std.ArrayList(Derived) = .empty;
     defer d.deinit(gpa);
     try derived(&d, gpa);
-    // No divide-by-zero, no NaNs.
     for (d.items) |item| try testing.expect(!std.math.isNan(item.value));
 }

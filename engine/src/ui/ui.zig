@@ -159,8 +159,6 @@ pub const Ui = struct {
     /// buffer is truncated with a trailing marker rather than dropped.
     pub fn fmt(self: *Ui, comptime f: []const u8, args: anytype) []const u8 {
         return std.fmt.bufPrint(&self.buf, f, args) catch blk: {
-            // A readout that does not fit is truncated rather than dropped:
-            // a partial number is more use than a blank row.
             const tail = "..";
             @memcpy(self.buf[self.buf.len - tail.len ..], tail);
             break :blk &self.buf;
@@ -309,7 +307,8 @@ pub const Ui = struct {
     ///   height: plot height in pixels
     ///
     /// The vertical axis is scaled to the larger of `limit` and the peak sample.
-    /// Fewer than two samples draws just the label.
+    /// The reference line is drawn under the trace. Fewer than two samples draws
+    /// just the label.
     pub fn plot(self: *Ui, name: []const u8, samples: []const f32, limit: f32, height: i32) void {
         const t = self.theme;
         const r = self.nextRow(height);
@@ -320,7 +319,6 @@ pub const Ui = struct {
             for (samples) |s| peak = @max(peak, s);
             if (peak <= 0) peak = 1;
 
-            // Reference line first, so the trace draws over it.
             const ly = r.bottom() - 1 - @as(i32, @intFromFloat(
                 @as(f32, @floatFromInt(r.h - 2)) * (limit / peak),
             ));
@@ -371,8 +369,6 @@ pub const Ui = struct {
         if (hovered) self.hot = widget_id;
         if (hovered and self.input.pressed()) self.active = widget_id;
 
-        // A click counts on release inside the widget that was pressed, which is
-        // what lets a mis-click be cancelled by dragging away first.
         const clicked = self.active == widget_id and hovered and self.input.released();
         return .{ .hovered = hovered, .clicked = clicked };
     }
@@ -552,7 +548,6 @@ test "panel and label paint inside the panel only" {
     h.ui.label("FPS {d}", .{60});
     h.ui.endPanel();
 
-    // Nothing painted outside the panel rect.
     for (0..100) |y| {
         for (0..200) |x| {
             if (h.pixels[y * 200 + x] == 0) continue;
@@ -585,7 +580,6 @@ test "button reports a click only on release inside it" {
     var h = try Harness.init(gpa, 120, 60);
     defer h.deinit(gpa);
 
-    // Where the button lands: first row of the panel at (0,0).
     var probe = Ui{};
     probe.beginFrame(Canvas.init(h.pixels, 120, 60), .{});
     probe.beginPanel("P", .init(0, 0, 120, 60));
@@ -594,14 +588,12 @@ test "button reports a click only on release inside it" {
     const inside_x = row.x + 2;
     const inside_y = row.y + 2;
 
-    // Press inside: not a click yet.
     h.frame(120, 60, .{ .x = inside_x, .y = inside_y, .down = true, .prev_down = false });
     h.ui.beginPanel("P", .init(0, 0, 120, 60));
     try testing.expect(!h.ui.button("GO"));
     h.ui.endPanel();
     h.endFrame();
 
-    // Release inside: click.
     h.frame(120, 60, .{ .x = inside_x, .y = inside_y, .down = false, .prev_down = true });
     h.ui.beginPanel("P", .init(0, 0, 120, 60));
     try testing.expect(h.ui.button("GO"));
@@ -620,7 +612,6 @@ test "press then drag away cancels the click" {
     h.ui.endPanel();
     h.endFrame();
 
-    // Release far away from the widget.
     h.frame(120, 60, .{ .x = 110, .y = 55, .down = false, .prev_down = true });
     h.ui.beginPanel("P", .init(0, 0, 120, 60));
     try testing.expect(!h.ui.button("GO"));
@@ -636,7 +627,6 @@ test "checkbox toggles on click and header collapses" {
     var flag = false;
     var open = true;
 
-    // Find the first row position the same way the widgets will.
     var probe = Ui{};
     probe.beginFrame(Canvas.init(h.pixels, 160, 80), .{});
     probe.beginPanel("P", .init(0, 0, 160, 80));
@@ -660,7 +650,6 @@ test "checkbox toggles on click and header collapses" {
     h.endFrame();
     try testing.expect(flag);
 
-    // Same interaction on a header flips its open flag.
     h.frame(160, 80, press);
     h.ui.beginPanel("P", .init(0, 0, 160, 80));
     _ = h.ui.header("ZONES", &open);
@@ -692,7 +681,6 @@ test "bar clamps out of range fractions" {
     h.ui.bar("OVER", 5.0, "{d}", .{5});
     h.ui.bar("UNDER", -3.0, "{d}", .{-3});
     h.ui.endPanel();
-    // Painting happened and nothing escaped the panel or crashed.
     try testing.expect(h.painted() > 0);
 }
 
@@ -736,7 +724,6 @@ test "overlong formatted labels are truncated, not dropped" {
 
     h.frame(64, 32, .{});
     h.ui.beginPanel("P", .init(0, 0, 64, 32));
-    // 600 characters into a 512-byte buffer.
     h.ui.label("{s}", .{"X" ** 600});
     h.ui.endPanel();
     try testing.expect(h.painted() > 0);

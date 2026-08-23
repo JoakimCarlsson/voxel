@@ -27,7 +27,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer _ = debug_allocator.deinit();
     const gpa = debug_allocator.allocator();
 
-    // Concurrency and file I/O both come through `std.Io` in 0.16.
     var threaded: std.Io.Threaded = .init(gpa, .{
         .environ = init.environ,
         .argv0 = .init(init.args),

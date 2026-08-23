@@ -43,6 +43,10 @@ pub const Rect = struct {
         return px >= r.x and px < r.right() and py >= r.y and py < r.bottom();
     }
 
+    /// The overlapping region of `a` and `b`.
+    ///
+    /// Disjoint rectangles give one for which `isEmpty` is true; test that
+    /// rather than the returned `w` and `h`, which may be negative.
     pub fn intersect(a: Rect, b: Rect) Rect {
         const x0 = @max(a.x, b.x);
         const y0 = @max(a.y, b.y);
@@ -51,6 +55,8 @@ pub const Rect = struct {
         return .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
     }
 
+    /// The rectangle shrunk by `by` pixels on every side. A negative `by`
+    /// grows it; one past half the extent gives an `isEmpty` rectangle.
     pub fn inset(r: Rect, by: i32) Rect {
         return .{ .x = r.x + by, .y = r.y + by, .w = r.w - 2 * by, .h = r.h - 2 * by };
     }
@@ -266,7 +272,6 @@ test "rect intersect and contains" {
     try testing.expect(a.contains(0, 0));
     try testing.expect(!a.contains(10, 0));
     try testing.expect(Rect.init(0, 0, 10, 0).isEmpty());
-    // Disjoint rects give an empty intersection, not a negative-size one.
     try testing.expect(a.intersect(Rect.init(100, 100, 5, 5)).isEmpty());
 }
 
@@ -275,7 +280,6 @@ test "fill respects bounds and clip" {
     var t = try testCanvas(gpa, 8, 8);
     defer gpa.free(t.pixels);
 
-    // Overhanging fill must not write out of bounds or wrap to the next row.
     t.canvas.fill(.init(-4, -4, 100, 100), 0xffffff);
     for (t.pixels) |p| try testing.expectEqual(@as(Color, 0xffffff), p);
 
@@ -307,7 +311,6 @@ test "blend mixes towards the target colour" {
     const mid = t.canvas.get(1, 1);
     try testing.expect((mid >> 16 & 0xff) >= 126 and (mid >> 16 & 0xff) <= 129);
 
-    // Alpha 1 is an opaque fill, alpha 0 is a no-op.
     t.canvas.blend(t.canvas.bounds(), 0xff0000, 1.0);
     try testing.expectEqual(@as(Color, 0xff0000), t.canvas.get(0, 0));
     t.canvas.blend(t.canvas.bounds(), 0x00ff00, 0.0);
@@ -322,7 +325,6 @@ test "outline draws only the border" {
     t.canvas.outline(.init(1, 1, 4, 4), 0xffffff);
     try testing.expectEqual(@as(Color, 0xffffff), t.canvas.get(1, 1));
     try testing.expectEqual(@as(Color, 0xffffff), t.canvas.get(4, 4));
-    // Interior untouched.
     try testing.expectEqual(@as(Color, 0), t.canvas.get(2, 2));
 }
 
@@ -335,7 +337,6 @@ test "line hits both endpoints" {
     try testing.expectEqual(@as(Color, 0xffffff), t.canvas.get(1, 1));
     try testing.expectEqual(@as(Color, 0xffffff), t.canvas.get(14, 9));
 
-    // Degenerate line is a single pixel, and does not loop forever.
     t.canvas.line(3, 3, 3, 3, 0xff0000);
     try testing.expectEqual(@as(Color, 0xff0000), t.canvas.get(3, 3));
 }

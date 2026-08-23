@@ -135,7 +135,6 @@ fn setupPile(world: *v.World) !void {
         body.dirty = false;
     }
 
-    // 6 x 6 grid of small blocks at two heights: 72 dynamic bodies.
     var layer: i32 = 0;
     while (layer < 2) : (layer += 1) {
         var i: i32 = 0;
@@ -209,12 +208,18 @@ pub fn main(init: std.process.Init.Minimal) !void {
         try runScene(gpa, io, opts, scene, &out);
     }
 
-    // Results go to stdout, so `--json` can be redirected to a file and
-    // diffed. Diagnostics keep using `std.debug.print`, which is stderr, and so
-    // stay out of that file.
     try std.Io.File.stdout().writeStreamingAll(io, out.items);
 }
 
+/// Build one scene, run it for `opts.frames` frames, and append its report to
+/// `out`.
+///
+/// Warms up for `scene.warmup` frames before the measurement window opens. A
+/// renderer that will not open is reported on stderr and the scene simulates
+/// without one, so a machine with no Vulkan driver still produces the physics
+/// numbers.
+///
+/// Errors: `error.OutOfMemory`, and whatever `World.step` returns.
 fn runScene(
     gpa: std.mem.Allocator,
     io: std.Io,
@@ -241,8 +246,6 @@ fn runScene(
     var packed_scene = v.Scene.init(gpa);
     defer packed_scene.deinit();
 
-    // Warm up outside the measured window so start-up transients (the first
-    // collapse, bodies still falling) do not colour the steady-state numbers.
     for (0..scene.warmup) |_| _ = try world.step();
     if (gpu) |*g| {
         _ = try packed_scene.update(&world);
@@ -252,8 +255,6 @@ fn runScene(
 
     v.profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
     for (0..opts.frames) |_| {
-        // The frame zone encloses simulate and render, so every other zone's
-        // share of the frame is a real percentage.
         const frame_zone = v.profile.begin(.frame);
         _ = try world.step();
         if (gpu) |*g| {
@@ -266,10 +267,8 @@ fn runScene(
     v.profile.endRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
 
     if (opts.json) {
-        // One object per line: `zig build bench -- --json > a.jsonl` then diff.
         try out.print(gpa, "{{\"scene\":\"{s}\",\"report\":", .{scene.name});
         try v.profile.reportJson(gpa, out);
-        // reportJson ends with "}}\n"; close the wrapper on the same line.
         _ = out.pop();
         try out.appendSlice(gpa, "}\n");
     } else {

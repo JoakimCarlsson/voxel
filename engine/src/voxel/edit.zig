@@ -139,7 +139,6 @@ test "carve sphere removes a ball of voxels and nothing else" {
     const before = b.grid.solid;
     b.recomputeMass();
 
-    // Radius of 5 voxels, centred on the block.
     const center = b.voxelCenterWorld(IVec3.init(10, 10, 10));
     const radius = 5.0 * config.voxel_size;
     const res = carveSphere(&b, center, radius);
@@ -148,12 +147,9 @@ test "carve sphere removes a ball of voxels and nothing else" {
     try testing.expectEqual(before - res.removed, b.grid.solid);
     try testing.expect(b.dirty);
 
-    // The centre is gone, a voxel well outside the sphere is not.
     try testing.expect(!b.grid.isSolid(IVec3.init(10, 10, 10)));
     try testing.expect(b.grid.isSolid(IVec3.init(0, 0, 0)));
 
-    // Every removed voxel really was inside the sphere: the count matches a
-    // straight analytic sweep of the same volume.
     var expected: u32 = 0;
     var z: i32 = 0;
     while (z < 20) : (z += 1) {
@@ -200,7 +196,6 @@ test "carving nothing reports no change" {
     try testing.expect(!res.changed());
     try testing.expect(!b.dirty);
 
-    // A zero or negative radius is a no-op rather than an assert.
     try testing.expect(!carveSphere(&b, Vec3.zero, 0).changed());
 }
 
@@ -211,7 +206,6 @@ test "shell leaves walls one voxel thick" {
     defer b.deinit(testing.allocator);
 
     const n = try fillBoxShell(testing.allocator, &b, IVec3.init(0, 0, 0), IVec3.init(4, 4, 4), 1, 1);
-    // 5^3 minus the 3^3 interior.
     try testing.expectEqual(@as(u32, 125 - 27), n);
     try testing.expectEqual(@as(u64, 125 - 27), b.grid.solid);
     try testing.expect(b.grid.isSolid(IVec3.init(0, 2, 2)));

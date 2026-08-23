@@ -98,8 +98,9 @@ const max_bias_velocity: f32 = 3.0;
 /// Returns two unit vectors, mutually perpendicular and both perpendicular to
 /// `n`. The pair is deterministic for a given `n`, which matters because
 /// friction impulses accumulate against these axes across substeps and frames.
+/// The seed axis is whichever of x or y is less aligned with `n`, so the cross
+/// product that builds the pair is never near-degenerate.
 fn tangentBasis(n: Vec3) [2]Vec3 {
-    // Pick the axis least aligned with the normal to avoid a degenerate cross.
     const a: Vec3 = if (@abs(n.x) < 0.9) Vec3.init(1, 0, 0) else Vec3.init(0, 1, 0);
     const t0 = a.sub(n.scale(a.dot(n))).normalize();
     return .{ t0, n.cross(t0) };
@@ -209,6 +210,12 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
 /// are clamped to be non-negative along the normal, so a contact can push but
 /// never pull.
 ///
+/// A contact that is not yet touching (positive separation) is resisted only as
+/// far as the motion would close the remaining gap within this substep.
+///
+/// The body of the loop is written out rather than split into per-constraint
+/// helpers: see `docs/decisions.md`, "Solver inner loop stays one function".
+///
 /// Contacts whose second body has been destroyed since generation are skipped;
 /// a stale handle resolves to null rather than a dangling pointer.
 ///
@@ -234,9 +241,6 @@ fn solveContacts(
     for (0..list.len) |i| {
         const a = bodies.get(a_ids[i]) orelse continue;
         const b: ?*Body = if (b_ids[i].isNone()) null else bodies.get(b_ids[i]);
-        // The other body may have been destroyed since generation; a stale
-        // handle resolves to null and the contact is simply skipped. This is
-        // the reason bodies are addressed by handle and not by pointer.
         if (!b_ids[i].isNone() and b == null) continue;
 
         const n = normals[i];
@@ -245,11 +249,9 @@ fn solveContacts(
         const pa = a.pos.add(ra);
         const pb = if (b) |bb| bb.pos.add(rb) else rb;
 
-        // Separation tracks the bodies as they move through the substeps.
         const s = base_seps[i] + pa.sub(pb).dot(n);
         if (s < -stats.max_penetration) stats.max_penetration = -s;
 
-        // -- normal -----------------------------------------------------------
         {
             const va = a.vel.add(a.omega.cross(ra));
             const vb = if (b) |bb| bb.vel.add(bb.omega.cross(rb)) else Vec3.zero;
@@ -259,8 +261,6 @@ fn solveContacts(
             var mass_scale: f32 = 1;
             var impulse_scale: f32 = 0;
             if (s > 0) {
-                // Speculative contact: not touching yet, so only stop motion
-                // that would close the remaining gap this substep.
                 bias = s * inv_h;
             } else if (use_bias) {
                 bias = @max(soft.bias_rate * s, -max_bias_velocity);
@@ -280,7 +280,6 @@ fn solveContacts(
             if (b) |bb| bb.applyImpulse(p.neg(), pb);
         }
 
-        // -- friction ---------------------------------------------------------
         {
             const limit = config.friction * normal_impulses[i];
             const basis = tangentBasis(n);
@@ -335,8 +334,6 @@ pub fn step(bodies: *Body.Map, list: *contacts.List, dt: f32) Stats {
         integratePositions(bodies, h);
     }
 
-    // Relax: solve once more with no bias, so the push-out velocity the bias
-    // added does not survive into the next frame as bounce or creep.
     solveContacts(bodies, list, inv_h, Soft.rigid, false, &stats);
 
     var it = bodies.iterator();
@@ -404,8 +401,6 @@ test "a free body falls at gravity" {
     _ = try sim.run(60);
 
     const body = sim.bodies.get(id).?;
-    // One second of free fall: about half g. Substepped integration lands a
-    // little short of the closed form, so allow a loose tolerance.
     const drop = y0 - body.pos.y;
     try testing.expect(drop > 4.0 and drop < 5.5);
     try testing.expect(body.vel.y < -9.0);
@@ -422,7 +417,6 @@ test "a body dropped on the ground comes to rest above it and sleeps" {
 
     const body = sim.bodies.get(id).?;
     const box = body.worldAabb().?;
-    // Resting on the plane, not sunk through it and not floating above it.
     try testing.expect(box.min.y > -config.voxel_size);
     try testing.expect(box.min.y < config.voxel_size);
     try testing.expect(body.asleep);
@@ -432,7 +426,6 @@ test "a resting stack does not sink or drift" {
     var sim = Sim{ .gpa = testing.allocator };
     defer sim.deinit();
 
-    // Static slab, dynamic box resting on top of it.
     _ = try sim.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(19, 5, 19));
     const top = try sim.addBox(.dynamic, IVec3.init(6, 6, 6), IVec3.init(13, 9, 13));
 
@@ -440,8 +433,6 @@ test "a resting stack does not sink or drift" {
     _ = try sim.run(300);
     const body = sim.bodies.get(top).?;
 
-    // It may settle a fraction of a voxel, but must not sink into the slab or
-    // wander sideways.
     try testing.expect(@abs(body.pos.y - start.y) < config.voxel_size);
     try testing.expect(@abs(body.pos.x - start.x) < config.voxel_size);
     try testing.expect(@abs(body.pos.z - start.z) < config.voxel_size);

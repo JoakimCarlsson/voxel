@@ -50,7 +50,6 @@ pub fn strength(index: u8) f32 {
 test "air is index zero and massless" {
     try std.testing.expectEqual(@as(u8, 0), air);
     try std.testing.expectEqual(@as(f32, 0), density(air));
-    // Out-of-range indices fall back to air rather than reading past the table.
     try std.testing.expectEqual(@as(f32, 0), density(200));
 }
 

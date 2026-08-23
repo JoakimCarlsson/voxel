@@ -58,10 +58,16 @@ pub const Vec3 = extern struct {
     pub fn len(a: Vec3) f32 {
         return @sqrt(dot(a, a));
     }
+    /// Unit vector along `a`, or zero when `a` is too short to have a
+    /// direction. Never returns NaN.
     pub fn normalize(a: Vec3) Vec3 {
         const l = a.len();
         return if (l > 1e-20) a.scale(1.0 / l) else Vec3.zero;
     }
+    /// Component-wise floor, towards negative infinity: -0.5 becomes -1, not 0.
+    ///
+    /// This is what makes a world position map to the voxel containing it on
+    /// both sides of the origin.
     pub fn floorToI(a: Vec3) IVec3 {
         return .{
             .x = @intFromFloat(@floor(a.x)),
@@ -137,6 +143,8 @@ pub const Quat = extern struct {
         return .{ .x = -q.x, .y = -q.y, .z = -q.z, .w = q.w };
     }
 
+    /// Unit quaternion along `q`, or `identity` when `q` is too small to have
+    /// a direction. Never returns NaN.
     pub fn normalize(q: Quat) Quat {
         const l2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
         if (l2 < 1e-20) return .identity;
@@ -307,7 +315,6 @@ test "quat rotate is length preserving and composes" {
     const q = Quat.fromAxisAngle(Vec3.init(0, 1, 0), std.math.pi * 0.5);
     const v = q.rotate(Vec3.init(1, 0, 0));
     try std.testing.expect(v.eqlApprox(Vec3.init(0, 0, -1), 1e-5));
-    // rotateInv undoes rotate
     try std.testing.expect(q.rotateInv(v).eqlApprox(Vec3.init(1, 0, 0), 1e-5));
 }
 
@@ -342,8 +349,7 @@ test "mat3 inverse round trips" {
     }
 }
 
-test "mat3 singular returns null" {
-    // Two identical rows: no inverse. Happens for degenerate voxel fragments.
+test "mat3 with two identical rows has no inverse" {
     const a = Mat3{ .m = .{ 1, 2, 3, 1, 2, 3, 4, 5, 6 } };
     try std.testing.expect(a.inverse() == null);
 }

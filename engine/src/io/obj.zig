@@ -113,7 +113,6 @@ test "exporting a single voxel produces a well formed obj" {
     try testing.expectEqual(@as(u32, 6), stats.quads);
     try testing.expectEqual(@as(u32, 24), stats.vertices);
 
-    // Exactly 24 v lines and 6 f lines, and every index in range.
     var v_lines: u32 = 0;
     var f_lines: u32 = 0;
     var lines = std.mem.splitScalar(u8, buf.items, '\n');
@@ -147,7 +146,6 @@ test "export applies the body transform" {
     defer buf.deinit(testing.allocator);
     _ = try writeWorld(testing.allocator, &w, &buf);
 
-    // Every vertex must be out near the body position, not at the origin.
     var lines = std.mem.splitScalar(u8, buf.items, '\n');
     var checked: u32 = 0;
     while (lines.next()) |line| {

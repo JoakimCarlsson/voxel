@@ -28,10 +28,25 @@
 //! # Frame order
 //!
 //!   1. input        the game reads keys and edits the world
-//!   2. simulate     zero or more `World.step`, see the accumulator below
+//!   2. simulate     zero or more `World.step`, see the timestep below
 //!   3. scene        pack the world for the device
 //!   4. ui           `drawUi`, then the overlay
 //!   5. draw         raymarch and composite
+//!
+//! # Timestep
+//!
+//! Real time accrues in an accumulator and is spent one whole `config.dt` at a
+//! time, so the frame rate decides how many steps run and never how big they
+//! are. After the step loop the accumulator holds only the unspent remainder,
+//! always in `[0, config.dt)`.
+//!
+//! Steps owed beyond `max_steps_per_frame` leave the accumulator without being
+//! run, so an overloaded machine runs slow instead of accumulating a debt. Time
+//! spent paused is not owed to the solver at all: the accumulator is zeroed.
+//!
+//! The scene is drawn `accumulator` seconds ahead of the last step, via
+//! `Scene.render_lag`, so a frame that ran no step still shows motion. See
+//! `docs/decisions.md`.
 //!
 //! Allocation: `World.init`, `Scene` and `Layer` allocate; the loop body does
 //! not, except through the game's own hooks.
@@ -152,12 +167,9 @@ pub fn run(
     var frame: u64 = 0;
     var title_timer: u32 = 0;
 
-    // Unspent real time, always in `[0, config.dt)` after the step loop.
     var accumulator: f32 = 0;
     var prev_time = std.Io.Timestamp.now(io, .awake).nanoseconds;
 
-    // The overlay displays a completed measurement window while the next one
-    // fills, so the numbers on screen hold still long enough to read.
     profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
     var window_frames: u32 = 0;
 
@@ -181,7 +193,6 @@ pub fn run(
 
         win.setPointerSpace(client.w, client.h);
 
-        // -- overlay input ---------------------------------------------------
         const mouse = win.mousePos();
         const mouse_down = win.isDown(Key.lbutton);
         const ui_input: ui_mod.Input = .{
@@ -202,11 +213,8 @@ pub fn run(
             pause_edge = true;
         } else pause_edge = false;
 
-        // While the pointer is over a widget the overlay owns it, so dragging a
-        // checkbox does not also swing the camera.
         const ui_owns_mouse = overlay.visible and ui.hot != 0;
 
-        // -- the game --------------------------------------------------------
         try game.input(&world, &cam, .{
             .dt = real_dt,
             .win = &win,
@@ -215,16 +223,11 @@ pub fn run(
             .paused = paused,
         });
 
-        // -- simulate and draw -----------------------------------------------
         if (paused) {
-            // Time spent paused is not owed to the solver, and the pose on
-            // screen is exact, so nothing is extrapolated either.
             accumulator = 0;
         } else {
             accumulator += real_dt;
 
-            // The owed count leaves the accumulator whether or not it is run:
-            // capped work is dropped, never carried into the next frame.
             const owed: u32 = @intFromFloat(accumulator / config.dt);
             accumulator -= @as(f32, @floatFromInt(owed)) * config.dt;
             const steps = @min(owed, max_steps_per_frame);
@@ -234,8 +237,6 @@ pub fn run(
             }
         }
 
-        // Everything the shader reads is drawn one accumulator-remainder ahead
-        // of the last step, so frames that ran no step still show motion.
         scene.render_lag = accumulator;
         _ = try scene.update(&world);
 
@@ -269,7 +270,6 @@ pub fn run(
         const now = std.Io.Timestamp.now(io, .awake).nanoseconds;
         overlay.pushFrameTime(@as(f32, @floatFromInt(now - frame_start)) / 1e6);
 
-        // Close the profiling window a few times a second.
         window_frames += 1;
         if (window_frames >= 20) {
             window_frames = 0;
