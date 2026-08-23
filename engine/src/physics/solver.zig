@@ -14,8 +14,13 @@
 //!
 //! Units: metres, seconds, kilograms. Impulses are N.s.
 //!
+//! The substeps run per island rather than per frame: `islands.build` groups
+//! the contacts into sets that share no body, and each set is carried through
+//! the substep loop on its own, in any order.
+//!
 //! Preconditions:
 //!   - `contacts.generate` has run for this frame, against these bodies.
+//!   - `islands.build` has run for that contact list.
 //!   - Every body's mass properties are current (`Body.refresh`).
 //!
 //! Mutates: `Body.vel`, `Body.omega`, `Body.pos`, `Body.rot`, `Body.asleep`,
@@ -24,11 +29,13 @@
 //!
 //! Allocation: none. Errors: none.
 //!
-//! Thread safety: single-threaded. Contacts touching a shared body are solved
-//! in sequence, and the solve order determines the result.
+//! Thread safety: `step` is single-threaded. `stepThreaded` solves islands
+//! concurrently; no dynamic body belongs to two islands, and a static body is
+//! read by any number of them and written by none.
 const std = @import("std");
 const config = @import("../config.zig");
 const contacts = @import("contacts.zig");
+const islands = @import("islands.zig");
 const math = @import("../math.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
@@ -85,6 +92,9 @@ const Soft = struct {
     const rigid: Soft = .{ .bias_rate = 0, .mass_scale = 1, .impulse_scale = 0 };
 };
 
+/// Contacts a task must be given before it is worth starting.
+const min_contacts_per_task: u32 = 64;
+
 /// Maximum speed the positional bias may impart, in m/s.
 ///
 /// Bounds the correction applied to a deeply penetrating contact, so recovery
@@ -130,34 +140,32 @@ fn effectiveMass(a: *const Body, b: ?*const Body, ra: Vec3, rb: Vec3, dir: Vec3)
     return if (k > 0) 1.0 / k else 0;
 }
 
-/// Apply gravity to every awake dynamic body for a substep of `h` seconds.
-fn integrateVelocities(bodies: *Body.Map, h: f32) void {
-    var it = bodies.iterator();
-    while (it.next()) |e| {
-        const body = e.ptr;
+/// Apply gravity to each awake body of `members` for a substep of `h` seconds.
+fn integrateVelocities(bodies: *Body.Map, members: []const Body.Id, h: f32) void {
+    for (members) |id| {
+        const body = bodies.get(id) orelse continue;
         if (body.kind != .dynamic or body.asleep) continue;
         body.vel.y += config.gravity * h;
     }
 }
 
-/// Advance transforms of every awake dynamic body by a substep of `h` seconds.
+/// Advance the transform of each awake body of `members` by `h` seconds.
 ///
 /// Orientation is integrated from angular velocity and renormalised, so
 /// repeated substeps cannot accumulate a non-unit quaternion.
-fn integratePositions(bodies: *Body.Map, h: f32) void {
-    const zone = profile.begin(.integrate);
-    defer zone.end();
-
-    var it = bodies.iterator();
-    while (it.next()) |e| {
-        const body = e.ptr;
+fn integratePositions(bodies: *Body.Map, members: []const Body.Id, h: f32) void {
+    for (members) |id| {
+        const body = bodies.get(id) orelse continue;
         if (body.kind != .dynamic or body.asleep) continue;
         body.pos = body.pos.add(body.vel.scale(h));
         body.rot = body.rot.integrate(body.omega, h);
     }
 }
 
-/// Apply each contact's accumulated impulse to the body velocities.
+/// Apply the accumulated impulse of every contact in `order` to the body
+/// velocities.
+///
+///   order: contact list indices to visit, in the order to visit them
 ///
 /// Called once per substep, before `solveContacts`. The accumulated impulse is
 /// the load the contact was carrying, so applying it up front leaves the solve
@@ -165,10 +173,7 @@ fn integratePositions(bodies: *Body.Map, h: f32) void {
 /// skipped.
 ///
 /// Reads the accumulated impulses; does not modify them.
-fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
-    const zone = profile.begin(.warm_start);
-    defer zone.end();
-
+fn warmStartContacts(bodies: *Body.Map, list: *contacts.List, order: []const u32) void {
     const slice = list.slice();
     const a_ids = slice.items(.a);
     const b_ids = slice.items(.b);
@@ -178,7 +183,7 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
     const normal_impulses = slice.items(.normal_impulse);
     const tangent_impulses = slice.items(.tangent_impulse);
 
-    for (0..list.len) |i| {
+    for (order) |i| {
         const a = bodies.get(a_ids[i]) orelse continue;
         const b: ?*Body = if (b_ids[i].isNone()) null else bodies.get(b_ids[i]);
         if (!b_ids[i].isNone() and b == null) continue;
@@ -197,8 +202,9 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
     }
 }
 
-/// Solve every contact once, in list order.
+/// Solve every contact of `order` once, in the order given.
 ///
+///   order:    contact list indices to visit, in the order to visit them
 ///   inv_h:    reciprocal of the substep length, in 1/s
 ///   soft:     constraint coefficients; `Soft.rigid` disables compliance
 ///   use_bias: apply the positional bias for penetrating contacts
@@ -220,6 +226,7 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List) void {
 fn solveContacts(
     bodies: *Body.Map,
     list: *contacts.List,
+    order: []const u32,
     inv_h: f32,
     soft: Soft,
     use_bias: bool,
@@ -235,7 +242,7 @@ fn solveContacts(
     const normal_impulses = slice.items(.normal_impulse);
     const tangent_impulses = slice.items(.tangent_impulse);
 
-    for (0..list.len) |i| {
+    for (order) |i| {
         const a = bodies.get(a_ids[i]) orelse continue;
         const b: ?*Body = if (b_ids[i].isNone()) null else bodies.get(b_ids[i]);
         if (!b_ids[i].isNone() and b == null) continue;
@@ -299,46 +306,138 @@ fn solveContacts(
     }
 }
 
-/// Advance the bodies by one frame.
+/// Advance one island through the whole frame.
 ///
-///   bodies: every body in the world; static bodies are read but not moved
-///   list:   this frame's contacts, from `contacts.generate`
-///   dt:     frame length in seconds, > 0
+///   index: island to advance, into `set`
+///   dt:    frame length in seconds, > 0
+///   stats: `max_penetration` is raised in place
 ///
-/// Returns per-frame counts and the worst penetration observed.
+/// Runs `config.substeps` substeps over the island's own contacts and members,
+/// then one relax pass with the bias disabled so the bias-injected separation
+/// velocity does not survive into the next frame.
 ///
-/// Runs `config.substeps` substeps, then one relax pass with the bias disabled
-/// so the bias-injected separation velocity does not survive into the next
-/// frame, then updates each dynamic body's sleep state.
-///
-/// Allocation-free and error-free: the contact list is sized in `World.init`.
-///
-/// Complexity: O(substeps * contacts + bodies).
-pub fn step(bodies: *Body.Map, list: *contacts.List, dt: f32) Stats {
-    const zone = profile.begin(.solve);
-    defer zone.end();
-
-    var stats: Stats = .{ .contacts = @intCast(list.len) };
+/// Touches no body outside the island, except to read a static one.
+fn solveIsland(
+    bodies: *Body.Map,
+    list: *contacts.List,
+    set: *const islands.Set,
+    index: usize,
+    dt: f32,
+    stats: *Stats,
+) void {
+    const order = set.contactsOf(index);
+    const members = set.membersOf(index);
 
     const h = dt / @as(f32, @floatFromInt(config.substeps));
     const inv_h = if (h > 0) 1.0 / h else 0;
     const soft = Soft.make(config.contact_hertz, config.contact_damping, h);
 
     for (0..config.substeps) |_| {
-        integrateVelocities(bodies, h);
-        warmStartContacts(bodies, list);
-        solveContacts(bodies, list, inv_h, soft, true, &stats);
-        integratePositions(bodies, h);
+        integrateVelocities(bodies, members, h);
+        warmStartContacts(bodies, list, order);
+        solveContacts(bodies, list, order, inv_h, soft, true, stats);
+        integratePositions(bodies, members, h);
     }
 
-    solveContacts(bodies, list, inv_h, Soft.rigid, false, &stats);
+    solveContacts(bodies, list, order, inv_h, Soft.rigid, false, stats);
+}
 
+/// Update every dynamic body's sleep state and count the outcome.
+fn updateSleep(bodies: *Body.Map, dt: f32, stats: *Stats) void {
     var it = bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;
         if (body.kind != .dynamic) continue;
         if (body.updateSleep(dt)) stats.asleep += 1 else stats.awake += 1;
     }
+}
+
+/// Advance the bodies by one frame, one island at a time.
+///
+///   bodies: every body in the world; static bodies are read but not moved
+///   list:   this frame's contacts, from `contacts.generate`
+///   set:    the partition of `list`, from `islands.build`
+///   dt:     frame length in seconds, > 0
+///
+/// Returns per-frame counts and the worst penetration observed.
+///
+/// Allocation-free and error-free: the contact list is sized in `World.init`.
+///
+/// Complexity: O(substeps * contacts + bodies).
+pub fn step(bodies: *Body.Map, list: *contacts.List, set: *const islands.Set, dt: f32) Stats {
+    const zone = profile.begin(.solve);
+    defer zone.end();
+
+    var stats: Stats = .{ .contacts = @intCast(list.len) };
+    for (0..set.count()) |i| solveIsland(bodies, list, set, i, dt, &stats);
+    updateSleep(bodies, dt, &stats);
+    return stats;
+}
+
+/// Advance every `stride`-th island starting at `first`, then merge the
+/// profiler's thread-local counters.
+fn islandTask(
+    bodies: *Body.Map,
+    list: *contacts.List,
+    set: *const islands.Set,
+    first: u32,
+    stride: u32,
+    dt: f32,
+    stats: *Stats,
+) void {
+    var i: usize = first;
+    while (i < set.count()) : (i += stride) solveIsland(bodies, list, set, i, dt, stats);
+    profile.flushThread();
+}
+
+/// `step`, with the islands spread over `workers` tasks.
+///
+///   io:      task runner; the calling thread runs one share itself
+///   workers: tasks to fan out into, clamped to [1, `config.max_workers`]
+///
+/// Returns what `step` returns for the same inputs. The sleep pass stays on the
+/// calling thread.
+///
+/// Uses fewer tasks than it was given, and runs on the calling thread alone,
+/// unless each task gets an island of its own with `min_contacts_per_task`
+/// contacts in it, and the islands beside the largest add up to that much
+/// again. A frame whose contacts nearly all sit in one island therefore runs
+/// serially however many workers it is given; `largest_island_fraction` reports
+/// that case.
+pub fn stepThreaded(
+    bodies: *Body.Map,
+    list: *contacts.List,
+    set: *const islands.Set,
+    dt: f32,
+    io: std.Io,
+    workers: u32,
+) Stats {
+    const zone = profile.begin(.solve);
+    defer zone.end();
+
+    const total: u32 = @intCast(list.len);
+    const outside_largest = total - set.largest();
+    const useful = @max(1, total / min_contacts_per_task);
+    const n: u32 = @min(@min(@max(workers, 1), config.max_workers), @min(@as(u32, @intCast(set.count())), useful));
+    var stats: Stats = .{ .contacts = total };
+    if (n <= 1 or outside_largest < min_contacts_per_task) {
+        for (0..set.count()) |i| solveIsland(bodies, list, set, i, dt, &stats);
+        updateSleep(bodies, dt, &stats);
+        return stats;
+    }
+
+    var shares: [config.max_workers]Stats = @splat(.{});
+    var group: std.Io.Group = .init;
+    for (1..n) |i| {
+        group.async(io, islandTask, .{ bodies, list, set, @as(u32, @intCast(i)), n, dt, &shares[i] });
+    }
+    islandTask(bodies, list, set, 0, n, dt, &shares[0]);
+    group.await(io) catch {};
+
+    for (shares[0..n]) |share| {
+        stats.max_penetration = @max(stats.max_penetration, share.max_penetration);
+    }
+    updateSleep(bodies, dt, &stats);
     return stats;
 }
 
@@ -355,6 +454,7 @@ const Sim = struct {
     bodies: Body.Map = .empty,
     list: contacts.List = .empty,
     cache: contacts.Cache = .{},
+    set: islands.Set = .empty,
     gpa: std.mem.Allocator,
 
     fn deinit(self: *Sim) void {
@@ -363,6 +463,7 @@ const Sim = struct {
         self.bodies.deinit(self.gpa);
         self.list.deinit(self.gpa);
         self.cache.deinit(self.gpa);
+        self.set.deinit(self.gpa);
         self.pool.deinit(self.gpa);
     }
 
@@ -375,7 +476,8 @@ const Sim = struct {
 
     fn frame(self: *Sim) !Stats {
         _ = try contacts.generate(&self.bodies, &self.list, &self.cache, self.gpa);
-        const st = step(&self.bodies, &self.list, config.dt);
+        try islands.build(&self.set, self.gpa, &self.bodies, &self.list);
+        const st = step(&self.bodies, &self.list, &self.set, config.dt);
         try self.cache.capture(self.gpa, &self.list);
         return st;
     }

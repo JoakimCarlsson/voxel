@@ -13,7 +13,13 @@ make bench ARGS="--frames 600"        # longer run
 make bench ARGS="--width 1920"        # different render resolution
 make bench ARGS="--no-render"         # simulation only
 make bench ARGS="--no-shadows"        # measure what shadows cost
+make bench ARGS="--threads 1"         # single-threaded simulation
 ```
+
+`--threads` sets the simulation's worker count; the default is one per logical
+CPU, capped by `config.max_workers`. Threading changes no counter, only zone
+times, so `--threads 1` against the default is a clean before-and-after of the
+fan-out itself.
 
 `make bench` pins ReleaseFast and enables the fine-grained counters, so
 there is no flag to forget. For the demo, `-Dprofile=true` enables them there.
@@ -97,6 +103,8 @@ timings is noise and a diff that shows a counter is a real change.
 | `aabb_tests_per_ray` | equals body count; wants a spatial index |
 | `contacts_per_frame` | solver cost scales with this times substeps |
 | `warm_start_hit_rate` | low on a settled scene: contact set flickering, bodies will not sleep |
+| `largest_island_fraction` | near 1: one heap of coupled bodies, so threading the solve cannot help |
+| `contacts_per_island` | average solver task size; a handful means task overhead dominates |
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
 | `mesh_merge_ratio` | 1.0 means greedy meshing merged nothing |
 
@@ -148,7 +156,11 @@ In priority order, which the move to Vulkan reordered:
 
 1. **Sleeping.** `awake_fraction` on `pile` and `room_cut`. Now the largest cost
    in the heaviest scene. See `docs/physics.md`.
-2. **The simulation is single-threaded.** It is the only thing left on the CPU.
+2. **The solve inside one island.** Contact generation is threaded and the solve
+   is threaded across islands, but `pile` reports `largest_island_fraction`
+   0.998 -- a settled heap is one island -- so 92% of that frame is still one
+   thread. Graph colouring is the known answer and changes solver results; see
+   `docs/decisions.md`.
 3. **`pile`: `aabb_tests_per_ray` = 73.** Every ray tests every body; rays want
    a spatial index. Demoted, not fixed.
 4. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall.
@@ -179,6 +191,10 @@ Rules:
 - The `frame` zone must enclose everything, or the "% frame" column is
   meaningless. The application loop opens it, not `World.step`.
 - Worker threads must call `profile.flushThread` before exiting.
+- **Counters are thread-local; zones are not.** Only the thread that owns the
+  frame may open a zone, so a phase that fans out is timed by one zone around
+  the whole fan-out. This is why the solve's `warm_start` and `integrate` zones
+  are gone: they now run inside worker tasks.
 - A device-side counter needs a slot in `Counters` in `render/Gpu.zig`, the
   matching `C_` constant in `raymarch.comp`, and the readback size to grow.
   The two lists are checked against each other by a test, not by the compiler.

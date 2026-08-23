@@ -23,13 +23,18 @@
 //! produce two sets of contact points. Broadphase is an AABB sweep over all
 //! pairs, O(bodies^2).
 //!
+//! `generateParallel` splits the first bodies across threads and concatenates
+//! the parts in slot order, so it returns the list `generate` returns.
+//!
 //! # Units and conventions
 //!
 //! Metres and seconds. A contact normal points out of body `b` and into body
 //! `a`. Negative separation means penetrating. The ground plane at y = 0 is not
 //! a body; contacts against it use `ground` as the second body.
 //!
-//! Thread safety: none.
+//! Thread safety: `generate` is single-threaded. `generateParallel` reads the
+//! bodies and the warm-start cache from several threads, and each task writes
+//! only its own part.
 const std = @import("std");
 const config = @import("../config.zig");
 const math = @import("../math.zig");
@@ -234,18 +239,39 @@ pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem
 
     out.clearRetainingCapacity();
     var stats: Stats = .{};
+    try generateSlots(bodies, out, cache, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
+    return stats;
+}
 
-    var it = bodies.iterator();
-    while (it.next()) |entry| {
-        const a = entry.ptr;
+/// Append the contacts of every first body in slot range `[from, to)`.
+///
+///   limit: contacts `out` may hold before the rest are counted as dropped
+///
+/// Reads every body and writes only `out` and `stats`, so two calls over
+/// disjoint ranges, writing to different lists, may run at the same time.
+///
+/// Errors: `error.OutOfMemory` only when `out` needs to grow.
+fn generateSlots(
+    bodies: *Body.Map,
+    out: *List,
+    cache: *const Cache,
+    gpa: std.mem.Allocator,
+    limit: usize,
+    from: usize,
+    to: usize,
+    stats: *Stats,
+) !void {
+    for (from..to) |slot| {
+        const a = bodies.atSlot(slot) orelse continue;
         if (a.kind != .dynamic or a.asleep) continue;
         const a_box = a.worldAabb() orelse continue;
+        const a_id = bodies.idAt(slot);
 
-        try groundContacts(out, gpa, cache, &stats, entry.id, a);
+        try groundContacts(out, gpa, cache, stats, limit, a_id, a);
 
-        var it2 = bodies.iterator();
-        while (it2.next()) |other_entry| {
-            if (other_entry.id.eql(entry.id)) continue;
+        var it = bodies.iterator();
+        while (it.next()) |other_entry| {
+            if (other_entry.id.eql(a_id)) continue;
             const b = other_entry.ptr;
             if (b.kind == .dynamic and b.asleep and a.asleep) continue;
             const b_box = b.worldAabb() orelse continue;
@@ -261,8 +287,8 @@ pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem
 
                 const hit = probe(b, p) orelse continue;
                 if (hit.separation >= speculative_margin) continue;
-                try push(out, gpa, cache, &stats, .{
-                    .a = entry.id,
+                try push(out, gpa, cache, stats, limit, .{
+                    .a = a_id,
                     .b = other_entry.id,
                     .voxel = v,
                     .point = p,
@@ -274,7 +300,141 @@ pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem
             }
         }
     }
+}
+
+/// One part's worth of generation, plus the profiler's thread-local merge.
+///
+/// The part's capacity is its contact limit, so it fills and counts the rest as
+/// `dropped` instead of growing, and the allocator is never reached.
+fn partTask(
+    bodies: *Body.Map,
+    part: *List,
+    cache: *const Cache,
+    gpa: std.mem.Allocator,
+    from: usize,
+    to: usize,
+    stats: *Stats,
+) void {
+    generateSlots(bodies, part, cache, gpa, part.capacity, from, to, stats) catch {};
+    profile.flushThread();
+}
+
+/// Surface voxels a task must be given before it is worth starting.
+const min_surface_per_task: usize = 128;
+
+/// Split of the first bodies across tasks, by slot.
+const Split = struct {
+    /// Slot range of task `i` is `[bounds[i], bounds[i + 1])`.
+    bounds: [config.max_workers + 1]usize,
+    /// Tasks worth starting, at least 1.
+    tasks: usize,
+};
+
+/// Divide the slots into at most `max_tasks` ranges of roughly equal
+/// surface-voxel count, the narrowphase's unit of cost.
+///
+/// The task count is also capped by the number of first bodies, since a range
+/// cannot hold less than one, and by `min_surface_per_task`.
+fn splitSlots(bodies: *Body.Map, max_tasks: usize) Split {
+    const slots = bodies.slotCount();
+
+    var total: usize = 0;
+    var first_bodies: usize = 0;
+    for (0..slots) |slot| {
+        const a = bodies.atSlot(slot) orelse continue;
+        if (a.kind != .dynamic or a.asleep) continue;
+        total += a.surface.items.len;
+        first_bodies += 1;
+    }
+
+    const tasks = @max(1, @min(@min(max_tasks, first_bodies), total / min_surface_per_task));
+    var split: Split = .{ .bounds = @splat(slots), .tasks = tasks };
+    split.bounds[0] = 0;
+
+    var running: usize = 0;
+    var next: usize = 1;
+    for (0..slots) |slot| {
+        if (next >= tasks) break;
+        const a = bodies.atSlot(slot) orelse continue;
+        if (a.kind != .dynamic or a.asleep) continue;
+        running += a.surface.items.len;
+        while (next < tasks and running * tasks >= total * next) : (next += 1) {
+            split.bounds[next] = slot + 1;
+        }
+    }
+    while (next <= tasks) : (next += 1) split.bounds[next] = slots;
+    return split;
+}
+
+/// `generate`, with the first bodies spread over `parts.len` tasks.
+///
+///   parts: per-task scratch lists, each cleared here; their capacities are the
+///          per-task share of `config.budget.contacts`
+///   io:    task runner; the calling thread fills `parts[0]` itself
+///
+/// Returns the contact list `generate` returns, in the same order.
+///
+/// Uses fewer parts than it was given, and runs on the calling thread alone,
+/// when the frame's surface voxels do not amount to `min_surface_per_task`
+/// each.
+///
+/// The contact budget is per part rather than global, so a frame that overruns
+/// it drops a different set of contacts than `generate` drops. `dropped` counts
+/// them either way.
+///
+/// Errors: `error.OutOfMemory` only when `out` needs to grow.
+pub fn generateParallel(
+    bodies: *Body.Map,
+    out: *List,
+    cache: *const Cache,
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    parts: []List,
+) !Stats {
+    const zone = profile.begin(.narrowphase);
+    defer zone.end();
+
+    out.clearRetainingCapacity();
+    var stats: Stats = .{};
+    const split = splitSlots(bodies, parts.len);
+    if (split.tasks <= 1) {
+        try generateSlots(bodies, out, cache, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
+        return stats;
+    }
+
+    for (parts[0..split.tasks]) |*part| part.clearRetainingCapacity();
+    var shares: [config.max_workers]Stats = @splat(.{});
+
+    var group: std.Io.Group = .init;
+    for (1..split.tasks) |i| {
+        group.async(io, partTask, .{
+            bodies,          &parts[i],           cache,      gpa,
+            split.bounds[i], split.bounds[i + 1], &shares[i],
+        });
+    }
+    partTask(bodies, &parts[0], cache, gpa, split.bounds[0], split.bounds[1], &shares[0]);
+    group.await(io) catch {};
+
+    for (parts[0..split.tasks], shares[0..split.tasks]) |*part, share| {
+        stats.pairs_tested += share.pairs_tested;
+        stats.warm_started += share.warm_started;
+        stats.dropped += share.dropped;
+        try appendPart(out, gpa, &stats, part);
+    }
     return stats;
+}
+
+/// Move one part's contacts onto the end of `out`, dropping any past the
+/// global budget.
+///
+/// Errors: `error.OutOfMemory` only when `out` needs to grow.
+fn appendPart(out: *List, gpa: std.mem.Allocator, stats: *Stats, part: *const List) !void {
+    const room = config.budget.contacts -| out.len;
+    const take = @min(room, part.len);
+    stats.dropped += @intCast(part.len - take);
+    try out.ensureUnusedCapacity(gpa, take);
+    for (0..take) |i| out.appendAssumeCapacity(part.get(i));
+    stats.generated += @intCast(take);
 }
 
 /// Append `a`'s contacts against the ground plane at y = 0.
@@ -285,6 +445,7 @@ fn groundContacts(
     gpa: std.mem.Allocator,
     cache: *const Cache,
     stats: *Stats,
+    limit: usize,
     id: Body.Id,
     a: *const Body,
 ) !void {
@@ -292,7 +453,7 @@ fn groundContacts(
         const p = a.voxelCenterWorld(v);
         const depth = half - p.y;
         if (depth <= -speculative_margin) continue;
-        try push(out, gpa, cache, stats, .{
+        try push(out, gpa, cache, stats, limit, .{
             .a = id,
             .b = ground,
             .voxel = v,
@@ -305,8 +466,8 @@ fn groundContacts(
     }
 }
 
-fn push(out: *List, gpa: std.mem.Allocator, cache: *const Cache, stats: *Stats, c: Contact) !void {
-    if (out.len >= config.budget.contacts) {
+fn push(out: *List, gpa: std.mem.Allocator, cache: *const Cache, stats: *Stats, limit: usize, c: Contact) !void {
+    if (out.len >= limit) {
         stats.dropped += 1;
         return;
     }
@@ -468,7 +629,7 @@ test "contact budget drops rather than failing" {
             .separation = -0.01,
         });
     }
-    try push(&f.contacts, gpa, &f.cache, &stats, .{
+    try push(&f.contacts, gpa, &f.cache, &stats, config.budget.contacts, .{
         .a = id,
         .b = ground,
         .voxel = IVec3.zero,

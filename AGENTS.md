@@ -32,7 +32,9 @@ driver; the loader is opened at run time, so a machine without one still
 builds and still passes the test suite.
 
 Verify every change with `make test`. For anything touching performance,
-run `make bench` before and after and report the delta.
+run `make bench` before and after and report the delta. `make bench
+ARGS="--threads 1"` is the same measurement with the simulation's fan-out
+switched off, which is how a threading change is told apart from a real one.
 
 Use `-Doptimize=Debug` only when debugging: the simulation in Debug is slow
 enough to read as a broken engine rather than a debug build.
@@ -67,39 +69,60 @@ wrong. None of them is recoverable by inspecting the code.
    the transform. See `docs/architecture.md`.
 
 7. **Keep the frame's phases ordered and separate.** `World.step` runs collapse,
-   refresh, contacts, solve, capture. Interleaving them costs determinism, which
-   is what makes a misbehaving collapse debuggable.
+   refresh, contacts, islands, solve, capture. Interleaving them costs
+   determinism, which is what makes a misbehaving collapse debuggable.
 
-8. **`raymarch.comp` duplicates `Chunk`'s layout constants, and `Scene.zig`
+8. **A phase that fans out must partition its output and merge it in a fixed
+   order.** Contact generation and the solve run on worker tasks when
+   `World.useThreads` has been called, and a threaded frame is required to
+   produce what a single-threaded one produces, bit for bit -- `World`'s
+   "threading the frame changes no result" test is what holds that. Two rules
+   keep it true: a task writes only storage nobody else touches, and the merge
+   order comes from the data, never from which task finished first. The solve
+   relies on the same property from `islands`: a contact joins two bodies only
+   when both are dynamic, so an impulse can never cross between islands.
+
+9. **A `World` holding a body cannot be copied or moved.** Every body's grid
+   points at `World.pool`, so a moved world leaves its bodies pointing into the
+   original. Build one in place and pass it by pointer. This fails silently
+   whenever the compiler happens to elide the copy, which is how it survived
+   until a field was added to `World`.
+
+10. **Profiler zones are main-thread only; counters are thread-local.** Only the
+    thread that owns the frame may call `profile.begin`; a phase that fans out
+    is timed by one zone around the whole fan-out. A worker must call
+    `profile.flushThread` before it exits or its counts are lost.
+
+11. **`raymarch.comp` duplicates `Chunk`'s layout constants, and `Scene.zig`
    asserts them.** A shader cannot read Zig constants, so `Chunk.dim`,
    `Chunk.mip_block` and the row width are written out in GLSL. Change one
    without changing the other and the build fails, which is the point; delete
    the assertions and it renders garbage instead.
 
-9. **`Scene`'s change signature does not see a material-only edit.** It covers
+12. **`Scene`'s change signature does not see a material-only edit.** It covers
    each body's handle, solid count, chunk count and bounds, so a rewrite that
    changes which material a voxel is without changing whether it is solid will
    not be uploaded. Call `Scene.invalidate` after one. Nothing in the frame
    loop does this today.
 
-10. **Device readbacks are one frame behind.** `Gpu.pick` and the shader's ray
+13. **Device readbacks are one frame behind.** `Gpu.pick` and the shader's ray
     counters describe the frame *before* the one being built. Code that needs
     them to line up with the current world -- a measurement window closing, a
     test -- must call `Gpu.finish` first.
 
-11. **The debug UI layer is premultiplied.** `Layer` clears to zero and
+14. **The debug UI layer is premultiplied.** `Layer` clears to zero and
     `Canvas.blend` mixes from there, which *is* premultiplied alpha, and
     `composite.comp` relies on it. Adding an un-premultiply step at either end
     darkens every translucent panel.
 
-12. **The engine must not know the game exists.** `game` imports `voxel`; never
+15. **The engine must not know the game exists.** `game` imports `voxel`; never
     the reverse. The compiler enforces the direction — Zig module graphs are
     acyclic — but not the spirit: a room, a weapon, a key binding or a starting
     camera in `engine/` compiles fine and is still wrong. The test is whether a
     different game would want it. `Camera.move` is engine; which key calls it is
     game. The overlay is engine, because it describes the engine's own numbers.
 
-13. **The engine owns the frame loop.** `runtime.run` drives the timestep and
+16. **The engine owns the frame loop.** `runtime.run` drives the timestep and
     calls the game's `setup`, `input` and `drawUi`. A game must not run its own
     accumulator: the solver is stable only at `config.dt`, and the catch-up
     policy in `runtime.zig` is what keeps that true at any frame rate.
@@ -133,8 +156,9 @@ Deeper background, loaded on demand:
   is process-wide instrumentation.
 - `Foo.zig` exposes type `Foo`; `lowercase.zig` is a namespace of functions.
 - Prefer larger cohesive files with their tests at the bottom.
-- Nothing is thread-safe unless its own documentation says so. Nothing in the
-  engine is currently an exception.
+- Nothing is thread-safe unless its own documentation says so. The exceptions
+  are named in their own headers: `contacts.generateParallel`,
+  `solver.stepThreaded` and the `islands.Set` they read.
 - Documentation states contracts, not rationale. No comments inside a function
   body: hoist the note into the enclosing doc comment, or extract the block into
   a named function. See `docs/style.md`.

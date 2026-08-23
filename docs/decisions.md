@@ -409,17 +409,91 @@ the repository root, `--build-file game/build.zig --prefix ../zig-out` writes
 *outside the repository*. The Makefile uses `--prefix zig-out`, which lands at
 the root as before.
 
+## Threading the simulation at the phase seams -- 3.3x on contacts, nothing on the solve
+
+**Believed:** the simulation is the only thing left on the CPU, and its phase
+barriers are the natural seam, so fanning the phases out would take the frame
+down across the board.
+
+**Decided:** `World.useThreads` threads two phases. Contact generation splits
+the first bodies across tasks by surface-voxel count, each filling its own list;
+the lists are concatenated in slot order, which is the order one thread produces
+them in. The solve is preceded by a new phase, `physics/islands.zig`, which
+partitions the contacts into groups sharing no dynamic body, and each task
+advances whole islands through the substep loop.
+
+**Both are exact.** A threaded frame reproduces a single-threaded one bit for
+bit: same contact list, same order within each island, and islands cannot see
+each other. `World`'s "threading the frame changes no result" test steps two
+worlds side by side for 40 frames and compares every position, orientation and
+velocity. Worker count is a performance knob and nothing else.
+
+**Measured:** `bench --no-render --frames 180`, 20 logical CPUs, two runs each,
+`--threads 1` against the default 16.
+
+| Scene | frame 1 thread | frame 16 | narrowphase 1 | narrowphase 16 | solve 1 | solve 16 |
+|---|---|---|---|---|---|---|
+| `pile` | 2.626, 2.645 | 2.330, 2.317 | 0.492, 0.505 | 0.155, 0.149 | 2.120, 2.126 | 2.129, 2.166 |
+| `room_cut` | 0.217, 0.205 | 0.204, 0.202 | 0.030, 0.033 | 0.027, 0.032 | 0.152 | 0.156 |
+| `tower` | 0.002, 0.003 | 0.002, 0.002 | 0.000 | 0.000 | 0.000 | 0.000 |
+
+Contact generation is 3.3x on the only scene with enough of it to matter, and
+`pile` is 13% faster overall. The solve does not move at all, and the reason is
+the interesting part.
+
+**The negative result: a pile is one island.** `pile` reports
+`largest_island_fraction` 0.998 -- 846 of its 848 contacts in a single island.
+The 72 blocks were expected to settle into 36 independent two-block stacks; they
+spread as they fall and end up touching sideways, so the whole heap is one
+constraint graph. Islands do their job where a scene has separate stacks, and
+cost 0.007 ms/frame to compute, but the scene that costs the most is exactly the
+one they cannot split. 92% of that frame is still one thread.
+
+The next step is graph colouring inside an island, as Box2D v3 does: partition
+one island's contacts into colours where no two contacts in a colour share a
+body, and solve each colour in parallel with a barrier between colours. It is
+deliberately not done here, because unlike everything above it **changes the
+solve order and therefore the results**. That is a physics decision, not a
+threading one, and it should be taken with its own before-and-after on stability
+and settling rather than smuggled in as an optimisation.
+
+**Fanning out unconditionally made small scenes slower.** The first version
+spawned 16 tasks per phase regardless: `tower` went from 0.003 ms to 0.070 ms a
+frame, and `room_cut` from 0.196 to 0.273, all of it in a narrowphase that had
+almost nothing to do. Task start-up is roughly 4 us. Both phases now require a
+task to be worth starting -- `min_surface_per_task` in `contacts`,
+`min_contacts_per_task` in `solver`, plus a cap at one task per island and the
+rule that the islands beside the largest must add up to a task's worth of work,
+since they are all the concurrency there is. Below any of those the phase runs
+on the calling thread and the numbers are back to the serial ones.
+
+**Two zones were lost.** `warm_start` and `integrate` used to be timed inside
+the substep loop. Zones write shared state and are main-thread only, and the
+substep loop now runs inside worker tasks, so those two call sites are gone.
+`solve` still covers the whole phase. Counters were already thread-local and
+needed nothing.
+
+**A latent bug surfaced.** `Scene`'s test helper built a world, put a slab in it
+and returned it by value. A body's grid points at `World.pool`, so the returned
+copy's body pointed into a dead stack frame; it had worked only because the
+compiler was eliding the copy. Adding a field to `World` stopped it eliding, and
+the test spun forever in `carveSphere` on a garbage grid. The helper now fills a
+world the caller owns. A `World` holding a body cannot be moved.
+
 ---
 
 ## Open, with the diagnosis already done
 
-1. **`pile`: `aabb_tests_per_ray` = 73.** Every ray tests every body. Rays need a
+1. **The solve inside one island.** `pile` is 92% solve and one island, so the
+   threading above does not touch it. Graph colouring, with the caveat in the
+   entry above that it changes results.
+2. **`pile`: `aabb_tests_per_ray` = 73.** Every ray tests every body. Rays need a
    spatial index. Largest single win available.
-2. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall still
+3. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall still
    step a lot. A third skip level or a distance field.
-3. **Sleeping.** `awake_fraction` stays above zero on `room_cut` and `pile` long
+4. **Sleeping.** `awake_fraction` stays above zero on `room_cut` and `pile` long
    after they should settle, with `warm_start_hit_rate` at 0.04–0.31. Same class
    as the speculative-margin bug, not the same instance.
-4. **No stress model.** Structures stand until disconnected instead of sagging
+5. **No stress model.** Structures stand until disconnected instead of sagging
    first. The intended differentiator, and the one part with no reference
    implementation to copy.

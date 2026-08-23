@@ -165,6 +165,25 @@ pub fn SlotMap(comptime T: type) type {
             return self.live;
         }
 
+        /// Number of slots, live and vacated. Every index below this is a legal
+        /// argument to `atSlot` and `idAt`.
+        pub fn slotCount(self: *const Self) usize {
+            return self.slots.items.len;
+        }
+
+        /// Pointer to the value in slot `index`, or null if the slot is vacant.
+        /// Asserts `index` is below `slotCount`.
+        pub fn atSlot(self: *Self, index: usize) ?*T {
+            if (self.slots.items[index]) |*v| return v;
+            return null;
+        }
+
+        /// Handle for slot `index`, which resolves only while that slot is
+        /// occupied. Asserts `index` is below `slotCount`.
+        pub fn idAt(self: *const Self, index: usize) Id {
+            return .{ .index = @intCast(index), .gen = self.gens.items[index] };
+        }
+
         pub const Iterator = struct {
             map: *Self,
             i: usize = 0,
@@ -254,4 +273,19 @@ test "slot map iteration skips holes" {
     }
     try std.testing.expectEqual(@as(u32, 1), n);
     try std.testing.expectEqual(@as(u32, 2), sum);
+}
+
+test "slot map exposes slots by index" {
+    const gpa = std.testing.allocator;
+    var map: SlotMap(u32) = .empty;
+    defer map.deinit(gpa);
+
+    const a = try map.add(gpa, 7);
+    const b = try map.add(gpa, 8);
+    _ = map.remove(gpa, a);
+
+    try std.testing.expectEqual(@as(usize, 2), map.slotCount());
+    try std.testing.expect(map.atSlot(a.index) == null);
+    try std.testing.expectEqual(@as(u32, 8), map.atSlot(b.index).?.*);
+    try std.testing.expect(map.idAt(b.index).eql(b));
 }

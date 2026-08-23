@@ -137,6 +137,14 @@ refreshes every dirty body in phase 2.
 `surface` matters for cost: interior voxels can be neither seen nor touched, so
 contact generation and meshing only ever iterate the surface.
 
+## Worlds do not move
+
+A body's grid holds a pointer to `World.pool`, so a `World` that already holds a
+body cannot be copied or moved: the copy's bodies point into the original. Build
+one in place and pass it by pointer. A test helper that returned a populated
+world by value survived only on the compiler eliding the copy, and started
+looping forever the day a field was added to `World`.
+
 ## Handles, not pointers
 
 `Body.Id` is a 24-bit slot index plus an 8-bit generation. Removing a body bumps
@@ -159,16 +167,31 @@ is skipped rather than following a dangling pointer.
    the next.
 2. **Refresh.** Rebuild derived data for dirty bodies.
 3. **Contacts.** Broadphase over body pairs, then voxel-level narrowphase.
-4. **Solve.** Substepped contact solve, then sleep bookkeeping.
-5. **Capture.** Store contact impulses for the next frame's warm start.
+4. **Islands.** Partition the contacts into groups that share no dynamic body.
+5. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
+6. **Capture.** Store contact impulses for the next frame's warm start.
 
 Determinism follows from the ordering: same inputs, same outputs, which is what
 makes a misbehaving collapse debuggable at all.
 
-Phase boundaries are also the seam for parallelism. Within a phase, work either
-reads shared state or writes to storage private to the worker; across phases
-there is one barrier. Nothing is threaded today: the renderer used to be, and
-took its threading with it when it moved to the GPU.
+Phase boundaries are the seam for parallelism. Within a phase, work either reads
+shared state or writes to storage private to the worker; across phases there is
+one barrier. `World.useThreads` turns that on for two phases:
+
+- **Contacts** splits the first bodies across tasks by surface-voxel count, each
+  task filling its own list, concatenated in slot order afterwards.
+- **Solve** gives each task whole islands. Two islands share no body the solver
+  writes to, so nothing is coordinated inside the phase.
+
+Both partition their output and merge it in a fixed order, so a threaded frame
+produces the same numbers as a single-threaded one, bit for bit. Worker count is
+a performance knob and nothing else, which is what `World`'s "threading the
+frame changes no result" test pins.
+
+Neither fans out unconditionally: a task has to be given enough work to pay for
+starting it, and below the thresholds in `contacts` and `solver` the phase runs
+on the calling thread. See `docs/decisions.md` for what that costs when it is
+skipped.
 
 ## Collapse in detail
 
@@ -212,5 +235,9 @@ errors. `World.step` still returns an error union because collapse allocates.
   implementation to copy.
 - No spatial index over bodies. Broadphase and ray tests are both linear in
   body count; see `docs/profiling.md` for what that costs.
-- Simulation is single-threaded, and since the renderer moved to the GPU it is
-  the only thing on the CPU.
+- No parallel collapse. Labelling is per body and would fan out, but the phase
+  allocates per component and edits the body map, so the seam is labelling
+  first and applying afterwards, which is a change to collapse rather than to
+  the frame.
+- No parallel solve *within* an island. A pile in one heap is one island, which
+  is exactly the case that costs the most; see `docs/decisions.md`.

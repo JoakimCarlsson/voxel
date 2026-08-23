@@ -133,6 +133,7 @@ pub fn run(
 ) !void {
     var world = try World.init(gpa);
     defer world.deinit();
+    try world.useThreads(io, World.workerCount(0));
     try game.setup(&world);
 
     var win = try Window.open(cfg.title.ptr, cfg.window_w, cfg.window_h);

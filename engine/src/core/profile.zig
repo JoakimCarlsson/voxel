@@ -69,9 +69,8 @@ pub const Zone = enum {
     surface,
     broadphase,
     narrowphase,
+    islands,
     solve,
-    warm_start,
-    integrate,
     sleep,
 
     // Output.
@@ -119,6 +118,11 @@ pub const Counter = enum {
     contacts_dropped,
     contacts_warm_started,
     solver_impulses,
+    /// Islands the contact graph split into. One island is one solver task.
+    islands,
+    /// Contacts in the frame's largest island, the part of the solve that no
+    /// number of threads can split.
+    island_contacts_max,
 
     // Destruction.
     carved_voxels,
@@ -442,6 +446,18 @@ pub fn derivedOf(
             .value = ratio(getOf(a, .contacts_warm_started), getOf(a, .contacts)),
             .unit = "fraction",
             .hint = "low on a settled scene means the contact set is flickering; bodies will not sleep",
+        });
+        try out.append(gpa, .{
+            .name = "largest_island_fraction",
+            .value = ratio(getOf(a, .island_contacts_max), getOf(a, .contacts)),
+            .unit = "fraction",
+            .hint = "share of the solve stuck in one island; near 1 means threading the solve cannot help",
+        });
+        try out.append(gpa, .{
+            .name = "contacts_per_island",
+            .value = ratio(getOf(a, .contacts), getOf(a, .islands)),
+            .unit = "contacts",
+            .hint = "average solver task size; a few contacts each means task overhead dominates",
         });
         try out.append(gpa, .{
             .name = "us_per_contact",

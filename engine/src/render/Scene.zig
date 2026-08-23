@@ -315,20 +315,21 @@ const testing = std.testing;
 const edit = @import("../voxel/edit.zig");
 const material = @import("../voxel/material.zig");
 
-fn slabWorld(gpa: std.mem.Allocator) !World {
-    var w = try World.init(gpa);
-    errdefer w.deinit();
+/// Put one static 10x5x10 slab at the origin into `w`.
+///
+/// Takes the world by pointer: a world holding a body cannot be moved.
+fn addSlab(w: *World) !void {
     const id = try w.addBody(.static);
     const body = w.get(id).?;
     _ = try edit.fillBox(w.gpa, body, IVec3.init(0, 0, 0), IVec3.init(9, 4, 9), material.concrete);
     try body.refresh(w.gpa);
     body.dirty = false;
-    return w;
 }
 
 test "packing a 10x5x10 slab at the origin produces one body in one chunk" {
-    var w = try slabWorld(testing.allocator);
+    var w = try World.init(testing.allocator);
     defer w.deinit();
+    try addSlab(&w);
 
     var scene = Scene.init(testing.allocator);
     defer scene.deinit();
@@ -347,8 +348,9 @@ test "packing a 10x5x10 slab at the origin produces one body in one chunk" {
 }
 
 test "material bytes unpack the way the shader indexes them" {
-    var w = try slabWorld(testing.allocator);
+    var w = try World.init(testing.allocator);
     defer w.deinit();
+    try addSlab(&w);
 
     var scene = Scene.init(testing.allocator);
     defer scene.deinit();
@@ -364,8 +366,9 @@ test "material bytes unpack the way the shader indexes them" {
 }
 
 test "an unchanged world does not rebuild the voxel arrays" {
-    var w = try slabWorld(testing.allocator);
+    var w = try World.init(testing.allocator);
     defer w.deinit();
+    try addSlab(&w);
 
     var scene = Scene.init(testing.allocator);
     defer scene.deinit();

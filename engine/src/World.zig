@@ -11,11 +11,20 @@
 //!   1. collapse   relabel every dirty body, split off unsupported components
 //!   2. refresh    rebuild derived data for dirty bodies
 //!   3. contacts   broadphase and narrowphase
-//!   4. solve      substepped contact solve, then sleep bookkeeping
-//!   5. capture    store impulses for the next frame's warm start
+//!   4. islands    partition the contacts into independent groups
+//!   5. solve      substepped contact solve, then sleep bookkeeping
+//!   6. capture    store impulses for the next frame's warm start
 //!
 //! Phases are separate functions with no interleaving, which keeps the frame
 //! deterministic: the same inputs produce the same outputs.
+//!
+//! # Threads
+//!
+//! `useThreads` fans the contact and solve phases out across worker tasks,
+//! barriered at the phase boundary: contacts partitioned by first body, the
+//! solve by island, both merged in a fixed order. A threaded frame produces the
+//! numbers a single-threaded one produces, bit for bit. Every other phase runs
+//! on the calling thread.
 //!
 //! # Handles
 //!
@@ -23,18 +32,23 @@
 //! before `step` may dangle after it. Hold `Body.Id` across a step and re-resolve
 //! with `get`.
 //!
+//! A `World` holding a body must not be copied or moved: every body's grid
+//! points into `pool`. Build one in place and pass it by pointer.
+//!
 //! # Allocation
 //!
 //! `init` reserves every frame-loop budget from `config.budget`. `step` still
 //! returns an error union because collapse allocates when it creates a fragment
 //! or labels a body; the solver and contact generation do not allocate.
 //!
-//! Thread safety: none.
+//! Thread safety: a `World` is owned by one thread. `step` may hand parts of a
+//! phase to workers, and joins them before it returns.
 const std = @import("std");
 const config = @import("config.zig");
 const connectivity = @import("voxel/connectivity.zig");
 const contacts = @import("physics/contacts.zig");
 const edit = @import("voxel/edit.zig");
+const islands = @import("physics/islands.zig");
 const math = @import("math.zig");
 const profile = @import("core/profile.zig");
 const solver = @import("physics/solver.zig");
@@ -85,12 +99,40 @@ pool: Chunk.Pool = .empty,
 bodies: Body.Map,
 contact_list: contacts.List = .empty,
 cache: contacts.Cache = .{},
+island_set: islands.Set = .empty,
 frame: u64 = 0,
 last: Stats = .{},
+
+/// How the parallel phases fan out, or null to run every phase on the calling
+/// thread. Set by `useThreads`.
+threads: ?Threads = null,
 
 /// Scratch list of dirty body handles, snapshotted at the start of the collapse
 /// phase. Reused every frame so the phase does not allocate.
 dirty: std.ArrayList(Body.Id) = .empty,
+
+/// Worker configuration for the phases that fan out.
+pub const Threads = struct {
+    /// Task runner. `std.Io.Threaded` gives real threads.
+    io: std.Io,
+    /// Tasks per parallel phase, in [1, `config.max_workers`].
+    workers: u32,
+    /// Per-worker contact scratch, `workers` long. Each holds its share of
+    /// `config.budget.contacts`, so the parts together never exceed it.
+    parts: []contacts.List,
+};
+
+/// Workers to ask `useThreads` for, given a requested count.
+///
+///   requested: worker tasks, or 0 for one per logical CPU
+///
+/// Clamped to [1, `config.max_workers`], and 1 where the CPU count cannot be
+/// read.
+pub fn workerCount(requested: u32) u32 {
+    if (requested > 0) return @min(requested, config.max_workers);
+    const cpus = std.Thread.getCpuCount() catch return 1;
+    return @min(@as(u32, @intCast(cpus)), config.max_workers);
+}
 
 /// Create an empty world with every frame-loop budget reserved.
 ///
@@ -103,16 +145,47 @@ pub fn init(gpa: std.mem.Allocator) !World {
     errdefer w.deinit();
     try w.contact_list.ensureTotalCapacity(gpa, config.budget.contacts);
     try w.dirty.ensureTotalCapacity(gpa, config.budget.bodies);
+    try w.island_set.reserve(gpa);
     try w.pool.addCapacity(gpa, config.budget.chunks);
     return w;
+}
+
+/// Run the contact and solve phases across `workers` tasks.
+///
+///   io:      task runner; the calling thread takes one share of each phase
+///   workers: tasks per parallel phase, clamped to [1, `config.max_workers`]
+///
+/// Reserves each worker's share of the contact budget, so the frame loop still
+/// does not allocate, and leaves every result unchanged.
+///
+/// Call before the first `step`. Calling it again replaces the configuration.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn useThreads(self: *World, io: std.Io, workers: u32) !void {
+    self.releaseThreads();
+    const n = @min(@max(workers, 1), config.max_workers);
+    const parts = try self.gpa.alloc(contacts.List, n);
+    errdefer self.gpa.free(parts);
+    @memset(parts, .empty);
+    for (parts) |*part| try part.ensureTotalCapacity(self.gpa, config.budget.contacts / n);
+    self.threads = .{ .io = io, .workers = n, .parts = parts };
+}
+
+fn releaseThreads(self: *World) void {
+    const t = self.threads orelse return;
+    for (t.parts) |*part| part.deinit(self.gpa);
+    self.gpa.free(t.parts);
+    self.threads = null;
 }
 
 pub fn deinit(self: *World) void {
     var it = self.bodies.iterator();
     while (it.next()) |e| e.ptr.deinit(self.gpa);
     self.bodies.deinit(self.gpa);
+    self.releaseThreads();
     self.contact_list.deinit(self.gpa);
     self.cache.deinit(self.gpa);
+    self.island_set.deinit(self.gpa);
     self.dirty.deinit(self.gpa);
     self.pool.deinit(self.gpa);
     self.* = undefined;
@@ -301,7 +374,8 @@ fn largest(labeling: *const connectivity.Labeling) usize {
 /// Bodies created by collapse are not relabelled again until the following
 /// frame.
 ///
-/// Errors: `error.OutOfMemory` from collapse or refresh.
+/// Errors: `error.OutOfMemory` from collapse, refresh, or an island partition
+/// larger than the reserved budgets.
 pub fn step(self: *World) !Stats {
     const zone = profile.begin(.simulate);
     defer zone.end();
@@ -324,12 +398,20 @@ pub fn step(self: *World) !Stats {
         while (it.next()) |e| try e.ptr.refresh(self.gpa);
     }
 
-    const cstats = try contacts.generate(&self.bodies, &self.contact_list, &self.cache, self.gpa);
+    const cstats = if (self.threads) |t|
+        try contacts.generateParallel(&self.bodies, &self.contact_list, &self.cache, self.gpa, t.io, t.parts)
+    else
+        try contacts.generate(&self.bodies, &self.contact_list, &self.cache, self.gpa);
     stats.contacts = cstats.generated;
     stats.contacts_dropped = cstats.dropped;
     stats.warm_started = cstats.warm_started;
 
-    const sstats = solver.step(&self.bodies, &self.contact_list, config.dt);
+    try islands.build(&self.island_set, self.gpa, &self.bodies, &self.contact_list);
+
+    const sstats = if (self.threads) |t|
+        solver.stepThreaded(&self.bodies, &self.contact_list, &self.island_set, config.dt, t.io, t.workers)
+    else
+        solver.step(&self.bodies, &self.contact_list, &self.island_set, config.dt);
     stats.awake = sstats.awake;
     stats.asleep = sstats.asleep;
     stats.max_penetration = sstats.max_penetration;
@@ -558,4 +640,83 @@ test "fragments keep their world position across the split" {
     }
     const after = frag.?.voxelCenterWorld(probe);
     try testing.expect(before.eqlApprox(after, 1e-4));
+}
+
+/// Fill `w` with a static floor and two layers of loose blocks above it.
+fn addPile(w: *World, blocks: i32) !void {
+    const floor = try w.addBody(.static);
+    {
+        const body = w.get(floor).?;
+        body.anchor_below = 1;
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(-4, 0, -4), IVec3.init(20, 1, 20), material.concrete);
+        try body.refresh(w.gpa);
+        body.dirty = false;
+    }
+
+    var layer: i32 = 0;
+    while (layer < 2) : (layer += 1) {
+        var i: i32 = 0;
+        while (i < blocks) : (i += 1) {
+            var j: i32 = 0;
+            while (j < blocks) : (j += 1) {
+                const id = try w.addBody(.dynamic);
+                const body = w.get(id).?;
+                _ = try edit.fillBox(w.gpa, body, IVec3.zero, IVec3.init(2, 2, 2), material.concrete);
+                try body.refresh(w.gpa);
+                body.pos = Vec3.init(
+                    @as(f32, @floatFromInt(i)) * 0.45 + 1.0,
+                    @as(f32, @floatFromInt(layer)) * 0.6 + 0.6,
+                    @as(f32, @floatFromInt(j)) * 0.45 + 1.0,
+                );
+                body.dirty = false;
+            }
+        }
+    }
+}
+
+test "a pile splits into one island per stack" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    try addPile(&w, 3);
+
+    for (0..30) |_| _ = try w.step();
+
+    try testing.expect(w.island_set.count() > 1);
+    var members: usize = 0;
+    for (0..w.island_set.count()) |i| members += w.island_set.membersOf(i).len;
+    try testing.expectEqual(@as(usize, w.dynamicCount()), members);
+    try testing.expect(w.island_set.largest() < w.last.contacts);
+}
+
+test "threading the frame changes no result" {
+    var serial = try World.init(testing.allocator);
+    defer serial.deinit();
+    try addPile(&serial, 3);
+
+    var threaded_io: std.Io.Threaded = .init(testing.allocator, .{});
+    defer threaded_io.deinit();
+
+    var parallel = try World.init(testing.allocator);
+    defer parallel.deinit();
+    try parallel.useThreads(threaded_io.io(), 4);
+    try addPile(&parallel, 3);
+
+    for (0..40) |_| {
+        const a = try serial.step();
+        const b = try parallel.step();
+        try testing.expectEqual(a.contacts, b.contacts);
+        try testing.expectEqual(a.warm_started, b.warm_started);
+        try testing.expectEqual(a.awake, b.awake);
+        try testing.expectEqual(a.max_penetration, b.max_penetration);
+    }
+
+    try testing.expectEqual(serial.bodies.count(), parallel.bodies.count());
+    var it = serial.bodies.iterator();
+    while (it.next()) |e| {
+        const other = parallel.get(e.id).?;
+        try testing.expectEqual(e.ptr.pos, other.pos);
+        try testing.expectEqual(e.ptr.rot, other.rot);
+        try testing.expectEqual(e.ptr.vel, other.vel);
+        try testing.expectEqual(e.ptr.omega, other.omega);
+    }
 }

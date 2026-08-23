@@ -9,7 +9,8 @@
 //!
 //! These are compile-time constants, and changing one changes simulation
 //! results. A recorded scene is only comparable against a build with the same
-//! values.
+//! values. `max_workers` is the exception: it bounds a fan-out, and the frame
+//! produces the same numbers however many workers run it.
 
 /// Edge length of one voxel, in metres.
 ///
@@ -81,6 +82,12 @@ pub const budget = struct {
     /// this only avoids the first allocations.
     pub const chunks: usize = 4096;
 };
+
+/// Most tasks a parallel phase of the frame may fan out into.
+///
+/// A cap, not a count: `World.useThreads` takes the number to use and clamps it
+/// here. Worker count changes performance only, never results.
+pub const max_workers: u32 = 16;
 
 /// Volume of one voxel, in cubic metres.
 pub inline fn voxelVolume() f32 {

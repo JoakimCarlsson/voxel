@@ -23,6 +23,7 @@
 //!   --width N        render width; height follows at 16:9
 //!   --no-render      simulate only, skipping the renderer
 //!   --no-shadows     render without shadow rays
+//!   --threads N      simulation worker tasks; 0 picks one per logical CPU
 const std = @import("std");
 const v = @import("voxel");
 const game_scenes = @import("game").scenes;
@@ -172,6 +173,9 @@ const Options = struct {
     json: bool = false,
     only: ?[]const u8 = null,
     settings: v.view.Settings = .default,
+    /// Worker tasks for the simulation's parallel phases. 0 means one per
+    /// logical CPU.
+    threads: u32 = 0,
 };
 
 pub fn main(init: std.process.Init.Minimal) !void {
@@ -192,11 +196,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer out.deinit(gpa);
 
     if (!opts.json) {
-        try out.print(gpa, "voxel-destruction bench: {d} frames, {d}x{d}, render {s}, fine counters {}\n", .{
+        try out.print(gpa, "voxel-destruction bench: {d} frames, {d}x{d}, render {s}, {d} sim threads, fine counters {}\n", .{
             opts.frames,
             opts.res_w,
             opts.res_h,
             if (opts.render) "on" else "off",
+            v.World.workerCount(opts.threads),
             v.profile.fine,
         });
     }
@@ -229,6 +234,7 @@ fn runScene(
 ) !void {
     var world = try v.World.init(gpa);
     defer world.deinit();
+    try world.useThreads(io, v.World.workerCount(opts.threads));
     try scene.setup(&world);
 
     var gpu: ?v.Gpu = if (opts.render)
@@ -283,7 +289,7 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
     defer it.deinit();
     _ = it.next();
 
-    var pending: enum { none, frames, width, scene } = .none;
+    var pending: enum { none, frames, width, scene, threads } = .none;
     while (it.next()) |arg| {
         switch (pending) {
             .frames => {
@@ -302,6 +308,11 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
                 pending = .none;
                 continue;
             },
+            .threads => {
+                opts.threads = try std.fmt.parseInt(u32, arg, 10);
+                pending = .none;
+                continue;
+            },
             .none => {},
         }
         if (std.mem.eql(u8, arg, "--json")) {
@@ -316,6 +327,8 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
             pending = .width;
         } else if (std.mem.eql(u8, arg, "--scene")) {
             pending = .scene;
+        } else if (std.mem.eql(u8, arg, "--threads")) {
+            pending = .threads;
         }
     }
     return opts;

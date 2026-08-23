@@ -58,6 +58,7 @@ pub const Body = @import("voxel/Body.zig");
 pub const edit = @import("voxel/edit.zig");
 pub const connectivity = @import("voxel/connectivity.zig");
 pub const contacts = @import("physics/contacts.zig");
+pub const islands = @import("physics/islands.zig");
 pub const solver = @import("physics/solver.zig");
 pub const greedy = @import("mesh/greedy.zig");
 pub const World = @import("World.zig");

@@ -93,11 +93,34 @@ Two details are easy to break and cheap to state:
 - `tangentBasis` must stay deterministic for a given normal, because friction
   impulses accumulate against those axes across substeps *and* frames.
 
+## Islands
+
+`physics/islands.zig` partitions each frame's contacts into islands: groups of
+dynamic bodies coupled by contacts, with no contact crossing between two of
+them. A contact joins its bodies only when both are dynamic, so a static body
+and the ground plane -- neither of which an impulse can move -- never carry a
+constraint from one island to another, and every dynamic body is a member of
+exactly one island even when it has no contacts at all.
+
+The solver advances one island through the whole substep loop at a time. That is
+the same result the whole list in list order gives, because nothing an island
+does is visible to another, and it is what lets `solver.stepThreaded` advance
+several at once.
+
+How much that buys depends on the scene, and the profiler says which case you
+are in: `largest_island_fraction` near 1 means one heap of coupled bodies and no
+concurrency to find.
+
 ## Ordering and determinism
 
-Contacts are solved in list order and contacts sharing a body are not
-independent, so the order determines the result. The solver is single-threaded
-for that reason. Parallelising it requires partitioning into islands first.
+Contacts are solved in list order, and contacts sharing a body are not
+independent, so within an island the order determines the result. Splitting the
+frame across threads never changes that order: the contact list is concatenated
+in body-slot order and each island keeps its slice of it in list order.
+
+Solving *inside* one island in parallel would require graph colouring, which
+does change the order and therefore the numbers. It has not been done; see
+`docs/decisions.md`.
 
 ## Known problems
 
@@ -107,5 +130,6 @@ Both are visible in `make bench`:
   should have settled, with `warm_start_hit_rate` around 0.04–0.31. Something is
   still churning the contact set. This is the same *class* of bug as the one the
   speculative margin fixed, not the same instance.
-- `pile` at 770 contacts/frame costs ~2.4 ms of simulation. Fine for now; the
-  renderer dominates that scene.
+- `pile` at 850 contacts/frame costs ~2.3 ms of simulation, over 90% of it in
+  the solve, and it is one island, so threads do not touch it. This is now the
+  largest CPU cost in the engine.
