@@ -39,7 +39,8 @@ pub const cut_y = 22;
 
 /// Build the house: a concrete foundation, brick walls with glazed openings, a
 /// plaster partition, a boarded floor and ceiling, a pitched wooden roof, a
-/// brick chimney, and the porch, path and garden outside.
+/// brick chimney, copper rainwater goods, a cloth awning, and the porch, path,
+/// lawn and garden outside.
 ///
 /// One static body, every voxel connected to the foundation, so nothing falls
 /// until something is cut away. Everything at or below `wall - 1` is anchored.
@@ -59,7 +60,10 @@ pub fn room(world: *v.World) !v.Body.Id {
     try interior(gpa, body);
     try roof(gpa, body);
     try chimney(gpa, body);
+    try rainwater(gpa, body);
+    try awning(gpa, body);
     try porch(gpa, body);
+    try lawn(gpa, body);
 
     try body.refresh(gpa);
     body.dirty = false;
@@ -180,6 +184,248 @@ fn porch(gpa: std.mem.Allocator, body: *v.Body) !void {
     _ = try v.edit.fillBox(gpa, body, IVec3.init(4, 0, -16), IVec3.init(19, ground, -5), v.material.dirt);
     _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, wall, -3), IVec3.init(door_x1, wall, -2), v.material.rubber);
     _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, wall, -14), IVec3.init(door_x1, wall, -9), v.material.ice);
+}
+
+/// Height of the eaves gutter above the lattice floor, in voxels: one course
+/// below the wall head, so it sits under the roof edge.
+const gutter_y = room_h - 1;
+
+/// Copper gutter along both eaves, a downpipe off the near corner, and the
+/// plastic water butt under it.
+///
+/// Every piece stands clear of the walls in z and shares a face with the wall or
+/// the lawn, which is what keeps the house one component.
+fn rainwater(gpa: std.mem.Allocator, body: *v.Body) !void {
+    const copper = v.material.copper;
+    for ([_]i32{ -1, room_d }) |z| {
+        _ = try v.edit.fillBox(gpa, body, IVec3.init(-1, gutter_y, z), IVec3.init(room_w, gutter_y, z), copper);
+    }
+    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w, 12, room_d - 1), IVec3.init(room_w, gutter_y, room_d), copper);
+    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w - 2, wall, room_d + 1), IVec3.init(room_w + 3, wall + 9, room_d + 6), v.material.plastic);
+}
+
+/// Cloth awning over the wide rear window, on two steel struts.
+fn awning(gpa: std.mem.Allocator, body: *v.Body) !void {
+    const out = room_d + 4;
+    for ([_]i32{ 19, 40 }) |x| {
+        _ = try v.edit.fillBox(gpa, body, IVec3.init(x, 22, room_d), IVec3.init(x, 22, out), v.material.steel);
+    }
+    _ = try v.edit.fillBox(gpa, body, IVec3.init(19, 23, room_d), IVec3.init(40, 23, out), v.material.cloth);
+}
+
+/// Depth of the lawn behind the house, in voxels.
+const lawn_d = 20;
+
+/// Grass behind the house with a sand pit cut into it and a leafy hedge along
+/// its far edge.
+///
+/// Sits at or below `wall - 1` like the rest of the ground, so it is anchored,
+/// and butts against the rear wall, so it is part of the same component.
+fn lawn(gpa: std.mem.Allocator, body: *v.Body) !void {
+    const ground = wall - 1;
+    const far = room_d + lawn_d - 1;
+    const right = room_w + 20;
+    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, room_d), IVec3.init(right, ground, far), v.material.grass);
+    _ = try v.edit.fillBox(gpa, body, IVec3.init(8, 0, room_d + 4), IVec3.init(21, ground, room_d + 13), v.material.sand);
+    _ = try v.edit.fillBox(gpa, body, IVec3.init(40, wall, far - 1), IVec3.init(right, wall + 5, far), v.material.leaves);
+    _ = try v.edit.fillBox(gpa, body, IVec3.init(right, 0, room_d), IVec3.init(right, wall, far), v.material.stone);
+    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, far), IVec3.init(39, wall, far), v.material.stone);
+}
+
+/// Where the tree's trunk stands, in the same voxel lattice as the house.
+///
+/// Clear of the house in x by more than the canopy's radius, so the two bodies
+/// never overlap.
+const trunk_x = room_w + 17;
+const trunk_z = room_d + 8;
+
+/// Height of the trunk above the lawn, in voxels.
+const trunk_h = 26;
+
+/// How far the canopy's outer voxels may bulge past its lobes, as a fraction of
+/// a lobe's radius.
+const canopy_ragged = 0.25;
+
+/// One rounded mass of leaves: an axis-aligned ellipsoid in voxels.
+const Lobe = struct { center: IVec3, radius: IVec3 };
+
+/// The canopy, as four overlapping lobes around the top of the trunk.
+///
+/// Every lobe must overlap the first, and the first must swallow the trunk head,
+/// or the canopy is not one component with the trunk.
+const canopy = [_]Lobe{
+    .{ .center = IVec3.init(trunk_x, wall + trunk_h + 7, trunk_z), .radius = IVec3.init(13, 10, 13) },
+    .{ .center = IVec3.init(trunk_x - 7, wall + trunk_h + 2, trunk_z + 5), .radius = IVec3.init(8, 7, 8) },
+    .{ .center = IVec3.init(trunk_x + 6, wall + trunk_h + 4, trunk_z - 6), .radius = IVec3.init(9, 8, 7) },
+    .{ .center = IVec3.init(trunk_x + 2, wall + trunk_h + 12, trunk_z + 4), .radius = IVec3.init(7, 6, 7) },
+};
+
+/// Voxels of slack around the lobes: the fringe reaches past a lobe's surface,
+/// and `leafAt` looks one voxel further still.
+const canopy_margin = 4;
+
+/// Inclusive box holding every voxel `leafAt` can return true for.
+const canopy_box = blk: {
+    var lo = IVec3.init(std.math.maxInt(i32), std.math.maxInt(i32), std.math.maxInt(i32));
+    var hi = IVec3.init(std.math.minInt(i32), std.math.minInt(i32), std.math.minInt(i32));
+    for (canopy) |lobe| {
+        lo = IVec3.init(
+            @min(lo.x, lobe.center.x - lobe.radius.x - canopy_margin),
+            @min(lo.y, lobe.center.y - lobe.radius.y - canopy_margin),
+            @min(lo.z, lobe.center.z - lobe.radius.z - canopy_margin),
+        );
+        hi = IVec3.init(
+            @max(hi.x, lobe.center.x + lobe.radius.x + canopy_margin),
+            @max(hi.y, lobe.center.y + lobe.radius.y + canopy_margin),
+            @max(hi.z, lobe.center.z + lobe.radius.z + canopy_margin),
+        );
+    }
+    break :blk .{ .lo = lo, .hi = hi };
+};
+
+/// Deterministic value in [0, 1] for one voxel. Not an RNG: the same coordinate
+/// gives the same value in every run, so the scene is reproducible.
+fn jitter(p: IVec3) f32 {
+    const h = std.hash.Wyhash.hash(0x5eed, std.mem.asBytes(&[3]i32{ p.x, p.y, p.z }));
+    return @as(f32, @floatFromInt(h & 0xffff)) / 65535.0;
+}
+
+/// How far `p` lies from `lobe`'s centre, as a fraction of its radius on each
+/// axis. 1 is the surface.
+fn lobeDepth(lobe: Lobe, p: IVec3) f32 {
+    var sum: f32 = 0;
+    for ([_][2]i32{
+        .{ p.x - lobe.center.x, lobe.radius.x },
+        .{ p.y - lobe.center.y, lobe.radius.y },
+        .{ p.z - lobe.center.z, lobe.radius.z },
+    }) |axis| {
+        const t = @as(f32, @floatFromInt(axis[0])) / @as(f32, @floatFromInt(axis[1]));
+        sum += t * t;
+    }
+    return sum;
+}
+
+/// Whether `p` is inside any lobe outright.
+fn inCanopy(p: IVec3) bool {
+    for (canopy) |lobe| {
+        if (lobeDepth(lobe, p) <= 1.0) return true;
+    }
+    return false;
+}
+
+/// Whether `p` is one of the voxels bulging past a lobe's surface.
+fn onFringe(p: IVec3) bool {
+    for (canopy) |lobe| {
+        if (lobeDepth(lobe, p) <= 1.0 + jitter(p) * canopy_ragged) return true;
+    }
+    return false;
+}
+
+/// Whether `p` should hold a leaf.
+///
+/// A fringe voxel is kept only where it shares a face with a voxel inside a lobe,
+/// which is what keeps the ragged edge from stranding leaves no lobe connects
+/// to.
+fn leafAt(p: IVec3) bool {
+    if (inCanopy(p)) return true;
+    if (!onFringe(p)) return false;
+    for ([_]IVec3{
+        IVec3.init(1, 0, 0), IVec3.init(-1, 0, 0),
+        IVec3.init(0, 1, 0), IVec3.init(0, -1, 0),
+        IVec3.init(0, 0, 1), IVec3.init(0, 0, -1),
+    }) |step| {
+        if (inCanopy(p.add(step))) return true;
+    }
+    return false;
+}
+
+/// Plant the tree on the lawn: a wooden trunk with four branches, under a
+/// canopy of leaves.
+///
+/// One static body of its own, anchored at the trunk foot, so cutting the trunk
+/// drops the whole crown as a single fragment. Built in the same lattice as the
+/// house and left at the default transform, which is what puts it where the
+/// lawn is. Refreshed and clean on return.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn tree(world: *v.World) !v.Body.Id {
+    const id = try world.addBody(.static);
+    const body = world.get(id).?;
+    const gpa = world.gpa;
+
+    body.anchor_below = wall;
+
+    try crown(gpa, body);
+    try branches(gpa, body);
+    try trunk(gpa, body);
+
+    try body.refresh(gpa);
+    body.dirty = false;
+    return id;
+}
+
+/// The trunk: three voxels square, on a foot that flares two voxels wider where
+/// it meets the lawn.
+fn trunk(gpa: std.mem.Allocator, body: *v.Body) !void {
+    const wood = v.material.wood;
+    _ = try v.edit.fillBox(
+        gpa,
+        body,
+        IVec3.init(trunk_x - 2, wall, trunk_z - 2),
+        IVec3.init(trunk_x + 2, wall + 1, trunk_z + 2),
+        wood,
+    );
+    _ = try v.edit.fillBox(
+        gpa,
+        body,
+        IVec3.init(trunk_x - 1, wall, trunk_z - 1),
+        IVec3.init(trunk_x + 1, wall + trunk_h - 1, trunk_z + 1),
+        wood,
+    );
+}
+
+/// Four limbs from the trunk head, one towards each corner of the canopy.
+///
+/// Each step spans the whole box from the last voxel to this one, so the limb is
+/// face-connected the whole way out. Corner contact does not hold a component
+/// together.
+fn branches(gpa: std.mem.Allocator, body: *v.Body) !void {
+    for ([_][2]i32{ .{ 1, 1 }, .{ 1, -1 }, .{ -1, 1 }, .{ -1, -1 } }) |dir| {
+        var step: i32 = 1;
+        while (step <= 8) : (step += 1) {
+            const lo = IVec3.init(
+                trunk_x + dir[0] * (step - 1),
+                wall + trunk_h - 5 + step,
+                trunk_z + dir[1] * (step - 1),
+            );
+            const hi = IVec3.init(trunk_x + dir[0] * step, lo.y + 1, trunk_z + dir[1] * step);
+            _ = try v.edit.fillBox(
+                gpa,
+                body,
+                IVec3.init(@min(lo.x, hi.x), lo.y, @min(lo.z, hi.z)),
+                IVec3.init(@max(lo.x, hi.x), hi.y, @max(lo.z, hi.z)),
+                v.material.wood,
+            );
+        }
+    }
+}
+
+/// Every leaf voxel of the canopy.
+///
+/// Complexity: one test per voxel of the canopy's bounding box, a few tens of
+/// thousands. Setup only.
+fn crown(gpa: std.mem.Allocator, body: *v.Body) !void {
+    var y = canopy_box.lo.y;
+    while (y <= canopy_box.hi.y) : (y += 1) {
+        var z = canopy_box.lo.z;
+        while (z <= canopy_box.hi.z) : (z += 1) {
+            var x = canopy_box.lo.x;
+            while (x <= canopy_box.hi.x) : (x += 1) {
+                const p = IVec3.init(x, y, z);
+                if (leafAt(p)) _ = try v.edit.fillBox(gpa, body, p, p, v.material.leaves);
+            }
+        }
+    }
 }
 
 /// Edge length of one crate, in voxels.
@@ -329,6 +575,48 @@ test "the crates settle on the bed beside the path and go to sleep" {
     }
 }
 
+test "the tree stands on the lawn without sharing a voxel with the house" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    const house = try room(&w);
+    const planted = try tree(&w);
+    try testing.expectEqual(@as(u32, 2), w.bodies.count());
+
+    const house_grid = &w.get(house).?.grid;
+    var it = w.get(planted).?.grid.solidIterator();
+    var lowest: i32 = std.math.maxInt(i32);
+    while (it.next()) |item| {
+        try testing.expect(!house_grid.isSolid(item.coord));
+        lowest = @min(lowest, item.coord.y);
+    }
+    try testing.expectEqual(wall, lowest);
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 0), stats.splits);
+}
+
+test "cutting the trunk drops the crown as one fragment" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    _ = try room(&w);
+    const planted = try tree(&w);
+
+    const body = w.get(planted).?;
+    var y: i32 = wall + 4;
+    while (y <= wall + 7) : (y += 1) {
+        var x: i32 = trunk_x - 1;
+        while (x <= trunk_x + 1) : (x += 1) {
+            _ = w.carveSphere(body.voxelCenterWorld(IVec3.init(x, y, trunk_z)), cut_radius);
+        }
+    }
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 1), stats.splits);
+    try testing.expectEqual(@as(u32, 1), stats.fragments_created);
+}
+
 test "every voxel of the house has a material the renderer knows" {
     var w = try v.World.init(testing.allocator);
     defer w.deinit();
@@ -342,6 +630,14 @@ test "every voxel of the house has a material the renderer knows" {
         if (!used) continue;
         try testing.expect(index < v.material.table.len);
     }
-    try testing.expect(seen[v.material.glass]);
-    try testing.expect(seen[v.material.brick]);
+    for ([_]u8{
+        v.material.glass,
+        v.material.brick,
+        v.material.copper,
+        v.material.plastic,
+        v.material.cloth,
+        v.material.grass,
+        v.material.sand,
+        v.material.leaves,
+    }) |mat| try testing.expect(seen[mat]);
 }

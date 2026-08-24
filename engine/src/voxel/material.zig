@@ -53,6 +53,12 @@ pub const dirt: u8 = 8;
 pub const plaster: u8 = 9;
 pub const rubber: u8 = 10;
 pub const asphalt: u8 = 11;
+pub const leaves: u8 = 12;
+pub const grass: u8 = 13;
+pub const sand: u8 = 14;
+pub const copper: u8 = 15;
+pub const plastic: u8 = 16;
+pub const cloth: u8 = 17;
 
 pub const table = [_]Material{
     .{ .name = "air" },
@@ -133,6 +139,48 @@ pub const table = [_]Material{
         .fracture = .{ .min_fragment_voxels = 4 },
         .appearance = .{ .albedo = .{ 0.20, 0.20, 0.22 }, .roughness = 0.90, .grain = 0.18 },
     },
+    .{
+        .name = "leaves",
+        .physical = .{ .density = 120, .strength = 4 },
+        .contact = .{ .friction = 0.75, .restitution = 0.05 },
+        .fracture = .{ .min_fragment_voxels = 1 },
+        .appearance = .{ .albedo = .{ 0.18, 0.34, 0.14 }, .roughness = 0.95, .grain = 0.30 },
+    },
+    .{
+        .name = "grass",
+        .physical = .{ .density = 1400, .strength = 12 },
+        .contact = .{ .friction = 0.85, .restitution = 0.0 },
+        .fracture = .{ .min_fragment_voxels = 1 },
+        .appearance = .{ .albedo = .{ 0.24, 0.36, 0.16 }, .roughness = 1.00, .grain = 0.26 },
+    },
+    .{
+        .name = "sand",
+        .physical = .{ .density = 1600, .strength = 3 },
+        .contact = .{ .friction = 0.90, .restitution = 0.0 },
+        .fracture = .{ .min_fragment_voxels = 1 },
+        .appearance = .{ .albedo = .{ 0.76, 0.68, 0.48 }, .roughness = 1.00, .grain = 0.20 },
+    },
+    .{
+        .name = "copper",
+        .physical = .{ .density = 8900, .strength = 900 },
+        .contact = .{ .friction = 0.55, .restitution = 0.35 },
+        .fracture = .{ .min_fragment_voxels = 3 },
+        .appearance = .{ .albedo = .{ 0.72, 0.42, 0.28 }, .roughness = 0.35, .metalness = 1.0, .grain = 0.05 },
+    },
+    .{
+        .name = "plastic",
+        .physical = .{ .density = 950, .strength = 70 },
+        .contact = .{ .friction = 0.35, .restitution = 0.55 },
+        .fracture = .{ .min_fragment_voxels = 2 },
+        .appearance = .{ .albedo = .{ 0.26, 0.42, 0.58 }, .roughness = 0.30, .grain = 0.02 },
+    },
+    .{
+        .name = "cloth",
+        .physical = .{ .density = 350, .strength = 8 },
+        .contact = .{ .friction = 0.95, .restitution = 0.0 },
+        .fracture = .{ .min_fragment_voxels = 1 },
+        .appearance = .{ .albedo = .{ 0.52, 0.19, 0.17 }, .roughness = 1.00, .grain = 0.12 },
+    },
 };
 
 /// Look up a material by voxel index. Out-of-range indices return air.
@@ -154,6 +202,12 @@ test "indices never move" {
         .{ .index = plaster, .name = "plaster" },
         .{ .index = rubber, .name = "rubber" },
         .{ .index = asphalt, .name = "asphalt" },
+        .{ .index = leaves, .name = "leaves" },
+        .{ .index = grass, .name = "grass" },
+        .{ .index = sand, .name = "sand" },
+        .{ .index = copper, .name = "copper" },
+        .{ .index = plastic, .name = "plastic" },
+        .{ .index = cloth, .name = "cloth" },
     };
     for (pinned) |p| try std.testing.expectEqualStrings(p.name, get(p.index).name);
     try std.testing.expect(table.len >= pinned.len);

@@ -13,6 +13,8 @@ make bench ARGS="--frames 600"        # longer run
 make bench ARGS="--width 1920"        # different render resolution
 make bench ARGS="--no-render"         # simulation only
 make bench ARGS="--no-shadows"        # measure what shadows cost
+make bench ARGS="--no-ao"             # ... or ambient occlusion
+make bench ARGS="--no-reflections"    # ... or traced reflections
 make bench ARGS="--threads 1"         # single-threaded simulation
 ```
 
@@ -124,6 +126,7 @@ of one binary is noise; between builds it is real.
 | `tower` | many fragments from repeated cuts: labelling, splits, budget |
 | `room_close` | camera against a wall: every pixel hits geometry and shadows |
 | `room_inside` | camera inside the house: grazing rays through hollow space |
+| `garden` | the whole demo scene: the tree's canopy, and a second body to clip |
 | `pile` | 72 blocks resting on each other: broadphase, contacts, sleeping |
 
 **Camera position matters enormously**, which is why there are three views of the
@@ -135,7 +138,9 @@ player sees standing next to a wall — that mistake hid a 20 fps case behind a
 
 RTX 4070 Ti, 200 frames per scene. `gpu` is device time in the render passes;
 `frame` is the whole frame, simulation included. Measured before the demo scene
-grew from a bare room into a house, so the four `room*` rows are now optimistic.
+grew from a bare room into a house and a garden, and before the shading model in
+`docs/rendering.md`, so every row is optimistic; the shading roughly triples
+`gpu` on the scenes where geometry fills the frame.
 
 | Scene | 1920x1080 gpu | 1920x1080 frame | 960x540 gpu | 960x540 frame |
 |---|---|---|---|---|

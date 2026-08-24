@@ -22,6 +22,7 @@ const Demo = struct {
 
     pub fn setup(self: *Demo, world: *v.World) !void {
         self.room = try scenes.room(world);
+        _ = try scenes.tree(world);
         try scenes.crates(world);
     }
 

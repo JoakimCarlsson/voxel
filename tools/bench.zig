@@ -23,6 +23,8 @@
 //!   --width N        render width; height follows at 16:9
 //!   --no-render      simulate only, skipping the renderer
 //!   --no-shadows     render without shadow rays
+//!   --no-ao          render without ambient occlusion
+//!   --no-reflections render without traced reflections
 //!   --threads N      simulation worker tasks; 0 picks one per logical CPU
 const std = @import("std");
 const v = @import("voxel");
@@ -79,6 +81,12 @@ const scenes = [_]Scene{
         .cam = .{ .pos = Vec3.init(3.0, 1.5, 3.0), .yaw = 0.6, .pitch = -0.05 },
     },
     .{
+        .name = "garden",
+        .stresses = "the tree's canopy: thousands of small leaf clusters, and a second body to clip against",
+        .setup = setupGarden,
+        .cam = .{ .pos = Vec3.init(11, 4, 13), .yaw = -0.675, .pitch = -0.2 },
+    },
+    .{
         .name = "mixed",
         .stresses = "concrete beside wood: per-material friction, restitution and dust threshold",
         .setup = setupMixed,
@@ -95,9 +103,10 @@ const scenes = [_]Scene{
 
 // -- scenes ------------------------------------------------------------------
 //
-// `room` and `room_cut` come from the game, so the numbers describe the
-// geometry the game runs. `tower` and `pile` are bench fixtures that no game
-// builds; they exist to stress labelling and the contact solver.
+// `room`, `room_cut` and `garden` come from the game, so the numbers describe
+// the geometry the game runs, and `garden` is the whole of it. `tower` and
+// `pile` are bench fixtures that no game builds; they exist to stress labelling
+// and the contact solver.
 
 fn setupRoom(world: *v.World) !void {
     _ = try game_scenes.room(world);
@@ -110,6 +119,13 @@ fn setupRoomCut(world: *v.World) !void {
 
 /// A tall column cut at regular heights, so one frame's collapse produces a
 /// stack of independent fragments.
+/// The whole demo scene the game builds: house, tree and crates.
+fn setupGarden(world: *v.World) !void {
+    _ = try game_scenes.room(world);
+    _ = try game_scenes.tree(world);
+    try game_scenes.crates(world);
+}
+
 fn setupTower(world: *v.World) !void {
     const id = try world.addBody(.static);
     const body = world.get(id).?;
@@ -377,6 +393,10 @@ fn parseArgs(gpa: std.mem.Allocator, args: std.process.Args) !Options {
             opts.render = false;
         } else if (std.mem.eql(u8, arg, "--no-shadows")) {
             opts.settings.shadows = false;
+        } else if (std.mem.eql(u8, arg, "--no-ao")) {
+            opts.settings.ambient_occlusion = false;
+        } else if (std.mem.eql(u8, arg, "--no-reflections")) {
+            opts.settings.reflections = false;
         } else if (std.mem.eql(u8, arg, "--frames")) {
             pending = .frames;
         } else if (std.mem.eql(u8, arg, "--width")) {

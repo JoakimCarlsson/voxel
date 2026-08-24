@@ -178,29 +178,30 @@ which is what the roof planks did.
 
 ### What each toggle costs
 
-The overlay's checkboxes are the measurement, and the numbers below are
-`make bench` at 480x270, `gpu_render_ms`, before this shading model and after:
+The overlay's checkboxes are the measurement, and `make bench` takes the same
+three switches. On the `garden` scene at 480x270:
 
-| Scene | Before | After |
+| Run | `gpu_render_ms` | Rays per pixel |
 |---|---|---|
-| `room` | 0.020 | 0.038 |
-| `room_close` | 0.016 | 0.065 |
-| `room_inside` | 0.041 | 0.141 |
-| `pile` | 0.123 | 0.190 |
+| everything on | 0.124 | 1.70 |
+| `--no-shadows` | 0.067 | 1.02 |
+| `--no-reflections` | 0.114 | 1.69 |
+| `--no-ao` | 0.121 | 1.70 |
 
-Rays per pixel roughly doubles in the open, and almost all of that is one new
-ray: the ground plane now casts and receives shadows, so every ground pixel
-traces towards the sun. It is the largest single visual gain here and the largest
-single cost; `SHADOWS` turns both off.
+Shadows are half the cost of the whole shading model, and the reason is the
+ground plane: it now casts and receives, so every ground pixel traces one ray
+towards the sun. It is also the largest single visual gain here.
+
+Ambient occlusion is nearly free by comparison — fifteen occupancy lookups
+against a chunk already in cache, and no ray at all.
 
 Reflection rays are traced only from surfaces smoother than
-`REFLECTION_MAX_ROUGHNESS`, which today is steel, glass and ice. Everything
-rougher reflects an analytic sky, which costs nothing and is indistinguishable
-once the lobe is that wide.
+`REFLECTION_MAX_ROUGHNESS`, which today is steel, glass, copper, plastic and
+ice. Everything rougher reflects an analytic sky.
 
 `dda_steps_per_ray` now averages over the shading rays as well, so the port
-figures recorded above moved: `room_inside` reads 17.3 where the same build
-without shading rays reads 19.7. The counter still measures traversal, but only
+figures recorded above moved: `room_inside` reads 17.6 where the same scene
+without shading rays read 19.7. The counter still measures traversal, but only
 compare it against a run with the same shading settings.
 
 ## Two resolutions
