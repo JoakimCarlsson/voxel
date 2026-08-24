@@ -148,14 +148,3 @@ timestep and the overlay.
   shader walks the same chunks and mip summaries the physics does.
 - Shooting is answered by **reading back the centre pixel's hit**, so there is
   no second copy of the traversal on the CPU to keep in agreement.
-
-## Not built yet
-
-- **The stress model**: load propagation against per-material limits, so a
-  building sags before it goes instead of standing until disconnected. This is
-  the differentiator and has no reference implementation to copy.
-- **A spatial index for rays.** `pile` still shows 73 AABB tests per ray. Worth
-  much less than it was: the same 73 tests now cost 1.7 ms rather than 227 ms.
-- **Debris management** beyond the dust threshold: merging small fragments into
-  one rubble body, returning settled debris to static geometry.
-- Multiple materials with distinct fracture behaviour, fire, water.
