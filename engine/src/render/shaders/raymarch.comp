@@ -1,6 +1,7 @@
 #version 450
 
-// GPU voxel raymarcher: one primary ray per pixel, one shadow ray per lit hit.
+// GPU voxel raymarcher: one primary ray per pixel, one shadow ray per lit hit,
+// and for a transmissive voxel one more ray on through it.
 //
 // The traversal is the same two-level DDA the engine has always used -- per
 // body, transform the ray into that body's voxel lattice, clip to its cached
@@ -13,6 +14,10 @@
 // into three flat arrays plus a dense per-body table of chunk indices. The
 // dense table replaces the hash lookup: a body spans a handful of chunks, so
 // indexing a small 3D array is cheaper and branch-free.
+//
+// Shading reads one more buffer from the same place: the appearance column of
+// voxel/material.zig, indexed by a voxel's material byte. Nothing about how a
+// material looks is authored here.
 //
 // The invocation at the centre of the frame also writes what it hit to `pick`,
 // which is how shooting works with no raymarcher left on the CPU.
@@ -41,6 +46,13 @@ const int MAX_STEPS = 4096;
 
 const uint FLAG_SHADOWS = 1u;
 const uint FLAG_GROUND = 2u;
+const uint FLAG_AO = 4u;
+const uint FLAG_REFLECTIONS = 8u;
+
+// Transmission at or above which a voxel stops occluding a shadow ray, and is
+// seen through rather than shaded as a surface. Must match
+// `material.appearance.min_transmission`, which Scene.zig asserts.
+const float MIN_TRANSMISSION = 0.5;
 
 // Counter slots. Must match Counters in Gpu.zig.
 const int C_RAYS_PRIMARY = 0;
@@ -81,6 +93,14 @@ layout(std430, binding = 4) readonly buffer Rows { uint rows[]; };
 layout(std430, binding = 5) readonly buffer Mats { uint mats[]; };
 layout(std430, binding = 6) buffer CounterBuf { uint counters[]; };
 layout(std430, binding = 7) buffer PickBuf { uint pick[]; };
+
+// One row of voxel/material.zig's appearance column. See Scene.GpuMaterial.
+struct Mat {
+    vec4 albedo; // rgb albedo, w roughness
+    vec4 props;  // x metalness, y transmission, z grain, w unused
+};
+
+layout(std430, binding = 8) readonly buffer Materials { Mat materials[]; };
 
 // Per-invocation tallies, merged into `counters` with one atomic per pixel.
 uint c_primary = 0u;
@@ -271,10 +291,13 @@ Region emptyRegionAt(uint slot, ivec3 coord, ivec3 local) {
 }
 
 struct Hit {
-    float t;      // metres from the ray origin
-    vec3 normal;  // unit world-space outward normal
-    uint mat;     // material index
-    int body;     // index into `bodies`
+    float t;       // metres from the ray origin
+    vec3 normal;   // unit world-space outward normal
+    vec3 lnormal;  // the same normal in the body's lattice, axis-aligned
+    vec3 lpos;     // hit point in the body's lattice, in voxels
+    ivec3 cell;    // voxel hit, in the body's lattice
+    uint mat;      // material index
+    int body;      // index into `bodies`
     bool hit;
 };
 
@@ -282,10 +305,18 @@ Hit noHit() {
     Hit h;
     h.t = 0.0;
     h.normal = vec3(0.0);
+    h.lnormal = vec3(0.0);
+    h.lpos = vec3(0.0);
+    h.cell = ivec3(0);
     h.mat = 0u;
     h.body = -1;
     h.hit = false;
     return h;
+}
+
+// Transmission of a material index, without the rest of its appearance.
+float transmissionOf(uint m) {
+    return m < uint(materials.length()) ? materials[m].props.y : 0.0;
 }
 
 vec3 faceNormal(int axis, ivec3 step_dir) {
@@ -304,7 +335,10 @@ int entryAxis(Span span, vec3 d) {
     return span.t0 >= 0.0 ? span.axis : dominantAxis(d);
 }
 
-Hit traceBody(int index, vec3 ro, vec3 rd, float max_t) {
+// `pass_through` treats a voxel whose material transmits as empty, which is how
+// one trace crosses a whole run of glass, and how a shadow ray declines to be
+// stopped by a window.
+Hit traceBody(int index, vec3 ro, vec3 rd, float max_t, bool pass_through) {
     Hit result = noHit();
     Body b = bodies[index];
     c_aabb += 1u;
@@ -357,12 +391,18 @@ Hit traceBody(int index, vec3 ro, vec3 rd, float max_t) {
         }
 
         if (cellSolid(cached_slot, local)) {
-            result.t = dda.t * vs;
-            result.normal = quatRotate(b.rot, faceNormal(dda.axis, step_dir));
-            result.mat = cellMaterial(cached_slot, local);
-            result.body = index;
-            result.hit = true;
-            return result;
+            uint m = cellMaterial(cached_slot, local);
+            if (!pass_through || transmissionOf(m) < MIN_TRANSMISSION) {
+                result.t = dda.t * vs;
+                result.lnormal = faceNormal(dda.axis, step_dir);
+                result.normal = quatRotate(b.rot, result.lnormal);
+                result.lpos = o + d * dda.t;
+                result.cell = dda.cell;
+                result.mat = m;
+                result.body = index;
+                result.hit = true;
+                return result;
+            }
         }
 
         if (!advance(dda)) return result;
@@ -370,12 +410,12 @@ Hit traceBody(int index, vec3 ro, vec3 rd, float max_t) {
     return result;
 }
 
-Hit trace(vec3 ro, vec3 rd, float max_t) {
+Hit trace(vec3 ro, vec3 rd, float max_t, bool pass_through) {
     Hit best = noHit();
     float limit = max_t;
     int n = int(pc.dims.z);
     for (int i = 0; i < n; ++i) {
-        Hit h = traceBody(i, ro, rd, limit);
+        Hit h = traceBody(i, ro, rd, limit, pass_through);
         if (h.hit && (!best.hit || h.t < best.t)) {
             best = h;
             limit = h.t;
@@ -384,88 +424,362 @@ Hit trace(vec3 ro, vec3 rd, float max_t) {
     return best;
 }
 
+// Whether anything opaque stands between `ro` and `max_t` metres along `rd`.
+// A voxel that transmits is not an occluder.
 bool traceAny(vec3 ro, vec3 rd, float max_t) {
     int n = int(pc.dims.z);
     for (int i = 0; i < n; ++i) {
-        if (traceBody(i, ro, rd, max_t).hit) return true;
+        if (traceBody(i, ro, rd, max_t, true).hit) return true;
     }
     return false;
 }
 
 // -- shading -----------------------------------------------------------------
 
-const vec3 SUN = normalize(vec3(0.45, 0.8, 0.35));
+const float PI = 3.14159265;
 
-// Indices into voxel/material.zig's table, which a shader cannot read.
-const uint MAT_CONCRETE = 1u;
-const uint MAT_WOOD = 2u;
-const uint MAT_STONE = 3u;
-const uint MAT_BRICK = 4u;
-const uint MAT_GLASS = 5u;
-const uint MAT_STEEL = 6u;
-const uint MAT_ICE = 7u;
-const uint MAT_DIRT = 8u;
-const uint MAT_PLASTER = 9u;
-const uint MAT_RUBBER = 10u;
-const uint MAT_ASPHALT = 11u;
+const vec3 SUN = normalize(vec3(0.72, 0.58, 0.38));
+const vec3 SUN_COLOR = vec3(1.06, 1.00, 0.90);
 
-// Albedo for a material index. An index with no colour of its own gets a
-// magenta no material uses, so a bad index is unmistakable.
-vec3 materialColor(uint m) {
-    switch (m) {
-        case MAT_CONCRETE: return vec3(0.72, 0.71, 0.68);
-        case MAT_WOOD:     return vec3(0.55, 0.36, 0.20);
-        case MAT_STONE:    return vec3(0.47, 0.47, 0.49);
-        case MAT_BRICK:    return vec3(0.56, 0.25, 0.19);
-        case MAT_GLASS:    return vec3(0.62, 0.78, 0.82);
-        case MAT_STEEL:    return vec3(0.61, 0.63, 0.67);
-        case MAT_ICE:      return vec3(0.73, 0.86, 0.93);
-        case MAT_DIRT:     return vec3(0.35, 0.26, 0.16);
-        case MAT_PLASTER:  return vec3(0.90, 0.88, 0.84);
-        case MAT_RUBBER:   return vec3(0.13, 0.13, 0.14);
-        case MAT_ASPHALT:  return vec3(0.22, 0.22, 0.24);
-    }
-    return vec3(0.8, 0.2, 0.8);
+// The sky as a background: what a ray that hits nothing returns.
+const vec3 SKY_ZENITH = vec3(0.34, 0.50, 0.80);
+const vec3 SKY_HORIZON = vec3(0.72, 0.79, 0.86);
+const vec3 GROUND_BOUNCE = vec3(0.26, 0.25, 0.22);
+
+// The sky as a light: irradiance arriving at a surface from the upper and lower
+// hemispheres. Raising these towards the background values washes every lit
+// surface towards white.
+const vec3 AMBIENT_SKY = vec3(0.30, 0.36, 0.46);
+const vec3 AMBIENT_GROUND = vec3(0.21, 0.20, 0.18);
+
+// How much of the geometric occlusion term to apply. Full strength puts hard
+// black in every inside corner.
+const float AO_STRENGTH = 0.7;
+
+// Distances, in voxels, at which the coarse occlusion term samples along each
+// of its five directions. Nearer taps are weighted higher; the far one sets how
+// wide a space has to be before it stops reading as enclosed.
+const int AO_TAPS = 3;
+const float AO_DISTANCE[AO_TAPS] = float[AO_TAPS](1.5, 4.0, 9.0);
+// How far the four off-axis directions lean away from the surface normal. Less
+// lean narrows the cone and misses the wall beside the surface.
+const float AO_SPREAD = 0.8;
+
+// A specular lobe narrower than this falls between pixels and sparkles.
+const float MIN_ROUGHNESS = 0.06;
+// Ceiling on the sun's specular lobe. The sun is a directional light, so the
+// lobe of a near-mirror surface would otherwise integrate to a blown-out point.
+const float MAX_SUN_SPECULAR = 6.0;
+
+// A surface rougher than this reflects the sky approximation rather than a
+// traced ray: the blur hides what the reflection would have shown.
+const float REFLECTION_MAX_ROUGHNESS = 0.35;
+// How far a reflection ray travels before it is treated as reaching the sky.
+const float REFLECTION_DISTANCE = 80.0;
+
+// How much of a transmissive voxel's own colour tints what is behind it. Full
+// tint per crossing turns two panes of glass into a colour filter.
+const float TRANSMISSION_TINT = 0.6;
+
+// Normal-incidence reflectance of a transmissive surface. Above a dielectric's
+// physical 0.04: at 0.04 a pane seen head-on has no visible sheen at all.
+const float GLASS_REFLECTANCE = 0.08;
+
+// Distance in metres over which the ground plane fades into the sky, so the
+// horizon has no hard edge.
+const float GROUND_FADE = 60.0;
+
+struct Surface {
+    vec3 albedo;
+    float roughness;
+    float metalness;
+    float transmission;
+};
+
+// Hash of a voxel coordinate, uniform in [0, 1).
+float voxelHash(ivec3 c) {
+    uint h = uint(c.x) * 0x8da6b343u ^ uint(c.y) * 0xd8163841u ^ uint(c.z) * 0xcb1ab31fu;
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    return float(h & 0xffffffu) / float(0x1000000u);
 }
+
+// Per-voxel albedo variation, so a wall of one material reads as a surface
+// rather than as one flat colour. Two octaves, per voxel and per 4x4x4 block.
+float grainAt(ivec3 cell, float amount) {
+    float fine = voxelHash(cell);
+    float coarse = voxelHash(cell >> 2);
+    return 1.0 + amount * (0.65 * fine + 0.35 * coarse - 0.5) * 2.0;
+}
+
+// Appearance of a material index. An index no material claims gets a magenta
+// none of them uses, so a bad index is unmistakable.
+Surface surfaceAt(uint m, ivec3 cell) {
+    Surface s;
+    if (m >= uint(materials.length())) {
+        s.albedo = vec3(0.8, 0.2, 0.8);
+        s.roughness = 1.0;
+        s.metalness = 0.0;
+        s.transmission = 0.0;
+        return s;
+    }
+    Mat mt = materials[m];
+    s.roughness = max(mt.albedo.w, MIN_ROUGHNESS);
+    s.metalness = mt.props.x;
+    s.transmission = mt.props.y;
+    s.albedo = clamp(mt.albedo.rgb * grainAt(cell, mt.props.z), vec3(0.0), vec3(1.0));
+    return s;
+}
+
+// -- ambient occlusion -------------------------------------------------------
+
+bool solidAt(Body b, ivec3 cell) {
+    uint slot = chunkSlot(b, cell >> CHUNK_SHIFT);
+    if (slot == NO_CHUNK) return false;
+    return cellSolid(slot, cell & CHUNK_MASK);
+}
+
+// Occlusion at one corner of a voxel face, 1 open to 0 closed. Two neighbours
+// meeting at the corner close it whatever the diagonal does.
+float cornerAo(bool side_u, bool side_v, bool diagonal) {
+    if (side_u && side_v) return 0.0;
+    return 1.0 - (float(side_u) + float(side_v) + float(diagonal)) / 3.0;
+}
+
+// Contact darkening from the eight voxels around the face that was hit,
+// interpolated across it. One voxel wide, so it reads as a crease along an
+// edge.
+float ambientOcclusion(Hit h) {
+    Body b = bodies[h.body];
+    ivec3 n = ivec3(round(h.lnormal));
+    ivec3 u = abs(n.x) != 0 ? ivec3(0, 1, 0) : ivec3(1, 0, 0);
+    ivec3 v = abs(n.z) != 0 ? ivec3(0, 1, 0) : ivec3(0, 0, 1);
+    ivec3 base = h.cell + n;
+
+    bool up = solidAt(b, base + u);
+    bool un = solidAt(b, base - u);
+    bool vp = solidAt(b, base + v);
+    bool vn = solidAt(b, base - v);
+
+    float a00 = cornerAo(un, vn, solidAt(b, base - u - v));
+    float a10 = cornerAo(up, vn, solidAt(b, base + u - v));
+    float a01 = cornerAo(un, vp, solidAt(b, base - u + v));
+    float a11 = cornerAo(up, vp, solidAt(b, base + u + v));
+
+    vec3 f = clamp(h.lpos - vec3(h.cell), vec3(0.0), vec3(1.0));
+    float fu = dot(f, vec3(u));
+    float fv = dot(f, vec3(v));
+    return mix(mix(a00, a10, fu), mix(a01, a11, fu), fv);
+}
+
+// Occlusion over the metre or so around the hit. Fifteen occupancy taps up a
+// hemisphere around the normal, weighted by distance.
+//
+// Only the body that was hit occludes it: these are lookups into one lattice,
+// not rays. A crate resting against a wall darkens neither.
+float coarseOcclusion(Hit h) {
+    Body b = bodies[h.body];
+    vec3 n = h.lnormal;
+    vec3 side = abs(n.y) > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 u = normalize(cross(n, side));
+    vec3 v = cross(n, u);
+
+    vec3 dirs[5] = vec3[5](
+        n,
+        normalize(n + u * AO_SPREAD),
+        normalize(n - u * AO_SPREAD),
+        normalize(n + v * AO_SPREAD),
+        normalize(n - v * AO_SPREAD));
+
+    float occluded = 0.0;
+    float total = 0.0;
+    for (int i = 0; i < 5; ++i) {
+        for (int k = 0; k < AO_TAPS; ++k) {
+            float w = 1.0 / AO_DISTANCE[k];
+            total += w;
+            vec3 p = h.lpos + dirs[i] * AO_DISTANCE[k];
+            if (solidAt(b, ivec3(floor(p)))) occluded += w;
+        }
+    }
+    return 1.0 - occluded / total;
+}
+
+// The two occlusion terms multiplied, scaled by AO_STRENGTH. A transmissive
+// surface takes neither and returns 1.
+float occlusionOf(Hit h, Surface s) {
+    if ((pc.dims.w & FLAG_AO) == 0u || s.transmission > 0.0) return 1.0;
+    return mix(1.0, ambientOcclusion(h) * coarseOcclusion(h), AO_STRENGTH);
+}
+
+// -- lights ------------------------------------------------------------------
 
 vec3 sky(vec3 rd) {
-    float t = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
-    return mix(vec3(0.82, 0.85, 0.88), vec3(0.28, 0.42, 0.62), t);
+    float up = clamp(rd.y, -1.0, 1.0);
+    vec3 base = mix(SKY_HORIZON, SKY_ZENITH, pow(max(up, 0.0), 0.55));
+    base = mix(base, GROUND_BOUNCE * 1.5, clamp(-up * 4.0, 0.0, 1.0));
+    float toward = max(dot(rd, SUN), 0.0);
+    return base + SUN_COLOR * (pow(toward, 1200.0) * 4.0 + pow(toward, 16.0) * 0.10);
 }
 
-// Infinite checkered plane at y = 0, fading to sky with distance so the horizon
-// has no hard edge. Returns t in .w, negative when the ray points away.
+// Hemisphere ambient arriving at a surface: sky from above, ground bounce from
+// below, scaled by how enclosed the surface is.
+vec3 ambient(vec3 n, float ao) {
+    return mix(AMBIENT_GROUND, AMBIENT_SKY, n.y * 0.5 + 0.5) * ao;
+}
+
+// Fraction of the sun reaching a point, 0 or 1. Costs one shadow ray.
+float sunVisibility(vec3 p, vec3 n) {
+    if ((pc.dims.w & FLAG_SHADOWS) == 0u) return 1.0;
+    if (dot(n, SUN) <= 0.0) return 0.0;
+    c_shadow += 1u;
+    return traceAny(p + n * (pc.misc.x * SHADOW_BIAS_VOXELS), SUN, pc.cam_up.w) ? 0.0 : 1.0;
+}
+
+// Infinite checkered plane at y = 0: its albedo, with t in .w, negative when the
+// ray points away from it or the feature is off.
 vec4 ground(vec3 ro, vec3 rd) {
-    if (rd.y >= -1e-6) return vec4(0.0, 0.0, 0.0, -1.0);
+    if ((pc.dims.w & FLAG_GROUND) == 0u || rd.y >= -1e-6) return vec4(0.0, 0.0, 0.0, -1.0);
     float t = -ro.y / rd.y;
     if (t <= 0.0) return vec4(0.0, 0.0, 0.0, -1.0);
     vec3 p = ro + rd * t;
     float checker = mod(floor(p.x * 0.5) + floor(p.z * 0.5), 2.0);
-    vec3 base = checker < 0.5 ? vec3(0.34, 0.35, 0.33) : vec3(0.28, 0.29, 0.27);
-    float fade = clamp(t / 60.0, 0.0, 1.0);
-    return vec4(mix(base, sky(rd), fade), t);
+    return vec4(checker < 0.5 ? vec3(0.30, 0.31, 0.29) : vec3(0.25, 0.26, 0.24), t);
 }
 
-float sunlight(vec3 ro, vec3 rd, Hit h) {
-    float lambert = max(dot(h.normal, SUN), 0.0);
-    if ((pc.dims.w & FLAG_SHADOWS) == 0u || lambert <= 0.0) return lambert;
+// -- reflectance -------------------------------------------------------------
 
-    vec3 p = ro + rd * h.t + h.normal * (pc.misc.x * SHADOW_BIAS_VOXELS);
-    c_shadow += 1u;
-    return traceAny(p, SUN, pc.cam_up.w) ? 0.0 : lambert;
+vec3 fresnel(vec3 f0, float cos_theta) {
+    return f0 + (1.0 - f0) * pow(1.0 - cos_theta, 5.0);
 }
 
+// GGX normal distribution.
+float distributionGgx(float ndoth, float a) {
+    float a2 = a * a;
+    float d = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * d * d, 1e-6);
+}
+
+// Smith visibility: the geometry term with the 4 n.l n.v denominator folded in.
+float visibilitySmith(float ndotv, float ndotl, float a) {
+    float k = a * 0.5;
+    return 0.25 / max((ndotv * (1.0 - k) + k) * (ndotl * (1.0 - k) + k), 1e-4);
+}
+
+vec3 sunSpecular(Surface s, vec3 n, vec3 view, vec3 f0) {
+    float ndotl = max(dot(n, SUN), 0.0);
+    if (ndotl <= 0.0) return vec3(0.0);
+    vec3 h = normalize(SUN + view);
+    float a = s.roughness * s.roughness;
+    vec3 lobe = fresnel(f0, max(dot(view, h), 0.0)) *
+        (distributionGgx(max(dot(n, h), 0.0), a) *
+         visibilitySmith(max(dot(n, view), 0.0), ndotl, a) * ndotl);
+    return min(lobe, vec3(MAX_SUN_SPECULAR)) * SUN_COLOR;
+}
+
+// What a ray leaving the geometry sees, without shading a voxel face again: the
+// sky, or the ground plane lit by ambient and an unoccluded sun. This is the
+// fallback for a reflection and for the far side of a pane of glass.
+vec3 background(vec3 ro, vec3 rd) {
+    vec4 g = ground(ro, rd);
+    if (g.w < 0.0) return sky(rd);
+    vec3 lit = g.rgb * (ambient(vec3(0.0, 1.0, 0.0), 1.0) + SUN_COLOR * max(SUN.y, 0.0));
+    return mix(lit, sky(rd), clamp(g.w / GROUND_FADE, 0.0, 1.0));
+}
+
+// What a surface reflects. Costs one ray, but only from a surface smoother than
+// REFLECTION_MAX_ROUGHNESS; anything rougher, and everything when reflections
+// are off, gets the analytic sky instead.
+vec3 reflectedColor(vec3 p, vec3 n, vec3 rd, Surface s) {
+    vec3 r = reflect(rd, n);
+    if ((pc.dims.w & FLAG_REFLECTIONS) == 0u || s.roughness > REFLECTION_MAX_ROUGHNESS) {
+        return sky(r);
+    }
+    vec3 o = p + n * (pc.misc.x * SHADOW_BIAS_VOXELS);
+    c_primary += 1u;
+    Hit h = trace(o, r, REFLECTION_DISTANCE, true);
+    vec4 g = ground(o, r);
+    if (!h.hit || (g.w >= 0.0 && g.w < h.t)) return background(o, r);
+
+    Surface hs = surfaceAt(h.mat, h.cell);
+    return hs.albedo * (1.0 - hs.metalness) *
+        (ambient(h.normal, 1.0) + SUN_COLOR * max(dot(h.normal, SUN), 0.0));
+}
+
+// Sun plus ambient plus reflection on an opaque voxel face.
+vec3 shadeSurface(vec3 ro, vec3 rd, Hit h, Surface s) {
+    vec3 p = ro + rd * h.t;
+    vec3 view = -rd;
+    vec3 n = h.normal;
+    float ao = occlusionOf(h, s);
+    float shadow = sunVisibility(p, n);
+
+    vec3 f0 = mix(vec3(0.04), s.albedo, s.metalness);
+    vec3 diffuse = s.albedo * (1.0 - s.metalness) *
+        (ambient(n, ao) + SUN_COLOR * max(dot(n, SUN), 0.0) * shadow);
+    vec3 env = reflectedColor(p, n, rd, s) * fresnel(f0, max(dot(n, view), 0.0)) * ao;
+
+    return diffuse + env + sunSpecular(s, n, view, f0) * shadow;
+}
+
+// A transmissive voxel: what reflects off its front face, plus what `behind`
+// carries through it, tinted and dimmed by its transmission.
+vec3 shadeTransmissive(vec3 ro, vec3 rd, Hit h, Surface s, vec3 behind) {
+    vec3 p = ro + rd * h.t;
+    vec3 n = h.normal;
+    vec3 f0 = vec3(GLASS_REFLECTANCE);
+    vec3 F = fresnel(f0, max(dot(n, -rd), 0.0));
+
+    vec3 through = behind * mix(vec3(1.0), s.albedo, TRANSMISSION_TINT) *
+        s.transmission * (1.0 - F);
+    vec3 front = reflectedColor(p, n, rd, s) * F +
+        sunSpecular(s, n, -rd, f0) * sunVisibility(p, n);
+    return through + front;
+}
+
+// Whatever the nearest opaque thing along the ray looks like: a voxel face, the
+// ground plane, or the sky.
+vec3 shadeOpaque(vec3 ro, vec3 rd, Hit h) {
+    vec4 g = ground(ro, rd);
+    if (!h.hit && g.w < 0.0) return sky(rd);
+    if (g.w >= 0.0 && (!h.hit || g.w < h.t)) {
+        vec3 n = vec3(0.0, 1.0, 0.0);
+        vec3 lit = g.rgb *
+            (ambient(n, 1.0) + SUN_COLOR * max(SUN.y, 0.0) * sunVisibility(ro + rd * g.w, n));
+        return mix(lit, sky(rd), clamp(g.w / GROUND_FADE, 0.0, 1.0));
+    }
+    return shadeSurface(ro, rd, h, surfaceAt(h.mat, h.cell));
+}
+
+// Colour for one primary ray. `primary` is what the pick buffer reports, which
+// is the first surface hit whether or not it can be seen through.
+//
+// A transmissive hit costs one more trace, and that trace passes through every
+// transmissive voxel at once rather than stopping at each: a pane is crossed for
+// the price of one ray however many voxels thick it is.
 vec3 shade(vec3 ro, vec3 rd, out Hit primary) {
     c_primary += 1u;
-    primary = trace(ro, rd, pc.cam_right.w);
-    vec4 g = (pc.dims.w & FLAG_GROUND) != 0u ? ground(ro, rd) : vec4(0.0, 0.0, 0.0, -1.0);
+    primary = trace(ro, rd, pc.cam_right.w, false);
+    vec4 g = ground(ro, rd);
+    if (!primary.hit || (g.w >= 0.0 && g.w < primary.t)) return shadeOpaque(ro, rd, primary);
 
-    if (!primary.hit && g.w < 0.0) return sky(rd);
-    if (!primary.hit) return g.rgb;
-    if (g.w >= 0.0 && g.w < primary.t) return g.rgb;
+    Surface s = surfaceAt(primary.mat, primary.cell);
+    if (s.transmission <= 0.0) return shadeSurface(ro, rd, primary, s);
 
-    float ambient = 0.32 + 0.18 * primary.normal.y;
-    return materialColor(primary.mat) * (ambient + 0.85 * sunlight(ro, rd, primary));
+    vec3 o = ro + rd * (primary.t + pc.misc.x * SHADOW_BIAS_VOXELS);
+    c_primary += 1u;
+    Hit behind = trace(o, rd, pc.cam_right.w, true);
+    return shadeTransmissive(ro, rd, primary, s, shadeOpaque(o, rd, behind));
+}
+
+// Compress everything above SHOULDER into the rest of the range, leaving what
+// is below it untouched. No channel reaches 1, so a brightly lit surface keeps
+// the colour of its material instead of clipping to white.
+const float SHOULDER = 0.7;
+
+vec3 rollOff(vec3 c) {
+    vec3 over = max(c - SHOULDER, vec3(0.0));
+    return min(c, vec3(SHOULDER)) + (1.0 - SHOULDER) * (vec3(1.0) - exp(-over / (1.0 - SHOULDER)));
 }
 
 // -- entry point -------------------------------------------------------------
@@ -499,7 +813,7 @@ void main() {
 
     Hit primary;
     vec3 color = shade(pc.cam_pos.xyz, rd, primary);
-    imageStore(out_image, ivec2(id), vec4(clamp(color, 0.0, 1.0), 1.0));
+    imageStore(out_image, ivec2(id), vec4(clamp(rollOff(color), 0.0, 1.0), 1.0));
 
     if (id.x == size.x / 2u && id.y == size.y / 2u) writePick(primary);
     if (COUNTERS != 0) flushCounters();

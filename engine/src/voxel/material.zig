@@ -12,13 +12,15 @@
 //! One row per material, holding every property of that material, grouped by the
 //! part of the engine that reads it. Each group lives in its own file with the
 //! code that consumes it: `physical` for mass and load, `contact` for what
-//! happens where two bodies touch, `fracture` for what a break leaves behind.
+//! happens where two bodies touch, `fracture` for what a break leaves behind,
+//! `appearance` for how the raymarcher shades it.
 //!
 //! Every property has a default, and the defaults are air's values, so adding a
 //! property touches only the rows that care about it.
 //!
-//! A new entry also needs a colour in `render/shaders/raymarch.comp`: a shader
-//! cannot read this table, and an index with no colour there renders magenta.
+//! `render/Scene.zig` flattens the `appearance` column into a buffer the shader
+//! reads, so a new entry needs no shader edit; one left at the default
+//! appearance renders black.
 //!
 //! Thread safety: none needed. Every declaration here is comptime data or a pure
 //! function of it.
@@ -27,6 +29,7 @@ const std = @import("std");
 pub const physical = @import("material/physical.zig");
 pub const contact = @import("material/contact.zig");
 pub const fracture = @import("material/fracture.zig");
+pub const appearance = @import("material/appearance.zig");
 
 pub const Material = struct {
     /// Display name. Not used for lookup.
@@ -34,6 +37,7 @@ pub const Material = struct {
     physical: physical.Physical = .{},
     contact: contact.Contact = .{},
     fracture: fracture.Fracture = .{},
+    appearance: appearance.Appearance = .{},
 };
 
 /// Empty space. Always index 0; `Chunk` and `Grid` treat it as "no voxel".
@@ -57,66 +61,77 @@ pub const table = [_]Material{
         .physical = .{ .density = 2400, .strength = 400 },
         .contact = .{ .friction = 0.7, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 4 },
+        .appearance = .{ .albedo = .{ 0.70, 0.69, 0.66 }, .roughness = 0.85, .grain = 0.10 },
     },
     .{
         .name = "wood",
         .physical = .{ .density = 500, .strength = 120 },
         .contact = .{ .friction = 0.45, .restitution = 0.15 },
         .fracture = .{ .min_fragment_voxels = 2 },
+        .appearance = .{ .albedo = .{ 0.52, 0.34, 0.19 }, .roughness = 0.60, .grain = 0.15 },
     },
     .{
         .name = "stone",
         .physical = .{ .density = 2700, .strength = 500 },
         .contact = .{ .friction = 0.6, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 6 },
+        .appearance = .{ .albedo = .{ 0.45, 0.45, 0.47 }, .roughness = 0.80, .grain = 0.13 },
     },
     .{
         .name = "brick",
         .physical = .{ .density = 1900, .strength = 250 },
         .contact = .{ .friction = 0.65, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 3 },
+        .appearance = .{ .albedo = .{ 0.55, 0.24, 0.18 }, .roughness = 0.80, .grain = 0.16 },
     },
     .{
         .name = "glass",
         .physical = .{ .density = 2500, .strength = 60 },
         .contact = .{ .friction = 0.4, .restitution = 0.3 },
         .fracture = .{ .min_fragment_voxels = 1 },
+        .appearance = .{ .albedo = .{ 0.78, 0.88, 0.90 }, .roughness = 0.06, .transmission = 0.92 },
     },
     .{
         .name = "steel",
         .physical = .{ .density = 7850, .strength = 2000 },
         .contact = .{ .friction = 0.5, .restitution = 0.4 },
         .fracture = .{ .min_fragment_voxels = 8 },
+        .appearance = .{ .albedo = .{ 0.60, 0.62, 0.66 }, .roughness = 0.28, .metalness = 1.0, .grain = 0.03 },
     },
     .{
         .name = "ice",
         .physical = .{ .density = 917, .strength = 40 },
         .contact = .{ .friction = 0.05, .restitution = 0.1 },
         .fracture = .{ .min_fragment_voxels = 2 },
+        .appearance = .{ .albedo = .{ 0.76, 0.88, 0.94 }, .roughness = 0.12, .transmission = 0.70, .grain = 0.04 },
     },
     .{
         .name = "dirt",
         .physical = .{ .density = 1500, .strength = 10 },
         .contact = .{ .friction = 0.8, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 1 },
+        .appearance = .{ .albedo = .{ 0.33, 0.25, 0.15 }, .roughness = 1.00, .grain = 0.22 },
     },
     .{
         .name = "plaster",
         .physical = .{ .density = 800, .strength = 20 },
         .contact = .{ .friction = 0.6, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 1 },
+        .appearance = .{ .albedo = .{ 0.88, 0.86, 0.82 }, .roughness = 0.90, .grain = 0.06 },
     },
     .{
         .name = "rubber",
         .physical = .{ .density = 1100, .strength = 80 },
         .contact = .{ .friction = 1.0, .restitution = 0.75 },
         .fracture = .{ .min_fragment_voxels = 2 },
+        .appearance = .{ .albedo = .{ 0.11, 0.11, 0.12 }, .roughness = 0.55, .grain = 0.05 },
     },
     .{
         .name = "asphalt",
         .physical = .{ .density = 2300, .strength = 200 },
         .contact = .{ .friction = 0.75, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 4 },
+        .appearance = .{ .albedo = .{ 0.20, 0.20, 0.22 }, .roughness = 0.90, .grain = 0.18 },
     },
 };
 

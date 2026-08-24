@@ -71,7 +71,7 @@ fn ratio(a: u64, b: u64) f64 {
 ///
 /// Overshooting is harmless; undershooting clips the bottom rows away, taking
 /// the controls with them.
-const rows = 30;
+const rows = 32;
 
 /// Widest line the panel expects to hold, in characters.
 ///
@@ -172,6 +172,8 @@ pub fn draw(
     }
     _ = ui.checkbox("SHADOWS", &settings.shadows);
     _ = ui.checkbox("GROUND PLANE", &settings.ground_plane);
+    _ = ui.checkbox("AMBIENT OCCLUSION", &settings.ambient_occlusion);
+    _ = ui.checkbox("REFLECTIONS", &settings.reflections);
     ui.endPanel();
 }
 
