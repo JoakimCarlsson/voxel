@@ -148,7 +148,7 @@ RTX 4070 Ti, 200 frames per scene. `gpu` is device time in the render passes;
 **Read the last row.** `pile` costs the same 2.5 ms per frame at both
 resolutions, because what dominates it is the solver, which does not care how
 many pixels there are. Rendering stopped being the bottleneck in every scene at
-once; see `docs/decisions.md` for the before-and-after against the CPU renderer.
+once.
 
 ## Open bottlenecks
 
@@ -159,8 +159,7 @@ In priority order, which the move to Vulkan reordered:
 2. **The solve inside one island.** Contact generation is threaded and the solve
    is threaded across islands, but `pile` reports `largest_island_fraction`
    0.998 -- a settled heap is one island -- so 92% of that frame is still one
-   thread. Graph colouring is the known answer and changes solver results; see
-   `docs/decisions.md`.
+   thread. Graph colouring is the known answer and changes solver results.
 3. **`pile`: `aabb_tests_per_ray` = 73.** Every ray tests every body; rays want
    a spatial index. Demoted, not fixed.
 4. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall.

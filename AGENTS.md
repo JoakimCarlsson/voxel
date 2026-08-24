@@ -146,7 +146,6 @@ Deeper background, loaded on demand:
 | `docs/physics.md` | collision model, contact generation, solver |
 | `docs/rendering.md` | Vulkan renderer, scene packing, resolutions, window, debug UI |
 | `docs/profiling.md` | how to diagnose performance, metric contract |
-| `docs/decisions.md` | what was tried, what was measured, what failed |
 | `docs/style.md` | code and documentation conventions |
 
 ## Conventions
@@ -191,19 +190,11 @@ a driver. `test "the dispatch tables compile"` takes their addresses to force
 it. Without that, a wrong entry-point signature passes `make test` and
 fails `make`, which has happened once.
 
-## Before you start
-
-Read `docs/decisions.md`. It records measurements and dead ends, including
-optimisations that did not work and why. Two performance theories have already
-been wrong; the file exists so they are not tried a third time.
-
 ## When you finish
 
 Update documentation in the same change as the code:
 
 - A new invariant a future agent could violate goes in this file.
-- A performance result, positive or negative, goes in `docs/decisions.md` with
-  its measurement.
 - A new counter or metric goes in `docs/profiling.md`.
 
 Do not restate anything a compiler, test or formatter already enforces, and do

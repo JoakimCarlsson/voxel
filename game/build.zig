@@ -12,7 +12,7 @@
 //! Options:
 //!
 //!   -Doptimize=  ReleaseFast by default. Declared by hand, not through
-//!                `standardOptimizeOption`; see `docs/decisions.md`.
+//!                `standardOptimizeOption`.
 //!   -Dprofile=   compile the fine-grained per-voxel counters into the demo
 //!   -Dglslc=     path to the shader compiler, forwarded to the engine
 //!

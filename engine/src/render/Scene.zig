@@ -94,7 +94,7 @@ comptime {
 /// Physics state is untouched; only the shader's copy moves.
 ///
 /// Left at zero the scene mirrors the solver exactly, which is what
-/// `tools/bench.zig` and the tests need. See `docs/decisions.md`.
+/// `tools/bench.zig` and the tests need.
 render_lag: f32 = 0,
 
 gpa: std.mem.Allocator,

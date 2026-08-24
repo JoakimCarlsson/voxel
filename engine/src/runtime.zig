@@ -45,8 +45,7 @@
 //! spent paused is not owed to the solver at all: the accumulator is zeroed.
 //!
 //! The scene is drawn `accumulator` seconds ahead of the last step, via
-//! `Scene.render_lag`, so a frame that ran no step still shows motion. See
-//! `docs/decisions.md`.
+//! `Scene.render_lag`, so a frame that ran no step still shows motion.
 //!
 //! Allocation: `World.init`, `Scene` and `Layer` allocate; the loop body does
 //! not, except through the game's own hooks.
@@ -72,7 +71,7 @@ const Key = window_mod.Key;
 
 /// Longest real interval one frame may contribute to the accumulator, in
 /// seconds. Anything above this is discarded, so a single long frame cannot
-/// become a burst of steps. See `docs/decisions.md`.
+/// become a burst of steps.
 pub const max_frame_time: f32 = 0.25;
 
 /// Fixed steps one frame may run. Worst-case frame cost is this times

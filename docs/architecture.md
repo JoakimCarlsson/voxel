@@ -49,8 +49,7 @@ drawUi(*Game, *canvas.Canvas) void               once per frame, window resoluti
 `run` is generic over the game type, so the hooks resolve at compile time and a
 missing one is a compile error.
 
-A game must not run its own accumulator; see `docs/decisions.md` for the
-timestep and why it belongs to the engine.
+A game must not run its own accumulator; the timestep belongs to the engine.
 
 ### Which side does a thing belong on
 
@@ -190,8 +189,7 @@ frame changes no result" test pins.
 
 Neither fans out unconditionally: a task has to be given enough work to pay for
 starting it, and below the thresholds in `contacts` and `solver` the phase runs
-on the calling thread. See `docs/decisions.md` for what that costs when it is
-skipped.
+on the calling thread.
 
 ## Collapse in detail
 
@@ -240,4 +238,4 @@ errors. `World.step` still returns an error union because collapse allocates.
   first and applying afterwards, which is a change to collapse rather than to
   the frame.
 - No parallel solve *within* an island. A pile in one heap is one island, which
-  is exactly the case that costs the most; see `docs/decisions.md`.
+  is exactly the case that costs the most.

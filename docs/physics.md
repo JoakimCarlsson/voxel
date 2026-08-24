@@ -119,8 +119,7 @@ frame across threads never changes that order: the contact list is concatenated
 in body-slot order and each island keeps its slice of it in list order.
 
 Solving *inside* one island in parallel would require graph colouring, which
-does change the order and therefore the numbers. It has not been done; see
-`docs/decisions.md`.
+does change the order and therefore the numbers. It has not been done.
 
 ## Known problems
 

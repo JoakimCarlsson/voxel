@@ -9,8 +9,7 @@ A doc comment states a **contract**. It tells a caller what to pass, in what
 units, what changes, what can fail and what it costs.
 
 It does not argue for the design, compare alternatives, or name who invented an
-algorithm. That belongs in `docs/decisions.md`, where it is written once instead
-of being restated beside every declaration that touches it.
+algorithm.
 
 Wrong — a rationale essay that leaves a caller no better off:
 
@@ -117,8 +116,7 @@ The reason did not disappear; it moved to where a caller reads it.
 
 Section-marker comments inside a long function (`// -- normal ---`) are the same
 smell with a different shape: the sections want to be functions. Where measuring
-says otherwise, say so — `solver.solveContacts` is one function on purpose, and
-`docs/decisions.md` records the number.
+says otherwise, say so — `solver.solveContacts` is one function on purpose.
 
 Comments that group declarations are not covered by any of this. A `// Physics.`
 label over a run of enum members, or `// -- widgets ---` between two methods, is

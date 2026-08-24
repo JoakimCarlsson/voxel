@@ -7,7 +7,7 @@
 //! Options:
 //!
 //!   -Doptimize=  ReleaseFast by default. Declared by hand, not through
-//!                `standardOptimizeOption`; see `docs/decisions.md`.
+//!                `standardOptimizeOption`.
 //!   -Dprofile=   compile the fine-grained per-voxel counters in, on both the
 //!                host and the device, where it sets the shader's `COUNTERS`
 //!                specialization constant. Off by default.
@@ -55,7 +55,7 @@ const Shaders = struct {
 };
 
 /// Compile the compute shaders to SPIR-V with `glslc`, the one external tool
-/// this project needs. See `docs/decisions.md` for why it is a dependency.
+/// this project needs.
 ///
 /// `override` is `-Dglslc=`, for a compiler somewhere none of the searches
 /// would look.

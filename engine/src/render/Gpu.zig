@@ -11,7 +11,7 @@
 //!
 //! The composite is blitted onto the swapchain image rather than written into
 //! it directly, so the shader always writes `R8G8B8A8_UNORM` whatever format the
-//! surface offers. See `docs/decisions.md`.
+//! surface offers.
 //!
 //! # Windowed and headless
 //!
@@ -26,7 +26,7 @@
 //! code here may assume no frame is in flight: descriptor sets are rewritten
 //! every frame without double buffering, a buffer may be reallocated the moment
 //! the scene outgrows it, and the pick and counter readbacks are valid without
-//! a per-frame ring. See `docs/decisions.md`.
+//! a per-frame ring.
 //!
 //! # Readbacks
 //!
