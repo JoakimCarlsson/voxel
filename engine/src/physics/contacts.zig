@@ -318,8 +318,8 @@ fn generateSlots(
                     .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
                     .anchor_b = b.rot.rotateInv(p.sub(b.pos)),
                     .separation = hit.separation,
-                    .friction = material.contactFriction(pair, hit.material),
-                    .restitution = material.contactRestitution(pair, hit.material),
+                    .friction = material.contact.friction(pair, hit.material),
+                    .restitution = material.contact.restitution(pair, hit.material),
                     .approach_velocity = a.velocityAt(p).sub(b.velocityAt(p)).dot(hit.normal),
                 });
             }
@@ -491,8 +491,8 @@ fn groundContacts(
             .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
             .anchor_b = p,
             .separation = -depth,
-            .friction = material.get(mat).friction,
-            .restitution = material.get(mat).restitution,
+            .friction = material.get(mat).contact.friction,
+            .restitution = material.get(mat).contact.restitution,
             .approach_velocity = a.velocityAt(p).y,
         });
     }
@@ -697,7 +697,7 @@ test "a ground contact carries the body's own coefficients" {
     try testing.expect(stats.generated > 0);
 
     const slice = f.contacts.slice();
-    const wood = material.get(material.wood);
+    const wood = material.get(material.wood).contact;
     for (0..f.contacts.len) |i| {
         const c = slice.get(i);
         try testing.expect(c.b.isNone());
@@ -726,8 +726,8 @@ test "a contact between two materials carries the combined pair" {
         const c = slice.get(i);
         if (c.b.isNone()) continue;
         pairs += 1;
-        try testing.expectEqual(material.contactFriction(material.concrete, material.wood), c.friction);
-        try testing.expectEqual(material.contactRestitution(material.concrete, material.wood), c.restitution);
+        try testing.expectEqual(material.contact.friction(material.concrete, material.wood), c.friction);
+        try testing.expectEqual(material.contact.restitution(material.concrete, material.wood), c.restitution);
     }
     try testing.expect(pairs > 0);
 }

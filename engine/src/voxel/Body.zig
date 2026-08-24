@@ -186,7 +186,7 @@ pub fn recomputeMass(self: *Body) void {
 
     var it = self.grid.solidIterator();
     while (it.next()) |item| {
-        const m = material.density(item.mat) * vol;
+        const m = material.physical.density(item.mat) * vol;
         if (m <= 0) continue;
         total += m;
         weighted = weighted.add(voxelCenter(item.coord).scale(m));
@@ -216,7 +216,7 @@ pub fn recomputeMass(self: *Body) void {
     var inertia: Mat3 = .zero;
     var it2 = self.grid.solidIterator();
     while (it2.next()) |item| {
-        const m = material.density(item.mat) * vol;
+        const m = material.physical.density(item.mat) * vol;
         if (m <= 0) continue;
         const r = voxelCenter(item.coord).sub(new_com);
         const rr = r.lenSq();
@@ -449,7 +449,7 @@ test "mass and centre of mass of a cube" {
     try makeCube(testing.allocator, &b, 4, material.concrete);
     b.recomputeMass();
 
-    const expected_mass = 64.0 * material.density(material.concrete) * config.voxelVolume();
+    const expected_mass = 64.0 * material.physical.density(material.concrete) * config.voxelVolume();
     try testing.expectApproxEqRel(expected_mass, b.mass, 1e-5);
 
     const c = 2.0 * config.voxel_size;

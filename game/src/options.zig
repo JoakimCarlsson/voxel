@@ -19,11 +19,10 @@ pub const Options = struct {
     vsync: bool = true,
 };
 
-/// Where the camera starts: standing inside the room, looking at the front
-/// wall.
+/// Where the camera starts: out on the path, facing the front of the house.
 pub const interactive_camera: v.view.Camera = .{
-    .pos = Vec3.init(3.0, 1.7, 11.0),
-    .yaw = 0,
+    .pos = Vec3.init(2.4, 1.7, -6.0),
+    .yaw = std.math.pi,
     .pitch = -0.05,
 };
 

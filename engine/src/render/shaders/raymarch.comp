@@ -396,14 +396,35 @@ bool traceAny(vec3 ro, vec3 rd, float max_t) {
 
 const vec3 SUN = normalize(vec3(0.45, 0.8, 0.35));
 
+// Indices into voxel/material.zig's table, which a shader cannot read.
 const uint MAT_CONCRETE = 1u;
 const uint MAT_WOOD = 2u;
+const uint MAT_STONE = 3u;
+const uint MAT_BRICK = 4u;
+const uint MAT_GLASS = 5u;
+const uint MAT_STEEL = 6u;
+const uint MAT_ICE = 7u;
+const uint MAT_DIRT = 8u;
+const uint MAT_PLASTER = 9u;
+const uint MAT_RUBBER = 10u;
+const uint MAT_ASPHALT = 11u;
 
 // Albedo for a material index. An index with no colour of its own gets a
 // magenta no material uses, so a bad index is unmistakable.
 vec3 materialColor(uint m) {
-    if (m == MAT_CONCRETE) return vec3(0.72, 0.71, 0.68);
-    if (m == MAT_WOOD) return vec3(0.55, 0.36, 0.20);
+    switch (m) {
+        case MAT_CONCRETE: return vec3(0.72, 0.71, 0.68);
+        case MAT_WOOD:     return vec3(0.55, 0.36, 0.20);
+        case MAT_STONE:    return vec3(0.47, 0.47, 0.49);
+        case MAT_BRICK:    return vec3(0.56, 0.25, 0.19);
+        case MAT_GLASS:    return vec3(0.62, 0.78, 0.82);
+        case MAT_STEEL:    return vec3(0.61, 0.63, 0.67);
+        case MAT_ICE:      return vec3(0.73, 0.86, 0.93);
+        case MAT_DIRT:     return vec3(0.35, 0.26, 0.16);
+        case MAT_PLASTER:  return vec3(0.90, 0.88, 0.84);
+        case MAT_RUBBER:   return vec3(0.13, 0.13, 0.14);
+        case MAT_ASPHALT:  return vec3(0.22, 0.22, 0.24);
+    }
     return vec3(0.8, 0.2, 0.8);
 }
 

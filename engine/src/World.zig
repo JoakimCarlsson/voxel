@@ -364,9 +364,9 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
 /// materials are only inspected when the component is small enough for the
 /// answer to matter, so a large fragment costs one comparison.
 fn dustThreshold(body: *const Body, comp: *const connectivity.Component) u32 {
-    if (comp.size() >= material.max_min_fragment_voxels) return material.max_min_fragment_voxels;
-    var least: u32 = material.max_min_fragment_voxels;
-    for (comp.voxels.items) |v| least = @min(least, material.minFragmentVoxels(body.grid.at(v)));
+    if (comp.size() >= material.fracture.max_dust_threshold) return material.fracture.max_dust_threshold;
+    var least: u32 = material.fracture.max_dust_threshold;
+    for (comp.voxels.items) |v| least = @min(least, material.fracture.dustThreshold(body.grid.at(v)));
     return least;
 }
 

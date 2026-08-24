@@ -41,7 +41,7 @@ cannot walk a hash map, so `Scene.update` flattens it:
 | `mats` | one material byte per voxel, four packed per `u32` |
 
 The dense chunk table is what replaces the hash lookup. A body spans a handful
-of chunks — the demo room is 2x1x2 — so indexing a small 3D array is cheaper
+of chunks — the demo house is nine — so indexing a small 3D array is cheaper
 than hashing and has no failure path; `Scene.no_chunk` marks an absent one.
 
 Transforms change every frame and voxels rarely do, so `Scene` keeps a
@@ -73,9 +73,10 @@ through it:
    boundary.
 
 Level 2 is the one that matters for a hollow building, and the reason is worth
-remembering: the room spans only 8 chunks, so its interior air is *inside*
+remembering: the house spans only nine chunks, so its interior air is *inside*
 occupied chunks and level 1 never fires. Implementing level 1 alone changed
-`dda_steps_per_ray` by nothing at all. Adding level 2 took it from 40.6 to 17.4.
+`dda_steps_per_ray` by nothing at all. Adding level 2 took it from 40.6 to 17.4,
+measured on the bare room the demo scene was before it became a house.
 
 `Chunk.mip` is conservative: a stale bit may claim a block is occupied when it is
 empty, costing some skipping, but must never claim empty where a voxel is solid,

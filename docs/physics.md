@@ -61,7 +61,7 @@ looks a material up: the substep loop runs `config.substeps` times plus a relax
 pass, and a lookup there would be paid over and over for an answer that cannot
 change within the frame.
 
-The rules, both in `voxel/material.zig`:
+The rules, both in `voxel/material/contact.zig`:
 
 - **friction**: the geometric mean, `sqrt(a * b)`. A slippery surface drags a
   grippy one towards it.

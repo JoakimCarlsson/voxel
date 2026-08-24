@@ -123,18 +123,19 @@ of one binary is noise; between builds it is real.
 | `room_cut` | one large fragment falling: collapse, contacts against static world |
 | `tower` | many fragments from repeated cuts: labelling, splits, budget |
 | `room_close` | camera against a wall: every pixel hits geometry and shadows |
-| `room_inside` | camera inside the room: grazing rays through hollow space |
+| `room_inside` | camera inside the house: grazing rays through hollow space |
 | `pile` | 72 blocks resting on each other: broadphase, contacts, sleeping |
 
 **Camera position matters enormously**, which is why there are three views of the
-same room. A benchmark camera far from the geometry will not reproduce what a
+same house. A benchmark camera far from the geometry will not reproduce what a
 player sees standing next to a wall — that mistake hid a 20 fps case behind a
 143 fps measurement.
 
 ## Current numbers
 
 RTX 4070 Ti, 200 frames per scene. `gpu` is device time in the render passes;
-`frame` is the whole frame, simulation included.
+`frame` is the whole frame, simulation included. Measured before the demo scene
+grew from a bare room into a house, so the four `room*` rows are now optimistic.
 
 | Scene | 1920x1080 gpu | 1920x1080 frame | 960x540 gpu | 960x540 frame |
 |---|---|---|---|---|
