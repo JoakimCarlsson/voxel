@@ -15,6 +15,9 @@ const material = @import("../voxel/material.zig");
 const Body = @import("../voxel/Body.zig");
 const World = @import("../World.zig");
 
+/// OBJ vertex indices start at 1, not 0.
+const first_vertex_index = 1;
+
 pub const Stats = struct {
     bodies: u32 = 0,
     quads: u32 = 0,
@@ -27,8 +30,8 @@ pub const Stats = struct {
     }
 };
 
-/// Mesh every body in the world and serialize it as OBJ into `out`.
-/// Serialize the world as OBJ into `out`, appending to whatever is there.
+/// Mesh every body in the world and serialize it as OBJ into `out`, appending
+/// to whatever is there.
 ///
 /// Returns counts including the quad and face totals, whose ratio is the greedy
 /// mesher's merge factor.
@@ -41,7 +44,7 @@ pub fn writeWorld(gpa: std.mem.Allocator, world: *World, out: *std.ArrayList(u8)
 
     try out.appendSlice(gpa, "# voxel-destruction greedy mesh export\n");
 
-    var index: u32 = 1; // OBJ vertex indices are 1-based.
+    var index: u32 = first_vertex_index;
     var it = world.bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;

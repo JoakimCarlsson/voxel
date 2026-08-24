@@ -26,6 +26,10 @@ pub const room_d = 60;
 /// unanchored and it collapses on the first step.
 pub const wall = 2;
 
+/// Radius of each `severFrontWall` carve, in metres: just over two voxels at
+/// `config.voxel_size`.
+pub const cut_radius = 0.22;
+
 /// Height at which `severFrontWall` cuts, in voxels. Must be above `wall` and
 /// below `room_h`, or the sweep cuts through the floor or misses entirely.
 pub const cut_y = 22;
@@ -74,13 +78,12 @@ pub const Sweep = struct {
 /// step: the caller decides when the collapse runs. Never allocates.
 pub fn severFrontWall(world: *v.World, id: v.Body.Id) Sweep {
     var out: Sweep = .{};
-    const radius = 0.22; // just over two voxels
 
     var x: i32 = wall;
     while (x <= room_w - wall - 1) : (x += 3) {
         const body = world.get(id) orelse break;
         const c = body.voxelCenterWorld(IVec3.init(x, cut_y, wall / 2));
-        out.removed += world.carveSphere(c, radius);
+        out.removed += world.carveSphere(c, cut_radius);
         out.shots += 1;
     }
 
@@ -89,7 +92,7 @@ pub fn severFrontWall(world: *v.World, id: v.Body.Id) Sweep {
         while (y <= room_h - 1) : (y += 3) {
             const body = world.get(id) orelse break;
             const c = body.voxelCenterWorld(IVec3.init(edge_x, y, wall / 2));
-            out.removed += world.carveSphere(c, radius);
+            out.removed += world.carveSphere(c, cut_radius);
             out.shots += 1;
         }
     }

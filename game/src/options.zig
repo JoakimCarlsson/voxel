@@ -29,7 +29,7 @@ pub const interactive_camera: v.view.Camera = .{
 
 /// Parse the command line, falling back to `Options` defaults.
 ///
-/// Unrecognised arguments are ignored. `--ui-scale` consumes the next argument;
+/// Skips argv[0]. Unrecognised arguments are ignored. `--ui-scale` consumes the next argument;
 /// if it is missing or not a number the parse fails rather than silently taking
 /// a default.
 ///
@@ -39,7 +39,7 @@ pub fn parse(gpa: std.mem.Allocator, args: std.process.Args) !Options {
     var opts: Options = .{};
     var it = try args.iterateAllocator(gpa);
     defer it.deinit();
-    _ = it.next(); // argv[0]
+    _ = it.next();
 
     var pending: enum { none, ui_scale } = .none;
     while (it.next()) |arg| {

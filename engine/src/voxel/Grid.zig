@@ -268,7 +268,7 @@ pub const SolidIterator = struct {
         while (true) {
             if (it.bits != 0) {
                 const x: u32 = @ctz(it.bits);
-                it.bits &= it.bits - 1; // clear lowest set bit
+                it.bits = clearLowestSetBit(it.bits);
                 const y = it.row & (Chunk.dim - 1);
                 const z = it.row >> Chunk.dim_shift;
                 const local = IVec3.init(@intCast(x), @intCast(y), @intCast(z));
@@ -294,6 +294,11 @@ pub const SolidIterator = struct {
 };
 
 /// An iterator over every solid voxel. See `SolidIterator` for invalidation.
+/// `bits` with its lowest set bit cleared, or 0 when `bits` is 0.
+fn clearLowestSetBit(bits: Chunk.Row) Chunk.Row {
+    return bits & (bits -% 1);
+}
+
 pub fn solidIterator(self: *const Grid) SolidIterator {
     return .{ .grid = self, .map_it = self.chunks.iterator() };
 }

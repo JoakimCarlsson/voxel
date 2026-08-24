@@ -11,6 +11,15 @@ const std = @import("std");
 
 const signature = [8]u8{ 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
 
+/// The trailing five IHDR fields, in the order the header stores them: bits per
+/// channel, colour type 2 (truecolour RGB), compression method 0 (deflate),
+/// filter method 0 (adaptive), interlace method 0 (none).
+const ihdr_bit_depth = 8;
+const ihdr_colour_type_rgb = 2;
+const ihdr_compression_deflate = 0;
+const ihdr_filter_adaptive = 0;
+const ihdr_interlace_none = 0;
+
 /// Append a big-endian u32, the byte order PNG uses for lengths and CRCs.
 fn beU32(out: *std.ArrayList(u8), gpa: std.mem.Allocator, value: u32) !void {
     try out.appendSlice(gpa, &@as([4]u8, @bitCast(std.mem.nativeToBig(u32, value))));
@@ -47,13 +56,13 @@ fn zlibStored(gpa: std.mem.Allocator, raw: []const u8) !std.ArrayList(u8) {
     while (true) {
         const remaining = raw.len - offset;
         const len: u16 = @intCast(@min(remaining, max_block));
-        const final: u8 = if (remaining <= max_block) 1 else 0;
-        try out.append(gpa, final); // BFINAL, BTYPE = 00 (stored)
+        const is_final = remaining <= max_block;
+        try out.append(gpa, @intFromBool(is_final));
         try out.appendSlice(gpa, &@as([2]u8, @bitCast(std.mem.nativeToLittle(u16, len))));
         try out.appendSlice(gpa, &@as([2]u8, @bitCast(std.mem.nativeToLittle(u16, ~len))));
         try out.appendSlice(gpa, raw[offset .. offset + len]);
         offset += len;
-        if (final == 1) break;
+        if (is_final) break;
     }
 
     try beU32(&out, gpa, std.hash.Adler32.hash(raw));
@@ -102,11 +111,11 @@ pub fn encode(
     var ihdr: [13]u8 = undefined;
     std.mem.writeInt(u32, ihdr[0..4], width, .big);
     std.mem.writeInt(u32, ihdr[4..8], height, .big);
-    ihdr[8] = 8; // bit depth
-    ihdr[9] = 2; // colour type: truecolour RGB
-    ihdr[10] = 0; // deflate
-    ihdr[11] = 0; // adaptive filtering
-    ihdr[12] = 0; // no interlace
+    ihdr[8] = ihdr_bit_depth;
+    ihdr[9] = ihdr_colour_type_rgb;
+    ihdr[10] = ihdr_compression_deflate;
+    ihdr[11] = ihdr_filter_adaptive;
+    ihdr[12] = ihdr_interlace_none;
     try chunk(&out, gpa, "IHDR", &ihdr);
     try chunk(&out, gpa, "IDAT", idat.items);
     try chunk(&out, gpa, "IEND", "");

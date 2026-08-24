@@ -150,7 +150,7 @@ pub const Ui = struct {
         self.seq += 1;
         var h = std.hash.Wyhash.init(self.seq);
         h.update(name);
-        return h.final() | 1; // never 0, which means "nothing"
+        return h.final() | 1;
     }
 
     /// Format into the shared scratch buffer.
@@ -692,11 +692,11 @@ test "plot handles empty, single and full sample sets" {
     var hist: History(8) = .{};
     h.frame(200, 100, .{});
     h.ui.beginPanel("P", .init(0, 0, 200, 100));
-    h.ui.plot("MS", hist.slice(), 16.7, 20); // empty
+    h.ui.plot("MS", hist.slice(), 16.7, 20);
     hist.push(4);
-    h.ui.plot("MS", hist.slice(), 16.7, 20); // single
+    h.ui.plot("MS", hist.slice(), 16.7, 20);
     for (0..20) |i| hist.push(@floatFromInt(i));
-    h.ui.plot("MS", hist.slice(), 16.7, 20); // wrapped
+    h.ui.plot("MS", hist.slice(), 16.7, 20);
     h.ui.endPanel();
 }
 
@@ -711,7 +711,7 @@ test "history keeps chronological order and wraps" {
 
     hist.push(3);
     hist.push(4);
-    hist.push(5); // evicts 1
+    hist.push(5);
     try testing.expectEqualSlices(f32, &.{ 2, 3, 4, 5 }, hist.slice());
     try testing.expectEqual(@as(f32, 5), hist.latest());
     try testing.expectEqual(@as(f32, 3.5), hist.mean());

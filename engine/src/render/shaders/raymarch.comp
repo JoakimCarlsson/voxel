@@ -296,6 +296,14 @@ vec3 faceNormal(int axis, ivec3 step_dir) {
     return n;
 }
 
+// Axis the ray crosses on entry, which is where the surface normal comes from.
+// A ray that starts inside the box has no entry face and falls back to the
+// dominant direction component; that only happens with the camera buried in
+// geometry, where the normal is cosmetic.
+int entryAxis(Span span, vec3 d) {
+    return span.t0 >= 0.0 ? span.axis : dominantAxis(d);
+}
+
 Hit traceBody(int index, vec3 ro, vec3 rd, float max_t) {
     Hit result = noHit();
     Body b = bodies[index];
@@ -321,10 +329,7 @@ Hit traceBody(int index, vec3 ro, vec3 rd, float max_t) {
         d.y > 0.0 ? 1 : (d.y < 0.0 ? -1 : 0),
         d.z > 0.0 ? 1 : (d.z < 0.0 ? -1 : 0));
 
-    // A ray that starts inside the box has no entry face, so its normal falls
-    // back to the dominant direction component. That only happens with the
-    // camera buried in geometry, where the normal is cosmetic.
-    int entry_axis = span.t0 >= 0.0 ? span.axis : dominantAxis(d);
+    int entry_axis = entryAxis(span, d);
     Dda dda = seed(o, d, step_dir, abs(inv_d), t_enter, entry_axis);
 
     ivec3 cached_coord = ivec3(0x7fffffff);
@@ -391,10 +396,15 @@ bool traceAny(vec3 ro, vec3 rd, float max_t) {
 
 const vec3 SUN = normalize(vec3(0.45, 0.8, 0.35));
 
+const uint MAT_CONCRETE = 1u;
+const uint MAT_WOOD = 2u;
+
+// Albedo for a material index. An index with no colour of its own gets a
+// magenta no material uses, so a bad index is unmistakable.
 vec3 materialColor(uint m) {
-    if (m == 1u) return vec3(0.72, 0.71, 0.68); // concrete
-    if (m == 2u) return vec3(0.55, 0.36, 0.20); // wood
-    return vec3(0.8, 0.2, 0.8);                 // unmistakable, so a bad index shows
+    if (m == MAT_CONCRETE) return vec3(0.72, 0.71, 0.68);
+    if (m == MAT_WOOD) return vec3(0.55, 0.36, 0.20);
+    return vec3(0.8, 0.2, 0.8);
 }
 
 vec3 sky(vec3 rd) {

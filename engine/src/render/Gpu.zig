@@ -722,8 +722,14 @@ fn supportsBlitDst(self: *Gpu, format: vk.Format) bool {
     return props.optimal_tiling_features & vk.FormatFeatureFlags.blit_dst != 0;
 }
 
+/// Pick a present mode for the swapchain: `fifo_khr` when vsync is on, which
+/// every implementation is required to support, otherwise `mailbox_khr`, then
+/// `immediate_khr`, then `fifo_khr` again.
+///
+/// Errors: any failure querying the surface's present modes, plus
+/// `error.OutOfMemory`.
 fn choosePresentMode(self: *Gpu) Error!vk.PresentModeKHR {
-    if (self.vsync) return .fifo_khr; // always supported
+    if (self.vsync) return .fifo_khr;
 
     var n: u32 = 0;
     const q = self.ifns.getPhysicalDeviceSurfacePresentModesKHR.?;

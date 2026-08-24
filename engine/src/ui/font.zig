@@ -128,7 +128,7 @@ const table = blk: {
 /// uppercase, and anything non-ASCII maps to the fallback box.
 fn fold(ch: u8) u8 {
     if (ch >= 'a' and ch <= 'z') return ch - 'a' + 'A';
-    if (ch >= 128) return 0x7f; // non-ASCII shows the fallback box
+    if (ch >= 128) return 0x7f;
     return ch;
 }
 
