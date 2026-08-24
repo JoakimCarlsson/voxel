@@ -79,6 +79,12 @@ const scenes = [_]Scene{
         .cam = .{ .pos = Vec3.init(3.0, 1.5, 3.0), .yaw = 0.6, .pitch = -0.05 },
     },
     .{
+        .name = "mixed",
+        .stresses = "concrete beside wood: per-material friction, restitution and dust threshold",
+        .setup = setupMixed,
+        .cam = .{ .pos = Vec3.init(3.2, 2.6, 6.0), .yaw = -0.15, .pitch = -0.30 },
+    },
+    .{
         .name = "pile",
         .stresses = "debris resting on debris: broadphase, contact count, sleeping",
         .setup = setupPile,
@@ -159,6 +165,56 @@ fn setupPile(world: *v.World) !void {
                 );
                 body.dirty = false;
             }
+        }
+    }
+}
+
+/// Two equal stacks dropped from the same height onto a static concrete floor,
+/// concrete on the left and wood on the right.
+///
+/// The only difference between the stacks is the material, so a counter that
+/// separates them is per-material behaviour and nothing else.
+fn setupMixed(world: *v.World) !void {
+    const floor = try world.addBody(.static);
+    {
+        const body = world.get(floor).?;
+        body.anchor_below = 1;
+        _ = try v.edit.fillBox(world.gpa, body, IVec3.init(-20, 0, -20), IVec3.init(60, 1, 60), v.material.concrete);
+        try body.refresh(world.gpa);
+        body.dirty = false;
+    }
+
+    try dropStack(world, v.material.concrete, 0.6);
+    try dropStack(world, v.material.wood, 2.4);
+}
+
+/// Six blocks of one material in two layers, above the floor at `x`.
+///
+/// Given a sideways velocity so the stack slides as well as falls: friction is
+/// what separates the two materials once they land, and a stack dropped
+/// straight down would only show restitution.
+fn dropStack(world: *v.World, mat: u8, x: f32) !void {
+    var layer: i32 = 0;
+    while (layer < 2) : (layer += 1) {
+        var j: i32 = 0;
+        while (j < 3) : (j += 1) {
+            const id = try world.addBody(.dynamic);
+            const body = world.get(id).?;
+            _ = try v.edit.fillBox(
+                world.gpa,
+                body,
+                IVec3.init(0, 0, 0),
+                IVec3.init(2, 2, 2),
+                mat,
+            );
+            try body.refresh(world.gpa);
+            body.pos = Vec3.init(
+                x,
+                @as(f32, @floatFromInt(layer)) * 0.5 + 1.2,
+                @as(f32, @floatFromInt(j)) * 0.45 + 1.0,
+            );
+            body.vel = Vec3.init(1.5, 0, 0);
+            body.dirty = false;
         }
     }
 }

@@ -316,7 +316,7 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
     for (labeling.components.items, 0..) |*comp, i| {
         if (i == keep) continue;
 
-        if (comp.size() < config.min_fragment_voxels) {
+        if (comp.size() < dustThreshold(body, comp)) {
             for (comp.voxels.items) |v| _ = body.grid.clear(v);
             stats.dust_voxels += comp.size();
             body.dirty = true;
@@ -355,6 +355,19 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
     if (self.bodies.get(id)) |b| {
         if (b.grid.isEmpty()) self.removeBody(id);
     }
+}
+
+/// Voxel count below which `comp` is dust rather than a fragment.
+///
+/// A component may mix materials, and the threshold is the smallest of those
+/// present, so a component holding any wood survives at wood's threshold. The
+/// materials are only inspected when the component is small enough for the
+/// answer to matter, so a large fragment costs one comparison.
+fn dustThreshold(body: *const Body, comp: *const connectivity.Component) u32 {
+    if (comp.size() >= material.max_min_fragment_voxels) return material.max_min_fragment_voxels;
+    var least: u32 = material.max_min_fragment_voxels;
+    for (comp.voxels.items) |v| least = @min(least, material.minFragmentVoxels(body.grid.at(v)));
+    return least;
 }
 
 /// Index of the component with the most voxels. Asserts there is at least one.
@@ -555,6 +568,28 @@ test "tiny fragments become dust instead of bodies" {
     try testing.expectEqual(@as(u32, 0), stats.fragments_created);
     try testing.expect(!w.get(id).?.grid.isSolid(IVec3.init(20, 20, 20)));
     try testing.expect(w.get(id).?.grid.isSolid(IVec3.init(0, 0, 0)));
+}
+
+test "a material with a lower dust threshold survives where concrete does not" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const id = try w.addBody(.static);
+    {
+        const body = w.get(id).?;
+        body.anchor_below = 0;
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(0, 0, 0), IVec3.init(5, 5, 5), material.concrete);
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(20, 20, 20), IVec3.init(21, 20, 20), material.concrete);
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(30, 30, 30), IVec3.init(31, 30, 30), material.wood);
+        try body.refresh(w.gpa);
+        body.dirty = true;
+    }
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 2), stats.dust_voxels);
+    try testing.expectEqual(@as(u32, 1), stats.fragments_created);
+    try testing.expect(!w.get(id).?.grid.isSolid(IVec3.init(20, 20, 20)));
+    try testing.expect(!w.get(id).?.grid.isSolid(IVec3.init(30, 30, 30)));
 }
 
 test "a body carved to nothing is removed" {

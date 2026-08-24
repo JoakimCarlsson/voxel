@@ -162,7 +162,8 @@ is skipped rather than following a dangling pointer.
 
 1. **Collapse.** Snapshot the dirty bodies, then relabel each one. Components
    still touching an anchor stay; others become new dynamic bodies, are deleted
-   as dust below `config.min_fragment_voxels`, or are refused for budget. The
+   as dust below their material's `min_fragment_voxels`, or are refused for
+   budget. The
    snapshot is taken first so a fragment born this frame is not relabelled until
    the next.
 2. **Refresh.** Rebuild derived data for dirty bodies.

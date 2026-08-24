@@ -32,6 +32,15 @@
 //! `a`. Negative separation means penetrating. The ground plane at y = 0 is not
 //! a body; contacts against it use `ground` as the second body.
 //!
+//! # Materials
+//!
+//! A contact touches one material on each side, and carries the combined
+//! coefficients rather than the two indices: friction is the geometric mean and
+//! restitution the larger of the two, both resolved once here by
+//! `voxel/material.zig` so the solver's per-substep loop only reads a float.
+//! The ground plane has no material, so a ground contact carries the body's own
+//! coefficients unchanged.
+//!
 //! Thread safety: `generate` is single-threaded. `generateParallel` reads the
 //! bodies and the warm-start cache from several threads, and each task writes
 //! only its own part.
@@ -40,6 +49,7 @@ const config = @import("../config.zig");
 const math = @import("../math.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
+const material = @import("../voxel/material.zig");
 
 const Vec3 = math.Vec3;
 const IVec3 = math.IVec3;
@@ -70,6 +80,14 @@ pub const Contact = struct {
     anchor_b: Vec3,
     /// Separation at generation time. Negative means penetrating.
     separation: f32,
+    /// Coulomb friction coefficient for this contact's material pair.
+    friction: f32,
+    /// Coefficient of restitution for this contact's material pair.
+    restitution: f32,
+    /// Relative normal velocity at generation time, in m/s. Negative means the
+    /// bodies are approaching. Sampled before this frame's gravity is
+    /// integrated, which is the speed the restitution pass rebounds from.
+    approach_velocity: f32,
     /// Accumulated impulses, kept across substeps within a frame.
     normal_impulse: f32 = 0,
     tangent_impulse: [2]f32 = .{ 0, 0 },
@@ -168,15 +186,16 @@ pub const Cache = struct {
 ///   other: body to test against
 ///   point: world-space point, normally a surface voxel centre
 ///
-/// Returns the world-space push direction and the signed separation in metres:
-/// negative when penetrating, positive when within a voxel of the surface. Null
-/// when the point is neither inside nor adjacent to a solid voxel, and also when
-/// it is inside a voxel with no exposed face, since there is no direction to
-/// push such a point.
+/// Returns the world-space push direction, the signed separation in metres --
+/// negative when penetrating, positive when within a voxel of the surface --
+/// and the material index of the solid voxel the separation was measured
+/// against. Null when the point is neither inside nor adjacent to a solid
+/// voxel, and also when it is inside a voxel with no exposed face, since there
+/// is no direction to push such a point.
 ///
 /// Only faces exposed to air are considered, so a point inside a wall is pushed
 /// out the way it came rather than deeper in.
-fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f32 } {
+fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f32, material: u8 } {
     const local = other.worldToLocal(point).scale(1.0 / config.voxel_size);
     const v = local.floorToI();
     const frac = Vec3.init(
@@ -200,6 +219,7 @@ fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f3
         return .{
             .normal = other.rot.rotate(Body.neighbours[i].toVec3()),
             .separation = -(best * config.voxel_size + half),
+            .material = other.grid.at(v),
         };
     }
 
@@ -216,6 +236,7 @@ fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f3
     return .{
         .normal = other.rot.rotate(Body.neighbours[i].toVec3().neg()),
         .separation = best * config.voxel_size - half,
+        .material = other.grid.at(v.add(Body.neighbours[i])),
     };
 }
 
@@ -287,6 +308,7 @@ fn generateSlots(
 
                 const hit = probe(b, p) orelse continue;
                 if (hit.separation >= speculative_margin) continue;
+                const pair = a.grid.at(v);
                 try push(out, gpa, cache, stats, limit, .{
                     .a = a_id,
                     .b = other_entry.id,
@@ -296,6 +318,9 @@ fn generateSlots(
                     .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
                     .anchor_b = b.rot.rotateInv(p.sub(b.pos)),
                     .separation = hit.separation,
+                    .friction = material.contactFriction(pair, hit.material),
+                    .restitution = material.contactRestitution(pair, hit.material),
+                    .approach_velocity = a.velocityAt(p).sub(b.velocityAt(p)).dot(hit.normal),
                 });
             }
         }
@@ -439,6 +464,9 @@ fn appendPart(out: *List, gpa: std.mem.Allocator, stats: *Stats, part: *const Li
 
 /// Append `a`'s contacts against the ground plane at y = 0.
 ///
+/// The plane has no material, so each contact carries the coefficients of the
+/// surface voxel of `a` that produced it, uncombined.
+///
 /// Errors: `error.OutOfMemory` only when `out` needs to grow.
 fn groundContacts(
     out: *List,
@@ -453,6 +481,7 @@ fn groundContacts(
         const p = a.voxelCenterWorld(v);
         const depth = half - p.y;
         if (depth <= -speculative_margin) continue;
+        const mat = a.grid.at(v);
         try push(out, gpa, cache, stats, limit, .{
             .a = id,
             .b = ground,
@@ -462,6 +491,9 @@ fn groundContacts(
             .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
             .anchor_b = p,
             .separation = -depth,
+            .friction = material.get(mat).friction,
+            .restitution = material.get(mat).restitution,
+            .approach_velocity = a.velocityAt(p).y,
         });
     }
 }
@@ -484,7 +516,6 @@ fn push(out: *List, gpa: std.mem.Allocator, cache: *const Cache, stats: *Stats, 
 const testing = std.testing;
 const Chunk = @import("../voxel/Chunk.zig");
 const edit = @import("../voxel/edit.zig");
-const material = @import("../voxel/material.zig");
 
 const Fixture = struct {
     pool: Chunk.Pool = .empty,
@@ -502,8 +533,12 @@ const Fixture = struct {
     }
 
     fn addBox(self: *Fixture, gpa: std.mem.Allocator, kind: Body.Kind, lo: IVec3, hi: IVec3) !Body.Id {
+        return self.addBoxOf(gpa, kind, lo, hi, material.concrete);
+    }
+
+    fn addBoxOf(self: *Fixture, gpa: std.mem.Allocator, kind: Body.Kind, lo: IVec3, hi: IVec3, mat: u8) !Body.Id {
         var body = Body.init(&self.pool, kind);
-        _ = try edit.fillBox(gpa, &body, lo, hi, material.concrete);
+        _ = try edit.fillBox(gpa, &body, lo, hi, mat);
         try body.refresh(gpa);
         return try self.bodies.add(gpa, body);
     }
@@ -627,6 +662,9 @@ test "contact budget drops rather than failing" {
             .anchor_a = .zero,
             .anchor_b = .zero,
             .separation = -0.01,
+            .friction = 0,
+            .restitution = 0,
+            .approach_velocity = 0,
         });
     }
     try push(&f.contacts, gpa, &f.cache, &stats, config.budget.contacts, .{
@@ -638,8 +676,58 @@ test "contact budget drops rather than failing" {
         .anchor_a = .zero,
         .anchor_b = .zero,
         .separation = -0.01,
+        .friction = 0,
+        .restitution = 0,
+        .approach_velocity = 0,
     });
     try testing.expectEqual(@as(u32, 1), stats.dropped);
     try testing.expectEqual(@as(u32, 0), stats.generated);
     try testing.expectEqual(cap, f.contacts.len);
+}
+
+test "a ground contact carries the body's own coefficients" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    const id = try f.addBoxOf(gpa, .dynamic, IVec3.zero, IVec3.init(1, 1, 1), material.wood);
+    f.bodies.get(id).?.pos.y -= config.voxel_size;
+
+    const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
+    try testing.expect(stats.generated > 0);
+
+    const slice = f.contacts.slice();
+    const wood = material.get(material.wood);
+    for (0..f.contacts.len) |i| {
+        const c = slice.get(i);
+        try testing.expect(c.b.isNone());
+        try testing.expectEqual(wood.friction, c.friction);
+        try testing.expectEqual(wood.restitution, c.restitution);
+    }
+}
+
+test "a contact between two materials carries the combined pair" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    const floor = try f.addBoxOf(gpa, .static, IVec3.init(-2, -2, -2), IVec3.init(4, -1, 4), material.wood);
+    f.bodies.get(floor).?.pos.y += 1.0;
+
+    const box = try f.addBoxOf(gpa, .dynamic, IVec3.zero, IVec3.init(1, 1, 1), material.concrete);
+    f.bodies.get(box).?.pos = Vec3.init(0.1, 1.0 - config.voxel_size * 1.5, 0.1);
+
+    const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
+    try testing.expect(stats.generated > 0);
+
+    const slice = f.contacts.slice();
+    var pairs: u32 = 0;
+    for (0..f.contacts.len) |i| {
+        const c = slice.get(i);
+        if (c.b.isNone()) continue;
+        pairs += 1;
+        try testing.expectEqual(material.contactFriction(material.concrete, material.wood), c.friction);
+        try testing.expectEqual(material.contactRestitution(material.concrete, material.wood), c.restitution);
+    }
+    try testing.expect(pairs > 0);
 }

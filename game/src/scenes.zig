@@ -13,7 +13,10 @@
 const std = @import("std");
 const v = @import("voxel");
 
+const config = v.config;
+
 const IVec3 = v.math.IVec3;
+const Vec3 = v.math.Vec3;
 
 /// Extent of the room along X, in voxels, walls included.
 pub const room_w = 60;
@@ -58,6 +61,50 @@ pub fn room(world: *v.World) !v.Body.Id {
     try body.refresh(gpa);
     body.dirty = false;
     return id;
+}
+
+/// Edge length of one crate, in voxels.
+pub const crate_side = 4;
+
+/// Stack wooden crates against the back wall of a room built by `room`.
+///
+/// One dynamic body per crate, resting on the floor slab in a 3 x 2 wall two
+/// crates deep, so shooting them shows what wood does that concrete does not:
+/// a lower friction slides further, a non-zero restitution bounces, and a
+/// smaller dust threshold leaves finer debris. Each body is refreshed and
+/// clean. Adds nothing to the room body, so `room`'s geometry is unchanged.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn crates(world: *v.World) !void {
+    const gpa = world.gpa;
+    const size = config.voxel_size * @as(f32, @floatFromInt(crate_side));
+    const base = config.voxel_size * @as(f32, @floatFromInt(wall));
+
+    var col: i32 = 0;
+    while (col < 3) : (col += 1) {
+        var row: i32 = 0;
+        while (row < 2) : (row += 1) {
+            var depth: i32 = 0;
+            while (depth < 2) : (depth += 1) {
+                const id = try world.addBody(.dynamic);
+                const body = world.get(id).?;
+                _ = try v.edit.fillBox(
+                    gpa,
+                    body,
+                    IVec3.zero,
+                    IVec3.init(crate_side - 1, crate_side - 1, crate_side - 1),
+                    v.material.wood,
+                );
+                try body.refresh(gpa);
+                body.pos = Vec3.init(
+                    1.4 + @as(f32, @floatFromInt(col)) * size,
+                    base + size * (@as(f32, @floatFromInt(row)) + 0.5),
+                    0.6 + @as(f32, @floatFromInt(depth)) * size,
+                );
+                body.dirty = false;
+            }
+        }
+    }
 }
 
 /// What one sever sweep did.
@@ -130,3 +177,29 @@ test "severing the front wall drops exactly one fragment" {
     try testing.expectEqual(@as(u32, 1), stats.splits);
     try testing.expectEqual(@as(u32, 1), stats.fragments_created);
 }
+
+test "the crates settle on the floor without leaving the room" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    _ = try room(&w);
+    try crates(&w);
+    const count = w.bodies.count();
+    try testing.expectEqual(@as(u32, 13), count);
+
+    var last: v.World.Stats = undefined;
+    for (0..400) |_| last = try w.step();
+    try testing.expectEqual(@as(u32, 0), last.awake);
+
+    const inside_x = config.voxel_size * @as(f32, @floatFromInt(room_w - wall));
+    const inside_z = config.voxel_size * @as(f32, @floatFromInt(room_d - wall));
+    var it = w.bodies.iterator();
+    while (it.next()) |e| {
+        if (e.ptr.kind != .dynamic) continue;
+        const box = e.ptr.worldAabb().?;
+        try testing.expect(box.min.y > 0);
+        try testing.expect(box.min.x > 0 and box.max.x < inside_x);
+        try testing.expect(box.min.z > 0 and box.max.z < inside_z);
+    }
+}
+

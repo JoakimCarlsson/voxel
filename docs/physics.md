@@ -53,6 +53,36 @@ as one-sided against infinite mass.
 Broadphase is an AABB sweep over all pairs: `O(bodies^2)`. See
 `docs/profiling.md`.
 
+## Materials at a contact
+
+A contact touches two materials, and `contacts.generate` resolves the pair once,
+at generation time, storing the two coefficients on the contact. The solver never
+looks a material up: the substep loop runs `config.substeps` times plus a relax
+pass, and a lookup there would be paid over and over for an answer that cannot
+change within the frame.
+
+The rules, both in `voxel/material.zig`:
+
+- **friction**: the geometric mean, `sqrt(a * b)`. A slippery surface drags a
+  grippy one towards it.
+- **restitution**: the larger of the two. The bouncier surface wins.
+
+The ground plane at y = 0 is not a body and has no material, so a ground contact
+carries the coefficients of the body's own surface voxel, uncombined.
+
+The values are chosen to be visibly different rather than subtly so, because the
+point of the two materials is to be told apart in the window: concrete
+`friction 0.7`, `restitution 0.0`, `min_fragment_voxels 4`; wood `friction 0.45`,
+`restitution 0.15`, `min_fragment_voxels 2`. Concrete's friction was 0.6 as a
+global, so raising it moved every concrete scene: on `pile`, `contacts_per_frame`
+fell from 847.9 to 748.5 and `awake_fraction` rose from 0.836 to 0.841, with
+`warm_start_hit_rate` up from 0.302 to 0.321 -- the contact cache keys are
+unchanged, so warm starting was not disturbed.
+
+Adding a material or changing a coefficient changes simulation results, the same
+way a `config` constant does. Material indices are persistent data: entries may
+be appended, never reordered.
+
 ## Warm starting
 
 `contacts.Cache` keys accumulated impulses on `(body a, body b, voxel of a)`.
@@ -76,6 +106,20 @@ One frame of `dt` is divided into `config.substeps`. Each substep:
 After the substeps, one **relax pass** re-solves with the positional bias
 disabled, so the separation velocity the bias injected does not survive into the
 next frame as bounce or creep.
+
+Then one **restitution pass**, `solver.applyRestitution`, over the same contacts
+in the same order. A contact rebounds only when its materials give it a non-zero
+restitution, it was closing at more than `config.restitution_threshold` when the
+frame's contacts were generated, and it carried load during the solve. The
+approach speed is sampled at generation time, before the frame's gravity is
+integrated, which is the speed the bounce is measured against; sampling it after
+the solve would measure the speed the solver has already removed. The rebound
+accumulates into the contact's normal impulse under the same non-negative clamp,
+so it can push but never pull.
+
+The threshold is what keeps a resting stack of a bouncy material from bouncing on
+its own numerical noise. Lowering it to make a scene livelier trades settling for
+jitter, and loosening the sleep thresholds to compensate is the wrong fix.
 
 Then sleep bookkeeping: a body must stay under `config.sleep_linear` and
 `config.sleep_angular` for `config.sleep_time` continuously.
