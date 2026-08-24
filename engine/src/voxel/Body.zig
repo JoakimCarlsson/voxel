@@ -271,6 +271,14 @@ pub fn applyImpulse(self: *Body, impulse: Vec3, world: Vec3) void {
     self.omega = self.omega.add(self.invInertiaWorld().mulVec(r.cross(impulse)));
 }
 
+/// Add an angular impulse in world space, in kg m^2/s.
+///
+/// Changes `omega` only. A static body has zero inverse inertia, so this is a
+/// no-op on one.
+pub fn applyAngularImpulse(self: *Body, angular: Vec3) void {
+    self.omega = self.omega.add(self.invInertiaWorld().mulVec(angular));
+}
+
 /// Clear the sleep state and restart the sleep timer.
 ///
 /// Call after anything that should make a settled body reconsider: an edit, an

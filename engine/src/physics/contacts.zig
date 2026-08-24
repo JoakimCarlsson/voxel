@@ -66,7 +66,9 @@ pub const Contact = struct {
     /// The surface voxel of `a` that produced this contact. Part of the contact
     /// identity, so accumulated impulses can be carried over between frames.
     voxel: IVec3,
-    /// World-space contact point.
+    /// World-space centre of `voxel`. The surface the bodies touch is half a
+    /// voxel from it along the normal, which is where the solver applies the
+    /// impulse.
     point: Vec3,
     /// World-space normal, pointing out of `b` and into `a`.
     normal: Vec3,
@@ -91,6 +93,10 @@ pub const Contact = struct {
     /// Accumulated impulses, kept across substeps within a frame.
     normal_impulse: f32 = 0,
     tangent_impulse: [2]f32 = .{ 0, 0 },
+    /// Accumulated angular impulses in kg m^2/s, about the normal and then the
+    /// two tangent axes. Not warm started: the cache carries the linear axes
+    /// only.
+    angular_impulse: [3]f32 = .{ 0, 0, 0 },
 };
 
 /// The frame's contacts, stored struct-of-arrays.

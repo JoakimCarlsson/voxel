@@ -52,6 +52,14 @@ pub const sleep_linear: f32 = 0.05;
 /// Angular speed below which a body counts as still, in rad/s.
 pub const sleep_angular: f32 = 0.1;
 
+/// Lever arm for friction against rotation at a contact, in metres.
+///
+/// A contact is one voxel face pressed against a surface, so half a voxel is
+/// that face's outer radius. Scales the Coulomb limit on rolling and on spin the
+/// way the contact's own arm scales sliding friction. At zero, a fragment
+/// resting on a single contact rolls and spins for ever.
+pub const angular_friction_radius: f32 = voxel_size * 0.5;
+
 /// How long a body must stay still before it sleeps, in seconds.
 pub const sleep_time: f32 = 0.5;
 
