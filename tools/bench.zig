@@ -44,11 +44,10 @@ const Scene = struct {
     setup: *const fn (*v.World) anyerror!void,
     cam: v.view.Camera,
     /// Frames simulated before measurement begins, so start-up transients such
-    /// as the first collapse, bodies still falling, or `World`'s debris phase
-    /// merging and settling them do not colour the steady-state figures.
+    /// as the first collapse, bodies still falling, or the debris phase merging
+    /// and settling them do not colour the steady-state figures.
     ///
-    /// The transient is worth measuring too; reach it by running the scene with
-    /// more `--frames` than the warm-up hides.
+    /// Run with more `--frames` than this hides to measure the transient itself.
     warmup: usize = 0,
 };
 

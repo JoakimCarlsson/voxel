@@ -12,10 +12,9 @@ pub const Fracture = struct {
     min_fragment_voxels: u32 = 0,
 
     /// Largest body of this material that `World`'s debris phase will absorb
-    /// into a sleeping neighbour, in voxels. Zero means this material never
-    /// merges, which is what air and anything structural wants. Raising it
-    /// trades exact geometry for fewer bodies: a merge rasterises through
-    /// `Body.worldToVoxel` and is therefore a voxel-scale approximation.
+    /// into a sleeping neighbour, in voxels. Zero never merges. Raising it
+    /// trades geometry for body count: a merge resamples through
+    /// `Body.worldToVoxel` and is accurate only to within one voxel.
     max_rubble_voxels: u32 = 0,
 };
 
@@ -41,8 +40,7 @@ pub const max_dust_threshold: u32 = blk: {
 
 /// Largest rubble threshold in the table, in voxels.
 ///
-/// A body with more voxels than this is never rubble whatever it is made of, so
-/// `World`'s debris phase can skip inspecting its materials.
+/// A body with more voxels than this is never rubble whatever it is made of.
 pub const max_rubble_threshold: u32 = blk: {
     var most: u32 = 0;
     for (material.table) |m| most = @max(most, m.fracture.max_rubble_voxels);

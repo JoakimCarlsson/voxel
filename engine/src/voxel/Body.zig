@@ -31,9 +31,7 @@
 //! A `.static` body is never integrated and has zero inverse mass and inertia,
 //! so impulses applied to it are ignored. A `.dynamic` body is integrated and
 //! solved. `World.collapse` promotes a static body to dynamic when it loses its
-//! last anchor, unless `settled` says the body got there by settling. Debris
-//! travels dynamic -> settled static -> dynamic again once it is disturbed; see
-//! `settled` and `docs/architecture.md`.
+//! last anchor, unless `settled` is set.
 //!
 //! Thread safety: none.
 const std = @import("std");
@@ -86,34 +84,24 @@ inv_inertia_local: Mat3 = .zero,
 
 asleep: bool = false,
 sleep_timer: f32 = 0,
-/// Seconds spent continuously asleep. Advanced by `updateSleep`, reset by
-/// `wake`. `World`'s debris phase converts a body to static once this passes
+/// Seconds spent continuously asleep, advanced by `updateSleep` and reset by
+/// `wake`. `World`'s debris phase converts a body to static once it passes
 /// `config.settle_time`.
 settle_timer: f32 = 0,
 
 /// Set when `World`'s debris phase turned this dynamic body back into static
 /// geometry, rather than it having been static all along.
 ///
-/// `World.collapse` promotes a static body to dynamic the moment it holds one
-/// unanchored component, and `anchor_below` anchors nothing by default -- so
-/// without this flag a settled body would be promoted straight back on the next
-/// relabel and the whole conversion would look like a no-op. `collapse` refuses
-/// to promote while it is set.
-///
-/// `wake` clears it, and `World.carveSphere` wakes every body it touches, so
-/// shooting settled debris returns it to the ordinary collapse path with no
-/// special case.
+/// `World.collapse` refuses to promote such a body to dynamic while it is set.
+/// `wake` clears it.
 settled: bool = false,
 
 /// Whether everything holding this body up, the last frame it was awake, was
 /// static geometry or the ground plane -- and something was.
 ///
-/// Maintained by `World`'s debris phase, which is the only place the answer is
-/// available: contact generation skips a sleeping body, so once asleep a body
-/// has no contacts left to inspect. A body resting on another *dynamic* body
-/// must not settle, because the thing under it can still move. A body merely
-/// touched from above or from the side by a dynamic body still counts as
-/// supported.
+/// Maintained by `World`'s debris phase, which reads it back to decide whether
+/// this body may settle. Contacts against a dynamic body count only where they
+/// hold this one up, not where they merely touch it.
 rests_on_static: bool = false,
 
 /// Voxels at or below this local lattice height count as anchored, meaning they
@@ -310,13 +298,11 @@ pub fn applyAngularImpulse(self: *Body, angular: Vec3) void {
     self.omega = self.omega.add(self.invInertiaWorld().mulVec(angular));
 }
 
-/// Clear the sleep state and restart both timers, and forget that the body was
-/// ever settled.
+/// Clear the sleep state, restart `sleep_timer` and `settle_timer`, and clear
+/// `settled`.
 ///
 /// Call after anything that should make a settled body reconsider: an edit, an
-/// impulse, or a neighbouring body being removed. Clearing `settled` is what
-/// lets `World.collapse` promote settled debris back to dynamic once it is
-/// disturbed.
+/// impulse, or a neighbouring body being removed.
 pub fn wake(self: *Body) void {
     self.asleep = false;
     self.sleep_timer = 0;

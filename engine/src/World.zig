@@ -16,9 +16,8 @@
 //!   6. capture    store impulses for the next frame's warm start
 //!   7. debris     merge sleeping rubble, settle supported sleepers to static
 //!
-//! Debris runs last because both of its steps read what the solve decided --
-//! which bodies are asleep -- and both destroy or convert bodies, which collapse
-//! at the top of the frame must not see half-done.
+//! Debris is last: it reads which bodies the solve put to sleep, and the bodies
+//! it destroys and converts are first seen by the next frame's collapse.
 //!
 //! Phases are separate functions with no interleaving, which keeps the frame
 //! deterministic: the same inputs produce the same outputs.
@@ -103,7 +102,7 @@ pub const Stats = struct {
     /// Bodies absorbed into a sleeping neighbour and destroyed.
     bodies_merged: u32 = 0,
     /// Merge groups left for a later frame because `config.max_merges_per_frame`
-    /// was reached. A budget decision, not an error.
+    /// was reached.
     merges_deferred: u32 = 0,
 };
 
@@ -124,14 +123,14 @@ threads: ?Threads = null,
 /// phase. Reused every frame so the phase does not allocate.
 dirty: std.ArrayList(Body.Id) = .empty,
 
-/// Per-slot support state for the debris phase, rebuilt each frame from the
-/// contact list. Reused so the phase does not allocate.
+/// Per-slot support state, rebuilt from the contact list at the start of the
+/// debris phase. Reused every frame so the phase does not allocate.
 support: std.ArrayList(Support) = .empty,
-/// This frame's merge candidates, in slot order. Reused so the phase does not
-/// allocate.
+/// The debris phase's merge candidates, in slot order. Reused every frame so
+/// the phase does not allocate.
 rubble: std.ArrayList(Rubble) = .empty,
 /// Scratch for one body's voxels resampled into another body's lattice. Reused
-/// so the phase does not allocate.
+/// every frame so the phase does not allocate.
 resampled: std.ArrayList(Voxel) = .empty,
 
 /// Worker configuration for the phases that fan out.
@@ -296,19 +295,14 @@ pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
 /// Outcomes, in order of precedence:
 ///   - no components: the body is destroyed.
 ///   - one component, unanchored, static, not settled: promoted to dynamic in
-///     place. A body the debris phase settled is left alone, or it would be
-///     promoted back the frame after it settled; `Body.wake` clears the flag, so
-///     shooting settled debris returns it to this path.
+///     place.
 ///   - one component otherwise: nothing happens.
 ///   - several components: the largest anchored one (or simply the largest, if
 ///     none is anchored) keeps the body and its handle; each other becomes a
 ///     new dynamic body, is deleted as dust, or is refused for budget. A static
-///     body whose kept component is unanchored is promoted here too, in the same
-///     pass: `refresh` clears `dirty` before the next frame, so there is no
-///     later relabel to do it.
+///     body whose kept component is unanchored is promoted in the same pass.
 ///
-/// Both promotions honour `Body.settled`: debris the debris phase put back into
-/// static geometry stays there until something wakes it.
+/// Neither promotion touches a body with `Body.settled` set.
 ///
 /// A new fragment inherits the parent's orientation and voxel coordinates, and
 /// its velocity is the parent's velocity at the fragment's centre of mass, so
@@ -432,19 +426,15 @@ const Voxel = struct {
     mat: u8,
 };
 
-/// What the frame's contacts said about one body's support.
-///
-/// Recorded per slot rather than per handle so the pass is one walk of the
-/// contact list with no lookup, and read back in slot order.
+/// What the frame's contacts said about one body's support. Indexed by slot.
 const Support = enum(u8) {
-    /// Nothing held this body up this frame. A body with no support cannot
-    /// settle, or one asleep in mid-air would freeze there.
+    /// Nothing held this body up this frame. Never settles.
     none,
-    /// Every supporting contact so far was against static geometry or the
-    /// ground plane.
+    /// Every supporting contact was against static geometry or the ground
+    /// plane. May settle.
     static_only,
-    /// At least one supporting contact was against another dynamic body, which
-    /// can still move, so this body must not settle.
+    /// At least one supporting contact was against another dynamic body. Never
+    /// settles.
     has_dynamic,
 };
 
@@ -459,29 +449,20 @@ const Rubble = struct {
     group: u32,
 };
 
-/// How close two rubble bodies must be to merge, in metres. One voxel, so
-/// bodies resting against each other qualify and bodies merely near each other
-/// do not.
+/// Largest gap between two rubble bodies' world bounds that still merges, in
+/// metres.
 const merge_reach: f32 = config.voxel_size;
 
 /// Smallest upward component of a contact normal that counts as holding a body
-/// up, dimensionless.
-///
-/// cos(60 degrees). A contact steeper than this is a wall the body leans on or
-/// a neighbour pressing down on it, neither of which decides whether the ground
-/// under it can move; only what is underneath does.
+/// up, dimensionless. cos(60 degrees).
 const support_normal_min: f32 = 0.5;
 
 /// Refresh `Body.rests_on_static` for every awake dynamic body.
 ///
-/// Contact generation skips a sleeping body, so this is the last frame in which
-/// the answer exists: once a body sleeps it keeps the verdict it earned while
-/// awake, and `Body.wake` is what invalidates it.
-///
-/// Only contacts that hold the body up are considered, per
-/// `support_normal_min`. A block with a loose block sitting on top of it is
-/// still resting on the ground, and would otherwise never settle -- which would
-/// leave a stack stuck as a stack for ever.
+/// Only contacts holding the body up count, per `support_normal_min`; a body
+/// merely touched from above or from the side is still supported by whatever is
+/// under it. A sleeping body keeps the verdict it earned while awake, because
+/// contact generation makes no contacts for it.
 ///
 /// Errors: `error.OutOfMemory` only when `support` needs to grow past the
 /// reserved body budget.
@@ -513,10 +494,9 @@ fn updateSupport(self: *World) !void {
 
 /// Voxel count at or below which `body` may be absorbed into a neighbour.
 ///
-/// A body may mix materials, and the threshold is the smallest of those
-/// present, so a body holding any steel merges only at steel's threshold. The
-/// materials are only inspected when the body is small enough for the answer to
-/// matter, so a large body costs one comparison.
+/// The smallest threshold among the materials the body holds, so a body holding
+/// any steel merges only at steel's. Costs one comparison for a body already
+/// larger than every threshold, and a pass over the voxels otherwise.
 fn rubbleThreshold(body: *const Body) u32 {
     if (body.grid.solid > material.fracture.max_rubble_threshold) return 0;
     var least: u32 = material.fracture.max_rubble_threshold;
@@ -559,10 +539,8 @@ fn groupRoot(rubble: []Rubble, i: u32) u32 {
     return root;
 }
 
-/// Union every pair of candidates whose grown bounds overlap.
-///
-/// The lower index becomes the root, so the grouping follows slot order and
-/// nothing else.
+/// Union every pair of candidates whose grown bounds overlap. The lower index
+/// becomes the root, so the grouping depends on slot order and nothing else.
 ///
 /// Complexity: O(candidates^2).
 fn groupRubble(rubble: []Rubble) void {
@@ -593,17 +571,12 @@ fn touchesReached(target: *const Body, placed: []const Voxel, reached: []const b
     return false;
 }
 
-/// Whether `placed` plus `target`'s existing voxels form one connected piece.
+/// Whether `placed` plus `target`'s existing voxels form one 6-connected piece.
 ///
-/// A flood fill over `placed` alone, seeded from the entries face-adjacent to
-/// `target`'s grid: everything already in `target` is connected by
-/// construction, so reaching every new voxel from there is the whole question.
+/// False when `placed` is longer than the largest rubble threshold in the
+/// material table. Duplicate coordinates in `placed` count as one voxel.
 ///
-/// Duplicate coordinates in `placed` count as one voxel, which is what makes a
-/// resampling collision harmless here.
-///
-/// Complexity: O(placed^2 * 6), bounded by the largest rubble threshold in the
-/// material table.
+/// Complexity: O(placed^2 * 6).
 fn connectedToTarget(target: *const Body, placed: []const Voxel) bool {
     if (placed.len == 0) return true;
 
@@ -626,22 +599,22 @@ fn connectedToTarget(target: *const Body, placed: []const Voxel) bool {
     return found == placed.len;
 }
 
-/// Resample `source`'s voxels into `target`'s lattice, into `self.resampled`.
+/// Resample `source`'s voxels into `target`'s lattice, leaving them in
+/// `self.resampled`. Neither body is modified.
 ///
-/// Returns false when the result would not be one connected piece with what
-/// `target` already holds, which is when the two do not really touch. Merging a
-/// disconnected pair produces a body `collapse` splits straight back apart on
-/// the next frame -- a loop rather than a merge.
+/// Returns whether the result is 6-connected to what `target` already holds,
+/// which is the caller's cue to commit or skip: an unconnected merge produces a
+/// body `collapse` splits apart again on the next frame.
 ///
-/// Resampling goes through `Body.worldToVoxel`, which floors, so the result is a
-/// voxel-scale approximation of `source` rather than a copy of it. Where two of
-/// `source`'s voxels land in one target voxel, or one lands on a voxel `target`
-/// already holds, the material already in the target lattice wins.
+/// Resampling goes through `Body.worldToVoxel`, which floors, so the result
+/// approximates `source` to within one voxel rather than copying it. Where two
+/// of `source`'s voxels land in one target voxel, or one lands on a voxel
+/// `target` already holds, the material already in the target lattice wins.
 ///
 /// Errors: `error.OutOfMemory` only when `resampled` needs to grow past the
 /// largest rubble threshold in the material table.
 ///
-/// Complexity: O(source voxels), plus the connectivity check.
+/// Complexity: O(source voxels), plus `connectedToTarget`.
 fn resample(self: *World, target: *const Body, source: *const Body) !bool {
     self.resampled.clearRetainingCapacity();
     var it = source.grid.solidIterator();
@@ -655,11 +628,12 @@ fn resample(self: *World, target: *const Body, source: *const Body) !bool {
 
 /// One input's contribution to a merge, sampled before it is destroyed.
 const Momentum = struct {
+    /// Kilograms.
     mass: f32,
+    /// Linear momentum in kg m/s, world space.
     linear: Vec3,
-    /// World-space angular momentum about this body's own centre of mass. Zero
-    /// where the inertia tensor cannot be inverted, which is a body with no
-    /// mass.
+    /// Angular momentum about this body's own centre of mass, in kg m^2/s,
+    /// world space. Zero where the inertia tensor cannot be inverted.
     spin: Vec3,
     /// World position of that centre of mass, in metres.
     pos: Vec3,
@@ -678,23 +652,17 @@ const Momentum = struct {
     }
 };
 
-/// Absorb every other member of group `root` into its largest member.
+/// Absorb every other member of group `root` into its largest member, ties to
+/// the lowest slot.
 ///
-/// The largest member keeps the body and its handle, which is also what
-/// minimises how much geometry is resampled. Ties go to the lowest slot, so the
-/// choice comes from the data rather than from iteration order.
+/// That member keeps the body and its handle, is left dirty, and takes the
+/// combined linear momentum over its recomputed mass and the combined angular
+/// momentum about its new centre of mass. It stays asleep, restarts its settle
+/// timer, and rests on static geometry only if every input did.
 ///
-/// Momentum is conserved: the merged body takes the combined linear momentum
-/// over its recomputed mass, and the combined angular momentum about its new
-/// centre of mass. Every input is asleep, so both are zero in practice.
-///
-/// The merged body stays asleep, and rests on static geometry only if every
-/// input did. Its settle timer restarts, because its geometry is no longer the
-/// geometry that earned the time.
-///
-/// The absorbed bodies go through `removeBody`, so their handles stop resolving.
-/// Nothing is woken: every voxel they held is still there, in the merged body's
-/// lattice.
+/// A member whose voxels do not resample onto the target connectedly is left
+/// alone. The rest go through `removeBody`, so their handles stop resolving; no
+/// other body is woken, since every voxel they held survives in the target.
 ///
 /// Errors: `error.OutOfMemory` from `resample` or from growing the merged grid.
 fn mergeGroup(self: *World, root: u32, stats: *Stats) !void {
@@ -755,8 +723,7 @@ fn hasSibling(rubble: []Rubble, root: u32) bool {
 /// Merge each group of adjacent sleeping rubble into its largest member.
 ///
 /// Groups beyond `config.max_merges_per_frame` are left for a later frame and
-/// counted in `Stats.merges_deferred`: a full budget is a decision, not an
-/// error.
+/// counted in `Stats.merges_deferred`.
 ///
 /// Errors: `error.OutOfMemory` from collecting candidates or from a merge.
 fn mergeRubble(self: *World, stats: *Stats) !void {
@@ -776,12 +743,9 @@ fn mergeRubble(self: *World, stats: *Stats) !void {
     }
 }
 
-/// Wake every sleeping dynamic body whose bounds meet `box` and whose support
-/// verdict could change because of it, except slot `except`.
-///
-/// A sleeper already recorded as resting on static geometry is left alone: its
-/// verdict is already the one it would earn again, and waking it would only
-/// restart the settle timer it is running down.
+/// Wake every sleeping dynamic body whose bounds meet `box`, except slot
+/// `except` and except those already resting on static geometry, whose verdict
+/// cannot change and whose settle timer would only be restarted.
 fn wakeOverlapping(self: *World, box: Body.Aabb, except: usize) void {
     for (0..self.bodies.slotCount()) |slot| {
         if (slot == except) continue;
@@ -797,15 +761,10 @@ fn wakeOverlapping(self: *World, box: Body.Aabb, except: usize) void {
 /// Convert every sleeping, statically supported body that has waited out
 /// `config.settle_time` back into static geometry.
 ///
-/// `Body.settled` is what stops `collapse` promoting it straight back to
-/// dynamic on the next relabel. Mass properties are recomputed in place rather
-/// than through `dirty`, because nothing else about the body is stale and
-/// marking it dirty would buy a relabel of unchanged voxels.
-///
-/// Settling changes what the bodies resting *on* this one are resting on, and
-/// their own support verdict was recorded while it was still dynamic, so they
-/// are woken to earn a new one. That is what lets a heap settle upwards a layer
-/// at a time.
+/// Each one gets `Body.settled`, which keeps `collapse` from promoting it back,
+/// and has its mass properties recomputed in place; it is not marked dirty,
+/// since its voxels have not changed. Sleepers overlapping it are woken to earn
+/// a fresh support verdict, so a heap settles upwards a layer at a time.
 ///
 /// Complexity: O(slots), plus O(slots) per body settled.
 fn settleBodies(self: *World, stats: *Stats) void {
@@ -825,10 +784,8 @@ fn settleBodies(self: *World, stats: *Stats) void {
 }
 
 /// Run the debris lifecycle for this frame: refresh the support verdicts, merge
-/// adjacent sleeping rubble, then settle what has waited long enough.
-///
-/// Merging runs first so a body that has just absorbed its neighbours settles as
-/// one piece, rather than the pieces settling separately and never merging.
+/// adjacent sleeping rubble, then settle what has waited long enough. Merging
+/// runs before settling, so rubble coalesces before it leaves the solver.
 ///
 /// Errors: `error.OutOfMemory` from the phase's scratch lists or from growing a
 /// merged body's grid.
@@ -848,7 +805,7 @@ fn debris(self: *World, stats: *Stats) !void {
 /// Runs the phases described at the top of this file and returns what happened.
 /// Bodies created by collapse are not relabelled again until the following
 /// frame, and debris settled or merged at the end of one frame is first seen by
-/// the next.
+/// the next one.
 ///
 /// Errors: `error.OutOfMemory` from collapse, refresh, or an island partition
 /// larger than the reserved budgets.

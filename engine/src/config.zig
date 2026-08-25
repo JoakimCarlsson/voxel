@@ -66,17 +66,14 @@ pub const sleep_time: f32 = 0.5;
 /// How long a body must stay asleep, on top of `sleep_time`, before `World`'s
 /// debris phase converts it back to static geometry, in seconds.
 ///
-/// Separate from `sleep_time` because the two answer different questions.
-/// Sleeping is reversible and cheap to get wrong; converting to static changes
-/// what the body *is*, so it waits out a second window in which any disturbance
-/// -- an impulse from a neighbour, an edit -- resets it through `Body.wake`.
+/// `Body.wake` restarts it, so any disturbance during the window cancels the
+/// conversion.
 pub const settle_time: f32 = 1.0;
 
 /// Merge groups `World`'s debris phase resolves in one frame.
 ///
-/// A cap on a per-frame spike, not a limit on how much can ever merge: the
-/// groups that do not fit are left for the next frame and counted in
-/// `World.Stats.merges_deferred`, per the budget rule above.
+/// Groups beyond it are left for the next frame and counted in
+/// `World.Stats.merges_deferred`.
 pub const max_merges_per_frame: u32 = 8;
 
 /// Fixed capacities, all allocated in `World.init`.

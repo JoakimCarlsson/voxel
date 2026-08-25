@@ -72,7 +72,7 @@ pub const Zone = enum {
     islands,
     solve,
     sleep,
-    /// Debris lifecycle: merging sleeping rubble, settling it back to static.
+    /// Merging sleeping rubble and settling it back to static geometry.
     debris,
 
     // Output.
