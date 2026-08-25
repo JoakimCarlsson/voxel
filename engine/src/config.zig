@@ -63,6 +63,22 @@ pub const angular_friction_radius: f32 = voxel_size * 0.5;
 /// How long a body must stay still before it sleeps, in seconds.
 pub const sleep_time: f32 = 0.5;
 
+/// How long a body must stay asleep, on top of `sleep_time`, before `World`'s
+/// debris phase converts it back to static geometry, in seconds.
+///
+/// Separate from `sleep_time` because the two answer different questions.
+/// Sleeping is reversible and cheap to get wrong; converting to static changes
+/// what the body *is*, so it waits out a second window in which any disturbance
+/// -- an impulse from a neighbour, an edit -- resets it through `Body.wake`.
+pub const settle_time: f32 = 1.0;
+
+/// Merge groups `World`'s debris phase resolves in one frame.
+///
+/// A cap on a per-frame spike, not a limit on how much can ever merge: the
+/// groups that do not fit are left for the next frame and counted in
+/// `World.Stats.merges_deferred`, per the budget rule above.
+pub const max_merges_per_frame: u32 = 8;
+
 /// Fixed capacities, all allocated in `World.init`.
 ///
 /// Reaching one is not an error: the code that hits it picks a behaviour and
