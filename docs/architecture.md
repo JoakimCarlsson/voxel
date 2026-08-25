@@ -28,7 +28,7 @@ and Unreal both use:
 | Layer | Holds |
 |---|---|
 | `runtime` | the frame loop, which calls into a game |
-| `World` | bodies, frame phases, collapse |
+| `World` | bodies, frame phases, collapse, debris |
 | `render`, `ui`, `mesh`, `io` | the renderer, the debug UI, meshing, file writers |
 | `voxel`, `physics` | storage and simulation |
 | `core`, `config`, `math` | handles, instrumentation, constants, vectors |
@@ -169,6 +169,10 @@ is skipped rather than following a dangling pointer.
 4. **Islands.** Partition the contacts into groups that share no dynamic body.
 5. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
 6. **Capture.** Store contact impulses for the next frame's warm start.
+7. **Debris.** Record what held each awake body up, merge adjacent sleeping
+   rubble into one body, then convert long-settled sleepers back into static
+   geometry. Last, because both steps read what the solve decided and both
+   destroy or convert bodies.
 
 Determinism follows from the ordering: same inputs, same outputs, which is what
 makes a misbehaving collapse debuggable at all.
@@ -203,9 +207,16 @@ falls.
 | Components | Outcome |
 |---|---|
 | 0 | body destroyed |
-| 1, unanchored, static | promoted to dynamic in place |
+| 1, unanchored, static, not settled | promoted to dynamic in place |
 | 1, otherwise | nothing |
-| many | largest anchored keeps the body and handle; others split off |
+| many, some anchored | largest anchored keeps the body and handle; others split off |
+| many, none anchored | largest keeps the body and handle and is promoted with them |
+
+The two promotions are the same rule seen twice, and both skip a body whose
+`Body.settled` is set -- see "Debris" below. The many-component case promotes
+*within the same pass* rather than leaving it to the next frame's relabel:
+`refresh` clears `dirty` at the end of this frame, so there is no next relabel
+to leave it to.
 
 A new fragment inherits the parent's orientation *and voxel coordinates*, so
 nothing has to be rebased; `recomputeMass` shifts its origin so the voxels do
@@ -215,6 +226,55 @@ mass, so the split neither teleports nor accelerates anything.
 Anchoring is `Body.anchor_below`: voxels at or below that local height hold the
 body up. It defaults to "anchors nothing", so an unpinned body falls as soon as
 it is relabelled.
+
+## Debris
+
+Collapse decides what comes apart. The debris phase decides what happens to the
+pieces afterwards, so that a player who keeps shooting does not accumulate
+dynamic bodies without bound.
+
+**Settling.** A dynamic body that is asleep, has stayed asleep for
+`config.settle_time` on top of `config.sleep_time`, and was held up only by
+static geometry or the ground plane becomes static again. It then leaves the
+constraint graph entirely: no island, no solve, no contacts of its own.
+
+"Held up by" is decided from the contact normals, and only from contacts steep
+enough to be carrying weight -- a block with a loose block resting on top of it
+is still resting on the ground. The verdict is recorded on the body while it is
+still awake, in `Body.rests_on_static`, because contact generation skips a
+sleeping body and the answer is gone by the time it is needed.
+
+A body resting on another *dynamic* body never settles: the thing under it can
+still move. When that thing settles, the sleepers above it are woken to earn a
+fresh verdict, so a heap settles upwards a layer at a time.
+
+**The trap.** A settled body is static and, by default, anchored to nothing, so
+the collapse rule above would promote it straight back to dynamic on the next
+relabel and the conversion would look like a no-op. `Body.settled` is what stops
+that. `Body.wake` clears it and `World.carveSphere` wakes everything it touches,
+so shooting settled debris puts it back on the ordinary collapse path with no
+special case.
+
+**Merging.** Several small, sleeping, adjacent bodies become one. The largest
+member keeps the body and its handle; the others are absorbed and destroyed
+through `World.removeBody`. "Small" is per material, `fracture.max_rubble_voxels`,
+resolved the way the dust threshold is.
+
+Unlike a split, a merge is not free. A fragment inherits its parent's voxel
+coordinates, so two fragments from different parents have unrelated lattices and
+unrelated orientations: the absorbed body's voxels are resampled into the
+target's lattice through `Body.worldToVoxel`, which floors. A merged body is
+therefore a voxel-scale *approximation* of the union of its inputs, not an exact
+one, and the largest member is the target specifically to minimise how much gets
+resampled.
+
+A merge only happens where the resampled voxels are actually connected to the
+target's. Merging a disconnected pair would produce a body collapse splits
+straight back apart on the next frame, which is a loop rather than a merge.
+
+Momentum is conserved across a merge -- combined linear momentum over the
+recomputed mass, combined angular momentum about the new centre of mass. Every
+input is asleep, so both are zero in practice.
 
 ## Budgets
 
@@ -231,6 +291,9 @@ errors. `World.step` still returns an error union because collapse allocates.
 - No stress model. Structures stand until disconnected, rather than sagging
   first. This is the intended differentiator and has no reference
   implementation to copy.
+- No exact merge. Rubble merging resamples through the target's lattice and is
+  a voxel-scale approximation; a merge that preserved both inputs exactly would
+  need a body to hold more than one lattice.
 - No spatial index over bodies. Broadphase and ray tests are both linear in
   body count; see `docs/profiling.md` for what that costs.
 - No parallel collapse. Labelling is per body and would fan out, but the phase

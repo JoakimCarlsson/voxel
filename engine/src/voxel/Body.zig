@@ -31,7 +31,7 @@
 //! A `.static` body is never integrated and has zero inverse mass and inertia,
 //! so impulses applied to it are ignored. A `.dynamic` body is integrated and
 //! solved. `World.collapse` promotes a static body to dynamic when it loses its
-//! last anchor.
+//! last anchor, unless `settled` is set.
 //!
 //! Thread safety: none.
 const std = @import("std");
@@ -84,6 +84,25 @@ inv_inertia_local: Mat3 = .zero,
 
 asleep: bool = false,
 sleep_timer: f32 = 0,
+/// Seconds spent continuously asleep, advanced by `updateSleep` and reset by
+/// `wake`. `World`'s debris phase converts a body to static once it passes
+/// `config.settle_time`.
+settle_timer: f32 = 0,
+
+/// Set when `World`'s debris phase turned this dynamic body back into static
+/// geometry, rather than it having been static all along.
+///
+/// `World.collapse` refuses to promote such a body to dynamic while it is set.
+/// `wake` clears it.
+settled: bool = false,
+
+/// Whether everything holding this body up, the last frame it was awake, was
+/// static geometry or the ground plane -- and something was.
+///
+/// Maintained by `World`'s debris phase, which reads it back to decide whether
+/// this body may settle. Contacts against a dynamic body count only where they
+/// hold this one up, not where they merely touch it.
+rests_on_static: bool = false,
 
 /// Voxels at or below this local lattice height count as anchored, meaning they
 /// hold the body up. Read by `World.collapse` via `connectivity.BelowHeight`.
@@ -279,13 +298,16 @@ pub fn applyAngularImpulse(self: *Body, angular: Vec3) void {
     self.omega = self.omega.add(self.invInertiaWorld().mulVec(angular));
 }
 
-/// Clear the sleep state and restart the sleep timer.
+/// Clear the sleep state, restart `sleep_timer` and `settle_timer`, and clear
+/// `settled`.
 ///
 /// Call after anything that should make a settled body reconsider: an edit, an
 /// impulse, or a neighbouring body being removed.
 pub fn wake(self: *Body) void {
     self.asleep = false;
     self.sleep_timer = 0;
+    self.settle_timer = 0;
+    self.settled = false;
 }
 
 /// Advance the sleep timer by `dt` seconds and return whether the body is now
@@ -295,6 +317,9 @@ pub fn wake(self: *Body) void {
 /// `config.sleep_time` continuously; any faster motion resets the timer. On
 /// falling asleep, velocities are zeroed so residual drift cannot accumulate.
 ///
+/// While asleep it also advances `settle_timer`, which is what `World`'s debris
+/// phase measures `config.settle_time` against.
+///
 /// Static bodies always report asleep.
 pub fn updateSleep(self: *Body, dt: f32) bool {
     if (self.kind == .static) return true;
@@ -302,6 +327,7 @@ pub fn updateSleep(self: *Body, dt: f32) bool {
         self.omega.len() < config.sleep_angular;
     if (!still) {
         self.sleep_timer = 0;
+        self.settle_timer = 0;
         self.asleep = false;
         return false;
     }
@@ -311,6 +337,7 @@ pub fn updateSleep(self: *Body, dt: f32) bool {
         self.vel = .zero;
         self.omega = .zero;
     }
+    if (self.asleep) self.settle_timer += dt;
     return self.asleep;
 }
 

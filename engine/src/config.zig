@@ -54,14 +54,28 @@ pub const sleep_angular: f32 = 0.1;
 
 /// Lever arm for friction against rotation at a contact, in metres.
 ///
-/// A contact is one voxel face pressed against a surface, so half a voxel is
-/// that face's outer radius. Scales the Coulomb limit on rolling and on spin the
-/// way the contact's own arm scales sliding friction. At zero, a fragment
-/// resting on a single contact rolls and spins for ever.
-pub const angular_friction_radius: f32 = voxel_size * 0.5;
+/// Scales the Coulomb limit on rolling and on spin the way the contact's own arm
+/// scales sliding friction. At zero, a fragment resting on a single contact
+/// rolls and spins for ever. Above about a tenth of a voxel it outweighs the
+/// torque that tips a turned fragment onto a face, and small debris freezes at
+/// whatever angle it landed at.
+pub const angular_friction_radius: f32 = voxel_size * 0.05;
 
 /// How long a body must stay still before it sleeps, in seconds.
 pub const sleep_time: f32 = 0.5;
+
+/// How long a body must stay asleep, on top of `sleep_time`, before `World`'s
+/// debris phase converts it back to static geometry, in seconds.
+///
+/// `Body.wake` restarts it, so any disturbance during the window cancels the
+/// conversion.
+pub const settle_time: f32 = 1.0;
+
+/// Merge groups `World`'s debris phase resolves in one frame.
+///
+/// Groups beyond it are left for the next frame and counted in
+/// `World.Stats.merges_deferred`.
+pub const max_merges_per_frame: u32 = 8;
 
 /// Fixed capacities, all allocated in `World.init`.
 ///

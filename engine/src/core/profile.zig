@@ -72,6 +72,8 @@ pub const Zone = enum {
     islands,
     solve,
     sleep,
+    /// Merging sleeping rubble and settling it back to static geometry.
+    debris,
 
     // Output.
     mesh,
@@ -131,6 +133,10 @@ pub const Counter = enum {
     splits,
     fragments,
     dust_voxels,
+    /// Dynamic bodies converted back to static geometry by the debris phase.
+    bodies_settled,
+    /// Bodies absorbed into a neighbour by the debris phase and destroyed.
+    bodies_merged,
 
     // Meshing.
     mesh_quads,
@@ -424,7 +430,7 @@ pub fn derivedOf(
             .name = "grid_rows_scanned_per_ray",
             .value = ratio(getOf(a, .grid_rows_scanned), rays),
             .unit = "rows",
-            .hint = "should be 0; anything above it means a full-grid scan is running per ray, which dwarfs the traversal",
+            .hint = "a CPU counter, so a non-zero value is `Body.refresh` rebuilding a bounds cache, not the raymarcher; it climbing with ray count is what would mean a full-grid scan per ray",
         });
         try out.append(gpa, .{
             .name = "aabb_tests_per_ray",

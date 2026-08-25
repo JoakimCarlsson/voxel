@@ -6,11 +6,14 @@
 //!
 //! # Model
 //!
-//! Each surface voxel of a moving body is treated as a sphere of radius
-//! `voxel_size / 2` at its centre, tested against the other body's occupancy
-//! grid. Separation is measured to the nearest *exposed* face of the voxel it
-//! landed in, so a voxel resting on a wall is pushed out along the surface
-//! normal rather than sideways through the wall.
+//! Each surface voxel of a moving body is treated as an oriented box one voxel
+//! across, tested against the other body's occupancy grid. Its centre is probed
+//! for the nearest *exposed* face of the voxel it landed in, so a voxel resting
+//! on a wall is pushed out along the surface normal rather than sideways through
+//! the wall, and `voxelExtent` gives how far the box reaches towards that face.
+//!
+//! The normal is always one of the *other* body's face normals, so a contact
+//! resolves along the surface being rested on. See `docs/physics.md`.
 //!
 //! Contacts are generated up to `speculative_margin` before touching, and the
 //! solver handles the not-yet-touching case. This keeps the contact set stable
@@ -66,9 +69,8 @@ pub const Contact = struct {
     /// The surface voxel of `a` that produced this contact. Part of the contact
     /// identity, so accumulated impulses can be carried over between frames.
     voxel: IVec3,
-    /// World-space centre of `voxel`. The surface the bodies touch is half a
-    /// voxel from it along the normal, which is where the solver applies the
-    /// impulse.
+    /// World-space centre of `voxel`. The bodies touch `voxelExtent` from it
+    /// along `-normal`, which is where the solver applies the impulse.
     point: Vec3,
     /// World-space normal, pointing out of `b` and into `a`.
     normal: Vec3,
@@ -80,7 +82,7 @@ pub const Contact = struct {
     /// For ground contacts `anchor_b` is already a world point.
     anchor_a: Vec3,
     anchor_b: Vec3,
-    /// Separation at generation time. Negative means penetrating.
+    /// Separation at generation time, in metres. Negative means penetrating.
     separation: f32,
     /// Coulomb friction coefficient for this contact's material pair.
     friction: f32,
@@ -116,6 +118,34 @@ pub const Stats = struct {
 };
 
 const half = config.voxel_size * 0.5;
+
+/// How far one of `body`'s voxels reaches from its centre along world direction
+/// `dir`, in metres.
+///
+///   dir: unit vector in world space
+///
+/// The support function of a voxel-sized box under the body's rotation: half a
+/// voxel along any of the body's own axes, `sqrt(3)` times that along a body
+/// diagonal. Depends only on the rotation, so one value covers every voxel of
+/// one body.
+pub fn voxelExtent(body: *const Body, dir: Vec3) f32 {
+    const local = body.dirToLocal(dir);
+    return half * (@abs(local.x) + @abs(local.y) + @abs(local.z));
+}
+
+/// `voxelExtent` of one of `a`'s voxels along each of `b`'s three axes, in
+/// metres.
+///
+/// Indexed by a `Body.neighbours` face divided by two, which covers every
+/// normal `probe` can return: a box reaches equally far along an axis and its
+/// negation.
+fn axisExtents(a: *const Body, b: *const Body) [3]f32 {
+    return .{
+        voxelExtent(a, b.rot.rotate(Vec3.init(1, 0, 0))),
+        voxelExtent(a, b.rot.rotate(Vec3.init(0, 1, 0))),
+        voxelExtent(a, b.rot.rotate(Vec3.init(0, 0, 1))),
+    };
+}
 
 /// How far before touching a contact is generated, in metres.
 ///
@@ -192,16 +222,20 @@ pub const Cache = struct {
 ///   other: body to test against
 ///   point: world-space point, normally a surface voxel centre
 ///
-/// Returns the world-space push direction, the signed separation in metres --
-/// negative when penetrating, positive when within a voxel of the surface --
-/// and the material index of the solid voxel the separation was measured
-/// against. Null when the point is neither inside nor adjacent to a solid
-/// voxel, and also when it is inside a voxel with no exposed face, since there
-/// is no direction to push such a point.
+/// Returns the index into `Body.neighbours` of the face it measured against,
+/// the world-space push direction, the signed distance in metres -- negative
+/// when the point is inside the surface, positive when it is within a voxel of
+/// it -- and the material index of the solid voxel measured against. Null when
+/// the point is neither inside nor adjacent to a solid voxel, and also when it
+/// is inside a voxel with no exposed face, since there is no direction to push
+/// such a point.
+///
+/// The distance is to the point, not to the box around it: a caller holding a
+/// voxel subtracts its `voxelExtent` along the normal to get the separation.
 ///
 /// Only faces exposed to air are considered, so a point inside a wall is pushed
 /// out the way it came rather than deeper in.
-fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f32, material: u8 } {
+fn probe(other: *const Body, point: Vec3) ?struct { face: usize, normal: Vec3, distance: f32, material: u8 } {
     const local = other.worldToLocal(point).scale(1.0 / config.voxel_size);
     const v = local.floorToI();
     const frac = Vec3.init(
@@ -223,8 +257,9 @@ fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f3
         }
         const i = best_i orelse return null;
         return .{
+            .face = i,
             .normal = other.rot.rotate(Body.neighbours[i].toVec3()),
-            .separation = -(best * config.voxel_size + half),
+            .distance = -best * config.voxel_size,
             .material = other.grid.at(v),
         };
     }
@@ -240,8 +275,9 @@ fn probe(other: *const Body, point: Vec3) ?struct { normal: Vec3, separation: f3
     }
     const i = best_i orelse return null;
     return .{
+        .face = i,
         .normal = other.rot.rotate(Body.neighbours[i].toVec3().neg()),
-        .separation = best * config.voxel_size - half,
+        .distance = best * config.voxel_size,
         .material = other.grid.at(v.add(Body.neighbours[i])),
     };
 }
@@ -305,15 +341,18 @@ fn generateSlots(
             if (!a_box.overlaps(b_box)) continue;
             stats.pairs_tested += 1;
 
+            const extents = axisExtents(a, b);
+            const reach = @max(extents[0], @max(extents[1], extents[2])) + speculative_margin;
+
             for (a.surface.items) |v| {
                 const p = a.voxelCenterWorld(v);
-                const reach = half + speculative_margin;
                 if (p.x < b_box.min.x - reach or p.x > b_box.max.x + reach) continue;
                 if (p.y < b_box.min.y - reach or p.y > b_box.max.y + reach) continue;
                 if (p.z < b_box.min.z - reach or p.z > b_box.max.z + reach) continue;
 
                 const hit = probe(b, p) orelse continue;
-                if (hit.separation >= speculative_margin) continue;
+                const separation = hit.distance - extents[hit.face >> 1];
+                if (separation >= speculative_margin) continue;
                 const pair = a.grid.at(v);
                 try push(out, gpa, cache, stats, limit, .{
                     .a = a_id,
@@ -323,7 +362,7 @@ fn generateSlots(
                     .normal = hit.normal,
                     .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
                     .anchor_b = b.rot.rotateInv(p.sub(b.pos)),
-                    .separation = hit.separation,
+                    .separation = separation,
                     .friction = material.contact.friction(pair, hit.material),
                     .restitution = material.contact.restitution(pair, hit.material),
                     .approach_velocity = a.velocityAt(p).sub(b.velocityAt(p)).dot(hit.normal),
@@ -471,7 +510,8 @@ fn appendPart(out: *List, gpa: std.mem.Allocator, stats: *Stats, part: *const Li
 /// Append `a`'s contacts against the ground plane at y = 0.
 ///
 /// The plane has no material, so each contact carries the coefficients of the
-/// surface voxel of `a` that produced it, uncombined.
+/// surface voxel of `a` that produced it, uncombined. Against a fixed normal the
+/// extent depends only on `a`'s rotation, so it is found once here.
 ///
 /// Errors: `error.OutOfMemory` only when `out` needs to grow.
 fn groundContacts(
@@ -483,10 +523,11 @@ fn groundContacts(
     id: Body.Id,
     a: *const Body,
 ) !void {
+    const extent = voxelExtent(a, Vec3.init(0, 1, 0));
     for (a.surface.items) |v| {
         const p = a.voxelCenterWorld(v);
-        const depth = half - p.y;
-        if (depth <= -speculative_margin) continue;
+        const separation = p.y - extent;
+        if (separation >= speculative_margin) continue;
         const mat = a.grid.at(v);
         try push(out, gpa, cache, stats, limit, .{
             .a = id,
@@ -496,7 +537,7 @@ fn groundContacts(
             .normal = Vec3.init(0, 1, 0),
             .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
             .anchor_b = p,
-            .separation = -depth,
+            .separation = separation,
             .friction = material.get(mat).contact.friction,
             .restitution = material.get(mat).contact.restitution,
             .approach_velocity = a.velocityAt(p).y,
@@ -635,16 +676,80 @@ test "interior voxels of a thick body produce no contact direction" {
     const shallow = body.voxelCenterWorld(IVec3.init(5, 9, 5));
     const hit = probe(&body, shallow).?;
     try testing.expect(hit.normal.y > 0.9);
-    try testing.expect(hit.separation < 0);
+    try testing.expect(hit.distance < 0);
 
     const above = body.voxelCenterWorld(IVec3.init(5, 10, 5));
     const gap = probe(&body, above).?;
     try testing.expect(gap.normal.y > 0.9);
-    try testing.expect(gap.separation > 0);
+    try testing.expect(gap.distance > 0);
 
     try testing.expect(probe(&body, Vec3.init(50, 50, 50)) == null);
 
     body.deinit(gpa);
+}
+
+test "a voxel's extent grows with how far the body is turned" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    var body = Body.init(&f.pool, .dynamic);
+    defer body.deinit(gpa);
+    _ = try edit.fillBox(gpa, &body, IVec3.zero, IVec3.zero, material.concrete);
+    try body.refresh(gpa);
+
+    const up = Vec3.init(0, 1, 0);
+    try testing.expectApproxEqAbs(half, voxelExtent(&body, up), 1e-6);
+
+    body.rot = math.Quat.fromAxisAngle(Vec3.init(0, 0, 1), std.math.pi / 4.0);
+    try testing.expectApproxEqAbs(half * @sqrt(2.0), voxelExtent(&body, up), 1e-6);
+
+    body.rot = math.Quat.fromAxisAngle(Vec3.init(0, 0, 1), std.math.pi / 2.0);
+    try testing.expectApproxEqAbs(half, voxelExtent(&body, up), 1e-6);
+
+    body.rot = math.Quat.fromAxisAngle(Vec3.init(1, 0, 0), 0.7);
+    const tilted = voxelExtent(&body, up);
+    try testing.expect(tilted > half);
+    try testing.expect(tilted <= half * @sqrt(3.0) + 1e-6);
+}
+
+test "a turned voxel meets the ground on its corner, not its centre" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    const id = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.zero);
+    const body = f.bodies.get(id).?;
+    body.rot = math.Quat.fromAxisAngle(Vec3.init(0, 0, 1), std.math.pi / 4.0);
+    body.pos.y = half;
+
+    var stats: Stats = .{};
+    try groundContacts(&f.contacts, gpa, &f.cache, &stats, config.budget.contacts, id, body);
+
+    try testing.expect(f.contacts.len > 0);
+    const seps = f.contacts.slice().items(.separation);
+    try testing.expectApproxEqAbs(half - half * @sqrt(2.0), seps[0], 1e-6);
+}
+
+test "the ground separation follows the corner at every angle" {
+    const gpa = testing.allocator;
+    const angles = [_]f32{ 0.0, 0.2, 0.5, 0.9, std.math.pi / 4.0, 1.2 };
+    for (angles) |angle| {
+        var f: Fixture = .{};
+        defer f.deinit(gpa);
+
+        const id = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.zero);
+        const body = f.bodies.get(id).?;
+        body.rot = math.Quat.fromAxisAngle(Vec3.init(0, 0, 1), angle);
+        body.pos.y = half;
+
+        var stats: Stats = .{};
+        try groundContacts(&f.contacts, gpa, &f.cache, &stats, config.budget.contacts, id, body);
+
+        const reach = half * (@abs(@sin(angle)) + @abs(@cos(angle)));
+        const seps = f.contacts.slice().items(.separation);
+        try testing.expectApproxEqAbs(half - reach, seps[0], 1e-6);
+    }
 }
 
 test "contact budget drops rather than failing" {

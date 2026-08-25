@@ -75,9 +75,10 @@ passes; `frame` is the whole frame, simulation included.
 | `room_inside` | 0.499 ms | 0.556 ms | 51.4 ms |
 | `pile` | 1.674 ms | 2.508 ms | 227 ms |
 
-`pile` costs the same 2.5 ms per frame at half that resolution, because what
-dominates it now is the solver. Rendering stopped being the bottleneck in every
-scene at once.
+`pile` used to cost the same 2.5 ms per frame at half that resolution, because
+what dominated it was the solver rather than the pixels. Rendering stopped being
+the bottleneck in every scene at once; the debris lifecycle has since taken the
+solver out of that scene's steady state as well.
 
 ## Layout
 
@@ -106,7 +107,7 @@ engine/                package "voxel", builds and tests on its own
     platform/window.zig  Win32 window and input
     ui/                  canvas, 5x7 font, immediate-mode widgets, overlay
     io/                  OBJ and PNG writers
-    World.zig            bodies, frame phases, collapse
+    World.zig            bodies, frame phases, collapse, debris
     runtime.zig          the frame loop, which calls into a game
 
 game/src/              module "game"
@@ -138,11 +139,17 @@ timestep and the overlay.
   also keeps a 64-bit mip summary, one bit per 8-cubed block, so a ray can skip
   empty space *inside* an occupied chunk -- where a hollow building's air lives.
 - Collision is **voxel against voxel**: no GJK, no EPA, no hull generation. A
-  fragment that broke off two milliseconds ago needs no shape conversion.
+  fragment that broke off two milliseconds ago needs no shape conversion. Each
+  surface voxel collides as an oriented box, so a turned fragment rests on its
+  corner rather than sinking a third of a voxel into the ground.
 - The solver **substeps** rather than iterating (TGS Soft), with warm starting
   and a relax pass.
 - The frame is a sequence of **phases with barriers**, which is the seam
   parallelism goes in at.
+- Debris has a **lifecycle**, not just a birth: small adjacent rubble merges
+  into one body, and a fragment that has slept long enough on static ground
+  becomes static geometry again — leaving the solver entirely, until something
+  shoots it and it falls apart as normal.
 - The renderer is **two compute dispatches and a blit**: no render pass, no
   vertex data, no meshes. The voxel grid *is* the scene representation, and the
   shader walks the same chunks and mip summaries the physics does.
