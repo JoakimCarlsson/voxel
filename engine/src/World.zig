@@ -262,7 +262,8 @@ pub fn dynamicCount(self: *World) u32 {
 ///   radius: sphere radius in metres
 ///
 /// Returns the total voxels removed. Wakes every body it touches and marks it
-/// dirty, so the next `step` relabels it. Never allocates.
+/// dirty, so the next `step` relabels it, and disturbs every sleeping or settled
+/// body overlapping one it carved. Never allocates.
 ///
 /// Rejects bodies by bounding box first, so carving in empty space is cheap.
 pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
@@ -283,9 +284,47 @@ pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
         if (res.removed > 0) {
             removed += res.removed;
             body.wake();
+            self.disturbOverlapping(box.expand(config.voxel_size), e.id);
         }
     }
     return removed;
+}
+
+/// Return `body` to the simulation if the debris phase had settled it into
+/// static geometry, restoring its kind, mass properties and sleep state.
+///
+/// No-op for a body that was never settled.
+fn unsettle(body: *Body) void {
+    if (!body.settled) return;
+    body.kind = .dynamic;
+    body.recomputeMass();
+    body.wake();
+}
+
+/// Wake every resting body whose bounds meet `box`, except `except`.
+///
+///   box:    world-space region whose geometry has changed
+///   except: body to leave alone, normally the one that changed
+///
+/// Sleeping bodies are woken, settled ones are unsettled. Call after editing or
+/// removing voxels something else may have been resting on; `Body.wake` on its
+/// own leaves a settled body static.
+///
+/// Awake bodies and never-settled static ones are skipped before their bounds
+/// are read, so no dirty body's grid is scanned.
+///
+/// Complexity: O(slots).
+fn disturbOverlapping(self: *World, box: Body.Aabb, except: Body.Id) void {
+    for (0..self.bodies.slotCount()) |slot| {
+        if (self.bodies.idAt(slot).eql(except)) continue;
+        const other = self.bodies.atSlot(slot) orelse continue;
+        if (other.kind == .dynamic and !other.asleep) continue;
+        if (other.kind == .static and !other.settled) continue;
+        const other_box = other.worldAabb() orelse continue;
+        if (!box.overlaps(other_box)) continue;
+        unsettle(other);
+        other.wake();
+    }
 }
 
 // -- collapse ----------------------------------------------------------------
@@ -1329,6 +1368,53 @@ test "merging beyond the per-frame budget is deferred, not dropped" {
     try testing.expectEqual(@as(u32, 2), second.bodies_merged);
     try testing.expectEqual(@as(u32, 0), second.merges_deferred);
     try testing.expectEqual(@as(u32, groups), w.bodies.count());
+}
+
+test "shooting away its support drops settled debris" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const pillar = try w.addBody(.static);
+    {
+        const body = w.get(pillar).?;
+        body.anchor_below = 0;
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(0, 0, 0), IVec3.init(2, 19, 2), material.concrete);
+        try body.refresh(w.gpa);
+        body.dirty = false;
+    }
+    const top = w.get(pillar).?.voxelCenterWorld(IVec3.init(1, 19, 1));
+    const block = try addBlock(&w, IVec3.init(2, 2, 2), Vec3.init(top.x, top.y + 0.2, top.z), material.concrete);
+
+    for (0..300) |_| _ = try w.step();
+    try testing.expectEqual(Body.Kind.static, w.get(block).?.kind);
+    const y_settled = w.get(block).?.pos.y;
+
+    _ = w.carveSphere(w.get(pillar).?.voxelCenterWorld(IVec3.init(1, 10, 1)), 0.35);
+
+    try testing.expectEqual(Body.Kind.dynamic, w.get(block).?.kind);
+    try testing.expect(!w.get(block).?.asleep);
+    try testing.expect(!w.get(block).?.settled);
+    try testing.expect(w.get(block).?.inv_mass > 0);
+
+    for (0..180) |_| _ = try w.step();
+    try testing.expect(w.get(block).?.pos.y < y_settled - 0.5);
+}
+
+test "carving one body leaves settled debris elsewhere alone" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const near = try addBlock(&w, IVec3.init(2, 2, 2), Vec3.init(0, 0.16, 0), material.concrete);
+    const far = try addBlock(&w, IVec3.init(2, 2, 2), Vec3.init(6, 0.16, 0), material.concrete);
+
+    for (0..300) |_| _ = try w.step();
+    try testing.expectEqual(Body.Kind.static, w.get(near).?.kind);
+    try testing.expectEqual(Body.Kind.static, w.get(far).?.kind);
+
+    _ = w.carveSphere(w.get(near).?.pos, 0.2);
+
+    try testing.expectEqual(Body.Kind.static, w.get(far).?.kind);
+    try testing.expect(w.get(far).?.settled);
 }
 
 test "threading the frame changes no result" {

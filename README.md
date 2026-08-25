@@ -139,7 +139,9 @@ timestep and the overlay.
   also keeps a 64-bit mip summary, one bit per 8-cubed block, so a ray can skip
   empty space *inside* an occupied chunk -- where a hollow building's air lives.
 - Collision is **voxel against voxel**: no GJK, no EPA, no hull generation. A
-  fragment that broke off two milliseconds ago needs no shape conversion.
+  fragment that broke off two milliseconds ago needs no shape conversion. Each
+  surface voxel collides as an oriented box, so a turned fragment rests on its
+  corner rather than sinking a third of a voxel into the ground.
 - The solver **substeps** rather than iterating (TGS Soft), with warm starting
   and a relax pass.
 - The frame is a sequence of **phases with barriers**, which is the seam
