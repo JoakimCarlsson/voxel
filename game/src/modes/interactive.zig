@@ -1,4 +1,5 @@
-//! The interactive mode: a window, the room, and a player who can shoot it.
+//! The interactive mode: a window, the room and its wooden crates, and a player
+//! who can shoot them.
 //!
 //! `Demo` implements the three hooks `runtime.run` requires. The window, the
 //! device, the timestep and the overlay are the engine's; see
@@ -21,6 +22,8 @@ const Demo = struct {
 
     pub fn setup(self: *Demo, world: *v.World) !void {
         self.room = try scenes.room(world);
+        _ = try scenes.tree(world);
+        try scenes.crates(world);
     }
 
     pub fn input(

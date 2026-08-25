@@ -8,6 +8,10 @@
 //!   mips/rows    occupancy, `Chunk.mip` and `Chunk.rows` verbatim
 //!   mats         one material byte per voxel, four packed per `u32`
 //!
+//! Plus one array that does not come from the world at all: `materials`, the
+//! appearance column of `voxel/material.zig` in index order, which is comptime
+//! data the shader indexes with a voxel's material byte.
+//!
 //! The dense chunk table replaces the hash lookup: a body spans a handful of
 //! chunks, so a small 3D array indexed by chunk coordinate is both cheaper and
 //! branch-free. `no_chunk` marks an absent one, which the shader skips whole.
@@ -36,6 +40,7 @@ const config = @import("../config.zig");
 const math = @import("../math.zig");
 const Body = @import("../voxel/Body.zig");
 const Chunk = @import("../voxel/Chunk.zig");
+const material = @import("../voxel/material.zig");
 const World = @import("../World.zig");
 
 const IVec3 = math.IVec3;
@@ -59,6 +64,9 @@ comptime {
     if (Chunk.dim != 32) @compileError("shaders/raymarch.comp assumes Chunk.dim == 32");
     if (Chunk.mip_block != 8) @compileError("shaders/raymarch.comp assumes Chunk.mip_block == 8");
     if (Chunk.Row != u32) @compileError("shaders/raymarch.comp assumes a u32 occupancy row");
+    if (material.appearance.min_transmission != 0.5) {
+        @compileError("shaders/raymarch.comp assumes MIN_TRANSMISSION == 0.5");
+    }
 }
 
 /// One body as the shader sees it. `std430` layout: every member is 16 bytes.
@@ -83,6 +91,35 @@ pub const GpuBody = extern struct {
 comptime {
     if (@sizeOf(GpuBody) != 112) @compileError("GpuBody must stay std430-compatible");
 }
+
+/// One material's appearance as the shader sees it. `std430` layout: two
+/// 16-byte vectors, matching `Mat` in `raymarch.comp`.
+pub const GpuMaterial = extern struct {
+    /// xyz: albedo. w: roughness.
+    albedo: [4]f32,
+    /// x: metalness. y: transmission. z: grain. w: unused.
+    props: [4]f32,
+};
+
+comptime {
+    if (@sizeOf(GpuMaterial) != 32) @compileError("GpuMaterial must stay std430-compatible");
+}
+
+/// The appearance of every material, indexed by voxel material byte.
+///
+/// Comptime data, so `Gpu` uploads it once per device. A voxel byte past the end
+/// of it renders magenta.
+pub const materials = blk: {
+    var out: [material.table.len]GpuMaterial = undefined;
+    for (material.table, 0..) |m, i| {
+        const a = m.appearance;
+        out[i] = .{
+            .albedo = .{ a.albedo[0], a.albedo[1], a.albedo[2], a.roughness },
+            .props = .{ a.metalness, a.transmission, a.grain, 0 },
+        };
+    }
+    break :blk out;
+};
 
 /// Seconds of real time the newest physics pose is behind the frame being
 /// drawn, i.e. what is left in the caller's fixed-step accumulator.
@@ -313,7 +350,6 @@ fn signatureOf(world: *World) u64 {
 
 const testing = std.testing;
 const edit = @import("../voxel/edit.zig");
-const material = @import("../voxel/material.zig");
 
 /// Put one static 10x5x10 slab at the origin into `w`.
 ///

@@ -8,9 +8,14 @@
 //! every contact from its accumulated impulse, solves every contact once
 //! against the transforms as they are at that instant, then integrates position.
 //! Normal constraints are compliant, parameterised by `config.contact_hertz`
-//! and `config.contact_damping`. Friction is Coulomb, clamped to
-//! `config.friction` times the normal impulse. After the substeps, one relax
-//! pass re-solves with the positional bias disabled.
+//! and `config.contact_damping`. Friction is Coulomb, clamped to the contact's
+//! own coefficient times the normal impulse. After the substeps, one relax pass
+//! re-solves with the positional bias disabled, then one restitution pass
+//! rebounds the contacts that bounce.
+//!
+//! Friction and restitution come from the contact, not from a global constant:
+//! `contacts.generate` resolves the material pair once. See
+//! `voxel/material.zig`.
 //!
 //! Units: metres, seconds, kilograms. Impulses are N.s.
 //!
@@ -140,6 +145,30 @@ fn effectiveMass(a: *const Body, b: ?*const Body, ra: Vec3, rb: Vec3, dir: Vec3)
     return if (k > 0) 1.0 / k else 0;
 }
 
+/// Radius of the sphere `physics/contacts.zig` treats each surface voxel as.
+const contact_radius: f32 = config.voxel_size * 0.5;
+
+/// Lever arm from a body's centre of mass to the surface a contact acts on.
+///
+///   center_arm: world-space arm to the contact voxel's centre
+///   n:          contact normal
+///
+/// The offset follows the normal, not the body: a voxel resting on a plane
+/// touches it directly below its centre however the body is turned. An offset
+/// that rotates with the body instead swings beneath a spinning fragment, and
+/// the normal constraint drives the swing.
+fn surfaceArm(center_arm: Vec3, n: Vec3) Vec3 {
+    return center_arm.sub(n.scale(contact_radius));
+}
+
+/// Reciprocal of the pair's angular mass about `axis`, in 1/(kg m^2). Zero when
+/// neither body can rotate.
+fn effectiveAngularMass(a: *const Body, b: ?*const Body, axis: Vec3) f32 {
+    var k = axis.dot(a.invInertiaWorld().mulVec(axis));
+    if (b) |bb| k += axis.dot(bb.invInertiaWorld().mulVec(axis));
+    return if (k > 0) 1.0 / k else 0;
+}
+
 /// Apply gravity to each awake body of `members` for a substep of `h` seconds.
 fn integrateVelocities(bodies: *Body.Map, members: []const Body.Id, h: f32) void {
     for (members) |id| {
@@ -182,6 +211,7 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List, order: []const u32
     const anchor_bs = slice.items(.anchor_b);
     const normal_impulses = slice.items(.normal_impulse);
     const tangent_impulses = slice.items(.tangent_impulse);
+    const angular_impulses = slice.items(.angular_impulse);
 
     for (order) |i| {
         const a = bodies.get(a_ids[i]) orelse continue;
@@ -189,16 +219,24 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List, order: []const u32
         if (!b_ids[i].isNone() and b == null) continue;
 
         const n = normals[i];
-        const ra = a.rot.rotate(anchor_as[i]);
-        const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
+        const arm_a = surfaceArm(a.rot.rotate(anchor_as[i]), n);
         const basis = tangentBasis(n);
 
         const p = n.scale(normal_impulses[i])
             .add(basis[0].scale(tangent_impulses[i][0]))
             .add(basis[1].scale(tangent_impulses[i][1]));
 
-        a.applyImpulse(p, a.pos.add(ra));
-        if (b) |bb| bb.applyImpulse(p.neg(), bb.pos.add(rb));
+        const l = n.scale(angular_impulses[i][0])
+            .add(basis[0].scale(angular_impulses[i][1]))
+            .add(basis[1].scale(angular_impulses[i][2]));
+
+        a.applyImpulse(p, a.pos.add(arm_a));
+        a.applyAngularImpulse(l);
+        if (b) |bb| {
+            const arm_b = surfaceArm(bb.rot.rotate(anchor_bs[i]), n);
+            bb.applyImpulse(p.neg(), bb.pos.add(arm_b));
+            bb.applyAngularImpulse(l.neg());
+        }
     }
 }
 
@@ -211,10 +249,10 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List, order: []const u32
 ///   stats:    `max_penetration` is updated in place
 ///
 /// For each contact: recomputes the separation from the bodies' current
-/// transforms, solves the normal constraint, then the two friction axes clamped
-/// to `config.friction` times the current normal impulse. Accumulated impulses
-/// are clamped to be non-negative along the normal, so a contact can push but
-/// never pull.
+/// transforms, solves the normal constraint, then the two sliding friction axes,
+/// then rotation about all three, every one of them clamped to the contact's
+/// friction times the current normal impulse. Accumulated impulses are clamped
+/// to be non-negative along the normal, so a contact can push but never pull.
 ///
 /// A contact that is not yet touching (positive separation) is resisted only as
 /// far as the motion would close the remaining gap within this substep.
@@ -239,8 +277,10 @@ fn solveContacts(
     const anchor_as = slice.items(.anchor_a);
     const anchor_bs = slice.items(.anchor_b);
     const base_seps = slice.items(.separation);
+    const frictions = slice.items(.friction);
     const normal_impulses = slice.items(.normal_impulse);
     const tangent_impulses = slice.items(.tangent_impulse);
+    const angular_impulses = slice.items(.angular_impulse);
 
     for (order) |i| {
         const a = bodies.get(a_ids[i]) orelse continue;
@@ -248,6 +288,7 @@ fn solveContacts(
         if (!b_ids[i].isNone() and b == null) continue;
 
         const n = normals[i];
+        const basis = tangentBasis(n);
         const ra = a.rot.rotate(anchor_as[i]);
         const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
         const pa = a.pos.add(ra);
@@ -256,9 +297,14 @@ fn solveContacts(
         const s = base_seps[i] + pa.sub(pb).dot(n);
         if (s < -stats.max_penetration) stats.max_penetration = -s;
 
+        const arm_a = surfaceArm(ra, n);
+        const arm_b = if (b == null) rb else surfaceArm(rb, n);
+        const point_a = a.pos.add(arm_a);
+        const point_b = if (b) |bb| bb.pos.add(arm_b) else pb;
+
         {
-            const va = a.vel.add(a.omega.cross(ra));
-            const vb = if (b) |bb| bb.vel.add(bb.omega.cross(rb)) else Vec3.zero;
+            const va = a.vel.add(a.omega.cross(arm_a));
+            const vb = if (b) |bb| bb.vel.add(bb.omega.cross(arm_b)) else Vec3.zero;
             const vn = va.sub(vb).dot(n);
 
             var bias: f32 = 0;
@@ -272,7 +318,7 @@ fn solveContacts(
                 impulse_scale = soft.impulse_scale;
             }
 
-            const m = effectiveMass(a, b, ra, rb, n);
+            const m = effectiveMass(a, b, arm_a, arm_b, n);
             const delta = -m * mass_scale * (vn + bias) - impulse_scale * normal_impulses[i];
             const total = @max(normal_impulses[i] + delta, 0);
             const applied = total - normal_impulses[i];
@@ -280,29 +326,104 @@ fn solveContacts(
             profile.countFine(.solver_impulses, 1);
 
             const p = n.scale(applied);
-            a.applyImpulse(p, pa);
-            if (b) |bb| bb.applyImpulse(p.neg(), pb);
+            a.applyImpulse(p, point_a);
+            if (b) |bb| bb.applyImpulse(p.neg(), point_b);
         }
 
         {
-            const limit = config.friction * normal_impulses[i];
-            const basis = tangentBasis(n);
+            const limit = frictions[i] * normal_impulses[i];
             for (basis, 0..) |t, k| {
-                const va = a.vel.add(a.omega.cross(ra));
-                const vb = if (b) |bb| bb.vel.add(bb.omega.cross(rb)) else Vec3.zero;
+                const va = a.vel.add(a.omega.cross(arm_a));
+                const vb = if (b) |bb| bb.vel.add(bb.omega.cross(arm_b)) else Vec3.zero;
                 const vt = va.sub(vb).dot(t);
 
-                const m = effectiveMass(a, b, ra, rb, t);
+                const m = effectiveMass(a, b, arm_a, arm_b, t);
                 const delta = -m * vt;
                 const total = std.math.clamp(tangent_impulses[i][k] + delta, -limit, limit);
                 const applied = total - tangent_impulses[i][k];
                 tangent_impulses[i][k] = total;
 
                 const p = t.scale(applied);
-                a.applyImpulse(p, pa);
-                if (b) |bb| bb.applyImpulse(p.neg(), pb);
+                a.applyImpulse(p, point_a);
+                if (b) |bb| bb.applyImpulse(p.neg(), point_b);
             }
         }
+
+        {
+            const limit = frictions[i] * config.angular_friction_radius * normal_impulses[i];
+            for ([_]Vec3{ n, basis[0], basis[1] }, 0..) |axis, k| {
+                const w = a.omega.sub(if (b) |bb| bb.omega else Vec3.zero);
+
+                const m = effectiveAngularMass(a, b, axis);
+                const delta = -m * w.dot(axis);
+                const total = std.math.clamp(angular_impulses[i][k] + delta, -limit, limit);
+                const applied = total - angular_impulses[i][k];
+                angular_impulses[i][k] = total;
+
+                const l = axis.scale(applied);
+                a.applyAngularImpulse(l);
+                if (b) |bb| bb.applyAngularImpulse(l.neg());
+            }
+        }
+    }
+}
+
+/// Rebound the contacts of `order` that bounce, once per frame.
+///
+///   order: contact list indices to visit, in the order to visit them
+///
+/// Runs after the relax pass, on the velocities the frame ends with. A contact
+/// bounces only when it carries a non-zero restitution, closed at more than
+/// `config.restitution_threshold` when the frame's contacts were generated, and
+/// actually took load during the solve; everything else is skipped, so a scene
+/// of materials that do not bounce pays one pass of comparisons.
+///
+/// The rebound accumulates into the contact's normal impulse under the same
+/// non-negative clamp as the solve, so it can add separation velocity but never
+/// pull the bodies together.
+///
+/// Complexity: O(contacts).
+fn applyRestitution(bodies: *Body.Map, list: *contacts.List, order: []const u32) void {
+    const slice = list.slice();
+    const a_ids = slice.items(.a);
+    const b_ids = slice.items(.b);
+    const normals = slice.items(.normal);
+    const anchor_as = slice.items(.anchor_a);
+    const anchor_bs = slice.items(.anchor_b);
+    const restitutions = slice.items(.restitution);
+    const approaches = slice.items(.approach_velocity);
+    const normal_impulses = slice.items(.normal_impulse);
+
+    for (order) |i| {
+        if (restitutions[i] == 0) continue;
+        if (approaches[i] > -config.restitution_threshold) continue;
+        if (normal_impulses[i] == 0) continue;
+
+        const a = bodies.get(a_ids[i]) orelse continue;
+        const b: ?*Body = if (b_ids[i].isNone()) null else bodies.get(b_ids[i]);
+        if (!b_ids[i].isNone() and b == null) continue;
+
+        const n = normals[i];
+        const ra = a.rot.rotate(anchor_as[i]);
+        const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
+        const arm_a = surfaceArm(ra, n);
+        const arm_b = if (b == null) rb else surfaceArm(rb, n);
+        const point_a = a.pos.add(arm_a);
+        const point_b = if (b) |bb| bb.pos.add(arm_b) else rb;
+
+        const va = a.vel.add(a.omega.cross(arm_a));
+        const vb = if (b) |bb| bb.vel.add(bb.omega.cross(arm_b)) else Vec3.zero;
+        const vn = va.sub(vb).dot(n);
+
+        const m = effectiveMass(a, b, arm_a, arm_b, n);
+        const delta = -m * (vn + restitutions[i] * approaches[i]);
+        const total = @max(normal_impulses[i] + delta, 0);
+        const applied = total - normal_impulses[i];
+        normal_impulses[i] = total;
+
+        const p = n.scale(applied);
+        a.applyImpulse(p, point_a);
+        if (b) |bb| bb.applyImpulse(p.neg(), point_b);
     }
 }
 
@@ -314,7 +435,7 @@ fn solveContacts(
 ///
 /// Runs `config.substeps` substeps over the island's own contacts and members,
 /// then one relax pass with the bias disabled so the bias-injected separation
-/// velocity does not survive into the next frame.
+/// velocity does not survive into the next frame, then the restitution pass.
 ///
 /// Touches no body outside the island, except to read a static one.
 fn solveIsland(
@@ -340,6 +461,7 @@ fn solveIsland(
     }
 
     solveContacts(bodies, list, order, inv_h, Soft.rigid, false, stats);
+    applyRestitution(bodies, list, order);
 }
 
 /// Update every dynamic body's sleep state and count the outcome.
@@ -468,8 +590,12 @@ const Sim = struct {
     }
 
     fn addBox(self: *Sim, kind: Body.Kind, lo: IVec3, hi: IVec3) !Body.Id {
+        return self.addBoxOf(kind, lo, hi, material.concrete);
+    }
+
+    fn addBoxOf(self: *Sim, kind: Body.Kind, lo: IVec3, hi: IVec3, mat: u8) !Body.Id {
         var body = Body.init(&self.pool, kind);
-        _ = try edit.fillBox(self.gpa, &body, lo, hi, material.concrete);
+        _ = try edit.fillBox(self.gpa, &body, lo, hi, mat);
         try body.refresh(self.gpa);
         return try self.bodies.add(self.gpa, body);
     }
@@ -488,6 +614,54 @@ const Sim = struct {
         return last;
     }
 };
+
+test "a single voxel dropped spinning comes to rest and sleeps" {
+    var sim = Sim{ .gpa = testing.allocator };
+    defer sim.deinit();
+
+    const id = try sim.addBox(.dynamic, IVec3.zero, IVec3.zero);
+    const body = sim.bodies.get(id).?;
+    body.pos.y = 0.4;
+    body.omega = Vec3.init(-6, -6, -6);
+
+    _ = try sim.run(240);
+    const settled = sim.bodies.get(id).?;
+    try testing.expect(settled.asleep);
+    try testing.expectEqual(@as(f32, 0), settled.omega.len());
+}
+
+test "a spinning voxel on the ground never spins itself up" {
+    var sim = Sim{ .gpa = testing.allocator };
+    defer sim.deinit();
+
+    const id = try sim.addBox(.dynamic, IVec3.zero, IVec3.zero);
+    const body = sim.bodies.get(id).?;
+    body.pos.y = config.voxel_size * 0.5;
+    body.omega = Vec3.init(0, 8, 0);
+    const started = body.omega.len();
+
+    for (0..120) |_| {
+        _ = try sim.frame();
+        const now = sim.bodies.get(id).?;
+        try testing.expect(now.omega.len() <= started + 1e-3);
+        try testing.expect(now.vel.len() < 1.0);
+    }
+}
+
+test "a rolling voxel is brought to a stop" {
+    var sim = Sim{ .gpa = testing.allocator };
+    defer sim.deinit();
+
+    const id = try sim.addBox(.dynamic, IVec3.zero, IVec3.zero);
+    const body = sim.bodies.get(id).?;
+    body.pos.y = config.voxel_size * 0.5;
+    body.vel = Vec3.init(1.5, 0, 0);
+    body.omega = Vec3.init(0, 0, -1.5 / (config.voxel_size * 0.5));
+
+    _ = try sim.run(300);
+    const settled = sim.bodies.get(id).?;
+    try testing.expect(settled.asleep);
+}
 
 test "a free body falls at gravity" {
     var sim = Sim{ .gpa = testing.allocator };
@@ -583,4 +757,49 @@ test "friction stops a sliding body" {
 
     const after = sim.bodies.get(id).?;
     try testing.expect(@abs(after.vel.x) < 0.2);
+}
+
+test "two bodies differing only in material settle differently" {
+    const slid = struct {
+        fn run(mat: u8) !f32 {
+            var sim = Sim{ .gpa = testing.allocator };
+            defer sim.deinit();
+
+            const id = try sim.addBoxOf(.dynamic, IVec3.zero, IVec3.init(3, 3, 3), mat);
+            const body = sim.bodies.get(id).?;
+            body.pos.y = 0.2;
+            body.vel = Vec3.init(4, 0, 0);
+            const start = body.pos.x;
+
+            _ = try sim.run(300);
+            return sim.bodies.get(id).?.pos.x - start;
+        }
+    }.run;
+
+    const concrete = try slid(material.concrete);
+    const wood = try slid(material.wood);
+    try testing.expect(wood > concrete + config.voxel_size);
+}
+
+test "a bouncy material rebounds harder than a dead one" {
+    const rebound = struct {
+        fn run(mat: u8) !f32 {
+            var sim = Sim{ .gpa = testing.allocator };
+            defer sim.deinit();
+
+            const id = try sim.addBoxOf(.dynamic, IVec3.zero, IVec3.init(1, 1, 1), mat);
+            sim.bodies.get(id).?.pos.y = 1.0;
+
+            var best: f32 = 0;
+            for (0..120) |_| {
+                _ = try sim.frame();
+                best = @max(best, sim.bodies.get(id).?.vel.y);
+            }
+            return best;
+        }
+    }.run;
+
+    const concrete = try rebound(material.concrete);
+    const wood = try rebound(material.wood);
+    try testing.expect(wood > concrete + 0.2);
 }

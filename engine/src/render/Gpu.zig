@@ -206,6 +206,7 @@ buf_chunk_index: Buffer = .{},
 buf_mips: Buffer = .{},
 buf_rows: Buffer = .{},
 buf_mats: Buffer = .{},
+buf_materials: Buffer = .{},
 buf_counters: Buffer = .{},
 buf_pick: Buffer = .{},
 staging: Buffer = .{},
@@ -224,6 +225,9 @@ body_count: u32 = 0,
 uploaded_signature: u64 = 0,
 /// False until the voxel buffers hold anything at all.
 uploaded_any: bool = false,
+/// False until the material appearance table has been sent. It is comptime
+/// data, so once is all it ever needs.
+uploaded_materials: bool = false,
 
 /// Most recent centre-ray hit, or null when the ray missed.
 pick: ?view.Pick = null,
@@ -329,10 +333,10 @@ pub fn close(self: *Gpu) void {
 
     self.pending.deinit(self.gpa);
     for ([_]*Buffer{
-        &self.buf_bodies, &self.buf_chunk_index, &self.buf_mips,
-        &self.buf_rows,   &self.buf_mats,        &self.buf_counters,
-        &self.buf_pick,   &self.staging,         &self.overlay_staging,
-        &self.readback,
+        &self.buf_bodies,      &self.buf_chunk_index, &self.buf_mips,
+        &self.buf_rows,        &self.buf_mats,        &self.buf_materials,
+        &self.buf_counters,    &self.buf_pick,        &self.staging,
+        &self.overlay_staging, &self.readback,
     }) |b| self.destroyBuffer(b);
     for ([_]*Img{ &self.scene_image, &self.present_image, &self.overlay_image }) |i| {
         self.destroyImage(i);
@@ -518,6 +522,7 @@ fn createPipelines(self: *Gpu) Error!void {
         .{ .binding = 5, .descriptor_type = .storage_buffer, .stage_flags = compute },
         .{ .binding = 6, .descriptor_type = .storage_buffer, .stage_flags = compute },
         .{ .binding = 7, .descriptor_type = .storage_buffer, .stage_flags = compute },
+        .{ .binding = 8, .descriptor_type = .storage_buffer, .stage_flags = compute },
     };
     const composite_bindings = [_]vk.DescriptorSetLayoutBinding{
         .{ .binding = 0, .descriptor_type = .storage_image, .stage_flags = compute },
@@ -536,7 +541,7 @@ fn createPipelines(self: *Gpu) Error!void {
 
     const sizes = [_]vk.DescriptorPoolSize{
         .{ .type = .storage_image, .descriptor_count = 4 },
-        .{ .type = .storage_buffer, .descriptor_count = 7 },
+        .{ .type = .storage_buffer, .descriptor_count = 8 },
     };
     try vk.check("vkCreateDescriptorPool", d.createDescriptorPool(self.device, &.{
         .max_sets = 2,
@@ -936,11 +941,17 @@ fn growStaging(self: *Gpu, need: vk.DeviceSize) Error!void {
 ///
 /// Transforms move every frame and voxels rarely do, and `Scene.signature`
 /// covers exactly the second, so comparing it here is what keeps a still scene
-/// from re-sending its whole voxel set sixty times a second.
+/// from re-sending its whole voxel set sixty times a second. The material
+/// appearance table goes once and never again.
 fn uploadScene(self: *Gpu, scene: *Scene) Error!void {
     const storage = vk.BufferUsageFlags.storage_buffer;
     self.body_count = @intCast(scene.bodies.items.len);
     try self.stage(&self.buf_bodies, std.mem.sliceAsBytes(scene.bodies.items), storage);
+
+    if (!self.uploaded_materials) {
+        try self.stage(&self.buf_materials, std.mem.sliceAsBytes(&Scene.materials), storage);
+        self.uploaded_materials = true;
+    }
 
     if (self.uploaded_any and scene.signature == self.uploaded_signature) return;
     self.uploaded_signature = scene.signature;
@@ -991,8 +1002,9 @@ fn writeRaymarchDescriptors(self: *Gpu) void {
         .{ .buffer = self.buf_mats.handle },
         .{ .buffer = self.buf_counters.handle },
         .{ .buffer = self.buf_pick.handle },
+        .{ .buffer = self.buf_materials.handle },
     };
-    var writes: [8]vk.WriteDescriptorSet = undefined;
+    var writes: [9]vk.WriteDescriptorSet = undefined;
     writes[0] = .{
         .dst_set = self.raymarch_set,
         .dst_binding = 0,

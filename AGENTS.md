@@ -181,8 +181,11 @@ make the suite depend on a GPU. What *is* testable is checked instead: `Scene`
 packing against the layout the shader indexes, `Layer` premultiplication,
 `vk`'s struct sizes against the specification, and the counter slots against
 the constants in the shader. The traversal itself is checked by its counters:
-`room_inside` must report `dda_steps_per_ray` 17.4 and `pile` must report
-`aabb_tests_per_ray` 73, both inherited from the CPU renderer this replaced.
+`room_inside` must report `dda_steps_per_ray` 19.7 and `pile` must report
+`aabb_tests_per_ray` 73. The `pile` figure is inherited from the CPU renderer
+this replaced; the `room_inside` one was 17.4 until the demo scene became a
+house with a roof and interior, which is more geometry for a grazing ray to
+cross.
 
 `vk.zig`'s dispatch tables are `inline for`s over their own fields, so nothing
 analyses their bodies until something calls them -- which no test can do without

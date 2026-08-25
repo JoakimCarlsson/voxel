@@ -161,9 +161,9 @@ is skipped rather than following a dangling pointer.
 
 1. **Collapse.** Snapshot the dirty bodies, then relabel each one. Components
    still touching an anchor stay; others become new dynamic bodies, are deleted
-   as dust below `config.min_fragment_voxels`, or are refused for budget. The
-   snapshot is taken first so a fragment born this frame is not relabelled until
-   the next.
+   as dust below their material's `fracture.min_fragment_voxels`, or are refused
+   for budget. The snapshot is taken first so a fragment born this frame is not
+   relabelled until the next.
 2. **Refresh.** Rebuild derived data for dirty bodies.
 3. **Contacts.** Broadphase over body pairs, then voxel-level narrowphase.
 4. **Islands.** Partition the contacts into groups that share no dynamic body.

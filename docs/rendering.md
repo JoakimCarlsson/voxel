@@ -39,9 +39,10 @@ cannot walk a hash map, so `Scene.update` flattens it:
 | `chunk_index` | per body, a dense 3D table of chunk slots over its chunk span |
 | `mips`, `rows` | `Chunk.mip` and `Chunk.rows`, verbatim |
 | `mats` | one material byte per voxel, four packed per `u32` |
+| `materials` | the appearance of every material, indexed by material byte |
 
 The dense chunk table is what replaces the hash lookup. A body spans a handful
-of chunks — the demo room is 2x1x2 — so indexing a small 3D array is cheaper
+of chunks — the demo house is nine — so indexing a small 3D array is cheaper
 than hashing and has no failure path; `Scene.no_chunk` marks an absent one.
 
 Transforms change every frame and voxels rarely do, so `Scene` keeps a
@@ -73,9 +74,10 @@ through it:
    boundary.
 
 Level 2 is the one that matters for a hollow building, and the reason is worth
-remembering: the room spans only 8 chunks, so its interior air is *inside*
+remembering: the house spans only nine chunks, so its interior air is *inside*
 occupied chunks and level 1 never fires. Implementing level 1 alone changed
-`dda_steps_per_ray` by nothing at all. Adding level 2 took it from 40.6 to 17.4.
+`dda_steps_per_ray` by nothing at all. Adding level 2 took it from 40.6 to 17.4,
+measured on the bare room the demo scene was before it became a house.
 
 `Chunk.mip` is conservative: a stale bit may claim a block is occupied when it is
 empty, costing some skipping, but must never claim empty where a voxel is solid,
@@ -94,10 +96,113 @@ speckle.
 
 ### Layout constants are duplicated in GLSL
 
-`raymarch.comp` hardcodes `Chunk.dim`, `Chunk.mip_block` and the row width,
-because a shader cannot read Zig constants. `Scene.zig` asserts each of them at
-compile time, so changing `Chunk.dim` fails the build instead of rendering
-garbage.
+`raymarch.comp` hardcodes `Chunk.dim`, `Chunk.mip_block`, the row width and
+`appearance.min_transmission`, because a shader cannot read Zig constants.
+`Scene.zig` asserts each of them at compile time, so changing `Chunk.dim` fails
+the build instead of rendering garbage.
+
+## Materials
+
+How a material *looks* is authored in exactly one place:
+`voxel/material/appearance.zig`, one row per material beside its density and its
+friction. `Scene.materials` flattens that column at comptime into a buffer the
+shader indexes with a voxel's material byte, and `Gpu` uploads it once per
+device, because it is comptime data and cannot change.
+
+There used to be a `materialColor` switch in the shader with a colour per index,
+and a warning in `material.zig` that a new material needed a shader edit or it
+would render magenta. That is gone. The magenta is not: an index past the end of
+the buffer still renders in it, which is what a corrupt material byte looks like.
+
+Five numbers per material — albedo, roughness, metalness, transmission, grain —
+and each does one visible job:
+
+- **grain** is per-voxel albedo variation, hashed from the voxel's own lattice
+  coordinate in two octaves, per voxel and per 4x4x4 block. It is what makes a
+  brick wall read as brick rather than as a red rectangle, and the second octave
+  is what keeps it from looking like television static. Dirt and brick want a
+  lot of it, steel almost none.
+- **transmission** above `appearance.min_transmission` also makes the voxel stop
+  occluding shadow rays. A window that a primary ray passes through has to let
+  the sun through too, or the room behind it is lit as though the glass were
+  brick.
+
+## Shading
+
+Sun plus a two-tone hemisphere ambient, a GGX specular lobe, and a Fresnel
+weighted reflection. Four parts are worth knowing about.
+
+### The sky is two different things
+
+`SKY_*` is the background a ray that hits nothing returns. `AMBIENT_*` is the
+irradiance a surface receives, and it is deliberately dimmer. Lighting surfaces
+with the background colour was the first thing tried, and every sunlit surface
+washed towards white: sunlit wood came out pale peach instead of wood, because
+ambient was contributing as much as the sun.
+
+### Glass costs one extra trace, not one per voxel
+
+A transmissive first hit is shaded as a surface — Fresnel reflection and a
+specular lobe on its front face — and then one more ray is traced from just past
+that voxel with `pass_through` set, which treats every transmissive voxel as
+empty. So a pane is crossed for the price of one ray however many voxels thick
+it is, and what comes back is tinted by the glass and dimmed by its
+transmission.
+
+The bias is not optional. The second ray has to start at least one voxel past
+the hit: the DDA tests the cell it is seeded in, so a ray restarted at the hit
+point lands inside the same solid voxel and hits it again.
+
+`pick` still reports the transmissive hit, not what is behind it, so shooting at
+a window breaks the window.
+
+### Ambient occlusion at two scales
+
+Voxels are 10 cm. Classic per-corner voxel AO — eight occupancy taps around the
+face that was hit, interpolated across it — therefore darkens a 10 cm crease and
+is nearly invisible from across a room. It went in first and looked like nothing
+at all.
+
+So there are two terms, multiplied: that one for the crease along an edge, and a
+coarse one for the gloom inside a room — fifteen occupancy taps up a hemisphere
+around the normal, out to 9 voxels. Both are lookups into the hit body's own
+lattice, not rays, so neither sees another body: a crate against a wall darkens
+neither.
+
+### Highlights roll off
+
+The last thing `main` does before writing a pixel is compress everything above
+0.7 into the rest of the range instead of clipping it. Without it a sunlit
+surface clips on every channel at once and loses the colour of its material,
+which is what the roof planks did.
+
+### What each toggle costs
+
+The overlay's checkboxes are the measurement, and `make bench` takes the same
+three switches. On the `garden` scene at 480x270:
+
+| Run | `gpu_render_ms` | Rays per pixel |
+|---|---|---|
+| everything on | 0.124 | 1.70 |
+| `--no-shadows` | 0.067 | 1.02 |
+| `--no-reflections` | 0.114 | 1.69 |
+| `--no-ao` | 0.121 | 1.70 |
+
+Shadows are half the cost of the whole shading model, and the reason is the
+ground plane: it now casts and receives, so every ground pixel traces one ray
+towards the sun. It is also the largest single visual gain here.
+
+Ambient occlusion is nearly free by comparison — fifteen occupancy lookups
+against a chunk already in cache, and no ray at all.
+
+Reflection rays are traced only from surfaces smoother than
+`REFLECTION_MAX_ROUGHNESS`, which today is steel, glass, copper, plastic and
+ice. Everything rougher reflects an analytic sky.
+
+`dda_steps_per_ray` now averages over the shading rays as well, so the port
+figures recorded above moved: `room_inside` reads 17.6 where the same scene
+without shading rays read 19.7. The counter still measures traversal, but only
+compare it against a run with the same shading settings.
 
 ## Two resolutions
 

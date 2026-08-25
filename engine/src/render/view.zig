@@ -65,11 +65,17 @@ pub const Camera = struct {
 /// gives its cost directly.
 pub const Settings = struct {
     /// Cast one shadow ray towards the sun per lit hit. Roughly doubles ray
-    /// count on surfaces facing the light.
+    /// count on surfaces facing the light, and the ground plane pays it too.
     shadows: bool = true,
     /// Draw the infinite checkered plane at y = 0. Analytic, so it costs almost
-    /// nothing.
+    /// nothing beyond the shadow ray each of its pixels then casts.
     ground_plane: bool = true,
+    /// Darken voxel faces by the occupancy of the eight voxels around them.
+    /// Eight occupancy lookups per shaded pixel, no rays.
+    ambient_occlusion: bool = true,
+    /// Trace one reflection ray from surfaces smooth enough for it to show:
+    /// steel, glass and ice. Rougher materials cost nothing either way.
+    reflections: bool = true,
     /// Distance a shadow ray travels before it is treated as unoccluded, in
     /// metres.
     shadow_distance: f32 = 40.0,
@@ -83,6 +89,8 @@ pub const Settings = struct {
         var f: u32 = 0;
         if (s.shadows) f |= 1;
         if (s.ground_plane) f |= 2;
+        if (s.ambient_occlusion) f |= 4;
+        if (s.reflections) f |= 8;
         return f;
     }
 };
@@ -137,7 +145,15 @@ test "forward motion ignores pitch" {
 }
 
 test "settings flags match the shader's bit assignment" {
-    try testing.expectEqual(@as(u32, 3), (Settings{}).flags());
-    try testing.expectEqual(@as(u32, 2), (Settings{ .shadows = false }).flags());
-    try testing.expectEqual(@as(u32, 1), (Settings{ .ground_plane = false }).flags());
+    try testing.expectEqual(@as(u32, 15), (Settings{}).flags());
+    try testing.expectEqual(@as(u32, 14), (Settings{ .shadows = false }).flags());
+    try testing.expectEqual(@as(u32, 13), (Settings{ .ground_plane = false }).flags());
+    try testing.expectEqual(@as(u32, 11), (Settings{ .ambient_occlusion = false }).flags());
+    try testing.expectEqual(@as(u32, 7), (Settings{ .reflections = false }).flags());
+    try testing.expectEqual(@as(u32, 0), (Settings{
+        .shadows = false,
+        .ground_plane = false,
+        .ambient_occlusion = false,
+        .reflections = false,
+    }).flags());
 }

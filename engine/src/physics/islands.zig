@@ -259,6 +259,9 @@ const Fixture = struct {
             .anchor_a = Vec3.zero,
             .anchor_b = Vec3.zero,
             .separation = 0,
+            .friction = 0,
+            .restitution = 0,
+            .approach_velocity = 0,
         });
     }
 

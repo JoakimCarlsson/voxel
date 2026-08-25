@@ -39,11 +39,12 @@ pub const contact_hertz: f32 = 30.0;
 /// Contact constraint damping ratio, dimensionless. 1 is critically damped.
 pub const contact_damping: f32 = 5.0;
 
-/// Coulomb friction coefficient, dimensionless. Applies to every material.
-pub const friction: f32 = 0.6;
-
-/// Coefficient of restitution, dimensionless. Zero means contacts do not bounce.
-pub const restitution: f32 = 0.0;
+/// Approach speed below which a contact does not bounce, in m/s.
+///
+/// Restitution itself is per material; see `voxel/material.zig`. This is the
+/// cutoff that keeps a resting contact from bouncing on its own numerical
+/// noise. Lowering it makes light bodies jitter instead of settling.
+pub const restitution_threshold: f32 = 0.5;
 
 /// Linear speed below which a body counts as still, in m/s.
 pub const sleep_linear: f32 = 0.05;
@@ -51,15 +52,16 @@ pub const sleep_linear: f32 = 0.05;
 /// Angular speed below which a body counts as still, in rad/s.
 pub const sleep_angular: f32 = 0.1;
 
+/// Lever arm for friction against rotation at a contact, in metres.
+///
+/// A contact is one voxel face pressed against a surface, so half a voxel is
+/// that face's outer radius. Scales the Coulomb limit on rolling and on spin the
+/// way the contact's own arm scales sliding friction. At zero, a fragment
+/// resting on a single contact rolls and spins for ever.
+pub const angular_friction_radius: f32 = voxel_size * 0.5;
+
 /// How long a body must stay still before it sleeps, in seconds.
 pub const sleep_time: f32 = 0.5;
-
-/// Smallest component the collapse pass will turn into a body, in voxels.
-///
-/// Smaller components are deleted and counted as `dust_voxels`. Lowering this
-/// raises body count sharply, and small bodies are the ones that struggle to
-/// sleep.
-pub const min_fragment_voxels: u32 = 4;
 
 /// Fixed capacities, all allocated in `World.init`.
 ///

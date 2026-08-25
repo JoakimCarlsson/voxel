@@ -20,7 +20,7 @@
 //!   config, math            constants and vector types
 //!   handle, profile         generational handles, instrumentation
 //!   Chunk, Grid, Body       voxel storage and rigid bodies
-//!   material, edit          material table and voxel edits
+//!   material, edit          material table and its property groups, voxel edits
 //!   connectivity            component labelling, used by collapse
 //!   contacts, solver        collision and the contact solver
 //!   greedy                  voxel-to-quad meshing
