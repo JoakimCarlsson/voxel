@@ -727,8 +727,7 @@ fn impact(self: *World, stats: *Stats) !void {
 /// Rebuild `impact_speed` from the frame's manifold points, in slot order.
 ///
 /// `Contact.approach_velocity` is negative while closing, so a body's entry is
-/// the most negative one over its points, negated. See AGENTS.md invariant 28
-/// for why it is that field and not the solved impulse.
+/// the most negative one over its points, negated. See AGENTS.md invariant 28.
 ///
 /// Errors: `error.OutOfMemory` only when `impact_speed` needs to grow past the
 /// reserved body budget.

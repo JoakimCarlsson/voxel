@@ -24,9 +24,6 @@
 //!     speed in multiples of what gravity adds in one step. What a body carries
 //!     while a collision arrests it.
 //!
-//! Scale 1 is the body's own weight, so the standing case is the impact case at
-//! rest.
-//!
 //! A voxel the search never reaches carries only its own weight and never
 //! fails; a body with no anchored voxel is not stressed at all. A material
 //! whose strength is zero is never checked.
@@ -174,8 +171,7 @@ pub const Scratch = struct {
 ///
 /// Never returns an error. A body with more solid voxels than `scratch` was
 /// reserved for is skipped and reported in the result. Opens no profiler zone
-/// and touches no counter: what a call means is the caller's, and `World` runs
-/// this from two different phases.
+/// and touches no counter; the caller does both.
 ///
 /// Complexity: O(solid voxels). Allocation: none.
 pub fn solve(scratch: *Scratch, body: *Body, opts: Options) Result {

@@ -294,9 +294,9 @@ fn setupOverload(world: *v.World) !void {
 
 /// The demo house and its tree, with the trunk severed just above the lawn.
 ///
-/// The tree topples as one body and lands on the garden, which is the case the
-/// standing load solve cannot see: a dynamic body is held by contacts, not by an
-/// anchor. What it does on landing is the impact phase's.
+/// The tree topples as one body, lands on the garden, and fractures itself where
+/// its mass funnels. Exercises the impact phase and the collapse that follows
+/// it.
 fn setupFelled(world: *v.World) !void {
     _ = try game_scenes.room(world);
     _ = game_scenes.severTrunk(world, try game_scenes.tree(world));

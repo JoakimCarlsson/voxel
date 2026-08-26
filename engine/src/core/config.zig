@@ -99,8 +99,7 @@ pub const stress_failures_per_step: usize = 8;
 
 /// Voxels the impact phase's load solve may fail in a single step.
 ///
-/// Larger than `stress_failures_per_step`: a collision is one event, and the
-/// closing speed that caused it is gone by the next frame.
+/// What one collision may cost the body that made it.
 pub const impact_failures_per_step: usize = 64;
 
 /// Voxels any one load solve may fail, which sizes its selection buffer.
@@ -109,9 +108,8 @@ pub const max_failures_per_step: usize = @max(stress_failures_per_step, impact_f
 /// Closing speed at which a contact counts as an impact rather than as a body
 /// settling, in multiples of the speed gravity adds in one `dt`.
 ///
-/// Also the load multiplier the impact solve starts at, since it scales the
-/// same way; a body at rest closes at about one of these per step. Read by
-/// `World`'s impact phase.
+/// Doubles as the lowest load scale the impact solve runs at, in the units
+/// `stress.Options.scale` takes. Read by `World`'s impact phase.
 pub const impact_gravities: f32 = 20.0;
 /// Merge groups `World`'s debris phase resolves in one frame.
 ///
