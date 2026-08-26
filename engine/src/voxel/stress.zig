@@ -14,9 +14,7 @@
 //!
 //! A voxel fails on what passes *through* it -- its accumulated load less its
 //! own weight -- against its material's strength. Carrying only itself never
-//! fails it however hard the body is loaded, so a voxel with nothing outboard is
-//! never destroyed by its own inertia; it is left to come away as a fragment
-//! when whatever holds it fails instead.
+//! fails a voxel, however hard the body is loaded.
 //!
 //! # Two callers, one solve
 //!
@@ -38,8 +36,7 @@
 //! "Sag" here means progressive failure, not deformation: nothing bends. A call
 //! given an `Options.limit` fails that many voxels, most overloaded first, so a
 //! structure comes apart over several frames as the load redistributes onto the
-//! survivors. A call given null fails everything at once, which is what a
-//! collision does.
+//! survivors. A call given null fails everything at once.
 //!
 //! There is no bending moment and no lateral spreading: two voxels the same
 //! distance from an anchor never load each other, so load takes the shortest
@@ -334,8 +331,8 @@ const Broke = struct {
 /// Remove the overloaded voxels from the grid and mark the body dirty.
 ///
 /// `opts.limit` keeps only that many, worst first; null keeps every one of them.
-/// A voxel is judged on its load less `opts.scale`, which is the part of it that
-/// passes through to a neighbour rather than being its own weight.
+/// A voxel is judged on its load less `opts.scale`: the part that passes through
+/// it to a neighbour.
 fn fail(scratch: *Scratch, body: *Body, opts: Options) Broke {
     var worst: Worst = .{ .cap = @min(opts.limit orelse 0, config.stress_failures_per_step) };
     var over: u32 = 0;
