@@ -24,11 +24,10 @@
 //! # Auto-sized panels
 //!
 //! A panel opened with `beginFitted` takes its size from the content the
-//! previous frame drew, which the caller keeps in a `Panel`. Immediate mode has
-//! no way to know the extent before the widgets run, so the first frame uses the
-//! whole of the bounds it was given and every frame after it fits. Content that
-//! still does not fit is clipped and counted in `Panel.clipped_rows`, so a
-//! caller can say so instead of silently losing its bottom rows.
+//! previous frame drew, which the caller keeps in a `Panel`. The extent is not
+//! known until the widgets have run, so the first frame fills the bounds it was
+//! given and every frame after it fits. Content that still does not fit is
+//! clipped and counted in `Panel.clipped_rows`.
 //!
 //! # Interaction
 //!
@@ -127,12 +126,13 @@ pub const Panel = struct {
     /// up. Non-zero means the caller's content is being clipped.
     clipped_rows: i32 = 0,
 
-    /// Content height this panel would need at `scale`, in pixels.
+    /// Content height this panel would need at `scale`, in pixels, or 0 when
+    /// nothing has been measured.
     ///
     /// Linear extrapolation from the last measurement. Row gaps and padding do
-    /// not scale, so the estimate is high above the measured scale and low
-    /// below it -- which is what keeps a caller that picks its scale from this
-    /// off a two-frame oscillation. Zero when nothing has been measured.
+    /// not scale, so the estimate is high above `Panel.scale` and low below it:
+    /// a scale this says will fit does fit, which is what a caller choosing its
+    /// scale from this needs to avoid cycling between two of them.
     pub fn heightAt(self: Panel, scale: i32) i32 {
         if (self.scale <= 0 or self.height <= 0) return 0;
         return @divTrunc(self.height * scale, self.scale);
@@ -148,8 +148,8 @@ pub const Bounds = struct {
     /// counted in `Panel.clipped_rows`.
     max_w: i32,
     max_h: i32,
-    /// Smallest the panel may become, in pixels, so a frame with little content
-    /// does not shrink the bars and the sparkline to nothing.
+    /// Smallest the panel may become, in pixels. Zero lets it shrink to its
+    /// widest row.
     min_w: i32 = 0,
 };
 
@@ -286,8 +286,8 @@ pub const Ui = struct {
 
     /// Close a panel opened with `beginFitted`, recording what it measured.
     ///
-    /// Writes the content extent and the rows that did not fit into `panel`, for
-    /// the next frame's size and for the caller to report.
+    /// Writes the content extent, the scale it was measured at, and the rows
+    /// that did not fit into `panel`.
     pub fn endFitted(self: *Ui, panel: *Panel) void {
         const used = self.cursor_y - self.content.y;
         const overflow = used - self.content.h;

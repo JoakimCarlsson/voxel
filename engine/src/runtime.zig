@@ -132,16 +132,14 @@ pub const max_views: usize = 4;
 /// Window height one step of `Ui.theme.scale` covers, in pixels.
 pub const ui_scale_reference_height: u32 = 540;
 
-/// Largest `Ui.theme.scale` derived from the window height. Above this the
-/// overlay is bigger than the numbers on it are worth.
+/// Largest `Ui.theme.scale` `uiScaleFor` will return.
 pub const max_ui_scale: u32 = 6;
 
 /// Overlay pixel scale for a window `height` pixels tall.
 ///
-/// One step per `ui_scale_reference_height`, rounded to nearest, clamped to
-/// `[1, max_ui_scale]`, so the panel keeps its apparent size as the window
-/// grows. `Config.ui_scale` overrides it, and the overlay lowers whichever it
-/// is given until its content fits.
+/// One step per `ui_scale_reference_height`, rounded to nearest and clamped to
+/// `[1, max_ui_scale]`. `Config.ui_scale` overrides it, and the overlay lowers
+/// whichever it is given until its content fits.
 
 // -- backends ----------------------------------------------------------------
 

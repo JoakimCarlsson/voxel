@@ -17,16 +17,14 @@
 //!
 //! # Size
 //!
-//! The panel sizes itself to its content, so collapsing a section shrinks it and
-//! a longer row widens it, and it is clamped to the canvas it is drawn on.
+//! The panel sizes itself to its content and is clamped to the canvas it is
+//! drawn on: collapsing a section shrinks it, a longer row widens it.
 //!
-//! `draw` treats the incoming `Ui.theme.scale` as a **maximum** and lowers it,
-//! never below 1, until the content fits the canvas; it writes the scale it
-//! settled on back. So a window too short for the panel gets a smaller panel
-//! rather than one whose bottom rows -- the controls -- are cut off. Anything
-//! still lost after that is reported in the title.
+//! `draw` treats the incoming `Ui.theme.scale` as a **maximum**, lowers it until
+//! the content fits the canvas but never below 1, and writes back the scale it
+//! settled on. Rows still lost after that are named in the title.
 //!
-//! See `runtime.uiScaleFor` for where the maximum comes from.
+//! `runtime.uiScaleFor` is where the maximum comes from.
 const std = @import("std");
 const profile = @import("../core/profile.zig");
 const canvas_mod = @import("canvas.zig");
@@ -67,8 +65,8 @@ pub const State = struct {
     /// Recent frame times in milliseconds, for the sparkline and the headline
     /// figure.
     frame_ms: FrameHistory = .{},
-    /// Panel size measured last frame. Owned here so the panel fits its
-    /// content; see `ui.Panel`.
+    /// Panel size measured last frame, which is what the next one is sized
+    /// from. See `ui.Panel`.
     panel: ui_mod.Panel = .{},
 
     /// Record one frame's duration in milliseconds. Call once per frame.
@@ -83,11 +81,8 @@ fn ratio(a: u64, b: u64) f64 {
     return @as(f64, @floatFromInt(a)) / @as(f64, @floatFromInt(b));
 }
 
-/// Narrowest the panel may become, in characters.
-///
-/// A floor, not a width: the panel grows past this for any row that needs it.
-/// It exists so a frame with little content still leaves the bars and the
-/// sparkline wide enough to read.
+/// Narrowest the panel may become, in characters. A floor, not a width: the
+/// panel grows past it for any row that needs the room.
 const min_columns = 32;
 
 /// Share of the canvas height the panel may occupy at most, dimensionless.
@@ -198,8 +193,8 @@ pub fn draw(
 
 /// Where the panel sits and how large it may grow on `ui`'s canvas.
 ///
-/// Margins and the minimum width scale with `Ui.theme.scale`, so the panel keeps
-/// its proportions as the window grows.
+/// The margin and the minimum width are both in character cells, so they follow
+/// `Ui.theme.scale`.
 fn panelBounds(ui: *const ui_mod.Ui) ui_mod.Bounds {
     const margin = margin_cells * ui.theme.scale;
     return .{
