@@ -105,6 +105,7 @@ const RaymarchPush = extern struct {
     cam_up: [4]f32,
     dims: [4]u32,
     misc: [4]f32,
+    bvh: [4]u32,
 };
 
 const CompositePush = extern struct {
@@ -150,11 +151,16 @@ buf_mips: Device.Buffer = .{},
 buf_rows: Device.Buffer = .{},
 buf_mats: Device.Buffer = .{},
 buf_materials: Device.Buffer = .{},
+buf_bvh_nodes: Device.Buffer = .{},
+buf_bvh_order: Device.Buffer = .{},
 buf_counters: Device.Buffer = .{},
 readback: Device.Buffer = .{},
 
-/// Bodies in the last uploaded scene, which is what the shader loops over.
+/// Bodies in the last uploaded scene, which is what the shader loops over when
+/// it has no tree to walk.
 body_count: u32 = 0,
+/// Nodes in the last uploaded body BVH. Zero puts the shader on that loop.
+bvh_node_count: u32 = 0,
 /// Topology signature of the last uploaded voxel arrays, so the megabytes are
 /// re-sent only when a carve or a collapse actually changed them.
 uploaded_signature: u64 = 0,
@@ -251,9 +257,10 @@ pub fn close(self: *Gpu) void {
 
     self.up.deinit(&self.dev);
     for ([_]*Device.Buffer{
-        &self.buf_bodies,   &self.buf_chunk_index, &self.buf_mips,
-        &self.buf_rows,     &self.buf_mats,        &self.buf_materials,
-        &self.buf_counters, &self.readback,
+        &self.buf_bodies,    &self.buf_chunk_index, &self.buf_mips,
+        &self.buf_rows,      &self.buf_mats,        &self.buf_materials,
+        &self.buf_bvh_nodes, &self.buf_bvh_order,   &self.buf_counters,
+        &self.readback,
     }) |b| self.dev.destroyBuffer(b);
     for ([_]*Device.Img{ &self.scene_image, &self.present_image, &self.overlay_image }) |i| {
         self.dev.destroyImage(i);
@@ -310,6 +317,8 @@ fn createPipelines(self: *Gpu) Error!void {
         .{ .binding = 5, .descriptor_type = .storage_buffer, .stage_flags = compute },
         .{ .binding = 6, .descriptor_type = .storage_buffer, .stage_flags = compute },
         .{ .binding = 7, .descriptor_type = .storage_buffer, .stage_flags = compute },
+        .{ .binding = 8, .descriptor_type = .storage_buffer, .stage_flags = compute },
+        .{ .binding = 9, .descriptor_type = .storage_buffer, .stage_flags = compute },
     };
     const composite_bindings = [_]vk.DescriptorSetLayoutBinding{
         .{ .binding = 0, .descriptor_type = .storage_image, .stage_flags = compute },
@@ -328,7 +337,7 @@ fn createPipelines(self: *Gpu) Error!void {
 
     const sizes = [_]vk.DescriptorPoolSize{
         .{ .type = .storage_image, .descriptor_count = 4 },
-        .{ .type = .storage_buffer, .descriptor_count = 7 },
+        .{ .type = .storage_buffer, .descriptor_count = 9 },
     };
     try vk.check("vkCreateDescriptorPool", d.createDescriptorPool(device, &.{
         .max_sets = 2,
@@ -431,10 +440,18 @@ fn computePipeline(
 /// covers exactly the second, so comparing it here is what keeps a still scene
 /// from re-sending its whole voxel set sixty times a second. The material
 /// appearance table goes once and never again.
+///
+/// The body BVH goes every frame beside the transforms it is built over: 32
+/// bytes per node and 4 per body, so at most 288 kB at `config.budget.bodies`
+/// bodies.
 fn uploadScene(self: *Gpu, scene: *Scene) Error!void {
     const storage = vk.BufferUsageFlags.storage_buffer;
     self.body_count = @intCast(scene.bodies.items.len);
     try self.up.stage(&self.dev, &self.buf_bodies, std.mem.sliceAsBytes(scene.bodies.items), storage);
+
+    self.bvh_node_count = scene.tree.nodeCount();
+    try self.up.stage(&self.dev, &self.buf_bvh_nodes, std.mem.sliceAsBytes(scene.tree.nodes.items), storage);
+    try self.up.stage(&self.dev, &self.buf_bvh_order, std.mem.sliceAsBytes(scene.tree.order.items), storage);
 
     if (!self.uploaded_materials) {
         try self.up.stage(&self.dev, &self.buf_materials, std.mem.sliceAsBytes(&Scene.materials), storage);
@@ -468,8 +485,10 @@ fn writeRaymarchDescriptors(self: *Gpu) void {
         .{ .buffer = self.buf_mats.handle },
         .{ .buffer = self.buf_counters.handle },
         .{ .buffer = self.buf_materials.handle },
+        .{ .buffer = self.buf_bvh_nodes.handle },
+        .{ .buffer = self.buf_bvh_order.handle },
     };
-    var writes: [8]vk.WriteDescriptorSet = undefined;
+    var writes: [10]vk.WriteDescriptorSet = undefined;
     writes[0] = .{
         .dst_set = self.raymarch_set,
         .dst_binding = 0,
@@ -723,6 +742,7 @@ fn recordRaymarch(
         .cam_up = .{ b.up.x, b.up.y, b.up.z, settings.shadow_distance },
         .dims = .{ render_w, render_h, self.body_count, settings.flags() },
         .misc = .{ config.voxel_size, 0, 0, 0 },
+        .bvh = .{ self.bvh_node_count, 0, 0, 0 },
     };
     const sets = [_]vk.DescriptorSet{self.raymarch_set};
     d.cmdBindPipeline(self.cmd, .compute, self.raymarch_pipeline);

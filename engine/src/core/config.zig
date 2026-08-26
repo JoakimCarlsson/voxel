@@ -103,6 +103,12 @@ pub const budget = struct {
     /// it are counted in `World.Stats.sensor_events_dropped`.
     pub const sensor_events: usize = 256;
 
+    /// Maximum nodes one BVH over body boxes may hold, which is the `2 * n - 1`
+    /// a tree over `bodies` items can need. A build that fills it stops
+    /// splitting and emits oversized leaves, counted in `bvh_overflows`; see
+    /// `physics/Bvh.zig`.
+    pub const bvh_nodes: usize = 2 * bodies;
+
     /// Chunks preallocated in the shared pool. The pool still grows on demand;
     /// this only avoids the first allocations.
     pub const chunks: usize = 4096;

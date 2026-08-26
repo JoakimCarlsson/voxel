@@ -7,6 +7,7 @@
 //!   chunk_index  per body, a dense 3D table of chunk slots over its chunk span
 //!   mips/rows    occupancy, `Chunk.mip` and `Chunk.rows` verbatim
 //!   mats         one material byte per voxel, four packed per `u32`
+//!   tree         a BVH over the bodies' world boxes, for the shader to walk
 //!
 //! Plus one array that does not come from the world at all: `materials`, the
 //! appearance column of `voxel/material.zig` in index order, which is comptime
@@ -15,6 +16,16 @@
 //! The dense chunk table replaces the hash lookup: a body spans a handful of
 //! chunks, so a small 3D array indexed by chunk coordinate is both cheaper and
 //! branch-free. `no_chunk` marks an absent one, which the shader skips whole.
+//!
+//! # The tree
+//!
+//! `tree` is a `physics/Bvh.zig` over the world box of each packed body,
+//! indexed by position in `bodies`, rebuilt by every `update` from the same
+//! extrapolated poses the shader is given.
+//!
+//! `Gpu` uploads `tree.nodes` and `tree.order` each frame and the shader walks
+//! them instead of looping over every body. A frame packed with no tree leaves
+//! the shader on its linear loop; see `render/shaders/raymarch.comp`.
 //!
 //! # Rebuild policy
 //!
@@ -39,6 +50,7 @@ const std = @import("std");
 const config = @import("../core/config.zig");
 const math = @import("../core/math.zig");
 const Body = @import("../voxel/Body.zig");
+const Bvh = @import("../physics/Bvh.zig");
 const Chunk = @import("../voxel/Chunk.zig");
 const material = @import("../voxel/material.zig");
 const World = @import("../World.zig");
@@ -67,6 +79,8 @@ comptime {
     if (material.appearance.min_transmission != 0.5) {
         @compileError("shaders/raymarch.comp assumes MIN_TRANSMISSION == 0.5");
     }
+    if (@sizeOf(Bvh.Node) != 32) @compileError("shaders/raymarch.comp assumes a 32-byte BvhNode");
+    if (Bvh.max_stack != 62) @compileError("shaders/raymarch.comp assumes BVH_STACK == 62");
 }
 
 /// One body as the shader sees it. `std430` layout: every member is 16 bytes.
@@ -146,6 +160,9 @@ chunk_index: std.ArrayList(u32) = .empty,
 mips: std.ArrayList([2]u32) = .empty,
 rows: std.ArrayList(u32) = .empty,
 mats: std.ArrayList(u32) = .empty,
+/// BVH over the world boxes of `bodies`, indexed by position in it. Rebuilt by
+/// every `update`.
+tree: Bvh = .{},
 
 /// Signature of the voxel topology behind the current arrays. See the module
 /// header for what it does and does not notice.
@@ -153,8 +170,14 @@ signature: u64 = 0,
 /// Set by `invalidate`; forces the next `update` to rebuild.
 stale: bool = true,
 
-pub fn init(gpa: std.mem.Allocator) Scene {
-    return .{ .gpa = gpa };
+/// An empty scene with the tree's storage reserved.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn init(gpa: std.mem.Allocator) !Scene {
+    var scene: Scene = .{ .gpa = gpa };
+    errdefer scene.deinit();
+    try scene.tree.reserve(gpa);
+    return scene;
 }
 
 pub fn deinit(self: *Scene) void {
@@ -164,6 +187,7 @@ pub fn deinit(self: *Scene) void {
     self.mips.deinit(self.gpa);
     self.rows.deinit(self.gpa);
     self.mats.deinit(self.gpa);
+    self.tree.deinit(self.gpa);
     self.* = undefined;
 }
 
@@ -204,6 +228,7 @@ pub fn update(self: *Scene, world: *World) !bool {
     const sig = signatureOf(world);
     if (!self.stale and sig == self.signature) {
         self.refreshTransforms(world);
+        self.reindex();
         return false;
     }
 
@@ -258,7 +283,50 @@ pub fn update(self: *Scene, world: *World) !bool {
 
     self.signature = sig;
     self.stale = false;
+    self.reindex();
     return true;
+}
+
+/// Rebuild `tree` over the packed bodies, in `bodies` order, from the poses
+/// already written into `bodies`.
+fn reindex(self: *Scene) void {
+    self.tree.clear();
+    for (self.bodies.items, 0..) |b, i| self.tree.add(bodyAabb(b), @intCast(i));
+    _ = self.tree.build();
+}
+
+/// World-space bounding box of a packed body, in metres.
+///
+/// The eight corners of its voxel bounds under its packed pose. Conservative
+/// for a rotated body, as `Body.worldAabb` is.
+fn bodyAabb(b: GpuBody) Body.Aabb {
+    const rot: Quat = .{ .x = b.rot[0], .y = b.rot[1], .z = b.rot[2], .w = b.rot[3] };
+    const pos = Vec3.init(b.pos[0], b.pos[1], b.pos[2]);
+    const com = Vec3.init(b.com[0], b.com[1], b.com[2]);
+    const lo = Vec3.init(
+        @as(f32, @floatFromInt(b.bmin[0])) * config.voxel_size,
+        @as(f32, @floatFromInt(b.bmin[1])) * config.voxel_size,
+        @as(f32, @floatFromInt(b.bmin[2])) * config.voxel_size,
+    );
+    const hi = Vec3.init(
+        @as(f32, @floatFromInt(b.bmax[0] + 1)) * config.voxel_size,
+        @as(f32, @floatFromInt(b.bmax[1] + 1)) * config.voxel_size,
+        @as(f32, @floatFromInt(b.bmax[2] + 1)) * config.voxel_size,
+    );
+
+    var out_min = Vec3.splat(std.math.floatMax(f32));
+    var out_max = Vec3.splat(-std.math.floatMax(f32));
+    for (0..8) |i| {
+        const corner = Vec3.init(
+            if (i & 1 != 0) hi.x else lo.x,
+            if (i & 2 != 0) hi.y else lo.y,
+            if (i & 4 != 0) hi.z else lo.z,
+        );
+        const w = rot.rotate(corner.sub(com)).add(pos);
+        out_min = Vec3.init(@min(out_min.x, w.x), @min(out_min.y, w.y), @min(out_min.z, w.z));
+        out_max = Vec3.init(@max(out_max.x, w.x), @max(out_max.y, w.y), @max(out_max.z, w.z));
+    }
+    return .{ .min = out_min, .max = out_max };
 }
 
 /// Copy one chunk's occupancy and materials into the flat arrays, returning its
@@ -376,7 +444,7 @@ test "packing a 10x5x10 slab at the origin produces one body in one chunk" {
     defer w.deinit();
     try addSlab(&w);
 
-    var scene = Scene.init(testing.allocator);
+    var scene = try Scene.init(testing.allocator);
     defer scene.deinit();
 
     try testing.expect(try scene.update(&w));
@@ -397,7 +465,7 @@ test "material bytes unpack the way the shader indexes them" {
     defer w.deinit();
     try addSlab(&w);
 
-    var scene = Scene.init(testing.allocator);
+    var scene = try Scene.init(testing.allocator);
     defer scene.deinit();
     _ = try scene.update(&w);
 
@@ -415,7 +483,7 @@ test "an unchanged world does not rebuild the voxel arrays" {
     defer w.deinit();
     try addSlab(&w);
 
-    var scene = Scene.init(testing.allocator);
+    var scene = try Scene.init(testing.allocator);
     defer scene.deinit();
 
     try testing.expect(try scene.update(&w));
@@ -431,12 +499,50 @@ test "an unchanged world does not rebuild the voxel arrays" {
     try testing.expect(try scene.update(&w));
 }
 
+test "the tree covers every packed body and bounds it where the shader draws it" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    try addSlab(&w);
+    {
+        const id = try w.addBody(.dynamic);
+        const body = w.get(id).?;
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(0, 0, 0), IVec3.init(3, 3, 3), material.concrete);
+        try body.refresh(w.gpa);
+        body.pos = math.Vec3.init(4, 3, 2);
+        body.rot = math.Quat.fromAxisAngle(math.Vec3.init(0, 1, 0), 0.6);
+        body.dirty = false;
+    }
+
+    var scene = try Scene.init(testing.allocator);
+    defer scene.deinit();
+    _ = try scene.update(&w);
+
+    try testing.expectEqual(@as(usize, 2), scene.bodies.items.len);
+    try testing.expectEqual(scene.bodies.items.len, scene.tree.order.items.len);
+
+    var seen: [2]bool = @splat(false);
+    for (scene.tree.order.items) |index| {
+        try testing.expect(!seen[index]);
+        seen[index] = true;
+    }
+    for (seen) |s| try testing.expect(s);
+
+    var out: [4]u32 = undefined;
+    for (scene.bodies.items, 0..) |b, i| {
+        const box = bodyAabb(b);
+        const hits = scene.tree.overlapBox(box, .query_aabb_tests, &out);
+        var found_it = false;
+        for (hits.items) |index| found_it = found_it or index == i;
+        try testing.expect(found_it);
+    }
+}
+
 test "an empty body is skipped rather than packed with no bounds" {
     var w = try World.init(testing.allocator);
     defer w.deinit();
     _ = try w.addBody(.dynamic);
 
-    var scene = Scene.init(testing.allocator);
+    var scene = try Scene.init(testing.allocator);
     defer scene.deinit();
     _ = try scene.update(&w);
     try testing.expectEqual(@as(usize, 0), scene.bodies.items.len);

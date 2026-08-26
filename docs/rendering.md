@@ -60,18 +60,40 @@ re-uploads the voxel arrays only when it changes. **A material rewrite that does
 not change occupancy is invisible to that signature**; `Scene.invalidate` exists
 for it. Nothing in the frame loop does it today.
 
+`Scene` also builds a `physics/Bvh.zig` over the world boxes of the bodies it
+packed, indexed by their position in `bodies`, and `Gpu` uploads its nodes and
+its order array beside the transforms every frame: 32 bytes a node and 4 bytes a
+body, so under 5 kB on any bench scene and under 300 kB even at
+`config.budget.bodies` bodies.
+
+This is a second instance of the tree `World` keeps, not a second design. The
+node layout, the build and the traversal shape are one module. It is separate
+because the two index different things: `World`'s tree is over `Body.Map` slots
+at the solver's pose, and this one is over `Scene.bodies` indices at the pose the
+shader is actually given, `render_lag` extrapolation included. A tree whose boxes
+lagged the transforms beside them would cull a moving body out of its own
+image.
+
 ## Raymarcher
 
 One primary ray per pixel, plus one shadow ray per lit hit.
 
+Which bodies a ray touches comes from the uploaded BVH: descend from the root,
+skipping any node whose box the ray enters later than the nearest hit found so
+far, and trace the bodies in the leaves that survive. `pc.bvh.x` is the node
+count, and zero -- a frame packed with no tree -- puts the shader back on its
+loop over every body, which renders the same image more slowly. `BVH_STACK` in
+the shader must match `Bvh.max_stack`.
+
 Per body: transform the ray into the body's voxel lattice, clip to the body's
-bounds, then step cell to cell with a 3D DDA. Nearest hit across all bodies
-wins. The ground plane is analytic and handled separately.
+bounds, then step cell to cell with a 3D DDA. Nearest hit wins. The ground plane
+is analytic and handled separately.
 
 This is the same traversal the CPU raymarcher ran, ported line for line, and
-the counters agree: `room_inside` reports `dda_steps_per_ray` 17.37 against the
-CPU renderer's recorded 17.4, and `pile` reports `aabb_tests_per_ray` 72.95
-against its recorded 73. Those two numbers are the regression test for the port.
+`dda_steps_per_ray` on `room_inside` is the regression test for the port; see
+`docs/profiling.md` for the current figures. `aabb_tests_per_ray` no longer
+reads the body count -- it counts node boxes as well as body boxes, and on
+`pile` it is 2.0 where the linear loop made it 61.9.
 
 ### Empty-space skipping
 

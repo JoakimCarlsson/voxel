@@ -365,7 +365,7 @@ fn runScene(
         null;
     defer if (gpu) |*g| g.close();
 
-    var packed_scene = v.Scene.init(gpa);
+    var packed_scene = try v.Scene.init(gpa);
     defer packed_scene.deinit();
 
     for (0..scene.warmup) |_| _ = try world.step();

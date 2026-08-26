@@ -583,6 +583,7 @@ const testing = std.testing;
 const Chunk = @import("../voxel/Chunk.zig");
 const edit = @import("../voxel/edit.zig");
 const material = @import("../voxel/material.zig");
+const Bvh = @import("Bvh.zig");
 const IVec3 = math.IVec3;
 
 const Sim = struct {
@@ -591,6 +592,7 @@ const Sim = struct {
     list: contacts.List = .empty,
     cache: contacts.Cache = .{},
     set: islands.Set = .empty,
+    tree: Bvh = .{},
     gpa: std.mem.Allocator,
 
     fn deinit(self: *Sim) void {
@@ -600,6 +602,7 @@ const Sim = struct {
         self.list.deinit(self.gpa);
         self.cache.deinit(self.gpa);
         self.set.deinit(self.gpa);
+        self.tree.deinit(self.gpa);
         self.pool.deinit(self.gpa);
     }
 
@@ -615,7 +618,15 @@ const Sim = struct {
     }
 
     fn frame(self: *Sim) !Stats {
-        _ = try contacts.generate(&self.bodies, &self.list, &self.cache, self.gpa);
+        try self.tree.reserve(self.gpa);
+        self.tree.clear();
+        var it = self.bodies.iterator();
+        while (it.next()) |e| {
+            const box = e.ptr.worldAabb() orelse continue;
+            self.tree.add(box, e.id.index);
+        }
+        _ = self.tree.build();
+        _ = try contacts.generate(&self.bodies, &self.tree, &self.list, &self.cache, self.gpa);
         try islands.build(&self.set, self.gpa, &self.bodies, &self.list);
         const st = step(&self.bodies, &self.list, &self.set, config.dt);
         try self.cache.capture(self.gpa, &self.list);

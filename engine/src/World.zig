@@ -11,12 +11,13 @@
 //!   1. kinematic  advance code-driven bodies from their own velocities
 //!   2. collapse   relabel every dirty body, split off unsupported components
 //!   3. refresh    rebuild derived data for dirty bodies
-//!   4. contacts   broadphase and narrowphase
-//!   5. islands    partition the contacts into independent groups
-//!   6. solve      substepped contact solve, then sleep bookkeeping
-//!   7. capture    store impulses for the next frame's warm start
-//!   8. debris     merge sleeping rubble, settle supported sleepers to static
-//!   9. sensors    list what overlaps each sensor body
+//!   4. index      rebuild the BVH over body boxes
+//!   5. contacts   broadphase and narrowphase
+//!   6. islands    partition the contacts into independent groups
+//!   7. solve      substepped contact solve, then sleep bookkeeping
+//!   8. capture    store impulses for the next frame's warm start
+//!   9. debris     merge sleeping rubble, settle supported sleepers to static
+//!  10. sensors    list what overlaps each sensor body
 //!
 //! Kinematic bodies move first, so every later phase sees this frame's pose.
 //! Debris is second to last: it reads which bodies the solve put to sleep, and
@@ -50,6 +51,18 @@
 //! returns an error union because collapse allocates when it creates a fragment
 //! or labels a body; the solver and contact generation do not allocate.
 //!
+//! # The spatial index
+//!
+//! `bvh` is a BVH over every body's world bounding box; see `physics/Bvh.zig`.
+//! Contact generation and every query read it instead of scanning the registry.
+//!
+//! It is rebuilt at the index phase, and again on the first query after the
+//! world changed. `step`, `addBody`, `removeBody` and `carveSphere` all mark it
+//! stale; a voxel edit applied straight to a `Body` does not, so follow one with
+//! `invalidateIndex` before querying. Reading `bvh` inside a phase before the
+//! index phase gets the previous frame's tree, which is why a query is illegal
+//! there at all.
+//!
 //! # Queries
 //!
 //! `raycast`, `raycastAll`, `sweep`, `overlapAabb` and `overlapSphere` answer
@@ -72,6 +85,7 @@ const profile = @import("core/profile.zig");
 const query = @import("physics/query.zig");
 const solver = @import("physics/solver.zig");
 const Body = @import("voxel/Body.zig");
+const Bvh = @import("physics/Bvh.zig");
 const Chunk = @import("voxel/Chunk.zig");
 
 const Vec3 = math.Vec3;
@@ -124,6 +138,10 @@ pub const Stats = struct {
     /// Sensor overlaps that did not fit in `config.budget.sensor_events`. Not
     /// an error; see AGENTS.md invariant 4.
     sensor_events_dropped: u32 = 0,
+    /// Nodes in the BVH the index phase built.
+    bvh_nodes: u32 = 0,
+    /// Longest root-to-leaf path in that tree, in nodes.
+    bvh_depth: u32 = 0,
 };
 
 /// One sensor body overlapping one other body, for the frame it happened in.
@@ -170,6 +188,14 @@ resampled: std.ArrayList(Voxel) = .empty,
 /// `step` returns; a query is what to use at any other time.
 sensor_events: std.ArrayList(SensorEvent) = .empty,
 
+/// BVH over every body's world bounding box, shared by contact generation and
+/// the query API. See the module header for when it is rebuilt.
+bvh: Bvh = .{},
+
+/// Whether `bvh` describes a world that has since changed. The next query
+/// rebuilds it; the index phase rebuilds it unconditionally.
+index_stale: bool = true,
+
 /// Set while a `step` phase is running. Queries assert it is clear.
 in_step: bool = false,
 
@@ -212,6 +238,7 @@ pub fn init(gpa: std.mem.Allocator) !World {
     try w.resampled.ensureTotalCapacity(gpa, material.fracture.max_rubble_threshold);
     try w.sensor_events.ensureTotalCapacity(gpa, config.budget.sensor_events);
     try w.island_set.reserve(gpa);
+    try w.bvh.reserve(gpa);
     try w.pool.addCapacity(gpa, config.budget.chunks);
     return w;
 }
@@ -257,6 +284,7 @@ pub fn deinit(self: *World) void {
     self.rubble.deinit(self.gpa);
     self.resampled.deinit(self.gpa);
     self.sensor_events.deinit(self.gpa);
+    self.bvh.deinit(self.gpa);
     self.pool.deinit(self.gpa);
     self.* = undefined;
 }
@@ -268,6 +296,7 @@ pub fn deinit(self: *World) void {
 /// Errors: `error.OutOfMemory`.
 pub fn addBody(self: *World, kind: Body.Kind) !Body.Id {
     const body = Body.init(&self.pool, kind);
+    self.index_stale = true;
     return try self.bodies.add(self.gpa, body);
 }
 
@@ -280,6 +309,7 @@ pub fn get(self: *World, id: Body.Id) ?*Body {
 
 /// Destroy a body and return its chunks to the pool. No-op for a stale handle.
 pub fn removeBody(self: *World, id: Body.Id) void {
+    self.index_stale = true;
     if (self.bodies.remove(self.gpa, id)) |taken| {
         var b = taken;
         b.deinit(self.gpa);
@@ -309,6 +339,7 @@ pub fn dynamicCount(self: *World) u32 {
 ///
 /// Rejects bodies by bounding box first, so carving in empty space is cheap.
 pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
+    self.index_stale = true;
     var removed: u32 = 0;
     defer profile.count(.carved_voxels, removed);
     var it = self.bodies.iterator();
@@ -965,6 +996,36 @@ fn updateSensors(self: *World, stats: *Stats) void {
     stats.sensor_events = @intCast(self.sensor_events.items.len);
 }
 
+// -- the spatial index -------------------------------------------------------
+
+/// Rebuild `bvh` over every body that has solid voxels, in slot order.
+///
+/// Serial, never allocates, and byte-identical for a given set of bodies.
+fn reindex(self: *World) Bvh.Stats {
+    self.bvh.clear();
+    var it = self.bodies.iterator();
+    while (it.next()) |e| {
+        const box = e.ptr.worldAabb() orelse continue;
+        self.bvh.add(box, e.id.index);
+    }
+    self.index_stale = false;
+    return self.bvh.build();
+}
+
+/// Mark `bvh` as no longer describing the world.
+///
+/// `step`, `addBody`, `removeBody` and `carveSphere` do this themselves. Call it
+/// after editing a body's voxels directly through `voxel/edit.zig`, which
+/// `World` cannot see; see AGENTS.md invariant 20.
+pub fn invalidateIndex(self: *World) void {
+    self.index_stale = true;
+}
+
+/// Rebuild `bvh` if anything has changed since it was last built.
+fn ensureIndex(self: *World) void {
+    if (self.index_stale) _ = self.reindex();
+}
+
 // -- queries -----------------------------------------------------------------
 
 /// Nearest hit along `ray`. See `physics/query.zig` for the full contract.
@@ -972,7 +1033,8 @@ fn updateSensors(self: *World, stats: *Stats) void {
 /// Illegal inside a `step` phase, and asserts it.
 pub fn raycast(self: *World, ray: query.Ray, filter: query.Filter) ?query.Hit {
     std.debug.assert(!self.in_step);
-    return query.raycast(&self.bodies, ray, filter);
+    self.ensureIndex();
+    return query.raycast(&self.bodies, &self.bvh, ray, filter);
 }
 
 /// Every body along `ray`, nearest first, into `out`. See `physics/query.zig`.
@@ -985,7 +1047,8 @@ pub fn raycastAll(
     out: []query.Hit,
 ) query.Results(query.Hit) {
     std.debug.assert(!self.in_step);
-    return query.raycastAll(&self.bodies, ray, filter, out);
+    self.ensureIndex();
+    return query.raycastAll(&self.bodies, &self.bvh, ray, filter, out);
 }
 
 /// First time of impact of `shape` swept along `dir`. See `physics/query.zig`.
@@ -1000,7 +1063,8 @@ pub fn sweep(
     filter: query.Filter,
 ) ?query.Hit {
     std.debug.assert(!self.in_step);
-    return query.sweep(&self.bodies, shape, origin, dir, max_distance, filter);
+    self.ensureIndex();
+    return query.sweep(&self.bodies, &self.bvh, shape, origin, dir, max_distance, filter);
 }
 
 /// Every body inside `box`, into `out`. See `physics/query.zig`.
@@ -1013,7 +1077,8 @@ pub fn overlapAabb(
     out: []query.Overlap,
 ) query.Results(query.Overlap) {
     std.debug.assert(!self.in_step);
-    return query.overlapAabb(&self.bodies, box, filter, out);
+    self.ensureIndex();
+    return query.overlapAabb(&self.bodies, &self.bvh, box, filter, out);
 }
 
 /// Every body inside the sphere at `center`, into `out`. See
@@ -1028,7 +1093,8 @@ pub fn overlapSphere(
     out: []query.Overlap,
 ) query.Results(query.Overlap) {
     std.debug.assert(!self.in_step);
-    return query.overlapSphere(&self.bodies, center, radius, filter, out);
+    self.ensureIndex();
+    return query.overlapSphere(&self.bodies, &self.bvh, center, radius, filter, out);
 }
 
 // -- frame -------------------------------------------------------------------
@@ -1070,10 +1136,14 @@ pub fn step(self: *World) !Stats {
         while (it.next()) |e| try e.ptr.refresh(self.gpa);
     }
 
+    const bstats = self.reindex();
+    stats.bvh_nodes = bstats.nodes;
+    stats.bvh_depth = bstats.depth;
+
     const cstats = if (self.threads) |t|
-        try contacts.generateParallel(&self.bodies, &self.contact_list, &self.cache, self.gpa, t.io, t.parts)
+        try contacts.generateParallel(&self.bodies, &self.bvh, &self.contact_list, &self.cache, self.gpa, t.io, t.parts)
     else
-        try contacts.generate(&self.bodies, &self.contact_list, &self.cache, self.gpa);
+        try contacts.generate(&self.bodies, &self.bvh, &self.contact_list, &self.cache, self.gpa);
     stats.contacts = cstats.generated;
     stats.contacts_dropped = cstats.dropped;
     stats.warm_started = cstats.warm_started;
@@ -1109,6 +1179,7 @@ pub fn step(self: *World) !Stats {
     profile.count(.bodies_settled, stats.bodies_settled);
     profile.count(.bodies_merged, stats.bodies_merged);
 
+    self.index_stale = true;
     self.frame += 1;
     self.last = stats;
     return stats;
@@ -1641,6 +1712,14 @@ test "threading the frame changes no result" {
         try testing.expectEqual(a.bodies_settled, b.bodies_settled);
         try testing.expectEqual(a.bodies_merged, b.bodies_merged);
         try testing.expectEqual(a.merges_deferred, b.merges_deferred);
+        try testing.expectEqual(a.bvh_nodes, b.bvh_nodes);
+        try testing.expectEqual(a.bvh_depth, b.bvh_depth);
+        try testing.expectEqualSlices(
+            u8,
+            std.mem.sliceAsBytes(serial.bvh.nodes.items),
+            std.mem.sliceAsBytes(parallel.bvh.nodes.items),
+        );
+        try testing.expectEqualSlices(u32, serial.bvh.order.items, parallel.bvh.order.items);
     }
 
     try testing.expectEqual(serial.bodies.count(), parallel.bodies.count());
@@ -1652,6 +1731,71 @@ test "threading the frame changes no result" {
         try testing.expectEqual(e.ptr.vel, other.vel);
         try testing.expectEqual(e.ptr.omega, other.omega);
     }
+}
+
+test "one worker and sixteen build the same tree, byte for byte" {
+    var io_a: std.Io.Threaded = .init(testing.allocator, .{});
+    defer io_a.deinit();
+    var io_b: std.Io.Threaded = .init(testing.allocator, .{});
+    defer io_b.deinit();
+
+    var one = try World.init(testing.allocator);
+    defer one.deinit();
+    try one.useThreads(io_a.io(), 1);
+    try addPile(&one, 4);
+
+    var many = try World.init(testing.allocator);
+    defer many.deinit();
+    try many.useThreads(io_b.io(), 16);
+    try addPile(&many, 4);
+
+    for (0..30) |_| {
+        _ = try one.step();
+        _ = try many.step();
+    }
+
+    try testing.expect(one.bvh.nodeCount() > 1);
+    try testing.expectEqualSlices(
+        u8,
+        std.mem.sliceAsBytes(one.bvh.nodes.items),
+        std.mem.sliceAsBytes(many.bvh.nodes.items),
+    );
+    try testing.expectEqualSlices(u32, one.bvh.order.items, many.bvh.order.items);
+}
+
+test "every body with voxels is in the index, and nothing else is" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    try addPile(&w, 3);
+    _ = try w.addBody(.dynamic);
+    _ = try w.step();
+
+    var expected: u32 = 0;
+    var it = w.bodies.iterator();
+    while (it.next()) |e| {
+        if (e.ptr.worldAabb() != null) expected += 1;
+    }
+    try testing.expectEqual(expected, @as(u32, @intCast(w.bvh.order.items.len)));
+    for (w.bvh.order.items) |slot| try testing.expect(w.bodies.atSlot(slot) != null);
+}
+
+test "a query after a carve sees the world the carve left" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const id = try w.addBody(.static);
+    {
+        const body = w.get(id).?;
+        _ = try edit.fillBox(w.gpa, body, IVec3.zero, IVec3.init(9, 9, 9), material.concrete);
+        try body.refresh(w.gpa);
+        body.dirty = false;
+    }
+    _ = try w.step();
+
+    const ray: query.Ray = .{ .origin = Vec3.init(-5, 0.55, 0.55), .dir = Vec3.init(1, 0, 0) };
+    try testing.expect(w.raycast(ray, .{}) != null);
+
+    _ = w.carveSphere(Vec3.init(0.55, 0.55, 0.55), 5.0);
+    try testing.expect(w.raycast(ray, .{}) == null);
 }
 
 // -- kinematic, sensors and queries ------------------------------------------

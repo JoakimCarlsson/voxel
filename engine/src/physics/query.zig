@@ -25,15 +25,23 @@
 //!
 //! # Broadphase
 //!
-//! `Candidates` is the body-candidate step every query goes through. It is a
-//! linear scan over the slot map, counted by `query_aabb_tests`.
+//! `Candidates` is the body-candidate step every query goes through. It walks
+//! the BVH over body boxes that `World` maintains -- see `physics/Bvh.zig` --
+//! and every box it tests, node or body, is counted by `query_aabb_tests`.
+//!
+//! A tree box test rejects only bodies the finer test would also reject, so
+//! every answer here is the one a scan over every body gives.
+//!
+//! Every entry point takes the tree beside the registry. It must describe the
+//! bodies in their current pose; `World`'s wrappers rebuild it when it does not.
 //!
 //! # Ordering and determinism
 //!
-//! Candidates are visited in slot order, and a tie in distance goes to the
-//! lower slot. `raycastAll` reports hits sorted by ascending distance, ties in
-//! slot order. Nothing here reads a clock, a thread id or an allocator, so two
-//! runs over the same world return byte-identical results.
+//! Candidates are visited in slot order whatever order the tree hands them
+//! over, and a tie in distance goes to the lower slot. `raycastAll` reports hits
+//! sorted by ascending distance, ties in slot order. Nothing here reads a clock,
+//! a thread id or an allocator, so two runs over the same world return
+//! byte-identical results.
 //!
 //! # Allocation
 //!
@@ -60,6 +68,7 @@ const config = @import("../core/config.zig");
 const math = @import("../core/math.zig");
 const material = @import("../voxel/material.zig");
 const profile = @import("../core/profile.zig");
+const Bvh = @import("Bvh.zig");
 const Body = @import("../voxel/Body.zig");
 const Chunk = @import("../voxel/Chunk.zig");
 const Grid = @import("../voxel/Grid.zig");
@@ -78,6 +87,10 @@ const max_sweep_samples: u32 = 4096;
 
 /// Fraction of a voxel a voxel-precision sweep advances between overlap tests.
 const sweep_step: f32 = 0.5;
+
+/// Broadphase candidates one query may collect. Every body can be a candidate,
+/// so nothing is ever dropped for want of room.
+const CandidateBuf = [config.budget.bodies]u32;
 
 // -- inputs ------------------------------------------------------------------
 
@@ -180,17 +193,16 @@ pub fn Results(comptime T: type) type {
 
 /// The body-candidate step every query goes through.
 ///
-/// Iterates the slot map in slot order, yielding each body that passes the
-/// filter and has solid voxels, together with its world bounding box. Counts
-/// `query_aabb_tests` once per body whose bounds it read.
+/// Collects the bodies the BVH offers for a region or a segment, then yields
+/// each one that passes the filter and still has solid voxels, in ascending
+/// slot order. The tree charges `query_aabb_tests` for every box it tested.
 ///
-/// `region`, when given, rejects a body whose bounds do not meet it. Pass null
-/// to test `Entry.box` yourself.
+/// The buffer must be a `CandidateBuf`, so no candidate is ever dropped.
 const Candidates = struct {
     bodies: *Body.Map,
     filter: Filter,
-    region: ?Body.Aabb,
-    slot: usize = 0,
+    slots: []const u32,
+    at: usize = 0,
 
     const Entry = struct {
         id: Body.Id,
@@ -198,25 +210,36 @@ const Candidates = struct {
         box: Body.Aabb,
     };
 
-    fn init(bodies: *Body.Map, filter: Filter, region: ?Body.Aabb) Candidates {
-        return .{ .bodies = bodies, .filter = filter, .region = region };
+    /// Bodies whose world box overlaps `region`.
+    fn inRegion(bodies: *Body.Map, tree: *const Bvh, filter: Filter, region: Body.Aabb, buf: []u32) Candidates {
+        const hits = tree.overlapBox(region, .query_aabb_tests, buf);
+        return .{ .bodies = bodies, .filter = filter, .slots = hits.items };
     }
 
-    /// The next body worth testing, or null when the slots run out.
+    /// Bodies whose world box, grown by `margin`, the segment crosses.
+    fn alongRay(
+        bodies: *Body.Map,
+        tree: *const Bvh,
+        filter: Filter,
+        ray: Ray,
+        margin: Vec3,
+        buf: []u32,
+    ) Candidates {
+        const hits = tree.overlapRay(ray.origin, ray.dir, ray.max_distance, margin, .query_aabb_tests, buf);
+        return .{ .bodies = bodies, .filter = filter, .slots = hits.items };
+    }
+
+    /// The next body worth testing, or null when the candidates run out.
     fn next(self: *Candidates) ?Entry {
-        while (self.slot < self.bodies.slotCount()) {
-            const slot = self.slot;
-            self.slot += 1;
+        while (self.at < self.slots.len) {
+            const slot = self.slots[self.at];
+            self.at += 1;
             const body = self.bodies.atSlot(slot) orelse continue;
             if (!self.filter.kinds.has(body.kind)) continue;
             if (body.layer & self.filter.mask == 0) continue;
             const id = self.bodies.idAt(slot);
             if (id.eql(self.filter.ignore)) continue;
             const box = body.worldAabb() orelse continue;
-            profile.count(.query_aabb_tests, 1);
-            if (self.region) |r| {
-                if (!r.overlaps(box)) continue;
-            }
             return .{ .id = id, .body = body, .box = box };
         }
         return null;
@@ -236,19 +259,20 @@ const Candidates = struct {
 ///
 /// Allocation: none. Errors: none.
 ///
-/// Complexity: O(bodies) bounding-box tests plus, at `.voxel` precision, one
+/// Complexity: O(log bodies) bounding-box tests plus, at `.voxel` precision, one
 /// mip-skipping DDA through each body the ray's segment crosses.
 ///
 /// Thread safety: none.
-pub fn raycast(bodies: *Body.Map, ray: Ray, filter: Filter) ?Hit {
+pub fn raycast(bodies: *Body.Map, tree: *const Bvh, ray: Ray, filter: Filter) ?Hit {
     const zone = profile.begin(.query);
     defer zone.end();
     profile.count(.queries, 1);
     profile.count(.query_rays, 1);
 
+    var buf: CandidateBuf = undefined;
     var best: ?Hit = null;
     var limit = ray.max_distance;
-    var it = Candidates.init(bodies, filter, null);
+    var it = Candidates.alongRay(bodies, tree, filter, ray, Vec3.zero, &buf);
     while (it.next()) |entry| {
         const hit = castBody(entry.id, entry.body, ray, limit, filter.precision) orelse continue;
         if (best == null or hit.distance < best.?.distance) {
@@ -270,19 +294,26 @@ pub fn raycast(bodies: *Body.Map, ray: Ray, filter: Filter) ?Hit {
 ///
 /// Allocation: none. Errors: none.
 ///
-/// Complexity: `raycast`'s, plus an insertion sort into `out`, so O(bodies *
+/// Complexity: `raycast`'s, plus an insertion sort into `out`, so O(hits *
 /// out.len) in the worst case.
 ///
 /// Thread safety: none.
-pub fn raycastAll(bodies: *Body.Map, ray: Ray, filter: Filter, out: []Hit) Results(Hit) {
+pub fn raycastAll(
+    bodies: *Body.Map,
+    tree: *const Bvh,
+    ray: Ray,
+    filter: Filter,
+    out: []Hit,
+) Results(Hit) {
     const zone = profile.begin(.query);
     defer zone.end();
     profile.count(.queries, 1);
     profile.count(.query_rays, 1);
 
+    var buf: CandidateBuf = undefined;
     var len: usize = 0;
     var dropped: u32 = 0;
-    var it = Candidates.init(bodies, filter, null);
+    var it = Candidates.alongRay(bodies, tree, filter, ray, Vec3.zero, &buf);
     while (it.next()) |entry| {
         const hit = castBody(entry.id, entry.body, ray, ray.max_distance, filter.precision) orelse continue;
         len = insertSorted(out, len, hit, &dropped);
@@ -448,12 +479,13 @@ pub const Shape = union(enum) {
 ///
 /// Allocation: none. Errors: none.
 ///
-/// Complexity: O(bodies) box tests, plus at `.voxel` precision up to
+/// Complexity: O(log bodies) box tests, plus at `.voxel` precision up to
 /// `max_sweep_samples` overlap tests per body the swept box crosses.
 ///
 /// Thread safety: none.
 pub fn sweep(
     bodies: *Body.Map,
+    tree: *const Bvh,
     shape: Shape,
     origin: Vec3,
     dir: Vec3,
@@ -468,9 +500,10 @@ pub fn sweep(
     const half = halfExtents(shape);
     const ray: Ray = .{ .origin = origin, .dir = dir, .max_distance = max_distance };
 
+    var buf: CandidateBuf = undefined;
     var best: ?Hit = null;
     var limit = max_distance;
-    var it = Candidates.init(bodies, filter, null);
+    var it = Candidates.alongRay(bodies, tree, filter, ray, half, &buf);
     while (it.next()) |entry| {
         const grown = grow(entry.box, half);
         const span = slab(origin, dir, grown.min, grown.max) orelse continue;
@@ -600,12 +633,18 @@ const Volume = union(enum) {
 ///
 /// Allocation: none. Errors: none.
 ///
-/// Complexity: O(bodies) box tests, plus at `.voxel` precision one occupancy
+/// Complexity: O(log bodies) box tests, plus at `.voxel` precision one occupancy
 /// read per lattice cell of the intersection.
 ///
 /// Thread safety: none.
-pub fn overlapAabb(bodies: *Body.Map, box: Body.Aabb, filter: Filter, out: []Overlap) Results(Overlap) {
-    return overlapVolume(bodies, .{ .aabb = box }, filter, out);
+pub fn overlapAabb(
+    bodies: *Body.Map,
+    tree: *const Bvh,
+    box: Body.Aabb,
+    filter: Filter,
+    out: []Overlap,
+) Results(Overlap) {
+    return overlapVolume(bodies, tree, .{ .aabb = box }, filter, out);
 }
 
 /// Every body whose voxels lie inside the sphere at `center`, into `out`.
@@ -618,22 +657,30 @@ pub fn overlapAabb(bodies: *Body.Map, box: Body.Aabb, filter: Filter, out: []Ove
 /// Thread safety: none.
 pub fn overlapSphere(
     bodies: *Body.Map,
+    tree: *const Bvh,
     center: Vec3,
     radius: f32,
     filter: Filter,
     out: []Overlap,
 ) Results(Overlap) {
-    return overlapVolume(bodies, .{ .sphere = .{ .center = center, .radius = radius } }, filter, out);
+    return overlapVolume(bodies, tree, .{ .sphere = .{ .center = center, .radius = radius } }, filter, out);
 }
 
-fn overlapVolume(bodies: *Body.Map, volume: Volume, filter: Filter, out: []Overlap) Results(Overlap) {
+fn overlapVolume(
+    bodies: *Body.Map,
+    tree: *const Bvh,
+    volume: Volume,
+    filter: Filter,
+    out: []Overlap,
+) Results(Overlap) {
     const zone = profile.begin(.query);
     defer zone.end();
     profile.count(.queries, 1);
 
+    var buf: CandidateBuf = undefined;
     var len: usize = 0;
     var dropped: u32 = 0;
-    var it = Candidates.init(bodies, filter, volume.bounds());
+    var it = Candidates.inRegion(bodies, tree, filter, volume.bounds(), &buf);
     while (it.next()) |entry| {
         var found_voxels: u32 = 0;
         if (filter.precision == .voxel) {
@@ -1020,12 +1067,27 @@ const edit = @import("../voxel/edit.zig");
 const Fixture = struct {
     pool: Chunk.Pool = .empty,
     bodies: Body.Map = .empty,
+    tree: Bvh = .{},
 
     fn deinit(self: *Fixture) void {
         var it = self.bodies.iterator();
         while (it.next()) |e| e.ptr.deinit(testing.allocator);
         self.bodies.deinit(testing.allocator);
+        self.tree.deinit(testing.allocator);
         self.pool.deinit(testing.allocator);
+    }
+
+    /// Rebuild the broadphase tree. Every query needs one describing the
+    /// bodies as they are now, so call this after moving or turning one.
+    fn index(self: *Fixture) void {
+        self.tree.reserve(testing.allocator) catch unreachable;
+        self.tree.clear();
+        var it = self.bodies.iterator();
+        while (it.next()) |e| {
+            const box = e.ptr.worldAabb() orelse continue;
+            self.tree.add(box, e.id.index);
+        }
+        _ = self.tree.build();
     }
 
     /// A refreshed body of `kind` filling the lattice box `[lo, hi]`, with its
@@ -1035,7 +1097,9 @@ const Fixture = struct {
         _ = try edit.fillBox(testing.allocator, &body, lo, hi, material.concrete);
         try body.refresh(testing.allocator);
         body.pos = at;
-        return try self.bodies.add(testing.allocator, body);
+        const id = try self.bodies.add(testing.allocator, body);
+        self.index();
+        return id;
     }
 };
 
@@ -1049,7 +1113,7 @@ test "a raycast reports the voxel and material it hit" {
     defer f.deinit();
     const id = try f.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), Vec3.zero);
 
-    const hit = raycast(&f.bodies, alongX(0, 0), .{}).?;
+    const hit = raycast(&f.bodies, &f.tree, alongX(0, 0), .{}).?;
     try testing.expect(hit.body.eql(id));
     try testing.expect(hit.voxel != null);
     try testing.expectEqual(material.concrete, hit.material);
@@ -1063,7 +1127,7 @@ test "a raycast into empty space misses" {
     defer f.deinit();
     _ = try f.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), Vec3.zero);
 
-    try testing.expect(raycast(&f.bodies, alongX(50, 0), .{}) == null);
+    try testing.expect(raycast(&f.bodies, &f.tree, alongX(50, 0), .{}) == null);
 }
 
 test "max_distance stops a raycast short of the body" {
@@ -1073,9 +1137,9 @@ test "max_distance stops a raycast short of the body" {
 
     var ray = alongX(0, 0);
     ray.max_distance = 5;
-    try testing.expect(raycast(&f.bodies, ray, .{}) == null);
+    try testing.expect(raycast(&f.bodies, &f.tree, ray, .{}) == null);
     ray.max_distance = 50;
-    try testing.expect(raycast(&f.bodies, ray, .{}) != null);
+    try testing.expect(raycast(&f.bodies, &f.tree, ray, .{}) != null);
 }
 
 test "body precision costs no lattice steps and still reports a hit" {
@@ -1086,13 +1150,13 @@ test "body precision costs no lattice steps and still reports a hit" {
     profile.beginRun(0);
     defer profile.endRun(0);
 
-    const cheap = raycast(&f.bodies, alongX(0, 0), .{ .precision = .body }).?;
+    const cheap = raycast(&f.bodies, &f.tree, alongX(0, 0), .{ .precision = .body }).?;
     profile.flushThread();
     try testing.expect(cheap.voxel == null);
     try testing.expectEqual(material.air, cheap.material);
     try testing.expectEqual(@as(u64, 0), profile.get(.query_dda_steps));
 
-    const full = raycast(&f.bodies, alongX(0, 0), .{}).?;
+    const full = raycast(&f.bodies, &f.tree, alongX(0, 0), .{}).?;
     profile.flushThread();
     try testing.expect(full.voxel != null);
     if (profile.fine) try testing.expect(profile.get(.query_dda_steps) > 0);
@@ -1109,12 +1173,12 @@ test "a query never scans a grid's rows" {
     defer profile.endRun(0);
 
     var hits: [8]Hit = undefined;
-    _ = raycast(&f.bodies, alongX(0, 0), .{});
-    _ = raycastAll(&f.bodies, alongX(0, 0), .{}, &hits);
-    _ = sweep(&f.bodies, .{ .sphere = 0.2 }, Vec3.init(-10, 0, 0), Vec3.init(1, 0, 0), 100, .{});
+    _ = raycast(&f.bodies, &f.tree, alongX(0, 0), .{});
+    _ = raycastAll(&f.bodies, &f.tree, alongX(0, 0), .{}, &hits);
+    _ = sweep(&f.bodies, &f.tree, .{ .sphere = 0.2 }, Vec3.init(-10, 0, 0), Vec3.init(1, 0, 0), 100, .{});
 
     var found_bodies: [8]Overlap = undefined;
-    _ = overlapSphere(&f.bodies, Vec3.zero, 1.0, .{}, &found_bodies);
+    _ = overlapSphere(&f.bodies, &f.tree, Vec3.zero, 1.0, .{}, &found_bodies);
 
     profile.flushThread();
     try testing.expectEqual(@as(u64, 0), profile.get(.grid_rows_scanned));
@@ -1128,14 +1192,14 @@ test "the layer mask, the kind set and the ignored body all filter" {
     f.bodies.get(near).?.layer = 0b01;
     f.bodies.get(far).?.layer = 0b10;
 
-    try testing.expect(raycast(&f.bodies, alongX(0, 0), .{}).?.body.eql(near));
-    try testing.expect(raycast(&f.bodies, alongX(0, 0), .{ .mask = 0b10 }).?.body.eql(far));
-    try testing.expect(raycast(&f.bodies, alongX(0, 0), .{ .ignore = near }).?.body.eql(far));
-    try testing.expect(raycast(&f.bodies, alongX(0, 0), .{ .mask = 0b100 }) == null);
+    try testing.expect(raycast(&f.bodies, &f.tree, alongX(0, 0), .{}).?.body.eql(near));
+    try testing.expect(raycast(&f.bodies, &f.tree, alongX(0, 0), .{ .mask = 0b10 }).?.body.eql(far));
+    try testing.expect(raycast(&f.bodies, &f.tree, alongX(0, 0), .{ .ignore = near }).?.body.eql(far));
+    try testing.expect(raycast(&f.bodies, &f.tree, alongX(0, 0), .{ .mask = 0b100 }) == null);
 
     f.bodies.get(near).?.kind = .sensor;
-    try testing.expect(raycast(&f.bodies, alongX(0, 0), .{}).?.body.eql(far));
-    try testing.expect(raycast(&f.bodies, alongX(0, 0), .{ .kinds = .sensors }).?.body.eql(near));
+    try testing.expect(raycast(&f.bodies, &f.tree, alongX(0, 0), .{}).?.body.eql(far));
+    try testing.expect(raycast(&f.bodies, &f.tree, alongX(0, 0), .{ .kinds = .sensors }).?.body.eql(near));
 }
 
 test "raycastAll sorts by distance and reports what did not fit" {
@@ -1146,14 +1210,14 @@ test "raycastAll sorts by distance and reports what did not fit" {
     _ = try f.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(1, 9, 9), Vec3.init(3, 0, 0));
 
     var hits: [4]Hit = undefined;
-    const all = raycastAll(&f.bodies, alongX(0, 0), .{}, &hits);
+    const all = raycastAll(&f.bodies, &f.tree, alongX(0, 0), .{}, &hits);
     try testing.expectEqual(@as(usize, 3), all.items.len);
     try testing.expectEqual(@as(u32, 0), all.dropped);
     try testing.expect(all.items[0].distance <= all.items[1].distance);
     try testing.expect(all.items[1].distance <= all.items[2].distance);
 
     var one: [1]Hit = undefined;
-    const clipped = raycastAll(&f.bodies, alongX(0, 0), .{}, &one);
+    const clipped = raycastAll(&f.bodies, &f.tree, alongX(0, 0), .{}, &one);
     try testing.expectEqual(@as(usize, 1), clipped.items.len);
     try testing.expectEqual(@as(u32, 2), clipped.dropped);
     try testing.expectApproxEqAbs(all.items[0].distance, clipped.items[0].distance, 1e-6);
@@ -1166,8 +1230,8 @@ test "raycast and raycastAll agree on the nearest hit" {
     _ = try f.addBox(.dynamic, IVec3.init(0, 0, 0), IVec3.init(1, 9, 9), Vec3.zero);
 
     var hits: [4]Hit = undefined;
-    const all = raycastAll(&f.bodies, alongX(0, 0), .{}, &hits);
-    const one = raycast(&f.bodies, alongX(0, 0), .{}).?;
+    const all = raycastAll(&f.bodies, &f.tree, alongX(0, 0), .{}, &hits);
+    const one = raycast(&f.bodies, &f.tree, alongX(0, 0), .{}).?;
     try testing.expect(all.items[0].body.eql(one.body));
     try testing.expectEqual(all.items[0].distance, one.distance);
 }
@@ -1180,14 +1244,14 @@ test "a sweep stops before it touches and the sphere fits through a gap" {
     const origin = Vec3.init(-10, 0, 0);
     const dir = Vec3.init(1, 0, 0);
     const radius: f32 = 0.25;
-    const hit = sweep(&f.bodies, .{ .sphere = radius }, origin, dir, 100, .{}).?;
+    const hit = sweep(&f.bodies, &f.tree, .{ .sphere = radius }, origin, dir, 100, .{}).?;
 
-    const contact = raycast(&f.bodies, .{ .origin = origin, .dir = dir }, .{}).?;
+    const contact = raycast(&f.bodies, &f.tree, .{ .origin = origin, .dir = dir }, .{}).?;
     try testing.expect(hit.distance <= contact.distance);
     try testing.expect(hit.distance >= contact.distance - radius - config.voxel_size);
     try testing.expect(hit.voxel != null);
 
-    const clear = sweep(&f.bodies, .{ .sphere = radius }, Vec3.init(-10, 50, 0), dir, 100, .{});
+    const clear = sweep(&f.bodies, &f.tree, .{ .sphere = radius }, Vec3.init(-10, 50, 0), dir, 100, .{});
     try testing.expect(clear == null);
 }
 
@@ -1198,6 +1262,7 @@ test "a sweep at body precision reports the bounding box and no voxel" {
 
     const hit = sweep(
         &f.bodies,
+        &f.tree,
         .{ .aabb = Vec3.splat(0.2) },
         Vec3.init(-10, 0, 0),
         Vec3.init(1, 0, 0),
@@ -1215,17 +1280,17 @@ test "overlap finds the bodies inside a volume and counts their voxels" {
     _ = try f.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(3, 3, 3), Vec3.init(20, 0, 0));
 
     var out: [4]Overlap = undefined;
-    const box = overlapAabb(&f.bodies, .{ .min = Vec3.splat(-1), .max = Vec3.splat(1) }, .{}, &out);
+    const box = overlapAabb(&f.bodies, &f.tree, .{ .min = Vec3.splat(-1), .max = Vec3.splat(1) }, .{}, &out);
     try testing.expectEqual(@as(usize, 1), box.items.len);
     try testing.expect(box.items[0].body.eql(here));
     try testing.expectEqual(@as(u32, 64), box.items[0].voxels);
 
-    const sphere = overlapSphere(&f.bodies, Vec3.zero, 0.05, .{}, &out);
+    const sphere = overlapSphere(&f.bodies, &f.tree, Vec3.zero, 0.05, .{}, &out);
     try testing.expectEqual(@as(usize, 1), sphere.items.len);
     try testing.expect(sphere.items[0].voxels > 0);
     try testing.expect(sphere.items[0].voxels < 64);
 
-    const far = overlapSphere(&f.bodies, Vec3.init(0, 100, 0), 1.0, .{}, &out);
+    const far = overlapSphere(&f.bodies, &f.tree, Vec3.init(0, 100, 0), 1.0, .{}, &out);
     try testing.expectEqual(@as(usize, 0), far.items.len);
 }
 
@@ -1236,7 +1301,7 @@ test "an overlap that does not fit is dropped, not an error" {
     _ = try f.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(3, 3, 3), Vec3.init(0.1, 0, 0));
 
     var out: [1]Overlap = undefined;
-    const res = overlapAabb(&f.bodies, .{ .min = Vec3.splat(-2), .max = Vec3.splat(2) }, .{}, &out);
+    const res = overlapAabb(&f.bodies, &f.tree, .{ .min = Vec3.splat(-2), .max = Vec3.splat(2) }, .{}, &out);
     try testing.expectEqual(@as(usize, 1), res.items.len);
     try testing.expectEqual(@as(u32, 1), res.dropped);
 }
@@ -1247,7 +1312,7 @@ test "an empty output slice drops everything without writing" {
     _ = try f.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(3, 3, 3), Vec3.zero);
 
     var none: [0]Hit = undefined;
-    const res = raycastAll(&f.bodies, alongX(0, 0), .{}, &none);
+    const res = raycastAll(&f.bodies, &f.tree, alongX(0, 0), .{}, &none);
     try testing.expectEqual(@as(usize, 0), res.items.len);
     try testing.expectEqual(@as(u32, 1), res.dropped);
 }
@@ -1257,8 +1322,9 @@ test "a rotated body is hit where its voxels actually are" {
     defer f.deinit();
     const id = try f.addBox(.dynamic, IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), Vec3.zero);
     f.bodies.get(id).?.rot = math.Quat.fromAxisAngle(Vec3.init(0, 1, 0), 0.7);
+    f.index();
 
-    const hit = raycast(&f.bodies, alongX(0, 0), .{}).?;
+    const hit = raycast(&f.bodies, &f.tree, alongX(0, 0), .{}).?;
     const body = f.bodies.get(id).?;
     try testing.expect(body.grid.isSolid(hit.voxel.?));
     try testing.expect(body.voxelCenterWorld(hit.voxel.?).sub(hit.point).len() < config.voxel_size);
@@ -1270,11 +1336,12 @@ test "the same query on the same world returns identical results twice" {
     _ = try f.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), Vec3.zero);
     const spin = try f.addBox(.dynamic, IVec3.init(0, 0, 0), IVec3.init(4, 4, 4), Vec3.init(-3, 0.2, 0.1));
     f.bodies.get(spin).?.rot = math.Quat.fromAxisAngle(Vec3.init(0.3, 1, -0.2), 1.1);
+    f.index();
 
     var a: [8]Hit = undefined;
     var b: [8]Hit = undefined;
-    const first = raycastAll(&f.bodies, alongX(0.05, 0.05), .{}, &a);
-    const second = raycastAll(&f.bodies, alongX(0.05, 0.05), .{}, &b);
+    const first = raycastAll(&f.bodies, &f.tree, alongX(0.05, 0.05), .{}, &a);
+    const second = raycastAll(&f.bodies, &f.tree, alongX(0.05, 0.05), .{}, &b);
     try testing.expectEqual(first.items.len, second.items.len);
     for (first.items, second.items) |x, y| {
         try testing.expectEqualSlices(u8, std.mem.asBytes(&x), std.mem.asBytes(&y));
@@ -1286,7 +1353,7 @@ test "a ray that starts inside a body hits it at zero distance" {
     defer f.deinit();
     _ = try f.addBox(.static, IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), Vec3.zero);
 
-    const hit = raycast(&f.bodies, .{ .origin = Vec3.zero, .dir = Vec3.init(1, 0, 0) }, .{}).?;
+    const hit = raycast(&f.bodies, &f.tree, .{ .origin = Vec3.zero, .dir = Vec3.init(1, 0, 0) }, .{}).?;
     try testing.expectApproxEqAbs(@as(f32, 0), hit.distance, config.voxel_size);
 }
 
@@ -1299,10 +1366,122 @@ test "a hollow shell is entered and left without a hit when the ray misses its w
     _ = body.grid.clear(IVec3.init(9, 5, 5));
     try body.refresh(testing.allocator);
     _ = try f.bodies.add(testing.allocator, body);
+    f.index();
 
     const center = f.bodies.atSlot(0).?.voxelCenterWorld(IVec3.init(0, 5, 5));
     const ray: Ray = .{ .origin = Vec3.init(-10, center.y, center.z), .dir = Vec3.init(1, 0, 0) };
-    try testing.expect(raycast(&f.bodies, ray, .{}) == null);
+    try testing.expect(raycast(&f.bodies, &f.tree, ray, .{}) == null);
+}
+
+/// A grid of small dynamic bodies plus one large static floor, enough that the
+/// tree has real interior nodes.
+fn addCluster(f: *Fixture) !void {
+    _ = try f.addBox(.static, IVec3.init(-8, -3, -8), IVec3.init(24, -2, 24), Vec3.zero);
+    var i: i32 = 0;
+    while (i < 24) : (i += 1) {
+        const at = Vec3.init(
+            @as(f32, @floatFromInt(@mod(i, 5))) * 0.7,
+            @as(f32, @floatFromInt(@divFloor(i, 5))) * 0.6,
+            @as(f32, @floatFromInt(@mod(i, 3))) * 0.9,
+        );
+        _ = try f.addBox(.dynamic, IVec3.zero, IVec3.init(3, 3, 3), at);
+    }
+}
+
+/// A tree holding the body in `slot` alone, so a query over it looks at that
+/// body and no other.
+fn soloTree(f: *Fixture, slot: usize, out: *Bvh) void {
+    out.reserve(testing.allocator) catch unreachable;
+    out.clear();
+    const body = f.bodies.atSlot(slot).?;
+    if (body.worldAabb()) |box| out.add(box, f.bodies.idAt(slot).index);
+    _ = out.build();
+}
+
+test "the tree broadphase returns what a scan over every body returns" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try addCluster(&f);
+
+    var solo: Bvh = .{};
+    defer solo.deinit(testing.allocator);
+
+    var i: i32 = -12;
+    while (i <= 12) : (i += 1) {
+        const t = @as(f32, @floatFromInt(i)) * 0.11;
+        const ray: Ray = .{
+            .origin = Vec3.init(-6, 0.4 + t, 0.3 - t * 0.5),
+            .dir = Vec3.init(1, t * 0.08, t * 0.05).normalize(),
+            .max_distance = 60,
+        };
+
+        var wanted: ?Hit = null;
+        for (0..f.bodies.slotCount()) |slot| {
+            soloTree(&f, slot, &solo);
+            const one = raycast(&f.bodies, &solo, ray, .{}) orelse continue;
+            if (wanted == null or one.distance < wanted.?.distance) wanted = one;
+        }
+
+        const got = raycast(&f.bodies, &f.tree, ray, .{});
+        try testing.expectEqual(wanted == null, got == null);
+        if (wanted) |w| {
+            try testing.expect(w.body.eql(got.?.body));
+            try testing.expectEqual(w.distance, got.?.distance);
+            try testing.expectEqual(w.voxel, got.?.voxel);
+            try testing.expectEqual(w.point, got.?.point);
+            try testing.expectEqual(w.normal, got.?.normal);
+        }
+    }
+}
+
+test "an overlap over the tree lists the same bodies a scan would, in slot order" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try addCluster(&f);
+
+    const box: Body.Aabb = .{ .min = Vec3.init(-0.4, -0.4, -0.4), .max = Vec3.init(1.6, 1.2, 1.4) };
+    var expected: [64]Body.Id = undefined;
+    var n: usize = 0;
+    for (0..f.bodies.slotCount()) |slot| {
+        const body = f.bodies.atSlot(slot) orelse continue;
+        const world = body.worldAabb() orelse continue;
+        if (!box.overlaps(world)) continue;
+        if (countIn(body, .{ .aabb = box }) == 0) continue;
+        expected[n] = f.bodies.idAt(slot);
+        n += 1;
+    }
+    try testing.expect(n > 2);
+
+    var out: [64]Overlap = undefined;
+    const found_bodies = overlapAabb(&f.bodies, &f.tree, box, .{}, &out);
+    try testing.expectEqual(n, found_bodies.items.len);
+    for (found_bodies.items, expected[0..n]) |got, want| try testing.expect(got.body.eql(want));
+}
+
+test "a sweep over the tree agrees with a sweep over every body" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try addCluster(&f);
+
+    var solo: Bvh = .{};
+    defer solo.deinit(testing.allocator);
+
+    const origin = Vec3.init(-6, 0.05, 0.05);
+    const dir = Vec3.init(1, 0, 0);
+    const shape: Shape = .{ .sphere = 0.15 };
+
+    var wanted: ?Hit = null;
+    for (0..f.bodies.slotCount()) |slot| {
+        soloTree(&f, slot, &solo);
+        const one = sweep(&f.bodies, &solo, shape, origin, dir, 60, .{}) orelse continue;
+        if (wanted == null or one.distance < wanted.?.distance) wanted = one;
+    }
+
+    const got = sweep(&f.bodies, &f.tree, shape, origin, dir, 60, .{});
+    try testing.expectEqual(wanted == null, got == null);
+    try testing.expect(wanted != null);
+    try testing.expect(wanted.?.body.eql(got.?.body));
+    try testing.expectEqual(wanted.?.distance, got.?.distance);
 }
 
 test "bodiesOverlap sees a shared voxel and nothing when they are apart" {

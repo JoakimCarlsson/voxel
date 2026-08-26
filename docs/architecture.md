@@ -180,15 +180,18 @@ is skipped rather than following a dangling pointer.
    for budget. The snapshot is taken first so a fragment born this frame is not
    relabelled until the next.
 3. **Refresh.** Rebuild derived data for dirty bodies.
-4. **Contacts.** Broadphase over body pairs, then voxel-level narrowphase.
-5. **Islands.** Partition the contacts into groups that share no dynamic body.
-6. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
-7. **Capture.** Store contact impulses for the next frame's warm start.
-8. **Debris.** Record what held each awake body up, merge adjacent sleeping
+4. **Index.** Rebuild `World.bvh`, the bounding volume hierarchy over every
+   body's world box. Here because refresh has just made every box current and
+   contacts is the first phase that reads one.
+5. **Contacts.** Broadphase against the tree, then voxel-level narrowphase.
+6. **Islands.** Partition the contacts into groups that share no dynamic body.
+7. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
+8. **Capture.** Store contact impulses for the next frame's warm start.
+9. **Debris.** Record what held each awake body up, merge adjacent sleeping
    rubble into one body, then convert long-settled sleepers back into static
    geometry. Last, because both steps read what the solve decided and both
    destroy or convert bodies.
-9. **Sensors.** List what overlaps each `.sensor` body into
+10. **Sensors.** List what overlaps each `.sensor` body into
    `World.sensor_events`. Last, so every handle in the list still resolves when
    the caller reads it.
 
@@ -312,8 +315,11 @@ errors. `World.step` still returns an error union because collapse allocates.
 - No exact merge. Rubble merging resamples through the target's lattice and is
   a voxel-scale approximation; a merge that preserved both inputs exactly would
   need a body to hold more than one lattice.
-- No spatial index over bodies. Broadphase and ray tests are both linear in
-  body count; see `docs/profiling.md` for what that costs.
+- No index of anything below a body. `physics/Bvh.zig` indexes body boxes for
+  the broadphase, the queries and the shader; inside a body the traversal is
+  still the mip-skipping DDA over the voxel lattice.
+- No incremental refit. The tree is rebuilt whole every frame and again on the
+  first query after the world changed; see `docs/profiling.md` for the cost.
 - No parallel collapse. Labelling is per body and would fan out, but the phase
   allocates per component and edits the body map, so the seam is labelling
   first and applying afterwards, which is a change to collapse rather than to

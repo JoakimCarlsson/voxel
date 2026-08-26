@@ -23,8 +23,15 @@
 //!
 //! Only dynamic, awake bodies act as the first body. Every other body but a
 //! `.sensor` is tested against them, so dynamic-dynamic pairs are generated in
-//! both directions and produce two sets of contact points. Broadphase is an
-//! AABB sweep over all pairs, O(bodies^2).
+//! both directions and produce two sets of contact points.
+//!
+//! Broadphase asks the BVH over body boxes for the bodies overlapping the first
+//! body's own box -- see `physics/Bvh.zig` -- so pair finding is O(awake bodies
+//! * log bodies). The tree must describe the bodies in their current pose;
+//! `World` rebuilds it immediately before this phase. Candidates arrive in slot
+//! order, so the contact list is the one an all-pairs scan would produce, in the
+//! same order. Boxes tested are counted in `broadphase_aabb_tests` and surviving
+//! pairs in `broadphase_candidates`.
 //!
 //! A `.sensor` body appears on neither side: it never reaches the solver, never
 //! joins an island and never carries an impulse. `World`'s sensor phase is what
@@ -56,6 +63,7 @@ const config = @import("../core/config.zig");
 const math = @import("../core/math.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
+const Bvh = @import("Bvh.zig");
 const material = @import("../voxel/material.zig");
 
 const Vec3 = math.Vec3;
@@ -298,15 +306,21 @@ fn probe(other: *const Body, point: Vec3) ?struct { face: usize, normal: Vec3, d
 ///
 /// Errors: `error.OutOfMemory` only when `out` needs to grow.
 ///
-/// Complexity: O(bodies^2) pair tests, plus O(surface voxels) per overlapping
-/// pair.
-pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem.Allocator) !Stats {
+/// Complexity: O(awake bodies * log bodies) pair tests, plus O(surface voxels)
+/// per overlapping pair.
+pub fn generate(
+    bodies: *Body.Map,
+    tree: *const Bvh,
+    out: *List,
+    cache: *const Cache,
+    gpa: std.mem.Allocator,
+) !Stats {
     const zone = profile.begin(.narrowphase);
     defer zone.end();
 
     out.clearRetainingCapacity();
     var stats: Stats = .{};
-    try generateSlots(bodies, out, cache, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
+    try generateSlots(bodies, tree, out, cache, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
     return stats;
 }
 
@@ -320,6 +334,7 @@ pub fn generate(bodies: *Body.Map, out: *List, cache: *const Cache, gpa: std.mem
 /// Errors: `error.OutOfMemory` only when `out` needs to grow.
 fn generateSlots(
     bodies: *Body.Map,
+    tree: *const Bvh,
     out: *List,
     cache: *const Cache,
     gpa: std.mem.Allocator,
@@ -328,6 +343,7 @@ fn generateSlots(
     to: usize,
     stats: *Stats,
 ) !void {
+    var candidates: CandidateBuf = undefined;
     for (from..to) |slot| {
         const a = bodies.atSlot(slot) orelse continue;
         if (a.kind != .dynamic or a.asleep) continue;
@@ -336,15 +352,16 @@ fn generateSlots(
 
         try groundContacts(out, gpa, cache, stats, limit, a_id, a);
 
-        var it = bodies.iterator();
-        while (it.next()) |other_entry| {
-            if (other_entry.id.eql(a_id)) continue;
-            const b = other_entry.ptr;
+        const near = tree.overlapBox(a_box, .broadphase_aabb_tests, &candidates);
+        for (near.items) |other_slot| {
+            const other_id = bodies.idAt(other_slot);
+            if (other_id.eql(a_id)) continue;
+            const b = bodies.atSlot(other_slot) orelse continue;
             if (b.kind == .sensor) continue;
             if (b.kind == .dynamic and b.asleep and a.asleep) continue;
             const b_box = b.worldAabb() orelse continue;
-            if (!a_box.overlaps(b_box)) continue;
             stats.pairs_tested += 1;
+            profile.count(.broadphase_candidates, 1);
 
             const extents = axisExtents(a, b);
             const reach = @max(extents[0], @max(extents[1], extents[2])) + speculative_margin;
@@ -361,7 +378,7 @@ fn generateSlots(
                 const pair = a.grid.at(v);
                 try push(out, gpa, cache, stats, limit, .{
                     .a = a_id,
-                    .b = other_entry.id,
+                    .b = other_id,
                     .voxel = v,
                     .point = p,
                     .normal = hit.normal,
@@ -383,6 +400,7 @@ fn generateSlots(
 /// `dropped` instead of growing, and the allocator is never reached.
 fn partTask(
     bodies: *Body.Map,
+    tree: *const Bvh,
     part: *List,
     cache: *const Cache,
     gpa: std.mem.Allocator,
@@ -390,12 +408,16 @@ fn partTask(
     to: usize,
     stats: *Stats,
 ) void {
-    generateSlots(bodies, part, cache, gpa, part.capacity, from, to, stats) catch {};
+    generateSlots(bodies, tree, part, cache, gpa, part.capacity, from, to, stats) catch {};
     profile.flushThread();
 }
 
 /// Surface voxels a task must be given before it is worth starting.
 const min_surface_per_task: usize = 128;
+
+/// Broadphase candidates one first body may collect. Every body can be a
+/// candidate, so nothing is ever dropped for want of room.
+const CandidateBuf = [config.budget.bodies]u32;
 
 /// Split of the first bodies across tasks, by slot.
 const Split = struct {
@@ -460,6 +482,7 @@ fn splitSlots(bodies: *Body.Map, max_tasks: usize) Split {
 /// Errors: `error.OutOfMemory` only when `out` needs to grow.
 pub fn generateParallel(
     bodies: *Body.Map,
+    tree: *const Bvh,
     out: *List,
     cache: *const Cache,
     gpa: std.mem.Allocator,
@@ -473,7 +496,7 @@ pub fn generateParallel(
     var stats: Stats = .{};
     const split = splitSlots(bodies, parts.len);
     if (split.tasks <= 1) {
-        try generateSlots(bodies, out, cache, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
+        try generateSlots(bodies, tree, out, cache, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
         return stats;
     }
 
@@ -483,11 +506,11 @@ pub fn generateParallel(
     var group: std.Io.Group = .init;
     for (1..split.tasks) |i| {
         group.async(io, partTask, .{
-            bodies,          &parts[i],           cache,      gpa,
-            split.bounds[i], split.bounds[i + 1], &shares[i],
+            bodies, tree,            &parts[i],           cache,
+            gpa,    split.bounds[i], split.bounds[i + 1], &shares[i],
         });
     }
-    partTask(bodies, &parts[0], cache, gpa, split.bounds[0], split.bounds[1], &shares[0]);
+    partTask(bodies, tree, &parts[0], cache, gpa, split.bounds[0], split.bounds[1], &shares[0]);
     group.await(io) catch {};
 
     for (parts[0..split.tasks], shares[0..split.tasks]) |*part, share| {
@@ -574,6 +597,7 @@ const Fixture = struct {
     bodies: Body.Map = .empty,
     contacts: List = .empty,
     cache: Cache = .{},
+    tree: Bvh = .{},
 
     fn deinit(self: *Fixture, gpa: std.mem.Allocator) void {
         var it = self.bodies.iterator();
@@ -581,7 +605,21 @@ const Fixture = struct {
         self.bodies.deinit(gpa);
         self.contacts.deinit(gpa);
         self.cache.deinit(gpa);
+        self.tree.deinit(gpa);
         self.pool.deinit(gpa);
+    }
+
+    /// Index the bodies as they are now, then generate their contacts.
+    fn run(self: *Fixture, gpa: std.mem.Allocator) !Stats {
+        try self.tree.reserve(gpa);
+        self.tree.clear();
+        var it = self.bodies.iterator();
+        while (it.next()) |e| {
+            const box = e.ptr.worldAabb() orelse continue;
+            self.tree.add(box, e.id.index);
+        }
+        _ = self.tree.build();
+        return generate(&self.bodies, &self.tree, &self.contacts, &self.cache, gpa);
     }
 
     fn addBox(self: *Fixture, gpa: std.mem.Allocator, kind: Body.Kind, lo: IVec3, hi: IVec3) !Body.Id {
@@ -596,6 +634,68 @@ const Fixture = struct {
     }
 };
 
+/// The `(a, b)` pairs an all-pairs scan in slot order would hand the
+/// narrowphase, appended to `out`.
+fn scanPairs(f: *Fixture, out: *std.ArrayList([2]Body.Id), gpa: std.mem.Allocator) !void {
+    for (0..f.bodies.slotCount()) |slot| {
+        const a = f.bodies.atSlot(slot) orelse continue;
+        if (a.kind != .dynamic or a.asleep) continue;
+        const a_box = a.worldAabb() orelse continue;
+        const a_id = f.bodies.idAt(slot);
+
+        var it = f.bodies.iterator();
+        while (it.next()) |e| {
+            if (e.id.eql(a_id)) continue;
+            const b = e.ptr;
+            if (b.kind == .sensor) continue;
+            if (b.kind == .dynamic and b.asleep and a.asleep) continue;
+            const b_box = b.worldAabb() orelse continue;
+            if (!a_box.overlaps(b_box)) continue;
+            try out.append(gpa, .{ a_id, e.id });
+        }
+    }
+}
+
+test "the tree broadphase hands over the pairs an all-pairs scan would, in order" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-4, -2, -4), IVec3.init(12, -1, 12));
+    var i: i32 = 0;
+    while (i < 6) : (i += 1) {
+        const id = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+        const body = f.bodies.get(id).?;
+        body.pos = Vec3.init(@as(f32, @floatFromInt(i)) * 0.22, 0.05, 0.03);
+    }
+    const sensor = try f.addBox(gpa, .sensor, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(sensor).?.pos = Vec3.init(0.3, 0.05, 0.03);
+
+    var expected: std.ArrayList([2]Body.Id) = .empty;
+    defer expected.deinit(gpa);
+    try scanPairs(&f, &expected, gpa);
+    try testing.expect(expected.items.len > 6);
+
+    _ = try f.run(gpa);
+
+    var seen: std.ArrayList([2]Body.Id) = .empty;
+    defer seen.deinit(gpa);
+    const slice = f.contacts.slice();
+    for (0..f.contacts.len) |c| {
+        const contact = slice.get(c);
+        if (contact.b.isNone()) continue;
+        const pair: [2]Body.Id = .{ contact.a, contact.b };
+        if (seen.items.len > 0 and std.meta.eql(seen.items[seen.items.len - 1], pair)) continue;
+        try seen.append(gpa, pair);
+    }
+
+    var at: usize = 0;
+    for (expected.items) |pair| {
+        if (at < seen.items.len and std.meta.eql(seen.items[at], pair)) at += 1;
+    }
+    try testing.expectEqual(seen.items.len, at);
+}
+
 test "a voxel resting below the ground plane generates upward contacts" {
     const gpa = testing.allocator;
     var f: Fixture = .{};
@@ -604,7 +704,7 @@ test "a voxel resting below the ground plane generates upward contacts" {
     const id = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(1, 1, 1));
     f.bodies.get(id).?.pos.y -= config.voxel_size;
 
-    const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
+    const stats = try f.run(gpa);
     try testing.expect(stats.generated > 0);
 
     const slice = f.contacts.slice();
@@ -627,7 +727,7 @@ test "a box clear of the ground generates nothing" {
     const id = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(1, 1, 1));
     f.bodies.get(id).?.pos.y += 10;
 
-    const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
+    const stats = try f.run(gpa);
     try testing.expectEqual(@as(u32, 0), stats.generated);
 }
 
@@ -639,7 +739,7 @@ test "static bodies never act as the moving side" {
     const id = try f.addBox(gpa, .static, IVec3.zero, IVec3.init(3, 3, 3));
     f.bodies.get(id).?.pos.y -= 1.0;
 
-    const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
+    const stats = try f.run(gpa);
     try testing.expectEqual(@as(u32, 0), stats.generated);
 }
 
@@ -652,7 +752,7 @@ test "a dynamic box resting on a static box gets upward normals" {
     const dyn = try f.addBox(gpa, .dynamic, IVec3.init(2, 4, 2), IVec3.init(5, 6, 5));
     f.bodies.get(dyn).?.pos.y -= config.voxel_size * 0.6;
 
-    const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
+    const stats = try f.run(gpa);
     try testing.expect(stats.generated > 0);
 
     const slice = f.contacts.slice();
@@ -809,7 +909,7 @@ test "a ground contact carries the body's own coefficients" {
     const id = try f.addBoxOf(gpa, .dynamic, IVec3.zero, IVec3.init(1, 1, 1), material.wood);
     f.bodies.get(id).?.pos.y -= config.voxel_size;
 
-    const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
+    const stats = try f.run(gpa);
     try testing.expect(stats.generated > 0);
 
     const slice = f.contacts.slice();
@@ -833,7 +933,7 @@ test "a contact between two materials carries the combined pair" {
     const box = try f.addBoxOf(gpa, .dynamic, IVec3.zero, IVec3.init(1, 1, 1), material.concrete);
     f.bodies.get(box).?.pos = Vec3.init(0.1, 1.0 - config.voxel_size * 1.5, 0.1);
 
-    const stats = try generate(&f.bodies, &f.contacts, &f.cache, gpa);
+    const stats = try f.run(gpa);
     try testing.expect(stats.generated > 0);
 
     const slice = f.contacts.slice();
