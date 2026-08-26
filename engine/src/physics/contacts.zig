@@ -21,10 +21,14 @@
 //!
 //! # Pairs
 //!
-//! Only dynamic, awake bodies act as the first body. Every other body is tested
-//! against them, so dynamic-dynamic pairs are generated in both directions and
-//! produce two sets of contact points. Broadphase is an AABB sweep over all
-//! pairs, O(bodies^2).
+//! Only dynamic, awake bodies act as the first body. Every other body but a
+//! `.sensor` is tested against them, so dynamic-dynamic pairs are generated in
+//! both directions and produce two sets of contact points. Broadphase is an
+//! AABB sweep over all pairs, O(bodies^2).
+//!
+//! A `.sensor` body appears on neither side: it never reaches the solver, never
+//! joins an island and never carries an impulse. `World`'s sensor phase is what
+//! reports what overlaps it.
 //!
 //! `generateParallel` splits the first bodies across threads and concatenates
 //! the parts in slot order, so it returns the list `generate` returns.
@@ -336,6 +340,7 @@ fn generateSlots(
         while (it.next()) |other_entry| {
             if (other_entry.id.eql(a_id)) continue;
             const b = other_entry.ptr;
+            if (b.kind == .sensor) continue;
             if (b.kind == .dynamic and b.asleep and a.asleep) continue;
             const b_box = b.worldAabb() orelse continue;
             if (!a_box.overlaps(b_box)) continue;

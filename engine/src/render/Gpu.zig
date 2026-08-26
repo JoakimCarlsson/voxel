@@ -28,16 +28,17 @@
 //! `draw` waits on the previous frame's fence before recording the next, so
 //! code here may assume no frame is in flight: descriptor sets are rewritten
 //! every frame without double buffering, a buffer may be reallocated the moment
-//! the scene outgrows it, and the pick and counter readbacks are valid without
-//! a per-frame ring.
+//! the scene outgrows it, and the counter readback is valid without a per-frame
+//! ring.
 //!
 //! # Readbacks
 //!
-//! Two things travel back from the GPU each frame, both one frame late:
+//! One thing travels back from the GPU each frame, one frame late: the ray,
+//! DDA-step and chunk-lookup counters, present only in a build with
+//! `-Dprofile=true`.
 //!
-//!   pick      what the centre-of-frame ray hit, which is what shooting reads
-//!   counters  ray, DDA-step and chunk-lookup totals, present only in a build
-//!             with `-Dprofile=true`
+//! Nothing else is read back; what a ray hits is answered on the CPU by
+//! `physics/query.zig`.
 //!
 //! Timestamps around the passes give GPU time, reported as the `gpu_render_ns`
 //! counter; see `docs/profiling.md`.
@@ -79,10 +80,6 @@ const Counters = enum(u32) {
 
     const count = @typeInfo(Counters).@"enum".fields.len;
 };
-
-/// `u32`s the shader writes for the centre-of-frame hit: found, distance, body
-/// index, material.
-const pick_words = 4;
 
 pub const Surface = Device.Surface;
 pub const Error = vk.Error;
@@ -154,7 +151,6 @@ buf_rows: Device.Buffer = .{},
 buf_mats: Device.Buffer = .{},
 buf_materials: Device.Buffer = .{},
 buf_counters: Device.Buffer = .{},
-buf_pick: Device.Buffer = .{},
 readback: Device.Buffer = .{},
 
 /// Bodies in the last uploaded scene, which is what the shader loops over.
@@ -168,8 +164,6 @@ uploaded_any: bool = false,
 /// data, so once is all it ever needs.
 uploaded_materials: bool = false,
 
-/// Most recent centre-ray hit, or null when the ray missed.
-pick: ?view.Pick = null,
 /// GPU nanoseconds spent in the passes of the most recently completed frame.
 gpu_ns: u64 = 0,
 
@@ -226,7 +220,7 @@ fn createCommandResources(self: *Gpu) Error!void {
     }
 }
 
-/// The counter, pick and host-readback buffers.
+/// The counter and host-readback buffers.
 ///
 /// Their size is fixed by the shader's interface rather than by the scene, so
 /// unlike every other buffer here they are created once and never grow.
@@ -244,15 +238,8 @@ fn createReadbackBuffers(self: *Gpu) Error!void {
         false,
     );
     try self.dev.ensureBuffer(
-        &self.buf_pick,
-        pick_words * @sizeOf(u32),
-        device_storage,
-        vk.MemoryPropertyFlags.device_local,
-        false,
-    );
-    try self.dev.ensureBuffer(
         &self.readback,
-        (Counters.count + pick_words) * @sizeOf(u32),
+        Counters.count * @sizeOf(u32),
         vk.BufferUsageFlags.transfer_dst,
         host_visible,
         true,
@@ -266,7 +253,7 @@ pub fn close(self: *Gpu) void {
     for ([_]*Device.Buffer{
         &self.buf_bodies,   &self.buf_chunk_index, &self.buf_mips,
         &self.buf_rows,     &self.buf_mats,        &self.buf_materials,
-        &self.buf_counters, &self.buf_pick,        &self.readback,
+        &self.buf_counters, &self.readback,
     }) |b| self.dev.destroyBuffer(b);
     for ([_]*Device.Img{ &self.scene_image, &self.present_image, &self.overlay_image }) |i| {
         self.dev.destroyImage(i);
@@ -323,7 +310,6 @@ fn createPipelines(self: *Gpu) Error!void {
         .{ .binding = 5, .descriptor_type = .storage_buffer, .stage_flags = compute },
         .{ .binding = 6, .descriptor_type = .storage_buffer, .stage_flags = compute },
         .{ .binding = 7, .descriptor_type = .storage_buffer, .stage_flags = compute },
-        .{ .binding = 8, .descriptor_type = .storage_buffer, .stage_flags = compute },
     };
     const composite_bindings = [_]vk.DescriptorSetLayoutBinding{
         .{ .binding = 0, .descriptor_type = .storage_image, .stage_flags = compute },
@@ -342,7 +328,7 @@ fn createPipelines(self: *Gpu) Error!void {
 
     const sizes = [_]vk.DescriptorPoolSize{
         .{ .type = .storage_image, .descriptor_count = 4 },
-        .{ .type = .storage_buffer, .descriptor_count = 8 },
+        .{ .type = .storage_buffer, .descriptor_count = 7 },
     };
     try vk.check("vkCreateDescriptorPool", d.createDescriptorPool(device, &.{
         .max_sets = 2,
@@ -481,10 +467,9 @@ fn writeRaymarchDescriptors(self: *Gpu) void {
         .{ .buffer = self.buf_rows.handle },
         .{ .buffer = self.buf_mats.handle },
         .{ .buffer = self.buf_counters.handle },
-        .{ .buffer = self.buf_pick.handle },
         .{ .buffer = self.buf_materials.handle },
     };
-    var writes: [9]vk.WriteDescriptorSet = undefined;
+    var writes: [8]vk.WriteDescriptorSet = undefined;
     writes[0] = .{
         .dst_set = self.raymarch_set,
         .dst_binding = 0,
@@ -535,8 +520,8 @@ pub const Frame = struct {
 ///   render_w, render_h: raymarching resolution, independent of the window
 ///   overlay:            UI layer at client resolution, or null for none
 ///
-/// Waits for the previous frame first, then harvests that frame's pick and
-/// counter readbacks into `pick` and the profiler.
+/// Waits for the previous frame first, then harvests that frame's counter
+/// readback into the profiler.
 ///
 /// Errors: `error.VulkanCall`, `error.OutOfMemory`.
 pub fn draw(
@@ -617,7 +602,7 @@ fn waitAndHarvest(self: *Gpu) Error!void {
     self.harvestTimestamps();
 }
 
-/// Read the pick and counter values the previous frame wrote.
+/// Read the counter values the previous frame wrote.
 fn harvestReadback(self: *Gpu) void {
     const raw = self.readback.mapped orelse return;
     const words: [*]const u32 = @ptrCast(@alignCast(raw));
@@ -629,13 +614,6 @@ fn harvestReadback(self: *Gpu) void {
         profile.countFine(.chunk_lookups, words[@intFromEnum(Counters.chunk_lookups)]);
         profile.countFine(.aabb_tests, words[@intFromEnum(Counters.aabb_tests)]);
     }
-
-    const p = words + Counters.count;
-    self.pick = if (p[0] != 0) .{
-        .t = @bitCast(p[1]),
-        .body = p[2],
-        .mat = @truncate(p[3]),
-    } else null;
 }
 
 fn harvestTimestamps(self: *Gpu) void {
@@ -857,9 +835,11 @@ fn recordOverlayLayer(self: *Gpu, overlay_used: bool) void {
     );
 }
 
-/// Copy the counter and pick buffers into the host-visible readback buffer,
-/// laid out as `Counters.count` counters followed by four pick words.
+/// Copy the counter buffer into the host-visible readback buffer.
+///
+/// No-op without the per-ray counters, costing neither a barrier nor a copy.
 fn recordReadback(self: *Gpu) void {
+    if (!self.counters_enabled) return;
     const d = self.dev.dfns;
     const barrier = [_]vk.MemoryBarrier{.{
         .src_access_mask = vk.AccessFlags.shader_write,
@@ -878,20 +858,12 @@ fn recordReadback(self: *Gpu) void {
         null,
     );
 
-    if (self.counters_enabled) {
-        const region = [_]vk.BufferCopy{.{
-            .src_offset = 0,
-            .dst_offset = 0,
-            .size = Counters.count * @sizeOf(u32),
-        }};
-        d.cmdCopyBuffer(self.cmd, self.buf_counters.handle, self.readback.handle, 1, &region);
-    }
-    const pick_region = [_]vk.BufferCopy{.{
+    const region = [_]vk.BufferCopy{.{
         .src_offset = 0,
-        .dst_offset = Counters.count * @sizeOf(u32),
-        .size = pick_words * @sizeOf(u32),
+        .dst_offset = 0,
+        .size = Counters.count * @sizeOf(u32),
     }};
-    d.cmdCopyBuffer(self.cmd, self.buf_pick.handle, self.readback.handle, 1, &pick_region);
+    d.cmdCopyBuffer(self.cmd, self.buf_counters.handle, self.readback.handle, 1, &region);
 }
 
 fn submit(self: *Gpu, present: bool) Error!void {

@@ -184,6 +184,12 @@ pub fn bodyId(self: *const Scene, index: usize) Body.Id {
     return self.ids.items[index];
 }
 
+/// Whether `body` is packed for the shader at all. A `.sensor` body is not:
+/// its voxels never reach the device.
+fn visible(body: *const Body) bool {
+    return body.kind != .sensor;
+}
+
 /// Rebuild the scene from `world`.
 ///
 /// Returns true when the voxel arrays changed and must be re-uploaded; a false
@@ -191,7 +197,7 @@ pub fn bodyId(self: *const Scene, index: usize) Body.Id {
 /// frame.
 ///
 /// Bodies with no solid voxels are skipped: they have no bounds to clip a ray
-/// against and nothing to hit.
+/// against and nothing to hit. So are sensors; see `visible`.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn update(self: *Scene, world: *World) !bool {
@@ -211,6 +217,7 @@ pub fn update(self: *Scene, world: *World) !bool {
     var it = world.bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;
+        if (!visible(body)) continue;
         const bounds = body.voxelBounds() orelse continue;
 
         const cmin = Chunk.chunkCoord(bounds.min);
@@ -308,6 +315,7 @@ fn refreshTransforms(self: *Scene, world: *World) void {
     var i: usize = 0;
     var it = world.bodies.iterator();
     while (it.next()) |e| {
+        if (!visible(e.ptr)) continue;
         if (e.ptr.voxelBounds() == null) continue;
         if (i >= self.bodies.items.len) break;
         const dst = &self.bodies.items[i];
@@ -327,6 +335,7 @@ fn signatureOf(world: *World) u64 {
     var h = std.hash.Wyhash.init(0x9e3779b97f4a7c15);
     var it = world.bodies.iterator();
     while (it.next()) |e| {
+        if (!visible(e.ptr)) continue;
         const bounds = e.ptr.voxelBounds();
         const record = extern struct {
             id: u32,

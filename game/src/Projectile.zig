@@ -8,6 +8,9 @@
 //! A projectile is an entity with no body, and nothing renders it: what is
 //! visible is the crater.
 //!
+//! Its path is swept with `World.raycast`, which is legal from the entity
+//! update hook; see `engine/src/physics/query.zig`.
+//!
 //! Allocation: none. Thread safety: none.
 const v = @import("voxel");
 
@@ -44,8 +47,9 @@ radius: f32 = blast_radius,
 ///   dt:    the fixed step, `config.dt`
 ///
 /// Returns whether it detonated, which is the caller's cue to destroy the
-/// entity. Detonation carves at the point reached, which for an impact is the
-/// first position inside solid voxels. Never allocates.
+/// entity. The whole step is raycast rather than sampled at its end, so an
+/// impact carves at the surface it struck however fast the projectile is
+/// travelling. Never allocates.
 pub fn step(self: *Projectile, pos: *Vec3, world: *v.World, dt: f32) bool {
     self.life -= dt;
     if (self.life <= 0) {
@@ -54,11 +58,22 @@ pub fn step(self: *Projectile, pos: *Vec3, world: *v.World, dt: f32) bool {
     }
 
     self.vel.y += v.config.gravity * dt;
-    pos.* = pos.add(self.vel.scale(dt));
+    const travel = self.vel.scale(dt);
+    const distance = travel.len();
 
-    if (world.bodyAt(pos.*) == null) return false;
-    _ = world.carveSphere(pos.*, self.radius);
-    return true;
+    if (distance > 0) {
+        if (world.raycast(
+            .{ .origin = pos.*, .dir = travel.scale(1.0 / distance), .max_distance = distance },
+            .{},
+        )) |hit| {
+            pos.* = hit.point;
+            _ = world.carveSphere(hit.point, self.radius);
+            return true;
+        }
+    }
+
+    pos.* = pos.add(travel);
+    return false;
 }
 
 // -- tests -------------------------------------------------------------------

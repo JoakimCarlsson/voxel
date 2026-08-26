@@ -103,6 +103,10 @@ timings is noise and a diff that shows a counter is a real change.
 | `chunk_lookups_per_dda_step` | 1.0 means a hash lookup every step |
 | `grid_rows_scanned_per_ray` | a CPU counter, so a non-zero value is `Body.refresh` rebuilding a bounds cache; climbing with ray count is what would mean a full-grid scan per ray |
 | `aabb_tests_per_ray` | equals body count; wants a spatial index |
+| `query_aabb_tests_per_ray` | the same thing for CPU queries; equals body count while the query broadphase is a linear scan |
+| `query_dda_steps_per_ray` | voxel steps per CPU ray; 0 means every query ran at `.body` precision, or the fine counters are compiled out |
+| `us_per_query` | cost of one CPU query; rising with body count is the linear broadphase showing |
+| `query_results_dropped_per_query` | non-zero: a multi-hit query is telling its caller less than the world knows, so the slice is too small |
 | `contacts_per_frame` | solver cost scales with this times substeps |
 | `warm_start_hit_rate` | low on a settled scene: contact set flickering, bodies will not sleep |
 | `largest_island_fraction` | near 1: one heap of coupled bodies, so threading the solve cannot help |
@@ -119,6 +123,13 @@ not. `entities_dropped` counts entities `Entities.create` refused because
 `config.budget.entities` was full; any non-zero value means a scene silently held
 fewer things than it asked for, so the number to read is the raw count and not a
 rate.
+
+The `query` zone is the CPU spatial queries from `physics/query.zig`. It sits
+outside `simulate`, because a query is illegal inside a step; a scene with
+`Scene.queries` set in `tools/bench.zig` fires a fixed fan of raycasts per frame
+and is what the `query_*` metrics describe. `grid_rows_scanned` must stay at 0
+with those on: a query reads `Body.voxelBounds`, never `Grid.bounds`, and a
+non-zero value there means AGENTS.md invariant 3 has been broken.
 
 The report also prints the measured timer rate and the window's wall-clock
 duration beside the zone total, so a wrong tick rate is visible instead of
@@ -137,7 +148,7 @@ of one binary is noise; between builds it is real.
 | `room_close` | camera against a wall: every pixel hits geometry and shadows |
 | `room_inside` | camera inside the house: grazing rays through hollow space |
 | `garden` | the whole demo scene: the tree's canopy, and a second body to clip |
-| `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state |
+| `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state, and 256 CPU raycasts per frame |
 
 **Camera position matters enormously**, which is why there are three views of the
 same house. A benchmark camera far from the geometry will not reproduce what a

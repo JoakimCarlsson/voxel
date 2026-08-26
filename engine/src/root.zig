@@ -23,6 +23,7 @@
 //!   material, edit          material table and its property groups, voxel edits
 //!   connectivity            component labelling, used by collapse
 //!   contacts, solver        collision and the contact solver
+//!   query                   CPU raycast, sweep and overlap queries
 //!   view, Device, Swapchain      the Vulkan renderer: settings, context,
 //!   Staging, Scene, Gpu, Layer   presentation, uploads, packing, the frame
 //!   window                       the Win32 window (platform layer)
@@ -58,6 +59,7 @@ pub const Body = @import("voxel/Body.zig");
 pub const edit = @import("voxel/edit.zig");
 pub const connectivity = @import("voxel/connectivity.zig");
 pub const contacts = @import("physics/contacts.zig");
+pub const query = @import("physics/query.zig");
 pub const islands = @import("physics/islands.zig");
 pub const solver = @import("physics/solver.zig");
 pub const World = @import("World.zig");
@@ -98,6 +100,7 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = edit;
     _ = connectivity;
     _ = contacts;
+    _ = query;
     _ = solver;
     _ = World;
     _ = entities;

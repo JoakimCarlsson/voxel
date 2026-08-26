@@ -162,8 +162,8 @@ The bias is not optional. The second ray has to start at least one voxel past
 the hit: the DDA tests the cell it is seeded in, so a ray restarted at the hit
 point lands inside the same solid voxel and hits it again.
 
-`pick` still reports the transmissive hit, not what is behind it, so shooting at
-a window breaks the window.
+`physics/query.zig` stops at the transmissive hit too, because it does not read
+materials for transparency at all, so shooting at a window breaks the window.
 
 ### Ambient occlusion at two scales
 
@@ -248,23 +248,29 @@ gives up some CPU/GPU overlap and buys three things:
 
 - descriptor sets can be rewritten every frame with no double buffering,
 - a buffer can be reallocated the moment the scene outgrows it,
-- the pick and counter readbacks are simply valid rather than needing a ring.
+- the counter readback is simply valid rather than needing a ring.
 
 The wait is accounted to the `present` zone, not `render`. With vsync on it *is*
 the display's pace, and charging it to `render` reported a renderer that takes
 0.14 ms as one that takes 3.6 ms.
 
-## Shooting reads back a pixel
+## Shooting does not read back a pixel
 
-There is no CPU raymarcher any more, so "what is the player aiming at" is
-answered by the shader: the invocation at the centre of the frame writes its hit
-into a small buffer, which is copied to host memory and read at the start of the
-next frame.
+It used to. The invocation at the centre of the frame wrote its hit into a small
+buffer, which was copied to host memory and read at the start of the next frame,
+and `Player.shoot` consumed that. It worked, and it was a dead end: it answered
+only for the camera, only along one ray, only after a frame had been drawn, and
+only on a machine with a GPU.
 
-The consequence is that a pick is **one frame old**. At sixty frames a second
-that is well inside the reaction time of the hand pulling the trigger, and it
-removes the alternative — a second full traversal implementation on the CPU,
-which would have to be kept in agreement with the shader forever.
+`physics/query.zig` answers the same question on the CPU, against the world
+rather than against last frame's image, so the readback and its buffer, its
+descriptor binding and the shader's `writePick` are gone. What that cost is the
+thing the readback was avoiding: a second traversal implementation, which now
+has to be kept in agreement with `traceBody` in `raymarch.comp`. Both walk the
+same DDA over the same `Chunk.mip` pyramid; change one and change the other.
+
+The counter readback stays, because a counter cannot be computed anywhere but
+on the device.
 
 ## Debug UI
 
