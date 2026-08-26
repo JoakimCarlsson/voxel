@@ -35,9 +35,9 @@
 //!
 //! Thread safety: none.
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("../core/config.zig");
 const handles = @import("../core/handle.zig");
-const math = @import("../math.zig");
+const math = @import("../core/math.zig");
 const material = @import("material.zig");
 const Chunk = @import("Chunk.zig");
 const Grid = @import("Grid.zig");

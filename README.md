@@ -90,22 +90,23 @@ engine/                package "voxel", builds and tests on its own
   build.zig
   build.zig.zon
   src/
-    config.zig           constants and budgets, all preallocated
-    math.zig             Vec3, IVec3, Quat, Mat3
+    core/config.zig      constants and budgets, all preallocated
+    core/math.zig        Vec3, IVec3, Quat, Mat3
     core/handle.zig      generational handles and slot map
     core/profile.zig     zones, counters, derived ratios
     voxel/               Chunk, Grid, Body, material, edit, connectivity
     physics/             contacts (voxel vs voxel), solver (TGS Soft)
-    mesh/greedy.zig      binary greedy meshing
     render/vk.zig        hand-written Vulkan declarations, loaded at run time
     render/Scene.zig     the world flattened into buffers a shader can walk
-    render/Gpu.zig       device, swapchain, two compute passes, readbacks
+    render/Device.zig    loader, instance, surface, device, memory, barriers
+    render/Swapchain.zig presentation and the blit onto the acquired image
+    render/Staging.zig   the upload arena device-local buffers are copied from
+    render/Gpu.zig       pipelines, two compute passes, the frame, readbacks
     render/Layer.zig     premultiplied UI layer the compositor blends
     render/view.zig      camera and render settings
     render/shaders/      raymarch.comp (two-level DDA), composite.comp
     platform/window.zig  Win32 window and input
     ui/                  canvas, 5x7 font, immediate-mode widgets, overlay
-    io/                  OBJ and PNG writers
     World.zig            bodies, frame phases, collapse
     runtime.zig          the frame loop, which calls into a game
 

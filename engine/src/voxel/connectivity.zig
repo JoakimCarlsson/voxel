@@ -14,7 +14,7 @@
 //! labelling holds one `IVec3` per solid voxel, so labelling a large body is not
 //! cheap. Callers label only bodies that changed.
 const std = @import("std");
-const math = @import("../math.zig");
+const math = @import("../core/math.zig");
 const Chunk = @import("Chunk.zig");
 const profile = @import("../core/profile.zig");
 const Grid = @import("Grid.zig");

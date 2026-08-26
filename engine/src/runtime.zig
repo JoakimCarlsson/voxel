@@ -52,7 +52,7 @@
 //!
 //! Thread safety: none.
 const std = @import("std");
-const config = @import("config.zig");
+const config = @import("core/config.zig");
 const profile = @import("core/profile.zig");
 const canvas_mod = @import("ui/canvas.zig");
 const overlay_mod = @import("ui/overlay.zig");

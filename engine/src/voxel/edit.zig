@@ -10,8 +10,8 @@
 //! These functions edit voxels only. They do not relabel components, so a carve
 //! that severs a structure has no effect until the collapse pass runs.
 const std = @import("std");
-const config = @import("../config.zig");
-const math = @import("../math.zig");
+const config = @import("../core/config.zig");
+const math = @import("../core/math.zig");
 const Body = @import("Body.zig");
 const Chunk = @import("Chunk.zig");
 

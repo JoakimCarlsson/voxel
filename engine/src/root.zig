@@ -23,12 +23,11 @@
 //!   material, edit          material table and its property groups, voxel edits
 //!   connectivity            component labelling, used by collapse
 //!   contacts, solver        collision and the contact solver
-//!   greedy                  voxel-to-quad meshing
-//!   view, Scene, Gpu, Layer      the Vulkan renderer
+//!   view, Device, Swapchain      the Vulkan renderer: settings, context,
+//!   Staging, Scene, Gpu, Layer   presentation, uploads, packing, the frame
 //!   window                       the Win32 window (platform layer)
 //!   runtime                      the frame loop, which calls into a game
 //!   canvas, font, ui, overlay   immediate-mode debug UI
-//!   obj, png                file writers
 //!   World                   owns the bodies and runs the frame
 //!
 //! # Conventions
@@ -39,7 +38,7 @@
 //!
 //! Nothing here is thread-safe unless its own documentation says so.
 
-pub const math = @import("math.zig");
+pub const math = @import("core/math.zig");
 pub const handle = @import("core/handle.zig");
 pub const profile = @import("core/profile.zig");
 
@@ -50,7 +49,7 @@ pub const overlay = @import("ui/overlay.zig");
 pub const Handle = handle.Handle;
 pub const SlotMap = handle.SlotMap;
 
-pub const config = @import("config.zig");
+pub const config = @import("core/config.zig");
 pub const material = @import("voxel/material.zig");
 pub const Chunk = @import("voxel/Chunk.zig");
 pub const Grid = @import("voxel/Grid.zig");
@@ -60,12 +59,12 @@ pub const connectivity = @import("voxel/connectivity.zig");
 pub const contacts = @import("physics/contacts.zig");
 pub const islands = @import("physics/islands.zig");
 pub const solver = @import("physics/solver.zig");
-pub const greedy = @import("mesh/greedy.zig");
 pub const World = @import("World.zig");
-pub const obj = @import("io/obj.zig");
-pub const png = @import("io/png.zig");
 pub const vk = @import("render/vk.zig");
 pub const view = @import("render/view.zig");
+pub const Device = @import("render/Device.zig");
+pub const Swapchain = @import("render/Swapchain.zig");
+pub const Staging = @import("render/Staging.zig");
 pub const Scene = @import("render/Scene.zig");
 pub const Layer = @import("render/Layer.zig");
 pub const Gpu = @import("render/Gpu.zig");
@@ -97,12 +96,12 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = connectivity;
     _ = contacts;
     _ = solver;
-    _ = greedy;
     _ = World;
-    _ = obj;
-    _ = png;
     _ = vk;
     _ = view;
+    _ = Device;
+    _ = Swapchain;
+    _ = Staging;
     _ = Scene;
     _ = Layer;
     _ = Gpu;

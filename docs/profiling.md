@@ -108,7 +108,6 @@ timings is noise and a diff that shows a counter is a real change.
 | `largest_island_fraction` | near 1: one heap of coupled bodies, so threading the solve cannot help |
 | `contacts_per_island` | average solver task size; a handful means task overhead dominates |
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
-| `mesh_merge_ratio` | 1.0 means greedy meshing merged nothing |
 
 The report also prints the measured timer rate and the window's wall-clock
 duration beside the zone total, so a wrong tick rate is visible instead of
@@ -188,7 +187,8 @@ build.
 Rules:
 
 - Add a variant to `Zone` or `Counter` in `engine/src/core/profile.zig`. Declaration
-  order is report order; keep zones roughly chronological.
+  order is report order; keep zones roughly chronological. The formatters that
+  render them live in `engine/src/core/profile/report.zig`.
 - **If a new counter makes a ratio meaningful, add the ratio** to `derivedOf`
   with a hint. A number without an interpretation is barely better than no
   number.

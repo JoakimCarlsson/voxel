@@ -168,9 +168,9 @@ Tests live at the bottom of the file they test. `make test` runs the suite
 twice, once with profiling counters compiled in, so instrumented code cannot rot.
 
 Write tests that pin behaviour which would otherwise regress silently. Worth
-imitating: `Body` "recomputing mass keeps voxels in place in the world", `greedy`
-"quads never overlap and cover every visible face exactly once", `Chunk` "mip
-never claims empty where a voxel is solid".
+imitating: `Body` "recomputing mass keeps voxels in place in the world",
+`connectivity` "every voxel lands in exactly one component", `Chunk` "mip never
+claims empty where a voxel is solid".
 
 Rendering bugs here have twice been invisible to tests, and there is no longer
 a screenshot mode to catch them. For visual changes, run `make run` and look at
@@ -192,6 +192,12 @@ analyses their bodies until something calls them -- which no test can do without
 a driver. `test "the dispatch tables compile"` takes their addresses to force
 it. Without that, a wrong entry-point signature passes `make test` and
 fails `make`, which has happened once.
+
+The same gap covers every function only a real device reaches: nothing in
+`Swapchain` past `init`, and most of `Device`'s setup. Zig analyses a function
+only where it is called, so a broken or missing one there compiles clean under
+`make test` and fails at `make` or `make bench`. `make check` is not enough for
+a renderer change; build the binaries.
 
 ## When you finish
 

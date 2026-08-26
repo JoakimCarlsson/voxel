@@ -45,8 +45,8 @@
 //! bodies and the warm-start cache from several threads, and each task writes
 //! only its own part.
 const std = @import("std");
-const config = @import("../config.zig");
-const math = @import("../math.zig");
+const config = @import("../core/config.zig");
+const math = @import("../core/math.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
 const material = @import("../voxel/material.zig");

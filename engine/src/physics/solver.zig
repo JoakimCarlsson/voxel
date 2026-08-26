@@ -38,10 +38,10 @@
 //! concurrently; no dynamic body belongs to two islands, and a static body is
 //! read by any number of them and written by none.
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("../core/config.zig");
 const contacts = @import("contacts.zig");
 const islands = @import("islands.zig");
-const math = @import("../math.zig");
+const math = @import("../core/math.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
 

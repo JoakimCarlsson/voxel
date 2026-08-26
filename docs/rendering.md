@@ -3,9 +3,18 @@
 The Vulkan renderer, the window and the debug UI, and how they relate.
 
 Per-function contracts are in the module headers of `render/Gpu.zig`,
+`render/Device.zig`, `render/Swapchain.zig`, `render/Staging.zig`,
 `render/Scene.zig`, `render/vk.zig`, `render/Layer.zig`, `platform/window.zig` and
 `ui/`. This file covers the parts that span them and the mistakes that have
 already been made.
+
+The renderer is four objects. `Device` owns the loader, the instance, the
+surface and the logical device, and is where buffers, images and barriers come
+from. `Swapchain` owns presentation. `Staging` owns the one host-visible arena
+every device-local buffer is copied from. `Gpu` owns the pipelines, the
+descriptors and the frame that drives them. The surface sits on `Device` rather
+than `Swapchain` because picking a physical device depends on which surface it
+must present to.
 
 ## Shape of a frame
 
@@ -225,8 +234,8 @@ copies it to the acquired swapchain image.
 match its view, and the presentable format belongs to the surface, not to us. A
 copy between `R8G8B8A8_UNORM` and `B8G8R8A8_UNORM` would swap the red and blue
 channels; a blit converts. So the shader always writes one known format and the
-swapchain can be whatever the driver offers. `Gpu.chooseFormat` still rejects a
-format that cannot be a blit destination.
+swapchain can be whatever the driver offers. `Swapchain.chooseFormat` still
+rejects a format that cannot be a blit destination.
 
 `chooseFormat` also prefers a plain UNORM format over an sRGB one. The shader
 does not shade for a transfer function, so an sRGB swapchain would come out
