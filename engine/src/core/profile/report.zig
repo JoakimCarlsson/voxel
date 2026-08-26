@@ -220,6 +220,24 @@ pub fn derivedOf(
             .hint = "solver cost scales with this times substeps",
         });
         try out.append(gpa, .{
+            .name = "contact_reduction_ratio",
+            .value = ratio(getOf(a, .contacts), getOf(a, .contacts_raw)),
+            .unit = "fraction",
+            .hint = "share of generated contacts that reach the solver; 1 means reduction found no shared planes",
+        });
+        try out.append(gpa, .{
+            .name = "points_per_manifold",
+            .value = ratio(getOf(a, .contacts), getOf(a, .manifolds)),
+            .unit = "points",
+            .hint = "at most contacts.max_manifold_points; well below it means most planes carry too few contacts to reduce",
+        });
+        try out.append(gpa, .{
+            .name = "unreduced_fraction",
+            .value = ratio(getOf(a, .contacts_unreduced), getOf(a, .contacts)),
+            .unit = "fraction",
+            .hint = "share of the solve on planes too small to reduce; near 1 means the geometry is fractured rather than flat",
+        });
+        try out.append(gpa, .{
             .name = "warm_start_hit_rate",
             .value = ratio(getOf(a, .contacts_warm_started), getOf(a, .contacts)),
             .unit = "fraction",

@@ -113,12 +113,20 @@ timings is noise and a diff that shows a counter is a real change.
 | `broadphase_aabb_tests_per_body` | boxes tested per awake body to find its neighbours; equals body count without a spatial index |
 | `broadphase_candidates_per_body` | pairs handed to the narrowphase per awake body; this times the surface voxel count is the narrowphase's work |
 | `query_results_dropped_per_query` | non-zero: a multi-hit query is telling its caller less than the world knows, so the slice is too small |
-| `contacts_per_frame` | solver cost scales with this times substeps |
-| `warm_start_hit_rate` | low on a settled scene: contact set flickering, bodies will not sleep |
+| `contacts_per_frame` | manifold points entering the solver; solver cost scales with this times substeps |
+| `contact_reduction_ratio` | share of generated contacts that reach the solver; 1 means reduction found no shared planes |
+| `points_per_manifold` | at most `contacts.max_manifold_points`; well below it means most planes carry too few contacts to reduce |
+| `unreduced_fraction` | share of the solve on planes too small to reduce; near 1 means fractured geometry, so the cost to attack is generation |
+| `warm_start_hit_rate` | low on a settled scene: manifold points flickering, bodies will not sleep |
 | `largest_island_fraction` | near 1: one heap of coupled bodies, so threading the solve cannot help |
 | `contacts_per_island` | average solver task size; a handful means task overhead dominates |
 | `us_per_contact` | narrowphase + solve divided by contacts |
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
+
+`manifolds_dropped` and `manifold_points_dropped` carry no ratio either: both
+count what `contacts.reduce` refused for want of `config.budget.manifolds` or
+`config.budget.manifold_points`, and either being non-zero means the solver was
+handed less than the frame found. Raise the budget rather than reading a rate.
 
 Three counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
 the debris phase returned to static geometry, `bodies_merged` counts bodies it
@@ -206,6 +214,38 @@ during the window than it did before (0.55 ms/frame -> 0.81 ms/frame) and ends
 with no dynamic bodies left at all. Run any scene with more `--frames` than its
 warm-up hides to watch the transient rather than the steady state.
 
+## Contact reduction
+
+`contacts.reduce` coalesces the per-voxel contacts into per-plane manifolds
+before the solve; `docs/physics.md` describes the algorithm. What it did to the
+numbers, over 180 frames per scene except `pile`, which is measured over its
+first 300 frames so the transient is in the window rather than hidden by its
+warm-up:
+
+| Scene | contacts/frame | `warm_start_hit_rate` | `awake_fraction` | simulate/frame | solve share |
+|---|---|---|---|---|---|
+| `room_cut`, before | 40.0 | 0.263 | 0.828 | 0.187 ms | 76% |
+| `room_cut`, after | 1.7 | 0.660 | 0.603 | 0.041 ms | 17% |
+| `garden`, before | 174.9 | 0.447 | 0.325 | 0.900 ms | 96% |
+| `garden`, after | 41.9 | 0.476 | 0.325 | 0.243 ms | 86% |
+| `mixed`, before | 40.5 | 0.425 | 0.795 | 0.168 ms | 88% |
+| `mixed`, after | 20.1 | 0.411 | 0.816 | 0.105 ms | 76% |
+| `pile`, before | 400.3 | 0.523 | 0.715 | 0.670 ms | 81% |
+| `pile`, after | 126.3 | 0.615 | 0.529 | 0.287 ms | 75% |
+
+`contact_reduction_ratio` says how much of that is the manifold rather than the
+scene settling sooner: 0.046 on `room_cut`, 0.25 on `garden`, 0.44 on `pile`,
+0.53 on `mixed`. The spread is geometry. `room_cut`'s fragment meets the world
+across a few large flat faces, so nine or more contacts collapse into four over
+and over; `mixed`'s rubble meets it in patches of two and three, which are
+already smaller than a manifold and pass through whole -- that is what
+`unreduced_fraction` 0.24 is saying.
+
+At its steady state `pile` reads zero on every one of these, before and after:
+the heap settles and stops generating contacts at all. It settles sooner after
+reduction -- around frame 110 rather than 450 -- which is why the row above
+measures the transient instead.
+
 ## Open bottlenecks
 
 In priority order, which the move to Vulkan reordered:
@@ -216,10 +256,14 @@ In priority order, which the move to Vulkan reordered:
    saving is much larger than the transient, but the transient is the remaining
    cost with a known shape.
 2. **The solve inside one island.** Contact generation is threaded and the solve
-   is threaded across islands, but a settled heap is one island, so that part of
-   the frame is one thread. Graph colouring is the known answer and changes
-   solver results; the debris phase reduces the same cost without changing any
-   result, so measure after it rather than before.
+   is threaded across islands, but a coupled heap is one island, so that part of
+   the frame is one thread. `garden` is the case: `largest_island_fraction` 0.98
+   over 41.9 contacts/frame, 85% of a 0.24 ms step in the solve. Graph colouring
+   is the known answer and changes solver results, so it is worth revisiting
+   only once a *single* island costs enough to be worth the determinism: as a
+   rule of thumb, `largest_island_fraction` above 0.9 with the solve over 1 ms
+   per frame. Reduction and the debris phase both cut the same cost without
+   changing the determinism contract, so measure after them rather than before.
 3. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall.
    The body index does not touch this: it is one body, and the cost is inside
    its lattice.

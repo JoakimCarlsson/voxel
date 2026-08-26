@@ -13,11 +13,12 @@
 //!   3. refresh    rebuild derived data for dirty bodies
 //!   4. index      rebuild the BVH over body boxes
 //!   5. contacts   broadphase and narrowphase
-//!   6. islands    partition the contacts into independent groups
-//!   7. solve      substepped contact solve, then sleep bookkeeping
-//!   8. capture    store impulses for the next frame's warm start
-//!   9. debris     merge sleeping rubble, settle supported sleepers to static
-//!  10. sensors    list what overlaps each sensor body
+//!   6. reduce     coalesce the per-voxel contacts into per-plane manifolds
+//!   7. islands    partition the manifold points into independent groups
+//!   8. solve      substepped contact solve, then sleep bookkeeping
+//!   9. capture    store impulses for the next frame's warm start
+//!  10. debris     merge sleeping rubble, settle supported sleepers to static
+//!  11. sensors    list what overlaps each sensor body
 //!
 //! Kinematic bodies move first, so every later phase sees this frame's pose.
 //! Debris is second to last: it reads which bodies the solve put to sleep, and
@@ -32,7 +33,8 @@
 //!
 //! `useThreads` fans the contact and solve phases out across worker tasks,
 //! barriered at the phase boundary: contacts partitioned by first body, the
-//! solve by island, both merged in a fixed order. A threaded frame produces the
+//! solve by island, both merged in a fixed order. Reduction runs on the calling
+//! thread, on the merged contact list. A threaded frame produces the
 //! numbers a single-threaded one produces, bit for bit. Every other phase runs
 //! on the calling thread.
 //!
@@ -105,12 +107,24 @@ pub const Stats = struct {
     awake: u32 = 0,
     /// Dynamic bodies asleep.
     asleep: u32 = 0,
-    /// Contacts solved.
+    /// Manifold points solved, which is what reduction handed the solver.
     contacts: u32 = 0,
+    /// Contacts generation produced, before reduction.
+    contacts_raw: u32 = 0,
     /// Contacts discarded for exceeding `config.budget.contacts`.
     contacts_dropped: u32 = 0,
-    /// Contacts that inherited an impulse from the previous frame. A low ratio
-    /// on a settled scene means the contact set is unstable.
+    /// Contact manifolds reduction produced.
+    manifolds: u32 = 0,
+    /// Of `contacts`, those on a plane group too small to reduce.
+    contacts_unreduced: u32 = 0,
+    /// Plane groups discarded for exceeding `config.budget.manifolds`. Not an
+    /// error; see AGENTS.md invariant 4.
+    manifolds_dropped: u32 = 0,
+    /// Manifold points discarded for exceeding
+    /// `config.budget.manifold_points`. Not an error; see AGENTS.md invariant 4.
+    manifold_points_dropped: u32 = 0,
+    /// Manifold points that inherited an impulse from the previous frame. A low
+    /// ratio on a settled scene means the contact set is unstable.
     warm_started: u32 = 0,
     /// Deepest penetration observed during the solve, in metres.
     max_penetration: f32 = 0,
@@ -157,7 +171,12 @@ pub const SensorEvent = struct {
 gpa: std.mem.Allocator,
 pool: Chunk.Pool = .empty,
 bodies: Body.Map,
+/// This frame's per-voxel contacts, as generation produced them and before
+/// reduction. The solver is given `manifolds.points` instead.
 contact_list: contacts.List = .empty,
+/// This frame's manifolds and the points they kept. `manifolds.points` is the
+/// contact list every phase after reduction reads.
+manifolds: contacts.Manifolds = .empty,
 cache: contacts.Cache = .{},
 island_set: islands.Set = .empty,
 frame: u64 = 0,
@@ -232,6 +251,7 @@ pub fn init(gpa: std.mem.Allocator) !World {
     };
     errdefer w.deinit();
     try w.contact_list.ensureTotalCapacity(gpa, config.budget.contacts);
+    try w.manifolds.reserve(gpa);
     try w.dirty.ensureTotalCapacity(gpa, config.budget.bodies);
     try w.support.ensureTotalCapacity(gpa, config.budget.bodies);
     try w.rubble.ensureTotalCapacity(gpa, config.budget.fragments);
@@ -277,6 +297,7 @@ pub fn deinit(self: *World) void {
     self.bodies.deinit(self.gpa);
     self.releaseThreads();
     self.contact_list.deinit(self.gpa);
+    self.manifolds.deinit(self.gpa);
     self.cache.deinit(self.gpa);
     self.island_set.deinit(self.gpa);
     self.dirty.deinit(self.gpa);
@@ -607,11 +628,11 @@ fn updateSupport(self: *World) !void {
     self.support.clearRetainingCapacity();
     try self.support.appendNTimes(self.gpa, .none, self.bodies.slotCount());
 
-    const slice = self.contact_list.slice();
+    const slice = self.manifolds.points.slice();
     const a_ids = slice.items(.a);
     const b_ids = slice.items(.b);
     const normals = slice.items(.normal);
-    for (0..self.contact_list.len) |i| {
+    for (0..self.manifolds.points.len) |i| {
         if (normals[i].y <= support_normal_min) continue;
         const state = &self.support.items[a_ids[i].index];
         if (state.* == .has_dynamic) continue;
@@ -1016,7 +1037,7 @@ fn reindex(self: *World) Bvh.Stats {
 ///
 /// `step`, `addBody`, `removeBody` and `carveSphere` do this themselves. Call it
 /// after editing a body's voxels directly through `voxel/edit.zig`, which
-/// `World` cannot see; see AGENTS.md invariant 20.
+/// `World` cannot see; see AGENTS.md invariant 21.
 pub fn invalidateIndex(self: *World) void {
     self.index_stale = true;
 }
@@ -1141,24 +1162,31 @@ pub fn step(self: *World) !Stats {
     stats.bvh_depth = bstats.depth;
 
     const cstats = if (self.threads) |t|
-        try contacts.generateParallel(&self.bodies, &self.bvh, &self.contact_list, &self.cache, self.gpa, t.io, t.parts)
+        try contacts.generateParallel(&self.bodies, &self.bvh, &self.contact_list, self.gpa, t.io, t.parts)
     else
-        try contacts.generate(&self.bodies, &self.bvh, &self.contact_list, &self.cache, self.gpa);
-    stats.contacts = cstats.generated;
+        try contacts.generate(&self.bodies, &self.bvh, &self.contact_list, self.gpa);
+    stats.contacts_raw = cstats.generated;
     stats.contacts_dropped = cstats.dropped;
-    stats.warm_started = cstats.warm_started;
 
-    try islands.build(&self.island_set, self.gpa, &self.bodies, &self.contact_list);
+    const rstats = contacts.reduce(&self.contact_list, &self.manifolds, &self.cache);
+    stats.contacts = rstats.points;
+    stats.manifolds = rstats.manifolds;
+    stats.contacts_unreduced = rstats.unreduced;
+    stats.manifolds_dropped = rstats.manifolds_dropped;
+    stats.manifold_points_dropped = rstats.points_dropped;
+    stats.warm_started = rstats.warm_started;
+
+    try islands.build(&self.island_set, self.gpa, &self.bodies, &self.manifolds.points);
 
     const sstats = if (self.threads) |t|
-        solver.stepThreaded(&self.bodies, &self.contact_list, &self.island_set, config.dt, t.io, t.workers)
+        solver.stepThreaded(&self.bodies, &self.manifolds.points, &self.island_set, config.dt, t.io, t.workers)
     else
-        solver.step(&self.bodies, &self.contact_list, &self.island_set, config.dt);
+        solver.step(&self.bodies, &self.manifolds.points, &self.island_set, config.dt);
     stats.awake = sstats.awake;
     stats.asleep = sstats.asleep;
     stats.max_penetration = sstats.max_penetration;
 
-    try self.cache.capture(self.gpa, &self.contact_list);
+    try self.cache.capture(self.gpa, &self.manifolds.points);
 
     try self.debris(&stats);
     self.updateSensors(&stats);
@@ -1170,9 +1198,14 @@ pub fn step(self: *World) !Stats {
     profile.count(.bodies, stats.bodies);
     profile.count(.bodies_dynamic, stats.dynamic);
     profile.count(.bodies_awake, stats.awake);
+    profile.count(.contacts_raw, stats.contacts_raw);
     profile.count(.contacts, stats.contacts);
     profile.count(.contacts_dropped, stats.contacts_dropped);
     profile.count(.contacts_warm_started, stats.warm_started);
+    profile.count(.manifolds, stats.manifolds);
+    profile.count(.contacts_unreduced, stats.contacts_unreduced);
+    profile.count(.manifolds_dropped, stats.manifolds_dropped);
+    profile.count(.manifold_points_dropped, stats.manifold_points_dropped);
     profile.count(.splits, stats.splits);
     profile.count(.fragments, stats.fragments_created);
     profile.count(.dust_voxels, stats.dust_voxels);
@@ -1194,6 +1227,8 @@ test "world init preallocates its budgets" {
     defer w.deinit();
 
     try testing.expect(w.contact_list.capacity >= config.budget.contacts);
+    try testing.expect(w.manifolds.items.capacity >= config.budget.manifolds);
+    try testing.expect(w.manifolds.points.capacity >= config.budget.manifold_points);
     try testing.expect(w.dirty.capacity >= config.budget.bodies);
     try testing.expectEqual(@as(u32, 0), w.bodies.count());
 }
@@ -1706,7 +1741,15 @@ test "threading the frame changes no result" {
         const a = try serial.step();
         const b = try parallel.step();
         try testing.expectEqual(a.contacts, b.contacts);
+        try testing.expectEqual(a.contacts_raw, b.contacts_raw);
+        try testing.expectEqual(a.manifolds, b.manifolds);
+        try testing.expectEqual(a.contacts_unreduced, b.contacts_unreduced);
         try testing.expectEqual(a.warm_started, b.warm_started);
+        try testing.expectEqualSlices(
+            u8,
+            std.mem.sliceAsBytes(serial.manifolds.items.items),
+            std.mem.sliceAsBytes(parallel.manifolds.items.items),
+        );
         try testing.expectEqual(a.awake, b.awake);
         try testing.expectEqual(a.max_penetration, b.max_penetration);
         try testing.expectEqual(a.bodies_settled, b.bodies_settled);
@@ -1960,4 +2003,73 @@ test "overlapSphere finds what a carve would reach" {
     try testing.expectEqual(@as(usize, 1), res.items.len);
     try testing.expect(res.items[0].body.eql(id));
     try testing.expect(res.items[0].voxels > 0);
+}
+
+test "one worker and sixteen reduce to the same manifolds" {
+    var io_a: std.Io.Threaded = .init(testing.allocator, .{});
+    defer io_a.deinit();
+    var io_b: std.Io.Threaded = .init(testing.allocator, .{});
+    defer io_b.deinit();
+
+    var one = try World.init(testing.allocator);
+    defer one.deinit();
+    try one.useThreads(io_a.io(), 1);
+    try addPile(&one, 4);
+
+    var many = try World.init(testing.allocator);
+    defer many.deinit();
+    try many.useThreads(io_b.io(), 16);
+    try addPile(&many, 4);
+
+    var solved: u32 = 0;
+    for (0..40) |_| {
+        const a = try one.step();
+        const b = try many.step();
+        solved += a.contacts;
+        try testing.expectEqual(a.contacts, b.contacts);
+        try testing.expectEqual(a.manifolds, b.manifolds);
+        try testing.expectEqual(a.warm_started, b.warm_started);
+        try testing.expectEqualSlices(
+            u8,
+            std.mem.sliceAsBytes(one.manifolds.items.items),
+            std.mem.sliceAsBytes(many.manifolds.items.items),
+        );
+        try testing.expectEqualSlices(
+            u8,
+            std.mem.sliceAsBytes(one.manifolds.points.slice().items(.id)),
+            std.mem.sliceAsBytes(many.manifolds.points.slice().items(.id)),
+        );
+    }
+    try testing.expect(solved > 0);
+}
+
+test "a fragment collapse split off carries no identity from before the split" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const bar = try w.addBody(.dynamic);
+    _ = try edit.fillBox(w.gpa, w.get(bar).?, IVec3.init(0, 0, 0), IVec3.init(11, 1, 1), material.concrete);
+    w.get(bar).?.pos = Vec3.init(0, 0.2, 0);
+
+    for (0..20) |_| _ = try w.step();
+    try testing.expect(w.last.warm_started > 0);
+
+    var before: std.ArrayList(contacts.PointId) = .empty;
+    defer before.deinit(testing.allocator);
+    try before.appendSlice(testing.allocator, w.manifolds.points.slice().items(.id));
+    try testing.expect(before.items.len > 0);
+
+    const bodies_before = w.bodies.count();
+    _ = w.carveSphere(w.get(bar).?.voxelCenterWorld(IVec3.init(6, 0, 0)), 0.16);
+    const split = try w.step();
+    try testing.expect(split.fragments_created > 0);
+    try testing.expect(w.bodies.count() > bodies_before);
+
+    var fresh: u32 = 0;
+    for (w.manifolds.points.slice().items(.id)) |id| {
+        if (id.a.eql(bar)) continue;
+        fresh += 1;
+        for (before.items) |was| try testing.expect(!std.meta.eql(was, id));
+    }
+    try testing.expect(fresh > 0);
 }

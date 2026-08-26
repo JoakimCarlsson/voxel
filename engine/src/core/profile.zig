@@ -71,6 +71,9 @@ pub const Zone = enum {
     bvh,
     broadphase,
     narrowphase,
+    /// Coalescing the per-voxel contacts into manifolds; see
+    /// `physics/contacts.zig`.
+    reduce,
     islands,
     solve,
     sleep,
@@ -157,9 +160,24 @@ pub const Counter = enum {
     broadphase_aabb_tests,
     /// Body pairs the broadphase handed the narrowphase.
     broadphase_candidates,
+    /// Contacts generation produced, before reduction.
+    contacts_raw,
+    /// Contact points reduction handed the solver.
     contacts,
     contacts_dropped,
     contacts_warm_started,
+    /// Contact manifolds reduction produced. Read `contacts` through
+    /// `points_per_manifold` against it.
+    manifolds,
+    /// Points of a plane group small enough to keep whole, which reduction
+    /// could not shrink.
+    contacts_unreduced,
+    /// Plane groups dropped for exceeding `config.budget.manifolds`. Not an
+    /// error; see AGENTS.md invariant 4.
+    manifolds_dropped,
+    /// Manifold points dropped for exceeding `config.budget.manifold_points`.
+    /// Not an error; see AGENTS.md invariant 4.
+    manifold_points_dropped,
     solver_impulses,
     /// Islands the contact graph split into. One island is one solver task.
     islands,

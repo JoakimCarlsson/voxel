@@ -155,6 +155,51 @@ candidates come back in slot order -- so the contact list is the one an all-pair
 scan in slot order would produce, entry for entry. `broadphase_aabb_tests` and
 `broadphase_candidates` are what it costs; see `docs/profiling.md`.
 
+## Contact reduction
+
+Contact generation is per voxel, so two flat faces resting on each other produce
+one contact per voxel of overlap: a 3x3 face is nine contacts that share one
+plane and say one thing. `contacts.reduce` runs between generation and the solve
+and coalesces them, per body pair, per contact plane, to at most four points.
+The solver's input changes; its formulation does not.
+
+Two contacts share a plane when their normals agree to
+`config.manifold_normal_cos` and their plane offsets to
+`config.manifold_plane_tolerance` (a quarter of a voxel, so two voxel layers of
+one face never merge). A group of four or fewer contacts keeps every point; so
+does a contact that matched no plane once its pair held `max_planes_per_pair`
+of them. Nothing is force-fitted onto a plane it does not lie on, and a
+fractured or curved surface therefore comes out as many small planes rather than
+one wrong one. `unreduced_fraction` is what that costs.
+
+The four points are the deepest contact, the point furthest from it, the point
+spanning the widest triangle, and the point making the widest quad. Two details
+in there are load-bearing:
+
+- **The deepest point is chosen with a tolerance.** Contacts on a flat resting
+  face differ in depth only by solver noise, so a strict comparison makes the
+  anchor flicker between them from frame to frame, every point downstream of it
+  move, and every one of them start cold. Separations within
+  `config.manifold_depth_tolerance` are ordered by identity instead.
+- **The survivors are emitted in contact list order, not in the order they were
+  chosen.** This one is not an optimisation. The solver is sequential, so the
+  order it visits a plane's points in is part of the result: emitting the four
+  corners in selection order -- corner, opposite corner, corner, corner -- rocks
+  a resting body where a sweep across the patch does not. Measured on `pile`
+  with *no points dropped at all*, selection order alone raised
+  `max_penetration` from 0.0002 m to 0.03 m and left the heap awake after 450
+  frames that it used to settle in. If you change how points are selected, do
+  not change the order they come back in.
+
+The widest-quad test uses signed area outside each edge of the triangle, not
+absolute area. With absolute area a point *inside* the triangle scores as if it
+widened it, and an edge midpoint ties with the true fourth corner -- which
+leaves the support polygon a triangle and lets the body rock about its diagonal.
+
+Manifolds and their points live in `config.budget.manifolds` and
+`config.budget.manifold_points`. Overrunning either drops the excess and counts
+it, per AGENTS.md invariant 4.
+
 ## Materials at a contact
 
 A contact touches two materials, and `contacts.generate` resolves the pair once,
@@ -187,12 +232,32 @@ be appended, never reordered.
 
 ## Warm starting
 
-`contacts.Cache` keys accumulated impulses on `(body a, body b, voxel of a)`.
-`generate` seeds each new contact from the matching entry, so a resting contact
-begins the frame already carrying its load rather than rediscovering it.
+`contacts.Cache` keys accumulated impulses on `contacts.PointId`: the two body
+handles, the face of the *reference* body the contact rests on, and the voxel
+cell of that body's lattice the contact point falls in. The reference body is
+`b`, or the world lattice for a ground contact. Generation computes the identity
+and leaves the contact cold; `reduce` seeds the points it keeps, so only a point
+that reaches the solver is ever warm started or captured.
 
-`World.step` calls `Cache.capture` after the solve. Entries for contacts that no
-longer exist simply fall out.
+The identity is geometry and nothing else, so it survives a reordered contact
+list, a body waking, and the destruction of a voxel elsewhere on either surface.
+A contact point is a surface voxel centre, so it sits mid-cell while the two
+lattices are aligned: the pair can slide half a voxel before the cell changes,
+and a slide that crosses a cell boundary loses that point's history and no
+other's. Two points of one manifold that fall in the same cell share an entry;
+`capture` keeps the first and both warm start from it.
+
+Two consequences worth stating rather than discovering:
+
+- **A manifold whose supporting voxels are gone is not generated**, so its entry
+  is not rewritten and disappears with the next `capture`. Nothing has to hunt
+  for it.
+- **A fragment collapse split off starts cold.** It carries a new `Body.Id`, so
+  every one of its identities is new and none of them matches the cache. There
+  is no inheritance by proximity: a fragment is a new body and pays one frame of
+  rediscovery.
+
+`World.step` calls `Cache.capture` after the solve, on the manifold points.
 
 ## Solver
 
@@ -298,7 +363,7 @@ scan's. `query_aabb_tests_per_ray` counts node and body boxes together.
 `addBody`, `removeBody` and `carveSphere` all mark the index stale and the next
 query rebuilds it. A voxel edit applied straight to a `Body` through
 `voxel/edit.zig` does not, because `World` never sees it: follow one with
-`World.invalidateIndex`. See AGENTS.md invariant 20.
+`World.invalidateIndex`. See AGENTS.md invariant 21.
 
 **Nothing allocates.** Single-hit queries return an optional by value; multi-hit
 queries fill a caller slice and report what did not fit in `Results.dropped`,
@@ -344,12 +409,16 @@ tunnel and now does not.
 
 ## Known problems
 
-Both are visible in `make bench`:
-
-- `awake_fraction` stays well above 0 on `room_cut` and `pile` long after they
-  should have settled, with `warm_start_hit_rate` around 0.04–0.31. Something is
-  still churning the contact set. This is the same *class* of bug as the one the
-  speculative margin fixed, not the same instance.
-- `pile` at 850 contacts/frame costs ~2.3 ms of simulation, over 90% of it in
-  the solve, and it is one island, so threads do not touch it. This is now the
-  largest CPU cost in the engine.
+- `garden` is the scene the solve still dominates: 41.9 contacts/frame, 0.24 ms
+  of simulation, 85% of it in the solve, and `largest_island_fraction` 0.98 --
+  the house, the tree and the crates are one coupled heap, so no number of
+  threads touches it. It is the smallest such heap the engine has had, and it is
+  still one island.
+- `unreduced_fraction` is 0.24 on `mixed` and 0 everywhere else. Where it is
+  high the geometry is fractured rather than flat and reduction has nothing to
+  coalesce, so the cost there is contact *generation*, not the manifold.
+- `pile` ends with 36 blocks asleep-but-dynamic rather than converted to static
+  geometry. The heap is at rest -- zero contacts, zero awake -- but the debris
+  phase settles a shorter chain of it than it did before reduction, so those 36
+  keep paying a broadphase box test each frame instead of becoming static
+  geometry. Their cost is not in the solve.

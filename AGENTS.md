@@ -69,8 +69,8 @@ wrong. None of them is recoverable by inspecting the code.
    the transform. See `docs/architecture.md`.
 
 7. **Keep the frame's phases ordered and separate.** `World.step` runs
-   kinematic, collapse, refresh, index, contacts, islands, solve, capture,
-   debris, sensors. Interleaving them costs determinism, which is what makes a
+   kinematic, collapse, refresh, index, contacts, reduce, islands, solve,
+   capture, debris, sensors. Interleaving them costs determinism, which is what makes a
    misbehaving collapse debuggable. Kinematic is first so every later phase sees
    this frame's pose. Debris reads what the solve decided and then destroys and
    converts bodies; collapse at the top of the next frame is the first thing to
@@ -78,8 +78,10 @@ wrong. None of them is recoverable by inspecting the code.
    resolves.
 
 8. **A phase that fans out must partition its output and merge it in a fixed
-   order.** Contact generation and the solve run on worker tasks when
-   `World.useThreads` has been called, and a threaded frame is required to
+   order.** Reduction is between them for this reason: it runs on the calling
+   thread, over the merged contact list, so what the solver is given cannot
+   depend on how generation fanned out. Contact generation and the solve run on
+   worker tasks when `World.useThreads` has been called, and a threaded frame is required to
    produce what a single-threaded one produces, bit for bit -- `World`'s
    "threading the frame changes no result" test is what holds that. Two rules
    keep it true: a task writes only storage nobody else touches, and the merge
@@ -152,7 +154,15 @@ wrong. None of them is recoverable by inspecting the code.
     GPU answers to one question, and a shot the eye can see connect has to
     connect. Change the traversal in one and change it in the other.
 
-20. **A voxel edit `World` cannot see leaves the body index stale.** `World.bvh`
+20. **The order `contacts.reduce` emits a manifold's points in is a simulation
+    result, not a detail.** The solve is sequential impulses, so the order it
+    visits one plane's points in changes where a body ends up. `reduce` keeps
+    the contact list's order for exactly this reason; emitting the four points
+    in the order they were selected, with nothing dropped at all, raised
+    `max_penetration` on `pile` by two orders of magnitude and stopped the heap
+    settling. See `docs/physics.md`.
+
+21. **A voxel edit `World` cannot see leaves the body index stale.** `World.bvh`
     is what contact generation and every query use instead of scanning the
     registry. `step`, `addBody`, `removeBody` and `carveSphere` mark it stale
     themselves; `voxel/edit.zig` applied straight to a `*Body` does not, because
@@ -160,7 +170,7 @@ wrong. None of them is recoverable by inspecting the code.
     query answers from the box the body used to have. This is `Body.dirty` and
     `Scene.invalidate` again, one level up.
 
-21. **`Bvh.Node`, `Bvh.max_stack` and `raymarch.comp` are one layout.**
+22. **`Bvh.Node`, `Bvh.max_stack` and `raymarch.comp` are one layout.**
     `Bvh.Node` is uploaded verbatim as the shader's `BvhNode`, with the child
     index and the leaf count read out of the `w` lanes by `floatBitsToUint`, and
     the shader's `BVH_STACK` must equal `Bvh.max_stack`. A `@sizeOf` assertion
