@@ -4,8 +4,7 @@
 //! integrating transforms. Gravity is applied here, not by the caller.
 //!
 //! The contacts it is given are `contacts.reduce`'s manifold points, not the
-//! raw per-voxel list. Nothing here knows that: a manifold point is an ordinary
-//! `contacts.Contact`.
+//! raw per-voxel list. A manifold point is an ordinary `contacts.Contact`.
 //!
 //! Algorithm: substepped sequential impulses. One frame of `dt` is divided into
 //! `config.substeps` substeps; each substep integrates velocity, warm starts

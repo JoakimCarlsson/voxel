@@ -62,27 +62,23 @@ pub const sleep_angular: f32 = 0.1;
 pub const angular_friction_radius: f32 = voxel_size * 0.05;
 
 /// Smallest cosine of the angle between two contact normals that still counts
-/// as one contact plane, dimensionless.
+/// as one contact plane, dimensionless. 0.999 is about 2.6 degrees.
 ///
-/// A contact normal is a face normal of the second body, so two contacts on one
-/// flat face agree exactly and the tolerance covers only the drift between two
-/// rotations of the same axis. 0.999 is about 2.6 degrees.
+/// Read by `contacts.reduce`.
 pub const manifold_normal_cos: f32 = 0.999;
 
 /// Largest difference between two contact plane offsets that still counts as
-/// one contact plane, in metres.
+/// one contact plane, in metres. A quarter of a voxel, 0.025 m at `voxel_size`
+/// 0.1, so two voxel layers of one face never merge.
 ///
-/// A quarter of a voxel (0.025 m at `voxel_size` 0.1), so two voxel layers of
-/// the same face are never merged into one plane.
+/// Read by `contacts.reduce`.
 pub const manifold_plane_tolerance: f32 = voxel_size * 0.25;
 
 /// Separation difference below which two contacts of one plane count as equally
-/// deep, in metres.
+/// deep, in metres. A hundredth of a voxel, 0.001 m at `voxel_size` 0.1.
 ///
-/// A tenth of a voxel's hundredth (0.001 m at `voxel_size` 0.1). Contacts on a
-/// flat resting face differ in depth only by solver noise, so comparing raw
-/// separations makes the deepest of them flicker from frame to frame; within
-/// this band `contacts.reduce` orders them by identity instead, which does not.
+/// `contacts.reduce` orders contacts within this band by identity rather than
+/// by depth. See `docs/physics.md`.
 pub const manifold_depth_tolerance: f32 = voxel_size * 0.01;
 
 /// How long a body must stay still before it sleeps, in seconds.
@@ -127,9 +123,6 @@ pub const budget = struct {
     /// Maximum manifold points one frame's reduction may keep, which is what
     /// the solver is given. `contacts.reduce` discards a point past this and
     /// increments `points_dropped`.
-    ///
-    /// Two per manifold rather than `contacts.max_manifold_points`, since most
-    /// plane groups are smaller than a full manifold.
     pub const manifold_points: usize = manifolds * 2;
 
     /// Maximum simultaneous entities. `Entities.create` refuses one past this

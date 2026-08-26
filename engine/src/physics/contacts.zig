@@ -42,13 +42,11 @@
 //!
 //! # Reduction
 //!
-//! Two flat voxel faces resting on each other produce hundreds of contacts that
-//! share one plane and say one thing. `reduce` coalesces them: per body pair,
-//! per contact plane, at most `max_manifold_points` points reach the solver.
-//! Each keeps the `PointId` it was generated with, which is what lets the
-//! warm-start cache match it across frames. `reduce` runs between generation
-//! and the solve, and its `Manifolds.points` is what `World` hands
-//! `islands.build` and `physics/solver.zig`.
+//! `reduce` coalesces the generated contacts: per body pair, per contact plane,
+//! at most `max_manifold_points` points reach the solver. Each keeps the
+//! `PointId` it was generated with, which is what the warm-start cache matches
+//! on. It runs between generation and the solve, and its `Manifolds.points` is
+//! what `World` hands `islands.build` and `physics/solver.zig`.
 //!
 //! # Units and conventions
 //!
@@ -97,14 +95,13 @@ const ground_face: usize = 3;
 /// `ground`.
 ///
 /// Nothing in it comes from a position in a list, so a point keeps its identity
-/// when the contact list is reordered, when a body wakes, and when a voxel
-/// elsewhere on either surface is destroyed. A contact point is a surface voxel
-/// centre, so it sits mid-cell while the two lattices are aligned and the pair
-/// may slide up to half a voxel before the cell changes.
+/// across a reordered contact list, a body waking, and the destruction of a
+/// voxel elsewhere on either surface. A contact point is a surface voxel
+/// centre, so the pair may slide up to half a voxel before the cell changes
+/// while the two lattices are aligned.
 ///
-/// Two points of one manifold whose points fall in the same cell share an
-/// identity. `Cache.capture` keeps the first of them and both warm start from
-/// that one impulse.
+/// Two points of one manifold falling in the same cell share an identity;
+/// `Cache.capture` keeps the first and both warm start from that one impulse.
 pub const PointId = struct {
     a: Body.Id,
     b: Body.Id,
@@ -223,15 +220,14 @@ pub const speculative_margin = config.voxel_size * 0.5;
 
 /// Impulses carried from one frame to the next, keyed by `PointId`.
 ///
-/// `reduce` seeds each manifold point it keeps from the matching entry, so a
-/// resting contact starts each frame already carrying its load instead of
-/// rediscovering it. Raw contacts are never warm started: only a point that
-/// survives reduction reaches the solver, and only such a point is captured.
+/// `reduce` seeds each manifold point it keeps from the matching entry. Raw
+/// contacts are never warm started: only a point that survives reduction
+/// reaches the solver, and only such a point is captured.
 ///
-/// A manifold whose supporting voxels are gone is not generated at all, so its
-/// entry is not rewritten and disappears with the next `capture`. A fragment
-/// that collapse split off carries a new `Body.Id`, so every one of its points
-/// has a new identity and it starts cold.
+/// A manifold whose supporting voxels are gone is not generated, so its entry
+/// is not rewritten and disappears with the next `capture`. A fragment collapse
+/// split off carries a new `Body.Id`, so every one of its points has a new
+/// identity and it starts cold.
 ///
 /// Usage: `reduce` reads it; `capture` rewrites it after the solve. Both take
 /// an allocator.
@@ -671,9 +667,7 @@ pub const Reduction = struct {
     manifolds: u32 = 0,
     /// Points handed to the solver, the length of `Manifolds.points`.
     points: u32 = 0,
-    /// Of those, points of a group small enough to keep whole. A fractured or
-    /// curved surface groups into many such small planes rather than one bad
-    /// one, so this is the share of the solve that reduction could not help.
+    /// Of those, points of a group small enough to keep whole.
     unreduced: u32 = 0,
     /// Points seeded from the previous frame's impulses.
     warm_started: u32 = 0,
@@ -732,10 +726,8 @@ fn chosenAlready(chosen: []const u32, g: u32) bool {
     return false;
 }
 
-/// Twice the area of triangle `a`,`b`,`c`, squared, in m^4.
-///
-/// Monotone in the area, so it orders candidates the way the area does without
-/// a square root.
+/// Twice the area of triangle `a`,`b`,`c`, squared, in m^4. Monotone in the
+/// area.
 fn spread(a: Vec3, b: Vec3, c: Vec3) f32 {
     return b.sub(a).cross(c.sub(a)).lenSq();
 }
@@ -756,9 +748,7 @@ fn depthBand(separation: f32) i32 {
 /// The contact of `group` deepest into the other body.
 ///
 /// Separations within `config.manifold_depth_tolerance` of each other count as
-/// equal and are ordered by identity, so a flat face whose contacts differ only
-/// by solver noise picks the same point every frame instead of flickering
-/// between points and warm starting none of them.
+/// equal and are ordered by identity instead. See `docs/physics.md`.
 fn deepestOf(group: []const u32, seps: []const f32, ids: []const PointId) u32 {
     var best = group[0];
     for (group[1..]) |g| {
@@ -804,8 +794,7 @@ fn widestTriangle(group: []const u32, points: []const Vec3, chosen: []const u32,
 /// Twice the area `q` adds to a triangle across the edge `u`,`v` whose opposite
 /// vertex is `w`, in m^2, measured in the plane of normal `n`.
 ///
-/// Zero when `q` lies on `w`'s side of the edge and so adds nothing: a point
-/// inside the triangle must not score as if it widened it.
+/// Zero when `q` lies on `w`'s side of the edge.
 fn outsideEdge(u: Vec3, v: Vec3, w: Vec3, q: Vec3, n: Vec3) f32 {
     const edge = v.sub(u);
     const to_q = edge.cross(q.sub(u)).dot(n);
@@ -858,9 +847,7 @@ fn widestQuad(
 /// the point adding the most area to that triangle.
 ///
 /// The survivors come back in contact list order, not in the order they were
-/// chosen. The solver is sequential, so the order it visits a plane's points in
-/// is part of the result: visiting opposite corners in succession rocks a
-/// resting body where a sweep across the patch does not.
+/// chosen. That order is a simulation result; see AGENTS.md invariant 20.
 ///
 /// Complexity: four scans of `group`, then a sort of at most
 /// `max_manifold_points` indices.
@@ -951,9 +938,9 @@ fn emitManifold(
 /// The plane a contact lies on: its normal, and the offset along that normal of
 /// the surface the bodies meet at, in metres.
 ///
-/// Measured to the contact point rather than to the other body's face, which
-/// differs by one `voxelExtent` -- a constant for a given pair and axis, so two
-/// contacts on one face still agree.
+/// The offset is measured to the contact point, so it sits one `voxelExtent`
+/// short of the other body's face. That is a constant for a given pair and
+/// axis, so two contacts on one face agree.
 fn planeOfContact(normal: Vec3, point: Vec3, separation: f32) Plane {
     return .{ .normal = normal, .offset = point.dot(normal) - separation };
 }
@@ -1022,15 +1009,14 @@ fn reducePair(
 /// `config.manifold_plane_tolerance`. A group of at most `max_manifold_points`
 /// contacts, and a contact that matched no group once its pair held
 /// `max_planes_per_pair` of them, keep every point and are counted in
-/// `Reduction.unreduced`; nothing is force-fitted onto a plane it does not lie
-/// on.
+/// `Reduction.unreduced`.
 ///
 /// A pair's contacts are consecutive in `raw`, so pairs are found by scanning
 /// runs of equal handles; a pair arriving split across runs is reduced run by
 /// run, which costs reduction, not correctness.
 ///
 /// Grouping order, selection and output order follow from the contact data
-/// alone, so identical input gives identical output whatever produced it.
+/// alone: identical input gives identical output whatever produced it.
 ///
 /// Manifolds past `config.budget.manifolds` and points past
 /// `config.budget.manifold_points` are dropped and counted, per AGENTS.md
@@ -1444,7 +1430,7 @@ test "a contact between two materials carries the combined pair" {
 
 // -- reduction ---------------------------------------------------------------
 
-/// A contact carrying only what `reduce` reads, for tests that need a contact
+/// A contact carrying only what `reduce` reads, for a test that needs a contact
 /// list rather than a pair of bodies.
 fn synthetic(a: Body.Id, b: Body.Id, cell: IVec3, point: Vec3, normal: Vec3, separation: f32) Contact {
     return .{

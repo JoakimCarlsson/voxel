@@ -172,8 +172,9 @@ pub const Counter = enum {
     /// Points of a plane group small enough to keep whole, which reduction
     /// could not shrink.
     contacts_unreduced,
-    /// Plane groups dropped for exceeding `config.budget.manifolds`. Not an
-    /// error; see AGENTS.md invariant 4.
+    /// Plane groups `contacts.reduce` dropped, for the manifold budget or for
+    /// having had every one of their points dropped. Not an error; see
+    /// AGENTS.md invariant 4.
     manifolds_dropped,
     /// Manifold points dropped for exceeding `config.budget.manifold_points`.
     /// Not an error; see AGENTS.md invariant 4.

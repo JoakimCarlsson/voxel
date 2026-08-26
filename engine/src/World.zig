@@ -117,8 +117,9 @@ pub const Stats = struct {
     manifolds: u32 = 0,
     /// Of `contacts`, those on a plane group too small to reduce.
     contacts_unreduced: u32 = 0,
-    /// Plane groups discarded for exceeding `config.budget.manifolds`. Not an
-    /// error; see AGENTS.md invariant 4.
+    /// Plane groups discarded, for exceeding `config.budget.manifolds` or for
+    /// having had every one of their points dropped. Not an error; see
+    /// AGENTS.md invariant 4.
     manifolds_dropped: u32 = 0,
     /// Manifold points discarded for exceeding
     /// `config.budget.manifold_points`. Not an error; see AGENTS.md invariant 4.
