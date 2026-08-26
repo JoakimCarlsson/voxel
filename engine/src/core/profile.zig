@@ -73,6 +73,9 @@ pub const Zone = enum {
     sleep,
     /// Merging sleeping rubble and settling it back to static geometry.
     debris,
+    /// One CPU spatial query, from `physics/query.zig`. Outside `simulate`: a
+    /// query is not legal inside a step.
+    query,
 
     // Output.
     render,
@@ -100,6 +103,23 @@ pub const Counter = enum {
     dda_steps,
     chunk_lookups,
     aabb_tests,
+
+    // CPU spatial queries. See `physics/query.zig`.
+    /// Queries of any kind.
+    queries,
+    /// Queries that cast one ray or sweep: `raycast`, `raycastAll`, `sweep`.
+    /// Also counted in `queries`.
+    query_rays,
+    /// Body bounding boxes the query broadphase tested. Read it through
+    /// `query_aabb_tests_per_ray`, which is body count while the broadphase is
+    /// a linear scan.
+    query_aabb_tests,
+    /// Voxel steps taken inside a body by a `.voxel` precision query. Zero for
+    /// a `.body` precision one, which is how the cheap path is told apart.
+    query_dda_steps,
+    /// Results a multi-hit query had no room for. Not an error; see AGENTS.md
+    /// invariant 4.
+    query_results_dropped,
 
     // Grid queries.
     grid_bounds_scans,

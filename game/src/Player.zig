@@ -12,6 +12,9 @@
 //! held left mouse to look, `F` or right mouse to carve at the crosshair, `G` to
 //! launch a grenade.
 //!
+//! Shooting is a `World.raycast` from the eye. That is legal from `input`, which
+//! runs between steps; see `engine/src/physics/query.zig`.
+//!
 //! Allocation: none. Thread safety: none.
 const v = @import("voxel");
 
@@ -131,22 +134,29 @@ fn look(cam: *v.view.Camera, frame: v.runtime.Frame) void {
 
 /// Advance the cooldown and fire if the trigger is held and it has expired.
 ///
-/// Carves a sphere of `shot_radius` centred 0.12 m past the pick point, along
-/// the camera's forward axis. A carve that removes voxels marks the body dirty
-/// and wakes it, so the next `World.step` relabels it, and starts a
-/// `shoot_interval` cooldown. A pick beyond `shot_range`, or one that removes
-/// nothing, does neither.
+/// The shot is a CPU raycast from the eye along the camera's forward axis, out
+/// to `shot_range`; it carves a sphere of `shot_radius` centred 0.12 m past the
+/// voxel it hit. A carve that removes voxels marks the body dirty and wakes it,
+/// so the next `World.step` relabels it, and starts a `shoot_interval`
+/// cooldown. A ray that hits nothing, or a carve that removes nothing, does
+/// neither.
+///
+/// The ray is cast against the world as it is now, not against the last frame
+/// the GPU drew, so this is legal here in `input` and answers for the state the
+/// player is looking at.
 fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.Frame) void {
     const win = frame.win;
     if (self.cooldown > 0) self.cooldown = @max(0, self.cooldown - frame.dt);
     if (self.cooldown != 0) return;
     if (!win.isDown(Key.f) and !win.isDown(Key.rbutton)) return;
 
-    const p = frame.pick orelse return;
-    if (p.t > shot_range) return;
-
     const b = cam.basis();
-    const center = p.point(cam.*).add(b.forward.scale(0.12));
+    const hit = world.raycast(
+        .{ .origin = cam.pos, .dir = b.forward, .max_distance = shot_range },
+        .{},
+    ) orelse return;
+
+    const center = hit.point.add(b.forward.scale(0.12));
     if (world.carveSphere(center, shot_radius) > 0) {
         self.cooldown = shoot_interval;
     }
@@ -191,6 +201,26 @@ fn stepsBetweenLaunches(store: *entities.Store, limit: u32) !u32 {
         first = @intCast(step);
     }
     return error.NeverLaunchedTwice;
+}
+
+test "the shot ray from the starting camera reaches the room and carves it" {
+    const gpa = testing.allocator;
+    var world = try v.World.init(gpa);
+    defer world.deinit();
+    const room = try @import("scenes.zig").room(&world);
+    _ = try world.step();
+
+    const cam = @import("options.zig").interactive_camera;
+    const hit = world.raycast(
+        .{ .origin = cam.pos, .dir = cam.basis().forward, .max_distance = shot_range },
+        .{},
+    ).?;
+    try testing.expect(hit.body.eql(room));
+    try testing.expect(hit.distance < shot_range);
+    try testing.expect(hit.voxel != null);
+
+    const center = hit.point.add(cam.basis().forward.scale(0.12));
+    try testing.expect(world.carveSphere(center, shot_radius) > 0);
 }
 
 test "holding the launch key fires at the projectile's launch interval" {

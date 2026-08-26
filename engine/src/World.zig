@@ -8,16 +8,21 @@
 //!
 //! `step` runs these phases in sequence:
 //!
-//!   1. collapse   relabel every dirty body, split off unsupported components
-//!   2. refresh    rebuild derived data for dirty bodies
-//!   3. contacts   broadphase and narrowphase
-//!   4. islands    partition the contacts into independent groups
-//!   5. solve      substepped contact solve, then sleep bookkeeping
-//!   6. capture    store impulses for the next frame's warm start
-//!   7. debris     merge sleeping rubble, settle supported sleepers to static
+//!   1. kinematic  advance code-driven bodies from their own velocities
+//!   2. collapse   relabel every dirty body, split off unsupported components
+//!   3. refresh    rebuild derived data for dirty bodies
+//!   4. contacts   broadphase and narrowphase
+//!   5. islands    partition the contacts into independent groups
+//!   6. solve      substepped contact solve, then sleep bookkeeping
+//!   7. capture    store impulses for the next frame's warm start
+//!   8. debris     merge sleeping rubble, settle supported sleepers to static
+//!   9. sensors    list what overlaps each sensor body
 //!
-//! Debris is last: it reads which bodies the solve put to sleep, and the bodies
-//! it destroys and converts are first seen by the next frame's collapse.
+//! Kinematic bodies move first, so every later phase sees this frame's pose.
+//! Debris is second to last: it reads which bodies the solve put to sleep, and
+//! the bodies it destroys and converts are first seen by the next frame's
+//! collapse. Sensors are last, so the events name bodies that still exist when
+//! the caller reads them.
 //!
 //! Phases are separate functions with no interleaving, which keeps the frame
 //! deterministic: the same inputs produce the same outputs.
@@ -45,6 +50,14 @@
 //! returns an error union because collapse allocates when it creates a fragment
 //! or labels a body; the solver and contact generation do not allocate.
 //!
+//! # Queries
+//!
+//! `raycast`, `raycastAll`, `sweep`, `overlapAabb` and `overlapSphere` answer
+//! spatial questions on the CPU; `physics/query.zig` holds the contracts. They
+//! are illegal inside a `step` phase and assert it, because a phase leaves the
+//! world half rebuilt. Call them from the game's `input` hook, from the entity
+//! update hook, or anywhere else between steps.
+//!
 //! Thread safety: a `World` is owned by one thread. `step` may hand parts of a
 //! phase to workers, and joins them before it returns.
 const std = @import("std");
@@ -56,6 +69,7 @@ const islands = @import("physics/islands.zig");
 const material = @import("voxel/material.zig");
 const math = @import("core/math.zig");
 const profile = @import("core/profile.zig");
+const query = @import("physics/query.zig");
 const solver = @import("physics/solver.zig");
 const Body = @import("voxel/Body.zig");
 const Chunk = @import("voxel/Chunk.zig");
@@ -104,6 +118,24 @@ pub const Stats = struct {
     /// Merge groups left for a later frame because `config.max_merges_per_frame`
     /// was reached.
     merges_deferred: u32 = 0,
+    /// Sensor overlap events recorded this frame, the length of
+    /// `World.sensor_events`.
+    sensor_events: u32 = 0,
+    /// Sensor overlaps that did not fit in `config.budget.sensor_events`. Not
+    /// an error; see AGENTS.md invariant 4.
+    sensor_events_dropped: u32 = 0,
+};
+
+/// One sensor body overlapping one other body, for the frame it happened in.
+///
+/// Handles, never pointers: the list outlives the step that built it, and the
+/// game reads it after `step` returns.
+pub const SensorEvent = struct {
+    /// The `.sensor` body that was overlapped.
+    sensor: Body.Id,
+    /// What overlapped it. Never a sensor: two sensors do not report each
+    /// other, since neither is a thing the other could detect entering.
+    other: Body.Id,
 };
 
 gpa: std.mem.Allocator,
@@ -132,6 +164,16 @@ rubble: std.ArrayList(Rubble) = .empty,
 /// Scratch for one body's voxels resampled into another body's lattice. Reused
 /// every frame so the phase does not allocate.
 resampled: std.ArrayList(Voxel) = .empty,
+
+/// What overlapped a `.sensor` body during the most recent `step`, in slot
+/// order of the sensor and then of the other body.
+///
+/// Rebuilt every step, so it describes that frame and no other. Read it after
+/// `step` returns; a query is what to use at any other time.
+sensor_events: std.ArrayList(SensorEvent) = .empty,
+
+/// Set while a `step` phase is running. Queries assert it is clear.
+in_step: bool = false,
 
 /// Worker configuration for the phases that fan out.
 pub const Threads = struct {
@@ -170,6 +212,7 @@ pub fn init(gpa: std.mem.Allocator) !World {
     try w.support.ensureTotalCapacity(gpa, config.budget.bodies);
     try w.rubble.ensureTotalCapacity(gpa, config.budget.fragments);
     try w.resampled.ensureTotalCapacity(gpa, material.fracture.max_rubble_threshold);
+    try w.sensor_events.ensureTotalCapacity(gpa, config.budget.sensor_events);
     try w.island_set.reserve(gpa);
     try w.pool.addCapacity(gpa, config.budget.chunks);
     return w;
@@ -215,6 +258,7 @@ pub fn deinit(self: *World) void {
     self.support.deinit(self.gpa);
     self.rubble.deinit(self.gpa);
     self.resampled.deinit(self.gpa);
+    self.sensor_events.deinit(self.gpa);
     self.pool.deinit(self.gpa);
     self.* = undefined;
 }
@@ -342,6 +386,7 @@ fn disturbOverlapping(self: *World, box: Body.Aabb, except: Body.Id) void {
         const other = self.bodies.atSlot(slot) orelse continue;
         if (other.kind == .dynamic and !other.asleep) continue;
         if (other.kind == .static and !other.settled) continue;
+        if (other.kind == .kinematic or other.kind == .sensor) continue;
         const other_box = other.worldAabb() orelse continue;
         if (!box.overlaps(other_box)) continue;
         unsettle(other);
@@ -859,6 +904,138 @@ fn debris(self: *World, stats: *Stats) !void {
     self.settleBodies(stats);
 }
 
+// -- kinematic and sensors ---------------------------------------------------
+
+/// Advance every kinematic body by one frame of its own velocity.
+///
+/// The first phase of the frame, so contact generation, the solve and the
+/// sensor pass all see this frame's pose. A kinematic body has zero inverse
+/// mass, so nothing the solve does moves it back.
+///
+/// A body whose voxels have not changed is not marked dirty by this: only the
+/// transform moved, and nothing derived from the voxels depends on it.
+///
+/// Complexity: O(slots).
+fn integrateKinematic(self: *World, dt: f32) void {
+    var it = self.bodies.iterator();
+    while (it.next()) |e| {
+        const body = e.ptr;
+        if (body.kind != .kinematic) continue;
+        if (body.vel.eqlApprox(.zero, 0) and body.omega.eqlApprox(.zero, 0)) continue;
+        body.pos = body.pos.add(body.vel.scale(dt));
+        body.rot = body.rot.integrate(body.omega, dt);
+        const box = body.worldAabb() orelse continue;
+        self.disturbOverlapping(box.expand(config.voxel_size), e.id);
+    }
+}
+
+/// Rebuild `sensor_events` from the current poses.
+///
+/// One event per (sensor, other) pair whose solid voxels intersect. Sensors do
+/// not detect each other, and a sensor with no voxels detects nothing. Events
+/// are in slot order of the sensor and then of the other body, so the list is
+/// the same on every run.
+///
+/// Overlaps past `config.budget.sensor_events` are dropped and counted in
+/// `stats.sensor_events_dropped`, per AGENTS.md invariant 4.
+///
+/// Complexity: O(sensors * slots) bounding-box tests, plus a lattice scan of
+/// each intersection.
+fn updateSensors(self: *World, stats: *Stats) void {
+    self.sensor_events.clearRetainingCapacity();
+    for (0..self.bodies.slotCount()) |slot| {
+        const sensor = self.bodies.atSlot(slot) orelse continue;
+        if (sensor.kind != .sensor) continue;
+        const box = sensor.worldAabb() orelse continue;
+        const sensor_id = self.bodies.idAt(slot);
+
+        for (0..self.bodies.slotCount()) |other_slot| {
+            if (other_slot == slot) continue;
+            const other = self.bodies.atSlot(other_slot) orelse continue;
+            if (other.kind == .sensor) continue;
+            const other_box = other.worldAabb() orelse continue;
+            if (!box.overlaps(other_box)) continue;
+            if (!query.bodiesOverlap(sensor, other)) continue;
+
+            if (self.sensor_events.items.len >= config.budget.sensor_events) {
+                stats.sensor_events_dropped += 1;
+                continue;
+            }
+            self.sensor_events.appendAssumeCapacity(.{
+                .sensor = sensor_id,
+                .other = self.bodies.idAt(other_slot),
+            });
+        }
+    }
+    stats.sensor_events = @intCast(self.sensor_events.items.len);
+}
+
+// -- queries -----------------------------------------------------------------
+
+/// Nearest hit along `ray`. See `physics/query.zig` for the full contract.
+///
+/// Illegal inside a `step` phase, and asserts it.
+pub fn raycast(self: *World, ray: query.Ray, filter: query.Filter) ?query.Hit {
+    std.debug.assert(!self.in_step);
+    return query.raycast(&self.bodies, ray, filter);
+}
+
+/// Every body along `ray`, nearest first, into `out`. See `physics/query.zig`.
+///
+/// Illegal inside a `step` phase, and asserts it.
+pub fn raycastAll(
+    self: *World,
+    ray: query.Ray,
+    filter: query.Filter,
+    out: []query.Hit,
+) query.Results(query.Hit) {
+    std.debug.assert(!self.in_step);
+    return query.raycastAll(&self.bodies, ray, filter, out);
+}
+
+/// First time of impact of `shape` swept along `dir`. See `physics/query.zig`.
+///
+/// Illegal inside a `step` phase, and asserts it.
+pub fn sweep(
+    self: *World,
+    shape: query.Shape,
+    origin: Vec3,
+    dir: Vec3,
+    max_distance: f32,
+    filter: query.Filter,
+) ?query.Hit {
+    std.debug.assert(!self.in_step);
+    return query.sweep(&self.bodies, shape, origin, dir, max_distance, filter);
+}
+
+/// Every body inside `box`, into `out`. See `physics/query.zig`.
+///
+/// Illegal inside a `step` phase, and asserts it.
+pub fn overlapAabb(
+    self: *World,
+    box: Body.Aabb,
+    filter: query.Filter,
+    out: []query.Overlap,
+) query.Results(query.Overlap) {
+    std.debug.assert(!self.in_step);
+    return query.overlapAabb(&self.bodies, box, filter, out);
+}
+
+/// Every body inside the sphere at `center`, into `out`. See
+/// `physics/query.zig`.
+///
+/// Illegal inside a `step` phase, and asserts it.
+pub fn overlapSphere(
+    self: *World,
+    center: Vec3,
+    radius: f32,
+    filter: query.Filter,
+    out: []query.Overlap,
+) query.Results(query.Overlap) {
+    std.debug.assert(!self.in_step);
+    return query.overlapSphere(&self.bodies, center, radius, filter, out);
+}
+
 // -- frame -------------------------------------------------------------------
 
 /// Advance the world by `config.dt`.
@@ -874,12 +1051,18 @@ pub fn step(self: *World) !Stats {
     const zone = profile.begin(.simulate);
     defer zone.end();
 
+    self.in_step = true;
+    defer self.in_step = false;
+
     var stats: Stats = .{ .frame = self.frame };
+
+    self.integrateKinematic(config.dt);
 
     self.dirty.clearRetainingCapacity();
     {
         var it = self.bodies.iterator();
         while (it.next()) |e| {
+            if (e.ptr.kind == .kinematic or e.ptr.kind == .sensor) continue;
             if (e.ptr.dirty) try self.dirty.append(self.gpa, e.id);
         }
     }
@@ -913,6 +1096,7 @@ pub fn step(self: *World) !Stats {
     try self.cache.capture(self.gpa, &self.contact_list);
 
     try self.debris(&stats);
+    self.updateSensors(&stats);
 
     stats.bodies = self.bodies.count();
     stats.dynamic = self.dynamicCount();
@@ -1473,4 +1657,168 @@ test "threading the frame changes no result" {
         try testing.expectEqual(e.ptr.vel, other.vel);
         try testing.expectEqual(e.ptr.omega, other.omega);
     }
+}
+
+// -- kinematic, sensors and queries ------------------------------------------
+
+/// A dynamic 3x3x3 concrete block whose centre of mass starts at `at`.
+fn addCube(w: *World, kind: Body.Kind, at: Vec3) !Body.Id {
+    const id = try w.addBody(kind);
+    const body = w.get(id).?;
+    _ = try edit.fillBox(w.gpa, body, IVec3.zero, IVec3.init(2, 2, 2), material.concrete);
+    try body.refresh(w.gpa);
+    body.pos = at;
+    body.dirty = false;
+    return id;
+}
+
+test "a kinematic body moves from its own velocity and gravity never touches it" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const id = try addCube(&w, .kinematic, Vec3.init(0, 5, 0));
+    w.get(id).?.vel = Vec3.init(1, 0, 0);
+
+    for (0..60) |_| _ = try w.step();
+
+    const body = w.get(id).?;
+    try testing.expectApproxEqAbs(@as(f32, 1.0), body.pos.x, 1e-3);
+    try testing.expectApproxEqAbs(@as(f32, 5.0), body.pos.y, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), body.vel.x, 0);
+    try testing.expectEqual(@as(f32, 0), body.inv_mass);
+    try testing.expectEqual(Body.Kind.kinematic, body.kind);
+}
+
+test "a dynamic body resting on a kinematic one does not push it down" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const platform = try addCube(&w, .kinematic, Vec3.init(0, 2, 0));
+    const rider = try addCube(&w, .dynamic, Vec3.init(0, 2.4, 0));
+
+    for (0..120) |_| _ = try w.step();
+
+    try testing.expectApproxEqAbs(@as(f32, 2.0), w.get(platform).?.pos.y, 1e-6);
+    try testing.expect(w.get(rider).?.pos.y > 2.0);
+}
+
+test "a sensor reports what overlaps it and applies no impulse at all" {
+    var with = try World.init(testing.allocator);
+    defer with.deinit();
+    const sensor = try addCube(&with, .sensor, Vec3.init(0, 3, 0));
+    const falling = try addCube(&with, .dynamic, Vec3.init(0, 6, 0));
+
+    var without = try World.init(testing.allocator);
+    defer without.deinit();
+    const alone = try addCube(&without, .dynamic, Vec3.init(0, 6, 0));
+
+    var seen = false;
+    for (0..90) |_| {
+        _ = try with.step();
+        _ = try without.step();
+        for (with.sensor_events.items) |e| {
+            if (e.sensor.eql(sensor) and e.other.eql(falling)) seen = true;
+        }
+
+        const a = with.get(falling).?;
+        const b = without.get(alone).?;
+        try testing.expectEqual(b.pos, a.pos);
+        try testing.expectEqual(b.vel, a.vel);
+        try testing.expectEqual(b.rot, a.rot);
+        try testing.expectEqual(b.omega, a.omega);
+    }
+
+    try testing.expect(seen);
+    try testing.expect(with.get(sensor).?.pos.eqlApprox(Vec3.init(0, 3, 0), 0));
+}
+
+test "a sensor overlap event names the sensor and the body inside it" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const sensor = try addCube(&w, .sensor, Vec3.init(0, 3, 0));
+    const inside = try addCube(&w, .dynamic, Vec3.init(0, 3, 0));
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 1), stats.sensor_events);
+    try testing.expectEqual(@as(u32, 0), stats.sensor_events_dropped);
+    try testing.expect(w.sensor_events.items[0].sensor.eql(sensor));
+    try testing.expect(w.sensor_events.items[0].other.eql(inside));
+
+    w.get(inside).?.pos = Vec3.init(0, 40, 0);
+    const away = try w.step();
+    try testing.expectEqual(@as(u32, 0), away.sensor_events);
+}
+
+test "a sensor is never a contact and never joins the solve" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    _ = try addCube(&w, .sensor, Vec3.init(0, 3, 0));
+    _ = try addCube(&w, .dynamic, Vec3.init(0, 3, 0));
+
+    const stats = try w.step();
+    for (0..w.contact_list.len) |i| {
+        const c = w.contact_list.get(i);
+        try testing.expect(w.get(c.a).?.kind != .sensor);
+        if (!c.b.isNone()) try testing.expect(w.get(c.b).?.kind != .sensor);
+    }
+    try testing.expect(stats.sensor_events > 0);
+}
+
+test "a raycast finds the same thing whether the frame was threaded" {
+    var serial = try World.init(testing.allocator);
+    defer serial.deinit();
+    try addPile(&serial, 3);
+
+    var threaded_io: std.Io.Threaded = .init(testing.allocator, .{});
+    defer threaded_io.deinit();
+
+    var parallel = try World.init(testing.allocator);
+    defer parallel.deinit();
+    try parallel.useThreads(threaded_io.io(), 4);
+    try addPile(&parallel, 3);
+
+    for (0..40) |_| {
+        _ = try serial.step();
+        _ = try parallel.step();
+    }
+
+    const ray: query.Ray = .{ .origin = Vec3.init(0.35, 20, 0.35), .dir = Vec3.init(0, -1, 0) };
+    var a: [16]query.Hit = undefined;
+    var b: [16]query.Hit = undefined;
+    const from_serial = serial.raycastAll(ray, .{}, &a);
+    const from_parallel = parallel.raycastAll(ray, .{}, &b);
+
+    try testing.expect(from_serial.items.len > 0);
+    try testing.expectEqual(from_serial.items.len, from_parallel.items.len);
+    try testing.expectEqual(from_serial.dropped, from_parallel.dropped);
+    for (from_serial.items, from_parallel.items) |x, y| {
+        try testing.expectEqualSlices(u8, std.mem.asBytes(&x), std.mem.asBytes(&y));
+    }
+}
+
+test "a query ignores the body it was told to and respects layers" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const near = try addCube(&w, .static, Vec3.init(0, 1, 0));
+    const far = try addCube(&w, .static, Vec3.init(3, 1, 0));
+    w.get(near).?.layer = 0b01;
+    w.get(far).?.layer = 0b10;
+
+    const ray: query.Ray = .{ .origin = Vec3.init(-10, 1, 0), .dir = Vec3.init(1, 0, 0) };
+    try testing.expect(w.raycast(ray, .{}).?.body.eql(near));
+    try testing.expect(w.raycast(ray, .{ .ignore = near }).?.body.eql(far));
+    try testing.expect(w.raycast(ray, .{ .mask = 0b10 }).?.body.eql(far));
+}
+
+test "overlapSphere finds what a carve would reach" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const id = try addCube(&w, .static, Vec3.init(0, 1, 0));
+    _ = try w.step();
+
+    var out: [4]query.Overlap = undefined;
+    const res = w.overlapSphere(Vec3.init(0, 1, 0), 0.2, .{}, &out);
+    try testing.expectEqual(@as(usize, 1), res.items.len);
+    try testing.expect(res.items[0].body.eql(id));
+    try testing.expect(res.items[0].voxels > 0);
 }

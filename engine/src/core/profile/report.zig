@@ -140,6 +140,36 @@ pub fn derivedOf(
         });
     }
 
+    if (getOf(a, .queries) > 0) {
+        try out.append(gpa, .{
+            .name = "query_aabb_tests_per_ray",
+            .value = ratio(getOf(a, .query_aabb_tests), getOf(a, .query_rays)),
+            .unit = "tests",
+            .hint = "the CPU query broadphase; equals the body count while it is a linear scan, and is what a spatial index has to beat",
+        });
+        try out.append(gpa, .{
+            .name = "query_dda_steps_per_ray",
+            .value = ratio(getOf(a, .query_dda_steps), getOf(a, .query_rays)),
+            .unit = "steps",
+            .hint = "voxel steps per CPU ray; 0 means every query ran at .body precision, or the fine counters are compiled out",
+        });
+        try out.append(gpa, .{
+            .name = "us_per_query",
+            .value = if (getOf(a, .queries) > 0)
+                zoneMsOf(a, .query) * 1000.0 / @as(f64, @floatFromInt(getOf(a, .queries)))
+            else
+                0,
+            .unit = "us",
+            .hint = "cost of one CPU query; rising with body count is the linear broadphase showing",
+        });
+        try out.append(gpa, .{
+            .name = "query_results_dropped_per_query",
+            .value = ratio(getOf(a, .query_results_dropped), getOf(a, .queries)),
+            .unit = "results",
+            .hint = "multi-hit results that did not fit the caller's slice; non-zero means the caller is being told less than the world knows",
+        });
+    }
+
     if (getOf(a, .contacts) > 0) {
         try out.append(gpa, .{
             .name = "contacts_per_frame",

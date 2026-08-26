@@ -68,12 +68,14 @@ wrong. None of them is recoverable by inspecting the code.
    world position of the centre of mass, not the voxel origin. Never hand-roll
    the transform. See `docs/architecture.md`.
 
-7. **Keep the frame's phases ordered and separate.** `World.step` runs collapse,
-   refresh, contacts, islands, solve, capture, debris. Interleaving them costs
-   determinism, which is what makes a misbehaving collapse debuggable. Debris is
-   last because it reads what the solve decided and then destroys and converts
-   bodies; collapse at the top of the next frame is the first thing to see the
-   result.
+7. **Keep the frame's phases ordered and separate.** `World.step` runs
+   kinematic, collapse, refresh, contacts, islands, solve, capture, debris,
+   sensors. Interleaving them costs determinism, which is what makes a
+   misbehaving collapse debuggable. Kinematic is first so every later phase sees
+   this frame's pose. Debris reads what the solve decided and then destroys and
+   converts bodies; collapse at the top of the next frame is the first thing to
+   see the result. Sensors are after debris so every handle they report still
+   resolves.
 
 8. **A phase that fans out must partition its output and merge it in a fixed
    order.** Contact generation and the solve run on worker tasks when
@@ -108,10 +110,11 @@ wrong. None of them is recoverable by inspecting the code.
    not be uploaded. Call `Scene.invalidate` after one. Nothing in the frame
    loop does this today.
 
-13. **Device readbacks are one frame behind.** `Gpu.pick` and the shader's ray
-    counters describe the frame *before* the one being built. Code that needs
-    them to line up with the current world -- a measurement window closing, a
-    test -- must call `Gpu.finish` first.
+13. **Device readbacks are one frame behind.** The shader's ray counters
+    describe the frame *before* the one being built. Code that needs them to
+    line up with the current world -- a measurement window closing, a test --
+    must call `Gpu.finish` first. Nothing else is read back: "what is under the
+    crosshair" is a CPU question, answered by `physics/query.zig`.
 
 14. **The debug UI layer is premultiplied.** `Layer` clears to zero and
     `Canvas.blend` mixes from there, which *is* premultiplied alpha, and
@@ -138,6 +141,17 @@ wrong. None of them is recoverable by inspecting the code.
     it again. Code that turns a body static outside the debris phase has to
     decide which side of this it is on.
 
+18. **A spatial query is illegal inside a `World.step` phase.** Collapse creates
+    and destroys bodies mid-step and refresh rebuilds derived data mid-step, so
+    an answer taken there describes a world that half exists. `World`'s query
+    wrappers assert `!in_step`; call them from the game's `input` hook, from the
+    entity update hook, or anywhere else between steps.
+
+19. **`physics/query.zig` and `raymarch.comp` walk the same lattice, and must
+    agree.** Both run a mip-skipping DDA over `Chunk.mip`. They are the CPU and
+    GPU answers to one question, and a shot the eye can see connect has to
+    connect. Change the traversal in one and change it in the other.
+
 ## Finding your way around
 
 There are two modules, and two indexes. `engine/src/root.zig` indexes the engine
@@ -155,7 +169,7 @@ Deeper background, loaded on demand:
 |---|---|
 | `docs/architecture.md` | data model, coordinate spaces, the frame, collapse |
 | `docs/entities.md` | the entity layer, its link to bodies, the collapse policy |
-| `docs/physics.md` | collision model, contact generation, solver |
+| `docs/physics.md` | body kinds, collision model, contact generation, solver, queries |
 | `docs/rendering.md` | Vulkan renderer, scene packing, resolutions, window, debug UI |
 | `docs/profiling.md` | how to diagnose performance, metric contract |
 | `docs/style.md` | code and documentation conventions |

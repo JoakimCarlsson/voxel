@@ -122,9 +122,6 @@ pub const Frame = struct {
     dt: f32,
     /// Held-key and mouse queries: `win.isDown(Key.w)`, `win.mouseDelta()`.
     win: *Window,
-    /// Where the centre pixel's ray hit, or null. One frame behind the world
-    /// being built -- see AGENTS.md invariant 13.
-    pick: ?view.Pick,
     /// True while the pointer is over an overlay widget. Ignore look and click
     /// input when set, or dragging a checkbox also swings the camera.
     ui_owns_mouse: bool,
@@ -232,7 +229,6 @@ pub fn run(
         try game.input(&world, &cam, .{
             .dt = real_dt,
             .win = &win,
-            .pick = gpu.pick,
             .ui_owns_mouse = ui_owns_mouse,
             .paused = paused,
         });

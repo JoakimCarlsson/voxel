@@ -19,9 +19,6 @@
 // voxel/material.zig, indexed by a voxel's material byte. Nothing about how a
 // material looks is authored here.
 //
-// The invocation at the centre of the frame also writes what it hit to `pick`,
-// which is how shooting works with no raymarcher left on the CPU.
-//
 // Layout constants below MUST match Chunk.zig. Scene.zig asserts that at
 // compile time, so a change to Chunk.dim fails the build rather than rendering
 // garbage.
@@ -92,7 +89,6 @@ layout(std430, binding = 3) readonly buffer Mips { uvec2 mips[]; };
 layout(std430, binding = 4) readonly buffer Rows { uint rows[]; };
 layout(std430, binding = 5) readonly buffer Mats { uint mats[]; };
 layout(std430, binding = 6) buffer CounterBuf { uint counters[]; };
-layout(std430, binding = 7) buffer PickBuf { uint pick[]; };
 
 // One row of voxel/material.zig's appearance column. See Scene.GpuMaterial.
 struct Mat {
@@ -100,7 +96,7 @@ struct Mat {
     vec4 props;  // x metalness, y transmission, z grain, w unused
 };
 
-layout(std430, binding = 8) readonly buffer Materials { Mat materials[]; };
+layout(std430, binding = 7) readonly buffer Materials { Mat materials[]; };
 
 // Per-invocation tallies, merged into `counters` with one atomic per pixel.
 uint c_primary = 0u;
@@ -751,15 +747,14 @@ vec3 shadeOpaque(vec3 ro, vec3 rd, Hit h) {
     return shadeSurface(ro, rd, h, surfaceAt(h.mat, h.cell));
 }
 
-// Colour for one primary ray. `primary` is what the pick buffer reports, which
-// is the first surface hit whether or not it can be seen through.
+// Colour for one primary ray.
 //
 // A transmissive hit costs one more trace, and that trace passes through every
 // transmissive voxel at once rather than stopping at each: a pane is crossed for
 // the price of one ray however many voxels thick it is.
-vec3 shade(vec3 ro, vec3 rd, out Hit primary) {
+vec3 shade(vec3 ro, vec3 rd) {
     c_primary += 1u;
-    primary = trace(ro, rd, pc.cam_right.w, false);
+    Hit primary = trace(ro, rd, pc.cam_right.w, false);
     vec4 g = ground(ro, rd);
     if (!primary.hit || (g.w >= 0.0 && g.w < primary.t)) return shadeOpaque(ro, rd, primary);
 
@@ -784,12 +779,6 @@ vec3 rollOff(vec3 c) {
 
 // -- entry point -------------------------------------------------------------
 
-void writePick(Hit primary) {
-    pick[0] = primary.hit ? 1u : 0u;
-    pick[1] = floatBitsToUint(primary.t);
-    pick[2] = uint(max(primary.body, 0));
-    pick[3] = primary.mat;
-}
 
 void flushCounters() {
     if (c_primary != 0u) atomicAdd(counters[C_RAYS_PRIMARY], c_primary);
@@ -811,10 +800,8 @@ void main() {
 
     vec3 rd = normalize(pc.cam_fwd.xyz + pc.cam_right.xyz * px + pc.cam_up.xyz * py);
 
-    Hit primary;
-    vec3 color = shade(pc.cam_pos.xyz, rd, primary);
+    vec3 color = shade(pc.cam_pos.xyz, rd);
     imageStore(out_image, ivec2(id), vec4(clamp(rollOff(color), 0.0, 1.0), 1.0));
 
-    if (id.x == size.x / 2u && id.y == size.y / 2u) writePick(primary);
     if (COUNTERS != 0) flushCounters();
 }

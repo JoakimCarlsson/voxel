@@ -8,6 +8,10 @@
 //! Read the `derived` block first: those ratios say why a cost is what it is.
 //! Zone totals say only where the time went.
 //!
+//! A scene with `queries` set also fires that many CPU raycasts per frame,
+//! after the step, which is what `query_aabb_tests_per_ray` and `us_per_query`
+//! describe. `grid_rows_scanned` must stay at 0 with them on.
+//!
 //! Scenes are fully deterministic -- fixed setup, no RNG, fixed camera -- so a
 //! difference between two runs of the same binary is measurement noise, and a
 //! difference between builds is a real change.
@@ -49,6 +53,17 @@ const Scene = struct {
     ///
     /// Run with more `--frames` than this hides to measure the transient itself.
     warmup: usize = 0,
+    /// CPU spatial queries fired per frame, after the step and before the
+    /// render. Zero leaves the query counters out of the report entirely.
+    ///
+    /// The rays fan out from one point over a fixed lattice of directions, so
+    /// the set is the same every frame and on every run.
+    queries: u32 = 0,
+    /// Where the query rays start, in world metres.
+    query_origin: Vec3 = Vec3.zero,
+    /// What the fan of query rays is aimed at, in world metres. Pick geometry:
+    /// a fan into empty sky measures the broadphase and nothing else.
+    query_target: Vec3 = Vec3.zero,
 };
 
 const scenes = [_]Scene{
@@ -100,8 +115,36 @@ const scenes = [_]Scene{
         .setup = setupPile,
         .cam = .{ .pos = Vec3.init(6, 4, 9), .yaw = -0.35, .pitch = -0.35 },
         .warmup = 480,
+        .queries = 256,
+        .query_origin = Vec3.init(6, 4, 9),
+        .query_target = Vec3.init(1.5, 1.0, 1.5),
     },
 };
+
+/// Fire `count` CPU raycasts from `origin`, fanned around the direction of
+/// `target`.
+///
+/// The directions come from an integer lattice rather than an RNG, so the same
+/// build fires the same rays every frame and every run; see
+/// `physics/query.zig` on determinism. The results are discarded: what is being
+/// measured is the traversal, and the profiler counted it.
+fn fireQueries(world: *v.World, origin: Vec3, target: Vec3, count: u32) void {
+    const side: u32 = 16;
+    const spread: f32 = 0.35;
+    const forward = target.sub(origin).normalize();
+    const right = forward.cross(Vec3.init(0, 1, 0)).normalize();
+    const up = right.cross(forward);
+
+    for (0..count) |i| {
+        const ix = @as(f32, @floatFromInt(i % side)) / @as(f32, side - 1) * 2.0 - 1.0;
+        const iy = @as(f32, @floatFromInt(i / side % side)) / @as(f32, side - 1) * 2.0 - 1.0;
+        const dir = forward
+            .add(right.scale(ix * spread))
+            .add(up.scale(iy * spread))
+            .normalize();
+        _ = world.raycast(.{ .origin = origin, .dir = dir, .max_distance = 100 }, .{});
+    }
+}
 
 // -- scenes ------------------------------------------------------------------
 //
@@ -337,6 +380,7 @@ fn runScene(
     for (0..opts.frames) |_| {
         const frame_zone = v.profile.begin(.frame);
         _ = try world.step();
+        if (scene.queries > 0) fireQueries(&world, scene.query_origin, scene.query_target, scene.queries);
         if (gpu) |*g| {
             _ = try packed_scene.update(&world);
             _ = try g.draw(&packed_scene, scene.cam, opts.settings, opts.res_w, opts.res_h, null);

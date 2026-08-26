@@ -99,6 +99,10 @@ pub const budget = struct {
     /// and increments `entities_dropped`; see `entity/entities.zig`.
     pub const entities: usize = 1024;
 
+    /// Maximum sensor overlap events one `World.step` records. Overlaps past
+    /// it are counted in `World.Stats.sensor_events_dropped`.
+    pub const sensor_events: usize = 256;
+
     /// Chunks preallocated in the shared pool. The pool still grows on demand;
     /// this only avoids the first allocations.
     pub const chunks: usize = 4096;

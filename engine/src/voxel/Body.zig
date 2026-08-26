@@ -31,7 +31,15 @@
 //! A `.static` body is never integrated and has zero inverse mass and inertia,
 //! so impulses applied to it are ignored. A `.dynamic` body is integrated and
 //! solved. `World.collapse` promotes a static body to dynamic when it loses its
-//! last anchor, unless `settled` is set.
+//! last anchor, unless `settled` is set. A `.kinematic` body is moved by code
+//! and a `.sensor` body only reports overlap; see `Kind`.
+//!
+//! Only a `.dynamic` body has non-zero inverse mass, so `applyImpulse` and the
+//! solver move nothing else.
+//!
+//! # Queries
+//!
+//! `layer` is the bit set `physics/query.zig` matches a query's mask against.
 //!
 //! Thread safety: none.
 const std = @import("std");
@@ -63,10 +71,32 @@ pub const Kind = enum {
     static,
     /// Integrated and solved. What a collapse produces.
     dynamic,
+    /// Moved by code, never by the solver: `World.step` integrates it from
+    /// `vel` and `omega` once per frame and nothing else writes its transform.
+    ///
+    /// Infinite mass, so it pushes dynamic bodies and is not pushed back. It
+    /// never sleeps, never settles, and `World.collapse` never relabels it: a
+    /// platform that came apart under its driver would be a surprise, not a
+    /// feature.
+    kinematic,
+    /// Reports overlap and nothing else.
+    ///
+    /// Excluded from contact generation, so it never enters an island, never
+    /// receives or transmits an impulse, and cannot hold a body up. `World.step`
+    /// lists what overlaps it in `World.sensor_events`.
+    sensor,
 };
 
 grid: Grid,
 kind: Kind,
+
+/// Bit set this body belongs to, for query filtering.
+///
+/// A query matches when `layer & filter.mask` is non-zero, so the default of
+/// bit 0 is hit by the default mask and by any mask that includes bit 0. The
+/// engine never reads it for anything else; the meaning of each bit is the
+/// game's. See `physics/query.zig`.
+layer: u32 = 1,
 
 /// World position of the centre of mass, in metres.
 pos: Vec3 = .zero,
@@ -190,8 +220,8 @@ pub inline fn dirToLocal(self: *const Body, dir: Vec3) Vec3 {
 /// Also adjusts `pos` by the change in `com`, so every remaining voxel keeps its
 /// world position. Without that, removing voxels would teleport the body.
 ///
-/// Static bodies get a valid `mass` and `com` but zero `inv_mass` and
-/// `inv_inertia_local`, so impulses do not move them.
+/// Every kind but `.dynamic` gets a valid `mass` and `com` but zero `inv_mass`
+/// and `inv_inertia_local`, so impulses do not move them.
 ///
 /// A body whose inertia tensor is singular (a single voxel, or a collinear
 /// sliver) falls back to the inertia of an equivalent sphere rather than
@@ -224,7 +254,7 @@ pub fn recomputeMass(self: *Body) void {
     self.com = new_com;
     self.mass = total;
 
-    if (self.kind == .static) {
+    if (self.kind != .dynamic) {
         self.inv_mass = 0;
         self.inv_inertia_local = .zero;
         return;
@@ -258,10 +288,10 @@ pub fn recomputeMass(self: *Body) void {
 
 /// Inverse inertia tensor in world space: `R * I_local^-1 * R^T`.
 ///
-/// Zero for static bodies. Recomputed on each call, which involves two 3x3
-/// multiplies; hoist it out of inner loops.
+/// Zero for every kind but `.dynamic`. Recomputed on each call, which involves
+/// two 3x3 multiplies; hoist it out of inner loops.
 pub fn invInertiaWorld(self: *const Body) Mat3 {
-    if (self.kind == .static) return .zero;
+    if (self.kind != .dynamic) return .zero;
     const r = Mat3.fromQuat(self.rot);
     return r.mul(self.inv_inertia_local).mul(r.transpose());
 }
@@ -270,9 +300,11 @@ pub fn invInertiaWorld(self: *const Body) Mat3 {
 
 /// Velocity of the material point currently at world position `world`, in m/s.
 ///
-/// Includes the angular contribution. Always zero for static bodies.
+/// Includes the angular contribution. Zero for a `.static` or `.sensor` body,
+/// neither of which moves. A `.kinematic` body reports the velocity code set on
+/// it, which is what a contact against it has to resist.
 pub fn velocityAt(self: *const Body, world: Vec3) Vec3 {
-    if (self.kind == .static) return .zero;
+    if (self.kind == .static or self.kind == .sensor) return .zero;
     return self.vel.add(self.omega.cross(world.sub(self.pos)));
 }
 
@@ -281,10 +313,10 @@ pub fn velocityAt(self: *const Body, world: Vec3) Vec3 {
 ///   impulse: N.s in world space
 ///   world:   application point in world metres
 ///
-/// Changes both linear and angular velocity. No-op on static bodies and on any
-/// body with zero inverse mass.
+/// Changes both linear and angular velocity. No-op on anything but a `.dynamic`
+/// body, and on any body with zero inverse mass.
 pub fn applyImpulse(self: *Body, impulse: Vec3, world: Vec3) void {
-    if (self.kind == .static or self.inv_mass == 0) return;
+    if (self.kind != .dynamic or self.inv_mass == 0) return;
     self.vel = self.vel.add(impulse.scale(self.inv_mass));
     const r = world.sub(self.pos);
     self.omega = self.omega.add(self.invInertiaWorld().mulVec(r.cross(impulse)));
@@ -320,9 +352,10 @@ pub fn wake(self: *Body) void {
 /// While asleep it also advances `settle_timer`, which is what `World`'s debris
 /// phase measures `config.settle_time` against.
 ///
-/// Static bodies always report asleep.
+/// Every kind but `.dynamic` always reports asleep: none of them is simulated,
+/// so there is nothing for the sleep check to decide.
 pub fn updateSleep(self: *Body, dt: f32) bool {
-    if (self.kind == .static) return true;
+    if (self.kind != .dynamic) return true;
     const still = self.vel.len() < config.sleep_linear and
         self.omega.len() < config.sleep_angular;
     if (!still) {
@@ -586,6 +619,47 @@ test "surface excludes fully enclosed voxels" {
     for (b.surface.items) |v| {
         try testing.expect(!v.eql(IVec3.init(1, 1, 1)));
     }
+}
+
+test "kinematic and sensor bodies have mass but no inverse mass" {
+    var pool: Chunk.Pool = .empty;
+    defer pool.deinit(testing.allocator);
+
+    for ([_]Kind{ .kinematic, .sensor }) |kind| {
+        var b = Body.init(&pool, kind);
+        defer b.deinit(testing.allocator);
+
+        try makeCube(testing.allocator, &b, 3, material.concrete);
+        b.recomputeMass();
+
+        try testing.expect(b.mass > 0);
+        try testing.expectEqual(@as(f32, 0), b.inv_mass);
+        try testing.expect(b.invInertiaWorld().m[0] == 0);
+
+        b.vel = Vec3.init(2, 0, 0);
+        b.applyImpulse(Vec3.init(100, 100, 100), Vec3.zero);
+        try testing.expect(b.vel.eqlApprox(Vec3.init(2, 0, 0), 0));
+        try testing.expect(b.updateSleep(config.dt));
+    }
+}
+
+test "a kinematic body reports its velocity and a sensor reports none" {
+    var pool: Chunk.Pool = .empty;
+    defer pool.deinit(testing.allocator);
+
+    var moving = Body.init(&pool, .kinematic);
+    defer moving.deinit(testing.allocator);
+    try makeCube(testing.allocator, &moving, 2, material.concrete);
+    moving.recomputeMass();
+    moving.vel = Vec3.init(3, 0, 0);
+    try testing.expect(moving.velocityAt(Vec3.zero).eqlApprox(Vec3.init(3, 0, 0), 1e-6));
+
+    var trigger = Body.init(&pool, .sensor);
+    defer trigger.deinit(testing.allocator);
+    try makeCube(testing.allocator, &trigger, 2, material.concrete);
+    trigger.recomputeMass();
+    trigger.vel = Vec3.init(3, 0, 0);
+    try testing.expect(trigger.velocityAt(Vec3.zero).eqlApprox(Vec3.zero, 0));
 }
 
 test "sleep engages only after the body settles" {

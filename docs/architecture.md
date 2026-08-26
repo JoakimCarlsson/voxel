@@ -171,20 +171,26 @@ is skipped rather than following a dangling pointer.
 
 `World.step` runs these phases in order. They do not interleave.
 
-1. **Collapse.** Snapshot the dirty bodies, then relabel each one. Components
+1. **Kinematic.** Advance every `.kinematic` body from its own `vel` and
+   `omega`. First, so every later phase sees this frame's pose. See
+   `docs/physics.md` on body kinds.
+2. **Collapse.** Snapshot the dirty bodies, then relabel each one. Components
    still touching an anchor stay; others become new dynamic bodies, are deleted
    as dust below their material's `fracture.min_fragment_voxels`, or are refused
    for budget. The snapshot is taken first so a fragment born this frame is not
    relabelled until the next.
-2. **Refresh.** Rebuild derived data for dirty bodies.
-3. **Contacts.** Broadphase over body pairs, then voxel-level narrowphase.
-4. **Islands.** Partition the contacts into groups that share no dynamic body.
-5. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
-6. **Capture.** Store contact impulses for the next frame's warm start.
-7. **Debris.** Record what held each awake body up, merge adjacent sleeping
+3. **Refresh.** Rebuild derived data for dirty bodies.
+4. **Contacts.** Broadphase over body pairs, then voxel-level narrowphase.
+5. **Islands.** Partition the contacts into groups that share no dynamic body.
+6. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
+7. **Capture.** Store contact impulses for the next frame's warm start.
+8. **Debris.** Record what held each awake body up, merge adjacent sleeping
    rubble into one body, then convert long-settled sleepers back into static
    geometry. Last, because both steps read what the solve decided and both
    destroy or convert bodies.
+9. **Sensors.** List what overlaps each `.sensor` body into
+   `World.sensor_events`. Last, so every handle in the list still resolves when
+   the caller reads it.
 
 Determinism follows from the ordering: same inputs, same outputs, which is what
 makes a misbehaving collapse debuggable at all.

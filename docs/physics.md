@@ -4,8 +4,41 @@ How collision and the solver fit together, and the failure modes that are not
 obvious from either file alone.
 
 The algorithm, parameters and per-function contracts are documented in the
-headers of `physics/contacts.zig` and `physics/solver.zig`. This file covers what
-spans them, and what has already gone wrong.
+headers of `physics/contacts.zig`, `physics/solver.zig` and
+`physics/query.zig`. This file covers what spans them, and what has already gone
+wrong.
+
+## Body kinds
+
+`Body.Kind` has four values, and only one of them is simulated.
+
+| Kind | Integrated by | Inverse mass | In contacts | In islands |
+|---|---|---|---|---|
+| `static` | nothing | 0 | as the second body | no |
+| `dynamic` | the solver | `1/m` | both sides | yes |
+| `kinematic` | `World.step`, from its own `vel` and `omega` | 0 | as the second body | no |
+| `sensor` | nothing | 0 | never | no |
+
+**Kinematic** is a body code drives. `World.step` advances it from its own
+velocity as the first phase of the frame, so contact generation, the solve and
+the sensor pass all see this frame's pose. Its inverse mass is zero, so it
+pushes what it runs into and nothing pushes it back, and it never sleeps or
+settles. `World.collapse` skips it: a platform that came apart under its driver
+would be a surprise. Set `vel` and let the frame move it, or set `pos` directly
+and accept that contacts were generated against last frame's pose.
+
+**Sensor** is a trigger volume. It has voxels, so it has a shape, but it appears
+on neither side of a contact — so it cannot receive an impulse, cannot transmit
+one, cannot join an island and cannot hold a body up. `World.step` ends with a
+sensor phase that fills `World.sensor_events` with one `(sensor, other)` pair per
+overlap, in slot order, which the game reads after the step returns. Sensors do
+not detect each other. `render/Scene.zig` skips them, so a trigger volume is
+invisible.
+
+The proof that a sensor is inert is a test, not an argument: `World`'s "a sensor
+reports what overlaps it and applies no impulse at all" drops the same body
+through a world with a sensor and a world without one and compares `pos`, `vel`,
+`rot` and `omega` bit for bit, every frame.
 
 ## Collision model
 
@@ -106,9 +139,9 @@ Symptom to watch: `warm_start_hit_rate` low on a settled scene.
 
 ## Pairs and the ground
 
-Only dynamic, awake bodies act as the first body. Every other body is tested
-against them, so a dynamic-dynamic pair is generated in both directions and
-produces two sets of contact points. That is acceptable — extra contact points
+Only dynamic, awake bodies act as the first body. Every other body but a
+`.sensor` is tested against them, so a dynamic-dynamic pair is generated in both
+directions and produces two sets of contact points. That is acceptable — extra contact points
 between the same pair are physically harmless.
 
 The ground plane at y = 0 is not a body. Contacts against it use
@@ -229,6 +262,73 @@ in body-slot order and each island keeps its slice of it in list order.
 
 Solving *inside* one island in parallel would require graph colouring, which
 does change the order and therefore the numbers. It has not been done.
+
+## Queries
+
+`physics/query.zig` answers spatial questions on the CPU: `raycast`,
+`raycastAll`, `sweep`, `overlapAabb`, `overlapSphere`, reached through the
+wrappers on `World`. Contracts, units and complexity are in that module's
+header; what follows is what spans it and the rest of the engine.
+
+**A query is illegal inside a `World.step` phase**, and `World` asserts it.
+Collapse creates and destroys bodies mid-step and refresh rebuilds derived data
+mid-step, so an answer taken there describes a world that half exists. The legal
+call sites are the game's `input` hook, the entity update hook, and anywhere
+else between steps. `Player.shoot` and `Projectile.step` are both of those.
+
+**Voxel traversal is duplicated.** A query at `.voxel` precision runs the same
+mip-skipping DDA that `traceBody` in `render/shaders/raymarch.comp` runs on the
+GPU, over the same `Chunk.mip` pyramid. That duplication is the price of
+retiring the pixel readback — see `docs/rendering.md` — and the two have to stay
+in agreement: a shot the eye can see connect has to connect. Change one and
+change the other.
+
+**The broadphase is linear.** `Candidates` in `physics/query.zig` is the single
+body-candidate step every query goes through, so a spatial index replaces it and
+nothing else. `query_aabb_tests_per_ray` is what it costs, and it reads the body
+count exactly while the scan is linear.
+
+**Nothing allocates.** Single-hit queries return an optional by value; multi-hit
+queries fill a caller slice and report what did not fit in `Results.dropped`,
+which is a number and not an error, per AGENTS.md invariant 4.
+
+## Continuous collision, and what tunnels
+
+There is no continuous collision detection for rigid bodies, and this is the
+honest statement of what that means rather than a promise that it does not
+matter.
+
+`contacts.generate` runs once per frame, against the frame-start pose, and
+generates contacts up to `speculative_margin` — half a voxel — before touching.
+The solver then substeps eight times against that fixed contact set. So a
+dynamic body tunnels when, in one frame, it crosses an obstacle that was further
+than half a voxel away at the start of the frame and thinner than the distance
+it travels. At `config.dt` that is a speed of roughly
+
+    (0.05 m + obstacle thickness) / (1/60 s)
+
+so a 10 cm wall stops anything under about 9 m/s and is unreliable above it. A
+falling fragment reaches that speed after about a second of free fall, which is
+why `pile` and `room_cut` behave: their drops are short and their geometry is
+thick.
+
+What is *not* done, and why:
+
+- **Sweeping every dynamic body and clamping its motion.** This would have to
+  run between contact generation and the solve, and it changes what the solve is
+  given, which changes every recorded number in `docs/profiling.md` and the
+  determinism contract that `World`'s "threading the frame changes no result"
+  test holds. It is a real change to the frame, not an addition to it, and it
+  belongs in its own issue with its own before-and-after bench.
+- **Regenerating contacts per substep.** Correct, and eight times the
+  narrowphase cost, which is already the second largest cost in the engine.
+
+What *is* done is the primitive both of those need. `query.sweep` returns the
+first time of impact of an AABB or a sphere along a direction, and callers that
+move things by hand use it: `Projectile.step` raycasts its whole step rather
+than sampling the endpoint, which is what stops a grenade at `launch_speed` --
+three voxels per step -- from flying through a one-voxel wall. That case used to
+tunnel and now does not.
 
 ## Known problems
 

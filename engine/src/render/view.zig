@@ -95,25 +95,6 @@ pub const Settings = struct {
     }
 };
 
-/// What the ray through the centre of the frame hit, read back from the GPU.
-///
-/// One frame behind the world it was traced against, because the CPU reads it
-/// after the render that produced it has finished. At sixty frames a second
-/// that is below the reaction time of the hand pulling the trigger.
-pub const Pick = struct {
-    /// Distance from the eye along the camera's forward axis, in metres.
-    t: f32,
-    /// Material index of the voxel that was hit.
-    mat: u8,
-    /// Index into `Scene.bodies`; resolve with `Scene.bodyId`.
-    body: u32,
-
-    /// World-space impact point for a camera.
-    pub fn point(self: Pick, cam: Camera) Vec3 {
-        return cam.pos.add(cam.basis().forward.scale(self.t));
-    }
-};
-
 // -- tests -------------------------------------------------------------------
 
 const testing = std.testing;
