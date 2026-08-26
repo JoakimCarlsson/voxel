@@ -12,8 +12,8 @@
 //! held left mouse to look, `F` or right mouse to carve at the crosshair, `G` to
 //! launch a grenade.
 //!
-//! Shooting is a `World.raycast` from the eye. That is legal from `input`, which
-//! runs between steps; see `engine/src/physics/query.zig`.
+//! Shooting raycasts the world, which is legal from `input`; see
+//! `engine/src/physics/query.zig`.
 //!
 //! Allocation: none. Thread safety: none.
 const v = @import("voxel");
@@ -134,16 +134,12 @@ fn look(cam: *v.view.Camera, frame: v.runtime.Frame) void {
 
 /// Advance the cooldown and fire if the trigger is held and it has expired.
 ///
-/// The shot is a CPU raycast from the eye along the camera's forward axis, out
-/// to `shot_range`; it carves a sphere of `shot_radius` centred 0.12 m past the
-/// voxel it hit. A carve that removes voxels marks the body dirty and wakes it,
-/// so the next `World.step` relabels it, and starts a `shoot_interval`
+/// The shot is a `World.raycast` from the eye along the camera's forward axis,
+/// out to `shot_range`; it carves a sphere of `shot_radius` centred 0.12 m past
+/// the voxel it hit. A carve that removes voxels marks the body dirty and wakes
+/// it, so the next `World.step` relabels it, and starts a `shoot_interval`
 /// cooldown. A ray that hits nothing, or a carve that removes nothing, does
 /// neither.
-///
-/// The ray is cast against the world as it is now, not against the last frame
-/// the GPU drew, so this is legal here in `input` and answers for the state the
-/// player is looking at.
 fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.Frame) void {
     const win = frame.win;
     if (self.cooldown > 0) self.cooldown = @max(0, self.cooldown - frame.dt);

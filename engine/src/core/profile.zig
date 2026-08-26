@@ -115,7 +115,7 @@ pub const Counter = enum {
     /// a linear scan.
     query_aabb_tests,
     /// Voxel steps taken inside a body by a `.voxel` precision query. Zero for
-    /// a `.body` precision one, which is how the cheap path is told apart.
+    /// a `.body` precision one.
     query_dda_steps,
     /// Results a multi-hit query had no room for. Not an error; see AGENTS.md
     /// invariant 4.

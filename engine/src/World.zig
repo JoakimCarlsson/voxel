@@ -128,13 +128,11 @@ pub const Stats = struct {
 
 /// One sensor body overlapping one other body, for the frame it happened in.
 ///
-/// Handles, never pointers: the list outlives the step that built it, and the
-/// game reads it after `step` returns.
+/// Handles, so an event stays valid after the step that recorded it.
 pub const SensorEvent = struct {
     /// The `.sensor` body that was overlapped.
     sensor: Body.Id,
-    /// What overlapped it. Never a sensor: two sensors do not report each
-    /// other, since neither is a thing the other could detect entering.
+    /// What overlapped it. Never a sensor; sensors do not report each other.
     other: Body.Id,
 };
 
@@ -906,16 +904,13 @@ fn debris(self: *World, stats: *Stats) !void {
 
 // -- kinematic and sensors ---------------------------------------------------
 
-/// Advance every kinematic body by one frame of its own velocity.
+/// Advance every kinematic body by `dt` seconds of its own `vel` and `omega`,
+/// and disturb anything resting where it now is.
 ///
-/// The first phase of the frame, so contact generation, the solve and the
-/// sensor pass all see this frame's pose. A kinematic body has zero inverse
-/// mass, so nothing the solve does moves it back.
+/// Runs first, so every later phase sees this frame's pose. Does not mark a
+/// body dirty: only its transform moved.
 ///
-/// A body whose voxels have not changed is not marked dirty by this: only the
-/// transform moved, and nothing derived from the voxels depends on it.
-///
-/// Complexity: O(slots).
+/// Complexity: O(slots), plus O(slots) per kinematic body that moved.
 fn integrateKinematic(self: *World, dt: f32) void {
     var it = self.bodies.iterator();
     while (it.next()) |e| {

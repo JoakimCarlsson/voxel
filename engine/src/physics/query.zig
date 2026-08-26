@@ -1,46 +1,32 @@
-//! CPU spatial queries: what is along a ray, what a moving shape hits first,
-//! and what is inside a volume.
-//!
-//! These answer the questions the simulation cannot: an NPC asking what stands
-//! in front of it, a projectile asking what its path crosses, a blast asking
-//! what it reaches. Everything here runs on the CPU against the body registry,
-//! so a query works with no GPU, before the first frame is drawn, and along any
-//! ray rather than only the one under the crosshair.
+//! CPU spatial queries against a body registry: `raycast`, `raycastAll`,
+//! `sweep`, `overlapAabb`, `overlapSphere`. `World` wraps all five.
 //!
 //! # Precision
 //!
 //! Every query takes a `Filter.precision`:
 //!
 //!   .body    reject on the body's world bounding box and stop there. One slab
-//!            test per candidate, no grid descent.
+//!            test per candidate, no grid descent, `query_dda_steps` zero.
 //!   .voxel   descend into the body's voxel grid and report the voxel and its
-//!            material.
-//!
-//! `.body` is the cheap answer and is measurably cheaper: it never enters the
-//! DDA loop, so `query_dda_steps` stays at zero for it. `.voxel` is the default
-//! because a destruction engine's interesting answer is which voxel.
+//!            material. The default.
 //!
 //! # Filtering
 //!
 //! A body matches when `Body.layer & Filter.mask` is non-zero, its kind is in
-//! `Filter.kinds`, and its handle is not `Filter.ignore`. `ignore` is what keeps
-//! a projectile from hitting its own shooter.
+//! `Filter.kinds`, and its handle is not `Filter.ignore`.
 //!
 //! # Traversal
 //!
-//! Body-level rejection is the body's world AABB, from `Body.voxelBounds` --
-//! never `Grid.bounds`, per AGENTS.md invariant 3, so `grid_rows_scanned` stays
-//! at zero per query. Voxel-level descent is the same DDA with mip-block
-//! skipping that `render/shaders/raymarch.comp` runs on the GPU, against the
-//! same `Chunk.mip` pyramid.
+//! Body-level rejection reads `Body.voxelBounds`, never `Grid.bounds`, so
+//! `grid_rows_scanned` stays at zero per query; see AGENTS.md invariant 3.
+//! Voxel-level descent is the mip-skipping DDA `raymarch.comp` runs on the GPU,
+//! over the same `Chunk.mip` pyramid, and must be kept in agreement with it;
+//! see AGENTS.md invariant 19.
 //!
 //! # Broadphase
 //!
-//! `Candidates` is the body-candidate step, and it is the only place any query
-//! here decides which bodies to look at. It is a linear scan over the slot map
-//! today; replacing it with a spatial index replaces the broadphase for every
-//! query at once. `query_aabb_tests` counts what it costs, so the improvement
-//! is measurable.
+//! `Candidates` is the body-candidate step every query goes through. It is a
+//! linear scan over the slot map, counted by `query_aabb_tests`.
 //!
 //! # Ordering and determinism
 //!
@@ -51,27 +37,24 @@
 //!
 //! # Allocation
 //!
-//! None, anywhere. Single-hit queries return an optional by value. Multi-hit
-//! queries fill a caller-provided slice and report how many results did not fit
-//! in `Results.dropped`, which is also counted as `query_results_dropped`.
-//! A full slice is not an error; see AGENTS.md invariant 4.
+//! None. Single-hit queries return an optional by value; multi-hit queries fill
+//! a caller-provided slice and report what did not fit in `Results.dropped`,
+//! which is also counted as `query_results_dropped`. A full slice is not an
+//! error; see AGENTS.md invariant 4.
 //!
 //! # When a query is legal
 //!
-//! Never inside a `World.step` phase. Bodies are created and destroyed mid-step
-//! and derived data is rebuilt mid-step, so an answer taken there describes a
-//! world that half exists. `World`'s wrappers assert it. Legal from the game's
-//! `input` hook, from the entity update hook, and from anywhere else outside a
-//! step.
+//! Never inside a `World.step` phase; `World`'s wrappers assert it. Legal from
+//! the game's `input` hook, from the entity update hook, and anywhere else
+//! between steps. See AGENTS.md invariant 18.
 //!
 //! # Units
 //!
-//! Metres and seconds, world space, right-handed with +Y up. A distance is
-//! measured along the ray from its origin, and a normal is a unit vector
-//! pointing out of the surface that was hit.
+//! Metres, world space, right-handed with +Y up. A distance is measured along
+//! the ray from its origin; a normal is a unit vector pointing out of the
+//! surface that was hit.
 //!
-//! Thread safety: none. Every function here reads the bodies, and a `World`
-//! is owned by one thread.
+//! Thread safety: none.
 const std = @import("std");
 const config = @import("../core/config.zig");
 const math = @import("../core/math.zig");
@@ -84,18 +67,13 @@ const Grid = @import("../voxel/Grid.zig");
 const Vec3 = math.Vec3;
 const IVec3 = math.IVec3;
 
-/// Voxel steps one ray may take through one body before it gives up.
-///
-/// Mirrors `MAX_STEPS` in `raymarch.comp`, for the same reason: a ray whose
-/// direction underflows to zero in the body's lattice must terminate.
+/// Voxel steps one ray may take through one body. A ray that reaches it reports
+/// no hit. Mirrors `MAX_STEPS` in `raymarch.comp`.
 const max_steps: u32 = 4096;
 
-/// Samples a voxel-precision sweep takes through one body's bounding box.
-///
-/// The span through a box is bounded by the box, not by the sweep length, so
-/// this is only reached by a sweep across a body hundreds of voxels wide. Past
-/// it the sweep reports the bounding-box time of impact instead, which is
-/// early, never late.
+/// Samples a voxel-precision sweep takes through one body's bounding box. Past
+/// it the sweep reports the bounding-box time of impact, which is early, never
+/// late.
 const max_sweep_samples: u32 = 4096;
 
 /// Fraction of a voxel a voxel-precision sweep advances between overlap tests.
@@ -129,8 +107,7 @@ pub const Kinds = packed struct {
     kinematic: bool = false,
     sensor: bool = false,
 
-    /// Everything that stops a shot: the three kinds that own real geometry.
-    /// The default, because a sensor is not supposed to block anything.
+    /// The three kinds that own solid geometry. The default.
     pub const solid: Kinds = .{ .static = true, .dynamic = true, .kinematic = true };
     /// Sensors alone.
     pub const sensors: Kinds = .{ .sensor = true };
@@ -165,8 +142,7 @@ pub const Filter = struct {
 
 /// One thing a query found.
 pub const Hit = struct {
-    /// What was hit. A handle, never a pointer: a caller may hold this across a
-    /// `World.step`, per AGENTS.md invariant 1.
+    /// What was hit. A handle, so it may be held across a `World.step`.
     body: Body.Id,
     /// World-space contact point in metres.
     point: Vec3,
@@ -175,7 +151,7 @@ pub const Hit = struct {
     /// Distance from the query's origin, in metres.
     distance: f32,
     /// Voxel coordinate in `body`'s lattice, or null from a `.body` precision
-    /// query, which never descends far enough to know.
+    /// query.
     voxel: ?IVec3 = null,
     /// Material at `voxel`, or `material.air` when `voxel` is null.
     material: u8 = material.air,
@@ -185,8 +161,7 @@ pub const Hit = struct {
 pub const Overlap = struct {
     body: Body.Id,
     /// Solid voxels of `body` inside the volume, from a `.voxel` precision
-    /// query. Zero from a `.body` precision query, which only compared bounding
-    /// boxes and did not count anything.
+    /// query. Zero from a `.body` precision query.
     voxels: u32 = 0,
 };
 
@@ -195,8 +170,8 @@ pub fn Results(comptime T: type) type {
     return struct {
         /// The prefix of the caller's slice that was written.
         items: []const T,
-        /// Results the slice had no room for. Not an error: a full budget is a
-        /// number, not a failure, per AGENTS.md invariant 4.
+        /// Results the slice had no room for. Not an error; see AGENTS.md
+        /// invariant 4.
         dropped: u32,
     };
 }
@@ -206,11 +181,11 @@ pub fn Results(comptime T: type) type {
 /// The body-candidate step every query goes through.
 ///
 /// Iterates the slot map in slot order, yielding each body that passes the
-/// filter and has solid voxels, together with its world bounding box. This is
-/// the linear broadphase; a spatial index replaces this type and nothing else.
+/// filter and has solid voxels, together with its world bounding box. Counts
+/// `query_aabb_tests` once per body whose bounds it read.
 ///
-/// `region`, when given, rejects a body whose bounds do not meet it. A ray
-/// leaves it null and does its own slab test against `Entry.box`.
+/// `region`, when given, rejects a body whose bounds do not meet it. Pass null
+/// to test `Entry.box` yourself.
 const Candidates = struct {
     bodies: *Body.Map,
     filter: Filter,
@@ -389,12 +364,11 @@ fn castBody(id: Body.Id, body: *const Body, ray: Ray, limit: f32, precision: Pre
 ///
 ///   o, d: the ray in the body's voxel lattice, `d` still world-unit length
 ///
-/// This is `traceBody` from `raymarch.comp`, against the same mip pyramid. The
-/// two must agree: a shot that the eye can see connect has to connect.
+/// `entry_axis` is the face the ray crossed to get in, and is the normal a hit
+/// in the very first cell reports; a ray starting inside the bounds passes its
+/// dominant axis instead.
 ///
-/// `entry_axis` is the face the ray crossed to get in, which is the normal a hit
-/// in the very first cell reports. A ray that starts inside the bounds crossed
-/// no face and passes its dominant axis instead, matching the shader.
+/// Mirrors `traceBody` in `raymarch.comp`; see AGENTS.md invariant 19.
 fn march(
     id: Body.Id,
     body: *const Body,
@@ -466,12 +440,11 @@ pub const Shape = union(enum) {
 /// touches something, so moving the shape that far is safe. `point` is on the
 /// surface hit and `normal` points out of it.
 ///
-/// At `.body` precision this is exact against each body's world bounding box.
-/// At `.voxel` precision the box time of impact is refined by advancing the
-/// shape in `sweep_step` voxel increments and testing for overlap, so the
-/// answer is never late and at worst half a voxel early. A rotated body makes
-/// the box case of that test conservative -- see `latticeRange` -- while the
-/// sphere case stays exact, because rotation preserves distance.
+/// At `.body` precision the answer is exact against each body's world bounding
+/// box. At `.voxel` precision it is refined in `sweep_step` voxel increments,
+/// so it is never late and at worst half a voxel early. Against a rotated body
+/// an `.aabb` shape is conservative and a `.sphere` shape stays exact; see
+/// `latticeRange`.
 ///
 /// Allocation: none. Errors: none.
 ///
@@ -534,8 +507,7 @@ fn boxSweepHit(id: Body.Id, ray: Ray, span: Span, enter: f32) Hit {
 /// Advance the shape from `enter` in `sweep_step` voxel increments until it
 /// overlaps solid voxels, and report the last position that did not.
 ///
-/// Returns null when the shape crosses the whole span without touching
-/// anything, which is what a hollow body's bounding box makes common.
+/// Null when the shape crosses the whole span without touching anything.
 fn refineSweep(
     id: Body.Id,
     body: *const Body,
@@ -575,11 +547,8 @@ fn refineSweep(
     };
 }
 
-/// Unit world normal of the exposed face of `v` that best opposes `dir`.
-///
-/// A swept shape stops against the face it came at, so the normal is chosen
-/// from the voxel's air-facing neighbours rather than from the sweep direction
-/// alone. A fully enclosed voxel has no exposed face and falls back to `-dir`.
+/// Unit world normal of the air-facing neighbour of `v` that best opposes
+/// `dir`. A fully enclosed voxel has no such face and falls back to `-dir`.
 fn exposedNormal(body: *const Body, v: IVec3, dir: Vec3) Vec3 {
     const local_dir = body.dirToLocal(dir).normalize();
     var best: ?Vec3 = null;
@@ -641,9 +610,8 @@ pub fn overlapAabb(bodies: *Body.Map, box: Body.Aabb, filter: Filter, out: []Ove
 
 /// Every body whose voxels lie inside the sphere at `center`, into `out`.
 ///
-/// `overlapAabb`'s contract, with the sphere test applied per voxel at `.voxel`
-/// precision. Unlike the box case that test stays exact for a rotated body,
-/// because rotation preserves distance.
+/// `overlapAabb`'s contract, with the sphere applied per voxel at `.voxel`
+/// precision. That test stays exact against a rotated body.
 ///
 /// Allocation: none. Errors: none.
 ///
@@ -702,9 +670,8 @@ fn halfExtents(shape: Shape) Vec3 {
 /// The lattice box of `body` that `volume` can reach, or null when it reaches
 /// none of it.
 ///
-/// Conservative for a rotated body: the volume's eight world corners are
-/// transformed into the lattice and their bounding box taken, which contains
-/// the true intersection and is larger than it.
+/// Conservative for a rotated body: it is the lattice bounding box of the
+/// volume's eight world corners, which contains the true intersection.
 fn latticeRange(body: *const Body, volume: Volume) ?Grid.Bounds {
     const bounds = body.voxelBounds() orelse return null;
     const box = volume.bounds();
@@ -769,9 +736,8 @@ fn found(body: *const Body, volume: Volume) ?IVec3 {
 
 /// Whether voxel `v` of `body` is inside `volume`.
 ///
-/// The sphere case measures from the voxel centre and allows half a voxel of
-/// reach, so a voxel the sphere clips counts. The box case is already decided
-/// by `latticeRange`, which is why it is conservative for a rotated body.
+/// A sphere measures from the voxel centre with half a voxel of extra reach, so
+/// a voxel it clips counts. A box is already decided by `latticeRange`.
 fn contains(body: *const Body, volume: Volume, v: IVec3) bool {
     return switch (volume) {
         .aabb => true,
@@ -785,9 +751,7 @@ fn contains(body: *const Body, volume: Volume, v: IVec3) bool {
 /// Whether any solid voxel of `a` sits inside a solid voxel of `b`.
 ///
 /// Voxel granularity: `a`'s voxel centres are sampled against `b`'s occupancy,
-/// so two bodies whose voxels overlap by less than half a voxel can pass each
-/// other. That is the same granularity `contacts.probe` works at, and it is
-/// what `World`'s sensor phase needs.
+/// so two bodies overlapping by less than half a voxel can pass each other.
 ///
 /// Asymmetric in cost only: it scans the region of `a` that `b`'s bounds reach.
 ///
@@ -867,10 +831,9 @@ fn faceNormal(axis: u2, step: IVec3) Vec3 {
     };
 }
 
-/// The interval of the ray `o + d * t` inside the box `[lo, hi]`, or null.
-///
-/// A zero direction component is decided by containment rather than by an
-/// infinity, so a ray running exactly along a face plane is not lost to a NaN.
+/// The interval of the ray `o + d * t` inside the box `[lo, hi]`, or null when
+/// it misses. A zero direction component is decided by containment, so a ray
+/// running along a face plane is handled.
 fn slab(o: Vec3, d: Vec3, lo: Vec3, hi: Vec3) ?Span {
     var t0: f32 = -std.math.floatMax(f32);
     var t1: f32 = std.math.floatMax(f32);
@@ -900,10 +863,7 @@ fn slab(o: Vec3, d: Vec3, lo: Vec3, hi: Vec3) ?Span {
     return .{ .t0 = t0, .t1 = t1, .axis = axis };
 }
 
-/// The box grown by `half` on every axis.
-///
-/// `Body.Aabb.expand` grows by one scalar; a swept box grows by a different
-/// amount per axis.
+/// The box grown by `half`, which may differ per axis.
 fn grow(box: Body.Aabb, half: Vec3) Body.Aabb {
     return .{ .min = box.min.sub(half), .max = box.max.add(half) };
 }
@@ -918,7 +878,7 @@ fn component(v: Vec3, comptime i: usize) f32 {
 
 // -- lattice traversal -------------------------------------------------------
 
-/// Amanatides & Woo state, in one body's voxel lattice.
+/// DDA traversal state, in one body's voxel lattice.
 const Dda = struct {
     cell: IVec3,
     step: IVec3,
@@ -989,11 +949,10 @@ const Region = struct {
     dim: f32,
 };
 
-/// The empty box containing `local`, if there is one.
+/// The empty box containing `local`, or null when it may hold solid voxels.
 ///
-/// An absent chunk is empty whole. A chunk that exists is empty over any mip
-/// block its summary does not claim; `Chunk.mip` may over-report but never
-/// under-report, per AGENTS.md invariant 5, so skipping on it is safe.
+/// An absent chunk is empty whole; a chunk that exists is empty over any mip
+/// block its summary does not claim. Safe to skip, per AGENTS.md invariant 5.
 fn emptyRegionAt(chunk: ?Chunk.Ptr, coord: IVec3, local: IVec3) ?Region {
     const c = chunk orelse return .{
         .origin = Chunk.chunkOrigin(coord).toVec3(),
@@ -1022,9 +981,8 @@ const Jump = enum {
 
 /// Re-seed the traversal just past `region`, skipping it whole.
 ///
-/// Landing a nudge beyond the boundary plane is what guarantees the next
-/// iteration is in a different cell and the loop terminates; the nudge scales
-/// with magnitude so it still lands inside the next cell far from the origin.
+/// Lands a nudge beyond the boundary plane, scaled with magnitude, so the next
+/// iteration is always in a different cell. Mutates `dda` only on `.reseeded`.
 fn jumpPast(dda: *Dda, region: Region, o: Vec3, d: Vec3, limit: f32) Jump {
     const exit = boxExit(o, d, region);
     if (!std.math.isFinite(exit.t) or !(exit.t > dda.t)) return .stalled;
@@ -1059,9 +1017,6 @@ const testing = std.testing;
 const edit = @import("../voxel/edit.zig");
 
 /// A world of bodies drawing from one pool, built without a `World`.
-///
-/// `physics/query.zig` sits below `World`, so its tests build a `Body.Map`
-/// directly, the way `contacts` and `islands` do.
 const Fixture = struct {
     pool: Chunk.Pool = .empty,
     bodies: Body.Map = .empty,

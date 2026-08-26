@@ -184,11 +184,8 @@ pub fn bodyId(self: *const Scene, index: usize) Body.Id {
     return self.ids.items[index];
 }
 
-/// Whether `body` is packed for the shader at all.
-///
-/// A `.sensor` body is a trigger volume, not scenery: it exists to be overlapped
-/// and is not meant to be seen, so it is skipped here and its voxels never
-/// reach the device.
+/// Whether `body` is packed for the shader at all. A `.sensor` body is not:
+/// its voxels never reach the device.
 fn visible(body: *const Body) bool {
     return body.kind != .sensor;
 }

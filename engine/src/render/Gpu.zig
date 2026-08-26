@@ -37,9 +37,8 @@
 //! DDA-step and chunk-lookup counters, present only in a build with
 //! `-Dprofile=true`.
 //!
-//! There is no hit readback. Asking what is under the crosshair is a CPU
-//! question now, answered by `physics/query.zig` against the world itself
-//! rather than by reading a pixel out of last frame's image.
+//! Nothing else is read back; what a ray hits is answered on the CPU by
+//! `physics/query.zig`.
 //!
 //! Timestamps around the passes give GPU time, reported as the `gpu_render_ns`
 //! counter; see `docs/profiling.md`.
@@ -838,8 +837,7 @@ fn recordOverlayLayer(self: *Gpu, overlay_used: bool) void {
 
 /// Copy the counter buffer into the host-visible readback buffer.
 ///
-/// Nothing to do in a build without the per-ray counters, which is the shipped
-/// one: the readback then costs neither a barrier nor a copy.
+/// No-op without the per-ray counters, costing neither a barrier nor a copy.
 fn recordReadback(self: *Gpu) void {
     if (!self.counters_enabled) return;
     const d = self.dev.dfns;

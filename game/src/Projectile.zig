@@ -8,10 +8,8 @@
 //! A projectile is an entity with no body, and nothing renders it: what is
 //! visible is the crater.
 //!
-//! Its path is swept with `World.raycast` rather than sampled at the end of each
-//! step, which is what keeps a fast grenade from passing through a thin wall.
-//! That is legal from the entity update hook; see
-//! `engine/src/physics/query.zig`.
+//! Its path is swept with `World.raycast`, which is legal from the entity
+//! update hook; see `engine/src/physics/query.zig`.
 //!
 //! Allocation: none. Thread safety: none.
 const v = @import("voxel");
@@ -49,12 +47,9 @@ radius: f32 = blast_radius,
 ///   dt:    the fixed step, `config.dt`
 ///
 /// Returns whether it detonated, which is the caller's cue to destroy the
-/// entity. Detonation carves at the point reached, which for an impact is the
-/// impact point rather than wherever the step happened to land.
-///
-/// The whole step is raycast, not just its endpoint. At `launch_speed` a
-/// grenade crosses three voxels per step, so testing only where it landed let
-/// it fly through any wall thinner than that. Never allocates.
+/// entity. The whole step is raycast rather than sampled at its end, so an
+/// impact carves at the surface it struck however fast the projectile is
+/// travelling. Never allocates.
 pub fn step(self: *Projectile, pos: *Vec3, world: *v.World, dt: f32) bool {
     self.life -= dt;
     if (self.life <= 0) {

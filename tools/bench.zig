@@ -61,8 +61,8 @@ const Scene = struct {
     queries: u32 = 0,
     /// Where the query rays start, in world metres.
     query_origin: Vec3 = Vec3.zero,
-    /// What the fan of query rays is aimed at, in world metres. Pick geometry:
-    /// a fan into empty sky measures the broadphase and nothing else.
+    /// What the fan of query rays is aimed at, in world metres. Aim it at
+    /// geometry: a fan into empty sky measures the broadphase and nothing else.
     query_target: Vec3 = Vec3.zero,
 };
 
@@ -124,10 +124,9 @@ const scenes = [_]Scene{
 /// Fire `count` CPU raycasts from `origin`, fanned around the direction of
 /// `target`.
 ///
-/// The directions come from an integer lattice rather than an RNG, so the same
-/// build fires the same rays every frame and every run; see
-/// `physics/query.zig` on determinism. The results are discarded: what is being
-/// measured is the traversal, and the profiler counted it.
+/// The directions come from an integer lattice, so the same build fires the
+/// same rays every frame and every run. The results are discarded; the
+/// profiler is what records the cost.
 fn fireQueries(world: *v.World, origin: Vec3, target: Vec3, count: u32) void {
     const side: u32 = 16;
     const spread: f32 = 0.35;

@@ -75,9 +75,7 @@ pub const Kind = enum {
     /// `vel` and `omega` once per frame and nothing else writes its transform.
     ///
     /// Infinite mass, so it pushes dynamic bodies and is not pushed back. It
-    /// never sleeps, never settles, and `World.collapse` never relabels it: a
-    /// platform that came apart under its driver would be a surprise, not a
-    /// feature.
+    /// never sleeps, never settles, and `World.collapse` never relabels it.
     kinematic,
     /// Reports overlap and nothing else.
     ///
