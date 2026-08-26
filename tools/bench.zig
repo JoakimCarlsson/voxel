@@ -44,8 +44,10 @@ const Scene = struct {
     setup: *const fn (*v.World) anyerror!void,
     cam: v.view.Camera,
     /// Frames simulated before measurement begins, so start-up transients such
-    /// as the first collapse or bodies still falling do not colour the
-    /// steady-state figures.
+    /// as the first collapse, bodies still falling, or the debris phase merging
+    /// and settling them do not colour the steady-state figures.
+    ///
+    /// Run with more `--frames` than this hides to measure the transient itself.
     warmup: usize = 0,
 };
 
@@ -94,10 +96,10 @@ const scenes = [_]Scene{
     },
     .{
         .name = "pile",
-        .stresses = "debris resting on debris: broadphase, contact count, sleeping",
+        .stresses = "debris resting on debris: broadphase, ray tests, the settled steady state",
         .setup = setupPile,
         .cam = .{ .pos = Vec3.init(6, 4, 9), .yaw = -0.35, .pitch = -0.35 },
-        .warmup = 120,
+        .warmup = 480,
     },
 };
 

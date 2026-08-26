@@ -145,20 +145,34 @@ fn effectiveMass(a: *const Body, b: ?*const Body, ra: Vec3, rb: Vec3, dir: Vec3)
     return if (k > 0) 1.0 / k else 0;
 }
 
-/// Radius of the sphere `physics/contacts.zig` treats each surface voxel as.
-const contact_radius: f32 = config.voxel_size * 0.5;
-
-/// Lever arm from a body's centre of mass to the surface a contact acts on.
+/// Tilt at which a voxel's contact patch has narrowed to one corner, as the sine
+/// of the angle between the contact normal and the voxel's nearest face.
 ///
-///   center_arm: world-space arm to the contact voxel's centre
+/// Larger keeps a resting body steadier and makes it slower to tip; smaller
+/// approaches a step, which does not settle at all.
+const tip_tolerance: f32 = 0.25;
+
+/// Lever arm from a body's centre of mass to the point a contact acts on.
+///
+///   body:       the body whose voxel produced the contact
+///   center_arm: world-space arm to that voxel's centre
 ///   n:          contact normal
 ///
-/// The offset follows the normal, not the body: a voxel resting on a plane
-/// touches it directly below its centre however the body is turned. An offset
-/// that rotates with the body instead swings beneath a spinning fragment, and
-/// the normal constraint drives the swing.
-fn surfaceArm(center_arm: Vec3, n: Vec3) Vec3 {
-    return center_arm.sub(n.scale(contact_radius));
+/// The offset is the contact patch's centre of pressure on the voxel's box: the
+/// face centre while the box lies square against the surface, migrating towards
+/// the corner as it tilts and reaching it at `tip_tolerance`. Re-derived from
+/// `body`'s current rotation every substep.
+///
+/// Clamped rather than stepped; see `docs/physics.md`.
+fn surfaceArm(body: *const Body, center_arm: Vec3, n: Vec3) Vec3 {
+    const down = body.dirToLocal(n.neg());
+    const half = config.voxel_size * 0.5;
+    const offset = Vec3.init(
+        half * std.math.clamp(down.x / tip_tolerance, -1, 1),
+        half * std.math.clamp(down.y / tip_tolerance, -1, 1),
+        half * std.math.clamp(down.z / tip_tolerance, -1, 1),
+    );
+    return center_arm.add(body.rot.rotate(offset));
 }
 
 /// Reciprocal of the pair's angular mass about `axis`, in 1/(kg m^2). Zero when
@@ -219,7 +233,7 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List, order: []const u32
         if (!b_ids[i].isNone() and b == null) continue;
 
         const n = normals[i];
-        const arm_a = surfaceArm(a.rot.rotate(anchor_as[i]), n);
+        const arm_a = surfaceArm(a, a.rot.rotate(anchor_as[i]), n);
         const basis = tangentBasis(n);
 
         const p = n.scale(normal_impulses[i])
@@ -233,7 +247,7 @@ fn warmStartContacts(bodies: *Body.Map, list: *contacts.List, order: []const u32
         a.applyImpulse(p, a.pos.add(arm_a));
         a.applyAngularImpulse(l);
         if (b) |bb| {
-            const arm_b = surfaceArm(bb.rot.rotate(anchor_bs[i]), n);
+            const arm_b = surfaceArm(a, bb.rot.rotate(anchor_bs[i]), n);
             bb.applyImpulse(p.neg(), bb.pos.add(arm_b));
             bb.applyAngularImpulse(l.neg());
         }
@@ -297,8 +311,8 @@ fn solveContacts(
         const s = base_seps[i] + pa.sub(pb).dot(n);
         if (s < -stats.max_penetration) stats.max_penetration = -s;
 
-        const arm_a = surfaceArm(ra, n);
-        const arm_b = if (b == null) rb else surfaceArm(rb, n);
+        const arm_a = surfaceArm(a, ra, n);
+        const arm_b = if (b == null) rb else surfaceArm(a, rb, n);
         const point_a = a.pos.add(arm_a);
         const point_b = if (b) |bb| bb.pos.add(arm_b) else pb;
 
@@ -406,8 +420,8 @@ fn applyRestitution(bodies: *Body.Map, list: *contacts.List, order: []const u32)
         const n = normals[i];
         const ra = a.rot.rotate(anchor_as[i]);
         const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
-        const arm_a = surfaceArm(ra, n);
-        const arm_b = if (b == null) rb else surfaceArm(rb, n);
+        const arm_a = surfaceArm(a, ra, n);
+        const arm_b = if (b == null) rb else surfaceArm(a, rb, n);
         const point_a = a.pos.add(arm_a);
         const point_b = if (b) |bb| bb.pos.add(arm_b) else rb;
 
@@ -614,6 +628,56 @@ const Sim = struct {
         return last;
     }
 };
+
+/// Deepest point of `id`'s voxels below the ground plane, in metres. Zero when
+/// nothing crosses it.
+///
+/// Measured from the eight corners of each surface voxel's cube, so the answer
+/// does not depend on the collision model under test.
+fn sunkBelowGround(sim: *Sim, id: Body.Id) f32 {
+    const body = sim.bodies.get(id).?;
+    const h = config.voxel_size * 0.5;
+    var worst: f32 = 0;
+    for (body.surface.items) |v| {
+        const c = Body.voxelCenter(v);
+        for (0..8) |i| {
+            const corner = Vec3.init(
+                if (i & 1 != 0) c.x + h else c.x - h,
+                if (i & 2 != 0) c.y + h else c.y - h,
+                if (i & 4 != 0) c.z + h else c.z - h,
+            );
+            worst = @min(worst, body.localToWorld(corner).y);
+        }
+    }
+    return -worst;
+}
+
+/// How squarely `id` sits against the ground: 1 when one of its own axes points
+/// straight up, falling off as it leans.
+fn faceAlignment(sim: *Sim, id: Body.Id) f32 {
+    const body = sim.bodies.get(id).?;
+    const up = body.dirToLocal(Vec3.init(0, 1, 0));
+    return @max(@abs(up.x), @max(@abs(up.y), @abs(up.z)));
+}
+
+test "a voxel dropped corner-down settles on a face, not on its corner" {
+    const starts = [_]f32{ 0.2, 0.4, 0.6, std.math.pi / 4.0, 1.0, 1.1, 1.3, 1.5 };
+    for (starts) |angle| {
+        var sim = Sim{ .gpa = testing.allocator };
+        defer sim.deinit();
+
+        const id = try sim.addBox(.dynamic, IVec3.zero, IVec3.zero);
+        const body = sim.bodies.get(id).?;
+        body.rot = math.Quat.fromAxisAngle(Vec3.init(1, 0, 1), angle);
+        body.pos.y = 0.5;
+
+        _ = try sim.run(400);
+
+        try testing.expect(sim.bodies.get(id).?.asleep);
+        try testing.expect(sunkBelowGround(&sim, id) < 0.002);
+        try testing.expect(faceAlignment(&sim, id) > 0.96);
+    }
+}
 
 test "a single voxel dropped spinning comes to rest and sleeps" {
     var sim = Sim{ .gpa = testing.allocator };

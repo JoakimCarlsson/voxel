@@ -109,7 +109,7 @@ pub const Frame = struct {
     /// Held-key and mouse queries: `win.isDown(Key.w)`, `win.mouseDelta()`.
     win: *Window,
     /// Where the centre pixel's ray hit, or null. One frame behind the world
-    /// being built -- see AGENTS.md invariant 10.
+    /// being built -- see AGENTS.md invariant 13.
     pick: ?view.Pick,
     /// True while the pointer is over an overlay widget. Ignore look and click
     /// input when set, or dragging a checkbox also swings the camera.

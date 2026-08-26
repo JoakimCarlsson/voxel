@@ -71,6 +71,8 @@ pub const Zone = enum {
     islands,
     solve,
     sleep,
+    /// Merging sleeping rubble and settling it back to static geometry.
+    debris,
 
     // Output.
     render,
@@ -127,6 +129,10 @@ pub const Counter = enum {
     splits,
     fragments,
     dust_voxels,
+    /// Dynamic bodies converted back to static geometry by the debris phase.
+    bodies_settled,
+    /// Bodies absorbed into a neighbour by the debris phase and destroyed.
+    bodies_merged,
 
     pub const count = @typeInfo(Counter).@"enum".fields.len;
 };

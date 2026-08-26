@@ -101,13 +101,21 @@ timings is noise and a diff that shows a counter is a real change.
 | `ns_per_ray` | read this when steps/ray is low: cost is per-ray setup |
 | `ns_per_dda_step` | high: per-step work is wrong, not the step count |
 | `chunk_lookups_per_dda_step` | 1.0 means a hash lookup every step |
-| `grid_rows_scanned_per_ray` | must be 0; it is a CPU counter, and `Scene.update` is now the only thing that could trip it |
+| `grid_rows_scanned_per_ray` | a CPU counter, so a non-zero value is `Body.refresh` rebuilding a bounds cache; climbing with ray count is what would mean a full-grid scan per ray |
 | `aabb_tests_per_ray` | equals body count; wants a spatial index |
 | `contacts_per_frame` | solver cost scales with this times substeps |
 | `warm_start_hit_rate` | low on a settled scene: contact set flickering, bodies will not sleep |
 | `largest_island_fraction` | near 1: one heap of coupled bodies, so threading the solve cannot help |
 | `contacts_per_island` | average solver task size; a handful means task overhead dominates |
+| `us_per_contact` | narrowphase + solve divided by contacts |
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
+
+Two counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
+the debris phase returned to static geometry, `bodies_merged` counts bodies it
+absorbed into a neighbour and destroyed; both are cumulative over the window.
+What they move is `bodies_dynamic` and `awake_fraction`, which already have
+interpretations, so a settled-per-frame ratio would say nothing the raw counts do
+not.
 
 The report also prints the measured timer rate and the window's wall-clock
 duration beside the zone total, so a wrong tick rate is visible instead of
@@ -126,7 +134,7 @@ of one binary is noise; between builds it is real.
 | `room_close` | camera against a wall: every pixel hits geometry and shadows |
 | `room_inside` | camera inside the house: grazing rays through hollow space |
 | `garden` | the whole demo scene: the tree's canopy, and a second body to clip |
-| `pile` | 72 blocks resting on each other: broadphase, contacts, sleeping |
+| `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state |
 
 **Camera position matters enormously**, which is why there are three views of the
 same house. A benchmark camera far from the geometry will not reproduce what a
@@ -155,18 +163,46 @@ resolutions, because what dominates it is the solver, which does not care how
 many pixels there are. Rendering stopped being the bottleneck in every scene at
 once.
 
+## The debris lifecycle
+
+`World`'s debris phase settles sleeping fragments back into static geometry and
+merges small adjacent rubble; `docs/architecture.md` describes the rules. What it
+does to the numbers, measured on an RTX 4070 Ti at 1920x1080 over 180 frames:
+
+| Scene | `bodies_dynamic`/frame | `aabb_tests_per_ray` | `frame_ms` |
+|---|---|---|---|
+| `pile`, before | 72 | 72.9 | 2.727 |
+| `pile`, after | 0 | 67.0 | 2.503 |
+
+Every one of `pile`'s 72 loose blocks ends up static, and six of them are
+absorbed into a neighbour first, so the scene renders 67 bodies instead of 73.
+`room`, `room_close`, `room_inside` and `tower` have no loose debris and their
+counters are unchanged, byte for byte.
+
+`pile`'s warm-up is 480 frames rather than 120, because that is how long the heap
+now takes to reach its steady state. The settling itself is a real cost while it
+runs: `garden`, which measures from frame zero, spends more time in the solve
+during the window than it did before (0.55 ms/frame -> 0.81 ms/frame) and ends
+with no dynamic bodies left at all. Run any scene with more `--frames` than its
+warm-up hides to watch the transient rather than the steady state.
+
 ## Open bottlenecks
 
 In priority order, which the move to Vulkan reordered:
 
-1. **Sleeping.** `awake_fraction` on `pile` and `room_cut`. Now the largest cost
-   in the heaviest scene. See `docs/physics.md`.
+1. **The settling transient.** Converting a heap costs more solve time while it
+   runs than leaving it asleep does, because settling one body wakes the sleepers
+   above it to re-earn their support verdict. Visible on `garden`. The permanent
+   saving is much larger than the transient, but the transient is the remaining
+   cost with a known shape.
 2. **The solve inside one island.** Contact generation is threaded and the solve
-   is threaded across islands, but `pile` reports `largest_island_fraction`
-   0.998 -- a settled heap is one island -- so 92% of that frame is still one
-   thread. Graph colouring is the known answer and changes solver results.
-3. **`pile`: `aabb_tests_per_ray` = 73.** Every ray tests every body; rays want
-   a spatial index. Demoted, not fixed.
+   is threaded across islands, but a settled heap is one island, so that part of
+   the frame is one thread. Graph colouring is the known answer and changes
+   solver results; the debris phase reduces the same cost without changing any
+   result, so measure after it rather than before.
+3. **`pile`: `aabb_tests_per_ray` = 67.** Every ray tests every body; rays want
+   a spatial index. Merging rubble lowers the body count but does not change the
+   linear scan. Demoted, not fixed.
 4. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall.
    Demoted for the same reason.
 

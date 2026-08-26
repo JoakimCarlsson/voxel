@@ -13,8 +13,22 @@ Collision is voxel against voxel. There is no convex hull, no GJK, no EPA and no
 shape conversion, so a body created this frame collides immediately — which is
 the whole point for a destruction engine.
 
-The approximation: each **surface voxel** of a moving body is a sphere of radius
-`voxel_size / 2` at its centre, tested against the other body's occupancy grid.
+Each **surface voxel** of a moving body is an oriented box one voxel across,
+tested against the other body's occupancy grid. Its centre is probed against the
+grid; `contacts.voxelExtent` supplies how far the box reaches from that centre
+towards the surface it found, and the separation is the difference.
+
+The extent is the box support function: `half * (|x| + |y| + |z|)` of the
+contact normal rotated into the body's frame. Half a voxel along any of the
+body's own axes, `sqrt(2)` times that edge-on, `sqrt(3)` times that corner-on.
+It depends only on the rotation, so one value covers a whole body against a
+plane, and three cover a whole pair.
+
+**This is not a detail.** A model that used a fixed radius — which this one did —
+lets a turned voxel push its corner `half * (sqrt(3) - 1)`, about a third of a
+voxel, through a surface before it generates any contact at all. Bodies come to
+rest visibly buried, and once they sleep nothing ever pushes them out again,
+because contacts are only generated for awake dynamic bodies.
 
 `contacts.probe` returns the signed distance and push direction for one point:
 
@@ -23,7 +37,58 @@ The approximation: each **surface voxel** of a moving body is a sphere of radius
   pushed out along the surface rather than sideways through it. A point inside a
   fully enclosed voxel returns null, because there is no direction to push it.
 - Point in empty space next to a solid voxel: measure the gap, giving positive
-  separation.
+  distance.
+
+The normal it returns is always one of the *other* body's face normals, so the
+push direction is the surface being rested on rather than a direction derived
+from both shapes. That is what makes this cheaper than SAT between two boxes,
+and it is the physically right normal for a voxel lying on a surface.
+
+Both the normal and the extent are frozen for the frame, as the separation is.
+The solver re-derives separation from the anchors each substep but keeps the
+frame's normal and extent; next frame's `generate` refreshes all three.
+
+## Where a contact acts, and why small debris lies flat
+
+`solver.surfaceArm` puts the contact point at the voxel box's **centre of
+pressure**: the face centre while the box lies square against the surface,
+migrating towards the corner as it tilts and arriving there at `tip_tolerance`.
+
+A body many voxels across would tip without this, because its contact *manifold*
+comes from the spread of its own voxels — a slab resting at an angle makes a
+contact per voxel along its low edge. A body **one voxel across** has no spread:
+one contact, and if it sits directly under the centre of mass the normal force
+makes no torque at all, so the voxel balances on a corner for ever. `World`'s
+debris phase then settles it and the pose becomes permanent scenery, which is
+what shot-up foliage used to leave behind.
+
+Two things had to change together, and neither works alone. Measure it with the
+alignment between the body's own axes and the world's -- 1 is square on a face,
+0.71 is balanced on an edge, 0.58 on a corner. A voxel dropped at each starting
+tilt, worst alignment over starts from 11 to 86 degrees:
+
+| | worst alignment |
+|---|---|
+| contact under the voxel's centre, `angular_friction_radius` half a voxel | 0.58 |
+| centre of pressure, friction half a voxel | 0.58 |
+| centre of pressure, friction a tenth of a voxel | 0.61 |
+| centre of pressure at `tip_tolerance` 0.25, friction a twentieth of a voxel | **1.00** |
+
+The friction lever matters because at half a voxel the Coulomb limit on rotation
+is several times the tipping torque one voxel can generate: the offset exists,
+and friction cancels it.
+
+Beware measuring this as the angle of the body's up axis from vertical. That
+reads 89 degrees for a cube lying on a side face and also for one balanced on an
+edge with its up axis horizontal, so it scores the second as a success.
+
+The offset is clamped rather than stepped for a reason worth recording so it is
+not tried twice. Moving the contact to the box's true support *vertex* looks
+right and is unstable: all four bottom corners of a square-on box are
+equidistant from the plane, so the vertex jumps half a voxel sideways on an
+infinitesimal tilt, and the jump injects energy every substep. Measured that
+way, a rolling voxel held `omega` 0.5678 unchanged after 2400 frames and a
+tumbling one 1.39 rad/s after 40 seconds -- perpetual motion, not settling.
 
 ## Speculative contacts
 

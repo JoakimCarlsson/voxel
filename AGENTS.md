@@ -69,8 +69,11 @@ wrong. None of them is recoverable by inspecting the code.
    the transform. See `docs/architecture.md`.
 
 7. **Keep the frame's phases ordered and separate.** `World.step` runs collapse,
-   refresh, contacts, islands, solve, capture. Interleaving them costs
-   determinism, which is what makes a misbehaving collapse debuggable.
+   refresh, contacts, islands, solve, capture, debris. Interleaving them costs
+   determinism, which is what makes a misbehaving collapse debuggable. Debris is
+   last because it reads what the solve decided and then destroys and converts
+   bodies; collapse at the top of the next frame is the first thing to see the
+   result.
 
 8. **A phase that fans out must partition its output and merge it in a fixed
    order.** Contact generation and the solve run on worker tasks when
@@ -127,6 +130,14 @@ wrong. None of them is recoverable by inspecting the code.
     accumulator: the solver is stable only at `config.dt`, and the catch-up
     policy in `runtime.zig` is what keeps that true at any frame rate.
 
+17. **A body the debris phase settled must not be promoted back to dynamic.**
+    `World.collapse` promotes any static body holding one unanchored component,
+    and `Body.anchor_below` anchors nothing by default, so a settled body would
+    be promoted straight back on the next relabel and the conversion would look
+    like a no-op. `Body.settled` is what stops it, and `Body.wake` is what clears
+    it again. Code that turns a body static outside the debris phase has to
+    decide which side of this it is on.
+
 ## Finding your way around
 
 There are two modules, and two indexes. `engine/src/root.zig` indexes the engine
@@ -182,8 +193,8 @@ packing against the layout the shader indexes, `Layer` premultiplication,
 `vk`'s struct sizes against the specification, and the counter slots against
 the constants in the shader. The traversal itself is checked by its counters:
 `room_inside` must report `dda_steps_per_ray` 19.7 and `pile` must report
-`aabb_tests_per_ray` 73. The `pile` figure is inherited from the CPU renderer
-this replaced; the `room_inside` one was 17.4 until the demo scene became a
+`aabb_tests_per_ray` 67. The `pile` figure was 73, inherited from the CPU
+renderer this replaced, until the debris phase started merging its rubble; the `room_inside` one was 17.4 until the demo scene became a
 house with a roof and interior, which is more geometry for a grazing ray to
 cross.
 
