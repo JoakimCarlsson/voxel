@@ -91,6 +91,14 @@ pub const sleep_time: f32 = 0.5;
 /// conversion.
 pub const settle_time: f32 = 1.0;
 
+/// Voxels one `voxel/stress.zig` pass may fail in a single step.
+///
+/// The whole of the progressive behaviour is this number: failing every
+/// over-limit voxel at once makes a structure vanish, and failing a few per step
+/// lets the load redistribute so the next step picks a different set. Higher
+/// crumbles faster; lower spreads the same collapse over more frames.
+pub const stress_failures_per_step: usize = 8;
+
 /// Merge groups `World`'s debris phase resolves in one frame.
 ///
 /// Groups beyond it are left for the next frame and counted in
@@ -144,6 +152,11 @@ pub const budget = struct {
     /// `render/DebugDraw.zig`. Zero when debug drawing is compiled out, which
     /// is a build option rather than a constant here.
     pub const debug_lines: usize = 16384;
+
+    /// Solid voxels `World` reserves stress-solve scratch for. A dirty body
+    /// with more than this is left unstressed and counted in
+    /// `World.Stats.stress_bodies_skipped`; see `voxel/stress.zig`.
+    pub const stress_voxels: usize = 1 << 18;
 
     /// Chunks preallocated in the shared pool. The pool still grows on demand;
     /// this only avoids the first allocations.

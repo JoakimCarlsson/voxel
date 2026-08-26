@@ -62,6 +62,8 @@ pub const Zone = enum {
 
     // World phases, in the order `World.step` runs them.
     collapse,
+    /// The load solve at the top of the collapse phase; see `voxel/stress.zig`.
+    stress,
     label,
     refresh,
     mass,
@@ -188,6 +190,18 @@ pub const Counter = enum {
 
     // Destruction.
     carved_voxels,
+    /// Bodies the stress pass solved. A dirty body with no anchored voxel is
+    /// not one of them; see `voxel/stress.zig`.
+    stress_bodies,
+    /// Dirty bodies the stress pass left alone for holding more solid voxels
+    /// than `config.budget.stress_voxels`. Not an error; see AGENTS.md
+    /// invariant 4.
+    stress_bodies_skipped,
+    /// Voxels the stress pass walked, summed over the bodies it solved.
+    stress_voxels_examined,
+    /// Voxels the stress pass removed for carrying more than their material's
+    /// strength.
+    stress_failures,
     labeled_voxels,
     components,
     splits,

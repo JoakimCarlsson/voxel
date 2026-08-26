@@ -267,6 +267,21 @@ pub fn derivedOf(
         });
     }
 
+    if (getOf(a, .stress_bodies) > 0) {
+        try out.append(gpa, .{
+            .name = "stress_voxels_per_body",
+            .value = ratio(getOf(a, .stress_voxels_examined), getOf(a, .stress_bodies)),
+            .unit = "voxels",
+            .hint = "voxels the load solve walked per body it solved; this is what the stress zone costs, and it is the whole body rather than the part that was hit",
+        });
+        try out.append(gpa, .{
+            .name = "stress_failures_per_body",
+            .value = ratio(getOf(a, .stress_failures), getOf(a, .stress_bodies)),
+            .unit = "voxels",
+            .hint = "at most config.stress_failures_per_step; pinned at it means a structure is still shedding and has not reached a steady state, and 0 across a whole window means nothing in the scene is loaded past its strength",
+        });
+    }
+
     if (getOf(a, .bodies) > 0) {
         try out.append(gpa, .{
             .name = "awake_fraction",

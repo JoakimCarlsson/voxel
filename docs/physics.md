@@ -407,6 +407,63 @@ than sampling the endpoint, which is what stops a grenade at `launch_speed` --
 three voxels per step -- from flying through a one-voxel wall. That case used to
 tunnel and now does not.
 
+## The stress model, and calibrating strength against it
+
+`voxel/stress.zig` runs at the top of the collapse phase and decides which
+voxels are carrying more than their material can. `docs/architecture.md`
+describes the pass and where it sits in the frame; the module header states the
+contract. What follows is what the model *cannot* say, and what that means for
+the numbers it is checked against.
+
+**It is a load path, not a stiffness solve.** Load flows only downhill in graph
+distance to the nearest anchor, so two voxels equidistant from an anchor never
+load each other. A wall is a stack of independent vertical fibres, each carrying
+what stands directly on it. A ceiling divides into catchment basins, one per
+support, which is a tributary-area split and roughly right. A doorway is where
+it stops being right: the two jambs carry everything above the opening, with
+nothing spreading into the wall beside them.
+
+**There is no bending moment.** A cantilever fails where its load arrives at the
+anchor, not at the beam root where a real moment peaks. Adding moments needs a
+second quantity per voxel and a direction, which is a different model; this one
+was chosen because it is one breadth-first search plus one linear walk and has
+no convergence question.
+
+**The strength table is calibrated against those artefacts, not against
+physics.** `material.physical.strength` counts voxel-weights of the material's
+own density, so equal numbers are not equal absolute strength: plaster at 400
+carries 400 x 0.8 kg where brick at 1000 carries 1000 x 1.9 kg. The demo house
+is the calibration point. Its worst load paths, measured with the front wall
+severed, are brick 415, wood 264, plaster 181 and glass 110 voxel-weights, all
+of them concentrated in a jamb or a fibre by the artefacts above. Every value in
+the table was multiplied by 4 to clear those with roughly a factor of two in
+hand, which leaves an intact structure standing and a shot one shedding.
+
+Plaster moved further, from 20 to 400. Twenty was authored before anything read
+`strength` and means a plaster wall cannot stand two metres of itself, let alone
+carry the floor the demo house hangs on its partition. Every other value keeps
+its place in the ordering.
+
+Concrete at 1600 stands about 1600 voxels -- 160 m -- of unbraced column at
+`config.voxel_size`, which is not where this model bites. What it bites on is
+concentration: a hole shot in the base of a wall reroutes that wall's load
+through the voxels beside the hole, and those are what fail. The `cantilever`
+and `overload` bench scenes are the two shapes of that.
+
+**Failure is progressive, not instantaneous.** `config.stress_failures_per_step`
+is 8. Failing every over-limit voxel in one pass makes a structure vanish rather
+than sag; failing 8 lets the survivors pick up what the dead were carrying and
+lets the next frame choose a different set. On `cantilever` that is four passes
+that erode the column base fibre by fibre before the beam finally separates. A
+smaller number spreads the same collapse over more frames and costs one whole
+solve per frame to do it.
+
+**Nothing restresses on its own.** A body is solved only when it is in the
+collapse snapshot, which needs `Body.dirty` or `Body.overloaded`. A structure
+that is overloaded but untouched never fails. Restressing every body every frame
+is O(all solid voxels) per frame and would dominate the profile; continuous
+settling is a separate change with its own measurement.
+
 ## Known problems
 
 - `garden` is the scene the solve still dominates: 41.9 contacts/frame, 0.24 ms

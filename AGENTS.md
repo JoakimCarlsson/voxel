@@ -207,6 +207,22 @@ wrong. None of them is recoverable by inspecting the code.
     guard instead would keep the arguments alive and cost frame time in a build
     that asked for none.
 
+26. **`Body.dirty` cannot carry anything to the next frame; `Body.overloaded`
+    is what does.** The collapse phase's load solve runs on the bodies the
+    frame's dirty snapshot named, and `refresh` clears `dirty` later in the same
+    frame -- so a body that shed voxels under load would never be looked at
+    again, and a structure would fail once and stop. `Body.overloaded` is set
+    when a solve took voxels off a body and cleared by the first solve that
+    finds none, and the snapshot takes a body with either flag. Any other
+    "look at this body again next frame" signal needs the same treatment; the
+    dirty flag will eat it.
+
+27. **Only a `.static` body is stressed.** `Body.anchor_below` is what the load
+    solve treats as support, and a dynamic body is held by contacts, which the
+    solve cannot see. A promoted body keeps the `anchor_below` it had as static
+    geometry, so stressing dynamic bodies would load a body in free fall from an
+    anchor it no longer has. See `World.collapse` and `voxel/stress.zig`.
+
 ## Finding your way around
 
 There are two modules, and two indexes. `engine/src/root.zig` indexes the engine

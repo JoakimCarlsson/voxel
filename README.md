@@ -103,7 +103,8 @@ engine/                package "voxel", builds and tests on its own
     core/math.zig        Vec3, IVec3, Quat, Mat3
     core/handle.zig      generational handles and slot map
     core/profile.zig     zones, counters, derived ratios
-    voxel/               Chunk, Grid, Body, material, edit, connectivity
+    voxel/               Chunk, Grid, Body, material, edit, connectivity,
+                         stress (the load solve behind progressive failure)
     physics/             contacts (voxel vs voxel), solver (TGS Soft)
     render/renderer.zig  the renderer seam: what is above the line and below
     render/vk.zig        hand-written Vulkan declarations, loaded at run time
@@ -176,6 +177,12 @@ the path that ships.
   and a relax pass.
 - The frame is a sequence of **phases with barriers**, which is the seam
   parallelism goes in at.
+- Structures fail by **load**, not only by disconnection. A pass at the top of
+  the collapse phase propagates each voxel's weight down to whatever anchors the
+  body, compares it against the material's strength, and fails the worst few per
+  frame -- so shooting out the bottom of a wall makes what is above it shed from
+  its most loaded voxels over several frames instead of hanging until the last
+  connecting voxel is gone.
 - Debris has a **lifecycle**, not just a birth: small adjacent rubble merges
   into one body, and a fragment that has slept long enough on static ground
   becomes static geometry again — leaving the solver entirely, until something

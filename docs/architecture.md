@@ -188,9 +188,11 @@ is skipped rather than following a dangling pointer.
 1. **Kinematic.** Advance every `.kinematic` body from its own `vel` and
    `omega`. First, so every later phase sees this frame's pose. See
    `docs/physics.md` on body kinds.
-2. **Collapse.** Snapshot the dirty bodies, then relabel each one. Components
-   still touching an anchor stay; others become new dynamic bodies, are deleted
-   as dust below their material's `fracture.min_fragment_voxels`, or are refused
+2. **Collapse.** Snapshot the dirty bodies, then solve each one's load and
+   relabel it. The load solve fails the most overloaded voxels and removes them;
+   the labelling that follows sees the holes like any other. Components still
+   touching an anchor stay; others become new dynamic bodies, are deleted as
+   dust below their material's `fracture.min_fragment_voxels`, or are refused
    for budget. The snapshot is taken first so a fragment born this frame is not
    relabelled until the next.
 3. **Refresh.** Rebuild derived data for dirty bodies.
@@ -262,6 +264,38 @@ Anchoring is `Body.anchor_below`: voxels at or below that local height hold the
 body up. It defaults to "anchors nothing", so an unpinned body falls as soon as
 it is relabelled.
 
+## The stress model
+
+Before it labels anything, collapse runs `voxel/stress.zig` over the body. That
+is the step that makes a structure fail by *load* rather than only by
+disconnection: shoot out the bottom of a wall on this engine and the remainder
+starts shedding its most loaded voxels instead of hanging by whatever still
+touches the ground.
+
+Every solid voxel starts carrying one voxel-weight of its own material -- the
+unit `material.physical.strength` is already stated in, so nothing converts.
+Voxels at or below `Body.anchor_below` are sinks. Each voxel's 6-connected graph
+distance to the nearest anchor comes from one breadth-first search; the voxels
+are then walked in *descending* distance, each pushing its accumulated load onto
+its strictly nearer neighbours, split evenly. Descending distance makes the flow
+acyclic, so one pass is exact: no relaxation, no convergence question, and a
+deterministic answer with no tie-breaking. Both halves are O(solid voxels),
+the same order as the `connectivity.label` already running in this phase.
+
+A voxel over its material's strength has failed. At most
+`config.stress_failures_per_step` of them go per pass, worst first, which is
+where the progressive behaviour comes from: the survivors pick up what the dead
+were carrying, and the next frame fails a different set. `docs/physics.md` has
+the model, its limits, and how the strength table is calibrated against it.
+
+Only a `.static` body is stressed, because `anchor_below` is what this model
+treats as support and a dynamic body is held by contacts instead.
+
+Two flags carry the pass across frames. `Body.dirty` is what puts a body into
+the collapse snapshot at all, and `refresh` clears it later in the same frame --
+so a body that shed voxels would never be looked at again. `Body.overloaded` is
+what survives that: the snapshot takes a body with either flag set.
+
 ## Debris
 
 Collapse decides what comes apart. The debris phase decides what happens to the
@@ -323,9 +357,16 @@ errors. `World.step` still returns an error union because collapse allocates.
 
 ## What is not here
 
-- No stress model. Structures stand until disconnected, rather than sagging
-  first. This is the intended differentiator and has no reference
-  implementation to copy.
+- No deformation. "Sag" here is progressive failure -- the weakest voxels go
+  first and the load redistributes -- not bending. Bodies are rigid and voxels
+  sit on a lattice; a grid that deforms is a different engine.
+- No bending moment and no lateral load spreading in the stress model. Load
+  takes the shortest path to an anchor, so voxels the same distance from one
+  never load each other. It is a load path, not a stiffness solve.
+- No spontaneous settling. A body is only restressed when something marked it
+  dirty or the last pass took voxels off it, so a structure that is overloaded
+  but untouched will never fail on its own. Restressing every body every frame
+  is O(all solid voxels) per frame and would dominate the profile.
 - No exact merge. Rubble merging resamples through the target's lattice and is
   a voxel-scale approximation; a merge that preserved both inputs exactly would
   need a body to hold more than one lattice.

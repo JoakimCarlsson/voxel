@@ -142,6 +142,14 @@ anchor_below: i32 = std.math.minInt(i32),
 /// Set when voxels have changed and the derived data has not been rebuilt.
 /// Cleared by `refresh`. Any code that edits this body's voxels must set it.
 dirty: bool = true,
+
+/// Set when the collapse phase's load solve failed voxels of this body, and
+/// cleared by the first solve that finds none.
+///
+/// `refresh` clears `dirty` in the same frame the solve set it, so this is what
+/// carries "solve me again" to the next frame; `World.step` snapshots a body
+/// with either flag. See `voxel/stress.zig`.
+overloaded: bool = false,
 /// Solid voxels with at least one face exposed to air, in voxel coordinates.
 ///
 /// Interior voxels can neither be seen nor touched, so contact generation and

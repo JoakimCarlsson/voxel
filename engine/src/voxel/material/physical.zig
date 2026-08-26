@@ -11,8 +11,11 @@ pub const Physical = struct {
     density: f32 = 0,
 
     /// Load a voxel can carry before failing, in units of the weight of one
-    /// voxel of the same material. Dimensionless and >= 0, and unused until the
-    /// stress model exists.
+    /// voxel of the same material. Dimensionless and >= 0.
+    ///
+    /// Read by `voxel/stress.zig`, which fails a voxel carrying more than this.
+    /// Zero means the material opts out and never fails under load, so the
+    /// default leaves a new row alone.
     strength: f32 = 0,
 };
 

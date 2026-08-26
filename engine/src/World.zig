@@ -9,7 +9,8 @@
 //! `step` runs these phases in sequence:
 //!
 //!   1. kinematic  advance code-driven bodies from their own velocities
-//!   2. collapse   relabel every dirty body, split off unsupported components
+//!   2. collapse   fail every dirty body's overloaded voxels, relabel it, and
+//!                  split off unsupported components
 //!   3. refresh    rebuild derived data for dirty bodies
 //!   4. index      rebuild the BVH over body boxes
 //!   5. contacts   broadphase and narrowphase
@@ -86,6 +87,7 @@ const math = @import("core/math.zig");
 const profile = @import("core/profile.zig");
 const query = @import("physics/query.zig");
 const solver = @import("physics/solver.zig");
+const stress = @import("voxel/stress.zig");
 const Body = @import("voxel/Body.zig");
 const Bvh = @import("physics/Bvh.zig");
 const Chunk = @import("voxel/Chunk.zig");
@@ -129,6 +131,15 @@ pub const Stats = struct {
     warm_started: u32 = 0,
     /// Deepest penetration observed during the solve, in metres.
     max_penetration: f32 = 0,
+    /// Voxels the stress pass walked, summed over the bodies it solved.
+    stress_voxels_examined: u32 = 0,
+    /// Voxels the stress pass removed for carrying more than their material's
+    /// strength.
+    stress_failures: u32 = 0,
+    /// Dirty bodies the stress pass left alone for holding more solid voxels
+    /// than `config.budget.stress_voxels`. Not an error; see AGENTS.md
+    /// invariant 4.
+    stress_bodies_skipped: u32 = 0,
     /// Bodies that came apart, including a static body promoted to dynamic.
     splits: u32 = 0,
     /// New dynamic bodies created by collapse.
@@ -190,6 +201,11 @@ threads: ?Threads = null,
 /// Scratch list of dirty body handles, snapshotted at the start of the collapse
 /// phase. Reused every frame so the phase does not allocate.
 dirty: std.ArrayList(Body.Id) = .empty,
+
+/// Working storage for the collapse phase's load solve, reserved for
+/// `config.budget.stress_voxels` voxels. Reused every body and every frame so
+/// the solve does not allocate. See `voxel/stress.zig`.
+stress_scratch: stress.Scratch = .{},
 
 /// Per-slot support state, rebuilt from the contact list at the start of the
 /// debris phase. Reused every frame so the phase does not allocate.
@@ -254,6 +270,7 @@ pub fn init(gpa: std.mem.Allocator) !World {
     try w.contact_list.ensureTotalCapacity(gpa, config.budget.contacts);
     try w.manifolds.reserve(gpa);
     try w.dirty.ensureTotalCapacity(gpa, config.budget.bodies);
+    try w.stress_scratch.reserve(gpa, config.budget.stress_voxels);
     try w.support.ensureTotalCapacity(gpa, config.budget.bodies);
     try w.rubble.ensureTotalCapacity(gpa, config.budget.fragments);
     try w.resampled.ensureTotalCapacity(gpa, material.fracture.max_rubble_threshold);
@@ -302,6 +319,7 @@ pub fn deinit(self: *World) void {
     self.cache.deinit(self.gpa);
     self.island_set.deinit(self.gpa);
     self.dirty.deinit(self.gpa);
+    self.stress_scratch.deinit(self.gpa);
     self.support.deinit(self.gpa);
     self.rubble.deinit(self.gpa);
     self.resampled.deinit(self.gpa);
@@ -447,9 +465,20 @@ fn disturbOverlapping(self: *World, box: Body.Aabb, except: Body.Id) void {
 
 // -- collapse ----------------------------------------------------------------
 
-/// Relabel one body's components and split off those that are unsupported.
+/// Fail one body's overloaded voxels, then relabel its components and split off
+/// those that are unsupported.
 ///
-/// Outcomes, in order of precedence:
+/// The load solve runs first, on the grid as it stands, and removes at most
+/// `config.stress_failures_per_step` voxels; see `voxel/stress.zig`. The
+/// labelling below then sees those holes like any other, so a body that the
+/// solve broke through comes apart by the ordinary rules.
+///
+/// Only a `.static` body is stressed. `Body.anchor_below` is what the model
+/// treats as holding a body up, and a dynamic body is held by contacts instead,
+/// which the solve cannot see. A body promoted to dynamic here was still static
+/// when the solve ran, so the frame that drops it is the last one that loads it.
+///
+/// Outcomes of the labelling, in order of precedence:
 ///   - no components: the body is destroyed.
 ///   - one component, unanchored, static, not settled: promoted to dynamic in
 ///     place.
@@ -475,6 +504,15 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
     defer zone.end();
 
     const body = self.bodies.get(id) orelse return;
+
+    const stressed = if (body.kind == .static)
+        stress.solve(&self.stress_scratch, body)
+    else
+        stress.Result{};
+    body.overloaded = stressed.failed > 0;
+    stats.stress_voxels_examined += stressed.examined;
+    stats.stress_failures += stressed.failed;
+    if (stressed.skipped) stats.stress_bodies_skipped += 1;
 
     var labeling = try connectivity.label(
         self.gpa,
@@ -1146,7 +1184,7 @@ pub fn step(self: *World) !Stats {
         var it = self.bodies.iterator();
         while (it.next()) |e| {
             if (e.ptr.kind == .kinematic or e.ptr.kind == .sensor) continue;
-            if (e.ptr.dirty) try self.dirty.append(self.gpa, e.id);
+            if (e.ptr.dirty or e.ptr.overloaded) try self.dirty.append(self.gpa, e.id);
         }
     }
     for (self.dirty.items) |id| try self.collapse(id, &stats);

@@ -21,7 +21,8 @@
 //!   handle, profile         generational handles, instrumentation
 //!   Chunk, Grid, Body       voxel storage and rigid bodies
 //!   material, edit          material table and its property groups, voxel edits
-//!   connectivity            component labelling, used by collapse
+//!   connectivity, stress    component labelling and the load solve, both
+//!                           used by collapse
 //!   Bvh                     the spatial index over body boxes
 //!   contacts, solver        collision and the contact solver
 //!   query                   CPU raycast, sweep and overlap queries
@@ -66,6 +67,7 @@ pub const Grid = @import("voxel/Grid.zig");
 pub const Body = @import("voxel/Body.zig");
 pub const edit = @import("voxel/edit.zig");
 pub const connectivity = @import("voxel/connectivity.zig");
+pub const stress = @import("voxel/stress.zig");
 pub const Bvh = @import("physics/Bvh.zig");
 pub const contacts = @import("physics/contacts.zig");
 pub const query = @import("physics/query.zig");
@@ -118,6 +120,7 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = Body;
     _ = edit;
     _ = connectivity;
+    _ = stress;
     _ = Bvh;
     _ = contacts;
     _ = query;

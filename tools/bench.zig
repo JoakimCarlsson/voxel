@@ -110,6 +110,18 @@ const scenes = [_]Scene{
         .cam = .{ .pos = Vec3.init(3.2, 2.6, 6.0), .yaw = -0.15, .pitch = -0.30 },
     },
     .{
+        .name = "cantilever",
+        .stresses = "a beam longer than its material can carry: the load solve, and failure at the anchor rather than the free end",
+        .setup = setupCantilever,
+        .cam = .{ .pos = Vec3.init(6, 6, 14), .yaw = -0.25, .pitch = -0.20 },
+    },
+    .{
+        .name = "overload",
+        .stresses = "a column above its own crush height: the load solve failing at the base",
+        .setup = setupOverload,
+        .cam = .{ .pos = Vec3.init(6, 4, 10), .yaw = -0.35, .pitch = -0.15 },
+    },
+    .{
         .name = "pile",
         .stresses = "debris resting on debris: broadphase, ray tests, the settled steady state",
         .setup = setupPile,
@@ -238,6 +250,53 @@ fn setupPile(world: *v.World) !void {
             }
         }
     }
+}
+
+/// A wooden support column standing on a static concrete floor, with a beam
+/// running out of its top far enough that the load arriving at the column is
+/// past what wood carries.
+///
+/// The column and its beam are one body, anchored only at the column's foot, so
+/// the beam is held at one end. Left dirty, so the first step stresses it and
+/// every later step sees what the previous one shed. The floor catches what
+/// comes off, so the scene reaches a steady state instead of raining for ever.
+fn setupCantilever(world: *v.World) !void {
+    try stressFloor(world, IVec3.init(-20, 0, -20), IVec3.init(180, 1, 20));
+
+    const id = try world.addBody(.static);
+    const body = world.get(id).?;
+    body.anchor_below = 2;
+    _ = try v.edit.fillBox(world.gpa, body, IVec3.init(0, 2, 0), IVec3.init(3, 42, 3), v.material.wood);
+    _ = try v.edit.fillBox(world.gpa, body, IVec3.init(4, 39, 0), IVec3.init(160, 42, 3), v.material.wood);
+    try body.refresh(world.gpa);
+    body.dirty = true;
+}
+
+/// A single wooden column taller than wood's strength lets it stand, on the same
+/// floor `cantilever` uses.
+///
+/// Left dirty so the first step stresses it. Failure is at the base, which is
+/// the only place the whole column's weight arrives.
+fn setupOverload(world: *v.World) !void {
+    try stressFloor(world, IVec3.init(-20, 0, -20), IVec3.init(40, 1, 40));
+
+    const id = try world.addBody(.static);
+    const body = world.get(id).?;
+    body.anchor_below = 2;
+    _ = try v.edit.fillBox(world.gpa, body, IVec3.init(0, 2, 0), IVec3.init(3, 601, 3), v.material.wood);
+    try body.refresh(world.gpa);
+    body.dirty = true;
+}
+
+/// A static concrete slab from `lo` to `hi`, anchored through its whole depth
+/// and left clean, for the stress scenes to drop debris onto.
+fn stressFloor(world: *v.World, lo: IVec3, hi: IVec3) !void {
+    const id = try world.addBody(.static);
+    const body = world.get(id).?;
+    body.anchor_below = hi.y;
+    _ = try v.edit.fillBox(world.gpa, body, lo, hi, v.material.concrete);
+    try body.refresh(world.gpa);
+    body.dirty = false;
 }
 
 /// Two equal stacks dropped from the same height onto a static concrete floor,
