@@ -146,9 +146,9 @@ dirty: bool = true,
 /// Set when the collapse phase's load solve failed voxels of this body, and
 /// cleared by the first solve that finds none.
 ///
-/// `refresh` clears `dirty` in the same frame the solve set it, so this is what
-/// carries "solve me again" to the next frame; `World.step` snapshots a body
-/// with either flag. See `voxel/stress.zig`.
+/// `World.step` snapshots a body for collapse when either this or `dirty` is
+/// set. Unlike `dirty`, `refresh` does not clear it, so it survives to the next
+/// frame. See AGENTS.md invariant 26 and `voxel/stress.zig`.
 overloaded: bool = false,
 /// Solid voxels with at least one face exposed to air, in voxel coordinates.
 ///

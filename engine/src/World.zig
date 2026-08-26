@@ -473,10 +473,8 @@ fn disturbOverlapping(self: *World, box: Body.Aabb, except: Body.Id) void {
 /// labelling below then sees those holes like any other, so a body that the
 /// solve broke through comes apart by the ordinary rules.
 ///
-/// Only a `.static` body is stressed. `Body.anchor_below` is what the model
-/// treats as holding a body up, and a dynamic body is held by contacts instead,
-/// which the solve cannot see. A body promoted to dynamic here was still static
-/// when the solve ran, so the frame that drops it is the last one that loads it.
+/// Only a `.static` body is stressed, per AGENTS.md invariant 27. A body
+/// promoted to dynamic here was still static when the solve ran.
 ///
 /// Outcomes of the labelling, in order of precedence:
 ///   - no components: the body is destroyed.

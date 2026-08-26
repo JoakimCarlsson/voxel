@@ -93,10 +93,8 @@ pub const settle_time: f32 = 1.0;
 
 /// Voxels one `voxel/stress.zig` pass may fail in a single step.
 ///
-/// The whole of the progressive behaviour is this number: failing every
-/// over-limit voxel at once makes a structure vanish, and failing a few per step
-/// lets the load redistribute so the next step picks a different set. Higher
-/// crumbles faster; lower spreads the same collapse over more frames.
+/// Higher crumbles a structure faster; lower spreads the same collapse over more
+/// frames, at one whole load solve per frame.
 pub const stress_failures_per_step: usize = 8;
 
 /// Merge groups `World`'s debris phase resolves in one frame.

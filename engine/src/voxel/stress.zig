@@ -3,56 +3,40 @@
 //! # The model
 //!
 //! Every solid voxel carries its own weight, in units of the weight of one
-//! voxel of the same material -- the units `material.physical.strength` is
-//! already stated in, so no quantity here needs converting. Voxels at or below
-//! `Body.anchor_below` are sinks: they take any load and pass none on, and they
-//! never fail.
+//! voxel of the same material -- the unit `material.physical.strength` is
+//! stated in, so nothing here converts. Voxels at or below `Body.anchor_below`
+//! are sinks: they take any load, pass none on, and never fail.
 //!
 //! `solve` computes each voxel's 6-connected graph distance to the nearest
-//! anchor by breadth-first search, then walks the voxels in descending distance
-//! and pushes each one's accumulated load onto its strictly nearer neighbours,
-//! split evenly among them. Descending distance makes the flow acyclic, so one
-//! pass is the whole answer and there is no relaxation loop to converge. A
-//! voxel whose accumulated load exceeds its material's strength has failed.
+//! anchor, then walks the voxels in descending distance and pushes each one's
+//! accumulated load onto its strictly nearer neighbours, split evenly.
+//! Descending distance makes the flow acyclic, so one pass is exact. A voxel
+//! whose accumulated load exceeds its material's strength has failed.
 //!
-//! A voxel the search never reaches is connected to no anchor, so nothing holds
-//! it up and nothing loads it: it is left alone for `World.collapse` to turn
-//! into a falling body. A body with no anchor at all is therefore not stressed.
+//! A voxel the search never reaches carries only its own weight and never
+//! fails; a body with no anchored voxel is not stressed at all. A material
+//! whose strength is zero is never checked.
 //!
-//! A material whose strength is zero is not checked, so a row that has not
-//! opted into the stress model does not crumble under its own weight.
+//! # Limits
 //!
-//! # Sag is progressive failure, not deformation
+//! "Sag" here means progressive failure, not deformation: nothing bends. One
+//! call fails at most `config.stress_failures_per_step` voxels, most overloaded
+//! first, so a structure comes apart over several frames as the load
+//! redistributes onto the survivors.
 //!
-//! Bodies are rigid and voxels sit on a lattice, so nothing here bends and
-//! nothing sags in the literal sense. One call fails at most
-//! `config.stress_failures_per_step` voxels, the most overloaded first, and
-//! marks the body dirty; the next frame's pass sees the load their removal
-//! redistributed onto the survivors. A structure comes apart over several
-//! frames, from its weakest point outwards, rather than in one event -- which
-//! is what reads as sagging at 60 Hz. Making the lattice deform instead is a
-//! different engine.
-//!
-//! # What it does not do
-//!
-//! `solve` produces fracture and nothing else. Removing voxels changes
-//! connectivity; splitting the body along that change is `World.collapse`'s
-//! job, which it does off the dirty flag this pass sets.
-//!
-//! There is no bending moment and no lateral spreading. Two voxels the same
+//! There is no bending moment and no lateral spreading: two voxels the same
 //! distance from an anchor never load each other, so load takes the shortest
-//! route down and nothing else: a wall is a stack of independent vertical
-//! fibres, each carrying what stands directly on it, and the jambs beside a
-//! doorway carry everything above the opening. That is a load path, not a
-//! stiffness solve, and it concentrates far harder than a real structure does.
-//! `material.physical.strength` is calibrated against it; see `docs/physics.md`.
+//! route down and nothing else. `material.physical.strength` is calibrated
+//! against that; see `docs/physics.md`.
+//!
+//! `solve` produces fracture only. Splitting the body along the resulting holes
+//! is `World.collapse`'s job.
 //!
 //! # Budget
 //!
-//! `Scratch` is reserved once, for as many voxels as the caller asks for --
-//! `config.budget.stress_voxels` in `World`. A body with more solid voxels than
-//! that is skipped and says so in the result, rather than growing the scratch or
-//! failing; see AGENTS.md invariant 4.
+//! `Scratch` is reserved for a fixed voxel count -- `config.budget.stress_voxels`
+//! in `World`. A body with more solid voxels than that is skipped and reported
+//! in the result; see AGENTS.md invariant 4.
 //!
 //! Complexity: O(solid voxels). Allocation: none, given a reserved `Scratch`.
 //!
@@ -80,11 +64,10 @@ pub const Result = struct {
     skipped: bool = false,
 };
 
-/// Working storage for `solve`, reserved once and reused for every body and
-/// every frame.
+/// Working storage for `solve`, reused for every body and every frame.
 ///
-/// One entry per solid voxel of the body being solved, so a `Scratch` reserved
-/// for n voxels serves any body up to that size and skips anything larger.
+/// Holds one entry per solid voxel of the body being solved, so a `Scratch`
+/// reserved for n voxels serves any body up to that size.
 pub const Scratch = struct {
     /// Solid voxels this scratch was reserved for. Zero until `reserve`.
     capacity: usize = 0,
@@ -97,14 +80,13 @@ pub const Scratch = struct {
     /// Accumulated load, in voxel-weights of the voxel's own material.
     load: std.ArrayList(f32) = .empty,
     /// Search visit order, as indices into the other lists. Non-decreasing in
-    /// `dist`, which is what lets the load walk run in descending distance with
-    /// no sort.
+    /// `dist`.
     order: std.ArrayList(u32) = .empty,
     /// Coordinate to index into the lists above.
     index: std.AutoHashMapUnmanaged(IVec3, u32) = .empty,
 
-    /// Reserve room for `voxels` solid voxels, so `solve` allocates nothing and
-    /// skips any body larger than that.
+    /// Reserve room for `voxels` solid voxels. `solve` then allocates nothing
+    /// and skips any body larger than that.
     ///
     /// Errors: `error.OutOfMemory`.
     pub fn reserve(self: *Scratch, gpa: std.mem.Allocator, voxels: usize) !void {
@@ -144,10 +126,9 @@ pub const Scratch = struct {
 ///   body:    body to stress; its grid is edited and `Body.dirty` is set when
 ///            anything failed
 ///
-/// Fails at most `config.stress_failures_per_step` voxels, the most overloaded
-/// relative to their own strength first, so repeated calls take a structure
-/// apart progressively. Anchored voxels never fail. Splitting the body along
-/// the resulting holes is `World.collapse`'s job, not this one's.
+/// Fails at most `config.stress_failures_per_step` voxels per call, the most
+/// overloaded relative to their own strength first. Anchored voxels never fail.
+/// Splitting the body along the resulting holes is `World.collapse`'s job.
 ///
 /// Deterministic: the same grid and the same anchor height produce the same
 /// failures.
@@ -180,8 +161,8 @@ pub fn solve(scratch: *Scratch, body: *Body) Result {
     return .{ .examined = @intCast(scratch.order.items.len), .failed = failed };
 }
 
-/// Enumerate the body's solid voxels into `scratch`, each starting at its own
-/// weight and at `unreached`.
+/// Enumerate the body's solid voxels into `scratch`, each at load 1 and
+/// distance `unreached`.
 fn gather(scratch: *Scratch, body: *const Body) void {
     var it = body.grid.solidIterator();
     while (it.next()) |item| {
@@ -198,8 +179,8 @@ fn gather(scratch: *Scratch, body: *const Body) void {
 /// `anchor_below`, and `order` with the search's visit order.
 ///
 /// Breadth-first over `Body.neighbours` in their declared order, seeded with
-/// every anchor in enumeration order, so `order` comes out non-decreasing in
-/// `dist` and depends on nothing but the grid.
+/// every anchor in enumeration order. `order` comes out non-decreasing in
+/// `dist` and is a function of the grid alone.
 fn flood(scratch: *Scratch, anchor_below: i32) void {
     for (scratch.coords.items, 0..) |v, i| {
         if (v.y > anchor_below) continue;
@@ -222,8 +203,7 @@ fn flood(scratch: *Scratch, anchor_below: i32) void {
 }
 
 /// Push every voxel's accumulated load onto its strictly nearer neighbours,
-/// walking `order` backwards so no voxel is visited before everything it
-/// carries.
+/// walking `order` backwards. Voxels the search never reached are left alone.
 fn spread(scratch: *Scratch) void {
     var i = scratch.order.items.len;
     while (i > 0) {
@@ -256,8 +236,8 @@ const Overload = struct {
     ratio: f32,
 };
 
-/// Whether `a` should fail before `b`: more overloaded first, then lowest,
-/// which puts the failure at the base of a column rather than anywhere in it.
+/// Whether `a` should fail before `b`: higher ratio first, then lower y, then
+/// lower z, then lower x. A total order, so the selection is deterministic.
 fn worse(a: Overload, b: Overload) bool {
     if (a.ratio != b.ratio) return a.ratio > b.ratio;
     if (a.coord.y != b.coord.y) return a.coord.y < b.coord.y;
@@ -308,8 +288,7 @@ const testing = std.testing;
 const Chunk = @import("Chunk.zig");
 const edit = @import("edit.zig");
 
-/// A static body anchored at lattice height 0, with a reserved scratch, for the
-/// tests below.
+/// A static body anchored at lattice height 0, with a reserved scratch.
 const Fixture = struct {
     pool: Chunk.Pool = .empty,
     body: Body = undefined,
@@ -340,7 +319,7 @@ const Fixture = struct {
 
     /// A support column of `mat` from y = 0 to y = 40, four voxels square, with
     /// a beam of the same section running `reach` voxels out along +x from its
-    /// top. Anchored only under the column, so the beam is a cantilever.
+    /// top. Only the column's foot is anchored.
     fn cantilever(self: *Fixture, reach: i32, mat: u8) !void {
         _ = try edit.fillBox(
             testing.allocator,
@@ -365,8 +344,7 @@ const Fixture = struct {
 
 const stress = @This();
 
-/// A column height of `mat` whose base carries `factor` times what `mat` can,
-/// so a test says what it means rather than restating the strength table.
+/// A column height of `mat` whose base carries `factor` times what `mat` can.
 fn heightFor(mat: u8, factor: f32) i32 {
     return @intFromFloat(material.physical.strength(mat) * factor);
 }
