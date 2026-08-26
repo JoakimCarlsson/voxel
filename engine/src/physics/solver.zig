@@ -3,6 +3,9 @@
 //! Resolves a frame's contacts by applying impulses to body velocities, then
 //! integrating transforms. Gravity is applied here, not by the caller.
 //!
+//! The contacts it is given are `contacts.reduce`'s manifold points, not the
+//! raw per-voxel list. A manifold point is an ordinary `contacts.Contact`.
+//!
 //! Algorithm: substepped sequential impulses. One frame of `dt` is divided into
 //! `config.substeps` substeps; each substep integrates velocity, warm starts
 //! every contact from its accumulated impulse, solves every contact once
@@ -25,7 +28,9 @@
 //!
 //! Preconditions:
 //!   - `contacts.generate` has run for this frame, against these bodies.
-//!   - `islands.build` has run for that contact list.
+//!   - `contacts.reduce` has coalesced that list; the solver is given its
+//!     manifold points, and the order they arrive in is part of the result.
+//!   - `islands.build` has run for that same list.
 //!   - Every body's mass properties are current (`Body.refresh`).
 //!
 //! Mutates: `Body.vel`, `Body.omega`, `Body.pos`, `Body.rot`, `Body.asleep`,
@@ -53,7 +58,7 @@ pub const Stats = struct {
     awake: u32 = 0,
     /// Dynamic bodies asleep after the sleep check.
     asleep: u32 = 0,
-    /// Contacts the solver was given.
+    /// Manifold points the solver was given.
     contacts: u32 = 0,
     /// Deepest penetration seen at any contact during any substep, in metres.
     /// Should stay near zero; a growing value means the solver is losing.
@@ -593,6 +598,7 @@ const Sim = struct {
     cache: contacts.Cache = .{},
     set: islands.Set = .empty,
     tree: Bvh = .{},
+    manifolds: contacts.Manifolds = .empty,
     gpa: std.mem.Allocator,
 
     fn deinit(self: *Sim) void {
@@ -600,6 +606,7 @@ const Sim = struct {
         while (it.next()) |e| e.ptr.deinit(self.gpa);
         self.bodies.deinit(self.gpa);
         self.list.deinit(self.gpa);
+        self.manifolds.deinit(self.gpa);
         self.cache.deinit(self.gpa);
         self.set.deinit(self.gpa);
         self.tree.deinit(self.gpa);
@@ -626,10 +633,12 @@ const Sim = struct {
             self.tree.add(box, e.id.index);
         }
         _ = self.tree.build();
-        _ = try contacts.generate(&self.bodies, &self.tree, &self.list, &self.cache, self.gpa);
-        try islands.build(&self.set, self.gpa, &self.bodies, &self.list);
-        const st = step(&self.bodies, &self.list, &self.set, config.dt);
-        try self.cache.capture(self.gpa, &self.list);
+        _ = try contacts.generate(&self.bodies, &self.tree, &self.list, self.gpa);
+        try self.manifolds.reserve(self.gpa);
+        _ = contacts.reduce(&self.list, &self.manifolds, &self.cache);
+        try islands.build(&self.set, self.gpa, &self.bodies, &self.manifolds.points);
+        const st = step(&self.bodies, &self.manifolds.points, &self.set, config.dt);
+        try self.cache.capture(self.gpa, &self.manifolds.points);
         return st;
     }
 

@@ -40,6 +40,14 @@
 //! `generateParallel` splits the first bodies across threads and concatenates
 //! the parts in slot order, so it returns the list `generate` returns.
 //!
+//! # Reduction
+//!
+//! `reduce` coalesces the generated contacts: per body pair, per contact plane,
+//! at most `max_manifold_points` points reach the solver. Each keeps the
+//! `PointId` it was generated with, which is what the warm-start cache matches
+//! on. It runs between generation and the solve, and its `Manifolds.points` is
+//! what `World` hands `islands.build` and `physics/solver.zig`.
+//!
 //! # Units and conventions
 //!
 //! Metres and seconds. A contact normal points out of body `b` and into body
@@ -56,8 +64,9 @@
 //! coefficients unchanged.
 //!
 //! Thread safety: `generate` is single-threaded. `generateParallel` reads the
-//! bodies and the warm-start cache from several threads, and each task writes
-//! only its own part.
+//! bodies from several threads, and each task writes only its own part.
+//! `reduce` is single-threaded, and runs on the merged list so that its output
+//! does not depend on how generation fanned out.
 const std = @import("std");
 const config = @import("../core/config.zig");
 const math = @import("../core/math.zig");
@@ -75,14 +84,59 @@ const IVec3 = math.IVec3;
 /// against it as one-sided.
 pub const ground = Body.Id.none;
 
+/// Index into `Body.neighbours` of the ground plane's only face, +Y.
+const ground_face: usize = 3;
+
+/// Geometric identity of one contact point, stable from one frame to the next.
+///
+/// Derived from the pair of bodies, the face of the *reference* body the
+/// contact rests on, and the voxel cell of the reference lattice the contact
+/// point falls in. The reference body is `b`, or the world lattice when `b` is
+/// `ground`.
+///
+/// Nothing in it comes from a position in a list, so a point keeps its identity
+/// across a reordered contact list, a body waking, and the destruction of a
+/// voxel elsewhere on either surface. A contact point is a surface voxel
+/// centre, so the pair may slide up to half a voxel before the cell changes
+/// while the two lattices are aligned.
+///
+/// Two points of one manifold falling in the same cell share an identity;
+/// `Cache.capture` keeps the first and both warm start from that one impulse.
+pub const PointId = struct {
+    a: Body.Id,
+    b: Body.Id,
+    /// Index into `Body.neighbours` of the reference body's face this contact
+    /// rests on. 3, the +Y face, for a ground contact.
+    face: u8,
+    /// Voxel coordinate of the reference lattice holding the contact point.
+    cell: IVec3,
+};
+
+/// The identity of a contact at world point `point` against face `face` of `b`.
+///
+///   other: the body `b` resolves to, or null for the ground plane
+fn pointId(a: Body.Id, b: Body.Id, other: ?*const Body, face: usize, point: Vec3) PointId {
+    return .{
+        .a = a,
+        .b = b,
+        .face = @intCast(face),
+        .cell = if (other) |o|
+            o.worldToVoxel(point)
+        else
+            point.scale(1.0 / config.voxel_size).floorToI(),
+    };
+}
+
 pub const Contact = struct {
     a: Body.Id,
     b: Body.Id,
-    /// The surface voxel of `a` that produced this contact. Part of the contact
-    /// identity, so accumulated impulses can be carried over between frames.
-    voxel: IVec3,
-    /// World-space centre of `voxel`. The bodies touch `voxelExtent` from it
-    /// along `-normal`, which is where the solver applies the impulse.
+    /// Identity of this contact point, from geometry alone. `reduce` warm
+    /// starts a point it keeps from the previous frame's impulse under this
+    /// key.
+    id: PointId,
+    /// World-space centre of the surface voxel of `a` that produced this
+    /// contact. The bodies touch `voxelExtent` from it along `-normal`, which
+    /// is where the solver applies the impulse.
     point: Vec3,
     /// World-space normal, pointing out of `b` and into `a`.
     normal: Vec3,
@@ -125,8 +179,6 @@ pub const Stats = struct {
     /// surfaced as a number, so silent truncation cannot masquerade as success.
     dropped: u32 = 0,
     pairs_tested: u32 = 0,
-    /// Contacts that inherited impulses from the previous frame.
-    warm_started: u32 = 0,
 };
 
 const half = config.voxel_size * 0.5;
@@ -166,22 +218,27 @@ fn axisExtents(a: *const Body, b: *const Body) [3]f32 {
 /// make the contact set more stable and slightly more expensive.
 pub const speculative_margin = config.voxel_size * 0.5;
 
-/// Impulses carried from one frame to the next, keyed by contact identity.
+/// Impulses carried from one frame to the next, keyed by `PointId`.
 ///
-/// A contact is identified by (body a, body b, voxel of a). `generate` seeds a
-/// new contact from the matching entry, so a resting contact starts each frame
-/// already carrying its load instead of rediscovering it.
+/// `reduce` seeds each manifold point it keeps from the matching entry. Raw
+/// contacts are never warm started: only a point that survives reduction
+/// reaches the solver, and only such a point is captured.
 ///
-/// Usage: `generate` reads it; `capture` rewrites it after the solve. Both take
-/// an allocator. Entries for contacts that no longer exist are dropped by
-/// `capture`.
+/// A manifold whose supporting voxels are gone is not generated, so its entry
+/// is not rewritten and disappears with the next `capture`. A fragment collapse
+/// split off carries a new `Body.Id`, so every one of its points has a new
+/// identity and it starts cold.
+///
+/// Usage: `reduce` reads it; `capture` rewrites it after the solve. Both take
+/// an allocator.
 pub const Cache = struct {
     const Key = struct {
         a: u32,
         b: u32,
-        vx: i32,
-        vy: i32,
-        vz: i32,
+        face: u8,
+        cx: i32,
+        cy: i32,
+        cz: i32,
     };
     const Impulses = struct {
         normal: f32,
@@ -195,36 +252,35 @@ pub const Cache = struct {
         self.* = undefined;
     }
 
-    fn key(a: Body.Id, b: Body.Id, v: IVec3) Key {
+    fn key(id: PointId) Key {
         return .{
-            .a = @bitCast(a),
-            .b = @bitCast(b),
-            .vx = v.x,
-            .vy = v.y,
-            .vz = v.z,
+            .a = @bitCast(id.a),
+            .b = @bitCast(id.b),
+            .face = id.face,
+            .cx = id.cell.x,
+            .cy = id.cell.y,
+            .cz = id.cell.z,
         };
     }
 
-    fn lookup(self: *const Cache, a: Body.Id, b: Body.Id, v: IVec3) ?Impulses {
-        return self.prev.get(key(a, b, v));
+    fn lookup(self: *const Cache, id: PointId) ?Impulses {
+        return self.prev.get(key(id));
     }
 
     /// Record this frame's solved impulses for the next frame to warm start
-    /// from. Contacts that no longer exist simply fall out of the map.
+    /// from. Points that no longer exist simply fall out of the map, and the
+    /// first of two points sharing an identity is the one kept.
     pub fn capture(self: *Cache, gpa: std.mem.Allocator, list: *const List) !void {
         self.prev.clearRetainingCapacity();
         const slice = list.slice();
-        const a_ids = slice.items(.a);
-        const b_ids = slice.items(.b);
-        const voxels = slice.items(.voxel);
+        const ids = slice.items(.id);
         const normals = slice.items(.normal_impulse);
         const tangents = slice.items(.tangent_impulse);
         for (0..list.len) |i| {
             if (normals[i] == 0 and tangents[i][0] == 0 and tangents[i][1] == 0) continue;
-            try self.prev.put(gpa, key(a_ids[i], b_ids[i], voxels[i]), .{
-                .normal = normals[i],
-                .tangent = tangents[i],
-            });
+            const gop = try self.prev.getOrPut(gpa, key(ids[i]));
+            if (gop.found_existing) continue;
+            gop.value_ptr.* = .{ .normal = normals[i], .tangent = tangents[i] };
         }
     }
 };
@@ -298,8 +354,10 @@ fn probe(other: *const Body, point: Vec3) ?struct { face: usize, normal: Vec3, d
 ///
 ///   bodies: every body in the world; surface lists and bounds must be current
 ///   out:    cleared and refilled; capacity is retained
-///   cache:  previous frame's impulses, used to warm start
 ///   gpa:    grows `out` if its capacity was not preallocated
+///
+/// Every contact comes out cold: `reduce` is what warm starts the points that
+/// reach the solver.
 ///
 /// Returns counts including how many contacts were dropped for exceeding
 /// `config.budget.contacts`, which is a budget decision rather than an error.
@@ -312,7 +370,6 @@ pub fn generate(
     bodies: *Body.Map,
     tree: *const Bvh,
     out: *List,
-    cache: *const Cache,
     gpa: std.mem.Allocator,
 ) !Stats {
     const zone = profile.begin(.narrowphase);
@@ -320,7 +377,7 @@ pub fn generate(
 
     out.clearRetainingCapacity();
     var stats: Stats = .{};
-    try generateSlots(bodies, tree, out, cache, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
+    try generateSlots(bodies, tree, out, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
     return stats;
 }
 
@@ -336,7 +393,6 @@ fn generateSlots(
     bodies: *Body.Map,
     tree: *const Bvh,
     out: *List,
-    cache: *const Cache,
     gpa: std.mem.Allocator,
     limit: usize,
     from: usize,
@@ -350,7 +406,7 @@ fn generateSlots(
         const a_box = a.worldAabb() orelse continue;
         const a_id = bodies.idAt(slot);
 
-        try groundContacts(out, gpa, cache, stats, limit, a_id, a);
+        try groundContacts(out, gpa, stats, limit, a_id, a);
 
         const near = tree.overlapBox(a_box, .broadphase_aabb_tests, &candidates);
         for (near.items) |other_slot| {
@@ -376,10 +432,10 @@ fn generateSlots(
                 const separation = hit.distance - extents[hit.face >> 1];
                 if (separation >= speculative_margin) continue;
                 const pair = a.grid.at(v);
-                try push(out, gpa, cache, stats, limit, .{
+                try push(out, gpa, stats, limit, .{
                     .a = a_id,
                     .b = other_id,
-                    .voxel = v,
+                    .id = pointId(a_id, other_id, b, hit.face, p),
                     .point = p,
                     .normal = hit.normal,
                     .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
@@ -402,13 +458,12 @@ fn partTask(
     bodies: *Body.Map,
     tree: *const Bvh,
     part: *List,
-    cache: *const Cache,
     gpa: std.mem.Allocator,
     from: usize,
     to: usize,
     stats: *Stats,
 ) void {
-    generateSlots(bodies, tree, part, cache, gpa, part.capacity, from, to, stats) catch {};
+    generateSlots(bodies, tree, part, gpa, part.capacity, from, to, stats) catch {};
     profile.flushThread();
 }
 
@@ -484,7 +539,6 @@ pub fn generateParallel(
     bodies: *Body.Map,
     tree: *const Bvh,
     out: *List,
-    cache: *const Cache,
     gpa: std.mem.Allocator,
     io: std.Io,
     parts: []List,
@@ -496,7 +550,7 @@ pub fn generateParallel(
     var stats: Stats = .{};
     const split = splitSlots(bodies, parts.len);
     if (split.tasks <= 1) {
-        try generateSlots(bodies, tree, out, cache, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
+        try generateSlots(bodies, tree, out, gpa, config.budget.contacts, 0, bodies.slotCount(), &stats);
         return stats;
     }
 
@@ -506,16 +560,15 @@ pub fn generateParallel(
     var group: std.Io.Group = .init;
     for (1..split.tasks) |i| {
         group.async(io, partTask, .{
-            bodies, tree,            &parts[i],           cache,
-            gpa,    split.bounds[i], split.bounds[i + 1], &shares[i],
+            bodies,          tree,                &parts[i],  gpa,
+            split.bounds[i], split.bounds[i + 1], &shares[i],
         });
     }
-    partTask(bodies, tree, &parts[0], cache, gpa, split.bounds[0], split.bounds[1], &shares[0]);
+    partTask(bodies, tree, &parts[0], gpa, split.bounds[0], split.bounds[1], &shares[0]);
     group.await(io) catch {};
 
     for (parts[0..split.tasks], shares[0..split.tasks]) |*part, share| {
         stats.pairs_tested += share.pairs_tested;
-        stats.warm_started += share.warm_started;
         stats.dropped += share.dropped;
         try appendPart(out, gpa, &stats, part);
     }
@@ -545,7 +598,6 @@ fn appendPart(out: *List, gpa: std.mem.Allocator, stats: *Stats, part: *const Li
 fn groundContacts(
     out: *List,
     gpa: std.mem.Allocator,
-    cache: *const Cache,
     stats: *Stats,
     limit: usize,
     id: Body.Id,
@@ -557,10 +609,10 @@ fn groundContacts(
         const separation = p.y - extent;
         if (separation >= speculative_margin) continue;
         const mat = a.grid.at(v);
-        try push(out, gpa, cache, stats, limit, .{
+        try push(out, gpa, stats, limit, .{
             .a = id,
             .b = ground,
-            .voxel = v,
+            .id = pointId(id, ground, null, ground_face, p),
             .point = p,
             .normal = Vec3.init(0, 1, 0),
             .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
@@ -573,19 +625,431 @@ fn groundContacts(
     }
 }
 
-fn push(out: *List, gpa: std.mem.Allocator, cache: *const Cache, stats: *Stats, limit: usize, c: Contact) !void {
+fn push(out: *List, gpa: std.mem.Allocator, stats: *Stats, limit: usize, c: Contact) !void {
     if (out.len >= limit) {
         stats.dropped += 1;
         return;
     }
-    var seeded = c;
-    if (cache.lookup(c.a, c.b, c.voxel)) |warm| {
-        seeded.normal_impulse = warm.normal;
-        seeded.tangent_impulse = warm.tangent;
-        stats.warm_started += 1;
-    }
-    try out.append(gpa, seeded);
+    try out.append(gpa, c);
     stats.generated += 1;
+}
+
+// -- reduction ---------------------------------------------------------------
+
+/// Points one contact plane may contribute to the solve.
+pub const max_manifold_points: u32 = 4;
+
+/// Contact planes one body pair may hold before its remaining contacts pass
+/// through unreduced.
+const max_planes_per_pair: usize = 32;
+
+/// Marker in `Manifolds.plane_of` for a contact that matched no plane group.
+const no_plane: u8 = 255;
+
+/// One shared contact plane between one body pair, and the points kept on it.
+pub const Manifold = struct {
+    a: Body.Id,
+    b: Body.Id,
+    /// World normal shared by the group, out of `b` and into `a`.
+    normal: Vec3,
+    /// Offset of the plane along `normal`, in metres.
+    offset: f32,
+    /// Index of the group's first point in `Manifolds.points`.
+    first: u32,
+    /// Points kept, at most `max_manifold_points`.
+    count: u32,
+    /// Contacts the group held before selection.
+    candidates: u32,
+};
+
+/// What one `reduce` did.
+pub const Reduction = struct {
+    manifolds: u32 = 0,
+    /// Points handed to the solver, the length of `Manifolds.points`.
+    points: u32 = 0,
+    /// Of those, points of a group small enough to keep whole.
+    unreduced: u32 = 0,
+    /// Points seeded from the previous frame's impulses.
+    warm_started: u32 = 0,
+    /// Plane groups discarded, for exceeding `config.budget.manifolds` or for
+    /// having had every one of their points dropped.
+    manifolds_dropped: u32 = 0,
+    /// Points discarded for exceeding `config.budget.manifold_points`.
+    points_dropped: u32 = 0,
+};
+
+/// One contact plane while a pair is being grouped.
+const Plane = struct {
+    normal: Vec3,
+    offset: f32,
+};
+
+/// The frame's manifolds, the points they kept, and reduction's scratch.
+///
+/// `points` is the contact list the solver is given. `reserve` sizes every
+/// buffer from `config.budget`, so `reduce` neither allocates nor fails.
+pub const Manifolds = struct {
+    items: std.ArrayList(Manifold) = .empty,
+    points: List = .empty,
+    /// Plane group of each raw contact, indexed by its position in the raw
+    /// list, or `no_plane`.
+    plane_of: std.ArrayList(u8) = .empty,
+    /// Raw contact indices of the group being selected from.
+    group: std.ArrayList(u32) = .empty,
+
+    pub const empty: Manifolds = .{};
+
+    /// Reserve every buffer `reduce` writes into.
+    ///
+    /// Errors: `error.OutOfMemory`.
+    pub fn reserve(self: *Manifolds, gpa: std.mem.Allocator) !void {
+        try self.items.ensureTotalCapacity(gpa, config.budget.manifolds);
+        try self.points.ensureTotalCapacity(gpa, config.budget.manifold_points);
+        try self.plane_of.ensureTotalCapacity(gpa, config.budget.contacts);
+        try self.group.ensureTotalCapacity(gpa, config.budget.contacts);
+    }
+
+    pub fn deinit(self: *Manifolds, gpa: std.mem.Allocator) void {
+        self.items.deinit(gpa);
+        self.points.deinit(gpa);
+        self.plane_of.deinit(gpa);
+        self.group.deinit(gpa);
+        self.* = undefined;
+    }
+};
+
+/// Whether `chosen` already holds raw contact index `g`.
+fn chosenAlready(chosen: []const u32, g: u32) bool {
+    for (chosen) |c| {
+        if (c == g) return true;
+    }
+    return false;
+}
+
+/// Twice the area of triangle `a`,`b`,`c`, squared, in m^4. Monotone in the
+/// area.
+fn spread(a: Vec3, b: Vec3, c: Vec3) f32 {
+    return b.sub(a).cross(c.sub(a)).lenSq();
+}
+
+/// Total order on identities: face, then cell, lexicographically.
+fn idLess(a: PointId, b: PointId) bool {
+    if (a.face != b.face) return a.face < b.face;
+    if (a.cell.x != b.cell.x) return a.cell.x < b.cell.x;
+    if (a.cell.y != b.cell.y) return a.cell.y < b.cell.y;
+    return a.cell.z < b.cell.z;
+}
+
+/// Which `config.manifold_depth_tolerance` band a separation falls in.
+fn depthBand(separation: f32) i32 {
+    return @intFromFloat(@floor(separation / config.manifold_depth_tolerance));
+}
+
+/// The contact of `group` deepest into the other body.
+///
+/// Separations within `config.manifold_depth_tolerance` of each other count as
+/// equal and are ordered by identity instead. See `docs/physics.md`.
+fn deepestOf(group: []const u32, seps: []const f32, ids: []const PointId) u32 {
+    var best = group[0];
+    for (group[1..]) |g| {
+        const band = depthBand(seps[g]);
+        const best_band = depthBand(seps[best]);
+        if (band < best_band or (band == best_band and idLess(ids[g], ids[best]))) best = g;
+    }
+    return best;
+}
+
+/// The contact of `group` whose point is furthest from `from`, skipping
+/// `chosen`. Ties go to the lowest raw index.
+fn furthestFrom(group: []const u32, points: []const Vec3, chosen: []const u32, from: u32) u32 {
+    var best: u32 = 0;
+    var best_score: f32 = -1;
+    for (group) |g| {
+        if (chosenAlready(chosen, g)) continue;
+        const score = points[g].sub(points[from]).lenSq();
+        if (best_score < 0 or score > best_score) {
+            best = g;
+            best_score = score;
+        }
+    }
+    return best;
+}
+
+/// The contact of `group` spanning the widest triangle with `p0` and `p1`,
+/// skipping `chosen`. Ties go to the lowest raw index.
+fn widestTriangle(group: []const u32, points: []const Vec3, chosen: []const u32, p0: u32, p1: u32) u32 {
+    var best: u32 = 0;
+    var best_score: f32 = -1;
+    for (group) |g| {
+        if (chosenAlready(chosen, g)) continue;
+        const score = spread(points[p0], points[p1], points[g]);
+        if (best_score < 0 or score > best_score) {
+            best = g;
+            best_score = score;
+        }
+    }
+    return best;
+}
+
+/// Twice the area `q` adds to a triangle across the edge `u`,`v` whose opposite
+/// vertex is `w`, in m^2, measured in the plane of normal `n`.
+///
+/// Zero when `q` lies on `w`'s side of the edge.
+fn outsideEdge(u: Vec3, v: Vec3, w: Vec3, q: Vec3, n: Vec3) f32 {
+    const edge = v.sub(u);
+    const to_q = edge.cross(q.sub(u)).dot(n);
+    const to_w = edge.cross(w.sub(u)).dot(n);
+    return if (to_w > 0) @max(-to_q, 0) else @max(to_q, 0);
+}
+
+/// The contact of `group` making the widest quad with triangle `p0`,`p1`,`p2`,
+/// skipping `chosen`. Ties go to the lowest raw index.
+///
+///   n: the group's contact plane normal, which orients the areas
+fn widestQuad(
+    group: []const u32,
+    points: []const Vec3,
+    chosen: []const u32,
+    p0: u32,
+    p1: u32,
+    p2: u32,
+    n: Vec3,
+) u32 {
+    var best: u32 = 0;
+    var best_score: f32 = -1;
+    for (group) |g| {
+        if (chosenAlready(chosen, g)) continue;
+        const q = points[g];
+        const a = points[p0];
+        const b = points[p1];
+        const c = points[p2];
+        const score = @max(
+            outsideEdge(a, b, c, q, n),
+            @max(outsideEdge(b, c, a, q, n), outsideEdge(c, a, b, q, n)),
+        );
+        if (best_score < 0 or score > best_score) {
+            best = g;
+            best_score = score;
+        }
+    }
+    return best;
+}
+
+/// Choose the points of one plane group that reach the solver.
+///
+///   group:  raw contact indices sharing a plane, in raw list order, non-empty
+///   chosen: filled with the survivors
+///
+/// Returns how many were written. A group of at most `max_manifold_points`
+/// contacts keeps every one; a larger one keeps the deepest contact -- ties
+/// within `config.manifold_depth_tolerance` broken by identity -- then the
+/// point furthest from it, then the point spanning the widest triangle, then
+/// the point adding the most area to that triangle.
+///
+/// The survivors come back in contact list order, not in the order they were
+/// chosen. That order is a simulation result; see AGENTS.md invariant 20.
+///
+/// Complexity: four scans of `group`, then a sort of at most
+/// `max_manifold_points` indices.
+fn selectPoints(
+    group: []const u32,
+    points: []const Vec3,
+    seps: []const f32,
+    ids: []const PointId,
+    normal: Vec3,
+    chosen: *[max_manifold_points]u32,
+) u32 {
+    if (group.len <= max_manifold_points) {
+        for (group, 0..) |g, k| chosen[k] = g;
+        return @intCast(group.len);
+    }
+    chosen[0] = deepestOf(group, seps, ids);
+    chosen[1] = furthestFrom(group, points, chosen[0..1], chosen[0]);
+    chosen[2] = widestTriangle(group, points, chosen[0..2], chosen[0], chosen[1]);
+    chosen[3] = widestQuad(group, points, chosen[0..3], chosen[0], chosen[1], chosen[2], normal);
+    std.mem.sort(u32, chosen[0..max_manifold_points], {}, std.sort.asc(u32));
+    return max_manifold_points;
+}
+
+/// Select `group`'s points, warm start them, and append them as one manifold.
+///
+/// Records a budget overrun in `stats` and appends nothing rather than failing,
+/// per AGENTS.md invariant 4.
+fn emitManifold(
+    slice: List.Slice,
+    out: *Manifolds,
+    cache: *const Cache,
+    stats: *Reduction,
+    plane: Plane,
+    group: []const u32,
+) void {
+    if (group.len == 0) return;
+    var chosen: [max_manifold_points]u32 = undefined;
+    const kept = selectPoints(
+        group,
+        slice.items(.point),
+        slice.items(.separation),
+        slice.items(.id),
+        plane.normal,
+        &chosen,
+    );
+
+    if (out.items.items.len >= config.budget.manifolds) {
+        stats.manifolds_dropped += 1;
+        stats.points_dropped += kept;
+        return;
+    }
+
+    const first: u32 = @intCast(out.points.len);
+    var added: u32 = 0;
+    for (chosen[0..kept]) |g| {
+        if (out.points.len >= config.budget.manifold_points) {
+            stats.points_dropped += 1;
+            continue;
+        }
+        var point = slice.get(g);
+        if (cache.lookup(point.id)) |warm| {
+            point.normal_impulse = warm.normal;
+            point.tangent_impulse = warm.tangent;
+            stats.warm_started += 1;
+        }
+        out.points.appendAssumeCapacity(point);
+        added += 1;
+    }
+    if (added == 0) {
+        stats.manifolds_dropped += 1;
+        return;
+    }
+
+    out.items.appendAssumeCapacity(.{
+        .a = slice.items(.a)[group[0]],
+        .b = slice.items(.b)[group[0]],
+        .normal = plane.normal,
+        .offset = plane.offset,
+        .first = first,
+        .count = added,
+        .candidates = @intCast(group.len),
+    });
+    stats.manifolds += 1;
+    stats.points += added;
+    if (group.len <= max_manifold_points) stats.unreduced += added;
+}
+
+/// The plane a contact lies on: its normal, and the offset along that normal of
+/// the surface the bodies meet at, in metres.
+///
+/// The offset is measured to the contact point, so it sits one `voxelExtent`
+/// short of the other body's face. That is a constant for a given pair and
+/// axis, so two contacts on one face agree.
+fn planeOfContact(normal: Vec3, point: Vec3, separation: f32) Plane {
+    return .{ .normal = normal, .offset = point.dot(normal) - separation };
+}
+
+/// Reduce the contacts of one body pair, occupying raw indices `[from, to)`.
+///
+/// Groups them by plane in first-appearance order, emits one manifold per
+/// plane, then emits each contact that matched no plane as a manifold of its
+/// own.
+fn reducePair(
+    slice: List.Slice,
+    from: usize,
+    to: usize,
+    out: *Manifolds,
+    cache: *const Cache,
+    stats: *Reduction,
+) void {
+    const normals = slice.items(.normal);
+    const points = slice.items(.point);
+    const seps = slice.items(.separation);
+
+    var planes: [max_planes_per_pair]Plane = undefined;
+    var plane_count: usize = 0;
+
+    for (from..to) |i| {
+        const plane = planeOfContact(normals[i], points[i], seps[i]);
+        var found: u8 = no_plane;
+        for (planes[0..plane_count], 0..) |p, k| {
+            if (p.normal.dot(plane.normal) < config.manifold_normal_cos) continue;
+            if (@abs(p.offset - plane.offset) > config.manifold_plane_tolerance) continue;
+            found = @intCast(k);
+            break;
+        }
+        if (found == no_plane and plane_count < max_planes_per_pair) {
+            planes[plane_count] = plane;
+            found = @intCast(plane_count);
+            plane_count += 1;
+        }
+        out.plane_of.items[i] = found;
+    }
+
+    for (0..plane_count) |k| {
+        out.group.clearRetainingCapacity();
+        for (from..to) |i| {
+            if (out.plane_of.items[i] == @as(u8, @intCast(k))) out.group.appendAssumeCapacity(@intCast(i));
+        }
+        emitManifold(slice, out, cache, stats, planes[k], out.group.items);
+    }
+
+    for (from..to) |i| {
+        if (out.plane_of.items[i] != no_plane) continue;
+        out.group.clearRetainingCapacity();
+        out.group.appendAssumeCapacity(@intCast(i));
+        emitManifold(slice, out, cache, stats, planeOfContact(normals[i], points[i], seps[i]), out.group.items);
+    }
+}
+
+/// Coalesce a frame's per-voxel contacts into per-plane manifolds.
+///
+///   raw:   this frame's contacts, from `generate`; read, never written
+///   out:   cleared and refilled; `out.points` is what the solver is given
+///   cache: the previous frame's impulses, used to warm start the points kept
+///
+/// Two contacts share a plane when their normals agree to
+/// `config.manifold_normal_cos` and their plane offsets to
+/// `config.manifold_plane_tolerance`. A group of at most `max_manifold_points`
+/// contacts, and a contact that matched no group once its pair held
+/// `max_planes_per_pair` of them, keep every point and are counted in
+/// `Reduction.unreduced`.
+///
+/// A pair's contacts are consecutive in `raw`, so pairs are found by scanning
+/// runs of equal handles; a pair arriving split across runs is reduced run by
+/// run, which costs reduction, not correctness.
+///
+/// Grouping order, selection and output order follow from the contact data
+/// alone: identical input gives identical output whatever produced it.
+///
+/// Manifolds past `config.budget.manifolds` and points past
+/// `config.budget.manifold_points` are dropped and counted, per AGENTS.md
+/// invariant 4.
+///
+/// Complexity: O(contacts * planes per pair) to group, plus four scans of each
+/// group to select.
+///
+/// Allocation: none, given `Manifolds.reserve`. Errors: none.
+///
+/// Thread safety: single-threaded.
+pub fn reduce(raw: *const List, out: *Manifolds, cache: *const Cache) Reduction {
+    const zone = profile.begin(.reduce);
+    defer zone.end();
+
+    out.items.clearRetainingCapacity();
+    out.points.clearRetainingCapacity();
+    out.plane_of.clearRetainingCapacity();
+    out.plane_of.appendNTimesAssumeCapacity(no_plane, raw.len);
+
+    var stats: Reduction = .{};
+    const slice = raw.slice();
+    const a_ids = slice.items(.a);
+    const b_ids = slice.items(.b);
+
+    var i: usize = 0;
+    while (i < raw.len) {
+        var j = i + 1;
+        while (j < raw.len and a_ids[j].eql(a_ids[i]) and b_ids[j].eql(b_ids[i])) : (j += 1) {}
+        reducePair(slice, i, j, out, cache, &stats);
+        i = j;
+    }
+    return stats;
 }
 
 const testing = std.testing;
@@ -596,6 +1060,7 @@ const Fixture = struct {
     pool: Chunk.Pool = .empty,
     bodies: Body.Map = .empty,
     contacts: List = .empty,
+    manifolds: Manifolds = .empty,
     cache: Cache = .{},
     tree: Bvh = .{},
 
@@ -604,9 +1069,24 @@ const Fixture = struct {
         while (it.next()) |e| e.ptr.deinit(gpa);
         self.bodies.deinit(gpa);
         self.contacts.deinit(gpa);
+        self.manifolds.deinit(gpa);
         self.cache.deinit(gpa);
         self.tree.deinit(gpa);
         self.pool.deinit(gpa);
+    }
+
+    /// Generate this frame's contacts, then reduce them into `manifolds`.
+    fn frame(self: *Fixture, gpa: std.mem.Allocator) !Reduction {
+        _ = try self.run(gpa);
+        try self.manifolds.reserve(gpa);
+        return reduce(&self.contacts, &self.manifolds, &self.cache);
+    }
+
+    /// One frame, with the previous frame's impulses captured first so the next
+    /// reduction warm starts from them.
+    fn frameWarm(self: *Fixture, gpa: std.mem.Allocator) !Reduction {
+        try self.cache.capture(gpa, &self.manifolds.points);
+        return self.frame(gpa);
     }
 
     /// Index the bodies as they are now, then generate their contacts.
@@ -619,7 +1099,7 @@ const Fixture = struct {
             self.tree.add(box, e.id.index);
         }
         _ = self.tree.build();
-        return generate(&self.bodies, &self.tree, &self.contacts, &self.cache, gpa);
+        return generate(&self.bodies, &self.tree, &self.contacts, gpa);
     }
 
     fn addBox(self: *Fixture, gpa: std.mem.Allocator, kind: Body.Kind, lo: IVec3, hi: IVec3) !Body.Id {
@@ -829,7 +1309,7 @@ test "a turned voxel meets the ground on its corner, not its centre" {
     body.pos.y = half;
 
     var stats: Stats = .{};
-    try groundContacts(&f.contacts, gpa, &f.cache, &stats, config.budget.contacts, id, body);
+    try groundContacts(&f.contacts, gpa, &stats, config.budget.contacts, id, body);
 
     try testing.expect(f.contacts.len > 0);
     const seps = f.contacts.slice().items(.separation);
@@ -849,7 +1329,7 @@ test "the ground separation follows the corner at every angle" {
         body.pos.y = half;
 
         var stats: Stats = .{};
-        try groundContacts(&f.contacts, gpa, &f.cache, &stats, config.budget.contacts, id, body);
+        try groundContacts(&f.contacts, gpa, &stats, config.budget.contacts, id, body);
 
         const reach = half * (@abs(@sin(angle)) + @abs(@cos(angle)));
         const seps = f.contacts.slice().items(.separation);
@@ -872,7 +1352,7 @@ test "contact budget drops rather than failing" {
         f.contacts.appendAssumeCapacity(.{
             .a = id,
             .b = ground,
-            .voxel = IVec3.zero,
+            .id = .{ .a = id, .b = ground, .face = ground_face, .cell = IVec3.zero },
             .point = .zero,
             .normal = Vec3.init(0, 1, 0),
             .anchor_a = .zero,
@@ -883,10 +1363,10 @@ test "contact budget drops rather than failing" {
             .approach_velocity = 0,
         });
     }
-    try push(&f.contacts, gpa, &f.cache, &stats, config.budget.contacts, .{
+    try push(&f.contacts, gpa, &stats, config.budget.contacts, .{
         .a = id,
         .b = ground,
-        .voxel = IVec3.zero,
+        .id = .{ .a = id, .b = ground, .face = ground_face, .cell = IVec3.zero },
         .point = .zero,
         .normal = Vec3.init(0, 1, 0),
         .anchor_a = .zero,
@@ -946,4 +1426,355 @@ test "a contact between two materials carries the combined pair" {
         try testing.expectEqual(material.contact.restitution(material.concrete, material.wood), c.restitution);
     }
     try testing.expect(pairs > 0);
+}
+
+// -- reduction ---------------------------------------------------------------
+
+/// A contact carrying only what `reduce` reads, for a test that needs a contact
+/// list rather than a pair of bodies.
+fn synthetic(a: Body.Id, b: Body.Id, cell: IVec3, point: Vec3, normal: Vec3, separation: f32) Contact {
+    return .{
+        .a = a,
+        .b = b,
+        .id = .{ .a = a, .b = b, .face = ground_face, .cell = cell },
+        .point = point,
+        .normal = normal,
+        .anchor_a = .zero,
+        .anchor_b = .zero,
+        .separation = separation,
+        .friction = 0,
+        .restitution = 0,
+        .approach_velocity = 0,
+    };
+}
+
+/// A handle standing for body number `i`, for synthetic contacts.
+fn handle(i: u24) Body.Id {
+    return .{ .index = i, .gen = 0 };
+}
+
+/// The identities of every manifold point, in order.
+fn pointIds(f: *Fixture, out: *std.ArrayList(PointId), gpa: std.mem.Allocator) !void {
+    out.clearRetainingCapacity();
+    const ids = f.manifolds.points.slice().items(.id);
+    for (ids) |id| try out.append(gpa, id);
+}
+
+test "a flat resting face reduces to the four corners of its patch" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-10, 0, -10), IVec3.init(50, 1, 50));
+    const box = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(box).?.pos = Vec3.init(1.0, 0.33, 1.0);
+
+    const r = try f.frame(gpa);
+    try testing.expectEqual(@as(usize, 9), f.contacts.len);
+    try testing.expectEqual(@as(u32, 1), r.manifolds);
+    try testing.expectEqual(@as(u32, 4), r.points);
+    try testing.expectEqual(@as(u32, 0), r.unreduced);
+    try testing.expectEqual(@as(u32, 9), f.manifolds.items.items[0].candidates);
+
+    const points = f.manifolds.points.slice().items(.point);
+    var min_x = points[0].x;
+    var max_x = points[0].x;
+    var min_z = points[0].z;
+    var max_z = points[0].z;
+    for (points) |p| {
+        min_x = @min(min_x, p.x);
+        max_x = @max(max_x, p.x);
+        min_z = @min(min_z, p.z);
+        max_z = @max(max_z, p.z);
+    }
+    for (points) |p| {
+        try testing.expect(p.x == min_x or p.x == max_x);
+        try testing.expect(p.z == min_z or p.z == max_z);
+    }
+    try testing.expectApproxEqAbs(config.voxel_size * 2, max_x - min_x, 1e-6);
+    try testing.expectApproxEqAbs(config.voxel_size * 2, max_z - min_z, 1e-6);
+}
+
+test "a manifold's points keep the contact list's order" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-10, 0, -10), IVec3.init(50, 1, 50));
+    const box = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(3, 3, 3));
+    f.bodies.get(box).?.pos = Vec3.init(1.0, 0.38, 1.0);
+
+    _ = try f.frame(gpa);
+    const raw = f.contacts.slice().items(.point);
+    const kept = f.manifolds.points.slice().items(.point);
+    try testing.expect(kept.len > 1);
+
+    var at: usize = 0;
+    for (kept) |k| {
+        while (at < raw.len and !raw[at].eqlApprox(k, 0)) at += 1;
+        try testing.expect(at < raw.len);
+        at += 1;
+    }
+}
+
+test "two faces of one body are two manifolds" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    var corner = Body.init(&f.pool, .static);
+    _ = try edit.fillBox(gpa, &corner, IVec3.init(0, 0, 0), IVec3.init(19, 1, 19), material.concrete);
+    _ = try edit.fillBox(gpa, &corner, IVec3.init(0, 2, 0), IVec3.init(1, 9, 19), material.concrete);
+    try corner.refresh(gpa);
+    _ = try f.bodies.add(gpa, corner);
+
+    const box = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(box).?.pos = Vec3.init(0.33, 0.33, 1.0);
+
+    const r = try f.frame(gpa);
+    try testing.expectEqual(@as(u32, 2), r.manifolds);
+    const a = f.manifolds.items.items[0].normal;
+    const b = f.manifolds.items.items[1].normal;
+    try testing.expect(a.dot(b) < config.manifold_normal_cos);
+}
+
+test "contacts a voxel apart on one normal are two planes" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+    try f.manifolds.reserve(gpa);
+
+    const up = Vec3.init(0, 1, 0);
+    const a = handle(1);
+    const b = handle(2);
+    for (0..6) |i| {
+        const x = @as(f32, @floatFromInt(i)) * config.voxel_size;
+        const high = i < 3;
+        const y: f32 = if (high) 1.0 else 1.0 - config.voxel_size;
+        try f.contacts.append(gpa, synthetic(a, b, IVec3.init(@intCast(i), 0, 0), Vec3.init(x, y, 0), up, -0.001));
+    }
+
+    const r = reduce(&f.contacts, &f.manifolds, &f.cache);
+    try testing.expectEqual(@as(u32, 2), r.manifolds);
+    try testing.expectEqual(@as(u32, 6), r.points);
+    try testing.expectEqual(@as(u32, 6), r.unreduced);
+}
+
+test "a plane group too small to reduce keeps every point and is counted" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+    try f.manifolds.reserve(gpa);
+
+    const up = Vec3.init(0, 1, 0);
+    for (0..3) |i| {
+        const x = @as(f32, @floatFromInt(i)) * config.voxel_size;
+        try f.contacts.append(gpa, synthetic(handle(1), handle(2), IVec3.init(@intCast(i), 0, 0), Vec3.init(x, 1.0, 0), up, -0.001));
+    }
+
+    const r = reduce(&f.contacts, &f.manifolds, &f.cache);
+    try testing.expectEqual(@as(u32, 1), r.manifolds);
+    try testing.expectEqual(@as(u32, 3), r.points);
+    try testing.expectEqual(@as(u32, 3), r.unreduced);
+}
+
+test "reduction gives the same manifolds every run" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-10, 0, -10), IVec3.init(50, 1, 50));
+    var i: i32 = 0;
+    while (i < 4) : (i += 1) {
+        const id = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+        f.bodies.get(id).?.pos = Vec3.init(@as(f32, @floatFromInt(i)) * 0.31 + 1.0, 0.33, 1.0);
+    }
+
+    const first = try f.frame(gpa);
+    var ids: std.ArrayList(PointId) = .empty;
+    defer ids.deinit(gpa);
+    try pointIds(&f, &ids, gpa);
+    var manifolds: std.ArrayList(Manifold) = .empty;
+    defer manifolds.deinit(gpa);
+    try manifolds.appendSlice(gpa, f.manifolds.items.items);
+
+    for (0..4) |_| {
+        const again = reduce(&f.contacts, &f.manifolds, &f.cache);
+        try testing.expectEqual(first.manifolds, again.manifolds);
+        try testing.expectEqual(first.points, again.points);
+        try testing.expectEqual(first.unreduced, again.unreduced);
+        try testing.expectEqualSlices(
+            u8,
+            std.mem.sliceAsBytes(manifolds.items),
+            std.mem.sliceAsBytes(f.manifolds.items.items),
+        );
+        const now = f.manifolds.points.slice().items(.id);
+        for (ids.items, now) |before, after| try testing.expect(std.meta.eql(before, after));
+    }
+}
+
+test "a manifold point keeps its identity through a slow slide" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-10, 0, -10), IVec3.init(50, 1, 50));
+    const box = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(box).?.pos = Vec3.init(1.0, 0.33, 1.0);
+
+    _ = try f.frame(gpa);
+    var before: std.ArrayList(PointId) = .empty;
+    defer before.deinit(gpa);
+    try pointIds(&f, &before, gpa);
+    try testing.expectEqual(@as(usize, 4), before.items.len);
+
+    for (0..4) |_| {
+        f.bodies.get(box).?.pos.x += config.voxel_size * 0.1;
+        _ = try f.frame(gpa);
+        const now = f.manifolds.points.slice().items(.id);
+        try testing.expectEqual(before.items.len, now.len);
+        for (before.items, now) |a, b| try testing.expect(std.meta.eql(a, b));
+    }
+}
+
+test "a manifold point keeps its identity across a wake" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-10, 0, -10), IVec3.init(50, 1, 50));
+    const box = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(box).?.pos = Vec3.init(1.0, 0.33, 1.0);
+
+    _ = try f.frame(gpa);
+    var before: std.ArrayList(PointId) = .empty;
+    defer before.deinit(gpa);
+    try pointIds(&f, &before, gpa);
+    try testing.expect(before.items.len > 0);
+
+    f.bodies.get(box).?.asleep = true;
+    const asleep = try f.frame(gpa);
+    try testing.expectEqual(@as(u32, 0), asleep.points);
+
+    f.bodies.get(box).?.wake();
+    _ = try f.frame(gpa);
+    const now = f.manifolds.points.slice().items(.id);
+    try testing.expectEqual(before.items.len, now.len);
+    for (before.items, now) |a, b| try testing.expect(std.meta.eql(a, b));
+}
+
+test "destroying a voxel beside the patch leaves the manifold's identities alone" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    const floor = try f.addBox(gpa, .static, IVec3.init(-10, 0, -10), IVec3.init(50, 1, 50));
+    const box = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(box).?.pos = Vec3.init(1.0, 0.33, 1.0);
+
+    _ = try f.frame(gpa);
+    var before: std.ArrayList(PointId) = .empty;
+    defer before.deinit(gpa);
+    try pointIds(&f, &before, gpa);
+    try testing.expectEqual(@as(usize, 4), before.items.len);
+
+    const beside = f.bodies.get(floor).?.worldToVoxel(Vec3.init(1.0 + config.voxel_size * 4, 0.15, 1.0));
+    _ = try edit.fillBox(gpa, f.bodies.get(floor).?, beside, beside, material.air);
+    try f.bodies.get(floor).?.refresh(gpa);
+
+    _ = try f.frame(gpa);
+    const now = f.manifolds.points.slice().items(.id);
+    try testing.expectEqual(before.items.len, now.len);
+    for (before.items, now) |a, b| try testing.expect(std.meta.eql(a, b));
+}
+
+test "a kept point warm starts from the previous frame" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-10, 0, -10), IVec3.init(50, 1, 50));
+    const box = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(box).?.pos = Vec3.init(1.0, 0.33, 1.0);
+
+    const cold = try f.frame(gpa);
+    try testing.expectEqual(@as(u32, 0), cold.warm_started);
+
+    const impulses = f.manifolds.points.slice().items(.normal_impulse);
+    for (impulses) |*p| p.* = 7.5;
+
+    const warm = try f.frameWarm(gpa);
+    try testing.expectEqual(warm.points, warm.warm_started);
+    for (f.manifolds.points.slice().items(.normal_impulse)) |p| {
+        try testing.expectEqual(@as(f32, 7.5), p);
+    }
+}
+
+test "a body with a new handle starts cold" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-10, 0, -10), IVec3.init(50, 1, 50));
+    const box = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(box).?.pos = Vec3.init(1.0, 0.33, 1.0);
+
+    _ = try f.frame(gpa);
+    for (f.manifolds.points.slice().items(.normal_impulse)) |*p| p.* = 7.5;
+    try f.cache.capture(gpa, &f.manifolds.points);
+
+    const fragment = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(2, 2, 2));
+    f.bodies.get(fragment).?.pos = f.bodies.get(box).?.pos;
+    var old = f.bodies.remove(gpa, box).?;
+    old.deinit(gpa);
+
+    const after = try f.frame(gpa);
+    try testing.expect(after.points > 0);
+    try testing.expectEqual(@as(u32, 0), after.warm_started);
+}
+
+test "manifolds past the budget are dropped and counted" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+    try f.manifolds.reserve(gpa);
+
+    const up = Vec3.init(0, 1, 0);
+    const pairs = config.budget.manifolds + 4;
+    try f.contacts.ensureTotalCapacity(gpa, pairs);
+    for (0..pairs) |i| {
+        const a = handle(@intCast(i % 4096));
+        const b = handle(@intCast(4096 + i / 4096));
+        f.contacts.appendAssumeCapacity(synthetic(a, b, IVec3.init(@intCast(i), 0, 0), Vec3.init(0, 1, 0), up, -0.001));
+    }
+
+    const r = reduce(&f.contacts, &f.manifolds, &f.cache);
+    try testing.expectEqual(config.budget.manifolds, r.manifolds);
+    try testing.expectEqual(@as(u32, 4), r.manifolds_dropped);
+    try testing.expectEqual(@as(u32, 4), r.points_dropped);
+}
+
+test "manifold points past the budget are dropped and counted" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+    try f.manifolds.reserve(gpa);
+
+    const up = Vec3.init(0, 1, 0);
+    const groups = config.budget.manifold_points / max_manifold_points + 2;
+    try testing.expect(groups < config.budget.manifolds);
+    try f.contacts.ensureTotalCapacity(gpa, groups * 5);
+    for (0..groups) |g| {
+        const a = handle(@intCast(g % 4096));
+        const b = handle(@intCast(4096 + g / 4096));
+        for (0..5) |k| {
+            const at = Vec3.init(@floatFromInt(k), 1.0, @floatFromInt(k % 2));
+            f.contacts.appendAssumeCapacity(synthetic(a, b, IVec3.init(@intCast(k), 0, 0), at, up, -0.001));
+        }
+    }
+
+    const r = reduce(&f.contacts, &f.manifolds, &f.cache);
+    try testing.expectEqual(@as(u32, config.budget.manifold_points), r.points);
+    try testing.expectEqual(@as(u32, 8), r.points_dropped);
+    try testing.expectEqual(@as(u32, 2), r.manifolds_dropped);
 }

@@ -61,6 +61,26 @@ pub const sleep_angular: f32 = 0.1;
 /// whatever angle it landed at.
 pub const angular_friction_radius: f32 = voxel_size * 0.05;
 
+/// Smallest cosine of the angle between two contact normals that still counts
+/// as one contact plane, dimensionless. 0.999 is about 2.6 degrees.
+///
+/// Read by `contacts.reduce`.
+pub const manifold_normal_cos: f32 = 0.999;
+
+/// Largest difference between two contact plane offsets that still counts as
+/// one contact plane, in metres. A quarter of a voxel, 0.025 m at `voxel_size`
+/// 0.1, so two voxel layers of one face never merge.
+///
+/// Read by `contacts.reduce`.
+pub const manifold_plane_tolerance: f32 = voxel_size * 0.25;
+
+/// Separation difference below which two contacts of one plane count as equally
+/// deep, in metres. A hundredth of a voxel, 0.001 m at `voxel_size` 0.1.
+///
+/// `contacts.reduce` orders contacts within this band by identity rather than
+/// by depth. See `docs/physics.md`.
+pub const manifold_depth_tolerance: f32 = voxel_size * 0.01;
+
 /// How long a body must stay still before it sleeps, in seconds.
 pub const sleep_time: f32 = 0.5;
 
@@ -94,6 +114,16 @@ pub const budget = struct {
     /// Maximum contacts per frame. `contacts.generate` discards the excess and
     /// increments `dropped`.
     pub const contacts: usize = 65536;
+
+    /// Maximum contact manifolds one frame's reduction may produce.
+    /// `contacts.reduce` discards a plane group past this and increments
+    /// `manifolds_dropped`.
+    pub const manifolds: usize = 8192;
+
+    /// Maximum manifold points one frame's reduction may keep, which is what
+    /// the solver is given. `contacts.reduce` discards a point past this and
+    /// increments `points_dropped`.
+    pub const manifold_points: usize = manifolds * 2;
 
     /// Maximum simultaneous entities. `Entities.create` refuses one past this
     /// and increments `entities_dropped`; see `entity/entities.zig`.
