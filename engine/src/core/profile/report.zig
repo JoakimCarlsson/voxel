@@ -33,11 +33,9 @@ const Zone = profile.Zone;
 const acc = &profile.acc;
 const fine = profile.fine;
 const framesOf = profile.framesOf;
-const get = profile.get;
 const getOf = profile.getOf;
 const nsPerTickOf = profile.nsPerTickOf;
 const ratio = profile.ratio;
-const zoneMs = profile.zoneMs;
 const zoneMsOf = profile.zoneMsOf;
 
 /// A ratio computed from counters and zone times.
@@ -202,10 +200,12 @@ pub fn derived(out: *std.ArrayList(Derived), gpa: std.mem.Allocator) !void {
     return derivedOf(acc, out, gpa);
 }
 
-/// Append a human-readable report to `out`: zones, counters, then ratios.
+/// Append a human-readable report of `a` to `out`: zones, counters, then ratios.
 ///
-/// Includes the measured timer rate and the window's wall-clock duration, so a
-/// wrong tick rate is visible instead of silently scaling every figure.
+/// Every figure comes from `a`, so a snapshot renders as its own numbers rather
+/// than the live window's. Includes the measured timer rate and the window's
+/// wall-clock duration, so a wrong tick rate is visible instead of silently
+/// scaling every figure.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn reportOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
@@ -229,7 +229,7 @@ pub fn reportOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayL
     for (std.enums.values(Zone)) |z| {
         const calls = a.zone_calls[@intFromEnum(z)];
         if (calls == 0) continue;
-        const ms = zoneMs(z);
+        const ms = zoneMsOf(a, z);
         try out.print(gpa, "  {s:<14} {d:>9.3} {d:>9.2} {d:>6.1}% {d:>10.1}\n", .{
             @tagName(z),
             ms / @as(f64, @floatFromInt(f)),
@@ -242,7 +242,7 @@ pub fn reportOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayL
     try out.appendSlice(gpa, "\ncounters (per frame)\n");
     for (std.enums.values(Counter)) |c| {
         if (c == .frames) continue;
-        const n = get(c);
+        const n = getOf(a, c);
         if (n == 0) continue;
         try out.print(gpa, "  {s:<24} {d:>14.1}  (total {d})\n", .{
             @tagName(c), ratio(n, f), n,
@@ -266,8 +266,8 @@ pub fn report(gpa: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
     return reportOf(acc, gpa, out);
 }
 
-/// Append the same report to `out` as a single JSON object, terminated by a
-/// newline.
+/// Append the same report of `a` to `out` as a single JSON object, terminated by
+/// a newline.
 ///
 /// Keys are stable so two runs can be diffed. Shape:
 /// `{frames, total_ms, wall_ms, timer_ghz, fine_counters, zones{}, counters{},
@@ -295,8 +295,8 @@ pub fn reportJsonOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.Ar
         first = false;
         try out.print(gpa, "\"{s}\":{{\"ms_per_frame\":{d:.5},\"total_ms\":{d:.4},\"calls\":{d}}}", .{
             @tagName(z),
-            zoneMs(z) / @as(f64, @floatFromInt(f)),
-            zoneMs(z),
+            zoneMsOf(a, z) / @as(f64, @floatFromInt(f)),
+            zoneMsOf(a, z),
             a.zone_calls[@intFromEnum(z)],
         });
     }
@@ -304,7 +304,7 @@ pub fn reportJsonOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.Ar
     try out.appendSlice(gpa, "},\"counters\":{");
     first = true;
     for (std.enums.values(Counter)) |c| {
-        const n = get(c);
+        const n = getOf(a, c);
         if (n == 0) continue;
         if (!first) try out.append(gpa, ',');
         first = false;
@@ -383,4 +383,32 @@ test "derived metrics survive an empty run" {
     defer d.deinit(gpa);
     try derived(&d, gpa);
     for (d.items) |item| try testing.expect(!std.math.isNan(item.value));
+}
+
+test "a snapshot reports its own numbers, not the live window's" {
+    const gpa = testing.allocator;
+    beginRun(0);
+    count(.frames, 2);
+    count(.contacts, 100);
+    endRun(1_000_000);
+
+    const taken = profile.acc;
+
+    acc.reset();
+    beginRun(0);
+    count(.frames, 7);
+    count(.contacts, 999);
+    endRun(1_000_000);
+
+    var json: std.ArrayList(u8) = .empty;
+    defer json.deinit(gpa);
+    try reportJsonOf(&taken, gpa, &json);
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, gpa, json.items, .{});
+    defer parsed.deinit();
+    try testing.expectEqual(@as(i64, 2), parsed.value.object.get("frames").?.integer);
+    try testing.expectEqual(
+        @as(i64, 100),
+        parsed.value.object.get("counters").?.object.get("contacts").?.integer,
+    );
 }

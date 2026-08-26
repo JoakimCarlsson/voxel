@@ -145,3 +145,13 @@ fn grow(self: *Staging, dev: *Device, need: vk.DeviceSize) Error!void {
     dev.destroyBuffer(&stale);
     self.buffer = fresh;
 }
+
+// -- tests -------------------------------------------------------------------
+
+test "every device-only path compiles without a driver to call it" {
+    _ = &deinit;
+    _ = &stage;
+    _ = &overlayBytes;
+    _ = &flushCopies;
+    _ = &grow;
+}

@@ -394,3 +394,17 @@ pub fn transitionRaw(
     }};
     self.dfns.cmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, null, 0, null, 1, &barrier);
 }
+
+// -- tests -------------------------------------------------------------------
+
+test "every device-only path compiles without a driver to call it" {
+    _ = &open;
+    _ = &close;
+    _ = &ensureBuffer;
+    _ = &destroyBuffer;
+    _ = &ensureImage;
+    _ = &destroyImage;
+    _ = &memoryTypeIndex;
+    _ = &transition;
+    _ = &transitionRaw;
+}

@@ -192,11 +192,10 @@ make the suite depend on a GPU. What *is* testable is checked instead: `Scene`
 packing against the layout the shader indexes, `Layer` premultiplication,
 `vk`'s struct sizes against the specification, and the counter slots against
 the constants in the shader. The traversal itself is checked by its counters:
-`room_inside` must report `dda_steps_per_ray` 19.7 and `pile` must report
-`aabb_tests_per_ray` 67. The `pile` figure was 73, inherited from the CPU
-renderer this replaced, until the debris phase started merging its rubble; the `room_inside` one was 17.4 until the demo scene became a
-house with a roof and interior, which is more geometry for a grazing ray to
-cross.
+`room_inside` must report `dda_steps_per_ray` 17.6 and `pile` must report
+`aabb_tests_per_ray` 61.9. Re-measure and update these in the same change as
+anything that alters the demo scene or the traversal; a figure nobody rechecks
+stops being a regression test.
 
 `vk.zig`'s dispatch tables are `inline for`s over their own fields, so nothing
 analyses their bodies until something calls them -- which no test can do without
@@ -204,11 +203,10 @@ a driver. `test "the dispatch tables compile"` takes their addresses to force
 it. Without that, a wrong entry-point signature passes `make test` and
 fails `make`, which has happened once.
 
-The same gap covers every function only a real device reaches: nothing in
-`Swapchain` past `init`, and most of `Device`'s setup. Zig analyses a function
-only where it is called, so a broken or missing one there compiles clean under
-`make test` and fails at `make` or `make bench`. `make check` is not enough for
-a renderer change; build the binaries.
+`Device`, `Swapchain` and `Staging` have the same problem for the same reason,
+and each carries a `"compiles without a driver to call it"` test that takes the
+addresses of its device-only functions. Add to that list whenever you add a
+function no test can reach, or it goes unanalysed until `make`.
 
 ## When you finish
 

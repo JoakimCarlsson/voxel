@@ -314,3 +314,33 @@ fn supportsBlitDst(dev: *Device, format: vk.Format) bool {
     dev.ifns.getPhysicalDeviceFormatProperties(dev.phys, format, &props);
     return props.optimal_tiling_features & vk.FormatFeatureFlags.blit_dst != 0;
 }
+
+// -- tests -------------------------------------------------------------------
+
+const testing = std.testing;
+
+test "every surface-dependent path compiles without a driver to call it" {
+    _ = &init;
+    _ = &deinit;
+    _ = &create;
+    _ = &acquire;
+    _ = &present;
+    _ = &recordBlit;
+    _ = &chooseFormat;
+    _ = &choosePresentMode;
+    _ = &supportsBlitDst;
+}
+
+test "a surface with a zero extent in either axis reads as minimised" {
+    var caps: vk.SurfaceCapabilitiesKHR = std.mem.zeroes(vk.SurfaceCapabilitiesKHR);
+    for ([_]vk.Extent2D{
+        .{ .width = 0, .height = 0 },
+        .{ .width = 1280, .height = 0 },
+        .{ .width = 0, .height = 720 },
+    }) |extent| {
+        caps.current_extent = extent;
+        try testing.expect(minimised(caps));
+    }
+    caps.current_extent = .{ .width = 1280, .height = 720 };
+    try testing.expect(!minimised(caps));
+}
