@@ -70,6 +70,29 @@ const IVec3 = math.IVec3;
 /// Distance marking a voxel the anchor search never reached.
 const unreached: u32 = std.math.maxInt(u32);
 
+/// Voxel coordinate to index into `Scratch`'s per-voxel lists.
+///
+/// A hand-written hash rather than `AutoHashMap`'s: the solve does about six
+/// lookups per voxel and this is the whole of its inner loop.
+const Index = std.HashMapUnmanaged(IVec3, u32, Coord, std.hash_map.default_max_load_percentage);
+
+/// Multiplicative mix of the three lattice coordinates.
+const Coord = struct {
+    pub fn hash(_: Coord, v: IVec3) u64 {
+        const x: u64 = @bitCast(@as(i64, v.x));
+        const y: u64 = @bitCast(@as(i64, v.y));
+        const z: u64 = @bitCast(@as(i64, v.z));
+        var h = x *% 0x9E3779B97F4A7C15;
+        h = (h ^ (y *% 0xC2B2AE3D27D4EB4F)) *% 0x165667B19E3779F9;
+        h = (h ^ (z *% 0xD6E8FEB86659FD93)) *% 0x9E3779B97F4A7C15;
+        return h ^ (h >> 29);
+    }
+
+    pub fn eql(_: Coord, a: IVec3, b: IVec3) bool {
+        return a.x == b.x and a.y == b.y and a.z == b.z;
+    }
+};
+
 /// What is holding the body up for one `solve`.
 pub const Anchors = union(enum) {
     /// Voxels at or below this local lattice height are sinks. Matches
@@ -140,7 +163,17 @@ pub const Scratch = struct {
     /// `dist`.
     order: std.ArrayList(u32) = .empty,
     /// Coordinate to index into the lists above.
-    index: std.AutoHashMapUnmanaged(IVec3, u32) = .empty,
+    index: Index = .empty,
+    /// Neighbour indices, `Body.neighbours.len` slots per voxel. `flood` fills
+    /// them and `classify` sorts each voxel's into strictly nearer ones first,
+    /// then equal-distance ones, so nothing after that hashes a coordinate.
+    nbrs: std.ArrayList(u32) = .empty,
+    /// Solid neighbours a voxel has, which is how many of its slots are filled.
+    degree: std.ArrayList(u8) = .empty,
+    /// How many of those are strictly nearer to an anchor.
+    nearer: std.ArrayList(u8) = .empty,
+    /// How many are the same distance from one, counted after the nearer ones.
+    alongside: std.ArrayList(u8) = .empty,
 
     /// Reserve room for `voxels` solid voxels. `solve` then allocates nothing
     /// and skips any body larger than that.
@@ -156,6 +189,10 @@ pub const Scratch = struct {
         try self.levelled.ensureTotalCapacity(gpa, n);
         try self.order.ensureTotalCapacity(gpa, n);
         try self.index.ensureTotalCapacity(gpa, @intCast(n));
+        try self.nbrs.ensureTotalCapacity(gpa, n * Body.neighbours.len);
+        try self.degree.ensureTotalCapacity(gpa, n);
+        try self.nearer.ensureTotalCapacity(gpa, n);
+        try self.alongside.ensureTotalCapacity(gpa, n);
     }
 
     pub fn deinit(self: *Scratch, gpa: std.mem.Allocator) void {
@@ -166,6 +203,10 @@ pub const Scratch = struct {
         self.levelled.deinit(gpa);
         self.order.deinit(gpa);
         self.index.deinit(gpa);
+        self.nbrs.deinit(gpa);
+        self.degree.deinit(gpa);
+        self.nearer.deinit(gpa);
+        self.alongside.deinit(gpa);
         self.* = undefined;
     }
 
@@ -177,6 +218,10 @@ pub const Scratch = struct {
         self.levelled.clearRetainingCapacity();
         self.order.clearRetainingCapacity();
         self.index.clearRetainingCapacity();
+        self.nbrs.clearRetainingCapacity();
+        self.degree.clearRetainingCapacity();
+        self.nearer.clearRetainingCapacity();
+        self.alongside.clearRetainingCapacity();
     }
 };
 
@@ -209,6 +254,7 @@ pub fn solve(scratch: *Scratch, body: *Body, opts: Options) Result {
     flood(scratch, opts.anchors);
     if (scratch.order.items.len == 0) return .{};
 
+    classify(scratch);
     spread(scratch, config.stress_share_passes);
     const broke = fail(scratch, body, opts);
     return .{
@@ -229,6 +275,10 @@ fn gather(scratch: *Scratch, body: *const Body, scale: f32) void {
         scratch.dist.appendAssumeCapacity(unreached);
         scratch.load.appendAssumeCapacity(scale);
         scratch.levelled.appendAssumeCapacity(scale);
+        scratch.degree.appendAssumeCapacity(0);
+        scratch.nearer.appendAssumeCapacity(0);
+        scratch.alongside.appendAssumeCapacity(0);
+        scratch.nbrs.appendNTimesAssumeCapacity(0, Body.neighbours.len);
         scratch.index.putAssumeCapacity(item.coord, i);
     }
 }
@@ -247,12 +297,17 @@ fn flood(scratch: *Scratch, anchors: Anchors) void {
         const vi = scratch.order.items[head];
         const v = scratch.coords.items[vi];
         const next = scratch.dist.items[vi] + 1;
+        const base = vi * Body.neighbours.len;
+        var deg: u8 = 0;
         for (Body.neighbours) |off| {
             const wi = scratch.index.get(v.add(off)) orelse continue;
+            scratch.nbrs.items[base + deg] = wi;
+            deg += 1;
             if (scratch.dist.items[wi] != unreached) continue;
             scratch.dist.items[wi] = next;
             scratch.order.appendAssumeCapacity(wi);
         }
+        scratch.degree.items[vi] = deg;
     }
 }
 
@@ -273,6 +328,38 @@ fn seed(scratch: *Scratch, anchors: Anchors) void {
             scratch.dist.items[i] = 0;
             scratch.order.appendAssumeCapacity(i);
         },
+    }
+}
+
+/// Sort every reached voxel's neighbour slots into strictly nearer ones, then
+/// equal-distance ones, and record how many of each there are.
+///
+/// Reads what `flood` recorded, so no coordinate is hashed again.
+fn classify(scratch: *Scratch) void {
+    const slots = Body.neighbours.len;
+    for (scratch.order.items) |vi| {
+        const d = scratch.dist.items[vi];
+        const base = vi * slots;
+        var sorted: [slots]u32 = undefined;
+        var below: u8 = 0;
+        var same: u8 = 0;
+
+        for (scratch.nbrs.items[base..][0..scratch.degree.items[vi]]) |wi| {
+            if (scratch.dist.items[wi] < d) {
+                sorted[below] = wi;
+                below += 1;
+            }
+        }
+        for (scratch.nbrs.items[base..][0..scratch.degree.items[vi]]) |wi| {
+            if (scratch.dist.items[wi] == d) {
+                sorted[below + same] = wi;
+                same += 1;
+            }
+        }
+
+        @memcpy(scratch.nbrs.items[base..][0 .. below + same], sorted[0 .. below + same]);
+        scratch.nearer.items[vi] = below;
+        scratch.alongside.items[vi] = same;
     }
 }
 
@@ -307,18 +394,17 @@ fn bandStart(scratch: *const Scratch, end: usize) usize {
 /// The exchange is equal and opposite between any pair, so the band's total is
 /// unchanged.
 fn level(scratch: *Scratch, start: usize, end: usize, passes: u32) void {
+    const slots = Body.neighbours.len;
     var pass: u32 = 0;
     while (pass < passes) : (pass += 1) {
         for (scratch.order.items[start..end]) |vi| {
-            const v = scratch.coords.items[vi];
-            const d = scratch.dist.items[vi];
+            const base = vi * slots + scratch.nearer.items[vi];
+            const mine = scratch.load.items[vi];
             var delta: f32 = 0;
-            for (Body.neighbours) |off| {
-                const wi = scratch.index.get(v.add(off)) orelse continue;
-                if (scratch.dist.items[wi] != d) continue;
-                delta += scratch.load.items[wi] - scratch.load.items[vi];
+            for (scratch.nbrs.items[base..][0..scratch.alongside.items[vi]]) |wi| {
+                delta += scratch.load.items[wi] - mine;
             }
-            scratch.levelled.items[vi] = scratch.load.items[vi] + delta / @as(f32, Body.neighbours.len);
+            scratch.levelled.items[vi] = mine + delta / @as(f32, slots);
         }
         for (scratch.order.items[start..end]) |vi| {
             scratch.load.items[vi] = scratch.levelled.items[vi];
@@ -329,23 +415,13 @@ fn level(scratch: *Scratch, start: usize, end: usize, passes: u32) void {
 /// Push one band's load onto the strictly nearer neighbours of each of its
 /// voxels, split evenly.
 fn pour(scratch: *Scratch, start: usize, end: usize) void {
+    const slots = Body.neighbours.len;
     for (scratch.order.items[start..end]) |vi| {
-        const d = scratch.dist.items[vi];
-        if (d == 0) continue;
-
-        var lower: [Body.neighbours.len]u32 = undefined;
-        var n: usize = 0;
-        const v = scratch.coords.items[vi];
-        for (Body.neighbours) |off| {
-            const wi = scratch.index.get(v.add(off)) orelse continue;
-            if (scratch.dist.items[wi] >= d) continue;
-            lower[n] = wi;
-            n += 1;
-        }
+        const n = scratch.nearer.items[vi];
         if (n == 0) continue;
 
         const each = scratch.load.items[vi] / @as(f32, @floatFromInt(n));
-        for (lower[0..n]) |wi| scratch.load.items[wi] += each;
+        for (scratch.nbrs.items[vi * slots ..][0..n]) |wi| scratch.load.items[wi] += each;
     }
 }
 

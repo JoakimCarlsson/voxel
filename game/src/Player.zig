@@ -217,11 +217,11 @@ fn stepsBetweenLaunches(store: *entities.Store, limit: u32) !u32 {
     return error.NeverLaunchedTwice;
 }
 
-test "the shot ray from the starting camera reaches the room and carves it" {
+test "the shot ray from the starting camera reaches the site and carves it" {
     const gpa = testing.allocator;
     var world = try v.World.init(gpa);
     defer world.deinit();
-    const room = try @import("scenes.zig").room(&world);
+    const site = try @import("yard.zig").yard(&world);
     _ = try world.step();
 
     const cam = @import("options.zig").interactive_camera;
@@ -229,7 +229,7 @@ test "the shot ray from the starting camera reaches the room and carves it" {
         .{ .origin = cam.pos, .dir = cam.basis().forward, .max_distance = shot_range },
         .{},
     ).?;
-    try testing.expect(hit.body.eql(room));
+    try testing.expect(hit.body.eql(site));
     try testing.expect(hit.distance < shot_range);
     try testing.expect(hit.voxel != null);
 

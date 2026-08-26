@@ -1,5 +1,5 @@
-//! The interactive mode: a window, the room and its wooden crates, and a player
-//! who can shoot them.
+//! The interactive mode: a window, the yard with its tower, and a player who can
+//! shoot it down.
 //!
 //! `Demo` implements the seven hooks `runtime.run` requires. The window, the
 //! device, the timestep and the overlay are the engine's; see
@@ -18,7 +18,7 @@ const v = @import("voxel");
 
 const entities = @import("../entities.zig");
 const options = @import("../options.zig");
-const scenes = @import("../scenes.zig");
+const yard = @import("../yard.zig");
 const Player = @import("../Player.zig");
 
 /// The game handed to `runtime.run`. See that module for when each hook runs.
@@ -28,9 +28,9 @@ const Demo = struct {
     store: *entities.Store,
     /// The player, valid after `setup`.
     player: entities.Id = .none,
-    /// The room, valid after `setup`. Held as an id, not a pointer: collapse
+    /// The site, valid after `setup`. Held as an id, not a pointer: collapse
     /// creates and destroys bodies inside `World.step`.
-    room: v.Body.Id = .none,
+    site: v.Body.Id = .none,
     /// The cameras this game owns: the player's eye, then a fixed overview of
     /// the whole scene.
     eyes: [2]v.view.Camera = .{ options.interactive_camera, options.overview_camera },
@@ -40,9 +40,7 @@ const Demo = struct {
     switch_edge: bool = false,
 
     pub fn setup(self: *Demo, world: *v.World) !void {
-        self.room = try scenes.room(world);
-        _ = try scenes.tree(world);
-        try scenes.crates(world);
+        self.site = try yard.yard(world);
         self.player = self.store.create(.{ .player = .{} }) orelse return error.EntityBudgetFull;
     }
 
@@ -69,7 +67,7 @@ const Demo = struct {
 
     /// The room's world box, and the ray and crater of the last shot.
     pub fn drawDebug(self: *Demo, world: *v.World, debug: *v.DebugDraw) void {
-        if (world.get(self.room)) |body| {
+        if (world.get(self.site)) |body| {
             if (body.worldAabb()) |box| debug.aabb(box.min, box.max, room_box_color);
         }
         const e = self.store.get(self.player) orelse return;

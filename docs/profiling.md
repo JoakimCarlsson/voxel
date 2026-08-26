@@ -196,6 +196,8 @@ of one binary is noise; between builds it is real.
 | `garden` | the whole demo scene: the tree's canopy, and a second body to clip |
 | `cantilever` | a wooden beam held at one end, past what wood carries: the load solve, progressive failure, and the split that follows it |
 | `overload` | a wooden column above its own crush height: the load solve failing at the base |
+| `yard` | the demo map standing still: 217k voxels of site, and the load solve over all of it |
+| `yard_cut` | two of the tower's four walls cut away: the collapse phase over a large body, then a tall shaft falling |
 | `felled` | the demo tree cut off at its foot: it topples, lands on the garden, and fractures itself where the load funnels |
 | `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state, and 256 CPU raycasts per frame. The scene the body index was built for |
 

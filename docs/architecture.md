@@ -294,6 +294,11 @@ one voxel at a time -- a wall unzipping fibre by fibre rather than a section
 giving way. Levelling is what makes a cross-section carry together and therefore
 fail together.
 
+`flood` records each voxel's solid neighbours as it discovers them and
+`classify` sorts them into nearer and equal, so the levelling rounds and the
+pour are array reads. The solve costs about twice `connectivity.label` over the
+same body, and both are walked once per collapse of it.
+
 A voxel over its material's strength has failed. One pass takes every voxel
 within `config.stress_failure_band` of the worst, which is a cross-section rather
 than a fixed count, and is where the progressive behaviour comes from: the

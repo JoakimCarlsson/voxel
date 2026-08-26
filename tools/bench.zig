@@ -33,6 +33,7 @@
 const std = @import("std");
 const v = @import("voxel");
 const game_scenes = @import("game").scenes;
+const game_yard = @import("game").yard;
 
 const Vec3 = v.math.Vec3;
 const IVec3 = v.math.IVec3;
@@ -120,6 +121,18 @@ const scenes = [_]Scene{
         .stresses = "a column above its own crush height: the load solve failing at the base",
         .setup = setupOverload,
         .cam = .{ .pos = Vec3.init(6, 4, 10), .yaw = -0.35, .pitch = -0.15 },
+    },
+    .{
+        .name = "yard",
+        .stresses = "the whole demo map standing still: raymarching a site of 217k voxels, and the load solve over all of it",
+        .setup = setupYard,
+        .cam = .{ .pos = Vec3.init(21.0, 11.0, -5.0), .yaw = 2.34, .pitch = -0.58 },
+    },
+    .{
+        .name = "yard_cut",
+        .stresses = "two of the tower's four walls cut away: collapse over a large body, then a tall shaft falling and breaking on landing",
+        .setup = setupYardCut,
+        .cam = .{ .pos = Vec3.init(21.0, 11.0, -5.0), .yaw = 2.34, .pitch = -0.58 },
     },
     .{
         .name = "felled",
@@ -265,6 +278,14 @@ fn setupPile(world: *v.World) !void {
 /// The column and its beam are one body, anchored only at the column's foot.
 /// Left dirty, so the first step stresses it. The column base erodes over four
 /// passes before the beam separates, and the floor catches what comes off.
+fn setupYard(world: *v.World) !void {
+    _ = try game_yard.yard(world);
+}
+
+fn setupYardCut(world: *v.World) !void {
+    _ = game_yard.severTower(world, try game_yard.yard(world));
+}
+
 fn setupCantilever(world: *v.World) !void {
     try stressFloor(world, IVec3.init(-20, 0, -20), IVec3.init(180, 1, 20));
 

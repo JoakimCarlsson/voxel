@@ -132,7 +132,8 @@ engine/                package "voxel", builds and tests on its own
     runtime.zig          the frame loop, which calls into a game
 
 game/src/              module "game"
-  scenes.zig           the room, and the sweep that severs its front wall
+  yard.zig             the demo map: a brick tower on a canal quay
+  scenes.zig           the room and the tree, and the sweeps that sever them
   entities.zig         the game's entity kinds, over the engine's entity layer
   Player.zig           what the keys mean, and what shooting does
   Projectile.zig       a grenade in flight, and the crater it leaves

@@ -8,7 +8,8 @@
 //!
 //! # Layout
 //!
-//!   scenes      the room, and the sweep that severs its front wall
+//!   yard        the demo map: a brick tower on a canal quay
+//!   scenes      the room and the tree, which the bench still measures
 //!   entities    the game's entity kinds, over the engine's entity layer
 //!   Player      what the keys and the mouse mean, and what shooting does
 //!   Projectile  a grenade in flight, and the crater it leaves
@@ -18,6 +19,7 @@
 //! Thread safety: none.
 
 pub const scenes = @import("scenes.zig");
+pub const yard = @import("yard.zig");
 pub const entities = @import("entities.zig");
 pub const Player = @import("Player.zig");
 pub const Projectile = @import("Projectile.zig");
@@ -29,6 +31,7 @@ pub const modes = struct {
 
 test {
     _ = scenes;
+    _ = yard;
     _ = entities;
     _ = Player;
     _ = Projectile;
