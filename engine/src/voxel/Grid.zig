@@ -17,7 +17,7 @@
 //!
 //! Thread safety: none.
 const std = @import("std");
-const math = @import("../math.zig");
+const math = @import("../core/math.zig");
 const Chunk = @import("Chunk.zig");
 const profile = @import("../core/profile.zig");
 const IVec3 = math.IVec3;

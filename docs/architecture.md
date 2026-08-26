@@ -29,9 +29,9 @@ and Unreal both use:
 |---|---|
 | `runtime` | the frame loop, which calls into a game |
 | `World` | bodies, frame phases, collapse, debris |
-| `render`, `ui`, `mesh`, `io` | the renderer, the debug UI, meshing, file writers |
+| `render`, `ui` | the renderer and the debug UI |
 | `voxel`, `physics` | storage and simulation |
-| `core`, `config`, `math` | handles, instrumentation, constants, vectors |
+| `core` | handles, instrumentation, constants, vectors |
 | `platform` | the Win32 window — not a renderer concern |
 
 ### Who owns the loop
@@ -82,8 +82,8 @@ A `Chunk` is `dim`-cubed (32) and holds three views of the same voxels:
 | `rows` | is anything there | 32 voxels per word |
 | `mip` | is anything there | 512 voxels per bit |
 
-`mat` is only read when a material is actually needed. Connectivity, meshing,
-bounds and collision all read `rows`; the raymarching shader reads `mip` to skip empty
+`mat` is only read when a material is actually needed. Connectivity, bounds
+and collision all read `rows`; the raymarching shader reads `mip` to skip empty
 space. Sparsity is which chunks exist, so a voxel write is a hash lookup plus an
 array store and never restructures anything.
 
@@ -134,7 +134,7 @@ All four are rebuilt by `Body.refresh`, which returns immediately unless
 refreshes every dirty body in phase 2.
 
 `surface` matters for cost: interior voxels can be neither seen nor touched, so
-contact generation and meshing only ever iterate the surface.
+contact generation only ever iterates the surface.
 
 ## Worlds do not move
 

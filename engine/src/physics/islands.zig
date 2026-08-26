@@ -26,7 +26,7 @@
 //! Thread safety: `build` is single-threaded. The `Set` it produces is
 //! read-only afterwards and may be read from any number of threads.
 const std = @import("std");
-const config = @import("../config.zig");
+const config = @import("../core/config.zig");
 const contacts = @import("contacts.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
@@ -218,7 +218,7 @@ pub fn build(set: *Set, gpa: std.mem.Allocator, bodies: *Body.Map, list: *const 
 // -- tests -------------------------------------------------------------------
 
 const testing = std.testing;
-const math = @import("../math.zig");
+const math = @import("../core/math.zig");
 const Chunk = @import("../voxel/Chunk.zig");
 const edit = @import("../voxel/edit.zig");
 const material = @import("../voxel/material.zig");

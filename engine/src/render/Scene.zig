@@ -36,8 +36,8 @@
 //!
 //! Thread safety: none.
 const std = @import("std");
-const config = @import("../config.zig");
-const math = @import("../math.zig");
+const config = @import("../core/config.zig");
+const math = @import("../core/math.zig");
 const Body = @import("../voxel/Body.zig");
 const Chunk = @import("../voxel/Chunk.zig");
 const material = @import("../voxel/material.zig");

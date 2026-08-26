@@ -48,13 +48,13 @@
 //! Thread safety: a `World` is owned by one thread. `step` may hand parts of a
 //! phase to workers, and joins them before it returns.
 const std = @import("std");
-const config = @import("config.zig");
+const config = @import("core/config.zig");
 const connectivity = @import("voxel/connectivity.zig");
 const contacts = @import("physics/contacts.zig");
 const edit = @import("voxel/edit.zig");
 const islands = @import("physics/islands.zig");
 const material = @import("voxel/material.zig");
-const math = @import("math.zig");
+const math = @import("core/math.zig");
 const profile = @import("core/profile.zig");
 const solver = @import("physics/solver.zig");
 const Body = @import("voxel/Body.zig");

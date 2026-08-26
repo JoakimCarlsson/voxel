@@ -24,7 +24,7 @@
 //! Thread safety: none. A chunk is owned by one `Grid`, and concurrent readers
 //! must not overlap a writer.
 const std = @import("std");
-const math = @import("../math.zig");
+const math = @import("../core/math.zig");
 const IVec3 = math.IVec3;
 
 const Chunk = @This();

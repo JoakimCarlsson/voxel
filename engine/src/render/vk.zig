@@ -89,6 +89,20 @@ pub const Result = enum(i32) {
     _,
 };
 
+/// Every way bringing up or driving the renderer can fail.
+///
+/// `error.VulkanCall` carries no detail by itself; `lastFailure` names the call
+/// and result behind the most recent one.
+pub const Error = error{
+    VulkanLoaderMissing,
+    VulkanEntryPointMissing,
+    VulkanCall,
+    NoSuitableDevice,
+    NoPresentableFormat,
+    SwapchainUnsupportedUsage,
+    OutOfMemory,
+};
+
 /// The Vulkan call that failed, for the error message. Set by `check`, read by
 /// `lastFailure`; there is one Vulkan context per process.
 var last_result: Result = .success;
@@ -907,13 +921,13 @@ pub const Lib = struct {
         else => [_][:0]const u8{ "libvulkan.so.1", "libvulkan.so" },
     };
 
-    pub const Error = error{ VulkanLoaderMissing, VulkanEntryPointMissing };
+    pub const LoadError = error{ VulkanLoaderMissing, VulkanEntryPointMissing };
 
     /// Load the Vulkan loader.
     ///
     /// Errors: `error.VulkanLoaderMissing` when no loader library is installed,
     /// `error.VulkanEntryPointMissing` when one is but is unusable.
-    pub fn open() Error!Lib {
+    pub fn open() LoadError!Lib {
         var handle: Handle = try openLibrary();
         errdefer closeLibrary(&handle);
 
@@ -934,7 +948,7 @@ pub const Lib = struct {
         self.* = undefined;
     }
 
-    fn openLibrary() Error!Handle {
+    fn openLibrary() LoadError!Handle {
         for (candidates) |name| {
             if (builtin.os.tag == .windows) {
                 if (LoadLibraryA(name.ptr)) |h| return h;

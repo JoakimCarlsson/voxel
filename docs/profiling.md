@@ -109,7 +109,6 @@ timings is noise and a diff that shows a counter is a real change.
 | `contacts_per_island` | average solver task size; a handful means task overhead dominates |
 | `us_per_contact` | narrowphase + solve divided by contacts |
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
-| `mesh_merge_ratio` | 1.0 means greedy meshing merged nothing |
 
 Two counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
 the debris phase returned to static geometry, `bodies_merged` counts bodies it
@@ -224,7 +223,8 @@ build.
 Rules:
 
 - Add a variant to `Zone` or `Counter` in `engine/src/core/profile.zig`. Declaration
-  order is report order; keep zones roughly chronological.
+  order is report order; keep zones roughly chronological. The formatters that
+  render them live in `engine/src/core/profile/report.zig`.
 - **If a new counter makes a ratio meaningful, add the ratio** to `derivedOf`
   with a hint. A number without an interpretation is barely better than no
   number.

@@ -179,9 +179,9 @@ Tests live at the bottom of the file they test. `make test` runs the suite
 twice, once with profiling counters compiled in, so instrumented code cannot rot.
 
 Write tests that pin behaviour which would otherwise regress silently. Worth
-imitating: `Body` "recomputing mass keeps voxels in place in the world", `greedy`
-"quads never overlap and cover every visible face exactly once", `Chunk` "mip
-never claims empty where a voxel is solid".
+imitating: `Body` "recomputing mass keeps voxels in place in the world",
+`connectivity` "every voxel lands in exactly one component", `Chunk` "mip never
+claims empty where a voxel is solid".
 
 Rendering bugs here have twice been invisible to tests, and there is no longer
 a screenshot mode to catch them. For visual changes, run `make run` and look at
@@ -192,17 +192,21 @@ make the suite depend on a GPU. What *is* testable is checked instead: `Scene`
 packing against the layout the shader indexes, `Layer` premultiplication,
 `vk`'s struct sizes against the specification, and the counter slots against
 the constants in the shader. The traversal itself is checked by its counters:
-`room_inside` must report `dda_steps_per_ray` 19.7 and `pile` must report
-`aabb_tests_per_ray` 67. The `pile` figure was 73, inherited from the CPU
-renderer this replaced, until the debris phase started merging its rubble; the `room_inside` one was 17.4 until the demo scene became a
-house with a roof and interior, which is more geometry for a grazing ray to
-cross.
+`room_inside` must report `dda_steps_per_ray` 17.6 and `pile` must report
+`aabb_tests_per_ray` 61.9. Re-measure and update these in the same change as
+anything that alters the demo scene or the traversal; a figure nobody rechecks
+stops being a regression test.
 
 `vk.zig`'s dispatch tables are `inline for`s over their own fields, so nothing
 analyses their bodies until something calls them -- which no test can do without
 a driver. `test "the dispatch tables compile"` takes their addresses to force
 it. Without that, a wrong entry-point signature passes `make test` and
 fails `make`, which has happened once.
+
+`Device`, `Swapchain` and `Staging` have the same problem for the same reason,
+and each carries a `"compiles without a driver to call it"` test that takes the
+addresses of its device-only functions. Add to that list whenever you add a
+function no test can reach, or it goes unanalysed until `make`.
 
 ## When you finish
 
