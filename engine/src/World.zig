@@ -290,6 +290,28 @@ pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
     return removed;
 }
 
+/// The body whose solid voxel contains `point`, or null when the point is in
+/// empty space.
+///
+///   point: world position in metres
+///
+/// Rejects bodies by bounding box first, so a query in open space costs one box
+/// test per body. Ties between overlapping bodies go to the lower slot, so the
+/// answer depends on slot order and nothing else. Never allocates.
+///
+/// Complexity: O(slots).
+pub fn bodyAt(self: *World, point: Vec3) ?Body.Id {
+    var it = self.bodies.iterator();
+    while (it.next()) |e| {
+        const box = e.ptr.worldAabb() orelse continue;
+        if (point.x < box.min.x or point.x > box.max.x) continue;
+        if (point.y < box.min.y or point.y > box.max.y) continue;
+        if (point.z < box.min.z or point.z > box.max.z) continue;
+        if (e.ptr.grid.isSolid(e.ptr.worldToVoxel(point))) return e.id;
+    }
+    return null;
+}
+
 /// Return `body` to the simulation if the debris phase had settled it into
 /// static geometry, restoring its kind, mass properties and sleep state.
 ///

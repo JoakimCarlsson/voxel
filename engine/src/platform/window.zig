@@ -120,6 +120,7 @@ pub const Key = struct {
     pub const a: i32 = 'A';
     pub const d: i32 = 'D';
     pub const f: i32 = 'F';
+    pub const g: i32 = 'G';
     pub const r: i32 = 'R';
     pub const s: i32 = 'S';
     pub const w: i32 = 'W';

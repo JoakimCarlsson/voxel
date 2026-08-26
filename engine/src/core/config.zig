@@ -2,10 +2,10 @@
 //!
 //! Units throughout the engine: metres, seconds, kilograms, radians.
 //!
-//! Everything under `budget` is allocated in `World.init` and never grown, which
-//! is what makes the frame loop allocation-free and error-free. Code that hits a
-//! budget must choose a behaviour and report it; it cannot return
-//! `error.OutOfMemory`.
+//! Everything under `budget` is allocated up front and never grown -- in
+//! `World.init`, or in `Entities.init` for `entities` -- which is what makes the
+//! frame loop allocation-free and error-free. Code that hits a budget must
+//! choose a behaviour and report it; it cannot return `error.OutOfMemory`.
 //!
 //! These are compile-time constants, and changing one changes simulation
 //! results. A recorded scene is only comparable against a build with the same
@@ -77,7 +77,8 @@ pub const settle_time: f32 = 1.0;
 /// `World.Stats.merges_deferred`.
 pub const max_merges_per_frame: u32 = 8;
 
-/// Fixed capacities, all allocated in `World.init`.
+/// Fixed capacities, allocated in `World.init` except `entities`, which
+/// `Entities.init` allocates.
 ///
 /// Reaching one is not an error: the code that hits it picks a behaviour and
 /// records it in the frame stats, so truncation shows up in the profile output
@@ -93,6 +94,10 @@ pub const budget = struct {
     /// Maximum contacts per frame. `contacts.generate` discards the excess and
     /// increments `dropped`.
     pub const contacts: usize = 65536;
+
+    /// Maximum simultaneous entities. `Entities.create` refuses one past this
+    /// and increments `entities_dropped`; see `entity/entities.zig`.
+    pub const entities: usize = 1024;
 
     /// Chunks preallocated in the shared pool. The pool still grows on demand;
     /// this only avoids the first allocations.

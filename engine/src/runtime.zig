@@ -8,7 +8,7 @@
 //!
 //! # The game type
 //!
-//! `run` is generic over its `Game` parameter, which must declare three public
+//! `run` is generic over its `Game` parameter, which must declare five public
 //! methods. They are resolved at compile time, so a missing or misspelled one is
 //! a compile error rather than a silent no-op.
 //!
@@ -19,6 +19,17 @@
 //!         Called once per frame, before any `World.step`. May move the camera
 //!         and edit voxels. Runs while paused.
 //!
+//!     update(*Game, *World, f32) !void
+//!         Called once per fixed step, immediately before that step. The `f32`
+//!         is always `config.dt`. This is where entity update belongs: it runs
+//!         at the simulation rate rather than the frame rate, and outside every
+//!         `World.step` phase, so it may edit voxels and move bodies.
+//!
+//!     postStep(*Game, *World) !void
+//!         Called once per fixed step, immediately after that step, for the
+//!         bookkeeping a step forces: a body destroyed by collapse or absorbed
+//!         by debris, and the entities that were pointing at it.
+//!
 //!     drawUi(*Game, *canvas.Canvas) void
 //!         Called once per frame at window resolution, before the overlay. The
 //!         canvas is premultiplied; see `Layer`.
@@ -28,10 +39,13 @@
 //! # Frame order
 //!
 //!   1. input        the game reads keys and edits the world
-//!   2. simulate     zero or more `World.step`, see the timestep below
+//!   2. simulate     zero or more times: `update`, `World.step`, `postStep`,
+//!                   see the timestep below
 //!   3. scene        pack the world for the device
 //!   4. ui           `drawUi`, then the overlay
 //!   5. draw         raymarch and composite
+//!
+//! A paused frame runs no step, so neither `update` nor `postStep` runs on one.
 //!
 //! # Timestep
 //!
@@ -232,7 +246,9 @@ pub fn run(
             accumulator -= @as(f32, @floatFromInt(owed)) * config.dt;
             const steps = @min(owed, max_steps_per_frame);
             for (0..steps) |_| {
+                try game.update(&world, config.dt);
                 _ = try world.step();
+                try game.postStep(&world);
                 frame += 1;
             }
         }

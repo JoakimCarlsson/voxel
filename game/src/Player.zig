@@ -1,17 +1,25 @@
-//! The player: what the keys and the mouse mean, and what pulling the trigger
-//! does.
+//! The player: what the keys and the mouse mean, and what pulling either
+//! trigger does.
+//!
+//! One entity, held in the game's `entities.Store` and carrying no body: the
+//! camera is the player. `input` runs once per frame and `update` once per fixed
+//! step; see `engine/src/runtime.zig` for the order.
 //!
 //! Units: metres and radians per second, scaled by the frame's real `dt`, so
 //! movement is frame-rate independent.
 //!
 //! Controls: `WASD` move, `space`/`ctrl` up and down, `shift` faster, arrows or
-//! held left mouse to look, `F` or right mouse to shoot.
+//! held left mouse to look, `F` or right mouse to carve at the crosshair, `G` to
+//! launch a grenade.
 //!
 //! Allocation: none. Thread safety: none.
-const std = @import("std");
 const v = @import("voxel");
 
+const entities = @import("entities.zig");
+const Projectile = @import("Projectile.zig");
+
 const Key = v.window.Key;
+const Vec3 = v.math.Vec3;
 
 const Player = @This();
 
@@ -24,10 +32,25 @@ pub const shot_radius: f32 = 0.3;
 /// Longest shot that connects, in metres. Past this the trigger does nothing.
 pub const shot_range: f32 = 100.0;
 
+/// Where a launched grenade starts and which way it goes.
+pub const Launch = struct {
+    /// World position in metres.
+    origin: Vec3,
+    /// Unit direction.
+    dir: Vec3,
+};
+
 /// Time left before the next shot is allowed, in seconds.
 cooldown: f32 = 0,
 
-/// Apply one frame of input: move, look, then shoot.
+/// Time left before the next grenade may be launched, in seconds.
+launch_cooldown: f32 = 0,
+
+/// The launch `input` recorded, consumed and cleared by the next `update`. Null
+/// when the launch key was not held.
+launch: ?Launch = null,
+
+/// Apply one frame of input: move, look, shoot, then record a grenade launch.
 ///
 /// Consumes the frame's accumulated mouse delta whether or not it is used, so
 /// this must be called exactly once per frame. Never allocates.
@@ -40,6 +63,27 @@ pub fn input(
     move(cam, frame);
     look(cam, frame);
     self.shoot(world, cam, frame);
+    self.aim(cam, frame);
+}
+
+/// Spend the launch cooldown and create the grenade `input` asked for.
+///
+///   store: where the projectile entity is created
+///   dt:    the fixed step, `config.dt`
+///
+/// Clears the recorded launch whether or not it produced anything, so holding
+/// the key fires at `Projectile.launch_interval`. A full entity budget drops the
+/// grenade and is counted by the store. Never allocates.
+pub fn update(self: *Player, store: *entities.Store, dt: f32) void {
+    if (self.launch_cooldown > 0) self.launch_cooldown = @max(0, self.launch_cooldown - dt);
+    defer self.launch = null;
+
+    const shot = self.launch orelse return;
+    if (self.launch_cooldown != 0) return;
+
+    const id = store.create(.{ .projectile = .{ .vel = shot.dir.scale(Projectile.launch_speed) } }) orelse return;
+    store.get(id).?.pos = shot.origin;
+    self.launch_cooldown = Projectile.launch_interval;
 }
 
 /// Apply this frame's movement keys to `cam`.
@@ -108,6 +152,14 @@ fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.F
     }
 }
 
+/// Record a grenade launch along the camera's forward axis while `G` is held,
+/// starting 0.4 m ahead of the eye.
+fn aim(self: *Player, cam: *v.view.Camera, frame: v.runtime.Frame) void {
+    if (!frame.win.isDown(Key.g)) return;
+    const b = cam.basis();
+    self.launch = .{ .origin = cam.pos.add(b.forward.scale(0.4)), .dir = b.forward };
+}
+
 /// A small crosshair, so it is obvious where a shot will land. Drawn at native
 /// resolution, so it stays one pixel thick whatever the render scale is.
 pub fn drawCrosshair(target: *v.canvas.Canvas) void {
@@ -118,4 +170,69 @@ pub fn drawCrosshair(target: *v.canvas.Canvas) void {
     target.fill(.init(cx, cy - arm, 1, arm * 2 + 1), 0xffffff);
     target.fill(.init(cx - 1, cy - 1, 3, 3), 0x000000);
     target.fill(.init(cx, cy, 1, 1), 0xffffff);
+}
+
+// -- tests -------------------------------------------------------------------
+
+const std = @import("std");
+const testing = std.testing;
+
+/// Fixed steps between the first and second grenade, with the launch key held
+/// down throughout. Asserts both launches happen inside `limit` steps.
+fn stepsBetweenLaunches(store: *entities.Store, limit: u32) !u32 {
+    var player: Player = .{};
+    var first: ?u32 = null;
+    for (0..limit) |step| {
+        player.launch = .{ .origin = Vec3.zero, .dir = Vec3.init(0, 0, -1) };
+        const before = store.count();
+        player.update(store, v.config.dt);
+        if (store.count() == before) continue;
+        if (first) |launched_at| return @as(u32, @intCast(step)) - launched_at;
+        first = @intCast(step);
+    }
+    return error.NeverLaunchedTwice;
+}
+
+test "holding the launch key fires at the projectile's launch interval" {
+    const gpa = testing.allocator;
+    var store = try entities.Store.init(gpa);
+    defer store.deinit(gpa);
+
+    const gap = try stepsBetweenLaunches(&store, 200);
+    try testing.expectApproxEqAbs(
+        Projectile.launch_interval,
+        @as(f32, @floatFromInt(gap)) * v.config.dt,
+        2 * v.config.dt,
+    );
+}
+
+test "a launch is consumed even when the cooldown refuses it" {
+    const gpa = testing.allocator;
+    var store = try entities.Store.init(gpa);
+    defer store.deinit(gpa);
+
+    var player: Player = .{};
+    player.launch = .{ .origin = Vec3.zero, .dir = Vec3.init(0, 0, -1) };
+    player.update(&store, v.config.dt);
+    try testing.expectEqual(@as(u32, 1), store.count());
+    try testing.expect(player.launch == null);
+
+    player.update(&store, v.config.dt);
+    try testing.expectEqual(@as(u32, 1), store.count());
+}
+
+test "a launched grenade starts where the player aimed" {
+    const gpa = testing.allocator;
+    var store = try entities.Store.init(gpa);
+    defer store.deinit(gpa);
+
+    var player: Player = .{};
+    const origin = Vec3.init(1, 2, 3);
+    player.launch = .{ .origin = origin, .dir = Vec3.init(0, 0, -1) };
+    player.update(&store, v.config.dt);
+
+    var it = store.iterator();
+    const e = it.next().?;
+    try testing.expect(e.ptr.pos.eqlApprox(origin, 1e-6));
+    try testing.expectApproxEqAbs(-Projectile.launch_speed, e.ptr.payload.projectile.vel.z, 1e-4);
 }
