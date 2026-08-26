@@ -293,7 +293,7 @@ pub fn derivedOf(
             .name = "impact_failures_per_body",
             .value = ratio(getOf(a, .impact_failures), getOf(a, .impact_bodies)),
             .unit = "voxels",
-            .hint = "voxels a hard landing costs the body that made it; 0 across a window means every impact was inside what the material carries, and config.impact_failures_per_step means the solve is saturating and a scene is disintegrating rather than chipping",
+            .hint = "voxels a hard landing costs the body that made it; 0 across a window means every impact was inside what the material carries, and a figure near impact_voxels_per_body means bodies are being erased rather than broken up",
         });
     }
 

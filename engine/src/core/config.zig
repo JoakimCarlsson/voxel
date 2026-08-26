@@ -97,14 +97,6 @@ pub const settle_time: f32 = 1.0;
 /// frames, at one whole load solve per frame.
 pub const stress_failures_per_step: usize = 8;
 
-/// Voxels the impact phase's load solve may fail in a single step.
-///
-/// What one collision may cost the body that made it.
-pub const impact_failures_per_step: usize = 64;
-
-/// Voxels any one load solve may fail, which sizes its selection buffer.
-pub const max_failures_per_step: usize = @max(stress_failures_per_step, impact_failures_per_step);
-
 /// Closing speed at which a contact counts as an impact rather than as a body
 /// settling, in multiples of the speed gravity adds in one `dt`.
 ///

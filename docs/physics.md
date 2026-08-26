@@ -478,9 +478,19 @@ which is the solve running on a dropped stack and correctly finding everything
 inside what concrete and wood carry. `felled` and `cantilever` are the two that
 break. Nothing in the table was tuned to get that.
 
-`config.impact_failures_per_step` is 64 against the standing solve's 8, because
-an impact is one event: the closing speed is gone by the next frame, so
-progressive erosion has nothing to erode with.
+An impact fails every overloaded voxel in one frame rather than
+`config.stress_failures_per_step` of them: the closing speed is gone by the next
+frame, so progressive erosion has nothing to erode with, and a cap only means
+most of the impact is discarded.
+
+Both solves judge a voxel on its load *less its own weight* -- what passes
+through it to a neighbour. This matters only when the scale is large. A tree
+landing at 25 gravities puts every one of its leaf voxels over leaves' strength
+of 16 on self-weight alone, and judging on the total deleted 9,829 of the tree's
+10,030 voxels: the canopy evaporated instead of coming apart. On the transmitted
+load the same landing breaks the necks and the canopy leaves as several hundred
+falling fragments, which is the difference between a body being erased and a body
+being broken.
 
 **Nothing restresses on its own.** A body is solved only when it is in the
 collapse snapshot, which needs `Body.dirty` or `Body.overloaded`. A structure

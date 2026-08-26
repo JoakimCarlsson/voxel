@@ -669,9 +669,9 @@ const impact_speed_min: f32 = config.impact_gravities * -config.gravity * config
 /// A body whose hardest contact closed slower than `impact_speed_min` is left
 /// alone. For the rest, `voxel/stress.zig` runs with the voxels the body landed
 /// on as the anchors and the closing speed, in multiples of one step of gravity,
-/// as the load scale; voxels over their material's strength are removed, at most
-/// `config.impact_failures_per_step` of them. `Body.dirty` and `Body.overloaded`
-/// then put the body in the next frame's collapse, which splits it.
+/// as the load scale; every voxel over its material's strength is removed.
+/// `Body.dirty` and `Body.overloaded` then put the body in the next frame's
+/// collapse, which splits it.
 ///
 /// Only `.dynamic` bodies fracture, per AGENTS.md invariant 27, and at most
 /// `config.budget.impact_bodies` per frame in slot order; the rest are counted
@@ -706,7 +706,7 @@ fn impact(self: *World, stats: *Stats) !void {
         const solved = stress.solve(&self.stress_scratch, e.ptr, .{
             .anchors = .{ .voxels = self.impact_anchors.items },
             .scale = speed / (-config.gravity * config.dt),
-            .limit = config.impact_failures_per_step,
+            .limit = null,
         });
 
         stats.impact_failures += solved.failed;

@@ -235,6 +235,18 @@ wrong. None of them is recoverable by inspecting the code.
     driving fracture off it would crumble anything heavy that merely stands
     there. A body at rest has an approach velocity near zero.
 
+29. **A voxel is judged on the load that passes *through* it, not on the load
+    including its own weight.** `voxel/stress.zig` subtracts `Options.scale`
+    before comparing against `material.physical.strength`, so a voxel with
+    nothing outboard of it never fails however hard the body is loaded. Drop the
+    subtraction and the standing case barely moves -- one unit against strengths
+    in the hundreds -- while every impact turns into an erasure: a tree landing
+    at 25 gravities puts all ten thousand of its leaf voxels over leaves'
+    strength of 16 on self-weight alone, and 98% of the tree vanishes instead of
+    breaking into fragments. The two tests that hold this are "carrying only
+    itself never destroys a voxel" and "a neck fails before what hangs off it
+    does".
+
 ## Finding your way around
 
 There are two modules, and two indexes. `engine/src/root.zig` indexes the engine

@@ -382,10 +382,18 @@ voxels that fail are removed, `Body.dirty` and `Body.overloaded` are set, and th
 next frame's collapse splits the body along the holes exactly as it would after a
 bullet.
 
-Up to `config.impact_failures_per_step` voxels go per impact, eight times the
-standing figure. A collision is one event rather than a settling process: the
-closing speed is gone by the next frame, so what an impact breaks it breaks at
-once.
+An impact fails **everything** over its limit in the one frame, where the
+standing solve takes `config.stress_failures_per_step` at a time. A collision is
+one event, not a settling process: the closing speed is gone by the next frame,
+so there is nothing left to erode with and a cap would just mean the impact was
+mostly ignored.
+
+A voxel is judged on what passes *through* it -- its accumulated load less its
+own weight -- rather than on the load including itself. Carrying only itself
+never destroys a voxel however hard the body is loaded, so the outermost leaf on
+a branch is not deleted by its own inertia; what fails is the neck it hangs from,
+and the leaf comes away as a fragment. Judging on the total instead erased 98% of
+a landing tree's voxels rather than breaking it into pieces.
 
 Static geometry does not fracture on impact. The body being arrested is the
 dynamic one; a floor taking a crater from what lands on it is not built.

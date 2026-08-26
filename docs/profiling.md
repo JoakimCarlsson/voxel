@@ -125,7 +125,7 @@ timings is noise and a diff that shows a counter is a real change.
 | `stress_voxels_per_body` | voxels the load solve walked per body it solved; this is the `stress` zone's cost, and it is the whole body rather than the part that was hit |
 | `stress_failures_per_body` | at most `config.stress_failures_per_step`; pinned at it means a structure is still shedding and has not reached a steady state, and 0 over a whole window means nothing in the scene is loaded past its strength |
 | `impact_voxels_per_body` | voxels the impact solve walked per collision it answered; the `impact` zone's cost, and the whole body rather than the part that was hit |
-| `impact_failures_per_body` | voxels a hard landing costs the body that made it; 0 over a window means every impact was inside what the material carries, and `config.impact_failures_per_step` means the solve is saturating and a scene is disintegrating rather than chipping |
+| `impact_failures_per_body` | voxels a hard landing costs the body that made it; 0 over a window means every impact was inside what the material carries, and a figure near `impact_voxels_per_body` means bodies are being erased rather than broken up |
 
 `manifolds_dropped` and `manifold_points_dropped` carry no ratio either: both
 count what `contacts.reduce` refused for want of `config.budget.manifolds` or
