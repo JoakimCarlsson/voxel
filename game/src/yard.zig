@@ -105,8 +105,7 @@ fn ground(gpa: std.mem.Allocator, body: *v.Body) !void {
 
 /// The canal bed, its water, and the stone quay wall that holds the yard back.
 ///
-/// The water is a slab of ice: the engine has no fluid, and ice is the one
-/// material that both reads as water and lets light through.
+/// The water is a slab of ice; the engine has no fluid.
 fn canal(gpa: std.mem.Allocator, body: *v.Body) !void {
     _ = try v.edit.fillBox(
         gpa,

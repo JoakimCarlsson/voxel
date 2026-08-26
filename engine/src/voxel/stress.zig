@@ -71,9 +71,6 @@ const IVec3 = math.IVec3;
 const unreached: u32 = std.math.maxInt(u32);
 
 /// Voxel coordinate to index into `Scratch`'s per-voxel lists.
-///
-/// A hand-written hash rather than `AutoHashMap`'s: the solve does about six
-/// lookups per voxel and this is the whole of its inner loop.
 const Index = std.HashMapUnmanaged(IVec3, u32, Coord, std.hash_map.default_max_load_percentage);
 
 /// Multiplicative mix of the three lattice coordinates.
