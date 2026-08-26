@@ -247,6 +247,22 @@ wrong. None of them is recoverable by inspecting the code.
     itself never destroys a voxel" and "a neck fails before what hangs off it
     does".
 
+30. **The collapse phase's cost is per dirty *body*, not per voxel changed.**
+    `connectivity.label` and `voxel/stress.zig` each walk every solid voxel of a
+    body whenever any of it changes, so one shot at a 217k-voxel body costs the
+    same as demolishing it. A scene built as one big body reads as a frame-rate
+    collapse the moment the player pulls the trigger: `game/src/yard.zig` is
+    fifteen bodies for this reason, and `yard_shots` is the bench scene that
+    measures it. Build a scene out of the pieces that can fall independently.
+
+31. **A load solve takes everything over its limit, never a fraction of it.**
+    Failing the worst few per step sounds like sag and is not: the tear crawls
+    across a section a voxel per frame, and every one of those frames pays a
+    whole solve over the body. Measured on `yard_cut`, a 5% band gave 3.6
+    failures per solve over 68 solves where taking all of them gives 117 over 5.
+    Progressive behaviour comes from the load redistributing onto the survivors
+    between steps, not from a cap.
+
 ## Finding your way around
 
 There are two modules, and two indexes. `engine/src/root.zig` indexes the engine

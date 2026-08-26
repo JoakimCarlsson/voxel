@@ -299,11 +299,13 @@ fail together.
 pour are array reads. The solve costs about twice `connectivity.label` over the
 same body, and both are walked once per collapse of it.
 
-A voxel over its material's strength has failed. One pass takes every voxel
-within `config.stress_failure_band` of the worst, which is a cross-section rather
-than a fixed count, and is where the progressive behaviour comes from: the
-survivors pick up what the dead were carrying, and the next frame fails a
-different section. `docs/physics.md` has
+A voxel over its material's strength has failed, and one pass takes all of them.
+That is still progressive: the survivors pick up what the dead were carrying, so
+the next frame fails whatever cannot hold the redistributed load, and a structure
+comes apart over several frames. Taking a *fraction* of the overloaded set
+instead -- the worst few, or a band around the worst -- is what makes a tear
+crawl across a section one voxel per frame, which reads as a slow wave and pays
+a whole solve for every voxel it takes. `docs/physics.md` has
 the model, its limits, and how the strength table is calibrated against it.
 
 Only a `.static` body is stressed here, because `anchor_below` is what this
@@ -396,11 +398,9 @@ voxels that fail are removed, `Body.dirty` and `Body.overloaded` are set, and th
 next frame's collapse splits the body along the holes exactly as it would after a
 bullet.
 
-An impact fails **everything** over its limit in the one frame, where the
-standing solve takes one band at a time. A collision is
-one event, not a settling process: the closing speed is gone by the next frame,
-so there is nothing left to erode with and a cap would just mean the impact was
-mostly ignored.
+Both solves fail everything over the limit in one frame. For an impact there is
+no alternative: the closing speed is gone by the next frame, so there is nothing
+left to erode with and a cap would just mean the impact was mostly ignored.
 
 A voxel is judged against `physical.strength * physical.toughness` here, not
 against `strength` alone: a material has one limit for a load standing on it and

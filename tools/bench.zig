@@ -65,6 +65,20 @@ const Scene = struct {
     /// What the fan of query rays is aimed at, in world metres. Aim it at
     /// geometry: a fan into empty sky measures the broadphase and nothing else.
     query_target: Vec3 = Vec3.zero,
+    /// Carves fired per frame, before the step, as a player holding the trigger
+    /// does. Zero fires none.
+    ///
+    /// This is what puts a body in the dirty set every frame, so it is the only
+    /// way the bench measures collapse as a per-frame cost rather than as a
+    /// one-off averaged over a quiet window.
+    shots: u32 = 0,
+    /// Where the first shot lands, in world metres.
+    shot_origin: Vec3 = Vec3.zero,
+    /// How far each successive shot of a frame steps along, in world metres, so
+    /// the trigger walks a line rather than deepening one hole.
+    shot_step: Vec3 = Vec3.zero,
+    /// Radius of each carve, in metres.
+    shot_radius: f32 = 0.3,
 };
 
 const scenes = [_]Scene{
@@ -135,6 +149,26 @@ const scenes = [_]Scene{
         .cam = .{ .pos = Vec3.init(21.0, 11.0, -5.0), .yaw = 2.34, .pitch = -0.58 },
     },
     .{
+        .name = "yard_shots",
+        .stresses = "a player holding the trigger, cutting a slot across the tower's front wall: every frame dirties the body, so collapse, the load solve and refresh all run every frame, and the wall above eventually goes",
+        .setup = setupYard,
+        .cam = .{ .pos = Vec3.init(21.0, 11.0, -5.0), .yaw = 2.34, .pitch = -0.58 },
+        .shots = 1,
+        .shot_origin = Vec3.init(7.6, 1.4, 5.3),
+        .shot_step = Vec3.init(0.01, 0.0, 0.0),
+        .shot_radius = 0.3,
+    },
+    .{
+        .name = "yard_teardown",
+        .stresses = "the tower cut loose and the trigger held on a warehouse at the same time: collapse, the load solve, impact fracture and the contact solve all busy every frame",
+        .setup = setupYardCut,
+        .cam = .{ .pos = Vec3.init(21.0, 11.0, -5.0), .yaw = 2.34, .pitch = -0.58 },
+        .shots = 2,
+        .shot_origin = Vec3.init(0.8, 1.2, 4.7),
+        .shot_step = Vec3.init(0.011, 0.0, 0.0),
+        .shot_radius = 0.3,
+    },
+    .{
         .name = "felled",
         .stresses = "the demo tree cut off at its foot: the impact solve, and what a falling body does to itself when it lands",
         .setup = setupFelled,
@@ -161,6 +195,19 @@ fn benchView(scene: Scene, opts: Options) v.view.View {
         .width = opts.res_w,
         .height = opts.res_h,
     };
+}
+
+/// Carve `scene.shots` spheres along the scene's shot line, walking one further
+/// step out of `shot_origin` every frame.
+///
+/// A shot that removes nothing still costs the sweep, which is what a player
+/// firing past the geometry costs. The frame index is what makes the line walk,
+/// so the sequence is the same on every run.
+fn fireShots(world: *v.World, scene: Scene, frame: usize) void {
+    for (0..scene.shots) |i| {
+        const step = @as(f32, @floatFromInt(frame * scene.shots + i));
+        _ = world.carveSphere(scene.shot_origin.add(scene.shot_step.scale(step)), scene.shot_radius);
+    }
 }
 
 /// Fire `count` CPU raycasts from `origin`, fanned around the direction of
@@ -283,7 +330,7 @@ fn setupYard(world: *v.World) !void {
 }
 
 fn setupYardCut(world: *v.World) !void {
-    _ = game_yard.severTower(world, try game_yard.yard(world));
+    _ = game_yard.severTower(world, (try game_yard.yard(world)).tower);
 }
 
 fn setupCantilever(world: *v.World) !void {
@@ -481,8 +528,9 @@ fn runScene(
     }
 
     v.profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
-    for (0..opts.frames) |_| {
+    for (0..opts.frames) |frame| {
         const frame_zone = v.profile.begin(.frame);
+        if (scene.shots > 0) fireShots(&world, scene, frame);
         _ = try world.step();
         if (scene.queries > 0) fireQueries(&world, scene.query_origin, scene.query_target, scene.queries);
         if (gpu) |*g| {

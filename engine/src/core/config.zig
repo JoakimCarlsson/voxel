@@ -91,13 +91,6 @@ pub const sleep_time: f32 = 0.5;
 /// conversion.
 pub const settle_time: f32 = 1.0;
 
-/// How close to the worst overloaded voxel another must be to fail with it, as
-/// a fraction of that voxel's overload.
-///
-/// Zero takes the single worst voxel per step; 1 takes everything over its
-/// limit. Read by `World`'s collapse phase.
-pub const stress_failure_band: f32 = 0.05;
-
 /// Rounds of load levelling within one distance band of a load solve.
 ///
 /// Zero leaves each path to an anchor carrying its own column alone; higher

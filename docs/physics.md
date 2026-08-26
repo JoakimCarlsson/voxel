@@ -459,13 +459,17 @@ rather than a section giving way. With it a 4x4 column loses its whole
 cross-section in one step, and the over-length cantilever snaps at the beam root
 instead of the column base slowly crumbling.
 
-**Failure is progressive, not instantaneous.** One step takes every voxel within
-`config.stress_failure_band` of the worst. Failing every over-limit voxel in one pass makes a structure vanish rather
-than sag; failing 8 lets the survivors pick up what the dead were carrying and
-lets the next frame choose a different set. On `cantilever` that is four passes
-that erode the column base fibre by fibre before the beam finally separates. A
-smaller number spreads the same collapse over more frames and costs one whole
-solve per frame to do it.
+**Failure is progressive, but a section at a time.** One step fails every voxel
+over its limit; the survivors then carry what the dead were carrying, so the next
+step fails whatever cannot hold that, and the structure comes apart over a few
+frames. On `cantilever` that is 117 voxels a step over five steps, converging.
+
+Taking only part of the overloaded set was tried and is worse in both ways that
+matter. With the worst 5% band, `yard_cut` failed 3.6 voxels per solve over 68
+solves: the tear crawled across the section a voxel at a time, which reads as a
+slow wave, and each of those 68 frames paid a whole solve over the body. The
+model has no timescale of its own -- nothing in it says how fast a crack should
+run -- so a per-step cap is an arbitrary number that buys an artefact.
 
 **A material has two limits.** `physical.strength` is what a voxel carries with
 a load standing on it; `physical.strength * physical.toughness` is what it

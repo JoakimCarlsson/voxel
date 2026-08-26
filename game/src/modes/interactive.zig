@@ -40,7 +40,7 @@ const Demo = struct {
     switch_edge: bool = false,
 
     pub fn setup(self: *Demo, world: *v.World) !void {
-        self.site = try yard.yard(world);
+        self.site = (try yard.yard(world)).tower;
         self.player = self.store.create(.{ .player = .{} }) orelse return error.EntityBudgetFull;
     }
 

@@ -38,10 +38,11 @@
 //!
 //! # Limits
 //!
-//! "Sag" here means progressive failure, not deformation: nothing bends. An
-//! `Options.extent` of `.worst` fails one band of comparably loaded voxels, so a
-//! structure comes apart over several frames as the load redistributes onto the
-//! survivors; `.all` fails everything over its limit at once.
+//! "Sag" here means progressive failure, not deformation: nothing bends. A call
+//! fails everything over its limit at once; what is left carries the load the
+//! dead were carrying, so the next call fails whatever cannot hold that. A
+//! structure still comes apart over several frames, a piece at a time rather
+//! than a voxel at a time.
 //!
 //! Levelling shares load across a section but only within one distance band, and
 //! there is no bending moment. `material.physical.strength` is calibrated
@@ -100,15 +101,6 @@ pub const Anchors = union(enum) {
     voxels: []const IVec3,
 };
 
-/// Which of the voxels a `solve` found overloaded it removes.
-pub const Extent = union(enum) {
-    /// Every one of them.
-    all,
-    /// Only those within this fraction of the worst, in [0, 1]. Zero takes the
-    /// worst alone.
-    worst: f32,
-};
-
 /// One `solve` call's inputs beyond the body itself.
 pub const Options = struct {
     /// What the load flows towards. Sinks never fail.
@@ -117,8 +109,6 @@ pub const Options = struct {
     /// material. 1 is the body standing still under gravity; 30 is a collision
     /// arresting it at thirty times that.
     scale: f32 = 1,
-    /// Which of the overloaded voxels to take.
-    extent: Extent,
     /// Which of a material's two limits to judge against; see
     /// `material.physical.Load`.
     load: material.physical.Load = .standing,
@@ -130,9 +120,6 @@ pub const Result = struct {
     examined: u32 = 0,
     /// Voxels removed from the grid for exceeding their strength.
     failed: u32 = 0,
-    /// Voxels found over their strength, `failed` included. Larger than
-    /// `failed` when `Options.extent` took only part of them.
-    overloaded: u32 = 0,
     /// Whether the body held more solid voxels than the scratch was reserved
     /// for and was left untouched.
     skipped: bool = false,
@@ -228,11 +215,11 @@ pub const Scratch = struct {
 ///   body:    body to stress; its grid is edited and `Body.dirty` is set when
 ///            anything failed
 ///
-///   opts:    what holds the body up, how hard it is loaded, and how much of
-///            the overload this call takes
+///   opts:    what holds the body up and how hard it is loaded
 ///
-/// Fails the voxels `opts.extent` selects. Anchored voxels never fail.
-/// Splitting the body along the resulting holes is `World.collapse`'s job.
+/// Fails every voxel over what its material carries, in one call. Anchored
+/// voxels never fail. Splitting the body along the resulting holes is
+/// `World.collapse`'s job.
 ///
 /// Deterministic: the same grid and the same options produce the same
 /// failures.
@@ -247,7 +234,10 @@ pub fn solve(scratch: *Scratch, body: *Body, opts: Options) Result {
     if (body.grid.solid > scratch.capacity) return .{ .skipped = true };
 
     scratch.clear();
-    gather(scratch, body, opts.scale);
+    const highest = gather(scratch, body, opts.scale);
+    if (allAnchored(opts.anchors, highest)) return .{};
+
+    indexAll(scratch);
     flood(scratch, opts.anchors);
     if (scratch.order.items.len == 0) return .{};
 
@@ -256,17 +246,21 @@ pub fn solve(scratch: *Scratch, body: *Body, opts: Options) Result {
     const broke = fail(scratch, body, opts);
     return .{
         .examined = @intCast(scratch.order.items.len),
-        .failed = broke.failed,
-        .overloaded = broke.overloaded,
+        .failed = broke,
     };
 }
 
 /// Enumerate the body's solid voxels into `scratch`, each at load `scale` and
-/// distance `unreached`.
-fn gather(scratch: *Scratch, body: *const Body, scale: f32) void {
+/// distance `unreached`. Returns the tallest lattice height seen, or
+/// `minInt(i32)` for an empty body.
+///
+/// Does not touch `index`: `allAnchored` gets to reject a body before anything
+/// is hashed.
+fn gather(scratch: *Scratch, body: *const Body, scale: f32) i32 {
+    var highest: i32 = std.math.minInt(i32);
     var it = body.grid.solidIterator();
     while (it.next()) |item| {
-        const i: u32 = @intCast(scratch.coords.items.len);
+        highest = @max(highest, item.coord.y);
         scratch.coords.appendAssumeCapacity(item.coord);
         scratch.mats.appendAssumeCapacity(item.mat);
         scratch.dist.appendAssumeCapacity(unreached);
@@ -276,7 +270,26 @@ fn gather(scratch: *Scratch, body: *const Body, scale: f32) void {
         scratch.nearer.appendAssumeCapacity(0);
         scratch.alongside.appendAssumeCapacity(0);
         scratch.nbrs.appendNTimesAssumeCapacity(0, Body.neighbours.len);
-        scratch.index.putAssumeCapacity(item.coord, i);
+    }
+    return highest;
+}
+
+/// Whether every voxel of the body is already an anchor, so the solve has
+/// nothing to carry and nothing that can fail.
+///
+/// Only `.below` anchors can cover a whole body, and `highest` is the tallest
+/// voxel `gather` saw.
+fn allAnchored(anchors: Anchors, highest: i32) bool {
+    return switch (anchors) {
+        .below => |y| highest <= y,
+        .voxels => false,
+    };
+}
+
+/// Fill `index` from the coordinates `gather` collected.
+fn indexAll(scratch: *Scratch) void {
+    for (scratch.coords.items, 0..) |v, i| {
+        scratch.index.putAssumeCapacity(v, @intCast(i));
     }
 }
 
@@ -422,12 +435,6 @@ fn pour(scratch: *Scratch, start: usize, end: usize) void {
     }
 }
 
-/// How many voxels one `fail` found over their limit and how many it took.
-const Broke = struct {
-    failed: u32 = 0,
-    overloaded: u32 = 0,
-};
-
 /// How much a voxel is over what its material carries, or 0 when it is not.
 ///
 /// Judged on the load less `opts.scale`: the part that passes through the voxel
@@ -441,32 +448,16 @@ fn overloadOf(scratch: *const Scratch, vi: u32, opts: Options) f32 {
     return if (ratio > 1) ratio else 0;
 }
 
-/// Remove the overloaded voxels `opts.extent` selects and mark the body dirty.
-fn fail(scratch: *Scratch, body: *Body, opts: Options) Broke {
-    var over: u32 = 0;
-    var worst: f32 = 0;
-    for (scratch.order.items) |vi| {
-        const ratio = overloadOf(scratch, vi, opts);
-        if (ratio == 0) continue;
-        over += 1;
-        worst = @max(worst, ratio);
-    }
-    if (over == 0) return .{};
-
-    const floor = switch (opts.extent) {
-        .all => 1,
-        .worst => |band| @max(1, worst * (1 - band)),
-    };
-
+/// Remove every overloaded voxel from the grid and mark the body dirty.
+fn fail(scratch: *Scratch, body: *Body, opts: Options) u32 {
     var taken: u32 = 0;
     for (scratch.order.items) |vi| {
-        const ratio = overloadOf(scratch, vi, opts);
-        if (ratio == 0 or ratio < floor) continue;
+        if (overloadOf(scratch, vi, opts) == 0) continue;
         _ = body.grid.clear(scratch.coords.items[vi]);
         taken += 1;
     }
     if (taken > 0) body.dirty = true;
-    return .{ .failed = taken, .overloaded = over };
+    return taken;
 }
 
 const testing = std.testing;
@@ -525,7 +516,6 @@ const Fixture = struct {
     fn solve(self: *Fixture) Result {
         return self.solveWith(.{
             .anchors = .{ .below = self.body.anchor_below },
-            .extent = .{ .worst = config.stress_failure_band },
         });
     }
 
@@ -628,12 +618,13 @@ test "an over-length cantilever takes more than one step to come apart" {
 
     try f.cantilever(157, material.wood);
 
-    const first = f.solve();
-    try testing.expect(first.failed > 0);
-    try testing.expect(first.failed < first.overloaded);
-
-    const second = f.solve();
-    try testing.expect(second.failed > 0);
+    var step: usize = 0;
+    var breaking: usize = 0;
+    while (step < 8) : (step += 1) {
+        if (f.solve().failed > 0) breaking += 1;
+    }
+    try testing.expect(breaking > 1);
+    try testing.expect(breaking < 8);
 }
 
 test "a cantilever fails at its loaded end, not at its free end" {
@@ -647,12 +638,13 @@ test "a cantilever fails at its loaded end, not at its free end" {
     while (step < 4) : (step += 1) _ = f.solve();
 
     var near: u32 = 0;
+    var far: u32 = 0;
     for (f.scratch.coords.items) |v| {
         if (f.body.grid.isSolid(v)) continue;
-        try testing.expect(v.x < 40);
-        near += 1;
+        if (v.x < 40) near += 1 else far += 1;
     }
     try testing.expect(near > 0);
+    try testing.expect(far * 8 < near);
 
     var z: i32 = 0;
     while (z <= 3) : (z += 1) {
@@ -673,14 +665,12 @@ test "the load scale multiplies what every voxel carries" {
 
     const standing = f.solveWith(.{
         .anchors = .{ .below = 0 },
-        .extent = .{ .worst = config.stress_failure_band },
     });
     try testing.expectEqual(@as(u32, 0), standing.failed);
 
     const slammed = f.solveWith(.{
         .anchors = .{ .below = 0 },
         .scale = 4,
-        .extent = .all,
     });
     try testing.expect(slammed.failed > 0);
 }
@@ -697,7 +687,6 @@ test "named voxels are the sinks, and they never fail" {
     const foot = IVec3.init(0, 0, 0);
     const r = f.solveWith(.{
         .anchors = .{ .voxels = &.{foot} },
-        .extent = .all,
     });
 
     try testing.expectEqual(@as(u32, @intCast(height)), r.examined);
@@ -718,7 +707,6 @@ test "a body lands on whichever end the sinks name" {
     const head = IVec3.init(0, height - 1, 0);
     _ = f.solveWith(.{
         .anchors = .{ .voxels = &.{head} },
-        .extent = .all,
     });
 
     try testing.expect(f.body.grid.isSolid(head));
@@ -737,7 +725,6 @@ test "an anchor coordinate that is not solid is ignored" {
     const air = IVec3.init(9, 9, 9);
     const r = f.solveWith(.{
         .anchors = .{ .voxels = &.{air} },
-        .extent = .all,
     });
     try testing.expectEqual(@as(u32, 0), r.examined);
     try testing.expectEqual(@as(u32, 0), r.failed);
@@ -755,7 +742,6 @@ test "a sink named twice is still one sink" {
     const foot = IVec3.init(0, 0, 0);
     const r = f.solveWith(.{
         .anchors = .{ .voxels = &.{ foot, foot, foot } },
-        .extent = .all,
     });
     try testing.expectEqual(@as(u32, 20), r.examined);
 }
@@ -777,7 +763,6 @@ test "carrying only itself never destroys a voxel, however hard the load" {
     const r = f.solveWith(.{
         .anchors = .{ .voxels = &.{IVec3.init(0, 0, 0)} },
         .scale = material.physical.strength(material.leaves) * 1000,
-        .extent = .all,
     });
 
     try testing.expectEqual(@as(u32, 0), r.failed);
@@ -808,7 +793,6 @@ test "a neck fails before what hangs off it does" {
     const r = f.solveWith(.{
         .anchors = .{ .voxels = &.{IVec3.init(0, 0, 0)} },
         .scale = 30,
-        .extent = .all,
     });
 
     try testing.expect(r.failed > 0);

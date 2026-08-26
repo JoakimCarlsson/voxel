@@ -221,7 +221,7 @@ test "the shot ray from the starting camera reaches the site and carves it" {
     const gpa = testing.allocator;
     var world = try v.World.init(gpa);
     defer world.deinit();
-    const site = try @import("yard.zig").yard(&world);
+    const site = (try @import("yard.zig").yard(&world)).tower;
     _ = try world.step();
 
     const cam = @import("options.zig").interactive_camera;

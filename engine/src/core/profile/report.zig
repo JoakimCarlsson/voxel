@@ -278,7 +278,7 @@ pub fn derivedOf(
             .name = "stress_failures_per_body",
             .value = ratio(getOf(a, .stress_failures), getOf(a, .stress_bodies)),
             .unit = "voxels",
-            .hint = "one band of comparably loaded voxels per step, so it tracks the cross-section that gave way; 0 across a whole window means nothing in the scene is loaded past its strength",
+            .hint = "everything over its limit in one step, so it is the size of the section that gave way; single digits mean a tear is crawling a voxel at a time instead of taking a section, and 0 across a whole window means nothing in the scene is loaded past its strength",
         });
     }
 
@@ -342,17 +342,18 @@ pub fn reportOf(a: *const Accumulators, gpa: std.mem.Allocator, out: *std.ArrayL
         });
     }
     try out.appendSlice(gpa, "\n\nzones\n");
-    try out.print(gpa, "  {s:<14} {s:>9} {s:>9} {s:>7} {s:>10}\n", .{
-        "zone", "ms/frame", "total ms", "% frame", "calls/frame",
+    try out.print(gpa, "  {s:<14} {s:>9} {s:>9} {s:>9} {s:>7} {s:>10}\n", .{
+        "zone", "ms/frame", "ms/call", "total ms", "% frame", "calls/frame",
     });
 
     for (std.enums.values(Zone)) |z| {
         const calls = a.zone_calls[@intFromEnum(z)];
         if (calls == 0) continue;
         const ms = zoneMsOf(a, z);
-        try out.print(gpa, "  {s:<14} {d:>9.3} {d:>9.2} {d:>6.1}% {d:>10.1}\n", .{
+        try out.print(gpa, "  {s:<14} {d:>9.3} {d:>9.3} {d:>9.2} {d:>6.1}% {d:>10.1}\n", .{
             @tagName(z),
             ms / @as(f64, @floatFromInt(f)),
+            ms / @as(f64, @floatFromInt(calls)),
             ms,
             if (total > 0) 100.0 * ms / total else 0,
             ratio(calls, f),

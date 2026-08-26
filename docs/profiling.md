@@ -123,7 +123,7 @@ timings is noise and a diff that shows a counter is a real change.
 | `us_per_contact` | narrowphase + solve divided by contacts |
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
 | `stress_voxels_per_body` | voxels the load solve walked per body it solved; this is the `stress` zone's cost, and it is the whole body rather than the part that was hit |
-| `stress_failures_per_body` | one band of comparably loaded voxels per step, so it tracks the cross-section that gave way; 0 over a whole window means nothing in the scene is loaded past its strength |
+| `stress_failures_per_body` | everything over its limit in one step, so it is the size of the section that gave way; single digits mean a tear is crawling a voxel at a time instead of taking a section, and 0 over a whole window means nothing in the scene is loaded past its strength |
 | `impact_voxels_per_body` | voxels the impact solve walked per collision it answered; the `impact` zone's cost, and the whole body rather than the part that was hit |
 | `impact_failures_per_body` | voxels a hard landing costs the body that made it; 0 over a window means every impact was inside what the material carries, and a figure near `impact_voxels_per_body` means bodies are being erased rather than broken up |
 
@@ -177,6 +177,11 @@ and is what the `query_*` metrics describe. `grid_rows_scanned` must stay at 0
 with those on: a query reads `Body.voxelBounds`, never `Grid.bounds`, and a
 non-zero value there means AGENTS.md invariant 3 has been broken.
 
+The zone table carries **ms/call** beside ms/frame, and on a phase that does not
+run every frame the two say different things. `collapse` on `yard_shots` is 0.77
+ms/frame and 3.8 ms/call: the average is comfortable and the hitch is a quarter
+of a 60 Hz frame. Read ms/call for anything with `calls/frame` below 1.
+
 The report also prints the measured timer rate and the window's wall-clock
 duration beside the zone total, so a wrong tick rate is visible instead of
 silently scaling every figure.
@@ -185,6 +190,13 @@ silently scaling every figure.
 
 Deterministic: fixed setup, no RNG, fixed camera. A difference between two runs
 of one binary is noise; between builds it is real.
+
+A scene with `shots` set carves that many spheres per frame before the step,
+walking a line out of `shot_origin`, which is what a player holding the trigger
+does. It is the only way the bench measures collapse as a **per-frame** cost:
+without it a scene cuts once and then runs quiet, and the hitch averages away
+over the window. `yard_shots` and `yard_teardown` exist for that and nothing
+else.
 
 | Scene | Stresses |
 |---|---|
@@ -196,8 +208,10 @@ of one binary is noise; between builds it is real.
 | `garden` | the whole demo scene: the tree's canopy, and a second body to clip |
 | `cantilever` | a wooden beam held at one end, past what wood carries: the load solve, progressive failure, and the split that follows it |
 | `overload` | a wooden column above its own crush height: the load solve failing at the base |
-| `yard` | the demo map standing still: 217k voxels of site, and the load solve over all of it |
-| `yard_cut` | two of the tower's four walls cut away: the collapse phase over a large body, then a tall shaft falling |
+| `yard` | the demo map standing still, fifteen bodies and 217k voxels |
+| `yard_cut` | the tower cut loose at its base: collapse, then a tall shaft falling |
+| `yard_shots` | the trigger held on the tower's front wall, so a body is dirty every frame. The scene the collapse phase's per-frame cost is read from |
+| `yard_teardown` | the tower cut loose *and* the trigger held on a warehouse: collapse, the load solve, impact fracture and the contact solve all busy at once |
 | `felled` | the demo tree cut off at its foot: it topples, lands on the garden, and fractures itself where the load funnels |
 | `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state, and 256 CPU raycasts per frame. The scene the body index was built for |
 

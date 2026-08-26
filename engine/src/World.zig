@@ -496,7 +496,7 @@ fn disturbOverlapping(self: *World, box: Body.Aabb, except: Body.Id) void {
 /// those that are unsupported.
 ///
 /// The load solve runs first, on the grid as it stands, and removes at most
-/// one band of comparably loaded voxels; see `voxel/stress.zig`. The
+/// every voxel over its limit; see `voxel/stress.zig`. The
 /// labelling below then sees those holes like any other, so a body that the
 /// solve broke through comes apart by the ordinary rules.
 ///
@@ -622,7 +622,6 @@ fn stressStanding(self: *World, body: *Body, stats: *Stats) stress.Result {
 
     const out = stress.solve(&self.stress_scratch, body, .{
         .anchors = .{ .below = body.anchor_below },
-        .extent = .{ .worst = config.stress_failure_band },
     });
 
     stats.stress_voxels_examined += out.examined;
@@ -706,7 +705,6 @@ fn impact(self: *World, stats: *Stats) !void {
         const solved = stress.solve(&self.stress_scratch, e.ptr, .{
             .anchors = .{ .voxels = self.impact_anchors.items },
             .scale = speed / (-config.gravity * config.dt),
-            .extent = .all,
             .load = .sudden,
         });
 
