@@ -110,12 +110,15 @@ timings is noise and a diff that shows a counter is a real change.
 | `us_per_contact` | narrowphase + solve divided by contacts |
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
 
-Two counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
+Three counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
 the debris phase returned to static geometry, `bodies_merged` counts bodies it
 absorbed into a neighbour and destroyed; both are cumulative over the window.
 What they move is `bodies_dynamic` and `awake_fraction`, which already have
 interpretations, so a settled-per-frame ratio would say nothing the raw counts do
-not.
+not. `entities_dropped` counts entities `Entities.create` refused because
+`config.budget.entities` was full; any non-zero value means a scene silently held
+fewer things than it asked for, so the number to read is the raw count and not a
+rate.
 
 The report also prints the measured timer rate and the window's wall-clock
 duration beside the zone total, so a wrong tick rate is visible instead of

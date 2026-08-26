@@ -17,7 +17,7 @@ all.
 
 ```
 tools/bench.zig ──┐
-                  ├──> game (scenes, Player, options, modes)
+                  ├──> game (scenes, entities, Player, Projectile, options, modes)
                   │       │
                   └───────┴──> voxel (the engine)
 ```
@@ -28,6 +28,7 @@ and Unreal both use:
 | Layer | Holds |
 |---|---|
 | `runtime` | the frame loop, which calls into a game |
+| `entity` | entities, their handles, and their link to a body |
 | `World` | bodies, frame phases, collapse, debris |
 | `render`, `ui` | the renderer and the debug UI |
 | `voxel`, `physics` | storage and simulation |
@@ -37,17 +38,24 @@ and Unreal both use:
 ### Who owns the loop
 
 The engine. `runtime.run` opens the window and the device, owns the fixed
-timestep and the profiling window, draws the overlay, and calls three methods on
+timestep and the profiling window, draws the overlay, and calls five methods on
 the game type it was handed:
 
 ```
 setup(*Game, *World) !void                       once, before the first frame
 input(*Game, *World, *view.Camera, Frame) !void  once per frame, before stepping
+update(*Game, *World, f32) !void                 once per fixed step, before it
+postStep(*Game, *World) !void                    once per fixed step, after it
 drawUi(*Game, *canvas.Canvas) void               once per frame, window resolution
 ```
 
 `run` is generic over the game type, so the hooks resolve at compile time and a
 missing one is a compile error.
+
+`input` runs at the frame rate and `update` at the simulation rate; entity update
+belongs in the latter. `postStep` is where the bookkeeping a step forces goes --
+a body destroyed by collapse and the entities that pointed at it. See
+`docs/entities.md`.
 
 A game must not run its own accumulator; the timestep belongs to the engine.
 
@@ -61,6 +69,7 @@ The test is whether a different game would want it.
 | `edit.fillBox` | the room it builds |
 | the profiler overlay | the crosshair |
 | `World.carveSphere` | the fire rate and the radius |
+| the entity store | which entity kinds exist |
 
 ## The model
 
@@ -73,6 +82,9 @@ World                     owns the body registry and the chunk pool
      └─ Grid              chunk coordinate -> Chunk, hash map
          └─ Chunk         dim^3 voxels: materials, occupancy bitset, mip
 ```
+
+Anything in the scene that is not a body is an **entity**, in a separate registry
+joined to this one by `Body.Id`. See `docs/entities.md`.
 
 A `Chunk` is `dim`-cubed (32) and holds three views of the same voxels:
 

@@ -111,6 +111,11 @@ pub const Counter = enum {
     bodies_dynamic,
     bodies_awake,
 
+    // Entities.
+    /// Entities `Entities.create` refused because `config.budget.entities` was
+    /// full. Non-zero means a scene wanted more entities than the budget holds.
+    entities_dropped,
+
     // Physics.
     contacts,
     contacts_dropped,

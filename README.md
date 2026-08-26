@@ -25,7 +25,8 @@ in the shell it was installed from. `-Dglslc=<path>` overrides the search.
 ## Controls
 
 `WASD` move, mouse (hold left) or arrows look, `space`/`ctrl` up/down, `shift`
-faster, `F` or right-click shoot, `F1` overlay, `P` pause, `Esc` quit.
+faster, `F` or right-click shoot, `G` launch a grenade, `F1` overlay, `P` pause,
+`Esc` quit.
 
 ## Two resolutions
 
@@ -109,11 +110,14 @@ engine/                package "voxel", builds and tests on its own
     platform/window.zig  Win32 window and input
     ui/                  canvas, 5x7 font, immediate-mode widgets, overlay
     World.zig            bodies, frame phases, collapse, debris
+    entity/entities.zig  entities: handles, lifetimes, the link to a body
     runtime.zig          the frame loop, which calls into a game
 
 game/src/              module "game"
   scenes.zig           the room, and the sweep that severs its front wall
+  entities.zig         the game's entity kinds, over the engine's entity layer
   Player.zig           what the keys mean, and what shooting does
+  Projectile.zig       a grenade in flight, and the crater it leaves
   options.zig          the command line
   modes/               the interactive run mode
   main.zig             entry point
@@ -122,9 +126,9 @@ tools/
   bench.zig            benchmark scenes
 ```
 
-The engine owns the frame loop. A game supplies three methods -- `setup`,
-`input`, `drawUi` -- and `runtime.run` supplies the window, the device, the
-timestep and the overlay.
+The engine owns the frame loop. A game supplies five methods -- `setup`, `input`,
+`update`, `postStep`, `drawUi` -- and `runtime.run` supplies the window, the
+device, the timestep and the overlay.
 
 ## Architecture
 

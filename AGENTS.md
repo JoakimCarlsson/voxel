@@ -154,6 +154,7 @@ Deeper background, loaded on demand:
 | Document | Covers |
 |---|---|
 | `docs/architecture.md` | data model, coordinate spaces, the frame, collapse |
+| `docs/entities.md` | the entity layer, its link to bodies, the collapse policy |
 | `docs/physics.md` | collision model, contact generation, solver |
 | `docs/rendering.md` | Vulkan renderer, scene packing, resolutions, window, debug UI |
 | `docs/profiling.md` | how to diagnose performance, metric contract |

@@ -29,6 +29,7 @@
 //!   runtime                      the frame loop, which calls into a game
 //!   canvas, font, ui, overlay   immediate-mode debug UI
 //!   World                   owns the bodies and runs the frame
+//!   entities                players, projectiles and triggers, above `World`
 //!
 //! # Conventions
 //!
@@ -60,6 +61,8 @@ pub const contacts = @import("physics/contacts.zig");
 pub const islands = @import("physics/islands.zig");
 pub const solver = @import("physics/solver.zig");
 pub const World = @import("World.zig");
+pub const entities = @import("entity/entities.zig");
+pub const Entities = entities.Entities;
 pub const vk = @import("render/vk.zig");
 pub const view = @import("render/view.zig");
 pub const Device = @import("render/Device.zig");
@@ -97,6 +100,7 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = contacts;
     _ = solver;
     _ = World;
+    _ = entities;
     _ = vk;
     _ = view;
     _ = Device;
