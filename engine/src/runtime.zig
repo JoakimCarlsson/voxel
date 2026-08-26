@@ -129,6 +129,20 @@ pub const max_steps_per_frame: u32 = 4;
 /// dropped, since the views are a stack array.
 pub const max_views: usize = 4;
 
+/// Window height one step of `Ui.theme.scale` covers, in pixels.
+pub const ui_scale_reference_height: u32 = 540;
+
+/// Largest `Ui.theme.scale` derived from the window height. Above this the
+/// overlay is bigger than the numbers on it are worth.
+pub const max_ui_scale: u32 = 6;
+
+/// Overlay pixel scale for a window `height` pixels tall.
+///
+/// One step per `ui_scale_reference_height`, rounded to nearest, clamped to
+/// `[1, max_ui_scale]`, so the panel keeps its apparent size as the window
+/// grows. `Config.ui_scale` overrides it, and the overlay lowers whichever it
+/// is given until its content fits.
+
 // -- backends ----------------------------------------------------------------
 
 /// One platform type and one renderer type, chosen at compile time. `run`
@@ -162,8 +176,8 @@ pub const Config = struct {
     /// Client resolution is divided by this to get the render target. The
     /// overlay cycles it from 1 to 4.
     render_scale: u32 = 2,
-    /// Overlay pixel scale. 0 derives one from the window height, so the panel
-    /// is readable on a high-DPI display without being enormous on a small one.
+    /// Overlay pixel scale, as an upper bound: the overlay lowers it when the
+    /// panel would not fit the window. 0 derives one from the window height.
     ui_scale: u32 = 0,
     /// Wait for vertical blank when presenting. Off measures the renderer
     /// rather than the display.
@@ -326,10 +340,7 @@ pub fn run(
         var target = layer.canvasFor();
         game.drawUi(&target);
         if (overlay.visible) {
-            ui.theme.scale = @intCast(if (cfg.ui_scale > 0)
-                cfg.ui_scale
-            else
-                std.math.clamp(client.h / 700, 1, 3));
+            ui.theme.scale = @intCast(if (cfg.ui_scale > 0) cfg.ui_scale else uiScaleFor(client.h));
             ui.beginFrame(target, ui_input);
             overlay_mod.draw(&ui, &overlay, &settings, &world, paused, .{
                 .render_w = render_w,
@@ -377,6 +388,11 @@ pub fn run(
         }
     }
     profile.endRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
+}
+
+pub fn uiScaleFor(height: u32) u32 {
+    const steps = (height + ui_scale_reference_height / 2) / ui_scale_reference_height;
+    return std.math.clamp(steps, 1, max_ui_scale);
 }
 
 /// Turn a renderer failure into a message that says what to do about it.

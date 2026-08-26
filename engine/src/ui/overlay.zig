@@ -14,6 +14,19 @@
 //!
 //! Draw it into a canvas at window resolution, not into the render target: in the
 //! target it is magnified along with the scene.
+//!
+//! # Size
+//!
+//! The panel sizes itself to its content, so collapsing a section shrinks it and
+//! a longer row widens it, and it is clamped to the canvas it is drawn on.
+//!
+//! `draw` treats the incoming `Ui.theme.scale` as a **maximum** and lowers it,
+//! never below 1, until the content fits the canvas; it writes the scale it
+//! settled on back. So a window too short for the panel gets a smaller panel
+//! rather than one whose bottom rows -- the controls -- are cut off. Anything
+//! still lost after that is reported in the title.
+//!
+//! See `runtime.uiScaleFor` for where the maximum comes from.
 const std = @import("std");
 const profile = @import("../core/profile.zig");
 const canvas_mod = @import("canvas.zig");
@@ -54,6 +67,9 @@ pub const State = struct {
     /// Recent frame times in milliseconds, for the sparkline and the headline
     /// figure.
     frame_ms: FrameHistory = .{},
+    /// Panel size measured last frame. Owned here so the panel fits its
+    /// content; see `ui.Panel`.
+    panel: ui_mod.Panel = .{},
 
     /// Record one frame's duration in milliseconds. Call once per frame.
     pub fn pushFrameTime(self: *State, ms: f32) void {
@@ -67,18 +83,21 @@ fn ratio(a: u64, b: u64) f64 {
     return @as(f64, @floatFromInt(a)) / @as(f64, @floatFromInt(b));
 }
 
-/// Standard rows the panel reserves height for.
+/// Narrowest the panel may become, in characters.
 ///
-/// Overshooting is harmless; undershooting clips the bottom rows away, taking
-/// the controls with them.
-const rows = 32;
+/// A floor, not a width: the panel grows past this for any row that needs it.
+/// It exists so a frame with little content still leaves the bars and the
+/// sparkline wide enough to read.
+const min_columns = 32;
 
-/// Widest line the panel expects to hold, in characters.
+/// Share of the canvas height the panel may occupy at most, dimensionless.
 ///
-/// The panel is sized from this and the UI scale rather than a pixel constant,
-/// so raising the scale widens the panel instead of clipping its text. A longer
-/// line than this will be clipped.
-const columns = 34;
+/// Content past it is clipped, and the title says how many rows were lost.
+const max_height_fraction = 0.9;
+
+/// Gap between the panel and the edge of the canvas, in character cells, so the
+/// margin grows with the scale.
+const margin_cells = 6;
 
 /// Draw the overlay panel.
 ///
@@ -87,6 +106,10 @@ const columns = 34;
 ///   world:    read for the last frame's body and contact counts
 ///   paused:   shown in the title
 ///   controls: resolution and thread readouts, or null to omit the section
+///
+/// Sizes itself to its content within the canvas `ui` was given, so it needs no
+/// resolution from the caller beyond `Ui.theme.scale` -- which it reads as a
+/// maximum and overwrites with the scale it could fit.
 ///
 /// Must be called between `Ui.beginFrame` and `Ui.endFrame`. Opens and closes
 /// its own panel.
@@ -100,12 +123,8 @@ pub fn draw(
 ) void {
     const p = &profile.snapshot;
 
-    const margin = 6 * ui.theme.scale;
-    const width = columns * font.advance * ui.theme.scale + 2 * ui.theme.padding;
-    ui.beginPanel(
-        if (paused) "PROFILE [PAUSED] F1" else "PROFILE F1",
-        .init(margin, margin, width, ui.panelHeight(rows)),
-    );
+    ui.theme.scale = fittedScale(ui, &state.panel);
+    ui.beginFitted(title(ui, state, paused), &state.panel, panelBounds(ui));
 
     const mean = state.frame_ms.mean();
     const fps = if (mean > 0) 1000.0 / mean else 0;
@@ -174,7 +193,58 @@ pub fn draw(
     _ = ui.checkbox("GROUND PLANE", &settings.ground_plane);
     _ = ui.checkbox("AMBIENT OCCLUSION", &settings.ambient_occlusion);
     _ = ui.checkbox("REFLECTIONS", &settings.reflections);
-    ui.endPanel();
+    ui.endFitted(&state.panel);
+}
+
+/// Where the panel sits and how large it may grow on `ui`'s canvas.
+///
+/// Margins and the minimum width scale with `Ui.theme.scale`, so the panel keeps
+/// its proportions as the window grows.
+fn panelBounds(ui: *const ui_mod.Ui) ui_mod.Bounds {
+    const margin = margin_cells * ui.theme.scale;
+    return .{
+        .x = margin,
+        .y = margin,
+        .max_w = ui.canvas.width - 2 * margin,
+        .max_h = availableHeight(ui, ui.theme.scale),
+        .min_w = min_columns * font.advance * ui.theme.scale + 2 * ui.theme.padding,
+    };
+}
+
+/// Pixels of `ui`'s canvas the panel may occupy at `scale`, margins removed.
+fn availableHeight(ui: *const ui_mod.Ui, scale: i32) i32 {
+    const usable = @max(ui.canvas.height - 2 * margin_cells * scale, 0);
+    return @intFromFloat(@as(f32, @floatFromInt(usable)) * max_height_fraction);
+}
+
+/// Largest scale up to `ui.theme.scale` whose content fits the canvas.
+///
+/// Returns `ui.theme.scale` unchanged until `panel` has been measured once, and
+/// never returns less than 1: below that there is nothing to shrink.
+fn fittedScale(ui: *const ui_mod.Ui, panel: *const ui_mod.Panel) i32 {
+    var scale = @max(ui.theme.scale, 1);
+    while (scale > 1 and !fitsAt(ui, panel, scale)) scale -= 1;
+    return scale;
+}
+
+fn fitsAt(ui: *const ui_mod.Ui, panel: *const ui_mod.Panel, scale: i32) bool {
+    const wanted = panel.heightAt(scale);
+    if (wanted == 0) return true;
+    var theme = ui.theme;
+    theme.scale = scale;
+    return wanted + theme.rowHeight() + theme.padding <= availableHeight(ui, scale);
+}
+
+/// Title bar text, which is also where clipped content is reported.
+///
+/// The result lives in `ui`'s scratch buffer and is valid until the next call on
+/// it, which `beginFitted` makes immediately.
+fn title(ui: *ui_mod.Ui, state: *const State, paused: bool) []const u8 {
+    const paused_mark = if (paused) " [PAUSED]" else "";
+    if (state.panel.clipped_rows > 0) {
+        return ui.fmt("PROFILE F1{s}  +{d} HIDDEN", .{ paused_mark, state.panel.clipped_rows });
+    }
+    return ui.fmt("PROFILE F1{s}", .{paused_mark});
 }
 
 // -- tests -------------------------------------------------------------------
@@ -255,6 +325,217 @@ test "overlay reflects a completed measurement window" {
         }
     }
     try testing.expect(painted > 100);
+}
+
+test "the panel shrinks when its sections are collapsed" {
+    const gpa = testing.allocator;
+    const w: u32 = 400;
+    const h: u32 = 400;
+    const pixels = try gpa.alloc(canvas_mod.Color, w * h);
+    defer gpa.free(pixels);
+    @memset(pixels, 0);
+
+    var world = try World.init(gpa);
+    defer world.deinit();
+
+    var settings: view.Settings = .default;
+    var ui: ui_mod.Ui = .{};
+
+    var expanded: State = .{};
+    var collapsed: State = .{ .zones_open = false, .detail_open = false };
+    for (0..2) |_| {
+        for ([_]*State{ &expanded, &collapsed }) |state| {
+            ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
+            draw(&ui, state, &settings, &world, false, null);
+            ui.endFrame();
+        }
+    }
+
+    try testing.expect(collapsed.panel.height < expanded.panel.height);
+}
+
+test "a canvas too short to hold the panel reports the rows it lost" {
+    const gpa = testing.allocator;
+    const w: u32 = 400;
+    const h: u32 = 90;
+    const pixels = try gpa.alloc(canvas_mod.Color, w * h);
+    defer gpa.free(pixels);
+    @memset(pixels, 0);
+
+    var world = try World.init(gpa);
+    defer world.deinit();
+
+    var state: State = .{};
+    var settings: view.Settings = .default;
+    var ui: ui_mod.Ui = .{};
+
+    for (0..2) |_| {
+        ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
+        draw(&ui, &state, &settings, &world, false, null);
+        ui.endFrame();
+    }
+    try testing.expect(state.panel.clipped_rows > 0);
+}
+
+test "the panel never draws outside the canvas it was given" {
+    const gpa = testing.allocator;
+    const w: u32 = 240;
+    const h: u32 = 200;
+    const pixels = try gpa.alloc(canvas_mod.Color, w * h);
+    defer gpa.free(pixels);
+
+    var world = try World.init(gpa);
+    defer world.deinit();
+
+    var settings: view.Settings = .default;
+
+    for ([_]i32{ 1, 2, 3 }) |scale| {
+        @memset(pixels, 0);
+        var state: State = .{};
+        var ui: ui_mod.Ui = .{};
+        ui.theme.scale = scale;
+        for (0..2) |_| {
+            ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
+            draw(&ui, &state, &settings, &world, false, null);
+            ui.endFrame();
+        }
+        var painted: u32 = 0;
+        for (pixels) |px| {
+            if (px != 0) painted += 1;
+        }
+        try testing.expect(painted > 0);
+    }
+}
+
+test "every control stays reachable once the panel has fitted its content" {
+    const gpa = testing.allocator;
+    const w: u32 = 640;
+    const h: u32 = 900;
+    const pixels = try gpa.alloc(canvas_mod.Color, w * h);
+    defer gpa.free(pixels);
+    @memset(pixels, 0);
+
+    var world = try World.init(gpa);
+    defer world.deinit();
+
+    var state: State = .{};
+    var settings: view.Settings = .default;
+    var ui: ui_mod.Ui = .{};
+
+    for (0..2) |_| {
+        ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
+        draw(&ui, &state, &settings, &world, false, null);
+        ui.endFrame();
+    }
+
+    try testing.expectEqual(@as(i32, 0), state.panel.clipped_rows);
+
+    settings = .default;
+    var toggled: u32 = 0;
+    for ([_]*bool{
+        &settings.shadows,
+        &settings.ground_plane,
+        &settings.ambient_occlusion,
+        &settings.reflections,
+    }) |flag| {
+        const before = flag.*;
+        var y: i32 = 0;
+        while (y < @as(i32, @intCast(h)) and flag.* == before) : (y += 1) {
+            const press: ui_mod.Input = .{ .x = 20, .y = y, .down = true, .prev_down = false };
+            const release: ui_mod.Input = .{ .x = 20, .y = y, .down = false, .prev_down = true };
+            ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), press);
+            draw(&ui, &state, &settings, &world, false, null);
+            ui.endFrame();
+            ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), release);
+            draw(&ui, &state, &settings, &world, false, null);
+            ui.endFrame();
+        }
+        if (flag.* != before) toggled += 1;
+    }
+    try testing.expectEqual(@as(u32, 4), toggled);
+}
+
+test "a scale too large for the window is stepped down until the panel fits" {
+    const gpa = testing.allocator;
+    const w: u32 = 1280;
+    const h: u32 = 720;
+    const pixels = try gpa.alloc(canvas_mod.Color, w * h);
+    defer gpa.free(pixels);
+    @memset(pixels, 0);
+
+    var world = try World.init(gpa);
+    defer world.deinit();
+
+    var state: State = .{};
+    for (0..30) |i| state.pushFrameTime(@floatFromInt(i));
+    var settings: view.Settings = .default;
+    var ui: ui_mod.Ui = .{};
+
+    var settled: i32 = 0;
+    for (0..4) |_| {
+        ui.theme.scale = 4;
+        ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
+        draw(&ui, &state, &settings, &world, false, null);
+        ui.endFrame();
+        settled = ui.theme.scale;
+    }
+
+    try testing.expect(settled < 4);
+    try testing.expect(settled >= 1);
+    try testing.expectEqual(@as(i32, 0), state.panel.clipped_rows);
+}
+
+test "the fitted scale settles instead of oscillating between two values" {
+    const gpa = testing.allocator;
+    const w: u32 = 900;
+    const h: u32 = 700;
+    const pixels = try gpa.alloc(canvas_mod.Color, w * h);
+    defer gpa.free(pixels);
+    @memset(pixels, 0);
+
+    var world = try World.init(gpa);
+    defer world.deinit();
+
+    var state: State = .{};
+    for (0..30) |i| state.pushFrameTime(@floatFromInt(i));
+    var settings: view.Settings = .default;
+    var ui: ui_mod.Ui = .{};
+
+    var seen: [6]i32 = undefined;
+    for (&seen) |*slot| {
+        ui.theme.scale = 3;
+        ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
+        draw(&ui, &state, &settings, &world, false, null);
+        ui.endFrame();
+        slot.* = ui.theme.scale;
+    }
+    try testing.expectEqual(seen[2], seen[3]);
+    try testing.expectEqual(seen[3], seen[4]);
+    try testing.expectEqual(seen[4], seen[5]);
+}
+
+test "a scale that already fits is left alone" {
+    const gpa = testing.allocator;
+    const w: u32 = 1920;
+    const h: u32 = 1080;
+    const pixels = try gpa.alloc(canvas_mod.Color, w * h);
+    defer gpa.free(pixels);
+    @memset(pixels, 0);
+
+    var world = try World.init(gpa);
+    defer world.deinit();
+
+    var state: State = .{};
+    var settings: view.Settings = .default;
+    var ui: ui_mod.Ui = .{};
+
+    for (0..3) |_| {
+        ui.theme.scale = 2;
+        ui.beginFrame(canvas_mod.Canvas.init(pixels, w, h), .{});
+        draw(&ui, &state, &settings, &world, false, null);
+        ui.endFrame();
+    }
+    try testing.expectEqual(@as(i32, 2), ui.theme.scale);
 }
 
 test "toggling a checkbox through the overlay changes render settings" {

@@ -21,6 +21,15 @@
 //! Widgets stack downwards inside the current panel and are clipped to it.
 //! Exactly one panel may be open at a time.
 //!
+//! # Auto-sized panels
+//!
+//! A panel opened with `beginFitted` takes its size from the content the
+//! previous frame drew, which the caller keeps in a `Panel`. Immediate mode has
+//! no way to know the extent before the widgets run, so the first frame uses the
+//! whole of the bounds it was given and every frame after it fits. Content that
+//! still does not fit is clipped and counted in `Panel.clipped_rows`, so a
+//! caller can say so instead of silently losing its bottom rows.
+//!
 //! # Interaction
 //!
 //! The caller polls the pointer and passes both the current and previous button
@@ -102,6 +111,48 @@ pub const Theme = struct {
     }
 };
 
+/// Measurements of an auto-sized panel, kept by the caller between frames.
+///
+/// Zeroed means "not measured yet", which makes the next `beginFitted` fill its
+/// bounds rather than collapse.
+pub const Panel = struct {
+    /// Content width the last frame needed, in pixels, excluding padding.
+    width: i32 = 0,
+    /// Content height the last frame needed, in pixels, excluding the title bar.
+    height: i32 = 0,
+    /// `Theme.scale` the measurements above were taken at, so a caller can
+    /// project them onto a different scale. Zero until first measured.
+    scale: i32 = 0,
+    /// Standard rows that did not fit the last frame's clamped height, rounded
+    /// up. Non-zero means the caller's content is being clipped.
+    clipped_rows: i32 = 0,
+
+    /// Content height this panel would need at `scale`, in pixels.
+    ///
+    /// Linear extrapolation from the last measurement. Row gaps and padding do
+    /// not scale, so the estimate is high above the measured scale and low
+    /// below it -- which is what keeps a caller that picks its scale from this
+    /// off a two-frame oscillation. Zero when nothing has been measured.
+    pub fn heightAt(self: Panel, scale: i32) i32 {
+        if (self.scale <= 0 or self.height <= 0) return 0;
+        return @divTrunc(self.height * scale, self.scale);
+    }
+};
+
+/// Where an auto-sized panel goes and how large it may become.
+pub const Bounds = struct {
+    /// Top-left corner in canvas pixels.
+    x: i32,
+    y: i32,
+    /// Largest the panel may become, in pixels. Content past it is clipped and
+    /// counted in `Panel.clipped_rows`.
+    max_w: i32,
+    max_h: i32,
+    /// Smallest the panel may become, in pixels, so a frame with little content
+    /// does not shrink the bars and the sparkline to nothing.
+    min_w: i32 = 0,
+};
+
 /// UI context. Must live across frames; only hover and press tracking persist.
 pub const Ui = struct {
     canvas: Canvas = undefined,
@@ -112,6 +163,9 @@ pub const Ui = struct {
     content: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     /// Y coordinate the next widget will occupy.
     cursor_y: i32 = 0,
+    /// Widest content any widget in the open panel asked for, in pixels. Reset
+    /// by `beginPanel` and read by `endFitted`.
+    content_extent: i32 = 0,
     /// Clip rectangle to restore when the panel closes.
     saved_clip: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     in_panel: bool = false,
@@ -175,6 +229,7 @@ pub const Ui = struct {
     pub fn beginPanel(self: *Ui, title: []const u8, r: Rect) void {
         std.debug.assert(!self.in_panel);
         self.in_panel = true;
+        self.content_extent = 0;
 
         const t = self.theme;
         const title_h = t.rowHeight();
@@ -212,10 +267,38 @@ pub const Ui = struct {
         self.in_panel = false;
     }
 
-    /// Height in pixels a panel needs for `rows` standard rows plus its title
-    /// bar. Scales with the theme, so callers need no pixel constants.
-    pub fn panelHeight(self: *const Ui, rows: i32) i32 {
-        return self.theme.rowHeight() * (rows + 1) + self.theme.padding;
+    /// Open a panel sized to the content the previous frame drew.
+    ///
+    /// `panel` is caller-owned and must persist across frames; a zeroed one, so
+    /// the first frame, fills `bounds`. Pair with `endFitted`, not `endPanel`.
+    pub fn beginFitted(self: *Ui, title: []const u8, panel: *const Panel, bounds: Bounds) void {
+        const t = self.theme;
+        const measured = panel.width > 0 and panel.height > 0;
+        const want_w = if (measured) panel.width + 2 * t.padding else bounds.max_w;
+        const want_h = if (measured) panel.height + t.rowHeight() + t.padding else bounds.max_h;
+        self.beginPanel(title, .init(
+            bounds.x,
+            bounds.y,
+            std.math.clamp(want_w, @min(bounds.min_w, bounds.max_w), bounds.max_w),
+            @min(want_h, bounds.max_h),
+        ));
+    }
+
+    /// Close a panel opened with `beginFitted`, recording what it measured.
+    ///
+    /// Writes the content extent and the rows that did not fit into `panel`, for
+    /// the next frame's size and for the caller to report.
+    pub fn endFitted(self: *Ui, panel: *Panel) void {
+        const used = self.cursor_y - self.content.y;
+        const overflow = used - self.content.h;
+        panel.width = self.content_extent;
+        panel.height = used;
+        panel.scale = self.theme.scale;
+        panel.clipped_rows = if (overflow > 0)
+            @divTrunc(overflow + self.theme.rowHeight() - 1, self.theme.rowHeight())
+        else
+            0;
+        self.endPanel();
     }
 
     /// Claim the next `height` pixels of the panel and advance the cursor.
@@ -223,6 +306,11 @@ pub const Ui = struct {
         const r = Rect.init(self.content.x, self.cursor_y, self.content.w, height);
         self.cursor_y += height + self.theme.row_gap;
         return r;
+    }
+
+    /// Record that a widget wanted `width` pixels of content, for auto-sizing.
+    fn noteWidth(self: *Ui, width: i32) void {
+        self.content_extent = @max(self.content_extent, width);
     }
 
     // -- widgets -------------------------------------------------------------
@@ -240,6 +328,7 @@ pub const Ui = struct {
     /// Draw a line of formatted text in a given colour.
     pub fn labelColored(self: *Ui, color: Color, comptime f: []const u8, args: anytype) void {
         const text = self.fmt(f, args);
+        self.noteWidth(font.measure(text, self.theme.scale).w);
         const r = self.nextRow(font.glyph_h * self.theme.scale);
         _ = font.drawShadowed(
             &self.canvas,
@@ -289,6 +378,7 @@ pub const Ui = struct {
 
         const value = self.fmt(f, args);
         const w = font.measure(value, t.scale).w;
+        self.noteWidth(font.measure(name, t.scale).w + w + 2 * t.padding + 4);
         _ = font.drawShadowed(
             &self.canvas,
             r.right() - w - 2,
@@ -311,6 +401,7 @@ pub const Ui = struct {
     /// just the label.
     pub fn plot(self: *Ui, name: []const u8, samples: []const f32, limit: f32, height: i32) void {
         const t = self.theme;
+        self.noteWidth(font.measure(name, t.scale).w + 4);
         const r = self.nextRow(height);
         self.canvas.fill(r, t.widget_bg);
 
@@ -376,6 +467,7 @@ pub const Ui = struct {
     /// Draw a button. Returns true on the frame it is clicked.
     pub fn button(self: *Ui, name: []const u8) bool {
         const t = self.theme;
+        self.noteWidth(font.measure(name, t.scale).w + 2 * t.padding);
         const r = self.nextRow(t.rowHeight());
         const widget_id = self.id(name);
         const s = self.interact(widget_id, r);
@@ -405,6 +497,7 @@ pub const Ui = struct {
     /// Returns true on the frame it was toggled.
     pub fn checkbox(self: *Ui, name: []const u8, value: *bool) bool {
         const t = self.theme;
+        self.noteWidth(font.glyph_h * t.scale + t.padding + font.measure(name, t.scale).w);
         const r = self.nextRow(t.rowHeight());
         const widget_id = self.id(name);
         const s = self.interact(widget_id, r);
@@ -435,6 +528,7 @@ pub const Ui = struct {
     ///     if (ui.header("ZONES", &state.zones_open)) { ... }
     pub fn header(self: *Ui, name: []const u8, open: *bool) bool {
         const t = self.theme;
+        self.noteWidth(font.measure(name, t.scale).w + font.advance * t.scale + 2 * t.padding);
         const r = self.nextRow(t.rowHeight());
         const widget_id = self.id(name);
         const s = self.interact(widget_id, r);
@@ -661,6 +755,124 @@ test "checkbox toggles on click and header collapses" {
     h.ui.endPanel();
     h.endFrame();
     try testing.expect(!open);
+}
+
+test "a fitted panel fills its bounds before it has measured anything" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 200, 200);
+    defer h.deinit(gpa);
+
+    var panel: Panel = .{};
+    h.frame(200, 200, .{});
+    h.ui.beginFitted("P", &panel, .{ .x = 4, .y = 4, .max_w = 180, .max_h = 180 });
+    try testing.expectEqual(@as(i32, 180 - 2 * h.ui.theme.padding), h.ui.content.w);
+    h.ui.label("SHORT", .{});
+    h.ui.endFitted(&panel);
+
+    try testing.expect(panel.width > 0);
+    try testing.expect(panel.height > 0);
+    try testing.expectEqual(@as(i32, 0), panel.clipped_rows);
+}
+
+test "a fitted panel shrinks to the content it measured" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 300, 300);
+    defer h.deinit(gpa);
+
+    const bounds: Bounds = .{ .x = 0, .y = 0, .max_w = 280, .max_h = 280 };
+    var panel: Panel = .{};
+    for (0..2) |_| {
+        h.frame(300, 300, .{});
+        h.ui.beginFitted("P", &panel, bounds);
+        h.ui.label("ONE", .{});
+        h.ui.label("TWO", .{});
+        h.ui.endFitted(&panel);
+    }
+
+    h.frame(300, 300, .{});
+    h.ui.beginFitted("P", &panel, bounds);
+    const fitted_w = h.ui.content.w;
+    const fitted_h = h.ui.content.h;
+    h.ui.endFitted(&panel);
+
+    try testing.expect(fitted_w < 280);
+    try testing.expect(fitted_h < 280);
+    try testing.expect(fitted_w >= font.measure("TWO", 1).w);
+}
+
+test "a fitted panel grows for the widest row, not the first" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 400, 200);
+    defer h.deinit(gpa);
+
+    const bounds: Bounds = .{ .x = 0, .y = 0, .max_w = 390, .max_h = 190 };
+    var panel: Panel = .{};
+    for (0..2) |_| {
+        h.frame(400, 200, .{});
+        h.ui.beginFitted("P", &panel, bounds);
+        h.ui.label("A", .{});
+        h.ui.label("A MUCH LONGER ROW THAN THE FIRST", .{});
+        h.ui.endFitted(&panel);
+    }
+    try testing.expect(panel.width >= font.measure("A MUCH LONGER ROW THAN THE FIRST", 1).w);
+}
+
+test "a fitted panel honours its minimum width" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 300, 200);
+    defer h.deinit(gpa);
+
+    const bounds: Bounds = .{ .x = 0, .y = 0, .max_w = 280, .max_h = 180, .min_w = 200 };
+    var panel: Panel = .{};
+    for (0..2) |_| {
+        h.frame(300, 200, .{});
+        h.ui.beginFitted("P", &panel, bounds);
+        h.ui.label("X", .{});
+        h.ui.endFitted(&panel);
+    }
+
+    h.frame(300, 200, .{});
+    h.ui.beginFitted("P", &panel, bounds);
+    try testing.expectEqual(@as(i32, 200 - 2 * h.ui.theme.padding), h.ui.content.w);
+    h.ui.endFitted(&panel);
+}
+
+test "content taller than the bounds is counted rather than silently clipped" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 200, 200);
+    defer h.deinit(gpa);
+
+    var panel: Panel = .{};
+    const bounds: Bounds = .{ .x = 0, .y = 0, .max_w = 190, .max_h = 60 };
+    for (0..2) |_| {
+        h.frame(200, 200, .{});
+        h.ui.beginFitted("P", &panel, bounds);
+        for (0..40) |i| h.ui.label("ROW {d}", .{i});
+        h.ui.endFitted(&panel);
+    }
+    try testing.expect(panel.clipped_rows > 0);
+}
+
+test "a fitted panel settles after one frame instead of oscillating" {
+    const gpa = testing.allocator;
+    var h = try Harness.init(gpa, 300, 300);
+    defer h.deinit(gpa);
+
+    const bounds: Bounds = .{ .x = 0, .y = 0, .max_w = 280, .max_h = 280, .min_w = 120 };
+    var panel: Panel = .{};
+    var seen: [4]Panel = undefined;
+    for (&seen) |*s| {
+        h.frame(300, 300, .{});
+        h.ui.beginFitted("P", &panel, bounds);
+        h.ui.label("STEADY CONTENT", .{});
+        h.ui.bar("ZONE", 0.5, "{d:.2}", .{1.25});
+        h.ui.endFitted(&panel);
+        s.* = panel;
+    }
+    try testing.expectEqual(seen[1].width, seen[2].width);
+    try testing.expectEqual(seen[1].height, seen[2].height);
+    try testing.expectEqual(seen[2].width, seen[3].width);
+    try testing.expectEqual(seen[2].height, seen[3].height);
 }
 
 test "widgets with the same label get different ids" {

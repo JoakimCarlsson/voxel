@@ -45,6 +45,12 @@ blends over the upscaled scene. Drawn into the render target it would be
 magnified with the scene: at 480x270 in an 1780-wide window every UI pixel
 becomes nearly four, which made a compact panel fill half the screen.
 
+Its pixel scale follows the window height — 1 at 720p, 2 at 1080p, 3 at 1440p,
+4 at 4K — and the overlay panel sizes itself to whatever it currently contains,
+backing the scale off if that would not fit. Collapsing a section shrinks it;
+rows that still do not fit are named in the title rather than clipped away in
+silence.
+
 ## Profiling
 
 `make bench` runs deterministic scenes and reports zones, counters, and

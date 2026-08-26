@@ -396,15 +396,51 @@ it in `beginFrame` instead meant clicks never registered at all.
 Widget identity is the label plus a per-frame sequence number, so duplicate
 labels are still distinct — and identity changes if call order changes.
 
-`ui.hot` is non-zero when the pointer is over a widget. `main.zig` uses it to
+`ui.hot` is non-zero when the pointer is over a widget. `runtime.zig` uses it to
 stop the pointer also driving the camera.
 
 The pointer must be reported in the space the widgets live in, which is client
-resolution. `Window.setPointerSpace` is how the caller says so; get it wrong and
-every click lands at a fraction of where it looks.
+resolution. `poll` is given that space by the frame loop; get it wrong and every
+click lands at a fraction of where it looks.
 
-Panel size derives from a character count times `theme.scale`, not a pixel
-constant, so raising the scale widens the panel instead of clipping its text.
+### The panel sizes itself
+
+A fixed row count is what the overlay used to reserve, and it was wrong in both
+directions: too tall on a collapsed panel, too short once the zone list filled
+up — and the panel clips its overflow, so what disappeared was the bottom rows,
+which is exactly where the checkboxes are.
+
+`beginFitted` sizes a panel from the content the previous frame measured, which
+the caller keeps in a `ui.Panel`. Immediate mode cannot know the extent before
+the widgets run, so the first frame fills the bounds it was given and every
+frame after it fits. Width comes from the widest row any widget asked for,
+floored at `min_columns` so the bars and the sparkline stay readable.
+
+Two things follow, and both are the point:
+
+- Collapsing `ZONES` or `DETAIL` shrinks the panel; a long row — a device name,
+  a wider number — widens it.
+- Anything that still does not fit is counted in `Panel.clipped_rows` and named
+  in the title bar (`+3 HIDDEN`), which is always visible. Silent clipping is
+  what the fixed row count did.
+
+### Scale follows the window, then backs off
+
+`runtime.uiScaleFor` gives one scale step per 540 pixels of window height,
+rounded, clamped to `[1, 6]`: scale 1 at 720p, 2 at 1080p, 3 at 1440p, 4 at 4K.
+`--ui-scale` overrides it.
+
+Whichever it gets, the overlay treats it as a **maximum** and steps it down
+until the content fits, never below 1, then writes back what it settled on. A
+window too short for the panel therefore gets a smaller panel rather than one
+whose controls are cut off, and the scale climbs back when a section is
+collapsed — at 720p, `--ui-scale 3` reads as 1 with everything expanded and as 3
+with both sections closed.
+
+That could oscillate, and does not, because of one detail in `Panel.heightAt`:
+it extrapolates linearly from the measured height, while row gaps and padding do
+*not* scale. The estimate is therefore too high above the measured scale, so a
+scale it claims will fit always does.
 
 ### Debug drawing
 
