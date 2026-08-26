@@ -19,11 +19,20 @@ pub const Options = struct {
     vsync: bool = true,
 };
 
-/// Where the camera starts: out on the path, facing the front of the house.
+/// Where the player's eye starts: out on the path, facing the front of the
+/// house.
 pub const interactive_camera: v.view.Camera = .{
     .pos = Vec3.init(2.4, 1.7, -6.0),
     .yaw = std.math.pi,
     .pitch = -0.05,
+};
+
+/// A fixed eye above and to the side of the scene, the second camera the demo
+/// owns. `C` switches to it; it does not move.
+pub const overview_camera: v.view.Camera = .{
+    .pos = Vec3.init(12, 9, 14),
+    .yaw = -0.72,
+    .pitch = -0.5,
 };
 
 /// Parse the command line, falling back to `Options` defaults.

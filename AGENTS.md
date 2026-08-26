@@ -13,6 +13,7 @@ make test           # the test suite, plain and instrumented, plus the game's
 make engine-test    # the engine alone, with no game in the module graph
 make run            # interactive window
 make bench          # profiling scenes
+make golden         # re-render the committed golden reference image
 make lint           # zig fmt --check
 make check          # lint, then every test
 make help           # every target
@@ -29,7 +30,10 @@ The build finds it through `VULKAN_SDK`, the versioned directories under
 `<drive>\VulkanSDK`, or `PATH`, and says what to install if it finds none;
 `-Dglslc=<path>` overrides the search. Running additionally needs a Vulkan
 driver; the loader is opened at run time, so a machine without one still
-builds and still passes the test suite.
+builds and still passes the test suite. `make engine-test` runs a real
+multi-frame loop on the null platform and the null renderer, so it needs
+neither a window nor a driver; the one test that does need a device -- the
+golden image -- skips itself without one.
 
 Verify every change with `make test`. For anything touching performance,
 run `make bench` before and after and report the delta. `make bench
@@ -129,11 +133,15 @@ wrong. None of them is recoverable by inspecting the code.
     camera in `engine/` compiles fine and is still wrong. The test is whether a
     different game would want it. `Camera.move` is engine; which key calls it is
     game. The overlay is engine, because it describes the engine's own numbers.
+    A camera is game data: `runtime.run` holds none and asks for them each
+    frame, and `view.Camera`'s defaults sit at the origin rather than anywhere
+    in a scene.
 
 16. **The engine owns the frame loop.** `runtime.run` drives the timestep and
-    calls the game's `setup`, `input` and `drawUi`. A game must not run its own
-    accumulator: the solver is stable only at `config.dt`, and the catch-up
-    policy in `runtime.zig` is what keeps that true at any frame rate.
+    calls the game's `setup`, `input`, `cameras`, `drawDebug` and `drawUi`. A
+    game must not run its own accumulator: the solver is stable only at
+    `config.dt`, and the catch-up policy in `runtime.zig` is what keeps that
+    true at any frame rate.
 
 17. **A body the debris phase settled must not be promoted back to dynamic.**
     `World.collapse` promotes any static body holding one unanchored component,
@@ -177,6 +185,28 @@ wrong. None of them is recoverable by inspecting the code.
     catches a resize; nothing catches a reordered field or a deeper tree, which
     renders holes in the world instead.
 
+23. **The platform and renderer seams are comptime, and adding a runtime one
+    silently costs a frame.** `runtime.run` takes both backends as comptime
+    parameters, so `win.poll` and `renderer.draw` are direct calls that inline.
+    A backend selected through a vtable or a tagged union would put an indirect
+    call on the hottest per-frame paths and would compile and run correctly, so
+    nothing catches it but this line. See `platform/platform.zig` and
+    `render/renderer.zig` for the interfaces and `docs/rendering.md` for why.
+
+24. **Nothing below the renderer seam may import `Scene`, `World` or
+    `DebugDraw`.** `Device`, `Swapchain`, `Staging`, `Pipelines`, `passes`,
+    `Counters` and `offscreen` take what they need as parameters; `Gpu` is the
+    only module that knows both sides, and `golden.zig` is the only other file
+    allowed to, because a golden-image test has to build a world and open a
+    device. An upward import compiles and makes the next backend impossible.
+
+25. **Debug geometry is not depth tested, and `-Ddebug_draw=false` must leave
+    nothing behind.** `DebugDraw` projects on the CPU onto the UI `Layer`, so a
+    line behind a wall draws over it. Compiled out, the capacity is zero and
+    every submission returns on a comptime constant; a runtime `if (enabled)`
+    guard instead would keep the arguments alive and cost frame time in a build
+    that asked for none.
+
 ## Finding your way around
 
 There are two modules, and two indexes. `engine/src/root.zig` indexes the engine
@@ -195,7 +225,7 @@ Deeper background, loaded on demand:
 | `docs/architecture.md` | data model, coordinate spaces, the frame, collapse |
 | `docs/entities.md` | the entity layer, its link to bodies, the collapse policy |
 | `docs/physics.md` | body kinds, collision model, contact generation, solver, queries |
-| `docs/rendering.md` | Vulkan renderer, scene packing, resolutions, window, debug UI |
+| `docs/rendering.md` | the platform and renderer seams, Vulkan renderer, scene packing, resolutions, debug UI, debug draw, the golden image |
 | `docs/profiling.md` | how to diagnose performance, metric contract |
 | `docs/style.md` | code and documentation conventions |
 
@@ -223,9 +253,10 @@ imitating: `Body` "recomputing mass keeps voxels in place in the world",
 `connectivity` "every voxel lands in exactly one component", `Chunk` "mip never
 claims empty where a voxel is solid".
 
-Rendering bugs here have twice been invisible to tests, and there is no longer
-a screenshot mode to catch them. For visual changes, run `make run` and look at
-the window.
+Rendering bugs here have twice been invisible to tests. `render/golden.zig`
+catches a change to the raymarched image on a machine with a driver; it does not
+cover the compositor, the swapchain or the overlay. For visual changes, run
+`make run` and look at the window.
 
 The renderer itself cannot be unit tested -- opening a device in a test would
 make the suite depend on a GPU. What *is* testable is checked instead: `Scene`
@@ -243,10 +274,15 @@ a driver. `test "the dispatch tables compile"` takes their addresses to force
 it. Without that, a wrong entry-point signature passes `make test` and
 fails `make`, which has happened once.
 
-`Device`, `Swapchain` and `Staging` have the same problem for the same reason,
-and each carries a `"compiles without a driver to call it"` test that takes the
-addresses of its device-only functions. Add to that list whenever you add a
-function no test can reach, or it goes unanalysed until `make`.
+`Device`, `Swapchain`, `Staging`, `Pipelines`, `passes`, `Counters`,
+`offscreen` and `Gpu` have the same problem for the same reason, and each
+carries a `"compiles without a driver to call it"` test that takes the addresses
+of its device-only functions. Add to that list whenever you add a function no
+test can reach, or it goes unanalysed until `make`.
+
+The golden-image test in `render/golden.zig` is the one test that opens a
+device, and it skips itself when none opens. Rendering is otherwise still
+checked indirectly, so `make run` remains the visual check.
 
 ## When you finish
 

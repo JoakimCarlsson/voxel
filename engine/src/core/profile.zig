@@ -198,6 +198,9 @@ pub const Counter = enum {
     /// Bodies absorbed into a neighbour by the debris phase and destroyed.
     bodies_merged,
 
+    /// Debug line segments dropped by a full `config.budget.debug_lines`.
+    debug_lines_dropped,
+
     pub const count = @typeInfo(Counter).@"enum".fields.len;
 };
 

@@ -21,6 +21,13 @@
 //! nothing is reading the old one, which with one frame in flight means anywhere
 //! after the frame's fence has been waited on.
 //!
+//! # Over 400 lines
+//!
+//! One responsibility, but Vulkan bring-up is verbose: instance, physical
+//! device selection, logical device, memory types, buffers, images and
+//! barriers are each a handful of structs to fill in, and every one of them
+//! needs `self.dfns` and `self.device`.
+//!
 //! Thread safety: none. Call from the thread that created the window.
 const std = @import("std");
 const vk = @import("vk.zig");

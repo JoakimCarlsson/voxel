@@ -8,7 +8,7 @@ ARGS ?=
 OPTIMIZE ?= ReleaseFast
 OPT := -Doptimize=$(OPTIMIZE)
 
-.PHONY: all build run test engine-test bench fmt lint check clean help
+.PHONY: all build run test engine-test bench golden fmt lint check clean help
 
 all: build
 
@@ -26,6 +26,9 @@ engine-test:
 
 bench:
 	$(ZIG) build bench $(GAME) -- $(ARGS)
+
+golden:
+	$(ZIG) build golden $(GAME) -- $(ARGS)
 
 fmt:
 	$(ZIG) fmt engine game tools
