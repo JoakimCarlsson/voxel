@@ -17,8 +17,7 @@
 //!
 //! A material has two failure limits, not one: `physical.strength` for a load
 //! standing on it and that times `physical.toughness` for a load arriving all at
-//! once. Leaves are the clearest case -- they hold up almost nothing and survive
-//! almost any fall.
+//! once.
 //!
 //! Every property has a default, and the defaults are air's values, so adding a
 //! property touches only the rows that care about it.

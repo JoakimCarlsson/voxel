@@ -17,14 +17,12 @@ pub const Physical = struct {
     /// is never checked and never fails.
     strength: f32 = 0,
 
-    /// Multiplier on `strength` when the load arrives suddenly rather than
-    /// standing on the voxel. Dimensionless and >= 0; 1 means a collision is no
-    /// different from a shelf.
+    /// Multiplier on `strength` when the load arrives all at once rather than
+    /// standing on the voxel. Dimensionless and >= 0; 1 judges a collision the
+    /// way a shelf is judged.
     ///
-    /// Above 1 for anything that gives before it breaks -- leaves, cloth,
-    /// rubber, a metal that dents. Below 1 for anything brittle, where a blow
-    /// does what a slow load of the same size would not. Read by
-    /// `voxel/stress.zig` through `strengthUnder`.
+    /// Above 1 for a material that gives before it breaks, below 1 for a
+    /// brittle one. Read by `voxel/stress.zig` through `strengthUnder`.
     toughness: f32 = 1,
 };
 
