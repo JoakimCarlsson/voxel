@@ -12,6 +12,9 @@
 //! held left mouse to look, `F` or right mouse to carve at the crosshair, `G` to
 //! launch a grenade.
 //!
+//! Input arrives as the frame's `platform.Input` snapshot, so nothing here
+//! knows which platform produced it.
+//!
 //! Shooting raycasts the world, which is legal from `input`; see
 //! `engine/src/physics/query.zig`.
 //!
@@ -21,7 +24,6 @@ const v = @import("voxel");
 const entities = @import("entities.zig");
 const Projectile = @import("Projectile.zig");
 
-const Key = v.window.Key;
 const Vec3 = v.math.Vec3;
 
 const Player = @This();
@@ -34,6 +36,12 @@ pub const shot_radius: f32 = 0.3;
 
 /// Longest shot that connects, in metres. Past this the trigger does nothing.
 pub const shot_range: f32 = 100.0;
+
+/// Colour of the debug arrow along the last shot, `0x00RRGGBB`.
+pub const shot_ray_color: v.canvas.Color = 0xffd040;
+
+/// Colour of the debug sphere around the last crater, `0x00RRGGBB`.
+pub const shot_crater_color: v.canvas.Color = 0xff4040;
 
 /// Where a launched grenade starts and which way it goes.
 pub const Launch = struct {
@@ -49,14 +57,17 @@ cooldown: f32 = 0,
 /// Time left before the next grenade may be launched, in seconds.
 launch_cooldown: f32 = 0,
 
+/// Where the most recent shot carved, in world metres, or null before the
+/// first. Kept only so `drawDebug` has something to draw.
+last_shot: ?Vec3 = null,
+
 /// The launch `input` recorded, consumed and cleared by the next `update`. Null
 /// when the launch key was not held.
 launch: ?Launch = null,
 
 /// Apply one frame of input: move, look, shoot, then record a grenade launch.
 ///
-/// Consumes the frame's accumulated mouse delta whether or not it is used, so
-/// this must be called exactly once per frame. Never allocates.
+/// Never allocates.
 pub fn input(
     self: *Player,
     world: *v.World,
@@ -67,6 +78,17 @@ pub fn input(
     look(cam, frame);
     self.shoot(world, cam, frame);
     self.aim(cam, frame);
+}
+
+/// Draw what the last shot did: a sphere at the crater it carved, and an arrow
+/// from the eye to it.
+///
+/// Submitted every frame while a shot is remembered; see
+/// `engine/src/render/DebugDraw.zig` for what the store does with it.
+pub fn drawDebug(self: *const Player, cam: v.view.Camera, debug: *v.DebugDraw) void {
+    const shot = self.last_shot orelse return;
+    debug.arrow(cam.pos, shot, shot_ray_color);
+    debug.sphere(shot, shot_radius, shot_crater_color);
 }
 
 /// Spend the launch cooldown and create the grenade `input` asked for.
@@ -93,41 +115,37 @@ pub fn update(self: *Player, store: *entities.Store, dt: f32) void {
 ///
 /// 3.0 m/s, or 8.4 while shift is held, scaled by `frame.dt`.
 fn move(cam: *v.view.Camera, frame: v.runtime.Frame) void {
-    const win = frame.win;
-    const units_per_sec: f32 = if (win.isDown(Key.shift)) 8.4 else 3.0;
+    const in = frame.input;
+    const units_per_sec: f32 = if (in.isDown(.shift)) 8.4 else 3.0;
     const speed: f32 = units_per_sec * frame.dt;
     var fwd: f32 = 0;
     var side: f32 = 0;
     var vert: f32 = 0;
-    if (win.isDown(Key.w)) fwd += speed;
-    if (win.isDown(Key.s)) fwd -= speed;
-    if (win.isDown(Key.d)) side += speed;
-    if (win.isDown(Key.a)) side -= speed;
-    if (win.isDown(Key.space)) vert += speed;
-    if (win.isDown(Key.control)) vert -= speed;
+    if (in.isDown(.w)) fwd += speed;
+    if (in.isDown(.s)) fwd -= speed;
+    if (in.isDown(.d)) side += speed;
+    if (in.isDown(.a)) side -= speed;
+    if (in.isDown(.space)) vert += speed;
+    if (in.isDown(.control)) vert -= speed;
     if (fwd != 0 or side != 0 or vert != 0) cam.move(fwd, side, vert);
 }
 
 /// Apply this frame's look input to `cam`: the arrow keys at 1.8 rad/s, plus
 /// the mouse while the left button is held and the overlay does not own the
 /// pointer.
-///
-/// Consumes the window's accumulated mouse delta on every call, used or not, so
-/// a frame that skipped the read would apply the banked motion as a jump.
 fn look(cam: *v.view.Camera, frame: v.runtime.Frame) void {
-    const win = frame.win;
+    const in = frame.input;
     const look_speed: f32 = 1.8 * frame.dt;
     var dyaw: f32 = 0;
     var dpitch: f32 = 0;
-    if (win.isDown(Key.left)) dyaw -= look_speed;
-    if (win.isDown(Key.right)) dyaw += look_speed;
-    if (win.isDown(Key.up)) dpitch += look_speed;
-    if (win.isDown(Key.down)) dpitch -= look_speed;
+    if (in.isDown(.left)) dyaw -= look_speed;
+    if (in.isDown(.right)) dyaw += look_speed;
+    if (in.isDown(.up)) dpitch += look_speed;
+    if (in.isDown(.down)) dpitch -= look_speed;
 
-    const md = win.mouseDelta();
-    if (win.isDown(Key.lbutton) and !frame.ui_owns_mouse) {
-        dyaw += md.dx * 0.004;
-        dpitch -= md.dy * 0.004;
+    if (in.isDown(.lmb) and !frame.ui_owns_mouse) {
+        dyaw += in.delta.dx * 0.004;
+        dpitch -= in.delta.dy * 0.004;
     }
     if (dyaw != 0 or dpitch != 0) cam.look(dyaw, dpitch);
 }
@@ -141,10 +159,9 @@ fn look(cam: *v.view.Camera, frame: v.runtime.Frame) void {
 /// cooldown. A ray that hits nothing, or a carve that removes nothing, does
 /// neither.
 fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.Frame) void {
-    const win = frame.win;
     if (self.cooldown > 0) self.cooldown = @max(0, self.cooldown - frame.dt);
     if (self.cooldown != 0) return;
-    if (!win.isDown(Key.f) and !win.isDown(Key.rbutton)) return;
+    if (!frame.input.isDown(.f) and !frame.input.isDown(.rmb)) return;
 
     const b = cam.basis();
     const hit = world.raycast(
@@ -155,13 +172,14 @@ fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.F
     const center = hit.point.add(b.forward.scale(0.12));
     if (world.carveSphere(center, shot_radius) > 0) {
         self.cooldown = shoot_interval;
+        self.last_shot = center;
     }
 }
 
 /// Record a grenade launch along the camera's forward axis while `G` is held,
 /// starting 0.4 m ahead of the eye.
 fn aim(self: *Player, cam: *v.view.Camera, frame: v.runtime.Frame) void {
-    if (!frame.win.isDown(Key.g)) return;
+    if (!frame.input.isDown(.g)) return;
     const b = cam.basis();
     self.launch = .{ .origin = cam.pos.add(b.forward.scale(0.4)), .dir = b.forward };
 }

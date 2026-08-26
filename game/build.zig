@@ -4,16 +4,19 @@
 //! `build.zig` and builds and tests without this file; everything here is a
 //! consumer of it.
 //!
-//! Two engine instances are requested, differing only in `-Dprofile`. The
-//! benchmark needs the fine-grained counters and the demo must not pay for
-//! them, and each instance carries its own `game` module because a module
-//! cannot be shared between two engine builds.
+//! Two engine instances are requested. The benchmark needs the fine-grained
+//! counters and must not carry the debug geometry API; the demo is the reverse.
+//! Each instance carries its own `game` module because a module cannot be
+//! shared between two engine builds.
 //!
 //! Options:
 //!
 //!   -Doptimize=  ReleaseFast by default. Declared by hand, not through
 //!                `standardOptimizeOption`.
 //!   -Dprofile=   compile the fine-grained per-voxel counters into the demo
+//!   -Ddebug_draw= compile the debug geometry API into the demo (default: true).
+//!                The benchmark is always built without it, so `make bench`
+//!                measures a frame that has none.
 //!   -Dglslc=     path to the shader compiler, forwarded to the engine
 //!
 //! Steps:
@@ -21,6 +24,7 @@
 //!   run    the interactive demo
 //!   bench  the benchmark scenes, pinned to ReleaseFast with the fine counters
 //!          on whatever the flags say
+//!   golden regenerate the committed golden reference image
 //!   test   the engine's tests, those same tests again with the counters
 //!          compiled in, and the game's own
 const std = @import("std");
@@ -45,14 +49,21 @@ pub fn build(b: *std.Build) void {
         "Path to the glslc shader compiler, when it is somewhere the search would not look",
     );
 
-    const engine = engineModule(b, target, optimize, profile, glslc);
-    const engine_bench = engineModule(b, target, .ReleaseFast, true, glslc);
+    const debug_draw = b.option(
+        bool,
+        "debug_draw",
+        "Compile the debug geometry API into the demo (default: true)",
+    ) orelse true;
+
+    const engine = engineModule(b, target, optimize, profile, debug_draw, glslc);
+    const engine_bench = engineModule(b, target, .ReleaseFast, true, false, glslc);
 
     const game = gameModule(b, target, optimize, engine);
     const game_bench = gameModule(b, target, .ReleaseFast, engine_bench);
 
     addDemo(b, target, optimize, engine, game);
     addBench(b, target, engine_bench, game_bench);
+    addGolden(b, target, optimize, engine);
     addTests(b, engine, engine_bench, game);
 }
 
@@ -120,6 +131,34 @@ fn addBench(
     bench_step.dependOn(&bench_cmd.step);
 }
 
+/// Declare the `golden` step, which rewrites the committed reference image.
+///
+/// Needs a Vulkan driver, so it is a step a human runs deliberately and never
+/// something `test` depends on.
+fn addGolden(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    engine: *std.Build.Module,
+) void {
+    const exe = b.addExecutable(.{
+        .name = "golden",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("../tools/golden.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "voxel", .module = engine }},
+        }),
+    });
+    linkPlatform(target, exe.root_module);
+
+    const cmd = b.addRunArtifact(exe);
+    cmd.setCwd(b.path(".."));
+    if (b.args) |args| cmd.addArgs(args);
+    const step = b.step("golden", "Re-render the committed golden reference image");
+    step.dependOn(&cmd.step);
+}
+
 /// Declare the `test` step, and `test-profiled` which it depends on.
 ///
 /// `test` runs three suites: the engine's tests, the same tests against the
@@ -152,9 +191,10 @@ fn engineModule(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     profile: bool,
+    debug_draw: bool,
     glslc: ?[]const u8,
 ) *std.Build.Module {
-    return engineDep(b, target, optimize, profile, glslc).module("voxel");
+    return engineDep(b, target, optimize, profile, debug_draw, glslc).module("voxel");
 }
 
 fn engineDep(
@@ -162,17 +202,20 @@ fn engineDep(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     profile: bool,
+    debug_draw: bool,
     glslc: ?[]const u8,
 ) *std.Build.Dependency {
     return if (glslc) |path| b.dependency("voxel", .{
         .target = target,
         .optimize = optimize,
         .profile = profile,
+        .debug_draw = debug_draw,
         .glslc = path,
     }) else b.dependency("voxel", .{
         .target = target,
         .optimize = optimize,
         .profile = profile,
+        .debug_draw = debug_draw,
     });
 }
 

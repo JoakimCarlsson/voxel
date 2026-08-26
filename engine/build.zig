@@ -11,6 +11,8 @@
 //!   -Dprofile=   compile the fine-grained per-voxel counters in, on both the
 //!                host and the device, where it sets the shader's `COUNTERS`
 //!                specialization constant. Off by default.
+//!   -Ddebug_draw= compile the immediate-mode debug geometry API in. On by
+//!                default; off makes every `DebugDraw` call vanish.
 //!   -Dglslc=     path to the shader compiler, when the search would not find it
 const std = @import("std");
 const builtin = @import("builtin");
@@ -29,6 +31,12 @@ pub fn build(b: *std.Build) void {
         "Compile per-voxel profiling counters into the engine",
     ) orelse false;
 
+    const debug_draw = b.option(
+        bool,
+        "debug_draw",
+        "Compile the immediate-mode debug geometry API into the engine (default: true)",
+    ) orelse true;
+
     const glslc = b.option(
         []const u8,
         "glslc",
@@ -40,13 +48,23 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    engine.addImport("build_options", buildOptions(b, profile));
+    engine.addImport("build_options", buildOptions(b, profile, debug_draw));
     addShaders(engine, compileShaders(b, glslc));
     linkPlatform(target, engine);
 
     const engine_tests = b.addTest(.{ .root_module = engine });
     const test_step = b.step("test", "Run the engine test suite");
     test_step.dependOn(&b.addRunArtifact(engine_tests).step);
+
+    const without_debug_draw = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    without_debug_draw.addImport("build_options", buildOptions(b, profile, false));
+    addShaders(without_debug_draw, compileShaders(b, glslc));
+    linkPlatform(target, without_debug_draw);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = without_debug_draw })).step);
 }
 
 const Shaders = struct {
@@ -190,9 +208,10 @@ fn addShaders(module: *std.Build.Module, shaders: Shaders) void {
     module.addAnonymousImport("composite_spv", .{ .root_source_file = shaders.composite });
 }
 
-fn buildOptions(b: *std.Build, profile: bool) *std.Build.Module {
+fn buildOptions(b: *std.Build, profile: bool, debug_draw: bool) *std.Build.Module {
     const options = b.addOptions();
     options.addOption(bool, "profile", profile);
+    options.addOption(bool, "debug_draw", debug_draw);
     return options.createModule();
 }
 

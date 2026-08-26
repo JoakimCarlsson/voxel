@@ -25,10 +25,17 @@
 //!   Bvh                     the spatial index over body boxes
 //!   contacts, solver        collision and the contact solver
 //!   query                   CPU raycast, sweep and overlap queries
-//!   view, Device, Swapchain      the Vulkan renderer: settings, context,
-//!   Staging, Scene, Gpu, Layer   presentation, uploads, packing, the frame
-//!   window                       the Win32 window (platform layer)
-//!   runtime                      the frame loop, which calls into a game
+//!   renderer                the renderer seam: what is above it and below it
+//!   view, Scene, Layer      above the seam: cameras, packing, the UI surface
+//!   DebugDraw               above the seam: world-space debug geometry
+//!   Device, Swapchain       below it: context, presentation, uploads,
+//!   Staging, Pipelines      pipelines, pass recording, device counters,
+//!   passes, Counters        offscreen readback, and the frame that drives them
+//!   offscreen, golden,
+//!   Gpu, Null
+//!   platform, window        the platform seam, and the Win32 window
+//!   Headless                the null platform: no window, no input
+//!   runtime                 the frame loop, which calls into a game
 //!   canvas, font, ui, overlay   immediate-mode debug UI
 //!   World                   owns the bodies and runs the frame
 //!   entities                players, projectiles and triggers, above `World`
@@ -68,23 +75,33 @@ pub const World = @import("World.zig");
 pub const entities = @import("entity/entities.zig");
 pub const Entities = entities.Entities;
 pub const vk = @import("render/vk.zig");
+pub const renderer = @import("render/renderer.zig");
 pub const view = @import("render/view.zig");
 pub const Device = @import("render/Device.zig");
 pub const Swapchain = @import("render/Swapchain.zig");
 pub const Staging = @import("render/Staging.zig");
+pub const Pipelines = @import("render/Pipelines.zig");
+pub const passes = @import("render/passes.zig");
+pub const Counters = @import("render/Counters.zig");
+pub const offscreen = @import("render/offscreen.zig");
+pub const golden = @import("render/golden.zig");
 pub const Scene = @import("render/Scene.zig");
 pub const Layer = @import("render/Layer.zig");
+pub const DebugDraw = @import("render/DebugDraw.zig");
 pub const Gpu = @import("render/Gpu.zig");
-/// Win32 only. `void` elsewhere, so the engine still builds on other targets.
+pub const NullRenderer = @import("render/Null.zig");
+pub const platform = @import("platform/platform.zig");
+pub const Headless = @import("platform/Headless.zig");
+/// Win32 only. `void` elsewhere, so the engine still builds on other targets;
+/// `Headless` is the platform that does exist everywhere.
 pub const window = if (@import("builtin").os.tag == .windows)
     @import("platform/window.zig")
 else
     void;
-/// The interactive frame loop. Win32 only, for the same reason as `window`.
-pub const runtime = if (@import("builtin").os.tag == .windows)
-    @import("runtime.zig")
-else
-    void;
+/// The frame loop. Portable: its platform and renderer are comptime
+/// parameters, and `runtime.native` falls back to `runtime.headless` on a
+/// target with no window.
+pub const runtime = @import("runtime.zig");
 
 test "every engine module is referenced, so its tests are in the test binary" {
     _ = math;
@@ -109,13 +126,23 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = World;
     _ = entities;
     _ = vk;
+    _ = renderer;
     _ = view;
     _ = Device;
     _ = Swapchain;
     _ = Staging;
+    _ = Pipelines;
+    _ = passes;
+    _ = Counters;
+    _ = offscreen;
+    _ = golden;
     _ = Scene;
     _ = Layer;
+    _ = DebugDraw;
     _ = Gpu;
+    _ = NullRenderer;
+    _ = platform;
+    _ = Headless;
     _ = window;
     _ = runtime;
 }

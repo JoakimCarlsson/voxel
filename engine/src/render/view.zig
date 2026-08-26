@@ -1,9 +1,13 @@
-//! Camera and render settings.
+//! Cameras, render settings, and the view that pairs them.
 //!
-//! Both are plain data handed to the GPU renderer once per frame; neither owns
-//! anything and neither touches Vulkan. They live apart from `Gpu` so the demo,
-//! the benchmark harness and the debug overlay can talk about a view without
-//! pulling in a device.
+//! All plain data handed to a renderer once per frame; none of it owns anything
+//! and none of it touches Vulkan. They live apart from the renderer so the
+//! demo, the benchmark harness and the debug overlay can talk about a view
+//! without pulling in a device.
+//!
+//! A `Camera` carries no scene-specific defaults: where a camera starts is the
+//! game's opinion, not the engine's. A default-constructed one sits at the
+//! origin looking along -Z.
 //!
 //! Units: metres and radians. Right-handed, +Y up.
 const std = @import("std");
@@ -14,11 +18,11 @@ const Vec3 = math.Vec3;
 /// A pinhole camera.
 pub const Camera = struct {
     /// Eye position in world metres.
-    pos: Vec3 = Vec3.init(3, 1.6, 9),
+    pos: Vec3 = Vec3.zero,
     /// Rotation about +Y in radians. Zero looks along -Z.
     yaw: f32 = 0,
     /// Rotation above the horizon in radians, clamped by `look`.
-    pitch: f32 = -0.1,
+    pitch: f32 = 0,
     /// Vertical field of view in radians.
     fov: f32 = 1.1,
 
@@ -56,6 +60,25 @@ pub const Camera = struct {
         c.yaw += dyaw;
         const limit = std.math.pi * 0.49;
         c.pitch = std.math.clamp(c.pitch + dpitch, -limit, limit);
+    }
+};
+
+/// One camera, the settings it is rendered with, and the resolution it is
+/// rendered at.
+///
+/// This is the unit a renderer's `draw` is given: a game owning several cameras
+/// submits several views. Width and height are the raymarching resolution and
+/// are independent of the window; see `docs/rendering.md`.
+pub const View = struct {
+    camera: Camera,
+    settings: Settings = .default,
+    /// Render target size in pixels. Both must be non-zero.
+    width: u32,
+    height: u32,
+
+    /// Aspect ratio of the render target, width over height.
+    pub fn aspect(v: View) f32 {
+        return @as(f32, @floatFromInt(v.width)) / @as(f32, @floatFromInt(v.height));
     }
 };
 
@@ -123,6 +146,18 @@ test "forward motion ignores pitch" {
     cam.move(1, 0, 0);
     try testing.expectApproxEqAbs(@as(f32, 0), cam.pos.y, 1e-6);
     try testing.expectApproxEqAbs(@as(f32, -1), cam.pos.z, 1e-6);
+}
+
+test "a default camera carries no scene of its own" {
+    const cam: Camera = .{};
+    try testing.expect(cam.pos.eqlApprox(Vec3.zero, 0));
+    try testing.expectEqual(@as(f32, 0), cam.yaw);
+    try testing.expectEqual(@as(f32, 0), cam.pitch);
+}
+
+test "a view reports the aspect of its render target" {
+    const v: View = .{ .camera = .{}, .width = 480, .height = 270 };
+    try testing.expectApproxEqAbs(@as(f32, 16.0 / 9.0), v.aspect(), 1e-6);
 }
 
 test "settings flags match the shader's bit assignment" {

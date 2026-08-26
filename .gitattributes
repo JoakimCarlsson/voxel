@@ -1,0 +1,2 @@
+# The golden reference image is bytes, not text: no line-ending translation.
+*.ppm binary

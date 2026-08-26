@@ -12,7 +12,8 @@ SDK, to compile the two shaders.
 make run          # window: shoot the room
 make test         # the test suite, plain and instrumented
 make bench        # profiling scenes, no window
-make engine-test  # the engine on its own
+make engine-test  # the engine on its own, headless: no window, no driver
+make golden       # re-render the committed golden reference image
 make help         # every target
 ```
 
@@ -25,8 +26,8 @@ in the shell it was installed from. `-Dglslc=<path>` overrides the search.
 ## Controls
 
 `WASD` move, mouse (hold left) or arrows look, `space`/`ctrl` up/down, `shift`
-faster, `F` or right-click shoot, `G` launch a grenade, `F1` overlay, `P` pause,
-`Esc` quit.
+faster, `F` or right-click shoot, `G` launch a grenade, `C` switch camera, `F1`
+overlay, `P` pause, `Esc` quit.
 
 ## Two resolutions
 
@@ -43,6 +44,12 @@ The debug UI draws at *window* resolution, into a separate layer the compositor
 blends over the upscaled scene. Drawn into the render target it would be
 magnified with the scene: at 480x270 in an 1780-wide window every UI pixel
 becomes nearly four, which made a compact panel fill half the screen.
+
+Its pixel scale follows the window height — 1 at 720p, 2 at 1080p, 3 at 1440p,
+4 at 4K — and the overlay panel sizes itself to whatever it currently contains,
+backing the scale off if that would not fit. Collapsing a section shrinks it;
+rows that still do not fit are named in the title rather than clipped away in
+silence.
 
 ## Profiling
 
@@ -98,16 +105,26 @@ engine/                package "voxel", builds and tests on its own
     core/profile.zig     zones, counters, derived ratios
     voxel/               Chunk, Grid, Body, material, edit, connectivity
     physics/             contacts (voxel vs voxel), solver (TGS Soft)
+    render/renderer.zig  the renderer seam: what is above the line and below
     render/vk.zig        hand-written Vulkan declarations, loaded at run time
     render/Scene.zig     the world flattened into buffers a shader can walk
     render/Device.zig    loader, instance, surface, device, memory, barriers
     render/Swapchain.zig presentation and the blit onto the acquired image
     render/Staging.zig   the upload arena device-local buffers are copied from
-    render/Gpu.zig       pipelines, two compute passes, the frame, readbacks
+    render/Pipelines.zig descriptor layouts, sets, the two compute pipelines
+    render/passes.zig    recording the raymarch and composite dispatches
+    render/Counters.zig  the device counters and timestamps that travel back
+    render/offscreen.zig device image to CPU pixels, and image comparison
+    render/golden.zig    the one committed reference image and its tolerance
+    render/Gpu.zig       the frame: uploads, images, submission, presentation
+    render/Null.zig      the null renderer: accepts submissions, discards them
     render/Layer.zig     premultiplied UI layer the compositor blends
-    render/view.zig      camera and render settings
+    render/DebugDraw.zig world-space lines, boxes, spheres and arrows
+    render/view.zig      cameras, render settings, and the view pairing them
     render/shaders/      raymarch.comp (two-level DDA), composite.comp
+    platform/platform.zig the platform seam: window and input interface
     platform/window.zig  Win32 window and input
+    platform/Headless.zig no window, no input, a fixed surface size
     ui/                  canvas, 5x7 font, immediate-mode widgets, overlay
     World.zig            bodies, frame phases, collapse, debris
     entity/entities.zig  entities: handles, lifetimes, the link to a body
@@ -124,11 +141,19 @@ game/src/              module "game"
 
 tools/
   bench.zig            benchmark scenes
+  golden.zig           re-render the golden reference image
 ```
 
-The engine owns the frame loop. A game supplies five methods -- `setup`, `input`,
-`update`, `postStep`, `drawUi` -- and `runtime.run` supplies the window, the
-device, the timestep and the overlay.
+The engine owns the frame loop. A game supplies seven methods -- `setup`,
+`input`, `cameras`, `update`, `postStep`, `drawDebug`, `drawUi` -- and
+`runtime.run` supplies the platform, the renderer, the timestep and the overlay.
+
+Both of those are seams rather than fixed choices. `runtime.run` takes a
+platform type and a renderer type as comptime parameters, so `.native` is the
+Win32 window and Vulkan while `.headless` is no window and no driver at all --
+which is how `make engine-test` runs a real multi-frame loop on a machine with
+no GPU. A comptime parameter rather than a vtable, so the seam costs nothing on
+the path that ships.
 
 ## Architecture
 

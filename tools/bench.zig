@@ -121,6 +121,17 @@ const scenes = [_]Scene{
     },
 };
 
+/// The one view a bench frame submits: the scene's fixed camera, the run's
+/// settings, and the render size the command line asked for.
+fn benchView(scene: Scene, opts: Options) v.view.View {
+    return .{
+        .camera = scene.cam,
+        .settings = opts.settings,
+        .width = opts.res_w,
+        .height = opts.res_h,
+    };
+}
+
 /// Fire `count` CPU raycasts from `origin`, fanned around the direction of
 /// `target`.
 ///
@@ -371,7 +382,7 @@ fn runScene(
     for (0..scene.warmup) |_| _ = try world.step();
     if (gpu) |*g| {
         _ = try packed_scene.update(&world);
-        _ = try g.draw(&packed_scene, scene.cam, opts.settings, opts.res_w, opts.res_h, null);
+        _ = try g.draw(&packed_scene, &.{benchView(scene, opts)}, null);
         g.finish();
     }
 
@@ -382,7 +393,7 @@ fn runScene(
         if (scene.queries > 0) fireQueries(&world, scene.query_origin, scene.query_target, scene.queries);
         if (gpu) |*g| {
             _ = try packed_scene.update(&world);
-            _ = try g.draw(&packed_scene, scene.cam, opts.settings, opts.res_w, opts.res_h, null);
+            _ = try g.draw(&packed_scene, &.{benchView(scene, opts)}, null);
         }
         frame_zone.end();
     }

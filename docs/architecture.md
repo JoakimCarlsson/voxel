@@ -33,20 +33,28 @@ and Unreal both use:
 | `render`, `ui` | the renderer and the debug UI |
 | `voxel`, `physics` | storage and simulation |
 | `core` | handles, instrumentation, constants, vectors |
-| `platform` | the Win32 window — not a renderer concern |
+| `platform` | a window and an input source — not a renderer concern |
+
+Two of those layers are seams rather than implementations. `platform` and
+`render` each state an interface a backend satisfies, and `runtime` takes both
+as comptime parameters, so a build picks one platform and one renderer and pays
+nothing for the choice. See `platform/platform.zig` and `render/renderer.zig`;
+`docs/rendering.md` covers what sits above and below the renderer line.
 
 ### Who owns the loop
 
-The engine. `runtime.run` opens the window and the device, owns the fixed
-timestep and the profiling window, draws the overlay, and calls five methods on
+The engine. `runtime.run` opens the platform and the renderer, owns the fixed
+timestep and the profiling window, draws the overlay, and calls seven methods on
 the game type it was handed:
 
 ```
-setup(*Game, *World) !void                       once, before the first frame
-input(*Game, *World, *view.Camera, Frame) !void  once per frame, before stepping
-update(*Game, *World, f32) !void                 once per fixed step, before it
-postStep(*Game, *World) !void                    once per fixed step, after it
-drawUi(*Game, *canvas.Canvas) void               once per frame, window resolution
+setup(*Game, *World) !void                  once, before the first frame
+input(*Game, *World, Frame) !void           once per frame, before stepping
+cameras(*Game) []const view.Camera          once per frame, after input
+update(*Game, *World, f32) !void            once per fixed step, before it
+postStep(*Game, *World) !void               once per fixed step, after it
+drawDebug(*Game, *World, *DebugDraw) void   once per frame, world space
+drawUi(*Game, *canvas.Canvas) void          once per frame, window resolution
 ```
 
 `run` is generic over the game type, so the hooks resolve at compile time and a
@@ -59,13 +67,19 @@ a body destroyed by collapse and the entities that pointed at it. See
 
 A game must not run its own accumulator; the timestep belongs to the engine.
 
+The game owns its cameras. `run` holds none: it asks for them each frame and
+pairs each with the engine's own render settings and resolution. A game with one
+camera returns a one-element slice, and a game with several returns several. The
+`Frame` a game is given carries a `platform.Input` snapshot, not a window, so
+nothing in the game names a platform type.
+
 ### Which side does a thing belong on
 
 The test is whether a different game would want it.
 
 | Engine | Game |
 |---|---|
-| `Camera.move` | which key calls it |
+| `Camera.move` | which key calls it, and where a camera starts |
 | `edit.fillBox` | the room it builds |
 | the profiler overlay | the crosshair |
 | `World.carveSphere` | the fire rate and the radius |
