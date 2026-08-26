@@ -22,6 +22,7 @@
 //!   Chunk, Grid, Body       voxel storage and rigid bodies
 //!   material, edit          material table and its property groups, voxel edits
 //!   connectivity            component labelling, used by collapse
+//!   Bvh                     the spatial index over body boxes
 //!   contacts, solver        collision and the contact solver
 //!   query                   CPU raycast, sweep and overlap queries
 //!   view, Device, Swapchain      the Vulkan renderer: settings, context,
@@ -58,6 +59,7 @@ pub const Grid = @import("voxel/Grid.zig");
 pub const Body = @import("voxel/Body.zig");
 pub const edit = @import("voxel/edit.zig");
 pub const connectivity = @import("voxel/connectivity.zig");
+pub const Bvh = @import("physics/Bvh.zig");
 pub const contacts = @import("physics/contacts.zig");
 pub const query = @import("physics/query.zig");
 pub const islands = @import("physics/islands.zig");
@@ -99,8 +101,10 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = Body;
     _ = edit;
     _ = connectivity;
+    _ = Bvh;
     _ = contacts;
     _ = query;
+    _ = islands;
     _ = solver;
     _ = World;
     _ = entities;

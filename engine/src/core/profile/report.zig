@@ -136,7 +136,7 @@ pub fn derivedOf(
             .name = "aabb_tests_per_ray",
             .value = ratio(getOf(a, .aabb_tests), rays),
             .unit = "tests",
-            .hint = "equals body count without a spatial index for rays",
+            .hint = "node and body boxes tested per device ray; logarithmic in body count while the BVH is uploaded, and equal to body count if the shader fell back to its linear loop",
         });
     }
 
@@ -145,7 +145,7 @@ pub fn derivedOf(
             .name = "query_aabb_tests_per_ray",
             .value = ratio(getOf(a, .query_aabb_tests), getOf(a, .query_rays)),
             .unit = "tests",
-            .hint = "the CPU query broadphase; equals the body count while it is a linear scan, and is what a spatial index has to beat",
+            .hint = "the CPU query broadphase; node and body boxes tested per ray, so logarithmic in body count",
         });
         try out.append(gpa, .{
             .name = "query_dda_steps_per_ray",
@@ -160,13 +160,55 @@ pub fn derivedOf(
             else
                 0,
             .unit = "us",
-            .hint = "cost of one CPU query; rising with body count is the linear broadphase showing",
+            .hint = "cost of one CPU query; rising linearly with body count means the broadphase stopped pruning",
         });
         try out.append(gpa, .{
             .name = "query_results_dropped_per_query",
             .value = ratio(getOf(a, .query_results_dropped), getOf(a, .queries)),
             .unit = "results",
             .hint = "multi-hit results that did not fit the caller's slice; non-zero means the caller is being told less than the world knows",
+        });
+    }
+
+    if (getOf(a, .bvh_builds) > 0) {
+        try out.append(gpa, .{
+            .name = "bvh_build_ms",
+            .value = zoneMsOf(a, .bvh) / @as(f64, @floatFromInt(f)),
+            .unit = "ms",
+            .hint = "tree build per frame, summed over every consumer; compare against narrowphase and query to see whether the index pays for itself",
+        });
+        try out.append(gpa, .{
+            .name = "bvh_nodes_per_build",
+            .value = ratio(getOf(a, .bvh_nodes), getOf(a, .bvh_builds)),
+            .unit = "nodes",
+            .hint = "approaches 2x body count; far below it means most bodies share a leaf",
+        });
+        try out.append(gpa, .{
+            .name = "bvh_depth_per_build",
+            .value = ratio(getOf(a, .bvh_depth), getOf(a, .bvh_builds)),
+            .unit = "levels",
+            .hint = "log2 of body count on a well spread scene; near Bvh.max_depth means the split heuristic is degenerating",
+        });
+        try out.append(gpa, .{
+            .name = "bvh_overflow_rate",
+            .value = ratio(getOf(a, .bvh_overflows), getOf(a, .bvh_builds)),
+            .unit = "fraction",
+            .hint = "builds that hit config.budget.bvh_nodes or Bvh.max_depth and emitted an oversized leaf; correct but slow, so non-zero means raise the budget",
+        });
+    }
+
+    if (getOf(a, .broadphase_aabb_tests) > 0) {
+        try out.append(gpa, .{
+            .name = "broadphase_aabb_tests_per_body",
+            .value = ratio(getOf(a, .broadphase_aabb_tests), getOf(a, .bodies_awake)),
+            .unit = "tests",
+            .hint = "boxes tested per awake body to find its neighbours; equals body count without a spatial index",
+        });
+        try out.append(gpa, .{
+            .name = "broadphase_candidates_per_body",
+            .value = ratio(getOf(a, .broadphase_candidates), getOf(a, .bodies_awake)),
+            .unit = "pairs",
+            .hint = "pairs the narrowphase was handed per awake body; this times the surface voxel count is the narrowphase's work",
         });
     }
 

@@ -69,8 +69,8 @@ wrong. None of them is recoverable by inspecting the code.
    the transform. See `docs/architecture.md`.
 
 7. **Keep the frame's phases ordered and separate.** `World.step` runs
-   kinematic, collapse, refresh, contacts, islands, solve, capture, debris,
-   sensors. Interleaving them costs determinism, which is what makes a
+   kinematic, collapse, refresh, index, contacts, islands, solve, capture,
+   debris, sensors. Interleaving them costs determinism, which is what makes a
    misbehaving collapse debuggable. Kinematic is first so every later phase sees
    this frame's pose. Debris reads what the solve decided and then destroys and
    converts bodies; collapse at the top of the next frame is the first thing to
@@ -152,6 +152,21 @@ wrong. None of them is recoverable by inspecting the code.
     GPU answers to one question, and a shot the eye can see connect has to
     connect. Change the traversal in one and change it in the other.
 
+20. **A voxel edit `World` cannot see leaves the body index stale.** `World.bvh`
+    is what contact generation and every query use instead of scanning the
+    registry. `step`, `addBody`, `removeBody` and `carveSphere` mark it stale
+    themselves; `voxel/edit.zig` applied straight to a `*Body` does not, because
+    `World` is never told. Call `World.invalidateIndex` after one, or the next
+    query answers from the box the body used to have. This is `Body.dirty` and
+    `Scene.invalidate` again, one level up.
+
+21. **`Bvh.Node`, `Bvh.max_stack` and `raymarch.comp` are one layout.**
+    `Bvh.Node` is uploaded verbatim as the shader's `BvhNode`, with the child
+    index and the leaf count read out of the `w` lanes by `floatBitsToUint`, and
+    the shader's `BVH_STACK` must equal `Bvh.max_stack`. A `@sizeOf` assertion
+    catches a resize; nothing catches a reordered field or a deeper tree, which
+    renders holes in the world instead.
+
 ## Finding your way around
 
 There are two modules, and two indexes. `engine/src/root.zig` indexes the engine
@@ -208,7 +223,7 @@ packing against the layout the shader indexes, `Layer` premultiplication,
 `vk`'s struct sizes against the specification, and the counter slots against
 the constants in the shader. The traversal itself is checked by its counters:
 `room_inside` must report `dda_steps_per_ray` 17.6 and `pile` must report
-`aabb_tests_per_ray` 61.9. Re-measure and update these in the same change as
+`aabb_tests_per_ray` 2.0. Re-measure and update these in the same change as
 anything that alters the demo scene or the traversal; a figure nobody rechecks
 stops being a regression test.
 

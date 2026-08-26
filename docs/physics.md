@@ -148,8 +148,12 @@ The ground plane at y = 0 is not a body. Contacts against it use
 `contacts.ground` (`Body.Id.none`) as the second body and the solver treats them
 as one-sided against infinite mass.
 
-Broadphase is an AABB sweep over all pairs: `O(bodies^2)`. See
-`docs/profiling.md`.
+Broadphase asks `World.bvh` for the bodies whose world box overlaps the first
+body's, so pair finding is `O(awake bodies * log bodies)`. The tree is a
+`physics/Bvh.zig` built at the index phase, immediately before this one, and
+candidates come back in slot order -- so the contact list is the one an all-pairs
+scan in slot order would produce, entry for entry. `broadphase_aabb_tests` and
+`broadphase_candidates` are what it costs; see `docs/profiling.md`.
 
 ## Materials at a contact
 
@@ -283,10 +287,18 @@ retiring the pixel readback — see `docs/rendering.md` — and the two have to 
 in agreement: a shot the eye can see connect has to connect. Change one and
 change the other.
 
-**The broadphase is linear.** `Candidates` in `physics/query.zig` is the single
-body-candidate step every query goes through, so a spatial index replaces it and
-nothing else. `query_aabb_tests_per_ray` is what it costs, and it reads the body
-count exactly while the scan is linear.
+**The broadphase is the same tree the contacts use.** `Candidates` in
+`physics/query.zig` is the single body-candidate step every query goes through,
+and it walks `World.bvh`. A ray or swept box is tested against each node's box
+before its children are opened, and a volume query against the query region;
+both are conservative against the finer test that follows, so the answer is a
+scan's. `query_aabb_tests_per_ray` counts node and body boxes together.
+
+**A query rebuilds the tree when the world moved under it.** `World.step`,
+`addBody`, `removeBody` and `carveSphere` all mark the index stale and the next
+query rebuilds it. A voxel edit applied straight to a `Body` through
+`voxel/edit.zig` does not, because `World` never sees it: follow one with
+`World.invalidateIndex`. See AGENTS.md invariant 20.
 
 **Nothing allocates.** Single-hit queries return an optional by value; multi-hit
 queries fill a caller slice and report what did not fit in `Results.dropped`,

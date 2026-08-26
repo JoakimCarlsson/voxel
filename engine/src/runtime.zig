@@ -156,7 +156,7 @@ pub fn run(
     }) catch |err| return reportGpuError(err);
     defer gpu.close();
 
-    var scene = Scene.init(gpa);
+    var scene = try Scene.init(gpa);
     defer scene.deinit();
 
     var layer = Layer.init(gpa);

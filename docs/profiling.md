@@ -102,10 +102,16 @@ timings is noise and a diff that shows a counter is a real change.
 | `ns_per_dda_step` | high: per-step work is wrong, not the step count |
 | `chunk_lookups_per_dda_step` | 1.0 means a hash lookup every step |
 | `grid_rows_scanned_per_ray` | a CPU counter, so a non-zero value is `Body.refresh` rebuilding a bounds cache; climbing with ray count is what would mean a full-grid scan per ray |
-| `aabb_tests_per_ray` | equals body count; wants a spatial index |
-| `query_aabb_tests_per_ray` | the same thing for CPU queries; equals body count while the query broadphase is a linear scan |
+| `aabb_tests_per_ray` | node and body boxes tested per device ray; logarithmic in body count, and equal to it if the shader fell back to its linear loop |
+| `query_aabb_tests_per_ray` | the same thing for CPU queries, over the same tree |
 | `query_dda_steps_per_ray` | voxel steps per CPU ray; 0 means every query ran at `.body` precision, or the fine counters are compiled out |
-| `us_per_query` | cost of one CPU query; rising with body count is the linear broadphase showing |
+| `us_per_query` | cost of one CPU query; rising linearly with body count means the broadphase stopped pruning |
+| `bvh_build_ms` | tree build per frame, summed over every consumer; compare against `narrowphase` and `query` to see whether the index pays for itself |
+| `bvh_nodes_per_build` | approaches twice the body count; far below it means most bodies share a leaf |
+| `bvh_depth_per_build` | log2 of body count on a well spread scene; near `Bvh.max_depth` means the split heuristic is degenerating |
+| `bvh_overflow_rate` | builds that hit `config.budget.bvh_nodes` or `Bvh.max_depth` and emitted an oversized leaf; correct but slow, so non-zero means raise the budget |
+| `broadphase_aabb_tests_per_body` | boxes tested per awake body to find its neighbours; equals body count without a spatial index |
+| `broadphase_candidates_per_body` | pairs handed to the narrowphase per awake body; this times the surface voxel count is the narrowphase's work |
 | `query_results_dropped_per_query` | non-zero: a multi-hit query is telling its caller less than the world knows, so the slice is too small |
 | `contacts_per_frame` | solver cost scales with this times substeps |
 | `warm_start_hit_rate` | low on a settled scene: contact set flickering, bodies will not sleep |
@@ -148,7 +154,7 @@ of one binary is noise; between builds it is real.
 | `room_close` | camera against a wall: every pixel hits geometry and shadows |
 | `room_inside` | camera inside the house: grazing rays through hollow space |
 | `garden` | the whole demo scene: the tree's canopy, and a second body to clip |
-| `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state, and 256 CPU raycasts per frame |
+| `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state, and 256 CPU raycasts per frame. The scene the body index was built for |
 
 **Camera position matters enormously**, which is why there are three views of the
 same house. A benchmark camera far from the geometry will not reproduce what a
@@ -214,11 +220,39 @@ In priority order, which the move to Vulkan reordered:
    the frame is one thread. Graph colouring is the known answer and changes
    solver results; the debris phase reduces the same cost without changing any
    result, so measure after it rather than before.
-3. **`pile`: `aabb_tests_per_ray` = 67.** Every ray tests every body; rays want
-   a spatial index. Merging rubble lowers the body count but does not change the
-   linear scan. Demoted, not fixed.
-4. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall.
-   Demoted for the same reason.
+3. **`room_inside`: `dda_steps_per_ray` = 17.4.** Grazing rays along a wall.
+   The body index does not touch this: it is one body, and the cost is inside
+   its lattice.
+4. **The tree is rebuilt whole, twice a frame.** Once at the index phase and
+   once in `render/Scene.zig`, plus once more on the first query after the world
+   changed. `bvh_build_ms` is 0.03 ms on `pile` and under 0.005 ms everywhere
+   else, so it is far below what it saves -- but it scales with body count while
+   the traversal scales with its logarithm, so refit-on-sleep is the next step
+   when a scene holds thousands of bodies.
+
+## The body index
+
+`physics/Bvh.zig` is one BVH over body world boxes, read by the contact
+broadphase, by every CPU query, and -- uploaded flat each frame -- by
+`raymarch.comp` in place of its loop over every body. Measured on an RTX
+4070 Ti, 180 frames per scene, at 480x270:
+
+| Scene | `aabb_tests_per_ray` | `query_aabb_tests_per_ray` | `us_per_query` | `gpu_render_ms` |
+|---|---|---|---|---|
+| `pile`, before | 61.9 | 62.0 | 0.895 | 0.160 |
+| `pile`, after | 2.0 | 6.3 | 0.119 | 0.029 |
+| `garden`, before | 13.8 | - | - | 0.123 |
+| `garden`, after | 2.1 | - | - | 0.093 |
+| `mixed`, before | 13.0 | - | - | 0.045 |
+| `mixed`, after | 3.9 | - | - | 0.024 |
+
+A single-body scene pays one test more than it did -- the root node and then the
+body -- which is `room` going from 1.0 to 1.26. That is the floor of the trade,
+and it is invisible next to what the populated scenes gain.
+
+`rays_primary`, `rays_shadow` and `pixels` are unchanged byte for byte on every
+scene, which is what says the image did not move; `dda_steps` falls on the
+populated ones because a node beyond the nearest hit so far is never opened.
 
 ## Adding instrumentation
 

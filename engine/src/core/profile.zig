@@ -66,6 +66,9 @@ pub const Zone = enum {
     refresh,
     mass,
     surface,
+    /// Building the BVH over body boxes. Entered by `World` before contact
+    /// generation, and by `render/Scene.zig` when it packs a frame.
+    bvh,
     broadphase,
     narrowphase,
     islands,
@@ -110,9 +113,8 @@ pub const Counter = enum {
     /// Queries that cast one ray or sweep: `raycast`, `raycastAll`, `sweep`.
     /// Also counted in `queries`.
     query_rays,
-    /// Body bounding boxes the query broadphase tested. Read it through
-    /// `query_aabb_tests_per_ray`, which is body count while the broadphase is
-    /// a linear scan.
+    /// Boxes the query broadphase tested, node boxes included. Read it through
+    /// `query_aabb_tests_per_ray`.
     query_aabb_tests,
     /// Voxel steps taken inside a body by a `.voxel` precision query. Zero for
     /// a `.body` precision one.
@@ -136,7 +138,25 @@ pub const Counter = enum {
     /// full. Non-zero means a scene wanted more entities than the budget holds.
     entities_dropped,
 
+    // Spatial index. See `physics/Bvh.zig`.
+    /// Trees built, across every consumer.
+    bvh_builds,
+    /// Nodes summed over every build. Read it through `bvh_nodes_per_build`.
+    bvh_nodes,
+    /// Tree depth summed over every build. Read it through
+    /// `bvh_depth_per_build`.
+    bvh_depth,
+    /// Builds that filled `config.budget.bvh_nodes` or reached
+    /// `Bvh.max_depth` and emitted an oversized leaf. Not an error; see
+    /// AGENTS.md invariant 4.
+    bvh_overflows,
+
     // Physics.
+    /// Boxes the contact broadphase tested, node boxes included. Read it
+    /// through `broadphase_aabb_tests_per_body`.
+    broadphase_aabb_tests,
+    /// Body pairs the broadphase handed the narrowphase.
+    broadphase_candidates,
     contacts,
     contacts_dropped,
     contacts_warm_started,
