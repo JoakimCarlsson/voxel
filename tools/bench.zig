@@ -68,9 +68,8 @@ const Scene = struct {
     /// Carves fired per frame, before the step, as a player holding the trigger
     /// does. Zero fires none.
     ///
-    /// This is what puts a body in the dirty set every frame, so it is the only
-    /// way the bench measures collapse as a per-frame cost rather than as a
-    /// one-off averaged over a quiet window.
+    /// A scene with this set has a dirty body every frame, so its report shows
+    /// collapse as a per-frame cost.
     shots: u32 = 0,
     /// Where the first shot lands, in world metres.
     shot_origin: Vec3 = Vec3.zero,
@@ -200,9 +199,8 @@ fn benchView(scene: Scene, opts: Options) v.view.View {
 /// Carve `scene.shots` spheres along the scene's shot line, walking one further
 /// step out of `shot_origin` every frame.
 ///
-/// A shot that removes nothing still costs the sweep, which is what a player
-/// firing past the geometry costs. The frame index is what makes the line walk,
-/// so the sequence is the same on every run.
+/// The line is a function of `frame`, so the sequence is the same on every run.
+/// A shot that removes nothing still costs the sweep.
 fn fireShots(world: *v.World, scene: Scene, frame: usize) void {
     for (0..scene.shots) |i| {
         const step = @as(f32, @floatFromInt(frame * scene.shots + i));

@@ -5,10 +5,8 @@
 //! At `config.voxel_size` the site is 18 x 13 m and the tower stands 8.5 m.
 //!
 //! Every structure is a static body of its own, anchored at `base_y`, so a shot
-//! at one of them dirties only that one. The collapse phase walks a whole body
-//! whenever any of it changes, so a site built as one body would re-solve all
-//! 217k of its voxels for every shot; as fifteen it re-solves the few thousand
-//! that were hit.
+//! at one dirties only that one; see AGENTS.md invariant 30 for what a single
+//! body of this size costs the collapse phase.
 //!
 //! Each body is held up only by its own lowest course. Cut a tower wall and what
 //! is above it is on its own.
@@ -35,8 +33,8 @@ pub const ground_y = 3;
 pub const base_y = ground_y + 1;
 
 /// Top of the quay wall, in voxels, and the highest voxel the groundworks body
-/// holds. Anchoring it there leaves that body with no voxel a load solve can
-/// carry, so shooting the ground costs one enumeration and nothing else.
+/// holds. That body is anchored here, so every voxel of it is a sink and a load
+/// solve over it returns without walking anything.
 pub const quay_top = ground_y + 1;
 
 /// Last row of the canal, in voxels. The quay wall stands just behind it.

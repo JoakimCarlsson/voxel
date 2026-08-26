@@ -39,10 +39,9 @@
 //! # Limits
 //!
 //! "Sag" here means progressive failure, not deformation: nothing bends. A call
-//! fails everything over its limit at once; what is left carries the load the
-//! dead were carrying, so the next call fails whatever cannot hold that. A
-//! structure still comes apart over several frames, a piece at a time rather
-//! than a voxel at a time.
+//! fails everything over its limit at once; what is left then carries the load
+//! the dead were carrying, so the next call fails whatever cannot hold that.
+//! A structure comes apart over several frames, a section per call.
 //!
 //! Levelling shares load across a section but only within one distance band, and
 //! there is no bending moment. `material.physical.strength` is calibrated
@@ -254,8 +253,7 @@ pub fn solve(scratch: *Scratch, body: *Body, opts: Options) Result {
 /// distance `unreached`. Returns the tallest lattice height seen, or
 /// `minInt(i32)` for an empty body.
 ///
-/// Does not touch `index`: `allAnchored` gets to reject a body before anything
-/// is hashed.
+/// Does not fill `index`; `indexAll` does that.
 fn gather(scratch: *Scratch, body: *const Body, scale: f32) i32 {
     var highest: i32 = std.math.minInt(i32);
     var it = body.grid.solidIterator();
@@ -274,11 +272,12 @@ fn gather(scratch: *Scratch, body: *const Body, scale: f32) i32 {
     return highest;
 }
 
-/// Whether every voxel of the body is already an anchor, so the solve has
+/// Whether every voxel of the body is already an anchor, leaving the solve
 /// nothing to carry and nothing that can fail.
 ///
-/// Only `.below` anchors can cover a whole body, and `highest` is the tallest
-/// voxel `gather` saw.
+///   highest: tallest lattice height in the body, from `gather`
+///
+/// Only `.below` anchors can cover a whole body.
 fn allAnchored(anchors: Anchors, highest: i32) bool {
     return switch (anchors) {
         .below => |y| highest <= y,
