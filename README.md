@@ -183,6 +183,12 @@ the path that ships.
   frame -- so shooting out the bottom of a wall makes what is above it shed from
   its most loaded voxels over several frames instead of hanging until the last
   connecting voxel is gone.
+- Things also **break when they land**. The same load solve runs again after the
+  contact solve, with the voxels a body hit the ground on as its supports and the
+  closing speed as the load. A body at rest lands on a scale of 1, which is the
+  self-weight case, so no second threshold is calibrated: cut a tree off at the
+  foot and it snaps where its mass funnels through, rather than lying on the lawn
+  in one piece.
 - Debris has a **lifecycle**, not just a birth: small adjacent rubble merges
   into one body, and a fragment that has slept long enough on static ground
   becomes static geometry again — leaving the solver entirely, until something

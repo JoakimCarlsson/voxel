@@ -79,6 +79,8 @@ pub const Zone = enum {
     islands,
     solve,
     sleep,
+    /// Fracturing what a collision overloaded; see `World`'s impact phase.
+    impact,
     /// Merging sleeping rubble and settling it back to static geometry.
     debris,
     /// One CPU spatial query, from `physics/query.zig`. Outside `simulate`: a
@@ -190,18 +192,32 @@ pub const Counter = enum {
 
     // Destruction.
     carved_voxels,
-    /// Bodies the stress pass solved. A dirty body with no anchored voxel is
-    /// not one of them; see `voxel/stress.zig`.
+    /// Bodies the collapse phase's load solve ran on. A dirty body with no
+    /// anchored voxel is not one of them; see `voxel/stress.zig`.
     stress_bodies,
-    /// Dirty bodies the stress pass left alone for holding more solid voxels
-    /// than `config.budget.stress_voxels`. Not an error; see AGENTS.md
-    /// invariant 4.
+    /// Bodies that solve left alone for holding more solid voxels than
+    /// `config.budget.stress_voxels`. Not an error; see AGENTS.md invariant 4.
     stress_bodies_skipped,
-    /// Voxels the stress pass walked, summed over the bodies it solved.
+    /// Voxels that solve walked, summed over the bodies it ran on.
     stress_voxels_examined,
-    /// Voxels the stress pass removed for carrying more than their material's
-    /// strength.
+    /// Voxels that solve removed for carrying more than their material's
+    /// strength under the body's own weight.
     stress_failures,
+
+    /// Bodies the impact phase's load solve ran on, one per body per collision
+    /// hard enough to pass `config.impact_gravities`.
+    impact_bodies,
+    /// Bodies that solve left alone for holding more solid voxels than
+    /// `config.budget.stress_voxels`. Not an error; see AGENTS.md invariant 4.
+    impact_bodies_skipped,
+    /// Voxels that solve walked, summed over the bodies it ran on.
+    impact_voxels_examined,
+    /// Voxels that solve removed for carrying more than their material's
+    /// strength while a collision arrested the body.
+    impact_failures,
+    /// Impacts left for a later frame because `config.budget.impact_bodies` was
+    /// reached. Not an error; see AGENTS.md invariant 4.
+    impact_bodies_deferred,
     labeled_voxels,
     components,
     splits,

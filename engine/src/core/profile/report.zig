@@ -282,6 +282,21 @@ pub fn derivedOf(
         });
     }
 
+    if (getOf(a, .impact_bodies) > 0) {
+        try out.append(gpa, .{
+            .name = "impact_voxels_per_body",
+            .value = ratio(getOf(a, .impact_voxels_examined), getOf(a, .impact_bodies)),
+            .unit = "voxels",
+            .hint = "voxels the impact solve walked per collision it answered; this is what the impact zone costs, and it is the whole body rather than the part that was hit",
+        });
+        try out.append(gpa, .{
+            .name = "impact_failures_per_body",
+            .value = ratio(getOf(a, .impact_failures), getOf(a, .impact_bodies)),
+            .unit = "voxels",
+            .hint = "voxels a hard landing costs the body that made it; 0 across a window means every impact was inside what the material carries, and config.impact_failures_per_step means the solve is saturating and a scene is disintegrating rather than chipping",
+        });
+    }
+
     if (getOf(a, .bodies) > 0) {
         try out.append(gpa, .{
             .name = "awake_fraction",

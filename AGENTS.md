@@ -74,7 +74,7 @@ wrong. None of them is recoverable by inspecting the code.
 
 7. **Keep the frame's phases ordered and separate.** `World.step` runs
    kinematic, collapse, refresh, index, contacts, reduce, islands, solve,
-   capture, debris, sensors. Interleaving them costs determinism, which is what makes a
+   capture, impact, debris, sensors. Interleaving them costs determinism, which is what makes a
    misbehaving collapse debuggable. Kinematic is first so every later phase sees
    this frame's pose. Debris reads what the solve decided and then destroys and
    converts bodies; collapse at the top of the next frame is the first thing to
@@ -217,11 +217,23 @@ wrong. None of them is recoverable by inspecting the code.
     "look at this body again next frame" signal needs the same treatment; the
     dirty flag will eat it.
 
-27. **Only a `.static` body is stressed.** `Body.anchor_below` is what the load
-    solve treats as support, and a dynamic body is held by contacts, which the
-    solve cannot see. A promoted body keeps the `anchor_below` it had as static
-    geometry, so stressing dynamic bodies would load a body in free fall from an
-    anchor it no longer has. See `World.collapse` and `voxel/stress.zig`.
+27. **The collapse phase stresses only `.static` bodies; the impact phase
+    fractures only `.dynamic` ones.** `Body.anchor_below` is what the standing
+    load solve treats as support, and a dynamic body is held by contacts, which
+    that solve cannot see -- a promoted body keeps the `anchor_below` it had as
+    static geometry, so stressing it would load a body in free fall from an
+    anchor it no longer has. The impact phase is the other half: its sinks are
+    the voxels a body landed on, and a static body is not the thing being
+    arrested. Together they cover every body exactly once. See `World.collapse`,
+    `World.impact` and `voxel/stress.zig`.
+
+28. **The impact phase reads `Contact.approach_velocity`, not
+    `normal_impulse`.** The approach velocity is sampled by the narrowphase
+    before gravity and before the solve, so it is the frame's collision energy
+    and nothing else. `normal_impulse` after the solve also carries the resting
+    load and the warm-start history, so a body sitting still has a large one --
+    driving fracture off it would crumble anything heavy that merely stands
+    there. A body at rest has an approach velocity near zero.
 
 ## Finding your way around
 

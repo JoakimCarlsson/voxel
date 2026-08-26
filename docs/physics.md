@@ -458,6 +458,30 @@ that erode the column base fibre by fibre before the beam finally separates. A
 smaller number spreads the same collapse over more frames and costs one whole
 solve per frame to do it.
 
+**A collision is the same solve with different inputs.** `World`'s impact phase
+runs after the solve, reads `Contact.approach_velocity` -- the closing speed the
+narrowphase sampled before gravity and before the solve -- and for any dynamic
+body whose hardest contact beat `config.impact_gravities` runs the load solve
+again with the voxels it landed on as the sinks and that speed, in multiples of
+one step of gravity, as the load scale.
+
+Use `approach_velocity` and not the post-solve `normal_impulse`: the impulse also
+carries the resting load and the warm-start history, so a heavy body standing
+still has a large one, and fracturing off it would crumble anything that merely
+stands there. Approach velocity is near zero for a body at rest, which is why
+scale 1 lands exactly on the self-weight case.
+
+The threshold is 20 gravity-steps, about 3.3 m/s, or a 0.55 m drop. Measured on
+the bench, that leaves `room`, `room_cut`, `tower`, `garden`, `pile` and
+`overload` with no impacts at all; `mixed` records 21 impacts and zero failures,
+which is the solve running on a dropped stack and correctly finding everything
+inside what concrete and wood carry. `felled` and `cantilever` are the two that
+break. Nothing in the table was tuned to get that.
+
+`config.impact_failures_per_step` is 64 against the standing solve's 8, because
+an impact is one event: the closing speed is gone by the next frame, so
+progressive erosion has nothing to erode with.
+
 **Nothing restresses on its own.** A body is solved only when it is in the
 collapse snapshot, which needs `Body.dirty` or `Body.overloaded`. A structure
 that is overloaded but untouched never fails. Restressing every body every frame

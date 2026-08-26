@@ -481,6 +481,26 @@ pub const Sweep = struct {
     shots: u32 = 0,
 };
 
+/// Cut the tree off at its foot: one slot straight through the trunk, just above
+/// where it flares into the lawn.
+///
+///   id: a body built by `tree`; anything else carves nothing meaningful
+///
+/// Returns what was removed. Marks the body dirty and wakes it, but does not
+/// step: the caller decides when the collapse runs. Never allocates.
+pub fn severTrunk(world: *v.World, id: v.Body.Id) Sweep {
+    var out: Sweep = .{};
+
+    var x: i32 = -2;
+    while (x <= 2) : (x += 1) {
+        const body = world.get(id) orelse break;
+        const c = body.voxelCenterWorld(IVec3.init(trunk_x + x, wall + 2, trunk_z));
+        out.removed += world.carveSphere(c, cut_radius);
+        out.shots += 1;
+    }
+    return out;
+}
+
 /// Cut the top of the front wall free: a horizontal slot across it at `cut_y`,
 /// a vertical cut at each end to separate it from the side walls, and a slot
 /// along the wall head to separate it from the roof it carries. Sphere carves,

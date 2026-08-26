@@ -124,6 +124,8 @@ timings is noise and a diff that shows a counter is a real change.
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
 | `stress_voxels_per_body` | voxels the load solve walked per body it solved; this is the `stress` zone's cost, and it is the whole body rather than the part that was hit |
 | `stress_failures_per_body` | at most `config.stress_failures_per_step`; pinned at it means a structure is still shedding and has not reached a steady state, and 0 over a whole window means nothing in the scene is loaded past its strength |
+| `impact_voxels_per_body` | voxels the impact solve walked per collision it answered; the `impact` zone's cost, and the whole body rather than the part that was hit |
+| `impact_failures_per_body` | voxels a hard landing costs the body that made it; 0 over a window means every impact was inside what the material carries, and `config.impact_failures_per_step` means the solve is saturating and a scene is disintegrating rather than chipping |
 
 `manifolds_dropped` and `manifold_points_dropped` carry no ratio either: both
 count what `contacts.reduce` refused for want of `config.budget.manifolds` or
@@ -138,13 +140,21 @@ with `-Ddebug_draw=false` and therefore has no debug store at all; the number is
 for a `make run` session that submits more than the budget holds. Raise the
 budget rather than reading a rate.
 
-`stress_bodies_skipped` carries no ratio either. It counts dirty bodies the load
+`impact_bodies_deferred` carries no ratio. It counts collisions the impact phase
+left for a later frame because `config.budget.impact_bodies` was reached, in body
+slot order, so a non-zero value means some body that landed hard this frame was
+not examined at all. Raise the budget rather than reading a rate.
+
+`stress_bodies_skipped` and `impact_bodies_skipped` carry no ratio either. It counts dirty bodies the load
 solve refused because they hold more solid voxels than
 `config.budget.stress_voxels`, which means those bodies silently never fail under
-load. Raise the budget rather than reading a rate; the whole scratch is one array
-set sized by that constant, so the cost of raising it is memory and nothing else.
+load or on impact. Raise the budget rather than reading a rate; the whole scratch
+is one array set sized by that constant, so the cost of raising it is memory and
+nothing else.
 
-The `stress` zone is the load solve inside `collapse`, and it nests in it: a
+The `impact` zone is a phase of its own, between the solve and `debris`, and it
+is the same `voxel/stress.zig` solve the `stress` zone times -- the two zones say
+which phase asked. The `stress` zone is the load solve inside `collapse`, and it nests in it: a
 `stress` figure close to `collapse` means the frame's collapse cost is the load
 solve rather than the labelling. Both are O(solid voxels) of the bodies visited,
 so the number to reach for when either is high is `stress_voxels_per_body`, not
@@ -186,6 +196,7 @@ of one binary is noise; between builds it is real.
 | `garden` | the whole demo scene: the tree's canopy, and a second body to clip |
 | `cantilever` | a wooden beam held at one end, past what wood carries: the load solve, progressive failure, and the split that follows it |
 | `overload` | a wooden column above its own crush height: the load solve failing at the base |
+| `felled` | the demo tree cut off at its foot: it topples, lands on the garden, and fractures itself where the load funnels |
 | `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state, and 256 CPU raycasts per frame. The scene the body index was built for |
 
 **Camera position matters enormously**, which is why there are three views of the

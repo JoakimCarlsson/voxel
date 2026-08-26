@@ -122,6 +122,12 @@ const scenes = [_]Scene{
         .cam = .{ .pos = Vec3.init(6, 4, 10), .yaw = -0.35, .pitch = -0.15 },
     },
     .{
+        .name = "felled",
+        .stresses = "the demo tree cut off at its foot: the impact solve, and what a falling body does to itself when it lands",
+        .setup = setupFelled,
+        .cam = .{ .pos = Vec3.init(11, 4, 13), .yaw = -0.675, .pitch = -0.2 },
+    },
+    .{
         .name = "pile",
         .stresses = "debris resting on debris: broadphase, ray tests, the settled steady state",
         .setup = setupPile,
@@ -284,6 +290,16 @@ fn setupOverload(world: *v.World) !void {
     _ = try v.edit.fillBox(world.gpa, body, IVec3.init(0, 2, 0), IVec3.init(3, 601, 3), v.material.wood);
     try body.refresh(world.gpa);
     body.dirty = true;
+}
+
+/// The demo house and its tree, with the trunk severed just above the lawn.
+///
+/// The tree topples as one body and lands on the garden, which is the case the
+/// standing load solve cannot see: a dynamic body is held by contacts, not by an
+/// anchor. What it does on landing is the impact phase's.
+fn setupFelled(world: *v.World) !void {
+    _ = try game_scenes.room(world);
+    _ = game_scenes.severTrunk(world, try game_scenes.tree(world));
 }
 
 /// A static concrete slab from `lo` to `hi`, anchored through its whole depth

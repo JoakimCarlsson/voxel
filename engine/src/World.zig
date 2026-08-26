@@ -18,10 +18,13 @@
 //!   7. islands    partition the manifold points into independent groups
 //!   8. solve      substepped contact solve, then sleep bookkeeping
 //!   9. capture    store impulses for the next frame's warm start
-//!  10. debris     merge sleeping rubble, settle supported sleepers to static
-//!  11. sensors    list what overlaps each sensor body
+//!  10. impact     fracture what a collision overloaded
+//!  11. debris     merge sleeping rubble, settle supported sleepers to static
+//!  12. sensors    list what overlaps each sensor body
 //!
 //! Kinematic bodies move first, so every later phase sees this frame's pose.
+//! Impact reads the contact list the solve just wrote and edits voxels, so it
+//! runs after the solve and before debris, which decides what may sleep.
 //! Debris is second to last: it reads which bodies the solve put to sleep, and
 //! the bodies it destroys and converts are first seen by the next frame's
 //! collapse. Sensors are last, so the events name bodies that still exist when
@@ -140,6 +143,18 @@ pub const Stats = struct {
     /// than `config.budget.stress_voxels`. Not an error; see AGENTS.md
     /// invariant 4.
     stress_bodies_skipped: u32 = 0,
+    /// Bodies the impact phase solved, one per collision hard enough to pass
+    /// `config.impact_gravities`.
+    impact_bodies: u32 = 0,
+    /// Voxels the impact phase removed for carrying more than their material's
+    /// strength while a collision arrested the body.
+    impact_failures: u32 = 0,
+    /// Impacts left for a later frame because `config.budget.impact_bodies` was
+    /// reached. Not an error; see AGENTS.md invariant 4.
+    impact_bodies_deferred: u32 = 0,
+    /// Bodies the impact solve left alone for holding more solid voxels than
+    /// `config.budget.stress_voxels`. Not an error; see AGENTS.md invariant 4.
+    impact_bodies_skipped: u32 = 0,
     /// Bodies that came apart, including a static body promoted to dynamic.
     splits: u32 = 0,
     /// New dynamic bodies created by collapse.
@@ -202,10 +217,18 @@ threads: ?Threads = null,
 /// phase. Reused every frame so the phase does not allocate.
 dirty: std.ArrayList(Body.Id) = .empty,
 
-/// Working storage for the collapse phase's load solve, reserved for
-/// `config.budget.stress_voxels` voxels. Reused every body and every frame so
-/// the solve does not allocate. See `voxel/stress.zig`.
+/// Working storage for the collapse and impact phases' load solves, reserved
+/// for `config.budget.stress_voxels` voxels. Reused every body and every frame
+/// so neither solve allocates. See `voxel/stress.zig`.
 stress_scratch: stress.Scratch = .{},
+
+/// Hardest closing speed each slot met this frame, in multiples of the speed
+/// gravity adds in one `dt`. Rebuilt at the start of the impact phase. Reused
+/// every frame so the phase does not allocate.
+impact_speed: std.ArrayList(f32) = .empty,
+/// The voxels one body was landing on, in the impact phase's contact order.
+/// Reused every body so the phase does not allocate.
+impact_anchors: std.ArrayList(IVec3) = .empty,
 
 /// Per-slot support state, rebuilt from the contact list at the start of the
 /// debris phase. Reused every frame so the phase does not allocate.
@@ -271,6 +294,8 @@ pub fn init(gpa: std.mem.Allocator) !World {
     try w.manifolds.reserve(gpa);
     try w.dirty.ensureTotalCapacity(gpa, config.budget.bodies);
     try w.stress_scratch.reserve(gpa, config.budget.stress_voxels);
+    try w.impact_speed.ensureTotalCapacity(gpa, config.budget.bodies);
+    try w.impact_anchors.ensureTotalCapacity(gpa, config.budget.manifold_points);
     try w.support.ensureTotalCapacity(gpa, config.budget.bodies);
     try w.rubble.ensureTotalCapacity(gpa, config.budget.fragments);
     try w.resampled.ensureTotalCapacity(gpa, material.fracture.max_rubble_threshold);
@@ -320,6 +345,8 @@ pub fn deinit(self: *World) void {
     self.island_set.deinit(self.gpa);
     self.dirty.deinit(self.gpa);
     self.stress_scratch.deinit(self.gpa);
+    self.impact_speed.deinit(self.gpa);
+    self.impact_anchors.deinit(self.gpa);
     self.support.deinit(self.gpa);
     self.rubble.deinit(self.gpa);
     self.resampled.deinit(self.gpa);
@@ -503,14 +530,8 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
 
     const body = self.bodies.get(id) orelse return;
 
-    const stressed = if (body.kind == .static)
-        stress.solve(&self.stress_scratch, body)
-    else
-        stress.Result{};
+    const stressed = self.stressStanding(body, stats);
     body.overloaded = stressed.failed > 0;
-    stats.stress_voxels_examined += stressed.examined;
-    stats.stress_failures += stressed.failed;
-    if (stressed.skipped) stats.stress_bodies_skipped += 1;
 
     var labeling = try connectivity.label(
         self.gpa,
@@ -589,6 +610,31 @@ fn collapse(self: *World, id: Body.Id, stats: *Stats) !void {
     }
 }
 
+/// Run the load solve over `body` under its own weight, and record what it did.
+///
+/// Only a `.static` body is solved, per AGENTS.md invariant 27; anything else
+/// returns an empty result without opening the zone.
+fn stressStanding(self: *World, body: *Body, stats: *Stats) stress.Result {
+    if (body.kind != .static) return .{};
+
+    const zone = profile.begin(.stress);
+    defer zone.end();
+
+    const out = stress.solve(&self.stress_scratch, body, .{
+        .anchors = .{ .below = body.anchor_below },
+        .limit = config.stress_failures_per_step,
+    });
+
+    stats.stress_voxels_examined += out.examined;
+    stats.stress_failures += out.failed;
+    if (out.skipped) stats.stress_bodies_skipped += 1;
+    if (out.examined > 0) profile.count(.stress_bodies, 1);
+    profile.count(.stress_bodies_skipped, @intFromBool(out.skipped));
+    profile.count(.stress_voxels_examined, out.examined);
+    profile.count(.stress_failures, out.failed);
+    return out;
+}
+
 /// Voxel count below which `comp` is dust rather than a fragment.
 ///
 /// A component may mix materials, and the threshold is the smallest of those
@@ -609,6 +655,125 @@ fn largest(labeling: *const connectivity.Labeling) usize {
         if (c.voxels.items.len > labeling.components.items[best].voxels.items.len) best = i;
     }
     return best;
+}
+
+// -- impact ------------------------------------------------------------------
+
+/// Closing speed at which a contact counts as an impact, in m/s.
+///
+/// `config.impact_gravities` times the speed gravity adds in one step.
+const impact_speed_min: f32 = config.impact_gravities * -config.gravity * config.dt;
+
+/// Fracture every dynamic body a collision overloaded this frame.
+///
+/// A body whose hardest contact closed slower than `impact_speed_min` is left
+/// alone. For the rest, `voxel/stress.zig` runs with the voxels the body landed
+/// on as the anchors and the closing speed, in multiples of one step of gravity,
+/// as the load scale; voxels over their material's strength are removed, at most
+/// `config.impact_failures_per_step` of them. `Body.dirty` and `Body.overloaded`
+/// then put the body in the next frame's collapse, which splits it.
+///
+/// Only `.dynamic` bodies fracture, per AGENTS.md invariant 27, and at most
+/// `config.budget.impact_bodies` per frame in slot order; the rest are counted
+/// in `stats.impact_bodies_deferred` and left for a later frame.
+///
+/// Errors: `error.OutOfMemory` only when `impact_speed` needs to grow past the
+/// reserved body budget.
+///
+/// Complexity: O(contacts * bodies fractured + their solid voxels).
+fn impact(self: *World, stats: *Stats) !void {
+    const zone = profile.begin(.impact);
+    defer zone.end();
+
+    try self.measureImpacts();
+
+    var fractured: u32 = 0;
+    var it = self.bodies.iterator();
+    while (it.next()) |e| {
+        if (e.ptr.kind != .dynamic) continue;
+        const speed = self.impact_speed.items[e.id.index];
+        if (speed < impact_speed_min) continue;
+
+        if (fractured >= config.budget.impact_bodies) {
+            stats.impact_bodies_deferred += 1;
+            continue;
+        }
+        fractured += 1;
+
+        self.collectImpactAnchors(e.id);
+        if (self.impact_anchors.items.len == 0) continue;
+
+        const solved = stress.solve(&self.stress_scratch, e.ptr, .{
+            .anchors = .{ .voxels = self.impact_anchors.items },
+            .scale = speed / (-config.gravity * config.dt),
+            .limit = config.impact_failures_per_step,
+        });
+
+        stats.impact_failures += solved.failed;
+        if (solved.skipped) stats.impact_bodies_skipped += 1;
+        if (solved.examined > 0) stats.impact_bodies += 1;
+        profile.count(.impact_bodies, @intFromBool(solved.examined > 0));
+        profile.count(.impact_bodies_skipped, @intFromBool(solved.skipped));
+        profile.count(.impact_voxels_examined, solved.examined);
+        profile.count(.impact_failures, solved.failed);
+        if (solved.failed == 0) continue;
+
+        e.ptr.overloaded = true;
+        e.ptr.wake();
+    }
+    profile.count(.impact_bodies_deferred, stats.impact_bodies_deferred);
+}
+
+/// Rebuild `impact_speed` from the frame's manifold points, in slot order.
+///
+/// `Contact.approach_velocity` is negative while closing, so a body's entry is
+/// the most negative one over its points, negated. See AGENTS.md invariant 28
+/// for why it is that field and not the solved impulse.
+///
+/// Errors: `error.OutOfMemory` only when `impact_speed` needs to grow past the
+/// reserved body budget.
+fn measureImpacts(self: *World) !void {
+    self.impact_speed.clearRetainingCapacity();
+    try self.impact_speed.appendNTimes(self.gpa, 0, self.bodies.slotCount());
+
+    const slice = self.manifolds.points.slice();
+    const a_ids = slice.items(.a);
+    const b_ids = slice.items(.b);
+    const approach = slice.items(.approach_velocity);
+    for (0..self.manifolds.points.len) |i| {
+        const speed = -approach[i];
+        if (speed <= 0) continue;
+        for ([2]Body.Id{ a_ids[i], b_ids[i] }) |id| {
+            if (id.isNone()) continue;
+            const slot = &self.impact_speed.items[id.index];
+            slot.* = @max(slot.*, speed);
+        }
+    }
+}
+
+/// Fill `impact_anchors` with the voxels of `id` that its contacts sit on, in
+/// contact order.
+///
+/// A manifold point carries the world centre of the surface voxel of its first
+/// body, so the second body's voxel is one step back along the normal. A
+/// coordinate that resolves to air is dropped.
+fn collectImpactAnchors(self: *World, id: Body.Id) void {
+    self.impact_anchors.clearRetainingCapacity();
+    const body = self.bodies.get(id) orelse return;
+
+    const slice = self.manifolds.points.slice();
+    const a_ids = slice.items(.a);
+    const b_ids = slice.items(.b);
+    const points = slice.items(.point);
+    const normals = slice.items(.normal);
+    for (0..self.manifolds.points.len) |i| {
+        const on_a = a_ids[i].eql(id);
+        if (!on_a and !b_ids[i].eql(id)) continue;
+        const world = if (on_a) points[i] else points[i].sub(normals[i].scale(config.voxel_size));
+        const v = body.worldToVoxel(world);
+        if (!body.grid.isSolid(v)) continue;
+        self.impact_anchors.appendAssumeCapacity(v);
+    }
 }
 
 // -- debris ------------------------------------------------------------------
@@ -1224,6 +1389,8 @@ pub fn step(self: *World) !Stats {
     stats.max_penetration = sstats.max_penetration;
 
     try self.cache.capture(self.gpa, &self.manifolds.points);
+
+    try self.impact(&stats);
 
     try self.debris(&stats);
     self.updateSensors(&stats);
@@ -2078,6 +2245,75 @@ test "one worker and sixteen reduce to the same manifolds" {
         );
     }
     try testing.expect(solved > 0);
+}
+
+test "a body dropped hard enough breaks itself on landing" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const floor = try w.addBody(.static);
+    {
+        const body = w.get(floor).?;
+        body.anchor_below = 1;
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(-30, 0, -30), IVec3.init(30, 1, 30), material.concrete);
+        try body.refresh(w.gpa);
+        body.dirty = false;
+    }
+
+    const slab = try addBlock(&w, IVec3.init(1, 60, 1), Vec3.init(0, 6, 0), material.wood);
+    w.get(slab).?.vel = Vec3.init(0, -20, 0);
+    const before = w.get(slab).?.grid.solid;
+
+    var failures: u32 = 0;
+    for (0..120) |_| failures += (try w.step()).impact_failures;
+
+    try testing.expect(failures > 0);
+    try testing.expect(w.get(slab) == null or w.get(slab).?.grid.solid < before);
+}
+
+test "a body set down gently keeps every voxel" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const floor = try w.addBody(.static);
+    {
+        const body = w.get(floor).?;
+        body.anchor_below = 1;
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(-10, 0, -10), IVec3.init(10, 1, 10), material.concrete);
+        try body.refresh(w.gpa);
+        body.dirty = false;
+    }
+
+    const block = try addBlock(&w, IVec3.init(2, 2, 2), Vec3.init(0, 0.35, 0), material.wood);
+    const before = w.get(block).?.grid.solid;
+
+    var failures: u32 = 0;
+    for (0..300) |_| failures += (try w.step()).impact_failures;
+
+    try testing.expectEqual(@as(u32, 0), failures);
+    try testing.expectEqual(before, w.get(block).?.grid.solid);
+}
+
+test "a static body is never fractured by what lands on it" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const floor = try w.addBody(.static);
+    {
+        const body = w.get(floor).?;
+        body.anchor_below = 1;
+        _ = try edit.fillBox(w.gpa, body, IVec3.init(-30, 0, -30), IVec3.init(30, 1, 30), material.wood);
+        try body.refresh(w.gpa);
+        body.dirty = false;
+    }
+    const before = w.get(floor).?.grid.solid;
+
+    const hammer = try addBlock(&w, IVec3.init(3, 40, 3), Vec3.init(0, 8, 0), material.concrete);
+    w.get(hammer).?.vel = Vec3.init(0, -30, 0);
+
+    for (0..120) |_| _ = try w.step();
+
+    try testing.expectEqual(before, w.get(floor).?.grid.solid);
 }
 
 test "a fragment collapse split off carries no identity from before the split" {

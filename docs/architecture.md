@@ -203,11 +203,15 @@ is skipped rather than following a dangling pointer.
 6. **Islands.** Partition the contacts into groups that share no dynamic body.
 7. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
 8. **Capture.** Store contact impulses for the next frame's warm start.
-9. **Debris.** Record what held each awake body up, merge adjacent sleeping
+9. **Impact.** Fracture every dynamic body a collision overloaded, from the
+   closing speeds the narrowphase sampled and the contact list the solve just
+   wrote. Here because it needs the solved frame, and before debris because
+   debris decides what may sleep.
+10. **Debris.** Record what held each awake body up, merge adjacent sleeping
    rubble into one body, then convert long-settled sleepers back into static
-   geometry. Last, because both steps read what the solve decided and both
-   destroy or convert bodies.
-10. **Sensors.** List what overlaps each `.sensor` body into
+   geometry. Second to last, because both steps read what the solve decided and
+   both destroy or convert bodies.
+11. **Sensors.** List what overlaps each `.sensor` body into
    `World.sensor_events`. Last, so every handle in the list still resolves when
    the caller reads it.
 
@@ -288,8 +292,9 @@ where the progressive behaviour comes from: the survivors pick up what the dead
 were carrying, and the next frame fails a different set. `docs/physics.md` has
 the model, its limits, and how the strength table is calibrated against it.
 
-Only a `.static` body is stressed, because `anchor_below` is what this model
-treats as support and a dynamic body is held by contacts instead.
+Only a `.static` body is stressed here, because `anchor_below` is what this
+model treats as support and a dynamic body is held by contacts instead. What
+happens to a *dynamic* body is the impact phase, below.
 
 Two flags carry the pass across frames. `Body.dirty` is what puts a body into
 the collapse snapshot at all, and `refresh` clears it later in the same frame --
@@ -345,6 +350,46 @@ Momentum is conserved across a merge -- combined linear momentum over the
 recomputed mass, combined angular momentum about the new centre of mass. Every
 input is asleep, so both are zero in practice.
 
+## Impact
+
+The standing solve answers "can this hold itself up". It says nothing about a
+body that is already falling, so a felled tree used to land intact. The impact
+phase is the other half, and it is the same solve with two inputs changed.
+
+After the solve, every manifold point carries the closing speed the narrowphase
+sampled for it *before* gravity and before the solve -- the frame's collision
+energy, with none of the resting load in it. A body whose hardest contact closed
+faster than `config.impact_gravities` times the speed gravity adds in one step
+counts as having hit something.
+
+For such a body the load solve runs again with:
+
+- **the voxels it landed on as the sinks**, taken from the contact points, since
+  those are what is arresting it;
+- **the closing speed as the load scale**, in the same multiples of one step of
+  gravity.
+
+The units come out right on their own. A body at rest closes at about one step
+of gravity per step, so it would be solved at scale 1 -- which is exactly the
+self-weight case a standing structure already passes. There is no second
+threshold to calibrate and no new material property: `strength` is the same
+column, in the same units.
+
+What that buys is shape-dependence. A tree landing flat spreads over many
+contacts, every path to a sink is short, and it survives. The same tree landing
+on one branch tip funnels its whole mass through that branch and snaps it. The
+voxels that fail are removed, `Body.dirty` and `Body.overloaded` are set, and the
+next frame's collapse splits the body along the holes exactly as it would after a
+bullet.
+
+Up to `config.impact_failures_per_step` voxels go per impact, eight times the
+standing figure. A collision is one event rather than a settling process: the
+closing speed is gone by the next frame, so what an impact breaks it breaks at
+once.
+
+Static geometry does not fracture on impact. The body being arrested is the
+dynamic one; a floor taking a crater from what lands on it is not built.
+
 ## Budgets
 
 `config.budget` capacities are allocated in `World.init` and never grown. Hitting
@@ -367,6 +412,10 @@ errors. `World.step` still returns an error union because collapse allocates.
   dirty or the last pass took voxels off it, so a structure that is overloaded
   but untouched will never fail on its own. Restressing every body every frame
   is O(all solid voxels) per frame and would dominate the profile.
+- No impact damage to static geometry. A body that lands hard fractures itself;
+  what it landed on is untouched, so there are no craters from falling debris.
+- No fatigue. Each impact is judged on its own closing speed, so a body is no
+  weaker for having been dropped ten times already.
 - No exact merge. Rubble merging resamples through the target's lattice and is
   a voxel-scale approximation; a merge that preserved both inputs exactly would
   need a body to hold more than one lattice.
