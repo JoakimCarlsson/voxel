@@ -458,6 +458,38 @@ that erode the column base fibre by fibre before the beam finally separates. A
 smaller number spreads the same collapse over more frames and costs one whole
 solve per frame to do it.
 
+**A material has two limits.** `physical.strength` is what a voxel carries with
+a load standing on it; `physical.strength * physical.toughness` is what it
+carries with the load arriving all at once. Toughness is above 1 for anything
+that gives before it breaks and below 1 for anything brittle:
+
+| | toughness | standing | sudden |
+|---|---|---|---|
+| leaves | 60 | 16 | 960 |
+| cloth | 40 | 32 | 1280 |
+| rubber, grass | 25 | 320, 48 | 8000, 1200 |
+| copper, plastic | 6 | 3600, 280 | 21600, 1680 |
+| steel | 5 | 8000 | 40000 |
+| wood | 3 | 480 | 1440 |
+| dirt, sand | 2 | 40, 12 | 80, 24 |
+| asphalt | 1.5 | 800 | 1200 |
+| concrete, brick | 0.6 | 1600, 1000 | 960, 600 |
+| stone, plaster | 0.5 | 2000, 400 | 1000, 200 |
+| ice | 0.25 | 160 | 40 |
+| glass | 0.2 | 240 | 48 |
+
+Without it there is one column doing two jobs and they pull opposite ways.
+Leaves have to be feeble standing -- a leaf holds up nothing -- and nearly
+unbreakable falling, because a leaf hitting the ground is undamaged. On one
+column, a felled tree at 25 gravities put 9,075 of its 10,030 voxels over the
+limit and the canopy came apart into hundreds of fragments. On two it loses
+1,466 leaf voxels and 94 wood ones: the tree sheds foliage and snaps a few
+branches, which is what a tree hitting the ground does. Glass runs the other
+way, and drops from 240 standing to 48 under a blow.
+
+Toughness is what to reach for when a scene breaks too easily or not easily
+enough on landing. It moves nothing about how the same material stands.
+
 **A collision is the same solve with different inputs.** `World`'s impact phase
 runs after the solve, reads `Contact.approach_velocity` -- the closing speed the
 narrowphase sampled before gravity and before the solve -- and for any dynamic

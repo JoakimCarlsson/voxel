@@ -388,6 +388,11 @@ one event, not a settling process: the closing speed is gone by the next frame,
 so there is nothing left to erode with and a cap would just mean the impact was
 mostly ignored.
 
+A voxel is judged against `physical.strength * physical.toughness` here, not
+against `strength` alone: a material has one limit for a load standing on it and
+another for a load arriving at once, and for leaves the two differ by sixty
+times. See `docs/physics.md` for the table.
+
 A voxel is judged on what passes *through* it -- its accumulated load less its
 own weight -- rather than on the load including itself. Carrying only itself
 never destroys a voxel however hard the body is loaded, so the outermost leaf on

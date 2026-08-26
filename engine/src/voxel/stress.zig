@@ -13,19 +13,21 @@
 //! Descending distance makes the flow acyclic, so one pass is exact.
 //!
 //! A voxel fails on what passes *through* it -- its accumulated load less its
-//! own weight -- against its material's strength. Carrying only itself never
-//! fails a voxel, however hard the body is loaded.
+//! own weight -- against what its material carries under `Options.load`, which
+//! is `material.physical.strength` for a standing load and that times the
+//! material's toughness for a sudden one. Carrying only itself never fails a
+//! voxel, however hard the body is loaded.
 //!
 //! # Two callers, one solve
 //!
 //! `Options.anchors` says what is holding the body up and `Options.scale` says
 //! how hard. `World` uses both combinations:
 //!
-//!   - standing: anchors are `Body.anchor_below`, scale 1. What a static body
-//!     carries under its own weight.
+//!   - standing: anchors are `Body.anchor_below`, scale 1, load `.standing`.
+//!     What a static body carries under its own weight.
 //!   - impact: anchors are the voxels the body landed on, scale the closing
-//!     speed in multiples of what gravity adds in one step. What a body carries
-//!     while a collision arrests it.
+//!     speed in multiples of what gravity adds in one step, load `.sudden`.
+//!     What a body carries while a collision arrests it.
 //!
 //! A voxel the search never reaches carries only its own weight and never
 //! fails; a body with no anchored voxel is not stressed at all. A material
@@ -88,6 +90,9 @@ pub const Options = struct {
     /// over its strength. A number is clamped to
     /// `config.stress_failures_per_step`.
     limit: ?usize,
+    /// Which of a material's two limits to judge against; see
+    /// `material.physical.Load`.
+    load: material.physical.Load = .standing,
 };
 
 /// What one `solve` call did.
@@ -331,15 +336,16 @@ const Broke = struct {
 /// Remove the overloaded voxels from the grid and mark the body dirty.
 ///
 /// `opts.limit` keeps only that many, worst first; null keeps every one of them.
-/// A voxel is judged on its load less `opts.scale`: the part that passes through
-/// it to a neighbour.
+/// A voxel is judged on its load less `opts.scale` -- the part that passes
+/// through it to a neighbour -- against what its material carries under
+/// `opts.load`.
 fn fail(scratch: *Scratch, body: *Body, opts: Options) Broke {
     var worst: Worst = .{ .cap = @min(opts.limit orelse 0, config.stress_failures_per_step) };
     var over: u32 = 0;
     var taken: u32 = 0;
     for (scratch.order.items) |vi| {
         if (scratch.dist.items[vi] == 0) continue;
-        const strength = material.physical.strength(scratch.mats.items[vi]);
+        const strength = material.physical.strengthUnder(scratch.mats.items[vi], opts.load);
         if (strength <= 0) continue;
         const ratio = (scratch.load.items[vi] - opts.scale) / strength;
         if (ratio <= 1) continue;

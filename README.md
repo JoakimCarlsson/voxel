@@ -187,8 +187,11 @@ the path that ships.
   contact solve, with the voxels a body hit the ground on as its supports and the
   closing speed as the load. A body at rest lands on a scale of 1, which is the
   self-weight case, so no second threshold is calibrated: cut a tree off at the
-  foot and it snaps where its mass funnels through, rather than lying on the lawn
-  in one piece.
+  foot and it sheds foliage and snaps branches where its mass funnels through,
+  rather than lying on the lawn in one piece.
+- Every material carries **two limits**, one for a load standing on it and one
+  for a load arriving all at once. Leaves hold up almost nothing and survive
+  almost any fall; glass is the other way round. One column could not do both.
 - Debris has a **lifecycle**, not just a birth: small adjacent rubble merges
   into one body, and a fragment that has slept long enough on static ground
   becomes static geometry again — leaving the solver entirely, until something

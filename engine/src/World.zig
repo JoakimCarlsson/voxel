@@ -707,6 +707,7 @@ fn impact(self: *World, stats: *Stats) !void {
             .anchors = .{ .voxels = self.impact_anchors.items },
             .scale = speed / (-config.gravity * config.dt),
             .limit = null,
+            .load = .sudden,
         });
 
         stats.impact_failures += solved.failed;
