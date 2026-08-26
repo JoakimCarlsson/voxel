@@ -450,8 +450,17 @@ concentration: a hole shot in the base of a wall reroutes that wall's load
 through the voxels beside the hole, and those are what fail. The `cantilever`
 and `overload` bench scenes are the two shapes of that.
 
-**Failure is progressive, not instantaneous.** `config.stress_failures_per_step`
-is 8. Failing every over-limit voxel in one pass makes a structure vanish rather
+**Load is levelled across a section before it descends.** Neighbours the same
+distance from an anchor even their load out, `config.stress_share_passes` rounds
+of it, conservatively. Without that step each path to an anchor carries its own
+column alone and nothing shares with the fibre beside it, so a tear crosses a
+section one voxel per frame -- it reads as a trickle running down the break
+rather than a section giving way. With it a 4x4 column loses its whole
+cross-section in one step, and the over-length cantilever snaps at the beam root
+instead of the column base slowly crumbling.
+
+**Failure is progressive, not instantaneous.** One step takes every voxel within
+`config.stress_failure_band` of the worst. Failing every over-limit voxel in one pass makes a structure vanish rather
 than sag; failing 8 lets the survivors pick up what the dead were carrying and
 lets the next frame choose a different set. On `cantilever` that is four passes
 that erode the column base fibre by fibre before the beam finally separates. A
@@ -510,10 +519,9 @@ which is the solve running on a dropped stack and correctly finding everything
 inside what concrete and wood carry. `felled` and `cantilever` are the two that
 break. Nothing in the table was tuned to get that.
 
-An impact fails every overloaded voxel in one frame rather than
-`config.stress_failures_per_step` of them: the closing speed is gone by the next
-frame, so progressive erosion has nothing to erode with, and a cap only means
-most of the impact is discarded.
+An impact fails every overloaded voxel in one frame rather than one band of
+them: the closing speed is gone by the next frame, so progressive erosion has
+nothing to erode with, and a cap only means most of the impact is discarded.
 
 Both solves judge a voxel on its load *less its own weight* -- what passes
 through it to a neighbour. This matters only when the scale is large. A tree

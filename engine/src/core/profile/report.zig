@@ -278,7 +278,7 @@ pub fn derivedOf(
             .name = "stress_failures_per_body",
             .value = ratio(getOf(a, .stress_failures), getOf(a, .stress_bodies)),
             .unit = "voxels",
-            .hint = "at most config.stress_failures_per_step; pinned at it means a structure is still shedding and has not reached a steady state, and 0 across a whole window means nothing in the scene is loaded past its strength",
+            .hint = "one band of comparably loaded voxels per step, so it tracks the cross-section that gave way; 0 across a whole window means nothing in the scene is loaded past its strength",
         });
     }
 

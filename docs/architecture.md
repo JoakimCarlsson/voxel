@@ -286,10 +286,19 @@ acyclic, so one pass is exact: no relaxation, no convergence question, and a
 deterministic answer with no tie-breaking. Both halves are O(solid voxels),
 the same order as the `connectivity.label` already running in this phase.
 
-A voxel over its material's strength has failed. At most
-`config.stress_failures_per_step` of them go per pass, worst first, which is
-where the progressive behaviour comes from: the survivors pick up what the dead
-were carrying, and the next frame fails a different set. `docs/physics.md` has
+Before a band is poured onto the one below it, the band is **levelled**:
+neighbours the same distance from an anchor even their load out over
+`config.stress_share_passes` rounds of a conservative exchange. Without it every
+path to an anchor carries its own column alone, and a tear walks across a section
+one voxel at a time -- a wall unzipping fibre by fibre rather than a section
+giving way. Levelling is what makes a cross-section carry together and therefore
+fail together.
+
+A voxel over its material's strength has failed. One pass takes every voxel
+within `config.stress_failure_band` of the worst, which is a cross-section rather
+than a fixed count, and is where the progressive behaviour comes from: the
+survivors pick up what the dead were carrying, and the next frame fails a
+different section. `docs/physics.md` has
 the model, its limits, and how the strength table is calibrated against it.
 
 Only a `.static` body is stressed here, because `anchor_below` is what this
@@ -383,7 +392,7 @@ next frame's collapse splits the body along the holes exactly as it would after 
 bullet.
 
 An impact fails **everything** over its limit in the one frame, where the
-standing solve takes `config.stress_failures_per_step` at a time. A collision is
+standing solve takes one band at a time. A collision is
 one event, not a settling process: the closing speed is gone by the next frame,
 so there is nothing left to erode with and a cap would just mean the impact was
 mostly ignored.
