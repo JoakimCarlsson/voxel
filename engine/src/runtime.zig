@@ -11,9 +11,9 @@
 //! # Backends
 //!
 //! `run` takes a `Backend`, which names one platform type and one renderer
-//! type. Both are comptime, so every call into them inlines and a backend
-//! missing a method is a compile error; see `platform/platform.zig` and
-//! `render/renderer.zig` for the two interfaces and why neither is a vtable.
+//! type. Both are comptime, so a backend missing a method is a compile error.
+//! The two interfaces are in `platform/platform.zig` and
+//! `render/renderer.zig`; both must stay comptime, per AGENTS.md invariant 23.
 //!
 //!     runtime.run(.native, Demo, &demo, gpa, io, cfg)     a window
 //!     runtime.run(.headless, Demo, &demo, gpa, io, cfg)   no window, no driver
@@ -87,9 +87,9 @@
 //!
 //! # Over 400 lines
 //!
-//! Half of it is the contract above and the tests below; the loop body itself
-//! is about a hundred and twenty lines, and it is one ordered sequence whose
-//! steps share the frame's locals. See `docs/architecture.md` for the phases.
+//! Most of it is the contract above and the tests below. The loop body is one
+//! ordered sequence sharing the frame's locals; `docs/architecture.md` lists
+//! its phases.
 //!
 //! Thread safety: none.
 const std = @import("std");
@@ -125,15 +125,14 @@ pub const max_frame_time: f32 = 0.25;
 /// keep up runs slow rather than falling further behind every frame.
 pub const max_steps_per_frame: u32 = 4;
 
-/// Cameras one frame may submit. A game returning more has the excess dropped
-/// rather than the loop allocating; the views are a stack array.
+/// Cameras one frame may submit. `cameras` returning more has the excess
+/// dropped, since the views are a stack array.
 pub const max_views: usize = 4;
 
 // -- backends ----------------------------------------------------------------
 
-/// One platform type and one renderer type, chosen at compile time.
-///
-/// `run` takes one of the two declared here, or one a caller assembles itself.
+/// One platform type and one renderer type, chosen at compile time. `run`
+/// takes one of the two declared here, or one a caller assembles itself.
 pub const Backend = struct {
     Platform: type,
     Renderer: type,
@@ -153,9 +152,9 @@ pub const Backend = struct {
 
 // -- configuration -----------------------------------------------------------
 
-/// What the runtime opens and how it presents. Everything here is a property of
-/// the window and the device; none of it is game-specific, and where the camera
-/// starts is not here because a camera is the game's data.
+/// What the runtime opens and how it presents. Every field is a property of the
+/// window or the device; a camera is the game's data and is asked for per frame
+/// instead.
 pub const Config = struct {
     title: [:0]const u8 = "voxel",
     window_w: u32 = 1280,
@@ -394,8 +393,8 @@ pub fn reportRendererError(comptime Renderer: type, err: anyerror) anyerror {
 /// resolution, into `out`.
 ///
 /// Returns the filled prefix of `out`, at most `max_views` long and never
-/// empty: a game returning no camera is rendered from a default one rather than
-/// submitting nothing, which the renderers assert against.
+/// empty: a game returning no camera gets a default one, since every renderer
+/// asserts on an empty submission.
 fn collectViews(
     comptime Game: type,
     game: *Game,
@@ -434,8 +433,8 @@ fn log(comptime fmt: []const u8, args: anytype) void {
 
 const testing = std.testing;
 
-/// A game that counts its hooks and draws one of everything, so a headless run
-/// proves the whole frame ran rather than only that it returned.
+/// A game that counts its hooks and submits one of every debug primitive, so a
+/// headless run can assert the whole frame ran and not merely that it returned.
 const CountingGame = struct {
     setups: u32 = 0,
     inputs: u32 = 0,
@@ -443,7 +442,7 @@ const CountingGame = struct {
     post_steps: u32 = 0,
     ui_draws: u32 = 0,
     debug_lines: usize = 0,
-    /// Two cameras, to prove a game can own more than one.
+    /// Two cameras, so a run exercises submitting more than one.
     eyes: [2]view.Camera = .{
         .{ .pos = .init(0, 2, 6) },
         .{ .pos = .init(6, 2, 0), .yaw = 1.57 },

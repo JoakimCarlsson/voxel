@@ -8,12 +8,11 @@
 //! `Demo` owns the entity store and hands the per-step hooks to `entities`,
 //! which is where the dispatch over entity kinds lives.
 //!
-//! It also owns its cameras. The engine has no opinion about where a scene is
-//! viewed from, so the free-flying eye and the fixed overview both live here,
-//! and `C` switches between them.
+//! It also owns its cameras: the free-flying eye and the fixed overview both
+//! live here, and `C` switches between them.
 //!
-//! Windows only in practice: `runtime.native` falls back to the headless
-//! backend on a target with no window, which would open no window at all.
+//! Windows only in practice. On a target with no window `runtime.native` is the
+//! headless backend, which opens none.
 const std = @import("std");
 const v = @import("voxel");
 

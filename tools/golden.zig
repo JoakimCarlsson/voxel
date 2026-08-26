@@ -2,12 +2,11 @@
 //!
 //! Renders `render/golden.zig`'s scene offscreen and writes it as a binary PPM.
 //! `make golden` runs this and overwrites
-//! `engine/src/render/testdata/reference.ppm`; with a path argument it writes
-//! there instead, which is how a candidate image is inspected before it
-//! replaces the reference.
+//! `engine/src/render/testdata/reference.ppm`; a path argument writes elsewhere,
+//! for inspecting a candidate before it replaces the reference.
 //!
-//! Needs a Vulkan driver. There is no image without one, and the failure says
-//! so rather than writing an empty file.
+//! Needs a Vulkan driver, and fails without writing anything when there is
+//! none.
 //!
 //! Arguments:
 //!
@@ -18,7 +17,7 @@ const v = @import("voxel");
 /// Where the reference lives, relative to the repository root.
 const default_path = "engine/src/render/testdata/reference.ppm";
 
-/// Render the reference scene and write it out.
+/// Render the reference scene and write it to the destination in `args`.
 ///
 /// Errors: whatever `golden.capture` returns, and the file write.
 pub fn main(init: std.process.Init.Minimal) !void {

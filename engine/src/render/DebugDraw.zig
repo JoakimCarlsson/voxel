@@ -3,8 +3,7 @@
 //!
 //! Single responsibility: collecting world-space line segments during a frame
 //! and projecting them onto a 2D canvas. It holds no device resource and knows
-//! nothing about Vulkan, so it sits above the renderer seam beside `Scene`, not
-//! below it.
+//! nothing about Vulkan; it sits above the renderer seam beside `Scene`.
 //!
 //! # Immediate mode
 //!
@@ -15,9 +14,9 @@
 //! # Where it draws
 //!
 //! Onto the debug UI `Layer`, at client resolution, which the compositor blends
-//! over the rendered scene. That means **debug geometry is not depth tested**:
-//! a line behind a wall is drawn over it. Depth testing would need the scene's
-//! depth, which only the device has.
+//! over the rendered scene. **Debug geometry is not depth tested**: a line
+//! behind a wall is drawn over it, because the scene's depth is device-side and
+//! never reaches the CPU.
 //!
 //! # Budget
 //!
@@ -28,10 +27,9 @@
 //!
 //! # Compiled out
 //!
-//! `-Ddebug_draw=false` makes `enabled` false, which sets the capacity to zero.
-//! `init` then allocates nothing and every submission returns on a comptime
-//! constant, so the calls and their arguments vanish from the binary rather
-//! than sitting behind a runtime branch.
+//! `-Ddebug_draw=false` makes `enabled` false and `capacity` zero. `init` then
+//! allocates nothing, and every submission returns on a comptime constant, so
+//! the calls cost no frame time. See AGENTS.md invariant 25.
 //!
 //! Allocation: one slice of segments in `init`, freed by `deinit`. Nothing
 //! after that allocates.
@@ -185,12 +183,12 @@ pub fn arrow(self: *DebugDraw, from: Vec3, to: Vec3, color: canvas.Color) void {
 
 /// Project everything submitted this frame onto `target` from `v`'s camera.
 ///
-/// `target` must be the size `v` was rendered for as far as aspect goes; the
-/// projection uses the canvas dimensions, so the debug geometry lines up with
-/// the scene whatever the render scale is. Segments behind the eye are clipped
-/// to the near plane, and a segment entirely behind it is skipped.
+/// The projection uses `target`'s own dimensions, not `v.width` and `v.height`,
+/// so the geometry lines up with the scene at any render scale. Segments
+/// crossing behind the eye are clipped to the near plane and ones entirely
+/// behind it are skipped.
 ///
-/// Draws nothing when debug drawing is compiled out.
+/// Draws nothing when debug drawing is compiled out. Never allocates.
 pub fn render(self: *const DebugDraw, target: *canvas.Canvas, v: view.View) void {
     if (!enabled) return;
     if (target.width <= 0 or target.height <= 0) return;
@@ -253,8 +251,8 @@ fn project(p: ViewPoint, half_w: f32, half_h: f32, width: i32, height: i32) stru
     };
 }
 
-/// Clamp a projected coordinate well outside the canvas rather than letting it
-/// overflow `i32` on a segment nearly parallel to the view direction.
+/// A projected coordinate as a pixel, clamped to eight times `extent` so a
+/// segment nearly parallel to the view direction cannot overflow `i32`.
 fn clampToPixel(value: f32, extent: i32) i32 {
     const limit: f32 = @floatFromInt(extent * 8);
     return @intFromFloat(std.math.clamp(value, -limit, limit));

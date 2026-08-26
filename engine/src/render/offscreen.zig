@@ -3,7 +3,7 @@
 //!
 //! Single responsibility: the path from a device image to CPU pixels, and the
 //! image format and comparison a golden-image test needs. It records and
-//! submits one copy of its own; it does not drive a frame.
+//! submits one copy of its own and drives no frame.
 //!
 //! Depends downwards only, on `Device`, `vk` and the standard library.
 //!
@@ -15,15 +15,14 @@
 //!
 //! # Pixel format
 //!
-//! `0x00RRGGBB` per pixel, row-major from the top -- what `Canvas` draws in, so
-//! a captured frame can be annotated on the CPU.
+//! `0x00RRGGBB` per pixel, row-major from the top, which is what `Canvas` draws
+//! in.
 //!
 //! # Comparing
 //!
-//! Two runs of the same build on the same device are identical. Two devices are
-//! not: the shading is floating point, and rounding differs between vendors. So
-//! `compare` reports a mean and an outlier count rather than an equality, and a
-//! caller picks a tolerance; see `docs/rendering.md`.
+//! `compare` reports a mean and an outlier count, not an equality: one build on
+//! one device is reproducible, but two devices round differently. The caller
+//! picks the tolerance; `golden.zig` holds the one this project uses.
 //!
 //! Allocation: `Image` owns its pixels. `readImage` allocates one host-visible
 //! staging buffer per call and frees it.
@@ -67,8 +66,8 @@ pub const Difference = struct {
     }
 };
 
-/// Per-channel difference at which a pixel counts as an outlier rather than as
-/// rounding, 0 to 255.
+/// Per-channel difference at or below which a pixel is not counted in
+/// `Difference.outliers`, 0 to 255.
 pub const outlier_threshold: u32 = 24;
 
 /// Copy `img` back to CPU memory as `0x00RRGGBB` pixels.
@@ -148,8 +147,7 @@ pub fn unpack(src: []const u8, dst: []u32) void {
 
 // -- the reference image format ----------------------------------------------
 
-/// Write `img` as a binary PPM (`P6`), which every image viewer and diff tool
-/// already reads.
+/// Write `img` as a binary PPM (`P6`).
 ///
 /// Errors: whatever `writer` returns.
 pub fn writePpm(img: Image, writer: *std.Io.Writer) !void {
@@ -166,7 +164,7 @@ pub fn writePpm(img: Image, writer: *std.Io.Writer) !void {
 /// Parse a binary PPM (`P6`) with a maximum value of 255.
 ///
 /// Accepts only the subset `writePpm` emits: three whitespace-separated header
-/// fields after the magic, then raw bytes.
+/// fields after the magic, then raw bytes. The caller owns the result.
 ///
 /// Errors: `error.BadPpm` for anything else, `error.OutOfMemory`.
 pub fn parsePpm(gpa: std.mem.Allocator, bytes: []const u8) !Image {
@@ -190,10 +188,7 @@ pub fn parsePpm(gpa: std.mem.Allocator, bytes: []const u8) !Image {
     return .{ .gpa = gpa, .pixels = pixels, .width = width, .height = height };
 }
 
-/// Compare two images of the same size.
-///
-/// Asserts the sizes match; a size change is a test authoring error, not a
-/// rendering difference.
+/// Compare two images. Asserts they are the same size.
 pub fn compare(a: Image, b: Image) Difference {
     std.debug.assert(a.width == b.width and a.height == b.height);
 

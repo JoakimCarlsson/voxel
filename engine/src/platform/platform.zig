@@ -3,10 +3,9 @@
 //!
 //! # The interface
 //!
-//! A platform backend is a type with these public declarations. Nothing here is
-//! a base class or a vtable: `runtime.run` takes the backend as a comptime
-//! parameter and calls the methods directly, so a missing or misspelled one is
-//! a compile error and every call inlines.
+//! A platform backend is a type with these public declarations. `runtime.run`
+//! takes the backend as a comptime parameter, so a missing or misspelled
+//! declaration is a compile error at the call site.
 //!
 //!     const Error = ...
 //!         Error set `open` may return.
@@ -36,14 +35,8 @@
 //!         Native handles a presenting renderer builds a surface from, or null
 //!         when this platform has no window to present into.
 //!
-//! # Comptime, not a vtable
-//!
-//! Dispatch is comptime because the platform is chosen once per executable and
-//! never changes inside a run: the demo is always the Win32 window and a test is
-//! always `Headless`. A vtable would add an indirect call to every `isDown` --
-//! several dozen per frame -- and buy nothing, since no build needs two
-//! platforms at once. The cost of the seam on the existing Windows path is
-//! therefore zero instructions.
+//! Dispatch must stay comptime; see AGENTS.md invariant 23 and
+//! `docs/rendering.md`.
 //!
 //! # Backends
 //!
@@ -72,8 +65,7 @@ pub const Delta = struct { dx: f32 = 0, dy: f32 = 0 };
 
 /// Native handles a renderer creates a presentation surface from.
 ///
-/// Win32 today, and the only fields any backend here fills. A second windowing
-/// system would widen this into a tagged union; nothing needs that yet.
+/// Win32 only: a backend on another windowing system cannot fill these.
 pub const Handles = struct {
     hinstance: *anyopaque,
     hwnd: *anyopaque,
@@ -81,9 +73,8 @@ pub const Handles = struct {
 
 /// Every key and button the engine can be asked about.
 ///
-/// Deliberately a closed set: a backend maps each one to its own scancode, and
-/// a game that needs a key not listed here adds it in one place rather than
-/// passing a platform-specific code through the engine.
+/// A closed set. Each backend maps every member to its own scancode, so adding
+/// one here without adding its code to each backend fails to compile.
 pub const Key = enum {
     escape,
     space,
@@ -107,11 +98,10 @@ pub const Key = enum {
     f1,
 };
 
-/// One frame's input, as a snapshot rather than a live query.
+/// One frame's input, sampled once by `poll`.
 ///
-/// Held state is sampled once by `poll`, so every reader in a frame sees the
-/// same keys, and the mouse delta is consumed exactly once however many times
-/// it is read.
+/// A snapshot: every reader in a frame sees the same keys, and `delta` is the
+/// movement since the previous `poll` however many times it is read.
 pub const Input = struct {
     /// Keys and buttons held when the frame was polled.
     keys: std.EnumSet(Key) = .initEmpty(),

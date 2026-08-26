@@ -1,13 +1,10 @@
 //! The null renderer: accepts submissions and discards them.
 //!
-//! One implementation of the seam in `renderer.zig`, and the one that lets the
-//! frame loop run with no Vulkan driver and no display. It opens nothing, so
-//! `make engine-test` exercises `runtime.run` on a machine that could not load
-//! the loader.
+//! One implementation of the seam in `renderer.zig`. It opens nothing and
+//! loads no library, so it runs on any target and with no Vulkan driver.
 //!
-//! What it does keep is what a test wants to assert on: how many frames were
-//! drawn, how many views the last one carried, and the size of the last overlay
-//! it was handed. Nothing else survives a `draw`.
+//! A `draw` keeps only the frame count, the number of views it was given and
+//! the size of the overlay. Nothing else survives it.
 //!
 //! Allocation: none. Thread safety: none.
 const std = @import("std");
@@ -21,8 +18,7 @@ const Null = @This();
 /// Never fails, so callers need no error handling on this backend.
 pub const Error = error{};
 
-/// Nothing to configure. Present so the seam's shape is the same on every
-/// backend.
+/// Every field is ignored. Declared because the seam requires it.
 pub const Options = struct {
     /// Ignored. A null renderer has nothing to present into.
     surface: ?Surface = null,
@@ -67,8 +63,8 @@ pub fn deviceName(self: *const Null) []const u8 {
 
 /// Record what was submitted and discard it.
 ///
-/// Counts `pixels` for every view, so the profiler's per-frame ratios still
-/// describe the work a real renderer would have been asked for.
+/// `views` must not be empty. Counts `pixels` for every view, so the profiler's
+/// per-frame ratios describe the work a real renderer would have been given.
 pub fn draw(
     self: *Null,
     scene: *Scene,

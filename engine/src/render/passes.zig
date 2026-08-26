@@ -1,8 +1,8 @@
 //! Recording the two compute passes, and the push constants they read.
 //!
 //! Single responsibility: turning a view and a set of resources into commands
-//! in a command buffer. Nothing here creates or destroys anything, owns any
-//! state, or decides when a pass should run -- `Gpu` does that.
+//! in a command buffer. Nothing here creates or destroys a resource, owns any
+//! state, or decides when a pass runs.
 //!
 //! Depends downwards only, on `Device`, `Pipelines`, `Staging`, `Swapchain`,
 //! `view` and `vk`.
@@ -12,8 +12,7 @@
 //! `raymarch.comp` marches one ray per pixel of the render target and writes
 //! the scene image. `composite.comp` upscales that to client resolution, blends
 //! the debug UI layer over it and writes the present image, which `Swapchain`
-//! blits to the acquired image. Nothing is rasterised: there is no render pass,
-//! no framebuffer and no vertex data anywhere in this file.
+//! blits to the acquired image. Both are compute: nothing here is rasterised.
 //!
 //! Allocation: none. Thread safety: none.
 const std = @import("std");
@@ -105,8 +104,8 @@ pub fn raymarch(
 /// Upscale `scene` into `present`, blend `overlay` over it, and blit the result
 /// onto the acquired swapchain image.
 ///
-/// `overlay_used` false still binds the overlay image and leaves it in a layout
-/// the compositor can read; the shader is simply told not to look at it.
+/// Leaves the overlay image in a layout the compositor can read either way;
+/// `overlay_used` false only tells the shader not to sample it.
 pub fn composite(
     dev: *Device,
     cmd: *vk.CommandBuffer,

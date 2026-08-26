@@ -1,8 +1,8 @@
 //! The device-side counters and the timestamps around the passes.
 //!
-//! Single responsibility: the only thing that travels back from the GPU each
+//! Single responsibility: everything that travels back from the GPU each
 //! frame. It owns the counter buffer the shader adds to, the host-visible
-//! buffer it is copied into, and the timestamp query pool, and it is the only
+//! buffer it is copied into, and the timestamp query pool, and is the only
 //! place that feeds `profile` from device memory.
 //!
 //! Depends downwards only, on `Device`, `profile` and `vk`.
@@ -16,10 +16,9 @@
 //!
 //! # Compiled out
 //!
-//! Without the per-ray counters, `recordReset` and `recordCopy` are no-ops
-//! costing neither a barrier nor a copy, and `harvest` feeds nothing. The
-//! timestamps are independent of that switch and are recorded whenever the
-//! queue can time anything.
+//! Without the per-ray counters, `recordReset` and `recordCopy` record nothing
+//! and `harvest` feeds nothing. The timestamps are independent of that switch
+//! and are recorded whenever the queue can time anything.
 //!
 //! Allocation: two Vulkan buffers and one query pool, fixed size, created once.
 //! Thread safety: none.
@@ -58,9 +57,8 @@ gpu_ns: u64 = 0,
 /// Create the counter buffers and, where the device supports it, the timestamp
 /// pool.
 ///
-/// Sizes are fixed by the shader's interface rather than by the scene, so
-/// unlike every other buffer in the renderer these are created once and never
-/// grow.
+/// Sizes are fixed by the shader's interface, so these are created once and
+/// never grow.
 ///
 /// Errors: `error.VulkanCall`, `error.OutOfMemory`.
 pub fn init(dev: *Device, enabled: bool) Error!Counters {

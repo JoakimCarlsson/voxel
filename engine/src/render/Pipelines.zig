@@ -4,15 +4,14 @@
 //! whose shape is fixed by the shaders -- set layouts, the descriptor pool, the
 //! two sets, the pipeline layouts and the two pipelines.
 //!
-//! Depends downwards only, on `Device` and `vk`. It records nothing and knows
-//! nothing about a frame, a scene or a resolution; `passes.zig` is what binds
-//! what is created here.
+//! Depends downwards only, on `Device` and `vk`. It records no commands and
+//! knows nothing about a frame, a scene or a resolution.
 //!
 //! # Binding order is a contract
 //!
-//! `raymarch_bindings` and the `buffers` argument of `writeRaymarch` are in the
-//! order `raymarch.comp` declares. Reordering either without the other renders
-//! garbage rather than failing.
+//! The `buffers` argument of `writeRaymarch` is in the order `raymarch.comp`
+//! declares. Reordering one without the other renders garbage rather than
+//! failing.
 //!
 //! # One frame in flight
 //!

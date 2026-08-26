@@ -9,8 +9,8 @@
 //!   Layer       the client-resolution debug UI surface, premultiplied
 //!   DebugDraw   world-space debug geometry, projected onto a `Layer`
 //!
-//! These are plain data. A test builds them, a benchmark builds them, and a
-//! second renderer would consume them unchanged.
+//! All plain data: none of it allocates a device resource or names a Vulkan
+//! type.
 //!
 //! # What sits below it
 //!
@@ -28,10 +28,12 @@
 //!
 //! # The interface
 //!
-//! A renderer backend is a type with these public declarations. As with the
-//! platform seam, dispatch is comptime -- `runtime.run` takes the backend as a
-//! comptime parameter -- so a missing method is a compile error rather than a
-//! null vtable slot, and the abstraction costs nothing on the Vulkan path.
+//! A renderer backend is a type with these public declarations. `runtime.run`
+//! takes the backend as a comptime parameter, so a missing declaration is a
+//! compile error at the call site; `assertSatisfiesSeam` names which one.
+//!
+//! Dispatch must stay comptime; see AGENTS.md invariant 23 and
+//! `docs/rendering.md`.
 //!
 //!     const Error = ...
 //!         Error set every method below may return.
@@ -68,12 +70,9 @@
 //!
 //! # Several views
 //!
-//! `draw` takes a slice because a camera is data the game owns and a game may
-//! own more than one. Each view carries its own resolution and settings, is
-//! rendered in submission order, and the last one is what reaches the window.
-//! A backend with one render target therefore pays a full pass per view; a game
-//! that wants two views on screen at once needs a target per view, which no
-//! backend here has.
+//! Each view carries its own camera, settings and resolution, is rendered in
+//! submission order, and the last one is what reaches the window. A backend
+//! with one render target pays a full pass per view.
 //!
 //! Thread safety: none, in any backend.
 const std = @import("std");
@@ -90,10 +89,8 @@ pub const Null = @import("Null.zig");
 
 const testing = std.testing;
 
-/// Compile-time check that `Backend` has everything the seam requires.
-///
-/// A backend missing a declaration fails here with the name of what is missing,
-/// rather than deep inside `runtime.run` at its first call site.
+/// Fail to compile unless `Backend` declares everything the seam requires,
+/// naming the first declaration that is missing.
 pub fn assertSatisfiesSeam(comptime Backend: type) void {
     for ([_][]const u8{ "Error", "Options", "Frame" }) |decl| {
         if (!@hasDecl(Backend, decl)) {

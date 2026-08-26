@@ -1,9 +1,8 @@
 //! The Vulkan renderer: one frame, from a packed `Scene` to a presented image.
 //!
 //! Single responsibility: driving a frame. Uploading the scene, sizing the
-//! images, ordering the passes, submitting once and presenting. Everything it
-//! drives lives in its own module; see `renderer.zig` for the seam this sits
-//! under and what is above and below it.
+//! images, ordering the passes, submitting once and presenting. See
+//! `renderer.zig` for the seam this sits under.
 //!
 //! # What lives where
 //!
@@ -26,8 +25,8 @@
 //! # Several views
 //!
 //! `draw` renders every submitted view in order into one scene image and
-//! presents the last. A second view therefore costs a full raymarching pass and
-//! resizes the shared image if its resolution differs; see `renderer.zig`.
+//! presents the last. A second view costs a full raymarching pass, and resizes
+//! that shared image when its resolution differs.
 //!
 //! # One frame in flight
 //!
@@ -55,12 +54,9 @@
 //!
 //! # Over 400 lines
 //!
-//! It is one responsibility spread over a long sequence: bring-up, teardown,
-//! the upload, the record and the submit are the steps of a single frame, and
-//! each reads the field the previous one wrote. The three parts that are not
-//! that sequence -- the passes, the counters and the readback -- are their own
-//! modules. Splitting the rest further would move fields away from the only
-//! code that touches them.
+//! One responsibility spread over a long sequence, whose steps each read the
+//! fields the previous one wrote. The passes, the counters and the readback are
+//! separate modules; what is left does not divide further.
 //!
 //! Thread safety: none. Call from the thread that created the window.
 const std = @import("std");
@@ -283,13 +279,10 @@ pub fn draw(
 
 /// Wait for the last submitted frame and harvest its readbacks.
 ///
-/// `draw` normally does this at the start of the *next* frame, which leaves the
-/// final frame of a run unaccounted for. A measurement that ends with the last
-/// frame still in flight loses that frame's counters and its GPU time, so the
-/// benchmark harness calls this before closing its measurement window.
-///
-/// Clears the pending-frame flag, so a later `draw` cannot harvest the same
-/// frame a second time.
+/// `draw` does this at the start of the *next* frame, so a run's final frame is
+/// otherwise never accounted for; call this before closing a measurement
+/// window. Clears the pending-frame flag, so a later `draw` cannot harvest the
+/// same frame twice.
 pub fn finish(self: *Gpu) void {
     const fences = [_]vk.Fence{self.fence};
     _ = self.dev.dfns.waitForFences(self.dev.device, 1, &fences, 1, std.math.maxInt(u64));

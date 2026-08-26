@@ -1,26 +1,22 @@
 //! The one committed reference image, the scene it renders, and the tolerance
 //! it is compared at.
 //!
-//! Single responsibility: defining the golden-image regression. It is the only
-//! module that both builds a world and opens a device, which is why it sits
-//! apart from `offscreen.zig` -- that one knows nothing above the renderer
-//! seam, and this one has to know both sides.
+//! Single responsibility: defining the golden-image regression. The only
+//! module that both builds a world and opens a device; everything else below
+//! the renderer seam does neither.
 //!
 //! # The scene
 //!
-//! Fixed and tiny: a concrete floor, a concrete block and a wooden block, seen
-//! from a fixed camera at `size`. No RNG, no simulation, no game package. Two
-//! runs of one build on one device produce identical pixels.
+//! A concrete floor, a concrete block and a wooden block, seen from a fixed
+//! camera at `size`. No RNG, no simulation, no game package, so two runs of one
+//! build on one device produce identical pixels.
 //!
 //! # The tolerance
 //!
-//! Shading is floating point and rounds differently between vendors, so the
-//! comparison is not equality. A frame passes when its mean per-channel
-//! difference is at most `max_mean` and at most `max_outlier_fraction` of its
-//! pixels differ by more than `offscreen.outlier_threshold` on any channel.
-//! That admits vendor rounding and rejects a changed image: a shading or
-//! traversal change moves entire surfaces, not a fraction of a percent of
-//! pixels.
+//! A frame passes when its mean per-channel difference is at most `max_mean`
+//! and at most `max_outlier_fraction` of its pixels differ by more than
+//! `offscreen.outlier_threshold` on any channel. Not equality: shading is
+//! floating point and rounds differently between vendors.
 //!
 //! # Regenerating
 //!
@@ -30,9 +26,9 @@
 //!
 //! # Without a driver
 //!
-//! `capture` returns whatever `Gpu.open` returned on a machine with no Vulkan.
-//! The test below skips itself in that case, so `make engine-test` still passes
-//! there; it is a golden-image test, and there is no image without a device.
+//! `capture` returns whatever `Gpu.open` returned on a machine with no Vulkan,
+//! and the test below skips itself in that case, so `make engine-test` still
+//! passes there.
 //!
 //! Allocation: `capture` returns an `offscreen.Image` the caller frees.
 //!
@@ -53,8 +49,8 @@ const Vec3 = math.Vec3;
 /// The committed reference, as a binary PPM. Regenerate with `make golden`.
 pub const reference_ppm = @embedFile("testdata/reference.ppm").*;
 
-/// Render size of the reference, in pixels. Small on purpose: the file is
-/// committed, and a regression shows at any resolution.
+/// Render size of the reference, in pixels. Raising it grows the committed
+/// file by three bytes a pixel and invalidates it.
 pub const size: struct { w: u32, h: u32 } = .{ .w = 96, .h = 54 };
 
 /// The fixed view the reference is rendered from.
@@ -78,9 +74,8 @@ pub const max_outlier_fraction: f32 = 0.02;
 
 /// Build the reference scene into an empty world.
 ///
-/// A concrete floor slab, a concrete block on it, and a wooden block beside
-/// that. Every body is static and clean, so nothing here depends on the
-/// solver.
+/// Three static bodies, left clean, so the image does not depend on the solver.
+/// Changing any of them invalidates the committed reference.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn buildScene(world: *World) !void {
@@ -91,8 +86,8 @@ pub fn buildScene(world: *World) !void {
 
 /// Render the reference scene offscreen and read the frame back.
 ///
-/// Opens a headless device of its own, so this neither needs nor touches a
-/// window. The caller frees the returned image.
+/// Opens and closes a headless device of its own; needs no window. The caller
+/// frees the returned image.
 ///
 /// Errors: whatever `Gpu.open` returns on a machine with no Vulkan driver,
 /// `error.VulkanCall`, and `error.OutOfMemory`.

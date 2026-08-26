@@ -1,9 +1,8 @@
 //! The null platform: no window, no input, a fixed surface size.
 //!
-//! One implementation of the seam in `platform.zig`, and the one that lets the
-//! frame loop run in a test. It never blocks, never allocates and never touches
-//! an operating system call, so it works on any target and on a machine with no
-//! display.
+//! One implementation of the seam in `platform.zig`. It never blocks, never
+//! allocates and makes no operating-system call, so it works on any target and
+//! on a machine with no display.
 //!
 //! # Running for a fixed number of frames
 //!
