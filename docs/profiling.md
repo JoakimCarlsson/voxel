@@ -6,29 +6,27 @@ instruments itself; `engine/src/core/profile.zig` is the implementation.
 ## Running it
 
 ```
-make bench                            # all scenes, human readable
-make bench ARGS="--json"              # one JSON object per scene, diffable
-make bench ARGS="--scene pile"        # one scene
-make bench ARGS="--frames 600"        # longer run
-make bench ARGS="--width 1920"        # different render resolution
-make bench ARGS="--no-render"         # simulation only
-make bench ARGS="--no-shadows"        # measure what shadows cost
-make bench ARGS="--no-ao"             # ... or ambient occlusion
-make bench ARGS="--no-reflections"    # ... or traced reflections
-make bench ARGS="--threads 1"         # single-threaded simulation
+make run                                                  # then F1 for the overlay
+zig build run --build-file game/build.zig -Dprofile=true   # ... with the fine counters
 ```
 
-`--threads` sets the simulation's worker count; the default is one per logical
-CPU, capped by `config.max_workers`. Threading changes no counter, only zone
-times, so `--threads 1` against the default is a clean before-and-after of the
-fan-out itself.
+The frame loop brackets each measurement window itself, and the `F1` overlay
+reads the last completed one, so the figures hold still long enough to read. Its
+render-setting checkboxes are a measurement too: turn shadows off and watch what
+moves.
 
-`make bench` pins ReleaseFast and enables the fine-grained counters, so
-there is no flag to forget. For the demo, `-Dprofile=true` enables them there.
+The fine-grained counters -- the ray-level ones, on both the host and the
+shader -- are compiled out unless `-Dprofile=true` asks for them.
 
-The benchmark runs headless: a Vulkan device with no surface, rendering into
-an image nobody presents. If no device can be opened it says so and measures
-the simulation alone rather than refusing to run.
+`World.useThreads` sets the simulation's worker count; the default is one per
+logical CPU, capped by `config.max_workers`. Threading changes no counter, only
+zone times, so a single-worker run against the default is a clean
+before-and-after of the fan-out itself.
+
+For a harness of your own, `profile.beginRun`/`endRun` bracket a window and
+`profile.report`/`profile.reportJson` write it out. Nothing in the profiler
+needs a window or a device: `Gpu.open` with no surface renders headless, and the
+CPU zones and counters are there with no renderer at all.
 
 ## Two clocks
 
@@ -77,20 +75,15 @@ this is for.
 
 ## Metric contract
 
-Names are stable, so two runs can be diffed. `--json` emits
+Names are stable, so two runs can be diffed. `profile.reportJson` emits
 `{frames, total_ms, wall_ms, timer_ghz, fine_counters, zones{}, counters{},
-derived{}}`, one object per scene per line.
-
-The report goes to stdout and diagnostics to stderr, so a baseline is just a
-redirect:
-
-```
-make bench ARGS="--json" > baseline.json
-```
+derived{}}`, one object per window, so a baseline is whatever the caller does
+with those bytes.
 
 Everything outside `zones` and the `*_ms`/`*_ns` fields is deterministic: two
-runs of the same binary produce identical `counters`, so a diff that shows only
-timings is noise and a diff that shows a counter is a real change.
+runs of the same binary over the same frames produce identical `counters`, so a
+diff that shows only timings is noise and a diff that shows a counter is a real
+change.
 
 | Metric | A bad value means |
 |---|---|
@@ -131,10 +124,10 @@ handed less than the frame found. Raise the budget rather than reading a rate.
 `debug_lines_dropped` carries no ratio either. It counts the line segments
 `render/DebugDraw.zig` refused because `config.budget.debug_lines` was full,
 summed over the window, so a non-zero value means the frame drew less debug
-geometry than it was asked for. It is always zero in `make bench`, which builds
-with `-Ddebug_draw=false` and therefore has no debug store at all; the number is
-for a `make run` session that submits more than the budget holds. Raise the
-budget rather than reading a rate.
+geometry than it was asked for. It is always zero under `-Ddebug_draw=false`,
+which has no debug store at all; the number is for a `make run` session that
+submits more than the budget holds. Raise the budget rather than reading a
+rate.
 
 Three counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
 the debris phase returned to static geometry, `bodies_merged` counts bodies it
@@ -147,37 +140,31 @@ fewer things than it asked for, so the number to read is the raw count and not a
 rate.
 
 The `query` zone is the CPU spatial queries from `physics/query.zig`. It sits
-outside `simulate`, because a query is illegal inside a step; a scene with
-`Scene.queries` set in `tools/bench.zig` fires a fixed fan of raycasts per frame
-and is what the `query_*` metrics describe. `grid_rows_scanned` must stay at 0
-with those on: a query reads `Body.voxelBounds`, never `Grid.bounds`, and a
-non-zero value there means AGENTS.md invariant 3 has been broken.
+outside `simulate`, because a query is illegal inside a step, and it is what the
+`query_*` metrics describe. `grid_rows_scanned` must stay at 0 while queries
+run: a query reads `Body.voxelBounds`, never `Grid.bounds`, and a non-zero value
+there means AGENTS.md invariant 3 has been broken.
 
 The report also prints the measured timer rate and the window's wall-clock
 duration beside the zone total, so a wrong tick rate is visible instead of
 silently scaling every figure.
 
-## Scenes
+## Recorded measurements
 
-Deterministic: fixed setup, no RNG, fixed camera. A difference between two runs
-of one binary is noise; between builds it is real.
+Everything below was measured with a deterministic benchmark harness that no
+longer ships: fixed setup, no RNG, fixed camera, so a difference between two
+runs of one binary was noise and a difference between builds was real. The scene
+names are its fixtures -- `room`, `room_close` and `room_inside` are three views
+of the demo house, `garden` the whole demo scene, and `tower`, `pile` and
+`mixed` synthetic heaps. The figures are kept as the record of what was
+measured and why each change was made.
 
-| Scene | Stresses |
-|---|---|
-| `room` | raymarching a static scene from outside; render baseline |
-| `room_cut` | one large fragment falling: collapse, contacts against static world |
-| `tower` | many fragments from repeated cuts: labelling, splits, budget |
-| `room_close` | camera against a wall: every pixel hits geometry and shadows |
-| `room_inside` | camera inside the house: grazing rays through hollow space |
-| `garden` | the whole demo scene: the tree's canopy, and a second body to clip |
-| `pile` | 72 blocks resting on each other: broadphase, ray tests, the settled steady state, and 256 CPU raycasts per frame. The scene the body index was built for |
+**Camera position matters enormously**, which is why there were three views of
+the same house. A camera far from the geometry does not reproduce what a player
+sees standing next to a wall -- that mistake hid a 20 fps case behind a 143 fps
+measurement.
 
-**Camera position matters enormously**, which is why there are three views of the
-same house. A benchmark camera far from the geometry will not reproduce what a
-player sees standing next to a wall — that mistake hid a 20 fps case behind a
-143 fps measurement.
-
-## Current numbers
+### Current numbers
 
 RTX 4070 Ti, 200 frames per scene. `gpu` is device time in the render passes;
 `frame` is the whole frame, simulation included. Measured before the demo scene
@@ -199,7 +186,7 @@ resolutions, because what dominates it is the solver, which does not care how
 many pixels there are. Rendering stopped being the bottleneck in every scene at
 once.
 
-## The debris lifecycle
+### The debris lifecycle
 
 `World`'s debris phase settles sleeping fragments back into static geometry and
 merges small adjacent rubble; `docs/architecture.md` describes the rules. What it
@@ -219,10 +206,10 @@ counters are unchanged, byte for byte.
 now takes to reach its steady state. The settling itself is a real cost while it
 runs: `garden`, which measures from frame zero, spends more time in the solve
 during the window than it did before (0.55 ms/frame -> 0.81 ms/frame) and ends
-with no dynamic bodies left at all. Run any scene with more `--frames` than its
-warm-up hides to watch the transient rather than the steady state.
+with no dynamic bodies left at all. A window longer than a scene's warm-up
+measures the transient; a shorter one hides it.
 
-## Contact reduction
+### Contact reduction
 
 `contacts.reduce` coalesces the per-voxel contacts into per-plane manifolds
 before the solve; `docs/physics.md` describes the algorithm. What it did to the
@@ -254,7 +241,7 @@ the heap settles and stops generating contacts at all. It settles sooner after
 reduction -- around frame 110 rather than 450 -- which is why the row above
 measures the transient instead.
 
-## Open bottlenecks
+### Open bottlenecks
 
 In priority order, which the move to Vulkan reordered:
 
@@ -282,7 +269,7 @@ In priority order, which the move to Vulkan reordered:
    the traversal scales with its logarithm, so refit-on-sleep is the next step
    when a scene holds thousands of bodies.
 
-## The body index
+### The body index
 
 `physics/Bvh.zig` is one BVH over body world boxes, read by the contact
 broadphase, by every CPU query, and -- uploaded flat each frame -- by
@@ -352,4 +339,4 @@ Rules:
   numbers hold still long enough to read.
 - Device readbacks are one frame behind. A measurement window that ends with a
   frame still in flight loses it; `Gpu.finish` drains one, which is why the
-  benchmark calls it around its warm-up frame and at the end of a run.
+  frame loop calls it when a measurement window closes.

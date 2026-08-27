@@ -396,7 +396,7 @@ What is *not* done, and why:
   given, which changes every recorded number in `docs/profiling.md` and the
   determinism contract that `World`'s "threading the frame changes no result"
   test holds. It is a real change to the frame, not an addition to it, and it
-  belongs in its own issue with its own before-and-after bench.
+  belongs in its own issue with its own before-and-after measurement.
 - **Regenerating contacts per substep.** Correct, and eight times the
   narrowphase cost, which is already the second largest cost in the engine.
 

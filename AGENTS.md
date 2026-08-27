@@ -12,8 +12,6 @@ make                # build (defaults to ReleaseFast)
 make test           # the test suite, plain and instrumented, plus the game's
 make engine-test    # the engine alone, with no game in the module graph
 make run            # interactive window
-make bench          # profiling scenes
-make golden         # re-render the committed golden reference image
 make lint           # zig fmt --check
 make check          # lint, then every test
 make help           # every target
@@ -23,7 +21,7 @@ There is no `build.zig` at the repository root: each package owns its own, under
 `engine/` and `game/`. `make` is the entry point. Without it, use
 `zig build --build-file game/build.zig`.
 
-Extra arguments go through `ARGS`: `make bench ARGS="--scene pile --json"`.
+Extra arguments go through `ARGS`: `make run ARGS="--native"`.
 
 Requires Zig 0.16.x (`zig version` to check) and `glslc` from the Vulkan SDK.
 The build finds it through `VULKAN_SDK`, the versioned directories under
@@ -32,13 +30,12 @@ The build finds it through `VULKAN_SDK`, the versioned directories under
 driver; the loader is opened at run time, so a machine without one still
 builds and still passes the test suite. `make engine-test` runs a real
 multi-frame loop on the null platform and the null renderer, so it needs
-neither a window nor a driver; the one test that does need a device -- the
-golden image -- skips itself without one.
+neither a window nor a driver.
 
-Verify every change with `make test`. For anything touching performance,
-run `make bench` before and after and report the delta. `make bench
-ARGS="--threads 1"` is the same measurement with the simulation's fan-out
-switched off, which is how a threading change is told apart from a real one.
+Verify every change with `make test`. For anything touching performance, read
+the deltas off the `F1` overlay, built with `-Dprofile=true` so the
+fine-grained counters are there; `docs/profiling.md` says what each metric
+means.
 
 Use `-Doptimize=Debug` only when debugging: the simulation in Debug is slow
 enough to read as a broken engine rather than a debug build.
@@ -196,9 +193,8 @@ wrong. None of them is recoverable by inspecting the code.
 24. **Nothing below the renderer seam may import `Scene`, `World` or
     `DebugDraw`.** `Device`, `Swapchain`, `Staging`, `Pipelines`, `passes`,
     `Counters` and `offscreen` take what they need as parameters; `Gpu` is the
-    only module that knows both sides, and `golden.zig` is the only other file
-    allowed to, because a golden-image test has to build a world and open a
-    device. An upward import compiles and makes the next backend impossible.
+    only module that knows both sides. An upward import compiles and makes the
+    next backend impossible.
 
 25. **Debug geometry is not depth tested, and `-Ddebug_draw=false` must leave
     nothing behind.** `DebugDraw` projects on the CPU onto the UI `Layer`, so a
@@ -215,9 +211,6 @@ in this file they cannot go stale — read the one for the side you are changing
 then the module header of whatever it points at. Module headers state units,
 preconditions, what mutates, allocation behaviour and thread safety.
 
-`tools/bench.zig` is the third consumer. It imports both, because its `room` and
-`room_cut` scenes are the game's.
-
 Deeper background, loaded on demand:
 
 | Document | Covers |
@@ -225,7 +218,7 @@ Deeper background, loaded on demand:
 | `docs/architecture.md` | data model, coordinate spaces, the frame, collapse |
 | `docs/entities.md` | the entity layer, its link to bodies, the collapse policy |
 | `docs/physics.md` | body kinds, collision model, contact generation, solver, queries |
-| `docs/rendering.md` | the platform and renderer seams, Vulkan renderer, scene packing, resolutions, debug UI, debug draw, the golden image |
+| `docs/rendering.md` | the platform and renderer seams, Vulkan renderer, scene packing, resolutions, debug UI, debug draw |
 | `docs/profiling.md` | how to diagnose performance, metric contract |
 | `docs/style.md` | code and documentation conventions |
 
@@ -253,20 +246,17 @@ imitating: `Body` "recomputing mass keeps voxels in place in the world",
 `connectivity` "every voxel lands in exactly one component", `Chunk` "mip never
 claims empty where a voxel is solid".
 
-Rendering bugs here have twice been invisible to tests. `render/golden.zig`
-catches a change to the raymarched image on a machine with a driver; it does not
-cover the compositor, the swapchain or the overlay. For visual changes, run
-`make run` and look at the window.
+Rendering bugs here have twice been invisible to tests. Nothing in the suite
+looks at a rendered image, so for visual changes run `make run` and look at the
+window.
 
 The renderer itself cannot be unit tested -- opening a device in a test would
 make the suite depend on a GPU. What *is* testable is checked instead: `Scene`
 packing against the layout the shader indexes, `Layer` premultiplication,
 `vk`'s struct sizes against the specification, and the counter slots against
-the constants in the shader. The traversal itself is checked by its counters:
-`room_inside` must report `dda_steps_per_ray` 17.6 and `pile` must report
-`aabb_tests_per_ray` 2.0. Re-measure and update these in the same change as
-anything that alters the demo scene or the traversal; a figure nobody rechecks
-stops being a regression test.
+the constants in the shader. The traversal itself is read off the overlay's
+counters: `dda_steps_per_ray` and `aabb_tests_per_ray` on the demo scene, before
+and after anything that alters the scene or the traversal.
 
 `vk.zig`'s dispatch tables are `inline for`s over their own fields, so nothing
 analyses their bodies until something calls them -- which no test can do without
@@ -279,10 +269,6 @@ fails `make`, which has happened once.
 carries a `"compiles without a driver to call it"` test that takes the addresses
 of its device-only functions. Add to that list whenever you add a function no
 test can reach, or it goes unanalysed until `make`.
-
-The golden-image test in `render/golden.zig` is the one test that opens a
-device, and it skips itself when none opens. Rendering is otherwise still
-checked indirectly, so `make run` remains the visual check.
 
 ## When you finish
 

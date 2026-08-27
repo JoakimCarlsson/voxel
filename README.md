@@ -11,9 +11,7 @@ SDK, to compile the two shaders.
 ```
 make run          # window: shoot the room
 make test         # the test suite, plain and instrumented
-make bench        # profiling scenes, no window
 make engine-test  # the engine on its own, headless: no window, no driver
-make golden       # re-render the committed golden reference image
 make help         # every target
 ```
 
@@ -53,15 +51,10 @@ silence.
 
 ## Profiling
 
-`make bench` runs deterministic scenes and reports zones, counters, and
-**derived ratios**. Read the derived block first: a total says where time went,
-a ratio says why, and each carries a hint about what a bad value means.
-
-```
-make bench ARGS="--json"          # one object per scene, diffable
-make bench ARGS="--scene pile"    # one scene
-make bench ARGS="--width 1920"    # a different render resolution
-```
+The engine instruments itself: zones, counters, and **derived ratios**. Read the
+derived block first: a total says where time went, a ratio says why, and each
+carries a hint about what a bad value means. The `F1` overlay shows the last
+completed window live, and `docs/profiling.md` describes every metric.
 
 Key metrics: `gpu_render_ms` (device time in the render passes),
 `dda_steps_per_ray` (rays crawling empty space), `ns_per_ray` (per-ray setup),
@@ -71,22 +64,7 @@ settles).
 
 The ray counters are tallied by the shader itself and read back a frame later.
 They are compiled out by default -- both the Zig side and the shader's atomics;
-`make bench` enables them, or `-Dprofile=true` for the demo.
-
-Measured on an RTX 4070 Ti at 1920x1080. `gpu` is device time in the render
-passes; `frame` is the whole frame, simulation included.
-
-| scene | gpu | frame | CPU renderer, before |
-|---|---|---|---|
-| `room` | 0.083 ms | 0.136 ms | 13.6 ms |
-| `room_close` | 0.153 ms | 0.212 ms | 17.5 ms |
-| `room_inside` | 0.499 ms | 0.556 ms | 51.4 ms |
-| `pile` | 1.674 ms | 2.508 ms | 227 ms |
-
-`pile` used to cost the same 2.5 ms per frame at half that resolution, because
-what dominated it was the solver rather than the pixels. Rendering stopped being
-the bottleneck in every scene at once; the debris lifecycle has since taken the
-solver out of that scene's steady state as well.
+`-Dprofile=true` compiles them in.
 
 ## Layout
 
@@ -115,7 +93,6 @@ engine/                package "voxel", builds and tests on its own
     render/passes.zig    recording the raymarch and composite dispatches
     render/Counters.zig  the device counters and timestamps that travel back
     render/offscreen.zig device image to CPU pixels, and image comparison
-    render/golden.zig    the one committed reference image and its tolerance
     render/Gpu.zig       the frame: uploads, images, submission, presentation
     render/Null.zig      the null renderer: accepts submissions, discards them
     render/Layer.zig     premultiplied UI layer the compositor blends
@@ -138,10 +115,6 @@ game/src/              module "game"
   options.zig          the command line
   modes/               the interactive run mode
   main.zig             entry point
-
-tools/
-  bench.zig            benchmark scenes
-  golden.zig           re-render the golden reference image
 ```
 
 The engine owns the frame loop. A game supplies seven methods -- `setup`,

@@ -2,7 +2,7 @@
 //! image.
 //!
 //! Single responsibility: the path from a device image to CPU pixels, and the
-//! image format and comparison a golden-image test needs. It records and
+//! image format and comparison an image-difference check needs. It records and
 //! submits one copy of its own and drives no frame.
 //!
 //! Depends downwards only, on `Device`, `vk` and the standard library.
@@ -22,7 +22,7 @@
 //!
 //! `compare` reports a mean and an outlier count, not an equality: one build on
 //! one device is reproducible, but two devices round differently. The caller
-//! picks the tolerance; `golden.zig` holds the one this project uses.
+//! picks the tolerance.
 //!
 //! Allocation: `Image` owns its pixels. `readImage` allocates one host-visible
 //! staging buffer per call and frees it.

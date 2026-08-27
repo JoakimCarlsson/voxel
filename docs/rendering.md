@@ -49,9 +49,6 @@ of them; nothing below it imports `Scene`, `World` or `DebugDraw`. The surface
 sits on `Device` rather than `Swapchain` because picking a physical device
 depends on which surface it must present to.
 
-`render/golden.zig` is the one file that sits on both sides, because a
-golden-image test has to build a world *and* open a device.
-
 ## Shape of a frame
 
 Two compute dispatches and a blit. Nothing is rasterised: there is no render
@@ -114,7 +111,7 @@ for it. Nothing in the frame loop does it today.
 `Scene` also builds a `physics/Bvh.zig` over the world boxes of the bodies it
 packed, indexed by their position in `bodies`, and `Gpu` uploads its nodes and
 its order array beside the transforms every frame: 32 bytes a node and 4 bytes a
-body, so under 5 kB on any bench scene and under 300 kB even at
+body, so under 5 kB on the demo scene and under 300 kB even at
 `config.budget.bodies` bodies.
 
 This is a second instance of the tree `World` keeps, not a second design. The
@@ -260,15 +257,14 @@ which is what the roof planks did.
 
 ### What each toggle costs
 
-The overlay's checkboxes are the measurement, and `make bench` takes the same
-three switches. On the `garden` scene at 480x270:
+The overlay's checkboxes are the measurement. On the demo scene at 480x270:
 
 | Run | `gpu_render_ms` | Rays per pixel |
 |---|---|---|
 | everything on | 0.124 | 1.70 |
-| `--no-shadows` | 0.067 | 1.02 |
-| `--no-reflections` | 0.114 | 1.69 |
-| `--no-ao` | 0.121 | 1.70 |
+| shadows off | 0.067 | 1.02 |
+| reflections off | 0.114 | 1.69 |
+| ambient occlusion off | 0.121 | 1.70 |
 
 Shadows are half the cost of the whole shading model, and the reason is the
 ground plane: it now casts and receives, so every ground pixel traces one ray
@@ -463,8 +459,8 @@ error; see `docs/profiling.md`.
 
 `-Ddebug_draw=false` sets the capacity to zero, so `init` allocates nothing and
 every submission returns on a comptime constant rather than a runtime branch.
-`make bench` always builds that way, which is why the benchmark measures a frame
-with no debug geometry in it at all.
+A build that measures a frame with no debug geometry in it at all asks for that
+flag.
 
 In `make run` the demo submits the room's world box and, once a shot has landed,
 an arrow along it and a sphere around its crater. That is the visual check: the
@@ -473,7 +469,7 @@ box should hug the house and the arrow should end where the hole is.
 ### The overlay reads the profiler
 
 Zone and counter figures come from `profile.snapshot`, the last completed
-measurement window, so the panel shows exactly what `make bench` would
+measurement window, so the panel shows exactly what `profile.report` would
 print. A HUD that computed its own numbers a different way would be a second
 source of truth to be wrong.
 
@@ -491,35 +487,11 @@ move *is* a measurement of what shadows cost.
 
 `Gpu.open` with no surface builds a device with no swapchain, renders into an
 image nobody presents, and `Gpu.readScene` copies it back as `0x00RRGGBB`
-pixels through `offscreen.readImage`. This is the path `make bench` takes, and
-it is the only one that works without a display.
+pixels through `offscreen.readImage`. It is the only path that works without a
+display.
 
 The engine still supports drawing a `Canvas` straight onto the read-back pixels,
 which is what a screenshot tool would use.
-
-### The golden image
-
-`render/golden.zig` defines one fixed scene -- a concrete floor, a concrete
-block and a wooden block, from a fixed camera at 96x54 -- and
-`render/testdata/reference.ppm` is the committed frame it renders to. Its test
-captures the scene offscreen and compares.
-
-The comparison is not equality, because shading is floating point and rounds
-differently between vendors. A frame passes when its **mean per-channel
-difference is at most 2.0 of 255** and **at most 2% of its pixels differ by more
-than 24 on any channel**. That admits vendor rounding and rejects a real change:
-a shading or traversal change moves whole surfaces, not a fraction of a percent
-of pixels.
-
-On a machine with no Vulkan driver the test skips itself, so `make engine-test`
-still passes there. There is no image without a device.
-
-`make golden` re-renders and overwrites the reference. Run it only when the
-image is *meant* to change, and say so in the same commit. `make golden
-ARGS="candidate.ppm"` writes elsewhere, for looking before replacing.
-
-One reference image is deliberate. A suite of them is follow-up work, and it
-wants a diff image written on failure before it is worth having.
 
 ## Verifying visually
 

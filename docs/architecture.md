@@ -16,10 +16,9 @@ package does not declare it — a compile error, not a convention to remember.
 all.
 
 ```
-tools/bench.zig ──┐
-                  ├──> game (scenes, entities, Player, Projectile, options, modes)
-                  │       │
-                  └───────┴──> voxel (the engine)
+game (scenes, entities, Player, Projectile, options, modes)
+  │
+  └──> voxel (the engine)
 ```
 
 Layers inside the engine, each depending only downward — the arrangement Godot

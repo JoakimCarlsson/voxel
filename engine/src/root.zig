@@ -31,8 +31,7 @@
 //!   Device, Swapchain       below it: context, presentation, uploads,
 //!   Staging, Pipelines      pipelines, pass recording, device counters,
 //!   passes, Counters        offscreen readback, and the frame that drives them
-//!   offscreen, golden,
-//!   Gpu, Null
+//!   offscreen, Gpu, Null
 //!   platform, window        the platform seam, and the Win32 window
 //!   Headless                the null platform: no window, no input
 //!   runtime                 the frame loop, which calls into a game
@@ -84,7 +83,6 @@ pub const Pipelines = @import("render/Pipelines.zig");
 pub const passes = @import("render/passes.zig");
 pub const Counters = @import("render/Counters.zig");
 pub const offscreen = @import("render/offscreen.zig");
-pub const golden = @import("render/golden.zig");
 pub const Scene = @import("render/Scene.zig");
 pub const Layer = @import("render/Layer.zig");
 pub const DebugDraw = @import("render/DebugDraw.zig");
@@ -135,7 +133,6 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = passes;
     _ = Counters;
     _ = offscreen;
-    _ = golden;
     _ = Scene;
     _ = Layer;
     _ = DebugDraw;
