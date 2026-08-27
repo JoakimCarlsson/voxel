@@ -27,7 +27,7 @@
 //! read-only afterwards and may be read from any number of threads.
 const std = @import("std");
 const config = @import("../core/config.zig");
-const contacts = @import("contacts.zig");
+const Contact = @import("narrowphase/Contact.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
 
@@ -125,14 +125,14 @@ pub const Set = struct {
 ///
 ///   set:    cleared and refilled; capacity is retained
 ///   bodies: every body in the world
-///   list:   this frame's contacts, from `contacts.generate`
+///   list:   this frame's manifold points, from `manifold/reduce.zig`
 ///
 /// Counts `islands` and `island_contacts_max`.
 ///
 /// Errors: `error.OutOfMemory`, only past the sizes given to `Set.reserve`.
 ///
 /// Complexity: O(bodies + contacts), near-linear in the union-find.
-pub fn build(set: *Set, gpa: std.mem.Allocator, bodies: *Body.Map, list: *const contacts.List) !void {
+pub fn build(set: *Set, gpa: std.mem.Allocator, bodies: *Body.Map, list: *const Contact.List) !void {
     const zone = profile.begin(.islands);
     defer zone.end();
 
@@ -229,7 +229,7 @@ const Vec3 = math.Vec3;
 const Fixture = struct {
     pool: Chunk.Pool = .empty,
     bodies: Body.Map = .empty,
-    list: contacts.List = .empty,
+    list: Contact.List = .empty,
     set: Set = .empty,
 
     fn deinit(self: *Fixture, gpa: std.mem.Allocator) void {
@@ -314,8 +314,8 @@ test "the ground and a static body do not merge islands" {
     const b = try f.addBox(gpa, .dynamic, Vec3.init(4, 4, 0));
     try f.touch(gpa, a, floor);
     try f.touch(gpa, b, floor);
-    try f.touch(gpa, a, contacts.ground);
-    try f.touch(gpa, b, contacts.ground);
+    try f.touch(gpa, a, Contact.ground);
+    try f.touch(gpa, b, Contact.ground);
 
     try build(&f.set, gpa, &f.bodies, &f.list);
 
@@ -353,7 +353,7 @@ test "every contact and every dynamic body lands in exactly one island" {
     const c = try f.addBox(gpa, .dynamic, Vec3.init(9, 4, 0));
     try f.touch(gpa, a, b);
     try f.touch(gpa, b, a);
-    try f.touch(gpa, c, contacts.ground);
+    try f.touch(gpa, c, Contact.ground);
 
     try build(&f.set, gpa, &f.bodies, &f.list);
 

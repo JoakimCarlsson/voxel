@@ -16,7 +16,7 @@
 //! knows which platform produced it.
 //!
 //! Shooting raycasts the world, which is legal from `input`; see
-//! `engine/src/physics/query.zig`.
+//! `engine/src/physics/query/`.
 //!
 //! Allocation: none. Thread safety: none.
 const v = @import("voxel");

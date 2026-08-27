@@ -327,7 +327,7 @@ errors. `World.step` still returns an error union because collapse allocates.
 - No exact merge. Rubble merging resamples through the target's lattice and is
   a voxel-scale approximation; a merge that preserved both inputs exactly would
   need a body to hold more than one lattice.
-- No index of anything below a body. `physics/Bvh.zig` indexes body boxes for
+- No index of anything below a body. `physics/broadphase/Bvh.zig` indexes body boxes for
   the broadphase, the queries and the shader; inside a body the traversal is
   still the mip-skipping DDA over the voxel lattice.
 - No incremental refit. The tree is rebuilt whole every frame and again on the

@@ -108,7 +108,7 @@ change.
 | `query_results_dropped_per_query` | non-zero: a multi-hit query is telling its caller less than the world knows, so the slice is too small |
 | `contacts_per_frame` | manifold points entering the solver; solver cost scales with this times substeps |
 | `contact_reduction_ratio` | share of generated contacts that reach the solver; 1 means reduction found no shared planes |
-| `points_per_manifold` | at most `contacts.max_manifold_points`; well below it means most planes carry too few contacts to reduce |
+| `points_per_manifold` | at most `manifold.max_manifold_points`; well below it means most planes carry too few contacts to reduce |
 | `unreduced_fraction` | share of the solve on planes too small to reduce; near 1 means fractured geometry, so the cost to attack is generation |
 | `warm_start_hit_rate` | low on a settled scene: manifold points flickering, bodies will not sleep |
 | `largest_island_fraction` | near 1: one heap of coupled bodies, so threading the solve cannot help |
@@ -117,7 +117,7 @@ change.
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
 
 `manifolds_dropped` and `manifold_points_dropped` carry no ratio either: both
-count what `contacts.reduce` refused for want of `config.budget.manifolds` or
+count what `manifold.reduce` refused for want of `config.budget.manifolds` or
 `config.budget.manifold_points`, and either being non-zero means the solver was
 handed less than the frame found. Raise the budget rather than reading a rate.
 
@@ -131,7 +131,7 @@ not. `entities_dropped` counts entities `Entities.create` refused because
 fewer things than it asked for, so the number to read is the raw count and not a
 rate.
 
-The `query` zone is the CPU spatial queries from `physics/query.zig`. It sits
+The `query` zone is the CPU spatial queries from `physics/query/`. It sits
 outside `simulate`, because a query is illegal inside a step, and it is what the
 `query_*` metrics describe. `grid_rows_scanned` must stay at 0 while queries
 run: a query reads `Body.voxelBounds`, never `Grid.bounds`, and a non-zero value
@@ -203,7 +203,7 @@ measures the transient; a shorter one hides it.
 
 ### Contact reduction
 
-`contacts.reduce` coalesces the per-voxel contacts into per-plane manifolds
+`manifold.reduce` coalesces the per-voxel contacts into per-plane manifolds
 before the solve; `docs/physics.md` describes the algorithm. What it did to the
 numbers, over 180 frames per scene except `pile`, which is measured over its
 first 300 frames so the transient is in the window rather than hidden by its
@@ -263,7 +263,7 @@ In priority order, which the move to Vulkan reordered:
 
 ### The body index
 
-`physics/Bvh.zig` is one BVH over body world boxes, read by the contact
+`physics/broadphase/Bvh.zig` is one BVH over body world boxes, read by the contact
 broadphase, by every CPU query, and -- uploaded flat each frame -- by
 `raymarch.comp` in place of its loop over every body. Measured on an RTX
 4070 Ti, 180 frames per scene, at 480x270:

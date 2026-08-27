@@ -72,14 +72,14 @@ pub const Zone = enum {
     broadphase,
     narrowphase,
     /// Coalescing the per-voxel contacts into manifolds; see
-    /// `physics/contacts.zig`.
+    /// `physics/narrowphase/`.
     reduce,
     islands,
     solve,
     sleep,
     /// Merging sleeping rubble and settling it back to static geometry.
     debris,
-    /// One CPU spatial query, from `physics/query.zig`. Outside `simulate`: a
+    /// One CPU spatial query, from `physics/query/`. Outside `simulate`: a
     /// query is not legal inside a step.
     query,
 
@@ -110,7 +110,7 @@ pub const Counter = enum {
     chunk_lookups,
     aabb_tests,
 
-    // CPU spatial queries. See `physics/query.zig`.
+    // CPU spatial queries. See `physics/query/`.
     /// Queries of any kind.
     queries,
     /// Queries that cast one ray or sweep: `raycast`, `raycastAll`, `sweep`.
@@ -141,7 +141,7 @@ pub const Counter = enum {
     /// full. Non-zero means a scene wanted more entities than the budget holds.
     entities_dropped,
 
-    // Spatial index. See `physics/Bvh.zig`.
+    // Spatial index. See `physics/broadphase/Bvh.zig`.
     /// Trees built, across every consumer.
     bvh_builds,
     /// Nodes summed over every build. Read it through `bvh_nodes_per_build`.
@@ -172,7 +172,7 @@ pub const Counter = enum {
     /// Points of a plane group small enough to keep whole, which reduction
     /// could not shrink.
     contacts_unreduced,
-    /// Plane groups `contacts.reduce` dropped, for the manifold budget or for
+    /// Plane groups `manifold.reduce` dropped, for the manifold budget or for
     /// having had every one of their points dropped. Not an error; see
     /// AGENTS.md invariant 4.
     manifolds_dropped,

@@ -16,7 +16,7 @@
 // indexing a small 3D array is cheaper and branch-free.
 //
 // Which bodies a ray touches comes from a BVH over their world boxes, built and
-// uploaded by Scene.zig from physics/Bvh.zig. `BvhNode` below must match
+// uploaded by Scene.zig from physics/broadphase/Bvh.zig. `BvhNode` below must match
 // `Bvh.Node`, which is 32 bytes with the child index and the leaf count carried
 // in the `w` lanes. `pc.bvh.x` is the node count; zero means no tree was
 // uploaded this frame, and every trace then loops over every body instead.

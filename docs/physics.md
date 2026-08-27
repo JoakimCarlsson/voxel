@@ -4,9 +4,9 @@ How collision and the solver fit together, and the failure modes that are not
 obvious from either file alone.
 
 The algorithm, parameters and per-function contracts are documented in the
-headers of `physics/contacts.zig`, `physics/solver.zig` and
-`physics/query.zig`. This file covers what spans them, and what has already gone
-wrong.
+headers under `physics/`: `broadphase/`, `narrowphase/`, `manifold/`,
+`island.zig`, `solver/` and `query/`. This file covers what spans them, and what
+has already gone wrong.
 
 ## Body kinds
 
@@ -48,7 +48,7 @@ the whole point for a destruction engine.
 
 Each **surface voxel** of a moving body is an oriented box one voxel across,
 tested against the other body's occupancy grid. Its centre is probed against the
-grid; `contacts.voxelExtent` supplies how far the box reaches from that centre
+grid; `probe.voxelExtent` supplies how far the box reaches from that centre
 towards the surface it found, and the separation is the difference.
 
 The extent is the box support function: `half * (|x| + |y| + |z|)` of the
@@ -63,7 +63,7 @@ voxel, through a surface before it generates any contact at all. Bodies come to
 rest visibly buried, and once they sleep nothing ever pushes them out again,
 because contacts are only generated for awake dynamic bodies.
 
-`contacts.probe` returns the signed distance and push direction for one point:
+`probe.probe` returns the signed distance and push direction for one point:
 
 - Point inside a solid voxel: measure to the nearest **exposed** face. Faces
   with more solid behind them are ignored, so a voxel resting on a wall is
@@ -125,7 +125,7 @@ tumbling one 1.39 rad/s after 40 seconds -- perpetual motion, not settling.
 
 ## Speculative contacts
 
-Contacts are generated up to `contacts.speculative_margin` (half a voxel)
+Contacts are generated up to `probe.speculative_margin` (half a voxel)
 *before* touching, with positive separation. The solver only resists motion that
 would close the remaining gap.
 
@@ -145,12 +145,12 @@ directions and produces two sets of contact points. That is acceptable — extra
 between the same pair are physically harmless.
 
 The ground plane at y = 0 is not a body. Contacts against it use
-`contacts.ground` (`Body.Id.none`) as the second body and the solver treats them
+`Contact.ground` (`Body.Id.none`) as the second body and the solver treats them
 as one-sided against infinite mass.
 
 Broadphase asks `World.bvh` for the bodies whose world box overlaps the first
 body's, so pair finding is `O(awake bodies * log bodies)`. The tree is a
-`physics/Bvh.zig` built at the index phase, immediately before this one, and
+`physics/broadphase/Bvh.zig` built at the index phase, immediately before this one, and
 candidates come back in slot order -- so the contact list is the one an all-pairs
 scan in slot order would produce, entry for entry. `broadphase_aabb_tests` and
 `broadphase_candidates` are what it costs; see `docs/profiling.md`.
@@ -159,7 +159,7 @@ scan in slot order would produce, entry for entry. `broadphase_aabb_tests` and
 
 Contact generation is per voxel, so two flat faces resting on each other produce
 one contact per voxel of overlap: a 3x3 face is nine contacts that share one
-plane and say one thing. `contacts.reduce` runs between generation and the solve
+plane and say one thing. `manifold.reduce` runs between generation and the solve
 and coalesces them, per body pair, per contact plane, to at most four points.
 The solver's input changes; its formulation does not.
 
@@ -202,7 +202,7 @@ it, per AGENTS.md invariant 4.
 
 ## Materials at a contact
 
-A contact touches two materials, and `contacts.generate` resolves the pair once,
+A contact touches two materials, and `narrowphase.generate` resolves the pair once,
 at generation time, storing the two coefficients on the contact. The solver never
 looks a material up: the substep loop runs `config.substeps` times plus a relax
 pass, and a lookup there would be paid over and over for an answer that cannot
@@ -232,7 +232,7 @@ be appended, never reordered.
 
 ## Warm starting
 
-`contacts.Cache` keys accumulated impulses on `contacts.PointId`: the two body
+`manifold.Cache` keys accumulated impulses on `Contact.PointId`: the two body
 handles, the face of the *reference* body the contact rests on, and the voxel
 cell of that body's lattice the contact point falls in. The reference body is
 `b`, or the world lattice for a ground contact. Generation computes the identity
@@ -306,7 +306,7 @@ Two details are easy to break and cheap to state:
 
 ## Islands
 
-`physics/islands.zig` partitions each frame's contacts into islands: groups of
+`physics/island.zig` partitions each frame's contacts into islands: groups of
 dynamic bodies coupled by contacts, with no contact crossing between two of
 them. A contact joins its bodies only when both are dynamic, so a static body
 and the ground plane -- neither of which an impulse can move -- never carry a
@@ -334,7 +334,7 @@ does change the order and therefore the numbers. It has not been done.
 
 ## Queries
 
-`physics/query.zig` answers spatial questions on the CPU: `raycast`,
+`physics/query/` answers spatial questions on the CPU: `raycast`,
 `raycastAll`, `sweep`, `overlapAabb`, `overlapSphere`, reached through the
 wrappers on `World`. Contracts, units and complexity are in that module's
 header; what follows is what spans it and the rest of the engine.
@@ -353,7 +353,7 @@ in agreement: a shot the eye can see connect has to connect. Change one and
 change the other.
 
 **The broadphase is the same tree the contacts use.** `Candidates` in
-`physics/query.zig` is the single body-candidate step every query goes through,
+`physics/query/` is the single body-candidate step every query goes through,
 and it walks `World.bvh`. A ray or swept box is tested against each node's box
 before its children are opened, and a volume query against the query region;
 both are conservative against the finer test that follows, so the answer is a
@@ -375,7 +375,7 @@ There is no continuous collision detection for rigid bodies, and this is the
 honest statement of what that means rather than a promise that it does not
 matter.
 
-`contacts.generate` runs once per frame, against the frame-start pose, and
+`narrowphase.generate` runs once per frame, against the frame-start pose, and
 generates contacts up to `speculative_margin` — half a voxel — before touching.
 The solver then substeps eight times against that fixed contact set. So a
 dynamic body tunnels when, in one frame, it crosses an obstacle that was further

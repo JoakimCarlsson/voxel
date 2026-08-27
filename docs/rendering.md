@@ -108,7 +108,7 @@ re-uploads the voxel arrays only when it changes. **A material rewrite that does
 not change occupancy is invisible to that signature**; `Scene.invalidate` exists
 for it. Nothing in the frame loop does it today.
 
-`Scene` also builds a `physics/Bvh.zig` over the world boxes of the bodies it
+`Scene` also builds a `physics/broadphase/Bvh.zig` over the world boxes of the bodies it
 packed, indexed by their position in `bodies`, and `Gpu` uploads its nodes and
 its order array beside the transforms every frame: 32 bytes a node and 4 bytes a
 body, so under 5 kB on the demo scene and under 300 kB even at
@@ -232,7 +232,7 @@ The bias is not optional. The second ray has to start at least one voxel past
 the hit: the DDA tests the cell it is seeded in, so a ray restarted at the hit
 point lands inside the same solid voxel and hits it again.
 
-`physics/query.zig` stops at the transmissive hit too, because it does not read
+`physics/query/` stops at the transmissive hit too, because it does not read
 materials for transparency at all, so shooting at a window breaks the window.
 
 ### Ambient occlusion at two scales
@@ -331,7 +331,7 @@ and `Player.shoot` consumed that. It worked, and it was a dead end: it answered
 only for the camera, only along one ray, only after a frame had been drawn, and
 only on a machine with a GPU.
 
-`physics/query.zig` answers the same question on the CPU, against the world
+`physics/query/` answers the same question on the CPU, against the world
 rather than against last frame's image, so the readback and its buffer, its
 descriptor binding and the shader's `writePick` are gone. What that cost is the
 thing the readback was avoiding: a second traversal implementation, which now

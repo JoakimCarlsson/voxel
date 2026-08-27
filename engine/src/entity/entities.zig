@@ -60,7 +60,7 @@ const handle = @import("../core/handle.zig");
 const math = @import("../core/math.zig");
 const profile = @import("../core/profile.zig");
 const Body = @import("../voxel/Body.zig");
-const World = @import("../World.zig");
+const World = @import("../sim/World.zig");
 
 const Vec3 = math.Vec3;
 
