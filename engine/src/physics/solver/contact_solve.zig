@@ -1,0 +1,332 @@
+//! The contact passes: warm starting, and one sequential-impulse solve.
+//!
+//! `warmStart` applies the load each contact was already carrying, so the solve
+//! that follows computes only the correction. `solve` then visits every contact
+//! once, in the order given, resolving the normal constraint, the two sliding
+//! friction axes and rotation about all three.
+//!
+//! Both are called once per substep, and the order they visit a manifold's
+//! points in is a simulation result; see AGENTS.md invariant 20.
+//!
+//! # Speculative contacts
+//!
+//! A contact that is not yet touching -- positive separation -- is resisted only
+//! as far as the motion would close the remaining gap within this substep.
+//!
+//! # Stale handles
+//!
+//! A contact whose second body was destroyed since generation is skipped; a
+//! stale handle resolves to null rather than to a dangling pointer, per
+//! AGENTS.md invariant 1.
+//!
+//! Units: metres, seconds, kilograms. Impulses are N.s, angular ones kg m^2/s.
+//!
+//! Allocation: none. Errors: none.
+//!
+//! Thread safety: writes the bodies and contacts of one island. No other island
+//! shares them.
+const std = @import("std");
+const config = @import("../../core/config.zig");
+const constraint = @import("constraint.zig");
+const math = @import("../../core/math.zig");
+const profile = @import("../../core/profile.zig");
+const solver = @import("solver.zig");
+const Body = @import("../../voxel/Body.zig");
+const Contact = @import("../narrowphase/Contact.zig");
+
+const Soft = constraint.Soft;
+const Stats = solver.Stats;
+const Vec3 = math.Vec3;
+
+/// Apply the accumulated impulse of every contact in `order` to the body
+/// velocities.
+///
+///   order: contact list indices to visit, in the order to visit them
+///
+/// Reads the accumulated impulses; does not modify them.
+pub fn warmStart(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
+    const slice = list.slice();
+    const a_ids = slice.items(.a);
+    const b_ids = slice.items(.b);
+    const normals = slice.items(.normal);
+    const anchor_as = slice.items(.anchor_a);
+    const anchor_bs = slice.items(.anchor_b);
+    const normal_impulses = slice.items(.normal_impulse);
+    const tangent_impulses = slice.items(.tangent_impulse);
+    const angular_impulses = slice.items(.angular_impulse);
+
+    for (order) |i| {
+        const a = bodies.get(a_ids[i]) orelse continue;
+        const b: ?*Body = if (b_ids[i].isNone()) null else bodies.get(b_ids[i]);
+        if (!b_ids[i].isNone() and b == null) continue;
+
+        const n = normals[i];
+        const arm_a = constraint.surfaceArm(a, a.rot.rotate(anchor_as[i]), n);
+        const basis = constraint.tangentBasis(n);
+
+        const p = n.scale(normal_impulses[i])
+            .add(basis[0].scale(tangent_impulses[i][0]))
+            .add(basis[1].scale(tangent_impulses[i][1]));
+
+        const l = n.scale(angular_impulses[i][0])
+            .add(basis[0].scale(angular_impulses[i][1]))
+            .add(basis[1].scale(angular_impulses[i][2]));
+
+        a.applyImpulse(p, a.pos.add(arm_a));
+        a.applyAngularImpulse(l);
+        if (b) |bb| {
+            const arm_b = constraint.surfaceArm(a, bb.rot.rotate(anchor_bs[i]), n);
+            bb.applyImpulse(p.neg(), bb.pos.add(arm_b));
+            bb.applyAngularImpulse(l.neg());
+        }
+    }
+}
+
+/// Solve every contact of `order` once, in the order given.
+///
+///   order:    contact list indices to visit, in the order to visit them
+///   inv_h:    reciprocal of the substep length, in 1/s
+///   soft:     constraint coefficients; `Soft.rigid` disables compliance
+///   use_bias: apply the positional bias for penetrating contacts
+///   stats:    `max_penetration` is updated in place
+///
+/// Recomputes each separation from the bodies' current transforms, then solves
+/// the normal constraint and the friction axes, each clamped to the contact's
+/// friction times the current normal impulse. Accumulated impulses are clamped
+/// to be non-negative along the normal, so a contact can push but never pull.
+///
+/// Complexity: O(contacts).
+pub fn solve(
+    bodies: *Body.Map,
+    list: *Contact.List,
+    order: []const u32,
+    inv_h: f32,
+    soft: Soft,
+    use_bias: bool,
+    stats: *Stats,
+) void {
+    const slice = list.slice();
+    const a_ids = slice.items(.a);
+    const b_ids = slice.items(.b);
+    const normals = slice.items(.normal);
+    const anchor_as = slice.items(.anchor_a);
+    const anchor_bs = slice.items(.anchor_b);
+    const base_seps = slice.items(.separation);
+    const frictions = slice.items(.friction);
+    const normal_impulses = slice.items(.normal_impulse);
+    const tangent_impulses = slice.items(.tangent_impulse);
+    const angular_impulses = slice.items(.angular_impulse);
+
+    for (order) |i| {
+        const a = bodies.get(a_ids[i]) orelse continue;
+        const b: ?*Body = if (b_ids[i].isNone()) null else bodies.get(b_ids[i]);
+        if (!b_ids[i].isNone() and b == null) continue;
+
+        const n = normals[i];
+        const basis = constraint.tangentBasis(n);
+        const ra = a.rot.rotate(anchor_as[i]);
+        const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
+        const pa = a.pos.add(ra);
+        const pb = if (b) |bb| bb.pos.add(rb) else rb;
+
+        const s = base_seps[i] + pa.sub(pb).dot(n);
+        if (s < -stats.max_penetration) stats.max_penetration = -s;
+
+        const arm_a = constraint.surfaceArm(a, ra, n);
+        const arm_b = if (b == null) rb else constraint.surfaceArm(a, rb, n);
+        const point_a = a.pos.add(arm_a);
+        const point_b = if (b) |bb| bb.pos.add(arm_b) else pb;
+
+        {
+            const va = a.vel.add(a.omega.cross(arm_a));
+            const vb = if (b) |bb| bb.vel.add(bb.omega.cross(arm_b)) else Vec3.zero;
+            const vn = va.sub(vb).dot(n);
+
+            var bias: f32 = 0;
+            var mass_scale: f32 = 1;
+            var impulse_scale: f32 = 0;
+            if (s > 0) {
+                bias = s * inv_h;
+            } else if (use_bias) {
+                bias = @max(soft.bias_rate * s, -constraint.max_bias_velocity);
+                mass_scale = soft.mass_scale;
+                impulse_scale = soft.impulse_scale;
+            }
+
+            const m = constraint.effectiveMass(a, b, arm_a, arm_b, n);
+            const delta = -m * mass_scale * (vn + bias) - impulse_scale * normal_impulses[i];
+            const total = @max(normal_impulses[i] + delta, 0);
+            const applied = total - normal_impulses[i];
+            normal_impulses[i] = total;
+            profile.countFine(.solver_impulses, 1);
+
+            const p = n.scale(applied);
+            a.applyImpulse(p, point_a);
+            if (b) |bb| bb.applyImpulse(p.neg(), point_b);
+        }
+
+        {
+            const limit = frictions[i] * normal_impulses[i];
+            for (basis, 0..) |t, k| {
+                const va = a.vel.add(a.omega.cross(arm_a));
+                const vb = if (b) |bb| bb.vel.add(bb.omega.cross(arm_b)) else Vec3.zero;
+                const vt = va.sub(vb).dot(t);
+
+                const m = constraint.effectiveMass(a, b, arm_a, arm_b, t);
+                const delta = -m * vt;
+                const total = std.math.clamp(tangent_impulses[i][k] + delta, -limit, limit);
+                const applied = total - tangent_impulses[i][k];
+                tangent_impulses[i][k] = total;
+
+                const p = t.scale(applied);
+                a.applyImpulse(p, point_a);
+                if (b) |bb| bb.applyImpulse(p.neg(), point_b);
+            }
+        }
+
+        {
+            const limit = frictions[i] * config.angular_friction_radius * normal_impulses[i];
+            for ([_]Vec3{ n, basis[0], basis[1] }, 0..) |axis, k| {
+                const w = a.omega.sub(if (b) |bb| bb.omega else Vec3.zero);
+
+                const m = constraint.effectiveAngularMass(a, b, axis);
+                const delta = -m * w.dot(axis);
+                const total = std.math.clamp(angular_impulses[i][k] + delta, -limit, limit);
+                const applied = total - angular_impulses[i][k];
+                angular_impulses[i][k] = total;
+
+                const l = axis.scale(applied);
+                a.applyAngularImpulse(l);
+                if (b) |bb| bb.applyAngularImpulse(l.neg());
+            }
+        }
+    }
+}
+
+// -- tests -------------------------------------------------------------------
+
+const testing = std.testing;
+const material = @import("../../voxel/material.zig");
+const edit = @import("../../voxel/edit.zig");
+const Chunk = @import("../../voxel/Chunk.zig");
+
+const IVec3 = math.IVec3;
+
+/// One dynamic voxel body over the ground plane, with one contact against it.
+const Fixture = struct {
+    pool: Chunk.Pool = .empty,
+    bodies: Body.Map = .empty,
+    list: Contact.List = .empty,
+    order: [1]u32 = .{0},
+    id: Body.Id = .none,
+
+    fn init(self: *Fixture, separation: f32) !void {
+        var body = Body.init(&self.pool, .dynamic);
+        _ = try edit.fillBox(testing.allocator, &body, IVec3.zero, IVec3.zero, material.concrete);
+        try body.refresh(testing.allocator);
+        body.pos = Vec3.zero;
+        self.id = try self.bodies.add(testing.allocator, body);
+
+        try self.list.append(testing.allocator, .{
+            .a = self.id,
+            .b = Contact.ground,
+            .id = .{ .a = self.id, .b = Contact.ground, .face = Contact.ground_face, .cell = IVec3.zero },
+            .point = Vec3.zero,
+            .normal = Vec3.init(0, 1, 0),
+            .anchor_a = Vec3.zero,
+            .anchor_b = Vec3.zero,
+            .separation = separation,
+            .friction = 0.6,
+            .restitution = 0,
+            .approach_velocity = -1,
+        });
+    }
+
+    fn deinit(self: *Fixture) void {
+        var it = self.bodies.iterator();
+        while (it.next()) |e| e.ptr.deinit(testing.allocator);
+        self.bodies.deinit(testing.allocator);
+        self.list.deinit(testing.allocator);
+        self.pool.deinit(testing.allocator);
+    }
+
+    fn held(self: *Fixture) *Body {
+        return self.bodies.get(self.id).?;
+    }
+
+    fn solveOnce(self: *Fixture, use_bias: bool, stats: *Stats) void {
+        const h = config.dt / @as(f32, @floatFromInt(config.substeps));
+        const soft = Soft.make(config.contact_hertz, config.contact_damping, h);
+        solve(&self.bodies, &self.list, &self.order, 1.0 / h, soft, use_bias, stats);
+    }
+};
+
+test "a contact pushes an approaching body apart but never pulls it together" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init(-0.01);
+    f.held().vel = Vec3.init(0, -2, 0);
+
+    var stats: Stats = .{};
+    f.solveOnce(true, &stats);
+    try testing.expect(f.held().vel.y > -2);
+    try testing.expect(f.list.slice().items(.normal_impulse)[0] > 0);
+
+    f.held().vel = Vec3.init(0, 5, 0);
+    f.list.slice().items(.normal_impulse)[0] = 0;
+    var away: Stats = .{};
+    f.solveOnce(true, &away);
+    try testing.expectApproxEqAbs(@as(f32, 5), f.held().vel.y, 1e-4);
+}
+
+test "the deepest penetration seen is reported back" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init(-0.05);
+
+    var stats: Stats = .{};
+    f.solveOnce(true, &stats);
+    try testing.expectApproxEqAbs(@as(f32, 0.05), stats.max_penetration, 1e-4);
+}
+
+test "a contact not yet touching resists only what would close the gap" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init(0.02);
+
+    var slow: Stats = .{};
+    f.held().vel = Vec3.init(0, -0.01, 0);
+    f.solveOnce(true, &slow);
+    try testing.expectEqual(@as(f32, 0), f.list.slice().items(.normal_impulse)[0]);
+
+    f.held().vel = Vec3.init(0, -50, 0);
+    var fast: Stats = .{};
+    f.solveOnce(true, &fast);
+    try testing.expect(f.list.slice().items(.normal_impulse)[0] > 0);
+    try testing.expect(f.held().vel.y > -50);
+}
+
+test "warm starting applies the load the contact was already carrying" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init(-0.01);
+
+    f.list.slice().items(.normal_impulse)[0] = 0.5;
+    warmStart(&f.bodies, &f.list, &f.order);
+    try testing.expect(f.held().vel.y > 0);
+    try testing.expectEqual(@as(f32, 0.5), f.list.slice().items(.normal_impulse)[0]);
+}
+
+test "a contact whose body is gone is skipped rather than followed" {
+    var f: Fixture = .{};
+    defer f.deinit();
+    try f.init(-0.01);
+
+    var removed = f.bodies.remove(testing.allocator, f.id).?;
+    removed.deinit(testing.allocator);
+
+    var stats: Stats = .{};
+    warmStart(&f.bodies, &f.list, &f.order);
+    f.solveOnce(true, &stats);
+    try testing.expectEqual(@as(f32, 0), stats.max_penetration);
+}

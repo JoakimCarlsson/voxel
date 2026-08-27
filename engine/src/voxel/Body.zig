@@ -39,7 +39,7 @@
 //!
 //! # Queries
 //!
-//! `layer` is the bit set `physics/query.zig` matches a query's mask against.
+//! `layer` is the bit set `physics/query/` matches a query's mask against.
 //!
 //! Thread safety: none.
 const std = @import("std");
@@ -93,7 +93,7 @@ kind: Kind,
 /// A query matches when `layer & filter.mask` is non-zero, so the default of
 /// bit 0 is hit by the default mask and by any mask that includes bit 0. The
 /// engine never reads it for anything else; the meaning of each bit is the
-/// game's. See `physics/query.zig`.
+/// game's. See `physics/query/`.
 layer: u32 = 1,
 
 /// World position of the centre of mass, in metres.
@@ -441,7 +441,7 @@ pub fn worldAabb(self: *const Body) ?Aabb {
 
 /// The six face-adjacent voxel offsets, ordered -x, +x, -y, +y, -z, +z.
 ///
-/// The order is load-bearing: `mesh/greedy.zig` and `physics/contacts.zig` both
+/// The order is load-bearing: `mesh/greedy.zig` and `physics/narrowphase/` both
 /// index it to identify a face, so entries must not be reordered.
 pub const neighbours = [6]IVec3{
     IVec3.init(-1, 0, 0),

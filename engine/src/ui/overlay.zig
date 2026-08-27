@@ -31,7 +31,7 @@ const canvas_mod = @import("canvas.zig");
 const font = @import("font.zig");
 const ui_mod = @import("ui.zig");
 const view = @import("../render/view.zig");
-const World = @import("../World.zig");
+const World = @import("../sim/World.zig");
 
 pub const FrameHistory = ui_mod.History(120);
 

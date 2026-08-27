@@ -103,7 +103,7 @@ const Layer = @import("render/Layer.zig");
 const NullRenderer = @import("render/Null.zig");
 const renderer_seam = @import("render/renderer.zig");
 const Scene = @import("render/Scene.zig");
-const World = @import("World.zig");
+const World = @import("sim/World.zig");
 
 // -- fixed timestep ----------------------------------------------------------
 

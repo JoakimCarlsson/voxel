@@ -9,7 +9,7 @@
 //! visible is the crater.
 //!
 //! Its path is swept with `World.raycast`, which is legal from the entity
-//! update hook; see `engine/src/physics/query.zig`.
+//! update hook; see `engine/src/physics/query/`.
 //!
 //! Allocation: none. Thread safety: none.
 const v = @import("voxel");

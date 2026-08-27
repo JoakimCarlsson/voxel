@@ -43,7 +43,7 @@
 //! `-Dprofile=true`. See `Counters.zig`.
 //!
 //! Nothing else is read back during a frame; what a ray hits is answered on the
-//! CPU by `physics/query.zig`. `readScene` is an offline capture, not part of
+//! CPU by `physics/query/`. `readScene` is an offline capture, not part of
 //! the loop.
 //!
 //! # Errors

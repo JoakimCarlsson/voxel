@@ -23,7 +23,7 @@ pub const substeps: u32 = 8;
 Right — the same declaration, saying what happens if you change it:
 
 ```zig
-/// Solver substeps per frame. See `physics/solver.zig`.
+/// Solver substeps per frame. See `physics/solver/`.
 ///
 /// Solver cost is linear in this. `contact_hertz` must stay well below
 /// `substeps / (2 * dt)` or the constraint becomes unstable.

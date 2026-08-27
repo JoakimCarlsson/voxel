@@ -50,10 +50,10 @@
 //! read-only and may run on several threads at once over one tree, each with
 //! its own output slice.
 const std = @import("std");
-const config = @import("../core/config.zig");
-const math = @import("../core/math.zig");
-const profile = @import("../core/profile.zig");
-const Body = @import("../voxel/Body.zig");
+const config = @import("../../core/config.zig");
+const math = @import("../../core/math.zig");
+const profile = @import("../../core/profile.zig");
+const Body = @import("../../voxel/Body.zig");
 
 const Aabb = Body.Aabb;
 const Vec3 = math.Vec3;

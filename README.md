@@ -82,7 +82,15 @@ engine/                package "voxel", builds and tests on its own
     core/handle.zig      generational handles and slot map
     core/profile.zig     zones, counters, derived ratios
     voxel/               Chunk, Grid, Body, material, edit, connectivity
-    physics/             contacts (voxel vs voxel), solver (TGS Soft)
+    physics/ray.zig      a ray and a box: the geometry everything above shares
+    physics/shapes.zig   query shapes and volumes, against a body's lattice
+    physics/dda.zig      the mip-skipping lattice walk, the CPU half of the shader
+    physics/broadphase/  the BVH over body boxes, and the pairs it offers
+    physics/narrowphase/ voxel against voxel: this frame's contacts
+    physics/manifold/    coalescing them per plane, and the warm-start cache
+    physics/island.zig   partitioning the manifold points into solvable sets
+    physics/solver/      substepped sequential impulses (TGS Soft)
+    physics/query/       raycast, sweep and overlap
     render/renderer.zig  the renderer seam: what is above the line and below
     render/vk.zig        hand-written Vulkan declarations, loaded at run time
     render/Scene.zig     the world flattened into buffers a shader can walk
@@ -102,7 +110,13 @@ engine/                package "voxel", builds and tests on its own
     platform/window.zig  Win32 window and input
     platform/Headless.zig no window, no input, a fixed surface size
     ui/                  canvas, 5x7 font, immediate-mode widgets, overlay
-    World.zig            bodies, frame phases, collapse, debris
+    sim/World.zig        the body registry and the storage a frame works on
+    sim/step.zig         the eleven phases and the order they run in
+    sim/collapse.zig     relabelling a dirty body and splitting off what falls
+    sim/debris/          support, merging rubble, settling it back to static
+    sim/kinematic.zig    code-driven bodies; sim/sensors.zig  overlap reporting
+    sim/index.zig        keeping the broadphase tree at the current poses
+    sim/queries.zig      the query wrappers World re-exports as methods
     entity/entities.zig  entities: handles, lifetimes, the link to a body
     runtime.zig          the frame loop, which calls into a game
 

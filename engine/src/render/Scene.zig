@@ -19,7 +19,7 @@
 //!
 //! # The tree
 //!
-//! `tree` is a `physics/Bvh.zig` over the world box of each packed body,
+//! `tree` is a `physics/broadphase/Bvh.zig` over the world box of each packed body,
 //! indexed by position in `bodies`, rebuilt by every `update` from the same
 //! extrapolated poses the shader is given.
 //!
@@ -50,10 +50,10 @@ const std = @import("std");
 const config = @import("../core/config.zig");
 const math = @import("../core/math.zig");
 const Body = @import("../voxel/Body.zig");
-const Bvh = @import("../physics/Bvh.zig");
+const Bvh = @import("../physics/broadphase/Bvh.zig");
 const Chunk = @import("../voxel/Chunk.zig");
 const material = @import("../voxel/material.zig");
-const World = @import("../World.zig");
+const World = @import("../sim/World.zig");
 
 const IVec3 = math.IVec3;
 const Vec3 = math.Vec3;

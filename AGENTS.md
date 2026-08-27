@@ -69,7 +69,7 @@ wrong. None of them is recoverable by inspecting the code.
    world position of the centre of mass, not the voxel origin. Never hand-roll
    the transform. See `docs/architecture.md`.
 
-7. **Keep the frame's phases ordered and separate.** `World.step` runs
+7. **Keep the frame's phases ordered and separate.** `sim/step.zig` runs
    kinematic, collapse, refresh, index, contacts, reduce, islands, solve,
    capture, debris, sensors. Interleaving them costs determinism, which is what makes a
    misbehaving collapse debuggable. Kinematic is first so every later phase sees
@@ -87,7 +87,7 @@ wrong. None of them is recoverable by inspecting the code.
    "threading the frame changes no result" test is what holds that. Two rules
    keep it true: a task writes only storage nobody else touches, and the merge
    order comes from the data, never from which task finished first. The solve
-   relies on the same property from `islands`: a contact joins two bodies only
+   relies on the same property from `physics/island.zig`: a contact joins two bodies only
    when both are dynamic, so an impulse can never cross between islands.
 
 9. **A `World` holding a body cannot be copied or moved.** Every body's grid
@@ -117,7 +117,7 @@ wrong. None of them is recoverable by inspecting the code.
     describe the frame *before* the one being built. Code that needs them to
     line up with the current world -- a measurement window closing, a test --
     must call `Gpu.finish` first. Nothing else is read back: "what is under the
-    crosshair" is a CPU question, answered by `physics/query.zig`.
+    crosshair" is a CPU question, answered by `physics/query/`.
 
 14. **The debug UI layer is premultiplied.** `Layer` clears to zero and
     `Canvas.blend` mixes from there, which *is* premultiplied alpha, and
@@ -154,12 +154,12 @@ wrong. None of them is recoverable by inspecting the code.
     wrappers assert `!in_step`; call them from the game's `input` hook, from the
     entity update hook, or anywhere else between steps.
 
-19. **`physics/query.zig` and `raymarch.comp` walk the same lattice, and must
+19. **`physics/dda.zig` and `raymarch.comp` walk the same lattice, and must
     agree.** Both run a mip-skipping DDA over `Chunk.mip`. They are the CPU and
     GPU answers to one question, and a shot the eye can see connect has to
     connect. Change the traversal in one and change it in the other.
 
-20. **The order `contacts.reduce` emits a manifold's points in is a simulation
+20. **The order `manifold.reduce` emits a manifold's points in is a simulation
     result, not a detail.** The solve is sequential impulses, so the order it
     visits one plane's points in changes where a body ends up. `reduce` keeps
     the contact list's order for exactly this reason; emitting the four points
@@ -221,10 +221,13 @@ Deeper background, loaded on demand:
 - Allocators are parameters, never globals. `profile` is the one exception and
   is process-wide instrumentation.
 - `Foo.zig` exposes type `Foo`; `lowercase.zig` is a namespace of functions.
+  A directory named for a stage (`physics/manifold/`, `sim/debris/`) carries a
+  `name.zig` inside it that re-exports the rest and states what the stage is
+  for; that file is the one to read first.
 - Prefer larger cohesive files with their tests at the bottom.
 - Nothing is thread-safe unless its own documentation says so. The exceptions
-  are named in their own headers: `contacts.generateParallel`,
-  `solver.stepThreaded` and the `islands.Set` they read.
+  are named in their own headers: `narrowphase.generateParallel`,
+  `solver.stepThreaded` and the `island.Set` they read.
 - Documentation states contracts, not rationale. No comments inside a function
   body: hoist the note into the enclosing doc comment, or extract the block into
   a named function. See `docs/style.md`.

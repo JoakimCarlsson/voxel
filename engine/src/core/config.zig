@@ -27,7 +27,7 @@ pub const gravity: f32 = -9.81;
 /// same `dt` as a fast one.
 pub const dt: f32 = 1.0 / 60.0;
 
-/// Solver substeps per frame. See `physics/solver.zig`.
+/// Solver substeps per frame. See `physics/solver/`.
 ///
 /// Solver cost is linear in this. `contact_hertz` must stay well below
 /// `substeps / (2 * dt)` or the constraint becomes unstable.
@@ -64,20 +64,20 @@ pub const angular_friction_radius: f32 = voxel_size * 0.05;
 /// Smallest cosine of the angle between two contact normals that still counts
 /// as one contact plane, dimensionless. 0.999 is about 2.6 degrees.
 ///
-/// Read by `contacts.reduce`.
+/// Read by `manifold.reduce`.
 pub const manifold_normal_cos: f32 = 0.999;
 
 /// Largest difference between two contact plane offsets that still counts as
 /// one contact plane, in metres. A quarter of a voxel, 0.025 m at `voxel_size`
 /// 0.1, so two voxel layers of one face never merge.
 ///
-/// Read by `contacts.reduce`.
+/// Read by `manifold.reduce`.
 pub const manifold_plane_tolerance: f32 = voxel_size * 0.25;
 
 /// Separation difference below which two contacts of one plane count as equally
 /// deep, in metres. A hundredth of a voxel, 0.001 m at `voxel_size` 0.1.
 ///
-/// `contacts.reduce` orders contacts within this band by identity rather than
+/// `manifold.reduce` orders contacts within this band by identity rather than
 /// by depth. See `docs/physics.md`.
 pub const manifold_depth_tolerance: f32 = voxel_size * 0.01;
 
@@ -111,17 +111,17 @@ pub const budget = struct {
     /// a fragment beyond this and increments `fragments_dropped`.
     pub const fragments: usize = 1024;
 
-    /// Maximum contacts per frame. `contacts.generate` discards the excess and
+    /// Maximum contacts per frame. `narrowphase.generate` discards the excess and
     /// increments `dropped`.
     pub const contacts: usize = 65536;
 
     /// Maximum contact manifolds one frame's reduction may produce.
-    /// `contacts.reduce` discards a plane group past this and increments
+    /// `manifold.reduce` discards a plane group past this and increments
     /// `manifolds_dropped`.
     pub const manifolds: usize = 8192;
 
     /// Maximum manifold points one frame's reduction may keep, which is what
-    /// the solver is given. `contacts.reduce` discards a point past this and
+    /// the solver is given. `manifold.reduce` discards a point past this and
     /// increments `points_dropped`.
     pub const manifold_points: usize = manifolds * 2;
 
@@ -136,7 +136,7 @@ pub const budget = struct {
     /// Maximum nodes one BVH over body boxes may hold, which is the `2 * n - 1`
     /// a tree over `bodies` items can need. A build that fills it stops
     /// splitting and emits oversized leaves, counted in `bvh_overflows`; see
-    /// `physics/Bvh.zig`.
+    /// `physics/broadphase/Bvh.zig`.
     pub const bvh_nodes: usize = 2 * bodies;
 
     /// Chunks preallocated in the shared pool. The pool still grows on demand;
