@@ -37,12 +37,6 @@ pub const shot_radius: f32 = 0.3;
 /// Longest shot that connects, in metres. Past this the trigger does nothing.
 pub const shot_range: f32 = 100.0;
 
-/// Colour of the debug arrow along the last shot, `0x00RRGGBB`.
-pub const shot_ray_color: v.canvas.Color = 0xffd040;
-
-/// Colour of the debug sphere around the last crater, `0x00RRGGBB`.
-pub const shot_crater_color: v.canvas.Color = 0xff4040;
-
 /// Where a launched grenade starts and which way it goes.
 pub const Launch = struct {
     /// World position in metres.
@@ -56,10 +50,6 @@ cooldown: f32 = 0,
 
 /// Time left before the next grenade may be launched, in seconds.
 launch_cooldown: f32 = 0,
-
-/// Where the most recent shot carved, in world metres, or null before the
-/// first. Kept only so `drawDebug` has something to draw.
-last_shot: ?Vec3 = null,
 
 /// The launch `input` recorded, consumed and cleared by the next `update`. Null
 /// when the launch key was not held.
@@ -78,17 +68,6 @@ pub fn input(
     look(cam, frame);
     self.shoot(world, cam, frame);
     self.aim(cam, frame);
-}
-
-/// Draw what the last shot did: a sphere at the crater it carved, and an arrow
-/// from the eye to it.
-///
-/// Submitted every frame while a shot is remembered; see
-/// `engine/src/render/DebugDraw.zig` for what the store does with it.
-pub fn drawDebug(self: *const Player, cam: v.view.Camera, debug: *v.DebugDraw) void {
-    const shot = self.last_shot orelse return;
-    debug.arrow(cam.pos, shot, shot_ray_color);
-    debug.sphere(shot, shot_radius, shot_crater_color);
 }
 
 /// Spend the launch cooldown and create the grenade `input` asked for.
@@ -170,10 +149,7 @@ fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.F
     ) orelse return;
 
     const center = hit.point.add(b.forward.scale(0.12));
-    if (world.carveSphere(center, shot_radius) > 0) {
-        self.cooldown = shoot_interval;
-        self.last_shot = center;
-    }
+    if (world.carveSphere(center, shot_radius) > 0) self.cooldown = shoot_interval;
 }
 
 /// Record a grenade launch along the camera's forward axis while `G` is held,

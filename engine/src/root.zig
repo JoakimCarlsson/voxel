@@ -27,7 +27,6 @@
 //!   query                   CPU raycast, sweep and overlap queries
 //!   renderer                the renderer seam: what is above it and below it
 //!   view, Scene, Layer      above the seam: cameras, packing, the UI surface
-//!   DebugDraw               above the seam: world-space debug geometry
 //!   Device, Swapchain       below it: context, presentation, uploads,
 //!   Staging, Pipelines      pipelines, pass recording, device counters,
 //!   passes, Counters        offscreen readback, and the frame that drives them
@@ -85,7 +84,6 @@ pub const Counters = @import("render/Counters.zig");
 pub const offscreen = @import("render/offscreen.zig");
 pub const Scene = @import("render/Scene.zig");
 pub const Layer = @import("render/Layer.zig");
-pub const DebugDraw = @import("render/DebugDraw.zig");
 pub const Gpu = @import("render/Gpu.zig");
 pub const NullRenderer = @import("render/Null.zig");
 pub const platform = @import("platform/platform.zig");
@@ -135,7 +133,6 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = offscreen;
     _ = Scene;
     _ = Layer;
-    _ = DebugDraw;
     _ = Gpu;
     _ = NullRenderer;
     _ = platform;

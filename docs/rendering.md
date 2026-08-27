@@ -38,14 +38,14 @@ the proof the seams are real rather than decorative.
 | `Scene` -- the world flattened for a shader | `Device` -- loader, instance, surface, logical device, memory, barriers |
 | `view` -- cameras, settings, and the `View` that pairs them | `Swapchain` -- presentation and the blit onto the acquired image |
 | `Layer` -- the client-resolution UI surface | `Staging` -- the host-visible arena uploads are copied from |
-| `DebugDraw` -- world-space debug geometry | `Pipelines` -- descriptor layouts, sets, the two compute pipelines |
+| | `Pipelines` -- descriptor layouts, sets, the two compute pipelines |
 | | `passes` -- recording the raymarch and composite dispatches |
 | | `Counters` -- the device counters and timestamps that travel back |
 | | `offscreen` -- device image to CPU pixels, and image comparison |
 | | `Gpu` -- the frame: uploads, images, submission, presentation |
 
 Dependencies point downwards only. `Gpu` is the one module that knows about all
-of them; nothing below it imports `Scene`, `World` or `DebugDraw`. The surface
+of them; nothing below it imports `Scene` or `World`. The surface
 sits on `Device` rather than `Swapchain` because picking a physical device
 depends on which surface it must present to.
 
@@ -352,7 +352,6 @@ Five layers, each usable on its own:
 | `ui/ui.zig` | immediate-mode widgets |
 | `ui/overlay.zig` | the profiler panel |
 | `render/Layer.zig` | the client-resolution surface all of it is drawn onto |
-| `render/DebugDraw.zig` | world-space lines, boxes, spheres and arrows |
 
 ### The UI is still drawn on the CPU
 
@@ -437,34 +436,6 @@ That could oscillate, and does not, because of one detail in `Panel.heightAt`:
 it extrapolates linearly from the measured height, while row gaps and padding do
 *not* scale. The estimate is therefore too high above the measured scale, so a
 scale it claims will fit always does.
-
-### Debug drawing
-
-`DebugDraw` is immediate mode: `line`, `aabb`, `sphere` and `arrow` take world
-metres and a `0x00RRGGBB` colour, the store is cleared at the top of every
-frame, and a primitive that should stay visible is submitted again next frame.
-Every shape expands to line segments as it is submitted, so a sphere costs
-`sphere_segments * 3` of the budget.
-
-It draws **onto the `Layer`, not into the scene**: the segments are projected on
-the CPU and drawn with `Canvas.line`, which the compositor then blends over the
-upscaled scene. So debug geometry is **not depth tested** -- a line behind a
-wall is drawn over it. Depth testing would need the scene's depth, which only
-the device has, and a debug line you cannot see is worse than one drawn in
-front.
-
-`config.budget.debug_lines` segments are allocated once. A submission past that
-is dropped and counted in `debug_lines_dropped`, because a full budget is not an
-error; see `docs/profiling.md`.
-
-`-Ddebug_draw=false` sets the capacity to zero, so `init` allocates nothing and
-every submission returns on a comptime constant rather than a runtime branch.
-A build that measures a frame with no debug geometry in it at all asks for that
-flag.
-
-In `make run` the demo submits the room's world box and, once a shot has landed,
-an arrow along it and a sphere around its crater. That is the visual check: the
-box should hug the house and the arrow should end where the hole is.
 
 ### The overlay reads the profiler
 

@@ -1,8 +1,7 @@
 //! The frame loop.
 //!
 //! `run` owns the platform, the renderer, the fixed timestep, the profiling
-//! window, the debug overlay and the debug-draw store, and calls a game type
-//! for the rest.
+//! window and the debug overlay, and calls a game type for the rest.
 //!
 //! Portable: the platform and the renderer are comptime parameters, so this
 //! module builds on every target. `native` is the Win32 window and the Vulkan
@@ -47,10 +46,6 @@
 //!         bookkeeping a step forces: a body destroyed by collapse or absorbed
 //!         by debris, and the entities that were pointing at it.
 //!
-//!     drawDebug(*Game, *World, *DebugDraw) void
-//!         Called once per frame on an empty store. Submissions are drawn over
-//!         the scene and dropped; see `render/DebugDraw.zig`.
-//!
 //!     drawUi(*Game, *canvas.Canvas) void
 //!         Called once per frame at window resolution, before the overlay. The
 //!         canvas is premultiplied; see `Layer`.
@@ -63,7 +58,7 @@
 //!   2. simulate     zero or more times: `update`, `World.step`, `postStep`,
 //!                   see the timestep below
 //!   3. scene        pack the world for the device
-//!   4. ui           `drawUi`, the overlay, then `drawDebug` projected over both
+//!   4. ui           `drawUi`, then the overlay
 //!   5. draw         raymarch every submitted view and composite the last
 //!
 //! A paused frame runs no step, so neither `update` nor `postStep` runs on one.
@@ -82,8 +77,8 @@
 //! The scene is drawn `accumulator` seconds ahead of the last step, via
 //! `Scene.render_lag`, so a frame that ran no step still shows motion.
 //!
-//! Allocation: `World.init`, `Scene`, `Layer` and `DebugDraw` allocate; the loop
-//! body does not, except through the game's own hooks.
+//! Allocation: `World.init`, `Scene` and `Layer` allocate; the loop body does
+//! not, except through the game's own hooks.
 //!
 //! # Over 400 lines
 //!
@@ -103,7 +98,6 @@ const platform = @import("platform/platform.zig");
 const Headless = @import("platform/Headless.zig");
 const window_mod = @import("platform/window.zig");
 const view = @import("render/view.zig");
-const DebugDraw = @import("render/DebugDraw.zig");
 const Gpu = @import("render/Gpu.zig");
 const Layer = @import("render/Layer.zig");
 const NullRenderer = @import("render/Null.zig");
@@ -236,9 +230,6 @@ pub fn run(
     var layer = Layer.init(gpa);
     defer layer.deinit();
 
-    var debug = try DebugDraw.init(gpa);
-    defer debug.deinit();
-
     var render_scale: u32 = cfg.render_scale;
     var settings: view.Settings = .default;
 
@@ -330,9 +321,6 @@ pub fn run(
         var views: [max_views]view.View = undefined;
         const submitted = collectViews(Game, game, &views, settings, render_w, render_h);
 
-        debug.clear();
-        game.drawDebug(&world, &debug);
-
         try layer.resize(client.w, client.h);
         layer.clear();
         var target = layer.canvasFor();
@@ -350,12 +338,6 @@ pub fn run(
             });
             ui.endFrame();
         }
-        debug.render(&target, .{
-            .camera = submitted[submitted.len - 1].camera,
-            .settings = settings,
-            .width = client.w,
-            .height = client.h,
-        });
 
         _ = renderer.draw(&scene, submitted, &layer) catch |err| {
             return reportRendererError(Renderer, err);
@@ -447,15 +429,14 @@ fn log(comptime fmt: []const u8, args: anytype) void {
 
 const testing = std.testing;
 
-/// A game that counts its hooks and submits one of every debug primitive, so a
-/// headless run can assert the whole frame ran and not merely that it returned.
+/// A game that counts its hooks, so a headless run can assert the whole frame
+/// ran and not merely that it returned.
 const CountingGame = struct {
     setups: u32 = 0,
     inputs: u32 = 0,
     updates: u32 = 0,
     post_steps: u32 = 0,
     ui_draws: u32 = 0,
-    debug_lines: usize = 0,
     /// Two cameras, so a run exercises submitting more than one.
     eyes: [2]view.Camera = .{
         .{ .pos = .init(0, 2, 6) },
@@ -488,15 +469,6 @@ const CountingGame = struct {
         self.post_steps += 1;
     }
 
-    pub fn drawDebug(self: *CountingGame, world: *World, debug: *DebugDraw) void {
-        _ = world;
-        debug.aabb(.init(0, 0, 0), .init(1, 1, 1), 0xff0000);
-        debug.sphere(.init(2, 0, 0), 0.5, 0x00ff00);
-        debug.arrow(.init(0, 0, 0), .init(0, 0, -3), 0x0000ff);
-        debug.line(.init(-1, 0, 0), .init(1, 0, 0), 0xffffff);
-        self.debug_lines = debug.count;
-    }
-
     pub fn drawUi(self: *CountingGame, target: *canvas_mod.Canvas) void {
         target.fill(.init(0, 0, 4, 4), 0xffffff);
         self.ui_draws += 1;
@@ -520,7 +492,7 @@ test "the frame loop runs headless, with no window and no Vulkan driver" {
     try testing.expect(game.ui_draws == game.inputs);
 }
 
-test "a headless run steps the world and draws every submitted view" {
+test "a headless run pairs every update hook with a post-step hook" {
     const gpa = testing.allocator;
     var threaded: std.Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
@@ -529,7 +501,6 @@ test "a headless run steps the world and draws every submitted view" {
     try run(.headless, CountingGame, &game, gpa, threaded.io(), .{});
 
     try testing.expectEqual(game.updates, game.post_steps);
-    try testing.expectEqual(@as(usize, if (DebugDraw.enabled) 12 + 24 * 3 + 5 + 1 else 0), game.debug_lines);
 }
 
 test "a game with no camera is still given one to render from" {

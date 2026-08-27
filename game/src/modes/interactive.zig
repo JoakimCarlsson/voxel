@@ -67,18 +67,6 @@ const Demo = struct {
         self.store.postStep(self.gpa, world);
     }
 
-    /// The room's world box, and the ray and crater of the last shot.
-    pub fn drawDebug(self: *Demo, world: *v.World, debug: *v.DebugDraw) void {
-        if (world.get(self.room)) |body| {
-            if (body.worldAabb()) |box| debug.aabb(box.min, box.max, room_box_color);
-        }
-        const e = self.store.get(self.player) orelse return;
-        switch (e.payload) {
-            .player => |*p| p.drawDebug(self.eyes[0], debug),
-            else => {},
-        }
-    }
-
     pub fn drawUi(_: *Demo, target: *v.canvas.Canvas) void {
         Player.drawCrosshair(target);
     }
@@ -94,9 +82,6 @@ const Demo = struct {
         self.active_eye = (self.active_eye + 1) % self.eyes.len;
     }
 };
-
-/// Colour of the room's debug box, `0x00RRGGBB`.
-const room_box_color: v.canvas.Color = 0x40c0ff;
 
 /// Open a window and run until it is closed or `Esc` is pressed.
 ///

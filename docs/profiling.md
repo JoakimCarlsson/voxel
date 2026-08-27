@@ -121,14 +121,6 @@ count what `contacts.reduce` refused for want of `config.budget.manifolds` or
 `config.budget.manifold_points`, and either being non-zero means the solver was
 handed less than the frame found. Raise the budget rather than reading a rate.
 
-`debug_lines_dropped` carries no ratio either. It counts the line segments
-`render/DebugDraw.zig` refused because `config.budget.debug_lines` was full,
-summed over the window, so a non-zero value means the frame drew less debug
-geometry than it was asked for. It is always zero under `-Ddebug_draw=false`,
-which has no debug store at all; the number is for a `make run` session that
-submits more than the budget holds. Raise the budget rather than reading a
-rate.
-
 Three counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
 the debris phase returned to static geometry, `bodies_merged` counts bodies it
 absorbed into a neighbour and destroyed; both are cumulative over the window.

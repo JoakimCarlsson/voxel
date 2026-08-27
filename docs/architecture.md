@@ -43,7 +43,7 @@ nothing for the choice. See `platform/platform.zig` and `render/renderer.zig`;
 ### Who owns the loop
 
 The engine. `runtime.run` opens the platform and the renderer, owns the fixed
-timestep and the profiling window, draws the overlay, and calls seven methods on
+timestep and the profiling window, draws the overlay, and calls six methods on
 the game type it was handed:
 
 ```
@@ -52,7 +52,6 @@ input(*Game, *World, Frame) !void           once per frame, before stepping
 cameras(*Game) []const view.Camera          once per frame, after input
 update(*Game, *World, f32) !void            once per fixed step, before it
 postStep(*Game, *World) !void               once per fixed step, after it
-drawDebug(*Game, *World, *DebugDraw) void   once per frame, world space
 drawUi(*Game, *canvas.Canvas) void          once per frame, window resolution
 ```
 

@@ -135,7 +135,7 @@ wrong. None of them is recoverable by inspecting the code.
     in a scene.
 
 16. **The engine owns the frame loop.** `runtime.run` drives the timestep and
-    calls the game's `setup`, `input`, `cameras`, `drawDebug` and `drawUi`. A
+    calls the game's `setup`, `input`, `cameras` and `drawUi`. A
     game must not run its own accumulator: the solver is stable only at
     `config.dt`, and the catch-up policy in `runtime.zig` is what keeps that
     true at any frame rate.
@@ -190,18 +190,11 @@ wrong. None of them is recoverable by inspecting the code.
     nothing catches it but this line. See `platform/platform.zig` and
     `render/renderer.zig` for the interfaces and `docs/rendering.md` for why.
 
-24. **Nothing below the renderer seam may import `Scene`, `World` or
-    `DebugDraw`.** `Device`, `Swapchain`, `Staging`, `Pipelines`, `passes`,
-    `Counters` and `offscreen` take what they need as parameters; `Gpu` is the
-    only module that knows both sides. An upward import compiles and makes the
-    next backend impossible.
-
-25. **Debug geometry is not depth tested, and `-Ddebug_draw=false` must leave
-    nothing behind.** `DebugDraw` projects on the CPU onto the UI `Layer`, so a
-    line behind a wall draws over it. Compiled out, the capacity is zero and
-    every submission returns on a comptime constant; a runtime `if (enabled)`
-    guard instead would keep the arguments alive and cost frame time in a build
-    that asked for none.
+24. **Nothing below the renderer seam may import `Scene` or `World`.**
+    `Device`, `Swapchain`, `Staging`, `Pipelines`, `passes`, `Counters` and
+    `offscreen` take what they need as parameters; `Gpu` is the only module that
+    knows both sides. An upward import compiles and makes the next backend
+    impossible.
 
 ## Finding your way around
 
@@ -218,7 +211,7 @@ Deeper background, loaded on demand:
 | `docs/architecture.md` | data model, coordinate spaces, the frame, collapse |
 | `docs/entities.md` | the entity layer, its link to bodies, the collapse policy |
 | `docs/physics.md` | body kinds, collision model, contact generation, solver, queries |
-| `docs/rendering.md` | the platform and renderer seams, Vulkan renderer, scene packing, resolutions, debug UI, debug draw |
+| `docs/rendering.md` | the platform and renderer seams, Vulkan renderer, scene packing, resolutions, debug UI |
 | `docs/profiling.md` | how to diagnose performance, metric contract |
 | `docs/style.md` | code and documentation conventions |
 

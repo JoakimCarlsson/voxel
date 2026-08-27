@@ -7,7 +7,6 @@
 //!   Scene       the world flattened into the arrays a shader indexes
 //!   view        cameras, render settings, and the `View` that pairs them
 //!   Layer       the client-resolution debug UI surface, premultiplied
-//!   DebugDraw   world-space debug geometry, projected onto a `Layer`
 //!
 //! All plain data: none of it allocates a device resource or names a Vulkan
 //! type.
@@ -24,7 +23,7 @@
 //!   Gpu         the frame: uploads, images, submission, presentation
 //!
 //! Dependencies point downwards only. `Gpu` is the one module that knows about
-//! all of them, and nothing below it imports `Scene`, `World` or `DebugDraw`.
+//! all of them, and nothing below it imports `Scene` or `World`.
 //!
 //! # The interface
 //!
@@ -79,7 +78,6 @@ const std = @import("std");
 
 pub const Scene = @import("Scene.zig");
 pub const Layer = @import("Layer.zig");
-pub const DebugDraw = @import("DebugDraw.zig");
 pub const view = @import("view.zig");
 
 pub const Gpu = @import("Gpu.zig");

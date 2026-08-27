@@ -139,12 +139,6 @@ pub const budget = struct {
     /// `physics/Bvh.zig`.
     pub const bvh_nodes: usize = 2 * bodies;
 
-    /// Maximum debug line segments one frame may submit. A submission past
-    /// this is dropped and counted in `debug_lines_dropped`; see
-    /// `render/DebugDraw.zig`. Zero when debug drawing is compiled out, which
-    /// is a build option rather than a constant here.
-    pub const debug_lines: usize = 16384;
-
     /// Chunks preallocated in the shared pool. The pool still grows on demand;
     /// this only avoids the first allocations.
     pub const chunks: usize = 4096;

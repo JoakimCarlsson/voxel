@@ -96,7 +96,6 @@ engine/                package "voxel", builds and tests on its own
     render/Gpu.zig       the frame: uploads, images, submission, presentation
     render/Null.zig      the null renderer: accepts submissions, discards them
     render/Layer.zig     premultiplied UI layer the compositor blends
-    render/DebugDraw.zig world-space lines, boxes, spheres and arrows
     render/view.zig      cameras, render settings, and the view pairing them
     render/shaders/      raymarch.comp (two-level DDA), composite.comp
     platform/platform.zig the platform seam: window and input interface
@@ -117,8 +116,8 @@ game/src/              module "game"
   main.zig             entry point
 ```
 
-The engine owns the frame loop. A game supplies seven methods -- `setup`,
-`input`, `cameras`, `update`, `postStep`, `drawDebug`, `drawUi` -- and
+The engine owns the frame loop. A game supplies six methods -- `setup`,
+`input`, `cameras`, `update`, `postStep`, `drawUi` -- and
 `runtime.run` supplies the platform, the renderer, the timestep and the overlay.
 
 Both of those are seams rather than fixed choices. `runtime.run` takes a
