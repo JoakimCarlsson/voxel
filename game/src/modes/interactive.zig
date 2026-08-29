@@ -14,7 +14,8 @@
 //! Windows only in practice. On a target with no window `runtime.native` is the
 //! headless backend, which opens none.
 const std = @import("std");
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const entities = @import("../entities.zig");
 const options = @import("../options.zig");
@@ -46,7 +47,7 @@ const Demo = struct {
         self.player = self.store.create(.{ .player = .{} }) orelse return error.EntityBudgetFull;
     }
 
-    pub fn input(self: *Demo, world: *v.World, frame: v.runtime.Frame) !void {
+    pub fn input(self: *Demo, world: *v.World, frame: runtime.Frame) !void {
         self.switchEye(frame);
         const e = self.store.get(self.player) orelse return;
         switch (e.payload) {
@@ -72,7 +73,7 @@ const Demo = struct {
     }
 
     /// Advance to the next owned camera on the press edge of `C`.
-    fn switchEye(self: *Demo, frame: v.runtime.Frame) void {
+    fn switchEye(self: *Demo, frame: runtime.Frame) void {
         if (!frame.input.isDown(.c)) {
             self.switch_edge = false;
             return;
@@ -100,7 +101,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
     defer store.deinit(gpa);
 
     var demo: Demo = .{ .gpa = gpa, .store = &store };
-    try v.runtime.run(.native, Demo, &demo, gpa, io, .{
+    try runtime.run(.native, Demo, &demo, gpa, io, .{
         .title = "voxel-destruction",
         .render_scale = opts.render_scale,
         .ui_scale = opts.ui_scale,

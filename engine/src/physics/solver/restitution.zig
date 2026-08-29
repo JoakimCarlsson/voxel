@@ -16,11 +16,11 @@
 //!
 //! Thread safety: writes the bodies and contacts of one island.
 const std = @import("std");
-const config = @import("../../core/config.zig");
-const constraint = @import("constraint.zig");
-const math = @import("../../core/math.zig");
-const Body = @import("../../voxel/Body.zig");
-const Contact = @import("../narrowphase/Contact.zig");
+const config = @import("core").constants;
+const constraint = @import("../constraints/contact_constraint.zig");
+const math = @import("core").math;
+const Body = @import("../body/rigid_body.zig");
+const Contact = @import("../collision/narrowphase/contact.zig");
 
 const Vec3 = math.Vec3;
 
@@ -76,9 +76,8 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
 // -- tests -------------------------------------------------------------------
 
 const testing = std.testing;
-const material = @import("../../voxel/material.zig");
-const edit = @import("../../voxel/edit.zig");
-const Chunk = @import("../../voxel/Chunk.zig");
+const material = @import("voxel").material;
+const Chunk = @import("voxel").Chunk;
 
 const IVec3 = math.IVec3;
 
@@ -92,7 +91,7 @@ const Fixture = struct {
 
     fn init(self: *Fixture, restitution: f32, approach: f32) !void {
         var body = Body.init(&self.pool, .dynamic);
-        _ = try edit.fillBox(testing.allocator, &body, IVec3.zero, IVec3.zero, material.concrete);
+        _ = try body.fillBox(testing.allocator, IVec3.zero, IVec3.zero, material.concrete);
         try body.refresh(testing.allocator);
         body.pos = Vec3.zero;
         self.id = try self.bodies.add(testing.allocator, body);

@@ -26,7 +26,7 @@
 //! Thread safety: none. Read a window only after the workers have flushed.
 const std = @import("std");
 
-const profile = @import("../profile.zig");
+const profile = @import("profile.zig");
 const Accumulators = profile.Accumulators;
 const Counter = profile.Counter;
 const Zone = profile.Zone;

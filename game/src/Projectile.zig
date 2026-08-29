@@ -12,7 +12,8 @@
 //! update hook; see `engine/src/physics/query/`.
 //!
 //! Allocation: none. Thread safety: none.
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const Vec3 = v.math.Vec3;
 
@@ -86,7 +87,7 @@ const testing = std.testing;
 fn slabWorld(world: *v.World) !v.Body.Id {
     const id = try world.addBody(.static);
     const body = world.get(id).?;
-    _ = try v.edit.fillBox(world.gpa, body, v.math.IVec3.init(0, 0, 0), v.math.IVec3.init(9, 9, 9), v.material.concrete);
+    _ = try body.fillBox(world.gpa, v.math.IVec3.init(0, 0, 0), v.math.IVec3.init(9, 9, 9), v.material.concrete);
     try body.refresh(world.gpa);
     return id;
 }

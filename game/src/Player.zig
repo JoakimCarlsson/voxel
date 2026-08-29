@@ -19,7 +19,8 @@
 //! `engine/src/physics/query/`.
 //!
 //! Allocation: none. Thread safety: none.
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const entities = @import("entities.zig");
 const Projectile = @import("Projectile.zig");
@@ -62,7 +63,7 @@ pub fn input(
     self: *Player,
     world: *v.World,
     cam: *v.view.Camera,
-    frame: v.runtime.Frame,
+    frame: runtime.Frame,
 ) !void {
     move(cam, frame);
     look(cam, frame);
@@ -93,7 +94,7 @@ pub fn update(self: *Player, store: *entities.Store, dt: f32) void {
 /// Apply this frame's movement keys to `cam`.
 ///
 /// 3.0 m/s, or 8.4 while shift is held, scaled by `frame.dt`.
-fn move(cam: *v.view.Camera, frame: v.runtime.Frame) void {
+fn move(cam: *v.view.Camera, frame: runtime.Frame) void {
     const in = frame.input;
     const units_per_sec: f32 = if (in.isDown(.shift)) 8.4 else 3.0;
     const speed: f32 = units_per_sec * frame.dt;
@@ -112,7 +113,7 @@ fn move(cam: *v.view.Camera, frame: v.runtime.Frame) void {
 /// Apply this frame's look input to `cam`: the arrow keys at 1.8 rad/s, plus
 /// the mouse while the left button is held and the overlay does not own the
 /// pointer.
-fn look(cam: *v.view.Camera, frame: v.runtime.Frame) void {
+fn look(cam: *v.view.Camera, frame: runtime.Frame) void {
     const in = frame.input;
     const look_speed: f32 = 1.8 * frame.dt;
     var dyaw: f32 = 0;
@@ -137,7 +138,7 @@ fn look(cam: *v.view.Camera, frame: v.runtime.Frame) void {
 /// it, so the next `World.step` relabels it, and starts a `shoot_interval`
 /// cooldown. A ray that hits nothing, or a carve that removes nothing, does
 /// neither.
-fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.Frame) void {
+fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: runtime.Frame) void {
     if (self.cooldown > 0) self.cooldown = @max(0, self.cooldown - frame.dt);
     if (self.cooldown != 0) return;
     if (!frame.input.isDown(.f) and !frame.input.isDown(.rmb)) return;
@@ -154,7 +155,7 @@ fn shoot(self: *Player, world: *v.World, cam: *v.view.Camera, frame: v.runtime.F
 
 /// Record a grenade launch along the camera's forward axis while `G` is held,
 /// starting 0.4 m ahead of the eye.
-fn aim(self: *Player, cam: *v.view.Camera, frame: v.runtime.Frame) void {
+fn aim(self: *Player, cam: *v.view.Camera, frame: runtime.Frame) void {
     if (!frame.input.isDown(.g)) return;
     const b = cam.basis();
     self.launch = .{ .origin = cam.pos.add(b.forward.scale(0.4)), .dir = b.forward };

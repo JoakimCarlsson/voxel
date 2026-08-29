@@ -44,94 +44,33 @@
 //!   Headless.zig  no window, no input, a fixed surface size. Every target.
 //!
 //! Thread safety: none. A backend is used from the thread that created it.
-const std = @import("std");
+const builtin = @import("builtin");
 
-/// What to open. Everything here is a property of the window itself.
-pub const Config = struct {
-    title: [:0]const u8 = "voxel",
-    /// Initial outer size in pixels.
-    width: u32 = 1280,
-    height: u32 = 720,
-};
+const window = @import("window.zig");
+const input = @import("input.zig");
 
-/// Client area size in pixels.
-pub const Size = struct { w: u32, h: u32 };
+pub const Config = window.Config;
+pub const Size = window.Size;
+pub const Handles = window.Handles;
 
-/// A point in the pointer space `poll` was given.
-pub const Point = struct { x: i32, y: i32 };
+pub const Key = input.Key;
+pub const Input = input.Input;
+pub const Point = input.Point;
+pub const Delta = input.Delta;
 
-/// Pointer movement since the previous `poll`, in screen pixels.
-pub const Delta = struct { dx: f32 = 0, dy: f32 = 0 };
+/// The null platform: no window, no input, a fixed surface size. Every target.
+pub const Headless = @import("backends/headless.zig");
 
-/// Native handles a renderer creates a presentation surface from.
-///
-/// Win32 only: a backend on another windowing system cannot fill these.
-pub const Handles = struct {
-    hinstance: *anyopaque,
-    hwnd: *anyopaque,
-};
+/// The Win32 window. `void` elsewhere, so the engine still builds on other
+/// targets; `Headless` is the platform that does exist everywhere.
+pub const Window = if (builtin.os.tag == .windows)
+    @import("backends/windows.zig")
+else
+    void;
 
-/// Every key and button the engine can be asked about.
-///
-/// A closed set. Each backend maps every member to its own scancode, so adding
-/// one here without adding its code to each backend fails to compile.
-pub const Key = enum {
-    escape,
-    space,
-    left,
-    up,
-    right,
-    down,
-    shift,
-    control,
-    lmb,
-    rmb,
-    a,
-    c,
-    d,
-    f,
-    g,
-    r,
-    s,
-    w,
-    p,
-    f1,
-};
-
-/// One frame's input, sampled once by `poll`.
-///
-/// A snapshot: every reader in a frame sees the same keys, and `delta` is the
-/// movement since the previous `poll` however many times it is read.
-pub const Input = struct {
-    /// Keys and buttons held when the frame was polled.
-    keys: std.EnumSet(Key) = .initEmpty(),
-    /// Pointer position in the polled pointer space, or null when it is outside
-    /// the window.
-    mouse: ?Point = null,
-    /// Pointer movement since the previous poll, in screen pixels.
-    delta: Delta = .{},
-
-    /// Whether `key` was held when this frame was polled.
-    pub fn isDown(self: Input, key: Key) bool {
-        return self.keys.contains(key);
-    }
-};
-
-// -- tests -------------------------------------------------------------------
-
-const testing = std.testing;
-
-test "an unpolled input reports nothing held" {
-    const input: Input = .{};
-    for (std.enums.values(Key)) |key| try testing.expect(!input.isDown(key));
-    try testing.expect(input.mouse == null);
-}
-
-test "a key set reports only what was put in it" {
-    var input: Input = .{};
-    input.keys.insert(.w);
-    input.keys.insert(.shift);
-    try testing.expect(input.isDown(.w));
-    try testing.expect(input.isDown(.shift));
-    try testing.expect(!input.isDown(.s));
+test "every platform module is referenced, so its tests are in the test binary" {
+    _ = window;
+    _ = input;
+    _ = Headless;
+    _ = Window;
 }

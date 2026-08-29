@@ -1,8 +1,5 @@
 ZIG ?= zig
 
-ENGINE := --build-file engine/build.zig
-GAME   := --build-file game/build.zig --prefix zig-out
-
 ARGS ?=
 
 OPTIMIZE ?= ReleaseFast
@@ -13,27 +10,27 @@ OPT := -Doptimize=$(OPTIMIZE)
 all: build
 
 build:
-	$(ZIG) build $(GAME) $(OPT)
+	$(ZIG) build $(OPT)
 
 run:
-	$(ZIG) build run $(GAME) $(OPT) -- $(ARGS)
+	$(ZIG) build run $(OPT) -- $(ARGS)
 
 test:
-	$(ZIG) build test $(GAME) $(OPT)
+	$(ZIG) build test $(OPT)
 
 engine-test:
-	$(ZIG) build test $(ENGINE)
+	$(ZIG) build engine-test $(OPT)
 
 fmt:
-	$(ZIG) fmt engine game
+	$(ZIG) fmt build.zig engine runtime game
 
 lint:
-	$(ZIG) fmt --check engine game
+	$(ZIG) fmt --check build.zig engine runtime game
 
-check: lint test engine-test
+check: lint test
 
 clean:
-	rm -rf zig-out .zig-cache engine/.zig-cache engine/zig-out game/.zig-cache game/zig-out
+	rm -rf zig-out .zig-cache
 
 help:
 	@grep -E '^[a-z][a-z-]*:' $(firstword $(MAKEFILE_LIST)) | cut -d: -f1

@@ -47,17 +47,17 @@
 //! concurrently; no dynamic body belongs to two islands, and a static body is
 //! read by any number of them and written by none.
 const std = @import("std");
-const config = @import("../../core/config.zig");
-const island = @import("../island.zig");
-const profile = @import("../../core/profile.zig");
-const Body = @import("../../voxel/Body.zig");
-const Contact = @import("../narrowphase/Contact.zig");
+const config = @import("core").constants;
+const island = @import("../dynamics/island.zig");
+const profile = @import("core").profile;
+const Body = @import("../body/rigid_body.zig");
+const Contact = @import("../collision/narrowphase/contact.zig");
 
-pub const constraint = @import("constraint.zig");
-pub const integrate = @import("integrate.zig");
+pub const constraint = @import("../constraints/contact_constraint.zig");
+pub const integrate = @import("../dynamics/integrate.zig");
 pub const contact_solve = @import("contact_solve.zig");
 pub const restitution = @import("restitution.zig");
-pub const sleep = @import("sleep.zig");
+pub const sleep = @import("../dynamics/sleep.zig");
 
 const Soft = constraint.Soft;
 
@@ -202,14 +202,13 @@ pub fn stepThreaded(
 // -- tests -------------------------------------------------------------------
 
 const testing = std.testing;
-const manifold = @import("../manifold/manifold.zig");
-const material = @import("../../voxel/material.zig");
-const math = @import("../../core/math.zig");
-const narrowphase = @import("../narrowphase/narrowphase.zig");
-const edit = @import("../../voxel/edit.zig");
-const Bvh = @import("../broadphase/Bvh.zig");
-const Cache = @import("../manifold/Cache.zig");
-const Chunk = @import("../../voxel/Chunk.zig");
+const manifold = @import("../collision/manifold/manifold.zig");
+const material = @import("voxel").material;
+const math = @import("core").math;
+const narrowphase = @import("../collision/narrowphase/narrowphase.zig");
+const Bvh = @import("../collision/broadphase/bvh.zig");
+const Cache = @import("../collision/manifold/cache.zig");
+const Chunk = @import("voxel").Chunk;
 
 const IVec3 = math.IVec3;
 const Vec3 = math.Vec3;
@@ -252,7 +251,7 @@ const Sim = struct {
 
     fn addBoxOf(self: *Sim, kind: Body.Kind, lo: IVec3, hi: IVec3, mat: u8) !Body.Id {
         var body = Body.init(&self.pool, kind);
-        _ = try edit.fillBox(self.gpa, &body, lo, hi, mat);
+        _ = try body.fillBox(self.gpa, lo, hi, mat);
         try body.refresh(self.gpa);
         return try self.bodies.add(self.gpa, body);
     }

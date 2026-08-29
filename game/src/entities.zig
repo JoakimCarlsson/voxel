@@ -10,7 +10,8 @@
 //!
 //! Allocation: `Store.init` reserves `config.budget.entities` records. Thread
 //! safety: none.
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const Player = @import("Player.zig");
 const Projectile = @import("Projectile.zig");
@@ -69,7 +70,7 @@ test "a grenade the player launched craters the wall it hits and is then swept" 
     {
         const body = world.get(wall).?;
         body.anchor_below = 0;
-        _ = try v.edit.fillBox(gpa, body, v.math.IVec3.init(0, 0, 0), v.math.IVec3.init(19, 19, 1), v.material.concrete);
+        _ = try body.fillBox(gpa, v.math.IVec3.init(0, 0, 0), v.math.IVec3.init(19, 19, 1), v.material.concrete);
         try body.refresh(gpa);
     }
 

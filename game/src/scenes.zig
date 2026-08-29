@@ -11,7 +11,8 @@
 //!
 //! Thread safety: none.
 const std = @import("std");
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const config = v.config;
 
@@ -91,16 +92,16 @@ const ceiling_y = 26;
 
 /// Concrete slab under the whole footprint.
 fn foundation(gpa: std.mem.Allocator, body: *v.Body) !void {
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, 0), IVec3.init(room_w - 1, wall - 1, room_d - 1), v.material.concrete);
+    _ = try body.fillBox(gpa, IVec3.init(0, 0, 0), IVec3.init(room_w - 1, wall - 1, room_d - 1), v.material.concrete);
 }
 
 /// Four brick walls, `wall` voxels thick, from the slab to the wall head.
 fn exteriorWalls(gpa: std.mem.Allocator, body: *v.Body) !void {
     const brick = v.material.brick;
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, wall, 0), IVec3.init(room_w - 1, room_h - 1, wall - 1), brick);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, wall, room_d - wall), IVec3.init(room_w - 1, room_h - 1, room_d - 1), brick);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, wall, 0), IVec3.init(wall - 1, room_h - 1, room_d - 1), brick);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w - wall, wall, 0), IVec3.init(room_w - 1, room_h - 1, room_d - 1), brick);
+    _ = try body.fillBox(gpa, IVec3.init(0, wall, 0), IVec3.init(room_w - 1, room_h - 1, wall - 1), brick);
+    _ = try body.fillBox(gpa, IVec3.init(0, wall, room_d - wall), IVec3.init(room_w - 1, room_h - 1, room_d - 1), brick);
+    _ = try body.fillBox(gpa, IVec3.init(0, wall, 0), IVec3.init(wall - 1, room_h - 1, room_d - 1), brick);
+    _ = try body.fillBox(gpa, IVec3.init(room_w - wall, wall, 0), IVec3.init(room_w - 1, room_h - 1, room_d - 1), brick);
 }
 
 /// Cut the doorway and the four windows, glaze the windows, and carry each head
@@ -110,21 +111,21 @@ fn openings(gpa: std.mem.Allocator, body: *v.Body) !void {
     const glass = v.material.glass;
     const steel = v.material.steel;
 
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, wall, 0), IVec3.init(door_x1, door_top, wall - 1), air);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0 - 1, door_top + 1, 0), IVec3.init(door_x1 + 1, door_top + 2, wall - 1), steel);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, 0), IVec3.init(door_x1, door_top, wall - 1), air);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0 - 1, door_top + 1, 0), IVec3.init(door_x1 + 1, door_top + 2, wall - 1), steel);
 
     for ([_][2]i32{ .{ 4, 12 }, .{ 44, 53 } }) |span| {
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(span[0], window_y0, 0), IVec3.init(span[1], window_y1, wall - 1), glass);
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(span[0] - 1, lintel_y0, 0), IVec3.init(span[1] + 1, lintel_y1, wall - 1), steel);
+        _ = try body.fillBox(gpa, IVec3.init(span[0], window_y0, 0), IVec3.init(span[1], window_y1, wall - 1), glass);
+        _ = try body.fillBox(gpa, IVec3.init(span[0] - 1, lintel_y0, 0), IVec3.init(span[1] + 1, lintel_y1, wall - 1), steel);
     }
 
     for ([_]i32{ 0, room_w - wall }) |x0| {
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(x0, window_y0, 22), IVec3.init(x0 + wall - 1, window_y1, 33), glass);
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(x0, lintel_y0, 21), IVec3.init(x0 + wall - 1, lintel_y1, 34), steel);
+        _ = try body.fillBox(gpa, IVec3.init(x0, window_y0, 22), IVec3.init(x0 + wall - 1, window_y1, 33), glass);
+        _ = try body.fillBox(gpa, IVec3.init(x0, lintel_y0, 21), IVec3.init(x0 + wall - 1, lintel_y1, 34), steel);
     }
 
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(20, window_y0, room_d - wall), IVec3.init(39, window_y1, room_d - 1), glass);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(19, lintel_y0, room_d - wall), IVec3.init(40, lintel_y1, room_d - 1), steel);
+    _ = try body.fillBox(gpa, IVec3.init(20, window_y0, room_d - wall), IVec3.init(39, window_y1, room_d - 1), glass);
+    _ = try body.fillBox(gpa, IVec3.init(19, lintel_y0, room_d - wall), IVec3.init(40, lintel_y1, room_d - 1), steel);
 }
 
 /// Boarded floor, ceiling joists, and the plaster partition between the two
@@ -139,11 +140,11 @@ fn interior(gpa: std.mem.Allocator, body: *v.Body) !void {
     const hi_x = room_w - wall - 1;
     const hi_z = room_d - wall - 1;
 
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(lo, floor_y, lo), IVec3.init(hi_x, floor_y, hi_z), wood);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(lo, ceiling_y, lo + 1), IVec3.init(hi_x, ceiling_y, hi_z - 1), wood);
+    _ = try body.fillBox(gpa, IVec3.init(lo, floor_y, lo), IVec3.init(hi_x, floor_y, hi_z), wood);
+    _ = try body.fillBox(gpa, IVec3.init(lo, ceiling_y, lo + 1), IVec3.init(hi_x, ceiling_y, hi_z - 1), wood);
 
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(partition_x, floor_y, lo + 1), IVec3.init(partition_x, ceiling_y - 1, hi_z - 1), v.material.plaster);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(partition_x, floor_y + 1, 26), IVec3.init(partition_x, door_top, 33), v.material.air);
+    _ = try body.fillBox(gpa, IVec3.init(partition_x, floor_y, lo + 1), IVec3.init(partition_x, ceiling_y - 1, hi_z - 1), v.material.plaster);
+    _ = try body.fillBox(gpa, IVec3.init(partition_x, floor_y + 1, 26), IVec3.init(partition_x, door_top, 33), v.material.air);
 }
 
 /// Height of the underside of the roof over row `z`, in voxels.
@@ -160,16 +161,16 @@ fn roof(gpa: std.mem.Allocator, body: *v.Body) !void {
     var z: i32 = 0;
     while (z < room_d) : (z += 1) {
         const y = roofBase(z);
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(0, y, z), IVec3.init(room_w - 1, y + 1, z), v.material.wood);
+        _ = try body.fillBox(gpa, IVec3.init(0, y, z), IVec3.init(room_w - 1, y + 1, z), v.material.wood);
         if (y == room_h) continue;
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(0, room_h, z), IVec3.init(wall - 1, y - 1, z), v.material.brick);
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w - wall, room_h, z), IVec3.init(room_w - 1, y - 1, z), v.material.brick);
+        _ = try body.fillBox(gpa, IVec3.init(0, room_h, z), IVec3.init(wall - 1, y - 1, z), v.material.brick);
+        _ = try body.fillBox(gpa, IVec3.init(room_w - wall, room_h, z), IVec3.init(room_w - 1, y - 1, z), v.material.brick);
     }
 }
 
 /// Brick stack in the corner of the right-hand room, carried through the roof.
 fn chimney(gpa: std.mem.Allocator, body: *v.Body) !void {
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(52, wall, 6), IVec3.init(57, roofBase(6) + 6, 11), v.material.brick);
+    _ = try body.fillBox(gpa, IVec3.init(52, wall, 6), IVec3.init(57, roofBase(6) + 6, 11), v.material.brick);
 }
 
 /// Stone steps with a rubber mat, an asphalt path to the door, an ice patch on
@@ -179,11 +180,11 @@ fn chimney(gpa: std.mem.Allocator, body: *v.Body) !void {
 /// touches the foundation, so the house is one connected component.
 fn porch(gpa: std.mem.Allocator, body: *v.Body) !void {
     const ground = wall - 1;
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(18, 0, -4), IVec3.init(29, ground, -1), v.material.stone);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, 0, -20), IVec3.init(door_x1, ground, -5), v.material.asphalt);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(4, 0, -16), IVec3.init(19, ground, -5), v.material.dirt);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, wall, -3), IVec3.init(door_x1, wall, -2), v.material.rubber);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, wall, -14), IVec3.init(door_x1, wall, -9), v.material.ice);
+    _ = try body.fillBox(gpa, IVec3.init(18, 0, -4), IVec3.init(29, ground, -1), v.material.stone);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0, 0, -20), IVec3.init(door_x1, ground, -5), v.material.asphalt);
+    _ = try body.fillBox(gpa, IVec3.init(4, 0, -16), IVec3.init(19, ground, -5), v.material.dirt);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, -3), IVec3.init(door_x1, wall, -2), v.material.rubber);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, -14), IVec3.init(door_x1, wall, -9), v.material.ice);
 }
 
 /// Height of the eaves gutter above the lattice floor, in voxels: one course
@@ -198,19 +199,19 @@ const gutter_y = room_h - 1;
 fn rainwater(gpa: std.mem.Allocator, body: *v.Body) !void {
     const copper = v.material.copper;
     for ([_]i32{ -1, room_d }) |z| {
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(-1, gutter_y, z), IVec3.init(room_w, gutter_y, z), copper);
+        _ = try body.fillBox(gpa, IVec3.init(-1, gutter_y, z), IVec3.init(room_w, gutter_y, z), copper);
     }
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w, 12, room_d - 1), IVec3.init(room_w, gutter_y, room_d), copper);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w - 2, wall, room_d + 1), IVec3.init(room_w + 3, wall + 9, room_d + 6), v.material.plastic);
+    _ = try body.fillBox(gpa, IVec3.init(room_w, 12, room_d - 1), IVec3.init(room_w, gutter_y, room_d), copper);
+    _ = try body.fillBox(gpa, IVec3.init(room_w - 2, wall, room_d + 1), IVec3.init(room_w + 3, wall + 9, room_d + 6), v.material.plastic);
 }
 
 /// Cloth awning over the wide rear window, on two steel struts.
 fn awning(gpa: std.mem.Allocator, body: *v.Body) !void {
     const out = room_d + 4;
     for ([_]i32{ 19, 40 }) |x| {
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(x, 22, room_d), IVec3.init(x, 22, out), v.material.steel);
+        _ = try body.fillBox(gpa, IVec3.init(x, 22, room_d), IVec3.init(x, 22, out), v.material.steel);
     }
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(19, 23, room_d), IVec3.init(40, 23, out), v.material.cloth);
+    _ = try body.fillBox(gpa, IVec3.init(19, 23, room_d), IVec3.init(40, 23, out), v.material.cloth);
 }
 
 /// Depth of the lawn behind the house, in voxels.
@@ -225,11 +226,11 @@ fn lawn(gpa: std.mem.Allocator, body: *v.Body) !void {
     const ground = wall - 1;
     const far = room_d + lawn_d - 1;
     const right = room_w + 20;
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, room_d), IVec3.init(right, ground, far), v.material.grass);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(8, 0, room_d + 4), IVec3.init(21, ground, room_d + 13), v.material.sand);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(40, wall, far - 1), IVec3.init(right, wall + 5, far), v.material.leaves);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(right, 0, room_d), IVec3.init(right, wall, far), v.material.stone);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, far), IVec3.init(39, wall, far), v.material.stone);
+    _ = try body.fillBox(gpa, IVec3.init(0, 0, room_d), IVec3.init(right, ground, far), v.material.grass);
+    _ = try body.fillBox(gpa, IVec3.init(8, 0, room_d + 4), IVec3.init(21, ground, room_d + 13), v.material.sand);
+    _ = try body.fillBox(gpa, IVec3.init(40, wall, far - 1), IVec3.init(right, wall + 5, far), v.material.leaves);
+    _ = try body.fillBox(gpa, IVec3.init(right, 0, room_d), IVec3.init(right, wall, far), v.material.stone);
+    _ = try body.fillBox(gpa, IVec3.init(0, 0, far), IVec3.init(39, wall, far), v.material.stone);
 }
 
 /// Where the tree's trunk stands, in the same voxel lattice as the house.
@@ -368,16 +369,14 @@ pub fn tree(world: *v.World) !v.Body.Id {
 /// it meets the lawn.
 fn trunk(gpa: std.mem.Allocator, body: *v.Body) !void {
     const wood = v.material.wood;
-    _ = try v.edit.fillBox(
+    _ = try body.fillBox(
         gpa,
-        body,
         IVec3.init(trunk_x - 2, wall, trunk_z - 2),
         IVec3.init(trunk_x + 2, wall + 1, trunk_z + 2),
         wood,
     );
-    _ = try v.edit.fillBox(
+    _ = try body.fillBox(
         gpa,
-        body,
         IVec3.init(trunk_x - 1, wall, trunk_z - 1),
         IVec3.init(trunk_x + 1, wall + trunk_h - 1, trunk_z + 1),
         wood,
@@ -399,9 +398,8 @@ fn branches(gpa: std.mem.Allocator, body: *v.Body) !void {
                 trunk_z + dir[1] * (step - 1),
             );
             const hi = IVec3.init(trunk_x + dir[0] * step, lo.y + 1, trunk_z + dir[1] * step);
-            _ = try v.edit.fillBox(
+            _ = try body.fillBox(
                 gpa,
-                body,
                 IVec3.init(@min(lo.x, hi.x), lo.y, @min(lo.z, hi.z)),
                 IVec3.init(@max(lo.x, hi.x), hi.y, @max(lo.z, hi.z)),
                 v.material.wood,
@@ -422,7 +420,7 @@ fn crown(gpa: std.mem.Allocator, body: *v.Body) !void {
             var x = canopy_box.lo.x;
             while (x <= canopy_box.hi.x) : (x += 1) {
                 const p = IVec3.init(x, y, z);
-                if (leafAt(p)) _ = try v.edit.fillBox(gpa, body, p, p, v.material.leaves);
+                if (leafAt(p)) _ = try body.fillBox(gpa, p, p, v.material.leaves);
             }
         }
     }
@@ -454,9 +452,8 @@ pub fn crates(world: *v.World) !void {
             while (depth < 2) : (depth += 1) {
                 const id = try world.addBody(.dynamic);
                 const body = world.get(id).?;
-                _ = try v.edit.fillBox(
+                _ = try body.fillBox(
                     gpa,
-                    body,
                     IVec3.zero,
                     IVec3.init(crate_side - 1, crate_side - 1, crate_side - 1),
                     v.material.wood,

@@ -22,15 +22,15 @@
 //! `island.Set` they read.
 const std = @import("std");
 
-pub const ray = @import("ray.zig");
-pub const shapes = @import("shapes.zig");
-pub const dda = @import("dda.zig");
-pub const broadphase = @import("broadphase/broadphase.zig");
-pub const narrowphase = @import("narrowphase/narrowphase.zig");
-pub const manifold = @import("manifold/manifold.zig");
-pub const island = @import("island.zig");
+pub const ray = @import("core").ray;
+pub const shapes = @import("collision/shapes.zig");
+pub const dda = @import("voxel").dda;
+pub const broadphase = @import("collision/broadphase/broadphase.zig");
+pub const narrowphase = @import("collision/narrowphase/narrowphase.zig");
+pub const manifold = @import("collision/manifold/manifold.zig");
+pub const island = @import("dynamics/island.zig");
 pub const solver = @import("solver/solver.zig");
-pub const query = @import("query/query.zig");
+pub const query = @import("world/queries.zig");
 
 pub const Bvh = broadphase.Bvh;
 pub const Contact = narrowphase.Contact;

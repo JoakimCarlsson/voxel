@@ -3,7 +3,8 @@
 //! This is the game's surface, not the engine's: the engine is configured
 //! through `runtime.Config`, which `modes/interactive.zig` fills in from these.
 const std = @import("std");
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const Vec3 = v.math.Vec3;
 
