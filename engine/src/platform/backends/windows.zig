@@ -95,6 +95,7 @@ extern "user32" fn DestroyWindow(HWND) callconv(.winapi) BOOL;
 extern "user32" fn PostQuitMessage(i32) callconv(.winapi) void;
 extern "user32" fn GetAsyncKeyState(i32) callconv(.winapi) i16;
 extern "user32" fn GetClientRect(HWND, *RECT) callconv(.winapi) BOOL;
+extern "user32" fn AdjustWindowRect(*RECT, DWORD, BOOL) callconv(.winapi) BOOL;
 extern "user32" fn GetCursorPos(*POINT) callconv(.winapi) BOOL;
 extern "user32" fn ScreenToClient(HWND, *POINT) callconv(.winapi) BOOL;
 extern "user32" fn SetWindowTextA(HWND, [*:0]const u8) callconv(.winapi) BOOL;
@@ -171,6 +172,27 @@ pub const Window = struct {
 
     pub const Error = error{ RegisterClassFailed, CreateWindowFailed };
 
+    /// Outer window size that gives a client area of `client` pixels, for a
+    /// `WS_OVERLAPPEDWINDOW` with no menu bar.
+    ///
+    /// `CreateWindowExA` is given an outer size, so passing a client size
+    /// straight through loses the border and caption: `platform.Config` is a
+    /// client size and this is what converts it. Not DPI-aware, and a client
+    /// area taller than the work area still opens clipped.
+    fn outerSize(client: platform.Size) platform.Size {
+        var rect: RECT = .{
+            .left = 0,
+            .top = 0,
+            .right = @intCast(client.w),
+            .bottom = @intCast(client.h),
+        };
+        if (AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, 0) == 0) return client;
+        return .{
+            .w = @intCast(rect.right - rect.left),
+            .h = @intCast(rect.bottom - rect.top),
+        };
+    }
+
     /// Create and show a window.
     ///
     /// Errors: the window class could not be registered, or the window could
@@ -194,6 +216,8 @@ pub const Window = struct {
         };
         if (RegisterClassExA(&class) == 0) return error.RegisterClassFailed;
 
+        const outer = outerSize(.{ .w = cfg.width, .h = cfg.height });
+
         const hwnd = CreateWindowExA(
             0,
             "voxel_destruction_window",
@@ -201,8 +225,8 @@ pub const Window = struct {
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            @intCast(cfg.width),
-            @intCast(cfg.height),
+            @intCast(outer.w),
+            @intCast(outer.h),
             null,
             null,
             instance,

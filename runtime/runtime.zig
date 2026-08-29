@@ -165,11 +165,11 @@ pub const Backend = struct {
 /// instead.
 pub const Config = struct {
     title: [:0]const u8 = "voxel",
-    window_w: u32 = 1280,
-    window_h: u32 = 720,
-    /// Client resolution is divided by this to get the render target. The
-    /// overlay cycles it from 1 to 4.
-    render_scale: u32 = 2,
+    window_w: u32 = 1920,
+    window_h: u32 = 1080,
+    /// Client resolution is divided by this to get the render target. 1 renders
+    /// at the client resolution. The overlay cycles it from 1 to 4.
+    render_scale: u32 = 1,
     /// Overlay pixel scale, as an upper bound: the overlay lowers it when the
     /// panel would not fit the window. 0 derives one from the window height.
     ui_scale: u32 = 0,

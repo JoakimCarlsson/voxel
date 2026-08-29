@@ -12,8 +12,9 @@ const Vec3 = v.math.Vec3;
 /// uses.
 pub const Options = struct {
     /// Render scale: client resolution is divided by this to get the render
-    /// target. The overlay cycles it from 1 to 4.
-    render_scale: u32 = 2,
+    /// target. 1 renders at the client resolution. The overlay cycles it from 1
+    /// to 4.
+    render_scale: u32 = 1,
     /// Overlay pixel scale. 0 picks one from the window height.
     ui_scale: u32 = 0,
     /// Wait for vertical blank when presenting.
