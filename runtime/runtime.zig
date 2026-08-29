@@ -168,6 +168,9 @@ pub const Config = struct {
     title: [:0]const u8 = "voxel",
     window_w: u32 = 1920,
     window_h: u32 = 1080,
+    /// Windowed opens a decorated window of `window_w` by `window_h`;
+    /// borderless covers the primary monitor and ignores both.
+    window_mode: platform.Mode = .windowed,
     /// Client resolution is divided by this to get the render target. 1 renders
     /// at the client resolution. The overlay cycles it from 1 to 4.
     render_scale: u32 = 1,
@@ -215,14 +218,15 @@ pub fn run(
     try world.useThreads(io, World.workerCount(0));
     try game.setup(&world);
 
-    var win = try backend.Platform.open(.{
+    const win = try backend.Platform.open(gpa, .{
         .title = cfg.title,
         .width = cfg.window_w,
         .height = cfg.window_h,
+        .mode = cfg.window_mode,
     });
     defer win.close();
 
-    var renderer = Renderer.open(gpa, rendererOptions(Renderer, &win, cfg)) catch |err| {
+    var renderer = Renderer.open(gpa, rendererOptions(Renderer, win, cfg)) catch |err| {
         return reportRendererError(Renderer, err);
     };
     defer renderer.close();
@@ -254,7 +258,13 @@ pub fn run(
     profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
     var window_frames: u32 = 0;
 
-    while (win.pump()) {
+    var running = true;
+    while (running) {
+        for (win.pollEvents()) |event| {
+            if (event == .close_requested) running = false;
+        }
+        if (!running) break;
+
         const frame_start = std.Io.Timestamp.now(io, .awake).nanoseconds;
         const frame_zone = profile.begin(.frame);
 
@@ -420,10 +430,12 @@ fn collectViews(
 /// The renderer options for `cfg`, with a surface when the platform has a
 /// window to present into.
 fn rendererOptions(comptime Renderer: type, win: anytype, cfg: Config) Renderer.Options {
-    const handles = win.handles() orelse return .{ .vsync = cfg.vsync };
-    return .{
-        .surface = .{ .hinstance = handles.hinstance, .hwnd = handles.hwnd },
-        .vsync = cfg.vsync,
+    const native = win.handle() orelse return .{ .vsync = cfg.vsync };
+    return switch (native) {
+        .win32 => |w| .{
+            .surface = .{ .hinstance = w.hinstance, .hwnd = w.hwnd },
+            .vsync = cfg.vsync,
+        },
     };
 }
 

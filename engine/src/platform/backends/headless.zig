@@ -1,16 +1,18 @@
 //! The null platform: no window, no input, a fixed surface size.
 //!
-//! One implementation of the seam in `platform.zig`. It never blocks, never
-//! allocates and makes no operating-system call, so it works on any target and
-//! on a machine with no display.
+//! One implementation of the seam in `platform.zig`. It makes no
+//! operating-system call, so it works on any target and on a machine with no
+//! display.
 //!
 //! # Running for a fixed number of frames
 //!
-//! `pump` counts down from `frames` and returns false once it reaches zero,
-//! which is how a headless `runtime.run` terminates. `frames` of 0 means never
-//! quit, for a caller that stops the loop some other way.
+//! `pollEvents` counts down from `frames` and emits `close_requested` once it
+//! reaches zero, which is how a headless `runtime.run` terminates. `frames` of
+//! 0 means never quit, for a caller that stops the loop some other way.
 //!
-//! Allocation: none. Thread safety: none.
+//! Allocation: one `Headless`, freed by `close`.
+//!
+//! Thread safety: none.
 const std = @import("std");
 const platform = @import("../platform.zig");
 
@@ -19,10 +21,12 @@ const Headless = @This();
 /// Surface size reported to the renderer, in pixels.
 width: u32,
 height: u32,
-/// Frames left before `pump` reports quit. Zero means run forever.
+/// Frames left before `pollEvents` reports quit. Zero means run forever.
 remaining: u32,
+gpa: std.mem.Allocator,
+events: platform.EventQueue = .{},
 
-pub const Error = error{};
+pub const Error = std.mem.Allocator.Error;
 
 /// Fixed surface size when `Config` does not give one, in pixels.
 pub const default_size: platform.Size = .{ .w = 1280, .h = 720 };
@@ -31,30 +35,41 @@ pub const default_size: platform.Size = .{ .w = 1280, .h = 720 };
 pub const default_frames: u32 = 8;
 
 /// Create a headless platform of `cfg`'s size, running for `default_frames`.
-pub fn open(cfg: platform.Config) Error!Headless {
-    return .{
-        .width = @max(cfg.width, 1),
-        .height = @max(cfg.height, 1),
-        .remaining = default_frames,
-    };
+///
+/// Errors: `error.OutOfMemory`.
+pub fn open(gpa: std.mem.Allocator, cfg: platform.Config) Error!*Headless {
+    return create(gpa, @max(cfg.width, 1), @max(cfg.height, 1), default_frames);
 }
 
 /// A headless platform of the default size that quits after `frames` frames.
 ///
-/// `frames` of 0 never quits.
-pub fn runFor(frames: u32) Headless {
-    return .{ .width = default_size.w, .height = default_size.h, .remaining = frames };
+/// `frames` of 0 never quits. Errors: `error.OutOfMemory`.
+pub fn runFor(gpa: std.mem.Allocator, frames: u32) Error!*Headless {
+    return create(gpa, default_size.w, default_size.h, frames);
+}
+
+fn create(gpa: std.mem.Allocator, width: u32, height: u32, frames: u32) Error!*Headless {
+    const self = try gpa.create(Headless);
+    self.* = .{ .width = width, .height = height, .remaining = frames, .gpa = gpa };
+    return self;
 }
 
 pub fn close(self: *Headless) void {
+    const gpa = self.gpa;
     self.* = undefined;
+    gpa.destroy(self);
 }
 
-/// Count one frame off the budget. False once it is spent.
-pub fn pump(self: *Headless) bool {
-    if (self.remaining == 0) return true;
-    self.remaining -= 1;
-    return self.remaining > 0;
+/// Count one frame off the budget, reporting `close_requested` once it is
+/// spent.
+///
+/// The slice is owned by the platform and is invalidated by the next call.
+pub fn pollEvents(self: *Headless) []const platform.Event {
+    if (self.remaining > 0) {
+        self.remaining -= 1;
+        if (self.remaining == 0) self.events.push(.close_requested);
+    }
+    return self.events.drain();
 }
 
 /// No keys held, no pointer.
@@ -76,7 +91,7 @@ pub fn setTitle(self: *Headless, title: [*:0]const u8) void {
 
 /// Null: there is no window to present into, so a renderer opened against this
 /// platform renders offscreen.
-pub fn handles(self: *const Headless) ?platform.Handles {
+pub fn handle(self: *const Headless) ?platform.WindowHandle {
     _ = self;
     return null;
 }
@@ -85,26 +100,34 @@ pub fn handles(self: *const Headless) ?platform.Handles {
 
 const testing = std.testing;
 
-test "a headless platform quits after the frames it was given" {
-    var p = runFor(3);
-    defer p.close();
-    try testing.expect(p.pump());
-    try testing.expect(p.pump());
-    try testing.expect(!p.pump());
+/// Whether `events` contains a close request.
+fn closed(events: []const platform.Event) bool {
+    for (events) |e| {
+        if (e == .close_requested) return true;
+    }
+    return false;
 }
 
-test "zero frames never quits" {
-    var p = runFor(0);
+test "a headless platform asks to close after the frames it was given" {
+    const p = try runFor(testing.allocator, 3);
     defer p.close();
-    for (0..64) |_| try testing.expect(p.pump());
+    try testing.expect(!closed(p.pollEvents()));
+    try testing.expect(!closed(p.pollEvents()));
+    try testing.expect(closed(p.pollEvents()));
+}
+
+test "zero frames never asks to close" {
+    const p = try runFor(testing.allocator, 0);
+    defer p.close();
+    for (0..64) |_| try testing.expect(!closed(p.pollEvents()));
 }
 
 test "a headless platform reports a surface but no window and no input" {
-    var p = try open(.{ .width = 320, .height = 180 });
+    const p = try open(testing.allocator, .{ .width = 320, .height = 180 });
     defer p.close();
     try testing.expectEqual(@as(u32, 320), p.surfaceSize().?.w);
     try testing.expectEqual(@as(u32, 180), p.surfaceSize().?.h);
-    try testing.expect(p.handles() == null);
+    try testing.expect(p.handle() == null);
 
     const input = p.poll(320, 180);
     try testing.expect(input.mouse == null);

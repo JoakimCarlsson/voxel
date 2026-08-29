@@ -46,6 +46,12 @@ const RECT = extern struct { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom
 
 const WNDPROC = *const fn (HWND, UINT, WPARAM, LPARAM) callconv(.winapi) LRESULT;
 
+/// Only the leading fields are declared: `lpCreateParams` is the one read, and
+/// it is first.
+const CREATESTRUCTA = extern struct {
+    lpCreateParams: ?*anyopaque,
+};
+
 const WNDCLASSEXA = extern struct {
     cbSize: UINT,
     style: UINT,
@@ -96,6 +102,9 @@ extern "user32" fn PostQuitMessage(i32) callconv(.winapi) void;
 extern "user32" fn GetAsyncKeyState(i32) callconv(.winapi) i16;
 extern "user32" fn GetClientRect(HWND, *RECT) callconv(.winapi) BOOL;
 extern "user32" fn AdjustWindowRect(*RECT, DWORD, BOOL) callconv(.winapi) BOOL;
+extern "user32" fn SetWindowLongPtrA(HWND, i32, isize) callconv(.winapi) isize;
+extern "user32" fn GetWindowLongPtrA(HWND, i32) callconv(.winapi) isize;
+extern "user32" fn GetSystemMetrics(i32) callconv(.winapi) i32;
 extern "user32" fn GetCursorPos(*POINT) callconv(.winapi) BOOL;
 extern "user32" fn ScreenToClient(HWND, *POINT) callconv(.winapi) BOOL;
 extern "user32" fn SetWindowTextA(HWND, [*:0]const u8) callconv(.winapi) BOOL;
@@ -104,6 +113,17 @@ extern "user32" fn LoadCursorA(?HINSTANCE, usize) callconv(.winapi) ?*anyopaque;
 extern "kernel32" fn GetModuleHandleA(?[*:0]const u8) callconv(.winapi) ?HINSTANCE;
 
 const WS_OVERLAPPEDWINDOW: DWORD = 0x00CF0000;
+const WS_POPUP: DWORD = 0x80000000;
+const WS_VISIBLE: DWORD = 0x10000000;
+const WS_THICKFRAME: DWORD = 0x00040000;
+const WS_MAXIMIZEBOX: DWORD = 0x00010000;
+const GWLP_USERDATA: i32 = -21;
+const SM_CXSCREEN: i32 = 0;
+const SM_CYSCREEN: i32 = 1;
+const WM_NCCREATE: UINT = 0x0081;
+const WM_SIZE: UINT = 0x0005;
+const WM_SETFOCUS: UINT = 0x0007;
+const WM_KILLFOCUS: UINT = 0x0008;
 const SW_SHOW: i32 = 5;
 const PM_REMOVE: UINT = 1;
 const WM_DESTROY: UINT = 0x0002;
@@ -148,15 +168,43 @@ fn vk(key: platform.Key) i32 {
     return key_codes[@intFromEnum(key)];
 }
 
-/// Set by the window procedure when the window is closing, read by `pump`.
-/// File-scope because there is one window per process.
-var quit_requested: bool = false;
+/// The window this message is for, from its user data, or null before
+/// `WM_NCCREATE` has stored it.
+fn windowFrom(hwnd: HWND) ?*Window {
+    const stored = GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    if (stored == 0) return null;
+    return @ptrFromInt(@as(usize, @bitCast(stored)));
+}
 
 fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.winapi) LRESULT {
+    if (msg == WM_NCCREATE) {
+        const create: *const CREATESTRUCTA = @ptrFromInt(@as(usize, @bitCast(lparam)));
+        if (create.lpCreateParams) |param| {
+            _ = SetWindowLongPtrA(hwnd, GWLP_USERDATA, @bitCast(@intFromPtr(param)));
+        }
+        return DefWindowProcA(hwnd, msg, wparam, lparam);
+    }
+
+    const window = windowFrom(hwnd) orelse return DefWindowProcA(hwnd, msg, wparam, lparam);
     switch (msg) {
         WM_CLOSE, WM_DESTROY => {
-            quit_requested = true;
+            window.events.push(.close_requested);
             PostQuitMessage(0);
+            return 0;
+        },
+        WM_SIZE => {
+            window.events.push(.{ .resized = .{
+                .width = @intCast(lparam & 0xffff),
+                .height = @intCast((lparam >> 16) & 0xffff),
+            } });
+            return 0;
+        },
+        WM_SETFOCUS => {
+            window.events.push(.focus_gained);
+            return 0;
+        },
+        WM_KILLFOCUS => {
+            window.events.push(.focus_lost);
             return 0;
         },
         else => return DefWindowProcA(hwnd, msg, wparam, lparam),
@@ -166,27 +214,75 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
 pub const Window = struct {
     hwnd: HWND,
     hinstance: HINSTANCE,
+    gpa: std.mem.Allocator,
+    /// Lifecycle since the previous `pollEvents`, filled by the window
+    /// procedure.
+    events: platform.EventQueue = .{},
     /// Cursor position last poll, for mouse look.
     last_cursor: POINT = .{},
     have_cursor: bool = false,
 
-    pub const Error = error{ RegisterClassFailed, CreateWindowFailed };
+    pub const Error = error{ RegisterClassFailed, CreateWindowFailed } ||
+        std.mem.Allocator.Error;
 
-    /// Outer window size that gives a client area of `client` pixels, for a
-    /// `WS_OVERLAPPEDWINDOW` with no menu bar.
+    /// Where and how large to create the window, and in which style.
+    const Geometry = struct {
+        style: DWORD,
+        x: i32,
+        y: i32,
+        /// Outer size in pixels, which is what `CreateWindowExA` takes.
+        size: platform.Size,
+    };
+
+    /// The window style `cfg` asks for.
     ///
-    /// `CreateWindowExA` is given an outer size, so passing a client size
-    /// straight through loses the border and caption: `platform.Config` is a
-    /// client size and this is what converts it. Not DPI-aware, and a client
-    /// area taller than the work area still opens clipped.
-    fn outerSize(client: platform.Size) platform.Size {
+    /// Undecorated drops the border and caption; not resizable drops the resize
+    /// frame and maximise box, and has no effect without decorations.
+    fn styleFor(cfg: platform.Config) DWORD {
+        if (cfg.mode == .borderless or !cfg.decorated) return WS_POPUP | WS_VISIBLE;
+        var style = WS_OVERLAPPEDWINDOW;
+        if (!cfg.resizable) style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+        return style;
+    }
+
+    /// The geometry `cfg` asks for.
+    ///
+    /// A borderless window covers the primary monitor, so its client area is
+    /// the whole screen. Any other window is grown from the requested client
+    /// size to fit whatever frame its style has; that conversion is not
+    /// DPI-aware, and a client area taller than the desktop still opens
+    /// clipped.
+    fn geometryFor(cfg: platform.Config) Geometry {
+        const style = styleFor(cfg);
+        if (cfg.mode == .borderless) {
+            return .{
+                .style = style,
+                .x = 0,
+                .y = 0,
+                .size = .{
+                    .w = @intCast(@max(GetSystemMetrics(SM_CXSCREEN), 1)),
+                    .h = @intCast(@max(GetSystemMetrics(SM_CYSCREEN), 1)),
+                },
+            };
+        }
+        return .{
+            .style = style,
+            .x = CW_USEDEFAULT,
+            .y = CW_USEDEFAULT,
+            .size = outerSize(.{ .w = cfg.width, .h = cfg.height }, style),
+        };
+    }
+
+    /// Outer window size that gives a client area of `client` pixels for a
+    /// window of `style` with no menu bar.
+    fn outerSize(client: platform.Size, style: DWORD) platform.Size {
         var rect: RECT = .{
             .left = 0,
             .top = 0,
             .right = @intCast(client.w),
             .bottom = @intCast(client.h),
         };
-        if (AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, 0) == 0) return client;
+        if (AdjustWindowRect(&rect, style, 0) == 0) return client;
         return .{
             .w = @intCast(rect.right - rect.left),
             .h = @intCast(rect.bottom - rect.top),
@@ -197,7 +293,7 @@ pub const Window = struct {
     ///
     /// Errors: the window class could not be registered, or the window could
     /// not be created.
-    pub fn open(cfg: platform.Config) Error!Window {
+    pub fn open(gpa: std.mem.Allocator, cfg: platform.Config) Error!*Window {
         const instance = GetModuleHandleA(null).?;
 
         const class = WNDCLASSEXA{
@@ -216,50 +312,60 @@ pub const Window = struct {
         };
         if (RegisterClassExA(&class) == 0) return error.RegisterClassFailed;
 
-        const outer = outerSize(.{ .w = cfg.width, .h = cfg.height });
+        const self = try gpa.create(Window);
+        errdefer gpa.destroy(self);
+        self.* = .{ .hwnd = undefined, .hinstance = instance, .gpa = gpa };
 
+        const geometry = geometryFor(cfg);
         const hwnd = CreateWindowExA(
             0,
             "voxel_destruction_window",
             cfg.title,
-            WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            @intCast(outer.w),
-            @intCast(outer.h),
+            geometry.style,
+            geometry.x,
+            geometry.y,
+            @intCast(geometry.size.w),
+            @intCast(geometry.size.h),
             null,
             null,
             instance,
-            null,
+            self,
         ) orelse return error.CreateWindowFailed;
 
+        self.hwnd = hwnd;
         _ = ShowWindow(hwnd, SW_SHOW);
-        return .{ .hwnd = hwnd, .hinstance = instance };
+        return self;
     }
 
-    /// Destroy the window.
+    /// Destroy the window and free it. The pointer dangles afterwards.
     pub fn close(self: *Window) void {
+        const gpa = self.gpa;
         _ = DestroyWindow(self.hwnd);
         self.* = undefined;
+        gpa.destroy(self);
     }
 
-    /// Handles for the renderer's presentation surface.
-    pub fn handles(self: *const Window) ?platform.Handles {
-        return .{ .hinstance = @ptrCast(self.hinstance), .hwnd = @ptrCast(self.hwnd) };
+    /// Native handles for the renderer's presentation surface.
+    pub fn handle(self: *const Window) ?platform.WindowHandle {
+        return .{ .win32 = .{
+            .hinstance = @ptrCast(self.hinstance),
+            .hwnd = @ptrCast(self.hwnd),
+        } };
     }
 
-    /// Service the message queue. Returns false once the window should close.
+    /// Service the message queue and return what happened since the previous
+    /// call.
     ///
+    /// The slice is owned by the window and is invalidated by the next call.
     /// Must be called once per frame; without it the window stops responding.
-    pub fn pump(self: *Window) bool {
-        _ = self;
+    pub fn pollEvents(self: *Window) []const platform.Event {
         var msg: MSG = undefined;
         while (PeekMessageA(&msg, null, 0, 0, PM_REMOVE) != 0) {
-            if (msg.message == WM_QUIT) quit_requested = true;
+            if (msg.message == WM_QUIT) self.events.push(.close_requested);
             _ = TranslateMessage(&msg);
             _ = DispatchMessageA(&msg);
         }
-        return !quit_requested;
+        return self.events.drain();
     }
 
     /// Sample held keys and the cursor once.
@@ -355,9 +461,32 @@ test "every key the engine can ask about has a Win32 code" {
 test "the window satisfies the platform seam without a display to open one on" {
     _ = &Window.open;
     _ = &Window.close;
-    _ = &Window.pump;
+    _ = &Window.pollEvents;
     _ = &Window.poll;
     _ = &Window.surfaceSize;
     _ = &Window.setTitle;
-    _ = &Window.handles;
+    _ = &Window.handle;
+}
+
+test "a borderless window covers the screen and a decorated one grows past its client area" {
+    const borderless = Window.geometryFor(.{ .mode = .borderless, .width = 640, .height = 480 });
+    try std.testing.expect(borderless.size.w >= 1);
+    try std.testing.expectEqual(@as(i32, 0), borderless.x);
+
+    const windowed = Window.geometryFor(.{ .width = 640, .height = 480 });
+    try std.testing.expect(windowed.size.w >= 640);
+    try std.testing.expect(windowed.size.h > 480);
+}
+
+test "the style follows decoration and resizability" {
+    const decorated = Window.styleFor(.{});
+    try std.testing.expect(decorated & WS_THICKFRAME != 0);
+    try std.testing.expect(decorated & WS_MAXIMIZEBOX != 0);
+
+    const fixed = Window.styleFor(.{ .resizable = false });
+    try std.testing.expectEqual(@as(DWORD, 0), fixed & WS_THICKFRAME);
+    try std.testing.expectEqual(@as(DWORD, 0), fixed & WS_MAXIMIZEBOX);
+
+    try std.testing.expectEqual(WS_POPUP | WS_VISIBLE, Window.styleFor(.{ .decorated = false }));
+    try std.testing.expectEqual(WS_POPUP | WS_VISIBLE, Window.styleFor(.{ .mode = .borderless }));
 }
