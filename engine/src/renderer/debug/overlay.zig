@@ -30,6 +30,7 @@ const profile = @import("core").profile;
 const canvas_mod = @import("canvas.zig");
 const font = @import("font.zig");
 const ui_mod = @import("ui.zig");
+const bodies_mod = @import("bodies.zig");
 const view = @import("../camera.zig");
 const World = @import("../../simulation/world.zig");
 
@@ -62,6 +63,9 @@ pub const State = struct {
     zones_open: bool = true,
     /// Whether the detail section is expanded.
     detail_open: bool = true,
+    /// What of the body registry to draw over the scene. Costs CPU segments
+    /// per body and no device time. See `bodies.zig`.
+    bodies: bodies_mod.Options = .{},
     /// Recent frame times in milliseconds, for the sparkline and the headline
     /// figure.
     frame_ms: FrameHistory = .{},
@@ -188,6 +192,9 @@ pub fn draw(
     _ = ui.checkbox("GROUND PLANE", &settings.ground_plane);
     _ = ui.checkbox("AMBIENT OCCLUSION", &settings.ambient_occlusion);
     _ = ui.checkbox("REFLECTIONS", &settings.reflections);
+    _ = ui.checkbox("BODY BOUNDS", &state.bodies.bounds);
+    _ = ui.checkbox("CENTRE OF MASS", &state.bodies.center_of_mass);
+    _ = ui.checkbox("VELOCITY", &state.bodies.velocity);
     ui.endFitted(&state.panel);
 }
 

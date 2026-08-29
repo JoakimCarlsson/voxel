@@ -58,6 +58,10 @@ pub const canvas = @import("src/renderer/debug/canvas.zig");
 pub const font = @import("src/renderer/debug/font.zig");
 pub const ui = @import("src/renderer/debug/ui.zig");
 pub const overlay = @import("src/renderer/debug/overlay.zig");
+/// World-space wireframes projected onto the debug layer.
+pub const wireframe = @import("src/renderer/debug/wireframe.zig");
+/// The body registry drawn over the scene: bounds, centres of mass, velocities.
+pub const bodies = @import("src/renderer/debug/bodies.zig");
 pub const Handle = handle.Handle;
 pub const SlotMap = handle.SlotMap;
 
@@ -114,6 +118,8 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = font;
     _ = ui;
     _ = overlay;
+    _ = wireframe;
+    _ = bodies;
     _ = config;
     _ = material;
     _ = Chunk;

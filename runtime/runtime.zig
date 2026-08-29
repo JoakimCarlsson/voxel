@@ -95,6 +95,7 @@ const config = engine.config;
 const profile = engine.profile;
 const canvas_mod = engine.canvas;
 const overlay_mod = engine.overlay;
+const bodies_debug = engine.bodies;
 const ui_mod = engine.ui;
 const platform = engine.platform;
 const Headless = engine.Headless;
@@ -327,6 +328,9 @@ pub fn run(
         layer.clear();
         var target = layer.canvasFor();
         game.drawUi(&target);
+        if (submitted.len > 0) {
+            _ = bodies_debug.draw(&target, submitted[0].camera, &world, overlay.bodies);
+        }
         if (overlay.visible) {
             ui.theme.scale = @intCast(if (cfg.ui_scale > 0) cfg.ui_scale else uiScaleFor(client.h));
             ui.beginFrame(target, ui_input);
