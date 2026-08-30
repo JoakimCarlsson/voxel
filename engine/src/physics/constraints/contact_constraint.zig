@@ -15,6 +15,7 @@ const config = @import("core").constants;
 const math = @import("core").math;
 const Body = @import("../body/rigid_body.zig");
 
+const Mat3 = math.Mat3;
 const Vec3 = math.Vec3;
 
 /// Maximum speed the positional bias may impart, in m/s.
@@ -80,20 +81,28 @@ pub fn tangentBasis(n: Vec3) [2]Vec3 {
 ///
 ///   a:   the dynamic body
 ///   b:   the other body, or null for the immovable ground plane
+///   ia:  `a`'s world inverse inertia, from `Body.invInertiaWorld`
+///   ib:  `b`'s, or `Mat3.zero` when there is no `b`
 ///   ra:  world offset from `a`'s centre of mass to the contact point
 ///   rb:  world offset from `b`'s centre of mass to the contact point
 ///   dir: unit direction the impulse will act along
 ///
 /// Returns the mass an impulse along `dir` acts against, including the angular
 /// term from both bodies, or 0 when neither body can move.
-pub fn effectiveMass(a: *const Body, b: ?*const Body, ra: Vec3, rb: Vec3, dir: Vec3) f32 {
+pub fn effectiveMass(
+    a: *const Body,
+    b: ?*const Body,
+    ia: Mat3,
+    ib: Mat3,
+    ra: Vec3,
+    rb: Vec3,
+    dir: Vec3,
+) f32 {
     var k = a.inv_mass;
-    const ia = a.invInertiaWorld();
     const ca = ra.cross(dir);
     k += ia.mulVec(ca).cross(ra).dot(dir);
     if (b) |bb| {
         k += bb.inv_mass;
-        const ib = bb.invInertiaWorld();
         const cb = rb.cross(dir);
         k += ib.mulVec(cb).cross(rb).dot(dir);
     }
@@ -102,9 +111,11 @@ pub fn effectiveMass(a: *const Body, b: ?*const Body, ra: Vec3, rb: Vec3, dir: V
 
 /// Reciprocal of the pair's angular mass about `axis`, in 1/(kg m^2). Zero when
 /// neither body can rotate.
-pub fn effectiveAngularMass(a: *const Body, b: ?*const Body, axis: Vec3) f32 {
-    var k = axis.dot(a.invInertiaWorld().mulVec(axis));
-    if (b) |bb| k += axis.dot(bb.invInertiaWorld().mulVec(axis));
+///
+/// Takes both world inverse inertia tensors; pass `Mat3.zero` for a side that is
+/// the ground plane or cannot rotate.
+pub fn effectiveAngularMass(ia: Mat3, ib: Mat3, axis: Vec3) f32 {
+    const k = axis.dot(ia.mulVec(axis)) + axis.dot(ib.mulVec(axis));
     return if (k > 0) 1.0 / k else 0;
 }
 
@@ -190,11 +201,13 @@ test "a static body contributes no mass to a contact" {
 
     const up = Vec3.init(0, 1, 0);
     const arm = Vec3.init(0, -0.05, 0);
-    const alone = effectiveMass(&dynamic, null, arm, Vec3.zero, up);
-    const against_static = effectiveMass(&dynamic, &static, arm, arm, up);
+    const id = dynamic.invInertiaWorld();
+    const is = static.invInertiaWorld();
+    const alone = effectiveMass(&dynamic, null, id, Mat3.zero, arm, Vec3.zero, up);
+    const against_static = effectiveMass(&dynamic, &static, id, is, arm, arm, up);
     try testing.expectApproxEqAbs(alone, against_static, 1e-6);
 
-    const pair = effectiveMass(&dynamic, &dynamic, arm, arm, up);
+    const pair = effectiveMass(&dynamic, &dynamic, id, id, arm, arm, up);
     try testing.expect(pair < alone);
 }
 

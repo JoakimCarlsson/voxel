@@ -338,6 +338,7 @@ pub fn testForceAsleep(w: *World, id: Body.Id, supported: bool) void {
     body.sleep_timer = config.sleep_time;
     body.settle_timer = 0;
     body.rests_on_static = supported;
+    body.anchorSleepTest();
 }
 
 // -- tests -------------------------------------------------------------------

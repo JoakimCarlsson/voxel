@@ -114,7 +114,7 @@ change.
 | `largest_island_fraction` | near 1: one heap of coupled bodies, so threading the solve cannot help |
 | `contacts_per_island` | average solver task size; a handful means task overhead dominates |
 | `us_per_contact` | narrowphase + solve divided by contacts |
-| `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
+| `awake_fraction` | should fall to 0 as a scene settles; stuck part-way means the sleep test is resetting on jitter, which also stops `bodies_merged` and `bodies_settled` dead |
 | `impact_voxels_per_site` | crater the impact phase carves per site; pinned at what a `config.impact_radius_max` sphere holds means every impact is saturating the clamp |
 
 `manifolds_dropped` and `manifold_points_dropped` carry no ratio either: both

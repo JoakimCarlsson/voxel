@@ -30,6 +30,15 @@ pub const Quat = extern struct {
         };
     }
 
+    /// Absolute angle between two orientations, in radians, in [0, pi].
+    ///
+    /// A quaternion and its negation describe the same orientation, so this uses
+    /// the absolute dot product and never reports more than half a turn.
+    pub fn angleTo(a: Quat, b: Quat) f32 {
+        const d = @abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+        return 2.0 * std.math.acos(@min(d, 1.0));
+    }
+
     pub fn conjugate(q: Quat) Quat {
         return .{ .x = -q.x, .y = -q.y, .z = -q.z, .w = q.w };
     }

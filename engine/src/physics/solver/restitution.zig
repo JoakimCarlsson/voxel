@@ -22,6 +22,7 @@ const math = @import("core").math;
 const Body = @import("../body/rigid_body.zig");
 const Contact = @import("../collision/narrowphase/contact.zig");
 
+const Mat3 = math.Mat3;
 const Vec3 = math.Vec3;
 
 /// Rebound the contacts of `order` that bounce.
@@ -51,6 +52,8 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
         if (!b_ids[i].isNone() and b == null) continue;
 
         const n = normals[i];
+        const ia = a.invInertiaWorld();
+        const ib = if (b) |bb| bb.invInertiaWorld() else Mat3.zero;
         const ra = a.rot.rotate(anchor_as[i]);
         const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
         const arm_a = constraint.surfaceArm(a, ra, n);
@@ -62,7 +65,7 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
         const vb = if (b) |bb| bb.vel.add(bb.omega.cross(arm_b)) else Vec3.zero;
         const vn = va.sub(vb).dot(n);
 
-        const m = constraint.effectiveMass(a, b, arm_a, arm_b, n);
+        const m = constraint.effectiveMass(a, b, ia, ib, arm_a, arm_b, n);
         const delta = -m * (vn + restitutions[i] * approaches[i]);
         const total = @max(normal_impulses[i] + delta, 0);
         const applied = total - normal_impulses[i];
@@ -70,8 +73,8 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
         peak_impulses[i] = @max(peak_impulses[i], total);
 
         const p = n.scale(applied);
-        a.applyImpulse(p, point_a);
-        if (b) |bb| bb.applyImpulse(p.neg(), point_b);
+        a.applyImpulseWith(p, point_a, ia);
+        if (b) |bb| bb.applyImpulseWith(p.neg(), point_b, ib);
     }
 }
 

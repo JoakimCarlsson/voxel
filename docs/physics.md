@@ -288,8 +288,40 @@ The threshold is what keeps a resting stack of a bouncy material from bouncing o
 its own numerical noise. Lowering it to make a scene livelier trades settling for
 jitter, and loosening the sleep thresholds to compensate is the wrong fix.
 
-Then sleep bookkeeping: a body must stay under `config.sleep_linear` and
-`config.sleep_angular` for `config.sleep_time` continuously.
+### Sleeping is a displacement test, not a velocity test
+
+Then sleep bookkeeping: a body sleeps once no point of it has moved further than
+`config.sleep_drift` for `config.sleep_time` continuously. `Body.sleepDrift`
+measures that as the translation of the centre of mass plus the arc the outermost
+voxel sweeps through, which bounds every point's displacement from above.
+
+It used to be a velocity test -- under `config.sleep_linear` and
+`config.sleep_angular` -- and **that does not work on a pile**. A pile never
+fully converges, so a resting body keeps a small oscillating residual velocity
+for ever. Measured on the demo scene, debris at rest oscillated between 0.02 and
+0.11 m/s either side of a 0.05 m/s threshold, so a couple of bodies exceeded it
+every frame, reset their timers, and never reached the half second. Eleven bodies
+and 177 contacts stayed awake indefinitely, and because `merge` and `settle` both
+require a *sleeping* body, the whole debris pipeline was gated behind it: rubble
+never coalesced and never returned to static geometry.
+
+An oscillation goes nowhere, and a displacement test measured from an anchor sees
+straight through it. The same scene now reaches nought awake bodies and nought
+contacts. Jolt's sleep test spheres are the same idea, arrived at for the same
+reason.
+
+The threshold has wide margins either side. A resting body drifts under 0.4 mm;
+one still tipping onto a face drifts far more. Ten times smaller than
+`sleep_drift` is below the floating-point noise floor and nothing sleeps at all;
+ten times larger and a voxel freezes on its corner instead of finishing its tip
+onto a face, which `solver`'s "a voxel dropped corner-down settles on a face"
+test is what catches.
+
+Anything that moves a body without the solver having moved it must call
+`Body.anchorSleepTest`, or the next check reads the teleport as drift.
+`recomputeMass` is exempt: it shifts the anchor by the same amount it shifts
+`pos`, because removing voxels moves the centre of mass without moving any
+material.
 
 Normal constraints are compliant rather than rigid, because a rigid constraint
 is unstable at the mass ratios this engine produces. The coefficients are derived

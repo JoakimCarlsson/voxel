@@ -264,6 +264,23 @@ wrong. None of them is recoverable by inspecting the code.
     existed. `impact_sites` stuck above zero on a still scene means the gate has
     been lowered too far.
 
+27. **The sleep test measures displacement, not velocity, and a velocity test
+    cannot replace it.** A pile never fully converges, so a body at rest keeps a
+    small oscillating residual velocity for ever; on the demo scene it swung
+    either side of the old 0.05 m/s threshold, so a couple of bodies reset their
+    timers every frame and eleven bodies stayed awake indefinitely. `merge` and
+    `settle` both require a *sleeping* body, so the entire debris pipeline was
+    gated behind that one rule. `Body.sleepDrift` measures the distance from an
+    anchor instead, which an oscillation does not accumulate. See
+    `docs/physics.md`.
+
+28. **Moving a body outside the solver requires `Body.anchorSleepTest`.**
+    `sleepDrift` is measured from a pose captured when the timer last restarted,
+    so assigning `pos` or `rot` directly -- a test fixture, a teleport -- reads as
+    drift and wakes the body on the next check. `recomputeMass` is the one place
+    exempt, because it shifts the anchor by the same amount it shifts `pos`:
+    removing voxels moves the centre of mass without moving any material.
+
 ## Finding your way around
 
 `engine/engine.zig` is the facade and the index of the whole engine;

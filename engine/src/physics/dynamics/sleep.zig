@@ -1,9 +1,9 @@
 //! The sleep pass, run once at the end of a frame.
 //!
-//! A dynamic body that has stayed slow for long enough stops being integrated
-//! and stops generating contacts. The per-body rule and its timer are
-//! `Body.updateSleep`; this pass applies it to every dynamic body and counts the
-//! outcome.
+//! A dynamic body that has stayed put for long enough stops being integrated and
+//! stops generating contacts. The per-body rule and its timer are
+//! `Body.updateSleep`, which measures displacement rather than velocity; this
+//! pass applies it to every dynamic body and counts the outcome.
 //!
 //! It walks the whole registry rather than one island, so it stays on the
 //! calling thread even when the solve fans out.
@@ -74,10 +74,10 @@ test "a still body sleeps after enough frames and a moving one does not" {
 
     const still = try f.add(.dynamic);
     const moving = try f.add(.dynamic);
-    f.bodies.get(moving).?.vel = Vec3.init(0, -5, 0);
 
     var stats: solver.Stats = .{};
     for (0..600) |_| {
+        f.bodies.get(moving).?.pos.y -= 0.01;
         stats = .{};
         update(&f.bodies, config.dt, &stats);
     }

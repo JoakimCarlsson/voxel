@@ -36,6 +36,7 @@ const Contact = @import("../collision/narrowphase/contact.zig");
 
 const Soft = constraint.Soft;
 const Stats = solver.Stats;
+const Mat3 = math.Mat3;
 const Vec3 = math.Vec3;
 
 /// Apply the accumulated impulse of every contact in `order` to the body
@@ -63,6 +64,7 @@ pub fn warmStart(bodies: *Body.Map, list: *Contact.List, order: []const u32) voi
         const n = normals[i];
         const arm_a = constraint.surfaceArm(a, a.rot.rotate(anchor_as[i]), n);
         const basis = constraint.tangentBasis(n);
+        const ia = a.invInertiaWorld();
 
         const p = n.scale(normal_impulses[i])
             .add(basis[0].scale(tangent_impulses[i][0]))
@@ -72,12 +74,13 @@ pub fn warmStart(bodies: *Body.Map, list: *Contact.List, order: []const u32) voi
             .add(basis[0].scale(angular_impulses[i][1]))
             .add(basis[1].scale(angular_impulses[i][2]));
 
-        a.applyImpulse(p, a.pos.add(arm_a));
-        a.applyAngularImpulse(l);
+        a.applyImpulseWith(p, a.pos.add(arm_a), ia);
+        a.applyAngularImpulseWith(l, ia);
         if (b) |bb| {
             const arm_b = constraint.surfaceArm(a, bb.rot.rotate(anchor_bs[i]), n);
-            bb.applyImpulse(p.neg(), bb.pos.add(arm_b));
-            bb.applyAngularImpulse(l.neg());
+            const ib = bb.invInertiaWorld();
+            bb.applyImpulseWith(p.neg(), bb.pos.add(arm_b), ib);
+            bb.applyAngularImpulseWith(l.neg(), ib);
         }
     }
 }
@@ -125,6 +128,8 @@ pub fn solve(
 
         const n = normals[i];
         const basis = constraint.tangentBasis(n);
+        const ia = a.invInertiaWorld();
+        const ib = if (b) |bb| bb.invInertiaWorld() else Mat3.zero;
         const ra = a.rot.rotate(anchor_as[i]);
         const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
         const pa = a.pos.add(ra);
@@ -154,7 +159,7 @@ pub fn solve(
                 impulse_scale = soft.impulse_scale;
             }
 
-            const m = constraint.effectiveMass(a, b, arm_a, arm_b, n);
+            const m = constraint.effectiveMass(a, b, ia, ib, arm_a, arm_b, n);
             const delta = -m * mass_scale * (vn + bias) - impulse_scale * normal_impulses[i];
             const total = @max(normal_impulses[i] + delta, 0);
             const applied = total - normal_impulses[i];
@@ -163,8 +168,8 @@ pub fn solve(
             profile.countFine(.solver_impulses, 1);
 
             const p = n.scale(applied);
-            a.applyImpulse(p, point_a);
-            if (b) |bb| bb.applyImpulse(p.neg(), point_b);
+            a.applyImpulseWith(p, point_a, ia);
+            if (b) |bb| bb.applyImpulseWith(p.neg(), point_b, ib);
         }
 
         {
@@ -174,15 +179,15 @@ pub fn solve(
                 const vb = if (b) |bb| bb.vel.add(bb.omega.cross(arm_b)) else Vec3.zero;
                 const vt = va.sub(vb).dot(t);
 
-                const m = constraint.effectiveMass(a, b, arm_a, arm_b, t);
+                const m = constraint.effectiveMass(a, b, ia, ib, arm_a, arm_b, t);
                 const delta = -m * vt;
                 const total = std.math.clamp(tangent_impulses[i][k] + delta, -limit, limit);
                 const applied = total - tangent_impulses[i][k];
                 tangent_impulses[i][k] = total;
 
                 const p = t.scale(applied);
-                a.applyImpulse(p, point_a);
-                if (b) |bb| bb.applyImpulse(p.neg(), point_b);
+                a.applyImpulseWith(p, point_a, ia);
+                if (b) |bb| bb.applyImpulseWith(p.neg(), point_b, ib);
             }
         }
 
@@ -191,15 +196,15 @@ pub fn solve(
             for ([_]Vec3{ n, basis[0], basis[1] }, 0..) |axis, k| {
                 const w = a.omega.sub(if (b) |bb| bb.omega else Vec3.zero);
 
-                const m = constraint.effectiveAngularMass(a, b, axis);
+                const m = constraint.effectiveAngularMass(ia, ib, axis);
                 const delta = -m * w.dot(axis);
                 const total = std.math.clamp(angular_impulses[i][k] + delta, -limit, limit);
                 const applied = total - angular_impulses[i][k];
                 angular_impulses[i][k] = total;
 
                 const l = axis.scale(applied);
-                a.applyAngularImpulse(l);
-                if (b) |bb| bb.applyAngularImpulse(l.neg());
+                a.applyAngularImpulseWith(l, ia);
+                if (b) |bb| bb.applyAngularImpulseWith(l.neg(), ib);
             }
         }
     }

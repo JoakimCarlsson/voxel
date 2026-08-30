@@ -115,6 +115,12 @@ inv_inertia_local: Mat3 = .zero,
 
 asleep: bool = false,
 sleep_timer: f32 = 0,
+/// World position of the centre of mass when the sleep test was last anchored,
+/// which is what `sleepDrift` measures translation against.
+sleep_origin: Vec3 = .zero,
+/// Orientation when the sleep test was last anchored, which is what
+/// `sleepDrift` measures rotation against.
+sleep_rot: Quat = .identity,
 /// Seconds spent continuously asleep, advanced by `updateSleep` and reset by
 /// `wake`. `World`'s debris phase converts a body to static once it passes
 /// `config.settle_time`.
@@ -150,6 +156,12 @@ dirty: bool = true,
 /// Interior voxels can neither be seen nor touched, so contact generation and
 /// meshing only need these. Rebuilt by `rebuildSurface`.
 surface: std.ArrayList(IVec3) = .empty,
+/// Distance from the centre of mass to the furthest corner of the voxel
+/// bounds, in metres. Zero for an empty body.
+///
+/// Derived: rebuilt by `refresh`, and read by `sleepDrift` to turn a rotation
+/// into the distance the outermost voxel travelled.
+radius: f32 = 0,
 /// Cached result of `Grid.bounds`, valid while `dirty` is false.
 ///
 /// `Grid.bounds` is O(chunks * rows), which is fine once per frame and ruinous
@@ -256,7 +268,9 @@ pub inline fn dirToLocal(self: *const Body, dir: Vec3) Vec3 {
 /// the parallel-axis term plus the voxel's own box inertia.
 ///
 /// Also adjusts `pos` by the change in `com`, so every remaining voxel keeps its
-/// world position. Without that, removing voxels would teleport the body.
+/// world position. Without that, removing voxels would teleport the body. The
+/// sleep test's anchor moves with it, because the material did not move and the
+/// drift test must not claim it did.
 ///
 /// Every kind but `.dynamic` gets a valid `mass` and `com` but zero `inv_mass`
 /// and `inv_inertia_local`, so impulses do not move them.
@@ -268,7 +282,9 @@ pub inline fn dirToLocal(self: *const Body, dir: Vec3) Vec3 {
 /// Complexity: two passes over the solid voxels.
 pub fn recomputeMass(self: *Body) void {
     const props = mass_mod.fromGrid(&self.grid, self.kind == .dynamic);
-    self.pos = self.pos.add(self.rot.rotate(props.com.sub(self.com)));
+    const shift = self.rot.rotate(props.com.sub(self.com));
+    self.pos = self.pos.add(shift);
+    self.sleep_origin = self.sleep_origin.add(shift);
     self.mass = props.mass;
     self.inv_mass = props.inv_mass;
     self.com = props.com;
@@ -278,7 +294,8 @@ pub fn recomputeMass(self: *Body) void {
 /// Inverse inertia tensor in world space: `R * I_local^-1 * R^T`.
 ///
 /// Zero for every kind but `.dynamic`. Recomputed on each call, which involves
-/// two 3x3 multiplies; hoist it out of inner loops.
+/// two 3x3 multiplies; hoist it out of inner loops. `applyImpulseWith` and
+/// `physics/constraints/` take one already computed for exactly that reason.
 pub fn invInertiaWorld(self: *const Body) Mat3 {
     return mass_mod.invInertiaWorld(self.inv_inertia_local, self.rot);
 }
@@ -303,10 +320,20 @@ pub fn velocityAt(self: *const Body, world: Vec3) Vec3 {
 /// Changes both linear and angular velocity. No-op on anything but a `.dynamic`
 /// body, and on any body with zero inverse mass.
 pub fn applyImpulse(self: *Body, impulse: Vec3, world: Vec3) void {
+    self.applyImpulseWith(impulse, world, self.invInertiaWorld());
+}
+
+/// `applyImpulse` with the world inverse inertia supplied rather than derived.
+///
+/// The tensor is a pure function of `rot`, which no solver pass changes, so the
+/// solver derives it once per contact and hands it to every impulse that
+/// contact applies. Passing a tensor that does not match `rot` silently
+/// simulates a different body.
+pub fn applyImpulseWith(self: *Body, impulse: Vec3, world: Vec3, inv_inertia: Mat3) void {
     if (self.kind != .dynamic or self.inv_mass == 0) return;
     self.vel = self.vel.add(impulse.scale(self.inv_mass));
     const r = world.sub(self.pos);
-    self.omega = self.omega.add(self.invInertiaWorld().mulVec(r.cross(impulse)));
+    self.omega = self.omega.add(inv_inertia.mulVec(r.cross(impulse)));
 }
 
 /// Add an angular impulse in world space, in kg m^2/s.
@@ -314,7 +341,13 @@ pub fn applyImpulse(self: *Body, impulse: Vec3, world: Vec3) void {
 /// Changes `omega` only. A static body has zero inverse inertia, so this is a
 /// no-op on one.
 pub fn applyAngularImpulse(self: *Body, angular: Vec3) void {
-    self.omega = self.omega.add(self.invInertiaWorld().mulVec(angular));
+    self.applyAngularImpulseWith(angular, self.invInertiaWorld());
+}
+
+/// `applyAngularImpulse` with the world inverse inertia supplied rather than
+/// derived. See `applyImpulseWith`.
+pub fn applyAngularImpulseWith(self: *Body, angular: Vec3, inv_inertia: Mat3) void {
+    self.omega = self.omega.add(inv_inertia.mulVec(angular));
 }
 
 /// Clear the sleep state, restart `sleep_timer` and `settle_timer`, and clear
@@ -323,18 +356,56 @@ pub fn applyAngularImpulse(self: *Body, angular: Vec3) void {
 /// Call after anything that should make a settled body reconsider: an edit, an
 /// impulse, or a neighbouring body being removed.
 pub fn wake(self: *Body) void {
+    self.restartSleepTest();
+    self.settled = false;
+}
+
+/// Anchor the drift test at the current pose, leaving the timers alone.
+///
+/// `wake` and `updateSleep` do this themselves. Code that moves a body without
+/// the solver having moved it -- a test fixture, or anything that teleports one
+/// -- must call this, or the next sleep check reads the move as drift and wakes
+/// the body. `recomputeMass` needs no such call: it shifts the anchor by the
+/// same amount it shifts `pos`.
+pub fn anchorSleepTest(self: *Body) void {
+    self.sleep_origin = self.pos;
+    self.sleep_rot = self.rot;
+}
+
+/// Start the sleep test again from the current pose.
+///
+/// Clears `asleep` and both timers and re-anchors the drift test, so the body
+/// has to hold still all over again from here.
+fn restartSleepTest(self: *Body) void {
     self.asleep = false;
     self.sleep_timer = 0;
     self.settle_timer = 0;
-    self.settled = false;
+    self.anchorSleepTest();
+}
+
+/// Furthest distance any point of this body can have moved since the sleep test
+/// was last anchored, in metres.
+///
+/// The translation of the centre of mass plus the arc the outermost voxel sweeps
+/// through, which bounds every point's displacement from above. Rotation counts
+/// through `radius`, so a body spinning in place is not mistaken for a still
+/// one.
+pub fn sleepDrift(self: *const Body) f32 {
+    return self.pos.sub(self.sleep_origin).len() + self.rot.angleTo(self.sleep_rot) * self.radius;
 }
 
 /// Advance the sleep timer by `dt` seconds and return whether the body is now
 /// asleep.
 ///
-/// A body must stay below `config.sleep_linear` and `config.sleep_angular` for
-/// `config.sleep_time` continuously; any faster motion resets the timer. On
-/// falling asleep, velocities are zeroed so residual drift cannot accumulate.
+/// A body sleeps once `sleepDrift` has stayed within `config.sleep_drift` for
+/// `config.sleep_time` continuously; drifting further re-anchors the test and
+/// starts the wait again. On falling asleep, velocities are zeroed so residual
+/// drift cannot accumulate.
+///
+/// This is a displacement test rather than a velocity test on purpose: a pile
+/// never fully converges, so a resting body keeps a small oscillating velocity
+/// and a velocity threshold reads that as motion for ever. See
+/// `config.sleep_drift`.
 ///
 /// While asleep it also advances `settle_timer`, which is what `World`'s debris
 /// phase measures `config.settle_time` against.
@@ -343,12 +414,8 @@ pub fn wake(self: *Body) void {
 /// so there is nothing for the sleep check to decide.
 pub fn updateSleep(self: *Body, dt: f32) bool {
     if (self.kind != .dynamic) return true;
-    const still = self.vel.len() < config.sleep_linear and
-        self.omega.len() < config.sleep_angular;
-    if (!still) {
-        self.sleep_timer = 0;
-        self.settle_timer = 0;
-        self.asleep = false;
+    if (self.sleepDrift() > config.sleep_drift) {
+        self.restartSleepTest();
         return false;
     }
     self.sleep_timer += dt;
@@ -393,6 +460,32 @@ pub fn voxelBounds(self: *const Body) ?Grid.Bounds {
         if (self.bounds_cache) |b| return b;
     }
     return self.grid.bounds();
+}
+
+/// Distance from the centre of mass to the furthest corner of the voxel bounds,
+/// in metres, or zero for an empty body.
+///
+/// The furthest corner of a box from a point is the one picked per axis, so this
+/// costs three comparisons rather than eight corner distances. Maintained by
+/// `refresh` in `radius`; call that rather than this.
+fn boundsRadius(self: *const Body) f32 {
+    const b = self.voxelBounds() orelse return 0;
+    const lo = Vec3.init(
+        @as(f32, @floatFromInt(b.min.x)) * config.voxel_size,
+        @as(f32, @floatFromInt(b.min.y)) * config.voxel_size,
+        @as(f32, @floatFromInt(b.min.z)) * config.voxel_size,
+    );
+    const hi = Vec3.init(
+        @as(f32, @floatFromInt(b.max.x + 1)) * config.voxel_size,
+        @as(f32, @floatFromInt(b.max.y + 1)) * config.voxel_size,
+        @as(f32, @floatFromInt(b.max.z + 1)) * config.voxel_size,
+    );
+    const far = Vec3.init(
+        @max(@abs(lo.x - self.com.x), @abs(hi.x - self.com.x)),
+        @max(@abs(lo.y - self.com.y), @abs(hi.y - self.com.y)),
+        @max(@abs(lo.z - self.com.z), @abs(hi.z - self.com.z)),
+    );
+    return far.len();
 }
 
 /// World-space bounding box, or null when the body is empty.
@@ -459,6 +552,7 @@ pub fn refresh(self: *Body, gpa: std.mem.Allocator) !void {
     while (it.next()) |chunk| chunk.*.rebuildMip();
     self.bounds_cache = self.grid.bounds();
     self.recomputeMass();
+    self.radius = self.boundsRadius();
     try self.rebuildSurface(gpa);
     self.dirty = false;
 }
@@ -634,16 +728,15 @@ test "a kinematic body reports its velocity and a sensor reports none" {
     try testing.expect(trigger.velocityAt(Vec3.zero).eqlApprox(Vec3.zero, 0));
 }
 
-test "sleep engages only after the body settles" {
+test "sleep engages only after the body stops moving" {
     var pool: Chunk.Pool = .empty;
     defer pool.deinit(testing.allocator);
     var b = Body.init(&pool, .dynamic);
     defer b.deinit(testing.allocator);
 
-    b.vel = Vec3.init(0, -5, 0);
+    b.pos = Vec3.init(0, -5, 0);
     try testing.expect(!b.updateSleep(config.dt));
 
-    b.vel = .zero;
     var t: f32 = 0;
     while (t < config.sleep_time - config.dt) : (t += config.dt) {
         try testing.expect(!b.updateSleep(config.dt));
@@ -653,4 +746,42 @@ test "sleep engages only after the body settles" {
 
     b.wake();
     try testing.expect(!b.asleep);
+}
+
+test "an oscillating body sleeps and a creeping one does not" {
+    var pool: Chunk.Pool = .empty;
+    defer pool.deinit(testing.allocator);
+
+    var shaking = Body.init(&pool, .dynamic);
+    defer shaking.deinit(testing.allocator);
+    var creeping = Body.init(&pool, .dynamic);
+    defer creeping.deinit(testing.allocator);
+
+    const step = config.sleep_drift * 0.9;
+    var i: usize = 0;
+    while (i < 120) : (i += 1) {
+        shaking.pos.y = if (i % 2 == 0) step else -step;
+        creeping.pos.y += step;
+        _ = shaking.updateSleep(config.dt);
+        _ = creeping.updateSleep(config.dt);
+    }
+
+    try testing.expect(shaking.asleep);
+    try testing.expect(!creeping.asleep);
+}
+
+test "recomputing mass does not read as drift" {
+    const gpa = testing.allocator;
+    var pool: Chunk.Pool = .empty;
+    defer pool.deinit(gpa);
+    var b = Body.init(&pool, .dynamic);
+    defer b.deinit(gpa);
+    _ = try b.fillBox(gpa, IVec3.zero, IVec3.init(5, 5, 5), material.concrete);
+    try b.refresh(gpa);
+    b.anchorSleepTest();
+
+    _ = b.carveSphereLocal(Body.voxelCenter(IVec3.init(0, 0, 0)), config.voxel_size * 2);
+    try b.refresh(gpa);
+
+    try testing.expect(b.sleepDrift() < config.sleep_drift);
 }
