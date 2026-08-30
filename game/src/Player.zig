@@ -12,7 +12,8 @@
 //! Units: metres and radians per second. Looking is scaled by the frame's real
 //! `dt`; walking is not, because it is a velocity handed to a fixed step.
 //!
-//! Controls: `WASD` walk, `shift` run, `space` jump, mouse or arrows to look.
+//! Controls: `WASD` walk, `shift` run, `space` jump, mouse or arrows to look,
+//! left mouse to throw a stone.
 //!
 //! Looking is free: the runtime holds the pointer while the game has it, and
 //! releases it whenever the overlay is up, the simulation is paused or the
@@ -43,6 +44,28 @@ pub const jump_speed: f32 = 4.5;
 /// Radians of turn per pixel of mouse movement.
 pub const mouse_sensitivity: f32 = 0.0025;
 
+/// Edge length of a thrown stone, in voxels. Four voxels is 40 cm and about
+/// 173 kg of `material.stone`, which is what gives the throw its bite: the
+/// impact phase breaks whatever the contact's force exceeds, and force is the
+/// stone's momentum arriving over one step.
+pub const stone_voxels: i32 = 4;
+
+/// Speed a stone leaves the hand at, in metres per second.
+pub const stone_speed: f32 = 22.0;
+
+/// How far ahead of the eye a stone starts, in metres. Far enough to clear the
+/// player's own collision box when looking level, with room for the stone's own
+/// half-extent.
+pub const stone_offset: f32 = 1.2;
+
+/// Seconds between throws while the trigger is held.
+pub const throw_interval: f32 = 0.35;
+
+/// Dynamic bodies past which no more stones are thrown, leaving room for the
+/// debris a throw creates. A refused throw is not an error; see AGENTS.md
+/// invariant 4.
+pub const stone_budget: u32 = 192;
+
 /// The body the player walks with, or null before `spawn`. An entity created
 /// without one still updates; it simply does not move.
 character: ?v.Character = null,
@@ -52,6 +75,9 @@ wish: v.Character.Wish = .{},
 
 /// True while the jump key is held, so one press jumps once.
 jump_edge: bool = false,
+
+/// Seconds left before the next stone may be thrown.
+cooldown: f32 = 0,
 
 /// Create the player's character and stand it on the ground under `feet`.
 ///
@@ -65,15 +91,20 @@ pub fn spawn(self: *Player, world: *v.World, feet: Vec3) !v.Body.Id {
     return self.character.?.body;
 }
 
-/// Apply one frame of input: point the camera at the eye, look, and record
-/// where to walk.
+/// Apply one frame of input: point the camera at the eye, look, record where to
+/// walk, and throw a stone if the trigger is down.
 ///
-/// Moves nothing. Walking is a wish the fixed step consumes, so a fast frame
-/// rate does not walk further than a slow one. Never allocates.
-pub fn input(self: *Player, cam: *v.view.Camera, frame: runtime.Frame) void {
+/// Walking is a wish the fixed step consumes, so a fast frame rate does not walk
+/// further than a slow one. A throw happens here rather than in `update`
+/// because it is one-shot: the stone is a body from that moment on and the
+/// solver owns it.
+///
+/// Errors: `error.OutOfMemory` from creating a stone.
+pub fn input(self: *Player, world: *v.World, cam: *v.view.Camera, frame: runtime.Frame) !void {
     if (self.eye()) |at| cam.pos = at;
     look(cam, frame);
     self.wishFrom(cam, frame);
+    try self.throwStone(world, cam, frame);
 }
 
 /// Walk the character by one fixed step.
@@ -143,6 +174,63 @@ fn look(cam: *v.view.Camera, frame: runtime.Frame) void {
         dpitch -= in.delta.dy * mouse_sensitivity;
     }
     if (dyaw != 0 or dpitch != 0) cam.look(dyaw, dpitch);
+}
+
+/// Spend the cooldown and throw a stone along the camera's forward axis.
+///
+/// The stone is an ordinary dynamic body of `material.stone`, so nothing here
+/// decides what it breaks: it flies under gravity, the solver resolves the
+/// contact it makes, and `destruction/impact.zig` fails whatever material that
+/// contact's force exceeded. A stone that hits concrete at speed craters it; the
+/// same stone lobbed gently bounces off, because the force is the momentum
+/// arriving over one step.
+///
+/// Refuses to throw past `stone_budget` dynamic bodies, so a scene cannot be
+/// filled with stones until the debris phase has room to work.
+///
+/// Errors: `error.OutOfMemory`.
+fn throwStone(self: *Player, world: *v.World, cam: *const v.view.Camera, frame: runtime.Frame) !void {
+    if (self.cooldown > 0) self.cooldown = @max(0, self.cooldown - frame.dt);
+    if (self.cooldown != 0) return;
+    if (!firing(frame)) return;
+    if (world.dynamicCount() >= stone_budget) return;
+
+    const dir = cam.basis().forward;
+    _ = try spawnStone(world, cam.pos.add(dir.scale(stone_offset)), dir.scale(stone_speed));
+    self.cooldown = throw_interval;
+}
+
+/// Create one stone at `at` travelling at `vel`, and return its body.
+///
+/// The grid is filled first and the pose written after, because `Body.refresh`
+/// moves `pos` onto the centre of mass; `anchorSleepTest` then re-anchors the
+/// sleep drift test so the placement does not read as drift (AGENTS.md
+/// invariant 28).
+///
+/// Errors: `error.OutOfMemory`.
+fn spawnStone(world: *v.World, at: Vec3, vel: Vec3) !v.Body.Id {
+    const id = try world.addBody(.dynamic);
+    errdefer world.removeBody(id);
+
+    const body = world.get(id).?;
+    const hi = stone_voxels - 1;
+    _ = try body.fillBox(world.gpa, .zero, .init(hi, hi, hi), v.material.stone);
+    try body.refresh(world.gpa);
+
+    body.pos = at;
+    body.vel = vel;
+    body.anchorSleepTest();
+    body.wake();
+    world.invalidateIndex();
+    return id;
+}
+
+/// Whether the throw trigger is held.
+///
+/// The mouse counts only while the runtime holds the pointer, so a click aimed
+/// at an overlay widget does not also throw a stone through it.
+fn firing(frame: runtime.Frame) bool {
+    return frame.pointer_locked and frame.input.isDown(.lmb);
 }
 
 /// A small crosshair marking the centre of the view. Drawn at native
@@ -238,4 +326,77 @@ test "the mouse turns the camera only while the runtime holds the pointer" {
 
     look(&cam, lookFrame(100, true));
     try testing.expectApproxEqAbs(100 * mouse_sensitivity, cam.yaw, 1e-6);
+}
+
+test "a thrown stone is a dynamic body of stone travelling where it was aimed" {
+    const gpa = testing.allocator;
+    var world = try v.World.init(gpa);
+    defer world.deinit();
+
+    const at = Vec3.init(0, 5, 0);
+    const vel = Vec3.init(0, 0, -stone_speed);
+    const id = try spawnStone(&world, at, vel);
+
+    const body = world.get(id).?;
+    try testing.expectEqual(v.Body.Kind.dynamic, body.kind);
+    try testing.expect(body.pos.eqlApprox(at, 1e-5));
+    try testing.expect(body.vel.eqlApprox(vel, 1e-5));
+    try testing.expect(body.mass > 0);
+    try testing.expect(!body.asleep);
+}
+
+test "a stone thrown at a brick wall craters it" {
+    const gpa = testing.allocator;
+    var world = try v.World.init(gpa);
+    defer world.deinit();
+
+    const wall = try world.addBody(.static);
+    {
+        const body = world.get(wall).?;
+        body.anchor_below = 0;
+        _ = try body.fillBox(gpa, .init(0, 0, 0), .init(29, 29, 2), v.material.brick);
+        try body.refresh(gpa);
+        world.invalidateIndex();
+    }
+    const before = world.get(wall).?.grid.solid;
+
+    const box = world.get(wall).?.worldAabb().?;
+    const face = Vec3.init(
+        (box.min.x + box.max.x) * 0.5,
+        (box.min.y + box.max.y) * 0.5,
+        box.max.z,
+    );
+    _ = try spawnStone(&world, face.add(.init(0, 0, 1.5)), .init(0, 0, -stone_speed));
+
+    for (0..90) |_| _ = try world.step();
+
+    try testing.expect(world.get(wall).?.grid.solid < before);
+}
+
+test "a stone lobbed gently leaves the wall alone" {
+    const gpa = testing.allocator;
+    var world = try v.World.init(gpa);
+    defer world.deinit();
+
+    const wall = try world.addBody(.static);
+    {
+        const body = world.get(wall).?;
+        body.anchor_below = 0;
+        _ = try body.fillBox(gpa, .init(0, 0, 0), .init(29, 29, 2), v.material.brick);
+        try body.refresh(gpa);
+        world.invalidateIndex();
+    }
+    const before = world.get(wall).?.grid.solid;
+
+    const box = world.get(wall).?.worldAabb().?;
+    const face = Vec3.init(
+        (box.min.x + box.max.x) * 0.5,
+        (box.min.y + box.max.y) * 0.5,
+        box.max.z,
+    );
+    _ = try spawnStone(&world, face.add(.init(0, 0, 1.5)), .init(0, 0, -1.0));
+
+    for (0..90) |_| _ = try world.step();
+
+    try testing.expectEqual(before, world.get(wall).?.grid.solid);
 }

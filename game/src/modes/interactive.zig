@@ -59,7 +59,7 @@ const Demo = struct {
         try self.topple(world, frame);
         const e = self.store.get(self.player) orelse return;
         switch (e.payload) {
-            .player => |*p| p.input(&self.eye_camera, frame),
+            .player => |*p| try p.input(world, &self.eye_camera, frame),
         }
     }
 
@@ -111,7 +111,8 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
     log("controls", .{});
     log("  WASD          walk             mouse              look", .{});
     log("  arrows        look             space              jump", .{});
-    log("  shift         run              T                  topple the tower", .{});
+    log("  shift         run              left-click         throw a stone", .{});
+    log("                                 T                  topple the tower", .{});
     log("                                 P                  pause", .{});
     log("                                 F1                 toggle overlay", .{});
     log("                                 Esc                quit", .{});
