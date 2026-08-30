@@ -14,6 +14,12 @@
 //! A paused frame runs no step, so neither `update` nor `postStep` runs on one,
 //! and the accumulator is dropped rather than owed.
 //!
+//! The pointer is held for mouse look while `Config.pointer_lock` is set and the
+//! window has focus, the overlay is down and the simulation is running; the game
+//! is told which through `Frame.pointer_locked`. It is asserted after `input`,
+//! so the flag describes the state this frame's delta was measured under and a
+//! transition never reads as a swing of the camera.
+//!
 //! The scene is drawn `Accumulator.remainder` seconds ahead of the last step,
 //! via `Scene.render_lag`, so a frame that ran no step still shows motion.
 //!
@@ -110,11 +116,18 @@ pub fn run(
     profile.beginRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
     var window_frames: u32 = 0;
 
+    var focused = true;
+    var pointer_locked = false;
+    defer win.setPointerLock(false);
+
     var running = true;
     while (running) {
-        for (win.pollEvents()) |event| {
-            if (event == .close_requested) running = false;
-        }
+        for (win.pollEvents()) |event| switch (event) {
+            .close_requested => running = false,
+            .focus_gained => focused = true,
+            .focus_lost => focused = false,
+            else => {},
+        };
         if (!running) break;
 
         const frame_start = std.Io.Timestamp.now(io, .awake).nanoseconds;
@@ -155,13 +168,18 @@ pub fn run(
         } else pause_edge = false;
 
         const ui_owns_mouse = overlay.visible and ui.hot != 0;
+        const hold_pointer = cfg.pointer_lock and focused and !paused and !overlay.visible;
 
         try game.input(&world, Frame{
             .dt = real_dt,
             .input = in,
             .ui_owns_mouse = ui_owns_mouse,
             .paused = paused,
+            .pointer_locked = pointer_locked and hold_pointer,
         });
+
+        win.setPointerLock(hold_pointer);
+        pointer_locked = hold_pointer;
 
         if (paused) {
             accumulator.reset();

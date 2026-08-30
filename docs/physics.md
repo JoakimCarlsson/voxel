@@ -24,8 +24,12 @@ velocity as the first phase of the frame, so contact generation, the solve and
 the sensor pass all see this frame's pose. Its inverse mass is zero, so it
 pushes what it runs into and nothing pushes it back, and it never sleeps or
 settles. `World.collapse` skips it: a platform that came apart under its driver
-would be a surprise. Set `vel` and let the frame move it, or set `pos` directly
-and accept that contacts were generated against last frame's pose.
+would be a surprise. Set `vel` and let the frame move it. Setting `pos` directly costs
+more than a frame of staleness: `integrate` skips a body whose `vel` is zero,
+which takes `disturbOverlapping` with it, so the body never wakes the sleeping
+rubble it moves into; and `velocityAt` then reports zero to every contact
+against it, so it pushes nothing and carries nothing. See AGENTS.md invariant 33
+and `simulation/character.zig`.
 
 **Sensor** is a trigger volume. It has voxels, so it has a shape, but it appears
 on neither side of a contact — so it cannot receive an impulse, cannot transmit
@@ -492,6 +496,32 @@ in body-slot order and each island keeps its slice of it in list order.
 Solving *inside* one island in parallel would require graph colouring, which
 does change the order and therefore the numbers. It has not been done.
 
+## The character controller
+
+`simulation/character.zig` is the one thing in the engine that drives a body
+itself. It is an axis-aligned box on a `.kinematic` body: `step` sweeps it
+through the world with `query.sweep`, slides the remainder along what it hits,
+classifies each surface by the angle of its normal from up, snaps back down to a
+floor it has just left, and probes up-forward-down over a lip too low to need a
+jump. It then writes `Body.vel` and lets the kinematic phase apply the pose.
+
+Three things about it are not obvious from the file:
+
+**It owns its own collision, completely.** A kinematic body is never a first
+body, so it is never offered the ground plane at y = 0 and never generates a
+contact of its own; see AGENTS.md invariant 34. Everything that stops the box is
+a sweep the controller issued.
+
+**It is nearly free.** Standing in a room costs the narrowphase nothing, because
+the box only ever appears as the *second* body of a pair. What it costs is
+queries: roughly six to ten sweeps per fixed step, which land in `queries` and
+`query_rays` rather than in `simulate`.
+
+**`sweep` resolves no penetration**, so recovery is separate and uses
+`probe.probe` per sampled point of the box. `probe` reaches one voxel past a
+surface, so a box buried deeper has no face to push against and is lifted along
+up instead. That is a cheat, and it is the only answer that always terminates.
+
 ## Queries
 
 `physics/world/` answers spatial questions on the CPU: `raycast`,
@@ -503,7 +533,8 @@ header; what follows is what spans it and the rest of the engine.
 Collapse creates and destroys bodies mid-step and refresh rebuilds derived data
 mid-step, so an answer taken there describes a world that half exists. The legal
 call sites are the game's `input` hook, the entity update hook, and anywhere
-else between steps. `Player.shoot` and `Projectile.step` are both of those.
+else between steps. `Character.step` is one of those, and issues most of the
+queries the frame makes.
 
 **Voxel traversal is duplicated.** A query at `.voxel` precision runs the same
 mip-skipping DDA that `traceBody` in `shaders/raymarch.comp` runs on the
@@ -561,11 +592,10 @@ What is *not* done, and why:
   narrowphase cost, which is already the second largest cost in the engine.
 
 What *is* done is the primitive both of those need. `query.sweep` returns the
-first time of impact of an AABB or a sphere along a direction, and callers that
-move things by hand use it: `Projectile.step` raycasts its whole step rather
-than sampling the endpoint, which is what stops a grenade at `launch_speed` --
-three voxels per step -- from flying through a one-voxel wall. That case used to
-tunnel and now does not.
+first time of impact of an AABB or a sphere along a direction, and code that
+moves things by hand uses it rather than sampling the endpoint of a step:
+`simulation/character.zig` is the worked example, and it is why a character
+walking at `run_speed` does not pass through a one-voxel wall.
 
 ## Known problems
 

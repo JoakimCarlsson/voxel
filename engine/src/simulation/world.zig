@@ -171,6 +171,12 @@ pub fn invalidateIndex(self: *World) void {
 /// body overlapping one it carved. Never allocates.
 ///
 /// Rejects bodies by bounding box first, so carving in empty space is cheap.
+///
+/// Leaves `.kinematic` and `.sensor` bodies alone, as `destruction/impact.zig`
+/// does: both are driven by code rather than by the simulation, and neither has
+/// anything that would rebuild a collision volume with a hole in it. Carving one
+/// would also move it, because the `refresh` that follows shifts `pos` by the
+/// centre-of-mass delta the removal caused.
 pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
     self.physics.index_stale = true;
     var removed: u32 = 0;
@@ -179,6 +185,7 @@ pub fn carveSphere(self: *World, center: Vec3, radius: f32) u32 {
     var it = self.physics.bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;
+        if (body.kind == .kinematic or body.kind == .sensor) continue;
         const box = body.worldAabb() orelse continue;
         const closest = Vec3.init(
             std.math.clamp(center.x, box.min.x, box.max.x),
@@ -299,4 +306,18 @@ test "carving disturbs a settled neighbour but leaves an awake one alone" {
     try testing.expectEqual(Body.Kind.dynamic, w.get(settled).?.kind);
     try testing.expect(!w.get(settled).?.settled);
     try testing.expect(!w.get(settled).?.asleep);
+}
+
+test "carving leaves a kinematic body alone, as the impact phase does" {
+    var w = try init(testing.allocator);
+    defer w.deinit();
+
+    const driven = try testAddBlock(&w, IVec3.init(5, 5, 5), Vec3.init(0, 5, 0), material.concrete);
+    w.get(driven).?.kind = .kinematic;
+    const before = w.get(driven).?.grid.solid;
+    const pos = w.get(driven).?.pos;
+
+    try testing.expectEqual(@as(u32, 0), w.carveSphere(pos, config.voxel_size * 2));
+    try testing.expectEqual(before, w.get(driven).?.grid.solid);
+    try testing.expect(w.get(driven).?.pos.eqlApprox(pos, 1e-6));
 }

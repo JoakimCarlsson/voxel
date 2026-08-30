@@ -12,7 +12,6 @@
 //!               either one down
 //!   entities    the game's entity kinds, over the engine's entity layer
 //!   Player      what the keys and the mouse mean, and what shooting does
-//!   Projectile  a grenade in flight, and the crater it leaves
 //!   options     the command line
 //!   modes       the interactive run mode
 //!
@@ -21,7 +20,6 @@
 pub const scenes = @import("scenes.zig");
 pub const entities = @import("entities.zig");
 pub const Player = @import("Player.zig");
-pub const Projectile = @import("Projectile.zig");
 pub const options = @import("options.zig");
 
 pub const modes = struct {
@@ -32,6 +30,5 @@ test {
     _ = scenes;
     _ = entities;
     _ = Player;
-    _ = Projectile;
     _ = options;
 }

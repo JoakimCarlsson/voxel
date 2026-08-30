@@ -3,7 +3,7 @@
 The layer above `World`: the things in a scene that are not lumps of voxels.
 
 `World` answers "what geometry is there and how does it fall". It has nowhere to
-put a player, a projectile in flight, a trigger volume, a door or a spawner. The
+put a player, a trigger volume, a door or a spawner. The
 entity layer is that place, and it sits between `World` and the game: it may
 depend on `World`, `voxel`, `physics` and `core`, and it knows nothing about
 `render`, `ui` or any game.
@@ -40,7 +40,10 @@ Entities ──> Entity ──> Body.Id      the body this entity owns, or none
 ```
 
 Either side may exist alone. Rubble, debris and scenery are bodies with no
-entity; a spawner, a trigger volume or a camera rig is an entity with no body. A
+entity; a spawner or a trigger volume is an entity with no body. The player is
+the case that has both: `Character.spawn` creates the body and `attach` links
+it. Collapse and the debris phase both skip kinematic bodies, so the split and
+destroy rows of the table below never fire for it. A
 record holds `Body.Id` and never `*Body`, because collapse destroys and creates
 bodies inside a step — AGENTS.md invariant 1.
 
@@ -85,16 +88,14 @@ and two runs of the same scene visit entities in the same order.
 never allocates and never grows the store: past the budget it returns null,
 increments the store's `dropped` field and the `entities_dropped` profile
 counter. A full budget is a behaviour, not an error — AGENTS.md invariant 4 —
-and the caller decides what a scene with no room for another entity does. In the
-demo, a grenade that cannot be created is simply not fired.
+and the caller decides what a scene with no room for another entity does.
 
 ## The game's kinds
 
 | Kind | Body | What it does |
 |---|---|---|
-| `player` | none — the camera is the player | Reads the keyboard in `input`, launches grenades in `update` |
-| `projectile` | none | Flies under gravity for a fixed fuse, carves where it stops |
+| `player` | one kinematic box, the character's collision volume | Reads the keyboard in `input`, walks its character in `update`. The camera is written from the character's eye, so the view follows the body rather than the keys |
 
-The projectile is the kind the old model could not express: it is in the scene,
-it has a lifetime, and it is not made of voxels. Nothing renders it; what is
-visible is the crater.
+One kind is not much of a union, and that is the point: `Payload` is the seam
+that keeps the engine ignorant of game content, not a population count. The
+demo has one kind today because it needs one.

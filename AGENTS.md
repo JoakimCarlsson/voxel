@@ -319,6 +319,26 @@ wrong. None of them is recoverable by inspecting the code.
     the *load-bearing* contacts, not a broken cache. Diagnosing it as contact
     churn once cost a wrong commit message; see `docs/physics.md`.
 
+33. **A code-driven body is moved by writing `vel`, never by assigning `pos`.**
+    `kinematic.integrate` skips a body whose `vel` and `omega` are both zero,
+    and that skip takes `World.disturbOverlapping` with it, so a body teleported
+    by `pos` never wakes the sleeping rubble it walks into and passes straight
+    through geometry the renderer is drawing. `Body.velocityAt` reports the same
+    `vel` to every contact resolved against it, so a `pos`-driven body also
+    reads to the solver as a static wall that jumps: it pushes nothing and
+    carries nothing. Compute the safe displacement first and hand it over as
+    `displacement / config.dt`; `simulation/character.zig` is the worked example.
+
+34. **A kinematic body is never the first body of a pair, so it has no contacts
+    of its own — not even against the ground plane.** `pairs.firstBody` requires
+    `.dynamic` and awake, and `ground.groundContacts` is only reached from a
+    first body's pass. So driving one is free of narrowphase cost and gets
+    contacts *against* it for nothing, and gets nothing at all that holds it up:
+    whatever drives it owns its collision entirely. A controller that leans on
+    the solver for its own floor sinks through y = 0 wherever a scene forgot to
+    build a slab, which is the case no test covers. `Character` clamps its feet
+    to y = 0 itself for exactly this reason.
+
 ## Finding your way around
 
 `engine/engine.zig` is the facade and the index of the whole engine;

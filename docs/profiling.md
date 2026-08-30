@@ -167,6 +167,13 @@ outside `simulate`, because a query is illegal inside a step, and it is what the
 run: a query reads `Body.voxelBounds`, never `Grid.bounds`, and a non-zero value
 there means AGENTS.md invariant 3 has been broken.
 
+A scene with a walking character reads much higher on `queries` and `query_rays`
+than the recorded figures below, which were taken with a free-flying camera.
+`simulation/character.zig` issues roughly six to ten sweeps per fixed step —
+the slide iterations, the ground drop, and the step-up probe — and each is a
+full query. That cost is in the `query` zone and not in `simulate`; a character
+standing still still pays the recovery overlap and the floor drop.
+
 The report also prints the measured timer rate and the window's wall-clock
 duration beside the zone total, so a wrong tick rate is visible instead of
 silently scaling every figure.

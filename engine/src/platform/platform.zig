@@ -30,6 +30,14 @@
 //!         `pointer_w` by `pointer_h`. Consumes the accumulated mouse delta, so
 //!         call exactly once per frame, after `pollEvents`.
 //!
+//!     setPointerLock(*Self, bool) void
+//!         Hold the pointer for mouse look, or release it. While held the
+//!         cursor is hidden and confined, and `Input.delta` keeps reporting
+//!         movement past the edges of the screen; `Input.mouse` is meaningless
+//!         and a caller that needs a pointer must release first. Idempotent, so
+//!         a caller may assert the state it wants every frame. A backend with
+//!         no pointer ignores it.
+//!
 //!     surfaceSize(*const Self) ?Size
 //!         Client area in pixels, or null when there is none to draw into,
 //!         which on Win32 is what being minimised looks like.

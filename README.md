@@ -9,7 +9,7 @@ hand-written declarations. The only external tool is `glslc`, from the Vulkan
 SDK, to compile the two shaders.
 
 ```
-make run          # window: shoot the room
+make run          # window: walk the scene
 make test         # the test suite, plain and instrumented
 make engine-test  # the engine on its own, headless: no window, no driver
 make help         # every target

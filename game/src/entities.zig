@@ -14,15 +14,12 @@ const v = @import("engine");
 const runtime = @import("runtime");
 
 const Player = @import("Player.zig");
-const Projectile = @import("Projectile.zig");
 
 /// Everything the game can put in the scene that is not a body.
 pub const Kind = union(enum) {
-    /// The one entity that reads the keyboard. Owns no body: the camera is the
-    /// player.
+    /// The one entity that reads the keyboard. Owns the kinematic body of its
+    /// character, and the camera is written from that body's eye.
     player: Player,
-    /// A grenade in flight. Owns no body; its position is the entity's.
-    projectile: Projectile,
 };
 
 /// The game's entity store.
@@ -37,14 +34,12 @@ pub const Id = Store.Id;
 ///   dt:    the fixed step, `config.dt`
 ///
 /// Call once per fixed step, before `World.step`; see `runtime/runtime.zig`
-/// for the order. A projectile that detonates is destroyed, which the following
-/// `Store.postStep` sweeps, and a grenade launched here first runs on the next
-/// step. Never allocates.
+/// for the order. An entity destroyed here is swept by the following
+/// `Store.postStep`. Never allocates.
 pub fn update(store: *Store, world: *v.World, dt: f32) void {
     var it = store.iterator();
     while (it.next()) |e| switch (e.ptr.payload) {
-        .player => |*p| p.update(store, dt),
-        .projectile => |*p| if (p.step(&e.ptr.pos, world, dt)) store.destroy(e.id),
+        .player => |*p| p.update(world, dt),
     };
 }
 
@@ -61,38 +56,33 @@ fn stepFrame(store: *Store, world: *v.World, gpa: std.mem.Allocator) !void {
     store.postStep(gpa, world);
 }
 
-test "a grenade the player launched craters the wall it hits and is then swept" {
+test "a player entity walks its character and survives the sweep" {
     const gpa = testing.allocator;
     var world = try v.World.init(gpa);
     defer world.deinit();
 
-    const wall = try world.addBody(.static);
+    const floor = try world.addBody(.static);
     {
-        const body = world.get(wall).?;
-        body.anchor_below = 0;
-        _ = try body.fillBox(gpa, v.math.IVec3.init(0, 0, 0), v.math.IVec3.init(19, 19, 1), v.material.concrete);
+        const body = world.get(floor).?;
+        _ = try body.fillBox(gpa, v.math.IVec3.init(-30, 0, -30), v.math.IVec3.init(30, 4, 30), v.material.concrete);
         try body.refresh(gpa);
+        world.invalidateIndex();
     }
+    const top = world.get(floor).?.worldAabb().?.max.y;
 
     var store = try Store.init(gpa);
     defer store.deinit(gpa);
 
     const player = store.create(.{ .player = .{} }).?;
-    const target = world.get(wall).?.voxelCenterWorld(v.math.IVec3.init(10, 10, 1));
-    store.get(player).?.payload.player.launch = .{
-        .origin = target.add(v.math.Vec3.init(0, 0, 3)),
-        .dir = v.math.Vec3.init(0, 0, -1),
-    };
+    const body = try store.get(player).?.payload.player.spawn(&world, v.math.Vec3.init(0, top, 0));
+    try store.attach(gpa, player, body);
+    store.get(player).?.payload.player.wish = .{ .move = v.math.Vec3.init(0, 0, 2) };
 
-    try stepFrame(&store, &world, gpa);
-    try testing.expectEqual(@as(u32, 2), store.count());
+    const start = store.get(player).?.payload.player.character.?.pos;
+    for (0..60) |_| try stepFrame(&store, &world, gpa);
 
-    var steps: u32 = 0;
-    while (store.count() > 1) : (steps += 1) {
-        try testing.expect(steps < 200);
-        try stepFrame(&store, &world, gpa);
-    }
-
-    try testing.expect(!world.get(wall).?.grid.isSolid(v.math.IVec3.init(10, 10, 1)));
-    try testing.expect(store.get(player) != null);
+    const walked = store.get(player).?.payload.player.character.?;
+    try testing.expect(walked.onGround());
+    try testing.expect(walked.pos.z > start.z + 1.0);
+    try testing.expectEqual(@as(u32, 1), store.count());
 }

@@ -37,6 +37,7 @@
 //!   canvas, font, ui, overlay   immediate-mode debug UI
 //!   World                   owns the bodies and runs the frame
 //!   entities                players, projectiles and triggers, above `World`
+//!   Character               a walking box a game drives over the voxels
 //!
 //! # Conventions
 //!
@@ -89,6 +90,7 @@ pub const sim = @import("simulation");
 pub const World = sim.World;
 pub const entities = sim.entities;
 pub const Entities = entities.Entities;
+pub const Character = sim.Character;
 pub const vk = @import("gpu").vk;
 pub const renderer = @import("renderer");
 pub const view = renderer.view;
@@ -139,6 +141,7 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = sim;
     _ = World;
     _ = entities;
+    _ = Character;
     _ = vk;
     _ = renderer;
     _ = view;

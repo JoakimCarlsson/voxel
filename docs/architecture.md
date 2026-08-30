@@ -12,7 +12,7 @@ One Zig package, one `build.zig` at the repository root. Three products sit
 above the engine facade:
 
 ```
-game (scenes, entities, Player, Projectile, options, modes)
+game (scenes, entities, Player, options, modes)
   │
 runtime (window, renderer, frame loop; main.zig lives here)
   │
@@ -282,8 +282,8 @@ it is relabelled.
 ## Debris
 
 Collapse decides what comes apart. The debris phase decides what happens to the
-pieces afterwards, so that a player who keeps shooting does not accumulate
-dynamic bodies without bound.
+pieces afterwards, so that repeated destruction does not accumulate dynamic
+bodies without bound.
 
 **Settling.** A dynamic body that is asleep, has stayed asleep for
 `config.settle_time` on top of `config.sleep_time`, and was held up only by
@@ -304,7 +304,7 @@ fresh verdict, so a heap settles upwards a layer at a time.
 the collapse rule above would promote it straight back to dynamic on the next
 relabel and the conversion would look like a no-op. `Body.settled` is what stops
 that. `Body.wake` clears it and `World.carveSphere` wakes everything it touches,
-so shooting settled debris puts it back on the ordinary collapse path with no
+so carving settled debris puts it back on the ordinary collapse path with no
 special case.
 
 **Merging.** Several small, sleeping, adjacent bodies become one. The largest

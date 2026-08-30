@@ -80,6 +80,12 @@ pub fn poll(self: *Headless, pointer_w: u32, pointer_h: u32) platform.Input {
     return .{};
 }
 
+/// Ignored: there is no pointer to hold.
+pub fn setPointerLock(self: *Headless, locked: bool) void {
+    _ = self;
+    _ = locked;
+}
+
 pub fn surfaceSize(self: *const Headless) ?platform.Size {
     return .{ .w = self.width, .h = self.height };
 }

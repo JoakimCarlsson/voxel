@@ -24,6 +24,13 @@ pub const Config = struct {
     /// Wait for vertical blank when presenting. Off measures the renderer
     /// rather than the display.
     vsync: bool = true,
+    /// Hold the pointer for mouse look while the game has it.
+    ///
+    /// The loop releases it whenever the overlay is up, the simulation is
+    /// paused, or the window loses focus, and tells the game which state it is
+    /// in through `Frame.pointer_locked`. A game that wants a visible cursor
+    /// leaves this off and reads `Input.mouse` instead.
+    pointer_lock: bool = false,
 };
 
 // -- tests -------------------------------------------------------------------
