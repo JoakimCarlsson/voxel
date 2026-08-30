@@ -1,5 +1,8 @@
-//! The platform seam: what a window and input source must provide, and the
-//! neutral types they speak in.
+//! `platform` is L1: the engine's only contact with the operating system.
+//!
+//! It depends on `core` and nothing else, and it **never mentions Vulkan**. The
+//! OS window is owned here; the surface built from its native handle is owned
+//! by the renderer's Vulkan backend. See AGENTS.md invariant 24.
 //!
 //! # The interface
 //!
@@ -8,21 +11,24 @@
 //! declaration is a compile error at the call site.
 //!
 //!     const Error = ...
-//!         Error set `open` may return.
+//!         Error set `open` may return, on top of `OutOfMemory`.
 //!
-//!     open(Config) Error!Self
-//!         Create the window. `Config` is this module's.
+//!     open(std.mem.Allocator, Config) !*Self
+//!         Create the window and show it. Heap allocated: the OS message loop
+//!         holds the address, so it must not move for the window's lifetime.
 //!
 //!     close(*Self) void
-//!         Destroy it. The backend is `undefined` afterwards.
+//!         Destroy it and free it. The pointer is dangling afterwards.
 //!
-//!     pump(*Self) bool
-//!         Service the platform's event queue once. False means quit.
+//!     pollEvents(*Self) []const Event
+//!         Service the OS message queue once and return what happened since the
+//!         previous call. The slice is owned by the backend and is invalidated
+//!         by the next call.
 //!
 //!     poll(*Self, pointer_w: u32, pointer_h: u32) Input
-//!         One frame's input, in a pointer space `pointer_w` by `pointer_h`.
-//!         Consumes the accumulated mouse delta, so call exactly once per
-//!         frame, after `pump`.
+//!         One frame's key and pointer snapshot, in a pointer space
+//!         `pointer_w` by `pointer_h`. Consumes the accumulated mouse delta, so
+//!         call exactly once per frame, after `pollEvents`.
 //!
 //!     surfaceSize(*const Self) ?Size
 //!         Client area in pixels, or null when there is none to draw into,
@@ -31,107 +37,66 @@
 //!     setTitle(*Self, [*:0]const u8) void
 //!         Replace the title. A backend with no title bar ignores it.
 //!
-//!     handles(*const Self) ?Handles
+//!     handle(*const Self) ?WindowHandle
 //!         Native handles a presenting renderer builds a surface from, or null
 //!         when this platform has no window to present into.
+//!
+//! Lifecycle is events and input is a snapshot: closing, resizing and focus
+//! arrive as `Event`s, while keys and pointer state are sampled by `poll`.
 //!
 //! Dispatch must stay comptime; see AGENTS.md invariant 23 and
 //! `docs/rendering.md`.
 //!
 //! # Backends
 //!
-//!   window.zig    the Win32 window. Windows only.
-//!   Headless.zig  no window, no input, a fixed surface size. Every target.
+//!   backends/windows.zig   the Win32 window. Windows only.
+//!   backends/headless.zig  no window, no input, a fixed surface size.
+//!                          Every target.
 //!
 //! Thread safety: none. A backend is used from the thread that created it.
 const std = @import("std");
+const builtin = @import("builtin");
 
-/// What to open. Everything here is a property of the window itself.
-pub const Config = struct {
-    title: [:0]const u8 = "voxel",
-    /// Initial outer size in pixels.
-    width: u32 = 1280,
-    height: u32 = 720,
-};
+const window = @import("window.zig");
+const window_config = @import("window_config.zig");
+const input = @import("input.zig");
+const events = @import("window_events.zig");
 
-/// Client area size in pixels.
-pub const Size = struct { w: u32, h: u32 };
+pub const time = @import("time.zig");
+pub const Clock = time;
 
-/// A point in the pointer space `poll` was given.
-pub const Point = struct { x: i32, y: i32 };
+pub const Config = window_config.Config;
+pub const Mode = window_config.Mode;
+pub const Size = window.Size;
 
-/// Pointer movement since the previous `poll`, in screen pixels.
-pub const Delta = struct { dx: f32 = 0, dy: f32 = 0 };
+pub const Key = input.Key;
+pub const Input = input.Input;
+pub const Point = input.Point;
+pub const Delta = input.Delta;
 
-/// Native handles a renderer creates a presentation surface from.
-///
-/// Win32 only: a backend on another windowing system cannot fill these.
-pub const Handles = struct {
-    hinstance: *anyopaque,
-    hwnd: *anyopaque,
-};
+pub const Event = events.Event;
+pub const EventQueue = events.Queue;
 
-/// Every key and button the engine can be asked about.
-///
-/// A closed set. Each backend maps every member to its own scancode, so adding
-/// one here without adding its code to each backend fails to compile.
-pub const Key = enum {
-    escape,
-    space,
-    left,
-    up,
-    right,
-    down,
-    shift,
-    control,
-    lmb,
-    rmb,
-    a,
-    c,
-    d,
-    f,
-    g,
-    r,
-    s,
-    w,
-    p,
-    f1,
-};
+pub const WindowHandle = @import("window_handle.zig").WindowHandle;
 
-/// One frame's input, sampled once by `poll`.
-///
-/// A snapshot: every reader in a frame sees the same keys, and `delta` is the
-/// movement since the previous `poll` however many times it is read.
-pub const Input = struct {
-    /// Keys and buttons held when the frame was polled.
-    keys: std.EnumSet(Key) = .initEmpty(),
-    /// Pointer position in the polled pointer space, or null when it is outside
-    /// the window.
-    mouse: ?Point = null,
-    /// Pointer movement since the previous poll, in screen pixels.
-    delta: Delta = .{},
+/// The null platform: no window, no input, a fixed surface size. Every target.
+pub const Headless = @import("backends/headless.zig");
 
-    /// Whether `key` was held when this frame was polled.
-    pub fn isDown(self: Input, key: Key) bool {
-        return self.keys.contains(key);
-    }
-};
+/// The Win32 window. `void` elsewhere, so the engine still builds on other
+/// targets; `Headless` is the platform that does exist everywhere.
+pub const Window = if (builtin.os.tag == .windows)
+    @import("backends/windows.zig")
+else
+    void;
 
-// -- tests -------------------------------------------------------------------
-
-const testing = std.testing;
-
-test "an unpolled input reports nothing held" {
-    const input: Input = .{};
-    for (std.enums.values(Key)) |key| try testing.expect(!input.isDown(key));
-    try testing.expect(input.mouse == null);
-}
-
-test "a key set reports only what was put in it" {
-    var input: Input = .{};
-    input.keys.insert(.w);
-    input.keys.insert(.shift);
-    try testing.expect(input.isDown(.w));
-    try testing.expect(input.isDown(.shift));
-    try testing.expect(!input.isDown(.s));
+test "every platform module is referenced, so its tests are in the test binary" {
+    _ = window;
+    _ = window_config;
+    _ = input;
+    _ = events;
+    _ = time;
+    _ = WindowHandle;
+    _ = Headless;
+    _ = Window;
+    _ = std;
 }

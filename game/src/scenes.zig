@@ -1,17 +1,17 @@
 //! The scenes this game builds.
 //!
-//! Every run mode and `tools/bench.zig` build them from here, so the benchmark
-//! measures the same geometry the game runs.
+//! Every run mode builds them from here, so each measures the same geometry.
 //!
 //! Units: voxels in this module, metres once through `Body.voxelCenterWorld`.
-//! At `config.voxel_size` the room is 6 x 3 x 6 m.
+//! At `config.voxel_size` the room is 6 x 3 x 6 m and the tower is 8 m tall.
 //!
 //! Allocation: building a scene allocates chunks from the world's pool. Nothing
 //! here is called from the frame loop.
 //!
 //! Thread safety: none.
 const std = @import("std");
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const config = v.config;
 
@@ -91,16 +91,16 @@ const ceiling_y = 26;
 
 /// Concrete slab under the whole footprint.
 fn foundation(gpa: std.mem.Allocator, body: *v.Body) !void {
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, 0), IVec3.init(room_w - 1, wall - 1, room_d - 1), v.material.concrete);
+    _ = try body.fillBox(gpa, IVec3.init(0, 0, 0), IVec3.init(room_w - 1, wall - 1, room_d - 1), v.material.concrete);
 }
 
 /// Four brick walls, `wall` voxels thick, from the slab to the wall head.
 fn exteriorWalls(gpa: std.mem.Allocator, body: *v.Body) !void {
     const brick = v.material.brick;
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, wall, 0), IVec3.init(room_w - 1, room_h - 1, wall - 1), brick);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, wall, room_d - wall), IVec3.init(room_w - 1, room_h - 1, room_d - 1), brick);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, wall, 0), IVec3.init(wall - 1, room_h - 1, room_d - 1), brick);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w - wall, wall, 0), IVec3.init(room_w - 1, room_h - 1, room_d - 1), brick);
+    _ = try body.fillBox(gpa, IVec3.init(0, wall, 0), IVec3.init(room_w - 1, room_h - 1, wall - 1), brick);
+    _ = try body.fillBox(gpa, IVec3.init(0, wall, room_d - wall), IVec3.init(room_w - 1, room_h - 1, room_d - 1), brick);
+    _ = try body.fillBox(gpa, IVec3.init(0, wall, 0), IVec3.init(wall - 1, room_h - 1, room_d - 1), brick);
+    _ = try body.fillBox(gpa, IVec3.init(room_w - wall, wall, 0), IVec3.init(room_w - 1, room_h - 1, room_d - 1), brick);
 }
 
 /// Cut the doorway and the four windows, glaze the windows, and carry each head
@@ -110,21 +110,21 @@ fn openings(gpa: std.mem.Allocator, body: *v.Body) !void {
     const glass = v.material.glass;
     const steel = v.material.steel;
 
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, wall, 0), IVec3.init(door_x1, door_top, wall - 1), air);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0 - 1, door_top + 1, 0), IVec3.init(door_x1 + 1, door_top + 2, wall - 1), steel);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, 0), IVec3.init(door_x1, door_top, wall - 1), air);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0 - 1, door_top + 1, 0), IVec3.init(door_x1 + 1, door_top + 2, wall - 1), steel);
 
     for ([_][2]i32{ .{ 4, 12 }, .{ 44, 53 } }) |span| {
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(span[0], window_y0, 0), IVec3.init(span[1], window_y1, wall - 1), glass);
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(span[0] - 1, lintel_y0, 0), IVec3.init(span[1] + 1, lintel_y1, wall - 1), steel);
+        _ = try body.fillBox(gpa, IVec3.init(span[0], window_y0, 0), IVec3.init(span[1], window_y1, wall - 1), glass);
+        _ = try body.fillBox(gpa, IVec3.init(span[0] - 1, lintel_y0, 0), IVec3.init(span[1] + 1, lintel_y1, wall - 1), steel);
     }
 
     for ([_]i32{ 0, room_w - wall }) |x0| {
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(x0, window_y0, 22), IVec3.init(x0 + wall - 1, window_y1, 33), glass);
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(x0, lintel_y0, 21), IVec3.init(x0 + wall - 1, lintel_y1, 34), steel);
+        _ = try body.fillBox(gpa, IVec3.init(x0, window_y0, 22), IVec3.init(x0 + wall - 1, window_y1, 33), glass);
+        _ = try body.fillBox(gpa, IVec3.init(x0, lintel_y0, 21), IVec3.init(x0 + wall - 1, lintel_y1, 34), steel);
     }
 
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(20, window_y0, room_d - wall), IVec3.init(39, window_y1, room_d - 1), glass);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(19, lintel_y0, room_d - wall), IVec3.init(40, lintel_y1, room_d - 1), steel);
+    _ = try body.fillBox(gpa, IVec3.init(20, window_y0, room_d - wall), IVec3.init(39, window_y1, room_d - 1), glass);
+    _ = try body.fillBox(gpa, IVec3.init(19, lintel_y0, room_d - wall), IVec3.init(40, lintel_y1, room_d - 1), steel);
 }
 
 /// Boarded floor, ceiling joists, and the plaster partition between the two
@@ -139,11 +139,11 @@ fn interior(gpa: std.mem.Allocator, body: *v.Body) !void {
     const hi_x = room_w - wall - 1;
     const hi_z = room_d - wall - 1;
 
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(lo, floor_y, lo), IVec3.init(hi_x, floor_y, hi_z), wood);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(lo, ceiling_y, lo + 1), IVec3.init(hi_x, ceiling_y, hi_z - 1), wood);
+    _ = try body.fillBox(gpa, IVec3.init(lo, floor_y, lo), IVec3.init(hi_x, floor_y, hi_z), wood);
+    _ = try body.fillBox(gpa, IVec3.init(lo, ceiling_y, lo + 1), IVec3.init(hi_x, ceiling_y, hi_z - 1), wood);
 
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(partition_x, floor_y, lo + 1), IVec3.init(partition_x, ceiling_y - 1, hi_z - 1), v.material.plaster);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(partition_x, floor_y + 1, 26), IVec3.init(partition_x, door_top, 33), v.material.air);
+    _ = try body.fillBox(gpa, IVec3.init(partition_x, floor_y, lo + 1), IVec3.init(partition_x, ceiling_y - 1, hi_z - 1), v.material.plaster);
+    _ = try body.fillBox(gpa, IVec3.init(partition_x, floor_y + 1, 26), IVec3.init(partition_x, door_top, 33), v.material.air);
 }
 
 /// Height of the underside of the roof over row `z`, in voxels.
@@ -160,16 +160,16 @@ fn roof(gpa: std.mem.Allocator, body: *v.Body) !void {
     var z: i32 = 0;
     while (z < room_d) : (z += 1) {
         const y = roofBase(z);
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(0, y, z), IVec3.init(room_w - 1, y + 1, z), v.material.wood);
+        _ = try body.fillBox(gpa, IVec3.init(0, y, z), IVec3.init(room_w - 1, y + 1, z), v.material.wood);
         if (y == room_h) continue;
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(0, room_h, z), IVec3.init(wall - 1, y - 1, z), v.material.brick);
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w - wall, room_h, z), IVec3.init(room_w - 1, y - 1, z), v.material.brick);
+        _ = try body.fillBox(gpa, IVec3.init(0, room_h, z), IVec3.init(wall - 1, y - 1, z), v.material.brick);
+        _ = try body.fillBox(gpa, IVec3.init(room_w - wall, room_h, z), IVec3.init(room_w - 1, y - 1, z), v.material.brick);
     }
 }
 
 /// Brick stack in the corner of the right-hand room, carried through the roof.
 fn chimney(gpa: std.mem.Allocator, body: *v.Body) !void {
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(52, wall, 6), IVec3.init(57, roofBase(6) + 6, 11), v.material.brick);
+    _ = try body.fillBox(gpa, IVec3.init(52, wall, 6), IVec3.init(57, roofBase(6) + 6, 11), v.material.brick);
 }
 
 /// Stone steps with a rubber mat, an asphalt path to the door, an ice patch on
@@ -179,11 +179,11 @@ fn chimney(gpa: std.mem.Allocator, body: *v.Body) !void {
 /// touches the foundation, so the house is one connected component.
 fn porch(gpa: std.mem.Allocator, body: *v.Body) !void {
     const ground = wall - 1;
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(18, 0, -4), IVec3.init(29, ground, -1), v.material.stone);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, 0, -20), IVec3.init(door_x1, ground, -5), v.material.asphalt);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(4, 0, -16), IVec3.init(19, ground, -5), v.material.dirt);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, wall, -3), IVec3.init(door_x1, wall, -2), v.material.rubber);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(door_x0, wall, -14), IVec3.init(door_x1, wall, -9), v.material.ice);
+    _ = try body.fillBox(gpa, IVec3.init(18, 0, -4), IVec3.init(29, ground, -1), v.material.stone);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0, 0, -20), IVec3.init(door_x1, ground, -5), v.material.asphalt);
+    _ = try body.fillBox(gpa, IVec3.init(4, 0, -16), IVec3.init(19, ground, -5), v.material.dirt);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, -3), IVec3.init(door_x1, wall, -2), v.material.rubber);
+    _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, -14), IVec3.init(door_x1, wall, -9), v.material.ice);
 }
 
 /// Height of the eaves gutter above the lattice floor, in voxels: one course
@@ -198,19 +198,19 @@ const gutter_y = room_h - 1;
 fn rainwater(gpa: std.mem.Allocator, body: *v.Body) !void {
     const copper = v.material.copper;
     for ([_]i32{ -1, room_d }) |z| {
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(-1, gutter_y, z), IVec3.init(room_w, gutter_y, z), copper);
+        _ = try body.fillBox(gpa, IVec3.init(-1, gutter_y, z), IVec3.init(room_w, gutter_y, z), copper);
     }
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w, 12, room_d - 1), IVec3.init(room_w, gutter_y, room_d), copper);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(room_w - 2, wall, room_d + 1), IVec3.init(room_w + 3, wall + 9, room_d + 6), v.material.plastic);
+    _ = try body.fillBox(gpa, IVec3.init(room_w, 12, room_d - 1), IVec3.init(room_w, gutter_y, room_d), copper);
+    _ = try body.fillBox(gpa, IVec3.init(room_w - 2, wall, room_d + 1), IVec3.init(room_w + 3, wall + 9, room_d + 6), v.material.plastic);
 }
 
 /// Cloth awning over the wide rear window, on two steel struts.
 fn awning(gpa: std.mem.Allocator, body: *v.Body) !void {
     const out = room_d + 4;
     for ([_]i32{ 19, 40 }) |x| {
-        _ = try v.edit.fillBox(gpa, body, IVec3.init(x, 22, room_d), IVec3.init(x, 22, out), v.material.steel);
+        _ = try body.fillBox(gpa, IVec3.init(x, 22, room_d), IVec3.init(x, 22, out), v.material.steel);
     }
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(19, 23, room_d), IVec3.init(40, 23, out), v.material.cloth);
+    _ = try body.fillBox(gpa, IVec3.init(19, 23, room_d), IVec3.init(40, 23, out), v.material.cloth);
 }
 
 /// Depth of the lawn behind the house, in voxels.
@@ -225,11 +225,11 @@ fn lawn(gpa: std.mem.Allocator, body: *v.Body) !void {
     const ground = wall - 1;
     const far = room_d + lawn_d - 1;
     const right = room_w + 20;
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, room_d), IVec3.init(right, ground, far), v.material.grass);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(8, 0, room_d + 4), IVec3.init(21, ground, room_d + 13), v.material.sand);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(40, wall, far - 1), IVec3.init(right, wall + 5, far), v.material.leaves);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(right, 0, room_d), IVec3.init(right, wall, far), v.material.stone);
-    _ = try v.edit.fillBox(gpa, body, IVec3.init(0, 0, far), IVec3.init(39, wall, far), v.material.stone);
+    _ = try body.fillBox(gpa, IVec3.init(0, 0, room_d), IVec3.init(right, ground, far), v.material.grass);
+    _ = try body.fillBox(gpa, IVec3.init(8, 0, room_d + 4), IVec3.init(21, ground, room_d + 13), v.material.sand);
+    _ = try body.fillBox(gpa, IVec3.init(40, wall, far - 1), IVec3.init(right, wall + 5, far), v.material.leaves);
+    _ = try body.fillBox(gpa, IVec3.init(right, 0, room_d), IVec3.init(right, wall, far), v.material.stone);
+    _ = try body.fillBox(gpa, IVec3.init(0, 0, far), IVec3.init(39, wall, far), v.material.stone);
 }
 
 /// Where the tree's trunk stands, in the same voxel lattice as the house.
@@ -368,46 +368,103 @@ pub fn tree(world: *v.World) !v.Body.Id {
 /// it meets the lawn.
 fn trunk(gpa: std.mem.Allocator, body: *v.Body) !void {
     const wood = v.material.wood;
-    _ = try v.edit.fillBox(
+    _ = try body.fillBox(
         gpa,
-        body,
         IVec3.init(trunk_x - 2, wall, trunk_z - 2),
         IVec3.init(trunk_x + 2, wall + 1, trunk_z + 2),
         wood,
     );
-    _ = try v.edit.fillBox(
+    _ = try body.fillBox(
         gpa,
-        body,
         IVec3.init(trunk_x - 1, wall, trunk_z - 1),
         IVec3.init(trunk_x + 1, wall + trunk_h - 1, trunk_z + 1),
         wood,
     );
 }
 
-/// Four limbs from the trunk head, one towards each corner of the canopy.
+/// Draw a face-connected run of wood from `from` to `to`.
 ///
-/// Each step spans the whole box from the last voxel to this one, so the limb is
-/// face-connected the whole way out. Corner contact does not hold a component
-/// together.
-fn branches(gpa: std.mem.Allocator, body: *v.Body) !void {
-    for ([_][2]i32{ .{ 1, 1 }, .{ 1, -1 }, .{ -1, 1 }, .{ -1, -1 } }) |dir| {
-        var step: i32 = 1;
-        while (step <= 8) : (step += 1) {
-            const lo = IVec3.init(
-                trunk_x + dir[0] * (step - 1),
-                wall + trunk_h - 5 + step,
-                trunk_z + dir[1] * (step - 1),
-            );
-            const hi = IVec3.init(trunk_x + dir[0] * step, lo.y + 1, trunk_z + dir[1] * step);
-            _ = try v.edit.fillBox(
-                gpa,
-                body,
-                IVec3.init(@min(lo.x, hi.x), lo.y, @min(lo.z, hi.z)),
-                IVec3.init(@max(lo.x, hi.x), hi.y, @max(lo.z, hi.z)),
-                v.material.wood,
-            );
-        }
+/// Each step spans the whole box from the previous voxel to this one, so the run
+/// is face-connected the whole way: corner contact holds no component together.
+///
+/// Errors: `error.OutOfMemory`.
+fn limb(gpa: std.mem.Allocator, body: *v.Body, from: IVec3, to: IVec3) !void {
+    const span = IVec3.init(to.x - from.x, to.y - from.y, to.z - from.z);
+    const steps: i32 = @intCast(@max(@max(@abs(span.x), @abs(span.y)), @abs(span.z)));
+    if (steps == 0) {
+        _ = try body.fillBox(gpa, from, from, v.material.wood);
+        return;
     }
+
+    var prev = from;
+    var i: i32 = 1;
+    while (i <= steps) : (i += 1) {
+        const p = IVec3.init(
+            from.x + @divFloor(span.x * i, steps),
+            from.y + @divFloor(span.y * i, steps),
+            from.z + @divFloor(span.z * i, steps),
+        );
+        _ = try body.fillBox(
+            gpa,
+            IVec3.init(@min(prev.x, p.x), @min(prev.y, p.y), @min(prev.z, p.z)),
+            IVec3.init(@max(prev.x, p.x), @max(prev.y, p.y), @max(prev.z, p.z)),
+            v.material.wood,
+        );
+        prev = p;
+    }
+}
+
+/// Where the trunk stops and the crown begins, in voxels.
+const crown_base = wall + trunk_h - 5;
+
+/// The branch skeleton, as runs from one voxel to another in the canopy.
+///
+/// Two tiers off the trunk head plus a leader up the middle, laid out so no leaf
+/// of `canopy` is further from wood than `leaves`' `cohesion.span`. That is not
+/// decoration: the cohesion pass sheds foliage that reaches further than its
+/// material can carry itself, so a canopy without twigs through it drops its
+/// outer fifth on the first relabel. `test "every leaf is close enough to wood
+/// to hold"` is what keeps the two in step.
+const skeleton = blk: {
+    const head = IVec3.init(trunk_x, crown_base, trunk_z);
+    var runs: [29][2]IVec3 = undefined;
+    var n = 0;
+
+    const leader = IVec3.init(trunk_x + 2, crown_base + 19, trunk_z + 4);
+    runs[n] = .{ head, leader };
+    n += 1;
+
+    for ([_][2]i32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } }) |dir| {
+        const fork = IVec3.init(leader.x, crown_base + 13, leader.z);
+        runs[n] = .{ fork, IVec3.init(fork.x + dir[0] * 11, fork.y + 1, fork.z + dir[1] * 11) };
+        n += 1;
+    }
+
+    for ([_][2]i32{ .{ 1, 1 }, .{ 1, -1 }, .{ -1, 1 }, .{ -1, -1 } }) |dir| {
+        const fork = IVec3.init(leader.x, crown_base + 14, leader.z);
+        runs[n] = .{ fork, IVec3.init(fork.x + dir[0] * 9, fork.y + 3, fork.z + dir[1] * 9) };
+        n += 1;
+        runs[n] = .{ leader, IVec3.init(leader.x + dir[0] * 5, leader.y + 2, leader.z + dir[1] * 5) };
+        n += 1;
+    }
+
+    for ([_][2]i32{ .{ 1, 1 }, .{ 1, -1 }, .{ -1, 1 }, .{ -1, -1 } }) |dir| {
+        const tip = IVec3.init(trunk_x + dir[0] * 8, crown_base + 8, trunk_z + dir[1] * 8);
+        runs[n] = .{ head, tip };
+        n += 1;
+        runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 6, tip.y + 6, tip.z + dir[1] * 4) };
+        n += 1;
+        runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 4, tip.y - 5, tip.z + dir[1] * 6) };
+        n += 1;
+        runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 2, tip.y + 11, tip.z + dir[1] * 2) };
+        n += 1;
+    }
+    break :blk runs[0..n].*;
+};
+
+/// The branch skeleton, drawn as wood.
+fn branches(gpa: std.mem.Allocator, body: *v.Body) !void {
+    for (skeleton) |run| try limb(gpa, body, run[0], run[1]);
 }
 
 /// Every leaf voxel of the canopy.
@@ -422,7 +479,7 @@ fn crown(gpa: std.mem.Allocator, body: *v.Body) !void {
             var x = canopy_box.lo.x;
             while (x <= canopy_box.hi.x) : (x += 1) {
                 const p = IVec3.init(x, y, z);
-                if (leafAt(p)) _ = try v.edit.fillBox(gpa, body, p, p, v.material.leaves);
+                if (leafAt(p)) _ = try body.fillBox(gpa, p, p, v.material.leaves);
             }
         }
     }
@@ -454,9 +511,8 @@ pub fn crates(world: *v.World) !void {
             while (depth < 2) : (depth += 1) {
                 const id = try world.addBody(.dynamic);
                 const body = world.get(id).?;
-                _ = try v.edit.fillBox(
+                _ = try body.fillBox(
                     gpa,
-                    body,
                     IVec3.zero,
                     IVec3.init(crate_side - 1, crate_side - 1, crate_side - 1),
                     v.material.wood,
@@ -471,6 +527,120 @@ pub fn crates(world: *v.World) !void {
             }
         }
     }
+}
+
+// -- the tower ---------------------------------------------------------------
+
+/// Extent of the tower's square footprint, in voxels.
+///
+/// Slender on purpose: no wider than one impact crater, so the first blow that
+/// lands snaps the shaft in two instead of denting it, and what is left of it
+/// keeps falling. A shaft thicker than twice `config.impact_radius_max` cannot
+/// be cut through by any single impact however hard.
+pub const tower_side = 4;
+
+/// Height of the tower above the ground plane, in voxels.
+///
+/// Must be tall enough that a toppled tower reaches the house from `tower_x`,
+/// and the two together set how far it swings before it lands: it clears the
+/// roof ridge until it has turned about forty degrees, which is where the speed
+/// that breaks anything comes from.
+pub const tower_h = 80;
+
+/// Where the tower's footprint starts, in voxels: west of the house and clear of
+/// every voxel of it. Far enough out that a toppled tower turns a long way
+/// before it meets the roof, and near enough that it still reaches it.
+const tower_x = -50;
+const tower_z = 20;
+
+/// Courses of the tower that are concrete rather than brick, from the ground up.
+const tower_footing = 8;
+
+/// Courses per voxel of eastward lean, in voxels.
+///
+/// The tower leans towards the house, which is what makes toppling it decisive:
+/// a plumb tower tips so slowly about a narrow ledge that the solver puts it to
+/// sleep before it has fallen. Smaller leans further; small enough that the
+/// centre of mass passes east of the base's own footprint and the tower stands
+/// only because a static body is never integrated. Each course must overlap the
+/// one below, so this must be at least 1.
+const tower_lean_run = 10;
+
+/// Height `toppleTower` clears the base to, in voxels. Below `tower_footing`, so
+/// what it clears is concrete, and no more than `tower_lean_run`, so the base is
+/// plumb over every course it clears.
+const tower_cut_y = 6;
+
+/// Columns of the base `toppleTower` leaves standing, counted from the west
+/// face. Fewer than half of `tower_side`, or the tower's centre of mass stays
+/// over what is left and it settles instead of tipping.
+const tower_ledge = 1;
+
+/// Eastward offset of course `y`, in voxels.
+fn towerLean(y: i32) i32 {
+    return @divFloor(y, tower_lean_run);
+}
+
+/// Build the tower: a square concrete-footed brick shaft standing on the ground
+/// west of the house, leaning towards it.
+///
+/// One static body of its own, and anchored nowhere, so the first thing that
+/// edits it promotes the whole shaft to dynamic; it stands until then because it
+/// is left clean. Built in the same lattice as the house and left at the default
+/// transform. Shares no voxel with any other scene body. Refreshed and clean on
+/// return.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn tower(world: *v.World) !v.Body.Id {
+    const id = try world.addBody(.static);
+    const body = world.get(id).?;
+
+    const south = tower_z + tower_side - 1;
+    var y: i32 = 0;
+    while (y < tower_h) : (y += 1) {
+        const west = tower_x + towerLean(y);
+        const mat = if (y < tower_footing) v.material.concrete else v.material.brick;
+        _ = try body.fillBox(
+            world.gpa,
+            IVec3.init(west, y, tower_z),
+            IVec3.init(west + tower_side - 1, y, south),
+            mat,
+        );
+    }
+
+    try body.refresh(world.gpa);
+    body.dirty = false;
+    return id;
+}
+
+/// Bring the tower down on the house: take the base out from under everything
+/// but a strip along the west face.
+///
+///   id: a body built by `tower`; anything else clears nothing meaningful
+///
+/// The tower is anchored nowhere, so the next collapse promotes what is left --
+/// still one component -- to a dynamic body in place, and it then stands on a
+/// ledge its centre of mass is not over, so it tips east and comes down across
+/// the house. Nothing here changes a body's kind: the collapse phase does that.
+///
+/// Cut as one box rather than as sphere carves, because the ledge has to survive
+/// exactly and a carve wide enough to clear the base in a few shots also reaches
+/// into it. `Sweep.shots` is therefore always 1.
+///
+/// Returns what was removed, marks the body dirty and invalidates the world
+/// index. Does not step: the caller decides when the collapse runs.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn toppleTower(world: *v.World, id: v.Body.Id) !Sweep {
+    const body = world.get(id) orelse return .{};
+    const removed = try body.fillBox(
+        world.gpa,
+        IVec3.init(tower_x + tower_ledge, 0, tower_z),
+        IVec3.init(tower_x + tower_side - 1, tower_cut_y - 1, tower_z + tower_side - 1),
+        v.material.air,
+    );
+    world.invalidateIndex();
+    return .{ .removed = removed, .shots = 1 };
 }
 
 /// What one sever sweep did.
@@ -536,7 +706,7 @@ test "the room is anchored to its floor and holds together" {
 
     const stats = try w.step();
     try testing.expectEqual(@as(u32, 0), stats.splits);
-    try testing.expectEqual(@as(u32, 1), w.bodies.count());
+    try testing.expectEqual(@as(u32, 1), w.physics.bodies.count());
 }
 
 test "severing the front wall drops exactly one fragment" {
@@ -559,14 +729,14 @@ test "the crates settle on the bed beside the path and go to sleep" {
 
     _ = try room(&w);
     try crates(&w);
-    try testing.expectEqual(@as(u32, 13), w.bodies.count());
+    try testing.expectEqual(@as(u32, 13), w.physics.bodies.count());
 
     var last: v.World.Stats = undefined;
     for (0..400) |_| last = try w.step();
     try testing.expectEqual(@as(u32, 0), last.awake);
 
     const bed_top = config.voxel_size * @as(f32, @floatFromInt(wall));
-    var it = w.bodies.iterator();
+    var it = w.physics.bodies.iterator();
     while (it.next()) |e| {
         if (e.ptr.kind != .dynamic) continue;
         const box = e.ptr.worldAabb().?;
@@ -581,7 +751,7 @@ test "the tree stands on the lawn without sharing a voxel with the house" {
 
     const house = try room(&w);
     const planted = try tree(&w);
-    try testing.expectEqual(@as(u32, 2), w.bodies.count());
+    try testing.expectEqual(@as(u32, 2), w.physics.bodies.count());
 
     const house_grid = &w.get(house).?.grid;
     var it = w.get(planted).?.grid.solidIterator();
@@ -640,4 +810,88 @@ test "every voxel of the house has a material the renderer knows" {
         v.material.sand,
         v.material.leaves,
     }) |mat| try testing.expect(seen[mat]);
+}
+
+test "the tower stands west of the house and shares no voxel with it" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    const house = try room(&w);
+    const standing = try tower(&w);
+    try testing.expectEqual(@as(u32, 2), w.physics.bodies.count());
+
+    const house_grid = &w.get(house).?.grid;
+    var it = w.get(standing).?.grid.solidIterator();
+    var highest: i32 = std.math.minInt(i32);
+    while (it.next()) |item| {
+        try testing.expect(!house_grid.isSolid(item.coord));
+        try testing.expect(item.coord.x < 0);
+        highest = @max(highest, item.coord.y);
+    }
+    try testing.expectEqual(tower_h - 1, highest);
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 0), stats.splits);
+}
+
+test "toppling the tower leaves it standing on a ledge and tipping east" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    const standing = try tower(&w);
+    const sweep = try toppleTower(&w, standing);
+    try testing.expect(sweep.removed > 0);
+    try testing.expect(sweep.shots > 0);
+    try testing.expect(w.get(standing).?.grid.isSolid(IVec3.init(tower_x, 0, tower_z)));
+    try testing.expect(!w.get(standing).?.grid.isSolid(IVec3.init(tower_x + tower_side - 1, 0, tower_z)));
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 1), stats.splits);
+    try testing.expectEqual(@as(u32, 0), stats.fragments_created);
+    try testing.expectEqual(v.Body.Kind.dynamic, w.get(standing).?.kind);
+
+    const started_at = w.get(standing).?.pos.x;
+    for (0..180) |_| _ = try w.step();
+    try testing.expect(w.get(standing).?.pos.x > started_at);
+}
+
+test "the toppled tower comes down on the house and breaks both of them" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    const house = try room(&w);
+    const standing = try tower(&w);
+    _ = try toppleTower(&w, standing);
+
+    const house_before = w.get(house).?.grid.solid;
+    const tower_before = w.get(standing).?.grid.solid;
+    var sites: u32 = 0;
+    var fragments: u32 = 0;
+    for (0..240) |_| {
+        const s = try w.step();
+        sites += s.impact_sites;
+        fragments += s.fragments_created;
+    }
+
+    try testing.expect(sites > 0);
+    try testing.expect(fragments > 0);
+    try testing.expect(w.get(house).?.grid.solid < house_before);
+    try testing.expect(w.get(standing).?.grid.solid < tower_before);
+}
+
+test "every leaf is close enough to wood for the canopy to hold itself" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+    const id = try tree(&w);
+    const body = w.get(id).?;
+
+    var shed: std.ArrayList(IVec3) = .empty;
+    defer shed.deinit(w.gpa);
+    try v.destruction.cohesion.unsupported(w.gpa, &body.grid, body.anchor_below, &shed);
+
+    try testing.expectEqual(@as(usize, 0), shed.items.len);
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 0), stats.shed_voxels);
+    try testing.expectEqual(@as(u32, 0), stats.splits);
 }

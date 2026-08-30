@@ -3,16 +3,18 @@
 //! This is the game's surface, not the engine's: the engine is configured
 //! through `runtime.Config`, which `modes/interactive.zig` fills in from these.
 const std = @import("std");
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const Vec3 = v.math.Vec3;
 
 /// Everything the command line can set. Defaults are what a bare `make run`
 /// uses.
 pub const Options = struct {
-    /// Render scale: client resolution is divided by this to get the render
-    /// target. The overlay cycles it from 1 to 4.
-    render_scale: u32 = 2,
+    /// Render scale, or null to leave `runtime.Config`'s default alone. The
+    /// client resolution is divided by this to get the render target; the
+    /// overlay cycles it from 1 to 4 at run time.
+    render_scale: ?u32 = null,
     /// Overlay pixel scale. 0 picks one from the window height.
     ui_scale: u32 = 0,
     /// Wait for vertical blank when presenting.

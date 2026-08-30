@@ -6,38 +6,44 @@ This is the view that is not in any single module header, because it spans
 several. Per-declaration detail — units, preconditions, complexity — lives in the
 headers themselves; read them for the module you are changing.
 
-## Engine and game
+## Engine, runtime and game
 
-`engine/` is a Zig package with its own `build.zig`; the root depends on it by
-path. `game` imports `voxel`; `voxel` cannot import `game`, because the engine
-package does not declare it — a compile error, not a convention to remember.
-
-`make engine-test` builds and tests the engine with no game in the graph at
-all.
+One Zig package, one `build.zig` at the repository root. Three products sit
+above the engine facade:
 
 ```
 game (scenes, entities, Player, Projectile, options, modes)
   │
-  └──> voxel (the engine)
+runtime (window, renderer, frame loop; main.zig lives here)
+  │
+  └──> engine/engine.zig   the facade: the single door into the engine
 ```
 
-Layers inside the engine, each depending only downward — the arrangement Godot
-and Unreal both use:
+`make engine-test` builds and tests the engine with no product in the graph.
 
-| Layer | Holds |
-|---|---|
-| `runtime` | the frame loop, which calls into a game |
-| `entity` | entities, their handles, and their link to a body |
-| `World` | bodies, frame phases, collapse, debris |
-| `render`, `ui` | the renderer and the debug UI |
-| `voxel`, `physics` | storage and simulation |
-| `core` | handles, instrumentation, constants, vectors |
-| `platform` | a window and an input source — not a renderer concern |
+Inside the engine, every layer is a **registered module** whose `.imports` list
+in `build.zig` is the rule. A module absent from another's list cannot be
+imported from it:
 
-Two of those layers are seams rather than implementations. `platform` and
-`render` each state an interface a backend satisfies, and `runtime` takes both
-as comptime parameters, so a build picks one platform and one renderer and pays
-nothing for the choice. See `platform/platform.zig` and `render/renderer.zig`;
+| Layer | Module | May import |
+|---|---|---|
+| L7 | `renderer` | core, platform, gpu, voxel, physics, simulation |
+| L6 | `simulation` | core, jobs, voxel, geometry, physics, destruction |
+| L5 | `destruction` | core, jobs, voxel, geometry, physics |
+| L4 | `physics` | core, jobs, voxel, geometry |
+| L3 | `geometry` | core, jobs, voxel |
+| L2 | `voxel`, `gpu` | core, jobs |
+| L1 | `platform`, `jobs` | core |
+| L0 | `core` | the standard library |
+
+Adding an edge is an architectural change and goes in the commit message. A
+directory is entered only through its `name.zig`; there is no reaching into
+another module's files.
+
+Two layers are seams rather than implementations. `platform` and `renderer` each
+state an interface a backend satisfies, and `runtime` takes both as comptime
+parameters, so a build picks one platform and one renderer and pays nothing for
+the choice. See `platform/platform.zig` and `renderer/renderer.zig`;
 `docs/rendering.md` covers what sits above and below the renderer line.
 
 ### Who owns the loop
@@ -89,11 +95,17 @@ The scene is a set of **bodies**. Each body is a sparse voxel volume plus rigid
 body state. There is no global grid and no global octree.
 
 ```
-World                     owns the body registry and the chunk pool
- └─ Body                  voxel grid + transform + mass + physics state
-     └─ Grid              chunk coordinate -> Chunk, hash map
-         └─ Chunk         dim^3 voxels: materials, occupancy bitset, mip
+simulation.World          the frame: phase order, workers, stats
+ ├─ physics.World         bodies, contacts, manifolds, islands, the BVH
+ │   └─ Body              transform + velocity + mass + a voxel region
+ │       └─ Grid          chunk coordinate -> Chunk, hash map
+ │           └─ Chunk     dim^3 voxels: materials, occupancy bitset, mip
+ └─ destruction.Scratch   what the fracture and debris phases reuse
 ```
+
+`Body` keeps its derived data but not the algorithms that produce it: mass,
+centre of mass and inertia come from `physics/mass/`, and the surface-voxel list
+from `geometry/surface.zig`.
 
 Anything in the scene that is not a body is an **entity**, in a separate registry
 joined to this one by `Body.Id`. See `docs/entities.md`.
@@ -186,11 +198,13 @@ is skipped rather than following a dangling pointer.
 1. **Kinematic.** Advance every `.kinematic` body from its own `vel` and
    `omega`. First, so every later phase sees this frame's pose. See
    `docs/physics.md` on body kinds.
-2. **Collapse.** Snapshot the dirty bodies, then relabel each one. Components
-   still touching an anchor stay; others become new dynamic bodies, are deleted
-   as dust below their material's `fracture.min_fragment_voxels`, or are refused
-   for budget. The snapshot is taken first so a fragment born this frame is not
-   relabelled until the next.
+2. **Collapse.** Snapshot the dirty bodies, then, for each: shed whatever its
+   materials can no longer carry at that distance from support
+   (`destruction/cohesion.zig`), then relabel. Components still touching an
+   anchor stay; others become new dynamic bodies, are deleted as dust below
+   their material's `fracture.min_fragment_voxels`, or are refused for budget.
+   The snapshot is taken first so a fragment born this frame is not relabelled
+   until the next.
 3. **Refresh.** Rebuild derived data for dirty bodies.
 4. **Index.** Rebuild `World.bvh`, the bounding volume hierarchy over every
    body's world box. Here because refresh has just made every box current and
@@ -199,11 +213,16 @@ is skipped rather than following a dangling pointer.
 6. **Islands.** Partition the contacts into groups that share no dynamic body.
 7. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
 8. **Capture.** Store contact impulses for the next frame's warm start.
-9. **Debris.** Record what held each awake body up, merge adjacent sleeping
+9. **Impact.** Break the material at every contact whose impulse exceeded what
+   that voxel can carry, and throw what comes off as rubble bodies. Here because
+   the impulses are only final after the solve, and before debris because a
+   damaged body is woken and a woken body is neither merged nor settled. See
+   `docs/physics.md`.
+10. **Debris.** Record what held each awake body up, merge adjacent sleeping
    rubble into one body, then convert long-settled sleepers back into static
-   geometry. Last, because both steps read what the solve decided and both
-   destroy or convert bodies.
-10. **Sensors.** List what overlaps each `.sensor` body into
+   geometry. Late, because every step of it reads what the solve decided and
+   both destroy or convert bodies.
+11. **Sensors.** List what overlaps each `.sensor` body into
    `World.sensor_events`. Last, so every handle in the list still resolves when
    the caller reads it.
 
@@ -309,11 +328,43 @@ Momentum is conserved across a merge -- combined linear momentum over the
 recomputed mass, combined angular momentum about the new centre of mass. Every
 input is asleep, so both are zero in practice.
 
+## Material cohesion
+
+Connectivity is topological: a voxel is attached if it shares a face with an
+attached one, whatever either is made of. That alone lets one thread of cloth
+hold up a concrete wall. `material.cohesion.span` is each material's answer to
+"and for how far", in voxels, and `destruction/cohesion.zig` applies it at the
+top of the collapse phase in two walks:
+
+1. The **core** is what holds itself up: anchored voxels, plus every
+   unlimited-span voxel reachable from one without leaving unlimited-span or
+   anchored voxels. A stone tower on a lawn is core all the way up, so the grass
+   beneath it limits nothing -- getting that wrong is what made a first version
+   shed the roof of the demo house.
+2. Everything else is measured outwards from the core a step at a time. A voxel
+   first reached at step `d` is shed when `d` passes its own material's span, and
+   a shed voxel carries nothing further.
+
+Only what the walk reaches is shed. Whatever lay beyond the first shed voxel is
+left alone, and the relabel immediately after finds it cut off and drops it as
+one fragment -- so a leafy branch end falls as a branch end instead of dissolving
+into single voxels. The same property is what keeps a severed crown whole: it is
+no longer reachable from the anchor, so the walk never enters it.
+
+A body with no anchored voxel sheds nothing. Everything in free fall is already
+falling as one piece, and a fragment that just came loose must not dissolve.
+
+Spans are set well above the scale of the geometry built from each material, so
+adding this changed no existing scene except the tree, whose canopy had to gain a
+twig skeleton: 20% of it was more than `leaves`' span from the nearest wood.
+`scenes`' "every leaf is close enough to wood" test is what keeps the skeleton
+and the span in step.
+
 ## Budgets
 
 `config.budget` capacities are allocated in `World.init` and never grown. Hitting
 one is a design decision, not an error: the code picks a behaviour and records it
-in `World.Stats`, so a truncation appears in the profile rather than silently
+in `core.Stats`, so a truncation appears in the profile rather than silently
 looking like success.
 
 This is why the solver and contact generation neither allocate nor return
@@ -323,11 +374,17 @@ errors. `World.step` still returns an error union because collapse allocates.
 
 - No stress model. Structures stand until disconnected, rather than sagging
   first. This is the intended differentiator and has no reference
-  implementation to copy.
+  implementation to copy. Two things get part of the way and neither is it:
+  the impact phase breaks material a *collision* overloaded, and is
+  deliberately blind to a load that is merely resting, so a tower left leaning
+  on a house stays there instead of crushing it; and `destruction/cohesion.zig`
+  gives each material a distance it can carry itself, which is what makes
+  foliage tear off a cut branch, but knows nothing of what anything weighs. A
+  steel beam hanging on a single leaf still hangs there.
 - No exact merge. Rubble merging resamples through the target's lattice and is
   a voxel-scale approximation; a merge that preserved both inputs exactly would
   need a body to hold more than one lattice.
-- No index of anything below a body. `physics/broadphase/Bvh.zig` indexes body boxes for
+- No index of anything below a body. `physics/collision/broadphase/bvh.zig` indexes body boxes for
   the broadphase, the queries and the shader; inside a body the traversal is
   still the mip-skipping DDA over the voxel lattice.
 - No incremental refit. The tree is rebuilt whole every frame and again on the

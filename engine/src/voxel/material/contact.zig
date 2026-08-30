@@ -8,7 +8,7 @@
 //! wins. Both rules are symmetric, and both read a table built at compile time,
 //! so a contact pays a lookup rather than a square root.
 //!
-//! `physics/contacts.zig` resolves the pair once per contact at generation time.
+//! `physics/collision/narrowphase/narrowphase.zig` resolves the pair once per contact at generation time.
 //! The ground plane has no material, and a contact against it carries the body's
 //! own coefficients, uncombined.
 //!

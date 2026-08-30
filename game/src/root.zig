@@ -1,14 +1,15 @@
 //! voxel-destruction: the game.
 //!
-//! The public surface of the game module, as `engine/src/root.zig` is the
-//! engine's. `tools/bench.zig` imports it for the scenes.
+//! The public surface of the game module, as `engine/engine.zig` is the
+//! engine's.
 //!
 //! This module imports `voxel`; nothing in `voxel` imports this, and the module
 //! graph is acyclic, so the reverse is a compile error.
 //!
 //! # Layout
 //!
-//!   scenes      the room, and the sweep that severs its front wall
+//!   scenes      the room, the tower beside it, and the sweeps that bring
+//!               either one down
 //!   entities    the game's entity kinds, over the engine's entity layer
 //!   Player      what the keys and the mouse mean, and what shooting does
 //!   Projectile  a grenade in flight, and the crater it leaves

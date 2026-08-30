@@ -1,13 +1,13 @@
 # Profiling
 
 How to find out why something is slow, instead of guessing. The engine
-instruments itself; `engine/src/core/profile.zig` is the implementation.
+instruments itself; `engine/src/core/profile/profile.zig` is the implementation.
 
 ## Running it
 
 ```
 make run                                                  # then F1 for the overlay
-zig build run --build-file game/build.zig -Dprofile=true   # ... with the fine counters
+zig build run -Dprofile=true                              # ... with the fine counters
 ```
 
 The frame loop brackets each measurement window itself, and the `F1` overlay
@@ -114,12 +114,42 @@ change.
 | `largest_island_fraction` | near 1: one heap of coupled bodies, so threading the solve cannot help |
 | `contacts_per_island` | average solver task size; a handful means task overhead dominates |
 | `us_per_contact` | narrowphase + solve divided by contacts |
-| `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
+| `awake_fraction` | should fall to 0 as a scene settles; stuck part-way means the sleep test is resetting on jitter, which also stops `bodies_merged` and `bodies_settled` dead |
+| `impact_voxels_per_site` | crater the impact phase carves per site; pinned at what a `config.impact_radius_max` sphere holds means every impact is saturating the clamp |
 
 `manifolds_dropped` and `manifold_points_dropped` carry no ratio either: both
 count what `manifold.reduce` refused for want of `config.budget.manifolds` or
 `config.budget.manifold_points`, and either being non-zero means the solver was
 handed less than the frame found. Raise the budget rather than reading a rate.
+
+`impact_sites`, `impact_voxels` and `impacts_dropped` come from
+`destruction/impact.zig`, and only the first two carry a ratio between them. All
+three are cumulative over the window. **`impact_sites` should return to zero once
+a scene stops colliding**: a still scene with a non-zero rate means
+`config.impact_speed_min` is low enough for resting contacts to grind material
+away, which shows up next as `collapse` time, since every damaged body is
+relabelled on the following frame. `impacts_dropped` counts sites refused for
+`config.budget.impacts`; any non-zero value means a frame broke less than it
+should have, so raise the budget rather than reading a rate.
+
+`cohesion_voxels` and `shed_voxels` come from `destruction/cohesion.zig`, which
+runs inside the `collapse` zone and has a `cohesion` zone of its own.
+`cohesion_voxels` is what the pass walked: it is zero for a body of nothing but
+unlimited-span material and for one with no anchor, so a scene that never touches
+foliage never pays for the feature. Read the `cohesion` zone against `label`
+beside it -- the pass is two walks where labelling is one, so much more than twice
+`label` means the chunk cache in `Marks` has stopped hitting. `shed_voxels` counts
+what came away for reaching further than its material carries; a steady non-zero
+value on an undisturbed scene means a span is set below the scale of the geometry
+built from it.
+
+`impact_debris` counts the rubble bodies those sites threw off, and
+`impact_debris_dropped` the chunks deleted instead for want of
+`config.budget.impact_debris` or `config.budget.fragments`. Read `impact_debris`
+against `bodies_dynamic`, `bodies_merged` and `bodies_settled`: rubble is what
+feeds the debris phase, so a collision that raises the first without the last two
+following it a second later means the pile is not settling and the solve will
+carry it for ever.
 
 Three counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
 the debris phase returned to static geometry, `bodies_merged` counts bodies it
@@ -131,7 +161,7 @@ not. `entities_dropped` counts entities `Entities.create` refused because
 fewer things than it asked for, so the number to read is the raw count and not a
 rate.
 
-The `query` zone is the CPU spatial queries from `physics/query/`. It sits
+The `query` zone is the CPU spatial queries from `physics/world/`. It sits
 outside `simulate`, because a query is illegal inside a step, and it is what the
 `query_*` metrics describe. `grid_rows_scanned` must stay at 0 while queries
 run: a query reads `Body.voxelBounds`, never `Grid.bounds`, and a non-zero value
@@ -255,7 +285,7 @@ In priority order, which the move to Vulkan reordered:
    The body index does not touch this: it is one body, and the cost is inside
    its lattice.
 4. **The tree is rebuilt whole, twice a frame.** Once at the index phase and
-   once in `render/Scene.zig`, plus once more on the first query after the world
+   once in `renderer/render_world.zig`, plus once more on the first query after the world
    changed. `bvh_build_ms` is 0.03 ms on `pile` and under 0.005 ms everywhere
    else, so it is far below what it saves -- but it scales with body count while
    the traversal scales with its logarithm, so refit-on-sleep is the next step
@@ -263,7 +293,7 @@ In priority order, which the move to Vulkan reordered:
 
 ### The body index
 
-`physics/broadphase/Bvh.zig` is one BVH over body world boxes, read by the contact
+`physics/collision/broadphase/bvh.zig` is one BVH over body world boxes, read by the contact
 broadphase, by every CPU query, and -- uploaded flat each frame -- by
 `raymarch.comp` in place of its loop over every body. Measured on an RTX
 4070 Ti, 180 frames per scene, at 480x270:
@@ -301,7 +331,7 @@ build.
 
 Rules:
 
-- Add a variant to `Zone` or `Counter` in `engine/src/core/profile.zig`. Declaration
+- Add a variant to `Zone` or `Counter` in `engine/src/core/profile/profile.zig`. Declaration
   order is report order; keep zones roughly chronological. The formatters that
   render them live in `engine/src/core/profile/report.zig`.
 - **If a new counter makes a ratio meaningful, add the ratio** to `derivedOf`
@@ -315,7 +345,7 @@ Rules:
   frame may open a zone, so a phase that fans out is timed by one zone around
   the whole fan-out. This is why the solve's `warm_start` and `integrate` zones
   are gone: they now run inside worker tasks.
-- A device-side counter needs a slot in `Counters` in `render/Gpu.zig`, the
+- A device-side counter needs a slot in `Counters` in `renderer/vulkan/backend.zig`, the
   matching `C_` constant in `raymarch.comp`, and the readback size to grow.
   The two lists are checked against each other by a test, not by the compiler.
 - Exactly one `count(.frames, 1)` per frame, or every per-frame figure is wrong.

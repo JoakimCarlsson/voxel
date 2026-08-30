@@ -26,7 +26,7 @@
 //! Thread safety: none. Read a window only after the workers have flushed.
 const std = @import("std");
 
-const profile = @import("../profile.zig");
+const profile = @import("profile.zig");
 const Accumulators = profile.Accumulators;
 const Counter = profile.Counter;
 const Zone = profile.Zone;
@@ -264,6 +264,15 @@ pub fn derivedOf(
                 0,
             .unit = "us",
             .hint = "narrowphase + solve divided by contacts",
+        });
+    }
+
+    if (getOf(a, .impact_sites) > 0) {
+        try out.append(gpa, .{
+            .name = "impact_voxels_per_site",
+            .value = ratio(getOf(a, .impact_voxels), getOf(a, .impact_sites)),
+            .unit = "voxels",
+            .hint = "crater size the impact phase is carving; growing without bound means impact_radius_max is too high",
         });
     }
 

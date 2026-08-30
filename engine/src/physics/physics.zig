@@ -22,15 +22,23 @@
 //! `island.Set` they read.
 const std = @import("std");
 
-pub const ray = @import("ray.zig");
-pub const shapes = @import("shapes.zig");
-pub const dda = @import("dda.zig");
-pub const broadphase = @import("broadphase/broadphase.zig");
-pub const narrowphase = @import("narrowphase/narrowphase.zig");
-pub const manifold = @import("manifold/manifold.zig");
-pub const island = @import("island.zig");
+pub const ray = @import("core").ray;
+pub const shapes = @import("collision/shapes.zig");
+pub const dda = @import("voxel").dda;
+pub const broadphase = @import("collision/broadphase/broadphase.zig");
+pub const narrowphase = @import("collision/narrowphase/narrowphase.zig");
+pub const manifold = @import("collision/manifold/manifold.zig");
+pub const island = @import("dynamics/island.zig");
 pub const solver = @import("solver/solver.zig");
-pub const query = @import("query/query.zig");
+pub const query = @import("world/queries.zig");
+pub const index = @import("world/broadphase_index.zig");
+pub const constraints = @import("constraints/contact_constraint.zig");
+
+/// The body registry and the contact graph. See `world/world.zig`.
+pub const World = @import("world/world.zig");
+/// One rigid body: a voxel region plus transform, velocity and mass.
+pub const Body = @import("body/rigid_body.zig");
+pub const mass = @import("mass/mass.zig");
 
 pub const Bvh = broadphase.Bvh;
 pub const Contact = narrowphase.Contact;
@@ -47,5 +55,10 @@ test "every physics module is referenced, so its tests are in the test binary" {
     _ = island;
     _ = solver;
     _ = query;
+    _ = index;
+    _ = World;
+    _ = Body;
+    _ = mass;
+    _ = constraints;
     _ = std;
 }

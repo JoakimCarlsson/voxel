@@ -13,12 +13,13 @@
 //! part of the engine that reads it. Each group lives in its own file with the
 //! code that consumes it: `physical` for mass and load, `contact` for what
 //! happens where two bodies touch, `fracture` for what a break leaves behind,
-//! `appearance` for how the raymarcher shades it.
+//! `cohesion` for how far it holds itself up, `appearance` for how the
+//! raymarcher shades it.
 //!
 //! Every property has a default, and the defaults are air's values, so adding a
 //! property touches only the rows that care about it.
 //!
-//! `render/Scene.zig` flattens the `appearance` column into a buffer the shader
+//! `renderer/render_world.zig` flattens the `appearance` column into a buffer the shader
 //! reads, so a new entry needs no shader edit; one left at the default
 //! appearance renders black.
 //!
@@ -29,6 +30,7 @@ const std = @import("std");
 pub const physical = @import("material/physical.zig");
 pub const contact = @import("material/contact.zig");
 pub const fracture = @import("material/fracture.zig");
+pub const cohesion = @import("material/cohesion.zig");
 pub const appearance = @import("material/appearance.zig");
 
 pub const Material = struct {
@@ -37,6 +39,7 @@ pub const Material = struct {
     physical: physical.Physical = .{},
     contact: contact.Contact = .{},
     fracture: fracture.Fracture = .{},
+    cohesion: cohesion.Cohesion = .{},
     appearance: appearance.Appearance = .{},
 };
 
@@ -116,6 +119,7 @@ pub const table = [_]Material{
         .physical = .{ .density = 1500, .strength = 10 },
         .contact = .{ .friction = 0.8, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 1, .max_rubble_voxels = 96 },
+        .cohesion = .{ .span = 8 },
         .appearance = .{ .albedo = .{ 0.33, 0.25, 0.15 }, .roughness = 1.00, .grain = 0.22 },
     },
     .{
@@ -144,6 +148,7 @@ pub const table = [_]Material{
         .physical = .{ .density = 120, .strength = 4 },
         .contact = .{ .friction = 0.75, .restitution = 0.05 },
         .fracture = .{ .min_fragment_voxels = 1, .max_rubble_voxels = 48 },
+        .cohesion = .{ .span = 12 },
         .appearance = .{ .albedo = .{ 0.18, 0.34, 0.14 }, .roughness = 0.95, .grain = 0.30 },
     },
     .{
@@ -151,6 +156,7 @@ pub const table = [_]Material{
         .physical = .{ .density = 1400, .strength = 12 },
         .contact = .{ .friction = 0.85, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 1, .max_rubble_voxels = 96 },
+        .cohesion = .{ .span = 6 },
         .appearance = .{ .albedo = .{ 0.24, 0.36, 0.16 }, .roughness = 1.00, .grain = 0.26 },
     },
     .{
@@ -158,6 +164,7 @@ pub const table = [_]Material{
         .physical = .{ .density = 1600, .strength = 3 },
         .contact = .{ .friction = 0.90, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 1, .max_rubble_voxels = 96 },
+        .cohesion = .{ .span = 4 },
         .appearance = .{ .albedo = .{ 0.76, 0.68, 0.48 }, .roughness = 1.00, .grain = 0.20 },
     },
     .{
@@ -179,6 +186,7 @@ pub const table = [_]Material{
         .physical = .{ .density = 350, .strength = 8 },
         .contact = .{ .friction = 0.95, .restitution = 0.0 },
         .fracture = .{ .min_fragment_voxels = 1, .max_rubble_voxels = 32 },
+        .cohesion = .{ .span = 24 },
         .appearance = .{ .albedo = .{ 0.52, 0.19, 0.17 }, .roughness = 1.00, .grain = 0.12 },
     },
 };

@@ -16,12 +16,13 @@
 //!
 //! Thread safety: writes the bodies and contacts of one island.
 const std = @import("std");
-const config = @import("../../core/config.zig");
-const constraint = @import("constraint.zig");
-const math = @import("../../core/math.zig");
-const Body = @import("../../voxel/Body.zig");
-const Contact = @import("../narrowphase/Contact.zig");
+const config = @import("core").constants;
+const constraint = @import("../constraints/contact_constraint.zig");
+const math = @import("core").math;
+const Body = @import("../body/rigid_body.zig");
+const Contact = @import("../collision/narrowphase/contact.zig");
 
+const Mat3 = math.Mat3;
 const Vec3 = math.Vec3;
 
 /// Rebound the contacts of `order` that bounce.
@@ -39,6 +40,7 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
     const restitutions = slice.items(.restitution);
     const approaches = slice.items(.approach_velocity);
     const normal_impulses = slice.items(.normal_impulse);
+    const peak_impulses = slice.items(.peak_normal_impulse);
 
     for (order) |i| {
         if (restitutions[i] == 0) continue;
@@ -50,6 +52,8 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
         if (!b_ids[i].isNone() and b == null) continue;
 
         const n = normals[i];
+        const ia = a.invInertiaWorld();
+        const ib = if (b) |bb| bb.invInertiaWorld() else Mat3.zero;
         const ra = a.rot.rotate(anchor_as[i]);
         const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
         const arm_a = constraint.surfaceArm(a, ra, n);
@@ -61,24 +65,24 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
         const vb = if (b) |bb| bb.vel.add(bb.omega.cross(arm_b)) else Vec3.zero;
         const vn = va.sub(vb).dot(n);
 
-        const m = constraint.effectiveMass(a, b, arm_a, arm_b, n);
+        const m = constraint.effectiveMass(a, b, ia, ib, arm_a, arm_b, n);
         const delta = -m * (vn + restitutions[i] * approaches[i]);
         const total = @max(normal_impulses[i] + delta, 0);
         const applied = total - normal_impulses[i];
         normal_impulses[i] = total;
+        peak_impulses[i] = @max(peak_impulses[i], total);
 
         const p = n.scale(applied);
-        a.applyImpulse(p, point_a);
-        if (b) |bb| bb.applyImpulse(p.neg(), point_b);
+        a.applyImpulseWith(p, point_a, ia);
+        if (b) |bb| bb.applyImpulseWith(p.neg(), point_b, ib);
     }
 }
 
 // -- tests -------------------------------------------------------------------
 
 const testing = std.testing;
-const material = @import("../../voxel/material.zig");
-const edit = @import("../../voxel/edit.zig");
-const Chunk = @import("../../voxel/Chunk.zig");
+const material = @import("voxel").material;
+const Chunk = @import("voxel").Chunk;
 
 const IVec3 = math.IVec3;
 
@@ -92,7 +96,7 @@ const Fixture = struct {
 
     fn init(self: *Fixture, restitution: f32, approach: f32) !void {
         var body = Body.init(&self.pool, .dynamic);
-        _ = try edit.fillBox(testing.allocator, &body, IVec3.zero, IVec3.zero, material.concrete);
+        _ = try body.fillBox(testing.allocator, IVec3.zero, IVec3.zero, material.concrete);
         try body.refresh(testing.allocator);
         body.pos = Vec3.zero;
         self.id = try self.bodies.add(testing.allocator, body);
@@ -100,7 +104,7 @@ const Fixture = struct {
         try self.list.append(testing.allocator, .{
             .a = self.id,
             .b = Contact.ground,
-            .id = .{ .a = self.id, .b = Contact.ground, .face = Contact.ground_face, .cell = IVec3.zero },
+            .id = .{ .a = self.id, .b = Contact.ground, .face = Contact.ground_face, .voxel = IVec3.zero },
             .point = Vec3.zero,
             .normal = Vec3.init(0, 1, 0),
             .anchor_a = Vec3.zero,

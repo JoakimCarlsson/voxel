@@ -2,7 +2,7 @@
 //!
 //! The engine's entity layer is generic over a payload type; `Kind` is the
 //! game's, and `Store` is the store over it. See
-//! `engine/src/entity/entities.zig` for the lifecycle, the handle rules and the
+//! `engine/src/simulation/entities.zig` for the lifecycle, the handle rules and the
 //! collapse policy.
 //!
 //! A new kind needs a variant in `Kind` and a case in `update`, the only place
@@ -10,7 +10,8 @@
 //!
 //! Allocation: `Store.init` reserves `config.budget.entities` records. Thread
 //! safety: none.
-const v = @import("voxel");
+const v = @import("engine");
+const runtime = @import("runtime");
 
 const Player = @import("Player.zig");
 const Projectile = @import("Projectile.zig");
@@ -35,7 +36,7 @@ pub const Id = Store.Id;
 ///   world: entities may carve it and move its bodies; no step is running
 ///   dt:    the fixed step, `config.dt`
 ///
-/// Call once per fixed step, before `World.step`; see `engine/src/runtime.zig`
+/// Call once per fixed step, before `World.step`; see `runtime/runtime.zig`
 /// for the order. A projectile that detonates is destroyed, which the following
 /// `Store.postStep` sweeps, and a grenade launched here first runs on the next
 /// step. Never allocates.
@@ -69,7 +70,7 @@ test "a grenade the player launched craters the wall it hits and is then swept" 
     {
         const body = world.get(wall).?;
         body.anchor_below = 0;
-        _ = try v.edit.fillBox(gpa, body, v.math.IVec3.init(0, 0, 0), v.math.IVec3.init(19, 19, 1), v.material.concrete);
+        _ = try body.fillBox(gpa, v.math.IVec3.init(0, 0, 0), v.math.IVec3.init(19, 19, 1), v.material.concrete);
         try body.refresh(gpa);
     }
 

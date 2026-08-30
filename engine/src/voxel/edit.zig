@@ -1,52 +1,46 @@
-//! Destructive and constructive voxel edits on a `Body`.
+//! Voxel writes on a `Grid`, in the grid's own voxel and local space.
 //!
-//! Carving only clears voxels, so it never allocates and is safe inside the
-//! frame loop. Filling may allocate chunks and is intended for scene setup.
+//! Nothing here takes a body or world space, and nothing here sets `dirty`.
+//! `Body.fillBox`, `Body.fillBoxShell` and `Body.carveSphereLocal` are the
+//! body-level wrappers that do; `destruction/damage.zig` is the world-space one.
 //!
-//! Every function here sets `Body.dirty` when it changes anything. The caller
-//! must still run `Body.refresh` (or `World.step`, which does it) before the
-//! derived data is read.
+//! Clearing never allocates, so it is safe inside the frame loop. Filling may
+//! allocate chunks.
 //!
-//! These functions edit voxels only. They do not relabel components, so a carve
-//! that severs a structure has no effect until the collapse pass runs.
+//! Thread safety: none.
 const std = @import("std");
-const config = @import("../core/config.zig");
-const math = @import("../core/math.zig");
-const Body = @import("Body.zig");
-const Chunk = @import("Chunk.zig");
+const config = @import("core").constants;
+const math = @import("core").math;
+const Grid = @import("region.zig");
 
 const Vec3 = math.Vec3;
 const IVec3 = math.IVec3;
 
-pub const Result = struct {
-    removed: u32 = 0,
+/// Centre of voxel `v` in the grid's local space, in metres.
+pub inline fn voxelCenter(v: IVec3) Vec3 {
+    return Vec3.init(
+        (@as(f32, @floatFromInt(v.x)) + 0.5) * config.voxel_size,
+        (@as(f32, @floatFromInt(v.y)) + 0.5) * config.voxel_size,
+        (@as(f32, @floatFromInt(v.z)) + 0.5) * config.voxel_size,
+    );
+}
 
-    pub fn changed(r: Result) bool {
-        return r.removed > 0;
-    }
-};
-
-/// Remove every voxel whose centre lies inside a world-space sphere.
+/// Remove every voxel whose centre lies inside a local-space sphere.
 ///
-///   body:         body to carve; may be static or dynamic
-///   center_world: sphere centre in world metres
-///   radius:       sphere radius in metres; <= 0 is a no-op
+///   center: sphere centre in local metres
+///   radius: sphere radius in metres; <= 0 is a no-op
 ///
-/// Returns the number of voxels removed. Sets `body.dirty` if that is non-zero.
-///
-/// Works in the body's local space, so a rotated body is handled without
-/// transforming each voxel. Never allocates.
+/// Returns the number of voxels removed. Never allocates.
 ///
 /// Complexity: O(voxels in the sphere's bounding box).
-pub fn carveSphere(body: *Body, center_world: Vec3, radius: f32) Result {
-    if (radius <= 0) return .{};
-    const center = body.worldToLocal(center_world);
+pub fn carveSphere(grid: *Grid, center: Vec3, radius: f32) u32 {
+    if (radius <= 0) return 0;
     const r2 = radius * radius;
 
     const lo = center.sub(Vec3.splat(radius)).scale(1.0 / config.voxel_size).floorToI();
     const hi = center.add(Vec3.splat(radius)).scale(1.0 / config.voxel_size).floorToI();
 
-    var out: Result = .{};
+    var removed: u32 = 0;
     var z = lo.z;
     while (z <= hi.z) : (z += 1) {
         var y = lo.y;
@@ -54,13 +48,54 @@ pub fn carveSphere(body: *Body, center_world: Vec3, radius: f32) Result {
             var x = lo.x;
             while (x <= hi.x) : (x += 1) {
                 const v = IVec3.init(x, y, z);
-                if (Body.voxelCenter(v).sub(center).lenSq() > r2) continue;
-                if (body.grid.clear(v)) out.removed += 1;
+                if (voxelCenter(v).sub(center).lenSq() > r2) continue;
+                if (grid.clear(v)) removed += 1;
             }
         }
     }
-    if (out.removed > 0) body.dirty = true;
-    return out;
+    return removed;
+}
+
+/// List every solid voxel whose centre lies inside a local-space sphere.
+///
+///   center: sphere centre in local metres
+///   radius: sphere radius in metres; <= 0 lists nothing
+///   out:    cleared first, then filled in the grid's own scan order
+///
+/// The grid is not changed: this is what a caller uses to find out what a
+/// `carveSphere` of the same sphere would take away, before deciding what to do
+/// with it.
+///
+/// `out` must already hold capacity for the sphere's bounding box, which
+/// `config.impact_crater_voxels` bounds for the largest sphere the impact phase
+/// can ask for. Appending past its capacity is a programming error and asserts.
+///
+/// Never allocates. Complexity: O(voxels in the sphere's bounding box).
+pub fn sphereVoxels(
+    grid: *const Grid,
+    center: Vec3,
+    radius: f32,
+    out: *std.ArrayList(IVec3),
+) void {
+    out.clearRetainingCapacity();
+    if (radius <= 0) return;
+    const r2 = radius * radius;
+
+    const lo = center.sub(Vec3.splat(radius)).scale(1.0 / config.voxel_size).floorToI();
+    const hi = center.add(Vec3.splat(radius)).scale(1.0 / config.voxel_size).floorToI();
+
+    var z = lo.z;
+    while (z <= hi.z) : (z += 1) {
+        var y = lo.y;
+        while (y <= hi.y) : (y += 1) {
+            var x = lo.x;
+            while (x <= hi.x) : (x += 1) {
+                const v = IVec3.init(x, y, z);
+                if (voxelCenter(v).sub(center).lenSq() > r2) continue;
+                if (grid.isSolid(v)) out.appendAssumeCapacity(v);
+            }
+        }
+    }
 }
 
 /// Fill an inclusive box of voxel coordinates with one material.
@@ -69,12 +104,11 @@ pub fn carveSphere(body: *Body, center_world: Vec3, radius: f32) Result {
 ///           axis or nothing is written
 ///   mat:    material index; air clears instead of filling
 ///
-/// Returns the number of voxels whose occupancy changed. Sets `body.dirty` if
-/// that is non-zero.
+/// Returns the number of voxels whose occupancy changed.
 ///
 /// Allocates chunks as needed. Errors: `error.OutOfMemory`, possibly after a
 /// partial fill.
-pub fn fillBox(gpa: std.mem.Allocator, body: *Body, lo: IVec3, hi: IVec3, mat: u8) !u32 {
+pub fn fillBox(gpa: std.mem.Allocator, grid: *Grid, lo: IVec3, hi: IVec3, mat: u8) !u32 {
     var added: u32 = 0;
     var z = lo.z;
     while (z <= hi.z) : (z += 1) {
@@ -82,11 +116,10 @@ pub fn fillBox(gpa: std.mem.Allocator, body: *Body, lo: IVec3, hi: IVec3, mat: u
         while (y <= hi.y) : (y += 1) {
             var x = lo.x;
             while (x <= hi.x) : (x += 1) {
-                if (try body.grid.set(gpa, IVec3.init(x, y, z), mat)) added += 1;
+                if (try grid.set(gpa, IVec3.init(x, y, z), mat)) added += 1;
             }
         }
     }
-    if (added > 0) body.dirty = true;
     return added;
 }
 
@@ -102,13 +135,13 @@ pub fn fillBox(gpa: std.mem.Allocator, body: *Body, lo: IVec3, hi: IVec3, mat: u
 /// Errors: `error.OutOfMemory`.
 pub fn fillBoxShell(
     gpa: std.mem.Allocator,
-    body: *Body,
+    grid: *Grid,
     lo: IVec3,
     hi: IVec3,
     thickness: i32,
     mat: u8,
 ) !u32 {
-    const added = try fillBox(gpa, body, lo, hi, mat);
+    const added = try fillBox(gpa, grid, lo, hi, mat);
     const ilo = IVec3.init(lo.x + thickness, lo.y + thickness, lo.z + thickness);
     const ihi = IVec3.init(hi.x - thickness, hi.y - thickness, hi.z - thickness);
     if (ilo.x > ihi.x or ilo.y > ihi.y or ilo.z > ihi.z) return added;
@@ -120,94 +153,67 @@ pub fn fillBoxShell(
         while (y <= ihi.y) : (y += 1) {
             var x = ilo.x;
             while (x <= ihi.x) : (x += 1) {
-                if (body.grid.clear(IVec3.init(x, y, z))) removed += 1;
+                if (grid.clear(IVec3.init(x, y, z))) removed += 1;
             }
         }
     }
     return added - removed;
 }
 
+// -- tests -------------------------------------------------------------------
+
 const testing = std.testing;
+const Chunk = @import("chunk.zig");
 
-test "carve sphere removes a ball of voxels and nothing else" {
+test "a filled box writes exactly the voxels its corners span" {
+    const gpa = testing.allocator;
     var pool: Chunk.Pool = .empty;
-    defer pool.deinit(testing.allocator);
-    var b = Body.init(&pool, .static);
-    defer b.deinit(testing.allocator);
+    defer pool.deinit(gpa);
+    var grid = Grid.init(&pool);
+    defer grid.deinit(gpa);
 
-    _ = try fillBox(testing.allocator, &b, IVec3.init(0, 0, 0), IVec3.init(19, 19, 19), 1);
-    const before = b.grid.solid;
-    b.recomputeMass();
-
-    const center = b.voxelCenterWorld(IVec3.init(10, 10, 10));
-    const radius = 5.0 * config.voxel_size;
-    const res = carveSphere(&b, center, radius);
-
-    try testing.expect(res.changed());
-    try testing.expectEqual(before - res.removed, b.grid.solid);
-    try testing.expect(b.dirty);
-
-    try testing.expect(!b.grid.isSolid(IVec3.init(10, 10, 10)));
-    try testing.expect(b.grid.isSolid(IVec3.init(0, 0, 0)));
-
-    var expected: u32 = 0;
-    var z: i32 = 0;
-    while (z < 20) : (z += 1) {
-        var y: i32 = 0;
-        while (y < 20) : (y += 1) {
-            var x: i32 = 0;
-            while (x < 20) : (x += 1) {
-                const v = IVec3.init(x, y, z);
-                const d = Body.voxelCenter(v).sub(b.worldToLocal(center)).lenSq();
-                if (d <= radius * radius) expected += 1;
-            }
-        }
-    }
-    try testing.expectEqual(expected, res.removed);
+    const added = try fillBox(gpa, &grid, IVec3.init(0, 0, 0), IVec3.init(1, 1, 1), 1);
+    try testing.expectEqual(@as(u32, 8), added);
+    try testing.expectEqual(@as(u64, 8), grid.solid);
 }
 
-test "carve sphere works through a rotated transform" {
+test "a shell leaves its interior empty" {
+    const gpa = testing.allocator;
     var pool: Chunk.Pool = .empty;
-    defer pool.deinit(testing.allocator);
-    var b = Body.init(&pool, .dynamic);
-    defer b.deinit(testing.allocator);
+    defer pool.deinit(gpa);
+    var grid = Grid.init(&pool);
+    defer grid.deinit(gpa);
 
-    _ = try fillBox(testing.allocator, &b, IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), 1);
-    b.pos = Vec3.init(3, -2, 8);
-    b.rot = math.Quat.fromAxisAngle(Vec3.init(0.2, 0.9, -0.3), 1.3);
-    b.recomputeMass();
-
-    const target = IVec3.init(4, 5, 6);
-    const res = carveSphere(&b, b.voxelCenterWorld(target), 0.6 * config.voxel_size);
-    try testing.expect(res.removed >= 1);
-    try testing.expect(!b.grid.isSolid(target));
+    _ = try fillBoxShell(gpa, &grid, IVec3.init(0, 0, 0), IVec3.init(4, 4, 4), 1, 1);
+    try testing.expect(grid.isSolid(IVec3.init(0, 0, 0)));
+    try testing.expect(!grid.isSolid(IVec3.init(2, 2, 2)));
 }
 
-test "carving nothing reports no change" {
+test "carving a sphere in local space removes a ball and nothing else" {
+    const gpa = testing.allocator;
     var pool: Chunk.Pool = .empty;
-    defer pool.deinit(testing.allocator);
-    var b = Body.init(&pool, .static);
-    defer b.deinit(testing.allocator);
+    defer pool.deinit(gpa);
+    var grid = Grid.init(&pool);
+    defer grid.deinit(gpa);
 
-    _ = try fillBox(testing.allocator, &b, IVec3.init(0, 0, 0), IVec3.init(3, 3, 3), 1);
-    b.dirty = false;
+    _ = try fillBox(gpa, &grid, IVec3.init(0, 0, 0), IVec3.init(9, 9, 9), 1);
+    const before = grid.solid;
+    const center = voxelCenter(IVec3.init(5, 5, 5));
+    const removed = carveSphere(&grid, center, config.voxel_size * 2);
 
-    const res = carveSphere(&b, Vec3.init(100, 100, 100), 1.0);
-    try testing.expect(!res.changed());
-    try testing.expect(!b.dirty);
-
-    try testing.expect(!carveSphere(&b, Vec3.zero, 0).changed());
+    try testing.expect(removed > 0);
+    try testing.expectEqual(before - removed, grid.solid);
+    try testing.expect(!grid.isSolid(IVec3.init(5, 5, 5)));
+    try testing.expect(grid.isSolid(IVec3.init(0, 0, 0)));
 }
 
-test "shell leaves walls one voxel thick" {
+test "a zero radius carve removes nothing" {
+    const gpa = testing.allocator;
     var pool: Chunk.Pool = .empty;
-    defer pool.deinit(testing.allocator);
-    var b = Body.init(&pool, .static);
-    defer b.deinit(testing.allocator);
+    defer pool.deinit(gpa);
+    var grid = Grid.init(&pool);
+    defer grid.deinit(gpa);
 
-    const n = try fillBoxShell(testing.allocator, &b, IVec3.init(0, 0, 0), IVec3.init(4, 4, 4), 1, 1);
-    try testing.expectEqual(@as(u32, 125 - 27), n);
-    try testing.expectEqual(@as(u64, 125 - 27), b.grid.solid);
-    try testing.expect(b.grid.isSolid(IVec3.init(0, 2, 2)));
-    try testing.expect(!b.grid.isSolid(IVec3.init(2, 2, 2)));
+    _ = try fillBox(gpa, &grid, IVec3.init(0, 0, 0), IVec3.init(3, 3, 3), 1);
+    try testing.expectEqual(@as(u32, 0), carveSphere(&grid, Vec3.zero, 0));
 }

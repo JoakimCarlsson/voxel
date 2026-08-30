@@ -32,7 +32,7 @@ on neither side of a contact — so it cannot receive an impulse, cannot transmi
 one, cannot join an island and cannot hold a body up. `World.step` ends with a
 sensor phase that fills `World.sensor_events` with one `(sensor, other)` pair per
 overlap, in slot order, which the game reads after the step returns. Sensors do
-not detect each other. `render/Scene.zig` skips them, so a trigger volume is
+not detect each other. `renderer/render_world.zig` skips them, so a trigger volume is
 invisible.
 
 The proof that a sensor is inert is a test, not an argument: `World`'s "a sensor
@@ -150,7 +150,7 @@ as one-sided against infinite mass.
 
 Broadphase asks `World.bvh` for the bodies whose world box overlaps the first
 body's, so pair finding is `O(awake bodies * log bodies)`. The tree is a
-`physics/broadphase/Bvh.zig` built at the index phase, immediately before this one, and
+`physics/collision/broadphase/bvh.zig` built at the index phase, immediately before this one, and
 candidates come back in slot order -- so the contact list is the one an all-pairs
 scan in slot order would produce, entry for entry. `broadphase_aabb_tests` and
 `broadphase_candidates` are what it costs; see `docs/profiling.md`.
@@ -288,8 +288,84 @@ The threshold is what keeps a resting stack of a bouncy material from bouncing o
 its own numerical noise. Lowering it to make a scene livelier trades settling for
 jitter, and loosening the sleep thresholds to compensate is the wrong fix.
 
-Then sleep bookkeeping: a body must stay under `config.sleep_linear` and
-`config.sleep_angular` for `config.sleep_time` continuously.
+### Two tests for stillness, and either one is enough
+
+Then sleep bookkeeping. A body counts as still when **either** test passes:
+
+- its furthest point has drifted less than `config.sleep_drift` from an anchor
+  pose, measured by `Body.sleepDrift` as the translation of the centre of mass
+  plus the arc the outermost voxel sweeps through
+- it is slower than `config.sleep_linear` and `config.sleep_angular`
+
+It sleeps once one of them has held for `config.sleep_time` continuously.
+
+**Neither test works alone, and they fail on opposite scenes.** Both failures
+were measured here, in that order:
+
+- *Jitter.* A pile never fully converges, so a body at rest keeps a small
+  oscillating velocity for ever. On the demo scene debris swung between 0.02 and
+  0.11 m/s either side of the 0.05 m/s threshold, so a couple of bodies exceeded
+  it every frame, reset their timers and never reached the half second. Eleven
+  bodies and 177 contacts stayed awake indefinitely. An oscillation goes nowhere,
+  so only the drift test sees through it.
+- *Creep.* A settling heap flows for a long time at a speed too low to see.
+  Drift is measured from an anchor and grows monotonically while the timer runs,
+  so any non-zero creep rate trips it eventually: on the drift test alone the
+  `pile` fixture took four times as long to settle and never quite reached zero
+  awake. Only the speed test settles that.
+
+Because `merge` and `settle` both require a *sleeping* body, either failure gates
+the whole debris pipeline: rubble stops coalescing and stops returning to static
+geometry, so body count only grows. Jolt's sleep test spheres are the drift half
+of this, arrived at for the same reason.
+
+The drift threshold has wide margins. A resting body drifts under 0.4 mm; ten
+times larger than `sleep_drift` and a voxel freezes on its corner instead of
+finishing its tip onto a face, which `solver`'s "a voxel dropped corner-down
+settles on a face" test catches.
+
+Anything that moves a body without the solver having moved it must call
+`Body.anchorSleepTest`, or the next check reads the teleport as drift.
+`recomputeMass` is exempt: it shifts the anchor by the same amount it shifts
+`pos`, because removing voxels moves the centre of mass without moving any
+material.
+
+### What still does not settle, and what it is not
+
+A dense heap of several hundred bodies takes tens of seconds to go quiet, and no
+threshold in this section fixes it. Measured on 512 loose cubes dropped into one
+pile, it drains from 512 awake to 74 over 1500 frames while `max_penetration`
+holds around 0.05 m.
+
+**`warm_start_hit_rate` is not the culprit, although it looks like one.** It
+reads 0.29 on that heap, and a first diagnosis took that for a flickering contact
+set. It is not. Counting the points the cache actually stores each frame gives
+almost exactly the same figure -- 0.290 captured against 0.293 warm started, and
+so on every frame -- so the cache finds *everything* it kept. The gap is that
+only about a third of contacts end a frame carrying any impulse at all: the rest
+are speculative, generated inside `probe.speculative_margin` without ever
+touching, and they have nothing to warm start from. Of the contacts that do carry
+load, roughly 85% are warm started. **Read `warm_start_hit_rate` against the
+share of contacts that are speculative, not on its own.**
+
+What is left is plain convergence. Two experiments, both measured and neither
+shipped:
+
+- *Damping slow bodies.* Removing a fifth of the leftover velocity each frame
+  from anything below 0.2 m/s takes the heap from 74 awake to 19. It also freezes
+  a voxel on its corner instead of letting it finish tipping onto its face, and
+  changes what a bouncy material does -- `solver`'s "a voxel dropped corner-down
+  settles on a face" and "a bouncy material rebounds harder than a dead one" both
+  fail. Backed off to thresholds those two tolerate, it takes the heap to 88
+  awake, which is no better than leaving it alone.
+- *More substeps.* `config.substeps` at 16 takes the heap from 74 awake to 5, and
+  raises the warm-start rate to 0.41. It also breaks the same two tests, because
+  `contact_hertz`, `restitution_threshold` and `angular_friction_radius` were all
+  tuned at 8, and it doubles the cost of the solve.
+
+So the lever is solver convergence and it is a tuning project across coupled
+constants, not a bug with a fix. Worth knowing before reaching for the sleep
+thresholds again: they are not what is holding a big heap awake.
 
 Normal constraints are compliant rather than rigid, because a rigid constraint
 is unstable at the mass ratios this engine produces. The coefficients are derived
@@ -306,7 +382,7 @@ Two details are easy to break and cheap to state:
 
 ## Islands
 
-`physics/island.zig` partitions each frame's contacts into islands: groups of
+`physics/dynamics/island.zig` partitions each frame's contacts into islands: groups of
 dynamic bodies coupled by contacts, with no contact crossing between two of
 them. A contact joins its bodies only when both are dynamic, so a static body
 and the ground plane -- neither of which an impulse can move -- never carry a
@@ -322,6 +398,90 @@ How much that buys depends on the scene, and the profiler says which case you
 are in: `largest_island_fraction` near 1 means one heap of coupled bodies and no
 concurrency to find.
 
+## Where an impulse becomes damage
+
+`destruction/impact.zig` is the frame's tenth phase and the only place a
+collision breaks anything. It walks the solved manifold points and asks, of each
+side of each contact, whether the voxel there survived.
+
+Three things make one decision:
+
+- **The closing speed.** A contact closing slower than `config.impact_speed_min`
+  does nothing at all. This is not a refinement, it is what makes the phase
+  usable: reduction gives one contact plane at most four points, so those four
+  points carry the whole weight of whatever is resting on that plane, and a rule
+  that read the load alone would quietly grind a settled structure away. Gating
+  on speed means a settled scene produces the numbers it produced before the
+  phase existed.
+- **The force.** `Contact.peak_normal_impulse` over `config.dt`, in newtons. The
+  peak, not the final accumulated impulse: the solve's relax pass drives the
+  accumulation back towards zero and reaches zero at a contact the frame ends
+  separating, which is exactly the bounce worth breaking something over.
+- **The material.** `physical.strength` is a load in units of the weight of one
+  voxel of the same material, so the capacity of one voxel is that multiple of
+  `density * voxelVolume * |gravity|`. At `voxel_size` 0.1 that is about 9.4 kN
+  for concrete, 4.7 kN for brick, 1.5 kN for glass, 0.6 kN for wood and 47 N for
+  sand.
+
+A force past capacity breaks material off the surface. The blow does not remove a
+sphere: it spreads over the lattice as
+
+    stress(r) = force / (1 + (r / config.impact_stress_radius)^2)
+
+-- the full force on the voxel it landed on, half of it one
+`impact_stress_radius` away -- and **every voxel it reaches is failed against the
+capacity of its own material**. `reach`, derived from the struck voxel's
+capacity and clamped at `config.impact_radius_max`, only bounds how far the blow
+can break anything at all; what it takes away is decided voxel by voxel.
+
+So a crater is a sphere only where the material is uniform. A steel lintel stands
+in the middle of a hole blown through the glass around it, and the same blow digs
+further into plaster than into stone. Both sides of the contact are resolved this
+way, so one collision can shatter the glass and leave the steel behind it
+standing.
+
+### Rubble
+
+Broken material is thrown, not deleted. Each crater is split into octants about
+its own centre, and each octant leaves as a rubble body through
+`fracture.detach` -- the same function a collapse fragment is made with, so a
+chunk keeps its materials and its place in the world and gets its own mass,
+centre of mass and inertia tensor from `physics/mass/properties.zig`. Octants
+rather than one ball of material, because eight wedges read as shards and one
+sphere reads as a bubble.
+
+A chunk leaves with the velocity of the body it broke off, taken at its own
+centre of mass, plus `config.impact_debris_kick` of the closing speed along the
+contact normal. **Momentum is not conserved across an impact.** The impulse that
+shattered the material also threw it, and the solve does not track that, so the
+kick is the one number standing in for it. At zero, debris simply drops away from
+what it broke off.
+
+An octant below its material's `fracture.min_fragment_voxels` is dust instead,
+exactly as a collapse component that small would be, and so is one refused for
+`config.budget.impact_debris` or `config.budget.fragments`. Either way the voxels
+leave the surface: a budget decides whether they become a body, never whether the
+hole appears. `dust_voxels` counts both cases, and the sum of every body's voxels
+plus `dust_voxels` is what a test pins.
+
+Rubble is left dirty, so the next frame's collapse relabels it and an octant that
+came away in two disconnected pieces becomes two bodies. From there it is
+ordinary debris: it falls, sleeps, and the debris phase merges it into its
+neighbours and settles the pile back to static geometry.
+
+### The chain
+
+On a body it damages the phase writes voxels, `Body.dirty` and `Body.wake`, and
+nothing else -- see AGENTS.md invariant 25 for why it must not also take the
+impacting body's speed away. It leaves those bodies dirty, so the next frame's
+collapse is what turns a severed component into a falling fragment. That is the
+whole chain: a contact impulse breaks voxels, the broken voxels leave as rubble,
+the relabel finds what no longer holds together, and every new piece gets its own
+mass properties.
+
+What it is not is a stress model. Nothing here fails under a load that is merely
+sitting still; see `docs/architecture.md`.
+
 ## Ordering and determinism
 
 Contacts are solved in list order, and contacts sharing a body are not
@@ -334,7 +494,7 @@ does change the order and therefore the numbers. It has not been done.
 
 ## Queries
 
-`physics/query/` answers spatial questions on the CPU: `raycast`,
+`physics/world/` answers spatial questions on the CPU: `raycast`,
 `raycastAll`, `sweep`, `overlapAabb`, `overlapSphere`, reached through the
 wrappers on `World`. Contracts, units and complexity are in that module's
 header; what follows is what spans it and the rest of the engine.
@@ -346,14 +506,14 @@ call sites are the game's `input` hook, the entity update hook, and anywhere
 else between steps. `Player.shoot` and `Projectile.step` are both of those.
 
 **Voxel traversal is duplicated.** A query at `.voxel` precision runs the same
-mip-skipping DDA that `traceBody` in `render/shaders/raymarch.comp` runs on the
+mip-skipping DDA that `traceBody` in `shaders/raymarch.comp` runs on the
 GPU, over the same `Chunk.mip` pyramid. That duplication is the price of
 retiring the pixel readback — see `docs/rendering.md` — and the two have to stay
 in agreement: a shot the eye can see connect has to connect. Change one and
 change the other.
 
 **The broadphase is the same tree the contacts use.** `Candidates` in
-`physics/query/` is the single body-candidate step every query goes through,
+`physics/world/` is the single body-candidate step every query goes through,
 and it walks `World.bvh`. A ray or swept box is tested against each node's box
 before its children are opened, and a volume query against the query region;
 both are conservative against the finer test that follows, so the answer is a
@@ -362,7 +522,7 @@ scan's. `query_aabb_tests_per_ray` counts node and body boxes together.
 **A query rebuilds the tree when the world moved under it.** `World.step`,
 `addBody`, `removeBody` and `carveSphere` all mark the index stale and the next
 query rebuilds it. A voxel edit applied straight to a `Body` through
-`voxel/edit.zig` does not, because `World` never sees it: follow one with
+`Body.fillBox` does not, because the world never sees it: follow one with
 `World.invalidateIndex`. See AGENTS.md invariant 21.
 
 **Nothing allocates.** Single-hit queries return an optional by value; multi-hit

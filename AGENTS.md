@@ -17,9 +17,8 @@ make check          # lint, then every test
 make help           # every target
 ```
 
-There is no `build.zig` at the repository root: each package owns its own, under
-`engine/` and `game/`. `make` is the entry point. Without it, use
-`zig build --build-file game/build.zig`.
+One package, one `build.zig` at the repository root. `make` is the entry point;
+without it, `zig build` works from the root.
 
 Extra arguments go through `ARGS`: `make run ARGS="--native"`.
 
@@ -40,6 +39,56 @@ means.
 Use `-Doptimize=Debug` only when debugging: the simulation in Debug is slow
 enough to read as a broken engine rather than a debug build.
 
+## Layer rules -- the thing to get right
+
+```
+P2  game/                       gameplay: scenes, weapons, key bindings
+P1  runtime/                    the host: window, renderer, frame loop
+=== engine/engine.zig ========= the facade; everything above enters here
+L7  renderer/
+L6  simulation/
+L5  destruction/
+L4  physics/
+L3  geometry/
+L2  voxel/     gpu/
+L1  platform/  jobs/
+L0  core/
+```
+
+Every layer is a module in `build.zig` with an explicit `.imports` list, and
+that list **is** the rule: a module absent from another's list cannot be
+imported from it, and the compiler says so. The graph:
+
+```
+core         -> (nothing but the standard library, plus build_options)
+platform     -> core
+jobs         -> core
+voxel        -> core, jobs
+gpu          -> core
+geometry     -> core, jobs, voxel
+physics      -> core, jobs, voxel, geometry
+destruction  -> core, jobs, voxel, geometry, physics
+simulation   -> core, jobs, voxel, geometry, physics, destruction
+renderer     -> core, platform, gpu, voxel, physics, simulation
+engine       -> every subsystem above
+runtime      -> engine
+game         -> engine, runtime
+```
+
+A directory `foo/` is entered only through `foo/foo.zig`. Never import a file
+inside another module's directory; the module entry file is the curated surface,
+and widening it is the visible act.
+
+**Adding an edge to this graph is an architectural change.** Say so in the commit
+message. If a change seems to require a new upward or sideways edge, stop and say
+so instead of adding it.
+
+Products import `engine` and nothing else of the engine. The engine never names
+a product: no file under `engine/` contains `runtime`, `game` or `editor`. The
+compiler enforces the direction but not the spirit -- a room, a weapon or a key
+binding in `engine/` compiles fine and is still wrong. The test is whether a
+different game would want it.
+
 ## Non-negotiable invariants
 
 Breaking one of these produces code that compiles, reads correctly, and is
@@ -59,7 +108,7 @@ wrong. None of them is recoverable by inspecting the code.
 
 4. **A full budget is not an error.** `config.budget` capacities are
    preallocated. Code that hits one picks a behaviour and records it in
-   `World.Stats`. Do not add an `error.OutOfMemory` path to the frame loop.
+   `core.Stats`. Do not add an `error.OutOfMemory` path to the frame loop.
 
 5. **`Chunk.mip` may over-report occupancy, never under-report.** `set` marks a
    block; `clear` never unmarks. Under-reporting lets rays pass through solid
@@ -69,14 +118,14 @@ wrong. None of them is recoverable by inspecting the code.
    world position of the centre of mass, not the voxel origin. Never hand-roll
    the transform. See `docs/architecture.md`.
 
-7. **Keep the frame's phases ordered and separate.** `sim/step.zig` runs
+7. **Keep the frame's phases ordered and separate.** `simulation/pipeline.zig` runs
    kinematic, collapse, refresh, index, contacts, reduce, islands, solve,
-   capture, debris, sensors. Interleaving them costs determinism, which is what makes a
+   capture, impact, debris, sensors. Interleaving them costs determinism, which is what makes a
    misbehaving collapse debuggable. Kinematic is first so every later phase sees
-   this frame's pose. Debris reads what the solve decided and then destroys and
-   converts bodies; collapse at the top of the next frame is the first thing to
-   see the result. Sensors are after debris so every handle they report still
-   resolves.
+   this frame's pose. Impact and debris both read what the solve decided: impact
+   breaks material and debris destroys and converts bodies; collapse at the top
+   of the next frame is the first thing to see either result. Sensors are after
+   debris so every handle they report still resolves.
 
 8. **A phase that fans out must partition its output and merge it in a fixed
    order.** Reduction is between them for this reason: it runs on the calling
@@ -87,7 +136,7 @@ wrong. None of them is recoverable by inspecting the code.
    "threading the frame changes no result" test is what holds that. Two rules
    keep it true: a task writes only storage nobody else touches, and the merge
    order comes from the data, never from which task finished first. The solve
-   relies on the same property from `physics/island.zig`: a contact joins two bodies only
+   relies on the same property from `physics/dynamics/island.zig`: a contact joins two bodies only
    when both are dynamic, so an impulse can never cross between islands.
 
 9. **A `World` holding a body cannot be copied or moved.** Every body's grid
@@ -117,7 +166,7 @@ wrong. None of them is recoverable by inspecting the code.
     describe the frame *before* the one being built. Code that needs them to
     line up with the current world -- a measurement window closing, a test --
     must call `Gpu.finish` first. Nothing else is read back: "what is under the
-    crosshair" is a CPU question, answered by `physics/query/`.
+    crosshair" is a CPU question, answered by `physics/world/`.
 
 14. **The debug UI layer is premultiplied.** `Layer` clears to zero and
     `Canvas.blend` mixes from there, which *is* premultiplied alpha, and
@@ -154,7 +203,7 @@ wrong. None of them is recoverable by inspecting the code.
     wrappers assert `!in_step`; call them from the game's `input` hook, from the
     entity update hook, or anywhere else between steps.
 
-19. **`physics/dda.zig` and `raymarch.comp` walk the same lattice, and must
+19. **`voxel/queries/dda.zig` and `raymarch.comp` walk the same lattice, and must
     agree.** Both run a mip-skipping DDA over `Chunk.mip`. They are the CPU and
     GPU answers to one question, and a shot the eye can see connect has to
     connect. Change the traversal in one and change it in the other.
@@ -170,7 +219,7 @@ wrong. None of them is recoverable by inspecting the code.
 21. **A voxel edit `World` cannot see leaves the body index stale.** `World.bvh`
     is what contact generation and every query use instead of scanning the
     registry. `step`, `addBody`, `removeBody` and `carveSphere` mark it stale
-    themselves; `voxel/edit.zig` applied straight to a `*Body` does not, because
+    themselves; `Body.fillBox` applied straight to a `*Body` does not, because
     `World` is never told. Call `World.invalidateIndex` after one, or the next
     query answers from the box the body used to have. This is `Body.dirty` and
     `Scene.invalidate` again, one level up.
@@ -188,7 +237,7 @@ wrong. None of them is recoverable by inspecting the code.
     A backend selected through a vtable or a tagged union would put an indirect
     call on the hottest per-frame paths and would compile and run correctly, so
     nothing catches it but this line. See `platform/platform.zig` and
-    `render/renderer.zig` for the interfaces and `docs/rendering.md` for why.
+    `renderer/renderer.zig` for the interfaces and `docs/rendering.md` for why.
 
 24. **Nothing below the renderer seam may import `Scene` or `World`.**
     `Device`, `Swapchain`, `Staging`, `Pipelines`, `passes`, `Counters` and
@@ -196,13 +245,88 @@ wrong. None of them is recoverable by inspecting the code.
     knows both sides. An upward import compiles and makes the next backend
     impossible.
 
+25. **On a body it damages, the impact phase writes voxels, `Body.dirty` and
+    `Body.wake` -- never a velocity or a transform.** `destruction/impact.zig`
+    reads the solve's impulses and breaks the material they acted on. The contact
+    impulse has already slowed the impacting body this frame, so charging it
+    again for the damage would take the energy twice. The rubble it creates is
+    the exception and is not the same thing: a new body's velocity is set once,
+    at birth. It also reads `Contact.peak_normal_impulse` rather than
+    `normal_impulse`: the solve's relax pass drives the accumulated impulse back
+    towards zero, and reaches zero at a contact the frame ends separating, which
+    is exactly the collision worth breaking something over.
+
+26. **A resting contact must never damage anything.** `config.impact_speed_min`
+    is what holds that: reduction gives one contact plane at most four points, so
+    those four carry a whole tower's weight, and a load test alone would grind a
+    settled structure away. Damage is gated on the contact's closing speed and a
+    settled scene therefore produces the numbers it produced before the phase
+    existed. `impact_sites` stuck above zero on a still scene means the gate has
+    been lowered too far.
+
+27. **Stillness needs both tests, and either one passing is enough.**
+    `Body.isStill` accepts a body that has barely *moved* or one that is barely
+    *fast*, because the two fail on opposite scenes. A body jittering in a pile
+    has a real velocity and goes nowhere, so a speed test alone leaves it awake
+    for ever -- eleven bodies and 177 contacts on the demo scene. A body creeping
+    in a settling heap is too slow to see but never stops, and drift measured
+    from an anchor grows until it trips, so a drift test alone made the `pile`
+    fixture take four times as long to settle. Deleting either half regresses one
+    of those and neither shows up in a small scene. `merge` and `settle` both
+    require a *sleeping* body, so getting this wrong gates the whole debris
+    pipeline. See `docs/physics.md`.
+
+28. **Moving a body outside the solver requires `Body.anchorSleepTest`.**
+    `sleepDrift` is measured from a pose captured when the timer last restarted,
+    so assigning `pos` or `rot` directly -- a test fixture, a teleport -- reads as
+    drift and wakes the body on the next check. `recomputeMass` is the one place
+    exempt, because it shifts the anchor by the same amount it shifts `pos`:
+    removing voxels moves the centre of mass without moving any material.
+
+29. **The cohesion pass runs before the relabel, and only sheds what it can
+    reach from the core.** `destruction/cohesion.zig` decides what a body's
+    materials can still carry; two things about it are easy to get wrong and
+    silently destroy a scene. The core must include anchored voxels *and* the
+    structural material reachable from them, or a limited material at the anchor
+    -- a lawn -- caps everything standing on it, which sheds the roof of a house
+    built on grass. And a voxel the walk cannot reach must be left alone, not
+    shed: a severed crown is unreachable by definition, and shedding it would
+    dissolve every fragment the moment it came loose. The relabel that follows in
+    the same call is what drops the unreachable part as one body.
+
+30. **A material's `cohesion.span` must stay above the scale of the geometry
+    built from it.** Below it, that geometry falls apart on the first relabel
+    rather than when something hits it. This is why the demo tree carries a twig
+    skeleton: 20% of a bare canopy sits further from wood than `leaves` reaches.
+    `scenes`' "every leaf is close enough to wood" test pins the pair together;
+    changing either span or canopy without the other is what it catches.
+
+31. **`Contact.PointId` names the surface voxel that produced the contact, and
+    the struct must stay free of padding.** The voxel is a coordinate in the
+    probing body's own lattice, so it does not move while the bodies do; keying
+    on the *other* body's cell, as this once did, gives an identity that shifts
+    whenever the pair slides. It is `extern` with a `u32` face for the padding
+    reason: `pipeline`'s "one worker and sixteen reduce to the same manifolds"
+    compares these by their bytes, and with three undefined padding bytes it
+    reported differences that did not exist -- which is what made that test flaky
+    in Debug on a clean tree. Adding a field narrower than its alignment brings
+    the flake back.
+
+32. **`warm_start_hit_rate` is diluted by speculative contacts.** Two thirds of
+    the contacts on a heap are generated inside `probe.speculative_margin`
+    without ever touching, so they end the frame with no impulse, are not
+    captured, and cannot be warm started. A reading of 0.29 there is about 85% of
+    the *load-bearing* contacts, not a broken cache. Diagnosing it as contact
+    churn once cost a wrong commit message; see `docs/physics.md`.
+
 ## Finding your way around
 
-There are two modules, and two indexes. `engine/src/root.zig` indexes the engine
-(`voxel`); `game/src/root.zig` indexes the game. Both are code, so unlike a list
-in this file they cannot go stale — read the one for the side you are changing,
-then the module header of whatever it points at. Module headers state units,
-preconditions, what mutates, allocation behaviour and thread safety.
+`engine/engine.zig` is the facade and the index of the whole engine;
+`game/src/root.zig` indexes the game. Both are code, so unlike a list in this
+file they cannot go stale — read the one for the side you are changing, then the
+module entry file (`foo/foo.zig`) of whatever it points at, then the header of
+the file that names. Module headers state the layer, units, preconditions, what
+mutates, allocation behaviour and thread safety.
 
 Deeper background, loaded on demand:
 
@@ -220,10 +344,14 @@ Deeper background, loaded on demand:
 - Metres, seconds, kilograms, radians. Right-handed, +Y up.
 - Allocators are parameters, never globals. `profile` is the one exception and
   is process-wide instrumentation.
-- `Foo.zig` exposes type `Foo`; `lowercase.zig` is a namespace of functions.
-  A directory named for a stage (`physics/manifold/`, `sim/debris/`) carries a
-  `name.zig` inside it that re-exports the rest and states what the stage is
-  for; that file is the one to read first.
+- Files and directories are `snake_case`. A file exposing one type is named for
+  it: `body.zig` exposes `Body` with `const Body = @This()`. A file named for a
+  plural or a verb is a namespace of functions: `queries.zig`, `edit.zig`.
+- One type per file. `math/` is `vec3.zig`, `ivec3.zig`, `quat.zig`, `mat3.zig`;
+  `containers/` is `handle.zig` and `slot_map.zig`.
+- A directory carries a `name.zig` that re-exports the rest and states what the
+  stage is for; that file is the one to read first, and for a registered module
+  it is the only way in.
 - Prefer larger cohesive files with their tests at the bottom.
 - Nothing is thread-safe unless its own documentation says so. The exceptions
   are named in their own headers: `narrowphase.generateParallel`,
