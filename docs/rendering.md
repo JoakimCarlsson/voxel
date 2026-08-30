@@ -233,7 +233,7 @@ the hit: the DDA tests the cell it is seeded in, so a ray restarted at the hit
 point lands inside the same solid voxel and hits it again.
 
 `physics/world/` stops at the transmissive hit too, because it does not read
-materials for transparency at all, so shooting at a window breaks the window.
+materials for transparency at all, so carving a window breaks the window.
 
 ### Ambient occlusion at two scales
 
@@ -327,7 +327,8 @@ the display's pace, and charging it to `render` reported a renderer that takes
 
 It used to. The invocation at the centre of the frame wrote its hit into a small
 buffer, which was copied to host memory and read at the start of the next frame,
-and `Player.shoot` consumed that. It worked, and it was a dead end: it answered
+and the game's weapon consumed that. It worked, and it was a dead end: it
+answered
 only for the camera, only along one ray, only after a frame had been drawn, and
 only on a machine with a GPU.
 

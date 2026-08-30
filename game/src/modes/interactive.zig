@@ -1,5 +1,5 @@
 //! The interactive mode: a window, the room and its wooden crates, the leaning
-//! tower beside it, and a player who walks among them and can shoot them.
+//! tower beside it, and a player who walks among them.
 //!
 //! `Demo` implements the seven hooks `runtime.run` requires. The window, the
 //! device, the timestep and the overlay are the engine's; see
@@ -59,8 +59,7 @@ const Demo = struct {
         try self.topple(world, frame);
         const e = self.store.get(self.player) orelse return;
         switch (e.payload) {
-            .player => |*p| try p.input(world, &self.eye_camera, frame),
-            else => {},
+            .player => |*p| p.input(&self.eye_camera, frame),
         }
     }
 
@@ -69,7 +68,6 @@ const Demo = struct {
         const e = self.store.get(self.player) orelse return null;
         return switch (e.payload) {
             .player => |*p| p.eye(),
-            else => null,
         };
     }
 
@@ -113,9 +111,9 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
     log("controls", .{});
     log("  WASD          walk             mouse              look", .{});
     log("  arrows        look             space              jump", .{});
-    log("  shift         run              left-click or F    shoot", .{});
-    log("  G             launch grenade   P                  pause", .{});
-    log("  T             topple the tower F1                 toggle overlay", .{});
+    log("  shift         run              T                  topple the tower", .{});
+    log("                                 P                  pause", .{});
+    log("                                 F1                 toggle overlay", .{});
     log("                                 Esc                quit", .{});
 
     var store = try entities.Store.init(gpa);

@@ -533,7 +533,8 @@ header; what follows is what spans it and the rest of the engine.
 Collapse creates and destroys bodies mid-step and refresh rebuilds derived data
 mid-step, so an answer taken there describes a world that half exists. The legal
 call sites are the game's `input` hook, the entity update hook, and anywhere
-else between steps. `Player.shoot` and `Projectile.step` are both of those.
+else between steps. `Character.step` is one of those, and issues most of the
+queries the frame makes.
 
 **Voxel traversal is duplicated.** A query at `.voxel` precision runs the same
 mip-skipping DDA that `traceBody` in `shaders/raymarch.comp` runs on the
@@ -591,11 +592,10 @@ What is *not* done, and why:
   narrowphase cost, which is already the second largest cost in the engine.
 
 What *is* done is the primitive both of those need. `query.sweep` returns the
-first time of impact of an AABB or a sphere along a direction, and callers that
-move things by hand use it: `Projectile.step` raycasts its whole step rather
-than sampling the endpoint, which is what stops a grenade at `launch_speed` --
-three voxels per step -- from flying through a one-voxel wall. That case used to
-tunnel and now does not.
+first time of impact of an AABB or a sphere along a direction, and code that
+moves things by hand uses it rather than sampling the endpoint of a step:
+`simulation/character.zig` is the worked example, and it is why a character
+walking at `run_speed` does not pass through a one-voxel wall.
 
 ## Known problems
 
