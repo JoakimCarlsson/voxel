@@ -16,13 +16,13 @@
 //! the positional bias disabled, then the restitution pass rebounds the contacts
 //! that bounce, and the sleep check runs.
 //!
-//! The substeps run per island rather than per frame: `physics/island.zig`
+//! The substeps run per island rather than per frame: `physics/dynamics/island.zig`
 //! groups the contacts into sets that share no body, and each set is carried
 //! through the substep loop on its own, in any order.
 //!
 //! # What it is given
 //!
-//! The contacts are `manifold/reduce.zig`'s manifold points, not the raw
+//! The contacts are `collision/manifold/reduce.zig`'s manifold points, not the raw
 //! per-voxel list.
 //!
 //! Preconditions:
@@ -113,7 +113,7 @@ fn solveIsland(
 /// Advance the bodies by one frame, one island at a time.
 ///
 ///   bodies: every body in the world; static bodies are read but not moved
-///   list:   this frame's manifold points, from `manifold/reduce.zig`
+///   list:   this frame's manifold points, from `collision/manifold/reduce.zig`
 ///   set:    the partition of `list`, from `island.build`
 ///   dt:     frame length in seconds, > 0
 ///

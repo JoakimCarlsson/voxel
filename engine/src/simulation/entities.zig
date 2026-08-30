@@ -59,7 +59,7 @@ const config = @import("core").constants;
 const handle = @import("core").containers;
 const math = @import("core").math;
 const profile = @import("core").profile;
-const Body = @import("../physics/body/rigid_body.zig");
+const Body = @import("physics").Body;
 const World = @import("world.zig");
 
 const Vec3 = math.Vec3;
@@ -453,7 +453,7 @@ test "an entity follows the largest fragment when its body splits" {
     try testing.expect(world.get(id).?.grid.isSolid(IVec3.init(0, 0, 0)));
 
     var fragments: u32 = 0;
-    var it = world.bodies.iterator();
+    var it = world.physics.bodies.iterator();
     while (it.next()) |e| {
         if (e.id.eql(id)) continue;
         fragments += 1;

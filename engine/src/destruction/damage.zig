@@ -11,7 +11,7 @@
 //!
 //! Thread safety: none.
 const std = @import("std");
-const Body = @import("../physics/body/rigid_body.zig");
+const Body = @import("physics").Body;
 const math = @import("core").math;
 
 const Vec3 = math.Vec3;

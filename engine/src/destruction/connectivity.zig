@@ -18,7 +18,7 @@ const math = @import("core").math;
 const Chunk = @import("voxel").Chunk;
 const profile = @import("core").profile;
 const Grid = @import("voxel").Grid;
-const Body = @import("../physics/body/rigid_body.zig");
+const Body = @import("physics").Body;
 
 const IVec3 = math.IVec3;
 

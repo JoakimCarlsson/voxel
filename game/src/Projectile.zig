@@ -9,7 +9,7 @@
 //! visible is the crater.
 //!
 //! Its path is swept with `World.raycast`, which is legal from the entity
-//! update hook; see `engine/src/physics/query/`.
+//! update hook; see `engine/src/physics/world/`.
 //!
 //! Allocation: none. Thread safety: none.
 const v = @import("engine");

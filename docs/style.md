@@ -100,7 +100,7 @@ self.gens.items[id.index] +%= 1;
 ```
 
 Right — the same constraint, stated in the contract of the function that has
-it. This is `Map.remove` in `core/handle.zig`:
+it. This is `Map.remove` in `core/containers/containers.zig`:
 
 ```zig
 /// Remove the entry `id` refers to and return it by value, or null if it was
@@ -124,7 +124,8 @@ organising a declaration list, not narrating a function body.
 
 ## Naming
 
-- `Foo.zig` exposes type `Foo` and uses `const Foo = @This()`.
+- Files and directories are `snake_case`, one type per file. A file exposing one
+  type is named for it: `body.zig` exposes `Body` via `const Body = @This()`.
 - `lowercase_with_underscores.zig` is a namespace of functions.
 - Allocator parameters are named for their role: `gpa`, `arena`, `pool`.
 - Counters and metrics use `snake_case` names that are stable across runs, since

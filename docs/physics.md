@@ -32,7 +32,7 @@ on neither side of a contact — so it cannot receive an impulse, cannot transmi
 one, cannot join an island and cannot hold a body up. `World.step` ends with a
 sensor phase that fills `World.sensor_events` with one `(sensor, other)` pair per
 overlap, in slot order, which the game reads after the step returns. Sensors do
-not detect each other. `render/Scene.zig` skips them, so a trigger volume is
+not detect each other. `renderer/render_world.zig` skips them, so a trigger volume is
 invisible.
 
 The proof that a sensor is inert is a test, not an argument: `World`'s "a sensor
@@ -150,7 +150,7 @@ as one-sided against infinite mass.
 
 Broadphase asks `World.bvh` for the bodies whose world box overlaps the first
 body's, so pair finding is `O(awake bodies * log bodies)`. The tree is a
-`physics/broadphase/Bvh.zig` built at the index phase, immediately before this one, and
+`physics/collision/broadphase/bvh.zig` built at the index phase, immediately before this one, and
 candidates come back in slot order -- so the contact list is the one an all-pairs
 scan in slot order would produce, entry for entry. `broadphase_aabb_tests` and
 `broadphase_candidates` are what it costs; see `docs/profiling.md`.
@@ -306,7 +306,7 @@ Two details are easy to break and cheap to state:
 
 ## Islands
 
-`physics/island.zig` partitions each frame's contacts into islands: groups of
+`physics/dynamics/island.zig` partitions each frame's contacts into islands: groups of
 dynamic bodies coupled by contacts, with no contact crossing between two of
 them. A contact joins its bodies only when both are dynamic, so a static body
 and the ground plane -- neither of which an impulse can move -- never carry a
@@ -334,7 +334,7 @@ does change the order and therefore the numbers. It has not been done.
 
 ## Queries
 
-`physics/query/` answers spatial questions on the CPU: `raycast`,
+`physics/world/` answers spatial questions on the CPU: `raycast`,
 `raycastAll`, `sweep`, `overlapAabb`, `overlapSphere`, reached through the
 wrappers on `World`. Contracts, units and complexity are in that module's
 header; what follows is what spans it and the rest of the engine.
@@ -346,14 +346,14 @@ call sites are the game's `input` hook, the entity update hook, and anywhere
 else between steps. `Player.shoot` and `Projectile.step` are both of those.
 
 **Voxel traversal is duplicated.** A query at `.voxel` precision runs the same
-mip-skipping DDA that `traceBody` in `render/shaders/raymarch.comp` runs on the
+mip-skipping DDA that `traceBody` in `shaders/raymarch.comp` runs on the
 GPU, over the same `Chunk.mip` pyramid. That duplication is the price of
 retiring the pixel readback — see `docs/rendering.md` — and the two have to stay
 in agreement: a shot the eye can see connect has to connect. Change one and
 change the other.
 
 **The broadphase is the same tree the contacts use.** `Candidates` in
-`physics/query/` is the single body-candidate step every query goes through,
+`physics/world/` is the single body-candidate step every query goes through,
 and it walks `World.bvh`. A ray or swept box is tested against each node's box
 before its children are opened, and a volume query against the query region;
 both are conservative against the finer test that follows, so the answer is a
@@ -362,7 +362,7 @@ scan's. `query_aabb_tests_per_ray` counts node and body boxes together.
 **A query rebuilds the tree when the world moved under it.** `World.step`,
 `addBody`, `removeBody` and `carveSphere` all mark the index stale and the next
 query rebuilds it. A voxel edit applied straight to a `Body` through
-`voxel/edit.zig` does not, because `World` never sees it: follow one with
+`Body.fillBox` does not, because the world never sees it: follow one with
 `World.invalidateIndex`. See AGENTS.md invariant 21.
 
 **Nothing allocates.** Single-hit queries return an optional by value; multi-hit

@@ -77,47 +77,47 @@ engine/                package "voxel", builds and tests on its own
   build.zig
   build.zig.zon
   src/
-    core/config.zig      constants and budgets, all preallocated
-    core/math.zig        Vec3, IVec3, Quat, Mat3
-    core/handle.zig      generational handles and slot map
-    core/profile.zig     zones, counters, derived ratios
+    core/constants.zig      constants and budgets, all preallocated
+    core/math/math.zig        Vec3, IVec3, Quat, Mat3
+    core/containers/containers.zig      generational handles and slot map
+    core/profile/profile.zig     zones, counters, derived ratios
     voxel/               Chunk, Grid, Body, material, edit, connectivity
-    physics/ray.zig      a ray and a box: the geometry everything above shares
+    core/math/ray.zig      a ray and a box: the geometry everything above shares
     physics/shapes.zig   query shapes and volumes, against a body's lattice
-    physics/dda.zig      the mip-skipping lattice walk, the CPU half of the shader
-    physics/broadphase/  the BVH over body boxes, and the pairs it offers
-    physics/narrowphase/ voxel against voxel: this frame's contacts
-    physics/manifold/    coalescing them per plane, and the warm-start cache
-    physics/island.zig   partitioning the manifold points into solvable sets
+    voxel/queries/dda.zig      the mip-skipping lattice walk, the CPU half of the shader
+    physics/collision/broadphase/  the BVH over body boxes, and the pairs it offers
+    physics/collision/narrowphase/ voxel against voxel: this frame's contacts
+    physics/collision/manifold/    coalescing them per plane, and the warm-start cache
+    physics/dynamics/island.zig   partitioning the manifold points into solvable sets
     physics/solver/      substepped sequential impulses (TGS Soft)
-    physics/query/       raycast, sweep and overlap
-    render/renderer.zig  the renderer seam: what is above the line and below
-    render/vk.zig        hand-written Vulkan declarations, loaded at run time
-    render/Scene.zig     the world flattened into buffers a shader can walk
-    render/Device.zig    loader, instance, surface, device, memory, barriers
-    render/Swapchain.zig presentation and the blit onto the acquired image
-    render/Staging.zig   the upload arena device-local buffers are copied from
-    render/Pipelines.zig descriptor layouts, sets, the two compute pipelines
-    render/passes.zig    recording the raymarch and composite dispatches
-    render/Counters.zig  the device counters and timestamps that travel back
-    render/offscreen.zig device image to CPU pixels, and image comparison
-    render/Gpu.zig       the frame: uploads, images, submission, presentation
-    render/Null.zig      the null renderer: accepts submissions, discards them
-    render/Layer.zig     premultiplied UI layer the compositor blends
-    render/view.zig      cameras, render settings, and the view pairing them
-    render/shaders/      raymarch.comp (two-level DDA), composite.comp
+    physics/world/       raycast, sweep and overlap
+    renderer/renderer.zig  the renderer seam: what is above the line and below
+    gpu/vk.zig        hand-written Vulkan declarations, loaded at run time
+    renderer/render_world.zig     the world flattened into buffers a shader can walk
+    gpu/device.zig    loader, instance, surface, device, memory, barriers
+    renderer/vulkan/swapchain.zig presentation and the blit onto the acquired image
+    gpu/staging.zig   the upload arena device-local buffers are copied from
+    renderer/vulkan/pipelines.zig descriptor layouts, sets, the two compute pipelines
+    renderer/vulkan/passes.zig    recording the raymarch and composite dispatches
+    renderer/debug/counters.zig  the device counters and timestamps that travel back
+    renderer/debug/offscreen.zig device image to CPU pixels, and image comparison
+    renderer/vulkan/backend.zig       the frame: uploads, images, submission, presentation
+    renderer/vulkan/null.zig      the null renderer: accepts submissions, discards them
+    renderer/debug/layer.zig     premultiplied UI layer the compositor blends
+    renderer/camera.zig      cameras, render settings, and the view pairing them
+    shaders/      raymarch.comp (two-level DDA), composite.comp
     platform/platform.zig the platform seam: window and input interface
-    platform/window.zig  Win32 window and input
-    platform/Headless.zig no window, no input, a fixed surface size
+    platform/backends/windows.zig  Win32 window and input
+    platform/backends/headless.zig no window, no input, a fixed surface size
     ui/                  canvas, 5x7 font, immediate-mode widgets, overlay
-    sim/World.zig        the body registry and the storage a frame works on
-    sim/step.zig         the eleven phases and the order they run in
-    sim/collapse.zig     relabelling a dirty body and splitting off what falls
-    sim/debris/          support, merging rubble, settling it back to static
+    simulation/world.zig        the body registry and the storage a frame works on
+    simulation/pipeline.zig         the eleven phases and the order they run in
+    destruction/fracture.zig     relabelling a dirty body and splitting off what falls
+    destruction/          support, merging rubble, settling it back to static
     sim/kinematic.zig    code-driven bodies; sim/sensors.zig  overlap reporting
-    sim/index.zig        keeping the broadphase tree at the current poses
-    sim/queries.zig      the query wrappers World re-exports as methods
-    entity/entities.zig  entities: handles, lifetimes, the link to a body
+    physics/world/broadphase_index.zig        keeping the broadphase tree at the current poses
+    physics/world/queries.zig      the query wrappers World re-exports as methods
+    simulation/entities.zig  entities: handles, lifetimes, the link to a body
     runtime.zig          the frame loop, which calls into a game
 
 game/src/              module "game"

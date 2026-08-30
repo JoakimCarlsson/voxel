@@ -8,7 +8,7 @@ entity layer is that place, and it sits between `World` and the game: it may
 depend on `World`, `voxel`, `physics` and `core`, and it knows nothing about
 `render`, `ui` or any game.
 
-Per-declaration detail lives in `engine/src/entity/entities.zig`; this is the
+Per-declaration detail lives in `engine/src/simulation/entities.zig`; this is the
 part that spans modules.
 
 ## The shape, and why it is not an ECS

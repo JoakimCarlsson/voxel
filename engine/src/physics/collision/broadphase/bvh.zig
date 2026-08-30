@@ -14,7 +14,7 @@
 //! sibling is `first + 1`, and `count` = 0. A leaf holds `first` = index into
 //! `order` and `count` = how many entries there are. `order` holds the payload
 //! index each leaf entry refers to: a `Body.Map` slot for the tree `World`
-//! builds, a `Scene.bodies` index for the one `render/Scene.zig` builds.
+//! builds, a `Scene.bodies` index for the one `renderer/render_world.zig` builds.
 //!
 //! `Node` is `std430`-compatible and 32 bytes, two `vec4`s, with `first` and
 //! `count` in the `w` lanes: `floatBitsToUint(node.min.w)` in GLSL.

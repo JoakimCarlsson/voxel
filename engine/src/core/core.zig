@@ -15,6 +15,9 @@ pub const containers = @import("containers/containers.zig");
 pub const profile = @import("profile/profile.zig");
 pub const ray = @import("math/ray.zig");
 
+/// What one simulation step did. Counters only, so every layer may write one.
+pub const Stats = @import("stats.zig");
+
 pub const Vec3 = math.Vec3;
 pub const IVec3 = math.IVec3;
 pub const Quat = math.Quat;
@@ -30,4 +33,5 @@ test "every core module is referenced, so its tests are in the test binary" {
     _ = math;
     _ = containers;
     _ = profile;
+    _ = Stats;
 }

@@ -24,8 +24,9 @@
 const std = @import("std");
 const material = @import("voxel").material;
 const math = @import("core").math;
-const Body = @import("../physics/body/rigid_body.zig");
-const World = @import("../simulation/world.zig");
+const Body = @import("physics").Body;
+const World = @import("physics").World;
+const Scratch = @import("scratch.zig");
 
 const IVec3 = math.IVec3;
 
@@ -36,18 +37,18 @@ pub const Voxel = struct {
 };
 
 /// Resample `source`'s voxels into `target`'s lattice, leaving them in
-/// `world.resampled`. Neither body is modified.
+/// `scratch.resampled`. Neither body is modified.
 ///
 /// Returns whether the result is 6-connected to what `target` already holds.
-pub fn into(world: *World, target: *const Body, source: *const Body) !bool {
-    world.resampled.clearRetainingCapacity();
+pub fn into(world: *World, scratch: *Scratch, target: *const Body, source: *const Body) !bool {
+    scratch.resampled.clearRetainingCapacity();
     var it = source.grid.solidIterator();
     while (it.next()) |item| {
         const coord = target.worldToVoxel(source.voxelCenterWorld(item.coord));
         if (target.grid.isSolid(coord)) continue;
-        try world.resampled.append(world.gpa, .{ .coord = coord, .mat = item.mat });
+        try scratch.resampled.append(world.gpa, .{ .coord = coord, .mat = item.mat });
     }
-    return connectedToTarget(target, world.resampled.items);
+    return connectedToTarget(target, scratch.resampled.items);
 }
 
 /// Whether `placed` plus `target`'s existing voxels form one 6-connected piece.

@@ -126,7 +126,7 @@ pub const budget = struct {
     pub const manifold_points: usize = manifolds * 2;
 
     /// Maximum simultaneous entities. `Entities.create` refuses one past this
-    /// and increments `entities_dropped`; see `entity/entities.zig`.
+    /// and increments `entities_dropped`; see `simulation/entities.zig`.
     pub const entities: usize = 1024;
 
     /// Maximum sensor overlap events one `World.step` records. Overlaps past
@@ -136,7 +136,7 @@ pub const budget = struct {
     /// Maximum nodes one BVH over body boxes may hold, which is the `2 * n - 1`
     /// a tree over `bodies` items can need. A build that fills it stops
     /// splitting and emits oversized leaves, counted in `bvh_overflows`; see
-    /// `physics/broadphase/Bvh.zig`.
+    /// `physics/collision/broadphase/bvh.zig`.
     pub const bvh_nodes: usize = 2 * bodies;
 
     /// Chunks preallocated in the shared pool. The pool still grows on demand;

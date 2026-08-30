@@ -25,9 +25,9 @@
 //! Thread safety: runs on the thread that owns the frame.
 const std = @import("std");
 const config = @import("core").constants;
-const query = @import("../physics/world/queries.zig");
-const Body = @import("../physics/body/rigid_body.zig");
-const Stats = @import("stats.zig");
+const query = @import("physics").query;
+const Body = @import("physics").Body;
+const Stats = @import("core").Stats;
 const World = @import("world.zig");
 
 /// One sensor body overlapping one other body, for the frame it happened in.
@@ -43,15 +43,15 @@ pub const SensorEvent = struct {
 /// Rebuild `world.sensor_events` from the current poses.
 pub fn update(world: *World, stats: *Stats) void {
     world.sensor_events.clearRetainingCapacity();
-    for (0..world.bodies.slotCount()) |slot| {
-        const sensor = world.bodies.atSlot(slot) orelse continue;
+    for (0..world.physics.bodies.slotCount()) |slot| {
+        const sensor = world.physics.bodies.atSlot(slot) orelse continue;
         if (sensor.kind != .sensor) continue;
         const box = sensor.worldAabb() orelse continue;
-        const sensor_id = world.bodies.idAt(slot);
+        const sensor_id = world.physics.bodies.idAt(slot);
 
-        for (0..world.bodies.slotCount()) |other_slot| {
+        for (0..world.physics.bodies.slotCount()) |other_slot| {
             if (other_slot == slot) continue;
-            const other = world.bodies.atSlot(other_slot) orelse continue;
+            const other = world.physics.bodies.atSlot(other_slot) orelse continue;
             if (other.kind == .sensor) continue;
             const other_box = other.worldAabb() orelse continue;
             if (!box.overlaps(other_box)) continue;
@@ -63,7 +63,7 @@ pub fn update(world: *World, stats: *Stats) void {
             }
             world.sensor_events.appendAssumeCapacity(.{
                 .sensor = sensor_id,
-                .other = world.bodies.idAt(other_slot),
+                .other = world.physics.bodies.idAt(other_slot),
             });
         }
     }
@@ -133,8 +133,8 @@ test "a sensor is never a contact and never joins the solve" {
     _ = try World.testAddCube(&w, .dynamic, Vec3.init(0, 3, 0));
 
     const stats = try w.step();
-    for (0..w.contact_list.len) |i| {
-        const c = w.contact_list.get(i);
+    for (0..w.physics.contact_list.len) |i| {
+        const c = w.physics.contact_list.get(i);
         try testing.expect(w.get(c.a).?.kind != .sensor);
         if (!c.b.isNone()) try testing.expect(w.get(c.b).?.kind != .sensor);
     }

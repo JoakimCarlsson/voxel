@@ -1,6 +1,6 @@
 //! How a material looks: what the raymarcher needs to shade one of its voxels.
 //!
-//! A microfacet surface: four numbers plus a colour. `render/Scene.zig`
+//! A microfacet surface: four numbers plus a colour. `renderer/render_world.zig`
 //! flattens this column into the buffer the shader reads, so a material's look
 //! is authored here and nowhere else.
 //!

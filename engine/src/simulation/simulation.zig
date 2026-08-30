@@ -19,25 +19,31 @@
 const std = @import("std");
 
 pub const World = @import("world.zig");
-pub const Stats = @import("stats.zig");
+pub const Stats = @import("core").Stats;
 pub const Threads = @import("jobs");
 pub const step = @import("pipeline.zig");
-pub const index = @import("../physics/world/broadphase_index.zig");
+pub const index = @import("physics").index;
 pub const queries = @import("queries.zig");
+pub const entities = @import("entities.zig");
 pub const kinematic = @import("kinematic.zig");
-pub const collapse = @import("../destruction/fracture.zig");
+pub const collapse = @import("destruction").fracture;
 pub const sensors = @import("sensors.zig");
-pub const debris = @import("../destruction/debris.zig");
+pub const debris = @import("destruction").debris;
 
 pub const SensorEvent = sensors.SensorEvent;
 
+/// Tests that drive a whole frame. See `integration.zig`.
+const integration = @import("integration.zig");
+
 test "every sim module is referenced, so its tests are in the test binary" {
+    _ = integration;
     _ = World;
     _ = Stats;
     _ = Threads;
     _ = step;
     _ = index;
     _ = queries;
+    _ = entities;
     _ = kinematic;
     _ = collapse;
     _ = sensors;

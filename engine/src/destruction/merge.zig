@@ -30,9 +30,10 @@ const config = @import("core").constants;
 const math = @import("core").math;
 const resample = @import("resample.zig");
 const rubble = @import("rubble.zig");
-const Body = @import("../physics/body/rigid_body.zig");
-const Stats = @import("../simulation/stats.zig");
-const World = @import("../simulation/world.zig");
+const Body = @import("physics").Body;
+const Stats = @import("core").Stats;
+const World = @import("physics").World;
+const Scratch = @import("scratch.zig");
 
 const Vec3 = math.Vec3;
 
@@ -63,48 +64,48 @@ const Momentum = struct {
 };
 
 /// Merge each group of adjacent sleeping rubble into its largest member.
-pub fn all(world: *World, stats: *Stats) !void {
-    try rubble.collect(world);
-    rubble.group(world.rubble.items);
+pub fn all(world: *World, scratch: *Scratch, stats: *Stats) !void {
+    try rubble.collect(world, scratch);
+    rubble.group(scratch.rubble.items);
 
     var done: u32 = 0;
-    for (0..world.rubble.items.len) |i| {
-        if (rubble.root(world.rubble.items, @intCast(i)) != i) continue;
-        if (!rubble.hasSibling(world.rubble.items, @intCast(i))) continue;
+    for (0..scratch.rubble.items.len) |i| {
+        if (rubble.root(scratch.rubble.items, @intCast(i)) != i) continue;
+        if (!rubble.hasSibling(scratch.rubble.items, @intCast(i))) continue;
         if (done >= config.max_merges_per_frame) {
             stats.merges_deferred += 1;
             continue;
         }
-        try one(world, @intCast(i), stats);
+        try one(world, scratch, @intCast(i), stats);
         done += 1;
     }
 }
 
 /// Absorb every other member of group `root` into its largest member.
-fn one(world: *World, root: u32, stats: *Stats) !void {
+fn one(world: *World, scratch: *Scratch, root: u32, stats: *Stats) !void {
     var target_at: u32 = root;
-    for (world.rubble.items, 0..) |c, i| {
-        if (rubble.root(world.rubble.items, @intCast(i)) != root) continue;
-        if (c.voxels > world.rubble.items[target_at].voxels) target_at = @intCast(i);
+    for (scratch.rubble.items, 0..) |c, i| {
+        if (rubble.root(scratch.rubble.items, @intCast(i)) != root) continue;
+        if (c.voxels > scratch.rubble.items[target_at].voxels) target_at = @intCast(i);
     }
 
-    const target_id = world.rubble.items[target_at].id;
+    const target_id = scratch.rubble.items[target_at].id;
     const start = Momentum.of(world.bodies.get(target_id).?);
     var linear = start.linear;
     var spin = start.spin;
     var rests_on_static = world.bodies.get(target_id).?.rests_on_static;
     var absorbed: u32 = 0;
 
-    for (world.rubble.items, 0..) |c, i| {
+    for (scratch.rubble.items, 0..) |c, i| {
         if (i == target_at) continue;
-        if (rubble.root(world.rubble.items, @intCast(i)) != root) continue;
+        if (rubble.root(scratch.rubble.items, @intCast(i)) != root) continue;
 
         const source = world.bodies.get(c.id) orelse continue;
-        if (!try resample.into(world, world.bodies.get(target_id).?, source)) continue;
+        if (!try resample.into(world, scratch, world.bodies.get(target_id).?, source)) continue;
 
         const share = Momentum.of(source);
         const target = world.bodies.get(target_id).?;
-        for (world.resampled.items) |v| _ = try target.grid.set(world.gpa, v.coord, v.mat);
+        for (scratch.resampled.items) |v| _ = try target.grid.set(world.gpa, v.coord, v.mat);
 
         rests_on_static = rests_on_static and source.rests_on_static;
         world.removeBody(c.id);
@@ -135,99 +136,3 @@ const material = @import("voxel").material;
 const edit = @import("damage.zig");
 
 const IVec3 = math.IVec3;
-
-test "adjacent sleeping rubble merges into the largest member" {
-    var w = try World.init(testing.allocator);
-    defer w.deinit();
-
-    const big = try World.testAddBlock(&w, IVec3.init(3, 2, 2), Vec3.init(0, 1, 0), material.concrete);
-    const small = try World.testAddBlock(&w, IVec3.init(2, 2, 2), Vec3.init(0.35, 1, 0), material.concrete);
-    World.testForceAsleep(&w, big, true);
-    World.testForceAsleep(&w, small, true);
-
-    const before = w.get(big).?.mass + w.get(small).?.mass;
-    const stats = try w.step();
-
-    try testing.expectEqual(@as(u32, 1), stats.bodies_merged);
-    try testing.expectEqual(@as(u32, 0), stats.merges_deferred);
-    try testing.expect(w.get(small) == null);
-
-    const merged = w.get(big).?;
-    try testing.expectEqual(@as(u64, 63), merged.grid.solid);
-    try testing.expect(merged.asleep);
-    try testing.expectApproxEqAbs(before, merged.mass, material.physical.density(material.concrete) * config.voxelVolume());
-}
-
-test "a merged body does not come apart again" {
-    var w = try World.init(testing.allocator);
-    defer w.deinit();
-
-    const big = try World.testAddBlock(&w, IVec3.init(3, 2, 2), Vec3.init(0, 1, 0), material.concrete);
-    const small = try World.testAddBlock(&w, IVec3.init(2, 2, 2), Vec3.init(0.35, 1, 0), material.concrete);
-    World.testForceAsleep(&w, big, true);
-    World.testForceAsleep(&w, small, true);
-    _ = try w.step();
-
-    for (0..30) |_| {
-        const stats = try w.step();
-        try testing.expectEqual(@as(u32, 0), stats.splits);
-        try testing.expectEqual(@as(u32, 0), stats.fragments_created);
-        try testing.expectEqual(@as(u32, 1), stats.bodies);
-    }
-    try testing.expect(w.get(big) != null);
-}
-
-test "rubble touching only at a corner does not merge" {
-    var w = try World.init(testing.allocator);
-    defer w.deinit();
-
-    const big = try World.testAddBlock(&w, IVec3.init(3, 2, 2), Vec3.init(0, 1, 0), material.concrete);
-    const small = try World.testAddBlock(&w, IVec3.init(2, 2, 2), Vec3.init(0.35, 1.35, 0), material.concrete);
-    World.testForceAsleep(&w, big, true);
-    World.testForceAsleep(&w, small, true);
-
-    const stats = try w.step();
-
-    try testing.expectEqual(@as(u32, 0), stats.bodies_merged);
-    try testing.expect(w.get(small) != null);
-}
-
-test "a body too large for its material's rubble threshold never merges" {
-    var w = try World.init(testing.allocator);
-    defer w.deinit();
-
-    const big = try World.testAddBlock(&w, IVec3.init(4, 4, 4), Vec3.init(0, 1, 0), material.concrete);
-    const small = try World.testAddBlock(&w, IVec3.init(2, 2, 2), Vec3.init(0.45, 1, 0), material.concrete);
-    World.testForceAsleep(&w, big, true);
-    World.testForceAsleep(&w, small, true);
-
-    try testing.expect(w.get(big).?.grid.solid > material.fracture.rubbleThreshold(material.concrete));
-    const stats = try w.step();
-
-    try testing.expectEqual(@as(u32, 0), stats.bodies_merged);
-    try testing.expect(w.get(small) != null);
-}
-
-test "merging beyond the per-frame budget is deferred, not dropped" {
-    var w = try World.init(testing.allocator);
-    defer w.deinit();
-
-    const groups = config.max_merges_per_frame + 2;
-    var pairs: [config.max_merges_per_frame + 2]Body.Id = undefined;
-    for (0..groups) |i| {
-        const y = 1.0 + @as(f32, @floatFromInt(i));
-        pairs[i] = try World.testAddBlock(&w, IVec3.init(3, 2, 2), Vec3.init(0, y, 0), material.concrete);
-        const other = try World.testAddBlock(&w, IVec3.init(2, 2, 2), Vec3.init(0.35, y, 0), material.concrete);
-        World.testForceAsleep(&w, pairs[i], true);
-        World.testForceAsleep(&w, other, true);
-    }
-
-    const first = try w.step();
-    try testing.expectEqual(config.max_merges_per_frame, first.bodies_merged);
-    try testing.expectEqual(@as(u32, 2), first.merges_deferred);
-
-    const second = try w.step();
-    try testing.expectEqual(@as(u32, 2), second.bodies_merged);
-    try testing.expectEqual(@as(u32, 0), second.merges_deferred);
-    try testing.expectEqual(@as(u32, groups), w.bodies.count());
-}

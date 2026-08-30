@@ -39,7 +39,7 @@
 //!
 //! # Queries
 //!
-//! `layer` is the bit set `physics/query/` matches a query's mask against.
+//! `layer` is the bit set `physics/world/` matches a query's mask against.
 //!
 //! Thread safety: none.
 const std = @import("std");
@@ -49,6 +49,8 @@ const math = @import("core").math;
 const material = @import("voxel").material;
 const Chunk = @import("voxel").Chunk;
 const edit = @import("voxel").edit;
+const mass_mod = @import("../mass/mass.zig");
+const surface_mod = @import("geometry").surface;
 const Grid = @import("voxel").Grid;
 
 const Vec3 = math.Vec3;
@@ -94,7 +96,7 @@ kind: Kind,
 /// A query matches when `layer & filter.mask` is non-zero, so the default of
 /// bit 0 is hit by the default mask and by any mask that includes bit 0. The
 /// engine never reads it for anything else; the meaning of each bit is the
-/// game's. See `physics/query/`.
+/// game's. See `physics/world/`.
 layer: u32 = 1,
 
 /// World position of the centre of mass, in metres.
@@ -265,61 +267,12 @@ pub inline fn dirToLocal(self: *const Body, dir: Vec3) Vec3 {
 ///
 /// Complexity: two passes over the solid voxels.
 pub fn recomputeMass(self: *Body) void {
-    const vol = config.voxelVolume();
-    var total: f32 = 0;
-    var weighted: Vec3 = .zero;
-
-    var it = self.grid.solidIterator();
-    while (it.next()) |item| {
-        const m = material.physical.density(item.mat) * vol;
-        if (m <= 0) continue;
-        total += m;
-        weighted = weighted.add(voxelCenter(item.coord).scale(m));
-    }
-
-    const old_com = self.com;
-    if (total <= 0) {
-        self.mass = 0;
-        self.inv_mass = 0;
-        self.inv_inertia_local = .zero;
-        return;
-    }
-
-    const new_com = weighted.scale(1.0 / total);
-    self.pos = self.pos.add(self.rot.rotate(new_com.sub(old_com)));
-    self.com = new_com;
-    self.mass = total;
-
-    if (self.kind != .dynamic) {
-        self.inv_mass = 0;
-        self.inv_inertia_local = .zero;
-        return;
-    }
-    self.inv_mass = 1.0 / total;
-
-    const self_term = config.voxel_size * config.voxel_size / 6.0;
-    var inertia: Mat3 = .zero;
-    var it2 = self.grid.solidIterator();
-    while (it2.next()) |item| {
-        const m = material.physical.density(item.mat) * vol;
-        if (m <= 0) continue;
-        const r = voxelCenter(item.coord).sub(new_com);
-        const rr = r.lenSq();
-        inertia.m[0] += m * (rr - r.x * r.x + self_term);
-        inertia.m[1] += m * (-r.x * r.y);
-        inertia.m[2] += m * (-r.x * r.z);
-        inertia.m[3] += m * (-r.y * r.x);
-        inertia.m[4] += m * (rr - r.y * r.y + self_term);
-        inertia.m[5] += m * (-r.y * r.z);
-        inertia.m[6] += m * (-r.z * r.x);
-        inertia.m[7] += m * (-r.z * r.y);
-        inertia.m[8] += m * (rr - r.z * r.z + self_term);
-    }
-
-    self.inv_inertia_local = inertia.inverse() orelse blk: {
-        const i = 0.4 * total * config.voxel_size * config.voxel_size;
-        break :blk Mat3.diagonal(Vec3.splat(1.0 / i));
-    };
+    const props = mass_mod.fromGrid(&self.grid, self.kind == .dynamic);
+    self.pos = self.pos.add(self.rot.rotate(props.com.sub(self.com)));
+    self.mass = props.mass;
+    self.inv_mass = props.inv_mass;
+    self.com = props.com;
+    self.inv_inertia_local = props.inv_inertia_local;
 }
 
 /// Inverse inertia tensor in world space: `R * I_local^-1 * R^T`.
@@ -327,9 +280,7 @@ pub fn recomputeMass(self: *Body) void {
 /// Zero for every kind but `.dynamic`. Recomputed on each call, which involves
 /// two 3x3 multiplies; hoist it out of inner loops.
 pub fn invInertiaWorld(self: *const Body) Mat3 {
-    if (self.kind != .dynamic) return .zero;
-    const r = Mat3.fromQuat(self.rot);
-    return r.mul(self.inv_inertia_local).mul(r.transpose());
+    return mass_mod.invInertiaWorld(self.inv_inertia_local, self.rot);
 }
 
 // -- dynamics ----------------------------------------------------------------
@@ -479,16 +430,10 @@ pub fn worldAabb(self: *const Body) ?Aabb {
 
 /// The six face-adjacent voxel offsets, ordered -x, +x, -y, +y, -z, +z.
 ///
-/// The order is load-bearing: `mesh/greedy.zig` and `physics/narrowphase/` both
-/// index it to identify a face, so entries must not be reordered.
-pub const neighbours = [6]IVec3{
-    IVec3.init(-1, 0, 0),
-    IVec3.init(1, 0, 0),
-    IVec3.init(0, -1, 0),
-    IVec3.init(0, 1, 0),
-    IVec3.init(0, 0, -1),
-    IVec3.init(0, 0, 1),
-};
+/// The order is load-bearing: the narrowphase and destruction both index it to
+/// identify a face, so entries must not be reordered. Defined by
+/// `geometry/surface.zig`.
+pub const neighbours = surface_mod.neighbours;
 
 /// Rebuild `surface` from the voxels.
 ///
@@ -498,16 +443,7 @@ pub const neighbours = [6]IVec3{
 ///
 /// Complexity: O(solid voxels * 6) occupancy queries.
 pub fn rebuildSurface(self: *Body, gpa: std.mem.Allocator) !void {
-    self.surface.clearRetainingCapacity();
-    var it = self.grid.solidIterator();
-    while (it.next()) |item| {
-        for (neighbours) |n| {
-            if (!self.grid.isSolid(item.coord.add(n))) {
-                try self.surface.append(gpa, item.coord);
-                break;
-            }
-        }
-    }
+    try surface_mod.rebuild(gpa, &self.grid, &self.surface);
 }
 
 /// Rebuild every derived view of the voxels and clear `dirty`.

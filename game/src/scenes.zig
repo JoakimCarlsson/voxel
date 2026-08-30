@@ -1,7 +1,6 @@
 //! The scenes this game builds.
 //!
-//! Every run mode and `tools/bench.zig` build them from here, so the benchmark
-//! measures the same geometry the game runs.
+//! Every run mode builds them from here, so each measures the same geometry.
 //!
 //! Units: voxels in this module, metres once through `Body.voxelCenterWorld`.
 //! At `config.voxel_size` the room is 6 x 3 x 6 m.
@@ -533,7 +532,7 @@ test "the room is anchored to its floor and holds together" {
 
     const stats = try w.step();
     try testing.expectEqual(@as(u32, 0), stats.splits);
-    try testing.expectEqual(@as(u32, 1), w.bodies.count());
+    try testing.expectEqual(@as(u32, 1), w.physics.bodies.count());
 }
 
 test "severing the front wall drops exactly one fragment" {
@@ -556,14 +555,14 @@ test "the crates settle on the bed beside the path and go to sleep" {
 
     _ = try room(&w);
     try crates(&w);
-    try testing.expectEqual(@as(u32, 13), w.bodies.count());
+    try testing.expectEqual(@as(u32, 13), w.physics.bodies.count());
 
     var last: v.World.Stats = undefined;
     for (0..400) |_| last = try w.step();
     try testing.expectEqual(@as(u32, 0), last.awake);
 
     const bed_top = config.voxel_size * @as(f32, @floatFromInt(wall));
-    var it = w.bodies.iterator();
+    var it = w.physics.bodies.iterator();
     while (it.next()) |e| {
         if (e.ptr.kind != .dynamic) continue;
         const box = e.ptr.worldAabb().?;
@@ -578,7 +577,7 @@ test "the tree stands on the lawn without sharing a voxel with the house" {
 
     const house = try room(&w);
     const planted = try tree(&w);
-    try testing.expectEqual(@as(u32, 2), w.bodies.count());
+    try testing.expectEqual(@as(u32, 2), w.physics.bodies.count());
 
     const house_grid = &w.get(house).?.grid;
     var it = w.get(planted).?.grid.solidIterator();

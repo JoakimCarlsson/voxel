@@ -1,7 +1,7 @@
 //! voxel-destruction: the game.
 //!
-//! The public surface of the game module, as `engine/src/root.zig` is the
-//! engine's. `tools/bench.zig` imports it for the scenes.
+//! The public surface of the game module, as `engine/engine.zig` is the
+//! engine's.
 //!
 //! This module imports `voxel`; nothing in `voxel` imports this, and the module
 //! graph is acyclic, so the reverse is a compile error.

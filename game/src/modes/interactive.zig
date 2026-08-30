@@ -3,7 +3,7 @@
 //!
 //! `Demo` implements the seven hooks `runtime.run` requires. The window, the
 //! device, the timestep and the overlay are the engine's; see
-//! `engine/src/runtime.zig`.
+//! `runtime/runtime.zig`.
 //!
 //! `Demo` owns the entity store and hands the per-step hooks to `entities`,
 //! which is where the dispatch over entity kinds lives.

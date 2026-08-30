@@ -18,7 +18,7 @@
 //! Every property has a default, and the defaults are air's values, so adding a
 //! property touches only the rows that care about it.
 //!
-//! `render/Scene.zig` flattens the `appearance` column into a buffer the shader
+//! `renderer/render_world.zig` flattens the `appearance` column into a buffer the shader
 //! reads, so a new entry needs no shader edit; one left at the default
 //! appearance renders black.
 //!

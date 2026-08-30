@@ -19,13 +19,13 @@
 //!
 //! # The tree
 //!
-//! `tree` is a `physics/broadphase/Bvh.zig` over the world box of each packed body,
+//! `tree` is a `physics/collision/broadphase/bvh.zig` over the world box of each packed body,
 //! indexed by position in `bodies`, rebuilt by every `update` from the same
 //! extrapolated poses the shader is given.
 //!
 //! `Gpu` uploads `tree.nodes` and `tree.order` each frame and the shader walks
 //! them instead of looping over every body. A frame packed with no tree leaves
-//! the shader on its linear loop; see `render/shaders/raymarch.comp`.
+//! the shader on its linear loop; see `shaders/raymarch.comp`.
 //!
 //! # Rebuild policy
 //!
@@ -49,11 +49,11 @@
 const std = @import("std");
 const config = @import("core").constants;
 const math = @import("core").math;
-const Body = @import("../physics/body/rigid_body.zig");
-const Bvh = @import("../physics/collision/broadphase/bvh.zig");
+const Body = @import("physics").Body;
+const Bvh = @import("physics").Bvh;
 const Chunk = @import("voxel").Chunk;
 const material = @import("voxel").material;
-const World = @import("../simulation/world.zig");
+const World = @import("simulation").World;
 
 const IVec3 = math.IVec3;
 const Vec3 = math.Vec3;
@@ -144,8 +144,8 @@ pub const materials = blk: {
 /// motion stays smooth instead of repeating a pose on frames that ran no step.
 /// Physics state is untouched; only the shader's copy moves.
 ///
-/// Left at zero the scene mirrors the solver exactly, which is what
-/// `tools/bench.zig` and the tests need.
+/// Left at zero the scene mirrors the solver exactly, which is what the tests
+/// need.
 render_lag: f32 = 0,
 
 gpa: std.mem.Allocator,
@@ -239,7 +239,7 @@ pub fn update(self: *Scene, world: *World) !bool {
     self.rows.clearRetainingCapacity();
     self.mats.clearRetainingCapacity();
 
-    var it = world.bodies.iterator();
+    var it = world.physics.bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;
         if (!visible(body)) continue;
@@ -381,7 +381,7 @@ fn renderPose(self: *const Scene, body: *const Body) struct { pos: Vec3, rot: Qu
 /// same body as index `i` was during the last full build.
 fn refreshTransforms(self: *Scene, world: *World) void {
     var i: usize = 0;
-    var it = world.bodies.iterator();
+    var it = world.physics.bodies.iterator();
     while (it.next()) |e| {
         if (!visible(e.ptr)) continue;
         if (e.ptr.voxelBounds() == null) continue;
@@ -401,7 +401,7 @@ fn refreshTransforms(self: *Scene, world: *World) void {
 /// totals happen to match.
 fn signatureOf(world: *World) u64 {
     var h = std.hash.Wyhash.init(0x9e3779b97f4a7c15);
-    var it = world.bodies.iterator();
+    var it = world.physics.bodies.iterator();
     while (it.next()) |e| {
         if (!visible(e.ptr)) continue;
         const bounds = e.ptr.voxelBounds();
@@ -488,7 +488,7 @@ test "an unchanged world does not rebuild the voxel arrays" {
     try testing.expect(try scene.update(&w));
     try testing.expect(!try scene.update(&w));
 
-    var it = w.bodies.iterator();
+    var it = w.physics.bodies.iterator();
     const first = it.next().?;
     first.ptr.pos = math.Vec3.init(1, 2, 3);
     try testing.expect(!try scene.update(&w));

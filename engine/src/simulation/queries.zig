@@ -2,7 +2,7 @@
 //!
 //! Each one asserts the world is not mid-step, rebuilds the broadphase tree if
 //! the world changed since it was last built, and hands off to
-//! `physics/query/`, which holds the full contract for every entry point.
+//! `physics/world/`, which holds the full contract for every entry point.
 //!
 //! `World` re-exports these as its own methods, so a caller passes neither the
 //! registry nor the tree.
@@ -17,15 +17,15 @@
 //!
 //! Thread safety: none.
 const std = @import("std");
-const index = @import("../physics/world/broadphase_index.zig");
+const index = @import("physics").index;
 const math = @import("core").math;
-const query = @import("../physics/world/queries.zig");
-const Body = @import("../physics/body/rigid_body.zig");
+const query = @import("physics").query;
+const Body = @import("physics").Body;
 const World = @import("world.zig");
 
 const Vec3 = math.Vec3;
 
-/// Nearest hit along `ray`. See `physics/query/raycast.zig`.
+/// Nearest hit along `ray`. See `physics/world/raycast.zig`.
 ///
 /// Illegal inside a `step` phase, and asserts it.
 pub fn raycast(world: *World, ray: query.Ray, filter: query.Filter) ?query.Hit {
@@ -35,7 +35,7 @@ pub fn raycast(world: *World, ray: query.Ray, filter: query.Filter) ?query.Hit {
 }
 
 /// Every body along `ray`, nearest first, into `out`. See
-/// `physics/query/raycast.zig`.
+/// `physics/world/raycast.zig`.
 ///
 /// Illegal inside a `step` phase, and asserts it.
 pub fn raycastAll(
@@ -50,7 +50,7 @@ pub fn raycastAll(
 }
 
 /// First time of impact of `shape` swept along `dir`. See
-/// `physics/query/sweep.zig`.
+/// `physics/world/sweep.zig`.
 ///
 /// Illegal inside a `step` phase, and asserts it.
 pub fn sweep(
@@ -66,7 +66,7 @@ pub fn sweep(
     return query.sweep(&world.bodies, &world.bvh, shape, origin, dir, max_distance, filter);
 }
 
-/// Every body inside `box`, into `out`. See `physics/query/overlap.zig`.
+/// Every body inside `box`, into `out`. See `physics/world/overlap.zig`.
 ///
 /// Illegal inside a `step` phase, and asserts it.
 pub fn overlapAabb(
@@ -81,7 +81,7 @@ pub fn overlapAabb(
 }
 
 /// Every body inside the sphere at `center`, into `out`. See
-/// `physics/query/overlap.zig`.
+/// `physics/world/overlap.zig`.
 ///
 /// Illegal inside a `step` phase, and asserts it.
 pub fn overlapSphere(

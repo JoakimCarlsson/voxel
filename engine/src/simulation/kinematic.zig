@@ -25,7 +25,7 @@ const World = @import("world.zig");
 /// Advance every kinematic body by `dt` seconds of its own `vel` and `omega`,
 /// and disturb anything resting where it now is.
 pub fn integrate(world: *World, dt: f32) void {
-    var it = world.bodies.iterator();
+    var it = world.physics.bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;
         if (body.kind != .kinematic) continue;
@@ -33,7 +33,7 @@ pub fn integrate(world: *World, dt: f32) void {
         body.pos = body.pos.add(body.vel.scale(dt));
         body.rot = body.rot.integrate(body.omega, dt);
         const box = body.worldAabb() orelse continue;
-        world.disturbOverlapping(box.expand(config.voxel_size), e.id);
+        world.physics.disturbOverlapping(box.expand(config.voxel_size), e.id);
     }
 }
 
@@ -41,7 +41,7 @@ pub fn integrate(world: *World, dt: f32) void {
 
 const testing = std.testing;
 const math = @import("core").math;
-const Body = @import("../physics/body/rigid_body.zig");
+const Body = @import("physics").Body;
 
 const Vec3 = math.Vec3;
 

@@ -117,6 +117,71 @@ fn graph(
         .imports = &.{.{ .name = "core", .module = core }},
     });
 
+    const geometry = b.createModule(.{
+        .root_source_file = b.path("engine/src/geometry/geometry.zig"),
+        .target = opts.target,
+        .optimize = opts.optimize,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "jobs", .module = jobs },
+            .{ .name = "voxel", .module = voxel },
+        },
+    });
+
+    const physics = b.createModule(.{
+        .root_source_file = b.path("engine/src/physics/physics.zig"),
+        .target = opts.target,
+        .optimize = opts.optimize,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "jobs", .module = jobs },
+            .{ .name = "voxel", .module = voxel },
+            .{ .name = "geometry", .module = geometry },
+        },
+    });
+
+    const destruction = b.createModule(.{
+        .root_source_file = b.path("engine/src/destruction/destruction.zig"),
+        .target = opts.target,
+        .optimize = opts.optimize,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "jobs", .module = jobs },
+            .{ .name = "voxel", .module = voxel },
+            .{ .name = "geometry", .module = geometry },
+            .{ .name = "physics", .module = physics },
+        },
+    });
+
+    const simulation = b.createModule(.{
+        .root_source_file = b.path("engine/src/simulation/simulation.zig"),
+        .target = opts.target,
+        .optimize = opts.optimize,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "jobs", .module = jobs },
+            .{ .name = "voxel", .module = voxel },
+            .{ .name = "geometry", .module = geometry },
+            .{ .name = "physics", .module = physics },
+            .{ .name = "destruction", .module = destruction },
+        },
+    });
+
+    const renderer = b.createModule(.{
+        .root_source_file = b.path("engine/src/renderer/renderer.zig"),
+        .target = opts.target,
+        .optimize = opts.optimize,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "platform", .module = platform },
+            .{ .name = "gpu", .module = gpu },
+            .{ .name = "voxel", .module = voxel },
+            .{ .name = "physics", .module = physics },
+            .{ .name = "simulation", .module = simulation },
+        },
+    });
+    addShaders(renderer, shaders);
+
     const engine = b.createModule(.{
         .root_source_file = b.path("engine/engine.zig"),
         .target = opts.target,
@@ -127,6 +192,11 @@ fn graph(
             .{ .name = "jobs", .module = jobs },
             .{ .name = "voxel", .module = voxel },
             .{ .name = "gpu", .module = gpu },
+            .{ .name = "geometry", .module = geometry },
+            .{ .name = "physics", .module = physics },
+            .{ .name = "destruction", .module = destruction },
+            .{ .name = "simulation", .module = simulation },
+            .{ .name = "renderer", .module = renderer },
         },
     });
     engine.addImport("build_options", options);
@@ -150,7 +220,8 @@ fn graph(
     game.addImport("runtime", runtime);
 
     const subsystems = b.allocator.dupe(*std.Build.Module, &.{
-        core, platform, jobs, voxel, gpu, engine,
+        core,    platform,    jobs,       voxel,    gpu,    geometry,
+        physics, destruction, simulation, renderer, engine,
     }) catch @panic("OOM");
 
     return .{

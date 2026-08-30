@@ -1,6 +1,6 @@
 //! One contact point, the list they are collected into, and how one is appended.
 //!
-//! A `Contact` is what the narrowphase produces, what `manifold/reduce.zig`
+//! A `Contact` is what the narrowphase produces, what `collision/manifold/reduce.zig`
 //! selects from, and what `solver/` applies impulses to. A manifold point is an
 //! ordinary `Contact`.
 //!

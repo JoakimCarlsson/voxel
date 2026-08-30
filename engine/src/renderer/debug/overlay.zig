@@ -32,7 +32,7 @@ const font = @import("font.zig");
 const ui_mod = @import("ui.zig");
 const bodies_mod = @import("bodies.zig");
 const view = @import("../camera.zig");
-const World = @import("../../simulation/world.zig");
+const World = @import("simulation").World;
 
 pub const FrameHistory = ui_mod.History(120);
 

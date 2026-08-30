@@ -1,8 +1,8 @@
 //! What one `World.step` did, as counters.
 //!
 //! Every phase writes its own share, and `World.last` holds the most recent
-//! one. `sim/step.zig` mirrors the counters worth watching over time into
-//! `core/profile.zig`.
+//! one. `simulation/pipeline.zig` mirrors the counters worth watching over time into
+//! `core/profile/profile.zig`.
 //!
 //! A "dropped" count is a budget decision surfaced as a number rather than an
 //! error; see AGENTS.md invariant 4.

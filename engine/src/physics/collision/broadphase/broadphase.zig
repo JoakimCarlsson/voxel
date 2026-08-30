@@ -4,7 +4,7 @@
 //!   pairs   pair finding for the narrowphase, and the candidate buffer
 //!
 //! One tree per frame serves the narrowphase, the CPU query API and -- uploaded
-//! verbatim -- the shader's body loop. `query/candidates.zig` is the query
+//! verbatim -- the shader's body loop. `world/candidates.zig` is the query
 //! API's own candidate step, filtered by layer, kind and handle.
 //!
 //! Thread safety: a built tree is read-only and may be traversed from any number

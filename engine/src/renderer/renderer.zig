@@ -77,6 +77,17 @@
 const std = @import("std");
 
 pub const Scene = @import("render_world.zig");
+pub const canvas = @import("debug/canvas.zig");
+pub const font = @import("debug/font.zig");
+pub const ui = @import("debug/ui.zig");
+pub const overlay = @import("debug/overlay.zig");
+pub const wireframe = @import("debug/wireframe.zig");
+pub const bodies = @import("debug/bodies.zig");
+pub const Counters = @import("debug/counters.zig");
+pub const offscreen = @import("debug/offscreen.zig");
+pub const Swapchain = @import("vulkan/swapchain.zig");
+pub const Pipelines = @import("vulkan/pipelines.zig");
+pub const passes = @import("vulkan/passes.zig");
 pub const Layer = @import("debug/layer.zig");
 pub const view = @import("camera.zig");
 

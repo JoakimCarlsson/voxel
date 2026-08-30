@@ -8,7 +8,7 @@
 //! every answer built on this is the one a scan over every body gives, and slot
 //! order makes a tie in distance resolve the same way twice.
 //!
-//! `broadphase/pairs.zig` is the narrowphase's equivalent, selecting on pair
+//! `collision/broadphase/pairs.zig` is the narrowphase's equivalent, selecting on pair
 //! eligibility instead of on a `Filter`.
 //!
 //! Allocation: none; the caller supplies a `CandidateBuf`. Errors: none.

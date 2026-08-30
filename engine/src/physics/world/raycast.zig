@@ -2,7 +2,7 @@
 //!
 //! Body-level rejection reads `Body.voxelBounds`, never `Grid.bounds`, so
 //! `grid_rows_scanned` stays at zero per query; see AGENTS.md invariant 3.
-//! Voxel-level descent is `physics/dda.zig`, which must agree with
+//! Voxel-level descent is `voxel/queries/dda.zig`, which must agree with
 //! `raymarch.comp`; see AGENTS.md invariant 19.
 //!
 //! # Ordering and determinism

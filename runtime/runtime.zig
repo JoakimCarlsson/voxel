@@ -12,7 +12,7 @@
 //! `run` takes a `Backend`, which names one platform type and one renderer
 //! type. Both are comptime, so a backend missing a method is a compile error.
 //! The two interfaces are in `platform/platform.zig` and
-//! `render/renderer.zig`; both must stay comptime, per AGENTS.md invariant 23.
+//! `renderer/renderer.zig`; both must stay comptime, per AGENTS.md invariant 23.
 //!
 //!     runtime.run(.native, Demo, &demo, gpa, io, cfg)     a window
 //!     runtime.run(.headless, Demo, &demo, gpa, io, cfg)   no window, no driver

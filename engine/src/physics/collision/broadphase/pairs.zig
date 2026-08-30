@@ -13,7 +13,7 @@
 //! sleeping bodies is skipped.
 //!
 //! A `.sensor` appears on neither side, so it never reaches the solver, never
-//! joins an island and never carries an impulse. `sim/sensors.zig` is what
+//! joins an island and never carries an impulse. `simulation/sensors.zig` is what
 //! reports what overlaps it.
 //!
 //! # Order

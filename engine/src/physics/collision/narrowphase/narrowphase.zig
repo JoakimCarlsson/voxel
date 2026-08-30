@@ -1,6 +1,6 @@
 //! Contact generation between voxel bodies.
 //!
-//! Produces the contact list `manifold/reduce.zig` coalesces and `solver/`
+//! Produces the contact list `collision/manifold/reduce.zig` coalesces and `solver/`
 //! consumes. Collision is voxel against voxel; see `probe.zig`.
 //!
 //!   Contact    one contact point, the list, and how one is appended
@@ -10,7 +10,7 @@
 //!
 //! # Pairs
 //!
-//! `broadphase/pairs.zig` decides who is tested against whom: only dynamic,
+//! `collision/broadphase/pairs.zig` decides who is tested against whom: only dynamic,
 //! awake bodies act as the first body, and every other body but a `.sensor` is
 //! offered as the second, so dynamic-dynamic pairs generate in both directions
 //! and produce two sets of contact points.
@@ -24,7 +24,7 @@
 //! # Warm starting
 //!
 //! Every contact comes out cold. Reduction warm starts the points that reach
-//! the solver; see `manifold/Cache.zig`.
+//! the solver; see `collision/manifold/cache.zig`.
 //!
 //! Units: metres and seconds. Allocation: only to grow the caller's list.
 //!
@@ -171,7 +171,7 @@ const Vec3 = math.Vec3;
 const IVec3 = math.IVec3;
 
 /// A world of bodies drawing from one pool, with the tree generation needs.
-/// `manifold/reduce.zig`'s tests build on it to reduce a generated list.
+/// `collision/manifold/reduce.zig`'s tests build on it to reduce a generated list.
 pub const Fixture = struct {
     pool: Chunk.Pool = .empty,
     bodies: Body.Map = .empty,

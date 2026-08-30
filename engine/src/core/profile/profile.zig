@@ -67,7 +67,7 @@ pub const Zone = enum {
     mass,
     surface,
     /// Building the BVH over body boxes. Entered by `World` before contact
-    /// generation, and by `render/Scene.zig` when it packs a frame.
+    /// generation, and by `renderer/render_world.zig` when it packs a frame.
     bvh,
     broadphase,
     narrowphase,
@@ -79,7 +79,7 @@ pub const Zone = enum {
     sleep,
     /// Merging sleeping rubble and settling it back to static geometry.
     debris,
-    /// One CPU spatial query, from `physics/query/`. Outside `simulate`: a
+    /// One CPU spatial query, from `physics/world/`. Outside `simulate`: a
     /// query is not legal inside a step.
     query,
 
@@ -110,7 +110,7 @@ pub const Counter = enum {
     chunk_lookups,
     aabb_tests,
 
-    // CPU spatial queries. See `physics/query/`.
+    // CPU spatial queries. See `physics/world/`.
     /// Queries of any kind.
     queries,
     /// Queries that cast one ray or sweep: `raycast`, `raycastAll`, `sweep`.
@@ -141,7 +141,7 @@ pub const Counter = enum {
     /// full. Non-zero means a scene wanted more entities than the budget holds.
     entities_dropped,
 
-    // Spatial index. See `physics/broadphase/Bvh.zig`.
+    // Spatial index. See `physics/collision/broadphase/bvh.zig`.
     /// Trees built, across every consumer.
     bvh_builds,
     /// Nodes summed over every build. Read it through `bvh_nodes_per_build`.

@@ -96,7 +96,7 @@ pub const Canvas = struct {
     /// canvas is opaque and nothing tracks coverage.
     ///
     /// Present only for a canvas that will be composited over something else --
-    /// the debug UI layer over the rendered scene. See `render/Layer.zig`.
+    /// the debug UI layer over the rendered scene. See `renderer/debug/layer.zig`.
     alpha: ?[]u8 = null,
     width: i32,
     height: i32,

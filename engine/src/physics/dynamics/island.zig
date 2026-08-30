@@ -125,7 +125,7 @@ pub const Set = struct {
 ///
 ///   set:    cleared and refilled; capacity is retained
 ///   bodies: every body in the world
-///   list:   this frame's manifold points, from `manifold/reduce.zig`
+///   list:   this frame's manifold points, from `collision/manifold/reduce.zig`
 ///
 /// Counts `islands` and `island_contacts_max`.
 ///

@@ -3,7 +3,7 @@
 //!
 //! One entity, held in the game's `entities.Store` and carrying no body: the
 //! camera is the player. `input` runs once per frame and `update` once per fixed
-//! step; see `engine/src/runtime.zig` for the order.
+//! step; see `runtime/runtime.zig` for the order.
 //!
 //! Units: metres and radians per second, scaled by the frame's real `dt`, so
 //! movement is frame-rate independent.
@@ -16,7 +16,7 @@
 //! knows which platform produced it.
 //!
 //! Shooting raycasts the world, which is legal from `input`; see
-//! `engine/src/physics/query/`.
+//! `engine/src/physics/world/`.
 //!
 //! Allocation: none. Thread safety: none.
 const v = @import("engine");

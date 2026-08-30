@@ -6,38 +6,44 @@ This is the view that is not in any single module header, because it spans
 several. Per-declaration detail — units, preconditions, complexity — lives in the
 headers themselves; read them for the module you are changing.
 
-## Engine and game
+## Engine, runtime and game
 
-`engine/` is a Zig package with its own `build.zig`; the root depends on it by
-path. `game` imports `voxel`; `voxel` cannot import `game`, because the engine
-package does not declare it — a compile error, not a convention to remember.
-
-`make engine-test` builds and tests the engine with no game in the graph at
-all.
+One Zig package, one `build.zig` at the repository root. Three products sit
+above the engine facade:
 
 ```
 game (scenes, entities, Player, Projectile, options, modes)
   │
-  └──> voxel (the engine)
+runtime (window, renderer, frame loop; main.zig lives here)
+  │
+  └──> engine/engine.zig   the facade: the single door into the engine
 ```
 
-Layers inside the engine, each depending only downward — the arrangement Godot
-and Unreal both use:
+`make engine-test` builds and tests the engine with no product in the graph.
 
-| Layer | Holds |
-|---|---|
-| `runtime` | the frame loop, which calls into a game |
-| `entity` | entities, their handles, and their link to a body |
-| `World` | bodies, frame phases, collapse, debris |
-| `render`, `ui` | the renderer and the debug UI |
-| `voxel`, `physics` | storage and simulation |
-| `core` | handles, instrumentation, constants, vectors |
-| `platform` | a window and an input source — not a renderer concern |
+Inside the engine, every layer is a **registered module** whose `.imports` list
+in `build.zig` is the rule. A module absent from another's list cannot be
+imported from it:
 
-Two of those layers are seams rather than implementations. `platform` and
-`render` each state an interface a backend satisfies, and `runtime` takes both
-as comptime parameters, so a build picks one platform and one renderer and pays
-nothing for the choice. See `platform/platform.zig` and `render/renderer.zig`;
+| Layer | Module | May import |
+|---|---|---|
+| L7 | `renderer` | core, platform, gpu, voxel, physics, simulation |
+| L6 | `simulation` | core, jobs, voxel, geometry, physics, destruction |
+| L5 | `destruction` | core, jobs, voxel, geometry, physics |
+| L4 | `physics` | core, jobs, voxel, geometry |
+| L3 | `geometry` | core, jobs, voxel |
+| L2 | `voxel`, `gpu` | core, jobs |
+| L1 | `platform`, `jobs` | core |
+| L0 | `core` | the standard library |
+
+Adding an edge is an architectural change and goes in the commit message. A
+directory is entered only through its `name.zig`; there is no reaching into
+another module's files.
+
+Two layers are seams rather than implementations. `platform` and `renderer` each
+state an interface a backend satisfies, and `runtime` takes both as comptime
+parameters, so a build picks one platform and one renderer and pays nothing for
+the choice. See `platform/platform.zig` and `renderer/renderer.zig`;
 `docs/rendering.md` covers what sits above and below the renderer line.
 
 ### Who owns the loop
@@ -89,11 +95,17 @@ The scene is a set of **bodies**. Each body is a sparse voxel volume plus rigid
 body state. There is no global grid and no global octree.
 
 ```
-World                     owns the body registry and the chunk pool
- └─ Body                  voxel grid + transform + mass + physics state
-     └─ Grid              chunk coordinate -> Chunk, hash map
-         └─ Chunk         dim^3 voxels: materials, occupancy bitset, mip
+simulation.World          the frame: phase order, workers, stats
+ ├─ physics.World         bodies, contacts, manifolds, islands, the BVH
+ │   └─ Body              transform + velocity + mass + a voxel region
+ │       └─ Grid          chunk coordinate -> Chunk, hash map
+ │           └─ Chunk     dim^3 voxels: materials, occupancy bitset, mip
+ └─ destruction.Scratch   what the fracture and debris phases reuse
 ```
+
+`Body` keeps its derived data but not the algorithms that produce it: mass,
+centre of mass and inertia come from `physics/mass/`, and the surface-voxel list
+from `geometry/surface.zig`.
 
 Anything in the scene that is not a body is an **entity**, in a separate registry
 joined to this one by `Body.Id`. See `docs/entities.md`.
@@ -313,7 +325,7 @@ input is asleep, so both are zero in practice.
 
 `config.budget` capacities are allocated in `World.init` and never grown. Hitting
 one is a design decision, not an error: the code picks a behaviour and records it
-in `World.Stats`, so a truncation appears in the profile rather than silently
+in `core.Stats`, so a truncation appears in the profile rather than silently
 looking like success.
 
 This is why the solver and contact generation neither allocate nor return
@@ -327,7 +339,7 @@ errors. `World.step` still returns an error union because collapse allocates.
 - No exact merge. Rubble merging resamples through the target's lattice and is
   a voxel-scale approximation; a merge that preserved both inputs exactly would
   need a body to hold more than one lattice.
-- No index of anything below a body. `physics/broadphase/Bvh.zig` indexes body boxes for
+- No index of anything below a body. `physics/collision/broadphase/bvh.zig` indexes body boxes for
   the broadphase, the queries and the shader; inside a body the traversal is
   still the mip-skipping DDA over the voxel lattice.
 - No incremental refit. The tree is rebuilt whole every frame and again on the

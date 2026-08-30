@@ -22,8 +22,9 @@
 //! Thread safety: runs on the thread that owns the frame.
 const std = @import("std");
 const profile = @import("core").profile;
-const Stats = @import("../simulation/stats.zig");
-const World = @import("../simulation/world.zig");
+const Stats = @import("core").Stats;
+const World = @import("physics").World;
+const Scratch = @import("scratch.zig");
 
 pub const support = @import("support.zig");
 pub const rubble = @import("rubble.zig");
@@ -36,12 +37,12 @@ pub const Support = support.Support;
 pub const Voxel = resample.Voxel;
 
 /// Run the debris lifecycle for this frame.
-pub fn run(world: *World, stats: *Stats) !void {
+pub fn run(world: *World, scratch: *Scratch, stats: *Stats) !void {
     const zone = profile.begin(.debris);
     defer zone.end();
 
-    try support.update(world);
-    try merge.all(world, stats);
+    try support.update(world, scratch);
+    try merge.all(world, scratch, stats);
     settle.bodies(world, stats);
 }
 

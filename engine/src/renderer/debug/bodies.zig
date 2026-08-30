@@ -18,8 +18,8 @@ const canvas = @import("canvas.zig");
 const core = @import("core");
 const view = @import("../camera.zig");
 const wireframe = @import("wireframe.zig");
-const Body = @import("../../physics/body/rigid_body.zig");
-const World = @import("../../simulation/world.zig");
+const Body = @import("physics").Body;
+const World = @import("simulation").World;
 
 const Vec3 = core.math.Vec3;
 
@@ -82,7 +82,7 @@ pub fn draw(target: *canvas.Canvas, cam: view.Camera, world: *World, opts: Optio
     var stats: Stats = .{};
     if (!opts.bounds and !opts.center_of_mass and !opts.velocity) return stats;
 
-    var it = world.bodies.iterator();
+    var it = world.physics.bodies.iterator();
     while (it.next()) |e| {
         const body = e.ptr;
         const box = body.worldAabb() orelse continue;

@@ -3,7 +3,7 @@
 The Vulkan renderer, the window and the debug UI, and how they relate.
 
 Per-function contracts are in the module headers under `render/`, `platform/`
-and `ui/`. `render/renderer.zig` and `platform/platform.zig` state the two
+and `ui/`. `renderer/renderer.zig` and `platform/platform.zig` state the two
 seams. This file covers the parts that span them and the mistakes that have
 already been made.
 
@@ -18,13 +18,13 @@ needs two of either at once. A vtable would put an indirect call on every
 `isDown` -- several dozen a frame -- and buy nothing.
 
 **Platform**: `open`, `close`, `pump`, `poll`, `surfaceSize`, `setTitle`,
-`handles`. Two backends: `platform/window.zig` is the Win32 window,
-`platform/Headless.zig` reports a fixed surface, produces no input, and quits
+`handles`. Two backends: `platform/backends/windows.zig` is the Win32 window,
+`platform/backends/headless.zig` reports a fixed surface, produces no input, and quits
 after a set number of frames. Everything crossing the seam is
 `platform.Input`, `Size` or `Handles`, so nothing above it names a Win32 type.
 
 **Renderer**: `open`, `close`, `deviceName`, `draw`, `finish`, `describeError`.
-Two backends: `render/Gpu.zig` is Vulkan, `render/Null.zig` accepts submissions
+Two backends: `renderer/vulkan/backend.zig` is Vulkan, `renderer/vulkan/null.zig` accepts submissions
 and discards them.
 
 Together they are what lets `make engine-test` run a real multi-frame loop with
@@ -108,7 +108,7 @@ re-uploads the voxel arrays only when it changes. **A material rewrite that does
 not change occupancy is invisible to that signature**; `Scene.invalidate` exists
 for it. Nothing in the frame loop does it today.
 
-`Scene` also builds a `physics/broadphase/Bvh.zig` over the world boxes of the bodies it
+`Scene` also builds a `physics/collision/broadphase/bvh.zig` over the world boxes of the bodies it
 packed, indexed by their position in `bodies`, and `Gpu` uploads its nodes and
 its order array beside the transforms every frame: 32 bytes a node and 4 bytes a
 body, so under 5 kB on the demo scene and under 300 kB even at
@@ -232,7 +232,7 @@ The bias is not optional. The second ray has to start at least one voxel past
 the hit: the DDA tests the cell it is seeded in, so a ray restarted at the hit
 point lands inside the same solid voxel and hits it again.
 
-`physics/query/` stops at the transmissive hit too, because it does not read
+`physics/world/` stops at the transmissive hit too, because it does not read
 materials for transparency at all, so shooting at a window breaks the window.
 
 ### Ambient occlusion at two scales
@@ -331,7 +331,7 @@ and `Player.shoot` consumed that. It worked, and it was a dead end: it answered
 only for the camera, only along one ray, only after a frame had been drawn, and
 only on a machine with a GPU.
 
-`physics/query/` answers the same question on the CPU, against the world
+`physics/world/` answers the same question on the CPU, against the world
 rather than against last frame's image, so the readback and its buffer, its
 descriptor binding and the shader's `writePick` are gone. What that cost is the
 thing the readback was avoiding: a second traversal implementation, which now
@@ -347,11 +347,11 @@ Five layers, each usable on its own:
 
 | File | Provides |
 |---|---|
-| `ui/canvas.zig` | rects, lines, alpha, clip stack over a pixel buffer |
-| `ui/font.zig` | 5x7 bitmap font, glyphs authored as ASCII art, packed at comptime |
-| `ui/ui.zig` | immediate-mode widgets |
-| `ui/overlay.zig` | the profiler panel |
-| `render/Layer.zig` | the client-resolution surface all of it is drawn onto |
+| `renderer/debug/canvas.zig` | rects, lines, alpha, clip stack over a pixel buffer |
+| `renderer/debug/font.zig` | 5x7 bitmap font, glyphs authored as ASCII art, packed at comptime |
+| `renderer/debug/ui.zig` | immediate-mode widgets |
+| `renderer/debug/overlay.zig` | the profiler panel |
+| `renderer/debug/layer.zig` | the client-resolution surface all of it is drawn onto |
 
 ### The UI is still drawn on the CPU
 

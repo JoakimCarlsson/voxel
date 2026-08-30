@@ -22,8 +22,9 @@
 //! Thread safety: runs on the thread that owns the frame.
 const std = @import("std");
 const material = @import("voxel").material;
-const Body = @import("../physics/body/rigid_body.zig");
-const World = @import("../simulation/world.zig");
+const Body = @import("physics").Body;
+const World = @import("physics").World;
+const Scratch = @import("scratch.zig");
 
 /// Largest gap between two rubble bodies' world bounds that still merges, in
 /// metres.
@@ -52,20 +53,20 @@ pub fn threshold(body: *const Body) u32 {
     return least;
 }
 
-/// Collect this frame's merge candidates into `world.rubble`, in slot order.
-pub fn collect(world: *World) !void {
-    world.rubble.clearRetainingCapacity();
+/// Collect this frame's merge candidates into `scratch.rubble`, in slot order.
+pub fn collect(world: *World, scratch: *Scratch) !void {
+    scratch.rubble.clearRetainingCapacity();
     for (0..world.bodies.slotCount()) |slot| {
         const body = world.bodies.atSlot(slot) orelse continue;
         if (body.kind != .dynamic or !body.asleep) continue;
         if (body.grid.solid == 0) continue;
         if (body.grid.solid > threshold(body)) continue;
         const box = body.worldAabb() orelse continue;
-        try world.rubble.append(world.gpa, .{
+        try scratch.rubble.append(world.gpa, .{
             .id = world.bodies.idAt(slot),
             .box = box.expand(merge_reach * 0.5),
             .voxels = @intCast(body.grid.solid),
-            .group = @intCast(world.rubble.items.len),
+            .group = @intCast(scratch.rubble.items.len),
         });
     }
 }
