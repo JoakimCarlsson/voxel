@@ -394,18 +394,29 @@ pub fn sleepDrift(self: *const Body) f32 {
     return self.pos.sub(self.sleep_origin).len() + self.rot.angleTo(self.sleep_rot) * self.radius;
 }
 
+/// Whether the body counts as still this frame.
+///
+/// Two independent tests, and either passing is enough, because they fail on
+/// opposite scenes:
+///
+///   - a body *jittering* in a pile has a real velocity but goes nowhere, and
+///     only the displacement test sees through it
+///   - a body *creeping* moves too slowly to see but never stops, so its
+///     displacement grows until it trips, and only the speed test settles it
+///
+/// Using either one alone leaves half the piles in the engine awake for ever;
+/// see `config.sleep_drift`.
+pub fn isStill(self: *const Body) bool {
+    if (self.sleepDrift() <= config.sleep_drift) return true;
+    return self.vel.len() < config.sleep_linear and self.omega.len() < config.sleep_angular;
+}
+
 /// Advance the sleep timer by `dt` seconds and return whether the body is now
 /// asleep.
 ///
-/// A body sleeps once `sleepDrift` has stayed within `config.sleep_drift` for
-/// `config.sleep_time` continuously; drifting further re-anchors the test and
-/// starts the wait again. On falling asleep, velocities are zeroed so residual
-/// drift cannot accumulate.
-///
-/// This is a displacement test rather than a velocity test on purpose: a pile
-/// never fully converges, so a resting body keeps a small oscillating velocity
-/// and a velocity threshold reads that as motion for ever. See
-/// `config.sleep_drift`.
+/// A body sleeps once `isStill` has held for `config.sleep_time` continuously;
+/// moving re-anchors the drift test and starts the wait again. On falling asleep,
+/// velocities are zeroed so residual drift cannot accumulate.
 ///
 /// While asleep it also advances `settle_timer`, which is what `World`'s debris
 /// phase measures `config.settle_time` against.
@@ -414,7 +425,7 @@ pub fn sleepDrift(self: *const Body) f32 {
 /// so there is nothing for the sleep check to decide.
 pub fn updateSleep(self: *Body, dt: f32) bool {
     if (self.kind != .dynamic) return true;
-    if (self.sleepDrift() > config.sleep_drift) {
+    if (!self.isStill()) {
         self.restartSleepTest();
         return false;
     }
@@ -735,8 +746,10 @@ test "sleep engages only after the body stops moving" {
     defer b.deinit(testing.allocator);
 
     b.pos = Vec3.init(0, -5, 0);
+    b.vel = Vec3.init(0, -5, 0);
     try testing.expect(!b.updateSleep(config.dt));
 
+    b.vel = .zero;
     var t: f32 = 0;
     while (t < config.sleep_time - config.dt) : (t += config.dt) {
         try testing.expect(!b.updateSleep(config.dt));
@@ -748,26 +761,43 @@ test "sleep engages only after the body stops moving" {
     try testing.expect(!b.asleep);
 }
 
-test "an oscillating body sleeps and a creeping one does not" {
+test "either kind of stillness is enough, and moving for real is neither" {
     var pool: Chunk.Pool = .empty;
     defer pool.deinit(testing.allocator);
 
+    // Fast but going nowhere: only the drift test sees through this.
     var shaking = Body.init(&pool, .dynamic);
     defer shaking.deinit(testing.allocator);
+    // Too slow to see but never stopping: only the speed test settles this.
     var creeping = Body.init(&pool, .dynamic);
     defer creeping.deinit(testing.allocator);
+    // Fast and getting somewhere: neither test passes.
+    var leaving = Body.init(&pool, .dynamic);
+    defer leaving.deinit(testing.allocator);
 
-    const step = config.sleep_drift * 0.9;
+    const shake = config.sleep_drift * 0.9;
+    const crawl = config.sleep_linear * config.dt * 0.5;
+    const flight = config.sleep_linear * config.dt * 10.0;
+
     var i: usize = 0;
     while (i < 120) : (i += 1) {
-        shaking.pos.y = if (i % 2 == 0) step else -step;
-        creeping.pos.y += step;
+        shaking.pos.y = if (i % 2 == 0) shake else -shake;
+        shaking.vel = Vec3.init(0, config.sleep_linear * 10.0, 0);
+
+        creeping.pos.y += crawl;
+        creeping.vel = Vec3.init(0, config.sleep_linear * 0.5, 0);
+
+        leaving.pos.y += flight;
+        leaving.vel = Vec3.init(0, config.sleep_linear * 10.0, 0);
+
         _ = shaking.updateSleep(config.dt);
         _ = creeping.updateSleep(config.dt);
+        _ = leaving.updateSleep(config.dt);
     }
 
     try testing.expect(shaking.asleep);
-    try testing.expect(!creeping.asleep);
+    try testing.expect(creeping.asleep);
+    try testing.expect(!leaving.asleep);
 }
 
 test "recomputing mass does not read as drift" {

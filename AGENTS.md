@@ -264,15 +264,17 @@ wrong. None of them is recoverable by inspecting the code.
     existed. `impact_sites` stuck above zero on a still scene means the gate has
     been lowered too far.
 
-27. **The sleep test measures displacement, not velocity, and a velocity test
-    cannot replace it.** A pile never fully converges, so a body at rest keeps a
-    small oscillating residual velocity for ever; on the demo scene it swung
-    either side of the old 0.05 m/s threshold, so a couple of bodies reset their
-    timers every frame and eleven bodies stayed awake indefinitely. `merge` and
-    `settle` both require a *sleeping* body, so the entire debris pipeline was
-    gated behind that one rule. `Body.sleepDrift` measures the distance from an
-    anchor instead, which an oscillation does not accumulate. See
-    `docs/physics.md`.
+27. **Stillness needs both tests, and either one passing is enough.**
+    `Body.isStill` accepts a body that has barely *moved* or one that is barely
+    *fast*, because the two fail on opposite scenes. A body jittering in a pile
+    has a real velocity and goes nowhere, so a speed test alone leaves it awake
+    for ever -- eleven bodies and 177 contacts on the demo scene. A body creeping
+    in a settling heap is too slow to see but never stops, and drift measured
+    from an anchor grows until it trips, so a drift test alone made the `pile`
+    fixture take four times as long to settle. Deleting either half regresses one
+    of those and neither shows up in a small scene. `merge` and `settle` both
+    require a *sleeping* body, so getting this wrong gates the whole debris
+    pipeline. See `docs/physics.md`.
 
 28. **Moving a body outside the solver requires `Body.anchorSleepTest`.**
     `sleepDrift` is measured from a pose captured when the timer last restarted,

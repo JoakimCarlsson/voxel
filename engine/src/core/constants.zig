@@ -87,23 +87,35 @@ pub const impact_crater_voxels: usize = blk: {
 /// broke off, carrying that body's own velocity and nothing more.
 pub const impact_debris_kick: f32 = 0.3;
 
+/// Linear speed below which a body counts as still, in m/s.
+///
+/// One of the two stillness tests in `Body.updateSleep`; either passing is
+/// enough. This is the one that catches a body creeping: a pile flows for a long
+/// time at a speed too low to see, and a displacement test measured over
+/// `sleep_time` keeps growing until it trips, so on this test alone a heap took
+/// four times as long to settle.
+pub const sleep_linear: f32 = 0.05;
+
+/// Angular speed below which a body counts as still, in rad/s. See
+/// `sleep_linear`.
+pub const sleep_angular: f32 = 0.1;
+
 /// Distance a body's furthest point may drift and still count as still, in
 /// metres.
 ///
-/// The sleep test is a displacement test, not a velocity test: a body sleeps
-/// once no point of it has moved further than this for `sleep_time`. A pile
-/// never fully converges, so its bodies keep a small oscillating velocity for
-/// ever, and a velocity threshold reads that as motion and keeps resetting the
-/// timer -- debris then never sleeps, never merges and never settles. An
-/// oscillation goes nowhere, so a displacement test sees through it. Jolt's
+/// The other stillness test, and the one that catches a body *jittering*: a pile
+/// never fully converges, so a resting body keeps a small oscillating velocity
+/// for ever and the speed tests above read that as motion. An oscillation goes
+/// nowhere, so measuring displacement from an anchor sees through it. Jolt's
 /// sleep test spheres are the same idea; see `docs/physics.md`.
 ///
-/// A fiftieth of a voxel, 2 mm at `voxel_size` 0.1, which is 4 mm/s held for
-/// `sleep_time`. Measured on the demo scene, a resting body drifts under 0.4 mm
-/// and a body still tipping onto a face drifts far more, so the gap either side
-/// of this is wide. Ten times smaller is below the floating-point noise floor
-/// and nothing sleeps at all; ten times larger and a voxel tipping onto its face
-/// freezes on its corner instead.
+/// Neither test alone is enough, and they fail on opposite scenes: jitter is fast
+/// but goes nowhere, creep is slow but does not stop. A body has to fail both to
+/// be counted as moving.
+///
+/// A fiftieth of a voxel, 2 mm at `voxel_size` 0.1. Measured on the demo scene, a
+/// resting body drifts under 0.4 mm. Ten times larger and a voxel tipping onto
+/// its face freezes on its corner instead.
 pub const sleep_drift: f32 = voxel_size * 0.02;
 
 /// Lever arm for friction against rotation at a contact, in metres.

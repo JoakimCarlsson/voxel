@@ -78,6 +78,7 @@ test "a still body sleeps after enough frames and a moving one does not" {
     var stats: solver.Stats = .{};
     for (0..600) |_| {
         f.bodies.get(moving).?.pos.y -= 0.01;
+        f.bodies.get(moving).?.vel = Vec3.init(0, -0.6, 0);
         stats = .{};
         update(&f.bodies, config.dt, &stats);
     }
