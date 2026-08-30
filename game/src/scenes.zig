@@ -3,7 +3,7 @@
 //! Every run mode builds them from here, so each measures the same geometry.
 //!
 //! Units: voxels in this module, metres once through `Body.voxelCenterWorld`.
-//! At `config.voxel_size` the room is 6 x 3 x 6 m.
+//! At `config.voxel_size` the room is 6 x 3 x 6 m and the tower is 8 m tall.
 //!
 //! Allocation: building a scene allocates chunks from the world's pool. Nothing
 //! here is called from the frame loop.
@@ -469,6 +469,120 @@ pub fn crates(world: *v.World) !void {
     }
 }
 
+// -- the tower ---------------------------------------------------------------
+
+/// Extent of the tower's square footprint, in voxels.
+///
+/// Slender on purpose: no wider than one impact crater, so the first blow that
+/// lands snaps the shaft in two instead of denting it, and what is left of it
+/// keeps falling. A shaft thicker than twice `config.impact_radius_max` cannot
+/// be cut through by any single impact however hard.
+pub const tower_side = 4;
+
+/// Height of the tower above the ground plane, in voxels.
+///
+/// Must be tall enough that a toppled tower reaches the house from `tower_x`,
+/// and the two together set how far it swings before it lands: it clears the
+/// roof ridge until it has turned about forty degrees, which is where the speed
+/// that breaks anything comes from.
+pub const tower_h = 80;
+
+/// Where the tower's footprint starts, in voxels: west of the house and clear of
+/// every voxel of it. Far enough out that a toppled tower turns a long way
+/// before it meets the roof, and near enough that it still reaches it.
+const tower_x = -50;
+const tower_z = 20;
+
+/// Courses of the tower that are concrete rather than brick, from the ground up.
+const tower_footing = 8;
+
+/// Courses per voxel of eastward lean, in voxels.
+///
+/// The tower leans towards the house, which is what makes toppling it decisive:
+/// a plumb tower tips so slowly about a narrow ledge that the solver puts it to
+/// sleep before it has fallen. Smaller leans further; small enough that the
+/// centre of mass passes east of the base's own footprint and the tower stands
+/// only because a static body is never integrated. Each course must overlap the
+/// one below, so this must be at least 1.
+const tower_lean_run = 10;
+
+/// Height `toppleTower` clears the base to, in voxels. Below `tower_footing`, so
+/// what it clears is concrete, and no more than `tower_lean_run`, so the base is
+/// plumb over every course it clears.
+const tower_cut_y = 6;
+
+/// Columns of the base `toppleTower` leaves standing, counted from the west
+/// face. Fewer than half of `tower_side`, or the tower's centre of mass stays
+/// over what is left and it settles instead of tipping.
+const tower_ledge = 1;
+
+/// Eastward offset of course `y`, in voxels.
+fn towerLean(y: i32) i32 {
+    return @divFloor(y, tower_lean_run);
+}
+
+/// Build the tower: a square concrete-footed brick shaft standing on the ground
+/// west of the house, leaning towards it.
+///
+/// One static body of its own, and anchored nowhere, so the first thing that
+/// edits it promotes the whole shaft to dynamic; it stands until then because it
+/// is left clean. Built in the same lattice as the house and left at the default
+/// transform. Shares no voxel with any other scene body. Refreshed and clean on
+/// return.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn tower(world: *v.World) !v.Body.Id {
+    const id = try world.addBody(.static);
+    const body = world.get(id).?;
+
+    const south = tower_z + tower_side - 1;
+    var y: i32 = 0;
+    while (y < tower_h) : (y += 1) {
+        const west = tower_x + towerLean(y);
+        const mat = if (y < tower_footing) v.material.concrete else v.material.brick;
+        _ = try body.fillBox(
+            world.gpa,
+            IVec3.init(west, y, tower_z),
+            IVec3.init(west + tower_side - 1, y, south),
+            mat,
+        );
+    }
+
+    try body.refresh(world.gpa);
+    body.dirty = false;
+    return id;
+}
+
+/// Bring the tower down on the house: take the base out from under everything
+/// but a strip along the west face.
+///
+///   id: a body built by `tower`; anything else clears nothing meaningful
+///
+/// The tower is anchored nowhere, so the next collapse promotes what is left --
+/// still one component -- to a dynamic body in place, and it then stands on a
+/// ledge its centre of mass is not over, so it tips east and comes down across
+/// the house. Nothing here changes a body's kind: the collapse phase does that.
+///
+/// Cut as one box rather than as sphere carves, because the ledge has to survive
+/// exactly and a carve wide enough to clear the base in a few shots also reaches
+/// into it. `Sweep.shots` is therefore always 1.
+///
+/// Returns what was removed, marks the body dirty and invalidates the world
+/// index. Does not step: the caller decides when the collapse runs.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn toppleTower(world: *v.World, id: v.Body.Id) !Sweep {
+    const body = world.get(id) orelse return .{};
+    const removed = try body.fillBox(
+        world.gpa,
+        IVec3.init(tower_x + tower_ledge, 0, tower_z),
+        IVec3.init(tower_x + tower_side - 1, tower_cut_y - 1, tower_z + tower_side - 1),
+        v.material.air,
+    );
+    world.invalidateIndex();
+    return .{ .removed = removed, .shots = 1 };
+}
+
 /// What one sever sweep did.
 pub const Sweep = struct {
     /// Voxels removed across every carve.
@@ -636,4 +750,71 @@ test "every voxel of the house has a material the renderer knows" {
         v.material.sand,
         v.material.leaves,
     }) |mat| try testing.expect(seen[mat]);
+}
+
+test "the tower stands west of the house and shares no voxel with it" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    const house = try room(&w);
+    const standing = try tower(&w);
+    try testing.expectEqual(@as(u32, 2), w.physics.bodies.count());
+
+    const house_grid = &w.get(house).?.grid;
+    var it = w.get(standing).?.grid.solidIterator();
+    var highest: i32 = std.math.minInt(i32);
+    while (it.next()) |item| {
+        try testing.expect(!house_grid.isSolid(item.coord));
+        try testing.expect(item.coord.x < 0);
+        highest = @max(highest, item.coord.y);
+    }
+    try testing.expectEqual(tower_h - 1, highest);
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 0), stats.splits);
+}
+
+test "toppling the tower leaves it standing on a ledge and tipping east" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    const standing = try tower(&w);
+    const sweep = try toppleTower(&w, standing);
+    try testing.expect(sweep.removed > 0);
+    try testing.expect(sweep.shots > 0);
+    try testing.expect(w.get(standing).?.grid.isSolid(IVec3.init(tower_x, 0, tower_z)));
+    try testing.expect(!w.get(standing).?.grid.isSolid(IVec3.init(tower_x + tower_side - 1, 0, tower_z)));
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 1), stats.splits);
+    try testing.expectEqual(@as(u32, 0), stats.fragments_created);
+    try testing.expectEqual(v.Body.Kind.dynamic, w.get(standing).?.kind);
+
+    const started_at = w.get(standing).?.pos.x;
+    for (0..180) |_| _ = try w.step();
+    try testing.expect(w.get(standing).?.pos.x > started_at);
+}
+
+test "the toppled tower comes down on the house and breaks both of them" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    const house = try room(&w);
+    const standing = try tower(&w);
+    _ = try toppleTower(&w, standing);
+
+    const house_before = w.get(house).?.grid.solid;
+    const tower_before = w.get(standing).?.grid.solid;
+    var sites: u32 = 0;
+    var fragments: u32 = 0;
+    for (0..240) |_| {
+        const s = try w.step();
+        sites += s.impact_sites;
+        fragments += s.fragments_created;
+    }
+
+    try testing.expect(sites > 0);
+    try testing.expect(fragments > 0);
+    try testing.expect(w.get(house).?.grid.solid < house_before);
+    try testing.expect(w.get(standing).?.grid.solid < tower_before);
 }

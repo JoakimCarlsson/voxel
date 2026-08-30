@@ -52,9 +52,26 @@ fragments_created: u32 = 0,
 /// `config.budget.fragments` was reached. Their voxels stay attached to the
 /// parent.
 fragments_dropped: u32 = 0,
-/// Voxels deleted because their component was smaller than
-/// `config.min_fragment_voxels`.
+/// Voxels deleted rather than made into a body of their own, because the set
+/// they belonged to was smaller than its material's
+/// `fracture.min_fragment_voxels`. Collapse components and impact rubble both
+/// count here.
 dust_voxels: u32 = 0,
+/// Contact sites the impact phase broke material at.
+impact_sites: u32 = 0,
+/// Voxels the impact phase removed across those sites.
+impact_voxels: u32 = 0,
+/// Sites that would have broken but were refused because
+/// `config.budget.impacts` was reached. Their material stays intact. Not an
+/// error; see AGENTS.md invariant 4.
+impacts_dropped: u32 = 0,
+/// Rubble bodies the impact phase threw off the material it broke.
+debris_created: u32 = 0,
+/// Chunks that came off the surface but were deleted rather than made into a
+/// body, because `config.budget.impact_debris` or `config.budget.fragments`
+/// was full. Their voxels are counted in `dust_voxels`. Not an error; see
+/// AGENTS.md invariant 4.
+debris_dropped: u32 = 0,
 /// Dynamic bodies the debris phase converted back to static geometry.
 bodies_settled: u32 = 0,
 /// Bodies absorbed into a sleeping neighbour and destroyed.

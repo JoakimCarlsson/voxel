@@ -33,6 +33,7 @@ pub const Key = enum {
     g,
     r,
     s,
+    t,
     w,
     p,
     f1,

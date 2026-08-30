@@ -569,3 +569,95 @@ test "the tree the index phase built is what a query answers from" {
     try testing.expect(hit != null);
     try testing.expectEqual(before, w.physics.bvh.nodeCount());
 }
+
+/// A static concrete slab filling `[0, 19] x [0, 1] x [0, 19]`, anchored to its
+/// bottom course, plus a dynamic concrete block of `side` voxels centred over it
+/// with its underside `height` metres above the slab.
+///
+/// Errors: `error.OutOfMemory`.
+fn slabAndBlock(w: *World, side: i32, height: f32) !struct { slab: Body.Id, block: Body.Id } {
+    const slab = try w.addBody(.static);
+    {
+        const body = w.get(slab).?;
+        body.anchor_below = 0;
+        _ = try body.fillBox(w.gpa, IVec3.zero, IVec3.init(19, 1, 19), material.concrete);
+        try body.refresh(w.gpa);
+    }
+
+    const block = try w.addBody(.dynamic);
+    {
+        const body = w.get(block).?;
+        _ = try body.fillBox(w.gpa, IVec3.zero, IVec3.init(side - 1, side - 1, side - 1), material.concrete);
+        try body.refresh(w.gpa);
+        const half = config.voxel_size * @as(f32, @floatFromInt(side)) * 0.5;
+        const slab_top = config.voxel_size * 2.0;
+        body.pos = Vec3.init(config.voxel_size * 10.0, slab_top + height + half, config.voxel_size * 10.0);
+    }
+    return .{ .slab = slab, .block = block };
+}
+
+/// Step `w` `frames` times, summing the impact counters over the whole run.
+fn stepSummingImpacts(w: *World, frames: usize) !Stats {
+    var total: Stats = .{};
+    for (0..frames) |_| {
+        const s = try w.step();
+        total.impact_sites += s.impact_sites;
+        total.impact_voxels += s.impact_voxels;
+        total.impacts_dropped += s.impacts_dropped;
+        total.splits += s.splits;
+        total.fragments_created += s.fragments_created;
+    }
+    return total;
+}
+
+test "a block dropped onto a slab breaks both of them" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const pair = try slabAndBlock(&w, 6, 3.5);
+
+    const slab_before = w.get(pair.slab).?.grid.solid;
+    const block_before = w.get(pair.block).?.grid.solid;
+
+    const total = try stepSummingImpacts(&w, 120);
+
+    try testing.expect(total.impact_sites > 0);
+    try testing.expect(total.impact_voxels > 0);
+    try testing.expectEqual(@as(u32, 0), total.impacts_dropped);
+    try testing.expect(w.get(pair.slab).?.grid.solid < slab_before);
+    try testing.expect(w.get(pair.block).?.grid.solid < block_before);
+}
+
+test "a block set down gently breaks nothing at all" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const pair = try slabAndBlock(&w, 6, config.voxel_size);
+
+    const slab_before = w.get(pair.slab).?.grid.solid;
+    const block_before = w.get(pair.block).?.grid.solid;
+
+    const total = try stepSummingImpacts(&w, 200);
+
+    try testing.expectEqual(@as(u32, 0), total.impact_sites);
+    try testing.expectEqual(@as(u32, 0), total.impact_voxels);
+    try testing.expectEqual(slab_before, w.get(pair.slab).?.grid.solid);
+    try testing.expectEqual(block_before, w.get(pair.block).?.grid.solid);
+}
+
+test "the frame that breaks material leaves it for the next frame to relabel" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const pair = try slabAndBlock(&w, 6, 3.5);
+
+    var broke_on: ?u64 = null;
+    for (0..120) |_| {
+        const s = try w.step();
+        if (s.impact_sites == 0) continue;
+        broke_on = s.frame;
+        try testing.expect(w.get(pair.slab).?.dirty);
+        break;
+    }
+    try testing.expect(broke_on != null);
+
+    _ = try w.step();
+    try testing.expect(!w.get(pair.slab).?.dirty);
+}

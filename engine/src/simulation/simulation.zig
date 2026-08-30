@@ -1,8 +1,8 @@
 //! The simulation: the body registry and the frame that advances it.
 //!
 //!   World      the registry, the shared storage, and the API a game calls
-//!   step       the eleven phases and their order
-//!   kinematic, collapse, debris/, sensors   the phases themselves
+//!   step       the twelve phases and their order
+//!   kinematic, collapse, impact, debris/, sensors   the phases themselves
 //!   index      keeping the broadphase tree describing the current poses
 //!   queries    the CPU query wrappers `World` re-exports as methods
 //!   Stats      what one frame did
@@ -28,6 +28,7 @@ pub const entities = @import("entities.zig");
 pub const kinematic = @import("kinematic.zig");
 pub const collapse = @import("destruction").fracture;
 pub const sensors = @import("sensors.zig");
+pub const impact = @import("destruction").impact;
 pub const debris = @import("destruction").debris;
 
 pub const SensorEvent = sensors.SensorEvent;
@@ -47,6 +48,7 @@ test "every sim module is referenced, so its tests are in the test binary" {
     _ = kinematic;
     _ = collapse;
     _ = sensors;
+    _ = impact;
     _ = debris;
     _ = std;
 }

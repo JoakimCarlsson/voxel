@@ -158,6 +158,7 @@ const key_codes = blk: {
         .g => 'G',
         .r => 'R',
         .s => 'S',
+        .t => 'T',
         .w => 'W',
         .p => 'P',
     };

@@ -211,11 +211,16 @@ is skipped rather than following a dangling pointer.
 6. **Islands.** Partition the contacts into groups that share no dynamic body.
 7. **Solve.** Substepped contact solve per island, then sleep bookkeeping.
 8. **Capture.** Store contact impulses for the next frame's warm start.
-9. **Debris.** Record what held each awake body up, merge adjacent sleeping
+9. **Impact.** Break the material at every contact whose impulse exceeded what
+   that voxel can carry, and throw what comes off as rubble bodies. Here because
+   the impulses are only final after the solve, and before debris because a
+   damaged body is woken and a woken body is neither merged nor settled. See
+   `docs/physics.md`.
+10. **Debris.** Record what held each awake body up, merge adjacent sleeping
    rubble into one body, then convert long-settled sleepers back into static
-   geometry. Last, because both steps read what the solve decided and both
-   destroy or convert bodies.
-10. **Sensors.** List what overlaps each `.sensor` body into
+   geometry. Late, because every step of it reads what the solve decided and
+   both destroy or convert bodies.
+11. **Sensors.** List what overlaps each `.sensor` body into
    `World.sensor_events`. Last, so every handle in the list still resolves when
    the caller reads it.
 
@@ -335,7 +340,10 @@ errors. `World.step` still returns an error union because collapse allocates.
 
 - No stress model. Structures stand until disconnected, rather than sagging
   first. This is the intended differentiator and has no reference
-  implementation to copy.
+  implementation to copy. The impact phase is not it: it breaks material a
+  *collision* overloaded, and is deliberately blind to a load that is merely
+  resting, so a tower left leaning on a house stays there instead of crushing
+  it.
 - No exact merge. Rubble merging resamples through the target's lattice and is
   a voxel-scale approximation; a merge that preserved both inputs exactly would
   need a body to hold more than one lattice.

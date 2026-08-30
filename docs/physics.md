@@ -322,6 +322,78 @@ How much that buys depends on the scene, and the profiler says which case you
 are in: `largest_island_fraction` near 1 means one heap of coupled bodies and no
 concurrency to find.
 
+## Where an impulse becomes damage
+
+`destruction/impact.zig` is the frame's tenth phase and the only place a
+collision breaks anything. It walks the solved manifold points and asks, of each
+side of each contact, whether the voxel there survived.
+
+Three things make one decision:
+
+- **The closing speed.** A contact closing slower than `config.impact_speed_min`
+  does nothing at all. This is not a refinement, it is what makes the phase
+  usable: reduction gives one contact plane at most four points, so those four
+  points carry the whole weight of whatever is resting on that plane, and a rule
+  that read the load alone would quietly grind a settled structure away. Gating
+  on speed means a settled scene produces the numbers it produced before the
+  phase existed.
+- **The force.** `Contact.peak_normal_impulse` over `config.dt`, in newtons. The
+  peak, not the final accumulated impulse: the solve's relax pass drives the
+  accumulation back towards zero and reaches zero at a contact the frame ends
+  separating, which is exactly the bounce worth breaking something over.
+- **The material.** `physical.strength` is a load in units of the weight of one
+  voxel of the same material, so the capacity of one voxel is that multiple of
+  `density * voxelVolume * |gravity|`. At `voxel_size` 0.1 that is about 9.4 kN
+  for concrete, 4.7 kN for brick, 1.5 kN for glass, 0.6 kN for wood and 47 N for
+  sand.
+
+A force past capacity breaks a sphere of material off the surface, of a radius
+rising with the overshoot and clamped at `config.impact_radius_max`. Both sides
+are tested against their own material, so one collision shatters the glass and
+leaves the steel behind it standing.
+
+### Rubble
+
+Broken material is thrown, not deleted. Each crater is split into octants about
+its own centre, and each octant leaves as a rubble body through
+`fracture.detach` -- the same function a collapse fragment is made with, so a
+chunk keeps its materials and its place in the world and gets its own mass,
+centre of mass and inertia tensor from `physics/mass/properties.zig`. Octants
+rather than one ball of material, because eight wedges read as shards and one
+sphere reads as a bubble.
+
+A chunk leaves with the velocity of the body it broke off, taken at its own
+centre of mass, plus `config.impact_debris_kick` of the closing speed along the
+contact normal. **Momentum is not conserved across an impact.** The impulse that
+shattered the material also threw it, and the solve does not track that, so the
+kick is the one number standing in for it. At zero, debris simply drops away from
+what it broke off.
+
+An octant below its material's `fracture.min_fragment_voxels` is dust instead,
+exactly as a collapse component that small would be, and so is one refused for
+`config.budget.impact_debris` or `config.budget.fragments`. Either way the voxels
+leave the surface: a budget decides whether they become a body, never whether the
+hole appears. `dust_voxels` counts both cases, and the sum of every body's voxels
+plus `dust_voxels` is what a test pins.
+
+Rubble is left dirty, so the next frame's collapse relabels it and an octant that
+came away in two disconnected pieces becomes two bodies. From there it is
+ordinary debris: it falls, sleeps, and the debris phase merges it into its
+neighbours and settles the pile back to static geometry.
+
+### The chain
+
+On a body it damages the phase writes voxels, `Body.dirty` and `Body.wake`, and
+nothing else -- see AGENTS.md invariant 25 for why it must not also take the
+impacting body's speed away. It leaves those bodies dirty, so the next frame's
+collapse is what turns a severed component into a falling fragment. That is the
+whole chain: a contact impulse breaks voxels, the broken voxels leave as rubble,
+the relabel finds what no longer holds together, and every new piece gets its own
+mass properties.
+
+What it is not is a stress model. Nothing here fails under a load that is merely
+sitting still; see `docs/architecture.md`.
+
 ## Ordering and determinism
 
 Contacts are solved in list order, and contacts sharing a body are not

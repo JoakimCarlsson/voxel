@@ -61,6 +61,14 @@ restitution: f32,
 approach_velocity: f32,
 /// Accumulated impulses, kept across substeps within a frame.
 normal_impulse: f32 = 0,
+/// Largest value `normal_impulse` reached during this frame, in N.s.
+///
+/// The solve's final relax pass drives the accumulated impulse back towards
+/// zero, and reaches zero at a contact the frame ends separating, so the peak
+/// rather than the final value is what the severity of a collision is read
+/// from. `destruction/impact.zig` is what reads it. Reset every frame with the
+/// rest of the point, and never warm started.
+peak_normal_impulse: f32 = 0,
 tangent_impulse: [2]f32 = .{ 0, 0 },
 /// Accumulated angular impulses in kg m^2/s, about the normal and then the
 /// two tangent axes. Not warm started: the cache carries the linear axes

@@ -46,6 +46,46 @@ pub const contact_damping: f32 = 5.0;
 /// noise. Lowering it makes light bodies jitter instead of settling.
 pub const restitution_threshold: f32 = 0.5;
 
+/// Closing speed below which a contact does no damage, in m/s.
+///
+/// Read by `destruction/impact.zig`. A resting or sliding contact sits below it
+/// however much load it carries, which is what keeps a settled structure from
+/// grinding itself away; raising it makes only faster collisions break material.
+pub const impact_speed_min: f32 = 2.0;
+
+/// How fast an impact's carve radius grows with the force that broke the voxel,
+/// in voxels per multiple of the material's capacity.
+///
+/// Read by `destruction/impact.zig`. At zero every impact carves half a voxel
+/// whatever its force.
+pub const impact_radius_gain: f32 = 0.5;
+
+/// Largest sphere one impact site may carve, in metres.
+///
+/// Bounds both the crater a single collision leaves and the cost of the phase,
+/// which is O(the carved volume).
+pub const impact_radius_max: f32 = voxel_size * 4.0;
+
+/// Voxels the largest impact crater's bounding box can hold.
+///
+/// Sizes the scratch `destruction/impact.zig` lists a crater into, so the phase
+/// neither allocates nor has a truncation case. Derived from
+/// `impact_radius_max`: the box a sphere of that radius covers is never wider
+/// than its diameter plus two voxels, whatever its centre falls on.
+pub const impact_crater_voxels: usize = blk: {
+    const span: usize = @as(usize, @intFromFloat(2.0 * impact_radius_max / voxel_size)) + 2;
+    break :blk span * span * span;
+};
+
+/// Speed a broken chunk leaves the surface at, as a fraction of the closing
+/// speed of the contact that broke it.
+///
+/// Read by `destruction/impact.zig`. The impulse that shattered the material
+/// also threw it, and none of that is tracked through the solve, so this is the
+/// one number standing in for it. At zero a chunk simply drops away from what it
+/// broke off, carrying that body's own velocity and nothing more.
+pub const impact_debris_kick: f32 = 0.3;
+
 /// Linear speed below which a body counts as still, in m/s.
 pub const sleep_linear: f32 = 0.05;
 
@@ -124,6 +164,16 @@ pub const budget = struct {
     /// the solver is given. `manifold.reduce` discards a point past this and
     /// increments `points_dropped`.
     pub const manifold_points: usize = manifolds * 2;
+
+    /// Impact sites one frame may carve. `destruction/impact.zig` counts a site
+    /// past this in `impacts_dropped` and leaves the material intact.
+    pub const impacts: u32 = 512;
+
+    /// Rubble bodies one frame's impacts may create. A chunk past this is still
+    /// broken off the surface, but is deleted rather than becoming a body, and
+    /// counted in `debris_dropped`. Well below `fragments`, because one frame of
+    /// a large collision would otherwise fill the dynamic budget on its own.
+    pub const impact_debris: u32 = 96;
 
     /// Maximum simultaneous entities. `Entities.create` refuses one past this
     /// and increments `entities_dropped`; see `simulation/entities.zig`.

@@ -115,11 +115,30 @@ change.
 | `contacts_per_island` | average solver task size; a handful means task overhead dominates |
 | `us_per_contact` | narrowphase + solve divided by contacts |
 | `awake_fraction` | should fall to 0 as a scene settles; stuck at 1 means sleeping is broken |
+| `impact_voxels_per_site` | crater the impact phase carves per site; pinned at what a `config.impact_radius_max` sphere holds means every impact is saturating the clamp |
 
 `manifolds_dropped` and `manifold_points_dropped` carry no ratio either: both
 count what `manifold.reduce` refused for want of `config.budget.manifolds` or
 `config.budget.manifold_points`, and either being non-zero means the solver was
 handed less than the frame found. Raise the budget rather than reading a rate.
+
+`impact_sites`, `impact_voxels` and `impacts_dropped` come from
+`destruction/impact.zig`, and only the first two carry a ratio between them. All
+three are cumulative over the window. **`impact_sites` should return to zero once
+a scene stops colliding**: a still scene with a non-zero rate means
+`config.impact_speed_min` is low enough for resting contacts to grind material
+away, which shows up next as `collapse` time, since every damaged body is
+relabelled on the following frame. `impacts_dropped` counts sites refused for
+`config.budget.impacts`; any non-zero value means a frame broke less than it
+should have, so raise the budget rather than reading a rate.
+
+`impact_debris` counts the rubble bodies those sites threw off, and
+`impact_debris_dropped` the chunks deleted instead for want of
+`config.budget.impact_debris` or `config.budget.fragments`. Read `impact_debris`
+against `bodies_dynamic`, `bodies_merged` and `bodies_settled`: rubble is what
+feeds the debris phase, so a collision that raises the first without the last two
+following it a second later means the pile is not settling and the solve will
+carry it for ever.
 
 Three counters carry no ratio of their own. `bodies_settled` counts dynamic bodies
 the debris phase returned to static geometry, `bodies_merged` counts bodies it

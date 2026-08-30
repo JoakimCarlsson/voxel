@@ -1,4 +1,4 @@
-//! The frame: eleven phases, in one fixed order.
+//! The frame: twelve phases, in one fixed order.
 //!
 //!   1. kinematic  advance code-driven bodies from their own velocities
 //!   2. collapse   relabel every dirty body, split off unsupported components
@@ -9,8 +9,10 @@
 //!   7. islands    partition the manifold points into independent groups
 //!   8. solve      substepped contact solve, then sleep bookkeeping
 //!   9. capture    store impulses for the next frame's warm start
-//!  10. debris     merge sleeping rubble, settle supported sleepers to static
-//!  11. sensors    list what overlaps each sensor body
+//!  10. impact     break material where a contact exceeded its strength, and
+//!                 throw what comes off as rubble
+//!  11. debris     merge sleeping rubble, settle supported sleepers to static
+//!  12. sensors    list what overlaps each sensor body
 //!
 //! The phases are separate functions with no interleaving, so the same inputs
 //! produce the same outputs. The order is load-bearing; see AGENTS.md
@@ -28,8 +30,9 @@
 //! # Allocation
 //!
 //! `World.init` reserved every frame-loop budget. `run` still returns an error
-//! union because collapse allocates when it creates a fragment or labels a
-//! body; the narrowphase and the solver do not.
+//! union because collapse allocates when it creates a fragment or labels a body,
+//! and impact allocates when it creates a rubble body; the narrowphase and the
+//! solver do not.
 //!
 //! Thread safety: `run` is called by the thread that owns the world, and joins
 //! every worker it starts before it returns.
@@ -37,6 +40,7 @@ const std = @import("std");
 const collapse_mod = @import("destruction").fracture;
 const config = @import("core").constants;
 const debris = @import("destruction").debris;
+const impact = @import("destruction").impact;
 const index = @import("physics").index;
 const island = @import("physics").island;
 const kinematic = @import("kinematic.zig");
@@ -55,8 +59,8 @@ const World = @import("world.zig");
 /// frame, and debris settled or merged at the end of one frame is first seen by
 /// the next one.
 ///
-/// Errors: `error.OutOfMemory` from collapse, refresh, or an island partition
-/// larger than the reserved budgets.
+/// Errors: `error.OutOfMemory` from collapse, impact, refresh, or an island
+/// partition larger than the reserved budgets.
 pub fn run(world: *World) !Stats {
     const zone = profile.begin(.simulate);
     defer zone.end();
@@ -81,6 +85,7 @@ pub fn run(world: *World) !Stats {
     solve(world, &stats);
     try world.physics.cache.capture(world.physics.gpa, &world.physics.manifolds.points);
 
+    try impact.run(&world.physics, &world.scratch, &stats);
     try debris.run(&world.physics, &world.scratch, &stats);
     sensors.update(world, &stats);
 
@@ -178,6 +183,11 @@ fn record(stats: Stats) void {
     profile.count(.splits, stats.splits);
     profile.count(.fragments, stats.fragments_created);
     profile.count(.dust_voxels, stats.dust_voxels);
+    profile.count(.impact_sites, stats.impact_sites);
+    profile.count(.impact_voxels, stats.impact_voxels);
+    profile.count(.impacts_dropped, stats.impacts_dropped);
+    profile.count(.impact_debris, stats.debris_created);
+    profile.count(.impact_debris_dropped, stats.debris_dropped);
     profile.count(.bodies_settled, stats.bodies_settled);
     profile.count(.bodies_merged, stats.bodies_merged);
 }
@@ -235,6 +245,11 @@ test "threading the frame changes no result" {
         );
         try testing.expectEqual(a.awake, b.awake);
         try testing.expectEqual(a.max_penetration, b.max_penetration);
+        try testing.expectEqual(a.impact_sites, b.impact_sites);
+        try testing.expectEqual(a.impact_voxels, b.impact_voxels);
+        try testing.expectEqual(a.impacts_dropped, b.impacts_dropped);
+        try testing.expectEqual(a.debris_created, b.debris_created);
+        try testing.expectEqual(a.debris_dropped, b.debris_dropped);
         try testing.expectEqual(a.bodies_settled, b.bodies_settled);
         try testing.expectEqual(a.bodies_merged, b.bodies_merged);
         try testing.expectEqual(a.merges_deferred, b.merges_deferred);

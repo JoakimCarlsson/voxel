@@ -39,6 +39,7 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
     const restitutions = slice.items(.restitution);
     const approaches = slice.items(.approach_velocity);
     const normal_impulses = slice.items(.normal_impulse);
+    const peak_impulses = slice.items(.peak_normal_impulse);
 
     for (order) |i| {
         if (restitutions[i] == 0) continue;
@@ -66,6 +67,7 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
         const total = @max(normal_impulses[i] + delta, 0);
         const applied = total - normal_impulses[i];
         normal_impulses[i] = total;
+        peak_impulses[i] = @max(peak_impulses[i], total);
 
         const p = n.scale(applied);
         a.applyImpulse(p, point_a);

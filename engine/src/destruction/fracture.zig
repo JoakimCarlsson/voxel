@@ -43,6 +43,8 @@ const connectivity = @import("connectivity.zig");
 const material = @import("voxel").material;
 const profile = @import("core").profile;
 const Body = @import("physics").Body;
+const Grid = @import("voxel").Grid;
+const IVec3 = @import("core").math.IVec3;
 const Stats = @import("core").Stats;
 const World = @import("physics").World;
 const Scratch = @import("scratch.zig");
@@ -84,7 +86,7 @@ pub fn collapse(world: *World, id: Body.Id, stats: *Stats) !void {
     for (labeling.components.items, 0..) |*comp, i| {
         if (i == keep) continue;
 
-        if (comp.size() < dustThreshold(body, comp)) {
+        if (comp.size() < dustThreshold(&body.grid, comp.voxels.items)) {
             for (comp.voxels.items) |v| _ = body.grid.clear(v);
             stats.dust_voxels += comp.size();
             body.dirty = true;
@@ -110,10 +112,23 @@ pub fn collapse(world: *World, id: Body.Id, stats: *Stats) !void {
     }
 }
 
-/// Move `comp`'s voxels out of body `id` into a new dynamic body.
+/// Move `voxels` out of body `id` into a new dynamic body of their own.
 ///
-/// Errors: `error.OutOfMemory`.
-fn splitOff(world: *World, id: Body.Id, comp: *const connectivity.Component, stats: *Stats) !void {
+///   id:     the body they currently belong to
+///   voxels: coordinates in `id`'s lattice; any that are already air are skipped
+///
+/// The new body inherits the parent's orientation, lattice and centre-of-mass
+/// reference, so nothing moves in the world, and leaves with the parent's
+/// velocity at its own centre of mass. It is awake, refreshed, and clean.
+///
+/// Returns the new body's handle. The caller is responsible for the dynamic
+/// budget: this does not check it, and does not touch `Stats`.
+///
+/// Re-resolves the parent after creating the body, because `World.addBody` may
+/// move what a `*Body` points at; see AGENTS.md invariant 1.
+///
+/// Errors: `error.OutOfMemory`, growing the new body's grid.
+pub fn detach(world: *World, id: Body.Id, voxels: []const IVec3) !Body.Id {
     const frag_id = try world.addBody(.dynamic);
     const frag = world.bodies.get(frag_id).?;
     const parent = world.bodies.get(id).?;
@@ -121,8 +136,9 @@ fn splitOff(world: *World, id: Body.Id, comp: *const connectivity.Component, sta
     frag.rot = parent.rot;
     frag.com = parent.com;
 
-    for (comp.voxels.items) |v| {
+    for (voxels) |v| {
         const mat = parent.grid.at(v);
+        if (mat == material.air) continue;
         _ = try frag.grid.set(world.gpa, v, mat);
         _ = parent.grid.clear(v);
     }
@@ -135,19 +151,28 @@ fn splitOff(world: *World, id: Body.Id, comp: *const connectivity.Component, sta
     try frag.refresh(world.gpa);
 
     parent.dirty = true;
+    return frag_id;
+}
+
+/// Move `comp`'s voxels out of body `id` into a new dynamic body.
+///
+/// Errors: `error.OutOfMemory`.
+fn splitOff(world: *World, id: Body.Id, comp: *const connectivity.Component, stats: *Stats) !void {
+    _ = try detach(world, id, comp.voxels.items);
     stats.fragments_created += 1;
 }
 
-/// Voxel count below which `comp` is dust rather than a fragment.
+/// Voxel count below which a set of `voxels` of `grid` is dust rather than a
+/// body of its own.
 ///
-/// A component may mix materials, and the threshold is the smallest of those
-/// present, so a component holding any wood survives at wood's threshold. The
-/// materials are only inspected when the component is small enough for the
-/// answer to matter, so a large fragment costs one comparison.
-fn dustThreshold(body: *const Body, comp: *const connectivity.Component) u32 {
-    if (comp.size() >= material.fracture.max_dust_threshold) return material.fracture.max_dust_threshold;
+/// A set may mix materials, and the threshold is the smallest of those present,
+/// so a set holding any wood survives at wood's threshold. The materials are
+/// only inspected when the set is small enough for the answer to matter, so a
+/// large one costs one comparison.
+pub fn dustThreshold(grid: *const Grid, voxels: []const IVec3) u32 {
+    if (voxels.len >= material.fracture.max_dust_threshold) return material.fracture.max_dust_threshold;
     var least: u32 = material.fracture.max_dust_threshold;
-    for (comp.voxels.items) |v| least = @min(least, material.fracture.dustThreshold(body.grid.at(v)));
+    for (voxels) |v| least = @min(least, material.fracture.dustThreshold(grid.at(v)));
     return least;
 }
 
@@ -167,5 +192,4 @@ const math = @import("core").math;
 const edit = @import("damage.zig");
 const Contact = @import("physics").Contact;
 
-const IVec3 = math.IVec3;
 const Vec3 = math.Vec3;

@@ -120,12 +120,12 @@ wrong. None of them is recoverable by inspecting the code.
 
 7. **Keep the frame's phases ordered and separate.** `simulation/pipeline.zig` runs
    kinematic, collapse, refresh, index, contacts, reduce, islands, solve,
-   capture, debris, sensors. Interleaving them costs determinism, which is what makes a
+   capture, impact, debris, sensors. Interleaving them costs determinism, which is what makes a
    misbehaving collapse debuggable. Kinematic is first so every later phase sees
-   this frame's pose. Debris reads what the solve decided and then destroys and
-   converts bodies; collapse at the top of the next frame is the first thing to
-   see the result. Sensors are after debris so every handle they report still
-   resolves.
+   this frame's pose. Impact and debris both read what the solve decided: impact
+   breaks material and debris destroys and converts bodies; collapse at the top
+   of the next frame is the first thing to see either result. Sensors are after
+   debris so every handle they report still resolves.
 
 8. **A phase that fans out must partition its output and merge it in a fixed
    order.** Reduction is between them for this reason: it runs on the calling
@@ -244,6 +244,25 @@ wrong. None of them is recoverable by inspecting the code.
     `offscreen` take what they need as parameters; `Gpu` is the only module that
     knows both sides. An upward import compiles and makes the next backend
     impossible.
+
+25. **On a body it damages, the impact phase writes voxels, `Body.dirty` and
+    `Body.wake` -- never a velocity or a transform.** `destruction/impact.zig`
+    reads the solve's impulses and breaks the material they acted on. The contact
+    impulse has already slowed the impacting body this frame, so charging it
+    again for the damage would take the energy twice. The rubble it creates is
+    the exception and is not the same thing: a new body's velocity is set once,
+    at birth. It also reads `Contact.peak_normal_impulse` rather than
+    `normal_impulse`: the solve's relax pass drives the accumulated impulse back
+    towards zero, and reaches zero at a contact the frame ends separating, which
+    is exactly the collision worth breaking something over.
+
+26. **A resting contact must never damage anything.** `config.impact_speed_min`
+    is what holds that: reduction gives one contact plane at most four points, so
+    those four carry a whole tower's weight, and a load test alone would grind a
+    settled structure away. Damage is gated on the contact's closing speed and a
+    settled scene therefore produces the numbers it produced before the phase
+    existed. `impact_sites` stuck above zero on a still scene means the gate has
+    been lowered too far.
 
 ## Finding your way around
 

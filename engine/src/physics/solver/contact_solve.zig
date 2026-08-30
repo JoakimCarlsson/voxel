@@ -114,6 +114,7 @@ pub fn solve(
     const base_seps = slice.items(.separation);
     const frictions = slice.items(.friction);
     const normal_impulses = slice.items(.normal_impulse);
+    const peak_impulses = slice.items(.peak_normal_impulse);
     const tangent_impulses = slice.items(.tangent_impulse);
     const angular_impulses = slice.items(.angular_impulse);
 
@@ -158,6 +159,7 @@ pub fn solve(
             const total = @max(normal_impulses[i] + delta, 0);
             const applied = total - normal_impulses[i];
             normal_impulses[i] = total;
+            peak_impulses[i] = @max(peak_impulses[i], total);
             profile.countFine(.solver_impulses, 1);
 
             const p = n.scale(applied);

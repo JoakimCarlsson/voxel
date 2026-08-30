@@ -77,6 +77,9 @@ pub const Zone = enum {
     islands,
     solve,
     sleep,
+    /// Breaking material where this frame's contacts exceeded it; see
+    /// `destruction/impact.zig`.
+    impact,
     /// Merging sleeping rubble and settling it back to static geometry.
     debris,
     /// One CPU spatial query, from `physics/world/`. Outside `simulate`: a
@@ -193,6 +196,19 @@ pub const Counter = enum {
     splits,
     fragments,
     dust_voxels,
+    /// Contact sites the impact phase broke material at.
+    impact_sites,
+    /// Voxels the impact phase removed. Read it through
+    /// `impact_voxels_per_site` against `impact_sites`.
+    impact_voxels,
+    /// Impact sites refused because `config.budget.impacts` was full. Not an
+    /// error; see AGENTS.md invariant 4.
+    impacts_dropped,
+    /// Rubble bodies the impact phase threw off what it broke.
+    impact_debris,
+    /// Chunks deleted instead of thrown, for want of budget. Not an error; see
+    /// AGENTS.md invariant 4.
+    impact_debris_dropped,
     /// Dynamic bodies converted back to static geometry by the debris phase.
     bodies_settled,
     /// Bodies absorbed into a neighbour by the debris phase and destroyed.

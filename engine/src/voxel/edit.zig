@@ -56,6 +56,48 @@ pub fn carveSphere(grid: *Grid, center: Vec3, radius: f32) u32 {
     return removed;
 }
 
+/// List every solid voxel whose centre lies inside a local-space sphere.
+///
+///   center: sphere centre in local metres
+///   radius: sphere radius in metres; <= 0 lists nothing
+///   out:    cleared first, then filled in the grid's own scan order
+///
+/// The grid is not changed: this is what a caller uses to find out what a
+/// `carveSphere` of the same sphere would take away, before deciding what to do
+/// with it.
+///
+/// `out` must already hold capacity for the sphere's bounding box, which
+/// `config.impact_crater_voxels` bounds for the largest sphere the impact phase
+/// can ask for. Appending past its capacity is a programming error and asserts.
+///
+/// Never allocates. Complexity: O(voxels in the sphere's bounding box).
+pub fn sphereVoxels(
+    grid: *const Grid,
+    center: Vec3,
+    radius: f32,
+    out: *std.ArrayList(IVec3),
+) void {
+    out.clearRetainingCapacity();
+    if (radius <= 0) return;
+    const r2 = radius * radius;
+
+    const lo = center.sub(Vec3.splat(radius)).scale(1.0 / config.voxel_size).floorToI();
+    const hi = center.add(Vec3.splat(radius)).scale(1.0 / config.voxel_size).floorToI();
+
+    var z = lo.z;
+    while (z <= hi.z) : (z += 1) {
+        var y = lo.y;
+        while (y <= hi.y) : (y += 1) {
+            var x = lo.x;
+            while (x <= hi.x) : (x += 1) {
+                const v = IVec3.init(x, y, z);
+                if (voxelCenter(v).sub(center).lenSq() > r2) continue;
+                if (grid.isSolid(v)) out.appendAssumeCapacity(v);
+            }
+        }
+    }
+}
+
 /// Fill an inclusive box of voxel coordinates with one material.
 ///
 ///   lo, hi: inclusive corners in voxel coordinates; `hi` must be >= `lo` per
