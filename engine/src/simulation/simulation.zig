@@ -5,6 +5,7 @@
 //!   kinematic, collapse, impact, debris/, sensors   the phases themselves
 //!   index      keeping the broadphase tree describing the current poses
 //!   queries    the CPU query wrappers `World` re-exports as methods
+//!   Character  a walking box a game drives, above `World`
 //!   Stats      what one frame did
 //!   Threads    how the parallel phases fan out
 //!
@@ -25,6 +26,7 @@ pub const step = @import("pipeline.zig");
 pub const index = @import("physics").index;
 pub const queries = @import("queries.zig");
 pub const entities = @import("entities.zig");
+pub const Character = @import("character.zig");
 pub const kinematic = @import("kinematic.zig");
 pub const collapse = @import("destruction").fracture;
 pub const sensors = @import("sensors.zig");
@@ -45,6 +47,7 @@ test "every sim module is referenced, so its tests are in the test binary" {
     _ = index;
     _ = queries;
     _ = entities;
+    _ = Character;
     _ = kinematic;
     _ = collapse;
     _ = sensors;

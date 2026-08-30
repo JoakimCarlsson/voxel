@@ -1,5 +1,5 @@
 //! The interactive mode: a window, the room and its wooden crates, the leaning
-//! tower beside it, and a player who can shoot them.
+//! tower beside it, and a player who walks among them and can shoot them.
 //!
 //! `Demo` implements the seven hooks `runtime.run` requires. The window, the
 //! device, the timestep and the overlay are the engine's; see
@@ -8,8 +8,9 @@
 //! `Demo` owns the entity store and hands the per-step hooks to `entities`,
 //! which is where the dispatch over entity kinds lives.
 //!
-//! It also owns its cameras: the free-flying eye and the fixed overview both
-//! live here, and `C` switches between them.
+//! It also owns its camera: the player's eye. Its angles are the game's, turned
+//! by the mouse; its position is written from the player's character each fixed
+//! step.
 //!
 //! Windows only in practice. On a target with no window `runtime.native` is the
 //! headless backend, which opens none.
@@ -34,13 +35,10 @@ const Demo = struct {
     room: v.Body.Id = .none,
     /// The tower, valid after `setup`. Held as an id for the same reason.
     tower: v.Body.Id = .none,
-    /// The cameras this game owns: the player's eye, then a fixed overview of
-    /// the whole scene.
-    eyes: [2]v.view.Camera = .{ options.interactive_camera, options.overview_camera },
-    /// Which of `eyes` is submitted for rendering.
-    active_eye: usize = 0,
-    /// True while the camera-switch key is held, so one press switches once.
-    switch_edge: bool = false,
+    /// The one camera this game owns: the player's eye. Its angles are the
+    /// game's, written by `Player.look`; its position is written from the
+    /// character's body every fixed step.
+    eye_camera: v.view.Camera = options.interactive_camera,
     /// True while the topple key is held, so one press topples once.
     topple_edge: bool = false,
 
@@ -50,24 +48,38 @@ const Demo = struct {
         _ = try scenes.tree(world);
         try scenes.crates(world);
         self.player = self.store.create(.{ .player = .{} }) orelse return error.EntityBudgetFull;
+
+        const e = self.store.get(self.player).?;
+        const body = try e.payload.player.spawn(world, options.player_spawn);
+        try self.store.attach(self.gpa, self.player, body);
+        e.on_body_lost = .orphan;
     }
 
     pub fn input(self: *Demo, world: *v.World, frame: runtime.Frame) !void {
-        self.switchEye(frame);
         try self.topple(world, frame);
         const e = self.store.get(self.player) orelse return;
         switch (e.payload) {
-            .player => |*p| try p.input(world, &self.eyes[0], frame),
+            .player => |*p| try p.input(world, &self.eye_camera, frame),
             else => {},
         }
     }
 
+    /// Where the player's character is looking from, or null before `setup`.
+    fn eye(self: *Demo) ?v.math.Vec3 {
+        const e = self.store.get(self.player) orelse return null;
+        return switch (e.payload) {
+            .player => |*p| p.eye(),
+            else => null,
+        };
+    }
+
     pub fn cameras(self: *Demo) []const v.view.Camera {
-        return self.eyes[self.active_eye..][0..1];
+        return (&self.eye_camera)[0..1];
     }
 
     pub fn update(self: *Demo, world: *v.World, dt: f32) !void {
         entities.update(self.store, world, dt);
+        if (self.eye()) |at| self.eye_camera.pos = at;
     }
 
     pub fn postStep(self: *Demo, world: *v.World) !void {
@@ -91,17 +103,6 @@ const Demo = struct {
         self.topple_edge = true;
         _ = try scenes.toppleTower(world, self.tower);
     }
-
-    /// Advance to the next owned camera on the press edge of `C`.
-    fn switchEye(self: *Demo, frame: runtime.Frame) void {
-        if (!frame.input.isDown(.c)) {
-            self.switch_edge = false;
-            return;
-        }
-        if (self.switch_edge) return;
-        self.switch_edge = true;
-        self.active_eye = (self.active_eye + 1) % self.eyes.len;
-    }
 };
 
 /// Open a window and run until it is closed or `Esc` is pressed.
@@ -110,12 +111,12 @@ const Demo = struct {
 /// returns. A renderer failure is described on the way out.
 pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
     log("controls", .{});
-    log("  WASD          move             mouse (hold left)  look", .{});
-    log("  arrows        look             space / ctrl       up / down", .{});
-    log("  shift         move faster      F or right-click   shoot", .{});
+    log("  WASD          walk             mouse              look", .{});
+    log("  arrows        look             space              jump", .{});
+    log("  shift         run              left-click or F    shoot", .{});
     log("  G             launch grenade   P                  pause", .{});
-    log("  C             switch camera    F1                 toggle overlay", .{});
-    log("  T             topple the tower Esc                quit", .{});
+    log("  T             topple the tower F1                 toggle overlay", .{});
+    log("                                 Esc                quit", .{});
 
     var store = try entities.Store.init(gpa);
     defer store.deinit(gpa);
@@ -125,6 +126,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
         .window = .{ .title = "voxel-destruction" },
         .ui_scale = opts.ui_scale,
         .vsync = opts.vsync,
+        .pointer_lock = true,
     };
     if (opts.render_scale) |scale| cfg.render_scale = scale;
     try runtime.run(.native, Demo, &demo, gpa, io, cfg);

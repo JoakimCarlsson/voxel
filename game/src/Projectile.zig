@@ -40,6 +40,11 @@ life: f32 = fuse,
 /// Radius of the carve, in metres.
 radius: f32 = blast_radius,
 
+/// A body the flight never hits, normally the launcher's own. A grenade thrown
+/// from inside a character starts inside its voxels, so without this it strikes
+/// the thrower on the first step and craters their feet.
+ignore: v.Body.Id = .none,
+
 /// Advance one fixed step, carving if the fuse ran out or the path ran into
 /// solid voxels.
 ///
@@ -65,7 +70,7 @@ pub fn step(self: *Projectile, pos: *Vec3, world: *v.World, dt: f32) bool {
     if (distance > 0) {
         if (world.raycast(
             .{ .origin = pos.*, .dir = travel.scale(1.0 / distance), .max_distance = distance },
-            .{},
+            .{ .ignore = self.ignore },
         )) |hit| {
             pos.* = hit.point;
             _ = world.carveSphere(hit.point, self.radius);

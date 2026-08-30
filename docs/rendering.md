@@ -17,8 +17,8 @@ is always the Win32 window, a test is always the null backend, and no build
 needs two of either at once. A vtable would put an indirect call on every
 `isDown` -- several dozen a frame -- and buy nothing.
 
-**Platform**: `open`, `close`, `pump`, `poll`, `surfaceSize`, `setTitle`,
-`handles`. Two backends: `platform/backends/windows.zig` is the Win32 window,
+**Platform**: `open`, `close`, `pump`, `poll`, `setPointerLock`, `surfaceSize`,
+`setTitle`, `handles`. Two backends: `platform/backends/windows.zig` is the Win32 window,
 `platform/backends/headless.zig` reports a fixed surface, produces no input, and quits
 after a set number of frames. Everything crossing the seam is
 `platform.Input`, `Size` or `Handles`, so nothing above it names a Win32 type.

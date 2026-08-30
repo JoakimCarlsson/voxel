@@ -40,7 +40,10 @@ Entities ──> Entity ──> Body.Id      the body this entity owns, or none
 ```
 
 Either side may exist alone. Rubble, debris and scenery are bodies with no
-entity; a spawner, a trigger volume or a camera rig is an entity with no body. A
+entity; a spawner or a trigger volume is an entity with no body. The player is
+the case that has both: `Character.spawn` creates the body and `attach` links
+it. Collapse and the debris phase both skip kinematic bodies, so the split and
+destroy rows of the table below never fire for it. A
 record holds `Body.Id` and never `*Body`, because collapse destroys and creates
 bodies inside a step — AGENTS.md invariant 1.
 
@@ -92,7 +95,7 @@ demo, a grenade that cannot be created is simply not fired.
 
 | Kind | Body | What it does |
 |---|---|---|
-| `player` | none — the camera is the player | Reads the keyboard in `input`, launches grenades in `update` |
+| `player` | one kinematic box, the character's collision volume | Reads the keyboard in `input`; walks in `update` and launches grenades. The camera is written from the character's eye, so the view follows the body rather than the keys |
 | `projectile` | none | Flies under gravity for a fixed fuse, carves where it stops |
 
 The projectile is the kind the old model could not express: it is in the scene,

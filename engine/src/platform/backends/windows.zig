@@ -107,6 +107,9 @@ extern "user32" fn GetWindowLongPtrA(HWND, i32) callconv(.winapi) isize;
 extern "user32" fn GetSystemMetrics(i32) callconv(.winapi) i32;
 extern "user32" fn GetCursorPos(*POINT) callconv(.winapi) BOOL;
 extern "user32" fn ScreenToClient(HWND, *POINT) callconv(.winapi) BOOL;
+extern "user32" fn ClientToScreen(HWND, *POINT) callconv(.winapi) BOOL;
+extern "user32" fn SetCursorPos(i32, i32) callconv(.winapi) BOOL;
+extern "user32" fn ShowCursor(BOOL) callconv(.winapi) i32;
 extern "user32" fn SetWindowTextA(HWND, [*:0]const u8) callconv(.winapi) BOOL;
 extern "user32" fn LoadCursorA(?HINSTANCE, usize) callconv(.winapi) ?*anyopaque;
 
@@ -152,7 +155,6 @@ const key_codes = blk: {
         .rmb => 0x02,
         .f1 => 0x70,
         .a => 'A',
-        .c => 'C',
         .d => 'D',
         .f => 'F',
         .g => 'G',
@@ -222,6 +224,10 @@ pub const Window = struct {
     /// Cursor position last poll, for mouse look.
     last_cursor: POINT = .{},
     have_cursor: bool = false,
+    /// Whether the pointer is held for mouse look. While set, every `poll`
+    /// returns the cursor to the centre of the client area, so movement is
+    /// unbounded and the cursor never leaves the window.
+    pointer_locked: bool = false,
 
     pub const Error = error{ RegisterClassFailed, CreateWindowFailed } ||
         std.mem.Allocator.Error;
@@ -412,13 +418,49 @@ pub const Window = struct {
         return (GetAsyncKeyState(key) & @as(i16, @bitCast(@as(u16, 0x8000)))) != 0;
     }
 
+    /// Hold the pointer for mouse look, or release it.
+    ///
+    /// Hides the cursor while held and returns it to the centre of the client
+    /// area on every `poll`, so looking is never stopped by the edge of the
+    /// screen. `Input.mouse` is meaningless while held.
+    ///
+    /// Idempotent: calling it with the state already in force does nothing, so
+    /// a caller may assert what it wants every frame. That matters because
+    /// `ShowCursor` counts rather than latches, and an unbalanced pair leaves
+    /// the cursor invisible for the rest of the session.
+    pub fn setPointerLock(self: *Window, locked: bool) void {
+        if (self.pointer_locked == locked) return;
+        self.pointer_locked = locked;
+        self.have_cursor = false;
+        _ = ShowCursor(if (locked) 0 else 1);
+        if (locked) self.centrePointer();
+    }
+
     /// Cursor movement in screen pixels since the previous call.
     ///
     /// Zero on the first call, since there is no previous position, and zero if
     /// the cursor position is unavailable.
+    ///
+    /// While the pointer is locked the movement is measured from the centre of
+    /// the client area and the cursor is put back there, so a caller sees the
+    /// full motion however far the physical mouse travelled.
     fn mouseDelta(self: *Window) platform.Delta {
         var p: POINT = .{};
         if (GetCursorPos(&p) == 0) return .{};
+
+        if (self.pointer_locked) {
+            const origin = self.clientCentre() orelse return .{};
+            defer self.centrePointer();
+            if (!self.have_cursor) {
+                self.have_cursor = true;
+                return .{};
+            }
+            return .{
+                .dx = @floatFromInt(p.x - origin.x),
+                .dy = @floatFromInt(p.y - origin.y),
+            };
+        }
+
         defer {
             self.last_cursor = p;
             self.have_cursor = true;
@@ -428,6 +470,24 @@ pub const Window = struct {
             .dx = @floatFromInt(p.x - self.last_cursor.x),
             .dy = @floatFromInt(p.y - self.last_cursor.y),
         };
+    }
+
+    /// Centre of the client area in screen coordinates, or null while the
+    /// window has no client area to centre in.
+    fn clientCentre(self: *const Window) ?POINT {
+        var rect: RECT = .{};
+        if (GetClientRect(self.hwnd, &rect) == 0) return null;
+        var p: POINT = .{
+            .x = @divTrunc(rect.right - rect.left, 2),
+            .y = @divTrunc(rect.bottom - rect.top, 2),
+        };
+        if (ClientToScreen(self.hwnd, &p) == 0) return null;
+        return p;
+    }
+
+    fn centrePointer(self: *Window) void {
+        const p = self.clientCentre() orelse return;
+        _ = SetCursorPos(p.x, p.y);
     }
 
     /// Cursor position scaled into a `pointer_w` by `pointer_h` space, or null
@@ -464,6 +524,7 @@ test "the window satisfies the platform seam without a display to open one on" {
     _ = &Window.close;
     _ = &Window.pollEvents;
     _ = &Window.poll;
+    _ = &Window.setPointerLock;
     _ = &Window.surfaceSize;
     _ = &Window.setTitle;
     _ = &Window.handle;

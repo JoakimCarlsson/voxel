@@ -209,9 +209,10 @@ pub fn bodyId(self: *const Scene, index: usize) Body.Id {
 }
 
 /// Whether `body` is packed for the shader at all. A `.sensor` body is not:
-/// its voxels never reach the device.
+/// its voxels never reach the device. Nor is one marked `Body.hidden`, which
+/// is how a first-person character keeps its own voxels out of its own eye.
 fn visible(body: *const Body) bool {
-    return body.kind != .sensor;
+    return body.kind != .sensor and !body.hidden;
 }
 
 /// Rebuild the scene from `world`.
@@ -543,6 +544,23 @@ test "an empty body is skipped rather than packed with no bounds" {
 
     var scene = try Scene.init(testing.allocator);
     defer scene.deinit();
+    _ = try scene.update(&w);
+    try testing.expectEqual(@as(usize, 0), scene.bodies.items.len);
+}
+
+test "a hidden body is not packed for the shader" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    try addSlab(&w);
+
+    var scene = try Scene.init(testing.allocator);
+    defer scene.deinit();
+    _ = try scene.update(&w);
+    try testing.expectEqual(@as(usize, 1), scene.bodies.items.len);
+
+    var it = w.physics.bodies.iterator();
+    while (it.next()) |e| e.ptr.hidden = true;
+
     _ = try scene.update(&w);
     try testing.expectEqual(@as(usize, 0), scene.bodies.items.len);
 }

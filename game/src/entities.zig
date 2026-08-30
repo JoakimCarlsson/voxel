@@ -18,8 +18,8 @@ const Projectile = @import("Projectile.zig");
 
 /// Everything the game can put in the scene that is not a body.
 pub const Kind = union(enum) {
-    /// The one entity that reads the keyboard. Owns no body: the camera is the
-    /// player.
+    /// The one entity that reads the keyboard. Owns the kinematic body of its
+    /// character, and the camera is written from that body's eye.
     player: Player,
     /// A grenade in flight. Owns no body; its position is the entity's.
     projectile: Projectile,
@@ -43,7 +43,7 @@ pub const Id = Store.Id;
 pub fn update(store: *Store, world: *v.World, dt: f32) void {
     var it = store.iterator();
     while (it.next()) |e| switch (e.ptr.payload) {
-        .player => |*p| p.update(store, dt),
+        .player => |*p| p.update(store, world, dt),
         .projectile => |*p| if (p.step(&e.ptr.pos, world, dt)) store.destroy(e.id),
     };
 }

@@ -27,7 +27,6 @@ pub const Key = enum {
     lmb,
     rmb,
     a,
-    c,
     d,
     f,
     g,

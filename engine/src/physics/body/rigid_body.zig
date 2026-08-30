@@ -99,6 +99,14 @@ kind: Kind,
 /// game's. See `physics/world/`.
 layer: u32 = 1,
 
+/// Whether the raymarcher packs this body's voxels into the scene.
+///
+/// A hidden body still collides, is still found by every query and is still
+/// drawn by the debug overlay; only `renderer/render_world.zig` skips it. Set
+/// it on a first-person character proxy, whose eye sits inside its own voxels
+/// and would otherwise see nothing but the material it is made of.
+hidden: bool = false,
+
 /// World position of the centre of mass, in metres.
 pos: Vec3 = .zero,
 rot: Quat = .identity,
