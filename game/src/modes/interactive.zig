@@ -101,12 +101,13 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
     defer store.deinit(gpa);
 
     var demo: Demo = .{ .gpa = gpa, .store = &store };
-    try runtime.run(.native, Demo, &demo, gpa, io, .{
-        .title = "voxel-destruction",
-        .render_scale = opts.render_scale,
+    var cfg: runtime.Config = .{
+        .window = .{ .title = "voxel-destruction" },
         .ui_scale = opts.ui_scale,
         .vsync = opts.vsync,
-    });
+    };
+    if (opts.render_scale) |scale| cfg.render_scale = scale;
+    try runtime.run(.native, Demo, &demo, gpa, io, cfg);
 }
 
 fn log(comptime fmt: []const u8, args: anytype) void {

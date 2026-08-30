@@ -279,11 +279,13 @@ fn addTests(b: *std.Build, plain: Graph, profiled: Graph) void {
         profiled_step.dependOn(&b.addRunArtifact(tests).step);
     }
 
+    const runtime_tests = b.addTest(.{ .root_module = plain.runtime });
     const game_tests = b.addTest(.{ .root_module = plain.game });
 
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(engine_step);
     test_step.dependOn(profiled_step);
+    test_step.dependOn(&b.addRunArtifact(runtime_tests).step);
     test_step.dependOn(&b.addRunArtifact(game_tests).step);
 }
 
