@@ -252,7 +252,7 @@ const Fixture = struct {
         try self.list.append(gpa, .{
             .a = a,
             .b = b,
-            .id = .{ .a = a, .b = b, .face = 3, .cell = IVec3.zero },
+            .id = .{ .a = a, .b = b, .face = 3, .voxel = IVec3.zero },
             .point = Vec3.zero,
             .normal = Vec3.init(0, 1, 0),
             .anchor_a = Vec3.zero,

@@ -330,25 +330,42 @@ Anything that moves a body without the solver having moved it must call
 `pos`, because removing voxels moves the centre of mass without moving any
 material.
 
-### What still does not settle
+### What still does not settle, and what it is not
 
-A dense heap of several hundred bodies is not a sleeping problem and the
-thresholds above will not fix it. Measured on 512 loose cubes dropped into one
-pile: `max_penetration` holds at 0.05 to 0.16 m -- half a voxel to one and a half
--- and `warm_start_hit_rate` sits at 0.29 for thousands of frames. The contact
-set is flickering, so the solve throws its accumulated impulses away every frame,
-never resolves the penetration, and the positional bias keeps pushing bodies
-apart. That push *is* the creep, and it is why such a heap drains over twenty
-seconds instead of two.
+A dense heap of several hundred bodies takes tens of seconds to go quiet, and no
+threshold in this section fixes it. Measured on 512 loose cubes dropped into one
+pile, it drains from 512 awake to 74 over 1500 frames while `max_penetration`
+holds around 0.05 m.
 
-The fix is contact identity stability rather than anything in this section.
-`Contact.PointId` keys on the voxel *cell of the reference body* the contact
-falls in, which moves as the pair shifts; keying on the probing body's own
-surface voxel would not move at all. An experiment doing exactly that
-immediately broke `pipeline`'s "one worker and sixteen reduce to the same
-manifolds", because identity is also what `select` orders points by inside
-`config.manifold_depth_tolerance` -- see AGENTS.md invariant 20. It is a real
-lead and a real change, not a tweak.
+**`warm_start_hit_rate` is not the culprit, although it looks like one.** It
+reads 0.29 on that heap, and a first diagnosis took that for a flickering contact
+set. It is not. Counting the points the cache actually stores each frame gives
+almost exactly the same figure -- 0.290 captured against 0.293 warm started, and
+so on every frame -- so the cache finds *everything* it kept. The gap is that
+only about a third of contacts end a frame carrying any impulse at all: the rest
+are speculative, generated inside `probe.speculative_margin` without ever
+touching, and they have nothing to warm start from. Of the contacts that do carry
+load, roughly 85% are warm started. **Read `warm_start_hit_rate` against the
+share of contacts that are speculative, not on its own.**
+
+What is left is plain convergence. Two experiments, both measured and neither
+shipped:
+
+- *Damping slow bodies.* Removing a fifth of the leftover velocity each frame
+  from anything below 0.2 m/s takes the heap from 74 awake to 19. It also freezes
+  a voxel on its corner instead of letting it finish tipping onto its face, and
+  changes what a bouncy material does -- `solver`'s "a voxel dropped corner-down
+  settles on a face" and "a bouncy material rebounds harder than a dead one" both
+  fail. Backed off to thresholds those two tolerate, it takes the heap to 88
+  awake, which is no better than leaving it alone.
+- *More substeps.* `config.substeps` at 16 takes the heap from 74 awake to 5, and
+  raises the warm-start rate to 0.41. It also breaks the same two tests, because
+  `contact_hertz`, `restitution_threshold` and `angular_friction_radius` were all
+  tuned at 8, and it doubles the cost of the solve.
+
+So the lever is solver convergence and it is a tuning project across coupled
+constants, not a bug with a fix. Worth knowing before reaching for the sleep
+thresholds again: they are not what is holding a big heap awake.
 
 Normal constraints are compliant rather than rigid, because a rigid constraint
 is unstable at the mass ratios this engine produces. The coefficients are derived

@@ -301,6 +301,24 @@ wrong. None of them is recoverable by inspecting the code.
     `scenes`' "every leaf is close enough to wood" test pins the pair together;
     changing either span or canopy without the other is what it catches.
 
+31. **`Contact.PointId` names the surface voxel that produced the contact, and
+    the struct must stay free of padding.** The voxel is a coordinate in the
+    probing body's own lattice, so it does not move while the bodies do; keying
+    on the *other* body's cell, as this once did, gives an identity that shifts
+    whenever the pair slides. It is `extern` with a `u32` face for the padding
+    reason: `pipeline`'s "one worker and sixteen reduce to the same manifolds"
+    compares these by their bytes, and with three undefined padding bytes it
+    reported differences that did not exist -- which is what made that test flaky
+    in Debug on a clean tree. Adding a field narrower than its alignment brings
+    the flake back.
+
+32. **`warm_start_hit_rate` is diluted by speculative contacts.** Two thirds of
+    the contacts on a heap are generated inside `probe.speculative_margin`
+    without ever touching, so they end the frame with no impulse, are not
+    captured, and cannot be warm started. A reading of 0.29 there is about 85% of
+    the *load-bearing* contacts, not a broken cache. Diagnosing it as contact
+    churn once cost a wrong commit message; see `docs/physics.md`.
+
 ## Finding your way around
 
 `engine/engine.zig` is the facade and the index of the whole engine;

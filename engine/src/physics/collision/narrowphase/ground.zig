@@ -42,7 +42,7 @@ pub fn groundContacts(
         try Contact.push(out, gpa, stats, limit, .{
             .a = id,
             .b = Contact.ground,
-            .id = Contact.identity(id, Contact.ground, null, Contact.ground_face, p),
+            .id = Contact.identity(id, Contact.ground, Contact.ground_face, v),
             .point = p,
             .normal = Vec3.init(0, 1, 0),
             .anchor_a = a.rot.rotateInv(p.sub(a.pos)),

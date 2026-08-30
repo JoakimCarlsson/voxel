@@ -104,7 +104,7 @@ const Fixture = struct {
         try self.list.append(testing.allocator, .{
             .a = self.id,
             .b = Contact.ground,
-            .id = .{ .a = self.id, .b = Contact.ground, .face = Contact.ground_face, .cell = IVec3.zero },
+            .id = .{ .a = self.id, .b = Contact.ground, .face = Contact.ground_face, .voxel = IVec3.zero },
             .point = Vec3.zero,
             .normal = Vec3.init(0, 1, 0),
             .anchor_a = Vec3.zero,

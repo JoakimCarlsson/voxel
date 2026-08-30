@@ -148,7 +148,7 @@ fn pairContacts(
         try Contact.push(out, gpa, stats, limit, .{
             .a = a_id,
             .b = entry.id,
-            .id = Contact.identity(a_id, entry.id, b, hit.face, p),
+            .id = Contact.identity(a_id, entry.id, hit.face, v),
             .point = p,
             .normal = hit.normal,
             .anchor_a = a.rot.rotateInv(p.sub(a.pos)),

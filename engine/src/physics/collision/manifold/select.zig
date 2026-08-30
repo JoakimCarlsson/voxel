@@ -73,12 +73,12 @@ fn spread(a: Vec3, b: Vec3, c: Vec3) f32 {
     return b.sub(a).cross(c.sub(a)).lenSq();
 }
 
-/// Total order on identities: face, then cell, lexicographically.
+/// Total order on identities: face, then the producing voxel, lexicographically.
 fn idLess(a: PointId, b: PointId) bool {
     if (a.face != b.face) return a.face < b.face;
-    if (a.cell.x != b.cell.x) return a.cell.x < b.cell.x;
-    if (a.cell.y != b.cell.y) return a.cell.y < b.cell.y;
-    return a.cell.z < b.cell.z;
+    if (a.voxel.x != b.voxel.x) return a.voxel.x < b.voxel.x;
+    if (a.voxel.y != b.voxel.y) return a.voxel.y < b.voxel.y;
+    return a.voxel.z < b.voxel.z;
 }
 
 /// Which `config.manifold_depth_tolerance` band a separation falls in.
@@ -196,7 +196,7 @@ const Patch = struct {
                 .a = Contact.handle(1),
                 .b = Contact.handle(2),
                 .face = Contact.ground_face,
-                .cell = IVec3.init(@intCast(i % 3), 0, @intCast(i / 3)),
+                .voxel = IVec3.init(@intCast(i % 3), 0, @intCast(i / 3)),
             };
             p.group[i] = @intCast(i);
         }

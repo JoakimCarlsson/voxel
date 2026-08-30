@@ -86,42 +86,39 @@ pub const ground_face: usize = 3;
 
 /// Geometric identity of one contact point, stable from one frame to the next.
 ///
-/// Derived from the pair of bodies, the face of the *reference* body the
-/// contact rests on, and the voxel cell of the reference lattice the contact
-/// point falls in. The reference body is `b`, or the world lattice when `b` is
-/// `ground`.
+/// The pair of bodies, the face of the other body the contact rests on, and
+/// **the surface voxel of `a` that produced it**. That voxel is a coordinate in
+/// `a`'s own lattice, so it does not move while the bodies do: a contact keeps
+/// its identity for as long as the same voxel touches the same face, however far
+/// the pair slides or turns.
+///
+/// This used to key on the voxel cell of the *other* body that the contact point
+/// fell in, which moves whenever the pair shifts. On a heap of small bodies that
+/// churned 73% of identities every frame, so the warm-start cache missed, the
+/// solve threw its accumulated impulses away every frame, and the penetration it
+/// never worked out kept pushing the heap around. See `docs/physics.md`.
 ///
 /// Nothing in it comes from a position in a list, so a point keeps its identity
 /// across a reordered contact list, a body waking, and the destruction of a
-/// voxel elsewhere on either surface. A contact point is a surface voxel
-/// centre, so the pair may slide up to half a voxel before the cell changes
-/// while the two lattices are aligned.
+/// voxel elsewhere on either surface.
 ///
-/// Two points of one manifold falling in the same cell share an identity;
-/// `Cache.capture` keeps the first and both warm start from that one impulse.
-pub const PointId = struct {
+/// `extern` with a `u32` face, so the struct has no padding. Several tests
+/// compare these by their bytes, and undefined padding makes that comparison
+/// report differences that are not there.
+pub const PointId = extern struct {
     a: Body.Id,
     b: Body.Id,
-    /// Index into `Body.neighbours` of the reference body's face this contact
-    /// rests on. 3, the +Y face, for a ground contact.
-    face: u8,
-    /// Voxel coordinate of the reference lattice holding the contact point.
-    cell: IVec3,
+    /// Index into `Body.neighbours` of the other body's face this contact rests
+    /// on. 3, the +Y face, for a ground contact.
+    face: u32,
+    /// The surface voxel of `a` that produced this contact, in `a`'s lattice.
+    voxel: IVec3,
 };
 
-/// The identity of a contact at world point `point` against face `face` of `b`.
-///
-///   other: the body `b` resolves to, or null for the ground plane
-pub fn identity(a: Body.Id, b: Body.Id, other: ?*const Body, face: usize, point: Vec3) PointId {
-    return .{
-        .a = a,
-        .b = b,
-        .face = @intCast(face),
-        .cell = if (other) |o|
-            o.worldToVoxel(point)
-        else
-            point.scale(1.0 / config.voxel_size).floorToI(),
-    };
+/// The identity of the contact that voxel `voxel` of `a` makes against face
+/// `face` of `b`.
+pub fn identity(a: Body.Id, b: Body.Id, face: usize, voxel: IVec3) PointId {
+    return .{ .a = a, .b = b, .face = @intCast(face), .voxel = voxel };
 }
 
 /// The frame's contacts, stored struct-of-arrays.
@@ -160,11 +157,11 @@ const testing = std.testing;
 
 /// A contact carrying only what reduction and the solver read, for a test that
 /// needs a contact list rather than a pair of bodies.
-pub fn synthetic(a: Body.Id, b: Body.Id, cell: IVec3, point: Vec3, normal: Vec3, separation: f32) Contact {
+pub fn synthetic(a: Body.Id, b: Body.Id, voxel: IVec3, point: Vec3, normal: Vec3, separation: f32) Contact {
     return .{
         .a = a,
         .b = b,
-        .id = .{ .a = a, .b = b, .face = ground_face, .cell = cell },
+        .id = .{ .a = a, .b = b, .face = ground_face, .voxel = voxel },
         .point = point,
         .normal = normal,
         .anchor_a = .zero,
@@ -181,13 +178,24 @@ pub fn handle(i: u24) Body.Id {
     return .{ .index = i, .gen = 0 };
 }
 
-test "a ground contact identity falls in the world lattice, not a body's" {
+test "an identity names the voxel that made the contact, not where it landed" {
     const a = handle(1);
-    const at = Vec3.init(0.3, -0.1, 0.7);
-    const id = identity(a, ground, null, ground_face, at);
+    const v = IVec3.init(3, -1, 7);
+    const id = identity(a, ground, ground_face, v);
     try testing.expect(id.b.isNone());
-    try testing.expectEqual(@as(u8, ground_face), id.face);
-    try testing.expectEqual(at.scale(1.0 / config.voxel_size).floorToI(), id.cell);
+    try testing.expectEqual(@as(u32, ground_face), id.face);
+    try testing.expectEqual(v, id.voxel);
+}
+
+test "an identity has no padding, so comparing two by their bytes is meaningful" {
+    var x: PointId = undefined;
+    var y: PointId = undefined;
+    @memset(std.mem.asBytes(&x), 0xaa);
+    @memset(std.mem.asBytes(&y), 0x55);
+    const made = identity(handle(2), handle(3), 4, IVec3.init(-5, 6, -7));
+    x = made;
+    y = made;
+    try testing.expectEqualSlices(u8, std.mem.asBytes(&x), std.mem.asBytes(&y));
 }
 
 test "a full list drops rather than failing, and counts what it dropped" {

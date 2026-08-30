@@ -21,10 +21,10 @@ const Cache = @This();
 const Key = struct {
     a: u32,
     b: u32,
-    face: u8,
-    cx: i32,
-    cy: i32,
-    cz: i32,
+    face: u32,
+    vx: i32,
+    vy: i32,
+    vz: i32,
 };
 
 const Impulses = struct {
@@ -44,9 +44,9 @@ fn key(id: Contact.PointId) Key {
         .a = @bitCast(id.a),
         .b = @bitCast(id.b),
         .face = id.face,
-        .cx = id.cell.x,
-        .cy = id.cell.y,
-        .cz = id.cell.z,
+        .vx = id.voxel.x,
+        .vy = id.voxel.y,
+        .vz = id.voxel.z,
     };
 }
 
@@ -114,7 +114,7 @@ test "a captured point is found again by its identity" {
         .a = Contact.handle(1),
         .b = Contact.handle(2),
         .face = Contact.ground_face,
-        .cell = IVec3.init(9, 9, 9),
+        .voxel = IVec3.init(9, 9, 9),
     }) == null);
 }
 
