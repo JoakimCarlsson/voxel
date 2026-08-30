@@ -382,29 +382,89 @@ fn trunk(gpa: std.mem.Allocator, body: *v.Body) !void {
     );
 }
 
-/// Four limbs from the trunk head, one towards each corner of the canopy.
+/// Draw a face-connected run of wood from `from` to `to`.
 ///
-/// Each step spans the whole box from the last voxel to this one, so the limb is
-/// face-connected the whole way out. Corner contact does not hold a component
-/// together.
-fn branches(gpa: std.mem.Allocator, body: *v.Body) !void {
-    for ([_][2]i32{ .{ 1, 1 }, .{ 1, -1 }, .{ -1, 1 }, .{ -1, -1 } }) |dir| {
-        var step: i32 = 1;
-        while (step <= 8) : (step += 1) {
-            const lo = IVec3.init(
-                trunk_x + dir[0] * (step - 1),
-                wall + trunk_h - 5 + step,
-                trunk_z + dir[1] * (step - 1),
-            );
-            const hi = IVec3.init(trunk_x + dir[0] * step, lo.y + 1, trunk_z + dir[1] * step);
-            _ = try body.fillBox(
-                gpa,
-                IVec3.init(@min(lo.x, hi.x), lo.y, @min(lo.z, hi.z)),
-                IVec3.init(@max(lo.x, hi.x), hi.y, @max(lo.z, hi.z)),
-                v.material.wood,
-            );
-        }
+/// Each step spans the whole box from the previous voxel to this one, so the run
+/// is face-connected the whole way: corner contact holds no component together.
+///
+/// Errors: `error.OutOfMemory`.
+fn limb(gpa: std.mem.Allocator, body: *v.Body, from: IVec3, to: IVec3) !void {
+    const span = IVec3.init(to.x - from.x, to.y - from.y, to.z - from.z);
+    const steps: i32 = @intCast(@max(@max(@abs(span.x), @abs(span.y)), @abs(span.z)));
+    if (steps == 0) {
+        _ = try body.fillBox(gpa, from, from, v.material.wood);
+        return;
     }
+
+    var prev = from;
+    var i: i32 = 1;
+    while (i <= steps) : (i += 1) {
+        const p = IVec3.init(
+            from.x + @divFloor(span.x * i, steps),
+            from.y + @divFloor(span.y * i, steps),
+            from.z + @divFloor(span.z * i, steps),
+        );
+        _ = try body.fillBox(
+            gpa,
+            IVec3.init(@min(prev.x, p.x), @min(prev.y, p.y), @min(prev.z, p.z)),
+            IVec3.init(@max(prev.x, p.x), @max(prev.y, p.y), @max(prev.z, p.z)),
+            v.material.wood,
+        );
+        prev = p;
+    }
+}
+
+/// Where the trunk stops and the crown begins, in voxels.
+const crown_base = wall + trunk_h - 5;
+
+/// The branch skeleton, as runs from one voxel to another in the canopy.
+///
+/// Two tiers off the trunk head plus a leader up the middle, laid out so no leaf
+/// of `canopy` is further from wood than `leaves`' `cohesion.span`. That is not
+/// decoration: the cohesion pass sheds foliage that reaches further than its
+/// material can carry itself, so a canopy without twigs through it drops its
+/// outer fifth on the first relabel. `test "every leaf is close enough to wood
+/// to hold"` is what keeps the two in step.
+const skeleton = blk: {
+    const head = IVec3.init(trunk_x, crown_base, trunk_z);
+    var runs: [29][2]IVec3 = undefined;
+    var n = 0;
+
+    const leader = IVec3.init(trunk_x + 2, crown_base + 19, trunk_z + 4);
+    runs[n] = .{ head, leader };
+    n += 1;
+
+    for ([_][2]i32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } }) |dir| {
+        const fork = IVec3.init(leader.x, crown_base + 13, leader.z);
+        runs[n] = .{ fork, IVec3.init(fork.x + dir[0] * 11, fork.y + 1, fork.z + dir[1] * 11) };
+        n += 1;
+    }
+
+    for ([_][2]i32{ .{ 1, 1 }, .{ 1, -1 }, .{ -1, 1 }, .{ -1, -1 } }) |dir| {
+        const fork = IVec3.init(leader.x, crown_base + 14, leader.z);
+        runs[n] = .{ fork, IVec3.init(fork.x + dir[0] * 9, fork.y + 3, fork.z + dir[1] * 9) };
+        n += 1;
+        runs[n] = .{ leader, IVec3.init(leader.x + dir[0] * 5, leader.y + 2, leader.z + dir[1] * 5) };
+        n += 1;
+    }
+
+    for ([_][2]i32{ .{ 1, 1 }, .{ 1, -1 }, .{ -1, 1 }, .{ -1, -1 } }) |dir| {
+        const tip = IVec3.init(trunk_x + dir[0] * 8, crown_base + 8, trunk_z + dir[1] * 8);
+        runs[n] = .{ head, tip };
+        n += 1;
+        runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 6, tip.y + 6, tip.z + dir[1] * 4) };
+        n += 1;
+        runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 4, tip.y - 5, tip.z + dir[1] * 6) };
+        n += 1;
+        runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 2, tip.y + 11, tip.z + dir[1] * 2) };
+        n += 1;
+    }
+    break :blk runs[0..n].*;
+};
+
+/// The branch skeleton, drawn as wood.
+fn branches(gpa: std.mem.Allocator, body: *v.Body) !void {
+    for (skeleton) |run| try limb(gpa, body, run[0], run[1]);
 }
 
 /// Every leaf voxel of the canopy.
@@ -817,4 +877,21 @@ test "the toppled tower comes down on the house and breaks both of them" {
     try testing.expect(fragments > 0);
     try testing.expect(w.get(house).?.grid.solid < house_before);
     try testing.expect(w.get(standing).?.grid.solid < tower_before);
+}
+
+test "every leaf is close enough to wood for the canopy to hold itself" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+    const id = try tree(&w);
+    const body = w.get(id).?;
+
+    var shed: std.ArrayList(IVec3) = .empty;
+    defer shed.deinit(w.gpa);
+    try v.destruction.cohesion.unsupported(w.gpa, &body.grid, body.anchor_below, &shed);
+
+    try testing.expectEqual(@as(usize, 0), shed.items.len);
+
+    const stats = try w.step();
+    try testing.expectEqual(@as(u32, 0), stats.shed_voxels);
+    try testing.expectEqual(@as(u32, 0), stats.splits);
 }

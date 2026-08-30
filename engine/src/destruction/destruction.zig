@@ -7,6 +7,7 @@
 //!
 //!   damage        world-space voxel removal on a body
 //!   connectivity  6-connected component labelling over a region
+//!   cohesion      how far each material holds itself from its support
 //!   fracture      what a relabelled body splits into
 //!   impact        breaking material where this frame's contacts exceeded it
 //!   debris        support, merge and settle, in that order
@@ -15,6 +16,7 @@
 //! Thread safety: none.
 pub const damage = @import("damage.zig");
 pub const connectivity = @import("connectivity.zig");
+pub const cohesion = @import("cohesion.zig");
 pub const fracture = @import("fracture.zig");
 pub const impact = @import("impact.zig");
 pub const debris = @import("debris.zig");
@@ -28,6 +30,7 @@ pub const Scratch = @import("scratch.zig");
 test "every destruction module is referenced, so its tests are in the test binary" {
     _ = damage;
     _ = connectivity;
+    _ = cohesion;
     _ = fracture;
     _ = impact;
     _ = debris;

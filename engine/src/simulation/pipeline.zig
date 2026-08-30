@@ -111,7 +111,7 @@ fn collapseDirty(world: *World, stats: *Stats) !void {
         if (e.ptr.kind == .kinematic or e.ptr.kind == .sensor) continue;
         if (e.ptr.dirty) try world.scratch.dirty.append(world.physics.gpa, e.id);
     }
-    for (world.scratch.dirty.items) |id| try collapse_mod.collapse(&world.physics, id, stats);
+    for (world.scratch.dirty.items) |id| try collapse_mod.collapse(&world.physics, id, &world.scratch, stats);
 }
 
 /// Rebuild the derived data of every dirty body: mass properties, the surface
@@ -183,6 +183,7 @@ fn record(stats: Stats) void {
     profile.count(.splits, stats.splits);
     profile.count(.fragments, stats.fragments_created);
     profile.count(.dust_voxels, stats.dust_voxels);
+    profile.count(.shed_voxels, stats.shed_voxels);
     profile.count(.impact_sites, stats.impact_sites);
     profile.count(.impact_voxels, stats.impact_voxels);
     profile.count(.impacts_dropped, stats.impacts_dropped);

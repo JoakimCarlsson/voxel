@@ -34,11 +34,19 @@
 //! Because collapse creates and destroys bodies mid-frame, a `*Body` taken
 //! before a step may dangle after it; see AGENTS.md invariant 1.
 //!
+//! # Cohesion
+//!
+//! Before the relabel, `cohesion` decides what the body's materials can still
+//! hold up at this distance from their support, and whatever they cannot comes
+//! away as rubble. That is what makes foliage tear off a cut branch where stone
+//! of the same reach holds; see `destruction/cohesion.zig`.
+//!
 //! Errors: `error.OutOfMemory`. Complexity: O(solid voxels of the body).
 //!
 //! Thread safety: runs on the thread that owns the frame.
 const std = @import("std");
 const config = @import("core").constants;
+const cohesion = @import("cohesion.zig");
 const connectivity = @import("connectivity.zig");
 const material = @import("voxel").material;
 const profile = @import("core").profile;
@@ -50,9 +58,11 @@ const World = @import("physics").World;
 const Scratch = @import("scratch.zig");
 
 /// Relabel one body's components and split off those that are unsupported.
-pub fn collapse(world: *World, id: Body.Id, stats: *Stats) !void {
+pub fn collapse(world: *World, id: Body.Id, scratch: *Scratch, stats: *Stats) !void {
     const zone = profile.begin(.collapse);
     defer zone.end();
+
+    try shed(world, id, scratch, stats);
 
     const body = world.bodies.get(id) orelse return;
 
@@ -110,6 +120,37 @@ pub fn collapse(world: *World, id: Body.Id, stats: *Stats) !void {
         kept.kind = .dynamic;
         kept.wake();
     }
+}
+
+/// Break off whatever `id`'s materials cannot hold where it is.
+///
+/// The shed voxels leave as one rubble body, marked dirty, so the relabel that
+/// follows in this same call sees the hole and the next frame's collapse splits
+/// the rubble into its own components. Too little to be a body, or no budget for
+/// one, and they are dust instead.
+///
+/// A body with no anchored voxel sheds nothing; see `cohesion`.
+///
+/// Errors: `error.OutOfMemory`.
+fn shed(world: *World, id: Body.Id, scratch: *Scratch, stats: *Stats) !void {
+    const body = world.bodies.get(id) orelse return;
+    try cohesion.unsupported(world.gpa, &body.grid, body.anchor_below, &scratch.shed);
+    const loose = scratch.shed.items;
+    if (loose.len == 0) return;
+
+    stats.shed_voxels += @intCast(loose.len);
+
+    const too_small = loose.len < dustThreshold(&body.grid, loose);
+    if (too_small or world.dynamicCount() >= config.budget.fragments) {
+        for (loose) |v| _ = body.grid.clear(v);
+        body.dirty = true;
+        stats.dust_voxels += @intCast(loose.len);
+        return;
+    }
+
+    const rubble_id = try detach(world, id, loose);
+    world.bodies.get(rubble_id).?.dirty = true;
+    stats.fragments_created += 1;
 }
 
 /// Move `voxels` out of body `id` into a new dynamic body of their own.

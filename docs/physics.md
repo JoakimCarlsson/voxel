@@ -379,10 +379,22 @@ Three things make one decision:
   for concrete, 4.7 kN for brick, 1.5 kN for glass, 0.6 kN for wood and 47 N for
   sand.
 
-A force past capacity breaks a sphere of material off the surface, of a radius
-rising with the overshoot and clamped at `config.impact_radius_max`. Both sides
-are tested against their own material, so one collision shatters the glass and
-leaves the steel behind it standing.
+A force past capacity breaks material off the surface. The blow does not remove a
+sphere: it spreads over the lattice as
+
+    stress(r) = force / (1 + (r / config.impact_stress_radius)^2)
+
+-- the full force on the voxel it landed on, half of it one
+`impact_stress_radius` away -- and **every voxel it reaches is failed against the
+capacity of its own material**. `reach`, derived from the struck voxel's
+capacity and clamped at `config.impact_radius_max`, only bounds how far the blow
+can break anything at all; what it takes away is decided voxel by voxel.
+
+So a crater is a sphere only where the material is uniform. A steel lintel stands
+in the middle of a hole blown through the glass around it, and the same blow digs
+further into plaster than into stone. Both sides of the contact are resolved this
+way, so one collision can shatter the glass and leave the steel behind it
+standing.
 
 ### Rubble
 

@@ -281,6 +281,24 @@ wrong. None of them is recoverable by inspecting the code.
     exempt, because it shifts the anchor by the same amount it shifts `pos`:
     removing voxels moves the centre of mass without moving any material.
 
+29. **The cohesion pass runs before the relabel, and only sheds what it can
+    reach from the core.** `destruction/cohesion.zig` decides what a body's
+    materials can still carry; two things about it are easy to get wrong and
+    silently destroy a scene. The core must include anchored voxels *and* the
+    structural material reachable from them, or a limited material at the anchor
+    -- a lawn -- caps everything standing on it, which sheds the roof of a house
+    built on grass. And a voxel the walk cannot reach must be left alone, not
+    shed: a severed crown is unreachable by definition, and shedding it would
+    dissolve every fragment the moment it came loose. The relabel that follows in
+    the same call is what drops the unreachable part as one body.
+
+30. **A material's `cohesion.span` must stay above the scale of the geometry
+    built from it.** Below it, that geometry falls apart on the first relabel
+    rather than when something hits it. This is why the demo tree carries a twig
+    skeleton: 20% of a bare canopy sits further from wood than `leaves` reaches.
+    `scenes`' "every leaf is close enough to wood" test pins the pair together;
+    changing either span or canopy without the other is what it catches.
+
 ## Finding your way around
 
 `engine/engine.zig` is the facade and the index of the whole engine;

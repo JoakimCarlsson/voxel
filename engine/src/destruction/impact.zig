@@ -18,8 +18,11 @@
 //!     back to zero at a contact the frame ends separating
 //!   - `capacity` is the voxel's `material.physical.strength` -- a load in units
 //!     of the weight of one voxel of the same material -- converted to newtons
-//!   - a force above capacity breaks a sphere of material off the surface, of a
-//!     radius that grows with the overshoot up to `config.impact_radius_max`
+//!   - the blow then spreads over the lattice as
+//!     `force / (1 + (r/config.impact_stress_radius)^2)`, and every voxel it
+//!     reaches is failed against the capacity of its own material, so a crater
+//!     is only a sphere where the material is uniform and a strong voxel stands
+//!     in the middle of a hole blown through a weak one
 //!
 //! # Rubble
 //!
@@ -150,8 +153,8 @@ fn damageSide(
     const body = world.bodies.get(id) orelse return;
     if (body.kind == .kinematic or body.kind == .sensor) return;
 
-    const centre = body.worldToLocal(at);
-    const cap = capacity(body.grid.at(centre.scale(1.0 / config.voxel_size).floorToI()));
+    const hit = body.worldToVoxel(at);
+    const cap = capacity(body.grid.at(hit));
     if (cap <= 0 or blow.force <= cap) return;
 
     if (stats.impact_sites >= config.budget.impacts) {
@@ -159,7 +162,9 @@ fn damageSide(
         return;
     }
 
-    voxel_edit.sphereVoxels(&body.grid, centre, radius(blow.force / cap), &scratch.crater);
+    const centre = voxel_edit.voxelCenter(hit);
+    voxel_edit.sphereVoxels(&body.grid, centre, reach(blow.force, cap), &scratch.crater);
+    keepFailed(body, centre, blow.force, &scratch.crater);
     if (scratch.crater.items.len == 0) return;
 
     stats.impact_sites += 1;
@@ -223,11 +228,45 @@ fn capacity(mat: u8) f32 {
     return material.physical.strength(mat) * weight;
 }
 
-/// Radius of the sphere a site of `ratio` times a voxel's capacity breaks off,
-/// in metres. Clamped to `config.impact_radius_max`.
-fn radius(ratio: f32) f32 {
-    const grown = config.voxel_size * (0.5 + config.impact_radius_gain * (ratio - 1.0));
-    return @min(grown, config.impact_radius_max);
+/// Stress the blow still exerts `r` metres from where it landed, in newtons.
+///
+/// A contact's force acts on the voxel it landed on and spreads from there, so
+/// what reaches a voxel further out is divided by the area the blow has fanned
+/// into: `force / (1 + (r/config.impact_stress_radius)^2)`, which is `force` at
+/// the point of impact and half of it one `impact_stress_radius` away.
+fn stressAt(force: f32, r: f32) f32 {
+    const t = r / config.impact_stress_radius;
+    return force / (1.0 + t * t);
+}
+
+/// Distance at which `force` has spread thin enough for a voxel of capacity
+/// `cap` to survive, in metres.
+///
+/// The blow can break nothing past this, so it bounds the lattice the phase has
+/// to look at. Derived from the capacity of the voxel actually struck, and at
+/// least half a voxel so the struck voxel is always in range; clamped to
+/// `config.impact_radius_max`, which is what bounds the cost of a site.
+fn reach(force: f32, cap: f32) f32 {
+    const r = config.impact_stress_radius * @sqrt(@max(force / cap - 1.0, 0));
+    return @min(@max(r, config.voxel_size * 0.5), config.impact_radius_max);
+}
+
+/// Drop from `crater` every voxel that survives the blow.
+///
+/// `reach` bounds how far the blow can break anything at all, but what it takes
+/// away is decided voxel by voxel: each is failed against the capacity of *its
+/// own* material at the stress that reaches it. A steel lintel therefore stands
+/// in the middle of a hole blown through the glass around it, and a crater is
+/// only a sphere where the material is uniform.
+fn keepFailed(body: *const Body, centre: Vec3, force: f32, crater: *std.ArrayList(math.IVec3)) void {
+    var kept: usize = 0;
+    for (crater.items) |v| {
+        const r = voxel_edit.voxelCenter(v).sub(centre).len();
+        if (stressAt(force, r) <= capacity(body.grid.at(v))) continue;
+        crater.items[kept] = v;
+        kept += 1;
+    }
+    crater.shrinkRetainingCapacity(kept);
 }
 
 // -- tests -------------------------------------------------------------------
@@ -518,4 +557,58 @@ test "rubble past the budget is deleted rather than created" {
     try testing.expectEqual(config.budget.impact_debris, stats.debris_created);
     try testing.expect(stats.debris_dropped > 0);
     try testing.expect(stats.dust_voxels > 0);
+}
+
+test "a steel lintel stands in the hole blown through the glass around it" {
+    const gpa = testing.allocator;
+    var w = try World.init(gpa);
+    defer w.deinit();
+    var scratch = try Scratch.init(gpa);
+    defer scratch.deinit(gpa);
+
+    const id = try addBox(&w, .static, 19, material.glass);
+    const body = w.bodies.get(id).?;
+    const lintel_x: i32 = 12;
+    _ = try body.fillBox(gpa, IVec3.init(lintel_x, 0, 0), IVec3.init(lintel_x, 19, 19), material.steel);
+    try body.refresh(gpa);
+
+    var stats: Stats = .{};
+    const at = w.bodies.get(id).?.voxelCenterWorld(IVec3.init(10, 19, 10));
+    try w.manifolds.points.append(gpa, solved(id, at, 6, impulseFor(material.glass, 40)));
+    try run(&w, &scratch, &stats);
+
+    const after = w.bodies.get(id).?;
+    try testing.expect(stats.impact_voxels > 0);
+    try testing.expect(!after.grid.isSolid(IVec3.init(10, 19, 10)));
+
+    var steel_left: u32 = 0;
+    var z: i32 = 0;
+    while (z < 20) : (z += 1) {
+        var y: i32 = 0;
+        while (y < 20) : (y += 1) {
+            if (after.grid.isSolid(IVec3.init(lintel_x, y, z))) steel_left += 1;
+        }
+    }
+    try testing.expectEqual(@as(u32, 400), steel_left);
+}
+
+test "the crater a blow leaves is wider in a weaker material" {
+    const gpa = testing.allocator;
+    var widths: [2]u32 = undefined;
+
+    for ([_]u8{ material.plaster, material.stone }, 0..) |mat, i| {
+        var w = try World.init(gpa);
+        defer w.deinit();
+        var scratch = try Scratch.init(gpa);
+        defer scratch.deinit(gpa);
+        const id = try addBox(&w, .static, 19, mat);
+        const at = w.bodies.get(id).?.voxelCenterWorld(IVec3.init(10, 19, 10));
+
+        var stats: Stats = .{};
+        try w.manifolds.points.append(gpa, solved(id, at, 6, impulseFor(material.stone, 6)));
+        try run(&w, &scratch, &stats);
+        widths[i] = stats.impact_voxels;
+    }
+
+    try testing.expect(widths[0] > widths[1]);
 }

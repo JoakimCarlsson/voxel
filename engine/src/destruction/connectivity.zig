@@ -81,6 +81,11 @@ pub const Labeling = struct {
 const Visited = struct {
     map: std.AutoHashMapUnmanaged(IVec3, *[Chunk.row_count]Chunk.Row) = .empty,
     gpa: std.mem.Allocator,
+    /// Chunk coordinate `cached` belongs to.
+    at: IVec3 = .zero,
+    /// Bits for `at`. A fill walks a chunk's voxels together, so caching the
+    /// last one turns six hash lookups per voxel into almost none.
+    cached: ?*[Chunk.row_count]Chunk.Row = null,
 
     fn deinit(self: *Visited) void {
         var it = self.map.valueIterator();
@@ -89,12 +94,17 @@ const Visited = struct {
     }
 
     fn rowsFor(self: *Visited, coord: IVec3) !*[Chunk.row_count]Chunk.Row {
+        if (self.cached) |rows| {
+            if (coord.x == self.at.x and coord.y == self.at.y and coord.z == self.at.z) return rows;
+        }
         const gop = try self.map.getOrPut(self.gpa, coord);
         if (!gop.found_existing) {
             const rows = try self.gpa.create([Chunk.row_count]Chunk.Row);
             rows.* = @splat(0);
             gop.value_ptr.* = rows;
         }
+        self.at = coord;
+        self.cached = gop.value_ptr.*;
         return gop.value_ptr.*;
     }
 

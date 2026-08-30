@@ -63,6 +63,9 @@ pub const Zone = enum {
     // World phases, in the order `World.step` runs them.
     collapse,
     label,
+    /// Working out what a body's materials can still hold up; see
+    /// `destruction/cohesion.zig`.
+    cohesion,
     refresh,
     mass,
     surface,
@@ -192,6 +195,12 @@ pub const Counter = enum {
     // Destruction.
     carved_voxels,
     labeled_voxels,
+    /// Voxels the cohesion pass walked. Zero on a body whose materials all have
+    /// an unlimited span, or which has no anchor.
+    cohesion_voxels,
+    /// Voxels shed because their material could not hold them that far from
+    /// support.
+    shed_voxels,
     components,
     splits,
     fragments,

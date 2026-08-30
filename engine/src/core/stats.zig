@@ -72,6 +72,10 @@ debris_created: u32 = 0,
 /// was full. Their voxels are counted in `dust_voxels`. Not an error; see
 /// AGENTS.md invariant 4.
 debris_dropped: u32 = 0,
+/// Voxels shed because their material cannot hold itself that far from
+/// support. They leave as rubble, or as dust when too small for a body; see
+/// `destruction/cohesion.zig`.
+shed_voxels: u32 = 0,
 /// Dynamic bodies the debris phase converted back to static geometry.
 bodies_settled: u32 = 0,
 /// Bodies absorbed into a sleeping neighbour and destroyed.

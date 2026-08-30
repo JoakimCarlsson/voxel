@@ -228,7 +228,7 @@ test "fragments keep their world position across the split" {
         while (it.next()) |e| {
             if (e.ptr.dirty) try dirty_ids.append(w.gpa, e.id);
         }
-        for (dirty_ids.items) |i| try collapse_mod.collapse(&w.physics, i, &stats);
+        for (dirty_ids.items) |i| try collapse_mod.collapse(&w.physics, i, &w.scratch, &stats);
     }
     try testing.expectEqual(@as(u32, 1), stats.fragments_created);
 
@@ -660,4 +660,52 @@ test "the frame that breaks material leaves it for the next frame to relabel" {
 
     _ = try w.step();
     try testing.expect(!w.get(pair.slab).?.dirty);
+}
+
+fn dropOnto(w: *World, faller: u8, ground: u8, side: i32, height: f32) !struct { slab: Body.Id, block: Body.Id } {
+    const slab = try w.addBody(.static);
+    {
+        const body = w.get(slab).?;
+        body.anchor_below = 0;
+        _ = try body.fillBox(w.gpa, IVec3.zero, IVec3.init(19, 1, 19), ground);
+        try body.refresh(w.gpa);
+    }
+    const block = try w.addBody(.dynamic);
+    {
+        const body = w.get(block).?;
+        _ = try body.fillBox(w.gpa, IVec3.zero, IVec3.init(side - 1, side - 1, side - 1), faller);
+        try body.refresh(w.gpa);
+        const half = config.voxel_size * @as(f32, @floatFromInt(side)) * 0.5;
+        body.pos = Vec3.init(config.voxel_size * 10.0, config.voxel_size * 2.0 + height + half, config.voxel_size * 10.0);
+    }
+    return .{ .slab = slab, .block = block };
+}
+
+/// Voxels each side lost after dropping a `faller` block onto a `ground` slab.
+fn dropLosses(faller: u8, ground: u8) !struct { ground_lost: u32, faller_lost: u32 } {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const two = try dropOnto(&w, faller, ground, 6, 3.5);
+    const slab_before = w.get(two.slab).?.grid.solid;
+    const block_before = w.get(two.block).?.grid.solid;
+
+    for (0..150) |_| _ = try w.step();
+
+    const slab_now = if (w.get(two.slab)) |b| b.grid.solid else 0;
+    const block_now = if (w.get(two.block)) |b| b.grid.solid else 0;
+    return .{
+        .ground_lost = @intCast(slab_before - slab_now),
+        .faller_lost = @intCast(block_before - block_now),
+    };
+}
+
+test "which side of a collision breaks is decided by the two materials, not by the impact" {
+    const onto_leaves = try dropLosses(material.stone, material.leaves);
+    try testing.expect(onto_leaves.ground_lost > onto_leaves.faller_lost);
+
+    const onto_stone = try dropLosses(material.leaves, material.stone);
+    try testing.expectEqual(@as(u32, 0), onto_stone.ground_lost);
+    try testing.expect(onto_stone.faller_lost > 0);
+
+    try testing.expect(onto_leaves.ground_lost > onto_stone.ground_lost);
 }

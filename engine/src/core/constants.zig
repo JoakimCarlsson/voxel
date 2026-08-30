@@ -53,12 +53,13 @@ pub const restitution_threshold: f32 = 0.5;
 /// grinding itself away; raising it makes only faster collisions break material.
 pub const impact_speed_min: f32 = 2.0;
 
-/// How fast an impact's carve radius grows with the force that broke the voxel,
-/// in voxels per multiple of the material's capacity.
+/// Distance from an impact at which the blow's stress has halved, in metres.
 ///
-/// Read by `destruction/impact.zig`. At zero every impact carves half a voxel
-/// whatever its force.
-pub const impact_radius_gain: f32 = 0.5;
+/// Read by `destruction/impact.zig`, which spreads a contact's force over the
+/// lattice as `force / (1 + (r/this)^2)` and fails each voxel against its own
+/// material. Larger spreads the blow further and makes wider, shallower craters;
+/// smaller concentrates it into a puncture.
+pub const impact_stress_radius: f32 = voxel_size * 1.5;
 
 /// Largest sphere one impact site may carve, in metres.
 ///

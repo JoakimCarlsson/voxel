@@ -4,7 +4,7 @@
 //! not allocate inside the frame loop. Nothing here survives a frame: each
 //! phase clears what it uses before filling it.
 //!
-//! Allocation: six lists in `init`, freed by `deinit`.
+//! Allocation: seven lists in `init`, freed by `deinit`.
 //!
 //! Thread safety: none.
 const std = @import("std");
@@ -35,6 +35,9 @@ rubble: std.ArrayList(rubble_mod.Rubble) = .empty,
 /// One body's voxels resampled into another body's lattice.
 resampled: std.ArrayList(resample.Voxel) = .empty,
 
+/// Voxels the cohesion pass found unsupported, listed before they are shed.
+shed: std.ArrayList(IVec3) = .empty,
+
 /// One impact crater's voxels, listed before any of them is broken away.
 crater: std.ArrayList(IVec3) = .empty,
 
@@ -51,6 +54,7 @@ pub fn init(gpa: std.mem.Allocator) !Scratch {
     try self.support.ensureTotalCapacity(gpa, config.budget.bodies);
     try self.rubble.ensureTotalCapacity(gpa, config.budget.fragments);
     try self.resampled.ensureTotalCapacity(gpa, material.fracture.max_rubble_threshold);
+    try self.shed.ensureTotalCapacity(gpa, config.impact_crater_voxels);
     try self.crater.ensureTotalCapacity(gpa, config.impact_crater_voxels);
     try self.chunk.ensureTotalCapacity(gpa, config.impact_crater_voxels);
     return self;
@@ -61,6 +65,7 @@ pub fn deinit(self: *Scratch, gpa: std.mem.Allocator) void {
     self.support.deinit(gpa);
     self.rubble.deinit(gpa);
     self.resampled.deinit(gpa);
+    self.shed.deinit(gpa);
     self.crater.deinit(gpa);
     self.chunk.deinit(gpa);
     self.* = undefined;

@@ -198,11 +198,13 @@ is skipped rather than following a dangling pointer.
 1. **Kinematic.** Advance every `.kinematic` body from its own `vel` and
    `omega`. First, so every later phase sees this frame's pose. See
    `docs/physics.md` on body kinds.
-2. **Collapse.** Snapshot the dirty bodies, then relabel each one. Components
-   still touching an anchor stay; others become new dynamic bodies, are deleted
-   as dust below their material's `fracture.min_fragment_voxels`, or are refused
-   for budget. The snapshot is taken first so a fragment born this frame is not
-   relabelled until the next.
+2. **Collapse.** Snapshot the dirty bodies, then, for each: shed whatever its
+   materials can no longer carry at that distance from support
+   (`destruction/cohesion.zig`), then relabel. Components still touching an
+   anchor stay; others become new dynamic bodies, are deleted as dust below
+   their material's `fracture.min_fragment_voxels`, or are refused for budget.
+   The snapshot is taken first so a fragment born this frame is not relabelled
+   until the next.
 3. **Refresh.** Rebuild derived data for dirty bodies.
 4. **Index.** Rebuild `World.bvh`, the bounding volume hierarchy over every
    body's world box. Here because refresh has just made every box current and
@@ -326,6 +328,38 @@ Momentum is conserved across a merge -- combined linear momentum over the
 recomputed mass, combined angular momentum about the new centre of mass. Every
 input is asleep, so both are zero in practice.
 
+## Material cohesion
+
+Connectivity is topological: a voxel is attached if it shares a face with an
+attached one, whatever either is made of. That alone lets one thread of cloth
+hold up a concrete wall. `material.cohesion.span` is each material's answer to
+"and for how far", in voxels, and `destruction/cohesion.zig` applies it at the
+top of the collapse phase in two walks:
+
+1. The **core** is what holds itself up: anchored voxels, plus every
+   unlimited-span voxel reachable from one without leaving unlimited-span or
+   anchored voxels. A stone tower on a lawn is core all the way up, so the grass
+   beneath it limits nothing -- getting that wrong is what made a first version
+   shed the roof of the demo house.
+2. Everything else is measured outwards from the core a step at a time. A voxel
+   first reached at step `d` is shed when `d` passes its own material's span, and
+   a shed voxel carries nothing further.
+
+Only what the walk reaches is shed. Whatever lay beyond the first shed voxel is
+left alone, and the relabel immediately after finds it cut off and drops it as
+one fragment -- so a leafy branch end falls as a branch end instead of dissolving
+into single voxels. The same property is what keeps a severed crown whole: it is
+no longer reachable from the anchor, so the walk never enters it.
+
+A body with no anchored voxel sheds nothing. Everything in free fall is already
+falling as one piece, and a fragment that just came loose must not dissolve.
+
+Spans are set well above the scale of the geometry built from each material, so
+adding this changed no existing scene except the tree, whose canopy had to gain a
+twig skeleton: 20% of it was more than `leaves`' span from the nearest wood.
+`scenes`' "every leaf is close enough to wood" test is what keeps the skeleton
+and the span in step.
+
 ## Budgets
 
 `config.budget` capacities are allocated in `World.init` and never grown. Hitting
@@ -340,10 +374,13 @@ errors. `World.step` still returns an error union because collapse allocates.
 
 - No stress model. Structures stand until disconnected, rather than sagging
   first. This is the intended differentiator and has no reference
-  implementation to copy. The impact phase is not it: it breaks material a
-  *collision* overloaded, and is deliberately blind to a load that is merely
-  resting, so a tower left leaning on a house stays there instead of crushing
-  it.
+  implementation to copy. Two things get part of the way and neither is it:
+  the impact phase breaks material a *collision* overloaded, and is
+  deliberately blind to a load that is merely resting, so a tower left leaning
+  on a house stays there instead of crushing it; and `destruction/cohesion.zig`
+  gives each material a distance it can carry itself, which is what makes
+  foliage tear off a cut branch, but knows nothing of what anything weighs. A
+  steel beam hanging on a single leaf still hangs there.
 - No exact merge. Rubble merging resamples through the target's lattice and is
   a voxel-scale approximation; a merge that preserved both inputs exactly would
   need a body to hold more than one lattice.

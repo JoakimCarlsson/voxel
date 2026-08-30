@@ -132,6 +132,17 @@ relabelled on the following frame. `impacts_dropped` counts sites refused for
 `config.budget.impacts`; any non-zero value means a frame broke less than it
 should have, so raise the budget rather than reading a rate.
 
+`cohesion_voxels` and `shed_voxels` come from `destruction/cohesion.zig`, which
+runs inside the `collapse` zone and has a `cohesion` zone of its own.
+`cohesion_voxels` is what the pass walked: it is zero for a body of nothing but
+unlimited-span material and for one with no anchor, so a scene that never touches
+foliage never pays for the feature. Read the `cohesion` zone against `label`
+beside it -- the pass is two walks where labelling is one, so much more than twice
+`label` means the chunk cache in `Marks` has stopped hitting. `shed_voxels` counts
+what came away for reaching further than its material carries; a steady non-zero
+value on an undisturbed scene means a span is set below the scale of the geometry
+built from it.
+
 `impact_debris` counts the rubble bodies those sites threw off, and
 `impact_debris_dropped` the chunks deleted instead for want of
 `config.budget.impact_debris` or `config.budget.fragments`. Read `impact_debris`
