@@ -2,24 +2,18 @@
 //!
 //! # Determinism
 //!
-//! There is no randomness anywhere here. Every position comes from an integer
-//! lattice, so one binary builds the same geometry on every run and a
-//! difference between two runs is measurement noise, while a difference between
-//! two builds is real.
-//!
-//! # Scale
-//!
-//! Each builder takes a `scale`, so one fixture serves both a fixed scene case
-//! and the capacity sweep that pushes the same shape until the frame budget
-//! breaks. What `scale` means is per builder and stated on each.
+//! No randomness anywhere: every position comes from an integer lattice, so one
+//! binary builds the same geometry on every run.
 //!
 //! # Units
 //!
 //! Voxel coordinates are integers in a body's own lattice; positions are world
 //! metres. One voxel is `config.voxel_size` metres.
 //!
-//! Every body is left refreshed and clean, so the first measured frame does not
-//! pay for a relabelling the setup caused.
+//! # Mutates
+//!
+//! Each builder takes a `scale`, whose meaning is stated on it, and leaves every
+//! body refreshed and clean.
 //!
 //! Allocation: through `world.gpa`, which owns everything built here.
 //! Thread safety: none.
@@ -31,21 +25,18 @@ const IVec3 = v.math.IVec3;
 const World = v.World;
 const material = v.material;
 
-/// Edge of one loose block, in voxels. Small enough that a body is cheap and
-/// large enough that it collides as a box rather than a point.
+/// Edge of one loose block, in voxels.
 const block_span: i32 = 2;
 
-/// Blocks per row before a lattice starts the next one, so a body count grows a
-/// pile rather than a line.
+/// Blocks a lattice lays in one row before it starts the next.
 const blocks_per_row: u32 = 12;
 
 /// A hollow concrete building, anchored to the ground.
 ///
 ///   span: outer edge in voxels; the height is half of it
 ///
-/// Two voxels thick, so a ray that enters through a window crosses open space
-/// before it finds the far wall -- which is the traversal cost a scene made of
-/// solid blocks never shows.
+/// A shell two voxels thick, anchored at y = 0, spanning local voxels
+/// `(0, 0, 0)` to `(span, span / 2, span)`.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn building(world: *World, span: u32) !v.Body.Id {
@@ -71,8 +62,8 @@ pub fn building(world: *World, span: u32) !v.Body.Id {
 ///
 ///   side: edge in voxels; the body holds `side ^ 3` voxels
 ///
-/// The plainest answer to how much geometry can exist at once: no dynamics, no
-/// destruction, nothing derived being rebuilt per frame.
+/// Anchored at y = 0 and left clean, so no frame rebuilds anything derived
+/// from it.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn solidCube(world: *World, side: u32) !v.Body.Id {
@@ -111,9 +102,9 @@ pub fn floor(world: *World, reach: f32) !v.Body.Id {
 ///
 ///   count: dynamic bodies to create
 ///
-/// Spaced so they fall clear of each other before they settle, which is what
-/// makes the cost broadphase and island partitioning rather than one deep
-/// contact set. See `deepStack` for the other half of that pair.
+/// Blocks are `block_span` voxels cubed, laid `blocks_per_row` to a row and
+/// spaced 0.45 m apart, so they settle clear of each other. `deepStack` is the
+/// touching arrangement.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn looseBlocks(world: *World, count: u32) !void {
@@ -137,9 +128,8 @@ pub fn looseBlocks(world: *World, count: u32) !void {
 ///
 ///   layers: blocks in the stack's height
 ///
-/// Nearly touching, so they land as one resting pile: contact count and solver
-/// cost scale with the height, and the island the solve cannot split scales
-/// with it too.
+/// A four by four footprint spaced 0.32 m apart, under the block edge, so the
+/// stack lands as one resting pile in a single island.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn deepStack(world: *World, layers: u32) !void {
@@ -163,10 +153,11 @@ pub fn deepStack(world: *World, layers: u32) !void {
 ///
 ///   span: the `span` the building was built with
 ///
-/// Everything above the cut becomes one component with no path to the anchor,
-/// so the next step collapses it into a single large fragment and drops it onto
-/// what is left. One big body falling, rather than the many small ones
-/// `cutColumn` makes.
+/// Leaves everything above the cut with no path to the anchor, so the next
+/// `World.step` collapses it into one fragment. `cutColumn` is the
+/// many-small-fragments arrangement.
+///
+/// Wakes and dirties `id`. Never allocates.
 pub fn severAbove(world: *World, id: v.Body.Id, span: u32) void {
     const wide: i32 = @intCast(span);
     const y = @divTrunc(wide, 4);
@@ -188,8 +179,8 @@ pub fn severAbove(world: *World, id: v.Body.Id, span: u32) void {
 ///
 ///   side: edge of one cube in voxels; the scene holds `16 * side ^ 3` voxels
 ///
-/// The body count is fixed, so this scales voxels that move rather than bodies
-/// that collide -- the other axis from `looseBlocks`, which does the reverse.
+/// A four by four lattice, so the body count is fixed and only the voxels per
+/// body scale. `looseBlocks` scales the body count instead.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn dynamicCubes(world: *World, side: u32) !void {
@@ -223,9 +214,8 @@ pub fn dynamicCubes(world: *World, side: u32) !void {
 ///
 ///   cuts: severing cuts, each one a row of carved spheres
 ///
-/// One collapse relabels the whole column and splits off every section above
-/// the lowest cut, so labelling, the component walk and the fragment budget are
-/// all exercised on the first measured frame and the falling stack after it.
+/// Seven voxels square and `(cuts + 1) * 8` tall, severed every eight voxels,
+/// so one collapse splits off every section above the lowest cut.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn cutColumn(world: *World, cuts: u32) !v.Body.Id {
@@ -260,10 +250,8 @@ pub fn cutColumn(world: *World, cuts: u32) !v.Body.Id {
 
 /// A floor and two equal stacks dropped onto it, concrete beside wood.
 ///
-/// The stacks differ in nothing but their material, so a figure that separates
-/// them is per-material contact behaviour and nothing else. Both are given a
-/// sideways velocity, because a stack dropped straight down shows restitution
-/// and never friction.
+/// The stacks are identical but for their material, and both start with a
+/// sideways velocity, so they slide as well as fall.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn twoMaterials(world: *World) !void {
@@ -310,9 +298,7 @@ fn addBlock(world: *World, mat: u8, at: Vec3, vel: Vec3) !void {
 
 /// Solid voxels held by every body in `world`.
 ///
-/// Sums each chunk's cached occupancy count, so it costs one pass over the
-/// chunks rather than one over the voxels. Call it outside a measurement
-/// window.
+/// O(chunks), from each chunk's cached occupancy count.
 pub fn voxelCount(world: *World) u64 {
     var total: u64 = 0;
     var bodies = world.physics.bodies.iterator();

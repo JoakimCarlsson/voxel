@@ -1,18 +1,13 @@
-//! The distribution of one per-frame series.
+//! Order statistics over one per-frame series.
 //!
 //! # Model
 //!
-//! A series of per-frame tick counts, sorted once and read as order statistics.
-//! Percentiles use the nearest rank on that sorted copy, so every figure is a
-//! frame that actually happened rather than an interpolation between two.
-//!
-//! Read `p95` before `mean`. A phase that spikes every tenth frame is what a
-//! benchmark exists to catch, and a mean hides it behind ninety good frames.
+//! A sorted copy of the series, read by nearest rank, so every percentile is a
+//! sample that occurred rather than an interpolation between two.
 //!
 //! # Units
 //!
-//! Milliseconds throughout. The caller supplies nanoseconds per tick, which
-//! `core/profile` measures for the window the series was recorded in.
+//! Milliseconds. The caller supplies nanoseconds per tick.
 //!
 //! Allocation: `of` allocates one copy of the series and frees it before it
 //! returns. Thread safety: none.
@@ -39,10 +34,9 @@ stddev: f64 = 0,
 ///   series:      one entry per frame, in timestamp-counter ticks
 ///   ns_per_tick: nanoseconds per tick, from `profile.nsPerTickOf`
 ///
-/// An empty `series`, or an `ns_per_tick` of zero on a machine with no usable
-/// timer, gives an all-zero distribution with `samples` set to the series
-/// length, so an absent timer reads as "not measured" rather than "measured
-/// zero".
+/// An empty `series` gives an all-zero distribution. An `ns_per_tick` of zero,
+/// which is what a machine with no timestamp counter reports, sets `samples`
+/// and leaves every time at zero. `measured` is false in both cases.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn of(gpa: std.mem.Allocator, series: []const u64, ns_per_tick: f64) !Distribution {
@@ -76,8 +70,8 @@ pub fn of(gpa: std.mem.Allocator, series: []const u64, ns_per_tick: f64) !Distri
     };
 }
 
-/// Whether anything was measured at all, which is what tells an absent phase
-/// from one that ran and cost nothing.
+/// Whether the series holds a usable time. False for an empty series, and for
+/// one taken without a timestamp counter.
 pub fn measured(d: Distribution) bool {
     return d.samples > 0 and d.max > 0;
 }

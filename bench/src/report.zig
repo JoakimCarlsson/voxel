@@ -1,21 +1,12 @@
 //! The human-readable tables.
 //!
-//! # How to read one
+//! # Model
 //!
-//! The zone table is per-frame times, not totals: `p95` is what a bad frame
-//! costs and `p50` what a normal one costs, and a gap between them is a phase
-//! that spikes. `% frame` is that zone's share of the frame's own median.
+//! Every figure is regenerated from a live `run.Result` or `capacity.Sweep`.
+//! `document.zig` writes the machine-readable form; neither reads the other.
 //!
-//! The derived block is what to read first when a number looks wrong: a total
-//! says where the time went and a ratio says why. Each ratio carries a line on
-//! what a bad value means.
-//!
-//! The capacity block is the answer to how many of a thing fit. Read
-//! `stopped by` beside it: a limit the frame budget set and a limit an engine
-//! budget set are different answers.
-//!
-//! Everything here is regenerated from a live run. A recorded one is
-//! `document.zig`; nothing is written twice.
+//! Zone times are per frame, not totals, and `% frame` is a zone's p50 against
+//! the frame's own p50. `docs/profiling.md` says how to read them.
 //!
 //! Allocation: appends to the caller's list, which owns the bytes. Thread
 //! safety: none.
@@ -66,7 +57,7 @@ pub fn header(
     }
 }
 
-/// One case: what it holds, what each phase cost, and the ratios that explain it.
+/// One case: what it holds, what each zone cost, its counters and its ratios.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn case(gpa: std.mem.Allocator, out: *List, result: run.Result) !void {
@@ -129,7 +120,7 @@ fn counters(gpa: std.mem.Allocator, out: *List, result: run.Result) !void {
     }
 }
 
-/// The profiler's ratios, each with what a bad value means.
+/// The profiler's ratios, each with the hint `core/profile` carries for it.
 ///
 /// Errors: `error.OutOfMemory`.
 fn derived(gpa: std.mem.Allocator, out: *List, result: run.Result) !void {
@@ -185,7 +176,7 @@ pub fn sweep(gpa: std.mem.Allocator, out: *List, s: capacity.Sweep) !void {
     }
 }
 
-/// The one block that answers how many of each thing fit at once.
+/// Every sweep's limit in one block, one line per axis.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn capacitySummary(
@@ -215,7 +206,7 @@ pub fn capacitySummary(
     }
 }
 
-/// The cases and axes this build knows, and what each one is for.
+/// Every case and axis this build declares, with what each one measures.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn list(gpa: std.mem.Allocator, out: *List) !void {
@@ -231,7 +222,7 @@ pub fn list(gpa: std.mem.Allocator, out: *List) !void {
 
 /// What comparing this run against a recorded one found.
 ///
-///   path: the baseline that was read, named so a failing run says which
+///   path: the baseline that was read, printed in the heading
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn comparison(

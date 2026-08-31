@@ -1,31 +1,26 @@
 //! Running one case: build the world, warm it up, measure it, tear it down.
 //!
-//! # The measured frame
+//! # Model
 //!
-//! Carve what the case asks for, `World.step`, fire the case's queries, pack
-//! the scene and draw it. That is the measured part of the runtime's frame at
-//! one step per frame, which is what its accumulator does in steady state.
+//! One measured frame carves what the case asks for, runs `World.step`, fires
+//! the case's queries, then packs the scene and draws it. That is the measured
+//! part of the runtime's frame at one step per frame, not a whole runtime
+//! frame: there is no window, no input and no overlay.
 //!
-//! # The window
+//! `profile.beginRun` opens one window per case, and the per-frame zone totals
+//! are differenced into a `Series`. The warmup runs outside the window.
 //!
-//! `profile.beginRun` opens one measurement window per case, and the per-frame
-//! zone totals are differenced into a `Series` as the frames go by, so the run
-//! yields a distribution rather than one average. The warmup runs outside the
-//! window, so a first collapse or a stack still falling does not colour a
-//! steady-state figure.
+//! Carve sites and query directions come from integer lattices and no random
+//! source, so two runs of one binary do identical work.
 //!
-//! Device timestamps arrive one frame late, so `Gpu.finish` drains the last one
-//! before the window closes.
+//! # Preconditions
 //!
-//! # Determinism
-//!
-//! Carve sites and query directions come from integer lattices seeded by
-//! nothing, so two runs of one binary do identical work and only their timings
-//! differ.
+//! Device timestamps arrive one frame late, so `Gpu.finish` runs before the
+//! window closes. See AGENTS.md invariant 13.
 //!
 //! Allocation: the world is built through a counting allocator, so `bytes_peak`
-//! describes the world and not the harness around it. `Result` owns its slices.
-//! Thread safety: none; `World.useThreads` fans the engine's own phases out.
+//! covers the world and not the harness around it. `Result` owns its slices.
+//! Thread safety: none. `World.useThreads` fans the engine's own phases out.
 const std = @import("std");
 const v = @import("engine");
 
@@ -54,11 +49,9 @@ pub const Scale = struct {
     chunks: u32 = 0,
     /// Most bytes the world ever held at once, as the sizes it asked for.
     ///
-    /// Includes what `World.init` preallocates for the frame budgets, which is
-    /// a fixed floor of hundreds of megabytes and dominates a small scene. It
-    /// is the world's cost, not the voxels' alone; read bytes per voxel off the
-    /// far end of a capacity ladder, where the voxels dominate the floor. The
-    /// renderer's staging buffers are not in this figure.
+    /// Includes what `World.init` preallocates for the frame budgets: a fixed
+    /// floor of hundreds of megabytes that dominates a small scene. Excludes
+    /// the renderer's staging buffers.
     bytes_peak: u64 = 0,
 };
 
@@ -76,8 +69,8 @@ pub const CounterTotal = struct {
 
 /// How long to run a case for.
 ///
-/// Split out from `Options` because a capacity sweep runs the same case many
-/// times over and pays for a shorter ladder rung than a scene report does.
+/// Separate from `Options` because a capacity sweep runs one case many times
+/// over and sets its own figures per rung.
 pub const Plan = struct {
     /// Frames measured.
     frames: u32,
@@ -99,21 +92,21 @@ pub const Result = struct {
     scale: Scale,
     /// Frames measured, after the warmup.
     frames: u32,
-    /// Measured timer rate, so a wrong one is visible rather than silently
-    /// scaling every figure.
+    /// Measured timer rate. Zero on a machine with no timestamp counter, where
+    /// every time in `zones` is zero too.
     timer_ghz: f64,
-    /// Whether a device was open, which is what tells a missing render zone
+    /// Whether a device was open, which distinguishes an absent render zone
     /// from one that cost nothing.
     rendered: bool,
     /// Zones that were entered, in the profiler's declaration order.
     zones: []ZoneTime,
     /// Counters that fired, in the profiler's declaration order.
     counters: []CounterTotal,
-    /// The profiler's ratios for this window, captured here because the next
-    /// case overwrites the accumulator they are computed from.
+    /// The profiler's ratios for this window.
     ///
-    /// Every one of them is a function of `zones` and `counters`, so a recorded
-    /// run carries the inputs and this block is regenerated for the reader.
+    /// Captured here because the next case overwrites the accumulator they come
+    /// from. Each is a function of `zones` and `counters`, so `document.zig`
+    /// records those and leaves these out.
     derived: []profile.Derived,
 
     pub fn deinit(self: *Result) void {
@@ -123,7 +116,7 @@ pub const Result = struct {
         self.* = undefined;
     }
 
-    /// The frame distribution, which is the headline figure.
+    /// The `frame` zone's distribution.
     pub fn frame(self: Result) Distribution {
         return self.zoneTime(.frame);
     }
@@ -152,8 +145,8 @@ pub const Result = struct {
 ///   gpu:  an open device, or null to measure the simulation alone
 ///
 /// The world is built, warmed outside the measurement window, then measured. A
-/// device error during the run is returned rather than absorbed: half-rendered
-/// figures would be worse than none.
+/// device error is returned rather than absorbed, so a `Result` never describes
+/// a partly rendered run.
 ///
 /// Errors: `error.OutOfMemory`, whatever `case.build` and `World.step` return,
 /// and `error.VulkanCall` from the renderer.
@@ -265,9 +258,9 @@ fn carve(world: *World, case: Case, site: *u32) void {
 
 /// Fire the case's fan of CPU raycasts and discard what they found.
 ///
-/// The directions come from an integer lattice around the line from the eye to
-/// what it looks at, so the same rays are cast every frame. The profiler is
-/// what records their cost.
+/// Directions come from an integer lattice around the line from `eye.from` to
+/// `eye.at`, so the same rays are cast every frame. Results are discarded; the
+/// profiler's `query_*` counters are the output.
 fn fireQueries(world: *World, case: Case) void {
     if (case.queries == 0) return;
 
@@ -306,8 +299,7 @@ fn viewOf(case: Case, opts: Options) v.view.View {
 
 /// The zones that were entered, in the profiler's declaration order.
 ///
-/// A zone nothing entered is left out rather than reported as zero, so an
-/// absent row means "did not run" and a zero means "ran and cost nothing".
+/// A zone nothing entered is left out rather than reported as zero.
 ///
 /// Errors: `error.OutOfMemory`.
 fn collectZones(gpa: std.mem.Allocator, series: *const Series, ns_per_tick: f64) ![]ZoneTime {

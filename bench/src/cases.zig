@@ -1,21 +1,16 @@
-//! What the harness measures: the fixed scenes, and the axes a sweep scales.
+//! The fixed scenes, and the axes a sweep scales.
 //!
-//! # A case
+//! # Model
 //!
-//! One world, one camera, and the per-frame work the harness does on top of
-//! `World.step`. Everything about it is fixed, so two runs of one binary differ
-//! only in timing.
+//! A `Case` is one world, one camera, and the per-frame work the harness does
+//! on top of `World.step`. An `Axis` is a `Case` with one number left open,
+//! which `Axis.at` fills in, so a sweep rung and a scene run the same path.
 //!
-//! # An axis
-//!
-//! A case with one number left open. `Axis.at` fills it in, so a sweep runs the
-//! same code path a scene case does and the two are directly comparable.
-//!
-//! # Adding one
+//! # Usage
 //!
 //! A new case goes in `scenes`, a new axis in `axes`. Names are matched by
-//! `--case` and printed in every report, so renaming one breaks comparison with
-//! recorded runs -- as renaming a counter does.
+//! `--case` and recorded in every run, so renaming one breaks comparison with
+//! recorded runs, as renaming a counter does.
 //!
 //! Allocation: none here; a case's `build` allocates through the world it is
 //! given. Thread safety: none.
@@ -28,9 +23,6 @@ const Vec3 = v.math.Vec3;
 const World = v.World;
 
 /// A viewpoint, as two points rather than two angles.
-///
-/// Camera position dominates render cost, so a case says where it looks from
-/// and what it looks at and lets the angles follow.
 pub const Eye = struct {
     /// Eye position in world metres.
     from: Vec3,
@@ -73,9 +65,10 @@ pub const Case = struct {
     queries: u32 = 0,
     /// Spheres carved per frame, before the step.
     ///
-    /// Sites walk a fixed lattice over the scene, one per carve, so a run
-    /// carves fresh material until the lattice wraps. Past that the carves land
-    /// in air and cost nothing, which `carved_voxels` per frame makes visible.
+    /// Sites walk a lattice `carve_row` wide from `carve_origin`, one site per
+    /// carve. A run with more carves than the lattice has sites wraps onto
+    /// material already removed, where a carve costs nothing; `carved_voxels`
+    /// per frame is what shows that has happened.
     carves: u32 = 0,
     /// Radius of a carved sphere, in world metres.
     carve_radius: f32 = 0.25,
@@ -89,14 +82,13 @@ pub const Case = struct {
 
 /// Outer edge of the building the scene cases share, in voxels.
 ///
-/// Eight metres at `config.voxel_size`, hollow and two voxels thick, which is
-/// roughly a room a player walks through.
+/// Eight metres at `config.voxel_size`.
 const building_span: u32 = 80;
 
-/// The building the carving case cuts into, in voxels.
+/// Outer edge of the building the carving cases cut into, in voxels.
 ///
-/// Larger than `building_span` so the carve lattice has more sites than a
-/// default run has frames.
+/// Wider than `building_span`, so its carve lattice holds more sites than
+/// `Options.frames` defaults to.
 const carved_span: u32 = 120;
 
 /// The fixed scenes, in report order.
@@ -195,8 +187,7 @@ pub const Axis = struct {
     scales: Scaled,
     /// First rung.
     start: u32,
-    /// Largest scale the sweep will try. Reaching it means the engine never got
-    /// slow enough, which is an answer of its own.
+    /// Largest scale the sweep will try.
     ceiling: u32,
 
     /// The case this axis runs at `scale`.

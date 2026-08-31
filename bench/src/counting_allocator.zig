@@ -3,19 +3,12 @@
 //!
 //! # Model
 //!
-//! A pass-through wrapper around a child allocator. Every request is forwarded
-//! unchanged, so the memory behaviour of what is measured is the child's; only
-//! the running total is this module's. `peak` is what makes a capacity sweep
-//! report bytes per voxel.
+//! A pass-through wrapper: every request reaches the child unchanged, and both
+//! totals are the sizes the caller asked for. A child allocator's own rounding,
+//! arenas and free lists are not counted.
 //!
-//! The figure is what the harness asked for, not what the operating system
-//! committed: a child allocator's own rounding, arenas and free lists are
-//! invisible here.
-//!
-//! Allocation: none of its own. Thread safety: none, so it must wrap the
-//! allocator of a world driven from one thread. The engine's worker tasks take
-//! preallocated storage and do not allocate, so a benchmarked frame stays
-//! single-threaded as far as this is concerned.
+//! Allocation: none of its own. Thread safety: none, so what it wraps must be
+//! used from one thread.
 const std = @import("std");
 
 const Counting = @This();
@@ -23,7 +16,7 @@ const Counting = @This();
 child: std.mem.Allocator,
 /// Bytes currently held, as the sizes the caller asked for.
 live: usize = 0,
-/// The largest `live` ever reached, which is what a capacity figure quotes.
+/// The largest `live` ever reached, since `init` or the last `resetPeak`.
 peak: usize = 0,
 
 pub fn init(child: std.mem.Allocator) Counting {
@@ -42,10 +35,8 @@ pub fn allocator(self: *Counting) std.mem.Allocator {
     };
 }
 
-/// Forget the running total without touching what is live.
-///
-/// For a caller that wants the peak of one measured phase rather than of
-/// everything since `init`. `peak` falls back to the bytes still held.
+/// Set `peak` back to `live`, so it describes what happens after this call
+/// rather than everything since `init`.
 pub fn resetPeak(self: *Counting) void {
     self.peak = self.live;
 }

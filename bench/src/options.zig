@@ -1,9 +1,8 @@
 //! Command line for the benchmark harness.
 //!
-//! Every default is what a bare `make bench` uses. Anything that changes what
-//! is measured -- frames, warmup, threads, resolution, whether the renderer
-//! runs -- is recorded in the run's stamp, so a baseline taken under one set
-//! cannot be silently compared against another. See `document.zig`.
+//! Every default is what a bare `make bench` uses. Anything here that changes
+//! what is measured also appears in `document.Stamp`, which is what refuses a
+//! comparison between two runs configured differently.
 //!
 //! Allocation: `parse` duplicates the path and name arguments it keeps;
 //! `Options.deinit` frees them. Thread safety: none.
@@ -53,8 +52,7 @@ pub const Options = struct {
     ignore_stamp: bool = false,
     /// Report a counter difference without failing on it.
     allow_counter_drift: bool = false,
-    /// Measure outside ReleaseFast, where the figures describe the debug build
-    /// and nothing else.
+    /// Measure outside ReleaseFast, which `main` otherwise refuses.
     allow_debug: bool = false,
     /// Print the cases and axes, measuring nothing.
     list: bool = false,
@@ -84,9 +82,7 @@ pub const Options = struct {
 
     /// Frames to discard before measuring a case that asks for `wanted`.
     ///
-    /// An explicit `--warmup` wins over every case, so one flag can shorten a
-    /// whole run; otherwise the case's own figure stands, and a case with no
-    /// opinion gets `default_warmup`.
+    /// `--warmup` wins over `wanted`, which wins over `default_warmup`.
     pub fn warmupFor(self: Options, wanted: ?u32) u32 {
         return self.warmup orelse wanted orelse default_warmup;
     }
@@ -94,15 +90,15 @@ pub const Options = struct {
 
 /// Milliseconds a timing must move by before a comparison reports it.
 ///
-/// A percentage on its own is useless on a zone that costs microseconds: one
-/// descheduled frame turns 0.01 ms into 0.2 ms and reads as a twenty-fold
-/// regression. A change must clear both this and the tolerance to be a finding.
+/// Run-to-run spread on a settled scene stays under this, so a smaller change
+/// carries no signal whatever percentage it works out to. A finding must clear
+/// this and `Options.tolerance` both.
 pub const default_min_delta_ms: f64 = 0.05;
 
 /// Frames discarded before measuring, for a case with no opinion of its own.
 ///
-/// Two seconds of simulation at `config.dt`: long enough for a dropped stack to
-/// land and for the debris phase to settle what it can.
+/// Two seconds at `config.dt`, which is long enough for a dropped stack to land
+/// and for the debris phase to settle it.
 pub const default_warmup: u32 = 120;
 
 /// Parse the command line, falling back to `Options` defaults.

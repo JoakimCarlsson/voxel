@@ -5,15 +5,11 @@
 //! A `frames * Zone.count` matrix of ticks, row-major by frame. `record` takes
 //! the profiler's running zone totals and stores the difference from the
 //! previous call, so each row is one frame's share rather than a running sum.
-//! That is what turns `core/profile`'s single aggregate window into a series a
-//! percentile can be read off.
 //!
 //! # Preconditions
 //!
-//! Zones are written by the thread that owns the frame, so `record` must be
-//! called from it, once per frame, after the frame's outermost zone has ended.
-//! Calls past `capacity` are dropped rather than growing the matrix, which
-//! keeps the measured loop free of allocation.
+//! `record` is called by the thread that owns the frame, once per frame, after
+//! the frame's outermost zone has ended. Calls past `capacity` are dropped.
 //!
 //! Allocation: `init` allocates the whole matrix and nothing after it grows.
 //! Thread safety: none.
@@ -53,8 +49,8 @@ pub fn deinit(self: *Series) void {
 
 /// Adopt `totals` as the baseline for the next `record` without storing a frame.
 ///
-/// Call once after the measurement window opens, so the first recorded frame
-/// carries its own time and not whatever the warmup left behind.
+/// Required once after the measurement window opens, or the first recorded
+/// frame carries whatever the warmup accumulated.
 pub fn rebase(self: *Series, totals: [zone_count]u64) void {
     self.previous = totals;
 }
@@ -76,7 +72,7 @@ pub fn record(self: *Series, totals: [zone_count]u64) void {
 
 /// One zone's series, one entry per recorded frame.
 ///
-/// Invalidated by `deinit`. Costs one allocation, freed by the caller.
+/// The caller owns the result and frees it.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn zone(self: *const Series, gpa: std.mem.Allocator, z: profile.Zone) ![]u64 {

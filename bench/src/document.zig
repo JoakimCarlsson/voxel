@@ -1,25 +1,19 @@
 //! The shape a recorded run is written and read as.
 //!
-//! # The contract
+//! # Model
 //!
-//! Keys are stable snake_case, so two runs can be diffed and a baseline
-//! recorded months ago still parses. Renaming one breaks every recorded run, as
-//! renaming a counter does.
+//! Keys are stable snake_case, so a baseline recorded months ago still parses.
+//! Renaming one breaks every recorded run, as renaming a counter does; `version`
+//! is what a key changing meaning bumps.
 //!
-//! Zone and counter names come from `core/profile`'s enums, so the two vocabularies
-//! cannot drift apart. Zones and counters that never fired are absent rather
-//! than zero: an absent row means "did not run" and a zero means "ran and cost
-//! nothing".
+//! Zone and counter names are `core/profile`'s enum tag names. Zones and
+//! counters that never fired are absent rather than zero.
 //!
-//! Derived ratios are deliberately not here. Every one of them is a function of
-//! the zones and counters that are, so a reader regenerates them rather than
-//! trusting a second copy.
+//! Derived ratios are not recorded. Each is a function of the zones and
+//! counters that are, and `report.zig` regenerates them.
 //!
-//! # The stamp
-//!
-//! What the run was built and configured as. `baseline.zig` refuses to compare
-//! two runs whose stamps differ, because the fine-grained counters alone put
-//! atomics in the innermost loop and move every timing.
+//! `Stamp` is what the run was built and configured as; `baseline.zig` refuses
+//! to compare two runs whose stamps differ.
 //!
 //! Allocation: `build` and `parse` each own an arena holding the whole
 //! document. Thread safety: none.
@@ -41,8 +35,9 @@ pub const version: u32 = 1;
 /// How the run was built and configured.
 pub const Stamp = struct {
     optimize: []const u8,
-    /// Whether `-Dprofile=true` compiled the per-voxel counters in, which moves
-    /// every timing.
+    /// Whether `-Dprofile=true` compiled the per-voxel counters in. They sit in
+    /// the innermost loops, so a run with them is not comparable to one
+    /// without.
     fine_counters: bool,
     /// Simulation workers actually used, never the 0 that asks for a default.
     threads: u32,
@@ -95,8 +90,8 @@ pub const Case = struct {
     stresses: []const u8,
     scale: Scale,
     frames: u32,
-    /// Measured timer rate, so a wrong one is visible instead of silently
-    /// scaling every figure in the row.
+    /// Measured timer rate. Zero means the machine had no timestamp counter,
+    /// and every time in `zones` is zero too.
     timer_ghz: f64,
     rendered: bool,
     zones: []Zone,

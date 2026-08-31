@@ -1,12 +1,13 @@
 //! Entry point for the benchmark harness.
 //!
-//! Builds nothing of its own: it opens a device if one is there, runs what the
-//! command line asked for, and writes the results out. See `bench/bench.zig`
-//! for what a number here means, and `bench/src/options.zig` for the flags.
+//! Opens a device if one is there, runs what the command line asked for, and
+//! writes the results out. `bench/bench.zig` says what a number means and
+//! `bench/src/options.zig` lists the flags.
+//!
+//! # Output
 //!
 //! The report goes to stdout and every diagnostic to stderr, so redirecting
-//! stdout captures the report and nothing else. Blocks are written as they are
-//! measured rather than at the end, because a full run is minutes.
+//! stdout captures the report alone. Each block is written as it is measured.
 //!
 //! Exit code: 0 clean, 1 for a regression or a counter that changed against a
 //! baseline, 2 when the run could not be measured or compared at all.
@@ -26,9 +27,6 @@ const List = std.ArrayList(u8);
 const Options = bench.Options;
 
 /// Most bytes a recorded run may be, read back.
-///
-/// A document is a few hundred kilobytes at the widest; anything past this is
-/// not one.
 const baseline_limit: std.Io.Limit = .limited(16 << 20);
 
 /// Run what the command line asked for and return its exit code.
@@ -201,7 +199,7 @@ fn writeRun(
     log("wrote {s}", .{path});
 }
 
-/// Open a headless device, or report why there is none and measure without one.
+/// Open a device with no surface, or report on stderr why there is none.
 ///
 /// Clears `opts.render` when no device opened, so the stamp records what was
 /// measured rather than what was asked for.
@@ -224,9 +222,8 @@ fn deviceName(device: ?*v.Gpu) ?[]const u8 {
 
 /// Whether this build may be measured at all.
 ///
-/// A Debug build's figures describe the debug build and nothing else, so the
-/// run refuses rather than recording numbers someone will later compare
-/// against a real one. `--allow-debug` says the numbers are wanted anyway.
+/// False outside ReleaseFast unless `--allow-debug` was passed, and it says so
+/// on stderr.
 fn allowedMode(opts: Options) bool {
     if (opts.allow_debug or builtin.mode == .ReleaseFast) return true;
     log("built in {s}, not ReleaseFast: these figures would describe the debug build", .{

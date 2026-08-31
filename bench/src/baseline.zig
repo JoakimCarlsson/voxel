@@ -1,23 +1,14 @@
 //! Comparing a run against a recorded one, and the exit code that follows.
 //!
-//! # What is compared, and how
+//! # Model
 //!
-//! Three things, treated differently because they mean different things:
+//! Three kinds of field, compared three ways:
 //!
-//!   the stamp     must match, or nothing is compared. Two runs built or
-//!                 configured differently are not measurements of the same
-//!                 thing, and comparing them invents a regression or hides one.
-//!   counters      must match exactly. They are deterministic, so a difference
-//!                 is a behaviour change -- possibly the intended one, which is
-//!                 what `--allow-counter-drift` says. The exception is
-//!                 `gpu_render_ns`, which is a device duration living in a
-//!                 counter; it is compared as a timing. See `measured`.
-//!   timings       compared against a tolerance, because they are noisy. p50
-//!                 and p95 of every zone, and a capacity limit that fell.
-//!
-//! A timing must clear both the tolerance and an absolute floor. A percentage
-//! alone turns one descheduled frame in a microsecond-scale zone into a
-//! twenty-fold regression; `Options.min_delta_ms` is what stops it.
+//!   the stamp   must match, or nothing past it is compared.
+//!   counters    must match exactly, being deterministic. `measured` names the
+//!               ones that are not, which are compared as timings instead.
+//!   timings     must clear `Options.tolerance` and `Options.min_delta_ms`
+//!               both. p50 and p95 of every zone, and a capacity limit.
 //!
 //! # The exit code
 //!
@@ -54,7 +45,7 @@ pub const Kind = enum {
     capacity,
     /// A case or axis is on one side only.
     missing,
-    /// A timing improved, which is worth printing and never a failure.
+    /// A timing improved. Never a failure.
     improvement,
 };
 
@@ -114,8 +105,8 @@ pub const Comparison = struct {
 ///
 ///   opts: supplies the tolerance and whether a stamp mismatch is overlooked
 ///
-/// A stamp mismatch stops the comparison there, so the findings are the
-/// mismatched fields and nothing else, unless `--ignore-stamp` was given.
+/// A stamp mismatch leaves the findings as the mismatched fields alone and
+/// `comparable` false, unless `opts.ignore_stamp` is set.
 ///
 /// Errors: `error.OutOfMemory`.
 pub fn compare(
@@ -231,16 +222,13 @@ fn compareCounters(
     }
 }
 
-/// Counters that hold a measurement rather than a count of events.
-///
-/// These are as noisy as a zone time and are compared as one. Every other
-/// counter is deterministic, which is what makes an exact comparison of it
-/// mean something.
+/// Whether the counter called `name` holds a measurement rather than a count of
+/// events, and so is compared as a timing.
 fn measured(name: []const u8) bool {
     return std.mem.eql(u8, name, "gpu_render_ns");
 }
 
-/// Compare device render time, which lives in a counter but behaves like a zone.
+/// Compare `gpu_render_ns` as a per-frame time in milliseconds.
 ///
 /// Errors: `error.OutOfMemory`.
 fn compareGpuTime(
@@ -287,12 +275,10 @@ fn compareZones(
     }
 }
 
-/// Append a regression or an improvement when one figure moved past both the
-/// tolerance and the absolute floor, and nothing when it did not.
+/// Append a regression or an improvement when one figure moved past both
+/// `opts.tolerance` and `opts.min_delta_ms`, and nothing when it did not.
 ///
-/// Both are required. The percentage alone reports scheduling noise in a zone
-/// that costs microseconds; the floor alone misses a real regression in a zone
-/// that is already the frame.
+/// Nothing is appended when `was` is zero or negative.
 ///
 /// Errors: `error.OutOfMemory`.
 fn compareStat(

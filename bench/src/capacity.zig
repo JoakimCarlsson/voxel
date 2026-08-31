@@ -1,30 +1,19 @@
 //! How many of a thing fit inside a frame budget.
 //!
-//! # The search
+//! # Algorithm
 //!
 //! One axis is scaled up a geometric ladder until a rung fails, then the
-//! bracket between the last rung that passed and the first that did not is
-//! narrowed by bisection. Both halves are reported: the ladder shows the shape
-//! of the curve and the limit its endpoint, and a limit with no curve behind it
-//! is easy to misread.
+//! bracket between the last passing rung and the first failing one is narrowed
+//! by bisection, at most `refinements` times. Every rung tried is reported.
 //!
-//! # Why a rung fails
-//!
-//! Three reasons, and which one it was is part of the answer:
-//!
-//!   `time`     p95 frame time crossed the budget. The rung below is the limit.
-//!   `budget:*` an engine budget filled, so the frame did less than it was
-//!              asked for. Not an error -- see AGENTS.md invariant 4 -- but the
-//!              scene is no longer the one that was asked for, so the figures
-//!              past this point describe something else.
-//!   `ceiling`  the axis ran out of scale. The engine never got slow enough,
-//!              which is an answer too.
+//! A rung fails when its p95 frame time crosses the budget, or when an engine
+//! budget filled at `drops_per_frame` or more. `Stop` records which, and the
+//! largest passing rung is the limit.
 //!
 //! # Cost
 //!
-//! Every rung builds a world and runs a full case, so a sweep is many runs.
-//! Rungs are measured over fewer frames than a scene report for that reason;
-//! `rung_frames` says how many.
+//! Every rung builds a world and runs a full case, over `rung_frames` frames
+//! rather than the run's own count.
 //!
 //! Allocation: `Sweep` owns its ladder. Thread safety: none.
 const std = @import("std");
@@ -40,8 +29,7 @@ const profile = v.profile;
 
 /// Frames one ladder rung is measured over, before `--frames` lowers it.
 ///
-/// Three seconds of simulation. Enough for a p95 to mean something, short
-/// enough that a ladder and its bisection stay minutes rather than hours.
+/// Three seconds at `config.dt`.
 pub const rung_frames: u32 = 180;
 
 /// Frames a rung discards before measuring, before a case asks for fewer.
@@ -49,19 +37,15 @@ pub const rung_warmup: u32 = 60;
 
 /// Items a frame must drop, on average, before a budget counts as full.
 ///
-/// A budget that overflows on one frame in a hundred is a landing transient,
-/// not a limit: a stack hits the floor, the impact phase throws more rubble
-/// than it has room for that frame, and the scene is otherwise exactly what was
-/// asked for. A budget that overflows every frame means the scene being
-/// measured is no longer the one that was asked for, which is the answer a
-/// sweep should stop on.
+/// A budget that overflows on one frame in a hundred is a transient, such as a
+/// stack landing; the scene is otherwise the one that was asked for. Lower this
+/// and a sweep stops on those.
 pub const drops_per_frame: f64 = 1.0;
 
 /// Bisection steps after the ladder brackets the limit.
 ///
-/// Each one is a full case run, and five of them narrow a 1.5x bracket to
-/// within about one percent of the scale -- past the point where the
-/// measurement is the wider uncertainty.
+/// Each is a full case run, and five narrow a 1.5x bracket to within about one
+/// percent of the scale.
 pub const refinements: u32 = 5;
 
 /// Why a sweep stopped.
@@ -70,7 +54,7 @@ pub const Stop = union(enum) {
     time,
     /// An engine budget filled. Carries its name, which is stable across runs.
     budget: []const u8,
-    /// The axis' ceiling was reached with every rung inside the budget.
+    /// The axis' `ceiling` was reached with every rung inside the budget.
     ceiling,
 
     /// The stable text a report and a recorded run both use.
@@ -118,7 +102,8 @@ pub const Sweep = struct {
         self.* = undefined;
     }
 
-    /// Bytes each voxel of the limit cost, or 0 when there is no limit.
+    /// `bytes_peak` of the limit divided by its voxels, or 0 when there is no
+    /// limit or it holds no voxels.
     pub fn bytesPerVoxel(self: Sweep) f64 {
         const rung = self.limit orelse return 0;
         if (rung.voxels == 0) return 0;
@@ -256,11 +241,10 @@ fn climb(
 
 /// The name of an engine budget the run filled, or null when none did.
 ///
-/// A full budget is a behaviour, not an error, so it is detected from the
-/// counters that record it rather than from a failure, and only once it happens
-/// at `drops_per_frame` or more -- see there for why one frame is not enough.
-/// The two preallocation figures are checked directly, because outgrowing them
-/// costs an allocation rather than dropping anything.
+/// Read from the counters that record a drop, once the rate reaches
+/// `drops_per_frame`. `config.budget.bodies` and `config.budget.chunks` are
+/// checked against `Scale` instead, because outgrowing a preallocation costs an
+/// allocation rather than dropping anything.
 fn fullBudget(result: run.Result) ?[]const u8 {
     const dropped = [_]struct { profile.Counter, []const u8 }{
         .{ .contacts_dropped, "contacts" },
@@ -284,8 +268,7 @@ fn fullBudget(result: run.Result) ?[]const u8 {
 
 /// The next rung above `scale`, clamped to `ceiling`.
 ///
-/// Half again as large, and never the same scale twice, so a small start still
-/// climbs.
+/// Half again as large, and always at least one more, so a small scale climbs.
 fn next(scale: u32, ceiling: u32) u32 {
     return @min(ceiling, @max(scale + 1, scale + scale / 2));
 }
