@@ -18,6 +18,7 @@
 //! Steps:
 //!
 //!   run           the interactive demo
+//!   bench         the benchmark harness, headless
 //!   test          the engine's tests, those same tests again with the counters
 //!                 compiled in, and the game's own
 //!   engine-test   the engine alone, with no product in the graph
@@ -50,6 +51,7 @@ pub fn build(b: *std.Build) void {
     const profiled = graph(b, target, optimize, true, shaders);
 
     addDemo(b, target, optimize, plain);
+    addBench(b, target, optimize, plain);
     addTests(b, plain, profiled);
 }
 
@@ -61,6 +63,7 @@ const Graph = struct {
     engine: *std.Build.Module,
     runtime: *std.Build.Module,
     game: *std.Build.Module,
+    bench: *std.Build.Module,
 };
 
 /// Create every module for one set of options, wired into the layer graph.
@@ -219,6 +222,13 @@ fn graph(
     game.addImport("engine", engine);
     game.addImport("runtime", runtime);
 
+    const bench = b.createModule(.{
+        .root_source_file = b.path("bench/bench.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    bench.addImport("engine", engine);
+
     const subsystems = b.allocator.dupe(*std.Build.Module, &.{
         core,    platform,    jobs,       voxel,    gpu,    geometry,
         physics, destruction, simulation, renderer, engine,
@@ -229,6 +239,7 @@ fn graph(
         .engine = engine,
         .runtime = runtime,
         .game = game,
+        .bench = bench,
     };
 }
 
@@ -262,10 +273,44 @@ fn addDemo(
     run_step.dependOn(&run_cmd.step);
 }
 
+/// Install the benchmark executable and declare the `bench` step.
+///
+/// The harness is a product, so it enters the engine through `engine.zig` like
+/// any other. It opens a device with no surface where one is available and
+/// simulates without one where it is not, so this artifact needs no window and
+/// no driver.
+fn addBench(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    g: Graph,
+) void {
+    const exe = b.addExecutable(.{
+        .name = "voxel-bench",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("bench/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "engine", .module = g.engine },
+                .{ .name = "bench", .module = g.bench },
+            },
+        }),
+    });
+    linkPlatform(target, exe.root_module);
+    b.installArtifact(exe);
+
+    const run_cmd = b.addRunArtifact(exe);
+    if (b.args) |args| run_cmd.addArgs(args);
+    const bench_step = b.step("bench", "Run the benchmark harness (headless)");
+    bench_step.dependOn(&run_cmd.step);
+}
+
 /// Declare `test`, and the `engine-test` and `test-profiled` steps it builds on.
 ///
-/// `test` runs three suites: the engine's tests, the same tests against the
-/// counter-enabled engine, and the game's own.
+/// `test` runs the engine's tests, those same tests against the counter-enabled
+/// engine, and the tests of each product: the runtime, the game and the
+/// benchmark harness.
 fn addTests(b: *std.Build, plain: Graph, profiled: Graph) void {
     const engine_step = b.step("engine-test", "Run the engine test suite alone");
     for (plain.subsystems) |module| {
@@ -281,12 +326,14 @@ fn addTests(b: *std.Build, plain: Graph, profiled: Graph) void {
 
     const runtime_tests = b.addTest(.{ .root_module = plain.runtime });
     const game_tests = b.addTest(.{ .root_module = plain.game });
+    const bench_tests = b.addTest(.{ .root_module = plain.bench });
 
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(engine_step);
     test_step.dependOn(profiled_step);
     test_step.dependOn(&b.addRunArtifact(runtime_tests).step);
     test_step.dependOn(&b.addRunArtifact(game_tests).step);
+    test_step.dependOn(&b.addRunArtifact(bench_tests).step);
 }
 
 const Shaders = struct {

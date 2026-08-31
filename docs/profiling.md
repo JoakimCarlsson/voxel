@@ -6,9 +6,14 @@ instruments itself; `engine/src/core/profile/profile.zig` is the implementation.
 ## Running it
 
 ```
+make bench                                                # every scene and sweep, headless
 make run                                                  # then F1 for the overlay
 zig build run -Dprofile=true                              # ... with the fine counters
 ```
+
+`make bench` is the one to reach for when a change needs a number: it needs no
+window, so a collision or solver change is answered without playing the game.
+`make run` and the `F1` overlay are for watching a live scene instead.
 
 The frame loop brackets each measurement window itself, and the `F1` overlay
 reads the last completed one, so the figures hold still long enough to read. Its
@@ -26,7 +31,8 @@ before-and-after of the fan-out itself.
 For a harness of your own, `profile.beginRun`/`endRun` bracket a window and
 `profile.report`/`profile.reportJson` write it out. Nothing in the profiler
 needs a window or a device: `Gpu.open` with no surface renders headless, and the
-CPU zones and counters are there with no renderer at all.
+CPU zones and counters are there with no renderer at all. `bench/` is the
+harness this repository ships; see [Benchmarks](#benchmarks).
 
 ## Two clocks
 
@@ -178,20 +184,136 @@ The report also prints the measured timer rate and the window's wall-clock
 duration beside the zone total, so a wrong tick rate is visible instead of
 silently scaling every figure.
 
+## Benchmarks
+
+`bench/` is a product beside `runtime/` and `game/`. It imports `engine` and
+nothing else of it, so its fixtures are its own and a scene edit in the demo
+cannot move a number here.
+
+```
+make bench                                   # every scene, then every sweep
+make bench ARGS="--list"                     # what it knows how to measure
+make bench ARGS="scenes --case pile"         # one case
+make bench ARGS="capacity --case bodies"     # one sweep
+make bench ARGS="--frames 60 --warmup 20"    # a fast pass
+make bench ARGS="--no-render"                # the simulation alone
+make bench ARGS="--threads 1"                # against the default: what fan-out buys
+make bench-baseline                          # record bench/baseline.json
+make bench-check                             # compare against it and gate
+```
+
+A measured frame is one `World.step` at `config.dt`, the case's carves and
+queries, then scene packing and one draw -- the measured part of the runtime's
+frame at the one step per frame its accumulator does in steady state. It is not
+a whole runtime frame: no window, no input, no overlay.
+
+### What a figure means
+
+Timings are **per-frame distributions**, not one average. `bench/src/series.zig`
+differences the profiler's running zone totals every frame, so each zone has a
+p50, p95, p99 and max of its own. **Read p95 first.** A phase that spikes every
+tenth frame is what a benchmark exists to catch, and a mean hides it behind
+ninety good frames.
+
+Everything that is not a timing is deterministic: fixed setup, no RNG anywhere,
+fixed cameras, carve sites and query directions off integer lattices. Two runs
+of one binary over the same frames produce identical counters, so a diff showing
+only timings is noise and a diff showing a counter is a real change. The one
+exception is `gpu_render_ns`, a device duration that happens to live in a
+counter; it is as noisy as a zone and is compared as one.
+
+`bytes_peak` is the world's peak allocation, including what `World.init`
+preallocates for the frame budgets. That floor is hundreds of megabytes and
+dominates a small scene, so read bytes per voxel off the far end of a capacity
+ladder, where the voxels dominate it.
+
+### The scenes
+
+Names are stable and printed in every report; renaming one breaks comparison
+with recorded runs, as renaming a counter does. A new one goes in
+`bench/src/cases.zig`.
+
+| Case | Stresses |
+|---|---|
+| `room` | a hollow building from outside: the render baseline, nothing dynamic |
+| `room_inside` | the camera inside it: grazing rays along walls, every pixel on geometry |
+| `wall_cut` | one large fragment severed and falling: collapse, labelling, contacts against static world |
+| `tower` | a column cut at nine heights: many fragments at once, splits, the fragment budget |
+| `pile` | seventy loose blocks over a floor: broadphase, islands, whether a scene settles |
+| `pile_queries` | the same pile with 256 CPU raycasts a frame: the query path |
+| `stack` | a footprint stacked twelve deep: one island the solve cannot split |
+| `mixed` | concrete beside wood, dropped and sliding: per-material friction and restitution |
+| `carving` | a sphere carved into static geometry every frame: damage, relabelling, refresh |
+
+**Camera position matters enormously**, which is why there are two views of the
+same building. A camera far from the geometry does not reproduce what a player
+sees standing next to a wall -- that mistake once hid a 20 fps case behind a
+143 fps measurement.
+
+### The capacity sweeps
+
+`make bench ARGS="capacity"` answers how many of a thing fit. Each axis climbs a
+geometric ladder until a rung's p95 crosses `--budget-ms` (16.67 by default),
+then bisects the bracket. Both the ladder and the limit are reported, because a
+limit with no curve behind it is easy to misread. Every rung builds a world and
+runs a full case, so rungs are measured over fewer frames than a scene report;
+`capacity.rung_frames` says how many.
+
+| Axis | Answers |
+|---|---|
+| `voxels_static` | voxels of static geometry that can exist at once |
+| `voxels_dynamic` | voxels that can be moving at once, over a fixed sixteen bodies |
+| `bodies` | loose bodies that can rest over a floor at once |
+| `contacts` | stack depth the solver holds, which is the island it cannot split |
+| `destruction` | spheres that can be carved out of static geometry each frame |
+
+A sweep stops for one of three reasons and says which, because they are
+different answers:
+
+| `stopped by` | Means |
+|---|---|
+| `time` | p95 crossed the budget; the rung below is the limit |
+| `budget:<name>` | an engine budget filled, so the frame did less than it was asked for. Not an error -- see AGENTS.md invariant 4 -- but the scene past this point is no longer the one that was asked for |
+| `ceiling` | the axis ran out of scale; the engine never got slow enough |
+
+A full budget is read off the counter that records it -- `contacts_dropped`,
+`manifolds_dropped`, `impacts_dropped`, `bvh_overflows` and the rest -- plus
+outgrowing `config.budget.bodies` or `config.budget.chunks`.
+
+### Baselines
+
+`--json PATH` writes one document with stable snake_case keys; `-` writes it to
+stdout. The shape is in `bench/src/document.zig`, which is also what reads it
+back. Derived ratios are deliberately absent: every one is a function of the
+zones and counters that are there, so a reader regenerates them rather than
+trusting a second copy.
+
+`--baseline PATH` compares against a recorded run and gates on it:
+
+- **The stamp must match** -- optimize mode, `fine_counters`, target, threads,
+  render settings. Two runs built differently are not measurements of the same
+  thing, so the comparison refuses and exits 2. `--ignore-stamp` overrides.
+- **Counters must match exactly**, because they are deterministic. A difference
+  is a behaviour change, possibly the intended one, which is what
+  `--allow-counter-drift` says.
+- **Timings must clear both a tolerance and a floor.** `--tolerance` is 10% and
+  `--min-delta-ms` is 0.05 ms. A percentage alone turns one descheduled frame in
+  a microsecond-scale zone into a twenty-fold regression.
+
+Exit code 0 clean, 1 for a regression or a counter that changed, 2 when the run
+could not be measured or compared at all.
+
+The harness refuses to run outside ReleaseFast, naming the mode it found, unless
+`--allow-debug` is passed: a Debug build's figures describe the debug build and
+nothing else, and would otherwise sit in a baseline someone later compares
+against a real one.
+
 ## Recorded measurements
 
-Everything below was measured with a deterministic benchmark harness that no
-longer ships: fixed setup, no RNG, fixed camera, so a difference between two
-runs of one binary was noise and a difference between builds was real. The scene
-names are its fixtures -- `room`, `room_close` and `room_inside` are three views
-of the demo house, `garden` the whole demo scene, and `tower`, `pile` and
-`mixed` synthetic heaps. The figures are kept as the record of what was
-measured and why each change was made.
-
-**Camera position matters enormously**, which is why there were three views of
-the same house. A camera far from the geometry does not reproduce what a player
-sees standing next to a wall -- that mistake hid a 20 fps case behind a 143 fps
-measurement.
+The figures below were taken with an earlier harness and are kept as the record
+of what was measured and why each change was made. Its fixture names are not
+today's: `room_close` was a third view of the demo house and `garden` the whole
+demo scene, and neither has a case now.
 
 ### Current numbers
 

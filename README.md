@@ -10,6 +10,7 @@ SDK, to compile the two shaders.
 
 ```
 make run          # window: walk the scene
+make bench        # what it costs, and how much of it fits, headless
 make test         # the test suite, plain and instrumented
 make engine-test  # the engine on its own, headless: no window, no driver
 make help         # every target
@@ -66,6 +67,13 @@ The ray counters are tallied by the shader itself and read back a frame later.
 They are compiled out by default -- both the Zig side and the shader's atomics;
 `-Dprofile=true` compiles them in.
 
+`make bench` runs the same instrumentation over fixed scenes with no window, so
+a change needs no play session to measure. It reports a per-frame distribution
+rather than an average -- read p95, not the mean -- and sweeps each axis until
+the frame budget breaks, which is the answer to how many voxels, bodies or
+contacts fit at once. `make bench-check` compares a run against a recorded
+baseline and exits non-zero on a regression. See `docs/profiling.md`.
+
 ## Layout
 
 The engine is a Zig package with its own `build.zig`, and the game depends on it
@@ -119,6 +127,16 @@ engine/                package "voxel", builds and tests on its own
     physics/world/queries.zig      the query wrappers World re-exports as methods
     simulation/entities.zig  entities: handles, lifetimes, the link to a body
     runtime.zig          the frame loop, which calls into a game
+
+bench/                 module "bench", a product like the game
+  bench.zig            what a number here means
+  main.zig             entry point
+  src/cases.zig        the scenes and the capacity axes
+  src/fixtures.zig     the worlds they are built from, no randomness anywhere
+  src/run.zig          one case: build, warm up, measure, tear down
+  src/capacity.zig     the sweep that finds where the frame budget breaks
+  src/document.zig     the JSON a recorded run is written and read as
+  src/baseline.zig     comparing two runs, and the exit code that follows
 
 game/src/              module "game"
   scenes.zig           the room, and the sweep that severs its front wall

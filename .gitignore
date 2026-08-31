@@ -3,3 +3,4 @@ zig-out/
 *.o
 out/
 build-tmp/
+bench/baseline.json

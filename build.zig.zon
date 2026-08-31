@@ -8,6 +8,7 @@
         "build.zig",
         "build.zig.zon",
         "engine",
+        "bench",
         "runtime",
         "game",
         "shaders",
