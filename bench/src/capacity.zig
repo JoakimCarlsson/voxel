@@ -75,6 +75,8 @@ pub const Rung = struct {
     voxels: u64,
     bodies: u32,
     dynamic: u32,
+    /// Dynamic bodies still simulating, averaged over the rung's frames.
+    awake: u32,
     chunks: u32,
     bytes_peak: u64,
     /// The p95 frame time this scale cost, in milliseconds.
@@ -232,6 +234,7 @@ fn climb(
         .voxels = result.scale.voxels,
         .bodies = result.scale.bodies,
         .dynamic = result.scale.dynamic,
+        .awake = result.scale.awake,
         .chunks = result.scale.chunks,
         .bytes_peak = result.scale.bytes_peak,
         .p95_ms = p95,
@@ -309,6 +312,7 @@ test "bytes per voxel comes from the limit and is zero without one" {
         .voxels = 1000,
         .bodies = 1,
         .dynamic = 0,
+        .awake = 0,
         .chunks = 1,
         .bytes_peak = 40_000,
         .p95_ms = 1,

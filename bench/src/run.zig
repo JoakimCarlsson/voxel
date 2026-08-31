@@ -45,6 +45,11 @@ pub const Scale = struct {
     bodies: u32 = 0,
     /// Dynamic bodies among them.
     dynamic: u32 = 0,
+    /// Dynamic bodies still simulating, averaged over the measured frames.
+    ///
+    /// The figure that says what the solver actually carried: a pile that
+    /// settles reports far fewer than `dynamic`.
+    awake: u32 = 0,
     /// Chunks allocated across every body.
     chunks: u32 = 0,
     /// Most bytes the world ever held at once, as the sizes it asked for.
@@ -199,6 +204,7 @@ pub fn measure(
             .voxels = fixtures.voxelCount(&world),
             .bodies = fixtures.bodyCount(&world),
             .dynamic = world.dynamicCount(),
+            .awake = perFrame(profile.get(.bodies_awake), series.frames),
             .chunks = fixtures.chunkCount(&world),
             .bytes_peak = counting.peak,
         },
@@ -209,6 +215,12 @@ pub fn measure(
         .counters = try collectCounters(gpa),
         .derived = try collectDerived(gpa),
     };
+}
+
+/// `total` divided by `frames`, rounded down, or zero when no frame ran.
+fn perFrame(total: u64, frames: u32) u32 {
+    if (frames == 0) return 0;
+    return @intCast(total / frames);
 }
 
 /// The profiler's ratios for the window that just closed.
@@ -243,15 +255,20 @@ fn frame(
 }
 
 /// Carve this frame's spheres, advancing the lattice by one site each.
+///
+/// Sites walk x, then y, then z, so `carve_row * carve_rows * depth` of them
+/// exist before the walk returns to material it has already removed.
 fn carve(world: *World, case: Case, site: *u32) void {
+    const plane = case.carve_row * case.carve_rows;
     for (0..case.carves) |_| {
         const column = site.* % case.carve_row;
-        const row = site.* / case.carve_row;
+        const row = site.* / case.carve_row % case.carve_rows;
+        const layer = site.* / plane;
         site.* += 1;
         _ = world.carveSphere(Vec3.init(
             case.carve_origin.x + @as(f32, @floatFromInt(column)) * case.carve_pitch,
             case.carve_origin.y + @as(f32, @floatFromInt(row)) * case.carve_pitch,
-            case.carve_origin.z,
+            case.carve_origin.z + @as(f32, @floatFromInt(layer)) * case.carve_pitch,
         ), case.carve_radius);
     }
 }

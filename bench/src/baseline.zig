@@ -431,7 +431,14 @@ fn runOf(
     scenes[0] = .{
         .name = "pile",
         .stresses = "blocks",
-        .scale = .{ .voxels = 100, .bodies = 2, .dynamic = 1, .chunks = 1, .bytes_peak = 64 },
+        .scale = .{
+            .voxels = 100,
+            .bodies = 2,
+            .dynamic = 1,
+            .awake = 1,
+            .chunks = 1,
+            .bytes_peak = 64,
+        },
         .frames = 600,
         .timer_ghz = 3.79,
         .rendered = true,

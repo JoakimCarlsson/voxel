@@ -66,10 +66,11 @@ pub fn case(gpa: std.mem.Allocator, out: *List, result: run.Result) !void {
 
     try out.print(gpa, "\n=== {s} ===\n", .{result.name});
     try out.print(gpa, "  stresses  {s}\n", .{result.stresses});
-    try out.print(gpa, "  holds     {s} voxels, {d} bodies ({d} dynamic), {d} chunks, {s} peak\n", .{
+    try out.print(gpa, "  holds     {s} voxels, {d} bodies ({d} dynamic, {d} awake), {d} chunks, {s} peak\n", .{
         grouped(result.scale.voxels, &voxels),
         result.scale.bodies,
         result.scale.dynamic,
+        result.scale.awake,
         result.scale.chunks,
         size(result.scale.bytes_peak, &bytes),
     });
@@ -148,14 +149,16 @@ pub fn sweep(gpa: std.mem.Allocator, out: *List, s: capacity.Sweep) !void {
     try out.print(gpa, "  measures  {s}\n", .{s.measures});
     try out.print(gpa, "  budget    {d:.2} ms per frame, read against p95\n\n", .{s.budget_ms});
 
-    try out.print(gpa, "  {s: <10}{s: >14}{s: >9}{s: >11}{s: >8}\n", .{
-        "scale", "voxels", "bodies", "p95 ms", "verdict",
+    try out.print(gpa, "  {s: <8}{s: >14}{s: >8}{s: >9}{s: >8}{s: >10}{s: >9}\n", .{
+        "scale", "voxels", "bodies", "dynamic", "awake", "p95 ms", "verdict",
     });
     for (s.ladder) |rung| {
-        try out.print(gpa, "  {d: <10}{s: >14}{d: >9}{d: >11.3}{s: >8}\n", .{
+        try out.print(gpa, "  {d: <8}{s: >14}{d: >8}{d: >9}{d: >8}{d: >10.3}{s: >9}\n", .{
             rung.scale,
             grouped(rung.voxels, &voxels),
             rung.bodies,
+            rung.dynamic,
+            rung.awake,
             rung.p95_ms,
             if (rung.passed) "ok" else "over",
         });
@@ -164,9 +167,11 @@ pub fn sweep(gpa: std.mem.Allocator, out: *List, s: capacity.Sweep) !void {
     try out.print(gpa, "\n  stopped by {s}\n", .{s.stopped_by.write(&stop)});
     if (s.limit) |rung| {
         var bytes: [32]u8 = undefined;
-        try out.print(gpa, "  limit      {s} voxels, {d} bodies, {d} chunks, {s} peak, {d:.1} bytes per voxel\n", .{
+        try out.print(gpa, "  limit      {s} voxels, {d} bodies ({d} dynamic, {d} awake), {d} chunks, {s} peak, {d:.1} bytes per voxel\n", .{
             grouped(rung.voxels, &voxels),
             rung.bodies,
+            rung.dynamic,
+            rung.awake,
             rung.chunks,
             size(rung.bytes_peak, &bytes),
             s.bytesPerVoxel(),
@@ -193,10 +198,11 @@ pub fn capacitySummary(
         var voxels: [32]u8 = undefined;
         var bytes: [32]u8 = undefined;
         if (s.limit) |rung| {
-            try out.print(gpa, "  {s: <16}{s: >14} voxels  {d: >6} bodies  {s: >10}   stopped by {s}\n", .{
+            try out.print(gpa, "  {s: <16}{s: >14} voxels  {d: >6} bodies  {d: >6} awake  {s: >10}   stopped by {s}\n", .{
                 s.name,
                 grouped(rung.voxels, &voxels),
                 rung.bodies,
+                rung.awake,
                 size(rung.bytes_peak, &bytes),
                 s.stopped_by.write(&stop),
             });

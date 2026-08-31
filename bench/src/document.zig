@@ -80,6 +80,8 @@ pub const Scale = struct {
     voxels: u64,
     bodies: u32,
     dynamic: u32,
+    /// Dynamic bodies still simulating, averaged over the measured frames.
+    awake: u32,
     chunks: u32,
     bytes_peak: u64,
 };
@@ -104,6 +106,8 @@ pub const Rung = struct {
     voxels: u64,
     bodies: u32,
     dynamic: u32,
+    /// Dynamic bodies still simulating, averaged over the rung's frames.
+    awake: u32,
     chunks: u32,
     bytes_peak: u64,
     p95_ms: f64,
@@ -238,6 +242,7 @@ fn caseOf(a: std.mem.Allocator, result: run.Result) !Case {
             .voxels = result.scale.voxels,
             .bodies = result.scale.bodies,
             .dynamic = result.scale.dynamic,
+            .awake = result.scale.awake,
             .chunks = result.scale.chunks,
             .bytes_peak = result.scale.bytes_peak,
         },
@@ -273,6 +278,7 @@ fn rungOf(rung: capacity.Rung) Rung {
         .voxels = rung.voxels,
         .bodies = rung.bodies,
         .dynamic = rung.dynamic,
+        .awake = rung.awake,
         .chunks = rung.chunks,
         .bytes_peak = rung.bytes_peak,
         .p95_ms = rung.p95_ms,
@@ -328,7 +334,14 @@ fn sample(a: std.mem.Allocator) !Document {
     scenes[0] = .{
         .name = "pile",
         .stresses = "blocks on blocks",
-        .scale = .{ .voxels = 1000, .bodies = 5, .dynamic = 4, .chunks = 3, .bytes_peak = 4096 },
+        .scale = .{
+            .voxels = 1000,
+            .bodies = 5,
+            .dynamic = 4,
+            .awake = 2,
+            .chunks = 3,
+            .bytes_peak = 4096,
+        },
         .frames = 3,
         .timer_ghz = 3.79,
         .rendered = true,
@@ -341,6 +354,7 @@ fn sample(a: std.mem.Allocator) !Document {
         .voxels = 512,
         .bodies = 2,
         .dynamic = 1,
+        .awake = 1,
         .chunks = 1,
         .bytes_peak = 2048,
         .p95_ms = 4.5,

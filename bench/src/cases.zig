@@ -76,8 +76,10 @@ pub const Case = struct {
     carve_origin: Vec3 = .zero,
     /// Spacing between carve sites, in world metres.
     carve_pitch: f32 = 0.2,
-    /// Sites along one row of the carve lattice before it steps up.
+    /// Sites along one row of the carve lattice before it steps up in y.
     carve_row: u32 = 60,
+    /// Rows the carve lattice climbs before it steps back in z.
+    carve_rows: u32 = 30,
 };
 
 /// Outer edge of the building the scene cases share, in voxels.
@@ -85,11 +87,21 @@ pub const Case = struct {
 /// Eight metres at `config.voxel_size`.
 const building_span: u32 = 80;
 
-/// Outer edge of the building the carving cases cut into, in voxels.
+/// Outer edge of the building the carving scene cuts into, in voxels.
 ///
 /// Wider than `building_span`, so its carve lattice holds more sites than
 /// `Options.frames` defaults to.
 const carved_span: u32 = 120;
+
+/// Sites the destruction axis walks along each axis of its carve lattice.
+///
+/// Fifteen at `Case.carve_pitch` is a three-metre box, which fits inside the
+/// axis' smallest cube, so every rung carves the same volume out of a body that
+/// grows around it. Its cube holds `carve_lattice ^ 3` sites.
+const carve_lattice: u32 = 15;
+
+/// Corner the destruction axis' carve lattice starts at, in world metres.
+const carve_corner: Vec3 = Vec3.init(0.15, 0.15, 0.15);
 
 /// The fixed scenes, in report order.
 pub const scenes = [_]Case{
@@ -167,24 +179,14 @@ pub const scenes = [_]Case{
     },
 };
 
-/// Which of a case's numbers a sweep turns.
-pub const Scaled = enum {
-    /// The `scale` the fixture is built with.
-    fixture,
-    /// Spheres carved per frame, with the fixture held fixed.
-    carves,
-};
-
 /// One dimension a sweep pushes until the frame budget breaks.
 pub const Axis = struct {
     /// Matched by `--case` and printed with the results. Stable across runs.
     name: []const u8,
     /// The question the limit answers, printed above its ladder.
     measures: []const u8,
-    /// The case each rung runs, with one number left for `at` to fill in.
+    /// The case each rung runs, with its `scale` left for `at` to fill in.
     template: Case,
-    /// Which of that case's numbers the scale sets.
-    scales: Scaled,
     /// First rung.
     start: u32,
     /// Largest scale the sweep will try.
@@ -193,10 +195,7 @@ pub const Axis = struct {
     /// The case this axis runs at `scale`.
     pub fn at(self: Axis, scale: u32) Case {
         var case = self.template;
-        switch (self.scales) {
-            .fixture => case.scale = scale,
-            .carves => case.carves = scale,
-        }
+        case.scale = scale;
         return case;
     }
 };
@@ -214,7 +213,6 @@ pub const axes = [_]Axis{
             .eye = .{ .from = Vec3.init(20, 14, 24), .at = Vec3.init(3, 3, 3) },
             .warmup = 20,
         },
-        .scales = .fixture,
         .start = 32,
         .ceiling = 512,
     },
@@ -228,7 +226,6 @@ pub const axes = [_]Axis{
             .scale = 0,
             .eye = .{ .from = Vec3.init(10, 6, 12), .at = Vec3.init(2, 1, 2) },
         },
-        .scales = .fixture,
         .start = 4,
         .ceiling = 96,
     },
@@ -242,7 +239,6 @@ pub const axes = [_]Axis{
             .scale = 0,
             .eye = .{ .from = Vec3.init(8, 6, 11), .at = Vec3.init(2, 0.6, 2) },
         },
-        .scales = .fixture,
         .start = 32,
         .ceiling = @intCast(v.config.budget.bodies - 1),
     },
@@ -256,25 +252,25 @@ pub const axes = [_]Axis{
             .scale = 0,
             .eye = .{ .from = Vec3.init(6, 5, 8), .at = Vec3.init(1.5, 1.5, 1.5) },
         },
-        .scales = .fixture,
         .start = 4,
         .ceiling = 240,
     },
     .{
         .name = "destruction",
-        .measures = "spheres that can be carved out of static geometry each frame",
+        .measures = "voxels a body can hold while one sphere a frame is carved out of it",
         .template = .{
             .name = "destruction",
-            .stresses = "repeated carves into one static body: damage, relabelling and refresh",
-            .build = buildCarved,
-            .scale = carved_span,
-            .eye = .{ .from = Vec3.init(18, 8, 20), .at = Vec3.init(6, 3, 6) },
+            .stresses = "one carve a frame into a body that grows: relabelling and refresh against body size",
+            .build = buildCube,
+            .scale = 0,
+            .eye = .{ .from = Vec3.init(20, 14, 24), .at = Vec3.init(3, 3, 3) },
             .warmup = 20,
-            .carve_origin = Vec3.init(0.15, 0.5, 0.15),
-            .carve_row = 55,
+            .carves = 1,
+            .carve_origin = carve_corner,
+            .carve_row = carve_lattice,
+            .carve_rows = carve_lattice,
         },
-        .scales = .carves,
-        .start = 1,
+        .start = 32,
         .ceiling = 512,
     },
 };
@@ -368,8 +364,8 @@ test "a case is found by the name a report prints" {
     try testing.expect(axis("nothing_like_this") == null);
 }
 
-test "an axis turns exactly the number it says it turns" {
-    const fixture: Axis = .{
+test "an axis sets the scale and leaves every other number alone" {
+    const scaled: Axis = .{
         .name = "f",
         .measures = "m",
         .template = .{
@@ -380,17 +376,22 @@ test "an axis turns exactly the number it says it turns" {
             .eye = .{ .from = .zero, .at = .zero },
             .carves = 3,
         },
-        .scales = .fixture,
         .start = 1,
         .ceiling = 2,
     };
-    try testing.expectEqual(@as(u32, 8), fixture.at(8).scale);
-    try testing.expectEqual(@as(u32, 3), fixture.at(8).carves);
+    try testing.expectEqual(@as(u32, 8), scaled.at(8).scale);
+    try testing.expectEqual(@as(u32, 3), scaled.at(8).carves);
+}
 
-    var carving = fixture;
-    carving.scales = .carves;
-    try testing.expectEqual(@as(u32, 1), carving.at(8).scale);
-    try testing.expectEqual(@as(u32, 8), carving.at(8).carves);
+test "the destruction axis carves the same box out of every rung" {
+    const destruction = axis("destruction").?;
+    const sites = carve_lattice * carve_lattice * carve_lattice;
+    try testing.expect(destruction.at(destruction.start).carves > 0);
+    try testing.expectEqual(
+        destruction.at(destruction.start).carve_row,
+        destruction.at(destruction.ceiling).carve_row,
+    );
+    try testing.expect(sites > 3000);
 }
 
 test "a viewpoint aims the camera at what it says it looks at" {

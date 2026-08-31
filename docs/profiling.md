@@ -265,7 +265,12 @@ runs a full case, so rungs are measured over fewer frames than a scene report;
 | `voxels_dynamic` | voxels that can be moving at once, over a fixed sixteen bodies |
 | `bodies` | loose bodies that can rest over a floor at once |
 | `contacts` | stack depth the solver holds, which is the island it cannot split |
-| `destruction` | spheres that can be carved out of static geometry each frame |
+| `destruction` | voxels a body can hold while one sphere a frame is carved out of it |
+
+Every rung records how many bodies were live, how many were dynamic and how
+many were awake. `awake` is averaged over the rung's frames while `bodies` and
+`dynamic` are counted at the end, so a scene whose fragments settle to static
+can report more awake than dynamic.
 
 A sweep stops for one of three reasons and says which, because they are
 different answers:
