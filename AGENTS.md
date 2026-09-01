@@ -9,9 +9,11 @@ Read this file fully. Load `docs/` only when the task touches that area.
 
 ```
 make                # build (defaults to ReleaseFast)
-make test           # the test suite, plain and instrumented, plus the game's
-make engine-test    # the engine alone, with no game in the module graph
+make test           # the test suite, plain and instrumented, plus the products'
+make engine-test    # the engine alone, with no product in the module graph
 make run            # interactive window
+make bench          # the benchmark harness: scenes, then capacity sweeps
+make bench-check    # ... compared against bench/baseline.json, gating on it
 make lint           # zig fmt --check
 make check          # lint, then every test
 make help           # every target
@@ -31,10 +33,12 @@ builds and still passes the test suite. `make engine-test` runs a real
 multi-frame loop on the null platform and the null renderer, so it needs
 neither a window nor a driver.
 
-Verify every change with `make test`. For anything touching performance, read
-the deltas off the `F1` overlay, built with `-Dprofile=true` so the
-fine-grained counters are there; `docs/profiling.md` says what each metric
-means.
+Verify every change with `make test`. For anything touching performance, run
+`make bench` and read the deltas: it is headless, so a collision or solver
+change is answered without playing the game. `-Dprofile=true` adds the
+fine-grained ray counters, at the cost of moving every timing. The `F1` overlay
+is for watching a live scene instead. `docs/profiling.md` says what each metric
+means and how the harness works.
 
 Use `-Doptimize=Debug` only when debugging: the simulation in Debug is slow
 enough to read as a broken engine rather than a debug build.
@@ -42,7 +46,7 @@ enough to read as a broken engine rather than a debug build.
 ## Layer rules -- the thing to get right
 
 ```
-P2  game/                       gameplay: scenes, weapons, key bindings
+P2  game/  bench/               gameplay, and what the engine costs
 P1  runtime/                    the host: window, renderer, frame loop
 === engine/engine.zig ========= the facade; everything above enters here
 L7  renderer/
@@ -73,6 +77,7 @@ renderer     -> core, platform, gpu, voxel, physics, simulation
 engine       -> every subsystem above
 runtime      -> engine
 game         -> engine, runtime
+bench        -> engine
 ```
 
 A directory `foo/` is entered only through `foo/foo.zig`. Never import a file
@@ -84,7 +89,9 @@ message. If a change seems to require a new upward or sideways edge, stop and sa
 so instead of adding it.
 
 Products import `engine` and nothing else of the engine. The engine never names
-a product: no file under `engine/` contains `runtime`, `game` or `editor`. The
+a product: no file under `engine/` contains `runtime`, `game`, `bench` or
+`editor`. `bench/` does not import `game` either, so a scene edit in the demo
+cannot silently move every benchmark. The
 compiler enforces the direction but not the spirit -- a room, a weapon or a key
 binding in `engine/` compiles fine and is still wrong. The test is whether a
 different game would want it.
@@ -420,6 +427,9 @@ Update documentation in the same change as the code:
 
 - A new invariant a future agent could violate goes in this file.
 - A new counter or metric goes in `docs/profiling.md`.
+- A new benchmark scene goes in `bench/src/cases.zig` and its table in
+  `docs/profiling.md`. Case and axis names are matched by `--case` and printed
+  in every report, so renaming one breaks comparison with recorded runs.
 
 Do not restate anything a compiler, test or formatter already enforces, and do
 not duplicate a fact that lives in a module header — link to it. Every fact
