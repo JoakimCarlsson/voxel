@@ -19,7 +19,9 @@
 //!
 //! Each candidate pair costs one pass over the first body's surface voxels, each
 //! rejected against the second body's world box grown by the pair's reach before
-//! it is probed.
+//! it is probed. A body moving further than its smallest half-extent in one frame
+//! queries with swept bounds and samples each candidate voxel path at half-voxel
+//! intervals; slower bodies stay on the one-probe path.
 //!
 //! # Warm starting
 //!
@@ -108,10 +110,29 @@ pub fn generateSlots(
 
         try ground.groundContacts(out, gpa, stats, limit, a_id, a);
 
-        var it = pairs.Candidates.against(bodies, tree, a_id, a, a_box, &buf);
+        const displacement = a.vel.scale(config.dt);
+        const angular_reach = a.omega.len() * a.radius * config.dt;
+        const half_size = a_box.max.sub(a_box.min).scale(0.5);
+        const inner_radius = @min(half_size.x, @min(half_size.y, half_size.z));
+        const use_sweep = displacement.len() + angular_reach > inner_radius;
+        const sweep_displacement = if (use_sweep) displacement else Vec3.zero;
+        const sweep_angular_reach = if (use_sweep) angular_reach else 0;
+        const moved_box: Body.Aabb = .{
+            .min = Vec3.init(
+                @min(a_box.min.x, a_box.min.x + sweep_displacement.x),
+                @min(a_box.min.y, a_box.min.y + sweep_displacement.y),
+                @min(a_box.min.z, a_box.min.z + sweep_displacement.z),
+            ).sub(Vec3.splat(sweep_angular_reach)),
+            .max = Vec3.init(
+                @max(a_box.max.x, a_box.max.x + sweep_displacement.x),
+                @max(a_box.max.y, a_box.max.y + sweep_displacement.y),
+                @max(a_box.max.z, a_box.max.z + sweep_displacement.z),
+            ).add(Vec3.splat(sweep_angular_reach)),
+        };
+        var it = pairs.Candidates.against(bodies, tree, a_id, a, moved_box, &buf);
         while (it.next()) |entry| {
             stats.pairs_tested += 1;
-            try pairContacts(out, gpa, stats, limit, a_id, a, entry);
+            try pairContacts(out, gpa, stats, limit, a_id, a, entry, use_sweep);
         }
     }
 }
@@ -129,36 +150,78 @@ fn pairContacts(
     a_id: Body.Id,
     a: *const Body,
     entry: pairs.Candidates.Entry,
+    use_sweep: bool,
 ) !void {
     const b = entry.body;
     const b_box = entry.box;
     const extents = probe.axisExtents(a, b);
     const reach = @max(extents[0], @max(extents[1], extents[2])) + probe.speculative_margin;
 
+    if (!use_sweep) {
+        for (a.surface.items) |v| {
+            const p = a.voxelCenterWorld(v);
+            if (p.x < b_box.min.x - reach or p.x > b_box.max.x + reach) continue;
+            if (p.y < b_box.min.y - reach or p.y > b_box.max.y + reach) continue;
+            if (p.z < b_box.min.z - reach or p.z > b_box.max.z + reach) continue;
+
+            const hit = probe.probe(b, p) orelse continue;
+            const separation = hit.distance - extents[hit.face >> 1];
+            if (separation >= probe.speculative_margin) continue;
+            try pushContact(out, gpa, stats, limit, a_id, a, entry, v, p, p, hit, separation);
+        }
+        return;
+    }
+
     for (a.surface.items) |v| {
         const p = a.voxelCenterWorld(v);
-        if (p.x < b_box.min.x - reach or p.x > b_box.max.x + reach) continue;
-        if (p.y < b_box.min.y - reach or p.y > b_box.max.y + reach) continue;
-        if (p.z < b_box.min.z - reach or p.z > b_box.max.z + reach) continue;
+        const relative_displacement = a.velocityAt(p).sub(b.velocityAt(p)).scale(config.dt);
+        const motion_reach = Vec3.init(@abs(relative_displacement.x), @abs(relative_displacement.y), @abs(relative_displacement.z));
+        if (p.x < b_box.min.x - reach - motion_reach.x or p.x > b_box.max.x + reach + motion_reach.x) continue;
+        if (p.y < b_box.min.y - reach - motion_reach.y or p.y > b_box.max.y + reach + motion_reach.y) continue;
+        if (p.z < b_box.min.z - reach - motion_reach.z or p.z > b_box.max.z + reach + motion_reach.z) continue;
 
-        const hit = probe.probe(b, p) orelse continue;
-        const separation = hit.distance - extents[hit.face >> 1];
-        if (separation >= probe.speculative_margin) continue;
-        const pair = a.grid.at(v);
-        try Contact.push(out, gpa, stats, limit, .{
-            .a = a_id,
-            .b = entry.id,
-            .id = Contact.identity(a_id, entry.id, hit.face, v),
-            .point = p,
-            .normal = hit.normal,
-            .anchor_a = a.rot.rotateInv(p.sub(a.pos)),
-            .anchor_b = b.rot.rotateInv(p.sub(b.pos)),
-            .separation = separation,
-            .friction = material.contact.friction(pair, hit.material),
-            .restitution = material.contact.restitution(pair, hit.material),
-            .approach_velocity = a.velocityAt(p).sub(b.velocityAt(p)).dot(hit.normal),
-        });
+        var hit = probe.probe(b, p);
+        var contact_point = p;
+        var separation = if (hit) |h| h.distance - extents[h.face >> 1] else std.math.floatMax(f32);
+        if (separation >= probe.speculative_margin) {
+            const swept = probe.sweep(b, p, relative_displacement, extents) orelse continue;
+            hit = swept.hit;
+            contact_point = swept.point;
+            separation = swept.separation;
+        }
+        try pushContact(out, gpa, stats, limit, a_id, a, entry, v, contact_point, p, hit.?, separation);
     }
+}
+
+fn pushContact(
+    out: *List,
+    gpa: std.mem.Allocator,
+    stats: *Stats,
+    limit: usize,
+    a_id: Body.Id,
+    a: *const Body,
+    entry: pairs.Candidates.Entry,
+    v: IVec3,
+    point: Vec3,
+    anchor_point: Vec3,
+    hit: probe.Hit,
+    separation: f32,
+) !void {
+    const b = entry.body;
+    const pair = a.grid.at(v);
+    try Contact.push(out, gpa, stats, limit, .{
+        .a = a_id,
+        .b = entry.id,
+        .id = Contact.identity(a_id, entry.id, hit.face, v),
+        .point = point,
+        .normal = hit.normal,
+        .anchor_a = a.rot.rotateInv(anchor_point.sub(a.pos)),
+        .anchor_b = b.rot.rotateInv(anchor_point.sub(b.pos)),
+        .separation = separation,
+        .friction = material.contact.friction(pair, hit.material),
+        .restitution = material.contact.restitution(pair, hit.material),
+        .approach_velocity = a.velocityAt(anchor_point).sub(b.velocityAt(anchor_point)).dot(hit.normal),
+    });
 }
 
 // -- tests -------------------------------------------------------------------
@@ -349,6 +412,32 @@ test "a dynamic box resting on a static box gets upward normals" {
         found_up += 1;
     }
     try testing.expect(found_up > 0);
+}
+
+test "a thrown stone generates contacts before crossing a one voxel wall" {
+    const gpa = testing.allocator;
+    var f: Fixture = .{};
+    defer f.deinit(gpa);
+
+    _ = try f.addBox(gpa, .static, IVec3.init(-5, -5, 0), IVec3.init(5, 5, 0));
+    const stone = try f.addBox(gpa, .dynamic, IVec3.zero, IVec3.init(3, 3, 3));
+    const body = f.bodies.get(stone).?;
+    body.pos = Vec3.init(0, 0, 0.55);
+    body.vel = Vec3.init(0, 0, -22);
+
+    try testing.expect(!body.worldAabb().?.overlaps(f.bodies.atSlot(0).?.worldAabb().?));
+    const stats = try f.run(gpa);
+    try testing.expect(stats.generated > 0);
+
+    const slice = f.contacts.slice();
+    var forward_contacts: u32 = 0;
+    for (0..f.contacts.len) |i| {
+        const contact = slice.get(i);
+        if (contact.normal.z <= 0.9) continue;
+        try testing.expect(contact.separation > probe.speculative_margin);
+        forward_contacts += 1;
+    }
+    try testing.expect(forward_contacts > 0);
 }
 
 test "the contact budget drops rather than failing" {

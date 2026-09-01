@@ -560,42 +560,42 @@ query rebuilds it. A voxel edit applied straight to a `Body` through
 queries fill a caller slice and report what did not fit in `Results.dropped`,
 which is a number and not an error, per AGENTS.md invariant 4.
 
-## Continuous collision, and what tunnels
+## Continuous collision
 
-There is no continuous collision detection for rigid bodies, and this is the
-honest statement of what that means rather than a promise that it does not
-matter.
+`narrowphase.generate` uses selective linear continuous collision detection. A
+dynamic body whose translation plus outermost-point rotational arc crosses its
+smallest world half-extent in one frame is fast enough to tunnel, so its BVH
+query covers the swept bounds instead of only the frame-start box. Each of its
+surface voxel centres is then sampled through the candidate body's lattice at
+half-voxel intervals using relative point velocity. One-voxel geometry cannot
+fit between samples.
 
-`narrowphase.generate` runs once per frame, against the frame-start pose, and
-generates contacts up to `speculative_margin` — half a voxel — before touching.
-The solver then substeps eight times against that fixed contact set. So a
-dynamic body tunnels when, in one frame, it crosses an obstacle that was further
-than half a voxel away at the start of the frame and thinner than the distance
-it travels. At `config.dt` that is a speed of roughly
+A swept hit becomes a speculative contact whose solver anchors stay at the
+frame-start pose and whose reported point is the sampled impact position used by
+reduction and damage. Its separation includes the distance to the hit and
+subtracts the existing half-voxel `speculative_margin`. That allowance matters
+because the solver integrates position after each contact solve: aiming at
+exactly zero gap lets a 22 m/s stone spend its final substep about half a voxel
+inside a wall. The allowance steals that fraction of the frame instead, and the
+next frame's ordinary discrete contact takes over.
 
-    (0.05 m + obstacle thickness) / (1/60 s)
+Bodies below the threshold keep the original one-probe narrowphase path. This
+is both the performance rule and the stability rule: resting contacts retain
+their established points, order and warm-start identities. The `projectiles`
+benchmark isolates the swept path; compare it with `--threads 1` to measure the
+deterministic contact fan-out.
 
-so a 10 cm wall stops anything under about 9 m/s and is unreliable above it. A
-falling fragment reaches that speed after about a second of free fall, which is
-why `pile` and `room_cut` behave: their drops are short and their geometry is
-thick.
+The sweep is linear over one frame. It includes angular speed in the activation
+threshold and broadphase growth, but samples the relative velocity at each
+surface point rather than integrating both rotations through time. A long body
+rotating fast enough to cross geometry can therefore be conservatively offered
+to the narrowphase without receiving an exact angular time of impact.
 
-What is *not* done, and why:
-
-- **Sweeping every dynamic body and clamping its motion.** This would have to
-  run between contact generation and the solve, and it changes what the solve is
-  given, which changes every recorded number in `docs/profiling.md` and the
-  determinism contract that `World`'s "threading the frame changes no result"
-  test holds. It is a real change to the frame, not an addition to it, and it
-  belongs in its own issue with its own before-and-after measurement.
-- **Regenerating contacts per substep.** Correct, and eight times the
-  narrowphase cost, which is already the second largest cost in the engine.
-
-What *is* done is the primitive both of those need. `query.sweep` returns the
-first time of impact of an AABB or a sphere along a direction, and code that
-moves things by hand uses it rather than sampling the endpoint of a step:
-`simulation/character.zig` is the worked example, and it is why a character
-walking at `run_speed` does not pass through a one-voxel wall.
+`query.sweep` remains the primitive for code-driven movement. It returns the
+first time of impact of an AABB or sphere, and `simulation/character.zig` uses it
+to prevent a character walking at `run_speed` from crossing a one-voxel wall.
+Regenerating every contact on every solver substep is still not done: it would
+cost the narrowphase eight times per frame.
 
 ## Known problems
 

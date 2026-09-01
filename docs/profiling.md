@@ -238,6 +238,7 @@ with recorded runs, as renaming a counter does. A new one goes in
 | `room` | a hollow building from outside: the render baseline, nothing dynamic |
 | `room_inside` | the camera inside it: grazing rays along walls, every pixel on geometry |
 | `wall_cut` | one large fragment severed and falling: collapse, labelling, contacts against static world |
+| `projectiles` | fast voxel stones against a one-voxel wall: swept broadphase and continuous contacts |
 | `tower` | a column cut at nine heights: many fragments at once, splits, the fragment budget |
 | `pile` | seventy loose blocks over a floor: broadphase, islands, whether a scene settles |
 | `pile_queries` | the same pile with 256 CPU raycasts a frame: the query path |

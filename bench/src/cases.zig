@@ -130,6 +130,14 @@ pub const scenes = [_]Case{
         .warmup = 0,
     },
     .{
+        .name = "projectiles",
+        .stresses = "fast voxel stones against a one-voxel wall: swept broadphase and continuous contacts",
+        .build = buildProjectiles,
+        .scale = 96,
+        .eye = .{ .from = Vec3.init(9, 5, 12), .at = Vec3.init(3, 2.5, 0) },
+        .warmup = 0,
+    },
+    .{
         .name = "tower",
         .stresses = "a column cut at nine heights: many fragments at once, splits and the fragment budget",
         .build = buildTower,
@@ -300,6 +308,10 @@ fn buildRoom(world: *World, scale: u32) !void {
 fn buildWallCut(world: *World, scale: u32) !void {
     const id = try fixtures.building(world, scale);
     fixtures.severAbove(world, id, scale);
+}
+
+fn buildProjectiles(world: *World, scale: u32) !void {
+    try fixtures.fastProjectiles(world, scale);
 }
 
 fn buildTower(world: *World, scale: u32) !void {

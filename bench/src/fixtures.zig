@@ -260,6 +260,45 @@ pub fn twoMaterials(world: *World) !void {
     try dropStack(world, material.wood, 2.4);
 }
 
+/// Staggered fast stones aimed at a one-voxel steel wall.
+///
+///   count: stones to create
+///
+/// The stones are four voxels across and move 22 m/s, far enough per frame to
+/// require continuous collision detection. Their starting distances spread
+/// impacts over the measurement instead of concentrating them in one frame.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn fastProjectiles(world: *World, count: u32) !void {
+    const wall = try world.addBody(.static);
+    {
+        const body = world.get(wall).?;
+        body.anchor_below = 0;
+        _ = try body.fillBox(world.gpa, IVec3.init(-20, -20, 0), IVec3.init(80, 80, 0), material.steel);
+        try body.refresh(world.gpa);
+        body.dirty = false;
+    }
+
+    for (0..count) |i| {
+        const index: u32 = @intCast(i);
+        const column = index % 8;
+        const row = (index / 8) % 6;
+        const wave = index / 48;
+        const id = try world.addBody(.dynamic);
+        const body = world.get(id).?;
+        _ = try body.fillBox(world.gpa, IVec3.zero, IVec3.init(3, 3, 3), material.stone);
+        try body.refresh(world.gpa);
+        body.pos = Vec3.init(
+            @as(f32, @floatFromInt(column)) * 0.7 + 0.5,
+            @as(f32, @floatFromInt(row)) * 0.7 + 0.8,
+            @as(f32, @floatFromInt(index % 48)) * 0.42 + @as(f32, @floatFromInt(wave)) * 0.08 + 0.55,
+        );
+        body.vel = Vec3.init(0, 0, -22);
+        body.anchorSleepTest();
+        body.dirty = false;
+    }
+}
+
 /// Six blocks of one material in two layers, above the floor at `x` metres.
 ///
 /// Errors: `error.OutOfMemory`.
