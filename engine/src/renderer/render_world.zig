@@ -363,10 +363,11 @@ fn packMaterials(self: *Scene, chunk: Chunk.Ptr) !void {
 /// Body transform as the shader should see it this frame: the solver's pose
 /// advanced by `render_lag`.
 ///
-/// Static bodies never move, and a sleeping body has had its velocities zeroed,
-/// so both fall through unchanged.
+/// Static bodies never move. Bodies the solver's sleep test already considers
+/// still also stay at their solved pose, so extrapolation does not amplify
+/// bounded resting jitter into visible back-and-forth motion.
 fn renderPose(self: *const Scene, body: *const Body) struct { pos: Vec3, rot: Quat } {
-    if (self.render_lag == 0 or body.kind == .static) {
+    if (self.render_lag == 0 or body.kind == .static or body.isStill()) {
         return .{ .pos = body.pos, .rot = body.rot };
     }
     return .{
@@ -437,6 +438,26 @@ fn addSlab(w: *World) !void {
     _ = try body.fillBox(w.gpa, IVec3.init(0, 0, 0), IVec3.init(9, 4, 9), material.concrete);
     try body.refresh(w.gpa);
     body.dirty = false;
+}
+
+test "render extrapolation ignores resting jitter but follows real motion" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+    const id = try w.addBody(.dynamic);
+    const body = w.get(id).?;
+
+    var scene = try Scene.init(testing.allocator);
+    defer scene.deinit();
+    scene.render_lag = config.dt * 0.5;
+
+    body.pos.x = config.sleep_drift * 0.9;
+    body.vel.x = config.sleep_linear * 2;
+    const resting = scene.renderPose(body);
+    try testing.expectEqual(body.pos, resting.pos);
+
+    body.pos.x = config.sleep_drift * 2;
+    const moving = scene.renderPose(body);
+    try testing.expect(moving.pos.x > body.pos.x);
 }
 
 test "packing a 10x5x10 slab at the origin produces one body in one chunk" {

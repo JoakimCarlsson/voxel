@@ -346,6 +346,16 @@ wrong. None of them is recoverable by inspecting the code.
     build a slab, which is the case no test covers. `Character` clamps its feet
     to y = 0 itself for exactly this reason.
 
+35. **A CCD body needs both swept broadphase bounds and swept voxel probes.**
+    `narrowphase.generate` enables the pair only when frame motion crosses the
+    body's smallest half-extent; growing only the BVH query still probes the old
+    pose and misses the wall, while sweeping probes behind an unswept query never
+    receives the wall as a candidate. Swept contacts subtract
+    `probe.speculative_margin` from time-of-impact separation so the final solver
+    substep stops at the surface instead of half a voxel inside it. Keep the
+    discrete fast path separate: making every resting pair pay motion math moves
+    the collision benchmarks without improving their contacts.
+
 ## Finding your way around
 
 `engine/engine.zig` is the facade and the index of the whole engine;

@@ -45,6 +45,18 @@ pub const Hit = struct {
     material: u8,
 };
 
+/// A surface found ahead of a moving voxel centre.
+pub const SweepHit = struct {
+    hit: Hit,
+    /// World position of the moving voxel centre at the sampled hit.
+    point: Vec3,
+    /// Separation at the start of the frame, along `hit.normal`.
+    separation: f32,
+};
+
+/// Fraction of a voxel between probes along a fast body's frame motion.
+const sweep_step: f32 = 0.5;
+
 /// How far one of `body`'s voxels reaches from its centre along world direction
 /// `dir`, in metres.
 ///
@@ -129,6 +141,32 @@ pub fn probe(other: *const Body, point: Vec3) ?Hit {
         .distance = best * config.voxel_size,
         .material = other.grid.at(v.add(Body.neighbours[i])),
     };
+}
+
+/// First surface reached by a voxel centre moving through one frame.
+///
+/// Samples no further apart than half a voxel, so the box around the centre
+/// cannot cross a one-voxel obstacle between samples. Returns the separation at
+/// the frame-start pose for the speculative solver contact.
+pub fn sweep(other: *const Body, point: Vec3, displacement: Vec3, extents: [3]f32) ?SweepHit {
+    const distance = displacement.len();
+    if (distance <= speculative_margin) return null;
+
+    const stride = config.voxel_size * sweep_step;
+    const samples: u32 = @intFromFloat(@ceil(distance / stride));
+    for (1..samples + 1) |sample| {
+        const t = @min(@as(f32, @floatFromInt(sample)) * stride / distance, 1.0);
+        const travelled = displacement.scale(t);
+        const hit = probe(other, point.add(travelled)) orelse continue;
+        const at_hit = hit.distance - extents[hit.face >> 1];
+        if (at_hit >= speculative_margin) continue;
+        return .{
+            .hit = hit,
+            .point = point.add(travelled),
+            .separation = at_hit - travelled.dot(hit.normal) - speculative_margin,
+        };
+    }
+    return null;
 }
 
 // -- tests -------------------------------------------------------------------

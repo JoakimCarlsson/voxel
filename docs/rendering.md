@@ -122,6 +122,12 @@ shader is actually given, `render_lag` extrapolation included. A tree whose boxe
 lagged the transforms beside them would cull a moving body out of its own
 image.
 
+`render_lag` advances genuinely moving bodies by the fixed-step accumulator's
+remainder. A body that `Body.isStill` already classifies as resting stays at its
+solved pose instead: resting contacts can carry an oscillating velocity while
+their pose remains inside `sleep_drift`, and extrapolating that velocity would
+turn sub-voxel solver noise into visible back-and-forth motion.
+
 ## Raymarcher
 
 One primary ray per pixel, plus one shadow ray per lit hit.

@@ -87,7 +87,7 @@ pub const Stats = struct {
 fn solveIsland(
     bodies: *Body.Map,
     list: *Contact.List,
-    set: *const island.Set,
+    set: *island.Set,
     index: usize,
     dt: f32,
     stats: *Stats,
@@ -98,16 +98,19 @@ fn solveIsland(
     const h = dt / @as(f32, @floatFromInt(config.substeps));
     const inv_h = if (h > 0) 1.0 / h else 0;
     const soft = Soft.make(config.contact_hertz, config.contact_damping, h);
+    const inertia = set.solver_inertia.items;
 
     for (0..config.substeps) |_| {
         integrate.velocities(bodies, members, h);
-        contact_solve.warmStart(bodies, list, order);
-        contact_solve.solve(bodies, list, order, inv_h, soft, true, stats);
+        contact_solve.prepareInertia(bodies, members, inertia);
+        contact_solve.warmStartPrepared(bodies, list, order, inertia);
+        contact_solve.solvePrepared(bodies, list, order, inv_h, soft, true, stats, inertia);
         integrate.positions(bodies, members, h);
     }
 
-    contact_solve.solve(bodies, list, order, inv_h, Soft.rigid, false, stats);
-    restitution.apply(bodies, list, order);
+    contact_solve.prepareInertia(bodies, members, inertia);
+    contact_solve.solvePrepared(bodies, list, order, inv_h, Soft.rigid, false, stats, inertia);
+    restitution.applyPrepared(bodies, list, order, inertia);
 }
 
 /// Advance the bodies by one frame, one island at a time.
@@ -122,7 +125,7 @@ fn solveIsland(
 /// Allocation-free and error-free: the contact list is sized in `World.init`.
 ///
 /// Complexity: O(substeps * contacts + bodies).
-pub fn step(bodies: *Body.Map, list: *Contact.List, set: *const island.Set, dt: f32) Stats {
+pub fn step(bodies: *Body.Map, list: *Contact.List, set: *island.Set, dt: f32) Stats {
     const zone = profile.begin(.solve);
     defer zone.end();
 
@@ -137,7 +140,7 @@ pub fn step(bodies: *Body.Map, list: *Contact.List, set: *const island.Set, dt: 
 fn islandTask(
     bodies: *Body.Map,
     list: *Contact.List,
-    set: *const island.Set,
+    set: *island.Set,
     first: u32,
     stride: u32,
     dt: f32,
@@ -165,7 +168,7 @@ fn islandTask(
 pub fn stepThreaded(
     bodies: *Body.Map,
     list: *Contact.List,
-    set: *const island.Set,
+    set: *island.Set,
     dt: f32,
     io: std.Io,
     workers: u32,

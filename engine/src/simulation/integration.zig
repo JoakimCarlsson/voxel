@@ -28,6 +28,34 @@ const Vec3 = math.Vec3;
 const IVec3 = math.IVec3;
 const testing = std.testing;
 
+test "a fast voxel body cannot cross a one voxel wall in one frame" {
+    var w = try World.init(testing.allocator);
+    defer w.deinit();
+
+    const wall = try w.addBody(.static);
+    {
+        const body = w.get(wall).?;
+        body.anchor_below = 0;
+        _ = try body.fillBox(w.gpa, IVec3.init(-5, -5, 0), IVec3.init(5, 5, 0), material.steel);
+        try body.refresh(w.gpa);
+    }
+
+    const stone = try w.addBody(.dynamic);
+    {
+        const body = w.get(stone).?;
+        _ = try body.fillBox(w.gpa, IVec3.zero, IVec3.init(3, 3, 3), material.stone);
+        try body.refresh(w.gpa);
+        body.pos = Vec3.init(0, 0, 0.55);
+        body.vel = Vec3.init(0, 0, -22);
+        body.anchorSleepTest();
+    }
+
+    const wall_front = w.get(wall).?.worldAabb().?.max.z;
+    try testing.expect(w.get(stone).?.worldAabb().?.min.z > wall_front);
+    _ = try w.step();
+    try testing.expect(w.get(stone).?.worldAabb().?.min.z >= wall_front - 1e-4);
+}
+
 test "cutting a column in half drops the top as a new dynamic body" {
     var w = try World.init(testing.allocator);
     defer w.deinit();
