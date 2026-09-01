@@ -13,7 +13,7 @@
 //! `dt`; walking is not, because it is a velocity handed to a fixed step.
 //!
 //! Controls: `WASD` walk, `shift` run, `space` jump, mouse or arrows to look,
-//! left mouse to throw a stone.
+//! left mouse to throw a stone, right mouse to fire the cutting beam.
 //!
 //! Looking is free: the runtime holds the pointer while the game has it, and
 //! releases it whenever the overlay is up, the simulation is paused or the
@@ -66,6 +66,35 @@ pub const throw_interval: f32 = 0.35;
 /// invariant 4.
 pub const stone_budget: u32 = 192;
 
+/// How far the beam reaches, in metres.
+pub const beam_range: f32 = 60.0;
+
+/// Radius of the sphere each bite of the beam carves, in metres. Under two
+/// voxels, so the beam bores a hole rather than opening a room.
+pub const beam_radius: f32 = 0.18;
+
+/// Seconds between bites while the beam is held, so it eats at the same rate
+/// whatever the frame rate is.
+pub const beam_interval: f32 = 0.03;
+
+/// Where the beam's line is drawn from, relative to the eye: down and to the
+/// right, so the segment is visible instead of collapsing onto the crosshair.
+const beam_muzzle: struct { right: f32, up: f32, forward: f32 } =
+    .{ .right = 0.22, .up = -0.18, .forward = 0.3 };
+
+/// Colour of the beam's line, and of the cross at what it is eating.
+const beam_color: v.canvas.Color = 0x40ffd0;
+
+/// One frame of the beam, for `drawBeam`.
+const Beam = struct {
+    /// Where the line starts, in world metres.
+    from: Vec3,
+    /// Where it ends: the surface it hit, or the end of its range.
+    to: Vec3,
+    /// Whether `to` is a surface rather than thin air.
+    connected: bool,
+};
+
 /// The body the player walks with, or null before `spawn`. An entity created
 /// without one still updates; it simply does not move.
 character: ?v.Character = null,
@@ -78,6 +107,13 @@ jump_edge: bool = false,
 
 /// Seconds left before the next stone may be thrown.
 cooldown: f32 = 0,
+
+/// Seconds left before the beam takes its next bite.
+beam_cooldown: f32 = 0,
+
+/// This frame's beam, or null while the trigger is up. Written by `input` and
+/// read by `drawBeam`; it is presentation, so nothing simulated reads it.
+beam: ?Beam = null,
 
 /// Create the player's character and stand it on the ground under `feet`.
 ///
@@ -92,7 +128,8 @@ pub fn spawn(self: *Player, world: *v.World, feet: Vec3) !v.Body.Id {
 }
 
 /// Apply one frame of input: point the camera at the eye, look, record where to
-/// walk, and throw a stone if the trigger is down.
+/// walk, throw a stone if the left trigger is down, and cut with the beam if
+/// the right one is.
 ///
 /// Walking is a wish the fixed step consumes, so a fast frame rate does not walk
 /// further than a slow one. A throw happens here rather than in `update`
@@ -105,6 +142,7 @@ pub fn input(self: *Player, world: *v.World, cam: *v.view.Camera, frame: runtime
     look(cam, frame);
     self.wishFrom(cam, frame);
     try self.throwStone(world, cam, frame);
+    self.fireBeam(world, cam, frame);
 }
 
 /// Walk the character by one fixed step.
@@ -223,6 +261,69 @@ fn spawnStone(world: *v.World, at: Vec3, vel: Vec3) !v.Body.Id {
     body.wake();
     world.invalidateIndex();
     return id;
+}
+
+/// Fire the cutting beam: cast along the camera's forward axis and carve a
+/// sphere out of whatever it lands on.
+///
+/// The carve is `World.carveSphere`, so the beam is not a special case in the
+/// engine: the hole wakes the body, the next step relabels it, and anything the
+/// hole stopped holding up falls. Kinematic bodies -- the player's own box
+/// included -- are left alone by the carve, and the cast ignores the player's
+/// body as well, because the eye sits inside it.
+///
+/// Bites are spent on `beam_interval` rather than once per frame, so the rate
+/// the beam eats at does not follow the frame rate. The line is recorded every
+/// frame regardless, so it is drawn continuously while held.
+///
+/// Never allocates: carving only removes voxels.
+fn fireBeam(self: *Player, world: *v.World, cam: *const v.view.Camera, frame: runtime.Frame) void {
+    if (self.beam_cooldown > 0) self.beam_cooldown = @max(0, self.beam_cooldown - frame.dt);
+    if (!beaming(frame)) {
+        self.beam = null;
+        return;
+    }
+
+    const b = cam.basis();
+    const from = cam.pos
+        .add(b.right.scale(beam_muzzle.right))
+        .add(b.up.scale(beam_muzzle.up))
+        .add(b.forward.scale(beam_muzzle.forward));
+
+    const hit = world.raycast(
+        .{ .origin = cam.pos, .dir = b.forward, .max_distance = beam_range },
+        .{ .ignore = self.bodyId() },
+    );
+    const to = if (hit) |h| h.point else cam.pos.add(b.forward.scale(beam_range));
+    self.beam = .{ .from = from, .to = to, .connected = hit != null };
+
+    if (hit == null or self.beam_cooldown != 0) return;
+    self.beam_cooldown = beam_interval;
+    _ = world.carveSphere(to.add(b.forward.scale(beam_radius * 0.5)), beam_radius);
+}
+
+/// The player's own body, or `.none` before `spawn`. What a query must ignore.
+fn bodyId(self: *const Player) v.Body.Id {
+    const c = self.character orelse return .none;
+    return c.body;
+}
+
+/// Whether the beam trigger is held.
+fn beaming(frame: runtime.Frame) bool {
+    return frame.pointer_locked and frame.input.isDown(.rmb);
+}
+
+/// Draw this frame's beam, if it is firing, as a line from the muzzle to what
+/// it is cutting, with a cross marking the bite.
+///
+///   cam: the camera `target` was composited for; the projection is its own
+///
+/// Draws nothing while the trigger is up. Not depth tested, like every
+/// wireframe: the beam is drawn over the wall it ends in.
+pub fn drawBeam(self: *const Player, target: *v.canvas.Canvas, cam: v.view.Camera) void {
+    const b = self.beam orelse return;
+    v.wireframe.line(target, cam, b.from, b.to, beam_color);
+    if (b.connected) v.wireframe.cross(target, cam, b.to, beam_radius * 1.5, beam_color);
 }
 
 /// Whether the throw trigger is held.
@@ -399,4 +500,97 @@ test "a stone lobbed gently leaves the wall alone" {
     for (0..90) |_| _ = try world.step();
 
     try testing.expectEqual(before, world.get(wall).?.grid.solid);
+}
+
+/// A frame with the beam trigger held or released, and the pointer held.
+fn beamFrame(down: bool) runtime.Frame {
+    var frame: runtime.Frame = .{
+        .dt = v.config.dt,
+        .input = .{},
+        .ui_owns_mouse = false,
+        .paused = false,
+        .pointer_locked = true,
+    };
+    if (down) frame.input.keys.insert(.rmb);
+    return frame;
+}
+
+/// A static brick wall, and a camera two metres from it looking straight at it.
+fn beamWall(world: *v.World) !struct { id: v.Body.Id, cam: v.view.Camera } {
+    const id = try world.addBody(.static);
+    const body = world.get(id).?;
+    body.anchor_below = 0;
+    _ = try body.fillBox(world.gpa, .init(0, 0, 0), .init(29, 29, 2), v.material.brick);
+    try body.refresh(world.gpa);
+    world.invalidateIndex();
+
+    const box = body.worldAabb().?;
+    const cam: v.view.Camera = .{ .pos = .init(
+        (box.min.x + box.max.x) * 0.5,
+        (box.min.y + box.max.y) * 0.5,
+        box.max.z + 2.0,
+    ) };
+    return .{ .id = id, .cam = cam };
+}
+
+test "the beam bores through what it is pointed at" {
+    const gpa = testing.allocator;
+    var world = try v.World.init(gpa);
+    defer world.deinit();
+
+    const wall = try beamWall(&world);
+    const before = world.get(wall.id).?.grid.solid;
+
+    var player: Player = .{};
+    player.fireBeam(&world, &wall.cam, beamFrame(true));
+
+    try testing.expect(world.get(wall.id).?.grid.solid < before);
+    try testing.expect(player.beam.?.connected);
+}
+
+test "the beam eats on its own interval, not once per frame" {
+    const gpa = testing.allocator;
+    var world = try v.World.init(gpa);
+    defer world.deinit();
+
+    const wall = try beamWall(&world);
+
+    var player: Player = .{};
+    player.fireBeam(&world, &wall.cam, beamFrame(true));
+    const after_first = world.get(wall.id).?.grid.solid;
+
+    player.fireBeam(&world, &wall.cam, beamFrame(true));
+    try testing.expectEqual(after_first, world.get(wall.id).?.grid.solid);
+    try testing.expect(player.beam != null);
+}
+
+test "the beam cuts nothing while its trigger is up" {
+    const gpa = testing.allocator;
+    var world = try v.World.init(gpa);
+    defer world.deinit();
+
+    const wall = try beamWall(&world);
+    const before = world.get(wall.id).?.grid.solid;
+
+    var player: Player = .{};
+    player.fireBeam(&world, &wall.cam, beamFrame(false));
+
+    try testing.expectEqual(before, world.get(wall.id).?.grid.solid);
+    try testing.expect(player.beam == null);
+}
+
+test "a beam fired at the sky records its full range and cuts nothing" {
+    const gpa = testing.allocator;
+    var world = try v.World.init(gpa);
+    defer world.deinit();
+
+    var cam: v.view.Camera = .{ .pos = .init(0, 40, 0) };
+    cam.look(0, 1.4);
+
+    var player: Player = .{};
+    player.fireBeam(&world, &cam, beamFrame(true));
+
+    const beam = player.beam.?;
+    try testing.expect(!beam.connected);
+    try testing.expectApproxEqAbs(beam_range, beam.to.sub(cam.pos).len(), 1e-3);
 }

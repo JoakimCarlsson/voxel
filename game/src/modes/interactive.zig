@@ -84,7 +84,11 @@ const Demo = struct {
         self.store.postStep(self.gpa, world);
     }
 
-    pub fn drawUi(_: *Demo, target: *v.canvas.Canvas) void {
+    pub fn drawUi(self: *Demo, target: *v.canvas.Canvas) void {
+        const e = self.store.get(self.player);
+        if (e) |ent| switch (ent.payload) {
+            .player => |*p| p.drawBeam(target, self.eye_camera),
+        };
         Player.drawCrosshair(target);
     }
 
@@ -112,6 +116,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
     log("  WASD          walk             mouse              look", .{});
     log("  arrows        look             space              jump", .{});
     log("  shift         run              left-click         throw a stone", .{});
+    log("                                 right-click        cut with the beam", .{});
     log("                                 T                  topple the tower", .{});
     log("                                 P                  pause", .{});
     log("                                 F1                 toggle overlay", .{});

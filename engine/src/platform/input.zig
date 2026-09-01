@@ -24,6 +24,7 @@ pub const Key = enum {
     down,
     shift,
     lmb,
+    rmb,
     a,
     d,
     s,

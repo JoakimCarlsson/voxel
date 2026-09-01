@@ -151,6 +151,7 @@ const key_codes = blk: {
         .down => 0x28,
         .shift => 0x10,
         .lmb => 0x01,
+        .rmb => 0x02,
         .f1 => 0x70,
         .a => 'A',
         .d => 'D',
