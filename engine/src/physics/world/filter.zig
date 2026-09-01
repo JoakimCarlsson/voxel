@@ -89,6 +89,8 @@ pub const Hit = struct {
     voxel: ?IVec3 = null,
     /// Material at `voxel`, or `material.air` when `voxel` is null.
     material: u8 = material.air,
+    /// Explicit tail bytes keep the result free of undefined padding.
+    _padding: [3]u8 = @splat(0),
 };
 
 /// One body inside a volume.

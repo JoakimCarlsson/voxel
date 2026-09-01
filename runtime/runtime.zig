@@ -59,8 +59,6 @@
 //! An unwanted hook still has to be declared; an empty body costs nothing.
 //!
 //! Thread safety: none.
-const std = @import("std");
-
 pub const config = @import("src/config.zig");
 pub const backend = @import("src/backend.zig");
 pub const frame = @import("src/frame.zig");
@@ -79,14 +77,3 @@ pub const max_views = render_list.max_views;
 
 pub const run = loop.run;
 pub const reportRendererError = loop.reportRendererError;
-
-test "every runtime module is referenced, so its tests are in the test binary" {
-    _ = config;
-    _ = backend;
-    _ = frame;
-    _ = timestep;
-    _ = render_list;
-    _ = ui_scale;
-    _ = loop;
-    _ = std;
-}

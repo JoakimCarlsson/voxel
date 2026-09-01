@@ -31,6 +31,15 @@ const Vec3 = math.Vec3;
 ///
 /// Complexity: O(contacts).
 pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
+    applyWith(false, bodies, list, order, &.{});
+}
+
+/// Apply restitution using tensors prepared for the current pose.
+pub fn applyPrepared(bodies: *Body.Map, list: *Contact.List, order: []const u32, inertia: []const Mat3) void {
+    applyWith(true, bodies, list, order, inertia);
+}
+
+fn applyWith(comptime prepared: bool, bodies: *Body.Map, list: *Contact.List, order: []const u32, inertia: []const Mat3) void {
     const slice = list.slice();
     const a_ids = slice.items(.a);
     const b_ids = slice.items(.b);
@@ -52,8 +61,8 @@ pub fn apply(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
         if (!b_ids[i].isNone() and b == null) continue;
 
         const n = normals[i];
-        const ia = a.invInertiaWorld();
-        const ib = if (b) |bb| bb.invInertiaWorld() else Mat3.zero;
+        const ia = if (prepared) inertia[a_ids[i].index] else a.invInertiaWorld();
+        const ib = if (b) |bb| if (prepared and bb.kind == .dynamic) inertia[b_ids[i].index] else bb.invInertiaWorld() else Mat3.zero;
         const ra = a.rot.rotate(anchor_as[i]);
         const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
         const arm_a = constraint.surfaceArm(a, ra, n);

@@ -39,6 +39,21 @@ const Stats = solver.Stats;
 const Mat3 = math.Mat3;
 const Vec3 = math.Vec3;
 
+/// Refresh the world inverse inertia tensor of every dynamic island member.
+pub fn prepareInertia(bodies: *Body.Map, members: []const Body.Id, inertia: []Mat3) void {
+    for (members) |id| {
+        const body = bodies.get(id) orelse continue;
+        inertia[id.index] = body.invInertiaWorld();
+    }
+}
+
+inline fn inertiaOf(comptime prepared: bool, id: Body.Id, body: *const Body, inertia: []const Mat3) Mat3 {
+    return if (prepared)
+        if (body.kind == .dynamic) inertia[id.index] else Mat3.zero
+    else
+        body.invInertiaWorld();
+}
+
 /// Apply the accumulated impulse of every contact in `order` to the body
 /// velocities.
 ///
@@ -46,6 +61,15 @@ const Vec3 = math.Vec3;
 ///
 /// Reads the accumulated impulses; does not modify them.
 pub fn warmStart(bodies: *Body.Map, list: *Contact.List, order: []const u32) void {
+    warmStartWith(false, bodies, list, order, &.{});
+}
+
+/// Apply warm-start impulses using tensors prepared for the current pose.
+pub fn warmStartPrepared(bodies: *Body.Map, list: *Contact.List, order: []const u32, inertia: []const Mat3) void {
+    warmStartWith(true, bodies, list, order, inertia);
+}
+
+fn warmStartWith(comptime prepared: bool, bodies: *Body.Map, list: *Contact.List, order: []const u32, inertia: []const Mat3) void {
     const slice = list.slice();
     const a_ids = slice.items(.a);
     const b_ids = slice.items(.b);
@@ -64,7 +88,7 @@ pub fn warmStart(bodies: *Body.Map, list: *Contact.List, order: []const u32) voi
         const n = normals[i];
         const arm_a = constraint.surfaceArm(a, a.rot.rotate(anchor_as[i]), n);
         const basis = constraint.tangentBasis(n);
-        const ia = a.invInertiaWorld();
+        const ia = inertiaOf(prepared, a_ids[i], a, inertia);
 
         const p = n.scale(normal_impulses[i])
             .add(basis[0].scale(tangent_impulses[i][0]))
@@ -78,7 +102,7 @@ pub fn warmStart(bodies: *Body.Map, list: *Contact.List, order: []const u32) voi
         a.applyAngularImpulseWith(l, ia);
         if (b) |bb| {
             const arm_b = constraint.surfaceArm(a, bb.rot.rotate(anchor_bs[i]), n);
-            const ib = bb.invInertiaWorld();
+            const ib = inertiaOf(prepared, b_ids[i], bb, inertia);
             bb.applyImpulseWith(p.neg(), bb.pos.add(arm_b), ib);
             bb.applyAngularImpulseWith(l.neg(), ib);
         }
@@ -108,6 +132,34 @@ pub fn solve(
     use_bias: bool,
     stats: *Stats,
 ) void {
+    solveWith(false, bodies, list, order, inv_h, soft, use_bias, stats, &.{});
+}
+
+/// Solve using tensors prepared for the current pose.
+pub fn solvePrepared(
+    bodies: *Body.Map,
+    list: *Contact.List,
+    order: []const u32,
+    inv_h: f32,
+    soft: Soft,
+    use_bias: bool,
+    stats: *Stats,
+    inertia: []const Mat3,
+) void {
+    solveWith(true, bodies, list, order, inv_h, soft, use_bias, stats, inertia);
+}
+
+fn solveWith(
+    comptime prepared: bool,
+    bodies: *Body.Map,
+    list: *Contact.List,
+    order: []const u32,
+    inv_h: f32,
+    soft: Soft,
+    use_bias: bool,
+    stats: *Stats,
+    inertia: []const Mat3,
+) void {
     const slice = list.slice();
     const a_ids = slice.items(.a);
     const b_ids = slice.items(.b);
@@ -128,8 +180,8 @@ pub fn solve(
 
         const n = normals[i];
         const basis = constraint.tangentBasis(n);
-        const ia = a.invInertiaWorld();
-        const ib = if (b) |bb| bb.invInertiaWorld() else Mat3.zero;
+        const ia = inertiaOf(prepared, a_ids[i], a, inertia);
+        const ib = if (b) |bb| inertiaOf(prepared, b_ids[i], bb, inertia) else Mat3.zero;
         const ra = a.rot.rotate(anchor_as[i]);
         const rb = if (b) |bb| bb.rot.rotate(anchor_bs[i]) else anchor_bs[i];
         const pa = a.pos.add(ra);

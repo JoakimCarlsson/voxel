@@ -23,13 +23,16 @@
 //! Allocation: `build` grows the buffers only when the world holds more bodies
 //! or contacts than `reserve` was given.
 //!
-//! Thread safety: `build` is single-threaded. The `Set` it produces is
-//! read-only afterwards and may be read from any number of threads.
+//! Thread safety: `build` is single-threaded. The topology it produces is
+//! read-only afterwards. Solver tasks write `solver_inertia` only at their own
+//! island's member slots, so no two tasks touch the same element.
 const std = @import("std");
 const config = @import("core").constants;
 const Contact = @import("../collision/narrowphase/contact.zig");
 const profile = @import("core").profile;
 const Body = @import("../body/rigid_body.zig");
+
+const Mat3 = @import("core").math.Mat3;
 
 /// One island, as two contiguous runs into the `Set` that owns it.
 pub const Island = struct {
@@ -56,6 +59,8 @@ pub const Set = struct {
     parent: std.ArrayList(u32) = .empty,
     /// Island index per body slot, `none` for a slot holding no dynamic body.
     slot_island: std.ArrayList(u32) = .empty,
+    /// World inverse inertia per dynamic body slot, refreshed by the solver.
+    solver_inertia: std.ArrayList(Mat3) = .empty,
 
     pub const empty: Set = .{};
 
@@ -69,6 +74,7 @@ pub const Set = struct {
         try self.members.ensureTotalCapacity(gpa, config.budget.bodies);
         try self.parent.ensureTotalCapacity(gpa, config.budget.bodies);
         try self.slot_island.ensureTotalCapacity(gpa, config.budget.bodies);
+        try self.solver_inertia.ensureTotalCapacity(gpa, config.budget.bodies);
     }
 
     pub fn deinit(self: *Set, gpa: std.mem.Allocator) void {
@@ -77,6 +83,7 @@ pub const Set = struct {
         self.members.deinit(gpa);
         self.parent.deinit(gpa);
         self.slot_island.deinit(gpa);
+        self.solver_inertia.deinit(gpa);
         self.* = undefined;
     }
 
@@ -142,6 +149,7 @@ pub fn build(set: *Set, gpa: std.mem.Allocator, bodies: *Body.Map, list: *const 
     set.members.clearRetainingCapacity();
     try set.parent.resize(gpa, slots);
     try set.slot_island.resize(gpa, slots);
+    try set.solver_inertia.resize(gpa, slots);
     for (set.parent.items, set.slot_island.items, 0..) |*p, *isl, i| {
         p.* = @intCast(i);
         isl.* = none;
