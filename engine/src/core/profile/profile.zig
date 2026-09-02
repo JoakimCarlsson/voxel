@@ -90,6 +90,8 @@ pub const Zone = enum {
     query,
 
     // Output.
+    /// Clearing, drawing and staging the client-resolution debug UI layer.
+    ui,
     render,
     present,
 

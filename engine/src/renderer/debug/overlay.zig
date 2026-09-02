@@ -56,9 +56,8 @@ pub const Controls = struct {
 
 /// Overlay state the caller owns and keeps between frames.
 pub const State = struct {
-    /// Whether the caller should draw the panel at all. The overlay does not
-    /// check this; it is here so the flag lives with the rest of the state.
-    visible: bool = true,
+    /// Whether F1 has released the pointer for clicking overlay controls.
+    mouse_released: bool = true,
     /// Whether the zones section is expanded.
     zones_open: bool = true,
     /// Whether the detail section is expanded.
@@ -132,31 +131,20 @@ pub fn draw(
 
     const frame_total = profile.zoneMsOf(p, .frame);
     const frames: f64 = @floatFromInt(profile.framesOf(p));
-    if (frame_total > 0) {
-        const gpu_ms = @as(f64, @floatFromInt(profile.getOf(p, .gpu_render_ns))) / 1e6;
-        const render_ms = if (gpu_ms > 0) gpu_ms else profile.zoneMsOf(p, .render);
-        const sim_ms = profile.zoneMsOf(p, .simulate);
-        const present_ms = profile.zoneMsOf(p, .present);
-        ui.bar("GPU", @floatCast(render_ms / frame_total), "{d:.2}", .{render_ms / frames});
-        ui.bar("SIMULATE", @floatCast(sim_ms / frame_total), "{d:.2}", .{sim_ms / frames});
-        ui.bar("PRESENT", @floatCast(present_ms / frame_total), "{d:.2}", .{present_ms / frames});
-    } else {
-        ui.labelDim("MEASURING...", .{});
-    }
+    const gpu_ms = @as(f64, @floatFromInt(profile.getOf(p, .gpu_render_ns))) / 1e6;
+    const render_ms = if (gpu_ms > 0) gpu_ms else profile.zoneMsOf(p, .render);
+    const sim_ms = profile.zoneMsOf(p, .simulate);
+    const present_ms = profile.zoneMsOf(p, .present);
+    ui.bar("GPU", share(render_ms, frame_total), "{d:.2}", .{render_ms / frames});
+    ui.bar("SIMULATE", share(sim_ms, frame_total), "{d:.2}", .{sim_ms / frames});
+    ui.bar("PRESENT", share(present_ms, frame_total), "{d:.2}", .{present_ms / frames});
 
     ui.separator();
     if (ui.header("ZONES", &state.zones_open)) {
         for (std.enums.values(profile.Zone)) |z| {
             if (z == .frame) continue;
-            if (p.zone_calls[@intFromEnum(z)] == 0) continue;
             const ms = profile.zoneMsOf(p, z);
-            if (ms <= 0) continue;
-            ui.bar(
-                @tagName(z),
-                @floatCast(if (frame_total > 0) ms / frame_total else 0),
-                "{d:.3}",
-                .{ms / frames},
-            );
+            ui.bar(@tagName(z), share(ms, frame_total), "{d:.3}", .{ms / frames});
         }
     }
 
@@ -196,6 +184,11 @@ pub fn draw(
     _ = ui.checkbox("CENTRE OF MASS", &state.bodies.center_of_mass);
     _ = ui.checkbox("VELOCITY", &state.bodies.velocity);
     ui.endFitted(&state.panel);
+}
+
+/// Fraction of `total` that `part` occupies, or 0 while nothing has been measured.
+fn share(part: f64, total: f64) f32 {
+    return @floatCast(if (total > 0) part / total else 0);
 }
 
 /// Where the panel sits and how large it may grow on `ui`'s canvas.
@@ -243,10 +236,11 @@ fn fitsAt(ui: *const ui_mod.Ui, panel: *const ui_mod.Panel, scale: i32) bool {
 /// it, which `beginFitted` makes immediately.
 fn title(ui: *ui_mod.Ui, state: *const State, paused: bool) []const u8 {
     const paused_mark = if (paused) " [PAUSED]" else "";
+    const mouse_mark = if (state.mouse_released) " [MOUSE]" else " [LOOK]";
     if (state.panel.clipped_rows > 0) {
-        return ui.fmt("PROFILE F1{s}  +{d} HIDDEN", .{ paused_mark, state.panel.clipped_rows });
+        return ui.fmt("PROFILE F1{s}{s}  +{d} HIDDEN", .{ mouse_mark, paused_mark, state.panel.clipped_rows });
     }
-    return ui.fmt("PROFILE F1{s}", .{paused_mark});
+    return ui.fmt("PROFILE F1{s}{s}", .{ mouse_mark, paused_mark });
 }
 
 // -- tests -------------------------------------------------------------------

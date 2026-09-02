@@ -26,7 +26,7 @@ in the shell it was installed from. `-Dglslc=<path>` overrides the search.
 
 `WASD` move, mouse (hold left) or arrows look, `space`/`ctrl` up/down, `shift`
 faster, `F` or right-click shoot, `G` launch a grenade, `C` switch camera, `F1`
-overlay, `P` pause, `Esc` quit.
+debug mouse, `P` pause, `Esc` quit.
 
 ## Two resolutions
 
@@ -54,7 +54,7 @@ silence.
 
 The engine instruments itself: zones, counters, and **derived ratios**. Read the
 derived block first: a total says where time went, a ratio says why, and each
-carries a hint about what a bad value means. The `F1` overlay shows the last
+carries a hint about what a bad value means. The overlay shows the last
 completed window live, and `docs/profiling.md` describes every metric.
 
 Key metrics: `gpu_render_ms` (device time in the render passes),

@@ -108,11 +108,11 @@ fn roomBody(world: *SceneWorld, object: SceneWorld.ObjectId) ?v.Body.Id {
 pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
     log("controls", .{});
     log("  WASD          walk             mouse              look", .{});
-    log("  arrows        look             space              jump", .{});
-    log("  shift         run              left-click         throw a stone", .{});
+    log("  shift         run              space              jump", .{});
+    log("                                 left-click         throw a stone", .{});
     log("                                 right-click        cut with the beam", .{});
     log("                                 P                  pause", .{});
-    log("                                 F1                 toggle overlay", .{});
+    log("                                 F1                 toggle debug mouse", .{});
     log("                                 Esc                quit", .{});
 
     var store = try entities.Store.init(gpa);

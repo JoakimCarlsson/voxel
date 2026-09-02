@@ -12,13 +12,13 @@
 //! Units: metres and radians per second. Looking is scaled by the frame's real
 //! `dt`; walking is not, because it is a velocity handed to a fixed step.
 //!
-//! Controls: `WASD` walk, `shift` run, `space` jump, mouse or arrows to look,
+//! Controls: `WASD` walk, `shift` run, `space` jump, mouse to look,
 //! left mouse to throw a stone, right mouse to fire the cutting beam.
 //!
 //! Looking is free: the runtime holds the pointer while the game has it, and
-//! releases it whenever the overlay is up, the simulation is paused or the
-//! window loses focus. `Frame.pointer_locked` says which, and the mouse is read
-//! only when it is set.
+//! releases it whenever F1 gives the mouse to the debug UI, the simulation is
+//! paused or the window loses focus. `Frame.pointer_locked` says which, and the
+//! mouse is read only when it is set.
 //!
 //! Any query added here must ignore the player's own body: the eye sits inside
 //! the character's voxels, so an unfiltered ray hits the player at zero range.
@@ -44,11 +44,11 @@ pub const jump_speed: f32 = 4.5;
 /// Radians of turn per pixel of mouse movement.
 pub const mouse_sensitivity: f32 = 0.0025;
 
-/// Edge length of a thrown stone, in voxels. Four voxels is 40 cm and about
-/// 173 kg of `material.stone`, which is what gives the throw its bite: the
-/// impact phase breaks whatever the contact's force exceeds, and force is the
-/// stone's momentum arriving over one step.
-pub const stone_voxels: i32 = 4;
+/// Diameter of a thrown stone, in voxels. Eight voxels is an 80 cm ball and
+/// roughly 700 kg of `material.stone`, which is what gives the throw its bite:
+/// the impact phase breaks whatever the contact's force exceeds, and force is
+/// the stone's momentum arriving over one step.
+pub const stone_voxels: i32 = 8;
 
 /// Speed a stone leaves the hand at, in metres per second.
 pub const stone_speed: f32 = 22.0;
@@ -191,26 +191,16 @@ fn wishFrom(self: *Player, cam: *const v.view.Camera, frame: runtime.Frame) void
     }
 }
 
-/// Apply this frame's look input to `cam`: the arrow keys at 1.8 rad/s, plus
-/// the mouse whenever the runtime is holding the pointer.
+/// Apply this frame's mouse look to `cam` whenever the runtime is holding the
+/// pointer.
 ///
 /// The mouse is only read while `Frame.pointer_locked`. With the pointer
 /// released the same movement is the user reaching for an overlay widget, and
 /// turning the camera on it swings the view every time they click one.
 fn look(cam: *v.view.Camera, frame: runtime.Frame) void {
-    const in = frame.input;
-    const look_speed: f32 = 1.8 * frame.dt;
-    var dyaw: f32 = 0;
-    var dpitch: f32 = 0;
-    if (in.isDown(.left)) dyaw -= look_speed;
-    if (in.isDown(.right)) dyaw += look_speed;
-    if (in.isDown(.up)) dpitch += look_speed;
-    if (in.isDown(.down)) dpitch -= look_speed;
-
-    if (frame.pointer_locked) {
-        dyaw += in.delta.dx * mouse_sensitivity;
-        dpitch -= in.delta.dy * mouse_sensitivity;
-    }
+    if (!frame.pointer_locked) return;
+    const dyaw = frame.input.delta.dx * mouse_sensitivity;
+    const dpitch = -frame.input.delta.dy * mouse_sensitivity;
     if (dyaw != 0 or dpitch != 0) cam.look(dyaw, dpitch);
 }
 
@@ -251,8 +241,8 @@ fn spawnStone(world: *v.World, at: Vec3, vel: Vec3) !v.Body.Id {
     errdefer world.removeBody(id);
 
     const body = world.get(id).?;
-    const hi = stone_voxels - 1;
-    _ = try body.fillBox(world.gpa, .zero, .init(hi, hi, hi), v.material.stone);
+    const radius = @as(f32, @floatFromInt(stone_voxels)) * 0.5 * v.config.voxel_size;
+    _ = try body.fillSphere(world.gpa, Vec3.splat(radius), radius, v.material.stone);
     try body.refresh(world.gpa);
 
     body.pos = at;

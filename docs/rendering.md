@@ -474,8 +474,8 @@ which is what a screenshot tool would use.
 ## Verifying visually
 
 Rendering bugs here have twice been invisible to tests, and there is no
-screenshot mode any more. Run `make run` and look at the window; `F1` shows the
-overlay.
+screenshot mode any more. Run `make run` and look at the window; the overlay is
+always visible and `F1` switches the mouse between it and mouse-look.
 
 `make run ARGS="--ui-scale 2"` if you need to read small numbers — a 5-pixel `8`
 and `0` are genuinely hard to tell apart, which has caused one false bug report.
