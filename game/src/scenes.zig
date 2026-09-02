@@ -3,7 +3,7 @@
 //! Every run mode builds them from here, so each measures the same geometry.
 //!
 //! Units: voxels in this module, metres once through `Body.voxelCenterWorld`.
-//! At `config.voxel_size` the room is 6 x 3 x 6 m and the tower is 8 m tall.
+//! At `config.voxel_size` the room is 7.2 x 3.6 x 7.2 m and the tower is 8 m tall.
 //!
 //! Allocation: building a scene allocates chunks from the world's pool. Nothing
 //! here is called from the frame loop.
@@ -19,11 +19,11 @@ const IVec3 = v.math.IVec3;
 const Vec3 = v.math.Vec3;
 
 /// Extent of the room along X, in voxels, walls included.
-pub const room_w = 60;
+pub const room_w = 72;
 /// Height of the walls, in voxels, floor slab included.
-pub const room_h = 30;
+pub const room_h = 36;
 /// Extent of the room along Z, in voxels, walls included.
-pub const room_d = 60;
+pub const room_d = 72;
 /// Thickness of the floor slab and each wall, in voxels. Must be at least 1;
 /// `room` anchors everything below `wall`, so a value of 0 leaves the building
 /// unanchored and it collapses on the first step.
@@ -35,7 +35,7 @@ pub const cut_radius = 0.22;
 
 /// Height at which `severFrontWall` cuts, in voxels. Must be above `wall` and
 /// below `room_h`, or the sweep cuts through the floor or misses entirely.
-pub const cut_y = 22;
+pub const cut_y = 27;
 
 /// Build the house: a concrete foundation, brick walls with glazed openings, a
 /// plaster partition, a boarded floor and ceiling, a pitched wooden roof, a
@@ -74,20 +74,20 @@ pub fn room(world: *v.World) !v.Body.Id {
 // they are built, then the windows are glazed and every head gets a steel
 // lintel.
 
-const door_x0 = 20;
-const door_x1 = 27;
-const door_top = 19;
-const window_y0 = 12;
-const window_y1 = 21;
-const lintel_y0 = 22;
-const lintel_y1 = 23;
+const door_x0 = 24;
+const door_x1 = 32;
+const door_top = 23;
+const window_y0 = 14;
+const window_y1 = 26;
+const lintel_y0 = 27;
+const lintel_y1 = 28;
 
 /// Where the interior partition stands, in voxels: one plaster leaf at this x.
-const partition_x = 39;
+const partition_x = 47;
 
 /// Local lattice height of the boarded floor and of the ceiling below the roof.
 const floor_y = wall;
-const ceiling_y = 26;
+const ceiling_y = 32;
 
 /// Concrete slab under the whole footprint.
 fn foundation(gpa: std.mem.Allocator, body: *v.Body) !void {
@@ -113,18 +113,18 @@ fn openings(gpa: std.mem.Allocator, body: *v.Body) !void {
     _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, 0), IVec3.init(door_x1, door_top, wall - 1), air);
     _ = try body.fillBox(gpa, IVec3.init(door_x0 - 1, door_top + 1, 0), IVec3.init(door_x1 + 1, door_top + 2, wall - 1), steel);
 
-    for ([_][2]i32{ .{ 4, 12 }, .{ 44, 53 } }) |span| {
+    for ([_][2]i32{ .{ 5, 15 }, .{ 54, 65 } }) |span| {
         _ = try body.fillBox(gpa, IVec3.init(span[0], window_y0, 0), IVec3.init(span[1], window_y1, wall - 1), glass);
         _ = try body.fillBox(gpa, IVec3.init(span[0] - 1, lintel_y0, 0), IVec3.init(span[1] + 1, lintel_y1, wall - 1), steel);
     }
 
     for ([_]i32{ 0, room_w - wall }) |x0| {
-        _ = try body.fillBox(gpa, IVec3.init(x0, window_y0, 22), IVec3.init(x0 + wall - 1, window_y1, 33), glass);
-        _ = try body.fillBox(gpa, IVec3.init(x0, lintel_y0, 21), IVec3.init(x0 + wall - 1, lintel_y1, 34), steel);
+        _ = try body.fillBox(gpa, IVec3.init(x0, window_y0, 26), IVec3.init(x0 + wall - 1, window_y1, 41), glass);
+        _ = try body.fillBox(gpa, IVec3.init(x0, lintel_y0, 25), IVec3.init(x0 + wall - 1, lintel_y1, 42), steel);
     }
 
-    _ = try body.fillBox(gpa, IVec3.init(20, window_y0, room_d - wall), IVec3.init(39, window_y1, room_d - 1), glass);
-    _ = try body.fillBox(gpa, IVec3.init(19, lintel_y0, room_d - wall), IVec3.init(40, lintel_y1, room_d - 1), steel);
+    _ = try body.fillBox(gpa, IVec3.init(24, window_y0, room_d - wall), IVec3.init(47, window_y1, room_d - 1), glass);
+    _ = try body.fillBox(gpa, IVec3.init(23, lintel_y0, room_d - wall), IVec3.init(48, lintel_y1, room_d - 1), steel);
 }
 
 /// Boarded floor, ceiling joists, and the plaster partition between the two
@@ -143,7 +143,7 @@ fn interior(gpa: std.mem.Allocator, body: *v.Body) !void {
     _ = try body.fillBox(gpa, IVec3.init(lo, ceiling_y, lo + 1), IVec3.init(hi_x, ceiling_y, hi_z - 1), wood);
 
     _ = try body.fillBox(gpa, IVec3.init(partition_x, floor_y, lo + 1), IVec3.init(partition_x, ceiling_y - 1, hi_z - 1), v.material.plaster);
-    _ = try body.fillBox(gpa, IVec3.init(partition_x, floor_y + 1, 26), IVec3.init(partition_x, door_top, 33), v.material.air);
+    _ = try body.fillBox(gpa, IVec3.init(partition_x, floor_y + 1, 31), IVec3.init(partition_x, door_top, 40), v.material.air);
 }
 
 /// Height of the underside of the roof over row `z`, in voxels.
@@ -169,7 +169,7 @@ fn roof(gpa: std.mem.Allocator, body: *v.Body) !void {
 
 /// Brick stack in the corner of the right-hand room, carried through the roof.
 fn chimney(gpa: std.mem.Allocator, body: *v.Body) !void {
-    _ = try body.fillBox(gpa, IVec3.init(52, wall, 6), IVec3.init(57, roofBase(6) + 6, 11), v.material.brick);
+    _ = try body.fillBox(gpa, IVec3.init(62, wall, 7), IVec3.init(68, roofBase(7) + 7, 13), v.material.brick);
 }
 
 /// Stone steps with a rubber mat, an asphalt path to the door, an ice patch on
@@ -179,9 +179,9 @@ fn chimney(gpa: std.mem.Allocator, body: *v.Body) !void {
 /// touches the foundation, so the house is one connected component.
 fn porch(gpa: std.mem.Allocator, body: *v.Body) !void {
     const ground = wall - 1;
-    _ = try body.fillBox(gpa, IVec3.init(18, 0, -4), IVec3.init(29, ground, -1), v.material.stone);
+    _ = try body.fillBox(gpa, IVec3.init(22, 0, -5), IVec3.init(34, ground, -1), v.material.stone);
     _ = try body.fillBox(gpa, IVec3.init(door_x0, 0, -20), IVec3.init(door_x1, ground, -5), v.material.asphalt);
-    _ = try body.fillBox(gpa, IVec3.init(4, 0, -16), IVec3.init(19, ground, -5), v.material.dirt);
+    _ = try body.fillBox(gpa, IVec3.init(5, 0, -16), IVec3.init(23, ground, -5), v.material.dirt);
     _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, -3), IVec3.init(door_x1, wall, -2), v.material.rubber);
     _ = try body.fillBox(gpa, IVec3.init(door_x0, wall, -14), IVec3.init(door_x1, wall, -9), v.material.ice);
 }
@@ -207,10 +207,10 @@ fn rainwater(gpa: std.mem.Allocator, body: *v.Body) !void {
 /// Cloth awning over the wide rear window, on two steel struts.
 fn awning(gpa: std.mem.Allocator, body: *v.Body) !void {
     const out = room_d + 4;
-    for ([_]i32{ 19, 40 }) |x| {
+    for ([_]i32{ 23, 48 }) |x| {
         _ = try body.fillBox(gpa, IVec3.init(x, 22, room_d), IVec3.init(x, 22, out), v.material.steel);
     }
-    _ = try body.fillBox(gpa, IVec3.init(19, 23, room_d), IVec3.init(40, 23, out), v.material.cloth);
+    _ = try body.fillBox(gpa, IVec3.init(23, 23, room_d), IVec3.init(48, 23, out), v.material.cloth);
 }
 
 /// Depth of the lawn behind the house, in voxels.
@@ -244,7 +244,7 @@ const trunk_h = 26;
 
 /// How far the canopy's outer voxels may bulge past its lobes, as a fraction of
 /// a lobe's radius.
-const canopy_ragged = 0.25;
+const canopy_ragged = 0.20;
 
 /// One rounded mass of leaves: an axis-aligned ellipsoid in voxels.
 const Lobe = struct { center: IVec3, radius: IVec3 };
@@ -427,7 +427,7 @@ const crown_base = wall + trunk_h - 5;
 /// to hold"` is what keeps the two in step.
 const skeleton = blk: {
     const head = IVec3.init(trunk_x, crown_base, trunk_z);
-    var runs: [29][2]IVec3 = undefined;
+    var runs: [45][2]IVec3 = undefined;
     var n = 0;
 
     const leader = IVec3.init(trunk_x + 2, crown_base + 19, trunk_z + 4);
@@ -457,6 +457,15 @@ const skeleton = blk: {
         runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 4, tip.y - 5, tip.z + dir[1] * 6) };
         n += 1;
         runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 2, tip.y + 11, tip.z + dir[1] * 2) };
+        n += 1;
+    }
+    for ([_][2]i32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } }) |dir| {
+        const tip = IVec3.init(trunk_x + dir[0] * 10, crown_base + 7, trunk_z + dir[1] * 10);
+        runs[n] = .{ head, tip };
+        n += 1;
+        runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 5, tip.y + 5, tip.z + dir[1] * 5) };
+        n += 1;
+        runs[n] = .{ tip, IVec3.init(tip.x + dir[0] * 4, tip.y - 4, tip.z + dir[1] * 4) };
         n += 1;
     }
     break :blk runs[0..n].*;

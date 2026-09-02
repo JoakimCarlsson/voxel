@@ -73,12 +73,37 @@ pub fn run(
     io: std.Io,
     cfg: Config,
 ) !void {
+    return runWithWorld(backend, World, Game, game, gpa, io, cfg);
+}
+
+/// `run` with a `SceneWorld(Payload)` root instead of a bare simulation world.
+pub fn runScene(
+    comptime backend: Backend,
+    comptime Payload: type,
+    comptime Game: type,
+    game: *Game,
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    cfg: Config,
+) !void {
+    return runWithWorld(backend, engine.SceneWorld(Payload), Game, game, gpa, io, cfg);
+}
+
+fn runWithWorld(
+    comptime backend: Backend,
+    comptime WorldType: type,
+    comptime Game: type,
+    game: *Game,
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    cfg: Config,
+) !void {
     const Renderer = backend.Renderer;
     comptime renderer_seam.assertSatisfiesSeam(Renderer);
 
-    var world = try World.init(gpa);
+    var world = try WorldType.init(gpa);
     defer world.deinit();
-    try world.useThreads(io, World.workerCount(0));
+    try world.useThreads(io, engine.World.workerCount(0));
     try game.setup(&world);
 
     const win = try backend.Platform.open(gpa, cfg.window);
@@ -194,7 +219,8 @@ pub fn run(
         }
 
         scene.render_lag = accumulator.remainder;
-        _ = try scene.update(&world);
+        const sim = world.simWorld();
+        _ = try scene.update(sim);
 
         var views: render_list.Views = undefined;
         const submitted = render_list.collect(Game, game, &views, settings, render_w, render_h);
@@ -204,12 +230,12 @@ pub fn run(
         var target = layer.canvasFor();
         game.drawUi(&target);
         if (submitted.len > 0) {
-            _ = bodies_debug.draw(&target, submitted[0].camera, &world, overlay.bodies);
+            _ = bodies_debug.draw(&target, submitted[0].camera, sim, overlay.bodies);
         }
         if (overlay.visible) {
             ui.theme.scale = @intCast(if (cfg.ui_scale > 0) cfg.ui_scale else ui_scale.forHeight(client.h));
             ui.beginFrame(target, ui_input);
-            overlay_mod.draw(&ui, &overlay, &settings, &world, paused, .{
+            overlay_mod.draw(&ui, &overlay, &settings, sim, paused, .{
                 .render_w = render_w,
                 .render_h = render_h,
                 .client_w = client.w,
@@ -238,7 +264,7 @@ pub fn run(
         title_timer += 1;
         if (title_timer >= title_interval) {
             title_timer = 0;
-            setTitle(win, cfg, world.last, frame, paused);
+            setTitle(win, cfg, sim.last, frame, paused);
         }
     }
     profile.endRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
@@ -339,6 +365,48 @@ const CountingGame = struct {
     }
 };
 
+const CountingSceneGame = struct {
+    setups: u32 = 0,
+    inputs: u32 = 0,
+    updates: u32 = 0,
+    post_steps: u32 = 0,
+    ui_draws: u32 = 0,
+    eyes: [1]view.Camera = .{.{ .pos = .init(0, 2, 6) }},
+
+    const SceneWorld = engine.SceneWorld(void);
+
+    pub fn setup(self: *CountingSceneGame, world: *SceneWorld) !void {
+        _ = world;
+        self.setups += 1;
+    }
+
+    pub fn input(self: *CountingSceneGame, world: *SceneWorld, frame: Frame) !void {
+        _ = world;
+        _ = frame;
+        self.inputs += 1;
+    }
+
+    pub fn cameras(self: *CountingSceneGame) []const view.Camera {
+        return &self.eyes;
+    }
+
+    pub fn update(self: *CountingSceneGame, world: *SceneWorld, dt: f32) !void {
+        _ = world;
+        _ = dt;
+        self.updates += 1;
+    }
+
+    pub fn postStep(self: *CountingSceneGame, world: *SceneWorld) !void {
+        _ = world;
+        self.post_steps += 1;
+    }
+
+    pub fn drawUi(self: *CountingSceneGame, target: *canvas_mod.Canvas) void {
+        target.fill(.init(0, 0, 4, 4), 0xffffff);
+        self.ui_draws += 1;
+    }
+};
+
 test "the frame loop runs headless, with no window and no Vulkan driver" {
     const gpa = testing.allocator;
     var threaded: std.Io.Threaded = .init(gpa, .{});
@@ -362,5 +430,18 @@ test "a headless run pairs every update hook with a post-step hook" {
     var game: CountingGame = .{};
     try run(.headless, CountingGame, &game, gpa, threaded.io(), .{});
 
+    try testing.expectEqual(game.updates, game.post_steps);
+}
+
+test "a headless scene run uses the authored world root" {
+    const gpa = testing.allocator;
+    var threaded: std.Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+
+    var game: CountingSceneGame = .{};
+    try runScene(.headless, void, CountingSceneGame, &game, gpa, threaded.io(), .{});
+
+    try testing.expectEqual(@as(u32, 1), game.setups);
+    try testing.expect(game.inputs > 0);
     try testing.expectEqual(game.updates, game.post_steps);
 }

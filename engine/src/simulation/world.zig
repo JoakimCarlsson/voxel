@@ -93,6 +93,12 @@ pub fn deinit(self: *World) void {
     self.* = undefined;
 }
 
+/// Return the simulator. Exists so runtime can handle either `World` or a
+/// higher authored world that owns one.
+pub fn simWorld(self: *World) *World {
+    return self;
+}
+
 /// Workers to ask `useThreads` for, given a requested count.
 pub const workerCount = Threads.workerCount;
 

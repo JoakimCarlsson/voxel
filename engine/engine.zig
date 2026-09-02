@@ -36,7 +36,9 @@
 //!   runtime                 the frame loop, which calls into a game
 //!   canvas, font, ui, overlay   immediate-mode debug UI
 //!   World                   owns the bodies and runs the frame
-//!   entities                players, projectiles and triggers, above `World`
+//!   assets                  binary prefab and level documents
+//!   scene                   authored objects and prefab instances over `World`
+//!   entities                compatibility alias for scene entities
 //!   Character               a walking box a game drives over the voxels
 //!
 //! # Conventions
@@ -75,6 +77,7 @@ pub const edit = destruction.damage;
 pub const connectivity = destruction.connectivity;
 pub const physics = @import("physics");
 pub const destruction = @import("destruction");
+pub const assets = @import("assets");
 pub const broadphase = physics.broadphase;
 pub const Bvh = physics.Bvh;
 pub const ray = physics.ray;
@@ -88,8 +91,11 @@ pub const island = physics.island;
 pub const solver = physics.solver;
 pub const sim = @import("simulation");
 pub const World = sim.World;
-pub const entities = sim.entities;
-pub const Entities = entities.Entities;
+pub const SimWorld = sim.World;
+pub const scene = @import("scene");
+pub const SceneWorld = scene.SceneWorld;
+pub const entities = scene.entities;
+pub const Entities = scene.Entities;
 pub const Character = sim.Character;
 pub const vk = @import("gpu").vk;
 pub const renderer = @import("renderer");
@@ -131,6 +137,7 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = edit;
     _ = connectivity;
     _ = physics;
+    _ = assets;
     _ = Bvh;
     _ = narrowphase;
     _ = manifold;
@@ -140,6 +147,9 @@ test "every engine module is referenced, so its tests are in the test binary" {
     _ = solver;
     _ = sim;
     _ = World;
+    _ = SimWorld;
+    _ = scene;
+    _ = SceneWorld;
     _ = entities;
     _ = Character;
     _ = vk;

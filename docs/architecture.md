@@ -27,12 +27,13 @@ imported from it:
 
 | Layer | Module | May import |
 |---|---|---|
-| L7 | `renderer` | core, platform, gpu, voxel, physics, simulation |
+| L8 | `renderer` | core, platform, gpu, voxel, physics, simulation |
+| L7 | `scene` | core, assets, voxel, physics, simulation |
 | L6 | `simulation` | core, jobs, voxel, geometry, physics, destruction |
 | L5 | `destruction` | core, jobs, voxel, geometry, physics |
 | L4 | `physics` | core, jobs, voxel, geometry |
 | L3 | `geometry` | core, jobs, voxel |
-| L2 | `voxel`, `gpu` | core, jobs |
+| L2 | `voxel`, `gpu`, `assets` | core and, for `assets`, voxel |
 | L1 | `platform`, `jobs` | core |
 | L0 | `core` | the standard library |
 
@@ -50,14 +51,15 @@ the choice. See `platform/platform.zig` and `renderer/renderer.zig`;
 
 The engine. `runtime.run` opens the platform and the renderer, owns the fixed
 timestep and the profiling window, draws the overlay, and calls six methods on
-the game type it was handed:
+the game type it was handed. `runtime.runScene` uses the same loop with
+`SceneWorld(Payload)` as the root:
 
 ```
-setup(*Game, *World) !void                  once, before the first frame
-input(*Game, *World, Frame) !void           once per frame, before stepping
+setup(*Game, *WorldRoot) !void              once, before the first frame
+input(*Game, *WorldRoot, Frame) !void       once per frame, before stepping
 cameras(*Game) []const view.Camera          once per frame, after input
-update(*Game, *World, f32) !void            once per fixed step, before it
-postStep(*Game, *World) !void               once per fixed step, after it
+update(*Game, *WorldRoot, f32) !void        once per fixed step, before it
+postStep(*Game, *WorldRoot) !void           once per fixed step, after it
 drawUi(*Game, *canvas.Canvas) void          once per frame, window resolution
 ```
 
@@ -107,8 +109,11 @@ simulation.World          the frame: phase order, workers, stats
 centre of mass and inertia come from `physics/mass/`, and the surface-voxel list
 from `geometry/surface.zig`.
 
-Anything in the scene that is not a body is an **entity**, in a separate registry
-joined to this one by `Body.Id`. See `docs/entities.md`.
+Authored scene identity lives above the body registry. `scene.SceneWorld`
+stores objects and prefab instances, then links them to one or more bodies by
+`Body.Id`. Binary prefab and level documents live in `assets/`, and loading
+those documents does not create bodies until the scene layer instantiates them.
+See `docs/entities.md`.
 
 A `Chunk` is `dim`-cubed (32) and holds three views of the same voxels:
 
