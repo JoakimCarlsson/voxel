@@ -76,8 +76,10 @@ pub const Prefab = struct {
 };
 
 pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) !Prefab {
-    var reader: format.Reader = .{ .bytes = bytes };
-    const header = try format.readHeader(&reader, format.prefab_magic);
+    var asset = try format.readAsset(gpa, bytes, format.prefab_magic);
+    defer asset.deinit(gpa);
+    const header = asset.header;
+    var reader = asset.reader;
 
     const objects = try gpa.alloc(Object, header.a);
     errdefer gpa.free(objects);

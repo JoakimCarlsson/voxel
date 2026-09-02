@@ -36,8 +36,10 @@ pub const Level = struct {
 };
 
 pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) !Level {
-    var reader: format.Reader = .{ .bytes = bytes };
-    const header = try format.readHeader(&reader, format.level_magic);
+    var asset = try format.readAsset(gpa, bytes, format.level_magic);
+    defer asset.deinit(gpa);
+    const header = asset.header;
+    var reader = asset.reader;
     if (header.b != 0 or header.c != 0) return error.InvalidBody;
 
     const prefabs = try gpa.alloc(PlacedPrefab, header.a);

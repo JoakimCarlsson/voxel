@@ -24,15 +24,23 @@ pub fn writeLevel(gpa: std.mem.Allocator, io: std.Io, path: []const u8, level: l
 }
 
 pub fn writePrefabToBytes(gpa: std.mem.Allocator, out: *std.ArrayList(u8), prefab: prefab_mod.Prefab) !void {
-    try format.writeHeader(
+    var payload: std.ArrayList(u8) = .empty;
+    defer payload.deinit(gpa);
+    try writePrefabPayload(gpa, &payload, prefab);
+    try format.writeAsset(
         out,
         gpa,
         format.prefab_magic,
-        @intCast(prefab.objects.len),
-        @intCast(prefab.bodies.len),
-        @intCast(prefab.chunks.len),
+        .{
+            .a = @intCast(prefab.objects.len),
+            .b = @intCast(prefab.bodies.len),
+            .c = @intCast(prefab.chunks.len),
+        },
+        payload.items,
     );
+}
 
+fn writePrefabPayload(gpa: std.mem.Allocator, out: *std.ArrayList(u8), prefab: prefab_mod.Prefab) !void {
     for (prefab.objects) |object| {
         try format.writeString(out, gpa, object.name);
         try format.writeU32(out, gpa, object.parent orelse format.no_parent);
@@ -72,7 +80,19 @@ pub fn writePrefabToBytes(gpa: std.mem.Allocator, out: *std.ArrayList(u8), prefa
 }
 
 pub fn writeLevelToBytes(gpa: std.mem.Allocator, out: *std.ArrayList(u8), level: level_mod.Level) !void {
-    try format.writeHeader(out, gpa, format.level_magic, @intCast(level.prefabs.len), 0, 0);
+    var payload: std.ArrayList(u8) = .empty;
+    defer payload.deinit(gpa);
+    try writeLevelPayload(gpa, &payload, level);
+    try format.writeAsset(
+        out,
+        gpa,
+        format.level_magic,
+        .{ .a = @intCast(level.prefabs.len), .b = 0, .c = 0 },
+        payload.items,
+    );
+}
+
+fn writeLevelPayload(gpa: std.mem.Allocator, out: *std.ArrayList(u8), level: level_mod.Level) !void {
     for (level.prefabs) |placed| {
         try format.writeString(out, gpa, placed.prefab_path);
         try format.writeString(out, gpa, placed.name);
@@ -135,4 +155,38 @@ test "grid chunks export as owned material arrays" {
 
     try testing.expectEqual(@as(usize, 1), chunks.len);
     try testing.expectEqual(voxel.material.concrete, chunks[0].materials[0]);
+}
+
+test "tiny level payload stays raw" {
+    const testing = std.testing;
+    const gpa = testing.allocator;
+    const placed = [_]level_mod.PlacedPrefab{.{
+        .prefab_path = "assets/prefabs/house.prefab",
+        .name = "house",
+    }};
+    const level: level_mod.Level = .{ .prefabs = &placed };
+
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(gpa);
+    try writeLevelToBytes(gpa, &bytes, level);
+
+    try testing.expectEqual(@intFromEnum(format.AssetEncoding.raw), bytes.items[20]);
+}
+
+test "large repetitive level payload uses deflate" {
+    const testing = std.testing;
+    const gpa = testing.allocator;
+    const placed = try gpa.alloc(level_mod.PlacedPrefab, 128);
+    defer gpa.free(placed);
+    @memset(placed, .{
+        .prefab_path = "assets/prefabs/house.prefab",
+        .name = "house",
+    });
+    const level: level_mod.Level = .{ .prefabs = placed };
+
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(gpa);
+    try writeLevelToBytes(gpa, &bytes, level);
+
+    try testing.expectEqual(@intFromEnum(format.AssetEncoding.deflate_zlib), bytes.items[20]);
 }

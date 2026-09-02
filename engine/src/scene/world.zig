@@ -1,6 +1,7 @@
 //! Scene world: authored objects and binary prefab instances over `SimWorld`.
 const std = @import("std");
 const assets = @import("assets");
+const core = @import("core");
 const physics = @import("physics");
 const simulation = @import("simulation");
 
@@ -11,6 +12,7 @@ const instantiate = @import("instantiate.zig");
 const Body = physics.Body;
 const SimWorld = simulation.World;
 const prefab_depth_limit: usize = 16;
+const test_asset_prefix = if (core.profile.fine) ".zig-cache/test-profiled-" else ".zig-cache/test-plain-";
 
 pub fn SceneWorld(comptime PayloadType: type) type {
     return struct {
@@ -256,7 +258,7 @@ test "nested prefab creates child hierarchy and composes transforms" {
     defer threaded.deinit();
     const io = threaded.io();
 
-    const child_path = ".zig-cache/test-nested-child.prefab";
+    const child_path = test_asset_prefix ++ "nested-child.prefab";
     try writeTinyPrefab(gpa, io, child_path, null);
 
     const objects = [_]assets.Object{.{ .name = "parent" }};
@@ -286,7 +288,7 @@ test "two nested prefab instances create independent child bodies" {
     defer threaded.deinit();
     const io = threaded.io();
 
-    const child_path = ".zig-cache/test-nested-copy-child.prefab";
+    const child_path = test_asset_prefix ++ "nested-copy-child.prefab";
     try writeTinyPrefab(gpa, io, child_path, null);
 
     const objects = [_]assets.Object{.{ .name = "parent" }};
@@ -313,7 +315,7 @@ test "direct nested prefab cycle is rejected" {
     defer threaded.deinit();
     const io = threaded.io();
 
-    const path = ".zig-cache/test-prefab-direct-cycle.prefab";
+    const path = test_asset_prefix ++ "prefab-direct-cycle.prefab";
     try writeTinyPrefab(gpa, io, path, path);
 
     var prefab = try assets.Prefab.load(gpa, io, path);
@@ -331,8 +333,8 @@ test "indirect nested prefab cycle is rejected" {
     defer threaded.deinit();
     const io = threaded.io();
 
-    const a_path = ".zig-cache/test-prefab-cycle-a.prefab";
-    const b_path = ".zig-cache/test-prefab-cycle-b.prefab";
+    const a_path = test_asset_prefix ++ "prefab-cycle-a.prefab";
+    const b_path = test_asset_prefix ++ "prefab-cycle-b.prefab";
     try writeTinyPrefab(gpa, io, a_path, b_path);
     try writeTinyPrefab(gpa, io, b_path, a_path);
 
@@ -353,7 +355,7 @@ test "nested prefab depth is bounded" {
 
     var paths: [prefab_depth_limit + 1][]const u8 = undefined;
     inline for (0..prefab_depth_limit + 1) |i| {
-        paths[i] = ".zig-cache/test-prefab-depth-" ++ std.fmt.comptimePrint("{d}", .{i}) ++ ".prefab";
+        paths[i] = test_asset_prefix ++ "prefab-depth-" ++ std.fmt.comptimePrint("{d}", .{i}) ++ ".prefab";
     }
     for (0..paths.len) |i| {
         const child = if (i + 1 < paths.len) paths[i + 1] else null;

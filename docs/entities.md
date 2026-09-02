@@ -10,6 +10,10 @@ Binary prefab and level files live under `assets/` and are parsed by the engine
 in `scene`, because creating bodies and object handles is runtime state, not an
 asset concern.
 
+Asset files use one outer payload envelope. The payload may be stored raw or as
+zlib/deflate, and the header records both stored and decoded sizes; prefab chunk
+RLE is still the inner voxel encoding.
+
 Per-declaration detail lives in `engine/src/scene/`; this document covers the
 contracts that span modules.
 

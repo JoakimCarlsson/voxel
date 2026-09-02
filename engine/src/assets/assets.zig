@@ -13,6 +13,7 @@ pub const writer = @import("writer.zig");
 
 pub const BodyKind = format.BodyKind;
 pub const BodyLostPolicy = format.BodyLostPolicy;
+pub const AssetEncoding = format.AssetEncoding;
 pub const Prefab = prefab.Prefab;
 pub const Object = prefab.Object;
 pub const Body = prefab.Body;
