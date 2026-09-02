@@ -8,10 +8,49 @@ pub const house_prefab_path = "assets/prefabs/house.prefab";
 pub const crate_prefab_path = "assets/prefabs/crate.prefab";
 pub const demo_prefab_path = "assets/prefabs/demo.prefab";
 pub const demo_level_path = "assets/levels/demo.level";
+pub const material_wall_prefab_paths = [_][]const u8{
+    "assets/prefabs/material_wall_concrete.prefab",
+    "assets/prefabs/material_wall_wood.prefab",
+    "assets/prefabs/material_wall_stone.prefab",
+    "assets/prefabs/material_wall_brick.prefab",
+    "assets/prefabs/material_wall_glass.prefab",
+    "assets/prefabs/material_wall_steel.prefab",
+    "assets/prefabs/material_wall_ice.prefab",
+    "assets/prefabs/material_wall_dirt.prefab",
+    "assets/prefabs/material_wall_plaster.prefab",
+    "assets/prefabs/material_wall_rubber.prefab",
+    "assets/prefabs/material_wall_asphalt.prefab",
+    "assets/prefabs/material_wall_leaves.prefab",
+    "assets/prefabs/material_wall_grass.prefab",
+    "assets/prefabs/material_wall_sand.prefab",
+    "assets/prefabs/material_wall_copper.prefab",
+    "assets/prefabs/material_wall_plastic.prefab",
+    "assets/prefabs/material_wall_cloth.prefab",
+};
+pub const material_wall_object_names = [_][]const u8{
+    "concrete_wall",
+    "wood_wall",
+    "stone_wall",
+    "brick_wall",
+    "glass_wall",
+    "steel_wall",
+    "ice_wall",
+    "dirt_wall",
+    "plaster_wall",
+    "rubber_wall",
+    "asphalt_wall",
+    "leaves_wall",
+    "grass_wall",
+    "sand_wall",
+    "copper_wall",
+    "plastic_wall",
+    "cloth_wall",
+};
 
 pub fn writeDemoAssets(gpa: std.mem.Allocator, io: std.Io) !void {
     try writeHousePrefab(gpa, io);
     try writeCratePrefab(gpa, io);
+    try writeMaterialWallPrefabs(gpa, io);
     try writeComposedDemoPrefab(gpa, io);
     try writeDemoLevel(gpa, io);
 }
@@ -35,6 +74,17 @@ pub fn writeCratePrefab(gpa: std.mem.Allocator, io: std.Io) !void {
     try body.refresh(gpa);
     body.dirty = false;
     try writeBodyPrefab(gpa, io, crate_prefab_path, "crate", body);
+}
+
+pub fn writeMaterialWallPrefabs(gpa: std.mem.Allocator, io: std.Io) !void {
+    for (scenes.wall_materials, 0..) |mat, i| {
+        var world = try v.SimWorld.init(gpa);
+        defer world.deinit();
+
+        const id = try scenes.materialWall(&world, mat);
+        const body = world.get(id).?;
+        try writeBodyPrefab(gpa, io, material_wall_prefab_paths[i], material_wall_object_names[i], body);
+    }
 }
 
 fn writeBodyPrefab(gpa: std.mem.Allocator, io: std.Io, path: []const u8, name: []const u8, body: *const v.Body) !void {
@@ -64,7 +114,7 @@ fn writeBodyPrefab(gpa: std.mem.Allocator, io: std.Io, path: []const u8, name: [
 }
 
 fn writeComposedDemoPrefab(gpa: std.mem.Allocator, io: std.Io) !void {
-    var nested: [13]v.assets.NestedPrefab = undefined;
+    var nested: [13 + scenes.wall_materials.len]v.assets.NestedPrefab = undefined;
     nested[0] = .{ .prefab_path = house_prefab_path, .name = "house" };
 
     const size = v.config.voxel_size * @as(f32, @floatFromInt(scenes.crate_side));
@@ -88,6 +138,14 @@ fn writeComposedDemoPrefab(gpa: std.mem.Allocator, io: std.Io) !void {
                 index += 1;
             }
         }
+    }
+    for (scenes.wall_materials, 0..) |_, i| {
+        nested[index] = .{
+            .prefab_path = material_wall_prefab_paths[i],
+            .name = material_wall_object_names[i],
+            .local = .{ .pos = scenes.materialWallOrigin(i) },
+        };
+        index += 1;
     }
 
     const objects = [_]v.assets.Object{.{ .name = "demo" }};
@@ -136,6 +194,15 @@ test "house asset written in memory matches procedural house voxels" {
     try testing.expectEqual(body.grid.solid, solid);
 }
 
+test "material wall prefab paths match the scene material list" {
+    try testing.expectEqual(scenes.wall_materials.len, material_wall_prefab_paths.len);
+    try testing.expectEqual(scenes.wall_materials.len, material_wall_object_names.len);
+    for (scenes.wall_materials, 0..) |mat, i| {
+        try testing.expect(std.mem.indexOf(u8, material_wall_prefab_paths[i], v.material.get(mat).name) != null);
+        try testing.expect(std.mem.indexOf(u8, material_wall_object_names[i], v.material.get(mat).name) != null);
+    }
+}
+
 test "house prefab asset matches procedural house voxel materials" {
     const gpa = testing.allocator;
     var threaded: std.Io.Threaded = .init(gpa, .{});
@@ -168,7 +235,7 @@ test "house prefab asset matches procedural house voxel materials" {
     }
 }
 
-test "demo level loads a composed prefab with nested house and crates" {
+test "demo level loads a composed prefab with nested house, crates and material walls" {
     const gpa = testing.allocator;
     var threaded: std.Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
@@ -182,6 +249,17 @@ test "demo level loads a composed prefab with nested house and crates" {
     try testing.expectEqual(@as(usize, 1), roots.len);
     const root = scene.getObject(roots[0]).?;
     try testing.expectEqualStrings("demo", root.name);
-    try testing.expectEqual(@as(usize, 13), root.children.items.len);
-    try testing.expectEqual(@as(u32, 13), scene.sim.physics.bodies.count());
+    try testing.expectEqual(@as(usize, 13 + scenes.wall_materials.len), root.children.items.len);
+    try testing.expectEqual(@as(u32, 13 + scenes.wall_materials.len), scene.sim.physics.bodies.count());
+
+    var seen = [_]bool{false} ** 256;
+    var it = scene.sim.physics.bodies.iterator();
+    while (it.next()) |entry| {
+        const body = entry.ptr;
+        if (body.anchor_below != scenes.material_wall_anchor_y) continue;
+        var voxels = body.grid.solidIterator();
+        const first = voxels.next() orelse continue;
+        seen[first.mat] = true;
+    }
+    for (scenes.wall_materials) |mat| try testing.expect(seen[mat]);
 }

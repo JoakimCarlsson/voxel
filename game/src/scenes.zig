@@ -538,6 +538,90 @@ pub fn crates(world: *v.World) !void {
     }
 }
 
+// -- material wall range -----------------------------------------------------
+
+/// Every solid material in table order, for scene fixtures that need one body
+/// per material while keeping material indices append-only.
+pub const wall_materials = [_]u8{
+    v.material.concrete,
+    v.material.wood,
+    v.material.stone,
+    v.material.brick,
+    v.material.glass,
+    v.material.steel,
+    v.material.ice,
+    v.material.dirt,
+    v.material.plaster,
+    v.material.rubber,
+    v.material.asphalt,
+    v.material.leaves,
+    v.material.grass,
+    v.material.sand,
+    v.material.copper,
+    v.material.plastic,
+    v.material.cloth,
+};
+
+/// Width of one material test wall, in voxels.
+pub const material_wall_w = 12;
+/// Height of one material test wall, in voxels.
+pub const material_wall_h = 240;
+/// Thickness of one material test wall, in voxels.
+pub const material_wall_d = 2;
+/// Highest anchored course of one material test wall, in voxels.
+pub const material_wall_anchor_y = 1;
+/// Gap between material test walls, in metres.
+pub const material_wall_gap = 0.4;
+
+const material_wall_stride = config.voxel_size * @as(f32, @floatFromInt(material_wall_w)) + material_wall_gap;
+const material_wall_origin = Vec3.init(-10.8, 0, -4.2);
+
+/// Build one static wall made entirely of `mat`.
+///
+/// The bottom two courses are anchored, so shooting a wall breaks material out
+/// of it without turning the whole slab into a falling body immediately.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn materialWall(world: *v.World, mat: u8) !v.Body.Id {
+    const id = try world.addBody(.static);
+    const body = world.get(id).?;
+    body.anchor_below = material_wall_anchor_y;
+    _ = try body.fillBox(
+        world.gpa,
+        IVec3.zero,
+        IVec3.init(material_wall_w - 1, material_wall_h - 1, material_wall_d - 1),
+        mat,
+    );
+    try body.refresh(world.gpa);
+    body.dirty = false;
+    return id;
+}
+
+/// World-space origin of the material wall at `index`.
+pub fn materialWallOrigin(index: usize) Vec3 {
+    return Vec3.init(
+        material_wall_origin.x + @as(f32, @floatFromInt(index)) * material_wall_stride,
+        material_wall_origin.y,
+        material_wall_origin.z,
+    );
+}
+
+/// Add the material test range to the demo scene.
+///
+/// One wall is built for every solid material in table order. They stand as
+/// separate static bodies in front of the house's path, clear of the house, the
+/// tree and the crates.
+///
+/// Errors: `error.OutOfMemory`.
+pub fn materialWalls(world: *v.World) !void {
+    for (wall_materials, 0..) |mat, i| {
+        const id = try materialWall(world, mat);
+        const body = world.get(id).?;
+        body.pos = materialWallOrigin(i).add(body.com);
+        body.anchorSleepTest();
+    }
+}
+
 // -- the tower ---------------------------------------------------------------
 
 /// Extent of the tower's square footprint, in voxels.
@@ -752,6 +836,37 @@ test "the crates settle on the bed beside the path and go to sleep" {
         try testing.expect(box.min.y > bed_top - config.voxel_size);
         try testing.expect(box.max.z < 0);
     }
+}
+
+test "material walls cover every solid material once" {
+    var w = try v.World.init(testing.allocator);
+    defer w.deinit();
+
+    try materialWalls(&w);
+    try testing.expectEqual(@as(u32, wall_materials.len), w.physics.bodies.count());
+
+    var seen = [_]bool{false} ** 256;
+    var it = w.physics.bodies.iterator();
+    while (it.next()) |entry| {
+        const body = entry.ptr;
+        try testing.expectEqual(v.Body.Kind.static, body.kind);
+        try testing.expectEqual(material_wall_anchor_y, body.anchor_below);
+
+        var body_material: ?u8 = null;
+        var voxels = body.grid.solidIterator();
+        while (voxels.next()) |item| {
+            if (body_material) |mat| {
+                try testing.expectEqual(mat, item.mat);
+            } else {
+                body_material = item.mat;
+            }
+        }
+        const mat = body_material.?;
+        try testing.expect(!seen[mat]);
+        seen[mat] = true;
+    }
+
+    for (wall_materials) |mat| try testing.expect(seen[mat]);
 }
 
 test "the tree stands on the lawn without sharing a voxel with the house" {
