@@ -12,7 +12,7 @@
 //! Units: metres and radians per second. Looking is scaled by the frame's real
 //! `dt`; walking is not, because it is a velocity handed to a fixed step.
 //!
-//! Controls: `WASD` walk, `shift` run, `space` jump, mouse or arrows to look,
+//! Controls: `WASD` walk, `shift` run, `space` jump, mouse to look,
 //! left mouse to throw a stone, right mouse to fire the cutting beam.
 //!
 //! Looking is free: the runtime holds the pointer while the game has it, and
@@ -191,26 +191,16 @@ fn wishFrom(self: *Player, cam: *const v.view.Camera, frame: runtime.Frame) void
     }
 }
 
-/// Apply this frame's look input to `cam`: the arrow keys at 1.8 rad/s, plus
-/// the mouse whenever the runtime is holding the pointer.
+/// Apply this frame's mouse look to `cam` whenever the runtime is holding the
+/// pointer.
 ///
 /// The mouse is only read while `Frame.pointer_locked`. With the pointer
 /// released the same movement is the user reaching for an overlay widget, and
 /// turning the camera on it swings the view every time they click one.
 fn look(cam: *v.view.Camera, frame: runtime.Frame) void {
-    const in = frame.input;
-    const look_speed: f32 = 1.8 * frame.dt;
-    var dyaw: f32 = 0;
-    var dpitch: f32 = 0;
-    if (in.isDown(.left)) dyaw -= look_speed;
-    if (in.isDown(.right)) dyaw += look_speed;
-    if (in.isDown(.up)) dpitch += look_speed;
-    if (in.isDown(.down)) dpitch -= look_speed;
-
-    if (frame.pointer_locked) {
-        dyaw += in.delta.dx * mouse_sensitivity;
-        dpitch -= in.delta.dy * mouse_sensitivity;
-    }
+    if (!frame.pointer_locked) return;
+    const dyaw = frame.input.delta.dx * mouse_sensitivity;
+    const dpitch = -frame.input.delta.dy * mouse_sensitivity;
     if (dyaw != 0 or dpitch != 0) cam.look(dyaw, dpitch);
 }
 
