@@ -15,10 +15,11 @@
 //! and the accumulator is dropped rather than owed.
 //!
 //! The pointer is held for mouse look while `Config.pointer_lock` is set and the
-//! window has focus, the overlay is down and the simulation is running; the game
-//! is told which through `Frame.pointer_locked`. It is asserted after `input`,
-//! so the flag describes the state this frame's delta was measured under and a
-//! transition never reads as a swing of the camera.
+//! window has focus, F1 has not released the mouse to the debug UI and the
+//! simulation is running; the game is told which through
+//! `Frame.pointer_locked`. It is asserted after `input`, so the flag describes
+//! the state this frame's delta was measured under and a transition never reads
+//! as a swing of the camera.
 //!
 //! The scene is drawn `Accumulator.remainder` seconds ahead of the last step,
 //! via `Scene.render_lag`, so a frame that ran no step still shows motion.
@@ -125,7 +126,8 @@ fn runWithWorld(
 
     var ui: ui_mod.Ui = .{};
     var overlay: overlay_mod.State = .{};
-    var overlay_edge = false;
+    var debug_mouse_released = true;
+    var debug_mouse_edge = false;
     var prev_mouse_down = false;
 
     log("renderer      {s}", .{renderer.deviceName()});
@@ -173,27 +175,16 @@ fn runWithWorld(
         const in = win.poll(client.w, client.h);
         if (in.isDown(.escape)) break;
 
-        const mouse_down = in.isDown(.lmb);
-        const ui_input: ui_mod.Input = .{
-            .x = if (in.mouse) |m| m.x else -1,
-            .y = if (in.mouse) |m| m.y else -1,
-            .down = mouse_down,
-            .prev_down = prev_mouse_down,
-        };
-        prev_mouse_down = mouse_down;
-
-        if (in.isDown(.f1)) {
-            if (!overlay_edge) overlay.visible = !overlay.visible;
-            overlay_edge = true;
-        } else overlay_edge = false;
+        debug_mouse_released = debugMouse(debug_mouse_released, &debug_mouse_edge, in);
+        const ui_input = debugUiInput(in, debug_mouse_released, &prev_mouse_down);
 
         if (in.isDown(.p)) {
             if (!pause_edge) paused = !paused;
             pause_edge = true;
         } else pause_edge = false;
 
-        const ui_owns_mouse = overlay.visible and ui.hot != 0;
-        const hold_pointer = cfg.pointer_lock and focused and !paused and !overlay.visible;
+        const ui_owns_mouse = debug_mouse_released and ui.hot != 0;
+        const hold_pointer = shouldHoldPointer(cfg, focused, paused, debug_mouse_released);
 
         try game.input(&world, Frame{
             .dt = real_dt,
@@ -232,19 +223,18 @@ fn runWithWorld(
         if (submitted.len > 0) {
             _ = bodies_debug.draw(&target, submitted[0].camera, sim, overlay.bodies);
         }
-        if (overlay.visible) {
-            ui.theme.scale = @intCast(if (cfg.ui_scale > 0) cfg.ui_scale else ui_scale.forHeight(client.h));
-            ui.beginFrame(target, ui_input);
-            overlay_mod.draw(&ui, &overlay, &settings, sim, paused, .{
-                .render_w = render_w,
-                .render_h = render_h,
-                .client_w = client.w,
-                .client_h = client.h,
-                .scale = &render_scale,
-                .device = renderer.deviceName(),
-            });
-            ui.endFrame();
-        }
+        ui.theme.scale = @intCast(if (cfg.ui_scale > 0) cfg.ui_scale else ui_scale.forHeight(client.h));
+        overlay.mouse_released = debug_mouse_released;
+        ui.beginFrame(target, ui_input);
+        overlay_mod.draw(&ui, &overlay, &settings, sim, paused, .{
+            .render_w = render_w,
+            .render_h = render_h,
+            .client_w = client.w,
+            .client_h = client.h,
+            .scale = &render_scale,
+            .device = renderer.deviceName(),
+        });
+        ui.endFrame();
 
         _ = renderer.draw(&scene, submitted, &layer) catch |err| {
             return reportRendererError(Renderer, err);
@@ -309,6 +299,36 @@ fn rendererOptions(comptime Renderer: type, win: anytype, cfg: Config) Renderer.
             .vsync = cfg.vsync,
         },
     };
+}
+
+/// Toggle whether the debug UI has the mouse, on the press edge of F1.
+fn debugMouse(released: bool, edge: *bool, input: platform.Input) bool {
+    if (input.isDown(.f1)) {
+        if (edge.*) return released;
+        edge.* = true;
+        return !released;
+    }
+    edge.* = false;
+    return released;
+}
+
+/// Input for the debug UI, with mouse-look clicks filtered out.
+fn debugUiInput(input: platform.Input, mouse_released: bool, prev_mouse_down: *bool) ui_mod.Input {
+    const mouse = if (mouse_released) input.mouse else null;
+    const mouse_down = mouse_released and input.isDown(.lmb);
+    const out: ui_mod.Input = .{
+        .x = if (mouse) |m| m.x else -1,
+        .y = if (mouse) |m| m.y else -1,
+        .down = mouse_down,
+        .prev_down = if (mouse_released) prev_mouse_down.* else false,
+    };
+    prev_mouse_down.* = mouse_down;
+    return out;
+}
+
+/// Whether the platform should hold the pointer for mouse-look.
+fn shouldHoldPointer(cfg: Config, focused: bool, paused: bool, debug_mouse_released: bool) bool {
+    return cfg.pointer_lock and focused and !paused and !debug_mouse_released;
 }
 
 fn log(comptime fmt: []const u8, args: anytype) void {
@@ -444,4 +464,41 @@ test "a headless scene run uses the authored world root" {
     try testing.expectEqual(@as(u32, 1), game.setups);
     try testing.expect(game.inputs > 0);
     try testing.expectEqual(game.updates, game.post_steps);
+}
+
+test "F1 toggles the debug mouse on press edges only" {
+    var edge = false;
+    var input: platform.Input = .{};
+
+    input.keys.insert(.f1);
+    try testing.expect(!debugMouse(true, &edge, input));
+    try testing.expect(!debugMouse(false, &edge, input));
+
+    input.keys.remove(.f1);
+    try testing.expect(!debugMouse(false, &edge, input));
+
+    input.keys.insert(.f1);
+    try testing.expect(debugMouse(false, &edge, input));
+}
+
+test "mouse-look clicks do not reach the debug UI" {
+    var input: platform.Input = .{ .mouse = .{ .x = 40, .y = 20 } };
+    input.keys.insert(.lmb);
+
+    var prev_mouse_down = true;
+    const out = debugUiInput(input, false, &prev_mouse_down);
+
+    try testing.expectEqual(@as(i32, -1), out.x);
+    try testing.expectEqual(@as(i32, -1), out.y);
+    try testing.expect(!out.down);
+    try testing.expect(!out.prev_down);
+    try testing.expect(!prev_mouse_down);
+}
+
+test "debug mouse release controls pointer lock without hiding the overlay" {
+    const cfg: Config = .{ .pointer_lock = true };
+    try testing.expect(shouldHoldPointer(cfg, true, false, false));
+    try testing.expect(!shouldHoldPointer(cfg, true, false, true));
+    try testing.expect(!shouldHoldPointer(cfg, true, true, false));
+    try testing.expect(!shouldHoldPointer(cfg, false, false, false));
 }

@@ -16,9 +16,9 @@
 //! left mouse to throw a stone, right mouse to fire the cutting beam.
 //!
 //! Looking is free: the runtime holds the pointer while the game has it, and
-//! releases it whenever the overlay is up, the simulation is paused or the
-//! window loses focus. `Frame.pointer_locked` says which, and the mouse is read
-//! only when it is set.
+//! releases it whenever F1 gives the mouse to the debug UI, the simulation is
+//! paused or the window loses focus. `Frame.pointer_locked` says which, and the
+//! mouse is read only when it is set.
 //!
 //! Any query added here must ignore the player's own body: the eye sits inside
 //! the character's voxels, so an unfiltered ray hits the player at zero range.

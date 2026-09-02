@@ -56,9 +56,8 @@ pub const Controls = struct {
 
 /// Overlay state the caller owns and keeps between frames.
 pub const State = struct {
-    /// Whether the caller should draw the panel at all. The overlay does not
-    /// check this; it is here so the flag lives with the rest of the state.
-    visible: bool = true,
+    /// Whether F1 has released the pointer for clicking overlay controls.
+    mouse_released: bool = true,
     /// Whether the zones section is expanded.
     zones_open: bool = true,
     /// Whether the detail section is expanded.
@@ -243,10 +242,11 @@ fn fitsAt(ui: *const ui_mod.Ui, panel: *const ui_mod.Panel, scale: i32) bool {
 /// it, which `beginFitted` makes immediately.
 fn title(ui: *ui_mod.Ui, state: *const State, paused: bool) []const u8 {
     const paused_mark = if (paused) " [PAUSED]" else "";
+    const mouse_mark = if (state.mouse_released) " [MOUSE]" else " [LOOK]";
     if (state.panel.clipped_rows > 0) {
-        return ui.fmt("PROFILE F1{s}  +{d} HIDDEN", .{ paused_mark, state.panel.clipped_rows });
+        return ui.fmt("PROFILE F1{s}{s}  +{d} HIDDEN", .{ mouse_mark, paused_mark, state.panel.clipped_rows });
     }
-    return ui.fmt("PROFILE F1{s}", .{paused_mark});
+    return ui.fmt("PROFILE F1{s}{s}", .{ mouse_mark, paused_mark });
 }
 
 // -- tests -------------------------------------------------------------------

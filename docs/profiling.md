@@ -7,18 +7,18 @@ instruments itself; `engine/src/core/profile/profile.zig` is the implementation.
 
 ```
 make bench                                                # every scene and sweep, headless
-make run                                                  # then F1 for the overlay
+make run                                                  # live scene with the overlay
 zig build run -Dprofile=true                              # ... with the fine counters
 ```
 
 `make bench` is the one to reach for when a change needs a number: it needs no
 window, so a collision or solver change is answered without playing the game.
-`make run` and the `F1` overlay are for watching a live scene instead.
+`make run` and its always-visible overlay are for watching a live scene instead.
 
-The frame loop brackets each measurement window itself, and the `F1` overlay
-reads the last completed one, so the figures hold still long enough to read. Its
-render-setting checkboxes are a measurement too: turn shadows off and watch what
-moves.
+The frame loop brackets each measurement window itself, and the overlay reads
+the last completed one, so the figures hold still long enough to read. Its
+render-setting checkboxes are a measurement too: press `F1` to give the mouse to
+the panel, turn shadows off and watch what moves.
 
 The fine-grained counters -- the ray-level ones, on both the host and the
 shader -- are compiled out unless `-Dprofile=true` asks for them.
