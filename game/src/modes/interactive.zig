@@ -21,7 +21,6 @@ const runtime = @import("runtime");
 const entities = @import("../entities.zig");
 const asset_export = @import("../asset_export.zig");
 const options = @import("../options.zig");
-const scenes = @import("../scenes.zig");
 const Player = @import("../Player.zig");
 
 const SceneWorld = v.SceneWorld(void);
@@ -47,12 +46,10 @@ const Demo = struct {
         if (roots.len == 0) return error.LevelHasNoHouse;
         self.room = roomBody(world, roots[0]) orelse return error.LevelHasNoHouseBody;
 
-        const sim = world.simWorld();
-        try scenes.crates(sim);
         self.player = self.store.create(.{ .player = .{} }) orelse return error.EntityBudgetFull;
 
         const e = self.store.get(self.player).?;
-        const body = try e.payload.player.spawn(sim, options.player_spawn);
+        const body = try e.payload.player.spawn(world.simWorld(), options.player_spawn);
         try self.store.attach(self.gpa, self.player, body);
         e.on_body_lost = .orphan;
     }
@@ -97,8 +94,11 @@ const Demo = struct {
 
 fn roomBody(world: *SceneWorld, object: SceneWorld.ObjectId) ?v.Body.Id {
     const root = world.getObject(object) orelse return null;
-    if (root.voxel_body.links.items.len == 0) return null;
-    return root.voxel_body.links.items[0].body;
+    if (root.voxel_body.links.items.len != 0) return root.voxel_body.links.items[0].body;
+    for (root.children.items) |child| {
+        if (roomBody(world, child)) |body| return body;
+    }
+    return null;
 }
 
 /// Open a window and run until it is closed or `Esc` is pressed.

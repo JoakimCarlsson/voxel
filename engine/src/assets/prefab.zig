@@ -36,19 +36,32 @@ pub const ChunkData = struct {
     materials: []u8,
 };
 
+pub const NestedPrefab = struct {
+    prefab_path: []const u8,
+    name: []const u8 = "",
+    parent_object: ?u32 = null,
+    local: Transform = .identity,
+};
+
 pub const Prefab = struct {
     source_path: []const u8 = "",
     objects: []const Object = &.{},
     bodies: []const Body = &.{},
     chunks: []const ChunkData = &.{},
+    nested_prefabs: []const NestedPrefab = &.{},
 
     pub fn deinit(self: *Prefab, gpa: std.mem.Allocator) void {
         gpa.free(self.source_path);
         for (self.objects) |object| gpa.free(object.name);
         for (self.chunks) |chunk| gpa.free(chunk.materials);
+        for (self.nested_prefabs) |nested| {
+            gpa.free(nested.prefab_path);
+            gpa.free(nested.name);
+        }
         gpa.free(self.objects);
         gpa.free(self.bodies);
         gpa.free(self.chunks);
+        gpa.free(self.nested_prefabs);
         self.* = undefined;
     }
 
@@ -73,11 +86,12 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) !Prefab {
     const chunks = try gpa.alloc(ChunkData, header.c);
     errdefer gpa.free(chunks);
 
-    var prefab: Prefab = .{ .objects = objects, .bodies = bodies, .chunks = chunks };
-    errdefer prefab.deinit(gpa);
     @memset(objects, .{ .name = "" });
     @memset(bodies, .{});
     @memset(chunks, .{ .coord = .zero, .materials = &.{} });
+    var nested_prefabs: []NestedPrefab = &.{};
+    var prefab: Prefab = .{ .objects = objects, .bodies = bodies, .chunks = chunks, .nested_prefabs = nested_prefabs };
+    errdefer prefab.deinit(gpa);
 
     for (objects) |*object| {
         object.name = try reader.ownedString(gpa);
@@ -119,6 +133,18 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) !Prefab {
         }
         if (written != chunk.materials.len) return error.InvalidRle;
     }
+
+    const nested_count = try reader.readU32();
+    nested_prefabs = try gpa.alloc(NestedPrefab, nested_count);
+    prefab.nested_prefabs = nested_prefabs;
+    @memset(nested_prefabs, .{ .prefab_path = "" });
+    for (nested_prefabs) |*nested| {
+        nested.prefab_path = try reader.ownedString(gpa);
+        nested.name = try reader.ownedString(gpa);
+        const parent = try reader.readU32();
+        nested.parent_object = if (parent == format.no_parent) null else parent;
+        nested.local = try reader.transform();
+    }
     try reader.done();
     try validate(&prefab);
     return prefab;
@@ -137,6 +163,11 @@ pub fn validate(prefab: *const Prefab) format.Error!void {
         const owner = prefab.objects[body.object];
         if (i < owner.first_body or i >= owner.first_body + owner.body_count) return error.InvalidBody;
         if (body.first_chunk + body.chunk_count > prefab.chunks.len) return error.InvalidChunk;
+    }
+    for (prefab.nested_prefabs) |nested| {
+        if (nested.parent_object) |parent| {
+            if (parent >= prefab.objects.len) return error.InvalidParent;
+        }
     }
 }
 
@@ -160,7 +191,8 @@ test "prefab binary round trips a chunk" {
     }};
     const bodies = [_]Body{.{ .chunk_count = 1 }};
     const chunks = [_]ChunkData{.{ .coord = .zero, .materials = materials }};
-    const source: Prefab = .{ .objects = &objects, .bodies = &bodies, .chunks = &chunks };
+    const nested = [_]NestedPrefab{.{ .prefab_path = "assets/prefabs/crate.prefab", .name = "crate" }};
+    const source: Prefab = .{ .objects = &objects, .bodies = &bodies, .chunks = &chunks, .nested_prefabs = &nested };
 
     var bytes: std.ArrayList(u8) = .empty;
     defer bytes.deinit(gpa);
@@ -171,4 +203,15 @@ test "prefab binary round trips a chunk" {
     try testing.expectEqual(@as(usize, 1), parsed.objects.len);
     try testing.expectEqualStrings("root", parsed.objects[0].name);
     try testing.expectEqualSlices(u8, materials, parsed.chunks[0].materials);
+    try testing.expectEqual(@as(usize, 1), parsed.nested_prefabs.len);
+    try testing.expectEqualStrings("assets/prefabs/crate.prefab", parsed.nested_prefabs[0].prefab_path);
+    try testing.expectEqualStrings("crate", parsed.nested_prefabs[0].name);
+}
+
+test "prefab validation rejects invalid nested parent objects" {
+    const objects = [_]Object{.{ .name = "root" }};
+    const nested = [_]NestedPrefab{.{ .prefab_path = "assets/prefabs/crate.prefab", .parent_object = 1 }};
+    const prefab: Prefab = .{ .objects = &objects, .nested_prefabs = &nested };
+
+    try testing.expectError(error.InvalidParent, validate(&prefab));
 }

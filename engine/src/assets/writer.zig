@@ -61,6 +61,14 @@ pub fn writePrefabToBytes(gpa: std.mem.Allocator, out: *std.ArrayList(u8), prefa
         try format.writeIVec3(out, gpa, chunk.coord);
         try writeRle(out, gpa, chunk.materials);
     }
+
+    try format.writeU32(out, gpa, @intCast(prefab.nested_prefabs.len));
+    for (prefab.nested_prefabs) |nested| {
+        try format.writeString(out, gpa, nested.prefab_path);
+        try format.writeString(out, gpa, nested.name);
+        try format.writeU32(out, gpa, nested.parent_object orelse format.no_parent);
+        try format.writeTransform(out, gpa, nested.local);
+    }
 }
 
 pub fn writeLevelToBytes(gpa: std.mem.Allocator, out: *std.ArrayList(u8), level: level_mod.Level) !void {

@@ -17,6 +17,7 @@ pub const Prefab = prefab.Prefab;
 pub const Object = prefab.Object;
 pub const Body = prefab.Body;
 pub const ChunkData = prefab.ChunkData;
+pub const NestedPrefab = prefab.NestedPrefab;
 pub const Level = level.Level;
 pub const PlacedPrefab = level.PlacedPrefab;
 
