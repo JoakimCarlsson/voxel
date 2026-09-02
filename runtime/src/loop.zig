@@ -51,9 +51,6 @@ const render_list = @import("render_list.zig");
 const timestep = @import("timestep.zig");
 const ui_scale = @import("ui_scale.zig");
 
-/// Frames between window-title refreshes.
-const title_interval: u32 = 15;
-
 /// Frames between profiling-window rolls.
 const profile_interval: u32 = 20;
 
@@ -134,8 +131,6 @@ fn runWithWorld(
 
     var paused = false;
     var pause_edge = false;
-    var frame: u64 = 0;
-    var title_timer: u32 = 0;
 
     var accumulator: timestep.Accumulator = .{};
     var prev_time = std.Io.Timestamp.now(io, .awake).nanoseconds;
@@ -205,7 +200,6 @@ fn runWithWorld(
                 try game.update(&world, config.dt);
                 _ = try world.step();
                 try game.postStep(&world);
-                frame += 1;
             }
         }
 
@@ -216,6 +210,7 @@ fn runWithWorld(
         var views: render_list.Views = undefined;
         const submitted = render_list.collect(Game, game, &views, settings, render_w, render_h);
 
+        const ui_zone = profile.begin(.ui);
         try layer.resize(client.w, client.h);
         layer.clear();
         var target = layer.canvasFor();
@@ -235,6 +230,7 @@ fn runWithWorld(
             .device = renderer.deviceName(),
         });
         ui.endFrame();
+        ui_zone.end();
 
         _ = renderer.draw(&scene, submitted, &layer) catch |err| {
             return reportRendererError(Renderer, err);
@@ -250,33 +246,8 @@ fn runWithWorld(
             window_frames = 0;
             profile.roll(now);
         }
-
-        title_timer += 1;
-        if (title_timer >= title_interval) {
-            title_timer = 0;
-            setTitle(win, cfg, sim.last, frame, paused);
-        }
     }
     profile.endRun(std.Io.Timestamp.now(io, .awake).nanoseconds);
-}
-
-/// Replace the window title with the frame's headline counters.
-fn setTitle(win: anytype, cfg: Config, stats: engine.core.Stats, frame: u64, paused: bool) void {
-    var buf: [256]u8 = undefined;
-    const title: [:0]const u8 = std.fmt.bufPrintZ(
-        &buf,
-        "{s} | frame {d} | bodies {d} ({d} dynamic, {d} awake) | contacts {d}{s}",
-        .{
-            cfg.window.title,
-            frame,
-            stats.bodies,
-            stats.dynamic,
-            stats.awake,
-            stats.contacts,
-            if (paused) " | PAUSED" else "",
-        },
-    ) catch cfg.window.title;
-    win.setTitle(title.ptr);
 }
 
 /// Turn a renderer failure into a message that says what to do about it.
