@@ -1,8 +1,8 @@
 //! Voxel writes on a `Grid`, in the grid's own voxel and local space.
 //!
 //! Nothing here takes a body or world space, and nothing here sets `dirty`.
-//! `Body.fillBox`, `Body.fillBoxShell` and `Body.carveSphereLocal` are the
-//! body-level wrappers that do; `destruction/damage.zig` is the world-space one.
+//! `Body.fillBox`, `Body.fillBoxShell`, `Body.fillSphere` and
+//! `Body.carveSphereLocal` are the body-level wrappers that do; `destruction/damage.zig` is the world-space one.
 //!
 //! Clearing never allocates, so it is safe inside the frame loop. Filling may
 //! allocate chunks.
@@ -123,6 +123,39 @@ pub fn fillBox(gpa: std.mem.Allocator, grid: *Grid, lo: IVec3, hi: IVec3, mat: u
     return added;
 }
 
+/// Set every voxel whose centre lies inside a local-space sphere to one material.
+///
+///   center: sphere centre in local metres
+///   radius: sphere radius in metres; <= 0 is a no-op
+///   mat:    material index; air clears instead of filling
+///
+/// Returns the number of voxels whose occupancy changed.
+///
+/// Allocates chunks as needed. Errors: `error.OutOfMemory`, possibly after a
+/// partial fill.
+pub fn fillSphere(gpa: std.mem.Allocator, grid: *Grid, center: Vec3, radius: f32, mat: u8) !u32 {
+    if (radius <= 0) return 0;
+    const r2 = radius * radius;
+
+    const lo = center.sub(Vec3.splat(radius)).scale(1.0 / config.voxel_size).floorToI();
+    const hi = center.add(Vec3.splat(radius)).scale(1.0 / config.voxel_size).floorToI();
+
+    var added: u32 = 0;
+    var z = lo.z;
+    while (z <= hi.z) : (z += 1) {
+        var y = lo.y;
+        while (y <= hi.y) : (y += 1) {
+            var x = lo.x;
+            while (x <= hi.x) : (x += 1) {
+                const v = IVec3.init(x, y, z);
+                if (voxelCenter(v).sub(center).lenSq() > r2) continue;
+                if (try grid.set(gpa, v, mat)) added += 1;
+            }
+        }
+    }
+    return added;
+}
+
 /// Fill a box, then clear its interior, leaving a shell.
 ///
 ///   lo, hi:    inclusive corners in voxel coordinates
@@ -187,6 +220,24 @@ test "a shell leaves its interior empty" {
     _ = try fillBoxShell(gpa, &grid, IVec3.init(0, 0, 0), IVec3.init(4, 4, 4), 1, 1);
     try testing.expect(grid.isSolid(IVec3.init(0, 0, 0)));
     try testing.expect(!grid.isSolid(IVec3.init(2, 2, 2)));
+}
+
+test "a filled sphere writes a ball and nothing outside it" {
+    const gpa = testing.allocator;
+    var pool: Chunk.Pool = .empty;
+    defer pool.deinit(gpa);
+    var grid = Grid.init(&pool);
+    defer grid.deinit(gpa);
+
+    const center = voxelCenter(IVec3.init(4, 4, 4));
+    const added = try fillSphere(gpa, &grid, center, config.voxel_size * 4, 1);
+
+    try testing.expectEqual(@as(u64, added), grid.solid);
+    try testing.expect(grid.isSolid(IVec3.init(4, 4, 4)));
+    try testing.expect(grid.isSolid(IVec3.init(0, 4, 4)));
+    try testing.expect(!grid.isSolid(IVec3.init(0, 0, 0)));
+    try testing.expect(!grid.isSolid(IVec3.init(8, 8, 8)));
+    try testing.expect(added < 9 * 9 * 9);
 }
 
 test "carving a sphere in local space removes a ball and nothing else" {

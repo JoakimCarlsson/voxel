@@ -44,11 +44,11 @@ pub const jump_speed: f32 = 4.5;
 /// Radians of turn per pixel of mouse movement.
 pub const mouse_sensitivity: f32 = 0.0025;
 
-/// Edge length of a thrown stone, in voxels. Four voxels is 40 cm and about
-/// 173 kg of `material.stone`, which is what gives the throw its bite: the
-/// impact phase breaks whatever the contact's force exceeds, and force is the
-/// stone's momentum arriving over one step.
-pub const stone_voxels: i32 = 4;
+/// Diameter of a thrown stone, in voxels. Eight voxels is an 80 cm ball and
+/// roughly 700 kg of `material.stone`, which is what gives the throw its bite:
+/// the impact phase breaks whatever the contact's force exceeds, and force is
+/// the stone's momentum arriving over one step.
+pub const stone_voxels: i32 = 8;
 
 /// Speed a stone leaves the hand at, in metres per second.
 pub const stone_speed: f32 = 22.0;
@@ -241,8 +241,8 @@ fn spawnStone(world: *v.World, at: Vec3, vel: Vec3) !v.Body.Id {
     errdefer world.removeBody(id);
 
     const body = world.get(id).?;
-    const hi = stone_voxels - 1;
-    _ = try body.fillBox(world.gpa, .zero, .init(hi, hi, hi), v.material.stone);
+    const radius = @as(f32, @floatFromInt(stone_voxels)) * 0.5 * v.config.voxel_size;
+    _ = try body.fillSphere(world.gpa, Vec3.splat(radius), radius, v.material.stone);
     try body.refresh(world.gpa);
 
     body.pos = at;

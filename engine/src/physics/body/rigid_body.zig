@@ -222,6 +222,18 @@ pub fn fillBoxShell(
     return added;
 }
 
+/// Set every voxel whose centre lies inside a local-space sphere to one
+/// material.
+///
+/// Returns the number of voxels whose occupancy changed, and sets `dirty` if
+/// that is non-zero. Errors: `error.OutOfMemory`, possibly after a partial
+/// fill. See `voxel/edit.zig`.
+pub fn fillSphere(self: *Body, gpa: std.mem.Allocator, center: Vec3, radius: f32, mat: u8) !u32 {
+    const added = try edit.fillSphere(gpa, &self.grid, center, radius, mat);
+    if (added > 0) self.dirty = true;
+    return added;
+}
+
 /// Remove every voxel whose centre lies inside a sphere given in this body's
 /// local space.
 ///
