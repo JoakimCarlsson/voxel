@@ -19,13 +19,17 @@ const v = @import("engine");
 const runtime = @import("runtime");
 
 const entities = @import("../entities.zig");
+const asset_export = @import("../asset_export.zig");
 const options = @import("../options.zig");
 const scenes = @import("../scenes.zig");
 const Player = @import("../Player.zig");
 
+const SceneWorld = v.SceneWorld(void);
+
 /// The game handed to `runtime.run`. See that module for when each hook runs.
 const Demo = struct {
     gpa: std.mem.Allocator,
+    io: std.Io,
     /// Every entity in the scene. Borrowed: it outlives `runtime.run`.
     store: *entities.Store,
     /// The player, valid after `setup`.
@@ -42,24 +46,30 @@ const Demo = struct {
     /// True while the topple key is held, so one press topples once.
     topple_edge: bool = false,
 
-    pub fn setup(self: *Demo, world: *v.World) !void {
-        self.room = try scenes.room(world);
-        self.tower = try scenes.tower(world);
-        _ = try scenes.tree(world);
-        try scenes.crates(world);
+    pub fn setup(self: *Demo, world: *SceneWorld) !void {
+        const roots = try world.loadLevel(self.io, asset_export.demo_level_path, {});
+        defer self.gpa.free(roots);
+        if (roots.len == 0) return error.LevelHasNoHouse;
+        self.room = roomBody(world, roots[0]) orelse return error.LevelHasNoHouseBody;
+
+        const sim = world.simWorld();
+        self.tower = try scenes.tower(sim);
+        _ = try scenes.tree(sim);
+        try scenes.crates(sim);
         self.player = self.store.create(.{ .player = .{} }) orelse return error.EntityBudgetFull;
 
         const e = self.store.get(self.player).?;
-        const body = try e.payload.player.spawn(world, options.player_spawn);
+        const body = try e.payload.player.spawn(sim, options.player_spawn);
         try self.store.attach(self.gpa, self.player, body);
         e.on_body_lost = .orphan;
     }
 
-    pub fn input(self: *Demo, world: *v.World, frame: runtime.Frame) !void {
-        try self.topple(world, frame);
+    pub fn input(self: *Demo, world: *SceneWorld, frame: runtime.Frame) !void {
+        const sim = world.simWorld();
+        try self.topple(sim, frame);
         const e = self.store.get(self.player) orelse return;
         switch (e.payload) {
-            .player => |*p| try p.input(world, &self.eye_camera, frame),
+            .player => |*p| try p.input(sim, &self.eye_camera, frame),
         }
     }
 
@@ -75,13 +85,13 @@ const Demo = struct {
         return (&self.eye_camera)[0..1];
     }
 
-    pub fn update(self: *Demo, world: *v.World, dt: f32) !void {
-        entities.update(self.store, world, dt);
+    pub fn update(self: *Demo, world: *SceneWorld, dt: f32) !void {
+        entities.update(self.store, world.simWorld(), dt);
         if (self.eye()) |at| self.eye_camera.pos = at;
     }
 
-    pub fn postStep(self: *Demo, world: *v.World) !void {
-        self.store.postStep(self.gpa, world);
+    pub fn postStep(self: *Demo, world: *SceneWorld) !void {
+        self.store.postStep(self.gpa, world.simWorld());
     }
 
     pub fn drawUi(self: *Demo, target: *v.canvas.Canvas) void {
@@ -107,6 +117,12 @@ const Demo = struct {
     }
 };
 
+fn roomBody(world: *SceneWorld, object: SceneWorld.ObjectId) ?v.Body.Id {
+    const root = world.getObject(object) orelse return null;
+    if (root.voxel_body.links.items.len == 0) return null;
+    return root.voxel_body.links.items[0].body;
+}
+
 /// Open a window and run until it is closed or `Esc` is pressed.
 ///
 /// Errors: platform and renderer open failures, and anything `World.step`
@@ -125,7 +141,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
     var store = try entities.Store.init(gpa);
     defer store.deinit(gpa);
 
-    var demo: Demo = .{ .gpa = gpa, .store = &store };
+    var demo: Demo = .{ .gpa = gpa, .io = io, .store = &store };
     var cfg: runtime.Config = .{
         .window = .{ .title = "voxel-destruction" },
         .ui_scale = opts.ui_scale,
@@ -133,7 +149,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: options.Options) !void {
         .pointer_lock = true,
     };
     if (opts.render_scale) |scale| cfg.render_scale = scale;
-    try runtime.run(.native, Demo, &demo, gpa, io, cfg);
+    try runtime.runScene(.native, void, Demo, &demo, gpa, io, cfg);
 }
 
 fn log(comptime fmt: []const u8, args: anytype) void {

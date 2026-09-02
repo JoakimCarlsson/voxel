@@ -49,12 +49,13 @@ enough to read as a broken engine rather than a debug build.
 P2  game/  bench/               gameplay, and what the engine costs
 P1  runtime/                    the host: window, renderer, frame loop
 === engine/engine.zig ========= the facade; everything above enters here
-L7  renderer/
+L8  renderer/
+L7  scene/
 L6  simulation/
 L5  destruction/
 L4  physics/
 L3  geometry/
-L2  voxel/     gpu/
+L2  voxel/     gpu/     assets/
 L1  platform/  jobs/
 L0  core/
 ```
@@ -69,10 +70,12 @@ platform     -> core
 jobs         -> core
 voxel        -> core, jobs
 gpu          -> core
+assets       -> core, voxel
 geometry     -> core, jobs, voxel
 physics      -> core, jobs, voxel, geometry
 destruction  -> core, jobs, voxel, geometry, physics
 simulation   -> core, jobs, voxel, geometry, physics, destruction
+scene        -> core, assets, voxel, physics, simulation
 renderer     -> core, platform, gpu, voxel, physics, simulation
 engine       -> every subsystem above
 runtime      -> engine

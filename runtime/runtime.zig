@@ -22,6 +22,8 @@
 //!
 //!     runtime.run(.native, Demo, &demo, gpa, io, cfg)     a window
 //!     runtime.run(.headless, Demo, &demo, gpa, io, cfg)   no window, no driver
+//!     runtime.runScene(.native, void, Demo, &demo, gpa, io, cfg)
+//!         the authored scene world over the same simulation renderer
 //!
 //! # The game type
 //!
@@ -76,4 +78,5 @@ pub const max_steps_per_frame = timestep.max_steps_per_frame;
 pub const max_views = render_list.max_views;
 
 pub const run = loop.run;
+pub const runScene = loop.runScene;
 pub const reportRendererError = loop.reportRendererError;

@@ -1,19 +1,41 @@
-# Entities
+# Scene objects and entities
 
-The layer above `World`: the things in a scene that are not lumps of voxels.
+`SceneWorld(Payload)` is the authored scene layer above `SimWorld`. It owns
+scene objects, hierarchy, prefab instances and links back to destructible voxel
+bodies. `SimWorld` answers "what geometry is there and how does it fall";
+`SceneWorld` answers "what authored object does this belong to".
 
-`World` answers "what geometry is there and how does it fall". It has nowhere to
-put a player, a trigger volume, a door or a spawner. The
-entity layer is that place, and it sits between `World` and the game: it may
-depend on `World`, `voxel`, `physics` and `core`, and it knows nothing about
-`render`, `ui` or any game.
+Binary prefab and level files live under `assets/` and are parsed by the engine
+`assets` module. Parsing only produces immutable documents. Instantiation lives
+in `scene`, because creating bodies and object handles is runtime state, not an
+asset concern.
 
-Per-declaration detail lives in `engine/src/simulation/entities.zig`; this is the
-part that spans modules.
+Per-declaration detail lives in `engine/src/scene/`; this document covers the
+contracts that span modules.
+
+## Scene objects
+
+`SceneWorld(Payload)` is generic so the engine can store game payloads without
+interpreting them. A scene object has:
+
+- a generational object id
+- name, active flag, layer bits and tag bits
+- parent, children, local transform and cached world transform
+- prefab source path
+- optional `VoxelBody` links to one or more `Body.Id`s
+
+`VoxelBody` is the bridge to the simulator. A car, boat or building can own
+many bodies under one scene object. After `SceneWorld.step`, each linked
+`Body.Id` is resolved against `SimWorld`; vanished links detach, destroy the
+object or stay as notifications according to their policy.
+
+`v.World` remains a compatibility alias for `v.SimWorld` in this slice. New
+authored content should use `v.SceneWorld(Payload)`.
 
 ## The shape, and why it is not an ECS
 
-`Entities(Payload)` is a dense array of records plus generational handles. One
+`Entities(Payload)` is still available as a small compatibility store in the
+`scene` module. It is a dense array of records plus generational handles. One
 record is a world position, an optional `Body.Id`, two lifecycle flags and a
 consumer-supplied `Payload`.
 

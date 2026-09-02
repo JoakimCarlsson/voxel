@@ -25,7 +25,6 @@ pub const Threads = @import("jobs");
 pub const step = @import("pipeline.zig");
 pub const index = @import("physics").index;
 pub const queries = @import("queries.zig");
-pub const entities = @import("entities.zig");
 pub const Character = @import("character.zig");
 pub const kinematic = @import("kinematic.zig");
 pub const collapse = @import("destruction").fracture;
@@ -46,7 +45,6 @@ test "every sim module is referenced, so its tests are in the test binary" {
     _ = step;
     _ = index;
     _ = queries;
-    _ = entities;
     _ = Character;
     _ = kinematic;
     _ = collapse;

@@ -19,6 +19,7 @@
 
 pub const scenes = @import("scenes.zig");
 pub const entities = @import("entities.zig");
+pub const asset_export = @import("asset_export.zig");
 pub const Player = @import("Player.zig");
 pub const options = @import("options.zig");
 
@@ -29,6 +30,7 @@ pub const modes = struct {
 test {
     _ = scenes;
     _ = entities;
+    _ = asset_export;
     _ = Player;
     _ = options;
 }

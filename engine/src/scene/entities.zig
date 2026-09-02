@@ -60,7 +60,7 @@ const handle = @import("core").containers;
 const math = @import("core").math;
 const profile = @import("core").profile;
 const Body = @import("physics").Body;
-const World = @import("world.zig");
+const World = @import("simulation").World;
 
 const Vec3 = math.Vec3;
 

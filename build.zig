@@ -60,6 +60,8 @@ const Graph = struct {
     /// Every engine module, in layer order, each needing its own test artifact:
     /// a module's tests are compiled only by that artifact.
     subsystems: []const *std.Build.Module,
+    assets: *std.Build.Module,
+    scene: *std.Build.Module,
     engine: *std.Build.Module,
     runtime: *std.Build.Module,
     game: *std.Build.Module,
@@ -120,6 +122,16 @@ fn graph(
         .imports = &.{.{ .name = "core", .module = core }},
     });
 
+    const assets = b.createModule(.{
+        .root_source_file = b.path("engine/src/assets/assets.zig"),
+        .target = opts.target,
+        .optimize = opts.optimize,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "voxel", .module = voxel },
+        },
+    });
+
     const geometry = b.createModule(.{
         .root_source_file = b.path("engine/src/geometry/geometry.zig"),
         .target = opts.target,
@@ -170,6 +182,19 @@ fn graph(
         },
     });
 
+    const scene = b.createModule(.{
+        .root_source_file = b.path("engine/src/scene/scene.zig"),
+        .target = opts.target,
+        .optimize = opts.optimize,
+        .imports = &.{
+            .{ .name = "core", .module = core },
+            .{ .name = "assets", .module = assets },
+            .{ .name = "voxel", .module = voxel },
+            .{ .name = "physics", .module = physics },
+            .{ .name = "simulation", .module = simulation },
+        },
+    });
+
     const renderer = b.createModule(.{
         .root_source_file = b.path("engine/src/renderer/renderer.zig"),
         .target = opts.target,
@@ -198,7 +223,9 @@ fn graph(
             .{ .name = "geometry", .module = geometry },
             .{ .name = "physics", .module = physics },
             .{ .name = "destruction", .module = destruction },
+            .{ .name = "assets", .module = assets },
             .{ .name = "simulation", .module = simulation },
+            .{ .name = "scene", .module = scene },
             .{ .name = "renderer", .module = renderer },
         },
     });
@@ -230,12 +257,15 @@ fn graph(
     bench.addImport("engine", engine);
 
     const subsystems = b.allocator.dupe(*std.Build.Module, &.{
-        core,    platform,    jobs,       voxel,    gpu,    geometry,
-        physics, destruction, simulation, renderer, engine,
+        core,   platform, jobs,        voxel,      gpu,   geometry,
+        assets, physics,  destruction, simulation, scene, renderer,
+        engine,
     }) catch @panic("OOM");
 
     return .{
         .subsystems = subsystems,
+        .assets = assets,
+        .scene = scene,
         .engine = engine,
         .runtime = runtime,
         .game = game,
@@ -271,6 +301,22 @@ fn addDemo(
     if (b.args) |args| run_cmd.addArgs(args);
     const run_step = b.step("run", "Run the interactive demo (window)");
     run_step.dependOn(&run_cmd.step);
+
+    const export_exe = b.addExecutable(.{
+        .name = "voxel-export-assets",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("game/src/export_assets.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "engine", .module = g.engine },
+                .{ .name = "game", .module = g.game },
+            },
+        }),
+    });
+    const export_cmd = b.addRunArtifact(export_exe);
+    const export_step = b.step("export-assets", "Export demo binary assets");
+    export_step.dependOn(&export_cmd.step);
 }
 
 /// Install the benchmark executable and declare the `bench` step.
