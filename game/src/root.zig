@@ -33,4 +33,5 @@ test {
     _ = asset_export;
     _ = Player;
     _ = options;
+    _ = modes;
 }

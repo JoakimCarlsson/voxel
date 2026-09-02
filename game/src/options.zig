@@ -28,12 +28,12 @@ pub const Options = struct {
 /// so the height only has to be within a step of the path rather than exact.
 /// The path runs to z = -0.5 m, so a spawn further out than that is over the
 /// bare ground plane.
-pub const player_spawn: Vec3 = Vec3.init(2.4, 0.4, -1.2);
+pub const player_spawn: Vec3 = Vec3.init(2.8, 0.4, -1.2);
 
 /// Which way the player faces at the start. Its position is overwritten from
 /// the character's eye every frame; only the angles here are used.
 pub const interactive_camera: v.view.Camera = .{
-    .pos = Vec3.init(2.4, 1.7, -1.2),
+    .pos = Vec3.init(2.8, 1.7, -1.2),
     .yaw = std.math.pi,
     .pitch = -0.05,
 };
