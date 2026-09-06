@@ -7,12 +7,40 @@
 - A C++23 compiler
 - clang-format and clang-tidy
 - GNU Make
-- The Vulkan SDK and a Vulkan 1.3-capable driver
+- A Vulkan 1.3 driver and `glslc`
 
-`glslc` from the Vulkan SDK compiles the GLSL under `engine/shaders` into
-SPIR-V that is embedded in the engine at build time. The first configure
-downloads the pinned SDL3, Vulkan-Hpp, VMA and Dear ImGui sources into
-`.fetchcontent-cache`.
+`glslc` compiles the GLSL under `engine/shaders` into SPIR-V that is embedded
+in the engine at build time. The first configure downloads the pinned SDL3,
+Vulkan-Hpp, VMA and Dear ImGui sources into `.fetchcontent-cache`.
+
+### Windows and Linux
+
+Install the Vulkan SDK, which provides the loader, the validation layers and
+`glslc`.
+
+### macOS
+
+There is no native Vulkan driver on macOS. The engine runs on MoltenVK, which
+implements Vulkan on top of Metal, through `VK_KHR_portability_enumeration` on
+the instance and `VK_KHR_portability_subset` on the device. Both are enabled
+only when the loader reports them, so the same code path is a no-op on a native
+driver.
+
+```sh
+brew install cmake ninja shaderc molten-vk vulkan-loader vulkan-headers \
+             vulkan-validationlayers llvm
+```
+
+`shaderc` provides `glslc`, `molten-vk` provides the driver, and `llvm`
+provides clang-format and clang-tidy, which Apple's toolchain does not ship.
+No `VULKAN_SDK` environment variable is needed. `brew install vulkan-tools`
+adds `vulkaninfo --summary`, which must list a MoltenVK device before the
+engine can run.
+
+Homebrew's validation layer manifest names its library without a path, so
+`make run` runs the game with `DYLD_LIBRARY_PATH` set to the directory holding
+the Vulkan loader. Launching the binary directly instead leaves the layer
+unloadable; the engine then logs a warning and continues without validation.
 
 ## Commands
 

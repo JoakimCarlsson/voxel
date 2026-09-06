@@ -15,7 +15,10 @@ through `voxel::App`.
 - A C++23 compiler
 - clang-format and clang-tidy
 - GNU Make
-- The Vulkan SDK (including `glslc`) and a Vulkan 1.3-capable driver
+- A Vulkan 1.3 driver and `glslc`: the Vulkan SDK on Windows and Linux, or
+  Homebrew's `molten-vk`, `vulkan-loader` and `shaderc` on macOS, where the
+  engine runs on MoltenVK through the Vulkan portability extensions. The exact
+  packages are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Run
 

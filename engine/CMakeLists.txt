@@ -18,7 +18,8 @@ option(VOXEL_BUILD_TESTS
     "Build the headless engine tests" ON)
 
 if(VOXEL_ENABLE_CLANG_TIDY)
-    find_program(VOXEL_CLANG_TIDY NAMES clang-tidy)
+    find_program(VOXEL_CLANG_TIDY NAMES clang-tidy
+        HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin)
     if(VOXEL_CLANG_TIDY)
         message(STATUS "clang-tidy: ${VOXEL_CLANG_TIDY}")
     else()

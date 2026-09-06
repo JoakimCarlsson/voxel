@@ -31,7 +31,9 @@ UiImgui::UiImgui(SDL_Window* window, const RendererVulkanInterop& renderer)
 
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags = static_cast<ImGuiConfigFlags>(
+        static_cast<unsigned int>(io.ConfigFlags) |
+        static_cast<unsigned int>(ImGuiConfigFlags_NavEnableKeyboard));
     ImGui::StyleColorsDark();
 
     if (!ImGui_ImplSDL3_InitForVulkan(window)) {

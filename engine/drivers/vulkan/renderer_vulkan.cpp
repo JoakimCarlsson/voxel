@@ -29,12 +29,16 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace voxel {
 namespace {
 
 constexpr std::array required_device_extensions{
     VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+
+constexpr const char* portability_subset_extension =
+    "VK_KHR_portability_subset";
 
 void require(VkResult result, const char* message) {
     if (result != VK_SUCCESS) {
@@ -43,16 +47,16 @@ void require(VkResult result, const char* message) {
     }
 }
 
-VKAPI_ATTR VkBool32 VKAPI_CALL
-debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
-               VkDebugUtilsMessageTypeFlagsEXT,
-               const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
+VKAPI_ATTR vk::Bool32 VKAPI_CALL
+debug_callback(vk::DebugUtilsMessageSeverityFlagBitsEXT severity,
+               vk::DebugUtilsMessageTypeFlagsEXT,
+               const vk::DebugUtilsMessengerCallbackDataEXT* data, void*) {
     const auto priority =
-        severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT
+        severity >= vk::DebugUtilsMessageSeverityFlagBitsEXT::eError
             ? SDL_LOG_PRIORITY_ERROR
             : SDL_LOG_PRIORITY_WARN;
     SDL_LogMessage(SDL_LOG_CATEGORY_GPU, priority, "%s", data->pMessage);
-    return VK_FALSE;
+    return vk::False;
 }
 
 bool has_layer(const char* wanted) {
@@ -60,6 +64,21 @@ bool has_layer(const char* wanted) {
     return std::ranges::any_of(layers, [wanted](const auto& layer) {
         return std::strcmp(layer.layerName, wanted) == 0;
     });
+}
+
+bool has_instance_extension(const char* wanted) {
+    const auto extensions = vk::enumerateInstanceExtensionProperties();
+    return std::ranges::any_of(extensions, [wanted](const auto& extension) {
+        return std::strcmp(extension.extensionName, wanted) == 0;
+    });
+}
+
+vk::PhysicalDeviceVulkan13Features
+supported_features13(vk::PhysicalDevice device) {
+    return device
+        .getFeatures2<vk::PhysicalDeviceFeatures2,
+                      vk::PhysicalDeviceVulkan13Features>()
+        .get<vk::PhysicalDeviceVulkan13Features>();
 }
 
 bool has_device_extension(vk::PhysicalDevice device, const char* wanted) {
@@ -137,31 +156,58 @@ void RendererVulkan::initialize(SDL_Window* window) {
     }
 #endif
 
+    vk::InstanceCreateFlags instance_flags{};
+    if (has_instance_extension(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+        extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+        instance_flags |= vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR;
+    }
+
     const vk::ApplicationInfo application_info{
         "Voxel", VK_MAKE_VERSION(0, 1, 0), "Voxel Engine",
         VK_MAKE_VERSION(0, 1, 0), VK_API_VERSION_1_3};
-    const vk::InstanceCreateInfo instance_info{
-        {},
-        &application_info,
-        static_cast<std::uint32_t>(layers.size()),
-        layers.data(),
-        static_cast<std::uint32_t>(extensions.size()),
-        extensions.data()};
-    instance_ = vk::createInstance(instance_info);
+    const auto create_instance =
+        [&application_info,
+         instance_flags](const std::vector<const char*>& used_layers,
+                         const std::vector<const char*>& used_extensions) {
+            const vk::InstanceCreateInfo instance_info{
+                instance_flags,
+                &application_info,
+                static_cast<std::uint32_t>(used_layers.size()),
+                used_layers.data(),
+                static_cast<std::uint32_t>(used_extensions.size()),
+                used_extensions.data()};
+            return vk::createInstance(instance_info);
+        };
+
+    if (!layers.empty()) {
+        try {
+            instance_ = create_instance(layers, extensions);
+        } catch (const vk::LayerNotPresentError&) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_GPU,
+                        "Vulkan validation layer could not be loaded");
+            layers.clear();
+            std::erase_if(extensions, [](const char* name) {
+                return std::strcmp(name, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) ==
+                       0;
+            });
+        }
+    }
+    if (!instance_) {
+        instance_ = create_instance(layers, extensions);
+    }
 
 #ifndef NDEBUG
     if (!layers.empty()) {
-        const VkDebugUtilsMessengerCreateInfoEXT info{
-            VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
-            nullptr,
-            0,
-            VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
-            VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
-            debug_callback,
-            nullptr};
+        const vk::DebugUtilsMessengerCreateInfoEXT messenger_info{
+            {},
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
+                vk::DebugUtilsMessageSeverityFlagBitsEXT::eError,
+            vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral |
+                vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation |
+                vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance,
+            debug_callback};
+        const auto info =
+            static_cast<VkDebugUtilsMessengerCreateInfoEXT>(messenger_info);
         const auto create_debug =
             reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
                 vkGetInstanceProcAddr(static_cast<VkInstance>(instance_),
@@ -186,7 +232,9 @@ void RendererVulkan::initialize(SDL_Window* window) {
     for (const auto candidate : instance_.enumeratePhysicalDevices()) {
         const auto properties = candidate.getProperties();
         const auto family = graphics_present_family(candidate, surface_);
+        const auto features = supported_features13(candidate);
         if (properties.apiVersion >= VK_API_VERSION_1_3 && family &&
+            features.dynamicRendering && features.synchronization2 &&
             has_device_extension(candidate, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
             const auto capabilities =
                 candidate.getSurfaceCapabilitiesKHR(surface_);
@@ -199,8 +247,15 @@ void RendererVulkan::initialize(SDL_Window* window) {
         }
     }
     if (!physical_device_) {
-        throw std::runtime_error{"No Vulkan 1.3 device supports graphics, "
-                                 "presentation, and color attachments"};
+        throw std::runtime_error{
+            "No Vulkan 1.3 device supports graphics, presentation, color "
+            "attachments, dynamic rendering, and synchronization2"};
+    }
+
+    std::vector<const char*> device_extensions{
+        required_device_extensions.begin(), required_device_extensions.end()};
+    if (has_device_extension(physical_device_, portability_subset_extension)) {
+        device_extensions.push_back(portability_subset_extension);
     }
 
     constexpr float queue_priority = 1.0F;
@@ -209,15 +264,16 @@ void RendererVulkan::initialize(SDL_Window* window) {
     vk::PhysicalDeviceVulkan13Features features13{};
     features13.dynamicRendering = vk::True;
     features13.synchronization2 = vk::True;
-    features13.shaderDemoteToHelperInvocation = vk::True;
+    features13.shaderDemoteToHelperInvocation =
+        supported_features13(physical_device_).shaderDemoteToHelperInvocation;
     const vk::DeviceCreateInfo device_info{
         {},
         1,
         &queue_info,
         0,
         nullptr,
-        static_cast<std::uint32_t>(required_device_extensions.size()),
-        required_device_extensions.data(),
+        static_cast<std::uint32_t>(device_extensions.size()),
+        device_extensions.data(),
         nullptr,
         &features13};
     device_ = physical_device_.createDevice(device_info);
