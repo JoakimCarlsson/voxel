@@ -36,10 +36,10 @@ them change `voxel::run`.
 engine/
   include/voxel/          Public engine headers available to games
   core/                   Engine startup, frame loop, math, projection, slot map
-  scene/                  Camera, Scene, and the per-frame RenderFrame snapshot
+  scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
-  renderer/               RenderFrame types, GPU constant layouts, voxel pass
-  shaders/                GLSL sources compiled to SPIR-V by glslc at build time
+  renderer/               RenderFrame types, GPU layouts, render targets, passes
+  shaders/                GLSL sources and includes compiled to SPIR-V by glslc
   platform/sdl/           Window creation and native event handling through SDL3
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
@@ -84,20 +84,26 @@ The current milestone intentionally does only the following:
 - Maintain a swapchain with a `D32Sfloat` depth attachment and present a frame
   through one dynamic rendering pass.
 - Own a `Scene` the game fills through `App::start` and drives through
-  `App::update`: cameras and voxel grids behind generational handles, one
-  `DirectionalLight` (`sun()`), and one `Environment`.
-- Raymarch every `VoxelGrid` in the scene from the current camera in a
-  full-screen fragment pass, lit by the sun and the ambient term, writing depth.
-- Host a Dear ImGui context whose draw data is recorded after the voxel pass.
+  `App::update`: cameras, voxel grids, directional, point, and spot lights
+  behind generational handles, plus one `Environment` (background, gradient
+  sky, ambient, ambient occlusion, exposure, tonemapper).
+- Render every frame through six passes: a fragment raymarch of all grids into
+  a G-buffer, a compute lighting pass tracing one jittered shadow ray per light
+  and two cosine-weighted ambient-occlusion rays per pixel, temporal
+  accumulation with camera-only reprojection, three edge-aware à-trous
+  iterations, and a composite that applies albedo, sky, exposure, and ACES
+  into the swapchain.
+- Host a Dear ImGui context whose draw data is recorded after the composite.
 - Compile out, or emit, Tracy CPU and GPU instrumentation.
 - Survive resize, minimize, restore, and focus transitions.
 - Tear every resource down in the correct order without leaks or validation
   errors.
 
-There is no input, gameplay framework, physics system, shadowing, or more than
-one light yet. The engine draws no interface of its own; `UiImgui` only owns the
-context and its backends. Do not introduce one as a side effect of unrelated
-work.
+There is no input, gameplay framework, physics system, emissive material, or
+day/night logic yet; a day/night cycle is game code that rotates a
+`DirectionalLight` and animates the `Environment`. The engine draws no interface
+of its own; `UiImgui` only owns the context and its backends. Do not introduce
+one as a side effect of unrelated work.
 
 ## Conventions of space and light
 
@@ -113,9 +119,23 @@ work.
 - A voxel is `VoxelGrid::voxel_size_meters` (0.1 m). Voxel `(x, y, z)` occupies
   `[origin + v * 0.1, origin + (v + 1) * 0.1)` and cells are stored x-fastest.
   Material 0 is empty; materials index a 256-entry palette of linear RGB.
-- `DirectionalLight::direction()` is the direction light travels along.
-  Shading is `albedo * (ambient * ambient_energy + sun_color * sun_energy *
-  max(dot(n, -direction), 0))` in linear space; the swapchain encodes sRGB.
+- Every light carries a `Transform`; `direction()` is `-basis.z`, the
+  direction light travels along, so a fresh light shines down -Z like Godot's.
+  `set_direction`, `look_at`, and `look_at_from` rebuild the basis.
+- Light units are artistic: GPU radiance is `color * energy * pi`, Godot's
+  non-physical convention, so a directional light at energy 1 dominates the sky
+  ambient. Point and spot lights use the windowed inverse-square falloff
+  `(1 - (d²/r²)²)² / max(d², 1e-4)`; spot cones ramp between
+  `angle * (1 - blend)` and `angle` with a squared smoothstep.
+- The G-buffer stores the world hit position with the view distance in `w`
+  (0 means miss) and the linear albedo with the face id in `a`, where ids
+  0..5 are +X, -X, +Y, -Y, +Z, -Z.
+- Lighting writes irradiance separately from albedo and ambient occlusion in
+  its alpha. Composite computes `albedo * (irradiance + ambient * ao)`,
+  multiplies by exposure, and tonemaps; the swapchain encodes sRGB.
+- Temporal history is rejected on face-id or view-distance mismatch and is
+  capped at 32 samples, dropping to 4 on any frame where the light list or
+  environment changed, so scripted lights converge instead of ghosting.
 
 ## Engine layers
 
@@ -137,22 +157,31 @@ core
 - `platform` owns windows, events, input devices, clocks, and other OS-facing
   services. SDL-specific details remain private to its backend.
 - `drivers/vulkan` owns Vulkan objects and API-specific synchronization. It
-  exposes `RendererVulkanInterop` so passes and the user interface backend can
-  record into a frame it owns, through a `SceneRecorder` (inside the pass,
-  before the overlay) and an `OverlayRecorder`. These are internal interop
-  boundaries and must not reach the public API. Every pipeline recorded into
-  the pass must declare the swapchain color format and the depth format.
+  exposes `RendererVulkanInterop` and a `FramePasses` triple: an
+  `OffscreenRecorder` that runs before `beginRendering` (it may open its own
+  dynamic-rendering scopes, must clear and store the shared depth attachment,
+  and owns every barrier on its own images), a `SceneRecorder` inside the
+  swapchain pass, and an `OverlayRecorder` after it. When an offscreen recorder
+  is present the swapchain pass loads depth instead of clearing it. These are
+  internal interop boundaries and must not reach the public API. Every
+  pipeline recorded into the swapchain pass must declare the swapchain color
+  format and the depth format.
 - `ui` owns the debug and menu interface. It may use `platform` and
   `drivers/vulkan`; neither may depend on it.
 - `scene` owns `Camera`, `Scene`, and `build_render_frame`, which snapshots the
   scene into the driver-neutral `RenderFrame` declared in `renderer/`. `scene`
   may include `renderer/render_frame.hpp`; `renderer` never includes `scene`.
 - `renderer` converts a `RenderFrame` into driver work. It reads `VoxelGrid`
-  directly (a sideways dependency on `voxel`) to upload materials and palettes.
-  Scene objects never reach `drivers/vulkan`.
+  directly (a sideways dependency on `voxel`) to pack all grids into one grid
+  table, one voxel buffer, and one palette buffer so shadow and occlusion rays
+  cross grid boundaries. Scene objects never reach `drivers/vulkan`.
+- Descriptor set 0 is shared by every pass: binding 0 the frame uniforms,
+  1 the light array, 2 the grid table, 3 packed voxel bytes, 4 palettes. Each
+  pass owns set 1 with its storage images and rebuilds it whenever the render
+  targets are recreated. Non-attachment images stay in the general layout.
 - `voxel` owns spatial representation and queries and stays usable without a
   window or Vulkan device.
-- GPU uploads in `VoxelPassVulkan::record` write host-visible buffers and
+- GPU uploads in `FrameResourcesVulkan::upload` write host-visible buffers and
   rebuild descriptors while recording. That is safe only because the renderer
   keeps one frame in flight and has already waited on the frame fence; any
   move to multiple frames in flight must revisit it.
@@ -191,14 +220,17 @@ architectural change. Prefer a narrow data interface at the correct layer.
 
 Build and run with `make run`. The demo scene shows a grey voxel floor, an
 orange block, and red, green, and blue marker voxels on the +X, +Y, and +Z
-sides; a mirrored image means a handedness bug. Manually resize the window
-repeatedly, minimize and restore it, Alt-Tab away and back, then close it
-normally. The process must exit cleanly with no AddressSanitizer report and no
-Vulkan validation errors.
+sides under a gradient sky; a mirrored image means a handedness bug. The block
+casts a soft sun shadow toward the camera, a warm point light pools on the
+floor beside it, and noise settles within about half a second while the camera
+is still. Manually resize the window repeatedly, minimize and restore it,
+Alt-Tab away and back, then close it normally. The process must exit cleanly
+with no AddressSanitizer report and no Vulkan validation errors.
 
 Run the headless tests with `ctest --test-dir build/debug --output-on-failure`
-after `make build`. They cover math, projection, camera, scene, voxel grid, and
-the GPU constant layouts, and run without a window or graphics device.
+after `make build`. They cover math, projection, camera, lights, scene, voxel
+grid, the grid table, and the GPU constant layouts, and run without a window or
+graphics device.
 
 When testable engine systems are added, introduce focused tests alongside them.
 Keep platform- and GPU-independent tests runnable without a window or graphics

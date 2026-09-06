@@ -36,11 +36,25 @@ struct RecordContext {
     vk::Format depth_format;
 };
 
+struct OffscreenContext {
+    vk::CommandBuffer command_buffer;
+    vk::Extent2D extent;
+    vk::ImageView depth_view;
+    vk::Format depth_format;
+};
+
+using OffscreenRecorder = std::function<void(const OffscreenContext&)>;
+using SceneRecorder = std::function<void(const RecordContext&)>;
+using OverlayRecorder = std::function<void(vk::CommandBuffer)>;
+
+struct FramePasses {
+    OffscreenRecorder record_offscreen;
+    SceneRecorder record_scene;
+    OverlayRecorder record_overlay;
+};
+
 class RendererVulkan final {
   public:
-    using SceneRecorder = std::function<void(const RecordContext&)>;
-    using OverlayRecorder = std::function<void(vk::CommandBuffer)>;
-
     static constexpr vk::Format depth_format = vk::Format::eD32Sfloat;
 
     explicit RendererVulkan(SDL_Window* window);
@@ -52,9 +66,7 @@ class RendererVulkan final {
     void request_resize() noexcept;
     [[nodiscard]] RendererVulkanInterop interop() const noexcept;
     void draw(int pixel_width, int pixel_height,
-              std::array<float, 4> clear_color,
-              const SceneRecorder& record_scene,
-              const OverlayRecorder& record_overlay);
+              std::array<float, 4> clear_color, const FramePasses& passes);
 
   private:
     void initialize(SDL_Window* window);

@@ -123,9 +123,15 @@ add_library(voxel_engine STATIC
     drivers/vulkan/renderer_vulkan.cpp
     platform/sdl/window_sdl.cpp
     renderer/depth_correction.cpp
+    renderer/frame_resources_vulkan.cpp
+    renderer/grid_table.cpp
+    renderer/render_targets_vulkan.cpp
     renderer/voxel_constants.cpp
-    renderer/voxel_pass_vulkan.cpp
+    renderer/voxel_renderer_vulkan.cpp
+    renderer/vulkan_buffers.cpp
+    renderer/vulkan_pipelines.cpp
     scene/camera.cpp
+    scene/light.cpp
     scene/render_frame.cpp
     scene/scene.cpp
     ui/imgui/ui_imgui.cpp
@@ -135,21 +141,28 @@ add_library(voxel::engine ALIAS voxel_engine)
 voxel_enable_clang_tidy(voxel_engine)
 
 set(VOXEL_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/voxel_shaders")
+file(GLOB VOXEL_SHADER_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl")
 function(voxel_add_shader target source)
     set(input "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${source}")
     set(output "${VOXEL_SHADER_OUTPUT_DIR}/${source}.inc")
     add_custom_command(
         OUTPUT "${output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${VOXEL_SHADER_OUTPUT_DIR}"
-        COMMAND Vulkan::glslc --target-env=vulkan1.3 -mfmt=c -o "${output}" "${input}"
-        DEPENDS "${input}"
+        COMMAND Vulkan::glslc --target-env=vulkan1.3 -mfmt=c
+                -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                -o "${output}" "${input}"
+        DEPENDS "${input}" ${VOXEL_SHADER_INCLUDES}
         COMMENT "glslc ${source}"
         VERBATIM
     )
     target_sources(${target} PRIVATE "${output}")
 endfunction()
 voxel_add_shader(voxel_engine fullscreen.vert)
-voxel_add_shader(voxel_engine voxel_raymarch.frag)
+voxel_add_shader(voxel_engine primary.frag)
+voxel_add_shader(voxel_engine lighting.comp)
+voxel_add_shader(voxel_engine temporal.comp)
+voxel_add_shader(voxel_engine atrous.comp)
+voxel_add_shader(voxel_engine composite.frag)
 
 target_include_directories(voxel_engine
     PUBLIC
@@ -199,6 +212,8 @@ if(VOXEL_BUILD_TESTS)
     add_executable(voxel_engine_tests
         tests/test_main.cpp
         tests/test_camera.cpp
+        tests/test_grid_table.cpp
+        tests/test_light.cpp
         tests/test_math.cpp
         tests/test_projection.cpp
         tests/test_scene.cpp

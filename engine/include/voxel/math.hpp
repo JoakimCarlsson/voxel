@@ -15,6 +15,9 @@ struct Vec3 {
     float x{};
     float y{};
     float z{};
+
+    [[nodiscard]] constexpr bool
+    operator==(const Vec3&) const noexcept = default;
 };
 
 struct Color {

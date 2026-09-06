@@ -37,8 +37,32 @@ class Scene final {
     void destroy_voxel_grid(VoxelGridHandle handle);
     [[nodiscard]] std::span<const VoxelGridHandle> voxel_grids() const noexcept;
 
-    [[nodiscard]] DirectionalLight& sun() noexcept;
-    [[nodiscard]] const DirectionalLight& sun() const noexcept;
+    [[nodiscard]] DirectionalLightHandle create_directional_light();
+    [[nodiscard]] DirectionalLight&
+    directional_light(DirectionalLightHandle handle);
+    [[nodiscard]] const DirectionalLight&
+    directional_light(DirectionalLightHandle handle) const;
+    [[nodiscard]] bool
+    has_directional_light(DirectionalLightHandle handle) const noexcept;
+    void destroy_directional_light(DirectionalLightHandle handle);
+    [[nodiscard]] std::span<const DirectionalLightHandle>
+    directional_lights() const noexcept;
+
+    [[nodiscard]] PointLightHandle create_point_light();
+    [[nodiscard]] PointLight& point_light(PointLightHandle handle);
+    [[nodiscard]] const PointLight& point_light(PointLightHandle handle) const;
+    [[nodiscard]] bool has_point_light(PointLightHandle handle) const noexcept;
+    void destroy_point_light(PointLightHandle handle);
+    [[nodiscard]] std::span<const PointLightHandle>
+    point_lights() const noexcept;
+
+    [[nodiscard]] SpotLightHandle create_spot_light();
+    [[nodiscard]] SpotLight& spot_light(SpotLightHandle handle);
+    [[nodiscard]] const SpotLight& spot_light(SpotLightHandle handle) const;
+    [[nodiscard]] bool has_spot_light(SpotLightHandle handle) const noexcept;
+    void destroy_spot_light(SpotLightHandle handle);
+    [[nodiscard]] std::span<const SpotLightHandle> spot_lights() const noexcept;
+
     [[nodiscard]] Environment& environment() noexcept;
     [[nodiscard]] const Environment& environment() const noexcept;
 

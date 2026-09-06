@@ -1,0 +1,209 @@
+#include "renderer/render_targets_vulkan.hpp"
+
+#include "renderer/vulkan_buffers.hpp"
+#include "renderer/vulkan_pipelines.hpp"
+
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnullability-completeness"
+#pragma clang diagnostic ignored "-Wnullability-extension"
+#pragma clang diagnostic ignored "-Wmissing-field-initializers"
+#pragma clang diagnostic ignored "-Wunused-parameter"
+#endif
+#include <vk_mem_alloc.h>
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+
+#include <stdexcept>
+#include <string>
+
+namespace voxel {
+
+namespace {
+
+constexpr vk::ImageUsageFlags attachment_usage =
+    vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eStorage;
+constexpr vk::ImageUsageFlags storage_usage = vk::ImageUsageFlagBits::eStorage;
+constexpr vk::ImageUsageFlags meta_usage =
+    vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferDst;
+
+} // namespace
+
+RenderTargetsVulkan::RenderTargetsVulkan(vk::PhysicalDevice physical_device,
+                                         vk::Device device,
+                                         VmaAllocator_T* allocator)
+    : physical_device_{physical_device}, device_{device},
+      allocator_{allocator} {
+    require_format(position_format,
+                   vk::FormatFeatureFlagBits::eColorAttachment |
+                       vk::FormatFeatureFlagBits::eStorageImage);
+    require_format(albedo_format, vk::FormatFeatureFlagBits::eColorAttachment |
+                                      vk::FormatFeatureFlagBits::eStorageImage);
+    require_format(irradiance_format, vk::FormatFeatureFlagBits::eStorageImage);
+    require_format(meta_format, vk::FormatFeatureFlagBits::eStorageImage |
+                                    vk::FormatFeatureFlagBits::eTransferDst);
+}
+
+RenderTargetsVulkan::~RenderTargetsVulkan() {
+    destroy();
+}
+
+void RenderTargetsVulkan::require_format(
+    vk::Format format, vk::FormatFeatureFlags features) const {
+    const vk::FormatProperties properties =
+        physical_device_.getFormatProperties(format);
+    if ((properties.optimalTilingFeatures & features) != features) {
+        throw std::runtime_error{"Render target format is not supported: " +
+                                 vk::to_string(format)};
+    }
+}
+
+bool RenderTargetsVulkan::ensure(vk::Extent2D extent) {
+    if (position_.image != nullptr && extent == extent_) {
+        return false;
+    }
+    if (device_) {
+        device_.waitIdle();
+    }
+    destroy();
+    create(extent);
+    ++generation_;
+    return true;
+}
+
+TargetImage RenderTargetsVulkan::create_image(vk::Format format,
+                                              vk::ImageUsageFlags usage,
+                                              vk::Extent2D extent) const {
+    const VkImageCreateInfo image_info =
+        vk::ImageCreateInfo{{},
+                            vk::ImageType::e2D,
+                            format,
+                            vk::Extent3D{extent.width, extent.height, 1},
+                            1,
+                            1,
+                            vk::SampleCountFlagBits::e1,
+                            vk::ImageTiling::eOptimal,
+                            usage,
+                            vk::SharingMode::eExclusive,
+                            0,
+                            nullptr,
+                            vk::ImageLayout::eUndefined};
+    VmaAllocationCreateInfo allocation_info{};
+    allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
+
+    TargetImage image{};
+    image.format = format;
+    require_vk(vmaCreateImage(allocator_, &image_info, &allocation_info,
+                              &image.image, &image.allocation, nullptr),
+               "Could not create a render target image");
+    image.view = device_.createImageView(vk::ImageViewCreateInfo{
+        {},
+        vk::Image{image.image},
+        vk::ImageViewType::e2D,
+        format,
+        {},
+        vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0,
+                                  1}});
+    return image;
+}
+
+void RenderTargetsVulkan::destroy_image(TargetImage& image) noexcept {
+    if (device_ && image.view) {
+        device_.destroyImageView(image.view);
+    }
+    if (allocator_ != nullptr && image.image != nullptr) {
+        vmaDestroyImage(allocator_, image.image, image.allocation);
+    }
+    image = TargetImage{};
+}
+
+void RenderTargetsVulkan::create(vk::Extent2D extent) {
+    extent_ = extent;
+    position_ = create_image(position_format, attachment_usage, extent);
+    albedo_ = create_image(albedo_format, attachment_usage, extent);
+    irradiance_noisy_ = create_image(irradiance_format, storage_usage, extent);
+    for (TargetImage& image : history_irradiance_) {
+        image = create_image(irradiance_format, storage_usage, extent);
+    }
+    for (TargetImage& image : history_meta_) {
+        image = create_image(meta_format, meta_usage, extent);
+    }
+    filter_a_ = create_image(irradiance_format, storage_usage, extent);
+    filter_b_ = create_image(irradiance_format, storage_usage, extent);
+    clear_history_ = true;
+}
+
+void RenderTargetsVulkan::destroy() noexcept {
+    destroy_image(filter_b_);
+    destroy_image(filter_a_);
+    for (TargetImage& image : history_meta_) {
+        destroy_image(image);
+    }
+    for (TargetImage& image : history_irradiance_) {
+        destroy_image(image);
+    }
+    destroy_image(irradiance_noisy_);
+    destroy_image(albedo_);
+    destroy_image(position_);
+    extent_ = vk::Extent2D{};
+}
+
+void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
+    const vk::PipelineStageFlags all_shaders =
+        vk::PipelineStageFlagBits::eComputeShader |
+        vk::PipelineStageFlagBits::eFragmentShader |
+        vk::PipelineStageFlagBits::eColorAttachmentOutput;
+    const vk::AccessFlags all_access =
+        vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite |
+        vk::AccessFlagBits::eColorAttachmentWrite;
+
+    for (TargetImage* image :
+         {&position_, &albedo_, &irradiance_noisy_, &history_irradiance_[0],
+          &history_irradiance_[1], &filter_a_, &filter_b_}) {
+        if (!image->initialized) {
+            image_barrier(command_buffer,
+                          ImageBarrier{vk::Image{image->image},
+                                       vk::ImageLayout::eUndefined,
+                                       vk::ImageLayout::eGeneral,
+                                       vk::PipelineStageFlagBits::eTopOfPipe,
+                                       {},
+                                       all_shaders,
+                                       all_access});
+            image->initialized = true;
+        }
+    }
+
+    if (clear_history_) {
+        for (TargetImage& image : history_meta_) {
+            image_barrier(command_buffer,
+                          ImageBarrier{vk::Image{image.image},
+                                       vk::ImageLayout::eUndefined,
+                                       vk::ImageLayout::eTransferDstOptimal,
+                                       vk::PipelineStageFlagBits::eTopOfPipe,
+                                       {},
+                                       vk::PipelineStageFlagBits::eTransfer,
+                                       vk::AccessFlagBits::eTransferWrite});
+            const vk::ClearColorValue zero{std::array<std::uint32_t, 4>{}};
+            const vk::ImageSubresourceRange range{
+                vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+            command_buffer.clearColorImage(vk::Image{image.image},
+                                           vk::ImageLayout::eTransferDstOptimal,
+                                           zero, range);
+            image_barrier(
+                command_buffer,
+                ImageBarrier{vk::Image{image.image},
+                             vk::ImageLayout::eTransferDstOptimal,
+                             vk::ImageLayout::eGeneral,
+                             vk::PipelineStageFlagBits::eTransfer,
+                             vk::AccessFlagBits::eTransferWrite,
+                             vk::PipelineStageFlagBits::eComputeShader,
+                             vk::AccessFlagBits::eShaderRead |
+                                 vk::AccessFlagBits::eShaderWrite});
+            image.initialized = true;
+        }
+        clear_history_ = false;
+    }
+}
+
+} // namespace voxel

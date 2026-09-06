@@ -423,8 +423,7 @@ void RendererVulkan::recreate_swapchain(int pixel_width, int pixel_height) {
 
 void RendererVulkan::draw(int pixel_width, int pixel_height,
                           std::array<float, 4> clear_color,
-                          const SceneRecorder& record_scene,
-                          const OverlayRecorder& record_overlay) {
+                          const FramePasses& passes) {
     VOXEL_PROFILE_FUNCTION;
     if (!swapchain_ || resize_requested_) {
         recreate_swapchain(pixel_width, pixel_height);
@@ -504,6 +503,27 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
                 vk::PipelineStageFlagBits::eLateFragmentTests,
             {}, {}, {}, to_depth);
 
+        const bool has_offscreen = static_cast<bool>(passes.record_offscreen);
+        if (has_offscreen) {
+            passes.record_offscreen(OffscreenContext{
+                command_buffer_, swapchain_extent_, depth_view_, depth_format});
+            const vk::ImageMemoryBarrier depth_reuse{
+                vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+                vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                    vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+                vk::ImageLayout::eDepthAttachmentOptimal,
+                vk::ImageLayout::eDepthAttachmentOptimal,
+                VK_QUEUE_FAMILY_IGNORED,
+                VK_QUEUE_FAMILY_IGNORED,
+                vk::Image{depth_image_},
+                depth_range};
+            command_buffer_.pipelineBarrier(
+                vk::PipelineStageFlagBits::eLateFragmentTests,
+                vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                    vk::PipelineStageFlagBits::eLateFragmentTests,
+                {}, {}, {}, depth_reuse);
+        }
+
         const vk::ClearValue clear_value{vk::ClearColorValue{clear_color}};
         const vk::RenderingAttachmentInfo color_attachment{
             swapchain_views_[image_index],
@@ -522,7 +542,8 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
             vk::ResolveModeFlagBits::eNone,
             {},
             vk::ImageLayout::eUndefined,
-            vk::AttachmentLoadOp::eClear,
+            has_offscreen ? vk::AttachmentLoadOp::eLoad
+                          : vk::AttachmentLoadOp::eClear,
             vk::AttachmentStoreOp::eDontCare,
             depth_clear};
         const vk::RenderingInfo rendering_info{
@@ -535,12 +556,13 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
             &depth_attachment};
 
         command_buffer_.beginRendering(rendering_info);
-        if (record_scene) {
-            record_scene(RecordContext{command_buffer_, swapchain_extent_,
-                                       swapchain_format_, depth_format});
+        if (passes.record_scene) {
+            passes.record_scene(RecordContext{command_buffer_,
+                                              swapchain_extent_,
+                                              swapchain_format_, depth_format});
         }
-        if (record_overlay) {
-            record_overlay(command_buffer_);
+        if (passes.record_overlay) {
+            passes.record_overlay(command_buffer_);
         }
         command_buffer_.endRendering();
 

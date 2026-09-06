@@ -1,10 +1,12 @@
 # Voxel
 
 A C++23 voxel game engine: an SDL3 window backed by a Vulkan swapchain that
-raymarches 10 cm voxels from a game-controlled camera. The engine and the game
+raymarches 10 cm voxels from a game-controlled camera, with traced soft
+shadows, ambient occlusion, and a temporal denoiser. The engine and the game
 are separate CMake targets; the engine owns platform and renderer lifetime and
-a `Scene` of cameras, voxel grids, a directional light, and an environment that
-the game fills in through `voxel::App`.
+a `Scene` of cameras, voxel grids, directional, point, and spot lights, and an
+environment (sky, ambient, exposure, tonemapping) that the game fills in
+through `voxel::App`.
 
 ## Requirements
 

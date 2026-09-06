@@ -41,13 +41,44 @@ class DemoApp final : public voxel::App {
                             voxel::Vec3{0.8F, 0.3F, 0.8F});
         scene.set_current_camera(camera_);
 
-        scene.sun().set_direction(voxel::Vec3{-0.4F, -1.0F, -0.6F});
+        sun_ = scene.create_directional_light();
+        voxel::DirectionalLight& sun = scene.directional_light(sun_);
+        sun.set_direction(voxel::Vec3{0.6F, -0.45F, 0.65F});
+        sun.set_color(voxel::Color{1.0F, 0.96F, 0.9F});
+        sun.set_energy(0.6F);
+        sun.set_angular_size(1.5F);
+
+        const voxel::PointLightHandle point_handle = scene.create_point_light();
+        voxel::PointLight& point = scene.point_light(point_handle);
+        point.set_position(voxel::Vec3{1.25F, 0.45F, 0.7F});
+        point.set_color(voxel::Color{1.0F, 0.6F, 0.3F});
+        point.set_energy(0.25F);
+        point.set_range(2.5F);
+        point.set_size(0.05F);
+
+        const voxel::SpotLightHandle spot_handle = scene.create_spot_light();
+        voxel::SpotLight& spot = scene.spot_light(spot_handle);
+        spot.look_at_from(voxel::Vec3{0.2F, 1.3F, 1.5F},
+                          voxel::Vec3{0.75F, 0.4F, 0.75F});
+        spot.set_color(voxel::Color{0.6F, 0.75F, 1.0F});
+        spot.set_energy(0.4F);
+        spot.set_range(4.0F);
+        spot.set_angle(30.0F);
+        spot.set_angle_blend(0.5F);
+
+        voxel::Environment& environment = scene.environment();
+        environment.set_background_mode(voxel::BackgroundMode::Sky);
+        environment.set_ambient_source(voxel::AmbientSource::Sky);
+        environment.set_ambient_occlusion_enabled(true);
+        environment.set_exposure(0.8F);
+        environment.set_tonemapper(voxel::Tonemapper::Aces);
     }
 
     void update(voxel::Scene&, const voxel::FrameInfo&) override {}
 
   private:
     voxel::CameraHandle camera_{};
+    voxel::DirectionalLightHandle sun_{};
 };
 
 } // namespace

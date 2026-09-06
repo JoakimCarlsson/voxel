@@ -18,8 +18,14 @@ template <class Tag> struct Handle {
 
 struct CameraTag;
 struct VoxelGridTag;
+struct DirectionalLightTag;
+struct PointLightTag;
+struct SpotLightTag;
 
 using CameraHandle = Handle<CameraTag>;
 using VoxelGridHandle = Handle<VoxelGridTag>;
+using DirectionalLightHandle = Handle<DirectionalLightTag>;
+using PointLightHandle = Handle<PointLightTag>;
+using SpotLightHandle = Handle<SpotLightTag>;
 
 } // namespace voxel

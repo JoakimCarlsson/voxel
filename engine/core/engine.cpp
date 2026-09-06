@@ -1,7 +1,7 @@
 #include "core/profiling.hpp"
 #include "drivers/vulkan/renderer_vulkan.hpp"
 #include "platform/sdl/window_sdl.hpp"
-#include "renderer/voxel_pass_vulkan.hpp"
+#include "renderer/voxel_renderer_vulkan.hpp"
 #include "scene/render_frame.hpp"
 #include "ui/imgui/ui_imgui.hpp"
 
@@ -55,7 +55,7 @@ int run(App& app) {
         VOXEL_PROFILE_THREAD_NAME("main");
         WindowSdl window;
         RendererVulkan renderer{window.native_handle()};
-        VoxelPassVulkan voxel_pass{renderer.interop()};
+        VoxelRendererVulkan voxel_renderer{renderer.interop()};
         UiImgui ui{window.native_handle(), renderer.interop()};
 
         Scene scene;
@@ -130,15 +130,22 @@ int run(App& app) {
             ui.begin_frame();
             ui.end_frame();
 
+            FramePasses passes{};
+            passes.record_offscreen =
+                [&voxel_renderer, &frame](const OffscreenContext& context) {
+                    voxel_renderer.record_offscreen(context, frame);
+                };
+            passes.record_scene =
+                [&voxel_renderer](const RecordContext& context) {
+                    voxel_renderer.record_composite(context);
+                };
+            passes.record_overlay = [&ui](vk::CommandBuffer command_buffer) {
+                ui.record(command_buffer);
+            };
             renderer.draw(
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},
-                [&voxel_pass, &frame](const RecordContext& context) {
-                    voxel_pass.record(context, frame);
-                },
-                [&ui](vk::CommandBuffer command_buffer) {
-                    ui.record(command_buffer);
-                });
+                passes);
             VOXEL_PROFILE_FRAME_MARK;
         }
 

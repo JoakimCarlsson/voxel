@@ -6,12 +6,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <voxel/math.hpp>
-#include <voxel/voxel_grid.hpp>
 
 namespace voxel {
 
 struct alignas(16) FrameUniforms {
     Mat4 view_projection{};
+    Mat4 prev_view_projection{};
     Vec3 camera_position{};
     float z_near{};
     Vec3 camera_right{};
@@ -20,44 +20,111 @@ struct alignas(16) FrameUniforms {
     float near_half_height{};
     Vec3 camera_forward{};
     std::uint32_t orthographic{};
-    Vec3 sun_direction{};
-    float sun_energy{};
-    Vec3 sun_color{};
-    float ambient_energy{};
-    Vec3 ambient_color{};
-    float pad{};
-};
-
-static_assert(sizeof(FrameUniforms) == 176);
-static_assert(offsetof(FrameUniforms, view_projection) == 0);
-static_assert(offsetof(FrameUniforms, camera_position) == 64);
-static_assert(offsetof(FrameUniforms, z_near) == 76);
-static_assert(offsetof(FrameUniforms, camera_right) == 80);
-static_assert(offsetof(FrameUniforms, near_half_width) == 92);
-static_assert(offsetof(FrameUniforms, camera_up) == 96);
-static_assert(offsetof(FrameUniforms, near_half_height) == 108);
-static_assert(offsetof(FrameUniforms, camera_forward) == 112);
-static_assert(offsetof(FrameUniforms, orthographic) == 124);
-static_assert(offsetof(FrameUniforms, sun_direction) == 128);
-static_assert(offsetof(FrameUniforms, sun_energy) == 140);
-static_assert(offsetof(FrameUniforms, sun_color) == 144);
-static_assert(offsetof(FrameUniforms, ambient_energy) == 156);
-static_assert(offsetof(FrameUniforms, ambient_color) == 160);
-
-struct alignas(16) GridPushConstants {
-    Vec3 grid_origin{};
+    Vec3 prev_camera_position{};
+    std::uint32_t frame_index{};
+    Vec3 ambient{};
+    std::uint32_t light_count{};
+    Vec3 sky_top{};
+    float sky_energy{};
+    Vec3 sky_horizon{};
+    float exposure{};
+    Vec3 sky_ground{};
+    std::uint32_t tonemapper{};
+    std::array<std::uint32_t, 2> extent{};
+    std::uint32_t grid_count{};
+    std::uint32_t history_limit{};
     float voxel_size{};
-    std::array<std::uint32_t, 3> grid_dims{};
-    std::uint32_t pad{};
+    float ao_distance{};
+    std::uint32_t ao_rays{};
+    std::uint32_t background_mode{};
+    Vec3 background_color{};
+    float ao_intensity{};
 };
 
-static_assert(sizeof(GridPushConstants) == 32);
-static_assert(offsetof(GridPushConstants, voxel_size) == 12);
-static_assert(offsetof(GridPushConstants, grid_dims) == 16);
+static_assert(sizeof(FrameUniforms) == 320);
+static_assert(offsetof(FrameUniforms, prev_view_projection) == 64);
+static_assert(offsetof(FrameUniforms, camera_position) == 128);
+static_assert(offsetof(FrameUniforms, z_near) == 140);
+static_assert(offsetof(FrameUniforms, camera_right) == 144);
+static_assert(offsetof(FrameUniforms, camera_up) == 160);
+static_assert(offsetof(FrameUniforms, camera_forward) == 176);
+static_assert(offsetof(FrameUniforms, orthographic) == 188);
+static_assert(offsetof(FrameUniforms, prev_camera_position) == 192);
+static_assert(offsetof(FrameUniforms, frame_index) == 204);
+static_assert(offsetof(FrameUniforms, ambient) == 208);
+static_assert(offsetof(FrameUniforms, light_count) == 220);
+static_assert(offsetof(FrameUniforms, sky_top) == 224);
+static_assert(offsetof(FrameUniforms, sky_horizon) == 240);
+static_assert(offsetof(FrameUniforms, exposure) == 252);
+static_assert(offsetof(FrameUniforms, sky_ground) == 256);
+static_assert(offsetof(FrameUniforms, tonemapper) == 268);
+static_assert(offsetof(FrameUniforms, extent) == 272);
+static_assert(offsetof(FrameUniforms, grid_count) == 280);
+static_assert(offsetof(FrameUniforms, history_limit) == 284);
+static_assert(offsetof(FrameUniforms, voxel_size) == 288);
+static_assert(offsetof(FrameUniforms, ao_rays) == 296);
+static_assert(offsetof(FrameUniforms, background_mode) == 300);
+static_assert(offsetof(FrameUniforms, background_color) == 304);
+static_assert(offsetof(FrameUniforms, ao_intensity) == 316);
 
+struct alignas(16) GpuLight {
+    Vec3 position{};
+    std::uint32_t kind{};
+    Vec3 direction{};
+    float range{};
+    Vec3 radiance{};
+    float inv_range_sq{};
+    float spot_scale{};
+    float spot_offset{};
+    float source_radius{};
+    std::uint32_t flags{};
+
+    [[nodiscard]] constexpr bool
+    operator==(const GpuLight&) const noexcept = default;
+};
+
+static_assert(sizeof(GpuLight) == 64);
+static_assert(offsetof(GpuLight, kind) == 12);
+static_assert(offsetof(GpuLight, direction) == 16);
+static_assert(offsetof(GpuLight, range) == 28);
+static_assert(offsetof(GpuLight, radiance) == 32);
+static_assert(offsetof(GpuLight, inv_range_sq) == 44);
+static_assert(offsetof(GpuLight, spot_scale) == 48);
+static_assert(offsetof(GpuLight, spot_offset) == 52);
+static_assert(offsetof(GpuLight, source_radius) == 56);
+static_assert(offsetof(GpuLight, flags) == 60);
+
+inline constexpr std::uint32_t light_flag_shadow = 1U;
+inline constexpr std::uint32_t light_flag_lights_scene = 2U;
+inline constexpr std::uint32_t light_flag_in_sky = 4U;
+
+struct alignas(16) GridRecord {
+    Vec3 origin{};
+    std::uint32_t voxel_word_offset{};
+    std::array<std::uint32_t, 3> dims{};
+    std::uint32_t palette_offset{};
+};
+
+static_assert(sizeof(GridRecord) == 32);
+static_assert(offsetof(GridRecord, voxel_word_offset) == 12);
+static_assert(offsetof(GridRecord, dims) == 16);
+static_assert(offsetof(GridRecord, palette_offset) == 28);
+
+struct FrameHistory {
+    Mat4 view_projection{identity()};
+    Vec3 camera_position{};
+    std::uint32_t frame_index{};
+    std::uint32_t history_limit{32};
+};
+
+inline constexpr std::uint32_t default_history_limit = 32;
+inline constexpr std::uint32_t changed_history_limit = 4;
+inline constexpr std::uint32_t ambient_occlusion_rays = 2;
+
+[[nodiscard]] Vec3 sky_ambient(const RenderEnvironment& environment) noexcept;
 [[nodiscard]] FrameUniforms
-make_frame_uniforms(const RenderFrame& frame) noexcept;
-[[nodiscard]] GridPushConstants
-make_grid_push_constants(const VoxelGrid& grid) noexcept;
+make_frame_uniforms(const RenderFrame& frame, const FrameHistory& history,
+                    std::uint32_t grid_count) noexcept;
+[[nodiscard]] GpuLight make_gpu_light(const RenderLight& light) noexcept;
 
 } // namespace voxel
