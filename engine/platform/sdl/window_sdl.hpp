@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL_events.h>
+#include <voxel/window.hpp>
 
 struct SDL_Window;
 
@@ -8,7 +9,7 @@ namespace voxel {
 
 class WindowSdl final {
   public:
-    WindowSdl();
+    explicit WindowSdl(const WindowConfig& config);
     ~WindowSdl();
 
     WindowSdl(const WindowSdl&) = delete;

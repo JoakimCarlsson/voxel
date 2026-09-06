@@ -1,4 +1,5 @@
-find_program(VOXEL_CLANG_FORMAT NAMES clang-format)
+find_program(VOXEL_CLANG_FORMAT NAMES clang-format
+    HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin)
 if(NOT VOXEL_CLANG_FORMAT)
     message(FATAL_ERROR "clang-format was not found")
 endif()

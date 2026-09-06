@@ -5,17 +5,21 @@
 ```
 
 `voxel/engine.hpp` is the only header a game must include. It pulls in
-`voxel/app.hpp`, which in turn exposes the whole scene API.
+`voxel/app.hpp`, which in turn exposes the whole scene API, and
+`voxel/window.hpp`.
 
 ## `voxel::run`
 
 ```cpp
 [[nodiscard]] int run(App& app);
+[[nodiscard]] int run(App& app, const WindowConfig& window);
 ```
 
 Opens the window, creates the Vulkan device and renderer, constructs a
 `Scene`, calls `app.start(scene)` once, then drives the frame loop until the
-window closes. Returns the process exit code: 0 on a clean exit, 1 after a
+window closes. The first overload opens the default window; the second takes
+the game's [`WindowConfig`](window.md), which is read once during window
+creation. Returns the process exit code: 0 on a clean exit, 1 after a
 fatal error, which is logged through SDL before returning.
 
 The engine owns the `Scene`. It is destroyed with the renderer after the loop
@@ -73,9 +77,10 @@ class DemoApp final : public voxel::App {
 
 int main() {
     DemoApp app;
-    return voxel::run(app);
+    const voxel::WindowConfig window{.width = 1920, .height = 1080};
+    return voxel::run(app, window);
 }
 ```
 
-See also: [Scene](scene/scene.md), [Camera](scene/camera.md),
-[Getting started](../getting-started.md).
+See also: [Window](window.md), [Scene](scene/scene.md),
+[Camera](scene/camera.md), [Getting started](../getting-started.md).
