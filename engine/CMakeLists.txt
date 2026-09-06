@@ -119,6 +119,7 @@ endif()
 
 add_library(voxel_engine STATIC
     core/engine.cpp
+    core/debug_lines.cpp
     core/frame_stats.cpp
     core/math.cpp
     core/projection.cpp
@@ -129,10 +130,12 @@ add_library(voxel_engine STATIC
     physics/contact_solver.cpp
     physics/island.cpp
     physics/mass_properties.cpp
+    physics/physics_debug.cpp
     physics/physics_world.cpp
     physics/rigid_body.cpp
     physics/static_body.cpp
     platform/sdl/window_sdl.cpp
+    renderer/debug_renderer_vulkan.cpp
     renderer/depth_correction.cpp
     renderer/frame_resources_vulkan.cpp
     renderer/grid_table.cpp
@@ -144,6 +147,7 @@ add_library(voxel_engine STATIC
     scene/camera.cpp
     scene/light.cpp
     scene/render_frame.cpp
+    scene/scene_debug.cpp
     scene/scene.cpp
     ui/imgui/ui_imgui.cpp
     voxel/voxel_grid.cpp
@@ -174,6 +178,8 @@ voxel_add_shader(voxel_engine lighting.comp)
 voxel_add_shader(voxel_engine temporal.comp)
 voxel_add_shader(voxel_engine atrous.comp)
 voxel_add_shader(voxel_engine composite.frag)
+voxel_add_shader(voxel_engine debug.vert)
+voxel_add_shader(voxel_engine debug.frag)
 
 target_include_directories(voxel_engine
     PUBLIC
@@ -238,6 +244,9 @@ if(VOXEL_BUILD_TESTS)
         tests/test_physics_math.cpp
         tests/test_mass_properties.cpp
         tests/test_broad_phase.cpp
+        tests/test_debug_lines.cpp
+        tests/test_physics_debug.cpp
+        tests/test_scene_debug.cpp
         tests/test_box_collision.cpp
         tests/test_physics_world.cpp
     )

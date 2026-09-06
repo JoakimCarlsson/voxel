@@ -43,8 +43,9 @@ FrameResourcesVulkan::~FrameResourcesVulkan() {
 }
 
 void FrameResourcesVulkan::initialize() {
-    const vk::ShaderStageFlags stages =
-        vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eCompute;
+    const vk::ShaderStageFlags stages = vk::ShaderStageFlagBits::eVertex |
+                                        vk::ShaderStageFlagBits::eFragment |
+                                        vk::ShaderStageFlagBits::eCompute;
     const std::array bindings{
         vk::DescriptorSetLayoutBinding{0, vk::DescriptorType::eUniformBuffer, 1,
                                        stages},

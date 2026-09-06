@@ -17,6 +17,10 @@ What the engine does:
 - Renders through six passes, described in [Rendering](rendering.md).
 - Hosts a Dear ImGui context whose draw data is recorded after the composite,
   and draws one built-in overlay: the frame statistics panel, toggled with F3.
+- Draws physics debug wireframes for colliders, broadphase bounds, islands,
+  contacts, centres of mass and sleep state, and a physics panel that toggles
+  them, edits the solver settings, pauses and single-steps, and spawns test
+  bodies. Toggled with F4.
 - Times each phase of the frame into `FrameStats`, which the overlay reads and
   which stays usable without a window or graphics device.
 - Compiles out, or emits, Tracy CPU and GPU instrumentation. The GPU context
@@ -111,8 +115,14 @@ core
   occlusion rays cross grid boundaries. Scene objects never reach
   `drivers/vulkan`.
 - **drivers/vulkan** owns Vulkan objects and API-specific synchronization.
-- **ui** owns the debug and menu interface. It may use `platform` and
-  `drivers/vulkan`; neither may depend on it.
+- **ui** owns the debug and menu interface. It may use `platform`,
+  `drivers/vulkan` and `physics`, the last so the physics panel can read the
+  world and spawn test bodies; none of them may depend on it.
+
+`core/debug_lines.hpp` holds the line-vertex builder that physics fills and
+the renderer draws, which is why it sits in `core` rather than in either.
+`scene/render_frame.cpp` includes `physics/physics_debug.hpp` to run the walk,
+a downward dependency like the renderer's on `voxel`.
 
 Adding a dependency upward, or directly between unrelated subsystems, is an
 architectural change. Prefer a narrow data interface at the correct layer.
@@ -121,6 +131,21 @@ One layer is planned but does not exist yet. A simulation layer would
 coordinate destruction and entity state on top of physics, leaving the game to
 decide what those results mean as gameplay. Today the fixed-step accumulator
 lives in the frame loop in `core/engine.cpp`.
+
+## The render frame snapshot
+
+`RenderFrame` holds `const VoxelGrid*` straight into the scene's slot map
+rather than copying voxel data. That makes the snapshot cheap and is why the
+frame loop must build it **after** everything that can mutate the scene, which
+today means after `App::update` and after the user interface, since the physics
+panel creates and destroys bodies and grids when its buttons are pressed.
+Creating a grid reallocates the slot map's storage and destroying one ends a
+grid's lifetime, so a frame built earlier would be left holding dangling
+pointers and the renderer would upload freed memory.
+
+The order in `core/engine.cpp` is therefore: physics steps, `App::update`,
+user interface, `build_render_frame`, draw. Nothing between
+`build_render_frame` and `RendererVulkan::draw` may touch the scene.
 
 ## The driver interop boundary
 

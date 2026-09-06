@@ -71,6 +71,32 @@ island building and sleeping. Applied forces are cleared at the end.
 | `const PhysicsSettings& settings() const` | |
 | `void set_gravity(Vec3)`, `Vec3 gravity() const` | Shortcut for the field above. |
 
+## `PhysicsDebug`
+
+The debug view and run controls, reached with `debug()` and mutated in place
+the way `Scene::environment()` is. Everything the built-in physics panel
+toggles lives here, so a game can drive the same views itself.
+
+| Method | Notes |
+| --- | --- |
+| `PhysicsDebug& debug() noexcept` | Const overload available. |
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `draw_colliders` | `false` | One wireframe box per shape, coloured by `color_mode`. |
+| `draw_bounds` | `false` | Each shape's broadphase fat bounds in gold, the box that actually drives pair finding. |
+| `draw_island_bounds` | `false` | One box per island in orange red, the union of its members' bounds. |
+| `draw_contacts` | `false` | A cross per manifold point: lime and larger when new this step, light blue when touching, blue when speculative, dark blue when beyond the speculative distance. |
+| `draw_contact_normals` | `false` | A short segment along each manifold normal. Needs `draw_contacts`. |
+| `draw_centers_of_mass` | `false` | A red, green and blue axis triad at each body's centre of mass. |
+| `draw_sleep` | `false` | A cross at the centre of mass, coloured blue through sky blue and orange to red as `sleep_velocity` rises past the threshold. This is the view that answers why something will not sleep. |
+| `color_mode` | `State` | `State` colours static dark grey, awake green and sleeping grey. `Island` gives each island its own hue, keeping sleeping and static bodies on their state colours. |
+| `paused` | `false` | Read by the frame loop, not by `step()`. |
+| `single_steps` | `0` | Steps the frame loop should run while paused, decremented as they run. |
+
+`paused` and `single_steps` only affect the engine's frame loop. Calling
+`step()` directly always steps, which is what the headless tests rely on.
+
 ## `PhysicsStats`
 
 | Field | Meaning |
@@ -93,6 +119,22 @@ settings.gravity = voxel::Vec3{0.0F, -3.7F, 0.0F};
 settings.substeps = 6;
 scene.physics().set_settings(settings);
 ```
+
+## The physics panel
+
+Builds with Dear ImGui enabled draw a physics overlay, on by default and
+toggled with F4 next to the F3 statistics one. It shows the counts above, a
+checkbox for every `PhysicsDebug` flag, pause and single step, sliders over
+`PhysicsSettings`, buttons that spawn a crate, a column of them or a pyramid,
+a clear that removes what it spawned, and a table of every body with its
+island, sleep state and sleep velocity.
+
+Spawned crates are real voxel bodies: each gets its own voxel grid sized from
+the half extent slider, a matching box collider and a colour of its own, so it
+renders and simulates like anything else in the scene. The renderer draws at
+most 64 grids, so past that a spawned crate still simulates but stops being
+drawn; the panel shows the grid count against the limit and warns when it is
+crossed.
 
 See also: [Rigid body](rigid-body.md), [Static body](static-body.md),
 [Scene](../scene/scene.md), [Physics](../../physics.md).

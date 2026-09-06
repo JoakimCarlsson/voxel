@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vulkan/vulkan.hpp>
@@ -17,6 +18,16 @@ struct FullscreenPipelineDesc {
 [[nodiscard]] vk::Pipeline
 create_fullscreen_pipeline(vk::Device device,
                            const FullscreenPipelineDesc& desc);
+struct LinePipelineDesc {
+    vk::PipelineLayout layout;
+    std::span<const std::uint32_t> vertex_spirv;
+    std::span<const std::uint32_t> fragment_spirv;
+    std::span<const vk::Format> color_formats;
+    vk::Format depth_format{vk::Format::eUndefined};
+};
+
+[[nodiscard]] vk::Pipeline create_line_pipeline(vk::Device device,
+                                                const LinePipelineDesc& desc);
 [[nodiscard]] vk::Pipeline
 create_compute_pipeline(vk::Device device, vk::PipelineLayout layout,
                         std::span<const std::uint32_t> spirv);

@@ -91,6 +91,16 @@ stepped reports mass 1 until shapes have been added and the world has stepped.
 
 Positions are **world** positions. Every call wakes the body.
 
+## Inspection
+
+| Method | Notes |
+| --- | --- |
+| `std::uint32_t island() const noexcept` | Which island the body was in after the last step. Bodies sharing a value are connected through touching contacts; static bodies never join an island. The value is an internal index, stable only within a step, so compare it, do not store it. |
+| `float sleep_velocity() const noexcept` | The measure the sleep test compares against `PhysicsSettings::sleep_velocity_threshold`: linear speed plus angular speed times the body's reach, or its drift across the step, whichever is larger. Zero while asleep. |
+
+Both are written by the world during a step and are what the debug views
+colour by. See [Physics world](physics-world.md) for the flags that draw them.
+
 ## Sleeping
 
 | Method | Default | Notes |

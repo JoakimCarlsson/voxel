@@ -43,6 +43,11 @@ bool is_stats_toggle_event(const SDL_Event& event) {
            event.key.scancode == SDL_SCANCODE_F3;
 }
 
+bool is_physics_toggle_event(const SDL_Event& event) {
+    return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+           event.key.scancode == SDL_SCANCODE_F4;
+}
+
 bool is_resume_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_WINDOW_RESTORED ||
            event.type == SDL_EVENT_WINDOW_SHOWN ||
@@ -118,6 +123,9 @@ int run(App& app, const WindowConfig& window_config) {
             if (is_stats_toggle_event(event)) {
                 ui.toggle_stats();
             }
+            if (is_physics_toggle_event(event)) {
+                ui.toggle_physics();
+            }
         };
 
         while (running) {
@@ -161,19 +169,27 @@ int run(App& app, const WindowConfig& window_config) {
             {
                 VOXEL_PROFILE_ZONE("physics");
                 PhysicsWorld& physics = scene.physics();
+                PhysicsDebug& debug = physics.debug();
                 const PhysicsSettings& settings = physics.settings();
-                physics_accumulator += info.delta_seconds;
                 const float step = settings.fixed_step_seconds;
-                const auto pending = static_cast<std::uint32_t>(
-                    std::floor(physics_accumulator / step));
-                const std::uint32_t steps =
-                    std::min(pending, settings.max_steps_per_frame);
+                std::uint32_t steps = 0;
+                if (debug.paused) {
+                    physics_accumulator = 0.0F;
+                    steps = std::min(debug.single_steps,
+                                     settings.max_steps_per_frame);
+                    debug.single_steps -= steps;
+                } else {
+                    physics_accumulator += info.delta_seconds;
+                    const auto pending = static_cast<std::uint32_t>(
+                        std::floor(physics_accumulator / step));
+                    steps = std::min(pending, settings.max_steps_per_frame);
+                    physics_accumulator = std::min(
+                        physics_accumulator - static_cast<float>(steps) * step,
+                        step);
+                }
                 for (std::uint32_t i = 0; i < steps; ++i) {
                     scene.step_physics();
                 }
-                physics_accumulator = std::min(
-                    physics_accumulator - static_cast<float>(steps) * step,
-                    step);
                 info.physics_steps = steps;
             }
             const Clock::time_point physics_end = Clock::now();
@@ -183,6 +199,15 @@ int run(App& app, const WindowConfig& window_config) {
                 app.update(scene, info);
             }
             const Clock::time_point update_end = Clock::now();
+
+            {
+                VOXEL_PROFILE_ZONE("ui");
+                ui.begin_frame();
+                ui.draw_stats(stats);
+                ui.draw_physics(scene);
+                ui.end_frame();
+            }
+            const Clock::time_point ui_end = Clock::now();
 
             const RenderFrame frame = build_render_frame(
                 scene, Extent{static_cast<std::uint32_t>(pixel_width),
@@ -195,14 +220,6 @@ int run(App& app, const WindowConfig& window_config) {
             counts.contacts = scene.physics().stats().touching_contacts;
             stats.set_scene_counts(counts);
             const Clock::time_point build_end = Clock::now();
-
-            {
-                VOXEL_PROFILE_ZONE("ui");
-                ui.begin_frame();
-                ui.draw_stats(stats);
-                ui.end_frame();
-            }
-            const Clock::time_point ui_end = Clock::now();
 
             FramePasses passes{};
             passes.record_offscreen =
@@ -227,8 +244,8 @@ int run(App& app, const WindowConfig& window_config) {
             sample.events_ms = milliseconds_between(frame_begin, events_end);
             sample.physics_ms = milliseconds_between(events_end, physics_end);
             sample.update_ms = milliseconds_between(physics_end, update_end);
-            sample.build_ms = milliseconds_between(update_end, build_end);
-            sample.ui_ms = milliseconds_between(build_end, ui_end);
+            sample.ui_ms = milliseconds_between(update_end, ui_end);
+            sample.build_ms = milliseconds_between(ui_end, build_end);
             sample.wait_ms = draw_timings.wait_ms;
             sample.record_ms = draw_timings.record_ms;
             sample.submit_ms = draw_timings.submit_ms;

@@ -11,6 +11,8 @@ constexpr voxel::MaterialId block_material = 5;
 constexpr voxel::MaterialId crate_material = 1;
 
 constexpr float voxel_size = voxel::VoxelGrid::voxel_size_meters;
+constexpr std::uint32_t floor_voxels = 128;
+constexpr float floor_half = 0.5F * floor_voxels * voxel_size;
 constexpr std::uint32_t crate_voxels = 3;
 constexpr float crate_half = 0.5F * crate_voxels * voxel_size;
 
@@ -23,65 +25,36 @@ struct CrateSpawn {
 
 constexpr std::array<CrateSpawn, 6> crate_spawns{
     CrateSpawn{
-        {0.3F, 1.0F, 0.3F}, {0.0F, 0.0F, 1.0F}, 8.0F, {0.95F, 0.50F, 0.10F}},
+        {2.0F, 1.0F, 2.0F}, {0.0F, 0.0F, 1.0F}, 8.0F, {0.95F, 0.50F, 0.10F}},
     CrateSpawn{
-        {1.2F, 1.4F, 0.35F}, {1.0F, 0.0F, 0.0F}, 20.0F, {0.90F, 0.35F, 0.15F}},
+        {3.4F, 1.6F, 2.2F}, {1.0F, 0.0F, 0.0F}, 20.0F, {0.90F, 0.35F, 0.15F}},
     CrateSpawn{
-        {0.35F, 1.8F, 1.2F}, {1.0F, 0.0F, 1.0F}, 35.0F, {0.98F, 0.62F, 0.20F}},
+        {2.2F, 2.2F, 3.6F}, {1.0F, 0.0F, 1.0F}, 35.0F, {0.98F, 0.62F, 0.20F}},
     CrateSpawn{
-        {1.25F, 2.2F, 1.25F}, {0.0F, 1.0F, 1.0F}, 12.0F, {0.85F, 0.45F, 0.25F}},
+        {4.6F, 2.8F, 4.2F}, {0.0F, 1.0F, 1.0F}, 12.0F, {0.85F, 0.45F, 0.25F}},
     CrateSpawn{
-        {0.75F, 2.6F, 0.3F}, {1.0F, 1.0F, 0.0F}, 45.0F, {1.00F, 0.55F, 0.05F}},
+        {5.2F, 3.4F, 2.6F}, {1.0F, 1.0F, 0.0F}, 45.0F, {1.00F, 0.55F, 0.05F}},
     CrateSpawn{
-        {0.3F, 3.0F, 0.75F}, {0.0F, 0.0F, 1.0F}, 60.0F, {0.92F, 0.40F, 0.10F}},
+        {3.0F, 4.0F, 5.0F}, {0.0F, 0.0F, 1.0F}, 60.0F, {0.92F, 0.40F, 0.10F}},
 };
 
 class DemoApp final : public voxel::App {
   public:
     void start(voxel::Scene& scene) override {
-        const voxel::VoxelGridHandle grid_handle =
-            scene.create_voxel_grid(voxel::GridDims{16, 8, 16});
-        voxel::VoxelGrid& grid = scene.voxel_grid(grid_handle);
-        grid.set_material(floor_material,
-                          voxel::Material{voxel::Color{0.55F, 0.55F, 0.58F}});
-        grid.set_material(x_marker_material,
-                          voxel::Material{voxel::Color{0.85F, 0.10F, 0.10F}});
-        grid.set_material(y_marker_material,
-                          voxel::Material{voxel::Color{0.10F, 0.75F, 0.15F}});
-        grid.set_material(z_marker_material,
-                          voxel::Material{voxel::Color{0.10F, 0.25F, 0.90F}});
-        grid.set_material(block_material,
-                          voxel::Material{voxel::Color{0.95F, 0.50F, 0.10F}});
-        grid.fill(voxel::VoxelBox{voxel::VoxelCoord{0, 0, 0},
-                                  voxel::VoxelCoord{15, 0, 15}},
-                  floor_material);
-        grid.fill(voxel::VoxelBox{voxel::VoxelCoord{6, 1, 6},
-                                  voxel::VoxelCoord{8, 3, 8}},
-                  block_material);
-        grid.set(voxel::VoxelCoord{15, 1, 0}, x_marker_material);
-        grid.set(voxel::VoxelCoord{0, 7, 0}, y_marker_material);
-        grid.set(voxel::VoxelCoord{0, 1, 15}, z_marker_material);
-
-        const voxel::StaticBodyHandle ground = scene.create_static_body();
-        voxel::StaticBody& ground_body = scene.static_body(ground);
-        voxel::BoxShape floor_shape{};
-        floor_shape.half_extents = voxel::Vec3{0.8F, 0.05F, 0.8F};
-        floor_shape.transform.origin = voxel::Vec3{0.8F, 0.05F, 0.8F};
-        ground_body.add_box(floor_shape);
-        voxel::BoxShape block_shape{};
-        block_shape.half_extents = voxel::Vec3{0.15F, 0.15F, 0.15F};
-        block_shape.transform.origin = voxel::Vec3{0.75F, 0.25F, 0.75F};
-        ground_body.add_box(block_shape);
+        build_floor(scene);
+        build_markers(scene);
 
         for (const CrateSpawn& spawn : crate_spawns) {
             spawn_crate(scene, spawn);
         }
 
+        scene.physics().debug().draw_colliders = true;
+
         camera_ = scene.create_camera();
         voxel::Camera& camera = scene.camera(camera_);
         camera.set_perspective(60.0F, voxel::ClipRange{0.05F, 100.0F});
-        camera.look_at_from(voxel::Vec3{3.4F, 2.2F, 3.6F},
-                            voxel::Vec3{0.8F, 0.3F, 0.8F});
+        camera.look_at_from(voxel::Vec3{9.0F, 5.2F, 10.0F},
+                            voxel::Vec3{3.2F, 0.4F, 3.2F});
         scene.set_current_camera(camera_);
 
         sun_ = scene.create_directional_light();
@@ -120,6 +93,52 @@ class DemoApp final : public voxel::App {
     void update(voxel::Scene&, const voxel::FrameInfo&) override {}
 
   private:
+    static void build_floor(voxel::Scene& scene) {
+        const voxel::VoxelGridHandle handle = scene.create_voxel_grid(
+            voxel::GridDims{floor_voxels, 1, floor_voxels});
+        voxel::VoxelGrid& grid = scene.voxel_grid(handle);
+        grid.set_material(floor_material,
+                          voxel::Material{voxel::Color{0.55F, 0.55F, 0.58F}});
+        grid.fill(voxel::VoxelBox{voxel::VoxelCoord{0, 0, 0},
+                                  voxel::VoxelCoord{floor_voxels - 1, 0,
+                                                    floor_voxels - 1}},
+                  floor_material);
+
+        const voxel::StaticBodyHandle ground = scene.create_static_body();
+        voxel::BoxShape slab{};
+        slab.half_extents =
+            voxel::Vec3{floor_half, 0.5F * voxel_size, floor_half};
+        slab.transform.origin =
+            voxel::Vec3{floor_half, 0.5F * voxel_size, floor_half};
+        scene.static_body(ground).add_box(slab);
+    }
+
+    static void build_markers(voxel::Scene& scene) {
+        const voxel::VoxelGridHandle handle =
+            scene.create_voxel_grid(voxel::GridDims{16, 8, 16});
+        voxel::VoxelGrid& grid = scene.voxel_grid(handle);
+        grid.set_material(x_marker_material,
+                          voxel::Material{voxel::Color{0.85F, 0.10F, 0.10F}});
+        grid.set_material(y_marker_material,
+                          voxel::Material{voxel::Color{0.10F, 0.75F, 0.15F}});
+        grid.set_material(z_marker_material,
+                          voxel::Material{voxel::Color{0.10F, 0.25F, 0.90F}});
+        grid.set_material(block_material,
+                          voxel::Material{voxel::Color{0.95F, 0.50F, 0.10F}});
+        grid.fill(voxel::VoxelBox{voxel::VoxelCoord{6, 1, 6},
+                                  voxel::VoxelCoord{8, 3, 8}},
+                  block_material);
+        grid.set(voxel::VoxelCoord{15, 1, 0}, x_marker_material);
+        grid.set(voxel::VoxelCoord{0, 7, 0}, y_marker_material);
+        grid.set(voxel::VoxelCoord{0, 1, 15}, z_marker_material);
+
+        const voxel::StaticBodyHandle block = scene.create_static_body();
+        voxel::BoxShape shape{};
+        shape.half_extents = voxel::Vec3{0.15F, 0.15F, 0.15F};
+        shape.transform.origin = voxel::Vec3{0.75F, 0.25F, 0.75F};
+        scene.static_body(block).add_box(shape);
+    }
+
     static void spawn_crate(voxel::Scene& scene, const CrateSpawn& spawn) {
         const voxel::VoxelGridHandle grid_handle = scene.create_voxel_grid(
             voxel::GridDims{crate_voxels, crate_voxels, crate_voxels});

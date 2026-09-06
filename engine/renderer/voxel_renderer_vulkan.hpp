@@ -1,6 +1,7 @@
 #pragma once
 
 #include "drivers/vulkan/renderer_vulkan.hpp"
+#include "renderer/debug_renderer_vulkan.hpp"
 #include "renderer/frame_resources_vulkan.hpp"
 #include "renderer/render_frame.hpp"
 #include "renderer/render_targets_vulkan.hpp"
@@ -109,6 +110,7 @@ class VoxelRendererVulkan final {
     ComputePassVulkan temporal_;
     ComputePassVulkan atrous_;
     CompositePassVulkan composite_;
+    DebugPassVulkan debug_;
     FrameHistory history_{};
     std::uint32_t bound_generation_{};
     std::uint32_t parity_{};

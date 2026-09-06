@@ -39,6 +39,12 @@ struct PhysicsWorldAccess {
     [[nodiscard]] static float& sleep_time(RigidBody& body) noexcept {
         return body.sleep_time_;
     }
+    [[nodiscard]] static float& sleep_velocity(RigidBody& body) noexcept {
+        return body.sleep_velocity_;
+    }
+    [[nodiscard]] static std::uint32_t& island(RigidBody& body) noexcept {
+        return body.island_;
+    }
     [[nodiscard]] static bool& sleeping(RigidBody& body) noexcept {
         return body.sleeping_;
     }

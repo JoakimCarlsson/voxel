@@ -66,6 +66,29 @@ many iterations of one step.
 The step is single-threaded and deterministic: every loop runs in handle
 order and no hash map order leaks into results.
 
+## Debug views
+
+The debug layer is modelled on box3d's `b3DebugDraw`. `PhysicsDebug` on the
+world holds a flag per view; `build_physics_debug_lines` walks the world into
+a `DebugLines` buffer of coloured line vertices; `build_render_frame` copies
+that into `RenderFrame::debug_vertices`; and `DebugPassVulkan` draws it as a
+line list after the composite, inside the swapchain pass. The lines depth-test
+against the voxel depth written by the primary pass, so a wireframe behind a
+wall is hidden by it, and they do not write depth.
+
+The walk draws colliders, broadphase bounds, island bounds, contact points and
+normals, centres of mass, and box3d's four-bucket sleep heat readout. Colours
+follow box3d's priority chain trimmed to the states this engine has: static
+first, then sleeping, then awake, with island hues replacing the awake colour
+in `Island` mode. Nothing is culled and sleeping bodies are drawn like any
+other, because the point is to see what is asleep.
+
+Crates spawned from the panel are ordinary voxel bodies, so they are part of
+the scene rather than debug ghosts. The renderer's 64-grid limit bounds how
+many can be drawn, not how many can be simulated: past the limit a crate keeps
+colliding and sleeping but is no longer rendered. Lifting that limit is the
+next piece of renderer work.
+
 ## Conventions
 
 Units are kilograms, metres, seconds, newtons, newton-seconds for impulses and
@@ -81,8 +104,10 @@ a floor and check it rests within the linear slop, hold a five-cube stack for
 five seconds, bounce a cube with restitution 1 back above 90 % of its drop
 height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and
 check that islands sleep together and wake when something lands on them.
-`make run` drops six voxel crates onto the demo floor; they should tumble,
-settle without jitter and the overlay's awake count should fall to zero.
+`make run` drops six voxel crates onto a 12.8 m demo floor with collider
+wireframes on; they should tumble, settle without jitter, turn from green to
+grey as they sleep, and the overlay's awake count should fall to zero. F4
+opens the physics panel for the other views and the spawn buttons.
 
 See also: [Architecture](architecture.md), [Conventions](conventions.md),
 [Rendering](rendering.md).

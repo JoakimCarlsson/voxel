@@ -97,6 +97,13 @@ class RigidBody final {
         return constant_torque_;
     }
 
+    [[nodiscard]] std::uint32_t island() const noexcept {
+        return island_;
+    }
+    [[nodiscard]] float sleep_velocity() const noexcept {
+        return sleep_velocity_;
+    }
+
     void set_can_sleep(bool can_sleep) noexcept;
     [[nodiscard]] bool can_sleep() const noexcept {
         return can_sleep_;
@@ -143,6 +150,8 @@ class RigidBody final {
     bool can_sleep_{true};
     bool sleeping_{};
     float sleep_time_{};
+    float sleep_velocity_{};
+    std::uint32_t island_{};
     std::uint32_t shape_generation_{1};
     std::uint32_t mass_generation_{};
     VoxelGridHandle voxel_grid_{};

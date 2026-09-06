@@ -1,16 +1,10 @@
-#include "core/slot_map.hpp"
 #include "physics/body_access.hpp"
-#include "physics/box_collision.hpp"
-#include "physics/broad_phase.hpp"
-#include "physics/contact.hpp"
-#include "physics/contact_solver.hpp"
-#include "physics/island.hpp"
+#include "physics/physics_world_impl.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
-#include <unordered_map>
 #include <vector>
 #include <voxel/physics_world.hpp>
 
@@ -22,26 +16,6 @@ constexpr float max_rotation_per_step = 0.25F * std::numbers::pi_v<float>;
 constexpr float max_aabb_margin = 0.05F;
 constexpr float aabb_margin_fraction = 0.125F;
 
-struct StepTime {
-    float dt{};
-    float inv_dt{};
-    float h{};
-};
-
-struct BodyProxies {
-    std::vector<BroadPhase::ProxyId> proxies;
-    std::uint32_t shape_generation{};
-};
-
-[[nodiscard]] BoxPose world_pose(const Transform& body,
-                                 const BoxShape& shape) noexcept {
-    BoxPose pose{};
-    pose.half_extents = shape.half_extents;
-    pose.center = transform_point(body, shape.transform.origin);
-    pose.basis = body.basis * shape.transform.basis;
-    return pose;
-}
-
 [[nodiscard]] float shape_margin(const BoxShape& shape) noexcept {
     const float extent = std::max(
         {shape.half_extents.x, shape.half_extents.y, shape.half_extents.z});
@@ -49,51 +23,6 @@ struct BodyProxies {
 }
 
 } // namespace
-
-struct PhysicsWorld::Impl {
-    SlotMap<RigidBody, RigidBodyTag> rigid_bodies;
-    SlotMap<StaticBody, StaticBodyTag> static_bodies;
-    PhysicsSettings settings{};
-    PhysicsStats stats{};
-    std::uint64_t step_index{};
-
-    BroadPhase broad_phase;
-    std::vector<BodyProxies> rigid_proxies;
-    std::vector<BodyProxies> static_proxies;
-    std::vector<Contact> contacts;
-    std::unordered_map<std::uint64_t, std::uint32_t> contact_index;
-    std::vector<BodyDelta> deltas;
-    IslandBuilder islands;
-    std::vector<float> island_sleep_time;
-    std::vector<bool> island_can_sleep;
-
-    void integrate_velocities(RigidBody& body, float h) const noexcept;
-    void integrate_positions(RigidBody& body, StepTime time) const noexcept;
-
-    void sync_rigid_proxies(RigidBodyHandle handle, RigidBody& body);
-    void sync_static_proxies(StaticBodyHandle handle, StaticBody& body);
-    void destroy_proxies(BodyProxies& entry);
-    void remove_contacts_of(RigidBodyHandle handle);
-    void remove_contacts_of(StaticBodyHandle handle);
-    void remove_contact(std::uint32_t index);
-    void update_broad_phase();
-    void update_pairs();
-    void prune_contacts();
-    void collide();
-    [[nodiscard]] ContactBodies bodies_of(Contact& contact) noexcept;
-    void prepare_contacts(const SolverContext& context) noexcept;
-    void warm_start(std::uint32_t substep) noexcept;
-    void solve_contacts(const SolverContext& context, bool use_bias) noexcept;
-    void apply_restitution(const SolverContext& context) noexcept;
-    void wake_neighbours(std::uint32_t index) noexcept;
-    void update_sleep(StepTime time, PhysicsStats& stats);
-
-    [[nodiscard]] BoxPose pose_of(ShapeRef ref) const;
-    [[nodiscard]] const BoxShape& shape_of(ShapeRef ref) const;
-    [[nodiscard]] float speculative_distance() const noexcept {
-        return 4.0F * settings.linear_slop;
-    }
-};
 
 void PhysicsWorld::Impl::integrate_velocities(RigidBody& body,
                                               float h) const noexcept {
@@ -397,7 +326,9 @@ void PhysicsWorld::Impl::update_sleep(StepTime time, PhysicsStats& stats) {
     for (const RigidBodyHandle handle : rigid_bodies.handles()) {
         RigidBody& body = rigid_bodies.at(handle);
         const std::uint32_t island = islands.root(handle.index);
+        PhysicsWorldAccess::island(body) = island;
         if (body.sleeping()) {
+            PhysicsWorldAccess::sleep_velocity(body) = 0.0F;
             continue;
         }
         const Vec3 extent = PhysicsWorldAccess::max_extent(body);
@@ -410,6 +341,7 @@ void PhysicsWorld::Impl::update_sleep(StepTime time, PhysicsStats& stats) {
         const float moved = length(delta.position) + 2.0F * angle * reach;
         const float sleep_velocity =
             std::max(velocity, 0.5F * time.inv_dt * moved);
+        PhysicsWorldAccess::sleep_velocity(body) = sleep_velocity;
         float& sleep_time = PhysicsWorldAccess::sleep_time(body);
         if (!settings.sleeping_enabled || !body.can_sleep() ||
             sleep_velocity > settings.sleep_velocity_threshold) {
@@ -527,6 +459,14 @@ void PhysicsWorld::set_gravity(Vec3 gravity) noexcept {
 
 Vec3 PhysicsWorld::gravity() const noexcept {
     return impl_->settings.gravity;
+}
+
+PhysicsDebug& PhysicsWorld::debug() noexcept {
+    return impl_->debug;
+}
+
+const PhysicsDebug& PhysicsWorld::debug() const noexcept {
+    return impl_->debug;
 }
 
 void PhysicsWorld::step() {

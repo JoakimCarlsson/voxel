@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <voxel/physics_world.hpp>
 #include <voxel/scene.hpp>
@@ -322,6 +323,66 @@ void test_static_move_wakes() {
     VOXEL_CHECK(world.rigid_body(cube).position().y < 0.4F);
 }
 
+void test_islands_and_sleep_velocity() {
+    PhysicsWorld world;
+    make_floor(world);
+    std::array<RigidBodyHandle, 3> left{};
+    std::array<RigidBodyHandle, 2> right{};
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        left[i] =
+            make_cube(world, Vec3{0.0F, 0.55F + static_cast<float>(i), 0.0F});
+    }
+    for (std::size_t i = 0; i < right.size(); ++i) {
+        right[i] =
+            make_cube(world, Vec3{8.0F, 0.55F + static_cast<float>(i), 0.0F});
+    }
+    step_seconds(world, 1.0F);
+
+    const std::uint32_t left_island = world.rigid_body(left[0]).island();
+    const std::uint32_t right_island = world.rigid_body(right[0]).island();
+    for (const RigidBodyHandle handle : left) {
+        VOXEL_CHECK(world.rigid_body(handle).island() == left_island);
+    }
+    for (const RigidBodyHandle handle : right) {
+        VOXEL_CHECK(world.rigid_body(handle).island() == right_island);
+    }
+    VOXEL_CHECK(left_island != right_island);
+    VOXEL_CHECK(world.stats().islands == 2);
+
+    PhysicsWorld falling;
+    const RigidBodyHandle cube = make_cube(falling, Vec3{0.0F, 5.0F, 0.0F});
+    falling.step();
+    VOXEL_CHECK(falling.rigid_body(cube).sleep_velocity() >
+                falling.settings().sleep_velocity_threshold);
+    VOXEL_CHECK(falling.rigid_body(cube).island() == cube.index);
+
+    PhysicsWorld resting;
+    make_floor(resting);
+    const RigidBodyHandle settled = make_cube(resting, Vec3{0.0F, 0.55F, 0.0F});
+    step_seconds(resting, 2.0F);
+    VOXEL_CHECK(resting.rigid_body(settled).sleeping());
+    VOXEL_CHECK(approx(resting.rigid_body(settled).sleep_velocity(), 0.0F));
+}
+
+void test_debug_settings() {
+    PhysicsWorld world;
+    VOXEL_CHECK(!world.debug().draw_colliders);
+    VOXEL_CHECK(!world.debug().paused);
+    VOXEL_CHECK(world.debug().single_steps == 0);
+    VOXEL_CHECK(world.debug().color_mode == DebugColorMode::State);
+    world.debug().draw_colliders = true;
+    world.debug().color_mode = DebugColorMode::Island;
+    const PhysicsWorld& readable = world;
+    VOXEL_CHECK(readable.debug().draw_colliders);
+    VOXEL_CHECK(readable.debug().color_mode == DebugColorMode::Island);
+
+    world.debug().paused = true;
+    world.rigid_body(make_cube(world, Vec3{0.0F, 5.0F, 0.0F}));
+    const std::uint64_t before = world.step_index();
+    world.step();
+    VOXEL_CHECK(world.step_index() == before + 1);
+}
+
 void test_sleep_flag_and_scene() {
     Scene scene;
     const RigidBodyHandle handle = scene.create_rigid_body();
@@ -366,6 +427,8 @@ void test_physics_world() {
     test_sleeping();
     test_island_sleep_and_wake();
     test_static_move_wakes();
+    test_islands_and_sleep_velocity();
+    test_debug_settings();
     test_sleep_flag_and_scene();
 }
 

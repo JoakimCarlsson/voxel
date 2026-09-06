@@ -25,6 +25,21 @@ struct PhysicsSettings {
     bool sleeping_enabled{true};
 };
 
+enum class DebugColorMode : std::uint8_t { State, Island };
+
+struct PhysicsDebug {
+    bool draw_colliders{};
+    bool draw_bounds{};
+    bool draw_contacts{};
+    bool draw_contact_normals{};
+    bool draw_centers_of_mass{};
+    bool draw_island_bounds{};
+    bool draw_sleep{};
+    DebugColorMode color_mode{DebugColorMode::State};
+    bool paused{};
+    std::uint32_t single_steps{};
+};
+
 struct PhysicsStats {
     std::uint32_t awake_bodies{};
     std::uint32_t sleeping_bodies{};
@@ -66,11 +81,16 @@ class PhysicsWorld final {
     void set_gravity(Vec3 gravity) noexcept;
     [[nodiscard]] Vec3 gravity() const noexcept;
 
+    [[nodiscard]] PhysicsDebug& debug() noexcept;
+    [[nodiscard]] const PhysicsDebug& debug() const noexcept;
+
     void step();
     [[nodiscard]] const PhysicsStats& stats() const noexcept;
     [[nodiscard]] std::uint64_t step_index() const noexcept;
 
   private:
+    friend struct PhysicsWorldInternal;
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

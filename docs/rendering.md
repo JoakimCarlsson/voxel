@@ -21,9 +21,24 @@ Everything here is internal. Games see only the
 | 4 | Temporal | Compute | Noisy, previous history, G-buffer | Current history irradiance and metadata |
 | 5 | À-trous, three times | Compute | History, then filter images | Filtered irradiance |
 | 6 | Composite | Fragment, swapchain pass | Filtered irradiance, G-buffer, set 0 | Swapchain colour |
+| 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 
 The à-trous iterations use step sizes 1, 2 and 4 and ping-pong
 `history -> filter A -> filter B -> filter A`.
+
+## Debug line pass
+
+`DebugPassVulkan` draws the physics debug views described in
+[Physics](physics.md). `RenderFrame::debug_vertices` carries position and
+linear colour per vertex, two per line; the pass writes them into a
+host-visible vertex buffer capped at `max_debug_vertices` and issues one
+line-list draw after the composite, inside the swapchain pass.
+
+It reads `view_projection` straight out of set 0, so it needs no descriptors
+of its own, which is why the frame set layout includes the vertex stage. The
+pipeline tests depth with `Greater`, matching the reversed-Z convention, and
+does not write it, so lines are occluded by voxels but never occlude each
+other. Line width is 1.0, which needs no device feature.
 
 ## Render targets
 
