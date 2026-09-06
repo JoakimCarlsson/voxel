@@ -26,19 +26,17 @@ through `voxel::App`.
 make run    # Build and start the game
 make build  # Build the game without running it
 make build TARGET=engine # Build only the standalone engine
+make profile # Build and run with Tracy instrumentation
 make fmt    # Format first-party C++
 make lint   # Check formatting and run clang-tidy
 ```
 
 `make build` accepts `TARGET=game` (the default) or `TARGET=engine`.
 
-The window hosts a Dear ImGui context and the engine is instrumented for the
-Tracy profiler. Profiling is compiled out unless configured on:
-
-```sh
-cmake -S . -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo       -DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF
-cmake --build build/profile --target voxel_game
-```
+The window hosts a Dear ImGui context that draws a frame statistics overlay,
+toggled with F3. The engine is also instrumented for the Tracy profiler, but
+that instrumentation is compiled out unless configured on, which `make profile`
+does. See [docs/getting-started.md](docs/getting-started.md).
 
 The first configure downloads pinned SDL3, Vulkan-Hpp, VMA, and Dear ImGui
 sources, plus Tracy when profiling is enabled. GLSL shaders under

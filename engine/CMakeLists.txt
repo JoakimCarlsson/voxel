@@ -119,6 +119,7 @@ endif()
 
 add_library(voxel_engine STATIC
     core/engine.cpp
+    core/frame_stats.cpp
     core/math.cpp
     core/projection.cpp
     drivers/vulkan/renderer_vulkan.cpp
@@ -183,6 +184,9 @@ target_link_libraries(voxel_engine
         GPUOpen::VulkanMemoryAllocator
 )
 
+target_compile_definitions(voxel_engine PRIVATE
+    VOXEL_BUILD_TYPE_NAME="$<CONFIG>")
+
 if(VOXEL_ENABLE_IMGUI)
     target_link_libraries(voxel_engine PRIVATE voxel_imgui)
     target_compile_definitions(voxel_engine PRIVATE VOXEL_IMGUI)
@@ -206,6 +210,7 @@ if(VOXEL_ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     elseif(MSVC)
         target_compile_options(voxel_engine PRIVATE /fsanitize=address)
     endif()
+    target_compile_definitions(voxel_engine PRIVATE VOXEL_SANITIZERS)
 endif()
 
 if(VOXEL_BUILD_TESTS)
@@ -213,6 +218,7 @@ if(VOXEL_BUILD_TESTS)
     add_executable(voxel_engine_tests
         tests/test_main.cpp
         tests/test_camera.cpp
+        tests/test_frame_stats.cpp
         tests/test_grid_table.cpp
         tests/test_light.cpp
         tests/test_math.cpp

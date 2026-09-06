@@ -7,6 +7,7 @@ void test_math();
 void test_projection();
 void test_voxel_grid();
 void test_camera();
+void test_frame_stats();
 void test_scene();
 void test_light();
 void test_grid_table();
@@ -18,6 +19,7 @@ int main() {
     voxel::test::test_projection();
     voxel::test::test_voxel_grid();
     voxel::test::test_camera();
+    voxel::test::test_frame_stats();
     voxel::test::test_scene();
     voxel::test::test_light();
     voxel::test::test_grid_table();

@@ -1,8 +1,12 @@
 #include "ui/imgui/ui_imgui.hpp"
 
+#include "core/frame_stats.hpp"
+#include "core/profiling.hpp"
+
 #ifdef VOXEL_IMGUI
 
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_vulkan.h>
 #include <imgui.h>
@@ -12,6 +16,36 @@ namespace voxel {
 namespace {
 
 constexpr std::uint32_t descriptor_pool_size = 64;
+constexpr float overlay_margin = 12.0F;
+constexpr float overlay_alpha = 0.8F;
+constexpr float plot_width = 300.0F;
+constexpr float plot_height = 64.0F;
+constexpr float plot_headroom = 1.25F;
+constexpr float plot_floor_ms = 20.0F;
+constexpr ImVec4 warning_color{1.0F, 0.72F, 0.25F, 1.0F};
+
+constexpr bool sanitizers_enabled() {
+#if defined(VOXEL_SANITIZERS)
+    return true;
+#else
+    return false;
+#endif
+}
+
+constexpr bool validation_enabled() {
+#if defined(NDEBUG)
+    return false;
+#else
+    return true;
+#endif
+}
+
+const char* profiler_status() {
+    if (!VOXEL_PROFILE_AVAILABLE) {
+        return "compiled out (-DVOXEL_ENABLE_PROFILER=ON)";
+    }
+    return VOXEL_PROFILE_CONNECTED ? "connected" : "waiting for a client";
+}
 
 void check_vulkan_result(VkResult result) {
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
@@ -110,6 +144,88 @@ void UiImgui::record(vk::CommandBuffer command_buffer) const {
     }
 }
 
+void UiImgui::toggle_stats() noexcept {
+    stats_visible_ = !stats_visible_;
+}
+
+bool UiImgui::stats_visible() const noexcept {
+    return stats_visible_;
+}
+
+void UiImgui::draw_stats(const FrameStats& stats) const {
+    if (!stats_visible_) {
+        return;
+    }
+
+    ImGui::SetNextWindowPos(ImVec2{overlay_margin, overlay_margin},
+                            ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(overlay_alpha);
+    const ImGuiWindowFlags flags = static_cast<ImGuiWindowFlags>(
+        static_cast<unsigned int>(ImGuiWindowFlags_AlwaysAutoResize) |
+        static_cast<unsigned int>(ImGuiWindowFlags_NoFocusOnAppearing) |
+        static_cast<unsigned int>(ImGuiWindowFlags_NoNav));
+    if (ImGui::Begin("Statistics", nullptr, flags)) {
+        const FrameSample& sample = stats.latest();
+        ImGui::Text("%.1f fps   %.2f ms",
+                    static_cast<double>(stats.average_fps()),
+                    static_cast<double>(sample.frame_ms));
+        ImGui::Text("avg %.2f   min %.2f   max %.2f ms",
+                    static_cast<double>(stats.average_frame_ms()),
+                    static_cast<double>(stats.min_frame_ms()),
+                    static_cast<double>(stats.max_frame_ms()));
+
+        const float plot_max =
+            std::max(plot_floor_ms, stats.max_frame_ms() * plot_headroom);
+        ImGui::PlotLines("##frame_ms", stats.frame_ms_history().data(),
+                         static_cast<int>(stats.history_size()),
+                         static_cast<int>(stats.history_offset()), nullptr,
+                         0.0F, plot_max, ImVec2{plot_width, plot_height});
+
+        ImGui::SeparatorText("CPU frame");
+        ImGui::Text("events       %.2f ms",
+                    static_cast<double>(sample.events_ms));
+        ImGui::Text("update       %.2f ms",
+                    static_cast<double>(sample.update_ms));
+        ImGui::Text("build        %.2f ms",
+                    static_cast<double>(sample.build_ms));
+        ImGui::Text("ui           %.2f ms", static_cast<double>(sample.ui_ms));
+        ImGui::Text("record       %.2f ms",
+                    static_cast<double>(sample.record_ms));
+        ImGui::Text("submit       %.2f ms",
+                    static_cast<double>(sample.submit_ms));
+        ImGui::TextDisabled("present wait %.2f ms (idle)",
+                            static_cast<double>(sample.wait_ms));
+
+        const float busy_ms = sample.frame_ms - sample.wait_ms;
+        ImGui::Text("busy         %.2f ms", static_cast<double>(busy_ms));
+
+        ImGui::SeparatorText("Scene");
+        const SceneCounts& counts = stats.scene_counts();
+        ImGui::Text("resolution  %u x %u", counts.width, counts.height);
+        ImGui::Text("grids       %zu", counts.grids);
+        ImGui::Text("voxel cells %llu",
+                    static_cast<unsigned long long>(counts.voxel_cells));
+        ImGui::Text("lights      %zu", counts.lights);
+        ImGui::Text("camera      %s", counts.has_camera ? "yes" : "none");
+        ImGui::Text("frames      %llu",
+                    static_cast<unsigned long long>(stats.frame_count()));
+
+        ImGui::SeparatorText("Build");
+        ImGui::Text("config      %s", VOXEL_BUILD_TYPE_NAME);
+        ImGui::Text("sanitizers  %s", sanitizers_enabled() ? "on" : "off");
+        ImGui::Text("validation  %s", validation_enabled() ? "on" : "off");
+        ImGui::Text("Tracy       %s", profiler_status());
+        if (sanitizers_enabled() || validation_enabled()) {
+            ImGui::TextColored(warning_color,
+                               "not a performance build: use make profile");
+        }
+
+        ImGui::Separator();
+        ImGui::TextUnformatted("F3 toggles this overlay");
+    }
+    ImGui::End();
+}
+
 } // namespace voxel
 
 #else
@@ -122,6 +238,13 @@ void UiImgui::process_event(const SDL_Event&) const noexcept {}
 void UiImgui::begin_frame() const {}
 void UiImgui::end_frame() const {}
 void UiImgui::record(vk::CommandBuffer) const {}
+void UiImgui::toggle_stats() noexcept {
+    stats_visible_ = !stats_visible_;
+}
+bool UiImgui::stats_visible() const noexcept {
+    return stats_visible_;
+}
+void UiImgui::draw_stats(const FrameStats&) const {}
 
 } // namespace voxel
 

@@ -8,6 +8,8 @@ struct SDL_Window;
 
 namespace voxel {
 
+class FrameStats;
+
 class UiImgui final {
   public:
     UiImgui(SDL_Window* window, const RendererVulkanInterop& renderer);
@@ -21,10 +23,15 @@ class UiImgui final {
     void end_frame() const;
     void record(vk::CommandBuffer command_buffer) const;
 
+    void toggle_stats() noexcept;
+    [[nodiscard]] bool stats_visible() const noexcept;
+    void draw_stats(const FrameStats& stats) const;
+
   private:
     vk::Device device_{};
     bool sdl_initialized_{};
     bool vulkan_initialized_{};
+    bool stats_visible_{true};
 };
 
 } // namespace voxel

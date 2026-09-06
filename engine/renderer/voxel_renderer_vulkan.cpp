@@ -1,5 +1,7 @@
 #include "renderer/voxel_renderer_vulkan.hpp"
 
+#include "core/profiling.hpp"
+#include "drivers/vulkan/profiling_vulkan.hpp"
 #include "renderer/shaders_vulkan.hpp"
 #include "renderer/vulkan_pipelines.hpp"
 
@@ -341,9 +343,16 @@ void VoxelRendererVulkan::barrier_compute_to_compute(
 
 void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                            const RenderFrame& frame) {
+    VOXEL_PROFILE_FUNCTION;
     const vk::CommandBuffer command_buffer = context.command_buffer;
-    const FrameUploadResult upload = frame_resources_.upload(frame, history_);
-    static_cast<void>(upload);
+    [[maybe_unused]] const auto raw_command_buffer =
+        static_cast<VkCommandBuffer>(command_buffer);
+    {
+        VOXEL_PROFILE_ZONE("upload");
+        const FrameUploadResult upload =
+            frame_resources_.upload(frame, history_);
+        static_cast<void>(upload);
+    }
 
     targets_.ensure(context.extent);
     if (bound_generation_ != targets_.generation()) {
@@ -358,25 +367,44 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         barrier_compute_to_compute(command_buffer, *image);
     }
 
-    primary_.record(context, targets_, frame_set);
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "primary");
+        primary_.record(context, targets_, frame_set);
+    }
 
-    lighting_.dispatch(command_buffer, context.extent, frame_set, 0, nullptr);
-    barrier_compute_to_compute(command_buffer, targets_.irradiance_noisy());
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "lighting");
+        lighting_.dispatch(command_buffer, context.extent, frame_set, 0,
+                           nullptr);
+        barrier_compute_to_compute(command_buffer, targets_.irradiance_noisy());
+    }
 
-    temporal_.dispatch(command_buffer, context.extent, frame_set, parity_,
-                       nullptr);
-    barrier_compute_to_compute(command_buffer,
-                               targets_.history_irradiance(parity_));
-    barrier_compute_to_compute(command_buffer, targets_.history_meta(parity_));
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "temporal");
+        temporal_.dispatch(command_buffer, context.extent, frame_set, parity_,
+                           nullptr);
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.history_irradiance(parity_));
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.history_meta(parity_));
+    }
 
-    const std::array<std::uint32_t, 3> atrous_sets{parity_, 2U, 3U};
-    const std::array<const TargetImage*, 3> atrous_outputs{
-        &targets_.filter_a(), &targets_.filter_b(), &targets_.filter_a()};
-    for (std::size_t iteration = 0; iteration < atrous_steps.size();
-         ++iteration) {
-        atrous_.dispatch(command_buffer, context.extent, frame_set,
-                         atrous_sets[iteration], &atrous_steps[iteration]);
-        barrier_compute_to_compute(command_buffer, *atrous_outputs[iteration]);
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "atrous");
+        const std::array<std::uint32_t, 3> atrous_sets{parity_, 2U, 3U};
+        const std::array<const TargetImage*, 3> atrous_outputs{
+            &targets_.filter_a(), &targets_.filter_b(), &targets_.filter_a()};
+        for (std::size_t iteration = 0; iteration < atrous_steps.size();
+             ++iteration) {
+            atrous_.dispatch(command_buffer, context.extent, frame_set,
+                             atrous_sets[iteration], &atrous_steps[iteration]);
+            barrier_compute_to_compute(command_buffer,
+                                       *atrous_outputs[iteration]);
+        }
     }
 
     history_.view_projection =
@@ -386,6 +414,10 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
 }
 
 void VoxelRendererVulkan::record_composite(const RecordContext& context) {
+    VOXEL_PROFILE_FUNCTION;
+    VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler,
+                           static_cast<VkCommandBuffer>(context.command_buffer),
+                           "composite");
     composite_.record(context, frame_resources_.set());
 }
 
