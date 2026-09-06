@@ -1,0 +1,159 @@
+# Rendering
+
+The renderer raymarches voxels rather than meshing them. Every frame traces
+primary rays into a G-buffer, then traces one jittered shadow ray per light and
+two ambient-occlusion rays per pixel, then denoises the result across time and
+space before compositing.
+
+Everything here is internal. Games see only the
+[Scene](api/scene/scene.md) and [Environment](api/scene/environment.md).
+
+## Frame structure
+
+`VoxelRendererVulkan::record_offscreen` runs before the swapchain pass;
+`record_composite` runs inside it, ahead of Dear ImGui.
+
+| # | Pass | Kind | Reads | Writes |
+| --- | --- | --- | --- | --- |
+| 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |
+| 2 | Primary | Fragment, own rendering scope | Set 0 | G-buffer position and albedo, depth |
+| 3 | Lighting | Compute, 8x8 groups | G-buffer, set 0 | Noisy irradiance and occlusion |
+| 4 | Temporal | Compute | Noisy, previous history, G-buffer | Current history irradiance and metadata |
+| 5 | À-trous, three times | Compute | History, then filter images | Filtered irradiance |
+| 6 | Composite | Fragment, swapchain pass | Filtered irradiance, G-buffer, set 0 | Swapchain colour |
+
+The à-trous iterations use step sizes 1, 2 and 4 and ping-pong
+`history -> filter A -> filter B -> filter A`.
+
+## Render targets
+
+`RenderTargetsVulkan` owns every offscreen image, recreates them when the
+extent changes, and bumps a generation counter so passes rebuild their
+descriptor sets. Format support is queried at creation and a missing feature
+throws with the format name.
+
+| Image | Format | Contents |
+| --- | --- | --- |
+| `gbuffer_position` | `R32G32B32A32_SFLOAT` | World hit position, view distance in `w`, 0 means miss |
+| `gbuffer_albedo` | `R8G8B8A8_UNORM` | Linear albedo, face id in `a` |
+| `irradiance_noisy` | `R16G16B16A16_SFLOAT` | Direct irradiance, ambient occlusion in `a` |
+| `history_irradiance[2]` | `R16G16B16A16_SFLOAT` | Accumulated irradiance, ping-pong by frame parity |
+| `history_meta[2]` | `R32G32_UINT` | View distance bits, face id and sample count |
+| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT` | À-trous ping-pong |
+
+Non-attachment images stay in the general layout and are read with
+`imageLoad`, so the renderer uses no samplers. The G-buffer flips between
+colour-attachment and general layout around the primary pass.
+
+## Descriptor layout
+
+Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
+
+| Binding | Type | Contents |
+| --- | --- | --- |
+| 0 | Uniform buffer | `FrameUniforms`, 320 bytes, std140 |
+| 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
+| 2 | Storage buffer | `GridRecord[]`, 32 bytes each, up to 64 grids |
+| 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
+| 4 | Storage buffer | Palettes, 256 `vec4` entries per grid |
+
+Every offset in those structures is pinned by `static_assert` in
+`engine/renderer/voxel_constants.hpp` and checked again in
+`engine/tests/test_voxel_constants.cpp`.
+
+Set 1 belongs to each pass and holds its storage images. A pass rebuilds it
+whenever the render-target generation changes.
+
+All grids are packed into one voxel buffer and one palette buffer, indexed
+through the grid table, so a shadow or occlusion ray started in one grid can
+hit any other. The pack is redone only when the list of grid handles or their
+`version()` changes.
+
+## Primary pass
+
+A full-screen triangle generates a camera ray per pixel from the frame
+uniforms, then `trace_closest` walks every grid with an Amanatides-Woo DDA,
+each grid bounded by the closest hit so far. On a hit the pass writes the world
+position, the view distance, the palette colour and the face id, and sets
+`gl_FragDepth` from the view-projection. On a miss it writes zeroes and depth
+zero, so the G-buffer is always fully defined.
+
+## Lighting pass
+
+Ray origins are offset half a voxel along the face normal to avoid
+self-intersection. Per light the pass culls first, on range, cone angle and
+`N·L`, then traces at most one shadow ray:
+
+- A directional light jitters its direction inside a disc of radius
+  `tan(angular_size / 2)`, which is what makes the penumbra widen with angular
+  size.
+- A point or spot light picks a point on a disc of radius `size` facing the
+  shaded point and traces a segment to it.
+- `trace_any` exits on the first solid voxel.
+
+Ambient occlusion traces two cosine-weighted hemisphere rays, limited to
+`ambient_occlusion_distance` metres, and writes the unoccluded fraction into
+alpha.
+
+Random numbers come from interleaved gradient noise over the pixel
+coordinate, offset per frame by the R2 sequence and salted per light and per
+occlusion ray. There is no noise texture to load.
+
+## Temporal pass
+
+The world position is reprojected through the previous frame's
+view-projection. A history tap is rejected when the reprojected `w` is
+non-positive, when the tap falls off screen, when the face id differs, or when
+the stored view distance differs by more than `0.02 * expected + half a voxel`.
+Surviving taps are combined with 2x2 bilinear weights.
+
+The sample count rises to `history_limit` and the blend is `1 / count`, so a
+still camera converges quickly. `history_limit` is 32 normally and drops to 4
+on any frame where the light list or the environment changed, which is what
+keeps a scripted sun from ghosting. Resizing recreates the history images and
+clears the metadata to zero, so every pixel starts fresh.
+
+## À-trous pass
+
+Each iteration is a five-tap cross on each axis with B3-spline weights, spaced
+by the step size. A tap contributes only when its face id matches, and is
+weighted by world-space distance to the centre and by luminance difference.
+This keeps edges between faces sharp while smoothing the stochastic noise.
+
+## Composite
+
+Misses take the sky or the flat background colour depending on
+`BackgroundMode`. Hits compute `albedo * (irradiance + ambient * occlusion)`.
+The result is multiplied by exposure and tonemapped with the ACES fit or left
+linear, then written to the sRGB swapchain, which applies the transfer
+function.
+
+The gradient sky blends horizon to top above the horizon and horizon to ground
+below it, scaled by sky energy, and adds a disc for every directional light
+whose sky mode includes the sky.
+
+## Shaders
+
+Sources live in `engine/shaders`. `glslc` compiles each entry point to SPIR-V
+at build time and the result is embedded through
+`engine/renderer/shaders_vulkan.hpp`, so there is no runtime file loading.
+Editing any `.glsl` include rebuilds every shader.
+
+| File | Role |
+| --- | --- |
+| `fullscreen.vert` | Three-vertex triangle, outputs clip-space xy |
+| `primary.frag` | Camera rays into the G-buffer |
+| `lighting.comp` | Shadow rays, light falloff, ambient occlusion |
+| `temporal.comp` | Reprojection and accumulation |
+| `atrous.comp` | Edge-aware spatial filter, step in a push constant |
+| `composite.frag` | Sky, albedo, exposure, tonemap |
+| `frame.glsl` | Set 0 declarations, camera ray, face id helpers |
+| `trace.glsl` | `trace_closest` and `trace_any` over the grid table |
+| `noise.glsl` | Interleaved gradient noise, disc and hemisphere sampling |
+| `lighting.glsl` | Windowed inverse square, spot cone, luminance |
+| `sky.glsl` | Gradient sky and sun discs |
+| `tonemap.glsl` | ACES fit |
+
+See [Conventions](conventions.md) for the coordinate, depth and light-unit
+conventions these passes assume, and [Architecture](architecture.md) for the
+recorder boundary the renderer plugs into.
