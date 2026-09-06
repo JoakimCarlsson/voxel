@@ -87,7 +87,9 @@ cmake --build build/engine --target voxel_engine
 
 A game implements [`voxel::App`](api/engine.md) and hands it to `voxel::run`.
 `start` runs once before the first frame; `update` runs once per rendered
-frame.
+frame. Passing a [`voxel::WindowConfig`](api/window.md) as well chooses the
+size, title and mode of the window; without one the engine opens its default
+1152 by 648 window.
 
 ```cpp
 #include <voxel/engine.hpp>
@@ -138,6 +140,7 @@ voxels, a point light, a spot light and environment settings.
 
 ## Where to go next
 
+- [Window](api/window.md) sets the size, title and mode of the window.
 - [Scene](api/scene/scene.md) creates and destroys everything a frame draws.
 - [Camera](api/scene/camera.md) and [Light](api/scene/light.md) are what game
   code moves each frame.

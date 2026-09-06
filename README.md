@@ -80,6 +80,7 @@ API reference:
 | Page | Types |
 | --- | --- |
 | [Engine](docs/api/engine.md) | `run`, `App`, `FrameInfo` |
+| [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Scene](docs/api/scene/scene.md) | `Scene` |
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |

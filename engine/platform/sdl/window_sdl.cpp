@@ -5,15 +5,45 @@
 #include <string>
 
 namespace voxel {
+namespace {
 
-WindowSdl::WindowSdl() {
+SDL_WindowFlags window_flags(const WindowConfig& config) {
+    SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (config.resizable) {
+        flags |= SDL_WINDOW_RESIZABLE;
+    }
+    if (config.borderless) {
+        flags |= SDL_WINDOW_BORDERLESS;
+    }
+    if (config.always_on_top) {
+        flags |= SDL_WINDOW_ALWAYS_ON_TOP;
+    }
+    switch (config.mode) {
+    case WindowMode::Windowed:
+        break;
+    case WindowMode::Maximized:
+        flags |= SDL_WINDOW_MAXIMIZED;
+        break;
+    case WindowMode::Fullscreen:
+        flags |= SDL_WINDOW_FULLSCREEN;
+        break;
+    }
+    return flags;
+}
+
+} // namespace
+
+WindowSdl::WindowSdl(const WindowConfig& config) {
+    if (config.width <= 0 || config.height <= 0) {
+        throw std::runtime_error{"Window size must be positive"};
+    }
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error{SDL_GetError()};
     }
 
-    constexpr SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE |
-                                      SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    window_ = SDL_CreateWindow("Voxel", 1280, 720, flags);
+    window_ = SDL_CreateWindow(config.title, config.width, config.height,
+                               window_flags(config));
     if (window_ == nullptr) {
         const std::string error{SDL_GetError()};
         SDL_Quit();

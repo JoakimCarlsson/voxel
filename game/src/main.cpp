@@ -85,5 +85,6 @@ class DemoApp final : public voxel::App {
 
 int main() {
     DemoApp app;
-    return voxel::run(app);
+    const voxel::WindowConfig window{.width = 1920, .height = 1080};
+    return voxel::run(app, window);
 }

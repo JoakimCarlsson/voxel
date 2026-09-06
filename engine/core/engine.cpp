@@ -51,9 +51,13 @@ using Clock = std::chrono::steady_clock;
 } // namespace
 
 int run(App& app) {
+    return run(app, WindowConfig{});
+}
+
+int run(App& app, const WindowConfig& window_config) {
     try {
         VOXEL_PROFILE_THREAD_NAME("main");
-        WindowSdl window;
+        WindowSdl window{window_config};
         RendererVulkan renderer{window.native_handle()};
         VoxelRendererVulkan voxel_renderer{renderer.interop()};
         UiImgui ui{window.native_handle(), renderer.interop()};
