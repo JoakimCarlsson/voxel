@@ -1,3 +1,4 @@
+#include "core/frame_stats.hpp"
 #include "core/profiling.hpp"
 #include "drivers/vulkan/renderer_vulkan.hpp"
 #include "platform/sdl/window_sdl.hpp"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <stdexcept>
 #include <voxel/engine.hpp>
@@ -35,6 +37,11 @@ bool is_suspend_event(const SDL_Event& event) {
            event.type == SDL_EVENT_WINDOW_OCCLUDED;
 }
 
+bool is_stats_toggle_event(const SDL_Event& event) {
+    return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+           event.key.scancode == SDL_SCANCODE_F3;
+}
+
 bool is_resume_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_WINDOW_RESTORED ||
            event.type == SDL_EVENT_WINDOW_SHOWN ||
@@ -46,6 +53,28 @@ using Clock = std::chrono::steady_clock;
 [[nodiscard]] double seconds_between(Clock::time_point from,
                                      Clock::time_point to) noexcept {
     return std::chrono::duration<double>(to - from).count();
+}
+
+[[nodiscard]] float milliseconds_between(Clock::time_point from,
+                                         Clock::time_point to) noexcept {
+    return std::chrono::duration<float, std::milli>(to - from).count();
+}
+
+[[nodiscard]] SceneCounts count_scene(const RenderFrame& frame) noexcept {
+    SceneCounts counts{};
+    counts.grids = frame.grids.size();
+    counts.lights = frame.lights.size();
+    counts.width = frame.extent.width;
+    counts.height = frame.extent.height;
+    counts.has_camera = frame.camera.has_value();
+    for (const RenderGrid& entry : frame.grids) {
+        if (entry.grid != nullptr) {
+            const GridDims dims = entry.grid->dims();
+            counts.voxel_cells +=
+                static_cast<std::uint64_t>(dims.x) * dims.y * dims.z;
+        }
+    }
+    return counts;
 }
 
 } // namespace
@@ -71,22 +100,35 @@ int run(App& app, const WindowConfig& window_config) {
         bool running = true;
         bool suspended = false;
 
+        FrameStats stats;
+        auto handle_event = [&](const SDL_Event& event) {
+            ui.process_event(event);
+            if (is_close_event(event)) {
+                running = false;
+            } else if (is_resize_event(event)) {
+                renderer.request_resize();
+            }
+            if (is_suspend_event(event)) {
+                suspended = true;
+            } else if (is_resume_event(event)) {
+                suspended = false;
+            }
+            if (is_stats_toggle_event(event)) {
+                ui.toggle_stats();
+            }
+        };
+
         while (running) {
             VOXEL_PROFILE_ZONE("frame");
+            const Clock::time_point frame_begin = Clock::now();
             SDL_Event event{};
-            while (window.poll_event(event)) {
-                ui.process_event(event);
-                if (is_close_event(event)) {
-                    running = false;
-                } else if (is_resize_event(event)) {
-                    renderer.request_resize();
-                }
-                if (is_suspend_event(event)) {
-                    suspended = true;
-                } else if (is_resume_event(event)) {
-                    suspended = false;
+            {
+                VOXEL_PROFILE_ZONE("events");
+                while (window.poll_event(event)) {
+                    handle_event(event);
                 }
             }
+            const Clock::time_point events_end = Clock::now();
 
             if (!running) {
                 break;
@@ -100,17 +142,7 @@ int run(App& app, const WindowConfig& window_config) {
 
             if (suspended || pixel_width == 0 || pixel_height == 0) {
                 if (window.wait_event(event, 100)) {
-                    ui.process_event(event);
-                    if (is_close_event(event)) {
-                        running = false;
-                    } else if (is_resize_event(event)) {
-                        renderer.request_resize();
-                    }
-                    if (is_suspend_event(event)) {
-                        suspended = true;
-                    } else if (is_resume_event(event)) {
-                        suspended = false;
-                    }
+                    handle_event(event);
                 }
                 continue;
             }
@@ -124,15 +156,25 @@ int run(App& app, const WindowConfig& window_config) {
             info.frame_index = frame_index++;
             previous = now;
 
-            app.update(scene, info);
+            {
+                VOXEL_PROFILE_ZONE("update");
+                app.update(scene, info);
+            }
+            const Clock::time_point update_end = Clock::now();
 
             const RenderFrame frame = build_render_frame(
                 scene, Extent{static_cast<std::uint32_t>(pixel_width),
                               static_cast<std::uint32_t>(pixel_height)});
             const Color background = frame.environment.background;
+            stats.set_scene_counts(count_scene(frame));
+            const Clock::time_point build_end = Clock::now();
 
-            ui.begin_frame();
-            ui.end_frame();
+            {
+                VOXEL_PROFILE_ZONE("ui");
+                ui.begin_frame();
+                ui.draw_stats(stats);
+                ui.end_frame();
+            }
 
             FramePasses passes{};
             passes.record_offscreen =
@@ -150,6 +192,18 @@ int run(App& app, const WindowConfig& window_config) {
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},
                 passes);
+
+            const Clock::time_point frame_end = Clock::now();
+            FrameSample sample{};
+            sample.frame_ms = milliseconds_between(frame_begin, frame_end);
+            sample.events_ms = milliseconds_between(frame_begin, events_end);
+            sample.update_ms = milliseconds_between(events_end, update_end);
+            sample.build_ms = milliseconds_between(update_end, build_end);
+            sample.render_ms = milliseconds_between(build_end, frame_end);
+            stats.push(sample);
+            VOXEL_PROFILE_PLOT("frame ms", sample.frame_ms);
+            VOXEL_PROFILE_PLOT("update ms", sample.update_ms);
+            VOXEL_PROFILE_PLOT("render ms", sample.render_ms);
             VOXEL_PROFILE_FRAME_MARK;
         }
 

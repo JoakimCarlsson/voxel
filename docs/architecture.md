@@ -11,7 +11,10 @@ What the engine does:
   `App::update`: cameras, voxel grids, and directional, point and spot lights
   behind generational handles, plus one `Environment`.
 - Renders through six passes, described in [Rendering](rendering.md).
-- Hosts a Dear ImGui context whose draw data is recorded after the composite.
+- Hosts a Dear ImGui context whose draw data is recorded after the composite,
+  and draws one built-in overlay: the frame statistics panel, toggled with F3.
+- Times each phase of the frame into `FrameStats`, which the overlay reads and
+  which stays usable without a window or graphics device.
 - Compiles out, or emits, Tracy CPU and GPU instrumentation.
 - Survives resize, minimize, restore and focus transitions, and tears every
   resource down in order without leaks or validation errors.
@@ -19,15 +22,15 @@ What the engine does:
 What it deliberately does not do yet: input handling, a gameplay framework,
 physics, emissive materials, and day/night logic. A day/night cycle is game
 code that rotates a `DirectionalLight` and animates the `Environment`. The
-engine draws no interface of its own; `UiImgui` owns only the context and its
-backends. Do not introduce any of these as a side effect of unrelated work.
+engine draws no game interface of its own; beyond the statistics overlay,
+`UiImgui` owns only the context and its backends. Do not introduce any of these as a side effect of unrelated work.
 
 ## Repository structure
 
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  core/                   Engine startup, frame loop, math, projection, slot map
+  core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   renderer/               RenderFrame types, GPU layouts, render targets, passes

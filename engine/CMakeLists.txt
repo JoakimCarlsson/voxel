@@ -119,6 +119,7 @@ endif()
 
 add_library(voxel_engine STATIC
     core/engine.cpp
+    core/frame_stats.cpp
     core/math.cpp
     core/projection.cpp
     drivers/vulkan/renderer_vulkan.cpp
@@ -213,6 +214,7 @@ if(VOXEL_BUILD_TESTS)
     add_executable(voxel_engine_tests
         tests/test_main.cpp
         tests/test_camera.cpp
+        tests/test_frame_stats.cpp
         tests/test_grid_table.cpp
         tests/test_light.cpp
         tests/test_math.cpp

@@ -73,6 +73,33 @@ ctest --test-dir build/debug --output-on-failure
 
 None of them change the signature of `voxel::run`.
 
+## Frame statistics and profiling
+
+Every build with `VOXEL_ENABLE_IMGUI` draws a statistics overlay in the top
+left corner: frames per second, a frame time plot, the per-phase CPU breakdown
+(events, update, render frame build, render and present), the scene counts and
+the profiler state. F3 toggles it.
+
+Tracy instrumentation is compiled out by default, so a normal `make run` build
+emits no traces. Build and run an instrumented binary with:
+
+```sh
+make profile
+```
+
+which is the equivalent of:
+
+```sh
+cmake -S . -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
+    -DVOXEL_BUILD_TESTS=OFF
+cmake --build build/profile --target run
+```
+
+Start the Tracy 0.14.1 profiler UI and connect to the running game. With
+`VOXEL_PROFILER_ON_DEMAND` left on, the client records nothing until the
+profiler connects, and the overlay reports `Tracy: connected` once it does.
+
 ## Building the engine independently
 
 The engine is a standalone CMake project and does not require the game or the

@@ -12,7 +12,7 @@ else
 $(error TARGET must be either 'engine' or 'game')
 endif
 
-.PHONY: run build fmt lint
+.PHONY: run build profile fmt lint
 
 run:
 	cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -21,6 +21,12 @@ run:
 build:
 	cmake -S $(BUILD_SOURCE) -B $(BUILD_DIRECTORY) -G Ninja -DCMAKE_BUILD_TYPE=Debug
 	cmake --build $(BUILD_DIRECTORY) --target $(BUILD_TARGET)
+
+profile:
+	cmake -S . -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
+		-DVOXEL_BUILD_TESTS=OFF
+	cmake --build build/profile --target run
 
 fmt:
 	cmake -DVOXEL_FORMAT_CHECK=OFF -P cmake/format.cmake

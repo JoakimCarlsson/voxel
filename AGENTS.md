@@ -14,6 +14,7 @@ detail belongs there, not here.
 make run   # Configure, build, and start the game
 make build # Configure and build the game without running it
 make build TARGET=engine # Configure and build only the standalone engine
+make profile # Configure and run a Tracy-instrumented RelWithDebInfo build
 make fmt   # Format all first-party C++ files
 make lint  # Check formatting and run clang-tidy
 ctest --test-dir build/debug --output-on-failure  # Headless tests
@@ -27,7 +28,7 @@ Build options and requirements are in [docs/getting-started.md](docs/getting-sta
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  core/                   Engine startup, frame loop, math, projection, slot map
+  core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   renderer/               RenderFrame types, GPU layouts, render targets, passes
@@ -122,3 +123,7 @@ Run `ctest --test-dir build/debug --output-on-failure` after `make build`, and
 `make lint` before finishing. Introduce focused tests alongside new testable
 systems, keep them runnable without a window or graphics device, and still do a
 validation-enabled run for rendering changes.
+
+The statistics overlay is on by default and F3 toggles it. `make profile`
+builds with Tracy instrumentation; the overlay reports whether a Tracy client
+is connected.
