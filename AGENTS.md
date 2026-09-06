@@ -19,24 +19,31 @@ make lint  # Check formatting and run clang-tidy
 ```
 
 `make run` configures a Debug build with CMake and Ninja, builds the game, and
-starts it. Running requires a Vulkan 1.3-capable driver and the Vulkan SDK. The
-first configure downloads the pinned SDL3, Vulkan-Hpp, and VMA dependencies.
-`make build` defaults to `TARGET=game`; its accepted targets are exactly `game`
-and `engine`.
+starts it. Running requires a Vulkan 1.3-capable driver and the Vulkan SDK,
+whose `glslc` compiles the GLSL under `engine/shaders` into embedded SPIR-V at
+build time. The first configure downloads the pinned SDL3, Vulkan-Hpp, VMA, and
+Dear ImGui dependencies. `make build` defaults to `TARGET=game`; its accepted
+targets are exactly `game` and `engine`.
 
 Profiling is off by default. Configure with `-DVOXEL_ENABLE_PROFILER=ON` to
 instrument the engine for Tracy; `-DVOXEL_ENABLE_IMGUI=OFF` compiles the
-interface out. Both leave `voxel::run` unchanged.
+interface out; `-DVOXEL_BUILD_TESTS=OFF` skips the test executable. None of
+them change `voxel::run`.
 
 ## Repository structure
 
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  core/                   Engine startup, lifetime, and top-level coordination
+  core/                   Engine startup, frame loop, math, projection, slot map
+  scene/                  Camera, Scene, and the per-frame RenderFrame snapshot
+  voxel/                  VoxelGrid storage
+  renderer/               RenderFrame types, GPU constant layouts, voxel pass
+  shaders/                GLSL sources compiled to SPIR-V by glslc at build time
   platform/sdl/           Window creation and native event handling through SDL3
-  drivers/vulkan/         Vulkan device, swapchain, synchronization, and VMA
+  drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
+  tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
 game/
@@ -74,18 +81,41 @@ The current milestone intentionally does only the following:
 
 - Initialize SDL video and create a resizable, high-density Vulkan window.
 - Initialize Vulkan, select a presentation-capable device, and create VMA.
-- Maintain a swapchain and present a frame cleared through a dynamic rendering
-  color attachment pass.
-- Host a Dear ImGui context whose draw data is recorded inside that pass.
+- Maintain a swapchain with a `D32Sfloat` depth attachment and present a frame
+  through one dynamic rendering pass.
+- Own a `Scene` the game fills through `App::start` and drives through
+  `App::update`: cameras and voxel grids behind generational handles, one
+  `DirectionalLight` (`sun()`), and one `Environment`.
+- Raymarch every `VoxelGrid` in the scene from the current camera in a
+  full-screen fragment pass, lit by the sun and the ambient term, writing depth.
+- Host a Dear ImGui context whose draw data is recorded after the voxel pass.
 - Compile out, or emit, Tracy CPU and GPU instrumentation.
 - Survive resize, minimize, restore, and focus transitions.
 - Tear every resource down in the correct order without leaks or validation
   errors.
 
-There is no gameplay framework, scene system, voxel storage, physics system,
-first-party shader pipeline, or public per-frame callback yet. The engine draws
-no interface of its own; `UiImgui` only owns the context and its backends. Do not introduce one as a
-side effect of unrelated work.
+There is no input, gameplay framework, physics system, shadowing, or more than
+one light yet. The engine draws no interface of its own; `UiImgui` only owns the
+context and its backends. Do not introduce one as a side effect of unrelated
+work.
+
+## Conventions of space and light
+
+- Units are metres. The world is right-handed with +Y up. A camera looks down
+  its local -Z; `Transform::basis` columns are right, up, back.
+- `Camera` exposes a vertical field of view in degrees, `ClipRange` in metres,
+  `KeepAspect`, and h/v offsets, mirroring Godot's `Camera3D`. Screen positions
+  in the public API are normalized device coordinates in [-1, 1] with +Y up.
+- `Projection` is API-agnostic OpenGL clip space (NDC z in [-1, 1]).
+  `vulkan_depth_correction()` flips Y, reverses Z, and remaps to [0, 1] at the
+  renderer boundary, so near maps to depth 1 and far to 0. The depth attachment
+  clears to 0 and pipelines compare with `Greater`.
+- A voxel is `VoxelGrid::voxel_size_meters` (0.1 m). Voxel `(x, y, z)` occupies
+  `[origin + v * 0.1, origin + (v + 1) * 0.1)` and cells are stored x-fastest.
+  Material 0 is empty; materials index a 256-entry palette of linear RGB.
+- `DirectionalLight::direction()` is the direction light travels along.
+  Shading is `albedo * (ambient * ambient_energy + sun_color * sun_energy *
+  max(dot(n, -direction), 0))` in linear space; the swapchain encodes sRGB.
 
 ## Engine layers
 
@@ -107,15 +137,25 @@ core
 - `platform` owns windows, events, input devices, clocks, and other OS-facing
   services. SDL-specific details remain private to its backend.
 - `drivers/vulkan` owns Vulkan objects and API-specific synchronization. It
-  exposes `RendererVulkanInterop` so a user interface backend can record into a
-  frame it owns, and accepts an `OverlayRecorder` callback for that purpose.
-  This is an internal interop boundary and must not reach the public API.
+  exposes `RendererVulkanInterop` so passes and the user interface backend can
+  record into a frame it owns, through a `SceneRecorder` (inside the pass,
+  before the overlay) and an `OverlayRecorder`. These are internal interop
+  boundaries and must not reach the public API. Every pipeline recorded into
+  the pass must declare the swapchain color format and the depth format.
 - `ui` owns the debug and menu interface. It may use `platform` and
   `drivers/vulkan`; neither may depend on it.
-- The future renderer converts engine-facing render data into driver work. Scene
-  objects must not leak into low-level Vulkan code.
-- The future voxel and geometry layers own spatial representation and queries;
-  they must remain usable without opening a window or Vulkan device.
+- `scene` owns `Camera`, `Scene`, and `build_render_frame`, which snapshots the
+  scene into the driver-neutral `RenderFrame` declared in `renderer/`. `scene`
+  may include `renderer/render_frame.hpp`; `renderer` never includes `scene`.
+- `renderer` converts a `RenderFrame` into driver work. It reads `VoxelGrid`
+  directly (a sideways dependency on `voxel`) to upload materials and palettes.
+  Scene objects never reach `drivers/vulkan`.
+- `voxel` owns spatial representation and queries and stays usable without a
+  window or Vulkan device.
+- GPU uploads in `VoxelPassVulkan::record` write host-visible buffers and
+  rebuild descriptors while recording. That is safe only because the renderer
+  keeps one frame in flight and has already waited on the frame fence; any
+  move to multiple frames in flight must revisit it.
 - The future physics layer operates on engine data and exposes stable handles,
   queries, and simulation results rather than internal pointers.
 - The future simulation layer coordinates fixed steps, physics, destruction,
@@ -149,10 +189,16 @@ architectural change. Prefer a narrow data interface at the correct layer.
 
 ## Verification
 
-For the current foundation, build and run with `make run`. Manually resize the
-window repeatedly, minimize and restore it, Alt-Tab away and back, then close it
+Build and run with `make run`. The demo scene shows a grey voxel floor, an
+orange block, and red, green, and blue marker voxels on the +X, +Y, and +Z
+sides; a mirrored image means a handedness bug. Manually resize the window
+repeatedly, minimize and restore it, Alt-Tab away and back, then close it
 normally. The process must exit cleanly with no AddressSanitizer report and no
 Vulkan validation errors.
+
+Run the headless tests with `ctest --test-dir build/debug --output-on-failure`
+after `make build`. They cover math, projection, camera, scene, voxel grid, and
+the GPU constant layouts, and run without a window or graphics device.
 
 When testable engine systems are added, introduce focused tests alongside them.
 Keep platform- and GPU-independent tests runnable without a window or graphics
@@ -161,6 +207,9 @@ device. Rendering changes still require a real validation-enabled Vulkan run.
 ## Conventions
 
 - Use C++23 without compiler extensions.
+- Write no comments in code, not even documentation comments. The only
+  permitted comment is the `} // namespace` closer clang-format emits. Put
+  contracts into names, types, tests, and this file.
 - Format first-party C++ with the repository `.clang-format` file. Clang-tidy
   runs automatically for first-party targets during normal builds when it is
   installed; fix its diagnostics rather than disabling checks locally.

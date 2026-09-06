@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -7,6 +8,7 @@
 
 struct SDL_Window;
 struct VmaAllocator_T;
+struct VmaAllocation_T;
 
 namespace tracy {
 class VkCtx;
@@ -21,13 +23,25 @@ struct RendererVulkanInterop {
     std::uint32_t queue_family;
     vk::Queue queue;
     vk::Format color_format;
+    vk::Format depth_format;
     std::uint32_t min_image_count;
     std::uint32_t image_count;
+    VmaAllocator_T* allocator;
+};
+
+struct RecordContext {
+    vk::CommandBuffer command_buffer;
+    vk::Extent2D extent;
+    vk::Format color_format;
+    vk::Format depth_format;
 };
 
 class RendererVulkan final {
   public:
+    using SceneRecorder = std::function<void(const RecordContext&)>;
     using OverlayRecorder = std::function<void(vk::CommandBuffer)>;
+
+    static constexpr vk::Format depth_format = vk::Format::eD32Sfloat;
 
     explicit RendererVulkan(SDL_Window* window);
     ~RendererVulkan();
@@ -38,12 +52,15 @@ class RendererVulkan final {
     void request_resize() noexcept;
     [[nodiscard]] RendererVulkanInterop interop() const noexcept;
     void draw(int pixel_width, int pixel_height,
+              std::array<float, 4> clear_color,
+              const SceneRecorder& record_scene,
               const OverlayRecorder& record_overlay);
 
   private:
     void initialize(SDL_Window* window);
     void cleanup() noexcept;
     void create_swapchain(int pixel_width, int pixel_height);
+    void create_depth_attachment(vk::Extent2D extent);
     void destroy_swapchain() noexcept;
     void recreate_swapchain(int pixel_width, int pixel_height);
 
@@ -64,6 +81,9 @@ class RendererVulkan final {
     std::vector<vk::Image> swapchain_images_;
     std::vector<vk::ImageView> swapchain_views_;
     std::vector<bool> image_initialized_;
+    VkImage depth_image_{};
+    VmaAllocation_T* depth_allocation_{};
+    vk::ImageView depth_view_{};
     vk::CommandPool command_pool_{};
     vk::CommandBuffer command_buffer_{};
     vk::Semaphore image_available_{};

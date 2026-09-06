@@ -7,5 +7,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(FETCHCONTENT_BASE_DIR "${CMAKE_SOURCE_DIR}/.fetchcontent-cache" CACHE PATH
     "Shared FetchContent dependency cache")
 
+enable_testing()
+
 add_subdirectory(engine)
 add_subdirectory(game)

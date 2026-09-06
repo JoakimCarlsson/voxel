@@ -1,8 +1,10 @@
 # Voxel
 
-The first foundation of a C++23 voxel game engine: an SDL3 window backed by a
-Vulkan swapchain. The engine and the game are separate CMake targets and the
-engine owns platform and renderer lifetime.
+A C++23 voxel game engine: an SDL3 window backed by a Vulkan swapchain that
+raymarches 10 cm voxels from a game-controlled camera. The engine and the game
+are separate CMake targets; the engine owns platform and renderer lifetime and
+a `Scene` of cameras, voxel grids, a directional light, and an environment that
+the game fills in through `voxel::App`.
 
 ## Requirements
 
@@ -11,7 +13,7 @@ engine owns platform and renderer lifetime.
 - A C++23 compiler
 - clang-format and clang-tidy
 - GNU Make
-- The Vulkan SDK and a Vulkan 1.3-capable driver
+- The Vulkan SDK (including `glslc`) and a Vulkan 1.3-capable driver
 
 ## Run
 
@@ -34,8 +36,18 @@ cmake --build build/profile --target voxel_game
 ```
 
 The first configure downloads pinned SDL3, Vulkan-Hpp, VMA, and Dear ImGui
-sources, plus Tracy when profiling is enabled. The window intentionally contains
-no game content yet.
+sources, plus Tracy when profiling is enabled. GLSL shaders under
+`engine/shaders` are compiled to SPIR-V by `glslc` during the build and embedded
+into the engine.
+
+## Tests
+
+```sh
+make build
+ctest --test-dir build/debug --output-on-failure
+```
+
+The tests are headless and need no window or graphics device.
 
 ## Build the engine independently
 

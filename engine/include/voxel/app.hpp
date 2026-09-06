@@ -1,0 +1,26 @@
+#pragma once
+
+#include <cstdint>
+#include <voxel/scene.hpp>
+
+namespace voxel {
+
+struct FrameInfo {
+    double elapsed_seconds{};
+    float delta_seconds{};
+    std::uint64_t frame_index{};
+};
+
+class App {
+  public:
+    App() = default;
+    virtual ~App() = default;
+
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
+
+    virtual void start(Scene& scene) = 0;
+    virtual void update(Scene& scene, const FrameInfo& frame) = 0;
+};
+
+} // namespace voxel

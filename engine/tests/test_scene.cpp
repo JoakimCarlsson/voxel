@@ -1,0 +1,101 @@
+#include "core/slot_map.hpp"
+#include "tests/check.hpp"
+
+#include <stdexcept>
+#include <string>
+#include <voxel/scene.hpp>
+
+namespace voxel::test {
+
+namespace {
+
+struct StringTag;
+
+void test_slot_map() {
+    SlotMap<std::string, StringTag> map;
+    const auto first = map.emplace("first");
+    const auto second = map.emplace(5, 'x');
+    VOXEL_CHECK(map.size() == 2);
+    VOXEL_CHECK(first.valid() && second.valid());
+    VOXEL_CHECK(first != second);
+    VOXEL_CHECK(map.at(first) == "first");
+    VOXEL_CHECK(map.at(second) == "xxxxx");
+    VOXEL_CHECK(map.contains(first));
+    VOXEL_CHECK(!map.contains(Handle<StringTag>{}));
+
+    map.erase(first);
+    VOXEL_CHECK(map.size() == 1);
+    VOXEL_CHECK(!map.contains(first));
+    VOXEL_CHECK(map.find(first) == nullptr);
+    VOXEL_CHECK(throws<std::out_of_range>(
+        [&map, first] { static_cast<void>(map.at(first)); }));
+    VOXEL_CHECK(throws<std::out_of_range>([&map, first] { map.erase(first); }));
+
+    const auto reused = map.emplace("reused");
+    VOXEL_CHECK(reused.index == first.index);
+    VOXEL_CHECK(reused.generation != first.generation);
+    VOXEL_CHECK(!map.contains(first));
+    VOXEL_CHECK(map.at(reused) == "reused");
+    VOXEL_CHECK(map.handles().size() == 2);
+}
+
+} // namespace
+
+void test_scene() {
+    test_slot_map();
+
+    Scene scene;
+    VOXEL_CHECK(!scene.current_camera().valid());
+    VOXEL_CHECK(scene.find_current_camera() == nullptr);
+    VOXEL_CHECK(scene.voxel_grids().empty());
+
+    const CameraHandle camera = scene.create_camera();
+    VOXEL_CHECK(scene.has_camera(camera));
+    scene.camera(camera).set_perspective(60.0F, ClipRange{0.1F, 50.0F});
+    VOXEL_CHECK(approx(scene.camera(camera).fov_degrees(), 60.0F));
+    VOXEL_CHECK(scene.find_current_camera() == nullptr);
+
+    scene.set_current_camera(camera);
+    VOXEL_CHECK(scene.current_camera() == camera);
+    VOXEL_CHECK(scene.find_current_camera() == &scene.camera(camera));
+
+    const CameraHandle other = scene.create_camera();
+    VOXEL_CHECK(other != camera);
+    scene.destroy_camera(other);
+    VOXEL_CHECK(!scene.has_camera(other));
+    VOXEL_CHECK(throws<std::out_of_range>(
+        [&scene, other] { static_cast<void>(scene.camera(other)); }));
+    VOXEL_CHECK(throws<std::out_of_range>(
+        [&scene, other] { scene.set_current_camera(other); }));
+    VOXEL_CHECK(scene.current_camera() == camera);
+
+    scene.destroy_camera(camera);
+    VOXEL_CHECK(!scene.current_camera().valid());
+    VOXEL_CHECK(scene.find_current_camera() == nullptr);
+
+    const VoxelGridHandle grid =
+        scene.create_voxel_grid(GridDims{2, 2, 2}, Vec3{1.0F, 0.0F, 0.0F});
+    VOXEL_CHECK(scene.has_voxel_grid(grid));
+    VOXEL_CHECK(scene.voxel_grids().size() == 1);
+    VOXEL_CHECK(scene.voxel_grids()[0] == grid);
+    scene.voxel_grid(grid).set(VoxelCoord{1, 1, 1}, 3);
+    VOXEL_CHECK(scene.voxel_grid(grid).at(VoxelCoord{1, 1, 1}) == 3);
+    VOXEL_CHECK(approx(scene.voxel_grid(grid).origin().x, 1.0F));
+    scene.destroy_voxel_grid(grid);
+    VOXEL_CHECK(!scene.has_voxel_grid(grid));
+    VOXEL_CHECK(scene.voxel_grids().empty());
+
+    scene.sun().set_direction(Vec3{0.0F, -2.0F, 0.0F});
+    VOXEL_CHECK(approx(scene.sun().direction(), Vec3{0.0F, -1.0F, 0.0F}));
+    scene.sun().set_energy(2.0F);
+    VOXEL_CHECK(approx(scene.sun().energy(), 2.0F));
+    VOXEL_CHECK(scene.sun().enabled());
+    scene.environment().set_ambient_energy(0.5F);
+    VOXEL_CHECK(approx(scene.environment().ambient_energy(), 0.5F));
+    VOXEL_CHECK(approx(scene.environment().background_color().b, 0.035F));
+
+    Scene moved = std::move(scene);
+    VOXEL_CHECK(approx(moved.sun().energy(), 2.0F));
+}
+
+} // namespace voxel::test

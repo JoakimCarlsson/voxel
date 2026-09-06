@@ -14,6 +14,8 @@ option(VOXEL_ENABLE_PROFILER
     "Instrument the engine for the Tracy profiler" OFF)
 option(VOXEL_PROFILER_ON_DEMAND
     "Record profiling data only while a Tracy client is connected" ON)
+option(VOXEL_BUILD_TESTS
+    "Build the headless engine tests" ON)
 
 if(VOXEL_ENABLE_CLANG_TIDY)
     find_program(VOXEL_CLANG_TIDY NAMES clang-tidy)
@@ -33,7 +35,7 @@ endfunction()
 
 include(FetchContent)
 
-find_package(Vulkan REQUIRED)
+find_package(Vulkan REQUIRED COMPONENTS glslc)
 
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -116,18 +118,45 @@ endif()
 
 add_library(voxel_engine STATIC
     core/engine.cpp
+    core/math.cpp
+    core/projection.cpp
     drivers/vulkan/renderer_vulkan.cpp
     platform/sdl/window_sdl.cpp
+    renderer/depth_correction.cpp
+    renderer/voxel_constants.cpp
+    renderer/voxel_pass_vulkan.cpp
+    scene/camera.cpp
+    scene/render_frame.cpp
+    scene/scene.cpp
     ui/imgui/ui_imgui.cpp
+    voxel/voxel_grid.cpp
 )
 add_library(voxel::engine ALIAS voxel_engine)
 voxel_enable_clang_tidy(voxel_engine)
+
+set(VOXEL_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/voxel_shaders")
+function(voxel_add_shader target source)
+    set(input "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${source}")
+    set(output "${VOXEL_SHADER_OUTPUT_DIR}/${source}.inc")
+    add_custom_command(
+        OUTPUT "${output}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${VOXEL_SHADER_OUTPUT_DIR}"
+        COMMAND Vulkan::glslc --target-env=vulkan1.3 -mfmt=c -o "${output}" "${input}"
+        DEPENDS "${input}"
+        COMMENT "glslc ${source}"
+        VERBATIM
+    )
+    target_sources(${target} PRIVATE "${output}")
+endfunction()
+voxel_add_shader(voxel_engine fullscreen.vert)
+voxel_add_shader(voxel_engine voxel_raymarch.frag)
 
 target_include_directories(voxel_engine
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
 target_compile_features(voxel_engine PUBLIC cxx_std_23)
@@ -163,4 +192,28 @@ if(VOXEL_ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     elseif(MSVC)
         target_compile_options(voxel_engine PRIVATE /fsanitize=address)
     endif()
+endif()
+
+if(VOXEL_BUILD_TESTS)
+    enable_testing()
+    add_executable(voxel_engine_tests
+        tests/test_main.cpp
+        tests/test_camera.cpp
+        tests/test_math.cpp
+        tests/test_projection.cpp
+        tests/test_scene.cpp
+        tests/test_voxel_constants.cpp
+        tests/test_voxel_grid.cpp
+    )
+    voxel_enable_clang_tidy(voxel_engine_tests)
+    target_include_directories(voxel_engine_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(voxel_engine_tests PRIVATE voxel::engine)
+    target_compile_features(voxel_engine_tests PRIVATE cxx_std_23)
+    set_target_properties(voxel_engine_tests PROPERTIES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(voxel_engine_tests PRIVATE /W4 /permissive-)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(voxel_engine_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME voxel_engine_tests COMMAND voxel_engine_tests)
 endif()
