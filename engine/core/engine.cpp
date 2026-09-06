@@ -175,6 +175,7 @@ int run(App& app, const WindowConfig& window_config) {
                 ui.draw_stats(stats);
                 ui.end_frame();
             }
+            const Clock::time_point ui_end = Clock::now();
 
             FramePasses passes{};
             passes.record_offscreen =
@@ -188,7 +189,7 @@ int run(App& app, const WindowConfig& window_config) {
             passes.record_overlay = [&ui](vk::CommandBuffer command_buffer) {
                 ui.record(command_buffer);
             };
-            renderer.draw(
+            const DrawTimings draw_timings = renderer.draw(
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},
                 passes);
@@ -199,11 +200,15 @@ int run(App& app, const WindowConfig& window_config) {
             sample.events_ms = milliseconds_between(frame_begin, events_end);
             sample.update_ms = milliseconds_between(events_end, update_end);
             sample.build_ms = milliseconds_between(update_end, build_end);
-            sample.render_ms = milliseconds_between(build_end, frame_end);
+            sample.ui_ms = milliseconds_between(build_end, ui_end);
+            sample.wait_ms = draw_timings.wait_ms;
+            sample.record_ms = draw_timings.record_ms;
+            sample.submit_ms = draw_timings.submit_ms;
             stats.push(sample);
             VOXEL_PROFILE_PLOT("frame ms", sample.frame_ms);
             VOXEL_PROFILE_PLOT("update ms", sample.update_ms);
-            VOXEL_PROFILE_PLOT("render ms", sample.render_ms);
+            VOXEL_PROFILE_PLOT("record ms", sample.record_ms);
+            VOXEL_PROFILE_PLOT("present wait ms", sample.wait_ms);
             VOXEL_PROFILE_FRAME_MARK;
         }
 

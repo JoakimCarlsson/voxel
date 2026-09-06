@@ -76,9 +76,15 @@ None of them change the signature of `voxel::run`.
 ## Frame statistics and profiling
 
 Every build with `VOXEL_ENABLE_IMGUI` draws a statistics overlay in the top
-left corner: frames per second, a frame time plot, the per-phase CPU breakdown
-(events, update, render frame build, render and present), the scene counts and
-the profiler state. F3 toggles it.
+left corner. F3 toggles it. It reports frames per second, a frame time plot,
+the per-phase CPU breakdown, the scene counts, and how the binary was built.
+
+`present wait` is the time blocked on the frame fence and image acquisition,
+which is idle time under vsync rather than work; `busy` is the rest of the
+frame and is the number to watch. The overlay also names the build type and
+whether sanitizers and validation layers are on, because a `make run` binary
+carries enough debug overhead that its timings say nothing about release
+performance.
 
 Tracy instrumentation is compiled out by default, so a normal `make run` build
 emits no traces. Build and run an instrumented binary with:
@@ -98,7 +104,13 @@ cmake --build build/profile --target run
 
 Start the Tracy 0.14.1 profiler UI and connect to the running game. With
 `VOXEL_PROFILER_ON_DEMAND` left on, the client records nothing until the
-profiler connects, and the overlay reports `Tracy: connected` once it does.
+profiler connects, and the overlay reports `Tracy connected` once it does.
+
+The CPU zones follow the frame loop: `frame`, `events`, `update`, `ui`,
+`RendererVulkan::draw` and, inside it, `present wait`, `acquire`, `record` and
+`submit`. The GPU zones follow the passes described in
+[Rendering](rendering.md): `primary`, `lighting`, `temporal`, `atrous` and
+`composite`, all nested under a per-frame `frame` zone.
 
 ## Building the engine independently
 

@@ -22,6 +22,23 @@ constexpr float plot_width = 300.0F;
 constexpr float plot_height = 64.0F;
 constexpr float plot_headroom = 1.25F;
 constexpr float plot_floor_ms = 20.0F;
+constexpr ImVec4 warning_color{1.0F, 0.72F, 0.25F, 1.0F};
+
+constexpr bool sanitizers_enabled() {
+#if defined(VOXEL_SANITIZERS)
+    return true;
+#else
+    return false;
+#endif
+}
+
+constexpr bool validation_enabled() {
+#if defined(NDEBUG)
+    return false;
+#else
+    return true;
+#endif
+}
 
 const char* profiler_status() {
     if (!VOXEL_PROFILE_AVAILABLE) {
@@ -165,11 +182,22 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
                          0.0F, plot_max, ImVec2{plot_width, plot_height});
 
         ImGui::SeparatorText("CPU frame");
-        ImGui::Text("events %.2f ms", static_cast<double>(sample.events_ms));
-        ImGui::Text("update %.2f ms", static_cast<double>(sample.update_ms));
-        ImGui::Text("build  %.2f ms", static_cast<double>(sample.build_ms));
-        ImGui::Text("render %.2f ms (includes the present wait)",
-                    static_cast<double>(sample.render_ms));
+        ImGui::Text("events       %.2f ms",
+                    static_cast<double>(sample.events_ms));
+        ImGui::Text("update       %.2f ms",
+                    static_cast<double>(sample.update_ms));
+        ImGui::Text("build        %.2f ms",
+                    static_cast<double>(sample.build_ms));
+        ImGui::Text("ui           %.2f ms", static_cast<double>(sample.ui_ms));
+        ImGui::Text("record       %.2f ms",
+                    static_cast<double>(sample.record_ms));
+        ImGui::Text("submit       %.2f ms",
+                    static_cast<double>(sample.submit_ms));
+        ImGui::TextDisabled("present wait %.2f ms (idle)",
+                            static_cast<double>(sample.wait_ms));
+
+        const float busy_ms = sample.frame_ms - sample.wait_ms;
+        ImGui::Text("busy         %.2f ms", static_cast<double>(busy_ms));
 
         ImGui::SeparatorText("Scene");
         const SceneCounts& counts = stats.scene_counts();
@@ -182,8 +210,15 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         ImGui::Text("frames      %llu",
                     static_cast<unsigned long long>(stats.frame_count()));
 
-        ImGui::SeparatorText("Profiler");
-        ImGui::Text("Tracy: %s", profiler_status());
+        ImGui::SeparatorText("Build");
+        ImGui::Text("config      %s", VOXEL_BUILD_TYPE_NAME);
+        ImGui::Text("sanitizers  %s", sanitizers_enabled() ? "on" : "off");
+        ImGui::Text("validation  %s", validation_enabled() ? "on" : "off");
+        ImGui::Text("Tracy       %s", profiler_status());
+        if (sanitizers_enabled() || validation_enabled()) {
+            ImGui::TextColored(warning_color,
+                               "not a performance build: use make profile");
+        }
 
         ImGui::Separator();
         ImGui::TextUnformatted("F3 toggles this overlay");

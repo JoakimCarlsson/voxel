@@ -27,6 +27,7 @@ void test_frame_stats() {
     VOXEL_CHECK(stats.frame_count() == 2);
     VOXEL_CHECK(stats.history_offset() == 0);
     VOXEL_CHECK(approx(stats.latest().frame_ms, 30.0F));
+    VOXEL_CHECK(approx(stats.latest().wait_ms, 0.0F));
     VOXEL_CHECK(approx(stats.average_frame_ms(), 20.0F));
     VOXEL_CHECK(approx(stats.min_frame_ms(), 10.0F));
     VOXEL_CHECK(approx(stats.max_frame_ms(), 30.0F));

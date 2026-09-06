@@ -11,7 +11,10 @@ struct FrameSample {
     float events_ms{};
     float update_ms{};
     float build_ms{};
-    float render_ms{};
+    float ui_ms{};
+    float wait_ms{};
+    float record_ms{};
+    float submit_ms{};
 };
 
 struct SceneCounts {

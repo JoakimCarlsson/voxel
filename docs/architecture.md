@@ -15,7 +15,10 @@ What the engine does:
   and draws one built-in overlay: the frame statistics panel, toggled with F3.
 - Times each phase of the frame into `FrameStats`, which the overlay reads and
   which stays usable without a window or graphics device.
-- Compiles out, or emits, Tracy CPU and GPU instrumentation.
+- Compiles out, or emits, Tracy CPU and GPU instrumentation. The GPU context
+  is created by `RendererVulkan` and reaches the passes through
+  `OffscreenContext::gpu_profiler` and `RecordContext::gpu_profiler`, so each
+  pass emits its own GPU zone.
 - Survives resize, minimize, restore and focus transitions, and tears every
   resource down in order without leaks or validation errors.
 
@@ -121,6 +124,14 @@ When an offscreen recorder is present the swapchain pass loads depth instead of
 clearing it. Every pipeline recorded into the swapchain pass must declare the
 swapchain colour format and the depth format. These are internal interop
 boundaries and must not reach the public API.
+
+Both contexts also carry `gpu_profiler`, the Tracy Vulkan context owned by
+`RendererVulkan`. It is null in builds without `VOXEL_ENABLE_PROFILER` and the
+zone macros compile away with it, so a recorder never checks it.
+
+`RendererVulkan::draw` returns `DrawTimings`, splitting the CPU cost of a frame
+into the fence and acquire wait, command recording, and submit and present. The
+wait is idle time under vsync and is reported separately for that reason.
 
 ## Lifetime and error rules
 

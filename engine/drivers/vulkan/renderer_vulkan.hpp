@@ -34,6 +34,7 @@ struct RecordContext {
     vk::Extent2D extent;
     vk::Format color_format;
     vk::Format depth_format;
+    tracy::VkCtx* gpu_profiler;
 };
 
 struct OffscreenContext {
@@ -41,6 +42,13 @@ struct OffscreenContext {
     vk::Extent2D extent;
     vk::ImageView depth_view;
     vk::Format depth_format;
+    tracy::VkCtx* gpu_profiler;
+};
+
+struct DrawTimings {
+    float wait_ms{};
+    float record_ms{};
+    float submit_ms{};
 };
 
 using OffscreenRecorder = std::function<void(const OffscreenContext&)>;
@@ -65,8 +73,9 @@ class RendererVulkan final {
 
     void request_resize() noexcept;
     [[nodiscard]] RendererVulkanInterop interop() const noexcept;
-    void draw(int pixel_width, int pixel_height,
-              std::array<float, 4> clear_color, const FramePasses& passes);
+    DrawTimings draw(int pixel_width, int pixel_height,
+                     std::array<float, 4> clear_color,
+                     const FramePasses& passes);
 
   private:
     void initialize(SDL_Window* window);

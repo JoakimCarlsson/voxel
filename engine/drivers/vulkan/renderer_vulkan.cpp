@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -477,30 +478,48 @@ void RendererVulkan::recreate_swapchain(int pixel_width, int pixel_height) {
     create_swapchain(pixel_width, pixel_height);
 }
 
-void RendererVulkan::draw(int pixel_width, int pixel_height,
-                          std::array<float, 4> clear_color,
-                          const FramePasses& passes) {
+DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
+                                 std::array<float, 4> clear_color,
+                                 const FramePasses& passes) {
     VOXEL_PROFILE_FUNCTION;
+    using Clock = std::chrono::steady_clock;
+    const auto elapsed_ms = [](Clock::time_point from,
+                               Clock::time_point to) noexcept {
+        return std::chrono::duration<float, std::milli>(to - from).count();
+    };
+
+    DrawTimings timings{};
+    const Clock::time_point draw_begin = Clock::now();
     if (!swapchain_ || resize_requested_) {
         recreate_swapchain(pixel_width, pixel_height);
     }
     if (!swapchain_) {
-        return;
+        return timings;
     }
 
     const VkFence raw_fence = static_cast<VkFence>(frame_fence_);
-    require(vkWaitForFences(static_cast<VkDevice>(device_), 1, &raw_fence,
-                            VK_TRUE, UINT64_MAX),
-            "Could not wait for the Vulkan frame fence");
+    {
+        VOXEL_PROFILE_ZONE("present wait");
+        require(vkWaitForFences(static_cast<VkDevice>(device_), 1, &raw_fence,
+                                VK_TRUE, UINT64_MAX),
+                "Could not wait for the Vulkan frame fence");
+    }
 
     std::uint32_t image_index{};
-    const VkResult acquire = vkAcquireNextImageKHR(
-        static_cast<VkDevice>(device_), static_cast<VkSwapchainKHR>(swapchain_),
-        UINT64_MAX, static_cast<VkSemaphore>(image_available_), VK_NULL_HANDLE,
-        &image_index);
+    VkResult acquire{};
+    {
+        VOXEL_PROFILE_ZONE("acquire");
+        acquire = vkAcquireNextImageKHR(
+            static_cast<VkDevice>(device_),
+            static_cast<VkSwapchainKHR>(swapchain_), UINT64_MAX,
+            static_cast<VkSemaphore>(image_available_), VK_NULL_HANDLE,
+            &image_index);
+    }
+    const Clock::time_point wait_end = Clock::now();
+    timings.wait_ms = elapsed_ms(draw_begin, wait_end);
     if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
         resize_requested_ = true;
-        return;
+        return timings;
     }
     if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
         require(acquire, "Could not acquire a Vulkan swapchain image");
@@ -520,6 +539,7 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
     command_buffer_.begin(begin_info);
 
     {
+        VOXEL_PROFILE_ZONE("record");
         VOXEL_PROFILE_GPU_ZONE(gpu_profiler_,
                                static_cast<VkCommandBuffer>(command_buffer_),
                                "frame");
@@ -561,8 +581,9 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
 
         const bool has_offscreen = static_cast<bool>(passes.record_offscreen);
         if (has_offscreen) {
-            passes.record_offscreen(OffscreenContext{
-                command_buffer_, swapchain_extent_, depth_view_, depth_format});
+            passes.record_offscreen(
+                OffscreenContext{command_buffer_, swapchain_extent_,
+                                 depth_view_, depth_format, gpu_profiler_});
             const vk::ImageMemoryBarrier depth_reuse{
                 vk::AccessFlagBits::eDepthStencilAttachmentWrite,
                 vk::AccessFlagBits::eDepthStencilAttachmentRead |
@@ -613,9 +634,9 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
 
         command_buffer_.beginRendering(rendering_info);
         if (passes.record_scene) {
-            passes.record_scene(RecordContext{command_buffer_,
-                                              swapchain_extent_,
-                                              swapchain_format_, depth_format});
+            passes.record_scene(
+                RecordContext{command_buffer_, swapchain_extent_,
+                              swapchain_format_, depth_format, gpu_profiler_});
         }
         if (passes.record_overlay) {
             passes.record_overlay(command_buffer_);
@@ -640,45 +661,54 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
                               static_cast<VkCommandBuffer>(command_buffer_));
     command_buffer_.end();
     image_initialized_[image_index] = true;
+    const Clock::time_point record_end = Clock::now();
+    timings.record_ms = elapsed_ms(wait_end, record_end);
 
-    const VkPipelineStageFlags wait_stage =
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    const VkSemaphore wait_semaphore =
-        static_cast<VkSemaphore>(image_available_);
-    const VkSemaphore signal_semaphore =
-        static_cast<VkSemaphore>(render_finished_[image_index]);
-    const VkCommandBuffer raw_command =
-        static_cast<VkCommandBuffer>(command_buffer_);
-    const VkSubmitInfo submit_info{VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                                   nullptr,
-                                   1,
-                                   &wait_semaphore,
-                                   &wait_stage,
-                                   1,
-                                   &raw_command,
-                                   1,
-                                   &signal_semaphore};
-    require(vkQueueSubmit(static_cast<VkQueue>(graphics_queue_), 1,
-                          &submit_info, static_cast<VkFence>(frame_fence_)),
-            "Could not submit the Vulkan frame");
+    {
+        VOXEL_PROFILE_ZONE("submit");
+        const VkPipelineStageFlags wait_stage =
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        const VkSemaphore wait_semaphore =
+            static_cast<VkSemaphore>(image_available_);
+        const VkSemaphore signal_semaphore =
+            static_cast<VkSemaphore>(render_finished_[image_index]);
+        const VkCommandBuffer raw_command =
+            static_cast<VkCommandBuffer>(command_buffer_);
+        const VkSubmitInfo submit_info{VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                                       nullptr,
+                                       1,
+                                       &wait_semaphore,
+                                       &wait_stage,
+                                       1,
+                                       &raw_command,
+                                       1,
+                                       &signal_semaphore};
+        require(vkQueueSubmit(static_cast<VkQueue>(graphics_queue_), 1,
+                              &submit_info, static_cast<VkFence>(frame_fence_)),
+                "Could not submit the Vulkan frame");
 
-    const VkSwapchainKHR raw_swapchain =
-        static_cast<VkSwapchainKHR>(swapchain_);
-    const VkPresentInfoKHR present_info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-                                        nullptr,
-                                        1,
-                                        &signal_semaphore,
-                                        1,
-                                        &raw_swapchain,
-                                        &image_index,
-                                        nullptr};
-    const VkResult present =
-        vkQueuePresentKHR(static_cast<VkQueue>(graphics_queue_), &present_info);
-    if (present == VK_ERROR_OUT_OF_DATE_KHR || present == VK_SUBOPTIMAL_KHR) {
-        resize_requested_ = true;
-    } else {
-        require(present, "Could not present the Vulkan frame");
+        const VkSwapchainKHR raw_swapchain =
+            static_cast<VkSwapchainKHR>(swapchain_);
+        const VkPresentInfoKHR present_info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+                                            nullptr,
+                                            1,
+                                            &signal_semaphore,
+                                            1,
+                                            &raw_swapchain,
+                                            &image_index,
+                                            nullptr};
+        const VkResult present = vkQueuePresentKHR(
+            static_cast<VkQueue>(graphics_queue_), &present_info);
+        if (present == VK_ERROR_OUT_OF_DATE_KHR ||
+            present == VK_SUBOPTIMAL_KHR) {
+            resize_requested_ = true;
+        } else {
+            require(present, "Could not present the Vulkan frame");
+        }
     }
+
+    timings.submit_ms = elapsed_ms(record_end, Clock::now());
+    return timings;
 }
 
 void RendererVulkan::cleanup() noexcept {
