@@ -1,0 +1,67 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "frame.glsl"
+#include "lighting.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, rgba16f) uniform readonly image2D filter_in;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D filter_out;
+layout(set = 1, binding = 2, rgba32f) uniform readonly image2D gbuffer_position;
+layout(set = 1, binding = 3, rgba8) uniform readonly image2D gbuffer_albedo;
+
+layout(push_constant) uniform Step {
+    int step;
+} pc;
+
+const float kernel[5] = float[5](1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+
+void main() {
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(px), frame.extent))) {
+        return;
+    }
+    const vec4 centre = imageLoad(filter_in, px);
+    const vec4 position = imageLoad(gbuffer_position, px);
+    if (position.w <= 0.0) {
+        imageStore(filter_out, px, centre);
+        return;
+    }
+    const uint face = decode_face(imageLoad(gbuffer_albedo, px).a);
+    const float centre_luminance = luminance(centre.rgb);
+    const float position_scale = 1.0 / (2.0 * frame.voxel_size * float(pc.step));
+
+    vec4 sum = vec4(0.0);
+    float weight_sum = 0.0;
+    for (int axis = 0; axis < 2; ++axis) {
+        for (int k = 0; k < 5; ++k) {
+            if (axis == 1 && k == 2) {
+                continue;
+            }
+            ivec2 offset = ivec2(0);
+            offset[axis] = (k - 2) * pc.step;
+            const ivec2 tap = px + offset;
+            if (any(lessThan(tap, ivec2(0))) ||
+                any(greaterThanEqual(uvec2(tap), frame.extent))) {
+                continue;
+            }
+            const vec4 tap_position = imageLoad(gbuffer_position, tap);
+            if (tap_position.w <= 0.0) {
+                continue;
+            }
+            if (decode_face(imageLoad(gbuffer_albedo, tap).a) != face) {
+                continue;
+            }
+            const vec4 value = imageLoad(filter_in, tap);
+            const float plane_weight =
+                exp(-length(tap_position.xyz - position.xyz) * position_scale);
+            const float luminance_weight =
+                exp(-abs(luminance(value.rgb) - centre_luminance) / 0.4);
+            const float weight = kernel[k] * plane_weight * luminance_weight;
+            sum += value * weight;
+            weight_sum += weight;
+        }
+    }
+    imageStore(filter_out, px, weight_sum > 0.0 ? sum / weight_sum : centre);
+}

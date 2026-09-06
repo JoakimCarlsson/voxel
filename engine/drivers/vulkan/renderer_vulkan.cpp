@@ -209,6 +209,7 @@ void RendererVulkan::initialize(SDL_Window* window) {
     vk::PhysicalDeviceVulkan13Features features13{};
     features13.dynamicRendering = vk::True;
     features13.synchronization2 = vk::True;
+    features13.shaderDemoteToHelperInvocation = vk::True;
     const vk::DeviceCreateInfo device_info{
         {},
         1,
@@ -258,10 +259,11 @@ void RendererVulkan::initialize(SDL_Window* window) {
 }
 
 RendererVulkanInterop RendererVulkan::interop() const noexcept {
-    return RendererVulkanInterop{instance_,        physical_device_,
-                                 device_,          graphics_queue_family_,
-                                 graphics_queue_,  swapchain_format_,
-                                 min_image_count_, image_count_};
+    return RendererVulkanInterop{instance_,       physical_device_,
+                                 device_,         graphics_queue_family_,
+                                 graphics_queue_, swapchain_format_,
+                                 depth_format,    min_image_count_,
+                                 image_count_,    allocator_};
 }
 
 void RendererVulkan::request_resize() noexcept {
@@ -347,10 +349,52 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
     for (std::size_t index = 0; index < swapchain_images_.size(); ++index) {
         render_finished_.push_back(device_.createSemaphore({}));
     }
+    create_depth_attachment(extent);
     resize_requested_ = false;
 }
 
+void RendererVulkan::create_depth_attachment(vk::Extent2D extent) {
+    const VkImageCreateInfo image_info =
+        vk::ImageCreateInfo{{},
+                            vk::ImageType::e2D,
+                            depth_format,
+                            vk::Extent3D{extent.width, extent.height, 1},
+                            1,
+                            1,
+                            vk::SampleCountFlagBits::e1,
+                            vk::ImageTiling::eOptimal,
+                            vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                            vk::SharingMode::eExclusive,
+                            0,
+                            nullptr,
+                            vk::ImageLayout::eUndefined};
+
+    VmaAllocationCreateInfo allocation_info{};
+    allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
+    require(vmaCreateImage(allocator_, &image_info, &allocation_info,
+                           &depth_image_, &depth_allocation_, nullptr),
+            "Could not create the Vulkan depth attachment");
+
+    depth_view_ = device_.createImageView(vk::ImageViewCreateInfo{
+        {},
+        vk::Image{depth_image_},
+        vk::ImageViewType::e2D,
+        depth_format,
+        {},
+        vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0,
+                                  1}});
+}
+
 void RendererVulkan::destroy_swapchain() noexcept {
+    if (device_ && depth_view_) {
+        device_.destroyImageView(depth_view_);
+    }
+    depth_view_ = nullptr;
+    if (allocator_ != nullptr && depth_image_ != nullptr) {
+        vmaDestroyImage(allocator_, depth_image_, depth_allocation_);
+    }
+    depth_image_ = nullptr;
+    depth_allocation_ = nullptr;
     if (device_) {
         for (const auto view : swapchain_views_) {
             device_.destroyImageView(view);
@@ -378,7 +422,8 @@ void RendererVulkan::recreate_swapchain(int pixel_width, int pixel_height) {
 }
 
 void RendererVulkan::draw(int pixel_width, int pixel_height,
-                          const OverlayRecorder& record_overlay) {
+                          std::array<float, 4> clear_color,
+                          const FramePasses& passes) {
     VOXEL_PROFILE_FUNCTION;
     if (!swapchain_ || resize_requested_) {
         recreate_swapchain(pixel_width, pixel_height);
@@ -440,8 +485,46 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
             vk::PipelineStageFlagBits::eColorAttachmentOutput, {}, {}, {},
             to_attachment);
 
-        constexpr vk::ClearValue clear_value{
-            vk::ClearColorValue{std::array{0.018F, 0.024F, 0.035F, 1.0F}}};
+        constexpr vk::ImageSubresourceRange depth_range{
+            vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1};
+        const vk::ImageMemoryBarrier to_depth{
+            {},
+            vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+            vk::ImageLayout::eUndefined,
+            vk::ImageLayout::eDepthAttachmentOptimal,
+            VK_QUEUE_FAMILY_IGNORED,
+            VK_QUEUE_FAMILY_IGNORED,
+            vk::Image{depth_image_},
+            depth_range};
+        command_buffer_.pipelineBarrier(
+            vk::PipelineStageFlagBits::eTopOfPipe,
+            vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                vk::PipelineStageFlagBits::eLateFragmentTests,
+            {}, {}, {}, to_depth);
+
+        const bool has_offscreen = static_cast<bool>(passes.record_offscreen);
+        if (has_offscreen) {
+            passes.record_offscreen(OffscreenContext{
+                command_buffer_, swapchain_extent_, depth_view_, depth_format});
+            const vk::ImageMemoryBarrier depth_reuse{
+                vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+                vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                    vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+                vk::ImageLayout::eDepthAttachmentOptimal,
+                vk::ImageLayout::eDepthAttachmentOptimal,
+                VK_QUEUE_FAMILY_IGNORED,
+                VK_QUEUE_FAMILY_IGNORED,
+                vk::Image{depth_image_},
+                depth_range};
+            command_buffer_.pipelineBarrier(
+                vk::PipelineStageFlagBits::eLateFragmentTests,
+                vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                    vk::PipelineStageFlagBits::eLateFragmentTests,
+                {}, {}, {}, depth_reuse);
+        }
+
+        const vk::ClearValue clear_value{vk::ClearColorValue{clear_color}};
         const vk::RenderingAttachmentInfo color_attachment{
             swapchain_views_[image_index],
             vk::ImageLayout::eColorAttachmentOptimal,
@@ -451,14 +534,35 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
             vk::AttachmentLoadOp::eClear,
             vk::AttachmentStoreOp::eStore,
             clear_value};
+        constexpr vk::ClearValue depth_clear{
+            vk::ClearDepthStencilValue{0.0F, 0}};
+        const vk::RenderingAttachmentInfo depth_attachment{
+            depth_view_,
+            vk::ImageLayout::eDepthAttachmentOptimal,
+            vk::ResolveModeFlagBits::eNone,
+            {},
+            vk::ImageLayout::eUndefined,
+            has_offscreen ? vk::AttachmentLoadOp::eLoad
+                          : vk::AttachmentLoadOp::eClear,
+            vk::AttachmentStoreOp::eDontCare,
+            depth_clear};
         const vk::RenderingInfo rendering_info{
-            {}, vk::Rect2D{{0, 0}, swapchain_extent_},
-            1,  0,
-            1,  &color_attachment};
+            {},
+            vk::Rect2D{{0, 0}, swapchain_extent_},
+            1,
+            0,
+            1,
+            &color_attachment,
+            &depth_attachment};
 
         command_buffer_.beginRendering(rendering_info);
-        if (record_overlay) {
-            record_overlay(command_buffer_);
+        if (passes.record_scene) {
+            passes.record_scene(RecordContext{command_buffer_,
+                                              swapchain_extent_,
+                                              swapchain_format_, depth_format});
+        }
+        if (passes.record_overlay) {
+            passes.record_overlay(command_buffer_);
         }
         command_buffer_.endRendering();
 

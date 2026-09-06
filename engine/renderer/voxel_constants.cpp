@@ -1,0 +1,95 @@
+#include "renderer/voxel_constants.hpp"
+
+#include "renderer/lighting_math.hpp"
+
+#include <numbers>
+
+namespace voxel {
+
+namespace {
+
+[[nodiscard]] constexpr Vec3 to_vec3(Color color) noexcept {
+    return Vec3{color.r, color.g, color.b};
+}
+
+} // namespace
+
+Vec3 sky_ambient(const RenderEnvironment& environment) noexcept {
+    const Vec3 sum = to_vec3(environment.sky_top) +
+                     to_vec3(environment.sky_horizon) * 2.0F +
+                     to_vec3(environment.sky_ground);
+    return sum * (0.25F * environment.sky_energy);
+}
+
+FrameUniforms make_frame_uniforms(const RenderFrame& frame,
+                                  const FrameHistory& history,
+                                  std::uint32_t grid_count) noexcept {
+    FrameUniforms uniforms{};
+    uniforms.view_projection = identity();
+    uniforms.prev_view_projection = history.view_projection;
+    if (frame.camera) {
+        const RenderCamera& camera = *frame.camera;
+        uniforms.view_projection = camera.view_projection;
+        uniforms.camera_position = camera.position;
+        uniforms.z_near = camera.z_near;
+        uniforms.camera_right = camera.right;
+        uniforms.near_half_width = camera.near_half_extents.x;
+        uniforms.camera_up = camera.up;
+        uniforms.near_half_height = camera.near_half_extents.y;
+        uniforms.camera_forward = camera.forward;
+        uniforms.orthographic = camera.orthographic ? 1U : 0U;
+    }
+    uniforms.prev_camera_position = history.camera_position;
+    uniforms.frame_index = history.frame_index;
+
+    const RenderEnvironment& environment = frame.environment;
+    const Vec3 ambient_base = environment.ambient_source == AmbientSource::Sky
+                                  ? sky_ambient(environment)
+                                  : to_vec3(environment.ambient);
+    uniforms.ambient = ambient_base * environment.ambient_energy;
+    uniforms.light_count = static_cast<std::uint32_t>(frame.lights.size());
+    uniforms.sky_top = to_vec3(environment.sky_top);
+    uniforms.sky_energy = environment.sky_energy;
+    uniforms.sky_horizon = to_vec3(environment.sky_horizon);
+    uniforms.exposure = environment.exposure;
+    uniforms.sky_ground = to_vec3(environment.sky_ground);
+    uniforms.tonemapper = static_cast<std::uint32_t>(environment.tonemapper);
+    uniforms.extent = {frame.extent.width, frame.extent.height};
+    uniforms.grid_count = grid_count;
+    uniforms.history_limit = history.history_limit;
+    uniforms.voxel_size = VoxelGrid::voxel_size_meters;
+    uniforms.ao_distance = environment.ao_distance;
+    uniforms.ao_rays = environment.ao_enabled ? ambient_occlusion_rays : 0U;
+    uniforms.background_mode =
+        static_cast<std::uint32_t>(environment.background_mode);
+    uniforms.background_color = to_vec3(environment.background);
+    uniforms.ao_intensity = environment.ao_intensity;
+    return uniforms;
+}
+
+GpuLight make_gpu_light(const RenderLight& light) noexcept {
+    GpuLight gpu{};
+    gpu.position = light.position;
+    gpu.kind = static_cast<std::uint32_t>(light.kind);
+    gpu.direction = light.direction;
+    gpu.range = light.range;
+    gpu.radiance =
+        to_vec3(light.color) * (light.energy * std::numbers::pi_v<float>);
+    gpu.inv_range_sq =
+        light.range > 0.0F ? 1.0F / (light.range * light.range) : 0.0F;
+    gpu.spot_scale = 0.0F;
+    gpu.spot_offset = 1.0F;
+    if (light.kind == LightKind::Spot) {
+        const SpotCone cone =
+            make_spot_cone(light.spot_angle_degrees, light.spot_angle_blend);
+        gpu.spot_scale = cone.scale;
+        gpu.spot_offset = cone.offset;
+    }
+    gpu.source_radius = light.source_radius;
+    gpu.flags = (light.shadow ? light_flag_shadow : 0U) |
+                (light.lights_scene ? light_flag_lights_scene : 0U) |
+                (light.in_sky ? light_flag_in_sky : 0U);
+    return gpu;
+}
+
+} // namespace voxel

@@ -1,0 +1,81 @@
+# Engine entry point
+
+```cpp
+#include <voxel/engine.hpp>
+```
+
+`voxel/engine.hpp` is the only header a game must include. It pulls in
+`voxel/app.hpp`, which in turn exposes the whole scene API.
+
+## `voxel::run`
+
+```cpp
+[[nodiscard]] int run(App& app);
+```
+
+Opens the window, creates the Vulkan device and renderer, constructs a
+`Scene`, calls `app.start(scene)` once, then drives the frame loop until the
+window closes. Returns the process exit code: 0 on a clean exit, 1 after a
+fatal error, which is logged through SDL before returning.
+
+The engine owns the `Scene`. It is destroyed with the renderer after the loop
+ends, so a game must not keep references to scene objects past the end of
+`run`.
+
+## `App`
+
+The interface a game implements. `run` calls into it; it never calls back into
+`run`.
+
+| Member | Meaning |
+| --- | --- |
+| `virtual void start(Scene& scene) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
+| `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, before the frame is drawn. Move the camera and lights here. |
+| `virtual ~App()` | Defaulted. |
+
+`App` is not copyable. Neither method is called while the window is minimized
+or its surface is zero-sized, so `update` never runs for a frame that is not
+drawn.
+
+A scene with no current camera renders the background only. Lights, grids and
+environment settings applied in `update` take effect the same frame.
+
+## `FrameInfo`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `elapsed_seconds` | `double` | Wall-clock seconds since the first frame. |
+| `delta_seconds` | `float` | Seconds since the previous `update`, clamped to 0.25 to survive long stalls. |
+| `frame_index` | `std::uint64_t` | Counts rendered frames from 0. |
+
+## Example
+
+```cpp
+class DemoApp final : public voxel::App {
+  public:
+    void start(voxel::Scene& scene) override {
+        camera_ = scene.create_camera();
+        scene.camera(camera_).set_perspective(
+            60.0F, voxel::ClipRange{0.05F, 100.0F});
+        scene.set_current_camera(camera_);
+    }
+
+    void update(voxel::Scene& scene, const voxel::FrameInfo& frame) override {
+        const float t = static_cast<float>(frame.elapsed_seconds);
+        scene.camera(camera_).look_at_from(
+            voxel::Vec3{std::cos(t) * 3.0F, 2.0F, std::sin(t) * 3.0F},
+            voxel::Vec3{0.8F, 0.3F, 0.8F});
+    }
+
+  private:
+    voxel::CameraHandle camera_{};
+};
+
+int main() {
+    DemoApp app;
+    return voxel::run(app);
+}
+```
+
+See also: [Scene](scene/scene.md), [Camera](scene/camera.md),
+[Getting started](../getting-started.md).

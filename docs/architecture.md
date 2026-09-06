@@ -1,0 +1,154 @@
+# Architecture
+
+## Scope today
+
+What the engine does:
+
+- Initializes SDL video and creates a resizable, high-density Vulkan window.
+- Initializes Vulkan 1.3, selects a presentation-capable device and creates VMA.
+- Maintains a swapchain with a `D32Sfloat` depth attachment.
+- Owns a `Scene` the game fills through `App::start` and drives through
+  `App::update`: cameras, voxel grids, and directional, point and spot lights
+  behind generational handles, plus one `Environment`.
+- Renders through six passes, described in [Rendering](rendering.md).
+- Hosts a Dear ImGui context whose draw data is recorded after the composite.
+- Compiles out, or emits, Tracy CPU and GPU instrumentation.
+- Survives resize, minimize, restore and focus transitions, and tears every
+  resource down in order without leaks or validation errors.
+
+What it deliberately does not do yet: input handling, a gameplay framework,
+physics, emissive materials, and day/night logic. A day/night cycle is game
+code that rotates a `DirectionalLight` and animates the `Environment`. The
+engine draws no interface of its own; `UiImgui` owns only the context and its
+backends. Do not introduce any of these as a side effect of unrelated work.
+
+## Repository structure
+
+```text
+engine/
+  include/voxel/          Public engine headers available to games
+  core/                   Engine startup, frame loop, math, projection, slot map
+  scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
+  voxel/                  VoxelGrid storage
+  renderer/               RenderFrame types, GPU layouts, render targets, passes
+  shaders/                GLSL sources and includes compiled to SPIR-V by glslc
+  platform/sdl/           Window creation and native event handling through SDL3
+  drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
+  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
+  tests/                  Headless engine tests (voxel_engine_tests, CTest)
+  CMakeLists.txt          Standalone project for the voxel_engine library
+
+game/
+  src/                    The game executable and, later, game-specific code
+  CMakeLists.txt          The executable that links voxel::engine
+```
+
+Keep the engine's project declaration, C++23 requirement, options, dependency
+setup, warnings, sanitizers and static-analysis integration inside
+`engine/CMakeLists.txt`. The root CMake project is only a workspace that
+composes the engine and the game.
+
+## Dependency direction
+
+```text
+game -> public engine API -> engine implementation -> platform/rendering drivers
+```
+
+Dependencies never point the other way. Public headers belong under
+`engine/include/voxel`; internal headers stay beside their subsystem. SDL and
+Vulkan types must not appear in the public API unless a future feature
+genuinely requires a native interop boundary.
+
+## Layers
+
+A higher layer may use a lower layer; a lower layer must not know about a
+higher one.
+
+```text
+game
+scene / gameplay-facing engine API
+simulation              ui
+physics                 rendering
+voxel / geometry        renderer resources and passes
+platform                graphics driver
+core
+```
+
+- **core** owns generally useful primitives, diagnostics, time, identifiers and
+  allocation policies. It must not know about gameplay or graphics APIs. Today
+  that is the math and projection types, the generational `SlotMap` behind
+  every handle, the frame loop and the profiling macros.
+- **platform** owns windows, events, input devices and clocks. SDL-specific
+  details stay private to its backend.
+- **voxel** owns spatial representation and queries. It stays usable without a
+  window or a graphics device, which is what lets the tests run headless.
+- **scene** owns `Camera`, the light types, `Environment`, `Scene` and
+  `build_render_frame`, which snapshots the scene into the driver-neutral
+  `RenderFrame` declared in `renderer/`. `scene` may include
+  `renderer/render_frame.hpp`; `renderer` never includes `scene`.
+- **renderer** converts a `RenderFrame` into driver work. It reads `VoxelGrid`
+  directly, a deliberate sideways dependency on `voxel`, to pack every grid
+  into one grid table, one voxel buffer and one palette buffer so shadow and
+  occlusion rays cross grid boundaries. Scene objects never reach
+  `drivers/vulkan`.
+- **drivers/vulkan** owns Vulkan objects and API-specific synchronization.
+- **ui** owns the debug and menu interface. It may use `platform` and
+  `drivers/vulkan`; neither may depend on it.
+
+Adding a dependency upward, or directly between unrelated subsystems, is an
+architectural change. Prefer a narrow data interface at the correct layer.
+
+Two layers are planned but do not exist yet. A physics layer would operate on
+engine data and expose stable handles, queries and simulation results rather
+than internal pointers. A simulation layer would coordinate fixed steps,
+physics, destruction and entity state, leaving the game to decide what those
+results mean as gameplay.
+
+## The driver interop boundary
+
+`drivers/vulkan` exposes `RendererVulkanInterop` and a `FramePasses` triple:
+
+| Recorder | When it runs | Responsibilities |
+| --- | --- | --- |
+| `OffscreenRecorder` | Before `beginRendering` | May open its own dynamic-rendering scopes. Clears and stores the shared depth attachment. Owns every barrier on its own images. |
+| `SceneRecorder` | Inside the swapchain pass | Draws into the swapchain colour attachment. |
+| `OverlayRecorder` | After the scene recorder, same pass | Dear ImGui draw data. |
+
+When an offscreen recorder is present the swapchain pass loads depth instead of
+clearing it. Every pipeline recorded into the swapchain pass must declare the
+swapchain colour format and the depth format. These are internal interop
+boundaries and must not reach the public API.
+
+## Lifetime and error rules
+
+- Resource ownership is explicit and deterministic. Prefer RAII and make
+  partial initialization safe.
+- Destroy Vulkan resources in dependency order: finish device work, then
+  swapchain resources, synchronization, command resources, VMA, device,
+  surface, debug messenger and instance. Destroy the SDL window after the
+  renderer.
+- Swapchain size comes from drawable pixel dimensions, not logical window size.
+- Never create or recreate a swapchain for a zero-sized surface. Suspend work
+  while minimized and retry after the surface becomes valid.
+- Treat `VK_ERROR_OUT_OF_DATE_KHR` and `VK_SUBOPTIMAL_KHR` as swapchain
+  lifecycle events, not fatal errors.
+- Presentation-complete semaphores are owned per swapchain image. Do not reuse
+  a semaphore merely because graphics submission finished; presentation may
+  still be waiting on it.
+- Initialization failures must clean up everything already created, log a
+  useful message and return a nonzero process exit code.
+- Debug runs keep AddressSanitizer and Vulkan validation enabled when the
+  toolchain supports them.
+- Profiling macros compile to nothing when their backend is disabled. Include
+  `core/profiling.hpp` from sources, not from headers.
+- Destroy the GPU profiling context after the swapchain and before the device.
+
+## The single-frame-in-flight invariant
+
+`FrameResourcesVulkan::upload` writes host-visible buffers and rebuilds
+descriptors while recording a command buffer. That is safe only because the
+renderer keeps one frame in flight and has already waited on the frame fence.
+Any move to multiple frames in flight must revisit every host write in the
+renderer.
+
+See [Rendering](rendering.md) for what those passes actually do.

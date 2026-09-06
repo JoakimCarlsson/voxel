@@ -1,8 +1,12 @@
 # Voxel
 
-The first foundation of a C++23 voxel game engine: an SDL3 window backed by a
-Vulkan swapchain. The engine and the game are separate CMake targets and the
-engine owns platform and renderer lifetime.
+A C++23 voxel game engine: an SDL3 window backed by a Vulkan swapchain that
+raymarches 10 cm voxels from a game-controlled camera, with traced soft
+shadows, ambient occlusion and a temporal denoiser. The engine and the game
+are separate CMake targets; the engine owns platform and renderer lifetime and
+a `Scene` of cameras, voxel grids, directional, point and spot lights, and an
+environment (sky, ambient, exposure, tonemapping) that the game fills in
+through `voxel::App`.
 
 ## Requirements
 
@@ -11,7 +15,7 @@ engine owns platform and renderer lifetime.
 - A C++23 compiler
 - clang-format and clang-tidy
 - GNU Make
-- The Vulkan SDK and a Vulkan 1.3-capable driver
+- The Vulkan SDK (including `glslc`) and a Vulkan 1.3-capable driver
 
 ## Run
 
@@ -34,8 +38,18 @@ cmake --build build/profile --target voxel_game
 ```
 
 The first configure downloads pinned SDL3, Vulkan-Hpp, VMA, and Dear ImGui
-sources, plus Tracy when profiling is enabled. The window intentionally contains
-no game content yet.
+sources, plus Tracy when profiling is enabled. GLSL shaders under
+`engine/shaders` are compiled to SPIR-V by `glslc` during the build and embedded
+into the engine.
+
+## Tests
+
+```sh
+make build
+ctest --test-dir build/debug --output-on-failure
+```
+
+The tests are headless and need no window or graphics device.
 
 ## Build the engine independently
 
@@ -46,3 +60,30 @@ workspace:
 cmake -S engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/engine --target voxel_engine
 ```
+
+## Documentation
+
+Guides:
+
+| Page | Contents |
+| --- | --- |
+| [Getting started](docs/getting-started.md) | Requirements, build options, a minimal game |
+| [Architecture](docs/architecture.md) | Engine layers, dependency direction, lifetime and error rules |
+| [Rendering](docs/rendering.md) | The six render passes, G-buffer, denoiser, GPU layouts, shaders |
+| [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
+
+API reference:
+
+| Page | Types |
+| --- | --- |
+| [Engine](docs/api/engine.md) | `run`, `App`, `FrameInfo` |
+| [Scene](docs/api/scene/scene.md) | `Scene` |
+| [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
+| [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
+| [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `AmbientSource`, `Tonemapper` |
+| [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `Material`, `GridDims`, `VoxelCoord`, `VoxelBox` |
+| [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Color`, `Mat4`, `Basis`, `Transform`, `ClipRange` |
+| [Projection](docs/api/core/projection.md) | `Projection` |
+| [Handle](docs/api/core/handle.md) | `Handle`, and the five handle aliases |
+
+`AGENTS.md` holds the rules for changing this repository.

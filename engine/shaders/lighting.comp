@@ -1,0 +1,92 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "frame.glsl"
+#include "trace.glsl"
+#include "noise.glsl"
+#include "lighting.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, rgba32f) uniform readonly image2D gbuffer_position;
+layout(set = 1, binding = 1, rgba8) uniform readonly image2D gbuffer_albedo;
+layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D irradiance_out;
+
+void main() {
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(uvec2(px), frame.extent))) {
+        return;
+    }
+    const vec4 position = imageLoad(gbuffer_position, px);
+    if (position.w <= 0.0) {
+        imageStore(irradiance_out, px, vec4(0.0));
+        return;
+    }
+    const vec4 albedo = imageLoad(gbuffer_albedo, px);
+    const vec3 normal = face_normal(decode_face(albedo.a));
+    const vec3 p = position.xyz + normal * (0.5 * frame.voxel_size);
+
+    vec3 irradiance = vec3(0.0);
+    for (uint i = 0u; i < frame.light_count; ++i) {
+        const Light light = lights[i];
+        if ((light.flags & flag_lights_scene) == 0u) {
+            continue;
+        }
+        const vec2 d = disc_sample(rand2(uvec2(px), i + 1u));
+        vec3 to_light;
+        float attenuation = 1.0;
+        float t_max = 1e6;
+        vec3 tangent;
+        vec3 bitangent;
+        if (light.kind == kind_directional) {
+            const vec3 l = -light.direction;
+            tangent_frame(l, tangent, bitangent);
+            to_light = normalize(l + (tangent * d.x + bitangent * d.y) * light.source_radius);
+        } else {
+            const vec3 delta = light.position - p;
+            const float d2 = dot(delta, delta);
+            if (d2 > light.range * light.range) {
+                continue;
+            }
+            const vec3 l = delta * inversesqrt(max(d2, 1e-8));
+            attenuation = windowed_inverse_square(d2, light.inv_range_sq);
+            if (light.kind == kind_spot) {
+                attenuation *= spot_cone(dot(-l, light.direction), light.spot_scale,
+                                         light.spot_offset);
+                if (attenuation <= 0.0) {
+                    continue;
+                }
+            }
+            tangent_frame(l, tangent, bitangent);
+            const vec3 target =
+                light.position + (tangent * d.x + bitangent * d.y) * light.source_radius;
+            const vec3 segment = target - p;
+            const float segment_length = length(segment);
+            to_light = segment / segment_length;
+            t_max = segment_length - 1e-3;
+        }
+        const float n_dot_l = dot(normal, to_light);
+        if (n_dot_l <= 0.0) {
+            continue;
+        }
+        float visibility = 1.0;
+        if ((light.flags & flag_shadow) != 0u && trace_any(p, to_light, t_max)) {
+            visibility = 0.0;
+        }
+        irradiance += light.radiance * (attenuation * n_dot_l * visibility);
+    }
+
+    float ambient_occlusion = 1.0;
+    if (frame.ao_rays > 0u) {
+        uint occluded = 0u;
+        for (uint r = 0u; r < frame.ao_rays; ++r) {
+            const vec3 direction = cosine_hemisphere(rand2(uvec2(px), 101u + r * 7u), normal);
+            if (trace_any(p, direction, frame.ao_distance)) {
+                ++occluded;
+            }
+        }
+        ambient_occlusion =
+            1.0 - frame.ao_intensity * float(occluded) / float(frame.ao_rays);
+    }
+    imageStore(irradiance_out, px, vec4(irradiance, ambient_occlusion));
+}

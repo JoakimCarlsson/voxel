@@ -1,14 +1,14 @@
 # Voxel Engine
 
-This repository contains a C++23 voxel game engine and a separate game built
-on top of it. Keep the engine reusable: engine code must never depend on the
-game or contain game-specific rules, content, controls, or scenes.
+A C++23 voxel game engine and a separate game built on top of it. Keep the
+engine reusable: engine code must never depend on the game or contain
+game-specific rules, content, controls or scenes.
 
-Read this file before changing the repository. Update it when an architectural
-rule changes, but do not duplicate details that are already enforced clearly by
-the build or type system.
+Read this file before changing the repository. It holds the rules. The
+explanation of how the engine works lives in [docs](docs/), and architectural
+detail belongs there, not here.
 
-## Command
+## Commands
 
 ```sh
 make run   # Configure, build, and start the game
@@ -16,27 +16,26 @@ make build # Configure and build the game without running it
 make build TARGET=engine # Configure and build only the standalone engine
 make fmt   # Format all first-party C++ files
 make lint  # Check formatting and run clang-tidy
+ctest --test-dir build/debug --output-on-failure  # Headless tests
 ```
 
-`make run` configures a Debug build with CMake and Ninja, builds the game, and
-starts it. Running requires a Vulkan 1.3-capable driver and the Vulkan SDK. The
-first configure downloads the pinned SDL3, Vulkan-Hpp, and VMA dependencies.
-`make build` defaults to `TARGET=game`; its accepted targets are exactly `game`
-and `engine`.
-
-Profiling is off by default. Configure with `-DVOXEL_ENABLE_PROFILER=ON` to
-instrument the engine for Tracy; `-DVOXEL_ENABLE_IMGUI=OFF` compiles the
-interface out. Both leave `voxel::run` unchanged.
+`make build` accepts exactly `TARGET=game` (the default) and `TARGET=engine`.
+Build options and requirements are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Repository structure
 
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  core/                   Engine startup, lifetime, and top-level coordination
+  core/                   Engine startup, frame loop, math, projection, slot map
+  scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
+  voxel/                  VoxelGrid storage
+  renderer/               RenderFrame types, GPU layouts, render targets, passes
+  shaders/                GLSL sources and includes compiled to SPIR-V by glslc
   platform/sdl/           Window creation and native event handling through SDL3
-  drivers/vulkan/         Vulkan device, swapchain, synchronization, and VMA
+  drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
+  tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
 game/
@@ -44,131 +43,82 @@ game/
   CMakeLists.txt          The executable that links voxel::engine
 ```
 
-The dependency direction is always:
+## Rules
 
-```text
-game -> public engine API -> engine implementation -> platform/rendering drivers
-```
-
-Dependencies must not point in the opposite direction. Public headers belong
-under `engine/include/voxel`; internal headers stay beside their subsystem. Do
-not expose SDL or Vulkan types through the public engine API unless a future
-feature genuinely requires a native interop boundary.
-
-The engine must remain independently configurable and buildable without the
-root project or `game/`:
-
-```sh
-cmake -S engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/engine --target voxel_engine
-```
-
-Keep the engine's project declaration, C++23 target requirement, options,
-dependency setup, warnings, sanitizers, and static-analysis integration inside
-`engine/CMakeLists.txt`. The root CMake project is only a workspace that composes
-the engine and game.
-
-## Current foundation
-
-The current milestone intentionally does only the following:
-
-- Initialize SDL video and create a resizable, high-density Vulkan window.
-- Initialize Vulkan, select a presentation-capable device, and create VMA.
-- Maintain a swapchain and present a frame cleared through a dynamic rendering
-  color attachment pass.
-- Host a Dear ImGui context whose draw data is recorded inside that pass.
-- Compile out, or emit, Tracy CPU and GPU instrumentation.
-- Survive resize, minimize, restore, and focus transitions.
-- Tear every resource down in the correct order without leaks or validation
-  errors.
-
-There is no gameplay framework, scene system, voxel storage, physics system,
-first-party shader pipeline, or public per-frame callback yet. The engine draws
-no interface of its own; `UiImgui` only owns the context and its backends. Do not introduce one as a
-side effect of unrelated work.
-
-## Engine layers
-
-Grow the engine in explicit layers. A higher layer may use a lower layer; a
-lower layer must not know about a higher one.
-
-```text
-game
-scene / gameplay-facing engine API
-simulation              ui
-physics                 rendering
-voxel / geometry        renderer resources and passes
-platform                graphics driver
-core
-```
-
-- `core` owns generally useful primitives, diagnostics, time, identifiers, and
-  allocation policies. It must not know about gameplay or graphics APIs.
-- `platform` owns windows, events, input devices, clocks, and other OS-facing
-  services. SDL-specific details remain private to its backend.
-- `drivers/vulkan` owns Vulkan objects and API-specific synchronization. It
-  exposes `RendererVulkanInterop` so a user interface backend can record into a
-  frame it owns, and accepts an `OverlayRecorder` callback for that purpose.
-  This is an internal interop boundary and must not reach the public API.
-- `ui` owns the debug and menu interface. It may use `platform` and
-  `drivers/vulkan`; neither may depend on it.
-- The future renderer converts engine-facing render data into driver work. Scene
-  objects must not leak into low-level Vulkan code.
-- The future voxel and geometry layers own spatial representation and queries;
-  they must remain usable without opening a window or Vulkan device.
-- The future physics layer operates on engine data and exposes stable handles,
-  queries, and simulation results rather than internal pointers.
-- The future simulation layer coordinates fixed steps, physics, destruction,
-  and entity state. The game decides what those results mean as gameplay.
-
-Adding a dependency upward or directly between unrelated subsystems is an
-architectural change. Prefer a narrow data interface at the correct layer.
-
-## Lifetime and error rules
-
-- Resource ownership must be explicit and deterministic. Prefer RAII and make
-  partial initialization safe.
-- Destroy Vulkan resources in dependency order: finish device work, then destroy
-  swapchain resources, synchronization, command resources, VMA, device, surface,
-  debug messenger, and instance. Destroy the SDL window after the renderer.
-- Swapchain size comes from drawable pixel dimensions, not logical window size.
-- Never create or recreate a swapchain for a zero-sized surface. Suspend work
-  while minimized and retry after the surface becomes valid.
-- Treat `VK_ERROR_OUT_OF_DATE_KHR` and `VK_SUBOPTIMAL_KHR` as swapchain lifecycle
-  events, not fatal engine errors.
-- Presentation-complete semaphores are owned per swapchain image. Do not reuse a
-  semaphore merely because graphics submission finished; presentation may still
-  be waiting on it.
-- Initialization failures must clean up everything already created, log a useful
-  message, and return a nonzero process exit code.
-- Debug runs should keep AddressSanitizer and Vulkan validation enabled when the
-  current toolchain supports them.
-- Profiling macros must compile to nothing when their backend is disabled.
-  Include `core/profiling.hpp` from sources, not from headers.
-- Destroy the GPU profiling context after the swapchain and before the device.
-
-## Verification
-
-For the current foundation, build and run with `make run`. Manually resize the
-window repeatedly, minimize and restore it, Alt-Tab away and back, then close it
-normally. The process must exit cleanly with no AddressSanitizer report and no
-Vulkan validation errors.
-
-When testable engine systems are added, introduce focused tests alongside them.
-Keep platform- and GPU-independent tests runnable without a window or graphics
-device. Rendering changes still require a real validation-enabled Vulkan run.
+- The dependency direction is always
+  `game -> public engine API -> engine implementation -> platform/rendering drivers`,
+  and never the reverse. A higher layer may use a lower one; a lower layer must
+  not know about a higher one. Adding a dependency upward, or between unrelated
+  subsystems, is an architectural change. The layers are described in
+  [docs/architecture.md](docs/architecture.md).
+- Public headers live under `engine/include/voxel` and include only the
+  standard library and each other. Internal headers stay beside their
+  subsystem. SDL and Vulkan types must never appear in the public API.
+- `RendererVulkanInterop`, `FramePasses` and the recorder callbacks are an
+  internal interop boundary. They must not reach the public API.
+- `voxel` and `core` stay usable without a window or graphics device, which is
+  what keeps the tests headless.
+- Resource ownership is explicit and deterministic. Prefer RAII, make partial
+  initialization safe, and destroy Vulkan resources in dependency order. The
+  full lifetime and error rules, including swapchain handling and profiling
+  context teardown, are in [docs/architecture.md](docs/architecture.md).
+- Initialization failures must clean up what was created, log a useful message
+  and return a nonzero exit code.
+- The renderer keeps one frame in flight, which is the only reason host writes
+  and descriptor rebuilds during recording are safe. Any move to multiple
+  frames in flight must revisit every host write.
+- Keep the engine independently configurable and buildable without the root
+  project or `game/`. Its project declaration, C++23 requirement, options,
+  dependencies, warnings, sanitizers and static analysis stay in
+  `engine/CMakeLists.txt`.
+- Do not add speculative subsystems before their contracts and
+  responsibilities are defined. Keep commits and changes scoped.
 
 ## Conventions
 
 - Use C++23 without compiler extensions.
-- Format first-party C++ with the repository `.clang-format` file. Clang-tidy
-  runs automatically for first-party targets during normal builds when it is
-  installed; fix its diagnostics rather than disabling checks locally.
-- Files and directories use `snake_case`; types use `PascalCase`; functions and
+- **Write no comments in code**, not even documentation comments. The only
+  permitted comment is the `} // namespace` closer clang-format emits.
+  Contracts belong in names, types, tests and [docs](docs/).
+- Format first-party C++ with the repository `.clang-format`. Clang-tidy runs
+  during normal builds when installed; fix its diagnostics rather than
+  disabling checks locally.
+- Files and directories use `snake_case`, types use `PascalCase`, functions and
   variables use `snake_case`.
 - Keep public APIs small and intentional. Prefer value types and stable handles
   over exposing ownership or backend details.
-- Compile with warnings enabled. Suppress warnings only around third-party code,
-  with the smallest possible scope.
-- Keep commits and changes scoped. Do not add speculative subsystems before their
-  contracts and responsibilities are defined.
+- Compile with warnings enabled. Suppress warnings only around third-party
+  code, with the smallest possible scope.
+- Units, axes, depth convention and light units are in
+  [docs/conventions.md](docs/conventions.md). Follow them rather than inventing
+  a local convention.
+
+## Documentation
+
+Changing a public header means updating its page under `docs/api` in the same
+change. Adding a public type means adding a page and linking it from
+`README.md`.
+
+| Document | Contents |
+| --- | --- |
+| [docs/getting-started.md](docs/getting-started.md) | Requirements, build options, a minimal game |
+| [docs/architecture.md](docs/architecture.md) | Layers, dependency direction, lifetime and error rules |
+| [docs/rendering.md](docs/rendering.md) | Render passes, G-buffer, denoiser, GPU layouts, shaders |
+| [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
+| [docs/api/](docs/api/) | Reference for every public type |
+
+## Verification
+
+Build and run with `make run`. The demo scene shows a grey voxel floor, an
+orange block, and red, green and blue marker voxels on the +X, +Y and +Z sides
+under a gradient sky; a mirrored image means a handedness bug. The block casts
+a soft sun shadow, a warm point light pools on the floor beside it, and noise
+settles within about half a second while the camera is still. Resize the window
+repeatedly, minimize and restore it, Alt-Tab away and back, then close it. The
+process must exit cleanly with no AddressSanitizer report and no Vulkan
+validation errors.
+
+Run `ctest --test-dir build/debug --output-on-failure` after `make build`, and
+`make lint` before finishing. Introduce focused tests alongside new testable
+systems, keep them runnable without a window or graphics device, and still do a
+validation-enabled run for rendering changes.

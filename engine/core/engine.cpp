@@ -1,15 +1,22 @@
 #include "core/profiling.hpp"
 #include "drivers/vulkan/renderer_vulkan.hpp"
 #include "platform/sdl/window_sdl.hpp"
+#include "renderer/voxel_renderer_vulkan.hpp"
+#include "scene/render_frame.hpp"
 #include "ui/imgui/ui_imgui.hpp"
 
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <exception>
 #include <stdexcept>
 #include <voxel/engine.hpp>
 
 namespace voxel {
 namespace {
+
+constexpr float max_delta_seconds = 0.25F;
 
 bool is_close_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_QUIT ||
@@ -34,14 +41,29 @@ bool is_resume_event(const SDL_Event& event) {
            event.type == SDL_EVENT_WINDOW_EXPOSED;
 }
 
+using Clock = std::chrono::steady_clock;
+
+[[nodiscard]] double seconds_between(Clock::time_point from,
+                                     Clock::time_point to) noexcept {
+    return std::chrono::duration<double>(to - from).count();
+}
+
 } // namespace
 
-int run() {
+int run(App& app) {
     try {
         VOXEL_PROFILE_THREAD_NAME("main");
         WindowSdl window;
         RendererVulkan renderer{window.native_handle()};
+        VoxelRendererVulkan voxel_renderer{renderer.interop()};
         UiImgui ui{window.native_handle(), renderer.interop()};
+
+        Scene scene;
+        app.start(scene);
+
+        const Clock::time_point start = Clock::now();
+        Clock::time_point previous = start;
+        std::uint64_t frame_index = 0;
         bool running = true;
         bool suspended = false;
 
@@ -89,13 +111,41 @@ int run() {
                 continue;
             }
 
+            const Clock::time_point now = Clock::now();
+            FrameInfo info{};
+            info.elapsed_seconds = seconds_between(start, now);
+            info.delta_seconds =
+                std::min(static_cast<float>(seconds_between(previous, now)),
+                         max_delta_seconds);
+            info.frame_index = frame_index++;
+            previous = now;
+
+            app.update(scene, info);
+
+            const RenderFrame frame = build_render_frame(
+                scene, Extent{static_cast<std::uint32_t>(pixel_width),
+                              static_cast<std::uint32_t>(pixel_height)});
+            const Color background = frame.environment.background;
+
             ui.begin_frame();
             ui.end_frame();
 
-            renderer.draw(pixel_width, pixel_height,
-                          [&ui](vk::CommandBuffer command_buffer) {
-                              ui.record(command_buffer);
-                          });
+            FramePasses passes{};
+            passes.record_offscreen =
+                [&voxel_renderer, &frame](const OffscreenContext& context) {
+                    voxel_renderer.record_offscreen(context, frame);
+                };
+            passes.record_scene =
+                [&voxel_renderer](const RecordContext& context) {
+                    voxel_renderer.record_composite(context);
+                };
+            passes.record_overlay = [&ui](vk::CommandBuffer command_buffer) {
+                ui.record(command_buffer);
+            };
+            renderer.draw(
+                pixel_width, pixel_height,
+                std::array{background.r, background.g, background.b, 1.0F},
+                passes);
             VOXEL_PROFILE_FRAME_MARK;
         }
 

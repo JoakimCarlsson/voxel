@@ -1,0 +1,31 @@
+#pragma once
+
+#include <cstdint>
+
+namespace voxel::shaders {
+
+inline constexpr std::uint32_t fullscreen_vert[] =
+#include "voxel_shaders/fullscreen.vert.inc"
+    ;
+
+inline constexpr std::uint32_t primary_frag[] =
+#include "voxel_shaders/primary.frag.inc"
+    ;
+
+inline constexpr std::uint32_t lighting_comp[] =
+#include "voxel_shaders/lighting.comp.inc"
+    ;
+
+inline constexpr std::uint32_t temporal_comp[] =
+#include "voxel_shaders/temporal.comp.inc"
+    ;
+
+inline constexpr std::uint32_t atrous_comp[] =
+#include "voxel_shaders/atrous.comp.inc"
+    ;
+
+inline constexpr std::uint32_t composite_frag[] =
+#include "voxel_shaders/composite.frag.inc"
+    ;
+
+} // namespace voxel::shaders

@@ -46,6 +46,8 @@ UiImgui::UiImgui(SDL_Window* window, const RendererVulkanInterop& renderer)
     rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering_info.colorAttachmentCount = 1;
     rendering_info.pColorAttachmentFormats = &color_format;
+    rendering_info.depthAttachmentFormat =
+        static_cast<VkFormat>(renderer.depth_format);
 
     ImGui_ImplVulkan_InitInfo info{};
     info.ApiVersion = VK_API_VERSION_1_3;

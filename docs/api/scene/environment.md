@@ -1,0 +1,97 @@
+# Environment
+
+```cpp
+#include <voxel/environment.hpp>
+```
+
+Per-scene settings that are not attached to any object: what the camera sees
+where nothing is hit, where ambient light comes from, how strong ambient
+occlusion is, and how the final image is exposed and tonemapped. Modelled on
+Godot's `Environment`, trimmed to what the renderer supports.
+
+Exactly one exists per [Scene](scene.md), reached with `scene.environment()`.
+It is always present and cannot be created or destroyed.
+
+Every setter clamps rather than throwing.
+
+## Background
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_background_mode(BackgroundMode)` | `Sky` | |
+| `void set_background_color(Color)` | `{0.018, 0.024, 0.035}` | Used when the mode is `Color`. |
+
+| `BackgroundMode` | Effect |
+| --- | --- |
+| `Color` | Rays that hit nothing take the flat background colour. |
+| `Sky` | Rays that hit nothing take the gradient sky. Default. |
+
+## Sky
+
+The sky is a three-colour vertical gradient plus a disc for every directional
+light whose [sky mode](light.md) includes the sky.
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_sky_top_color(Color)` | `{0.25, 0.45, 0.85}` | Straight up. |
+| `void set_sky_horizon_color(Color)` | `{0.65, 0.75, 0.90}` | At the horizon, blended both ways. |
+| `void set_sky_ground_color(Color)` | `{0.20, 0.18, 0.16}` | Straight down. |
+| `void set_sky_energy(float)` | `1` | Multiplies the whole gradient. Clamped to at least 0. |
+
+## Ambient light
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_ambient_source(AmbientSource)` | `Sky` | |
+| `void set_ambient_color(Color)` | `{0.35, 0.38, 0.45}` | Used when the source is `Color`. |
+| `void set_ambient_energy(float)` | `1` | Scales whichever source is chosen. Clamped to at least 0. |
+
+| `AmbientSource` | Effect |
+| --- | --- |
+| `Color` | Ambient is the flat ambient colour. |
+| `Sky` | Ambient is averaged from the sky gradient, so changing the sky changes the fill light. Default. |
+
+Ambient is multiplied by ambient occlusion per pixel, so it darkens in creases
+rather than flooding the scene flatly.
+
+## Ambient occlusion
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_ambient_occlusion_enabled(bool)` | `true` | Disabling skips the occlusion rays entirely. |
+| `void set_ambient_occlusion_distance(float meters)` | `2.4` | Ray length, clamped to [0.1, 50]. Shorter is cheaper and more contact-like. |
+| `void set_ambient_occlusion_intensity(float)` | `1` | Clamped to [0, 1]. 0 leaves ambient unoccluded. |
+
+## Exposure and tonemapping
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_exposure(float)` | `1` | Multiplies the composited colour before tonemapping. Clamped to at least 0.0001. |
+| `void set_tonemapper(Tonemapper)` | `Aces` | |
+
+| `Tonemapper` | Effect |
+| --- | --- |
+| `Linear` | No curve. Values above 1 clip. |
+| `Aces` | Narkowicz ACES fit. Default. |
+
+Because light energy is artistic rather than physical, exposure is the knob to
+reach for when a scene is too bright or too dark overall, and light energy is
+the knob for the balance between lights.
+
+## Example
+
+```cpp
+voxel::Environment& environment = scene.environment();
+environment.set_background_mode(voxel::BackgroundMode::Sky);
+environment.set_sky_top_color(voxel::Color{0.25F, 0.45F, 0.85F});
+environment.set_ambient_source(voxel::AmbientSource::Sky);
+environment.set_ambient_occlusion_enabled(true);
+environment.set_exposure(0.8F);
+environment.set_tonemapper(voxel::Tonemapper::Aces);
+```
+
+Changing any environment setting drops the denoiser's history limit for that
+frame, so the image re-converges rather than smearing.
+
+See also: [Scene](scene.md), [Light](light.md),
+[Rendering](../../rendering.md).

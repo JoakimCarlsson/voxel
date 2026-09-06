@@ -1,0 +1,127 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <voxel/math.hpp>
+
+namespace voxel {
+
+enum class BackgroundMode : std::uint8_t { Color, Sky };
+enum class AmbientSource : std::uint8_t { Color, Sky };
+enum class Tonemapper : std::uint8_t { Linear, Aces };
+
+class Environment final {
+  public:
+    void set_background_mode(BackgroundMode mode) noexcept {
+        background_mode_ = mode;
+    }
+    [[nodiscard]] BackgroundMode background_mode() const noexcept {
+        return background_mode_;
+    }
+
+    void set_background_color(Color color) noexcept {
+        background_ = color;
+    }
+    [[nodiscard]] Color background_color() const noexcept {
+        return background_;
+    }
+
+    void set_sky_top_color(Color color) noexcept {
+        sky_top_ = color;
+    }
+    [[nodiscard]] Color sky_top_color() const noexcept {
+        return sky_top_;
+    }
+    void set_sky_horizon_color(Color color) noexcept {
+        sky_horizon_ = color;
+    }
+    [[nodiscard]] Color sky_horizon_color() const noexcept {
+        return sky_horizon_;
+    }
+    void set_sky_ground_color(Color color) noexcept {
+        sky_ground_ = color;
+    }
+    [[nodiscard]] Color sky_ground_color() const noexcept {
+        return sky_ground_;
+    }
+    void set_sky_energy(float energy) noexcept {
+        sky_energy_ = std::max(energy, 0.0F);
+    }
+    [[nodiscard]] float sky_energy() const noexcept {
+        return sky_energy_;
+    }
+
+    void set_ambient_source(AmbientSource source) noexcept {
+        ambient_source_ = source;
+    }
+    [[nodiscard]] AmbientSource ambient_source() const noexcept {
+        return ambient_source_;
+    }
+    void set_ambient_color(Color color) noexcept {
+        ambient_ = color;
+    }
+    [[nodiscard]] Color ambient_color() const noexcept {
+        return ambient_;
+    }
+    void set_ambient_energy(float energy) noexcept {
+        ambient_energy_ = std::max(energy, 0.0F);
+    }
+    [[nodiscard]] float ambient_energy() const noexcept {
+        return ambient_energy_;
+    }
+
+    void set_ambient_occlusion_enabled(bool enabled) noexcept {
+        ao_enabled_ = enabled;
+    }
+    [[nodiscard]] bool ambient_occlusion_enabled() const noexcept {
+        return ao_enabled_;
+    }
+    void set_ambient_occlusion_distance(float meters) noexcept {
+        ao_distance_ = std::clamp(meters, min_ao_distance, max_ao_distance);
+    }
+    [[nodiscard]] float ambient_occlusion_distance() const noexcept {
+        return ao_distance_;
+    }
+    void set_ambient_occlusion_intensity(float intensity) noexcept {
+        ao_intensity_ = std::clamp(intensity, 0.0F, 1.0F);
+    }
+    [[nodiscard]] float ambient_occlusion_intensity() const noexcept {
+        return ao_intensity_;
+    }
+
+    void set_exposure(float exposure) noexcept {
+        exposure_ = std::max(exposure, min_exposure);
+    }
+    [[nodiscard]] float exposure() const noexcept {
+        return exposure_;
+    }
+
+    void set_tonemapper(Tonemapper tonemapper) noexcept {
+        tonemapper_ = tonemapper;
+    }
+    [[nodiscard]] Tonemapper tonemapper() const noexcept {
+        return tonemapper_;
+    }
+
+  private:
+    static constexpr float min_ao_distance = 0.1F;
+    static constexpr float max_ao_distance = 50.0F;
+    static constexpr float min_exposure = 1e-4F;
+
+    BackgroundMode background_mode_{BackgroundMode::Sky};
+    Color background_{0.018F, 0.024F, 0.035F};
+    Color sky_top_{0.25F, 0.45F, 0.85F};
+    Color sky_horizon_{0.65F, 0.75F, 0.90F};
+    Color sky_ground_{0.20F, 0.18F, 0.16F};
+    float sky_energy_{1.0F};
+    AmbientSource ambient_source_{AmbientSource::Sky};
+    Color ambient_{0.35F, 0.38F, 0.45F};
+    float ambient_energy_{1.0F};
+    bool ao_enabled_{true};
+    float ao_distance_{2.4F};
+    float ao_intensity_{1.0F};
+    float exposure_{1.0F};
+    Tonemapper tonemapper_{Tonemapper::Aces};
+};
+
+} // namespace voxel
