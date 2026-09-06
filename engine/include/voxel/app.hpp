@@ -9,6 +9,7 @@ struct FrameInfo {
     double elapsed_seconds{};
     float delta_seconds{};
     std::uint64_t frame_index{};
+    std::uint32_t physics_steps{};
 };
 
 class App {

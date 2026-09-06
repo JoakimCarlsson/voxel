@@ -184,6 +184,8 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         ImGui::SeparatorText("CPU frame");
         ImGui::Text("events       %.2f ms",
                     static_cast<double>(sample.events_ms));
+        ImGui::Text("physics      %.2f ms",
+                    static_cast<double>(sample.physics_ms));
         ImGui::Text("update       %.2f ms",
                     static_cast<double>(sample.update_ms));
         ImGui::Text("build        %.2f ms",
@@ -209,6 +211,12 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         ImGui::Text("camera      %s", counts.has_camera ? "yes" : "none");
         ImGui::Text("frames      %llu",
                     static_cast<unsigned long long>(stats.frame_count()));
+
+        ImGui::SeparatorText("Physics");
+        ImGui::Text("steps       %u", counts.physics_steps);
+        ImGui::Text("awake       %u", counts.awake_bodies);
+        ImGui::Text("sleeping    %u", counts.sleeping_bodies);
+        ImGui::Text("contacts    %u", counts.contacts);
 
         ImGui::SeparatorText("Build");
         ImGui::Text("config      %s", VOXEL_BUILD_TYPE_NAME);

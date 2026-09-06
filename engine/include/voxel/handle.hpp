@@ -21,11 +21,15 @@ struct VoxelGridTag;
 struct DirectionalLightTag;
 struct PointLightTag;
 struct SpotLightTag;
+struct RigidBodyTag;
+struct StaticBodyTag;
 
 using CameraHandle = Handle<CameraTag>;
 using VoxelGridHandle = Handle<VoxelGridTag>;
 using DirectionalLightHandle = Handle<DirectionalLightTag>;
 using PointLightHandle = Handle<PointLightTag>;
 using SpotLightHandle = Handle<SpotLightTag>;
+using RigidBodyHandle = Handle<RigidBodyTag>;
+using StaticBodyHandle = Handle<StaticBodyTag>;
 
 } // namespace voxel

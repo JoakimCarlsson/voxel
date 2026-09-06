@@ -1,0 +1,78 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <voxel/handle.hpp>
+#include <voxel/math.hpp>
+#include <voxel/rigid_body.hpp>
+#include <voxel/static_body.hpp>
+
+namespace voxel {
+
+struct PhysicsSettings {
+    Vec3 gravity{0.0F, -9.81F, 0.0F};
+    float fixed_step_seconds{1.0F / 60.0F};
+    std::uint32_t substeps{4};
+    std::uint32_t max_steps_per_frame{4};
+    float contact_hertz{30.0F};
+    float contact_damping_ratio{10.0F};
+    float contact_push_out_speed{3.0F};
+    float restitution_threshold{1.0F};
+    float linear_slop{0.005F};
+    float sleep_velocity_threshold{0.05F};
+    float time_to_sleep{0.5F};
+    bool sleeping_enabled{true};
+};
+
+struct PhysicsStats {
+    std::uint32_t awake_bodies{};
+    std::uint32_t sleeping_bodies{};
+    std::uint32_t static_bodies{};
+    std::uint32_t broad_phase_pairs{};
+    std::uint32_t touching_contacts{};
+    std::uint32_t contact_points{};
+    std::uint32_t islands{};
+};
+
+class PhysicsWorld final {
+  public:
+    PhysicsWorld();
+    ~PhysicsWorld();
+
+    PhysicsWorld(PhysicsWorld&&) noexcept;
+    PhysicsWorld& operator=(PhysicsWorld&&) noexcept;
+    PhysicsWorld(const PhysicsWorld&) = delete;
+    PhysicsWorld& operator=(const PhysicsWorld&) = delete;
+
+    [[nodiscard]] RigidBodyHandle create_rigid_body();
+    [[nodiscard]] RigidBody& rigid_body(RigidBodyHandle handle);
+    [[nodiscard]] const RigidBody& rigid_body(RigidBodyHandle handle) const;
+    [[nodiscard]] bool has_rigid_body(RigidBodyHandle handle) const noexcept;
+    void destroy_rigid_body(RigidBodyHandle handle);
+    [[nodiscard]] std::span<const RigidBodyHandle>
+    rigid_bodies() const noexcept;
+
+    [[nodiscard]] StaticBodyHandle create_static_body();
+    [[nodiscard]] StaticBody& static_body(StaticBodyHandle handle);
+    [[nodiscard]] const StaticBody& static_body(StaticBodyHandle handle) const;
+    [[nodiscard]] bool has_static_body(StaticBodyHandle handle) const noexcept;
+    void destroy_static_body(StaticBodyHandle handle);
+    [[nodiscard]] std::span<const StaticBodyHandle>
+    static_bodies() const noexcept;
+
+    void set_settings(const PhysicsSettings& settings) noexcept;
+    [[nodiscard]] const PhysicsSettings& settings() const noexcept;
+    void set_gravity(Vec3 gravity) noexcept;
+    [[nodiscard]] Vec3 gravity() const noexcept;
+
+    void step();
+    [[nodiscard]] const PhysicsStats& stats() const noexcept;
+    [[nodiscard]] std::uint64_t step_index() const noexcept;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace voxel

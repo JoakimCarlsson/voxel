@@ -33,6 +33,22 @@ void test_voxel_grid() {
     VOXEL_CHECK(approx(grid.material(2).color.g, 0.25F));
     VOXEL_CHECK(approx(grid.palette()[2].color.b, 1.0F));
 
+    const std::uint64_t content_version = grid.version();
+    const std::uint64_t moved_version = grid.transform_version();
+    grid.set_origin(Vec3{});
+    VOXEL_CHECK(grid.version() == content_version);
+    VOXEL_CHECK(grid.transform_version() > moved_version);
+    grid.set_origin(Vec3{});
+    VOXEL_CHECK(grid.transform_version() == moved_version + 1);
+    Transform rotated{};
+    rotated.basis = basis_from_quat(
+        quat_from_axis_angle(Vec3{0.0F, 1.0F, 0.0F}, radians(90.0F)));
+    rotated.origin = Vec3{1.0F, 0.0F, 0.0F};
+    grid.set_transform(rotated);
+    VOXEL_CHECK(grid.transform() == rotated);
+    VOXEL_CHECK(approx(grid.origin(), Vec3{1.0F, 0.0F, 0.0F}));
+    VOXEL_CHECK(grid.transform_version() == moved_version + 2);
+    VOXEL_CHECK(grid.version() == content_version);
     grid.set_origin(Vec3{});
     VOXEL_CHECK(grid.version() == 5);
     VOXEL_CHECK(approx(grid.origin(), Vec3{}));

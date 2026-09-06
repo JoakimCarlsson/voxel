@@ -2,9 +2,11 @@
 
 A C++23 voxel game engine: an SDL3 window backed by a Vulkan swapchain that
 raymarches 10 cm voxels from a game-controlled camera, with traced soft
-shadows, ambient occlusion and a temporal denoiser. The engine and the game
-are separate CMake targets; the engine owns platform and renderer lifetime and
-a `Scene` of cameras, voxel grids, directional, point and spot lights, and an
+shadows, ambient occlusion and a temporal denoiser, and a fixed-step
+rigid-body physics world with box colliders that voxel grids can be attached
+to. The engine and the game are separate CMake targets; the engine owns
+platform and renderer lifetime and a `Scene` of cameras, voxel grids,
+directional, point and spot lights, rigid and static bodies, and an
 environment (sky, ambient, exposure, tonemapping) that the game fills in
 through `voxel::App`.
 
@@ -72,6 +74,7 @@ Guides:
 | [Architecture](docs/architecture.md) | Engine layers, dependency direction, lifetime and error rules |
 | [Rendering](docs/rendering.md) | The six render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
+| [Physics](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 
 API reference:
 
@@ -84,8 +87,13 @@ API reference:
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
 | [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `AmbientSource`, `Tonemapper` |
 | [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `Material`, `GridDims`, `VoxelCoord`, `VoxelBox` |
-| [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Color`, `Mat4`, `Basis`, `Transform`, `ClipRange` |
+| [Rigid body](docs/api/physics/rigid-body.md) | `RigidBody` |
+| [Static body](docs/api/physics/static-body.md) | `StaticBody` |
+| [Box shape](docs/api/physics/box-shape.md) | `BoxShape`, `ShapeIndex` |
+| [Physics material](docs/api/physics/physics-material.md) | `PhysicsMaterial` |
+| [Physics world](docs/api/physics/physics-world.md) | `PhysicsWorld`, `PhysicsSettings`, `PhysicsStats` |
+| [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Color`, `Mat4`, `Basis`, `Quat`, `Transform`, `Aabb`, `ClipRange` |
 | [Projection](docs/api/core/projection.md) | `Projection` |
-| [Handle](docs/api/core/handle.md) | `Handle`, and the five handle aliases |
+| [Handle](docs/api/core/handle.md) | `Handle`, and the seven handle aliases |
 
 `AGENTS.md` holds the rules for changing this repository.

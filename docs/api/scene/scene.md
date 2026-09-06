@@ -4,9 +4,9 @@
 #include <voxel/scene.hpp>
 ```
 
-`Scene` is the container the engine renders. It owns cameras, voxel grids and
-the three light types behind generational handles, plus exactly one
-`Environment`. The engine creates the scene and passes it to
+`Scene` is the container the engine renders and simulates. It owns cameras,
+voxel grids, the three light types, rigid and static bodies behind
+generational handles, plus exactly one `Environment` and one `PhysicsWorld`. The engine creates the scene and passes it to
 [`App::start`](../engine.md) and `App::update`; a game never constructs one for
 the engine.
 
@@ -69,6 +69,25 @@ Accessors throw `std::out_of_range` on a stale handle; the span accessors
 return unordered views. At most 64 enabled lights are sent to the GPU per
 frame, directional first. Disabled lights cost nothing.
 
+## Physics bodies
+
+| Rigid | Static |
+| --- | --- |
+| `create_rigid_body()` | `create_static_body()` |
+| `rigid_body(handle)` | `static_body(handle)` |
+| `has_rigid_body(handle)` | `has_static_body(handle)` |
+| `destroy_rigid_body(handle)` | `destroy_static_body(handle)` |
+| `rigid_bodies()` | `static_bodies()` |
+
+These forward to the scene's [`PhysicsWorld`](../physics/physics-world.md)
+and behave like the other object methods. `destroy_voxel_grid` clears the
+attachment of any rigid body that referenced the grid.
+
+| Method | Notes |
+| --- | --- |
+| `PhysicsWorld& physics() noexcept` | Settings, statistics and stepping. Const overload available. |
+| `void step_physics()` | One fixed step, then every rigid body's transform is copied into its attached voxel grid. The engine loop calls this; a game only calls it when running its own schedule. |
+
 ## Environment
 
 | Method | Notes |
@@ -105,4 +124,5 @@ void start(voxel::Scene& scene) override {
 
 See also: [Camera](camera.md), [Light](light.md),
 [Environment](environment.md), [Voxel grid](../voxel/voxel-grid.md),
-[Handle](../core/handle.md).
+[Rigid body](../physics/rigid-body.md), [Static body](../physics/static-body.md),
+[Physics world](../physics/physics-world.md), [Handle](../core/handle.md).

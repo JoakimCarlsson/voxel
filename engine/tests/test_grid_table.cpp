@@ -24,6 +24,23 @@ void test_grid_table() {
     VOXEL_CHECK(table.records[0].palette_offset == 0);
     VOXEL_CHECK(table.records[1].palette_offset == 256);
     VOXEL_CHECK(approx(table.records[0].origin, Vec3{1.0F, 2.0F, 3.0F}));
+    VOXEL_CHECK(approx(table.records[0].basis_x, Vec3{1.0F, 0.0F, 0.0F}));
+    VOXEL_CHECK(approx(table.records[0].basis_y, Vec3{0.0F, 1.0F, 0.0F}));
+    VOXEL_CHECK(approx(table.records[0].basis_z, Vec3{0.0F, 0.0F, 1.0F}));
+
+    VoxelGrid turned{GridDims{2, 2, 2}};
+    Transform pose{};
+    pose.basis = basis_from_quat(
+        quat_from_axis_angle(Vec3{0.0F, 1.0F, 0.0F}, radians(90.0F)));
+    pose.origin = Vec3{4.0F, 5.0F, 6.0F};
+    turned.set_transform(pose);
+    const std::vector<RenderGrid> one{
+        RenderGrid{VoxelGridHandle{2, 1}, &turned}};
+    const GridTable turned_table = build_grid_table(one);
+    VOXEL_CHECK(approx(turned_table.records[0].origin, Vec3{4.0F, 5.0F, 6.0F}));
+    VOXEL_CHECK(approx(turned_table.records[0].basis_x, pose.basis.x));
+    VOXEL_CHECK(approx(turned_table.records[0].basis_z, pose.basis.z));
+    VOXEL_CHECK(sizeof(GridRecord) == 80);
     VOXEL_CHECK(table.records[1].dims[0] == 5 &&
                 table.records[1].dims[1] == 1 && table.records[1].dims[2] == 1);
 

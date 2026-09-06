@@ -36,6 +36,8 @@ are declared, never defined.
 | `DirectionalLightHandle` | [`DirectionalLight`](../scene/light.md) |
 | `PointLightHandle` | [`PointLight`](../scene/light.md) |
 | `SpotLightHandle` | [`SpotLight`](../scene/light.md) |
+| `RigidBodyHandle` | [`RigidBody`](../physics/rigid-body.md) |
+| `StaticBodyHandle` | [`StaticBody`](../physics/static-body.md) |
 
 ## Checking validity
 

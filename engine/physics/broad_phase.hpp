@@ -1,0 +1,124 @@
+#pragma once
+
+#include "physics/aabb_tree.hpp"
+
+#include <cstdint>
+#include <vector>
+#include <voxel/box_shape.hpp>
+#include <voxel/handle.hpp>
+#include <voxel/math.hpp>
+
+namespace voxel {
+
+struct ShapeRef {
+    RigidBodyHandle rigid{};
+    StaticBodyHandle fixed{};
+    ShapeIndex shape{};
+
+    [[nodiscard]] constexpr bool is_static() const noexcept {
+        return fixed.valid();
+    }
+    [[nodiscard]] constexpr bool
+    operator==(const ShapeRef&) const noexcept = default;
+};
+
+[[nodiscard]] constexpr std::uint32_t pack_shape_ref(ShapeRef ref) noexcept {
+    const std::uint32_t body =
+        ref.is_static() ? ref.fixed.index : ref.rigid.index;
+    return (ref.is_static() ? 0x80000000U : 0U) | ((body & 0x7FFFFU) << 12) |
+           (ref.shape & 0xFFFU);
+}
+
+struct ShapePair {
+    ShapeRef a{};
+    ShapeRef b{};
+};
+
+[[nodiscard]] constexpr std::uint64_t pair_key(ShapePair pair) noexcept {
+    const std::uint32_t pa = pack_shape_ref(pair.a);
+    const std::uint32_t pb = pack_shape_ref(pair.b);
+    const std::uint32_t lo = pa < pb ? pa : pb;
+    const std::uint32_t hi = pa < pb ? pb : pa;
+    return (static_cast<std::uint64_t>(lo) << 32) | hi;
+}
+
+class BroadPhase final {
+  public:
+    using ProxyId = std::int32_t;
+    static constexpr ProxyId null_proxy = -1;
+
+    [[nodiscard]] ProxyId create_proxy(ShapeRef ref, const Aabb& fat_aabb);
+    void destroy_proxy(ProxyId id);
+    void move_proxy(ProxyId id, const Aabb& fat_aabb);
+
+    [[nodiscard]] const Aabb& fat_aabb(ProxyId id) const noexcept {
+        return proxies_[static_cast<std::size_t>(id)].fat_aabb;
+    }
+    [[nodiscard]] const ShapeRef& shape(ProxyId id) const noexcept {
+        return proxies_[static_cast<std::size_t>(id)].ref;
+    }
+    [[nodiscard]] std::size_t proxy_count() const noexcept {
+        return static_tree_.proxy_count() + dynamic_tree_.proxy_count();
+    }
+
+    template <class Callback> void update_pairs(Callback&& on_pair) {
+        for (const ProxyId query_id : move_buffer_) {
+            const Proxy& query = proxies_[static_cast<std::size_t>(query_id)];
+            if (!query.alive) {
+                continue;
+            }
+            const auto visit = [&](AabbTree::NodeId node) {
+                const ProxyId found_id =
+                    static_cast<ProxyId>(found_tree_->user_data(node));
+                if (found_id == query_id) {
+                    return true;
+                }
+                const Proxy& found =
+                    proxies_[static_cast<std::size_t>(found_id)];
+                if (found.moved && found_id < query_id) {
+                    return true;
+                }
+                const bool query_first =
+                    !query.is_static &&
+                    (found.is_static || query_id < found_id);
+                if (query_first) {
+                    on_pair(query_id, found_id);
+                } else {
+                    on_pair(found_id, query_id);
+                }
+                return true;
+            };
+            found_tree_ = &dynamic_tree_;
+            dynamic_tree_.query(query.fat_aabb, visit);
+            if (!query.is_static) {
+                found_tree_ = &static_tree_;
+                static_tree_.query(query.fat_aabb, visit);
+            }
+        }
+        for (const ProxyId id : move_buffer_) {
+            proxies_[static_cast<std::size_t>(id)].moved = false;
+        }
+        move_buffer_.clear();
+    }
+
+  private:
+    struct Proxy {
+        ShapeRef ref{};
+        Aabb fat_aabb{};
+        AabbTree::NodeId node{AabbTree::null_node};
+        bool is_static{};
+        bool moved{};
+        bool alive{};
+    };
+
+    void buffer_move(ProxyId id);
+
+    std::vector<Proxy> proxies_;
+    std::vector<ProxyId> free_;
+    std::vector<ProxyId> move_buffer_;
+    AabbTree static_tree_;
+    AabbTree dynamic_tree_;
+    const AabbTree* found_tree_{};
+};
+
+} // namespace voxel

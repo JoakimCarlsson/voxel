@@ -4,8 +4,9 @@
 #include <voxel/voxel_grid.hpp>
 ```
 
-A dense axis-aligned block of voxels with one material per cell and its own
-256-entry palette. This is the only geometry the renderer draws.
+A dense block of voxels with one material per cell, its own 256-entry palette
+and a rigid transform placing it in the world. This is the only geometry the
+renderer draws.
 
 `VoxelGrid` depends on nothing but the standard library and
 [math](../core/math.md), so it can be built and tested without a window or a
@@ -18,8 +19,9 @@ shadow and occlusion rays cross between them.
 ## Layout
 
 - A voxel is `voxel_size_meters`, which is 0.1 m.
-- Voxel `(x, y, z)` occupies the world box from `origin + v * 0.1` to
-  `origin + (v + 1) * 0.1`.
+- Voxel `(x, y, z)` occupies the grid-space box from `v * 0.1` to
+  `(v + 1) * 0.1`, mapped to the world by `transform()`. With the default
+  identity basis that is `origin + v * 0.1` to `origin + (v + 1) * 0.1`.
 - Cells are stored x-fastest: `index = x + dims.x * (y + dims.y * z)`.
 - Material 0 is empty. Materials 1 to 255 index the palette.
 
@@ -55,7 +57,8 @@ cells start empty and every palette entry starts white.
 | Method | Notes |
 | --- | --- |
 | `GridDims dims() const noexcept` | |
-| `Vec3 origin() const noexcept` / `void set_origin(Vec3)` | Moving a grid bumps the version, so the renderer re-uploads it. |
+| `Vec3 origin() const noexcept` / `void set_origin(Vec3)` | Shortcut for the transform origin. |
+| `const Transform& transform() const noexcept` / `void set_transform(const Transform&)` | Rigid pose of the grid. A rigid body with `set_voxel_grid` writes this after every step. Setting an unchanged value is a no-op. |
 | `bool contains(VoxelCoord) const noexcept` | |
 | `MaterialId at(VoxelCoord) const` | Throws `std::out_of_range` outside the grid. |
 | `void set(VoxelCoord, MaterialId)` | Throws `std::out_of_range` outside the grid. |
@@ -69,11 +72,14 @@ cells start empty and every palette entry starts white.
 | --- | --- |
 | `std::span<const MaterialId> materials() const noexcept` | All cells, x-fastest. |
 | `std::span<const Material> palette() const noexcept` | Always 256 entries. |
-| `std::uint64_t version() const noexcept` | Starts at 1, increases on every mutation. |
+| `std::uint64_t version() const noexcept` | Starts at 1, increases on every content mutation. |
+| `std::uint64_t transform_version() const noexcept` | Starts at 1, increases when the transform changes. |
 
-`version()` is how the renderer knows a grid changed. It advances on `set`,
-`fill`, `set_material` and `set_origin`. A single mutation may advance it by
-more than one, so compare for inequality rather than counting.
+`version()` is how the renderer knows a grid's cells or palette changed. It
+advances on `set`, `fill` and `set_material`, and triggers a re-upload of the
+voxel data. `transform_version()` advances on `set_origin` and
+`set_transform`, and only re-uploads the grid table, so a moving body is
+cheap. Compare either for inequality rather than counting.
 
 ## Example
 

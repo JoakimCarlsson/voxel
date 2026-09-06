@@ -123,6 +123,15 @@ add_library(voxel_engine STATIC
     core/math.cpp
     core/projection.cpp
     drivers/vulkan/renderer_vulkan.cpp
+    physics/aabb_tree.cpp
+    physics/box_collision.cpp
+    physics/broad_phase.cpp
+    physics/contact_solver.cpp
+    physics/island.cpp
+    physics/mass_properties.cpp
+    physics/physics_world.cpp
+    physics/rigid_body.cpp
+    physics/static_body.cpp
     platform/sdl/window_sdl.cpp
     renderer/depth_correction.cpp
     renderer/frame_resources_vulkan.cpp
@@ -226,6 +235,11 @@ if(VOXEL_BUILD_TESTS)
         tests/test_scene.cpp
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp
+        tests/test_physics_math.cpp
+        tests/test_mass_properties.cpp
+        tests/test_broad_phase.cpp
+        tests/test_box_collision.cpp
+        tests/test_physics_world.cpp
     )
     voxel_enable_clang_tidy(voxel_engine_tests)
     target_include_directories(voxel_engine_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

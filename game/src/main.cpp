@@ -1,3 +1,4 @@
+#include <array>
 #include <voxel/engine.hpp>
 
 namespace {
@@ -7,6 +8,33 @@ constexpr voxel::MaterialId x_marker_material = 2;
 constexpr voxel::MaterialId y_marker_material = 3;
 constexpr voxel::MaterialId z_marker_material = 4;
 constexpr voxel::MaterialId block_material = 5;
+constexpr voxel::MaterialId crate_material = 1;
+
+constexpr float voxel_size = voxel::VoxelGrid::voxel_size_meters;
+constexpr std::uint32_t crate_voxels = 3;
+constexpr float crate_half = 0.5F * crate_voxels * voxel_size;
+
+struct CrateSpawn {
+    voxel::Vec3 position{};
+    voxel::Vec3 spin_axis{};
+    float tilt_degrees{};
+    voxel::Color color{};
+};
+
+constexpr std::array<CrateSpawn, 6> crate_spawns{
+    CrateSpawn{
+        {0.3F, 1.0F, 0.3F}, {0.0F, 0.0F, 1.0F}, 8.0F, {0.95F, 0.50F, 0.10F}},
+    CrateSpawn{
+        {1.2F, 1.4F, 0.35F}, {1.0F, 0.0F, 0.0F}, 20.0F, {0.90F, 0.35F, 0.15F}},
+    CrateSpawn{
+        {0.35F, 1.8F, 1.2F}, {1.0F, 0.0F, 1.0F}, 35.0F, {0.98F, 0.62F, 0.20F}},
+    CrateSpawn{
+        {1.25F, 2.2F, 1.25F}, {0.0F, 1.0F, 1.0F}, 12.0F, {0.85F, 0.45F, 0.25F}},
+    CrateSpawn{
+        {0.75F, 2.6F, 0.3F}, {1.0F, 1.0F, 0.0F}, 45.0F, {1.00F, 0.55F, 0.05F}},
+    CrateSpawn{
+        {0.3F, 3.0F, 0.75F}, {0.0F, 0.0F, 1.0F}, 60.0F, {0.92F, 0.40F, 0.10F}},
+};
 
 class DemoApp final : public voxel::App {
   public:
@@ -33,6 +61,21 @@ class DemoApp final : public voxel::App {
         grid.set(voxel::VoxelCoord{15, 1, 0}, x_marker_material);
         grid.set(voxel::VoxelCoord{0, 7, 0}, y_marker_material);
         grid.set(voxel::VoxelCoord{0, 1, 15}, z_marker_material);
+
+        const voxel::StaticBodyHandle ground = scene.create_static_body();
+        voxel::StaticBody& ground_body = scene.static_body(ground);
+        voxel::BoxShape floor_shape{};
+        floor_shape.half_extents = voxel::Vec3{0.8F, 0.05F, 0.8F};
+        floor_shape.transform.origin = voxel::Vec3{0.8F, 0.05F, 0.8F};
+        ground_body.add_box(floor_shape);
+        voxel::BoxShape block_shape{};
+        block_shape.half_extents = voxel::Vec3{0.15F, 0.15F, 0.15F};
+        block_shape.transform.origin = voxel::Vec3{0.75F, 0.25F, 0.75F};
+        ground_body.add_box(block_shape);
+
+        for (const CrateSpawn& spawn : crate_spawns) {
+            spawn_crate(scene, spawn);
+        }
 
         camera_ = scene.create_camera();
         voxel::Camera& camera = scene.camera(camera_);
@@ -77,6 +120,32 @@ class DemoApp final : public voxel::App {
     void update(voxel::Scene&, const voxel::FrameInfo&) override {}
 
   private:
+    static void spawn_crate(voxel::Scene& scene, const CrateSpawn& spawn) {
+        const voxel::VoxelGridHandle grid_handle = scene.create_voxel_grid(
+            voxel::GridDims{crate_voxels, crate_voxels, crate_voxels});
+        voxel::VoxelGrid& grid = scene.voxel_grid(grid_handle);
+        grid.set_material(crate_material, voxel::Material{spawn.color});
+        grid.fill(voxel::VoxelBox{voxel::VoxelCoord{0, 0, 0},
+                                  voxel::VoxelCoord{crate_voxels - 1,
+                                                    crate_voxels - 1,
+                                                    crate_voxels - 1}},
+                  crate_material);
+
+        const voxel::RigidBodyHandle body_handle = scene.create_rigid_body();
+        voxel::RigidBody& body = scene.rigid_body(body_handle);
+        voxel::BoxShape shape{};
+        shape.half_extents = voxel::Vec3{crate_half, crate_half, crate_half};
+        shape.transform.origin =
+            voxel::Vec3{crate_half, crate_half, crate_half};
+        shape.material.density = 600.0F;
+        body.add_box(shape);
+        body.set_rotation(voxel::quat_from_axis_angle(
+            spawn.spin_axis, voxel::radians(spawn.tilt_degrees)));
+        body.set_position(spawn.position);
+        body.set_angular_velocity(spawn.spin_axis * 0.5F);
+        body.set_voxel_grid(grid_handle);
+    }
+
     voxel::CameraHandle camera_{};
     voxel::DirectionalLightHandle sun_{};
 };

@@ -98,6 +98,9 @@ struct Basis {
     Vec3 x{1.0F, 0.0F, 0.0F};
     Vec3 y{0.0F, 1.0F, 0.0F};
     Vec3 z{0.0F, 0.0F, 1.0F};
+
+    [[nodiscard]] constexpr bool
+    operator==(const Basis&) const noexcept = default;
 };
 
 [[nodiscard]] constexpr Vec3 operator*(const Basis& basis, Vec3 v) noexcept {
@@ -110,10 +113,133 @@ struct Basis {
             {basis.x.z, basis.y.z, basis.z.z}};
 }
 
+[[nodiscard]] constexpr Basis operator+(const Basis& a,
+                                        const Basis& b) noexcept {
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+
+[[nodiscard]] constexpr Basis operator-(const Basis& a,
+                                        const Basis& b) noexcept {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+[[nodiscard]] constexpr Basis operator*(const Basis& a, float s) noexcept {
+    return {a.x * s, a.y * s, a.z * s};
+}
+
+[[nodiscard]] constexpr Basis operator*(const Basis& a,
+                                        const Basis& b) noexcept {
+    return {a * b.x, a * b.y, a * b.z};
+}
+
+[[nodiscard]] constexpr Basis scaled_identity(float s) noexcept {
+    return {{s, 0.0F, 0.0F}, {0.0F, s, 0.0F}, {0.0F, 0.0F, s}};
+}
+
+[[nodiscard]] constexpr Basis outer(Vec3 a, Vec3 b) noexcept {
+    return {a * b.x, a * b.y, a * b.z};
+}
+
+[[nodiscard]] constexpr float determinant(const Basis& basis) noexcept {
+    return dot(basis.x, cross(basis.y, basis.z));
+}
+
+[[nodiscard]] Basis inverse(const Basis& basis) noexcept;
+
+struct Quat {
+    float x{};
+    float y{};
+    float z{};
+    float w{1.0F};
+
+    [[nodiscard]] constexpr bool
+    operator==(const Quat&) const noexcept = default;
+};
+
+[[nodiscard]] constexpr Quat operator*(Quat a, Quat b) noexcept {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+            a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+[[nodiscard]] constexpr Quat conjugate(Quat q) noexcept {
+    return {-q.x, -q.y, -q.z, q.w};
+}
+
+[[nodiscard]] constexpr float dot(Quat a, Quat b) noexcept {
+    return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+}
+
+[[nodiscard]] Quat normalize(Quat q) noexcept;
+[[nodiscard]] Vec3 rotate(Quat q, Vec3 v) noexcept;
+[[nodiscard]] Quat quat_from_axis_angle(Vec3 axis, float radians) noexcept;
+[[nodiscard]] Quat quat_from_basis(const Basis& basis) noexcept;
+[[nodiscard]] Basis basis_from_quat(Quat q) noexcept;
+[[nodiscard]] Quat integrate_rotation(Quat q, Vec3 angular_delta) noexcept;
+
 struct Transform {
     Basis basis{};
     Vec3 origin{};
+
+    [[nodiscard]] constexpr bool
+    operator==(const Transform&) const noexcept = default;
 };
+
+[[nodiscard]] constexpr Transform operator*(const Transform& a,
+                                            const Transform& b) noexcept {
+    return {a.basis * b.basis, a.basis * b.origin + a.origin};
+}
+
+struct Aabb {
+    Vec3 min{};
+    Vec3 max{};
+};
+
+[[nodiscard]] constexpr bool overlaps(const Aabb& a, const Aabb& b) noexcept {
+    return a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y &&
+           a.max.y >= b.min.y && a.min.z <= b.max.z && a.max.z >= b.min.z;
+}
+
+[[nodiscard]] constexpr bool contains(const Aabb& outer,
+                                      const Aabb& inner) noexcept {
+    return outer.min.x <= inner.min.x && outer.min.y <= inner.min.y &&
+           outer.min.z <= inner.min.z && outer.max.x >= inner.max.x &&
+           outer.max.y >= inner.max.y && outer.max.z >= inner.max.z;
+}
+
+[[nodiscard]] constexpr Vec3 min(Vec3 a, Vec3 b) noexcept {
+    return {a.x < b.x ? a.x : b.x, a.y < b.y ? a.y : b.y,
+            a.z < b.z ? a.z : b.z};
+}
+
+[[nodiscard]] constexpr Vec3 max(Vec3 a, Vec3 b) noexcept {
+    return {a.x > b.x ? a.x : b.x, a.y > b.y ? a.y : b.y,
+            a.z > b.z ? a.z : b.z};
+}
+
+[[nodiscard]] constexpr Vec3 abs(Vec3 a) noexcept {
+    return {a.x < 0.0F ? -a.x : a.x, a.y < 0.0F ? -a.y : a.y,
+            a.z < 0.0F ? -a.z : a.z};
+}
+
+[[nodiscard]] constexpr Aabb merge(const Aabb& a, const Aabb& b) noexcept {
+    return {min(a.min, b.min), max(a.max, b.max)};
+}
+
+[[nodiscard]] constexpr Aabb grow(const Aabb& box, float margin) noexcept {
+    const Vec3 m{margin, margin, margin};
+    return {box.min - m, box.max + m};
+}
+
+[[nodiscard]] constexpr float surface_area(const Aabb& box) noexcept {
+    const Vec3 d = box.max - box.min;
+    return 2.0F * (d.x * d.y + d.y * d.z + d.z * d.x);
+}
+
+[[nodiscard]] constexpr Vec3 center(const Aabb& box) noexcept {
+    return (box.min + box.max) * 0.5F;
+}
 
 struct ClipRange {
     float z_near{0.05F};

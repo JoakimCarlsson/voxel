@@ -163,24 +163,42 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
                       palettes.size() * palette_entry_bytes);
     write_host_buffer(allocator_, table_buffer_, table.records.data(),
                       table.records.size() * sizeof(GridRecord));
+    record_signature(frame);
+}
 
+void FrameResourcesVulkan::update_grid_table(const RenderFrame& frame) {
+    const GridTable table = build_grid_table(frame.grids);
+    write_host_buffer(allocator_, table_buffer_, table.records.data(),
+                      table.records.size() * sizeof(GridRecord));
+    record_signature(frame);
+}
+
+void FrameResourcesVulkan::record_signature(const RenderFrame& frame) {
     signature_.clear();
     for (const RenderGrid& grid : frame.grids) {
-        signature_.emplace_back(grid.handle, grid.grid->version());
+        signature_.push_back(GridSignature{grid.handle, grid.grid->version(),
+                                           grid.grid->transform_version()});
     }
 }
 
 FrameUploadResult FrameResourcesVulkan::upload(const RenderFrame& frame,
                                                const FrameHistory& history) {
     bool grids_changed = frame.grids.size() != signature_.size();
+    bool transforms_changed = false;
     for (std::size_t index = 0; !grids_changed && index < frame.grids.size();
          ++index) {
-        grids_changed =
-            signature_[index].first != frame.grids[index].handle ||
-            signature_[index].second != frame.grids[index].grid->version();
+        const GridSignature& known = signature_[index];
+        const RenderGrid& grid = frame.grids[index];
+        grids_changed = known.handle != grid.handle ||
+                        known.version != grid.grid->version();
+        transforms_changed =
+            transforms_changed ||
+            known.transform_version != grid.grid->transform_version();
     }
     if (grids_changed) {
         repack_grids(frame);
+    } else if (transforms_changed) {
+        update_grid_table(frame);
     }
 
     std::vector<GpuLight> lights;

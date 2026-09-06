@@ -17,7 +17,9 @@
 
 Opens the window, creates the Vulkan device and renderer, constructs a
 `Scene`, calls `app.start(scene)` once, then drives the frame loop until the
-window closes. The first overload opens the default window; the second takes
+window closes. Each frame first runs the physics fixed steps that frame time
+owes, at most `PhysicsSettings::max_steps_per_frame` of them, then calls
+`app.update`, then renders. The first overload opens the default window; the second takes
 the game's [`WindowConfig`](window.md), which is read once during window
 creation. Returns the process exit code: 0 on a clean exit, 1 after a
 fatal error, which is logged through SDL before returning.
@@ -34,7 +36,7 @@ The interface a game implements. `run` calls into it; it never calls back into
 | Member | Meaning |
 | --- | --- |
 | `virtual void start(Scene& scene) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
-| `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, before the frame is drawn. Move the camera and lights here. |
+| `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, after the physics steps and before the frame is drawn. Move the camera and lights here, and read body transforms. |
 | `virtual ~App()` | Defaulted. |
 
 `App` is not copyable. Neither method is called while the window is minimized
@@ -51,6 +53,7 @@ environment settings applied in `update` take effect the same frame.
 | `elapsed_seconds` | `double` | Wall-clock seconds since the first frame. |
 | `delta_seconds` | `float` | Seconds since the previous `update`, clamped to 0.25 to survive long stalls. |
 | `frame_index` | `std::uint64_t` | Counts rendered frames from 0. |
+| `physics_steps` | `std::uint32_t` | Fixed physics steps run this frame, usually 1 at 60 Hz, 0 when a frame arrives early. |
 
 ## Example
 

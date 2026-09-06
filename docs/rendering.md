@@ -35,7 +35,7 @@ throws with the format name.
 | Image | Format | Contents |
 | --- | --- | --- |
 | `gbuffer_position` | `R32G32B32A32_SFLOAT` | World hit position, view distance in `w`, 0 means miss |
-| `gbuffer_albedo` | `R8G8B8A8_UNORM` | Linear albedo, face id in `a` |
+| `gbuffer_albedo` | `R16G16B16A16_SFLOAT` | Linear albedo, surface id `grid * 8 + face` in `a` |
 | `irradiance_noisy` | `R16G16B16A16_SFLOAT` | Direct irradiance, ambient occlusion in `a` |
 | `history_irradiance[2]` | `R16G16B16A16_SFLOAT` | Accumulated irradiance, ping-pong by frame parity |
 | `history_meta[2]` | `R32G32_UINT` | View distance bits, face id and sample count |
@@ -53,7 +53,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | --- | --- | --- |
 | 0 | Uniform buffer | `FrameUniforms`, 320 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
-| 2 | Storage buffer | `GridRecord[]`, 32 bytes each, up to 64 grids |
+| 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets and the three basis columns |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
 | 4 | Storage buffer | Palettes, 256 `vec4` entries per grid |
 
@@ -67,15 +67,21 @@ whenever the render-target generation changes.
 All grids are packed into one voxel buffer and one palette buffer, indexed
 through the grid table, so a shadow or occlusion ray started in one grid can
 hit any other. The pack is redone only when the list of grid handles or their
-`version()` changes.
+`version()` changes. When only a `transform_version()` changes, which is what
+a moving rigid body does every step, just the 80-byte records are rewritten.
 
 ## Primary pass
 
 A full-screen triangle generates a camera ray per pixel from the frame
 uniforms, then `trace_closest` walks every grid with an Amanatides-Woo DDA,
-each grid bounded by the closest hit so far. On a hit the pass writes the world
-position, the view distance, the palette colour and the face id, and sets
-`gl_FragDepth` from the view-projection. On a miss it writes zeroes and depth
+each grid bounded by the closest hit so far. The ray is rotated into each
+grid's space with the transposed basis from its record before the DDA, so a
+grid attached to a rotating rigid body renders without any change to the
+traversal; the basis is orthonormal, so `t` needs no rescaling. On a hit the
+pass writes the world position, the view distance, the palette colour and the
+surface id `grid * 8 + face`, and sets `gl_FragDepth` from the
+view-projection. The face id stays in grid space; the lighting pass rotates
+`face_normal(face)` by the hit grid's basis to get the world normal. On a miss it writes zeroes and depth
 zero, so the G-buffer is always fully defined.
 
 ## Lighting pass
@@ -103,8 +109,10 @@ occlusion ray. There is no noise texture to load.
 
 The world position is reprojected through the previous frame's
 view-projection. A history tap is rejected when the reprojected `w` is
-non-positive, when the tap falls off screen, when the face id differs, or when
-the stored view distance differs by more than `0.02 * expected + half a voxel`.
+non-positive, when the tap falls off screen, when the surface id differs, or
+when the stored view distance differs by more than
+`0.02 * expected + half a voxel`. The metadata image packs the surface id in
+the low 16 bits and the sample count above it.
 Surviving taps are combined with 2x2 bilinear weights.
 
 The sample count rises to `history_limit` and the blend is `1 / count`, so a

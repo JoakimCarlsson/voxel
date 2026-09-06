@@ -37,7 +37,11 @@ class FrameResourcesVulkan final {
                              const FrameHistory& history);
 
   private:
-    using GridSignature = std::pair<VoxelGridHandle, std::uint64_t>;
+    struct GridSignature {
+        VoxelGridHandle handle{};
+        std::uint64_t version{};
+        std::uint64_t transform_version{};
+    };
 
     void initialize();
     void cleanup() noexcept;
@@ -45,6 +49,8 @@ class FrameResourcesVulkan final {
                          std::uint32_t palette_entries);
     void write_descriptor_set();
     void repack_grids(const RenderFrame& frame);
+    void update_grid_table(const RenderFrame& frame);
+    void record_signature(const RenderFrame& frame);
 
     vk::Device device_{};
     VmaAllocator_T* allocator_{};

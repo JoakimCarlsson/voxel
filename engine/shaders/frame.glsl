@@ -51,6 +51,12 @@ struct GridRecord {
     uint voxel_word_offset;
     uvec3 dims;
     uint palette_offset;
+    vec3 basis_x;
+    uint pad_x;
+    vec3 basis_y;
+    uint pad_y;
+    vec3 basis_z;
+    uint pad_z;
 };
 
 layout(std430, set = 0, binding = 1) readonly buffer Lights {
@@ -84,12 +90,33 @@ vec3 face_normal(uint face) {
     return normal;
 }
 
-uint decode_face(float encoded) {
-    return uint(round(encoded * 255.0));
+vec3 grid_to_world(GridRecord rec, vec3 v) {
+    return rec.basis_x * v.x + rec.basis_y * v.y + rec.basis_z * v.z;
 }
 
-float encode_face(uint face) {
-    return float(face) / 255.0;
+vec3 world_to_grid(GridRecord rec, vec3 v) {
+    return vec3(dot(rec.basis_x, v), dot(rec.basis_y, v), dot(rec.basis_z, v));
+}
+
+float encode_surface(uint grid, uint face) {
+    return float(grid * 8u + face);
+}
+
+uint decode_surface(float encoded) {
+    return uint(round(encoded));
+}
+
+uint surface_face(uint surface) {
+    return surface & 7u;
+}
+
+uint surface_grid(uint surface) {
+    return surface >> 3u;
+}
+
+vec3 surface_normal(uint surface) {
+    return grid_to_world(grids[surface_grid(surface)],
+                         face_normal(surface_face(surface)));
 }
 
 void camera_ray(vec2 ndc, out vec3 origin, out vec3 direction) {

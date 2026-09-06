@@ -44,9 +44,13 @@ class VoxelGrid final {
         return dims_;
     }
     [[nodiscard]] Vec3 origin() const noexcept {
-        return origin_;
+        return transform_.origin;
     }
     void set_origin(Vec3 origin) noexcept;
+    [[nodiscard]] const Transform& transform() const noexcept {
+        return transform_;
+    }
+    void set_transform(const Transform& transform) noexcept;
 
     [[nodiscard]] bool contains(VoxelCoord coord) const noexcept;
     [[nodiscard]] MaterialId at(VoxelCoord coord) const;
@@ -61,15 +65,19 @@ class VoxelGrid final {
     [[nodiscard]] std::uint64_t version() const noexcept {
         return version_;
     }
+    [[nodiscard]] std::uint64_t transform_version() const noexcept {
+        return transform_version_;
+    }
 
   private:
     [[nodiscard]] std::size_t index_of(VoxelCoord coord) const noexcept;
 
     GridDims dims_;
-    Vec3 origin_;
+    Transform transform_;
     std::vector<MaterialId> voxels_;
     std::array<Material, palette_size> palette_{};
     std::uint64_t version_{1};
+    std::uint64_t transform_version_{1};
 };
 
 } // namespace voxel

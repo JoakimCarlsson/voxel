@@ -11,6 +11,7 @@ struct Scene::Impl {
     SlotMap<DirectionalLight, DirectionalLightTag> directional_lights;
     SlotMap<PointLight, PointLightTag> point_lights;
     SlotMap<SpotLight, SpotLightTag> spot_lights;
+    PhysicsWorld physics;
     CameraHandle current_camera{};
     Environment environment{};
 };
@@ -79,6 +80,12 @@ bool Scene::has_voxel_grid(VoxelGridHandle handle) const noexcept {
 
 void Scene::destroy_voxel_grid(VoxelGridHandle handle) {
     impl_->grids.erase(handle);
+    for (const RigidBodyHandle body : impl_->physics.rigid_bodies()) {
+        RigidBody& rigid = impl_->physics.rigid_body(body);
+        if (rigid.voxel_grid() == handle) {
+            rigid.set_voxel_grid(VoxelGridHandle{});
+        }
+    }
 }
 
 std::span<const VoxelGridHandle> Scene::voxel_grids() const noexcept {
@@ -158,6 +165,73 @@ void Scene::destroy_spot_light(SpotLightHandle handle) {
 
 std::span<const SpotLightHandle> Scene::spot_lights() const noexcept {
     return impl_->spot_lights.handles();
+}
+
+RigidBodyHandle Scene::create_rigid_body() {
+    return impl_->physics.create_rigid_body();
+}
+
+RigidBody& Scene::rigid_body(RigidBodyHandle handle) {
+    return impl_->physics.rigid_body(handle);
+}
+
+const RigidBody& Scene::rigid_body(RigidBodyHandle handle) const {
+    return impl_->physics.rigid_body(handle);
+}
+
+bool Scene::has_rigid_body(RigidBodyHandle handle) const noexcept {
+    return impl_->physics.has_rigid_body(handle);
+}
+
+void Scene::destroy_rigid_body(RigidBodyHandle handle) {
+    impl_->physics.destroy_rigid_body(handle);
+}
+
+std::span<const RigidBodyHandle> Scene::rigid_bodies() const noexcept {
+    return impl_->physics.rigid_bodies();
+}
+
+StaticBodyHandle Scene::create_static_body() {
+    return impl_->physics.create_static_body();
+}
+
+StaticBody& Scene::static_body(StaticBodyHandle handle) {
+    return impl_->physics.static_body(handle);
+}
+
+const StaticBody& Scene::static_body(StaticBodyHandle handle) const {
+    return impl_->physics.static_body(handle);
+}
+
+bool Scene::has_static_body(StaticBodyHandle handle) const noexcept {
+    return impl_->physics.has_static_body(handle);
+}
+
+void Scene::destroy_static_body(StaticBodyHandle handle) {
+    impl_->physics.destroy_static_body(handle);
+}
+
+std::span<const StaticBodyHandle> Scene::static_bodies() const noexcept {
+    return impl_->physics.static_bodies();
+}
+
+PhysicsWorld& Scene::physics() noexcept {
+    return impl_->physics;
+}
+
+const PhysicsWorld& Scene::physics() const noexcept {
+    return impl_->physics;
+}
+
+void Scene::step_physics() {
+    impl_->physics.step();
+    for (const RigidBodyHandle handle : impl_->physics.rigid_bodies()) {
+        const RigidBody& body = impl_->physics.rigid_body(handle);
+        VoxelGrid* grid = impl_->grids.find(body.voxel_grid());
+        if (grid != nullptr) {
+            grid->set_transform(body.transform());
+        }
+    }
 }
 
 Environment& Scene::environment() noexcept {

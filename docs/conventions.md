@@ -31,6 +31,19 @@ reusable and testable without a graphics API.
 - Face ids 0 to 5 are +X, -X, +Y, -Y, +Z, -Z. The G-buffer stores the face id
   so the denoiser can reject history across a face change.
 
+## Physics
+
+- Mass is in kilograms, density in kg/m³, force in newtons, impulse in
+  newton-seconds, torque in newton-metres, angular velocity in radians per
+  second.
+- A body's rotation is a unit quaternion; `Transform::basis` is derived from
+  it. `Quat` composes like `Basis`: `a * b` applies `b` first.
+- `Basis` is also the 3x3 matrix type, so an inertia tensor is a `Basis`.
+- Positions passed to `apply_impulse` and `apply_force` are world positions.
+- Contact normals point from the first shape of a pair to the second.
+- A voxel grid attached to a rigid body has the body origin as its grid
+  origin, so the natural collider is a box offset by half the grid size.
+
 ## Light
 
 - Every light carries a `Transform`. `direction()` is `-basis.z`, the direction

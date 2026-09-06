@@ -9,7 +9,7 @@ layout(location = 0) in vec2 clip_xy;
 layout(location = 0) out vec4 out_color;
 
 layout(set = 1, binding = 0, rgba32f) uniform readonly image2D gbuffer_position;
-layout(set = 1, binding = 1, rgba8) uniform readonly image2D gbuffer_albedo;
+layout(set = 1, binding = 1, rgba16f) uniform readonly image2D gbuffer_albedo;
 layout(set = 1, binding = 2, rgba16f) uniform readonly image2D irradiance_filtered;
 
 void main() {
