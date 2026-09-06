@@ -2,6 +2,7 @@
 
 #include "core/frame_stats.hpp"
 #include "core/profiling.hpp"
+#include "scene/scene_debug.hpp"
 
 #ifdef VOXEL_IMGUI
 
@@ -22,6 +23,11 @@ constexpr float plot_width = 300.0F;
 constexpr float plot_height = 64.0F;
 constexpr float plot_headroom = 1.25F;
 constexpr float plot_floor_ms = 20.0F;
+constexpr float physics_panel_offset = 320.0F;
+constexpr float body_table_height = 140.0F;
+constexpr std::size_t max_body_rows = 256;
+constexpr int max_pyramid_base = 20;
+constexpr std::size_t max_drawn_grids = 64;
 constexpr ImVec4 warning_color{1.0F, 0.72F, 0.25F, 1.0F};
 
 constexpr bool sanitizers_enabled() {
@@ -184,6 +190,8 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         ImGui::SeparatorText("CPU frame");
         ImGui::Text("events       %.2f ms",
                     static_cast<double>(sample.events_ms));
+        ImGui::Text("physics      %.2f ms",
+                    static_cast<double>(sample.physics_ms));
         ImGui::Text("update       %.2f ms",
                     static_cast<double>(sample.update_ms));
         ImGui::Text("build        %.2f ms",
@@ -210,6 +218,12 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         ImGui::Text("frames      %llu",
                     static_cast<unsigned long long>(stats.frame_count()));
 
+        ImGui::SeparatorText("Physics");
+        ImGui::Text("steps       %u", counts.physics_steps);
+        ImGui::Text("awake       %u", counts.awake_bodies);
+        ImGui::Text("sleeping    %u", counts.sleeping_bodies);
+        ImGui::Text("contacts    %u", counts.contacts);
+
         ImGui::SeparatorText("Build");
         ImGui::Text("config      %s", VOXEL_BUILD_TYPE_NAME);
         ImGui::Text("sanitizers  %s", sanitizers_enabled() ? "on" : "off");
@@ -222,6 +236,174 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
 
         ImGui::Separator();
         ImGui::TextUnformatted("F3 toggles this overlay");
+    }
+    ImGui::End();
+}
+
+void UiImgui::toggle_physics() noexcept {
+    physics_visible_ = !physics_visible_;
+}
+
+bool UiImgui::physics_visible() const noexcept {
+    return physics_visible_;
+}
+
+void UiImgui::draw_physics(Scene& scene) {
+    if (!physics_visible_) {
+        return;
+    }
+    PhysicsWorld& world = scene.physics();
+
+    ImGui::SetNextWindowPos(
+        ImVec2{overlay_margin, overlay_margin + physics_panel_offset},
+        ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(overlay_alpha);
+    const ImGuiWindowFlags flags = static_cast<ImGuiWindowFlags>(
+        static_cast<unsigned int>(ImGuiWindowFlags_AlwaysAutoResize) |
+        static_cast<unsigned int>(ImGuiWindowFlags_NoFocusOnAppearing) |
+        static_cast<unsigned int>(ImGuiWindowFlags_NoNav));
+    if (ImGui::Begin("Physics", nullptr, flags)) {
+        const PhysicsStats& stats = world.stats();
+        ImGui::Text("bodies      %u awake   %u asleep", stats.awake_bodies,
+                    stats.sleeping_bodies);
+        ImGui::Text("static      %u", stats.static_bodies);
+        ImGui::Text("pairs       %u", stats.broad_phase_pairs);
+        ImGui::Text("contacts    %u   %u points", stats.touching_contacts,
+                    stats.contact_points);
+        ImGui::Text("islands     %u", stats.islands);
+
+        PhysicsDebug& debug = world.debug();
+        ImGui::SeparatorText("Draw");
+        ImGui::Checkbox("colliders", &debug.draw_colliders);
+        ImGui::Checkbox("bounds", &debug.draw_bounds);
+        ImGui::Checkbox("island bounds", &debug.draw_island_bounds);
+        ImGui::Checkbox("contacts", &debug.draw_contacts);
+        ImGui::Checkbox("contact normals", &debug.draw_contact_normals);
+        ImGui::Checkbox("centres of mass", &debug.draw_centers_of_mass);
+        ImGui::Checkbox("sleep heat", &debug.draw_sleep);
+        int mode = static_cast<int>(debug.color_mode);
+        ImGui::RadioButton("by state", &mode, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton("by island", &mode, 1);
+        debug.color_mode = static_cast<DebugColorMode>(mode);
+
+        ImGui::SeparatorText("Simulation");
+        ImGui::Checkbox("paused", &debug.paused);
+        ImGui::SameLine();
+        if (ImGui::Button("step")) {
+            debug.single_steps += 1;
+        }
+
+        ImGui::SeparatorText("Solver");
+        PhysicsSettings settings = world.settings();
+        bool changed = false;
+        int substeps = static_cast<int>(settings.substeps);
+        changed = ImGui::SliderInt("substeps", &substeps, 1, 16) || changed;
+        settings.substeps = static_cast<std::uint32_t>(substeps);
+        changed = ImGui::SliderFloat("contact hz", &settings.contact_hertz,
+                                     5.0F, 120.0F, "%.0f") ||
+                  changed;
+        changed = ImGui::SliderFloat("damping", &settings.contact_damping_ratio,
+                                     0.0F, 20.0F, "%.1f") ||
+                  changed;
+        changed =
+            ImGui::SliderFloat("push out", &settings.contact_push_out_speed,
+                               0.0F, 10.0F, "%.1f m/s") ||
+            changed;
+        changed = ImGui::SliderFloat("sleep speed",
+                                     &settings.sleep_velocity_threshold, 0.0F,
+                                     1.0F, "%.3f m/s") ||
+                  changed;
+        changed = ImGui::SliderFloat("time to sleep", &settings.time_to_sleep,
+                                     0.0F, 5.0F, "%.2f s") ||
+                  changed;
+        changed = ImGui::SliderFloat("gravity", &settings.gravity.y, -30.0F,
+                                     0.0F, "%.2f m/s2") ||
+                  changed;
+        changed =
+            ImGui::Checkbox("sleeping", &settings.sleeping_enabled) || changed;
+        if (changed) {
+            world.set_settings(settings);
+        }
+
+        ImGui::SeparatorText("Spawn");
+        ImGui::SliderFloat("size", &spawn_half_extent_, 0.05F, 1.0F, "%.2f m");
+        ImGui::SliderFloat("height", &spawn_height_, 1.0F, 30.0F, "%.1f m");
+        ImGui::SliderInt("count", &spawn_count_, 1, 400);
+
+        CrateSpawn spawn{};
+        spawn.center = Vec3{spawn_origin_, spawn_height_, spawn_origin_};
+        spawn.half_extent = spawn_half_extent_;
+        const auto remember = [this](const std::vector<RigidBodyHandle>& made) {
+            spawned_.insert(spawned_.end(), made.begin(), made.end());
+        };
+        if (ImGui::Button("crate")) {
+            spawn.count = 1;
+            remember(spawn_debug_crates(scene, spawn));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("column")) {
+            spawn.count = static_cast<std::uint32_t>(spawn_count_);
+            remember(spawn_debug_crates(scene, spawn));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("pyramid")) {
+            spawn.center = Vec3{spawn_origin_, 0.0F, spawn_origin_};
+            spawn.count = static_cast<std::uint32_t>(
+                std::min(spawn_count_, max_pyramid_base));
+            remember(spawn_debug_crate_pyramid(scene, spawn));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("clear")) {
+            for (const RigidBodyHandle handle : spawned_) {
+                destroy_debug_crate(scene, handle);
+            }
+            spawned_.clear();
+        }
+        ImGui::Text("spawned     %zu", spawned_.size());
+        const std::size_t drawn = scene.voxel_grids().size();
+        if (drawn > max_drawn_grids) {
+            ImGui::TextColored(warning_color,
+                               "%zu grids, only %zu render: raise the cap",
+                               drawn, max_drawn_grids);
+        } else {
+            ImGui::Text("grids       %zu of %zu drawn", drawn, max_drawn_grids);
+        }
+
+        ImGui::SeparatorText("Bodies");
+        const ImGuiTableFlags table_flags = static_cast<ImGuiTableFlags>(
+            static_cast<unsigned int>(ImGuiTableFlags_RowBg) |
+            static_cast<unsigned int>(ImGuiTableFlags_ScrollY) |
+            static_cast<unsigned int>(ImGuiTableFlags_SizingFixedFit));
+        if (ImGui::BeginTable("bodies", 4, table_flags,
+                              ImVec2{0.0F, body_table_height})) {
+            ImGui::TableSetupColumn("body");
+            ImGui::TableSetupColumn("island");
+            ImGui::TableSetupColumn("state");
+            ImGui::TableSetupColumn("sleep v");
+            ImGui::TableHeadersRow();
+            std::size_t row = 0;
+            for (const RigidBodyHandle handle : world.rigid_bodies()) {
+                if (row >= max_body_rows) {
+                    break;
+                }
+                ++row;
+                const RigidBody& body = world.rigid_body(handle);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", handle.index);
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", body.island());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(body.sleeping() ? "asleep" : "awake");
+                ImGui::TableNextColumn();
+                ImGui::Text("%.4f", static_cast<double>(body.sleep_velocity()));
+            }
+            ImGui::EndTable();
+        }
+
+        ImGui::Separator();
+        ImGui::TextUnformatted("F4 toggles this overlay");
     }
     ImGui::End();
 }
@@ -245,6 +427,13 @@ bool UiImgui::stats_visible() const noexcept {
     return stats_visible_;
 }
 void UiImgui::draw_stats(const FrameStats&) const {}
+void UiImgui::toggle_physics() noexcept {
+    physics_visible_ = !physics_visible_;
+}
+bool UiImgui::physics_visible() const noexcept {
+    return physics_visible_;
+}
+void UiImgui::draw_physics(Scene&) {}
 
 } // namespace voxel
 

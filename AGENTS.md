@@ -31,6 +31,7 @@ engine/
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
+  physics/                Rigid bodies, box collision, contact solver, islands
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                GLSL sources and includes compiled to SPIR-V by glslc
   platform/sdl/           Window creation and native event handling through SDL3
@@ -57,14 +58,21 @@ game/
   subsystem. SDL and Vulkan types must never appear in the public API.
 - `RendererVulkanInterop`, `FramePasses` and the recorder callbacks are an
   internal interop boundary. They must not reach the public API.
-- `voxel` and `core` stay usable without a window or graphics device, which is
-  what keeps the tests headless.
+- `voxel`, `physics` and `core` stay usable without a window or graphics
+  device, which is what keeps the tests headless. `physics` is
+  single-threaded and deterministic: iterate in handle order, never in hash
+  map order.
 - Resource ownership is explicit and deterministic. Prefer RAII, make partial
   initialization safe, and destroy Vulkan resources in dependency order. The
   full lifetime and error rules, including swapchain handling and profiling
   context teardown, are in [docs/architecture.md](docs/architecture.md).
 - Initialization failures must clean up what was created, log a useful message
   and return a nonzero exit code.
+- `RenderFrame` points into the scene's storage instead of copying it, so
+  `build_render_frame` runs after everything that can mutate the scene,
+  including the user interface, and nothing may touch the scene between it and
+  the draw. Creating or destroying a grid or body invalidates a frame built
+  earlier. The order is in [docs/architecture.md](docs/architecture.md).
 - The renderer keeps one frame in flight, which is the only reason host writes
   and descriptor rebuilds during recording are safe. Any move to multiple
   frames in flight must revisit every host write.
@@ -106,13 +114,21 @@ change. Adding a public type means adding a page and linking it from
 | [docs/architecture.md](docs/architecture.md) | Layers, dependency direction, lifetime and error rules |
 | [docs/rendering.md](docs/rendering.md) | Render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
+| [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 | [docs/api/](docs/api/) | Reference for every public type |
 
 ## Verification
 
 Build and run with `make run`. The demo scene shows a grey voxel floor, an
 orange block, and red, green and blue marker voxels on the +X, +Y and +Z sides
-under a gradient sky; a mirrored image means a handedness bug. The block casts
+under a gradient sky; a mirrored image means a handedness bug. The floor is
+12.8 m square. Six orange voxel crates drop onto it inside green collider
+wireframes, tumble, settle without jitter and fall asleep, the wireframes
+turning grey as they do; the overlay's Physics section shows the awake count
+reach zero. The physics panel is open beneath the statistics overlay, with every
+draw view, pause and single step, the solver sliders, the spawn buttons and
+the per-body island and sleep table. Spawned crates are real voxel bodies, so
+they render as well as simulate, up to the renderer's 64-grid limit. The block casts
 a soft sun shadow, a warm point light pools on the floor beside it, and noise
 settles within about half a second while the camera is still. Resize the window
 repeatedly, minimize and restore it, Alt-Tab away and back, then close it. The
@@ -124,6 +140,7 @@ Run `ctest --test-dir build/debug --output-on-failure` after `make build`, and
 systems, keep them runnable without a window or graphics device, and still do a
 validation-enabled run for rendering changes.
 
-The statistics overlay is on by default and F3 toggles it. `make profile`
+The statistics overlay is on by default and F3 toggles it; the physics panel
+is on by default and F4 toggles it. `make profile`
 builds with Tracy instrumentation; the overlay reports whether a Tracy client
 is connected.

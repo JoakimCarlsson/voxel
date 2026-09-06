@@ -6,6 +6,7 @@
 #include <voxel/environment.hpp>
 #include <voxel/handle.hpp>
 #include <voxel/light.hpp>
+#include <voxel/physics_world.hpp>
 #include <voxel/voxel_grid.hpp>
 
 namespace voxel {
@@ -62,6 +63,26 @@ class Scene final {
     [[nodiscard]] bool has_spot_light(SpotLightHandle handle) const noexcept;
     void destroy_spot_light(SpotLightHandle handle);
     [[nodiscard]] std::span<const SpotLightHandle> spot_lights() const noexcept;
+
+    [[nodiscard]] RigidBodyHandle create_rigid_body();
+    [[nodiscard]] RigidBody& rigid_body(RigidBodyHandle handle);
+    [[nodiscard]] const RigidBody& rigid_body(RigidBodyHandle handle) const;
+    [[nodiscard]] bool has_rigid_body(RigidBodyHandle handle) const noexcept;
+    void destroy_rigid_body(RigidBodyHandle handle);
+    [[nodiscard]] std::span<const RigidBodyHandle>
+    rigid_bodies() const noexcept;
+
+    [[nodiscard]] StaticBodyHandle create_static_body();
+    [[nodiscard]] StaticBody& static_body(StaticBodyHandle handle);
+    [[nodiscard]] const StaticBody& static_body(StaticBodyHandle handle) const;
+    [[nodiscard]] bool has_static_body(StaticBodyHandle handle) const noexcept;
+    void destroy_static_body(StaticBodyHandle handle);
+    [[nodiscard]] std::span<const StaticBodyHandle>
+    static_bodies() const noexcept;
+
+    [[nodiscard]] PhysicsWorld& physics() noexcept;
+    [[nodiscard]] const PhysicsWorld& physics() const noexcept;
+    void step_physics();
 
     [[nodiscard]] Environment& environment() noexcept;
     [[nodiscard]] const Environment& environment() const noexcept;

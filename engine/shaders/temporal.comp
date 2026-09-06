@@ -6,21 +6,21 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 1, binding = 0, rgba32f) uniform readonly image2D gbuffer_position;
-layout(set = 1, binding = 1, rgba8) uniform readonly image2D gbuffer_albedo;
+layout(set = 1, binding = 1, rgba16f) uniform readonly image2D gbuffer_albedo;
 layout(set = 1, binding = 2, rgba16f) uniform readonly image2D irradiance_noisy;
 layout(set = 1, binding = 3, rgba16f) uniform readonly image2D history_irradiance_in;
 layout(set = 1, binding = 4, rg32ui) uniform readonly uimage2D history_meta_in;
 layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D history_irradiance_out;
 layout(set = 1, binding = 6, rg32ui) uniform writeonly uimage2D history_meta_out;
 
-bool tap_valid(ivec2 tap, uint face, float expected_distance, out uint count) {
+bool tap_valid(ivec2 tap, uint surface, float expected_distance, out uint count) {
     count = 0u;
     if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(uvec2(tap), frame.extent))) {
         return false;
     }
     const uvec2 meta = imageLoad(history_meta_in, tap).xy;
-    count = meta.y >> 8u;
-    if (count == 0u || (meta.y & 0xFFu) != face) {
+    count = meta.y >> 16u;
+    if (count == 0u || (meta.y & 0xFFFFu) != surface) {
         return false;
     }
     const float previous_distance = uintBitsToFloat(meta.x);
@@ -40,7 +40,7 @@ void main() {
         imageStore(history_meta_out, px, uvec4(0u));
         return;
     }
-    const uint face = decode_face(imageLoad(gbuffer_albedo, px).a);
+    const uint surface = decode_surface(imageLoad(gbuffer_albedo, px).a);
     const float expected_distance = length(position.xyz - frame.prev_camera_position);
 
     vec4 history = vec4(0.0);
@@ -58,7 +58,7 @@ void main() {
         for (int i = 0; i < 4; ++i) {
             const ivec2 tap = base + offsets[i];
             uint count;
-            if (tap_valid(tap, face, expected_distance, count)) {
+            if (tap_valid(tap, surface, expected_distance, count)) {
                 history += imageLoad(history_irradiance_in, tap) * weights[i];
                 weight_sum += weights[i];
                 min_count = min(min_count, count);
@@ -75,5 +75,5 @@ void main() {
     }
     imageStore(history_irradiance_out, px, result);
     imageStore(history_meta_out, px,
-               uvec4(floatBitsToUint(position.w), face | (count << 8u), 0u, 0u));
+               uvec4(floatBitsToUint(position.w), surface | (count << 16u), 0u, 0u));
 }

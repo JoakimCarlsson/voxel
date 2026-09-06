@@ -103,12 +103,21 @@ struct alignas(16) GridRecord {
     std::uint32_t voxel_word_offset{};
     std::array<std::uint32_t, 3> dims{};
     std::uint32_t palette_offset{};
+    Vec3 basis_x{1.0F, 0.0F, 0.0F};
+    std::uint32_t pad_x{};
+    Vec3 basis_y{0.0F, 1.0F, 0.0F};
+    std::uint32_t pad_y{};
+    Vec3 basis_z{0.0F, 0.0F, 1.0F};
+    std::uint32_t pad_z{};
 };
 
-static_assert(sizeof(GridRecord) == 32);
+static_assert(sizeof(GridRecord) == 80);
 static_assert(offsetof(GridRecord, voxel_word_offset) == 12);
 static_assert(offsetof(GridRecord, dims) == 16);
 static_assert(offsetof(GridRecord, palette_offset) == 28);
+static_assert(offsetof(GridRecord, basis_x) == 32);
+static_assert(offsetof(GridRecord, basis_y) == 48);
+static_assert(offsetof(GridRecord, basis_z) == 64);
 
 struct FrameHistory {
     Mat4 view_projection{identity()};

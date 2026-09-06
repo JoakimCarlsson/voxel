@@ -20,6 +20,9 @@ GridTable build_grid_table(std::span<const RenderGrid> grids) {
         const GridDims dims = grid.dims();
         GridRecord record{};
         record.origin = grid.origin();
+        record.basis_x = grid.transform().basis.x;
+        record.basis_y = grid.transform().basis.y;
+        record.basis_z = grid.transform().basis.z;
         record.voxel_word_offset = table.voxel_words;
         record.dims = {dims.x, dims.y, dims.z};
         record.palette_offset = table.palette_entries;

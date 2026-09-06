@@ -9,6 +9,7 @@ namespace voxel {
 struct FrameSample {
     float frame_ms{};
     float events_ms{};
+    float physics_ms{};
     float update_ms{};
     float build_ms{};
     float ui_ms{};
@@ -24,6 +25,10 @@ struct SceneCounts {
     std::uint32_t width{};
     std::uint32_t height{};
     bool has_camera{};
+    std::uint32_t physics_steps{};
+    std::uint32_t awake_bodies{};
+    std::uint32_t sleeping_bodies{};
+    std::uint32_t contacts{};
 };
 
 class FrameStats final {

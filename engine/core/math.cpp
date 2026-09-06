@@ -87,6 +87,93 @@ Vec3 transform_point(const Mat4& matrix, Vec3 point) noexcept {
     return Vec3{x, y, z} / w;
 }
 
+Basis inverse(const Basis& basis) noexcept {
+    const Vec3 r0 = cross(basis.y, basis.z);
+    const Vec3 r1 = cross(basis.z, basis.x);
+    const Vec3 r2 = cross(basis.x, basis.y);
+    const float det = dot(basis.x, r0);
+    if (det == 0.0F) {
+        return Basis{};
+    }
+    const float scale = 1.0F / det;
+    return transposed(Basis{r0 * scale, r1 * scale, r2 * scale});
+}
+
+Quat normalize(Quat q) noexcept {
+    const float len = std::sqrt(dot(q, q));
+    if (len <= 0.0F) {
+        return Quat{};
+    }
+    const float inv = 1.0F / len;
+    return {q.x * inv, q.y * inv, q.z * inv, q.w * inv};
+}
+
+Vec3 rotate(Quat q, Vec3 v) noexcept {
+    const Vec3 u{q.x, q.y, q.z};
+    const Vec3 t = cross(u, v) * 2.0F;
+    return v + t * q.w + cross(u, t);
+}
+
+Quat quat_from_axis_angle(Vec3 axis, float radians) noexcept {
+    const float half = radians * 0.5F;
+    const Vec3 n = normalize(axis) * std::sin(half);
+    return {n.x, n.y, n.z, std::cos(half)};
+}
+
+Quat quat_from_basis(const Basis& b) noexcept {
+    const float trace = b.x.x + b.y.y + b.z.z;
+    Quat q{};
+    if (trace > 0.0F) {
+        const float s = std::sqrt(trace + 1.0F) * 2.0F;
+        q.w = 0.25F * s;
+        q.x = (b.y.z - b.z.y) / s;
+        q.y = (b.z.x - b.x.z) / s;
+        q.z = (b.x.y - b.y.x) / s;
+    } else if (b.x.x > b.y.y && b.x.x > b.z.z) {
+        const float s = std::sqrt(1.0F + b.x.x - b.y.y - b.z.z) * 2.0F;
+        q.w = (b.y.z - b.z.y) / s;
+        q.x = 0.25F * s;
+        q.y = (b.y.x + b.x.y) / s;
+        q.z = (b.z.x + b.x.z) / s;
+    } else if (b.y.y > b.z.z) {
+        const float s = std::sqrt(1.0F + b.y.y - b.x.x - b.z.z) * 2.0F;
+        q.w = (b.z.x - b.x.z) / s;
+        q.x = (b.y.x + b.x.y) / s;
+        q.y = 0.25F * s;
+        q.z = (b.z.y + b.y.z) / s;
+    } else {
+        const float s = std::sqrt(1.0F + b.z.z - b.x.x - b.y.y) * 2.0F;
+        q.w = (b.x.y - b.y.x) / s;
+        q.x = (b.z.x + b.x.z) / s;
+        q.y = (b.z.y + b.y.z) / s;
+        q.z = 0.25F * s;
+    }
+    return normalize(q);
+}
+
+Basis basis_from_quat(Quat q) noexcept {
+    const float xx = q.x * q.x;
+    const float yy = q.y * q.y;
+    const float zz = q.z * q.z;
+    const float xy = q.x * q.y;
+    const float xz = q.x * q.z;
+    const float yz = q.y * q.z;
+    const float wx = q.w * q.x;
+    const float wy = q.w * q.y;
+    const float wz = q.w * q.z;
+    return {{1.0F - 2.0F * (yy + zz), 2.0F * (xy + wz), 2.0F * (xz - wy)},
+            {2.0F * (xy - wz), 1.0F - 2.0F * (xx + zz), 2.0F * (yz + wx)},
+            {2.0F * (xz + wy), 2.0F * (yz - wx), 1.0F - 2.0F * (xx + yy)}};
+}
+
+Quat integrate_rotation(Quat q, Vec3 angular_delta) noexcept {
+    const Quat omega{angular_delta.x, angular_delta.y, angular_delta.z, 0.0F};
+    const Quat derivative = omega * q;
+    return normalize(Quat{q.x + 0.5F * derivative.x, q.y + 0.5F * derivative.y,
+                          q.z + 0.5F * derivative.z,
+                          q.w + 0.5F * derivative.w});
+}
+
 Transform looking_at(Vec3 eye, Vec3 target, Vec3 up) noexcept {
     const Vec3 back = normalize(eye - target);
     const Vec3 right = normalize(cross(up, eye - target));

@@ -1,0 +1,55 @@
+# Static body
+
+```cpp
+#include <voxel/static_body.hpp>
+```
+
+An immovable collider: floors, walls and anything else rigid bodies rest on.
+It has a pose and a set of [box shapes](box-shape.md) but no mass, velocity or
+forces. Modelled on Godot's `StaticBody3D`.
+
+Static bodies are created with
+[`Scene::create_static_body`](../scene/scene.md) and addressed through
+`StaticBodyHandle`. They never collide with each other, and the broadphase
+never tests a static pair.
+
+## Shapes
+
+| Method | Notes |
+| --- | --- |
+| `ShapeIndex add_box(const BoxShape&)` | Half extents below 1 mm are clamped up. `material.density` is ignored. |
+| `void remove_shape(ShapeIndex)` | Throws `std::out_of_range`. |
+| `void clear_shapes() noexcept` | |
+| `std::size_t shape_count() const noexcept` | |
+| `const BoxShape& box(ShapeIndex) const` | Throws `std::out_of_range`. |
+| `std::span<const BoxShape> boxes() const noexcept` | |
+
+## Pose
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_transform(const Transform&)` | identity | Re-orthonormalized through a quaternion. |
+| `void set_position(Vec3)` | origin | |
+| `void set_rotation(Quat)` | identity | |
+
+Getters: `transform`, `position`, `rotation`.
+
+Moving a static body or changing its shapes re-inserts it into the broadphase
+at the next step, drops its contacts and wakes every rigid body that was
+touching it. Static bodies are meant to move rarely; a body that moves every
+frame belongs in a later kinematic type, not here.
+
+## Example
+
+```cpp
+const voxel::StaticBodyHandle ground = scene.create_static_body();
+voxel::BoxShape slab{};
+slab.half_extents = voxel::Vec3{0.8F, 0.05F, 0.8F};
+slab.transform.origin = voxel::Vec3{0.8F, 0.05F, 0.8F};
+scene.static_body(ground).add_box(slab);
+```
+
+That collider matches a 16 x 1 x 16 voxel floor grid at the origin.
+
+See also: [Rigid body](rigid-body.md), [Box shape](box-shape.md),
+[Physics world](physics-world.md).

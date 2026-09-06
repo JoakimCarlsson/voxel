@@ -1,0 +1,131 @@
+# Physics
+
+The physics layer simulates rigid bodies made of boxes. It is the foundation
+for voxel destruction: a broken-off piece of a voxel grid becomes a rigid body
+whose collider is the set of boxes its voxels decompose into. Voxel-vs-voxel
+contacts, splitting, joints and kinematic bodies do not exist yet.
+
+Everything a game touches is in the public API:
+[Rigid body](api/physics/rigid-body.md), [Static body](api/physics/static-body.md),
+[Box shape](api/physics/box-shape.md), [Physics material](api/physics/physics-material.md)
+and [Physics world](api/physics/physics-world.md). This page describes what
+happens inside a step.
+
+## Fixed step
+
+The engine loop accumulates frame time and runs `Scene::step_physics` once
+per `fixed_step_seconds` owed, at most `max_steps_per_frame` times per frame;
+time beyond the cap is dropped so a stall does not turn into a spiral. Steps
+run before `App::update`, and `FrameInfo::physics_steps` says how many ran.
+There is no interpolation between steps: the renderer draws the last stepped
+transform, which at 60 Hz rendering and 60 Hz physics is one step behind at
+most.
+
+After each step the scene copies every rigid body's transform into the voxel
+grid it is attached to. Only the grid's transform version changes, so the
+renderer re-uploads the 80-byte grid table and nothing else.
+
+## Solver
+
+The solver is a Soft Step solver in the style of Box2D v3: a fixed number of
+substeps, each with one biased solve and one unbiased relax pass, rather than
+many iterations of one step.
+
+- **Mass properties** are recomputed lazily from the shapes: box inertia
+  about the box centre, rotated by the shape basis, shifted to the body centre
+  of mass with the parallel-axis theorem and summed. The inverse tensor is
+  kept in body space and rotated into world space after every step.
+- **Broadphase** keeps two dynamic AABB trees, one for static shapes and one
+  for rigid shapes. Each shape has a fat bounding box: its tight box grown by
+  the speculative distance and then by a margin of an eighth of its extent,
+  capped at 5 cm. A proxy is only re-inserted when its tight box escapes the
+  fat one, and only moved proxies query for pairs. Static proxies query only
+  the rigid tree, so static pairs never exist.
+- **Narrowphase** runs box-box SAT on 15 axes with the previous separating
+  axis tested first. A face contact clips the incident face against the
+  reference face and keeps points closer than the speculative distance, placed
+  halfway between the surfaces. An edge contact is used when the best edge
+  axis beats the best face axis by more than the linear slop. Manifolds are
+  reduced to at most four points, and feature ids match points across steps so
+  accumulated impulses carry over.
+- **Narrowphase is skipped** for a pair whose relative pose has moved less
+  than ten times the linear slop and rotated less than ten degrees since the
+  manifold was built, with a conservative arc bound on the rotation. The cached
+  manifold is reused with only its separations recomputed, which both saves the
+  SAT and stops per-frame manifold noise from re-exciting a settled stack. This
+  is box3d's contact recycling.
+- **Contacts** are prepared once per step with anchors fixed relative to each
+  centre of mass. Each substep recomputes the separation from the bodies'
+  accumulated position and rotation deltas. Separated points get a hard bias
+  that removes exactly the closing speed, penetrating points get a soft spring
+  bias limited by the push-out speed. Friction is solved in the relax pass at
+  a single separation-weighted anchor per manifold rather than per point, as a
+  coupled two-axis tangent constraint plus a twist constraint about the normal
+  bounded by a lever-arm-weighted budget, and an optional rolling resistance
+  that drives relative angular velocity to zero. Four independent per-point
+  friction constraints on a box face are over-constrained and fight each other,
+  which is what keeps a stack rocking. Restitution is a separate pass after the
+  substeps, applied only where the pre-solve approach speed exceeded the
+  threshold and the point actually pushed.
+- **Islands** are rebuilt every step by union-find over touching rigid pairs;
+  static bodies do not connect islands. A body's sleep velocity is its speed
+  plus its angular speed times its extent, or its positional drift over the
+  step, whichever is larger. An island sleeps when every member has been
+  below the threshold for `time_to_sleep` and none has `can_sleep` off, and
+  wakes as a whole otherwise.
+
+Contacts against static bodies are solved after contacts between two rigid
+bodies, so the ground gets the last word. box3d achieves the same ordering by
+reserving a range of constraint-graph colours for static contacts.
+
+The step is single-threaded and deterministic: every loop runs in handle
+order and no hash map order leaks into results.
+
+A 55-crate pyramid settles and sleeps in about 60 steps, one second of
+simulated time. `engine/tests/test_scene_debug.cpp` locks that in.
+
+## Debug views
+
+The debug layer is modelled on box3d's `b3DebugDraw`. `PhysicsDebug` on the
+world holds a flag per view; `build_physics_debug_lines` walks the world into
+a `DebugLines` buffer of coloured line vertices; `build_render_frame` copies
+that into `RenderFrame::debug_vertices`; and `DebugPassVulkan` draws it as a
+line list after the composite, inside the swapchain pass. The lines depth-test
+against the voxel depth written by the primary pass, so a wireframe behind a
+wall is hidden by it, and they do not write depth.
+
+The walk draws colliders, broadphase bounds, island bounds, contact points and
+normals, centres of mass, and box3d's four-bucket sleep heat readout. Colours
+follow box3d's priority chain trimmed to the states this engine has: static
+first, then sleeping, then awake, with island hues replacing the awake colour
+in `Island` mode. Nothing is culled and sleeping bodies are drawn like any
+other, because the point is to see what is asleep.
+
+Crates spawned from the panel are ordinary voxel bodies, so they are part of
+the scene rather than debug ghosts. The renderer's 64-grid limit bounds how
+many can be drawn, not how many can be simulated: past the limit a crate keeps
+colliding and sleeping but is no longer rendered. Lifting that limit is the
+next piece of renderer work.
+
+## Conventions
+
+Units are kilograms, metres, seconds, newtons, newton-seconds for impulses and
+radians per second for angular velocity. Rotations are unit quaternions;
+`Transform::basis` is derived from the quaternion. Positions passed to
+`apply_impulse` and `apply_force` are world positions. Contact normals point
+from the first shape to the second.
+
+## Verifying
+
+The headless tests in `engine/tests/test_physics_world.cpp` drop a cube onto
+a floor and check it rests within the linear slop, hold a five-cube stack for
+five seconds, bounce a cube with restitution 1 back above 90 % of its drop
+height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and
+check that islands sleep together and wake when something lands on them.
+`make run` drops six voxel crates onto a 12.8 m demo floor with collider
+wireframes on; they should tumble, settle without jitter, turn from green to
+grey as they sleep, and the overlay's awake count should fall to zero. F4
+opens the physics panel for the other views and the spawn buttons.
+
+See also: [Architecture](architecture.md), [Conventions](conventions.md),
+[Rendering](rendering.md).

@@ -1,8 +1,10 @@
 #include "scene/render_frame.hpp"
 
+#include "physics/physics_debug.hpp"
 #include "renderer/depth_correction.hpp"
 
 #include <cmath>
+#include <span>
 
 namespace voxel {
 
@@ -129,6 +131,11 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
                 RenderGrid{handle, &scene.voxel_grid(handle)});
         }
     }
+
+    DebugLines lines;
+    build_physics_debug_lines(scene.physics(), lines);
+    const std::span<const DebugVertex> vertices = lines.vertices();
+    frame.debug_vertices.assign(vertices.begin(), vertices.end());
     return frame;
 }
 

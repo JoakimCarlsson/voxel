@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <stdexcept>
@@ -40,6 +41,11 @@ bool is_suspend_event(const SDL_Event& event) {
 bool is_stats_toggle_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
            event.key.scancode == SDL_SCANCODE_F3;
+}
+
+bool is_physics_toggle_event(const SDL_Event& event) {
+    return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+           event.key.scancode == SDL_SCANCODE_F4;
 }
 
 bool is_resume_event(const SDL_Event& event) {
@@ -101,6 +107,7 @@ int run(App& app, const WindowConfig& window_config) {
         bool suspended = false;
 
         FrameStats stats;
+        float physics_accumulator = 0.0F;
         auto handle_event = [&](const SDL_Event& event) {
             ui.process_event(event);
             if (is_close_event(event)) {
@@ -115,6 +122,9 @@ int run(App& app, const WindowConfig& window_config) {
             }
             if (is_stats_toggle_event(event)) {
                 ui.toggle_stats();
+            }
+            if (is_physics_toggle_event(event)) {
+                ui.toggle_physics();
             }
         };
 
@@ -157,25 +167,59 @@ int run(App& app, const WindowConfig& window_config) {
             previous = now;
 
             {
+                VOXEL_PROFILE_ZONE("physics");
+                PhysicsWorld& physics = scene.physics();
+                PhysicsDebug& debug = physics.debug();
+                const PhysicsSettings& settings = physics.settings();
+                const float step = settings.fixed_step_seconds;
+                std::uint32_t steps = 0;
+                if (debug.paused) {
+                    physics_accumulator = 0.0F;
+                    steps = std::min(debug.single_steps,
+                                     settings.max_steps_per_frame);
+                    debug.single_steps -= steps;
+                } else {
+                    physics_accumulator += info.delta_seconds;
+                    const auto pending = static_cast<std::uint32_t>(
+                        std::floor(physics_accumulator / step));
+                    steps = std::min(pending, settings.max_steps_per_frame);
+                    physics_accumulator = std::min(
+                        physics_accumulator - static_cast<float>(steps) * step,
+                        step);
+                }
+                for (std::uint32_t i = 0; i < steps; ++i) {
+                    scene.step_physics();
+                }
+                info.physics_steps = steps;
+            }
+            const Clock::time_point physics_end = Clock::now();
+
+            {
                 VOXEL_PROFILE_ZONE("update");
                 app.update(scene, info);
             }
             const Clock::time_point update_end = Clock::now();
 
-            const RenderFrame frame = build_render_frame(
-                scene, Extent{static_cast<std::uint32_t>(pixel_width),
-                              static_cast<std::uint32_t>(pixel_height)});
-            const Color background = frame.environment.background;
-            stats.set_scene_counts(count_scene(frame));
-            const Clock::time_point build_end = Clock::now();
-
             {
                 VOXEL_PROFILE_ZONE("ui");
                 ui.begin_frame();
                 ui.draw_stats(stats);
+                ui.draw_physics(scene);
                 ui.end_frame();
             }
             const Clock::time_point ui_end = Clock::now();
+
+            const RenderFrame frame = build_render_frame(
+                scene, Extent{static_cast<std::uint32_t>(pixel_width),
+                              static_cast<std::uint32_t>(pixel_height)});
+            const Color background = frame.environment.background;
+            SceneCounts counts = count_scene(frame);
+            counts.physics_steps = info.physics_steps;
+            counts.awake_bodies = scene.physics().stats().awake_bodies;
+            counts.sleeping_bodies = scene.physics().stats().sleeping_bodies;
+            counts.contacts = scene.physics().stats().touching_contacts;
+            stats.set_scene_counts(counts);
+            const Clock::time_point build_end = Clock::now();
 
             FramePasses passes{};
             passes.record_offscreen =
@@ -198,14 +242,16 @@ int run(App& app, const WindowConfig& window_config) {
             FrameSample sample{};
             sample.frame_ms = milliseconds_between(frame_begin, frame_end);
             sample.events_ms = milliseconds_between(frame_begin, events_end);
-            sample.update_ms = milliseconds_between(events_end, update_end);
-            sample.build_ms = milliseconds_between(update_end, build_end);
-            sample.ui_ms = milliseconds_between(build_end, ui_end);
+            sample.physics_ms = milliseconds_between(events_end, physics_end);
+            sample.update_ms = milliseconds_between(physics_end, update_end);
+            sample.ui_ms = milliseconds_between(update_end, ui_end);
+            sample.build_ms = milliseconds_between(ui_end, build_end);
             sample.wait_ms = draw_timings.wait_ms;
             sample.record_ms = draw_timings.record_ms;
             sample.submit_ms = draw_timings.submit_ms;
             stats.push(sample);
             VOXEL_PROFILE_PLOT("frame ms", sample.frame_ms);
+            VOXEL_PROFILE_PLOT("physics ms", sample.physics_ms);
             VOXEL_PROFILE_PLOT("update ms", sample.update_ms);
             VOXEL_PROFILE_PLOT("record ms", sample.record_ms);
             VOXEL_PROFILE_PLOT("present wait ms", sample.wait_ms);

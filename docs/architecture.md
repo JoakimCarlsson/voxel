@@ -8,11 +8,19 @@ What the engine does:
 - Initializes Vulkan 1.3, selects a presentation-capable device and creates VMA.
 - Maintains a swapchain with a `D32Sfloat` depth attachment.
 - Owns a `Scene` the game fills through `App::start` and drives through
-  `App::update`: cameras, voxel grids, and directional, point and spot lights
-  behind generational handles, plus one `Environment`.
+  `App::update`: cameras, voxel grids, directional, point and spot lights and
+  rigid and static bodies behind generational handles, plus one `Environment`
+  and one `PhysicsWorld`.
+- Steps rigid-body physics at a fixed 60 Hz from a frame-time accumulator,
+  before `App::update`, and copies body transforms to attached voxel grids.
+  The physics layer is described in [Physics](physics.md).
 - Renders through six passes, described in [Rendering](rendering.md).
 - Hosts a Dear ImGui context whose draw data is recorded after the composite,
   and draws one built-in overlay: the frame statistics panel, toggled with F3.
+- Draws physics debug wireframes for colliders, broadphase bounds, islands,
+  contacts, centres of mass and sleep state, and a physics panel that toggles
+  them, edits the solver settings, pauses and single-steps, and spawns test
+  bodies. Toggled with F4.
 - Times each phase of the frame into `FrameStats`, which the overlay reads and
   which stays usable without a window or graphics device.
 - Compiles out, or emits, Tracy CPU and GPU instrumentation. The GPU context
@@ -23,7 +31,8 @@ What the engine does:
   resource down in order without leaks or validation errors.
 
 What it deliberately does not do yet: input handling, a gameplay framework,
-physics, emissive materials, and day/night logic. A day/night cycle is game
+voxel-vs-voxel collision, destruction, joints, emissive materials, and
+day/night logic. A day/night cycle is game
 code that rotates a `DirectionalLight` and animates the `Environment`. The
 engine draws no game interface of its own; beyond the statistics overlay,
 `UiImgui` owns only the context and its backends. Do not introduce any of these as a side effect of unrelated work.
@@ -36,6 +45,7 @@ engine/
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
+  physics/                Rigid bodies, box collision, contact solver, islands
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                GLSL sources and includes compiled to SPIR-V by glslc
   platform/sdl/           Window creation and native event handling through SDL3
@@ -88,9 +98,16 @@ core
   details stay private to its backend.
 - **voxel** owns spatial representation and queries. It stays usable without a
   window or a graphics device, which is what lets the tests run headless.
-- **scene** owns `Camera`, the light types, `Environment`, `Scene` and
-  `build_render_frame`, which snapshots the scene into the driver-neutral
-  `RenderFrame` declared in `renderer/`. `scene` may include
+- **physics** owns `RigidBody`, `StaticBody`, `BoxShape`, `PhysicsMaterial`
+  and `PhysicsWorld`, plus the internal broadphase, narrowphase, contact
+  solver and islands. It depends on `core` and, for `VoxelGridHandle` only, on
+  `voxel`. It is headless and deterministic, and `PhysicsWorldAccess` in
+  `physics/body_access.hpp` is the one friend that reaches private body state,
+  so the public headers expose nothing internal.
+- **scene** owns `Camera`, the light types, `Environment`, `Scene`, which
+  also owns the `PhysicsWorld` and copies body transforms into attached grids
+  in `step_physics`, and `build_render_frame`, which snapshots the scene into
+  the driver-neutral `RenderFrame` declared in `renderer/`. `scene` may include
   `renderer/render_frame.hpp`; `renderer` never includes `scene`.
 - **renderer** converts a `RenderFrame` into driver work. It reads `VoxelGrid`
   directly, a deliberate sideways dependency on `voxel`, to pack every grid
@@ -98,17 +115,37 @@ core
   occlusion rays cross grid boundaries. Scene objects never reach
   `drivers/vulkan`.
 - **drivers/vulkan** owns Vulkan objects and API-specific synchronization.
-- **ui** owns the debug and menu interface. It may use `platform` and
-  `drivers/vulkan`; neither may depend on it.
+- **ui** owns the debug and menu interface. It may use `platform`,
+  `drivers/vulkan` and `physics`, the last so the physics panel can read the
+  world and spawn test bodies; none of them may depend on it.
+
+`core/debug_lines.hpp` holds the line-vertex builder that physics fills and
+the renderer draws, which is why it sits in `core` rather than in either.
+`scene/render_frame.cpp` includes `physics/physics_debug.hpp` to run the walk,
+a downward dependency like the renderer's on `voxel`.
 
 Adding a dependency upward, or directly between unrelated subsystems, is an
 architectural change. Prefer a narrow data interface at the correct layer.
 
-Two layers are planned but do not exist yet. A physics layer would operate on
-engine data and expose stable handles, queries and simulation results rather
-than internal pointers. A simulation layer would coordinate fixed steps,
-physics, destruction and entity state, leaving the game to decide what those
-results mean as gameplay.
+One layer is planned but does not exist yet. A simulation layer would
+coordinate destruction and entity state on top of physics, leaving the game to
+decide what those results mean as gameplay. Today the fixed-step accumulator
+lives in the frame loop in `core/engine.cpp`.
+
+## The render frame snapshot
+
+`RenderFrame` holds `const VoxelGrid*` straight into the scene's slot map
+rather than copying voxel data. That makes the snapshot cheap and is why the
+frame loop must build it **after** everything that can mutate the scene, which
+today means after `App::update` and after the user interface, since the physics
+panel creates and destroys bodies and grids when its buttons are pressed.
+Creating a grid reallocates the slot map's storage and destroying one ends a
+grid's lifetime, so a frame built earlier would be left holding dangling
+pointers and the renderer would upload freed memory.
+
+The order in `core/engine.cpp` is therefore: physics steps, `App::update`,
+user interface, `build_render_frame`, draw. Nothing between
+`build_render_frame` and `RendererVulkan::draw` may touch the scene.
 
 ## The driver interop boundary
 

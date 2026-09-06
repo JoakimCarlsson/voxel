@@ -21,7 +21,7 @@ class RenderTargetsVulkan final {
   public:
     static constexpr vk::Format position_format =
         vk::Format::eR32G32B32A32Sfloat;
-    static constexpr vk::Format albedo_format = vk::Format::eR8G8B8A8Unorm;
+    static constexpr vk::Format albedo_format = vk::Format::eR16G16B16A16Sfloat;
     static constexpr vk::Format irradiance_format =
         vk::Format::eR16G16B16A16Sfloat;
     static constexpr vk::Format meta_format = vk::Format::eR32G32Uint;

@@ -26,5 +26,5 @@ void main() {
     gl_FragDepth = clamp(clip.z / clip.w, 0.0, 1.0);
     out_position = vec4(position, hit.t);
     const vec4 color = palettes[grids[hit.grid].palette_offset + hit.material];
-    out_albedo = vec4(color.rgb, encode_face(hit.face));
+    out_albedo = vec4(color.rgb, encode_surface(hit.grid, hit.face));
 }

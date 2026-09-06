@@ -12,6 +12,14 @@ void test_scene();
 void test_light();
 void test_grid_table();
 void test_voxel_constants();
+void test_physics_math();
+void test_mass_properties();
+void test_broad_phase();
+void test_debug_lines();
+void test_physics_debug();
+void test_scene_debug();
+void test_box_collision();
+void test_physics_world();
 } // namespace voxel::test
 
 int main() {
@@ -24,6 +32,14 @@ int main() {
     voxel::test::test_light();
     voxel::test::test_grid_table();
     voxel::test::test_voxel_constants();
+    voxel::test::test_physics_math();
+    voxel::test::test_mass_properties();
+    voxel::test::test_broad_phase();
+    voxel::test::test_debug_lines();
+    voxel::test::test_physics_debug();
+    voxel::test::test_scene_debug();
+    voxel::test::test_box_collision();
+    voxel::test::test_physics_world();
     const int failed = voxel::test::failures();
     if (failed == 0) {
         std::puts("All engine tests passed");

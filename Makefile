@@ -7,14 +7,19 @@ BUILD_TARGET := voxel_engine
 else ifeq ($(TARGET),game)
 BUILD_SOURCE := .
 BUILD_DIRECTORY := build/debug
-BUILD_TARGET := voxel_game
+BUILD_TARGET := voxel_game voxel_engine_tests
 else
 $(error TARGET must be either 'engine' or 'game')
 endif
 
-.PHONY: run build profile fmt lint
+.PHONY: run debug build profile fmt lint
 
 run:
+	cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_BUILD_TESTS=OFF
+	cmake --build build/release --target run
+
+debug:
 	cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
 	cmake --build build/debug --target run
 

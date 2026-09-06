@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/debug_lines.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -70,6 +72,7 @@ struct RenderGrid {
 
 struct RenderFrame {
     std::optional<RenderCamera> camera;
+    std::vector<DebugVertex> debug_vertices;
     std::vector<RenderLight> lights;
     RenderEnvironment environment{};
     std::vector<RenderGrid> grids;

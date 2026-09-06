@@ -55,10 +55,35 @@ A column-major 4x4 matrix, `std::array<float, 16> m`, where element
 Three column vectors `x`, `y`, `z`, defaulting to the identity. For a camera or
 light these are right, up and back, so forward is `-z`.
 
+`Basis` is also the engine's general 3x3 matrix, which is how physics stores
+an inertia tensor.
+
 | Function | Notes |
 | --- | --- |
 | `Vec3 operator*(const Basis&, Vec3)` | Rotates a vector into the basis. |
 | `Basis transposed(const Basis&)` | The inverse rotation for an orthonormal basis. |
+| `Basis operator*(const Basis&, const Basis&)` | Matrix product; `a * b` applies `b` first. `constexpr`. |
+| `Basis operator+`, `operator-`, `operator*(const Basis&, float)` | Component-wise. `constexpr`. |
+| `Basis scaled_identity(float)` | `constexpr`. |
+| `Basis outer(Vec3 a, Vec3 b)` | Outer product `a bᵀ`. `constexpr`. |
+| `float determinant(const Basis&)` | `constexpr`. |
+| `Basis inverse(const Basis&)` | General inverse. Returns the identity for a singular matrix. |
+
+## `Quat`
+
+A unit quaternion `x, y, z, w`, defaulting to the identity. It is the
+rotation representation physics integrates; `Basis` is derived from it.
+
+| Function | Notes |
+| --- | --- |
+| `Quat operator*(Quat a, Quat b)` | Composition; `a * b` applies `b` first. `constexpr`. |
+| `Quat conjugate(Quat)` | The inverse for a unit quaternion. `constexpr`. |
+| `float dot(Quat, Quat)` | `constexpr`. |
+| `Quat normalize(Quat)` | Returns the identity for a zero quaternion. |
+| `Vec3 rotate(Quat, Vec3)` | |
+| `Quat quat_from_axis_angle(Vec3 axis, float radians)` | Normalizes the axis. |
+| `Quat quat_from_basis(const Basis&)`, `Basis basis_from_quat(Quat)` | Round trip up to sign. |
+| `Quat integrate_rotation(Quat q, Vec3 angular_delta)` | `normalize(q + ½ (ω q))`, the first-order step a physics substep takes with `angular_delta = ω h`. |
 
 ## `Transform`
 
@@ -68,8 +93,24 @@ A `Basis basis` and a `Vec3 origin`. A rigid transform; there is no scale.
 | --- | --- |
 | `Transform looking_at(Vec3 eye, Vec3 target, Vec3 up = world_up)` | Builds a transform at `eye` whose `-basis.z` points at `target`. |
 | `Transform inverse_orthonormal(const Transform&)` | Cheap inverse that assumes an orthonormal basis. |
+| `Transform operator*(const Transform&, const Transform&)` | Composition; `a * b` applies `b` first. `constexpr`. |
 | `Mat4 to_mat4(const Transform&)` | |
 | `Vec3 transform_point(const Transform&, Vec3)` | `constexpr`. Rotates then translates. |
+
+## `Aabb`
+
+`Vec3 min, max`, an axis-aligned box in world space. All functions are
+`constexpr`.
+
+| Function | Notes |
+| --- | --- |
+| `bool overlaps(const Aabb&, const Aabb&)` | Touching counts as overlapping. |
+| `bool contains(const Aabb& outer, const Aabb& inner)` | |
+| `Aabb merge(const Aabb&, const Aabb&)` | Union bounds. |
+| `Aabb grow(const Aabb&, float margin)` | Inflates every side. |
+| `float surface_area(const Aabb&)` | |
+| `Vec3 center(const Aabb&)` | |
+| `Vec3 min(Vec3, Vec3)`, `Vec3 max(Vec3, Vec3)`, `Vec3 abs(Vec3)` | Component-wise helpers. |
 
 ## `ClipRange`
 

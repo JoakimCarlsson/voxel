@@ -300,7 +300,8 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       atrous_{renderer.device,      frame_resources_.layout(),
               atrous_images,        atrous_set_count,
               shaders::atrous_comp, sizeof(std::int32_t)},
-      composite_{renderer.device, frame_resources_.layout()} {}
+      composite_{renderer.device, frame_resources_.layout()},
+      debug_{renderer, frame_resources_.layout()} {}
 
 void VoxelRendererVulkan::bind_targets() {
     const vk::ImageView position = targets_.position().view;
@@ -352,6 +353,7 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         const FrameUploadResult upload =
             frame_resources_.upload(frame, history_);
         static_cast<void>(upload);
+        debug_.upload(frame.debug_vertices);
     }
 
     targets_.ensure(context.extent);
@@ -419,6 +421,7 @@ void VoxelRendererVulkan::record_composite(const RecordContext& context) {
                            static_cast<VkCommandBuffer>(context.command_buffer),
                            "composite");
     composite_.record(context, frame_resources_.set());
+    debug_.record(context, frame_resources_.set());
 }
 
 } // namespace voxel

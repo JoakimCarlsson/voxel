@@ -4,7 +4,7 @@
 namespace voxel {
 
 VoxelGrid::VoxelGrid(GridDims dims, Vec3 origin)
-    : dims_{dims}, origin_{origin} {
+    : dims_{dims}, transform_{Basis{}, origin} {
     const bool valid = dims.x > 0 && dims.y > 0 && dims.z > 0 &&
                        dims.x <= max_dim && dims.y <= max_dim &&
                        dims.z <= max_dim;
@@ -17,8 +17,19 @@ VoxelGrid::VoxelGrid(GridDims dims, Vec3 origin)
 }
 
 void VoxelGrid::set_origin(Vec3 origin) noexcept {
-    origin_ = origin;
-    ++version_;
+    if (transform_.origin == origin) {
+        return;
+    }
+    transform_.origin = origin;
+    ++transform_version_;
+}
+
+void VoxelGrid::set_transform(const Transform& transform) noexcept {
+    if (transform_ == transform) {
+        return;
+    }
+    transform_ = transform;
+    ++transform_version_;
 }
 
 bool VoxelGrid::contains(VoxelCoord coord) const noexcept {

@@ -23,8 +23,9 @@ uint face_of(int axis, int step) {
 
 bool trace_grid(uint g, vec3 origin, vec3 direction, float t_max, inout Hit hit) {
     const GridRecord rec = grids[g];
-    vec3 dir = direction + vec3(equal(direction, vec3(0.0))) * 1e-6;
-    const vec3 o = (origin - rec.origin) / frame.voxel_size;
+    const vec3 local_direction = world_to_grid(rec, direction);
+    vec3 dir = local_direction + vec3(equal(local_direction, vec3(0.0))) * 1e-6;
+    const vec3 o = world_to_grid(rec, origin - rec.origin) / frame.voxel_size;
     const float t_limit = t_max / frame.voxel_size;
     const vec3 bounds = vec3(rec.dims);
     const vec3 inv = 1.0 / dir;
