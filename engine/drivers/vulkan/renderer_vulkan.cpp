@@ -1,5 +1,7 @@
 #include "drivers/vulkan/renderer_vulkan.hpp"
 
+#include "core/profiling.hpp"
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
@@ -17,6 +19,8 @@
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
+
+#include "drivers/vulkan/profiling_vulkan.hpp"
 
 #include <algorithm>
 #include <array>
@@ -187,7 +191,7 @@ void RendererVulkan::initialize(SDL_Window* window) {
             const auto capabilities =
                 candidate.getSurfaceCapabilitiesKHR(surface_);
             if (capabilities.supportedUsageFlags &
-                vk::ImageUsageFlagBits::eTransferDst) {
+                vk::ImageUsageFlagBits::eColorAttachment) {
                 physical_device_ = candidate;
                 graphics_queue_family_ = *family;
                 break;
@@ -196,12 +200,15 @@ void RendererVulkan::initialize(SDL_Window* window) {
     }
     if (!physical_device_) {
         throw std::runtime_error{"No Vulkan 1.3 device supports graphics, "
-                                 "presentation, and transfer clears"};
+                                 "presentation, and color attachments"};
     }
 
     constexpr float queue_priority = 1.0F;
     const vk::DeviceQueueCreateInfo queue_info{
         {}, graphics_queue_family_, 1, &queue_priority};
+    vk::PhysicalDeviceVulkan13Features features13{};
+    features13.dynamicRendering = vk::True;
+    features13.synchronization2 = vk::True;
     const vk::DeviceCreateInfo device_info{
         {},
         1,
@@ -209,7 +216,9 @@ void RendererVulkan::initialize(SDL_Window* window) {
         0,
         nullptr,
         static_cast<std::uint32_t>(required_device_extensions.size()),
-        required_device_extensions.data()};
+        required_device_extensions.data(),
+        nullptr,
+        &features13};
     device_ = physical_device_.createDevice(device_info);
     graphics_queue_ = device_.getQueue(graphics_queue_family_, 0);
 
@@ -233,6 +242,26 @@ void RendererVulkan::initialize(SDL_Window* window) {
     image_available_ = device_.createSemaphore({});
     frame_fence_ = device_.createFence(
         vk::FenceCreateInfo{vk::FenceCreateFlagBits::eSignaled});
+
+    int pixel_width{};
+    int pixel_height{};
+    if (!SDL_GetWindowSizeInPixels(window_, &pixel_width, &pixel_height)) {
+        throw std::runtime_error{SDL_GetError()};
+    }
+    create_swapchain(pixel_width, pixel_height);
+
+    gpu_profiler_ = VOXEL_PROFILE_GPU_CONTEXT(
+        static_cast<VkPhysicalDevice>(physical_device_),
+        static_cast<VkDevice>(device_), static_cast<VkQueue>(graphics_queue_),
+        static_cast<VkCommandBuffer>(command_buffer_));
+    VOXEL_PROFILE_GPU_CONTEXT_NAME(gpu_profiler_, "graphics", 8);
+}
+
+RendererVulkanInterop RendererVulkan::interop() const noexcept {
+    return RendererVulkanInterop{instance_,        physical_device_,
+                                 device_,          graphics_queue_family_,
+                                 graphics_queue_,  swapchain_format_,
+                                 min_image_count_, image_count_};
 }
 
 void RendererVulkan::request_resize() noexcept {
@@ -256,6 +285,13 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
         }
     }
 
+    swapchain_format_ = chosen_format.format;
+    min_image_count_ = std::max(capabilities.minImageCount, 2U);
+    image_count_ = std::max(capabilities.minImageCount + 1, min_image_count_);
+    if (capabilities.maxImageCount != 0) {
+        image_count_ = std::min(image_count_, capabilities.maxImageCount);
+    }
+
     vk::Extent2D extent{};
     if (capabilities.currentExtent.width !=
         std::numeric_limits<std::uint32_t>::max()) {
@@ -273,20 +309,15 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
         return;
     }
 
-    std::uint32_t image_count = capabilities.minImageCount + 1;
-    if (capabilities.maxImageCount != 0) {
-        image_count = std::min(image_count, capabilities.maxImageCount);
-    }
-
     const vk::SwapchainCreateInfoKHR info{
         {},
         surface_,
-        image_count,
+        image_count_,
         chosen_format.format,
         chosen_format.colorSpace,
         extent,
         1,
-        vk::ImageUsageFlagBits::eTransferDst,
+        vk::ImageUsageFlagBits::eColorAttachment,
         vk::SharingMode::eExclusive,
         0,
         nullptr,
@@ -296,10 +327,22 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
         true,
         {}};
     swapchain_ = device_.createSwapchainKHR(info);
-    swapchain_format_ = chosen_format.format;
     swapchain_extent_ = extent;
     swapchain_images_ = device_.getSwapchainImagesKHR(swapchain_);
+    image_count_ = static_cast<std::uint32_t>(swapchain_images_.size());
     image_initialized_.assign(swapchain_images_.size(), false);
+    swapchain_views_.reserve(swapchain_images_.size());
+    for (const auto image : swapchain_images_) {
+        swapchain_views_.push_back(
+            device_.createImageView(vk::ImageViewCreateInfo{
+                {},
+                image,
+                vk::ImageViewType::e2D,
+                swapchain_format_,
+                {},
+                vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1,
+                                          0, 1}}));
+    }
     render_finished_.reserve(swapchain_images_.size());
     for (std::size_t index = 0; index < swapchain_images_.size(); ++index) {
         render_finished_.push_back(device_.createSemaphore({}));
@@ -309,10 +352,14 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
 
 void RendererVulkan::destroy_swapchain() noexcept {
     if (device_) {
+        for (const auto view : swapchain_views_) {
+            device_.destroyImageView(view);
+        }
         for (const auto semaphore : render_finished_) {
             device_.destroySemaphore(semaphore);
         }
     }
+    swapchain_views_.clear();
     render_finished_.clear();
     if (device_ && swapchain_) {
         device_.destroySwapchainKHR(swapchain_);
@@ -330,7 +377,9 @@ void RendererVulkan::recreate_swapchain(int pixel_width, int pixel_height) {
     create_swapchain(pixel_width, pixel_height);
 }
 
-void RendererVulkan::draw(int pixel_width, int pixel_height) {
+void RendererVulkan::draw(int pixel_width, int pixel_height,
+                          const OverlayRecorder& record_overlay) {
+    VOXEL_PROFILE_FUNCTION;
     if (!swapchain_ || resize_requested_) {
         recreate_swapchain(pixel_width, pixel_height);
     }
@@ -369,44 +418,71 @@ void RendererVulkan::draw(int pixel_width, int pixel_height) {
         vk::CommandBufferUsageFlagBits::eOneTimeSubmit};
     command_buffer_.begin(begin_info);
 
-    const vk::ImageMemoryBarrier to_clear{
-        {},
-        vk::AccessFlagBits::eTransferWrite,
-        image_initialized_[image_index] ? vk::ImageLayout::ePresentSrcKHR
-                                        : vk::ImageLayout::eUndefined,
-        vk::ImageLayout::eTransferDstOptimal,
-        VK_QUEUE_FAMILY_IGNORED,
-        VK_QUEUE_FAMILY_IGNORED,
-        swapchain_images_[image_index],
-        vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}};
-    command_buffer_.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
-                                    vk::PipelineStageFlagBits::eTransfer, {},
-                                    {}, {}, to_clear);
+    {
+        VOXEL_PROFILE_GPU_ZONE(gpu_profiler_,
+                               static_cast<VkCommandBuffer>(command_buffer_),
+                               "frame");
 
-    constexpr vk::ClearColorValue clear_color{
-        std::array{0.018F, 0.024F, 0.035F, 1.0F}};
-    constexpr vk::ImageSubresourceRange color_range{
-        vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
-    command_buffer_.clearColorImage(swapchain_images_[image_index],
-                                    vk::ImageLayout::eTransferDstOptimal,
-                                    clear_color, color_range);
+        constexpr vk::ImageSubresourceRange color_range{
+            vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+        const vk::ImageMemoryBarrier to_attachment{
+            {},
+            vk::AccessFlagBits::eColorAttachmentWrite,
+            image_initialized_[image_index] ? vk::ImageLayout::ePresentSrcKHR
+                                            : vk::ImageLayout::eUndefined,
+            vk::ImageLayout::eColorAttachmentOptimal,
+            VK_QUEUE_FAMILY_IGNORED,
+            VK_QUEUE_FAMILY_IGNORED,
+            swapchain_images_[image_index],
+            color_range};
+        command_buffer_.pipelineBarrier(
+            vk::PipelineStageFlagBits::eTopOfPipe,
+            vk::PipelineStageFlagBits::eColorAttachmentOutput, {}, {}, {},
+            to_attachment);
 
-    const vk::ImageMemoryBarrier to_present{
-        vk::AccessFlagBits::eTransferWrite,
-        {},
-        vk::ImageLayout::eTransferDstOptimal,
-        vk::ImageLayout::ePresentSrcKHR,
-        VK_QUEUE_FAMILY_IGNORED,
-        VK_QUEUE_FAMILY_IGNORED,
-        swapchain_images_[image_index],
-        color_range};
-    command_buffer_.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
-                                    vk::PipelineStageFlagBits::eBottomOfPipe,
-                                    {}, {}, {}, to_present);
+        constexpr vk::ClearValue clear_value{
+            vk::ClearColorValue{std::array{0.018F, 0.024F, 0.035F, 1.0F}}};
+        const vk::RenderingAttachmentInfo color_attachment{
+            swapchain_views_[image_index],
+            vk::ImageLayout::eColorAttachmentOptimal,
+            vk::ResolveModeFlagBits::eNone,
+            {},
+            vk::ImageLayout::eUndefined,
+            vk::AttachmentLoadOp::eClear,
+            vk::AttachmentStoreOp::eStore,
+            clear_value};
+        const vk::RenderingInfo rendering_info{
+            {}, vk::Rect2D{{0, 0}, swapchain_extent_},
+            1,  0,
+            1,  &color_attachment};
+
+        command_buffer_.beginRendering(rendering_info);
+        if (record_overlay) {
+            record_overlay(command_buffer_);
+        }
+        command_buffer_.endRendering();
+
+        const vk::ImageMemoryBarrier to_present{
+            vk::AccessFlagBits::eColorAttachmentWrite,
+            {},
+            vk::ImageLayout::eColorAttachmentOptimal,
+            vk::ImageLayout::ePresentSrcKHR,
+            VK_QUEUE_FAMILY_IGNORED,
+            VK_QUEUE_FAMILY_IGNORED,
+            swapchain_images_[image_index],
+            color_range};
+        command_buffer_.pipelineBarrier(
+            vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {}, to_present);
+    }
+
+    VOXEL_PROFILE_GPU_COLLECT(gpu_profiler_,
+                              static_cast<VkCommandBuffer>(command_buffer_));
     command_buffer_.end();
     image_initialized_[image_index] = true;
 
-    const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    const VkPipelineStageFlags wait_stage =
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     const VkSemaphore wait_semaphore =
         static_cast<VkSemaphore>(image_available_);
     const VkSemaphore signal_semaphore =
@@ -450,6 +526,10 @@ void RendererVulkan::cleanup() noexcept {
         static_cast<void>(vkDeviceWaitIdle(static_cast<VkDevice>(device_)));
     }
     destroy_swapchain();
+    if (gpu_profiler_ != nullptr) {
+        VOXEL_PROFILE_GPU_DESTROY(gpu_profiler_);
+    }
+    gpu_profiler_ = nullptr;
     if (device_ && frame_fence_)
         device_.destroyFence(frame_fence_);
     if (device_ && image_available_)

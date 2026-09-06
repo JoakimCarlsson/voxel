@@ -25,8 +25,17 @@ make lint   # Check formatting and run clang-tidy
 
 `make build` accepts `TARGET=game` (the default) or `TARGET=engine`.
 
-The first configure downloads pinned SDL3, Vulkan-Hpp, and VMA sources. The
-window intentionally contains no game content yet.
+The window hosts a Dear ImGui context and the engine is instrumented for the
+Tracy profiler. Profiling is compiled out unless configured on:
+
+```sh
+cmake -S . -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo       -DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF
+cmake --build build/profile --target voxel_game
+```
+
+The first configure downloads pinned SDL3, Vulkan-Hpp, VMA, and Dear ImGui
+sources, plus Tracy when profiling is enabled. The window intentionally contains
+no game content yet.
 
 ## Build the engine independently
 

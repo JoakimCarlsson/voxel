@@ -1,16 +1,34 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <vulkan/vulkan.hpp>
 
 struct SDL_Window;
 struct VmaAllocator_T;
 
+namespace tracy {
+class VkCtx;
+} // namespace tracy
+
 namespace voxel {
+
+struct RendererVulkanInterop {
+    vk::Instance instance;
+    vk::PhysicalDevice physical_device;
+    vk::Device device;
+    std::uint32_t queue_family;
+    vk::Queue queue;
+    vk::Format color_format;
+    std::uint32_t min_image_count;
+    std::uint32_t image_count;
+};
 
 class RendererVulkan final {
   public:
+    using OverlayRecorder = std::function<void(vk::CommandBuffer)>;
+
     explicit RendererVulkan(SDL_Window* window);
     ~RendererVulkan();
 
@@ -18,7 +36,9 @@ class RendererVulkan final {
     RendererVulkan& operator=(const RendererVulkan&) = delete;
 
     void request_resize() noexcept;
-    void draw(int pixel_width, int pixel_height);
+    [[nodiscard]] RendererVulkanInterop interop() const noexcept;
+    void draw(int pixel_width, int pixel_height,
+              const OverlayRecorder& record_overlay);
 
   private:
     void initialize(SDL_Window* window);
@@ -39,13 +59,17 @@ class RendererVulkan final {
     vk::SwapchainKHR swapchain_{};
     vk::Format swapchain_format_{};
     vk::Extent2D swapchain_extent_{};
+    std::uint32_t min_image_count_{};
+    std::uint32_t image_count_{};
     std::vector<vk::Image> swapchain_images_;
+    std::vector<vk::ImageView> swapchain_views_;
     std::vector<bool> image_initialized_;
     vk::CommandPool command_pool_{};
     vk::CommandBuffer command_buffer_{};
     vk::Semaphore image_available_{};
     std::vector<vk::Semaphore> render_finished_;
     vk::Fence frame_fence_{};
+    tracy::VkCtx* gpu_profiler_{};
     bool resize_requested_{true};
 };
 

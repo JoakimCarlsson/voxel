@@ -1,0 +1,30 @@
+#pragma once
+
+#include "drivers/vulkan/renderer_vulkan.hpp"
+
+#include <SDL3/SDL_events.h>
+
+struct SDL_Window;
+
+namespace voxel {
+
+class UiImgui final {
+  public:
+    UiImgui(SDL_Window* window, const RendererVulkanInterop& renderer);
+    ~UiImgui();
+
+    UiImgui(const UiImgui&) = delete;
+    UiImgui& operator=(const UiImgui&) = delete;
+
+    void process_event(const SDL_Event& event) const noexcept;
+    void begin_frame() const;
+    void end_frame() const;
+    void record(vk::CommandBuffer command_buffer) const;
+
+  private:
+    vk::Device device_{};
+    bool sdl_initialized_{};
+    bool vulkan_initialized_{};
+};
+
+} // namespace voxel

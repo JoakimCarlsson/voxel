@@ -24,6 +24,10 @@ first configure downloads the pinned SDL3, Vulkan-Hpp, and VMA dependencies.
 `make build` defaults to `TARGET=game`; its accepted targets are exactly `game`
 and `engine`.
 
+Profiling is off by default. Configure with `-DVOXEL_ENABLE_PROFILER=ON` to
+instrument the engine for Tracy; `-DVOXEL_ENABLE_IMGUI=OFF` compiles the
+interface out. Both leave `voxel::run` unchanged.
+
 ## Repository structure
 
 ```text
@@ -32,6 +36,7 @@ engine/
   core/                   Engine startup, lifetime, and top-level coordination
   platform/sdl/           Window creation and native event handling through SDL3
   drivers/vulkan/         Vulkan device, swapchain, synchronization, and VMA
+  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
   CMakeLists.txt          Standalone project for the voxel_engine library
 
 game/
@@ -69,13 +74,17 @@ The current milestone intentionally does only the following:
 
 - Initialize SDL video and create a resizable, high-density Vulkan window.
 - Initialize Vulkan, select a presentation-capable device, and create VMA.
-- Maintain a swapchain and present an empty cleared frame.
+- Maintain a swapchain and present a frame cleared through a dynamic rendering
+  color attachment pass.
+- Host a Dear ImGui context whose draw data is recorded inside that pass.
+- Compile out, or emit, Tracy CPU and GPU instrumentation.
 - Survive resize, minimize, restore, and focus transitions.
 - Tear every resource down in the correct order without leaks or validation
   errors.
 
 There is no gameplay framework, scene system, voxel storage, physics system,
-shader pipeline, or public per-frame callback yet. Do not introduce one as a
+first-party shader pipeline, or public per-frame callback yet. The engine draws
+no interface of its own; `UiImgui` only owns the context and its backends. Do not introduce one as a
 side effect of unrelated work.
 
 ## Engine layers
@@ -86,7 +95,7 @@ lower layer must not know about a higher one.
 ```text
 game
 scene / gameplay-facing engine API
-simulation
+simulation              ui
 physics                 rendering
 voxel / geometry        renderer resources and passes
 platform                graphics driver
@@ -97,7 +106,12 @@ core
   allocation policies. It must not know about gameplay or graphics APIs.
 - `platform` owns windows, events, input devices, clocks, and other OS-facing
   services. SDL-specific details remain private to its backend.
-- `drivers/vulkan` owns Vulkan objects and API-specific synchronization.
+- `drivers/vulkan` owns Vulkan objects and API-specific synchronization. It
+  exposes `RendererVulkanInterop` so a user interface backend can record into a
+  frame it owns, and accepts an `OverlayRecorder` callback for that purpose.
+  This is an internal interop boundary and must not reach the public API.
+- `ui` owns the debug and menu interface. It may use `platform` and
+  `drivers/vulkan`; neither may depend on it.
 - The future renderer converts engine-facing render data into driver work. Scene
   objects must not leak into low-level Vulkan code.
 - The future voxel and geometry layers own spatial representation and queries;
@@ -129,6 +143,9 @@ architectural change. Prefer a narrow data interface at the correct layer.
   message, and return a nonzero process exit code.
 - Debug runs should keep AddressSanitizer and Vulkan validation enabled when the
   current toolchain supports them.
+- Profiling macros must compile to nothing when their backend is disabled.
+  Include `core/profiling.hpp` from sources, not from headers.
+- Destroy the GPU profiling context after the swapchain and before the device.
 
 ## Verification
 

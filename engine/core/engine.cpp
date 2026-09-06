@@ -1,8 +1,11 @@
+#include "core/profiling.hpp"
 #include "drivers/vulkan/renderer_vulkan.hpp"
 #include "platform/sdl/window_sdl.hpp"
+#include "ui/imgui/ui_imgui.hpp"
 
 #include <SDL3/SDL.h>
 #include <exception>
+#include <stdexcept>
 #include <voxel/engine.hpp>
 
 namespace voxel {
@@ -35,14 +38,18 @@ bool is_resume_event(const SDL_Event& event) {
 
 int run() {
     try {
+        VOXEL_PROFILE_THREAD_NAME("main");
         WindowSdl window;
         RendererVulkan renderer{window.native_handle()};
+        UiImgui ui{window.native_handle(), renderer.interop()};
         bool running = true;
         bool suspended = false;
 
         while (running) {
+            VOXEL_PROFILE_ZONE("frame");
             SDL_Event event{};
             while (window.poll_event(event)) {
+                ui.process_event(event);
                 if (is_close_event(event)) {
                     running = false;
                 } else if (is_resize_event(event)) {
@@ -67,6 +74,7 @@ int run() {
 
             if (suspended || pixel_width == 0 || pixel_height == 0) {
                 if (window.wait_event(event, 100)) {
+                    ui.process_event(event);
                     if (is_close_event(event)) {
                         running = false;
                     } else if (is_resize_event(event)) {
@@ -81,7 +89,14 @@ int run() {
                 continue;
             }
 
-            renderer.draw(pixel_width, pixel_height);
+            ui.begin_frame();
+            ui.end_frame();
+
+            renderer.draw(pixel_width, pixel_height,
+                          [&ui](vk::CommandBuffer command_buffer) {
+                              ui.record(command_buffer);
+                          });
+            VOXEL_PROFILE_FRAME_MARK;
         }
 
         return 0;
