@@ -19,6 +19,7 @@ struct SolverContext {
     Softness static_softness{};
     float push_out_speed{};
     float restitution_threshold{};
+    float linear_slop{};
 };
 
 struct ContactBodies {

@@ -36,6 +36,7 @@ create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 position) {
     shape.half_extents = Vec3{half, half, half};
     shape.transform.origin = Vec3{half, half, half};
     shape.material.density = spawn.density;
+    shape.material.rolling_resistance = spawn.rolling_resistance;
     body.add_box(shape);
     body.set_position(position);
     body.set_voxel_grid(grid_handle);

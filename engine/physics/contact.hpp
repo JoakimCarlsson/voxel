@@ -9,6 +9,7 @@
 namespace voxel {
 
 inline constexpr std::uint32_t max_manifold_points = 4;
+inline constexpr float min_friction_weight = 1e-10F;
 
 struct ManifoldPoint {
     Vec3 point{};
@@ -17,11 +18,13 @@ struct ManifoldPoint {
     float separation{};
     float base_separation{};
     float normal_impulse{};
-    std::array<float, 2> tangent_impulse{};
     float total_normal_impulse{};
     float normal_mass{};
-    std::array<float, 2> tangent_mass{};
     float relative_velocity{};
+    float lever_arm{};
+    Vec3 local_a{};
+    Vec3 local_b{};
+    float cached_separation{};
     std::uint32_t feature_id{};
     bool persisted{};
 };
@@ -29,8 +32,28 @@ struct ManifoldPoint {
 struct Manifold {
     Vec3 normal{};
     Vec3 separating_axis{};
+    Vec3 local_normal{};
     std::array<ManifoldPoint, max_manifold_points> points{};
     std::uint32_t point_count{};
+};
+
+struct SymmetricMatrix2 {
+    float xx{};
+    float xy{};
+    float yy{};
+};
+
+[[nodiscard]] SymmetricMatrix2 invert(const SymmetricMatrix2& m) noexcept;
+
+struct FrictionConstraint {
+    Vec3 anchor_a{};
+    Vec3 anchor_b{};
+    SymmetricMatrix2 tangent_mass{};
+    Vec2 tangent_impulse{};
+    float twist_mass{};
+    float twist_impulse{};
+    Basis rolling_mass{};
+    Vec3 rolling_impulse{};
 };
 
 struct Softness {
@@ -47,6 +70,15 @@ struct SoftnessParams {
 
 [[nodiscard]] Softness make_softness(const SoftnessParams& params) noexcept;
 
+struct ContactCache {
+    Quat rotation_a{};
+    Quat rotation_b{};
+    Transform relative_pose{};
+    bool valid{};
+};
+
+inline constexpr std::uint32_t max_recycled_steps = 32;
+
 struct Contact {
     ShapeRef shape_a{};
     ShapeRef shape_b{};
@@ -54,9 +86,12 @@ struct Contact {
     BroadPhase::ProxyId proxy_b{BroadPhase::null_proxy};
     Manifold manifold{};
     std::array<Vec3, 2> tangents{};
+    FrictionConstraint friction_constraint{};
+    ContactCache cache{};
     Softness softness{};
     float friction{};
     float restitution{};
+    float rolling_resistance{};
     bool touching{};
     bool solve{};
 };

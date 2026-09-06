@@ -9,6 +9,8 @@ namespace voxel {
 
 namespace {
 
+constexpr float speculative_scale = 4.0F;
+
 struct BodyView {
     Vec3 velocity{};
     Vec3 angular_velocity{};
@@ -78,6 +80,11 @@ void apply(BodyView& a, BodyView& b, const Anchors& r, Vec3 impulse) noexcept {
         b.angular_velocity + b.inverse_inertia * cross(r.b, impulse);
 }
 
+void apply_angular(BodyView& a, BodyView& b, Vec3 impulse) noexcept {
+    a.angular_velocity = a.angular_velocity - a.inverse_inertia * impulse;
+    b.angular_velocity = b.angular_velocity + b.inverse_inertia * impulse;
+}
+
 [[nodiscard]] float relative_velocity_along(const BodyView& a,
                                             const BodyView& b, const Anchors& r,
                                             Vec3 direction) noexcept {
@@ -86,7 +93,124 @@ void apply(BodyView& a, BodyView& b, const Anchors& r, Vec3 impulse) noexcept {
     return dot(vb - va, direction);
 }
 
+void prepare_friction(Contact& contact, const BodyView& a, const BodyView& b,
+                      float speculative) noexcept {
+    Manifold& manifold = contact.manifold;
+    FrictionConstraint& friction = contact.friction_constraint;
+    const Vec3 tangent1 = contact.tangents[0];
+    const Vec3 tangent2 = contact.tangents[1];
+
+    Vec3 center_a{};
+    Vec3 center_b{};
+    float total_weight = 0.0F;
+    const float inv_tau = 1.0F / speculative;
+    for (std::uint32_t i = 0; i < manifold.point_count; ++i) {
+        const ManifoldPoint& point = manifold.points[i];
+        const float weight = std::clamp(2.0F - point.separation * inv_tau,
+                                        min_friction_weight, 1.0F);
+        center_a = center_a + point.anchor_a * weight;
+        center_b = center_b + point.anchor_b * weight;
+        total_weight += weight;
+    }
+    const float inv_weight = total_weight > 0.0F ? 1.0F / total_weight : 0.0F;
+    friction.anchor_a = center_a * inv_weight;
+    friction.anchor_b = center_b * inv_weight;
+
+    for (std::uint32_t i = 0; i < manifold.point_count; ++i) {
+        ManifoldPoint& point = manifold.points[i];
+        point.lever_arm = length(point.anchor_a - friction.anchor_a);
+    }
+
+    const Vec3 rta1 = cross(friction.anchor_a, tangent1);
+    const Vec3 rta2 = cross(friction.anchor_a, tangent2);
+    const Vec3 rtb1 = cross(friction.anchor_b, tangent1);
+    const Vec3 rtb2 = cross(friction.anchor_b, tangent2);
+    const float inv_mass = a.inverse_mass + b.inverse_mass;
+    SymmetricMatrix2 k{};
+    k.xx = inv_mass + dot(rta1, a.inverse_inertia * rta1) +
+           dot(rtb1, b.inverse_inertia * rtb1);
+    k.yy = inv_mass + dot(rta2, a.inverse_inertia * rta2) +
+           dot(rtb2, b.inverse_inertia * rtb2);
+    k.xy = dot(rta1, a.inverse_inertia * rta2) +
+           dot(rtb1, b.inverse_inertia * rtb2);
+    friction.tangent_mass = invert(k);
+
+    const Vec3 normal = manifold.normal;
+    const Basis angular = a.inverse_inertia + b.inverse_inertia;
+    const float twist = dot(normal, angular * normal);
+    friction.twist_mass = twist > 0.0F ? 1.0F / twist : 0.0F;
+    friction.rolling_mass =
+        determinant(angular) > 0.0F ? inverse(angular) : Basis{} * 0.0F;
+}
+
+struct FrictionBudget {
+    float normal_impulse{};
+    float twist_limit{};
+};
+
+void solve_friction(Contact& contact, BodyView& a, BodyView& b,
+                    const FrictionBudget& budget) noexcept {
+    const float total_normal_impulse = budget.normal_impulse;
+    const float total_twist_limit = budget.twist_limit;
+    FrictionConstraint& friction = contact.friction_constraint;
+    const Anchors r{friction.anchor_a, friction.anchor_b};
+    const Vec3 tangent1 = contact.tangents[0];
+    const Vec3 tangent2 = contact.tangents[1];
+    const float max_friction = contact.friction * total_normal_impulse;
+
+    const float vt1 = relative_velocity_along(a, b, r, tangent1);
+    const float vt2 = relative_velocity_along(a, b, r, tangent2);
+    const SymmetricMatrix2& mass = friction.tangent_mass;
+    const Vec2 delta{-(mass.xx * vt1 + mass.xy * vt2),
+                     -(mass.xy * vt1 + mass.yy * vt2)};
+    Vec2 total{friction.tangent_impulse.x + delta.x,
+               friction.tangent_impulse.y + delta.y};
+    const float magnitude = std::sqrt(total.x * total.x + total.y * total.y);
+    if (magnitude > max_friction && magnitude > 0.0F) {
+        const float scale = max_friction / magnitude;
+        total = Vec2{total.x * scale, total.y * scale};
+    }
+    const Vec3 impulse = tangent1 * (total.x - friction.tangent_impulse.x) +
+                         tangent2 * (total.y - friction.tangent_impulse.y);
+    friction.tangent_impulse = total;
+    apply(a, b, r, impulse);
+
+    const Vec3 normal = contact.manifold.normal;
+    const float max_twist = contact.friction * total_twist_limit;
+    const float twist_velocity =
+        dot(b.angular_velocity - a.angular_velocity, normal);
+    float twist = friction.twist_impulse - friction.twist_mass * twist_velocity;
+    twist = std::clamp(twist, -max_twist, max_twist);
+    const float twist_delta = twist - friction.twist_impulse;
+    friction.twist_impulse = twist;
+    apply_angular(a, b, normal * twist_delta);
+
+    if (contact.rolling_resistance > 0.0F) {
+        const float max_rolling =
+            contact.rolling_resistance * total_normal_impulse;
+        const Vec3 relative = b.angular_velocity - a.angular_velocity;
+        Vec3 rolling =
+            friction.rolling_impulse - friction.rolling_mass * relative;
+        const float rolling_magnitude = length(rolling);
+        if (rolling_magnitude > max_rolling && rolling_magnitude > 0.0F) {
+            rolling = rolling * (max_rolling / rolling_magnitude);
+        }
+        const Vec3 rolling_delta = rolling - friction.rolling_impulse;
+        friction.rolling_impulse = rolling;
+        apply_angular(a, b, rolling_delta);
+    }
+}
+
 } // namespace
+
+SymmetricMatrix2 invert(const SymmetricMatrix2& m) noexcept {
+    const float determinant = m.xx * m.yy - m.xy * m.xy;
+    if (determinant == 0.0F) {
+        return SymmetricMatrix2{};
+    }
+    const float inv = 1.0F / determinant;
+    return SymmetricMatrix2{m.yy * inv, -m.xy * inv, m.xx * inv};
+}
 
 void prepare_contact(Contact& contact, const ContactBodies& bodies,
                      const SolverContext& context) noexcept {
@@ -107,11 +231,11 @@ void prepare_contact(Contact& contact, const ContactBodies& bodies,
             point.separation - dot(point.anchor_b - point.anchor_a, n);
         const Anchors r = anchors_of(point);
         point.normal_mass = effective_mass(a, b, r, n);
-        point.tangent_mass[0] = effective_mass(a, b, r, contact.tangents[0]);
-        point.tangent_mass[1] = effective_mass(a, b, r, contact.tangents[1]);
         point.relative_velocity = relative_velocity_along(a, b, r, n);
         point.total_normal_impulse = 0.0F;
     }
+
+    prepare_friction(contact, a, b, speculative_scale * context.linear_slop);
 }
 
 void warm_start_contact(Contact& contact,
@@ -121,11 +245,18 @@ void warm_start_contact(Contact& contact,
     const Manifold& manifold = contact.manifold;
     for (std::uint32_t i = 0; i < manifold.point_count; ++i) {
         const ManifoldPoint& point = manifold.points[i];
-        const Vec3 impulse = manifold.normal * point.normal_impulse +
-                             contact.tangents[0] * point.tangent_impulse[0] +
-                             contact.tangents[1] * point.tangent_impulse[1];
-        apply(a, b, anchors_of(point), impulse);
+        apply(a, b, anchors_of(point), manifold.normal * point.normal_impulse);
     }
+
+    const FrictionConstraint& friction = contact.friction_constraint;
+    const Anchors r{friction.anchor_a, friction.anchor_b};
+    const Vec3 tangential = contact.tangents[0] * friction.tangent_impulse.x +
+                            contact.tangents[1] * friction.tangent_impulse.y;
+    apply(a, b, r, tangential);
+    apply_angular(a, b,
+                  manifold.normal * friction.twist_impulse +
+                      friction.rolling_impulse);
+
     store(bodies.a, a);
     store(bodies.b, b);
 }
@@ -139,6 +270,8 @@ void solve_contact(Contact& contact, const ContactBodies& bodies,
     const Vec3 dp = b.delta.position - a.delta.position;
     const Softness& softness = contact.softness;
 
+    float total_normal_impulse = 0.0F;
+    float total_twist_limit = 0.0F;
     for (std::uint32_t i = 0; i < manifold.point_count; ++i) {
         ManifoldPoint& point = manifold.points[i];
         const Vec3 ds = dp + rotate(b.delta.rotation, point.anchor_b) -
@@ -166,26 +299,14 @@ void solve_contact(Contact& contact, const ContactBodies& bodies,
         delta_impulse = new_impulse - point.normal_impulse;
         point.normal_impulse = new_impulse;
         point.total_normal_impulse += new_impulse;
+        total_normal_impulse += new_impulse;
+        total_twist_limit += point.lever_arm * new_impulse;
         apply(a, b, r, n * delta_impulse);
     }
 
     if (!use_bias) {
-        for (std::uint32_t i = 0; i < manifold.point_count; ++i) {
-            ManifoldPoint& point = manifold.points[i];
-            const float max_friction = contact.friction * point.normal_impulse;
-            const Anchors r = anchors_of(point);
-            for (std::size_t t = 0; t < 2; ++t) {
-                const Vec3 tangent = contact.tangents[t];
-                const float vt = relative_velocity_along(a, b, r, tangent);
-                float delta_impulse = -point.tangent_mass[t] * vt;
-                const float new_impulse =
-                    std::clamp(point.tangent_impulse[t] + delta_impulse,
-                               -max_friction, max_friction);
-                delta_impulse = new_impulse - point.tangent_impulse[t];
-                point.tangent_impulse[t] = new_impulse;
-                apply(a, b, r, tangent * delta_impulse);
-            }
-        }
+        solve_friction(contact, a, b,
+                       FrictionBudget{total_normal_impulse, total_twist_limit});
     }
 
     store(bodies.a, a);

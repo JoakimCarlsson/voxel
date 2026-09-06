@@ -373,7 +373,6 @@ void warm_start(const Manifold& previous, Manifold& manifold) noexcept {
             const ManifoldPoint& old = previous.points[j];
             if (old.feature_id == point.feature_id) {
                 point.normal_impulse = old.normal_impulse;
-                point.tangent_impulse = old.tangent_impulse;
                 point.persisted = true;
                 break;
             }

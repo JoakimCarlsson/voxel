@@ -64,6 +64,7 @@ island building and sleeping. Applied forces are cleared at the end.
 | `float sleep_velocity_threshold` | `0.05` | m/s, measured at the body's farthest point. |
 | `float time_to_sleep` | `0.5` | s of stillness before an island sleeps. |
 | `bool sleeping_enabled` | `true` | |
+| `bool contact_recycling_enabled` | `true` | Skip the narrowphase for pairs that have barely moved and reuse the manifold, updating only the separation. |
 
 | Method | Notes |
 | --- | --- |
@@ -107,6 +108,7 @@ toggles lives here, so a game can drive the same views itself.
 | `touching_contacts` | Pairs with at least one contact point. |
 | `contact_points` | Sum of points over touching pairs, at most 4 each. |
 | `islands` | Connected groups of rigid bodies. |
+| `recycled_contacts` | Pairs that reused their manifold instead of running the narrowphase. |
 
 The statistics overlay shows the step count, awake and sleeping bodies and
 touching contacts.

@@ -48,12 +48,23 @@ many iterations of one step.
   axis beats the best face axis by more than the linear slop. Manifolds are
   reduced to at most four points, and feature ids match points across steps so
   accumulated impulses carry over.
+- **Narrowphase is skipped** for a pair whose relative pose has moved less
+  than ten times the linear slop and rotated less than ten degrees since the
+  manifold was built, with a conservative arc bound on the rotation. The cached
+  manifold is reused with only its separations recomputed, which both saves the
+  SAT and stops per-frame manifold noise from re-exciting a settled stack. This
+  is box3d's contact recycling.
 - **Contacts** are prepared once per step with anchors fixed relative to each
   centre of mass. Each substep recomputes the separation from the bodies'
   accumulated position and rotation deltas. Separated points get a hard bias
   that removes exactly the closing speed, penetrating points get a soft spring
-  bias limited by the push-out speed. Friction is solved in the relax pass
-  with a per-point Coulomb clamp. Restitution is a separate pass after the
+  bias limited by the push-out speed. Friction is solved in the relax pass at
+  a single separation-weighted anchor per manifold rather than per point, as a
+  coupled two-axis tangent constraint plus a twist constraint about the normal
+  bounded by a lever-arm-weighted budget, and an optional rolling resistance
+  that drives relative angular velocity to zero. Four independent per-point
+  friction constraints on a box face are over-constrained and fight each other,
+  which is what keeps a stack rocking. Restitution is a separate pass after the
   substeps, applied only where the pre-solve approach speed exceeded the
   threshold and the point actually pushed.
 - **Islands** are rebuilt every step by union-find over touching rigid pairs;
@@ -63,8 +74,15 @@ many iterations of one step.
   below the threshold for `time_to_sleep` and none has `can_sleep` off, and
   wakes as a whole otherwise.
 
+Contacts against static bodies are solved after contacts between two rigid
+bodies, so the ground gets the last word. box3d achieves the same ordering by
+reserving a range of constraint-graph colours for static contacts.
+
 The step is single-threaded and deterministic: every loop runs in handle
 order and no hash map order leaks into results.
+
+A 55-crate pyramid settles and sleeps in about 60 steps, one second of
+simulated time. `engine/tests/test_scene_debug.cpp` locks that in.
 
 ## Debug views
 

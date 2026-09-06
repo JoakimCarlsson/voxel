@@ -1,4 +1,5 @@
 #include "physics/body_access.hpp"
+#include "physics/contact_recycle.hpp"
 #include "physics/physics_world_impl.hpp"
 
 #include <algorithm>
@@ -86,7 +87,12 @@ void PhysicsWorld::Impl::warm_start(std::uint32_t substep) noexcept {
 void PhysicsWorld::Impl::solve_contacts(const SolverContext& context,
                                         bool use_bias) noexcept {
     for (Contact& contact : contacts) {
-        if (contact.solve) {
+        if (contact.solve && !contact.shape_b.is_static()) {
+            solve_contact(contact, bodies_of(contact), context, use_bias);
+        }
+    }
+    for (Contact& contact : contacts) {
+        if (contact.solve && contact.shape_b.is_static()) {
             solve_contact(contact, bodies_of(contact), context, use_bias);
         }
     }
@@ -280,7 +286,7 @@ void PhysicsWorld::Impl::prune_contacts() {
     }
 }
 
-void PhysicsWorld::Impl::collide() {
+void PhysicsWorld::Impl::collide(PhysicsStats& stats) {
     const CollisionTolerances tolerances{speculative_distance(),
                                          settings.linear_slop};
     for (Contact& contact : contacts) {
@@ -292,9 +298,15 @@ void PhysicsWorld::Impl::collide() {
             contact.solve = false;
             continue;
         }
-        const BoxPose pose_a = pose_of(contact.shape_a);
-        const BoxPose pose_b = pose_of(contact.shape_b);
-        collide_boxes(pose_a, pose_b, tolerances, contact.manifold);
+        const ContactPoses poses{pose_of(contact.shape_a),
+                                 pose_of(contact.shape_b)};
+        if (settings.contact_recycling_enabled &&
+            try_recycle_contact(contact, poses, tolerances)) {
+            ++stats.recycled_contacts;
+        } else {
+            collide_boxes(poses.a, poses.b, tolerances, contact.manifold);
+            cache_contact(contact, poses);
+        }
         contact.touching = contact.manifold.point_count > 0;
         contact.solve = contact.touching;
         if (contact.touching && !b_static) {
@@ -309,6 +321,8 @@ void PhysicsWorld::Impl::collide() {
         contact.friction = std::sqrt(material_a.friction * material_b.friction);
         contact.restitution =
             std::max(material_a.restitution, material_b.restitution);
+        contact.rolling_resistance = std::max(material_a.rolling_resistance,
+                                              material_b.rolling_resistance);
     }
 }
 
@@ -493,7 +507,7 @@ void PhysicsWorld::step() {
     impl.update_broad_phase();
     impl.update_pairs();
     impl.prune_contacts();
-    impl.collide();
+    impl.collide(stats);
     stats.broad_phase_pairs = static_cast<std::uint32_t>(impl.contacts.size());
     for (const Contact& contact : impl.contacts) {
         if (contact.touching) {
@@ -513,6 +527,7 @@ void PhysicsWorld::step() {
         2.0F * contact_hertz, 0.5F * settings.contact_damping_ratio, time.h});
     context.push_out_speed = settings.contact_push_out_speed;
     context.restitution_threshold = settings.restitution_threshold;
+    context.linear_slop = settings.linear_slop;
 
     std::size_t max_index = 0;
     for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {

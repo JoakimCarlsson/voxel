@@ -23,6 +23,7 @@ struct PhysicsSettings {
     float sleep_velocity_threshold{0.05F};
     float time_to_sleep{0.5F};
     bool sleeping_enabled{true};
+    bool contact_recycling_enabled{true};
 };
 
 enum class DebugColorMode : std::uint8_t { State, Island };
@@ -48,6 +49,7 @@ struct PhysicsStats {
     std::uint32_t touching_contacts{};
     std::uint32_t contact_points{};
     std::uint32_t islands{};
+    std::uint32_t recycled_contacts{};
 };
 
 class PhysicsWorld final {

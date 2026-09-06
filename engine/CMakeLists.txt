@@ -127,6 +127,7 @@ add_library(voxel_engine STATIC
     physics/aabb_tree.cpp
     physics/box_collision.cpp
     physics/broad_phase.cpp
+    physics/contact_recycle.cpp
     physics/contact_solver.cpp
     physics/island.cpp
     physics/mass_properties.cpp

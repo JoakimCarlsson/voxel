@@ -64,7 +64,7 @@ struct PhysicsWorld::Impl {
     void update_broad_phase();
     void update_pairs();
     void prune_contacts();
-    void collide();
+    void collide(PhysicsStats& stats);
     [[nodiscard]] ContactBodies bodies_of(Contact& contact) noexcept;
     void prepare_contacts(const SolverContext& context) noexcept;
     void warm_start(std::uint32_t substep) noexcept;

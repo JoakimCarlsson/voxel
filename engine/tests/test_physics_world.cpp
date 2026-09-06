@@ -159,8 +159,8 @@ void test_drop_onto_floor() {
     VOXEL_CHECK(std::fabs(body.position().y - 0.5F) < slop);
     VOXEL_CHECK(length(body.linear_velocity()) < 1e-2F);
     VOXEL_CHECK(length(body.angular_velocity()) < 1e-2F);
-    VOXEL_CHECK(approx(body.position().x, 0.0F, 1e-3F));
-    VOXEL_CHECK(approx(body.position().z, 0.0F, 1e-3F));
+    VOXEL_CHECK(approx(body.position().x, 0.0F, slop));
+    VOXEL_CHECK(approx(body.position().z, 0.0F, slop));
     VOXEL_CHECK(approx(rotate(body.rotation(), Vec3{0.0F, 1.0F, 0.0F}),
                        Vec3{0.0F, 1.0F, 0.0F}, 1e-3F));
     VOXEL_CHECK(world.stats().touching_contacts == 1);

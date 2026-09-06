@@ -50,7 +50,7 @@ void test_voxel_grid() {
     VOXEL_CHECK(grid.transform_version() == moved_version + 2);
     VOXEL_CHECK(grid.version() == content_version);
     grid.set_origin(Vec3{});
-    VOXEL_CHECK(grid.version() == 5);
+    VOXEL_CHECK(grid.version() == content_version);
     VOXEL_CHECK(approx(grid.origin(), Vec3{}));
 
     VOXEL_CHECK(throws<std::out_of_range>(
@@ -67,7 +67,7 @@ void test_voxel_grid() {
         [] { const VoxelGrid bad{GridDims{0, 1, 1}}; }));
     VOXEL_CHECK(throws<std::invalid_argument>(
         [] { const VoxelGrid bad{GridDims{1, 257, 1}}; }));
-    VOXEL_CHECK(grid.version() == 5);
+    VOXEL_CHECK(grid.version() == content_version);
 }
 
 } // namespace voxel::test

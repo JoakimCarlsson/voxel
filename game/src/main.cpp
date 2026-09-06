@@ -157,6 +157,7 @@ class DemoApp final : public voxel::App {
         shape.transform.origin =
             voxel::Vec3{crate_half, crate_half, crate_half};
         shape.material.density = 600.0F;
+        shape.material.rolling_resistance = 0.1F;
         body.add_box(shape);
         body.set_rotation(voxel::quat_from_axis_angle(
             spawn.spin_axis, voxel::radians(spawn.tilt_degrees)));

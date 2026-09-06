@@ -104,6 +104,36 @@ void test_many_crates_do_not_throw() {
     VOXEL_CHECK(scene.physics().stats().awake_bodies == 90);
 }
 
+void test_pyramid_settles() {
+    Scene scene;
+    add_floor(scene);
+    CrateSpawn spawn{};
+    spawn.center = Vec3{3.2F, 0.0F, 3.2F};
+    spawn.count = 10;
+    const std::vector<RigidBodyHandle> pyramid =
+        spawn_debug_crate_pyramid(scene, spawn);
+    VOXEL_CHECK(pyramid.size() == 55);
+
+    int steps = 0;
+    while (steps < 600) {
+        scene.physics().step();
+        ++steps;
+        if (steps > 5 && scene.physics().stats().awake_bodies == 0) {
+            break;
+        }
+    }
+    VOXEL_CHECK(scene.physics().stats().awake_bodies == 0);
+    VOXEL_CHECK(scene.physics().stats().sleeping_bodies == 55);
+    VOXEL_CHECK(steps < 120);
+    VOXEL_CHECK(scene.physics().stats().islands == 1);
+
+    for (const RigidBodyHandle handle : pyramid) {
+        const RigidBody& body = scene.rigid_body(handle);
+        VOXEL_CHECK(body.position().y > -0.02F);
+        VOXEL_CHECK(body.position().y < 4.0F);
+    }
+}
+
 } // namespace
 
 void test_scene_debug() {
@@ -111,6 +141,7 @@ void test_scene_debug() {
     test_crate_size_follows_half_extent();
     test_pyramid_and_clear();
     test_many_crates_do_not_throw();
+    test_pyramid_settles();
 }
 
 } // namespace voxel::test
