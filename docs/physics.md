@@ -11,6 +11,20 @@ Everything a game touches is in the public API:
 and [Physics world](api/physics/physics-world.md). This page describes what
 happens inside a step.
 
+## Where collider materials come from
+
+A voxel body does not carry a `PhysicsMaterial` of its own. When its colliders
+are rebuilt, the grid is greedily decomposed into boxes of one material id
+each, and every box takes its `PhysicsMaterial` from that id's palette entry:
+density, friction, restitution and rolling resistance are copied across and
+clamped non-negative. The palette entry starts from the id's band, so a voxel
+painted into the wood band weighs 600 kg/m³ without anyone configuring it. The
+bands are listed in [the material reference](api/voxel/material.md).
+
+Ids in the `Unphysical` band are skipped entirely, exactly as empty cells are,
+so they render without producing a collider. `strength`, `emissive`,
+`roughness` and `metallic` never reach the physics layer.
+
 ## Fixed step
 
 The engine loop accumulates frame time and runs `Scene::step_physics` once
@@ -151,10 +165,13 @@ a floor and check it rests within the linear slop, hold a five-cube stack for
 five seconds, bounce a cube with restitution 1 back above 90 % of its drop
 height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and
 check that islands sleep together and wake when something lands on them.
-`make run` drops six voxel crates onto a 12.8 m demo floor with collider
-wireframes on; they should tumble, settle without jitter, turn from green to
-grey as they sleep, and the overlay's awake count should fall to zero. F4
-opens the physics panel for the other views and the spawn buttons.
+`make run` shows a 12.8 m demo floor with one static block per material band.
+F4 opens the physics panel, whose spawn buttons drop voxel crates of the
+material chosen in its picker, with collider wireframes on; they should
+tumble, settle without jitter, turn from green to grey as they sleep, and the
+overlay's awake count should fall to zero. Crates of a weak band break on
+impacts that leave a hard-metal crate intact, which the destruction counters
+in the same panel report.
 
 See also: [Architecture](architecture.md), [Conventions](conventions.md),
 [Rendering](rendering.md).

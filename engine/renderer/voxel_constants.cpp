@@ -77,6 +77,15 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
     return uniforms;
 }
 
+GpuPaletteEntry make_gpu_palette_entry(const Material& material) noexcept {
+    GpuPaletteEntry entry{};
+    entry.color = material.color;
+    entry.emissive = std::max(material.emissive, 0.0F);
+    entry.roughness = std::clamp(material.roughness, 0.02F, 1.0F);
+    entry.metallic = std::clamp(material.metallic, 0.0F, 1.0F);
+    return entry;
+}
+
 GpuLight make_gpu_light(const RenderLight& light) noexcept {
     GpuLight gpu{};
     gpu.position = light.position;

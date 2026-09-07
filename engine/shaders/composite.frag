@@ -10,7 +10,9 @@ layout(location = 0) out vec4 out_color;
 
 layout(set = 1, binding = 0, rgba32f) uniform readonly image2D gbuffer_position;
 layout(set = 1, binding = 1, rgba16f) uniform readonly image2D gbuffer_albedo;
-layout(set = 1, binding = 2, rgba16f) uniform readonly image2D irradiance_filtered;
+layout(set = 1, binding = 2, rg8) uniform readonly image2D gbuffer_material;
+layout(set = 1, binding = 3, rgba16f) uniform readonly image2D irradiance_filtered;
+layout(set = 1, binding = 4, rgba16f) uniform readonly image2D specular_filtered;
 
 void main() {
     const ivec2 px = ivec2(gl_FragCoord.xy);
@@ -25,7 +27,13 @@ void main() {
     } else {
         const vec4 albedo = imageLoad(gbuffer_albedo, px);
         const vec4 irradiance = imageLoad(irradiance_filtered, px);
-        color = albedo.rgb * (irradiance.rgb + frame.ambient * irradiance.a);
+        const vec3 specular = imageLoad(specular_filtered, px).rgb;
+        const float metallic = imageLoad(gbuffer_material, px).g;
+        const vec3 diffuse_color = albedo.rgb * (1.0 - metallic);
+        const vec3 specular_color = mix(vec3(0.04), albedo.rgb, metallic);
+        const vec3 ambient = frame.ambient * irradiance.a;
+        color = diffuse_color * (irradiance.rgb + ambient) +
+                specular_color * (specular + ambient) + albedo.rgb * albedo.a;
     }
     color *= frame.exposure;
     if (frame.tonemapper == tonemapper_aces) {

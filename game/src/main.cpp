@@ -2,7 +2,8 @@
 
 namespace {
 
-constexpr voxel::MaterialId floor_material = 1;
+constexpr voxel::MaterialId floor_material =
+    voxel::material_band_first(voxel::MaterialType::Concrete);
 
 constexpr float voxel_size = voxel::VoxelGrid::voxel_size_meters;
 constexpr std::uint32_t floor_voxels = 128;
@@ -44,8 +45,9 @@ class DemoApp final : public voxel::App {
         const voxel::VoxelGridHandle handle = scene.create_voxel_grid(
             voxel::GridDims{floor_voxels, 1, floor_voxels});
         voxel::VoxelGrid& grid = scene.voxel_grid(handle);
-        grid.set_material(floor_material,
-                          voxel::Material{voxel::Color{0.55F, 0.55F, 0.58F}});
+        voxel::Material floor = voxel::default_material(floor_material);
+        floor.color = voxel::Color{0.55F, 0.55F, 0.58F};
+        grid.set_material(floor_material, floor);
         grid.fill(voxel::VoxelBox{voxel::VoxelCoord{0, 0, 0},
                                   voxel::VoxelCoord{floor_voxels - 1, 0,
                                                     floor_voxels - 1}},

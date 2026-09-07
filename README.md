@@ -86,7 +86,8 @@ API reference:
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
 | [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `AmbientSource`, `Tonemapper` |
-| [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `Material`, `GridDims`, `VoxelCoord`, `VoxelBox` |
+| [Material](docs/api/voxel/material.md) | `Material`, `MaterialId`, `MaterialType`, `MaterialBand` |
+| [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `GridDims`, `VoxelCoord`, `VoxelBox` |
 | [Voxel body](docs/api/voxel/voxel-body.md) | `VoxelBodyConfig`, `VoxelBodyKind`, `DestructionSettings`, `DestructionStats` |
 | [Rigid body](docs/api/physics/rigid-body.md) | `RigidBody` |
 | [Static body](docs/api/physics/static-body.md) | `StaticBody` |

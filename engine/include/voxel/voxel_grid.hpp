@@ -3,23 +3,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <span>
 #include <vector>
+#include <voxel/material.hpp>
 #include <voxel/math.hpp>
 
 namespace voxel {
-
-using MaterialId = std::uint8_t;
-
-struct Material {
-    Color color{};
-    float density{1000.0F};
-    float strength{std::numeric_limits<float>::infinity()};
-    float friction{0.6F};
-    float restitution{};
-    float rolling_resistance{};
-};
 
 struct GridDims {
     std::uint32_t x{};

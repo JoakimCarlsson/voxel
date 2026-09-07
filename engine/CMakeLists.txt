@@ -277,6 +277,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_frame_stats.cpp
         tests/test_grid_table.cpp
         tests/test_light.cpp
+        tests/test_material.cpp
         tests/test_math.cpp
         tests/test_projection.cpp
         tests/test_scene.cpp
