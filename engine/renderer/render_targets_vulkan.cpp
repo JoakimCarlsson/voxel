@@ -40,6 +40,9 @@ RenderTargetsVulkan::RenderTargetsVulkan(vk::PhysicalDevice physical_device,
                        vk::FormatFeatureFlagBits::eStorageImage);
     require_format(albedo_format, vk::FormatFeatureFlagBits::eColorAttachment |
                                       vk::FormatFeatureFlagBits::eStorageImage);
+    require_format(surface_format,
+                   vk::FormatFeatureFlagBits::eColorAttachment |
+                       vk::FormatFeatureFlagBits::eStorageImage);
     require_format(irradiance_format, vk::FormatFeatureFlagBits::eStorageImage);
     require_format(meta_format, vk::FormatFeatureFlagBits::eStorageImage |
                                     vk::FormatFeatureFlagBits::eTransferDst);
@@ -122,6 +125,7 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
     extent_ = extent;
     position_ = create_image(position_format, attachment_usage, extent);
     albedo_ = create_image(albedo_format, attachment_usage, extent);
+    surface_ = create_image(surface_format, attachment_usage, extent);
     irradiance_noisy_ = create_image(irradiance_format, storage_usage, extent);
     for (TargetImage& image : history_irradiance_) {
         image = create_image(irradiance_format, storage_usage, extent);
@@ -144,6 +148,7 @@ void RenderTargetsVulkan::destroy() noexcept {
         destroy_image(image);
     }
     destroy_image(irradiance_noisy_);
+    destroy_image(surface_);
     destroy_image(albedo_);
     destroy_image(position_);
     extent_ = vk::Extent2D{};
@@ -159,8 +164,9 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
         vk::AccessFlagBits::eColorAttachmentWrite;
 
     for (TargetImage* image :
-         {&position_, &albedo_, &irradiance_noisy_, &history_irradiance_[0],
-          &history_irradiance_[1], &filter_a_, &filter_b_}) {
+         {&position_, &albedo_, &surface_, &irradiance_noisy_,
+          &history_irradiance_[0], &history_irradiance_[1], &filter_a_,
+          &filter_b_}) {
         if (!image->initialized) {
             image_barrier(command_buffer,
                           ImageBarrier{vk::Image{image->image},

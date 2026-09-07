@@ -9,7 +9,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 1, binding = 0, rgba16f) uniform readonly image2D filter_in;
 layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D filter_out;
 layout(set = 1, binding = 2, rgba32f) uniform readonly image2D gbuffer_position;
-layout(set = 1, binding = 3, rgba16f) uniform readonly image2D gbuffer_albedo;
+layout(set = 1, binding = 3, r32ui) uniform readonly uimage2D gbuffer_surface;
 
 layout(push_constant) uniform Step {
     int step;
@@ -28,7 +28,7 @@ void main() {
         imageStore(filter_out, px, centre);
         return;
     }
-    const uint face = decode_surface(imageLoad(gbuffer_albedo, px).a);
+    const uint face = imageLoad(gbuffer_surface, px).x;
     const float centre_luminance = luminance(centre.rgb);
     const float position_scale = 1.0 / (2.0 * frame.voxel_size * float(pc.step));
 
@@ -50,7 +50,7 @@ void main() {
             if (tap_position.w <= 0.0) {
                 continue;
             }
-            if (decode_surface(imageLoad(gbuffer_albedo, tap).a) != face) {
+            if (imageLoad(gbuffer_surface, tap).x != face) {
                 continue;
             }
             const vec4 value = imageLoad(filter_in, tap);

@@ -13,6 +13,23 @@ namespace {
 constexpr VkDeviceSize palette_entry_bytes = sizeof(std::array<float, 4>);
 constexpr std::uint32_t minimum_voxel_words = 1;
 constexpr std::uint32_t minimum_palette_entries = VoxelGrid::palette_size;
+constexpr std::uint32_t minimum_grids = 16;
+constexpr std::uint32_t minimum_lights = 16;
+
+[[nodiscard]] bool grow_host_buffer(VmaAllocator_T* allocator,
+                                    HostBuffer& buffer, VkDeviceSize required) {
+    if (buffer.size >= required) {
+        return false;
+    }
+    VkDeviceSize size = std::max(buffer.size, VkDeviceSize{1});
+    while (size < required) {
+        size += size / 2 + 1;
+    }
+    destroy_host_buffer(allocator, buffer);
+    buffer = create_host_buffer(allocator, size,
+                                vk::BufferUsageFlagBits::eStorageBuffer);
+    return true;
+}
 
 [[nodiscard]] bool same_lighting(const FrameUniforms& a,
                                  const FrameUniforms& b) noexcept {
@@ -29,7 +46,7 @@ constexpr std::uint32_t minimum_palette_entries = VoxelGrid::palette_size;
 
 FrameResourcesVulkan::FrameResourcesVulkan(vk::Device device,
                                            VmaAllocator_T* allocator)
-    : device_{device}, allocator_{allocator} {
+    : device_{device}, allocator_{allocator}, world_volume_{device, allocator} {
     try {
         initialize();
     } catch (...) {
@@ -57,13 +74,22 @@ void FrameResourcesVulkan::initialize() {
                                        stages},
         vk::DescriptorSetLayoutBinding{4, vk::DescriptorType::eStorageBuffer, 1,
                                        stages},
+        vk::DescriptorSetLayoutBinding{5, vk::DescriptorType::eStorageImage, 1,
+                                       stages},
+        vk::DescriptorSetLayoutBinding{6, vk::DescriptorType::eStorageImage, 1,
+                                       stages},
+        vk::DescriptorSetLayoutBinding{7, vk::DescriptorType::eStorageImage, 1,
+                                       stages},
+        vk::DescriptorSetLayoutBinding{8, vk::DescriptorType::eStorageBuffer, 1,
+                                       stages},
     };
     layout_ = device_.createDescriptorSetLayout(
         vk::DescriptorSetLayoutCreateInfo{{}, bindings});
 
     const std::array pool_sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 4},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 5},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage, 3},
     };
     pool_ = device_.createDescriptorPool(
         vk::DescriptorPoolCreateInfo{{}, 1, pool_sizes});
@@ -74,36 +100,48 @@ void FrameResourcesVulkan::initialize() {
 
     frame_buffer_ = create_host_buffer(allocator_, sizeof(FrameUniforms),
                                        vk::BufferUsageFlagBits::eUniformBuffer);
-    lights_buffer_ =
-        create_host_buffer(allocator_, max_lights * sizeof(GpuLight),
-                           vk::BufferUsageFlagBits::eStorageBuffer);
-    table_buffer_ =
-        create_host_buffer(allocator_, max_grids * sizeof(GridRecord),
-                           vk::BufferUsageFlagBits::eStorageBuffer);
-    ensure_capacity(minimum_voxel_words, minimum_palette_entries);
+    world_volume_.create_pipelines(layout_);
+    ensure_capacity(minimum_voxel_words, minimum_palette_entries, minimum_grids,
+                    minimum_lights);
+    ensure_cluster_capacity(Extent{64, 64}, minimum_lights);
 }
 
 void FrameResourcesVulkan::ensure_capacity(std::uint32_t voxel_words,
-                                           std::uint32_t palette_entries) {
+                                           std::uint32_t palette_entries,
+                                           std::uint32_t grid_count,
+                                           std::uint32_t light_count) {
     const VkDeviceSize voxel_bytes =
         VkDeviceSize{std::max(voxel_words, minimum_voxel_words)} * 4;
     const VkDeviceSize palette_bytes =
         VkDeviceSize{std::max(palette_entries, minimum_palette_entries)} *
         palette_entry_bytes;
-    bool changed = false;
-    if (voxels_buffer_.size < voxel_bytes) {
-        destroy_host_buffer(allocator_, voxels_buffer_);
-        voxels_buffer_ = create_host_buffer(
-            allocator_, voxel_bytes, vk::BufferUsageFlagBits::eStorageBuffer);
-        changed = true;
-    }
-    if (palettes_buffer_.size < palette_bytes) {
-        destroy_host_buffer(allocator_, palettes_buffer_);
-        palettes_buffer_ = create_host_buffer(
-            allocator_, palette_bytes, vk::BufferUsageFlagBits::eStorageBuffer);
-        changed = true;
-    }
+    const VkDeviceSize table_bytes =
+        VkDeviceSize{std::max(grid_count, minimum_grids)} * sizeof(GridRecord);
+    const VkDeviceSize light_bytes =
+        VkDeviceSize{std::max(light_count, minimum_lights)} * sizeof(GpuLight);
+
+    bool changed = grow_host_buffer(allocator_, voxels_buffer_, voxel_bytes);
+    changed = grow_host_buffer(allocator_, palettes_buffer_, palette_bytes) ||
+              changed;
+    changed =
+        grow_host_buffer(allocator_, table_buffer_, table_bytes) || changed;
+    changed =
+        grow_host_buffer(allocator_, lights_buffer_, light_bytes) || changed;
     if (changed) {
+        write_descriptor_set();
+    }
+}
+
+void FrameResourcesVulkan::ensure_cluster_capacity(Extent extent,
+                                                   std::uint32_t light_count) {
+    const std::uint32_t tiles_x =
+        (extent.width + light_tile_size - 1) / light_tile_size;
+    const std::uint32_t tiles_y =
+        (extent.height + light_tile_size - 1) / light_tile_size;
+    const std::uint32_t words = std::max((light_count + 31) / 32, 1U);
+    const VkDeviceSize required =
+        VkDeviceSize{std::max(tiles_x * tiles_y * words, 1U)} * 4;
+    if (grow_host_buffer(allocator_, clusters_buffer_, required)) {
         write_descriptor_set();
     }
 }
@@ -121,6 +159,8 @@ void FrameResourcesVulkan::write_descriptor_set() {
         vk::DescriptorBufferInfo{vk::Buffer{palettes_buffer_.buffer}, 0,
                                  VK_WHOLE_SIZE},
     };
+    const vk::DescriptorBufferInfo cluster_info{
+        vk::Buffer{clusters_buffer_.buffer}, 0, VK_WHOLE_SIZE};
     std::array<vk::WriteDescriptorSet, 5> writes{};
     for (std::uint32_t binding = 0; binding < writes.size(); ++binding) {
         writes[binding] = vk::WriteDescriptorSet{
@@ -134,11 +174,54 @@ void FrameResourcesVulkan::write_descriptor_set() {
             &infos[binding]};
     }
     device_.updateDescriptorSets(writes, {});
+
+    if (clusters_buffer_.buffer != nullptr) {
+        device_.updateDescriptorSets(
+            vk::WriteDescriptorSet{set_, 8, 0, 1,
+                                   vk::DescriptorType::eStorageBuffer, nullptr,
+                                   &cluster_info},
+            {});
+    }
+
+    if (!world_volume_.ready()) {
+        return;
+    }
+    std::array<vk::DescriptorImageInfo, WorldVolumeVulkan::level_count>
+        image_infos{};
+    std::array<vk::WriteDescriptorSet, WorldVolumeVulkan::level_count>
+        image_writes{};
+    for (std::uint32_t level = 0; level < WorldVolumeVulkan::level_count;
+         ++level) {
+        image_infos[level] = vk::DescriptorImageInfo{
+            nullptr, world_volume_.view(level), vk::ImageLayout::eGeneral};
+        image_writes[level] =
+            vk::WriteDescriptorSet{set_,
+                                   5 + level,
+                                   0,
+                                   1,
+                                   vk::DescriptorType::eStorageImage,
+                                   &image_infos[level]};
+    }
+    device_.updateDescriptorSets(image_writes, {});
+}
+
+void FrameResourcesVulkan::upload_world(vk::CommandBuffer command_buffer,
+                                        const RenderFrame& frame) {
+    if (!frame.world_volume.enabled) {
+        return;
+    }
+    if (world_volume_.ensure(frame.world_volume.dims)) {
+        write_descriptor_set();
+    }
+    world_volume_.record(command_buffer, set_,
+                         static_cast<std::uint32_t>(frame.grids.size()));
 }
 
 void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
     const GridTable table = build_grid_table(frame.grids);
-    ensure_capacity(table.voxel_words, table.palette_entries);
+    ensure_capacity(table.voxel_words, table.palette_entries,
+                    static_cast<std::uint32_t>(frame.grids.size()),
+                    static_cast<std::uint32_t>(frame.lights.size()));
 
     std::vector<std::uint8_t> packed(
         static_cast<std::size_t>(std::max(table.voxel_words, 1U)) * 4, 0);
@@ -184,6 +267,11 @@ void FrameResourcesVulkan::record_signature(const RenderFrame& frame) {
 
 FrameUploadResult FrameResourcesVulkan::upload(const RenderFrame& frame,
                                                const FrameHistory& history) {
+    ensure_capacity(0, 0, static_cast<std::uint32_t>(frame.grids.size()),
+                    static_cast<std::uint32_t>(frame.lights.size()));
+    ensure_cluster_capacity(frame.extent,
+                            static_cast<std::uint32_t>(frame.lights.size()));
+
     bool grids_changed = frame.grids.size() != signature_.size();
     bool transforms_changed = false;
     for (std::size_t index = 0; !grids_changed && index < frame.grids.size();

@@ -14,6 +14,7 @@ struct Scene::Impl {
     PhysicsWorld physics;
     CameraHandle current_camera{};
     Environment environment{};
+    WorldVolume world_volume{};
 };
 
 Scene::Scene() : impl_{std::make_unique<Impl>()} {}
@@ -240,6 +241,14 @@ Environment& Scene::environment() noexcept {
 
 const Environment& Scene::environment() const noexcept {
     return impl_->environment;
+}
+
+WorldVolume& Scene::world_volume() noexcept {
+    return impl_->world_volume;
+}
+
+const WorldVolume& Scene::world_volume() const noexcept {
+    return impl_->world_volume;
 }
 
 } // namespace voxel

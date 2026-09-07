@@ -1,7 +1,6 @@
 #include "renderer/grid_table.hpp"
 #include "tests/check.hpp"
 
-#include <stdexcept>
 #include <vector>
 
 namespace voxel::test {
@@ -47,10 +46,17 @@ void test_grid_table() {
     const GridTable empty = build_grid_table(std::span<const RenderGrid>{});
     VOXEL_CHECK(empty.records.empty() && empty.voxel_words == 0);
 
-    const std::vector<RenderGrid> too_many(
-        max_grids + 1, RenderGrid{VoxelGridHandle{}, &small});
-    VOXEL_CHECK(throws<std::invalid_argument>(
-        [&too_many] { static_cast<void>(build_grid_table(too_many)); }));
+    constexpr std::uint32_t many_count = 1000;
+    const std::vector<RenderGrid> many(many_count,
+                                       RenderGrid{VoxelGridHandle{}, &small});
+    const GridTable many_table = build_grid_table(many);
+    VOXEL_CHECK(many_table.records.size() == many_count);
+    VOXEL_CHECK(many_table.voxel_words == many_count);
+    VOXEL_CHECK(many_table.palette_entries == many_count * 256);
+    VOXEL_CHECK(many_table.records[many_count - 1].voxel_word_offset ==
+                many_count - 1);
+    VOXEL_CHECK(many_table.records[many_count - 1].palette_offset ==
+                (many_count - 1) * 256);
 }
 
 } // namespace voxel::test

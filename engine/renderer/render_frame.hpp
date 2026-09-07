@@ -9,11 +9,9 @@
 #include <voxel/handle.hpp>
 #include <voxel/math.hpp>
 #include <voxel/voxel_grid.hpp>
+#include <voxel/world_volume.hpp>
 
 namespace voxel {
-
-inline constexpr std::uint32_t max_lights = 64;
-inline constexpr std::uint32_t max_grids = 64;
 
 struct Extent {
     std::uint32_t width{};
@@ -70,8 +68,15 @@ struct RenderGrid {
     const VoxelGrid* grid{};
 };
 
+struct RenderWorldVolume {
+    bool enabled{};
+    Vec3 origin{};
+    WorldVolumeDims dims{};
+};
+
 struct RenderFrame {
     std::optional<RenderCamera> camera;
+    RenderWorldVolume world_volume{};
     std::vector<DebugVertex> debug_vertices;
     std::vector<RenderLight> lights;
     RenderEnvironment environment{};

@@ -1,7 +1,5 @@
 #include "renderer/grid_table.hpp"
 
-#include <stdexcept>
-
 namespace voxel {
 
 std::uint32_t voxel_word_count(const VoxelGrid& grid) noexcept {
@@ -10,9 +8,6 @@ std::uint32_t voxel_word_count(const VoxelGrid& grid) noexcept {
 }
 
 GridTable build_grid_table(std::span<const RenderGrid> grids) {
-    if (grids.size() > max_grids) {
-        throw std::invalid_argument{"Too many voxel grids for one frame"};
-    }
     GridTable table{};
     table.records.reserve(grids.size());
     for (const RenderGrid& render_grid : grids) {

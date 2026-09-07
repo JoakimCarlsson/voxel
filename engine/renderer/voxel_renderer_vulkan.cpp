@@ -13,6 +13,7 @@ namespace voxel {
 namespace {
 
 constexpr std::uint32_t local_size = 8;
+constexpr std::uint32_t cluster_images = 1;
 constexpr std::uint32_t lighting_images = 3;
 constexpr std::uint32_t temporal_images = 7;
 constexpr std::uint32_t atrous_images = 4;
@@ -36,10 +37,12 @@ PrimaryPassVulkan::PrimaryPassVulkan(vk::Device device,
         layout_ = device_.createPipelineLayout(
             vk::PipelineLayoutCreateInfo{{}, 1, &frame_layout});
         const std::array color_formats{RenderTargetsVulkan::position_format,
-                                       RenderTargetsVulkan::albedo_format};
-        pipeline_ = create_fullscreen_pipeline(
-            device_, FullscreenPipelineDesc{layout_, shaders::primary_frag,
-                                            color_formats, depth_format, true});
+                                       RenderTargetsVulkan::albedo_format,
+                                       RenderTargetsVulkan::surface_format};
+        pipeline_ = create_grid_pipeline(
+            device_, GridPipelineDesc{layout_, shaders::grid_box_vert,
+                                      shaders::primary_frag, color_formats,
+                                      depth_format});
     } catch (...) {
         cleanup();
         throw;
@@ -63,9 +66,11 @@ void PrimaryPassVulkan::cleanup() noexcept {
 
 void PrimaryPassVulkan::record(const OffscreenContext& context,
                                const RenderTargetsVulkan& targets,
-                               vk::DescriptorSet frame_set) {
+                               vk::DescriptorSet frame_set,
+                               std::uint32_t grid_count) {
     const vk::CommandBuffer command_buffer = context.command_buffer;
-    for (const TargetImage* image : {&targets.position(), &targets.albedo()}) {
+    for (const TargetImage* image :
+         {&targets.position(), &targets.albedo(), &targets.surface()}) {
         image_barrier(
             command_buffer,
             ImageBarrier{vk::Image{image->image}, vk::ImageLayout::eGeneral,
@@ -96,6 +101,14 @@ void PrimaryPassVulkan::record(const OffscreenContext& context,
                                     vk::AttachmentLoadOp::eClear,
                                     vk::AttachmentStoreOp::eStore,
                                     zero},
+        vk::RenderingAttachmentInfo{targets.surface().view,
+                                    vk::ImageLayout::eColorAttachmentOptimal,
+                                    vk::ResolveModeFlagBits::eNone,
+                                    {},
+                                    vk::ImageLayout::eUndefined,
+                                    vk::AttachmentLoadOp::eClear,
+                                    vk::AttachmentStoreOp::eStore,
+                                    zero},
     };
     constexpr vk::ClearValue depth_clear{vk::ClearDepthStencilValue{0.0F, 0}};
     const vk::RenderingAttachmentInfo depth_attachment{
@@ -119,10 +132,13 @@ void PrimaryPassVulkan::record(const OffscreenContext& context,
     set_viewport(command_buffer, context.extent);
     command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout_,
                                       0, frame_set, {});
-    command_buffer.draw(3, 1, 0, 0);
+    if (grid_count > 0) {
+        command_buffer.draw(36, grid_count, 0, 0);
+    }
     command_buffer.endRendering();
 
-    for (const TargetImage* image : {&targets.position(), &targets.albedo()}) {
+    for (const TargetImage* image :
+         {&targets.position(), &targets.albedo(), &targets.surface()}) {
         image_barrier(
             command_buffer,
             ImageBarrier{vk::Image{image->image},
@@ -291,6 +307,12 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       targets_{renderer.physical_device, renderer.device, renderer.allocator},
       primary_{renderer.device, frame_resources_.layout(),
                renderer.depth_format},
+      light_cluster_{renderer.device,
+                     frame_resources_.layout(),
+                     cluster_images,
+                     1,
+                     shaders::light_cluster_comp,
+                     0},
       lighting_{renderer.device,        frame_resources_.layout(),
                 lighting_images,        1,
                 shaders::lighting_comp, 0},
@@ -306,25 +328,27 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
 void VoxelRendererVulkan::bind_targets() {
     const vk::ImageView position = targets_.position().view;
     const vk::ImageView albedo = targets_.albedo().view;
+    const vk::ImageView surface = targets_.surface().view;
     const vk::ImageView noisy = targets_.irradiance_noisy().view;
     const vk::ImageView filter_a = targets_.filter_a().view;
     const vk::ImageView filter_b = targets_.filter_b().view;
 
-    lighting_.bind_images(0, std::array{position, albedo, noisy});
+    light_cluster_.bind_images(0, std::array{position});
+    lighting_.bind_images(0, std::array{position, surface, noisy});
     for (std::uint32_t parity = 0; parity < 2; ++parity) {
         const std::uint32_t previous = parity ^ 1U;
         temporal_.bind_images(
-            parity, std::array{position, albedo, noisy,
+            parity, std::array{position, surface, noisy,
                                targets_.history_irradiance(previous).view,
                                targets_.history_meta(previous).view,
                                targets_.history_irradiance(parity).view,
                                targets_.history_meta(parity).view});
         atrous_.bind_images(parity,
                             std::array{targets_.history_irradiance(parity).view,
-                                       filter_a, position, albedo});
+                                       filter_a, position, surface});
     }
-    atrous_.bind_images(2, std::array{filter_a, filter_b, position, albedo});
-    atrous_.bind_images(3, std::array{filter_b, filter_a, position, albedo});
+    atrous_.bind_images(2, std::array{filter_a, filter_b, position, surface});
+    atrous_.bind_images(3, std::array{filter_b, filter_a, position, surface});
     composite_.bind_images(std::array{position, albedo, filter_a});
     bound_generation_ = targets_.generation();
 }
@@ -352,8 +376,12 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         VOXEL_PROFILE_ZONE("upload");
         const FrameUploadResult upload =
             frame_resources_.upload(frame, history_);
-        static_cast<void>(upload);
+        grid_count_ = upload.grid_count;
         debug_.upload(frame.debug_vertices);
+    }
+    {
+        VOXEL_PROFILE_ZONE("world volume");
+        frame_resources_.upload_world(command_buffer, frame);
     }
 
     targets_.ensure(context.extent);
@@ -372,7 +400,20 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
                                "primary");
-        primary_.record(context, targets_, frame_set);
+        primary_.record(context, targets_, frame_set, grid_count_);
+    }
+
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "light clusters");
+        light_cluster_.dispatch(command_buffer, context.extent, frame_set, 0,
+                                nullptr);
+        command_buffer.pipelineBarrier(
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::PipelineStageFlagBits::eComputeShader, {},
+            vk::MemoryBarrier{vk::AccessFlagBits::eShaderWrite,
+                              vk::AccessFlagBits::eShaderRead},
+            {}, {});
     }
 
     {

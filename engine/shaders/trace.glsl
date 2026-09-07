@@ -88,29 +88,4 @@ bool trace_grid(uint g, vec3 origin, vec3 direction, float t_max, inout Hit hit)
     return false;
 }
 
-bool trace_closest(vec3 origin, vec3 direction, float t_max, out Hit hit) {
-    hit.t = t_max;
-    hit.grid = 0u;
-    hit.material = 0u;
-    hit.face = 0u;
-    bool found = false;
-    for (uint g = 0u; g < frame.grid_count; ++g) {
-        if (trace_grid(g, origin, direction, hit.t, hit)) {
-            found = true;
-        }
-    }
-    return found;
-}
-
-bool trace_any(vec3 origin, vec3 direction, float t_max) {
-    Hit hit;
-    hit.t = t_max;
-    for (uint g = 0u; g < frame.grid_count; ++g) {
-        if (trace_grid(g, origin, direction, t_max, hit)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 #endif

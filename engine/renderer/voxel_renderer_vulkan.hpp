@@ -22,8 +22,8 @@ class PrimaryPassVulkan final {
     PrimaryPassVulkan& operator=(const PrimaryPassVulkan&) = delete;
 
     void record(const OffscreenContext& context,
-                const RenderTargetsVulkan& targets,
-                vk::DescriptorSet frame_set);
+                const RenderTargetsVulkan& targets, vk::DescriptorSet frame_set,
+                std::uint32_t grid_count);
 
   private:
     void cleanup() noexcept;
@@ -106,6 +106,7 @@ class VoxelRendererVulkan final {
     FrameResourcesVulkan frame_resources_;
     RenderTargetsVulkan targets_;
     PrimaryPassVulkan primary_;
+    ComputePassVulkan light_cluster_;
     ComputePassVulkan lighting_;
     ComputePassVulkan temporal_;
     ComputePassVulkan atrous_;
@@ -114,6 +115,7 @@ class VoxelRendererVulkan final {
     FrameHistory history_{};
     std::uint32_t bound_generation_{};
     std::uint32_t parity_{};
+    std::uint32_t grid_count_{};
 };
 
 } // namespace voxel

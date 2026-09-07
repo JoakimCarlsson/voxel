@@ -106,30 +106,32 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
 
     for (const DirectionalLightHandle handle : scene.directional_lights()) {
         const DirectionalLight& light = scene.directional_light(handle);
-        if (light.enabled() && frame.lights.size() < max_lights) {
+        if (light.enabled()) {
             append_directional(frame.lights, light);
         }
     }
     for (const PointLightHandle handle : scene.point_lights()) {
         const PointLight& light = scene.point_light(handle);
-        if (light.enabled() && frame.lights.size() < max_lights) {
+        if (light.enabled()) {
             append_point(frame.lights, light);
         }
     }
     for (const SpotLightHandle handle : scene.spot_lights()) {
         const SpotLight& light = scene.spot_light(handle);
-        if (light.enabled() && frame.lights.size() < max_lights) {
+        if (light.enabled()) {
             append_spot(frame.lights, light);
         }
     }
 
     frame.environment = make_render_environment(scene.environment());
 
+    const WorldVolume& volume = scene.world_volume();
+    frame.world_volume =
+        RenderWorldVolume{volume.enabled(), volume.origin(), volume.dims()};
+
+    frame.grids.reserve(scene.voxel_grids().size());
     for (const VoxelGridHandle handle : scene.voxel_grids()) {
-        if (frame.grids.size() < max_grids) {
-            frame.grids.push_back(
-                RenderGrid{handle, &scene.voxel_grid(handle)});
-        }
+        frame.grids.push_back(RenderGrid{handle, &scene.voxel_grid(handle)});
     }
 
     DebugLines lines;

@@ -145,9 +145,11 @@ add_library(voxel_engine STATIC
     renderer/voxel_renderer_vulkan.cpp
     renderer/vulkan_buffers.cpp
     renderer/vulkan_pipelines.cpp
+    renderer/world_volume_vulkan.cpp
     scene/camera.cpp
     scene/light.cpp
     scene/render_frame.cpp
+    scene/world_volume.cpp
     scene/scene_debug.cpp
     scene/scene.cpp
     ui/imgui/ui_imgui.cpp
@@ -174,11 +176,15 @@ function(voxel_add_shader target source)
     target_sources(${target} PRIVATE "${output}")
 endfunction()
 voxel_add_shader(voxel_engine fullscreen.vert)
+voxel_add_shader(voxel_engine grid_box.vert)
 voxel_add_shader(voxel_engine primary.frag)
 voxel_add_shader(voxel_engine lighting.comp)
 voxel_add_shader(voxel_engine temporal.comp)
 voxel_add_shader(voxel_engine atrous.comp)
 voxel_add_shader(voxel_engine composite.frag)
+voxel_add_shader(voxel_engine light_cluster.comp)
+voxel_add_shader(voxel_engine world_build.comp)
+voxel_add_shader(voxel_engine world_downsample.comp)
 voxel_add_shader(voxel_engine debug.vert)
 voxel_add_shader(voxel_engine debug.frag)
 

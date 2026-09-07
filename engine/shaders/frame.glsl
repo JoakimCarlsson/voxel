@@ -31,6 +31,14 @@ layout(std140, set = 0, binding = 0) uniform FrameUniforms {
     uint background_mode;
     vec3 background_color;
     float ao_intensity;
+    vec3 world_origin;
+    uint world_enabled;
+    uvec3 world_dims;
+    uint light_words;
+    uint tile_count_x;
+    uint pad0;
+    uint pad1;
+    uint pad2;
 } frame;
 
 struct Light {
@@ -75,6 +83,14 @@ layout(std430, set = 0, binding = 4) readonly buffer Palettes {
     vec4 palettes[];
 };
 
+layout(std430, set = 0, binding = 8) buffer LightClusters {
+    uint clusters[];
+};
+
+layout(set = 0, binding = 5, r32ui) uniform uimage3D world_level0;
+layout(set = 0, binding = 6, r32ui) uniform uimage3D world_level1;
+layout(set = 0, binding = 7, r32ui) uniform uimage3D world_level2;
+
 const uint kind_directional = 0u;
 const uint kind_point = 1u;
 const uint kind_spot = 2u;
@@ -98,12 +114,8 @@ vec3 world_to_grid(GridRecord rec, vec3 v) {
     return vec3(dot(rec.basis_x, v), dot(rec.basis_y, v), dot(rec.basis_z, v));
 }
 
-float encode_surface(uint grid, uint face) {
-    return float(grid * 8u + face);
-}
-
-uint decode_surface(float encoded) {
-    return uint(round(encoded));
+uint encode_surface(uint grid, uint face) {
+    return grid * 8u + face;
 }
 
 uint surface_face(uint surface) {

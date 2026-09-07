@@ -1,0 +1,39 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "frame.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(push_constant) uniform Level {
+    uint level;
+} pc;
+
+void main() {
+    const ivec3 target = ivec3(gl_GlobalInvocationID);
+    const ivec3 size = pc.level == 0u ? imageSize(world_level1)
+                                      : imageSize(world_level2);
+    if (any(greaterThanEqual(target, size))) {
+        return;
+    }
+
+    uint any_set = 0u;
+    for (int z = 0; z < 2; ++z) {
+        for (int y = 0; y < 2; ++y) {
+            for (int x = 0; x < 2; ++x) {
+                const ivec3 source = target * 2 + ivec3(x, y, z);
+                const uint value = pc.level == 0u
+                                       ? imageLoad(world_level0, source).x
+                                       : imageLoad(world_level1, source).x;
+                any_set |= value;
+            }
+        }
+    }
+
+    const uint result = any_set != 0u ? 1u : 0u;
+    if (pc.level == 0u) {
+        imageStore(world_level1, target, uvec4(result, 0u, 0u, 0u));
+    } else {
+        imageStore(world_level2, target, uvec4(result, 0u, 0u, 0u));
+    }
+}

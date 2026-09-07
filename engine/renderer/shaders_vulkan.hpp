@@ -8,6 +8,10 @@ inline constexpr std::uint32_t fullscreen_vert[] =
 #include "voxel_shaders/fullscreen.vert.inc"
     ;
 
+inline constexpr std::uint32_t grid_box_vert[] =
+#include "voxel_shaders/grid_box.vert.inc"
+    ;
+
 inline constexpr std::uint32_t primary_frag[] =
 #include "voxel_shaders/primary.frag.inc"
     ;
@@ -30,6 +34,18 @@ inline constexpr std::uint32_t debug_vert[] =
 
 inline constexpr std::uint32_t debug_frag[] =
 #include "voxel_shaders/debug.frag.inc"
+    ;
+
+inline constexpr std::uint32_t light_cluster_comp[] =
+#include "voxel_shaders/light_cluster.comp.inc"
+    ;
+
+inline constexpr std::uint32_t world_build_comp[] =
+#include "voxel_shaders/world_build.comp.inc"
+    ;
+
+inline constexpr std::uint32_t world_downsample_comp[] =
+#include "voxel_shaders/world_downsample.comp.inc"
     ;
 
 inline constexpr std::uint32_t composite_frag[] =

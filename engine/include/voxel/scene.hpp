@@ -8,6 +8,7 @@
 #include <voxel/light.hpp>
 #include <voxel/physics_world.hpp>
 #include <voxel/voxel_grid.hpp>
+#include <voxel/world_volume.hpp>
 
 namespace voxel {
 
@@ -86,6 +87,9 @@ class Scene final {
 
     [[nodiscard]] Environment& environment() noexcept;
     [[nodiscard]] const Environment& environment() const noexcept;
+
+    [[nodiscard]] WorldVolume& world_volume() noexcept;
+    [[nodiscard]] const WorldVolume& world_volume() const noexcept;
 
   private:
     struct Impl;

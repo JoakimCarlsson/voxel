@@ -24,7 +24,8 @@ class RenderTargetsVulkan final {
     static constexpr vk::Format albedo_format = vk::Format::eR16G16B16A16Sfloat;
     static constexpr vk::Format irradiance_format =
         vk::Format::eR16G16B16A16Sfloat;
-    static constexpr vk::Format meta_format = vk::Format::eR32G32Uint;
+    static constexpr vk::Format surface_format = vk::Format::eR32Uint;
+    static constexpr vk::Format meta_format = vk::Format::eR32G32B32A32Uint;
 
     RenderTargetsVulkan(vk::PhysicalDevice physical_device, vk::Device device,
                         VmaAllocator_T* allocator);
@@ -47,6 +48,9 @@ class RenderTargetsVulkan final {
     }
     [[nodiscard]] const TargetImage& albedo() const noexcept {
         return albedo_;
+    }
+    [[nodiscard]] const TargetImage& surface() const noexcept {
+        return surface_;
     }
     [[nodiscard]] const TargetImage& irradiance_noisy() const noexcept {
         return irradiance_noisy_;
@@ -84,6 +88,7 @@ class RenderTargetsVulkan final {
     bool clear_history_{};
     TargetImage position_{};
     TargetImage albedo_{};
+    TargetImage surface_{};
     TargetImage irradiance_noisy_{};
     std::array<TargetImage, 2> history_irradiance_{};
     std::array<TargetImage, 2> history_meta_{};

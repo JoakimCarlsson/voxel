@@ -39,9 +39,17 @@ struct alignas(16) FrameUniforms {
     std::uint32_t background_mode{};
     Vec3 background_color{};
     float ao_intensity{};
+    Vec3 world_origin{};
+    std::uint32_t world_enabled{};
+    std::array<std::uint32_t, 3> world_dims{};
+    std::uint32_t light_words{};
+    std::uint32_t tile_count_x{};
+    std::uint32_t pad0{};
+    std::uint32_t pad1{};
+    std::uint32_t pad2{};
 };
 
-static_assert(sizeof(FrameUniforms) == 320);
+static_assert(sizeof(FrameUniforms) == 368);
 static_assert(offsetof(FrameUniforms, prev_view_projection) == 64);
 static_assert(offsetof(FrameUniforms, camera_position) == 128);
 static_assert(offsetof(FrameUniforms, z_near) == 140);
@@ -66,6 +74,11 @@ static_assert(offsetof(FrameUniforms, ao_rays) == 296);
 static_assert(offsetof(FrameUniforms, background_mode) == 300);
 static_assert(offsetof(FrameUniforms, background_color) == 304);
 static_assert(offsetof(FrameUniforms, ao_intensity) == 316);
+static_assert(offsetof(FrameUniforms, world_origin) == 320);
+static_assert(offsetof(FrameUniforms, world_enabled) == 332);
+static_assert(offsetof(FrameUniforms, world_dims) == 336);
+static_assert(offsetof(FrameUniforms, light_words) == 348);
+static_assert(offsetof(FrameUniforms, tile_count_x) == 352);
 
 struct alignas(16) GpuLight {
     Vec3 position{};
@@ -126,6 +139,7 @@ struct FrameHistory {
     std::uint32_t history_limit{32};
 };
 
+inline constexpr std::uint32_t light_tile_size = 8;
 inline constexpr std::uint32_t default_history_limit = 32;
 inline constexpr std::uint32_t changed_history_limit = 4;
 inline constexpr std::uint32_t ambient_occlusion_rays = 2;

@@ -27,7 +27,6 @@ constexpr float physics_panel_offset = 320.0F;
 constexpr float body_table_height = 140.0F;
 constexpr std::size_t max_body_rows = 256;
 constexpr int max_pyramid_base = 20;
-constexpr std::size_t max_drawn_grids = 64;
 constexpr ImVec4 warning_color{1.0F, 0.72F, 0.25F, 1.0F};
 
 constexpr bool sanitizers_enabled() {
@@ -361,14 +360,7 @@ void UiImgui::draw_physics(Scene& scene) {
             spawned_.clear();
         }
         ImGui::Text("spawned     %zu", spawned_.size());
-        const std::size_t drawn = scene.voxel_grids().size();
-        if (drawn > max_drawn_grids) {
-            ImGui::TextColored(warning_color,
-                               "%zu grids, only %zu render: raise the cap",
-                               drawn, max_drawn_grids);
-        } else {
-            ImGui::Text("grids       %zu of %zu drawn", drawn, max_drawn_grids);
-        }
+        ImGui::Text("grids       %zu", scene.voxel_grids().size());
 
         ImGui::SeparatorText("Bodies");
         const ImGuiTableFlags table_flags = static_cast<ImGuiTableFlags>(

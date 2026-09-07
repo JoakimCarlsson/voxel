@@ -2,6 +2,8 @@
 
 #include "renderer/lighting_math.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <numbers>
 
 namespace voxel {
@@ -64,6 +66,14 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
         static_cast<std::uint32_t>(environment.background_mode);
     uniforms.background_color = to_vec3(environment.background);
     uniforms.ao_intensity = environment.ao_intensity;
+    uniforms.world_origin = frame.world_volume.origin;
+    uniforms.world_enabled = frame.world_volume.enabled ? 1U : 0U;
+    uniforms.world_dims = {frame.world_volume.dims.x, frame.world_volume.dims.y,
+                           frame.world_volume.dims.z};
+    uniforms.light_words =
+        std::max<std::uint32_t>((frame.lights.size() + 31) / 32, 1);
+    uniforms.tile_count_x =
+        (frame.extent.width + light_tile_size - 1) / light_tile_size;
     return uniforms;
 }
 
