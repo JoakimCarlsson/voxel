@@ -1,7 +1,5 @@
 #include "scene/scene_debug.hpp"
 
-#include "core/debug_lines.hpp"
-
 #include <algorithm>
 #include <cmath>
 
@@ -26,9 +24,6 @@ create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 position) {
     const VoxelGridHandle grid_handle = scene.voxel_body_grid(voxel_body);
     VoxelGrid& grid = scene.voxel_grid(grid_handle);
     const RigidBodyHandle handle = scene.voxel_body_rigid_body(voxel_body);
-    Material material = default_material(spawn.material);
-    material.color = hue_color(handle.index);
-    grid.set_material(spawn.material, material);
     grid.fill(VoxelBox{VoxelCoord{0, 0, 0},
                        VoxelCoord{voxels - 1, voxels - 1, voxels - 1}},
               spawn.material);
