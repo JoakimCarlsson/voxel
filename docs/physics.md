@@ -40,7 +40,9 @@ many iterations of one step.
   the speculative distance and then by a margin of an eighth of its extent,
   capped at 5 cm. A proxy is only re-inserted when its tight box escapes the
   fat one, and only moved proxies query for pairs. Static proxies query only
-  the rigid tree, so static pairs never exist.
+  the rigid tree, so static pairs never exist. Shapes owned by the same rigid
+  body are filtered before creating contacts; compound bodies never collide
+  with themselves.
 - **Narrowphase** runs box-box SAT on 15 axes with the previous separating
   axis tested first. A face contact clips the incident face against the
   reference face and keeps points closer than the speculative distance, placed
@@ -80,6 +82,24 @@ many iterations of one step.
 Contacts against static bodies are solved after contacts between two rigid
 bodies, so the ground gets the last word. box3d achieves the same ordering by
 reserving a range of constraint-graph colours for static contacts.
+
+After collision detection has finished waking bodies, each step builds compact
+active-body and active-contact lists with resolved body and delta pointers.
+Substeps reuse those lists. Warm starting retains contact order; separate index
+lists retain dynamic-first, static-last solving order. These pointers are valid
+only during the step, when body, contact and delta storage cannot change.
+Biased and relaxation passes are compiled separately, and rolling friction
+matrix inversion is skipped when rolling resistance is zero.
+
+Destruction builds reusable, index-addressed owner lookup tables once per
+impact-processing step, validates handle generations, and indexes damage
+buffers directly. It skips this preparation when no impact meets the speed
+threshold. Damage application still runs in voxel-body handle order.
+
+Tracy zones distinguish collider synchronization, destruction, broadphase,
+narrowphase, contact preparation, warm starting, solving and island sleeping.
+`make benchmark` measures the entire headless scene step; see
+[Getting started](getting-started.md) for its scenarios and output.
 
 The step is single-threaded and deterministic: every loop runs in handle
 order and no hash map order leaks into results.

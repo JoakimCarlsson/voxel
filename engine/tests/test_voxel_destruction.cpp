@@ -42,8 +42,16 @@ void test_body_ownership_and_colliders() {
     VOXEL_CHECK(!scene.has_rigid_body(rigid));
 }
 
-void test_impact_conserves_voxels() {
+void test_impact_conserves_voxels(bool reuse_handles) {
     Scene scene;
+    if (reuse_handles) {
+        const auto discarded = scene.create_voxel_body(
+            VoxelBodyConfig{GridDims{1, 1, 1}, {}, VoxelBodyKind::Dynamic, -1});
+        scene.destroy_voxel_body(discarded);
+        const auto unmanaged = scene.create_rigid_body();
+        scene.rigid_body(unmanaged).set_gravity_scale(0.0F);
+        static_cast<void>(scene.create_static_body());
+    }
     scene.destruction_settings().minimum_impact_speed = 0.5F;
     scene.destruction_settings().maximum_damage_radius = 0.09F;
 
@@ -78,7 +86,8 @@ void test_impact_conserves_voxels() {
 
 void test_voxel_destruction() {
     test_body_ownership_and_colliders();
-    test_impact_conserves_voxels();
+    test_impact_conserves_voxels(false);
+    test_impact_conserves_voxels(true);
 }
 
 } // namespace voxel::test

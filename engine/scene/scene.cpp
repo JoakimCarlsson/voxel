@@ -1,3 +1,4 @@
+#include "core/profiling.hpp"
 #include "core/slot_map.hpp"
 #include "physics/physics_world_impl.hpp"
 
@@ -134,6 +135,9 @@ struct Scene::Impl {
     PhysicsWorld physics;
     DestructionSettings destruction_settings{};
     DestructionStats destruction_stats{};
+    std::vector<VoxelBodyHandle> rigid_owners;
+    std::vector<VoxelBodyHandle> static_owners;
+    std::vector<std::size_t> damage_indices;
     CameraHandle current_camera{};
     Environment environment{};
     WorldVolume world_volume{};
@@ -316,6 +320,7 @@ create_piece(auto& impl, GridDims source_dims,
 } // namespace
 
 void Scene::Impl::synchronize_voxel_colliders() {
+    VOXEL_PROFILE_ZONE("voxel colliders");
     for (const VoxelBodyHandle handle : ordered_voxel_bodies(*this)) {
         VoxelBodyState& state = voxel_bodies.at(handle);
         const VoxelGrid& grid = grids.at(state.grid);
@@ -332,8 +337,16 @@ void Scene::Impl::synchronize_voxel_colliders() {
 }
 
 void Scene::Impl::process_destruction() {
+    VOXEL_PROFILE_ZONE("voxel destruction");
     destruction_stats = {};
     if (!destruction_settings.enabled) {
+        return;
+    }
+    const auto& impacts = PhysicsWorldInternal::of(physics).impacts;
+    if (std::ranges::none_of(impacts, [this](const ImpactSample& impact) {
+            return impact.closing_speed >=
+                   destruction_settings.minimum_impact_speed;
+        })) {
         return;
     }
     struct DamageBuffer {
@@ -346,11 +359,37 @@ void Scene::Impl::process_destruction() {
         Vec3 direction{};
     };
     std::vector<DamageBuffer> damage;
-    const auto body_handle_of = [this](ShapeRef shape) {
-        for (const VoxelBodyHandle handle : ordered_voxel_bodies(*this)) {
-            const VoxelBodyState& state = voxel_bodies.at(handle);
-            if ((shape.is_static() && state.fixed == shape.fixed) ||
-                (!shape.is_static() && state.rigid == shape.rigid)) {
+    rigid_owners.clear();
+    static_owners.clear();
+    damage_indices.clear();
+    constexpr std::size_t no_damage = std::numeric_limits<std::size_t>::max();
+    for (const VoxelBodyHandle handle : voxel_bodies.handles()) {
+        const VoxelBodyState& state = voxel_bodies.at(handle);
+        if (state.rigid.valid()) {
+            if (rigid_owners.size() <= state.rigid.index) {
+                rigid_owners.resize(state.rigid.index + 1);
+            }
+            rigid_owners[state.rigid.index] = handle;
+        }
+        if (state.fixed.valid()) {
+            if (static_owners.size() <= state.fixed.index) {
+                static_owners.resize(state.fixed.index + 1);
+            }
+            static_owners[state.fixed.index] = handle;
+        }
+        if (damage_indices.size() <= handle.index) {
+            damage_indices.resize(handle.index + 1, no_damage);
+        }
+    }
+    const auto body_handle_of = [&](ShapeRef shape) {
+        const auto& owners = shape.is_static() ? static_owners : rigid_owners;
+        const auto index =
+            shape.is_static() ? shape.fixed.index : shape.rigid.index;
+        if (index < owners.size() && owners[index].valid()) {
+            const auto handle = owners[index];
+            const auto& state = voxel_bodies.at(handle);
+            if (shape.is_static() ? state.fixed == shape.fixed
+                                  : state.rigid == shape.rigid) {
                 return handle;
             }
         }
@@ -364,12 +403,13 @@ void Scene::Impl::process_destruction() {
         const VoxelBodyState& state = voxel_bodies.at(handle);
         const VoxelGrid& grid = grids.at(state.grid);
         const GridDims dims = grid.dims();
-        auto found = std::ranges::find(damage, handle, &DamageBuffer::body);
-        if (found == damage.end()) {
+        std::size_t& damage_index = damage_indices[handle.index];
+        if (damage_index == no_damage) {
+            damage_index = damage.size();
             damage.push_back(DamageBuffer{
                 handle, std::vector<float>(grid.materials().size()), {}});
-            found = std::prev(damage.end());
         }
+        DamageBuffer* found = &damage[damage_index];
         found->impulse = found->impulse + point.direction * impulse;
         const Transform transform = state_transform(*this, state);
         const Vec3 local =
@@ -422,7 +462,6 @@ void Scene::Impl::process_destruction() {
         }
     };
 
-    const auto& impacts = PhysicsWorldInternal::of(physics).impacts;
     for (const ImpactSample& impact : impacts) {
         if (impact.closing_speed < destruction_settings.minimum_impact_speed) {
             continue;

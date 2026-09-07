@@ -1,3 +1,4 @@
+#include "core/profiling.hpp"
 #include "physics/body_access.hpp"
 #include "physics/contact_recycle.hpp"
 #include "physics/physics_world_impl.hpp"
@@ -66,44 +67,47 @@ ContactBodies PhysicsWorld::Impl::bodies_of(Contact& contact) noexcept {
     return bodies;
 }
 
-void PhysicsWorld::Impl::prepare_contacts(
-    const SolverContext& context) noexcept {
+void PhysicsWorld::Impl::prepare_contacts(const SolverContext& context) {
+    VOXEL_PROFILE_ZONE("prepare contacts");
+    active_contacts.clear();
+    dynamic_contacts.clear();
+    static_contacts.clear();
     for (Contact& contact : contacts) {
         if (contact.solve) {
-            prepare_contact(contact, bodies_of(contact), context);
+            auto& indices = contact.shape_b.is_static() ? static_contacts
+                                                        : dynamic_contacts;
+            indices.push_back(active_contacts.size());
+            active_contacts.push_back({&contact, bodies_of(contact)});
+            prepare_contact(contact, active_contacts.back().bodies, context);
         }
     }
 }
 
 void PhysicsWorld::Impl::warm_start(std::uint32_t substep) noexcept {
+    VOXEL_PROFILE_ZONE("warm start contacts");
     static_cast<void>(substep);
-    for (Contact& contact : contacts) {
-        if (contact.solve) {
-            warm_start_contact(contact, bodies_of(contact));
-        }
+    for (const ActiveContact& active : active_contacts) {
+        warm_start_contact(*active.contact, active.bodies);
     }
 }
 
 void PhysicsWorld::Impl::solve_contacts(const SolverContext& context,
                                         bool use_bias) noexcept {
-    for (Contact& contact : contacts) {
-        if (contact.solve && !contact.shape_b.is_static()) {
-            solve_contact(contact, bodies_of(contact), context, use_bias);
-        }
+    VOXEL_PROFILE_ZONE("solve contacts");
+    for (const std::size_t index : dynamic_contacts) {
+        const ActiveContact& active = active_contacts[index];
+        solve_contact(*active.contact, active.bodies, context, use_bias);
     }
-    for (Contact& contact : contacts) {
-        if (contact.solve && contact.shape_b.is_static()) {
-            solve_contact(contact, bodies_of(contact), context, use_bias);
-        }
+    for (const std::size_t index : static_contacts) {
+        const ActiveContact& active = active_contacts[index];
+        solve_contact(*active.contact, active.bodies, context, use_bias);
     }
 }
 
 void PhysicsWorld::Impl::apply_restitution(
     const SolverContext& context) noexcept {
-    for (Contact& contact : contacts) {
-        if (contact.solve) {
-            voxel::apply_restitution(contact, bodies_of(contact), context);
-        }
+    for (const ActiveContact& active : active_contacts) {
+        voxel::apply_restitution(*active.contact, active.bodies, context);
     }
 }
 
@@ -232,6 +236,7 @@ void PhysicsWorld::Impl::sync_static_proxies(StaticBodyHandle handle,
 }
 
 void PhysicsWorld::Impl::update_broad_phase() {
+    VOXEL_PROFILE_ZONE("update broad phase");
     for (const StaticBodyHandle handle : static_bodies.handles()) {
         sync_static_proxies(handle, static_bodies.at(handle));
     }
@@ -287,6 +292,7 @@ void PhysicsWorld::Impl::prune_contacts() {
 }
 
 void PhysicsWorld::Impl::collide(PhysicsStats& stats) {
+    VOXEL_PROFILE_ZONE("collide boxes");
     const CollisionTolerances tolerances{speculative_distance(),
                                          settings.linear_slop};
     for (Contact& contact : contacts) {
@@ -327,6 +333,7 @@ void PhysicsWorld::Impl::collide(PhysicsStats& stats) {
 }
 
 void PhysicsWorld::Impl::update_sleep(StepTime time, PhysicsStats& stats) {
+    VOXEL_PROFILE_ZONE("islands and sleep");
     islands.reset(deltas.size());
     for (const Contact& contact : contacts) {
         if (!contact.touching || contact.shape_b.is_static()) {
@@ -488,6 +495,7 @@ const PhysicsDebug& PhysicsWorld::debug() const noexcept {
 }
 
 void PhysicsWorld::step() {
+    VOXEL_PROFILE_ZONE("rigid body step");
     Impl& impl = *impl_;
     const PhysicsSettings& settings = impl.settings;
     StepTime time{};
@@ -538,24 +546,25 @@ void PhysicsWorld::step() {
         max_index = std::max<std::size_t>(max_index, handle.index + 1);
     }
     impl.deltas.assign(max_index, BodyDelta{});
+    impl.active_bodies.clear();
+    for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
+        RigidBody& body = impl.rigid_bodies.at(handle);
+        if (!body.sleeping()) {
+            impl.active_bodies.push_back({&body, &impl.deltas[handle.index]});
+        }
+    }
     impl.prepare_contacts(context);
 
     for (std::uint32_t substep = 0; substep < settings.substeps; ++substep) {
-        for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
-            RigidBody& body = impl.rigid_bodies.at(handle);
-            if (!body.sleeping()) {
-                impl.integrate_velocities(body, time.h);
-            }
+        for (const ActiveBody& active : impl.active_bodies) {
+            impl.integrate_velocities(*active.body, time.h);
         }
         impl.warm_start(substep);
         impl.solve_contacts(context, true);
-        for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
-            RigidBody& body = impl.rigid_bodies.at(handle);
-            if (body.sleeping()) {
-                continue;
-            }
+        for (const ActiveBody& active : impl.active_bodies) {
+            RigidBody& body = *active.body;
             impl.integrate_positions(body, time);
-            BodyDelta& delta = impl.deltas[handle.index];
+            BodyDelta& delta = *active.delta;
             delta.position = delta.position + body.linear_velocity() * time.h;
             delta.rotation = integrate_rotation(
                 delta.rotation, body.angular_velocity() * time.h);

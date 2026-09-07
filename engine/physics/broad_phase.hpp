@@ -75,6 +75,10 @@ class BroadPhase final {
                 }
                 const Proxy& found =
                     proxies_[static_cast<std::size_t>(found_id)];
+                if (!query.is_static && !found.is_static &&
+                    query.ref.rigid == found.ref.rigid) {
+                    return true;
+                }
                 if (found.moved && found_id < query_id) {
                     return true;
                 }
