@@ -14,7 +14,7 @@ struct CrateSpawn {
     float spacing{0.05F};
     float density{600.0F};
     float strength{250000.0F};
-    float rolling_resistance{0.1F};
+    float rolling_resistance{0.0F};
     std::uint32_t count{1};
 };
 

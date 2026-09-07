@@ -62,6 +62,7 @@ island building and sleeping. Applied forces are cleared at the end.
 | `float restitution_threshold` | `1` | m/s, approach speed below which no bounce happens. |
 | `float linear_slop` | `0.005` | m. The speculative contact distance is four times this. |
 | `float sleep_velocity_threshold` | `0.05` | m/s, measured at the body's farthest point. |
+| `float sleep_angular_velocity_threshold` | `0.05` | rad/s, independent of body size. Both final angular speed and rotation over the step must be below this limit before the sleep timer advances. |
 | `float time_to_sleep` | `0.5` | s of stillness before an island sleeps. |
 | `bool sleeping_enabled` | `true` | |
 | `bool contact_recycling_enabled` | `true` | Skip the narrowphase for pairs that have barely moved and reuse the manifold, updating only the separation. |

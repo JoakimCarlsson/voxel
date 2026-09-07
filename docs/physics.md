@@ -70,8 +70,11 @@ many iterations of one step.
 - **Islands** are rebuilt every step by union-find over touching rigid pairs;
   static bodies do not connect islands. A body's sleep velocity is its speed
   plus its angular speed times its extent, or its positional drift over the
-  step, whichever is larger. An island sleeps when every member has been
-  below the threshold for `time_to_sleep` and none has `can_sleep` off, and
+  step, whichever is larger. Angular speed and rotation over the step are also
+  checked against `sleep_angular_velocity_threshold`, independently of body
+  size, so small voxel pieces cannot sleep while visibly rotating. An island
+  sleeps when every member has been below both thresholds for `time_to_sleep`
+  and none has `can_sleep` off, and
   wakes as a whole otherwise.
 
 Contacts against static bodies are solved after contacts between two rigid
@@ -106,6 +109,12 @@ the scene rather than debug ghosts. The renderer's 64-grid limit bounds how
 many can be drawn, not how many can be simulated: past the limit a crate keeps
 colliding and sleeping but is no longer rendered. Lifting that limit is the
 next piece of renderer work.
+
+Spawned crates use zero rolling resistance, including the material inherited
+by their broken pieces. Nonzero rolling resistance applies an angular brake
+at contacts and can hold small pieces on an edge even with sleeping disabled.
+Ordinary contact friction remains enabled so boxes can grip the floor while
+tipping onto a face.
 
 ## Conventions
 

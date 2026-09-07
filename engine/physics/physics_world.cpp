@@ -355,10 +355,14 @@ void PhysicsWorld::Impl::update_sleep(StepTime time, PhysicsStats& stats) {
         const float moved = length(delta.position) + 2.0F * angle * reach;
         const float sleep_velocity =
             std::max(velocity, 0.5F * time.inv_dt * moved);
+        const float angular_sleep_velocity =
+            std::max(length(body.angular_velocity()), angle * time.inv_dt);
         PhysicsWorldAccess::sleep_velocity(body) = sleep_velocity;
         float& sleep_time = PhysicsWorldAccess::sleep_time(body);
         if (!settings.sleeping_enabled || !body.can_sleep() ||
-            sleep_velocity > settings.sleep_velocity_threshold) {
+            sleep_velocity > settings.sleep_velocity_threshold ||
+            angular_sleep_velocity >
+                settings.sleep_angular_velocity_threshold) {
             sleep_time = 0.0F;
         } else {
             sleep_time += time.dt;

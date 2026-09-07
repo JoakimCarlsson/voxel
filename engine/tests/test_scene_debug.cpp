@@ -1,6 +1,7 @@
 #include "scene/scene_debug.hpp"
 #include "tests/check.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -122,6 +123,44 @@ void test_default_crate_breaks_from_four_meters() {
     VOXEL_CHECK(!made.empty());
 }
 
+void test_leaning_crates_tip_without_sleeping() {
+    for (const float half : {0.05F, 0.15F}) {
+        Scene scene;
+        add_floor(scene);
+        PhysicsSettings settings = scene.physics().settings();
+        settings.sleeping_enabled = false;
+        settings.gravity = Vec3{};
+        scene.physics().set_settings(settings);
+        CrateSpawn spawn{};
+        spawn.half_extent = half;
+        const auto made = spawn_debug_crates(scene, spawn);
+        scene.step_physics();
+        RigidBody& body = scene.rigid_body(made[0]);
+        const float angle = radians(30.0F);
+        const Quat rotation =
+            quat_from_axis_angle(Vec3{0.0F, 0.0F, 1.0F}, angle);
+        body.set_rotation(rotation);
+        body.set_position(
+            Vec3{0.0F, half * (std::cos(angle) + std::sin(angle)), 0.0F} -
+            rotate(rotation, body.center_of_mass()));
+        scene.physics().set_gravity(Vec3{0.0F, -9.81F, 0.0F});
+        for (int i = 0; i < 300; ++i) {
+            scene.step_physics();
+        }
+        const RigidBody& settled = scene.rigid_body(made[0]);
+        VOXEL_CHECK(!settled.sleeping());
+        VOXEL_CHECK(approx(rotate(settled.rotation(), Vec3{0.0F, 1.0F, 0.0F}),
+                           Vec3{0.0F, 1.0F, 0.0F}, 0.02F));
+        settings = scene.physics().settings();
+        settings.sleeping_enabled = true;
+        scene.physics().set_settings(settings);
+        for (int i = 0; i < 120; ++i) {
+            scene.step_physics();
+        }
+        VOXEL_CHECK(scene.rigid_body(made[0]).sleeping());
+    }
+}
+
 void test_pyramid_settles() {
     Scene scene;
     add_floor(scene);
@@ -160,6 +199,7 @@ void test_scene_debug() {
     test_pyramid_and_clear();
     test_many_crates_do_not_throw();
     test_default_crate_breaks_from_four_meters();
+    test_leaning_crates_tip_without_sleeping();
     test_pyramid_settles();
 }
 

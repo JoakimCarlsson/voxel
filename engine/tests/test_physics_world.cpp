@@ -263,6 +263,39 @@ void test_sleeping() {
     VOXEL_CHECK(world.rigid_body(cube).position().y > rested);
 }
 
+void test_small_rotating_body_stays_awake() {
+    PhysicsWorld world;
+    world.set_gravity(Vec3{});
+    const RigidBodyHandle cube = make_cube(world, Vec3{}, 0.05F);
+    RigidBody& body = world.rigid_body(cube);
+    body.set_angular_velocity(Vec3{0.0F, 0.0F, 0.4F});
+    step_seconds(world, 1.0F);
+    VOXEL_CHECK(!body.sleeping());
+    VOXEL_CHECK(approx(body.angular_velocity().z, 0.4F));
+    VOXEL_CHECK(approx(rotate(body.rotation(), Vec3{1.0F, 0.0F, 0.0F}),
+                       Vec3{std::cos(0.4F), std::sin(0.4F), 0.0F}, 1e-3F));
+    body.set_angular_velocity(Vec3{});
+    step_seconds(world, 1.0F);
+    VOXEL_CHECK(body.sleeping());
+}
+
+void test_leaning_body_settles_before_sleep() {
+    for (const float half : {0.05F, 0.5F}) {
+        PhysicsWorld world;
+        static_cast<void>(make_floor(world));
+        const float angle = radians(20.0F);
+        const float height = half * (std::cos(angle) + std::sin(angle));
+        const RigidBodyHandle cube =
+            make_cube(world, Vec3{0.0F, height, 0.0F}, half);
+        RigidBody& body = world.rigid_body(cube);
+        body.set_rotation(quat_from_axis_angle(Vec3{0.0F, 0.0F, 1.0F}, angle));
+        step_seconds(world, 5.0F);
+        VOXEL_CHECK(body.sleeping());
+        VOXEL_CHECK(approx(rotate(body.rotation(), Vec3{0.0F, 1.0F, 0.0F}),
+                           Vec3{0.0F, 1.0F, 0.0F}, 0.02F));
+    }
+}
+
 void test_island_sleep_and_wake() {
     PhysicsWorld world;
     make_floor(world);
@@ -425,6 +458,8 @@ void test_physics_world() {
     test_restitution();
     test_friction_on_slope();
     test_sleeping();
+    test_small_rotating_body_stays_awake();
+    test_leaning_body_settles_before_sleep();
     test_island_sleep_and_wake();
     test_static_move_wakes();
     test_islands_and_sleep_velocity();
