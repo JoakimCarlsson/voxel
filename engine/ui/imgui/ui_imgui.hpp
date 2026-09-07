@@ -3,8 +3,6 @@
 #include "drivers/vulkan/renderer_vulkan.hpp"
 
 #include <SDL3/SDL_events.h>
-#include <vector>
-#include <voxel/handle.hpp>
 
 struct SDL_Window;
 
@@ -44,7 +42,6 @@ class UiImgui final {
     float spawn_height_{4.0F};
     float spawn_origin_{3.2F};
     int spawn_count_{10};
-    std::vector<RigidBodyHandle> spawned_;
 };
 
 } // namespace voxel
