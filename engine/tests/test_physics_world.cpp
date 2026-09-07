@@ -263,6 +263,39 @@ void test_sleeping() {
     VOXEL_CHECK(world.rigid_body(cube).position().y > rested);
 }
 
+void test_small_rotating_body_stays_awake() {
+    PhysicsWorld world;
+    world.set_gravity(Vec3{});
+    const RigidBodyHandle cube = make_cube(world, Vec3{}, 0.05F);
+    RigidBody& body = world.rigid_body(cube);
+    body.set_angular_velocity(Vec3{0.0F, 0.0F, 0.4F});
+    step_seconds(world, 1.0F);
+    VOXEL_CHECK(!body.sleeping());
+    VOXEL_CHECK(approx(body.angular_velocity().z, 0.4F));
+    VOXEL_CHECK(approx(rotate(body.rotation(), Vec3{1.0F, 0.0F, 0.0F}),
+                       Vec3{std::cos(0.4F), std::sin(0.4F), 0.0F}, 1e-3F));
+    body.set_angular_velocity(Vec3{});
+    step_seconds(world, 1.0F);
+    VOXEL_CHECK(body.sleeping());
+}
+
+void test_leaning_body_settles_before_sleep() {
+    for (const float half : {0.05F, 0.5F}) {
+        PhysicsWorld world;
+        static_cast<void>(make_floor(world));
+        const float angle = radians(20.0F);
+        const float height = half * (std::cos(angle) + std::sin(angle));
+        const RigidBodyHandle cube =
+            make_cube(world, Vec3{0.0F, height, 0.0F}, half);
+        RigidBody& body = world.rigid_body(cube);
+        body.set_rotation(quat_from_axis_angle(Vec3{0.0F, 0.0F, 1.0F}, angle));
+        step_seconds(world, 5.0F);
+        VOXEL_CHECK(body.sleeping());
+        VOXEL_CHECK(approx(rotate(body.rotation(), Vec3{0.0F, 1.0F, 0.0F}),
+                           Vec3{0.0F, 1.0F, 0.0F}, 0.02F));
+    }
+}
+
 void test_island_sleep_and_wake() {
     PhysicsWorld world;
     make_floor(world);
@@ -364,6 +397,39 @@ void test_islands_and_sleep_velocity() {
     VOXEL_CHECK(approx(resting.rigid_body(settled).sleep_velocity(), 0.0F));
 }
 
+void test_active_contacts_survive_body_replacement() {
+    PhysicsWorld world;
+    static_cast<void>(make_floor(world));
+    for (int i = 0; i < 8; ++i) {
+        const auto cube = make_cube(world, Vec3{0.0F, 0.6F, 0.0F});
+        step_seconds(world, 1.5F);
+        VOXEL_CHECK(world.rigid_body(cube).sleeping());
+        world.rigid_body(cube).apply_central_impulse(Vec3{0.0F, 3000.0F, 0.0F});
+        world.step();
+        VOXEL_CHECK(world.rigid_body(cube).position().y > 0.5F);
+        world.destroy_rigid_body(cube);
+        world.step();
+        VOXEL_CHECK(world.stats().touching_contacts == 0);
+    }
+}
+
+void test_compound_body_does_not_collide_with_itself() {
+    PhysicsWorld world;
+    world.set_gravity(Vec3{});
+    const auto handle = world.create_rigid_body();
+    RigidBody& body = world.rigid_body(handle);
+    body.add_box(BoxShape{});
+    BoxShape adjacent{};
+    adjacent.transform.origin = {1.0F, 0.0F, 0.0F};
+    body.add_box(adjacent);
+    body.set_linear_velocity({1.0F, 0.0F, 0.0F});
+    step_seconds(world, 1.0F);
+    VOXEL_CHECK(world.stats().broad_phase_pairs == 0);
+    VOXEL_CHECK(world.stats().touching_contacts == 0);
+    VOXEL_CHECK(approx(body.linear_velocity(), Vec3{1.0F, 0.0F, 0.0F}));
+    VOXEL_CHECK(approx(body.position(), Vec3{1.0F, 0.0F, 0.0F}));
+}
+
 void test_debug_settings() {
     PhysicsWorld world;
     VOXEL_CHECK(!world.debug().draw_colliders);
@@ -425,9 +491,13 @@ void test_physics_world() {
     test_restitution();
     test_friction_on_slope();
     test_sleeping();
+    test_small_rotating_body_stays_awake();
+    test_leaning_body_settles_before_sleep();
     test_island_sleep_and_wake();
     test_static_move_wakes();
     test_islands_and_sleep_velocity();
+    test_active_contacts_survive_body_replacement();
+    test_compound_body_does_not_collide_with_itself();
     test_debug_settings();
     test_sleep_flag_and_scene();
 }

@@ -40,7 +40,9 @@ many iterations of one step.
   the speculative distance and then by a margin of an eighth of its extent,
   capped at 5 cm. A proxy is only re-inserted when its tight box escapes the
   fat one, and only moved proxies query for pairs. Static proxies query only
-  the rigid tree, so static pairs never exist.
+  the rigid tree, so static pairs never exist. Shapes owned by the same rigid
+  body are filtered before creating contacts; compound bodies never collide
+  with themselves.
 - **Narrowphase** runs box-box SAT on 15 axes with the previous separating
   axis tested first. A face contact clips the incident face against the
   reference face and keeps points closer than the speculative distance, placed
@@ -70,13 +72,34 @@ many iterations of one step.
 - **Islands** are rebuilt every step by union-find over touching rigid pairs;
   static bodies do not connect islands. A body's sleep velocity is its speed
   plus its angular speed times its extent, or its positional drift over the
-  step, whichever is larger. An island sleeps when every member has been
-  below the threshold for `time_to_sleep` and none has `can_sleep` off, and
+  step, whichever is larger. Angular speed and rotation over the step are also
+  checked against `sleep_angular_velocity_threshold`, independently of body
+  size, so small voxel pieces cannot sleep while visibly rotating. An island
+  sleeps when every member has been below both thresholds for `time_to_sleep`
+  and none has `can_sleep` off, and
   wakes as a whole otherwise.
 
 Contacts against static bodies are solved after contacts between two rigid
 bodies, so the ground gets the last word. box3d achieves the same ordering by
 reserving a range of constraint-graph colours for static contacts.
+
+After collision detection has finished waking bodies, each step builds compact
+active-body and active-contact lists with resolved body and delta pointers.
+Substeps reuse those lists. Warm starting retains contact order; separate index
+lists retain dynamic-first, static-last solving order. These pointers are valid
+only during the step, when body, contact and delta storage cannot change.
+Biased and relaxation passes are compiled separately, and rolling friction
+matrix inversion is skipped when rolling resistance is zero.
+
+Destruction builds reusable, index-addressed owner lookup tables once per
+impact-processing step, validates handle generations, and indexes damage
+buffers directly. It skips this preparation when no impact meets the speed
+threshold. Damage application still runs in voxel-body handle order.
+
+Tracy zones distinguish collider synchronization, destruction, broadphase,
+narrowphase, contact preparation, warm starting, solving and island sleeping.
+`make benchmark` measures the entire headless scene step; see
+[Getting started](getting-started.md) for its scenarios and output.
 
 The step is single-threaded and deterministic: every loop runs in handle
 order and no hash map order leaks into results.
@@ -106,6 +129,12 @@ the scene rather than debug ghosts. The renderer's 64-grid limit bounds how
 many can be drawn, not how many can be simulated: past the limit a crate keeps
 colliding and sleeping but is no longer rendered. Lifting that limit is the
 next piece of renderer work.
+
+Spawned crates use zero rolling resistance, including the material inherited
+by their broken pieces. Nonzero rolling resistance applies an angular brake
+at contacts and can hold small pieces on an edge even with sleeping disabled.
+Ordinary contact friction remains enabled so boxes can grip the floor while
+tipping onto a face.
 
 ## Conventions
 

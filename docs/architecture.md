@@ -8,9 +8,9 @@ What the engine does:
 - Initializes Vulkan 1.3, selects a presentation-capable device and creates VMA.
 - Maintains a swapchain with a `D32Sfloat` depth attachment.
 - Owns a `Scene` the game fills through `App::start` and drives through
-  `App::update`: cameras, voxel grids, directional, point and spot lights and
-  rigid and static bodies behind generational handles, plus one `Environment`
-  and one `PhysicsWorld`.
+  `App::update`: cameras, voxel grids, voxel bodies, directional, point and
+  spot lights and rigid and static bodies behind generational handles, plus
+  one `Environment` and one `PhysicsWorld`.
 - Steps rigid-body physics at a fixed 60 Hz from a frame-time accumulator,
   before `App::update`, and copies body transforms to attached voxel grids.
   The physics layer is described in [Physics](physics.md).
@@ -31,7 +31,7 @@ What the engine does:
   resource down in order without leaks or validation errors.
 
 What it deliberately does not do yet: input handling, a gameplay framework,
-voxel-vs-voxel collision, destruction, joints, emissive materials, and
+joints, emissive materials, and
 day/night logic. A day/night cycle is game
 code that rotates a `DirectionalLight` and animates the `Environment`. The
 engine draws no game interface of its own; beyond the statistics overlay,
@@ -104,9 +104,11 @@ core
   `voxel`. It is headless and deterministic, and `PhysicsWorldAccess` in
   `physics/body_access.hpp` is the one friend that reaches private body state,
   so the public headers expose nothing internal.
-- **scene** owns `Camera`, the light types, `Environment`, `Scene`, which
-  also owns the `PhysicsWorld` and copies body transforms into attached grids
-  in `step_physics`, and `build_render_frame`, which snapshots the scene into
+- **scene** owns `Camera`, the light types, `Environment`, `Scene`, and the
+  voxel-body coordinator. It owns the `PhysicsWorld`, rebuilds voxel colliders,
+  consumes solver impacts, splits disconnected voxel components, and copies
+  body transforms into attached grids in `step_physics`. It also owns
+  `build_render_frame`, which snapshots the scene into
   the driver-neutral `RenderFrame` declared in `renderer/`. `scene` may include
   `renderer/render_frame.hpp`; `renderer` never includes `scene`.
 - **renderer** converts a `RenderFrame` into driver work. It reads `VoxelGrid`

@@ -1,6 +1,7 @@
 #include "scene/scene_debug.hpp"
 #include "tests/check.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -29,6 +30,7 @@ void test_crates_are_voxel_bodies() {
     VOXEL_CHECK(scene.rigid_bodies().size() == 4);
     VOXEL_CHECK(scene.voxel_grids().size() == 4);
 
+    scene.step_physics();
     for (const RigidBodyHandle handle : column) {
         const RigidBody& body = scene.rigid_body(handle);
         VOXEL_CHECK(body.voxel_grid().valid());
@@ -43,7 +45,6 @@ void test_crates_are_voxel_bodies() {
             approx(body.box(0).half_extents, Vec3{0.15F, 0.15F, 0.15F}, 1e-4F));
     }
 
-    scene.step_physics();
     for (const RigidBodyHandle handle : column) {
         const RigidBody& body = scene.rigid_body(handle);
         const VoxelGrid& grid = scene.voxel_grid(body.voxel_grid());
@@ -57,6 +58,8 @@ void test_crate_size_follows_half_extent() {
     spawn.half_extent = 0.5F;
     spawn.count = 1;
     const std::vector<RigidBodyHandle> made = spawn_debug_crates(scene, spawn);
+    scene.physics().set_gravity({});
+    scene.step_physics();
     const VoxelGrid& grid =
         scene.voxel_grid(scene.rigid_body(made[0]).voxel_grid());
     VOXEL_CHECK(grid.dims().x == 10);
@@ -104,6 +107,60 @@ void test_many_crates_do_not_throw() {
     VOXEL_CHECK(scene.physics().stats().awake_bodies == 90);
 }
 
+void test_default_crate_breaks_from_four_meters() {
+    Scene scene;
+    add_floor(scene);
+    CrateSpawn spawn{};
+    spawn.center = Vec3{0.0F, 4.0F, 0.0F};
+    const std::vector<RigidBodyHandle> made = spawn_debug_crates(scene, spawn);
+    bool broke{};
+    for (int i = 0; i < 180 && !broke; ++i) {
+        scene.step_physics();
+        broke = scene.destruction_stats().failed_voxels > 0;
+    }
+    VOXEL_CHECK(broke);
+    VOXEL_CHECK(scene.voxel_bodies().size() > 1);
+    VOXEL_CHECK(!made.empty());
+}
+
+void test_leaning_crates_tip_without_sleeping() {
+    for (const float half : {0.05F, 0.15F}) {
+        Scene scene;
+        add_floor(scene);
+        PhysicsSettings settings = scene.physics().settings();
+        settings.sleeping_enabled = false;
+        settings.gravity = Vec3{};
+        scene.physics().set_settings(settings);
+        CrateSpawn spawn{};
+        spawn.half_extent = half;
+        const auto made = spawn_debug_crates(scene, spawn);
+        scene.step_physics();
+        RigidBody& body = scene.rigid_body(made[0]);
+        const float angle = radians(30.0F);
+        const Quat rotation =
+            quat_from_axis_angle(Vec3{0.0F, 0.0F, 1.0F}, angle);
+        body.set_rotation(rotation);
+        body.set_position(
+            Vec3{0.0F, half * (std::cos(angle) + std::sin(angle)), 0.0F} -
+            rotate(rotation, body.center_of_mass()));
+        scene.physics().set_gravity(Vec3{0.0F, -9.81F, 0.0F});
+        for (int i = 0; i < 300; ++i) {
+            scene.step_physics();
+        }
+        const RigidBody& settled = scene.rigid_body(made[0]);
+        VOXEL_CHECK(!settled.sleeping());
+        VOXEL_CHECK(approx(rotate(settled.rotation(), Vec3{0.0F, 1.0F, 0.0F}),
+                           Vec3{0.0F, 1.0F, 0.0F}, 0.02F));
+        settings = scene.physics().settings();
+        settings.sleeping_enabled = true;
+        scene.physics().set_settings(settings);
+        for (int i = 0; i < 120; ++i) {
+            scene.step_physics();
+        }
+        VOXEL_CHECK(scene.rigid_body(made[0]).sleeping());
+    }
+}
+
 void test_pyramid_settles() {
     Scene scene;
     add_floor(scene);
@@ -116,7 +173,7 @@ void test_pyramid_settles() {
 
     int steps = 0;
     while (steps < 600) {
-        scene.physics().step();
+        scene.step_physics();
         ++steps;
         if (steps > 5 && scene.physics().stats().awake_bodies == 0) {
             break;
@@ -141,6 +198,8 @@ void test_scene_debug() {
     test_crate_size_follows_half_extent();
     test_pyramid_and_clear();
     test_many_crates_do_not_throw();
+    test_default_crate_breaks_from_four_meters();
+    test_leaning_crates_tip_without_sleeping();
     test_pyramid_settles();
 }
 

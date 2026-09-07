@@ -21,6 +21,7 @@ struct PhysicsSettings {
     float restitution_threshold{1.0F};
     float linear_slop{0.005F};
     float sleep_velocity_threshold{0.05F};
+    float sleep_angular_velocity_threshold{0.05F};
     float time_to_sleep{0.5F};
     bool sleeping_enabled{true};
     bool contact_recycling_enabled{true};

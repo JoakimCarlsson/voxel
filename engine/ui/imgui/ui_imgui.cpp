@@ -12,6 +12,7 @@
 #include <backends/imgui_impl_vulkan.h>
 #include <imgui.h>
 #include <stdexcept>
+#include <vector>
 
 namespace voxel {
 namespace {
@@ -325,6 +326,18 @@ void UiImgui::draw_physics(Scene& scene) {
             world.set_settings(settings);
         }
 
+        ImGui::SeparatorText("Destruction");
+        DestructionSettings& destruction = scene.destruction_settings();
+        ImGui::Checkbox("enabled##destruction", &destruction.enabled);
+        ImGui::SliderFloat("impact speed", &destruction.minimum_impact_speed,
+                           0.0F, 20.0F, "%.1f m/s");
+        ImGui::SliderFloat("damage radius", &destruction.maximum_damage_radius,
+                           0.05F, 1.0F, "%.2f m");
+        const DestructionStats& destruction_stats = scene.destruction_stats();
+        ImGui::Text("impacts      %u", destruction_stats.impacts);
+        ImGui::Text("failed voxels %u", destruction_stats.failed_voxels);
+        ImGui::Text("bodies made  %u", destruction_stats.bodies_created);
+
         ImGui::SeparatorText("Spawn");
         ImGui::SliderFloat("size", &spawn_half_extent_, 0.05F, 1.0F, "%.2f m");
         ImGui::SliderFloat("height", &spawn_height_, 1.0F, 30.0F, "%.1f m");
@@ -333,33 +346,31 @@ void UiImgui::draw_physics(Scene& scene) {
         CrateSpawn spawn{};
         spawn.center = Vec3{spawn_origin_, spawn_height_, spawn_origin_};
         spawn.half_extent = spawn_half_extent_;
-        const auto remember = [this](const std::vector<RigidBodyHandle>& made) {
-            spawned_.insert(spawned_.end(), made.begin(), made.end());
-        };
         if (ImGui::Button("crate")) {
             spawn.count = 1;
-            remember(spawn_debug_crates(scene, spawn));
+            static_cast<void>(spawn_debug_crates(scene, spawn));
         }
         ImGui::SameLine();
         if (ImGui::Button("column")) {
             spawn.count = static_cast<std::uint32_t>(spawn_count_);
-            remember(spawn_debug_crates(scene, spawn));
+            static_cast<void>(spawn_debug_crates(scene, spawn));
         }
         ImGui::SameLine();
         if (ImGui::Button("pyramid")) {
             spawn.center = Vec3{spawn_origin_, 0.0F, spawn_origin_};
             spawn.count = static_cast<std::uint32_t>(
                 std::min(spawn_count_, max_pyramid_base));
-            remember(spawn_debug_crate_pyramid(scene, spawn));
+            static_cast<void>(spawn_debug_crate_pyramid(scene, spawn));
         }
         ImGui::SameLine();
         if (ImGui::Button("clear")) {
-            for (const RigidBodyHandle handle : spawned_) {
-                destroy_debug_crate(scene, handle);
+            const std::vector<RigidBodyHandle> bodies(
+                scene.rigid_bodies().begin(), scene.rigid_bodies().end());
+            for (const RigidBodyHandle handle : bodies) {
+                scene.destroy_rigid_body(handle);
             }
-            spawned_.clear();
         }
-        ImGui::Text("spawned     %zu", spawned_.size());
+        ImGui::Text("rigid bodies %zu", scene.rigid_bodies().size());
         ImGui::Text("grids       %zu", scene.voxel_grids().size());
 
         ImGui::SeparatorText("Bodies");

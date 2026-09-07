@@ -25,6 +25,25 @@ struct BodyProxies {
     std::uint32_t shape_generation{};
 };
 
+struct ActiveContact {
+    Contact* contact{};
+    ContactBodies bodies{};
+};
+
+struct ActiveBody {
+    RigidBody* body{};
+    BodyDelta* delta{};
+};
+
+struct ImpactSample {
+    ShapeRef shape_a{};
+    ShapeRef shape_b{};
+    Vec3 point{};
+    Vec3 normal{};
+    float closing_speed{};
+    float impulse{};
+};
+
 [[nodiscard]] inline BoxPose world_pose(const Transform& body,
                                         const BoxShape& shape) noexcept {
     BoxPose pose{};
@@ -46,8 +65,13 @@ struct PhysicsWorld::Impl {
     std::vector<BodyProxies> rigid_proxies;
     std::vector<BodyProxies> static_proxies;
     std::vector<Contact> contacts;
+    std::vector<ImpactSample> impacts;
     std::unordered_map<std::uint64_t, std::uint32_t> contact_index;
     std::vector<BodyDelta> deltas;
+    std::vector<ActiveBody> active_bodies;
+    std::vector<ActiveContact> active_contacts;
+    std::vector<std::size_t> dynamic_contacts;
+    std::vector<std::size_t> static_contacts;
     IslandBuilder islands;
     std::vector<float> island_sleep_time;
     std::vector<bool> island_can_sleep;
@@ -66,7 +90,7 @@ struct PhysicsWorld::Impl {
     void prune_contacts();
     void collide(PhysicsStats& stats);
     [[nodiscard]] ContactBodies bodies_of(Contact& contact) noexcept;
-    void prepare_contacts(const SolverContext& context) noexcept;
+    void prepare_contacts(const SolverContext& context);
     void warm_start(std::uint32_t substep) noexcept;
     void solve_contacts(const SolverContext& context, bool use_bias) noexcept;
     void apply_restitution(const SolverContext& context) noexcept;

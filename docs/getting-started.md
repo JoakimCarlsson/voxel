@@ -70,8 +70,26 @@ ctest --test-dir build/debug --output-on-failure
 | `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
 | `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
 | `VOXEL_BUILD_TESTS` | `ON` | Builds `voxel_engine_tests` |
+| `VOXEL_BUILD_BENCHMARKS` | `OFF` | Builds the headless `voxel_physics_benchmark` and `benchmark` run target |
+| `VOXEL_ENABLE_IPO` | `ON` | Enables interprocedural optimization for the engine in Release and RelWithDebInfo when the compiler supports it; Debug is unaffected |
 
 None of them change the signature of `voxel::run`.
+
+Run `make benchmark` to build and run a release-mode headless benchmark of two
+1 m voxel cubes dropping onto a floor. It runs 600 fixed steps three times
+with destruction disabled, with destruction enabled and sleeping disabled,
+and with both enabled. Output reports total, median, p95 and maximum step
+time, peak body/contact counts, self-contact counts and a final-state checksum.
+Timings cover `Scene::step_physics`, including destruction and collider
+synchronization, but exclude rendering, scene setup and result collection.
+Use the sleeping-disabled case to measure sustained active-body cost. The
+sleeping-enabled case includes time after bodies have settled.
+
+The executable is `build/release/engine/voxel_physics_benchmark` (`.exe` on
+Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
+optimization. Run benchmarks without concurrent builds or profiling tools
+for useful timing comparisons. The benchmark opens no window or graphics
+device, though configuring the engine still requires its normal dependencies.
 
 ## Frame statistics and profiling
 

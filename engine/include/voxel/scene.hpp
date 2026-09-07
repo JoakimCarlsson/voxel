@@ -7,6 +7,7 @@
 #include <voxel/handle.hpp>
 #include <voxel/light.hpp>
 #include <voxel/physics_world.hpp>
+#include <voxel/voxel_body.hpp>
 #include <voxel/voxel_grid.hpp>
 #include <voxel/world_volume.hpp>
 
@@ -38,6 +39,23 @@ class Scene final {
     [[nodiscard]] bool has_voxel_grid(VoxelGridHandle handle) const noexcept;
     void destroy_voxel_grid(VoxelGridHandle handle);
     [[nodiscard]] std::span<const VoxelGridHandle> voxel_grids() const noexcept;
+
+    [[nodiscard]] VoxelBodyHandle
+    create_voxel_body(const VoxelBodyConfig& config);
+    [[nodiscard]] bool has_voxel_body(VoxelBodyHandle handle) const noexcept;
+    void destroy_voxel_body(VoxelBodyHandle handle);
+    [[nodiscard]] std::span<const VoxelBodyHandle>
+    voxel_bodies() const noexcept;
+    [[nodiscard]] VoxelGridHandle voxel_body_grid(VoxelBodyHandle handle) const;
+    [[nodiscard]] VoxelBodyKind voxel_body_kind(VoxelBodyHandle handle) const;
+    [[nodiscard]] RigidBodyHandle
+    voxel_body_rigid_body(VoxelBodyHandle handle) const;
+    [[nodiscard]] StaticBodyHandle
+    voxel_body_static_body(VoxelBodyHandle handle) const;
+    [[nodiscard]] DestructionSettings& destruction_settings() noexcept;
+    [[nodiscard]] const DestructionSettings&
+    destruction_settings() const noexcept;
+    [[nodiscard]] const DestructionStats& destruction_stats() const noexcept;
 
     [[nodiscard]] DirectionalLightHandle create_directional_light();
     [[nodiscard]] DirectionalLight&

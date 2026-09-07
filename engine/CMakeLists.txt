@@ -16,6 +16,16 @@ option(VOXEL_PROFILER_ON_DEMAND
     "Record profiling data only while a Tracy client is connected" ON)
 option(VOXEL_BUILD_TESTS
     "Build the headless engine tests" ON)
+option(VOXEL_ENABLE_IPO
+    "Optimize across engine translation units in release builds" ON)
+
+if(VOXEL_ENABLE_IPO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT VOXEL_IPO_SUPPORTED OUTPUT VOXEL_IPO_ERROR LANGUAGES CXX)
+    if(NOT VOXEL_IPO_SUPPORTED)
+        message(STATUS "Engine IPO unavailable: ${VOXEL_IPO_ERROR}")
+    endif()
+endif()
 
 if(VOXEL_ENABLE_CLANG_TIDY)
     find_program(VOXEL_CLANG_TIDY NAMES clang-tidy
@@ -156,6 +166,11 @@ add_library(voxel_engine STATIC
     voxel/voxel_grid.cpp
 )
 add_library(voxel::engine ALIAS voxel_engine)
+if(VOXEL_ENABLE_IPO AND VOXEL_IPO_SUPPORTED)
+    set_target_properties(voxel_engine PROPERTIES
+        INTERPROCEDURAL_OPTIMIZATION_RELEASE ON
+        INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+endif()
 voxel_enable_clang_tidy(voxel_engine)
 
 set(VOXEL_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/voxel_shaders")
@@ -235,6 +250,25 @@ if(VOXEL_ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_definitions(voxel_engine PRIVATE VOXEL_SANITIZERS)
 endif()
 
+option(VOXEL_BUILD_BENCHMARKS "Build headless physics benchmarks" OFF)
+if(VOXEL_BUILD_BENCHMARKS)
+    add_executable(voxel_physics_benchmark benchmarks/physics_benchmark.cpp)
+    target_include_directories(voxel_physics_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(voxel_physics_benchmark PRIVATE voxel::engine)
+    target_compile_features(voxel_physics_benchmark PRIVATE cxx_std_23)
+    set_target_properties(voxel_physics_benchmark PROPERTIES CXX_EXTENSIONS OFF)
+    voxel_enable_clang_tidy(voxel_physics_benchmark)
+    add_custom_target(benchmark
+        COMMAND $<TARGET_FILE:voxel_physics_benchmark>
+        DEPENDS voxel_physics_benchmark
+        USES_TERMINAL)
+    if(MSVC)
+        target_compile_options(voxel_physics_benchmark PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(voxel_physics_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endif()
+
 if(VOXEL_BUILD_TESTS)
     enable_testing()
     add_executable(voxel_engine_tests
@@ -248,6 +282,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_scene.cpp
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp
+        tests/test_voxel_destruction.cpp
         tests/test_physics_math.cpp
         tests/test_mass_properties.cpp
         tests/test_broad_phase.cpp

@@ -38,6 +38,7 @@ are declared, never defined.
 | `SpotLightHandle` | [`SpotLight`](../scene/light.md) |
 | `RigidBodyHandle` | [`RigidBody`](../physics/rigid-body.md) |
 | `StaticBodyHandle` | [`StaticBody`](../physics/static-body.md) |
+| `VoxelBodyHandle` | [`Voxel body`](../voxel/voxel-body.md) |
 
 ## Checking validity
 

@@ -20,28 +20,21 @@ constexpr MaterialId crate_material = 1;
 [[nodiscard]] RigidBodyHandle
 create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 position) {
     const std::uint32_t voxels = voxels_across(spawn.half_extent);
-    const float half =
-        0.5F * static_cast<float>(voxels) * VoxelGrid::voxel_size_meters;
-
-    const VoxelGridHandle grid_handle =
-        scene.create_voxel_grid(GridDims{voxels, voxels, voxels});
+    Transform transform{};
+    transform.origin = position;
+    const VoxelBodyHandle voxel_body = scene.create_voxel_body(
+        VoxelBodyConfig{GridDims{voxels, voxels, voxels}, transform,
+                        VoxelBodyKind::Dynamic, -1});
+    const VoxelGridHandle grid_handle = scene.voxel_body_grid(voxel_body);
     VoxelGrid& grid = scene.voxel_grid(grid_handle);
+    const RigidBodyHandle handle = scene.voxel_body_rigid_body(voxel_body);
+    grid.set_material(crate_material,
+                      Material{hue_color(handle.index), spawn.density,
+                               spawn.strength, 0.6F, 0.0F,
+                               spawn.rolling_resistance});
     grid.fill(VoxelBox{VoxelCoord{0, 0, 0},
                        VoxelCoord{voxels - 1, voxels - 1, voxels - 1}},
               crate_material);
-
-    const RigidBodyHandle handle = scene.create_rigid_body();
-    RigidBody& body = scene.rigid_body(handle);
-    BoxShape shape{};
-    shape.half_extents = Vec3{half, half, half};
-    shape.transform.origin = Vec3{half, half, half};
-    shape.material.density = spawn.density;
-    shape.material.rolling_resistance = spawn.rolling_resistance;
-    body.add_box(shape);
-    body.set_position(position);
-    body.set_voxel_grid(grid_handle);
-
-    grid.set_material(crate_material, Material{hue_color(handle.index)});
     return handle;
 }
 
@@ -88,10 +81,6 @@ spawn_debug_crate_pyramid(Scene& scene, const CrateSpawn& spawn) {
 void destroy_debug_crate(Scene& scene, RigidBodyHandle handle) {
     if (!scene.has_rigid_body(handle)) {
         return;
-    }
-    const VoxelGridHandle grid = scene.rigid_body(handle).voxel_grid();
-    if (scene.has_voxel_grid(grid)) {
-        scene.destroy_voxel_grid(grid);
     }
     scene.destroy_rigid_body(handle);
 }

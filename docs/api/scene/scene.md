@@ -5,8 +5,9 @@
 ```
 
 `Scene` is the container the engine renders and simulates. It owns cameras,
-voxel grids, the three light types, rigid and static bodies behind
-generational handles, plus exactly one `Environment` and one `PhysicsWorld`. The engine creates the scene and passes it to
+voxel grids, the three light types, rigid and static bodies behind generational
+handles, destructible voxel bodies, plus exactly one `Environment` and one
+`PhysicsWorld`. The engine creates the scene and passes it to
 [`App::start`](../engine.md) and `App::update`; a game never constructs one for
 the engine.
 
@@ -52,6 +53,19 @@ A frame with no current camera draws the background and nothing else.
 
 Every grid in the scene is drawn, and shadow and occlusion rays cross grid
 boundaries.
+
+## Voxel bodies
+
+`create_voxel_body` creates an owned voxel grid paired with either a rigid or
+static physics body. Editing its grid causes exact greedy-box colliders to be
+rebuilt before the next physics step. Access the owned handles with
+`voxel_body_grid`, `voxel_body_rigid_body`, and `voxel_body_static_body`.
+Destroying any owned object destroys the whole voxel body.
+
+Physics impacts automatically apply material stress. Failed voxels and every
+disconnected six-neighbor component become ordinary voxel bodies. Static
+components remain static only when they contain a cell at or below the
+configured anchor layer. See [Voxel body](../voxel/voxel-body.md).
 
 ## Lights
 
@@ -124,5 +138,6 @@ void start(voxel::Scene& scene) override {
 
 See also: [Camera](camera.md), [Light](light.md),
 [Environment](environment.md), [Voxel grid](../voxel/voxel-grid.md),
+[Voxel body](../voxel/voxel-body.md),
 [Rigid body](../physics/rigid-body.md), [Static body](../physics/static-body.md),
 [Physics world](../physics/physics-world.md), [Handle](../core/handle.md).

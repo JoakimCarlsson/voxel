@@ -140,7 +140,9 @@ void prepare_friction(Contact& contact, const BodyView& a, const BodyView& b,
     const float twist = dot(normal, angular * normal);
     friction.twist_mass = twist > 0.0F ? 1.0F / twist : 0.0F;
     friction.rolling_mass =
-        determinant(angular) > 0.0F ? inverse(angular) : Basis{} * 0.0F;
+        contact.rolling_resistance > 0.0F && determinant(angular) > 0.0F
+            ? inverse(angular)
+            : Basis{} * 0.0F;
 }
 
 struct FrictionBudget {
@@ -233,6 +235,7 @@ void prepare_contact(Contact& contact, const ContactBodies& bodies,
         point.normal_mass = effective_mass(a, b, r, n);
         point.relative_velocity = relative_velocity_along(a, b, r, n);
         point.total_normal_impulse = 0.0F;
+        point.peak_normal_impulse = 0.0F;
     }
 
     prepare_friction(contact, a, b, speculative_scale * context.linear_slop);
@@ -261,8 +264,11 @@ void warm_start_contact(Contact& contact,
     store(bodies.b, b);
 }
 
-void solve_contact(Contact& contact, const ContactBodies& bodies,
-                   const SolverContext& context, bool use_bias) noexcept {
+namespace {
+
+template <bool use_bias>
+void solve_contact_pass(Contact& contact, const ContactBodies& bodies,
+                        const SolverContext& context) noexcept {
     BodyView a = view_of(bodies.a, bodies.delta_a);
     BodyView b = view_of(bodies.b, bodies.delta_b);
     Manifold& manifold = contact.manifold;
@@ -299,18 +305,31 @@ void solve_contact(Contact& contact, const ContactBodies& bodies,
         delta_impulse = new_impulse - point.normal_impulse;
         point.normal_impulse = new_impulse;
         point.total_normal_impulse += new_impulse;
+        point.peak_normal_impulse =
+            std::max(point.peak_normal_impulse, new_impulse);
         total_normal_impulse += new_impulse;
         total_twist_limit += point.lever_arm * new_impulse;
         apply(a, b, r, n * delta_impulse);
     }
 
-    if (!use_bias) {
+    if constexpr (!use_bias) {
         solve_friction(contact, a, b,
                        FrictionBudget{total_normal_impulse, total_twist_limit});
     }
 
     store(bodies.a, a);
     store(bodies.b, b);
+}
+
+} // namespace
+
+void solve_contact(Contact& contact, const ContactBodies& bodies,
+                   const SolverContext& context, bool use_bias) noexcept {
+    if (use_bias) {
+        solve_contact_pass<true>(contact, bodies, context);
+    } else {
+        solve_contact_pass<false>(contact, bodies, context);
+    }
 }
 
 void apply_restitution(Contact& contact, const ContactBodies& bodies,
@@ -337,6 +356,8 @@ void apply_restitution(Contact& contact, const ContactBodies& bodies,
         impulse = new_impulse - point.normal_impulse;
         point.normal_impulse = new_impulse;
         point.total_normal_impulse += new_impulse;
+        point.peak_normal_impulse =
+            std::max(point.peak_normal_impulse, new_impulse);
         apply(a, b, r, n * impulse);
     }
     store(bodies.a, a);

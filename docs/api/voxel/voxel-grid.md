@@ -38,7 +38,7 @@ shadow and occlusion rays cross between them.
 | Type | Fields |
 | --- | --- |
 | `MaterialId` | `std::uint8_t`. 0 is empty. |
-| `Material` | `Color color` in linear RGB. |
+| `Material` | Linear `color`, `density` in kg/m³, `strength` in Pa, and contact `friction`, `restitution`, and `rolling_resistance`. |
 | `GridDims` | `std::uint32_t x, y, z` |
 | `VoxelCoord` | `std::uint32_t x, y, z` |
 | `VoxelBox` | `VoxelCoord min, max`, both inclusive. |
@@ -50,7 +50,9 @@ explicit VoxelGrid(GridDims dims, Vec3 origin = {});
 ```
 
 Throws `std::invalid_argument` when any dimension is 0 or above `max_dim`. All
-cells start empty and every palette entry starts white.
+cells start empty and every palette entry starts white with a density of 1000
+kg/m³ and infinite strength. Infinite strength preserves the non-destructible
+behavior of existing content.
 
 ## Reading and writing
 
@@ -102,4 +104,4 @@ grid.fill(voxel::VoxelBox{voxel::VoxelCoord{6, 1, 6},
 That builds a 1.6 m square floor with a 0.3 m cube on it.
 
 See also: [Scene](../scene/scene.md), [Math](../core/math.md),
-[Conventions](../../conventions.md).
+[Voxel body](voxel-body.md), [Conventions](../../conventions.md).

@@ -314,6 +314,7 @@ FrameUploadResult FrameResourcesVulkan::upload(const RenderFrame& frame,
 }
 
 void FrameResourcesVulkan::cleanup() noexcept {
+    destroy_host_buffer(allocator_, clusters_buffer_);
     destroy_host_buffer(allocator_, palettes_buffer_);
     destroy_host_buffer(allocator_, voxels_buffer_);
     destroy_host_buffer(allocator_, table_buffer_);
