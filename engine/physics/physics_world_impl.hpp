@@ -25,6 +25,15 @@ struct BodyProxies {
     std::uint32_t shape_generation{};
 };
 
+struct ImpactSample {
+    ShapeRef shape_a{};
+    ShapeRef shape_b{};
+    Vec3 point{};
+    Vec3 normal{};
+    float closing_speed{};
+    float impulse{};
+};
+
 [[nodiscard]] inline BoxPose world_pose(const Transform& body,
                                         const BoxShape& shape) noexcept {
     BoxPose pose{};
@@ -46,6 +55,7 @@ struct PhysicsWorld::Impl {
     std::vector<BodyProxies> rigid_proxies;
     std::vector<BodyProxies> static_proxies;
     std::vector<Contact> contacts;
+    std::vector<ImpactSample> impacts;
     std::unordered_map<std::uint64_t, std::uint32_t> contact_index;
     std::vector<BodyDelta> deltas;
     IslandBuilder islands;

@@ -14,7 +14,6 @@ constexpr float voxel_size = voxel::VoxelGrid::voxel_size_meters;
 constexpr std::uint32_t floor_voxels = 128;
 constexpr float floor_half = 0.5F * floor_voxels * voxel_size;
 constexpr std::uint32_t crate_voxels = 3;
-constexpr float crate_half = 0.5F * crate_voxels * voxel_size;
 
 struct CrateSpawn {
     voxel::Vec3 position{};
@@ -140,30 +139,29 @@ class DemoApp final : public voxel::App {
     }
 
     static void spawn_crate(voxel::Scene& scene, const CrateSpawn& spawn) {
-        const voxel::VoxelGridHandle grid_handle = scene.create_voxel_grid(
-            voxel::GridDims{crate_voxels, crate_voxels, crate_voxels});
+        voxel::Transform transform{};
+        transform.basis = voxel::basis_from_quat(voxel::quat_from_axis_angle(
+            spawn.spin_axis, voxel::radians(spawn.tilt_degrees)));
+        transform.origin = spawn.position;
+        const voxel::VoxelBodyHandle voxel_body =
+            scene.create_voxel_body(voxel::VoxelBodyConfig{
+                voxel::GridDims{crate_voxels, crate_voxels, crate_voxels},
+                transform, voxel::VoxelBodyKind::Dynamic, -1});
+        const voxel::VoxelGridHandle grid_handle =
+            scene.voxel_body_grid(voxel_body);
         voxel::VoxelGrid& grid = scene.voxel_grid(grid_handle);
-        grid.set_material(crate_material, voxel::Material{spawn.color});
+        grid.set_material(
+            crate_material,
+            voxel::Material{spawn.color, 600.0F, 1.5e6F, 0.6F, 0.0F, 0.1F});
         grid.fill(voxel::VoxelBox{voxel::VoxelCoord{0, 0, 0},
                                   voxel::VoxelCoord{crate_voxels - 1,
                                                     crate_voxels - 1,
                                                     crate_voxels - 1}},
                   crate_material);
 
-        const voxel::RigidBodyHandle body_handle = scene.create_rigid_body();
-        voxel::RigidBody& body = scene.rigid_body(body_handle);
-        voxel::BoxShape shape{};
-        shape.half_extents = voxel::Vec3{crate_half, crate_half, crate_half};
-        shape.transform.origin =
-            voxel::Vec3{crate_half, crate_half, crate_half};
-        shape.material.density = 600.0F;
-        shape.material.rolling_resistance = 0.1F;
-        body.add_box(shape);
-        body.set_rotation(voxel::quat_from_axis_angle(
-            spawn.spin_axis, voxel::radians(spawn.tilt_degrees)));
-        body.set_position(spawn.position);
+        voxel::RigidBody& body =
+            scene.rigid_body(scene.voxel_body_rigid_body(voxel_body));
         body.set_angular_velocity(spawn.spin_axis * 0.5F);
-        body.set_voxel_grid(grid_handle);
     }
 
     voxel::CameraHandle camera_{};

@@ -233,6 +233,7 @@ void prepare_contact(Contact& contact, const ContactBodies& bodies,
         point.normal_mass = effective_mass(a, b, r, n);
         point.relative_velocity = relative_velocity_along(a, b, r, n);
         point.total_normal_impulse = 0.0F;
+        point.peak_normal_impulse = 0.0F;
     }
 
     prepare_friction(contact, a, b, speculative_scale * context.linear_slop);
@@ -299,6 +300,8 @@ void solve_contact(Contact& contact, const ContactBodies& bodies,
         delta_impulse = new_impulse - point.normal_impulse;
         point.normal_impulse = new_impulse;
         point.total_normal_impulse += new_impulse;
+        point.peak_normal_impulse =
+            std::max(point.peak_normal_impulse, new_impulse);
         total_normal_impulse += new_impulse;
         total_twist_limit += point.lever_arm * new_impulse;
         apply(a, b, r, n * delta_impulse);
@@ -337,6 +340,8 @@ void apply_restitution(Contact& contact, const ContactBodies& bodies,
         impulse = new_impulse - point.normal_impulse;
         point.normal_impulse = new_impulse;
         point.total_normal_impulse += new_impulse;
+        point.peak_normal_impulse =
+            std::max(point.peak_normal_impulse, new_impulse);
         apply(a, b, r, n * impulse);
     }
     store(bodies.a, a);

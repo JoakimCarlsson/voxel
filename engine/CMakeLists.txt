@@ -248,6 +248,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_scene.cpp
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp
+        tests/test_voxel_destruction.cpp
         tests/test_physics_math.cpp
         tests/test_mass_properties.cpp
         tests/test_broad_phase.cpp

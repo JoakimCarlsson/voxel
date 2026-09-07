@@ -559,6 +559,22 @@ void PhysicsWorld::step() {
         impl.solve_contacts(context, false);
     }
     impl.apply_restitution(context);
+    impl.impacts.clear();
+    for (const Contact& contact : impl.contacts) {
+        if (!contact.touching) {
+            continue;
+        }
+        for (std::uint32_t i = 0; i < contact.manifold.point_count; ++i) {
+            const ManifoldPoint& point = contact.manifold.points[i];
+            if (point.peak_normal_impulse > 0.0F) {
+                impl.impacts.push_back(
+                    ImpactSample{contact.shape_a, contact.shape_b, point.point,
+                                 contact.manifold.normal,
+                                 std::max(-point.relative_velocity, 0.0F),
+                                 point.peak_normal_impulse});
+            }
+        }
+    }
     impl.update_sleep(time, stats);
 
     for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {

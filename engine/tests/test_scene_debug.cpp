@@ -29,6 +29,7 @@ void test_crates_are_voxel_bodies() {
     VOXEL_CHECK(scene.rigid_bodies().size() == 4);
     VOXEL_CHECK(scene.voxel_grids().size() == 4);
 
+    scene.step_physics();
     for (const RigidBodyHandle handle : column) {
         const RigidBody& body = scene.rigid_body(handle);
         VOXEL_CHECK(body.voxel_grid().valid());
@@ -43,7 +44,6 @@ void test_crates_are_voxel_bodies() {
             approx(body.box(0).half_extents, Vec3{0.15F, 0.15F, 0.15F}, 1e-4F));
     }
 
-    scene.step_physics();
     for (const RigidBodyHandle handle : column) {
         const RigidBody& body = scene.rigid_body(handle);
         const VoxelGrid& grid = scene.voxel_grid(body.voxel_grid());
@@ -57,6 +57,8 @@ void test_crate_size_follows_half_extent() {
     spawn.half_extent = 0.5F;
     spawn.count = 1;
     const std::vector<RigidBodyHandle> made = spawn_debug_crates(scene, spawn);
+    scene.physics().set_gravity({});
+    scene.step_physics();
     const VoxelGrid& grid =
         scene.voxel_grid(scene.rigid_body(made[0]).voxel_grid());
     VOXEL_CHECK(grid.dims().x == 10);
@@ -104,6 +106,22 @@ void test_many_crates_do_not_throw() {
     VOXEL_CHECK(scene.physics().stats().awake_bodies == 90);
 }
 
+void test_default_crate_breaks_from_four_meters() {
+    Scene scene;
+    add_floor(scene);
+    CrateSpawn spawn{};
+    spawn.center = Vec3{0.0F, 4.0F, 0.0F};
+    const std::vector<RigidBodyHandle> made = spawn_debug_crates(scene, spawn);
+    bool broke{};
+    for (int i = 0; i < 180 && !broke; ++i) {
+        scene.step_physics();
+        broke = scene.destruction_stats().failed_voxels > 0;
+    }
+    VOXEL_CHECK(broke);
+    VOXEL_CHECK(scene.voxel_bodies().size() > 1);
+    VOXEL_CHECK(!made.empty());
+}
+
 void test_pyramid_settles() {
     Scene scene;
     add_floor(scene);
@@ -116,7 +134,7 @@ void test_pyramid_settles() {
 
     int steps = 0;
     while (steps < 600) {
-        scene.physics().step();
+        scene.step_physics();
         ++steps;
         if (steps > 5 && scene.physics().stats().awake_bodies == 0) {
             break;
@@ -141,6 +159,7 @@ void test_scene_debug() {
     test_crate_size_follows_half_extent();
     test_pyramid_and_clear();
     test_many_crates_do_not_throw();
+    test_default_crate_breaks_from_four_meters();
     test_pyramid_settles();
 }
 

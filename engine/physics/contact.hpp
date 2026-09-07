@@ -19,6 +19,7 @@ struct ManifoldPoint {
     float base_separation{};
     float normal_impulse{};
     float total_normal_impulse{};
+    float peak_normal_impulse{};
     float normal_mass{};
     float relative_velocity{};
     float lever_arm{};

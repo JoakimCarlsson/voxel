@@ -1,0 +1,32 @@
+#pragma once
+
+#include <cstdint>
+#include <voxel/handle.hpp>
+#include <voxel/math.hpp>
+#include <voxel/voxel_grid.hpp>
+
+namespace voxel {
+
+enum class VoxelBodyKind : std::uint8_t { Static, Dynamic };
+
+struct VoxelBodyConfig {
+    GridDims dims{};
+    Transform transform{};
+    VoxelBodyKind kind{VoxelBodyKind::Static};
+    std::int32_t anchor_below{-1};
+};
+
+struct DestructionSettings {
+    bool enabled{true};
+    float minimum_impact_speed{2.0F};
+    float stress_falloff_radius{0.15F};
+    float maximum_damage_radius{0.4F};
+};
+
+struct DestructionStats {
+    std::uint32_t impacts{};
+    std::uint32_t failed_voxels{};
+    std::uint32_t bodies_created{};
+};
+
+} // namespace voxel

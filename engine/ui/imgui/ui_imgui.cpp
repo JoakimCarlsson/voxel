@@ -325,6 +325,18 @@ void UiImgui::draw_physics(Scene& scene) {
             world.set_settings(settings);
         }
 
+        ImGui::SeparatorText("Destruction");
+        DestructionSettings& destruction = scene.destruction_settings();
+        ImGui::Checkbox("enabled##destruction", &destruction.enabled);
+        ImGui::SliderFloat("impact speed", &destruction.minimum_impact_speed,
+                           0.0F, 20.0F, "%.1f m/s");
+        ImGui::SliderFloat("damage radius", &destruction.maximum_damage_radius,
+                           0.05F, 1.0F, "%.2f m");
+        const DestructionStats& destruction_stats = scene.destruction_stats();
+        ImGui::Text("impacts      %u", destruction_stats.impacts);
+        ImGui::Text("failed voxels %u", destruction_stats.failed_voxels);
+        ImGui::Text("bodies made  %u", destruction_stats.bodies_created);
+
         ImGui::SeparatorText("Spawn");
         ImGui::SliderFloat("size", &spawn_half_extent_, 0.05F, 1.0F, "%.2f m");
         ImGui::SliderFloat("height", &spawn_height_, 1.0F, 30.0F, "%.1f m");
