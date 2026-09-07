@@ -14,6 +14,9 @@ VoxelGrid::VoxelGrid(GridDims dims, Vec3 origin)
     }
     voxels_.assign(static_cast<std::size_t>(dims.x) * dims.y * dims.z,
                    MaterialId{0});
+    for (std::size_t id = 0; id < palette_size; ++id) {
+        palette_[id] = default_material(static_cast<MaterialId>(id));
+    }
 }
 
 void VoxelGrid::set_origin(Vec3 origin) noexcept {

@@ -16,15 +16,18 @@ Everything here is internal. Games see only the
 | # | Pass | Kind | Reads | Writes |
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |
-| 2 | Primary | Fragment, own rendering scope | Set 0 | G-buffer position and albedo, depth |
-| 3 | Lighting | Compute, 8x8 groups | G-buffer, set 0 | Noisy irradiance and occlusion |
-| 4 | Temporal | Compute | Noisy, previous history, G-buffer | Current history irradiance and metadata |
-| 5 | À-trous, three times | Compute | History, then filter images | Filtered irradiance |
-| 6 | Composite | Fragment, swapchain pass | Filtered irradiance, G-buffer, set 0 | Swapchain colour |
+| 2 | Primary | Fragment, own rendering scope | Set 0 | G-buffer position, albedo, surface and material, depth |
+| 3 | Lighting | Compute, 8x8 groups | G-buffer, set 0 | Noisy irradiance, occlusion and specular |
+| 4 | Temporal | Compute | Noisy, previous history, G-buffer | Current history irradiance, specular and metadata |
+| 5 | À-trous, three times | Compute | History, then filter images | Filtered irradiance and specular |
+| 6 | Composite | Fragment, swapchain pass | Filtered irradiance and specular, G-buffer, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 
 The à-trous iterations use step sizes 1, 2 and 4 and ping-pong
-`history -> filter A -> filter B -> filter A`.
+`history -> filter A -> filter B -> filter A`. The diffuse and specular
+chains run the same shader over separate images, so each iteration dispatches
+twice and the denoiser costs roughly double what a diffuse-only pipeline would.
+That is the price of roughness and metallic meaning anything.
 
 ## Debug line pass
 
@@ -50,11 +53,15 @@ throws with the format name.
 | Image | Format | Contents |
 | --- | --- | --- |
 | `gbuffer_position` | `R32G32B32A32_SFLOAT` | World hit position, view distance in `w`, 0 means miss |
-| `gbuffer_albedo` | `R16G16B16A16_SFLOAT` | Linear albedo, surface id `grid * 8 + face` in `a` |
-| `irradiance_noisy` | `R16G16B16A16_SFLOAT` | Direct irradiance, ambient occlusion in `a` |
+| `gbuffer_albedo` | `R16G16B16A16_SFLOAT` | Linear albedo, emissive in `a` |
+| `gbuffer_material` | `R8G8_UNORM` | Roughness in `r`, metallic in `g` |
+| `irradiance_noisy` | `R16G16B16A16_SFLOAT` | Direct diffuse irradiance, ambient occlusion in `a` |
+| `specular_noisy` | `R16G16B16A16_SFLOAT` | Direct specular, demodulated by the specular tint |
 | `history_irradiance[2]` | `R16G16B16A16_SFLOAT` | Accumulated irradiance, ping-pong by frame parity |
+| `history_specular[2]` | `R16G16B16A16_SFLOAT` | Accumulated specular, ping-pong by frame parity |
 | `history_meta[2]` | `R32G32_UINT` | View distance bits, face id and sample count |
-| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT` | À-trous ping-pong |
+| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT` | À-trous ping-pong for diffuse |
+| `specular_filter_a`, `specular_filter_b` | `R16G16B16A16_SFLOAT` | À-trous ping-pong for specular |
 
 Non-attachment images stay in the general layout and are read with
 `imageLoad`, so the renderer uses no samplers. The G-buffer flips between
@@ -70,7 +77,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets and the three basis columns |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
-| 4 | Storage buffer | Palettes, 256 `vec4` entries per grid |
+| 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, _, _)` |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in
@@ -93,9 +100,9 @@ each grid bounded by the closest hit so far. The ray is rotated into each
 grid's space with the transposed basis from its record before the DDA, so a
 grid attached to a rotating rigid body renders without any change to the
 traversal; the basis is orthonormal, so `t` needs no rescaling. On a hit the
-pass writes the world position, the view distance, the palette colour and the
-surface id `grid * 8 + face`, and sets `gl_FragDepth` from the
-view-projection. The face id stays in grid space; the lighting pass rotates
+pass writes the world position, the view distance, the palette colour and
+emissive, the roughness and metallic pair, and the surface id
+`grid * 8 + face`, and sets `gl_FragDepth` from the view-projection. The face id stays in grid space; the lighting pass rotates
 `face_normal(face)` by the hit grid's basis to get the world normal. On a miss it writes zeroes and depth
 zero, so the G-buffer is always fully defined.
 
@@ -146,7 +153,13 @@ This keeps edges between faces sharp while smoothing the stochastic noise.
 ## Composite
 
 Misses take the sky or the flat background colour depending on
-`BackgroundMode`. Hits compute `albedo * (irradiance + ambient * occlusion)`.
+`BackgroundMode`. Hits compute
+`diffuse * (irradiance + ambient) + tint * (specular + ambient) + albedo * emissive`,
+where `ambient` is `frame.ambient * occlusion`, `tint` is
+`mix(0.04, albedo, metallic)` and `diffuse` is `albedo * (1 - metallic)`.
+The ambient term is reflected by the specular tint as well as the diffuse
+colour, which is what stops metals from reading as black without an
+environment probe.
 The result is multiplied by exposure and tonemapped with the ACES fit or left
 linear, then written to the sRGB swapchain, which applies the transfer
 function.
@@ -166,7 +179,7 @@ Editing any `.glsl` include rebuilds every shader.
 | --- | --- |
 | `fullscreen.vert` | Three-vertex triangle, outputs clip-space xy |
 | `primary.frag` | Camera rays into the G-buffer |
-| `lighting.comp` | Shadow rays, light falloff, ambient occlusion |
+| `lighting.comp` | Shadow rays, light falloff, GGX specular, ambient occlusion |
 | `temporal.comp` | Reprojection and accumulation |
 | `atrous.comp` | Edge-aware spatial filter, step in a push constant |
 | `composite.frag` | Sky, albedo, exposure, tonemap |

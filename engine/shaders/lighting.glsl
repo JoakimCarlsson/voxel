@@ -16,4 +16,19 @@ float luminance(vec3 color) {
     return dot(color, vec3(0.2126, 0.7152, 0.0722));
 }
 
+float d_ggx(float n_dot_h, float roughness) {
+    const float a = roughness * roughness;
+    const float a2 = a * a;
+    const float d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    return a2 / max(3.14159265 * d * d, 1e-6);
+}
+
+float g_smith(float n_dot_v, float n_dot_l, float roughness) {
+    const float r = roughness + 1.0;
+    const float k = r * r * 0.125;
+    const float gv = n_dot_v / (n_dot_v * (1.0 - k) + k);
+    const float gl = n_dot_l / (n_dot_l * (1.0 - k) + k);
+    return gv * gl;
+}
+
 #endif

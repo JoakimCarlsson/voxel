@@ -132,6 +132,28 @@ static_assert(offsetof(GridRecord, basis_x) == 32);
 static_assert(offsetof(GridRecord, basis_y) == 48);
 static_assert(offsetof(GridRecord, basis_z) == 64);
 
+struct alignas(16) GpuPaletteEntry {
+    Color color{};
+    float emissive{};
+    float roughness{1.0F};
+    float metallic{};
+    float pad0{};
+    float pad1{};
+};
+
+static_assert(sizeof(GpuPaletteEntry) == 32);
+static_assert(offsetof(GpuPaletteEntry, emissive) == 12);
+static_assert(offsetof(GpuPaletteEntry, roughness) == 16);
+static_assert(offsetof(GpuPaletteEntry, metallic) == 20);
+
+inline constexpr std::uint32_t palette_entry_vec4s =
+    sizeof(GpuPaletteEntry) / sizeof(std::array<float, 4>);
+
+static_assert(palette_entry_vec4s == 2);
+
+[[nodiscard]] GpuPaletteEntry
+make_gpu_palette_entry(const Material& material) noexcept;
+
 struct FrameHistory {
     Mat4 view_projection{identity()};
     Vec3 camera_position{};

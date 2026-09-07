@@ -14,10 +14,11 @@ namespace {
 
 constexpr std::uint32_t local_size = 8;
 constexpr std::uint32_t cluster_images = 1;
-constexpr std::uint32_t lighting_images = 3;
-constexpr std::uint32_t temporal_images = 7;
+constexpr std::uint32_t lighting_images = 5;
+constexpr std::uint32_t temporal_images = 10;
 constexpr std::uint32_t atrous_images = 4;
-constexpr std::uint32_t atrous_set_count = 4;
+constexpr std::uint32_t atrous_set_count = 8;
+constexpr std::uint32_t specular_set_offset = 4;
 constexpr std::array<std::int32_t, 3> atrous_steps{1, 2, 4};
 
 void set_viewport(vk::CommandBuffer command_buffer, vk::Extent2D extent) {
@@ -38,7 +39,8 @@ PrimaryPassVulkan::PrimaryPassVulkan(vk::Device device,
             vk::PipelineLayoutCreateInfo{{}, 1, &frame_layout});
         const std::array color_formats{RenderTargetsVulkan::position_format,
                                        RenderTargetsVulkan::albedo_format,
-                                       RenderTargetsVulkan::surface_format};
+                                       RenderTargetsVulkan::surface_format,
+                                       RenderTargetsVulkan::material_format};
         pipeline_ = create_grid_pipeline(
             device_, GridPipelineDesc{layout_, shaders::grid_box_vert,
                                       shaders::primary_frag, color_formats,
@@ -69,8 +71,8 @@ void PrimaryPassVulkan::record(const OffscreenContext& context,
                                vk::DescriptorSet frame_set,
                                std::uint32_t grid_count) {
     const vk::CommandBuffer command_buffer = context.command_buffer;
-    for (const TargetImage* image :
-         {&targets.position(), &targets.albedo(), &targets.surface()}) {
+    for (const TargetImage* image : {&targets.position(), &targets.albedo(),
+                                     &targets.surface(), &targets.material()}) {
         image_barrier(
             command_buffer,
             ImageBarrier{vk::Image{image->image}, vk::ImageLayout::eGeneral,
@@ -109,6 +111,14 @@ void PrimaryPassVulkan::record(const OffscreenContext& context,
                                     vk::AttachmentLoadOp::eClear,
                                     vk::AttachmentStoreOp::eStore,
                                     zero},
+        vk::RenderingAttachmentInfo{targets.material().view,
+                                    vk::ImageLayout::eColorAttachmentOptimal,
+                                    vk::ResolveModeFlagBits::eNone,
+                                    {},
+                                    vk::ImageLayout::eUndefined,
+                                    vk::AttachmentLoadOp::eClear,
+                                    vk::AttachmentStoreOp::eStore,
+                                    zero},
     };
     constexpr vk::ClearValue depth_clear{vk::ClearDepthStencilValue{0.0F, 0}};
     const vk::RenderingAttachmentInfo depth_attachment{
@@ -137,8 +147,8 @@ void PrimaryPassVulkan::record(const OffscreenContext& context,
     }
     command_buffer.endRendering();
 
-    for (const TargetImage* image :
-         {&targets.position(), &targets.albedo(), &targets.surface()}) {
+    for (const TargetImage* image : {&targets.position(), &targets.albedo(),
+                                     &targets.surface(), &targets.material()}) {
         image_barrier(
             command_buffer,
             ImageBarrier{vk::Image{image->image},
@@ -233,8 +243,8 @@ CompositePassVulkan::CompositePassVulkan(vk::Device device,
     : device_{device} {
     try {
         image_layout_ = create_storage_image_layout(
-            device_, 3, vk::ShaderStageFlagBits::eFragment);
-        pool_ = create_storage_image_pool(device_, 1, 3);
+            device_, 5, vk::ShaderStageFlagBits::eFragment);
+        pool_ = create_storage_image_pool(device_, 1, 5);
         set_ = device_
                    .allocateDescriptorSets(
                        vk::DescriptorSetAllocateInfo{pool_, 1, &image_layout_})
@@ -329,27 +339,43 @@ void VoxelRendererVulkan::bind_targets() {
     const vk::ImageView position = targets_.position().view;
     const vk::ImageView albedo = targets_.albedo().view;
     const vk::ImageView surface = targets_.surface().view;
+    const vk::ImageView material = targets_.material().view;
     const vk::ImageView noisy = targets_.irradiance_noisy().view;
+    const vk::ImageView specular_noisy = targets_.specular_noisy().view;
     const vk::ImageView filter_a = targets_.filter_a().view;
     const vk::ImageView filter_b = targets_.filter_b().view;
+    const vk::ImageView specular_a = targets_.specular_filter_a().view;
+    const vk::ImageView specular_b = targets_.specular_filter_b().view;
 
     light_cluster_.bind_images(0, std::array{position});
-    lighting_.bind_images(0, std::array{position, surface, noisy});
+    lighting_.bind_images(
+        0, std::array{position, surface, material, noisy, specular_noisy});
     for (std::uint32_t parity = 0; parity < 2; ++parity) {
         const std::uint32_t previous = parity ^ 1U;
         temporal_.bind_images(
-            parity, std::array{position, surface, noisy,
-                               targets_.history_irradiance(previous).view,
-                               targets_.history_meta(previous).view,
-                               targets_.history_irradiance(parity).view,
-                               targets_.history_meta(parity).view});
+            parity,
+            std::array{position, surface, noisy,
+                       targets_.history_irradiance(previous).view,
+                       targets_.history_meta(previous).view,
+                       targets_.history_irradiance(parity).view,
+                       targets_.history_meta(parity).view, specular_noisy,
+                       targets_.history_specular(previous).view,
+                       targets_.history_specular(parity).view});
         atrous_.bind_images(parity,
                             std::array{targets_.history_irradiance(parity).view,
                                        filter_a, position, surface});
+        atrous_.bind_images(specular_set_offset + parity,
+                            std::array{targets_.history_specular(parity).view,
+                                       specular_a, position, surface});
     }
     atrous_.bind_images(2, std::array{filter_a, filter_b, position, surface});
     atrous_.bind_images(3, std::array{filter_b, filter_a, position, surface});
-    composite_.bind_images(std::array{position, albedo, filter_a});
+    atrous_.bind_images(specular_set_offset + 2,
+                        std::array{specular_a, specular_b, position, surface});
+    atrous_.bind_images(specular_set_offset + 3,
+                        std::array{specular_b, specular_a, position, surface});
+    composite_.bind_images(
+        std::array{position, albedo, material, filter_a, specular_a});
     bound_generation_ = targets_.generation();
 }
 
@@ -422,6 +448,7 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         lighting_.dispatch(command_buffer, context.extent, frame_set, 0,
                            nullptr);
         barrier_compute_to_compute(command_buffer, targets_.irradiance_noisy());
+        barrier_compute_to_compute(command_buffer, targets_.specular_noisy());
     }
 
     {
@@ -432,6 +459,8 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         barrier_compute_to_compute(command_buffer,
                                    targets_.history_irradiance(parity_));
         barrier_compute_to_compute(command_buffer,
+                                   targets_.history_specular(parity_));
+        barrier_compute_to_compute(command_buffer,
                                    targets_.history_meta(parity_));
     }
 
@@ -441,12 +470,20 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         const std::array<std::uint32_t, 3> atrous_sets{parity_, 2U, 3U};
         const std::array<const TargetImage*, 3> atrous_outputs{
             &targets_.filter_a(), &targets_.filter_b(), &targets_.filter_a()};
+        const std::array<const TargetImage*, 3> specular_outputs{
+            &targets_.specular_filter_a(), &targets_.specular_filter_b(),
+            &targets_.specular_filter_a()};
         for (std::size_t iteration = 0; iteration < atrous_steps.size();
              ++iteration) {
             atrous_.dispatch(command_buffer, context.extent, frame_set,
                              atrous_sets[iteration], &atrous_steps[iteration]);
             barrier_compute_to_compute(command_buffer,
                                        *atrous_outputs[iteration]);
+            atrous_.dispatch(command_buffer, context.extent, frame_set,
+                             specular_set_offset + atrous_sets[iteration],
+                             &atrous_steps[iteration]);
+            barrier_compute_to_compute(command_buffer,
+                                       *specular_outputs[iteration]);
         }
     }
 

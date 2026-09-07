@@ -342,10 +342,26 @@ void UiImgui::draw_physics(Scene& scene) {
         ImGui::SliderFloat("size", &spawn_half_extent_, 0.05F, 1.0F, "%.2f m");
         ImGui::SliderFloat("height", &spawn_height_, 1.0F, 30.0F, "%.1f m");
         ImGui::SliderInt("count", &spawn_count_, 1, 400);
+        const auto band_count = static_cast<int>(material_bands.size());
+        spawn_band_ = std::clamp(spawn_band_, 0, band_count - 1);
+        const MaterialType spawn_type =
+            material_bands[static_cast<std::size_t>(spawn_band_)].type;
+        if (ImGui::BeginCombo("material", material_type_name(spawn_type))) {
+            for (int band = 0; band < band_count; ++band) {
+                const MaterialType type =
+                    material_bands[static_cast<std::size_t>(band)].type;
+                if (ImGui::Selectable(material_type_name(type),
+                                      band == spawn_band_)) {
+                    spawn_band_ = band;
+                }
+            }
+            ImGui::EndCombo();
+        }
 
         CrateSpawn spawn{};
         spawn.center = Vec3{spawn_origin_, spawn_height_, spawn_origin_};
         spawn.half_extent = spawn_half_extent_;
+        spawn.material = material_band_first(spawn_type);
         if (ImGui::Button("crate")) {
             spawn.count = 1;
             static_cast<void>(spawn_debug_crates(scene, spawn));

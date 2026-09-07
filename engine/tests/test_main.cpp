@@ -5,6 +5,7 @@
 namespace voxel::test {
 void test_math();
 void test_projection();
+void test_material();
 void test_voxel_grid();
 void test_voxel_destruction();
 void test_camera();
@@ -26,6 +27,7 @@ void test_physics_world();
 int main() {
     voxel::test::test_math();
     voxel::test::test_projection();
+    voxel::test::test_material();
     voxel::test::test_voxel_grid();
     voxel::test::test_voxel_destruction();
     voxel::test::test_camera();

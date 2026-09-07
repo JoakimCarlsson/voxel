@@ -8,6 +8,7 @@ layout(location = 0) flat in uint grid_index;
 layout(location = 0) out vec4 out_position;
 layout(location = 1) out vec4 out_albedo;
 layout(location = 2) out uint out_surface;
+layout(location = 3) out vec2 out_material;
 
 void main() {
     const vec2 ndc =
@@ -29,7 +30,8 @@ void main() {
     const vec4 clip = frame.view_projection * vec4(position, 1.0);
     gl_FragDepth = clamp(clip.z / clip.w, 0.0, 1.0);
     out_position = vec4(position, hit.t);
-    const vec4 color = palettes[grids[grid_index].palette_offset + hit.material];
-    out_albedo = vec4(color.rgb, 1.0);
+    const uint palette_offset = grids[grid_index].palette_offset;
+    out_albedo = palette_color(palette_offset, hit.material);
+    out_material = palette_surface(palette_offset, hit.material).rg;
     out_surface = encode_surface(grid_index, hit.face);
 }

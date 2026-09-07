@@ -7,6 +7,11 @@ namespace voxel::test {
 
 namespace {
 
+constexpr MaterialId glass_id = material_band_first(MaterialType::Glass);
+constexpr MaterialId metal_id = material_band_first(MaterialType::HardMetal);
+constexpr MaterialId unbreakable_id =
+    material_band_first(MaterialType::Unbreakable);
+
 [[nodiscard]] std::size_t solid_voxels(const Scene& scene) {
     std::size_t result{};
     for (const VoxelBodyHandle body : scene.voxel_bodies()) {
@@ -23,8 +28,7 @@ void test_body_ownership_and_colliders() {
     const VoxelBodyHandle handle = scene.create_voxel_body(
         VoxelBodyConfig{GridDims{2, 1, 1}, {}, VoxelBodyKind::Dynamic, -1});
     VoxelGrid& grid = scene.voxel_grid(scene.voxel_body_grid(handle));
-    grid.set_material(1, Material{Color{1.0F, 0.5F, 0.2F}, 2500.0F});
-    grid.fill({{0, 0, 0}, {1, 0, 0}}, 1);
+    grid.fill({{0, 0, 0}, {1, 0, 0}}, glass_id);
     scene.physics().set_gravity({});
     scene.step_physics();
 
@@ -40,6 +44,26 @@ void test_body_ownership_and_colliders() {
     VOXEL_CHECK(!scene.has_voxel_body(handle));
     VOXEL_CHECK(!scene.has_voxel_grid(owned_grid));
     VOXEL_CHECK(!scene.has_rigid_body(rigid));
+}
+
+void test_unphysical_voxels_have_no_collider() {
+    constexpr MaterialId unphysical_id =
+        material_band_first(MaterialType::Unphysical);
+    Scene scene;
+    const VoxelBodyHandle handle = scene.create_voxel_body(
+        VoxelBodyConfig{GridDims{2, 1, 1}, {}, VoxelBodyKind::Dynamic, -1});
+    VoxelGrid& grid = scene.voxel_grid(scene.voxel_body_grid(handle));
+    grid.fill({{0, 0, 0}, {1, 0, 0}}, unphysical_id);
+    scene.physics().set_gravity({});
+    scene.step_physics();
+
+    const RigidBodyHandle rigid = scene.voxel_body_rigid_body(handle);
+    VOXEL_CHECK(scene.rigid_body(rigid).shape_count() == 0);
+    VOXEL_CHECK(grid.at({0, 0, 0}) == unphysical_id);
+
+    grid.set({0, 0, 0}, glass_id);
+    scene.step_physics();
+    VOXEL_CHECK(scene.rigid_body(rigid).shape_count() == 1);
 }
 
 void test_impact_conserves_voxels(bool reuse_handles) {
@@ -58,19 +82,25 @@ void test_impact_conserves_voxels(bool reuse_handles) {
     const VoxelBodyHandle target = scene.create_voxel_body(
         VoxelBodyConfig{GridDims{3, 1, 1}, {}, VoxelBodyKind::Static, 0});
     VoxelGrid& target_grid = scene.voxel_grid(scene.voxel_body_grid(target));
-    target_grid.set_material(1,
-                             Material{Color{0.5F, 0.3F, 0.1F}, 500.0F, 1.0F});
-    target_grid.set_material(2, Material{Color{0.4F, 0.2F, 0.1F}, 500.0F});
-    target_grid.fill({{0, 0, 0}, {2, 0, 0}}, 2);
-    target_grid.set({1, 0, 0}, 1);
+    Material weak = default_material(glass_id);
+    weak.density = 500.0F;
+    weak.strength = 1.0F;
+    target_grid.set_material(glass_id, weak);
+    Material strong = default_material(unbreakable_id);
+    strong.density = 500.0F;
+    target_grid.set_material(unbreakable_id, strong);
+    target_grid.fill({{0, 0, 0}, {2, 0, 0}}, unbreakable_id);
+    target_grid.set({1, 0, 0}, glass_id);
 
     Transform falling_transform{};
     falling_transform.origin = {0.1F, 0.8F, 0.0F};
     const VoxelBodyHandle falling = scene.create_voxel_body(VoxelBodyConfig{
         GridDims{1, 1, 1}, falling_transform, VoxelBodyKind::Dynamic, -1});
     VoxelGrid& falling_grid = scene.voxel_grid(scene.voxel_body_grid(falling));
-    falling_grid.set_material(1, Material{Color{0.4F, 0.4F, 0.4F}, 20000.0F});
-    falling_grid.set({0, 0, 0}, 1);
+    Material impactor = default_material(metal_id);
+    impactor.density = 20000.0F;
+    falling_grid.set_material(metal_id, impactor);
+    falling_grid.set({0, 0, 0}, metal_id);
 
     bool broke{};
     for (std::size_t i = 0; i < 180 && !broke; ++i) {
@@ -86,6 +116,7 @@ void test_impact_conserves_voxels(bool reuse_handles) {
 
 void test_voxel_destruction() {
     test_body_ownership_and_colliders();
+    test_unphysical_voxels_have_no_collider();
     test_impact_conserves_voxels(false);
     test_impact_conserves_voxels(true);
 }

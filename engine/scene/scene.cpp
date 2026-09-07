@@ -56,7 +56,7 @@ void build_voxel_colliders(Body& body, const VoxelGrid& grid) {
                 const VoxelCoord start{x, y, z};
                 const std::size_t start_index = cell_index(dims, start);
                 const MaterialId material = cells[start_index];
-                if (material == 0 || covered[start_index]) {
+                if (!material_is_solid(material) || covered[start_index]) {
                     continue;
                 }
                 std::uint32_t end_x = x;

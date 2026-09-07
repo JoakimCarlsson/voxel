@@ -10,7 +10,7 @@ namespace voxel {
 
 namespace {
 
-constexpr VkDeviceSize palette_entry_bytes = sizeof(std::array<float, 4>);
+constexpr VkDeviceSize palette_entry_bytes = sizeof(GpuPaletteEntry);
 constexpr std::uint32_t minimum_voxel_words = 1;
 constexpr std::uint32_t minimum_palette_entries = VoxelGrid::palette_size;
 constexpr std::uint32_t minimum_grids = 16;
@@ -225,9 +225,9 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
 
     std::vector<std::uint8_t> packed(
         static_cast<std::size_t>(std::max(table.voxel_words, 1U)) * 4, 0);
-    std::vector<std::array<float, 4>> palettes(
+    std::vector<GpuPaletteEntry> palettes(
         std::max<std::size_t>(table.palette_entries, minimum_palette_entries),
-        std::array<float, 4>{});
+        GpuPaletteEntry{});
     for (std::size_t index = 0; index < frame.grids.size(); ++index) {
         const VoxelGrid& grid = *frame.grids[index].grid;
         const GridRecord& record = table.records[index];
@@ -237,9 +237,8 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
                     materials.data(), materials.size());
         const std::span<const Material> palette = grid.palette();
         for (std::size_t entry = 0; entry < palette.size(); ++entry) {
-            const Color color = palette[entry].color;
-            palettes[record.palette_offset + entry] = {color.r, color.g,
-                                                       color.b, 1.0F};
+            palettes[record.palette_offset + entry] =
+                make_gpu_palette_entry(palette[entry]);
         }
     }
     write_host_buffer(allocator_, voxels_buffer_, packed.data(), packed.size());

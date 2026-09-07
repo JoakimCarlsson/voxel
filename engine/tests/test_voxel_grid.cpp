@@ -12,6 +12,18 @@ void test_voxel_grid() {
     VOXEL_CHECK(grid.materials().size() == 24);
     VOXEL_CHECK(grid.palette().size() == VoxelGrid::palette_size);
     VOXEL_CHECK(grid.version() == 1);
+    bool palette_matches_bands = true;
+    for (std::size_t id = 0; id < VoxelGrid::palette_size; ++id) {
+        const Material expected = default_material(static_cast<MaterialId>(id));
+        const Material& actual = grid.palette()[id];
+        palette_matches_bands = palette_matches_bands &&
+                                approx(actual.density, expected.density) &&
+                                approx(actual.friction, expected.friction) &&
+                                approx(actual.roughness, expected.roughness) &&
+                                approx(actual.metallic, expected.metallic) &&
+                                actual.strength == expected.strength;
+    }
+    VOXEL_CHECK(palette_matches_bands);
     VOXEL_CHECK(grid.contains(VoxelCoord{3, 2, 1}));
     VOXEL_CHECK(!grid.contains(VoxelCoord{4, 0, 0}));
     VOXEL_CHECK(!grid.contains(VoxelCoord{0, 3, 0}));

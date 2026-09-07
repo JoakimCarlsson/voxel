@@ -12,6 +12,9 @@ layout(set = 1, binding = 3, rgba16f) uniform readonly image2D history_irradianc
 layout(set = 1, binding = 4, rgba32ui) uniform readonly uimage2D history_meta_in;
 layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D history_irradiance_out;
 layout(set = 1, binding = 6, rgba32ui) uniform writeonly uimage2D history_meta_out;
+layout(set = 1, binding = 7, rgba16f) uniform readonly image2D specular_noisy;
+layout(set = 1, binding = 8, rgba16f) uniform readonly image2D history_specular_in;
+layout(set = 1, binding = 9, rgba16f) uniform writeonly image2D history_specular_out;
 
 bool tap_valid(ivec2 tap, uint surface, float expected_distance, out uint count) {
     count = 0u;
@@ -35,8 +38,10 @@ void main() {
     }
     const vec4 position = imageLoad(gbuffer_position, px);
     const vec4 noisy = imageLoad(irradiance_noisy, px);
+    const vec4 noisy_specular = imageLoad(specular_noisy, px);
     if (position.w <= 0.0) {
         imageStore(history_irradiance_out, px, noisy);
+        imageStore(history_specular_out, px, noisy_specular);
         imageStore(history_meta_out, px, uvec4(0u));
         return;
     }
@@ -44,6 +49,7 @@ void main() {
     const float expected_distance = length(position.xyz - frame.prev_camera_position);
 
     vec4 history = vec4(0.0);
+    vec4 history_specular = vec4(0.0);
     float weight_sum = 0.0;
     uint min_count = 0xFFFFu;
     const vec4 clip = frame.prev_view_projection * vec4(position.xyz, 1.0);
@@ -60,6 +66,8 @@ void main() {
             uint count;
             if (tap_valid(tap, surface, expected_distance, count)) {
                 history += imageLoad(history_irradiance_in, tap) * weights[i];
+                history_specular +=
+                    imageLoad(history_specular_in, tap) * weights[i];
                 weight_sum += weights[i];
                 min_count = min(min_count, count);
             }
@@ -67,13 +75,18 @@ void main() {
     }
 
     vec4 result = noisy;
+    vec4 result_specular = noisy_specular;
     uint count = 1u;
     if (weight_sum > 1e-4) {
         history /= weight_sum;
+        history_specular /= weight_sum;
         count = min(min_count + 1u, max(frame.history_limit, 1u));
-        result = mix(history, noisy, 1.0 / float(count));
+        const float blend = 1.0 / float(count);
+        result = mix(history, noisy, blend);
+        result_specular = mix(history_specular, noisy_specular, blend);
     }
     imageStore(history_irradiance_out, px, result);
+    imageStore(history_specular_out, px, result_specular);
     imageStore(history_meta_out, px,
                uvec4(floatBitsToUint(position.w), count, surface, 0u));
 }

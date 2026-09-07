@@ -9,8 +9,6 @@ namespace voxel {
 
 namespace {
 
-constexpr MaterialId crate_material = 1;
-
 [[nodiscard]] std::uint32_t voxels_across(float half_extent) noexcept {
     const float span = 2.0F * half_extent / VoxelGrid::voxel_size_meters;
     const auto count = static_cast<std::uint32_t>(std::lround(span));
@@ -28,13 +26,12 @@ create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 position) {
     const VoxelGridHandle grid_handle = scene.voxel_body_grid(voxel_body);
     VoxelGrid& grid = scene.voxel_grid(grid_handle);
     const RigidBodyHandle handle = scene.voxel_body_rigid_body(voxel_body);
-    grid.set_material(crate_material,
-                      Material{hue_color(handle.index), spawn.density,
-                               spawn.strength, 0.6F, 0.0F,
-                               spawn.rolling_resistance});
+    Material material = default_material(spawn.material);
+    material.color = hue_color(handle.index);
+    grid.set_material(spawn.material, material);
     grid.fill(VoxelBox{VoxelCoord{0, 0, 0},
                        VoxelCoord{voxels - 1, voxels - 1, voxels - 1}},
-              crate_material);
+              spawn.material);
     return handle;
 }
 

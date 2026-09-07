@@ -63,11 +63,18 @@ reusable and testable without a graphics API.
 
 ## Shading
 
-Lighting writes irradiance separately from albedo, with ambient occlusion in
-its alpha channel. The composite computes
-`albedo * (irradiance + ambient * occlusion)`, multiplies by exposure and
-tonemaps. Ambient comes from either the flat ambient colour or the sky
-gradient, depending on `AmbientSource`, scaled by ambient energy.
+Lighting writes diffuse irradiance and specular separately from albedo, with
+ambient occlusion in the irradiance alpha channel. Both are demodulated — the
+diffuse by albedo, the specular by its tint — so the denoiser filters them
+without smearing surface detail. The composite computes
+`diffuse * (irradiance + ambient) + tint * (specular + ambient) + albedo * emissive`,
+multiplies by exposure and tonemaps. Ambient comes from either the flat ambient
+colour or the sky gradient, depending on `AmbientSource`, scaled by ambient
+energy, and is attenuated by occlusion.
+
+Roughness and metallic come from the voxel's material band, described in
+[the material reference](api/voxel/material.md). Metals take their albedo as
+the specular tint and lose the diffuse term; dielectrics use a fixed 0.04.
 
 ## Code
 

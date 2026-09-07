@@ -119,10 +119,13 @@ change. Adding a public type means adding a page and linking it from
 
 ## Verification
 
-Build and run with `make run`. The demo scene shows a grey voxel floor, an
-orange block, and red, green and blue marker voxels on the +X, +Y and +Z sides
-under a gradient sky; a mirrored image means a handedness bug. The floor is
-12.8 m square. Six orange voxel crates drop onto it inside green collider
+Build and run with `make run`. The demo scene shows a grey voxel floor under a
+gradient sky with one static block per material band standing on it, left to
+right in band order, ending in an orange block with a nonzero `emissive` that
+reads visibly brighter than the rest. Glass and ice show a tight specular
+highlight where the sun's mirror direction lines up; the three metal bands read
+as sky-tinted metal rather than black. The floor is 12.8 m square. Voxel crates
+spawned from the physics panel drop inside green collider
 wireframes, tumble, settle without jitter and fall asleep, the wireframes
 turning grey as they do; the overlay's Physics section shows the awake count
 reach zero. The physics panel is open beneath the statistics overlay, with every

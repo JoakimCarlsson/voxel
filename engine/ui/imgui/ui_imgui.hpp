@@ -42,6 +42,7 @@ class UiImgui final {
     float spawn_height_{4.0F};
     float spawn_origin_{3.2F};
     int spawn_count_{10};
+    int spawn_band_{5};
 };
 
 } // namespace voxel

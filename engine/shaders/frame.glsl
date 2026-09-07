@@ -98,6 +98,7 @@ const uint flag_shadow = 1u;
 const uint flag_lights_scene = 2u;
 const uint flag_in_sky = 4u;
 const uint background_sky = 1u;
+const uint palette_entry_vec4s = 2u;
 const uint tonemapper_aces = 1u;
 
 vec3 face_normal(uint face) {
@@ -112,6 +113,14 @@ vec3 grid_to_world(GridRecord rec, vec3 v) {
 
 vec3 world_to_grid(GridRecord rec, vec3 v) {
     return vec3(dot(rec.basis_x, v), dot(rec.basis_y, v), dot(rec.basis_z, v));
+}
+
+vec4 palette_color(uint palette_offset, uint material) {
+    return palettes[(palette_offset + material) * palette_entry_vec4s];
+}
+
+vec4 palette_surface(uint palette_offset, uint material) {
+    return palettes[(palette_offset + material) * palette_entry_vec4s + 1u];
 }
 
 uint encode_surface(uint grid, uint face) {

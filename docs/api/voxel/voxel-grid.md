@@ -23,7 +23,9 @@ shadow and occlusion rays cross between them.
   `(v + 1) * 0.1`, mapped to the world by `transform()`. With the default
   identity basis that is `origin + v * 0.1` to `origin + (v + 1) * 0.1`.
 - Cells are stored x-fastest: `index = x + dims.x * (y + dims.y * z)`.
-- Material 0 is empty. Materials 1 to 255 index the palette.
+- Material 0 is empty. Materials 1 to 255 index the palette, and the id
+  also decides the material type through its band. See
+  [Material](material.md).
 
 ## Constants
 
@@ -37,8 +39,7 @@ shadow and occlusion rays cross between them.
 
 | Type | Fields |
 | --- | --- |
-| `MaterialId` | `std::uint8_t`. 0 is empty. |
-| `Material` | Linear `color`, `density` in kg/m³, `strength` in Pa, and contact `friction`, `restitution`, and `rolling_resistance`. |
+| `MaterialId`, `Material` | Defined in [Material](material.md). |
 | `GridDims` | `std::uint32_t x, y, z` |
 | `VoxelCoord` | `std::uint32_t x, y, z` |
 | `VoxelBox` | `VoxelCoord min, max`, both inclusive. |
@@ -50,9 +51,9 @@ explicit VoxelGrid(GridDims dims, Vec3 origin = {});
 ```
 
 Throws `std::invalid_argument` when any dimension is 0 or above `max_dim`. All
-cells start empty and every palette entry starts white with a density of 1000
-kg/m³ and infinite strength. Infinite strength preserves the non-destructible
-behavior of existing content.
+cells start empty and every palette entry starts at `default_material(id)`, so
+a grid has sensible physics for whichever band an author paints into before
+`set_material` is ever called. See [Material](material.md).
 
 ## Reading and writing
 
@@ -90,18 +91,26 @@ const voxel::VoxelGridHandle handle =
     scene.create_voxel_grid(voxel::GridDims{16, 8, 16});
 voxel::VoxelGrid& grid = scene.voxel_grid(handle);
 
-grid.set_material(1, voxel::Material{voxel::Color{0.55F, 0.55F, 0.58F}});
-grid.set_material(2, voxel::Material{voxel::Color{0.95F, 0.50F, 0.10F}});
+constexpr voxel::MaterialId floor =
+    voxel::material_band_first(voxel::MaterialType::Concrete);
+constexpr voxel::MaterialId crate =
+    voxel::material_band_first(voxel::MaterialType::Wood);
+
+voxel::Material painted = voxel::default_material(crate);
+painted.color = voxel::Color{0.95F, 0.50F, 0.10F};
+grid.set_material(crate, painted);
 
 grid.fill(voxel::VoxelBox{voxel::VoxelCoord{0, 0, 0},
                           voxel::VoxelCoord{15, 0, 15}},
-          1);
+          floor);
 grid.fill(voxel::VoxelBox{voxel::VoxelCoord{6, 1, 6},
                           voxel::VoxelCoord{8, 3, 8}},
-          2);
+          crate);
 ```
 
-That builds a 1.6 m square floor with a 0.3 m cube on it.
+That builds a 1.6 m concrete floor with a 0.3 m wooden cube on it. The floor
+keeps the concrete band's density and strength without a `set_material` call.
 
-See also: [Scene](../scene/scene.md), [Math](../core/math.md),
+See also: [Material](material.md), [Scene](../scene/scene.md),
+[Math](../core/math.md),
 [Voxel body](voxel-body.md), [Conventions](../../conventions.md).

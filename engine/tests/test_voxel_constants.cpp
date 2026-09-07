@@ -128,6 +128,18 @@ void test_voxel_constants() {
     VOXEL_CHECK(approx(spot_cone(std::cos(radians(30.0F)),
                                  SpotCone{spot.spot_scale, spot.spot_offset}),
                        0.0F));
+
+    VOXEL_CHECK(sizeof(GpuPaletteEntry) ==
+                palette_entry_vec4s * sizeof(std::array<float, 4>));
+    Material lamp = default_material(material_band_first(MaterialType::Glass));
+    lamp.emissive = 3.0F;
+    lamp.roughness = 0.0F;
+    lamp.metallic = 2.0F;
+    const GpuPaletteEntry entry = make_gpu_palette_entry(lamp);
+    VOXEL_CHECK(approx(entry.emissive, 3.0F));
+    VOXEL_CHECK(approx(entry.roughness, 0.02F));
+    VOXEL_CHECK(approx(entry.metallic, 1.0F));
+    VOXEL_CHECK(approx(entry.color.r, lamp.color.r));
 }
 
 } // namespace voxel::test
