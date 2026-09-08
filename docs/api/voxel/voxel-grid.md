@@ -66,8 +66,10 @@ a grid has sensible physics for whichever band an author paints into before
 | `MaterialId at(VoxelCoord) const` | Throws `std::out_of_range` outside the grid. |
 | `void set(VoxelCoord, MaterialId)` | Throws `std::out_of_range` outside the grid. |
 | `void fill(VoxelBox box, MaterialId)` | Inclusive on both corners. Throws `std::out_of_range` when a corner is outside, `std::invalid_argument` when `max` is below `min` on any axis. |
+| `void set_cells(std::span<const MaterialId>)` | Replaces every cell in one write. Throws `std::invalid_argument` unless the count matches the dimensions. |
 | `void set_material(MaterialId, Material) noexcept` | Palette entry. Index 0 is storable but never drawn. |
 | `const Material& material(MaterialId) const noexcept` | |
+| `void set_palette(std::span<const Material>)` | Replaces the whole palette in one write. Throws `std::invalid_argument` unless there are exactly `palette_size` entries. |
 
 ## Bulk access
 
@@ -79,10 +81,15 @@ a grid has sensible physics for whichever band an author paints into before
 | `std::uint64_t transform_version() const noexcept` | Starts at 1, increases when the transform changes. |
 
 `version()` is how the renderer knows a grid's cells or palette changed. It
-advances on `set`, `fill` and `set_material`, and triggers a re-upload of the
-voxel data. `transform_version()` advances on `set_origin` and
-`set_transform`, and only re-uploads the grid table, so a moving body is
-cheap. Compare either for inequality rather than counting.
+advances on `set`, `fill`, `set_cells`, `set_material` and `set_palette`, and
+triggers a re-upload of the voxel data. `transform_version()` advances on
+`set_origin` and `set_transform`, and only re-uploads the grid table, so a
+moving body is cheap. Compare either for inequality rather than counting.
+
+`set_cells` and `set_palette` each advance `version()` exactly once, which is
+why loading a model uses them instead of a `set` per cell. A 64-cubed model is
+262144 cells, and painting it one at a time would trigger a full repack of every
+grid in the scene 262144 times. [Vox model](vox-model.md) writes through them.
 
 ## Example
 
@@ -111,6 +118,7 @@ grid.fill(voxel::VoxelBox{voxel::VoxelCoord{6, 1, 6},
 That builds a 1.6 m concrete floor with a 0.3 m wooden cube on it. The floor
 keeps the concrete band's density and strength without a `set_material` call.
 
-See also: [Material](material.md), [Scene](../scene/scene.md),
+See also: [Material](material.md), [Vox model](vox-model.md),
+[Scene](../scene/scene.md),
 [Math](../core/math.md),
 [Voxel body](voxel-body.md), [Conventions](../../conventions.md).

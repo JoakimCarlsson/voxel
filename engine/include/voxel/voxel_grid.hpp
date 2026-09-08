@@ -52,8 +52,11 @@ class VoxelGrid final {
     void set(VoxelCoord coord, MaterialId material);
     void fill(VoxelBox box, MaterialId material);
 
+    void set_cells(std::span<const MaterialId> cells);
+
     void set_material(MaterialId id, Material material) noexcept;
     [[nodiscard]] const Material& material(MaterialId id) const noexcept;
+    void set_palette(std::span<const Material> palette);
 
     [[nodiscard]] std::span<const MaterialId> materials() const noexcept;
     [[nodiscard]] std::span<const Material> palette() const noexcept;

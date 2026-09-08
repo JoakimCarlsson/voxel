@@ -31,6 +31,39 @@ reusable and testable without a graphics API.
 - Face ids 0 to 5 are +X, -X, +Y, -Y, +Z, -Z. The G-buffer stores the face id
   so the denoiser can reject history across a face change.
 
+## Importing MagicaVoxel
+
+MagicaVoxel disagrees with the engine on four things, and
+[the vox model reader](api/voxel/vox-model.md) resolves each on import so
+nothing downstream has to.
+
+- **Handedness.** MagicaVoxel is right-handed Z-up; the world here is
+  right-handed Y-up. The change of basis is the rotation `(x, y, z)` to
+  `(x, z, -y)`, never the `(x, z, y)` axis swap: that swap has determinant -1
+  and silently mirrors every asymmetric model. Re-anchoring the rotated box into
+  the positive octant gives dimensions `(sx, sz, sy)`, and engine cell
+  `(x, y, z)` is `.vox` cell `(x, sy - 1 - z, y)`.
+- **Pivot.** A `.vox` node transform positions a model's centre, while a grid's
+  transform origin is its min corner. The reader converts between them, so a
+  model authored standing on the ground arrives standing on the ground.
+- **Mirrored instances.** A node transform may encode a reflection, which a
+  quaternion cannot represent and which would break a body's rotation. The
+  reader bakes the mirror into the voxel data instead, so every imported basis
+  is a rotation.
+- **Colour space.** Palette entries are sRGB. They are converted to linear RGB,
+  because colours in this API are linear and must never be pre-encoded.
+
+The palette index carries the material, exactly as in Teardown: index *i*
+becomes `MaterialId` *i* and its band decides density, strength, roughness and
+metallic. An imported model therefore has real physics without an author
+touching anything but colour. A `MATL` chunk is honoured only when it declares a
+non-default type, because MagicaVoxel writes all 256 of them at defaults and
+obeying that would overwrite every band's shading.
+
+There is no voxel scale. `voxel_size_meters` is fixed and the renderer inverts a
+grid's basis by transposing it, so an imported or prefab transform must stay a
+rotation and a translation. Teardown's per-shape `scale` has no equivalent here.
+
 ## Physics
 
 - Mass is in kilograms, density in kg/m³, force in newtons, impulse in

@@ -289,15 +289,17 @@ create_piece(auto& impl, GridDims source_dims,
     const VoxelGridHandle grid = impl.grids.emplace(dims);
     VoxelGrid& target = impl.grids.at(grid);
     target.set_transform(transform);
-    for (std::size_t id = 0; id < VoxelGrid::palette_size; ++id) {
-        target.set_material(static_cast<MaterialId>(id), palette[id]);
-    }
+    target.set_palette(palette);
+    std::vector<MaterialId> cells(
+        static_cast<std::size_t>(dims.x) * dims.y * dims.z, MaterialId{0});
     for (const std::size_t index : component.cells) {
         const VoxelCoord coord = cell_coord(source_dims, index);
-        target.set({coord.x - component.min.x, coord.y - component.min.y,
-                    coord.z - component.min.z},
-                   source_cells[index]);
+        cells[cell_index(dims, VoxelCoord{coord.x - component.min.x,
+                                          coord.y - component.min.y,
+                                          coord.z - component.min.z})] =
+            source_cells[index];
     }
+    target.set_cells(cells);
     VoxelBodyState state{};
     state.grid = grid;
     state.kind = kind;

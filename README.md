@@ -8,7 +8,8 @@ to. The engine and the game are separate CMake targets; the engine owns
 platform and renderer lifetime and a `Scene` of cameras, voxel grids,
 directional, point and spot lights, rigid and static bodies, and an
 environment (sky, ambient, exposure, tonemapping) that the game fills in
-through `voxel::App`.
+through `voxel::App`. Geometry can be authored in MagicaVoxel and composed
+into reusable prefabs of models, lights and nested prefabs.
 
 The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVoxel.
 
@@ -85,6 +86,7 @@ API reference:
 | [Engine](docs/api/engine.md) | `run`, `App`, `FrameInfo` |
 | [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
+| [Asset library](docs/api/asset-library.md) | `AssetLibrary` |
 | [Scene](docs/api/scene/scene.md) | `Scene` |
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
@@ -92,6 +94,9 @@ API reference:
 | [Material](docs/api/voxel/material.md) | `Material`, `MaterialId`, `MaterialType`, `MaterialBand` |
 | [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `GridDims`, `VoxelCoord`, `VoxelBox` |
 | [Voxel body](docs/api/voxel/voxel-body.md) | `VoxelBodyConfig`, `VoxelBodyKind`, `DestructionSettings`, `DestructionStats` |
+| [Vox model](docs/api/voxel/vox-model.md) | `VoxModel`, `VoxObject`, `VoxPlacement` |
+| [Prefab](docs/api/voxel/prefab.md) | `Prefab`, `PrefabNode`, `PrefabNodeKind`, `PrefabVox`, `PrefabLight`, `PrefabBodyKind`, `PrefabLightKind` |
+| [Prefab instance](docs/api/voxel/prefab-instance.md) | `PrefabInstance`, `PrefabInstanceConfig`, `PrefabLocation` |
 | [Rigid body](docs/api/physics/rigid-body.md) | `RigidBody` |
 | [Static body](docs/api/physics/static-body.md) | `StaticBody` |
 | [Box shape](docs/api/physics/box-shape.md) | `BoxShape`, `ShapeIndex` |
