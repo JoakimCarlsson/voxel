@@ -1,6 +1,7 @@
 #include "tests/check.hpp"
 
 #include <stdexcept>
+#include <vector>
 #include <voxel/voxel_grid.hpp>
 
 namespace voxel::test {
@@ -80,6 +81,29 @@ void test_voxel_grid() {
     VOXEL_CHECK(throws<std::invalid_argument>(
         [] { const VoxelGrid bad{GridDims{1, 257, 1}}; }));
     VOXEL_CHECK(grid.version() == content_version);
+
+    const std::vector<MaterialId> cells(grid.materials().size(), MaterialId{7});
+    grid.set_cells(cells);
+    VOXEL_CHECK(grid.version() == content_version + 1);
+    VOXEL_CHECK(grid.at(VoxelCoord{0, 0, 0}) == 7);
+    VOXEL_CHECK(grid.at(VoxelCoord{3, 2, 1}) == 7);
+
+    std::vector<Material> replacement(VoxelGrid::palette_size);
+    replacement[7].color = Color{0.25F, 0.5F, 0.75F};
+    grid.set_palette(replacement);
+    VOXEL_CHECK(grid.version() == content_version + 2);
+    VOXEL_CHECK(approx(grid.material(7).color.r, 0.25F));
+    VOXEL_CHECK(approx(grid.material(7).color.b, 0.75F));
+
+    VOXEL_CHECK(throws<std::invalid_argument>([&grid] {
+        const std::vector<MaterialId> wrong(grid.materials().size() + 1);
+        grid.set_cells(wrong);
+    }));
+    VOXEL_CHECK(throws<std::invalid_argument>([&grid] {
+        const std::vector<Material> wrong(VoxelGrid::palette_size - 1);
+        grid.set_palette(wrong);
+    }));
+    VOXEL_CHECK(grid.version() == content_version + 2);
 }
 
 } // namespace voxel::test

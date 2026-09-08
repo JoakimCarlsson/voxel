@@ -128,6 +128,10 @@ if(VOXEL_ENABLE_PROFILER)
 endif()
 
 add_library(voxel_engine STATIC
+    assets/asset_library.cpp
+    assets/prefab.cpp
+    assets/prefab_file.cpp
+    assets/vox_reader.cpp
     core/app.cpp
     core/engine.cpp
     core/debug_lines.cpp
@@ -161,6 +165,7 @@ add_library(voxel_engine STATIC
     renderer/world_volume_vulkan.cpp
     scene/camera.cpp
     scene/light.cpp
+    scene/prefab_instance.cpp
     scene/render_frame.cpp
     scene/world_volume.cpp
     scene/scene_debug.cpp
@@ -287,6 +292,9 @@ if(VOXEL_BUILD_TESTS)
         tests/test_scene.cpp
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp
+        tests/test_vox_model.cpp
+        tests/test_prefab.cpp
+        tests/test_prefab_instance.cpp
         tests/test_voxel_destruction.cpp
         tests/test_physics_math.cpp
         tests/test_mass_properties.cpp

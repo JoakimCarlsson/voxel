@@ -35,6 +35,7 @@ What the engine does:
 ```text
 engine/
   include/voxel/          Public engine headers available to games
+  assets/                 Vox model reading, prefab data and files, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
@@ -78,8 +79,9 @@ game
 scene / gameplay-facing engine API
 simulation              ui
 physics                 rendering
-voxel / geometry        renderer resources and passes
-platform                graphics driver
+assets                  renderer resources and passes
+voxel / geometry        graphics driver
+platform
 core
 ```
 
@@ -93,6 +95,14 @@ core
   game-defined.
 - **voxel** owns spatial representation and queries. It stays usable without a
   window or a graphics device, which is what lets the tests run headless.
+- **assets** owns reading content from disk: `VoxModel` and the MagicaVoxel
+  reader, `Prefab` and the binary `.fab` format, and the path-keyed
+  `AssetLibrary` cache. It depends on `core` and `voxel` and nothing else, so it
+  is headless too, and it is the only part of the engine that opens files at
+  runtime. It deliberately knows nothing about `Scene`: turning a prefab into
+  live objects is `scene`'s job, in `scene/prefab_instance.cpp`, the same
+  downward dependency as the renderer's on `voxel`. The game owns the
+  `AssetLibrary` instance, so no filesystem root reaches `Scene`.
 - **physics** owns `RigidBody`, `StaticBody`, `BoxShape`, `PhysicsMaterial`
   and `PhysicsWorld`, plus the internal broadphase, narrowphase, contact
   solver and islands. It depends on `core` and, for `VoxelGridHandle` only, on

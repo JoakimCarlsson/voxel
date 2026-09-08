@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <stdexcept>
 #include <voxel/voxel_grid.hpp>
 
@@ -78,6 +79,15 @@ void VoxelGrid::fill(VoxelBox box, MaterialId material) {
     ++version_;
 }
 
+void VoxelGrid::set_cells(std::span<const MaterialId> cells) {
+    if (cells.size() != voxels_.size()) {
+        throw std::invalid_argument{
+            "VoxelGrid cell count does not match the grid dimensions"};
+    }
+    std::copy(cells.begin(), cells.end(), voxels_.begin());
+    ++version_;
+}
+
 void VoxelGrid::set_material(MaterialId id, Material material) noexcept {
     palette_[id] = material;
     ++version_;
@@ -85,6 +95,15 @@ void VoxelGrid::set_material(MaterialId id, Material material) noexcept {
 
 const Material& VoxelGrid::material(MaterialId id) const noexcept {
     return palette_[id];
+}
+
+void VoxelGrid::set_palette(std::span<const Material> palette) {
+    if (palette.size() != palette_size) {
+        throw std::invalid_argument{
+            "VoxelGrid palette must have exactly 256 entries"};
+    }
+    std::copy(palette.begin(), palette.end(), palette_.begin());
+    ++version_;
 }
 
 std::span<const MaterialId> VoxelGrid::materials() const noexcept {
