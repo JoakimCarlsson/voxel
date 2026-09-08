@@ -108,7 +108,8 @@ The engine ships no cycle. It is game code in `App::update`: rotate the
 directional light and animate the environment.
 
 ```cpp
-void update(voxel::Scene& scene, const voxel::FrameInfo& frame) override {
+void update(voxel::Scene& scene, const voxel::FrameInfo& frame,
+            const voxel::Input&) override {
     const float angle = static_cast<float>(frame.elapsed_seconds) * 0.1F;
     scene.directional_light(sun_).set_direction(
         voxel::Vec3{std::cos(angle), -0.45F, std::sin(angle)});

@@ -83,6 +83,7 @@ API reference:
 | Page | Types |
 | --- | --- |
 | [Engine](docs/api/engine.md) | `run`, `App`, `FrameInfo` |
+| [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Scene](docs/api/scene/scene.md) | `Scene` |
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |

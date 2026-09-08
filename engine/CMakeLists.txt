@@ -128,10 +128,12 @@ if(VOXEL_ENABLE_PROFILER)
 endif()
 
 add_library(voxel_engine STATIC
+    core/app.cpp
     core/engine.cpp
     core/debug_lines.cpp
     core/frame_stats.cpp
     core/math.cpp
+    core/input.cpp
     core/projection.cpp
     drivers/vulkan/renderer_vulkan.cpp
     physics/aabb_tree.cpp
@@ -140,6 +142,7 @@ add_library(voxel_engine STATIC
     physics/contact_recycle.cpp
     physics/contact_solver.cpp
     physics/island.cpp
+    platform/sdl/input_sdl.cpp
     physics/mass_properties.cpp
     physics/physics_debug.cpp
     physics/physics_world.cpp
@@ -276,6 +279,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_camera.cpp
         tests/test_frame_stats.cpp
         tests/test_grid_table.cpp
+        tests/test_input.cpp
         tests/test_light.cpp
         tests/test_material.cpp
         tests/test_math.cpp
@@ -295,7 +299,7 @@ if(VOXEL_BUILD_TESTS)
     )
     voxel_enable_clang_tidy(voxel_engine_tests)
     target_include_directories(voxel_engine_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(voxel_engine_tests PRIVATE voxel::engine)
+    target_link_libraries(voxel_engine_tests PRIVATE voxel::engine SDL3::SDL3-static)
     target_compile_features(voxel_engine_tests PRIVATE cxx_std_23)
     set_target_properties(voxel_engine_tests PROPERTIES CXX_EXTENSIONS OFF)
     if(MSVC)

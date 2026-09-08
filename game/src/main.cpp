@@ -38,7 +38,8 @@ class DemoApp final : public voxel::App {
         environment.set_tonemapper(voxel::Tonemapper::Aces);
     }
 
-    void update(voxel::Scene&, const voxel::FrameInfo&) override {}
+    void update(voxel::Scene&, const voxel::FrameInfo&,
+                const voxel::Input&) override {}
 
   private:
     static void build_floor(voxel::Scene& scene) {

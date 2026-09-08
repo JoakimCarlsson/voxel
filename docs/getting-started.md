@@ -178,7 +178,8 @@ class MinimalApp final : public voxel::App {
         scene.directional_light(sun).set_energy(0.6F);
     }
 
-    void update(voxel::Scene&, const voxel::FrameInfo&) override {}
+    void update(voxel::Scene&, const voxel::FrameInfo&,
+                const voxel::Input&) override {}
 };
 
 } // namespace

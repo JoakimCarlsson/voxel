@@ -1,6 +1,7 @@
 #include "core/frame_stats.hpp"
 #include "core/profiling.hpp"
 #include "drivers/vulkan/renderer_vulkan.hpp"
+#include "platform/sdl/input_sdl.hpp"
 #include "platform/sdl/window_sdl.hpp"
 #include "renderer/voxel_renderer_vulkan.hpp"
 #include "scene/render_frame.hpp"
@@ -97,6 +98,9 @@ int run(App& app, const WindowConfig& window_config) {
         VoxelRendererVulkan voxel_renderer{renderer.interop()};
         UiImgui ui{window.native_handle(), renderer.interop()};
 
+        InputMap input_map;
+        app.configure_input(input_map);
+        Input input{input_map};
         Scene scene;
         app.start(scene);
 
@@ -110,6 +114,7 @@ int run(App& app, const WindowConfig& window_config) {
         float physics_accumulator = 0.0F;
         auto handle_event = [&](const SDL_Event& event) {
             ui.process_event(event);
+            InputAccess::process_event(input, event);
             if (is_close_event(event)) {
                 running = false;
             } else if (is_resize_event(event)) {
@@ -131,6 +136,7 @@ int run(App& app, const WindowConfig& window_config) {
         while (running) {
             VOXEL_PROFILE_ZONE("frame");
             const Clock::time_point frame_begin = Clock::now();
+            InputAccess::begin_frame(input);
             SDL_Event event{};
             {
                 VOXEL_PROFILE_ZONE("events");
@@ -196,7 +202,7 @@ int run(App& app, const WindowConfig& window_config) {
 
             {
                 VOXEL_PROFILE_ZONE("update");
-                app.update(scene, info);
+                app.update(scene, info, input);
             }
             const Clock::time_point update_end = Clock::now();
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <voxel/input.hpp>
 #include <voxel/scene.hpp>
 
 namespace voxel {
@@ -20,8 +21,10 @@ class App {
     App(const App&) = delete;
     App& operator=(const App&) = delete;
 
+    virtual void configure_input(InputMap& input_map);
     virtual void start(Scene& scene) = 0;
-    virtual void update(Scene& scene, const FrameInfo& frame) = 0;
+    virtual void update(Scene& scene, const FrameInfo& frame,
+                        const Input& input) = 0;
 };
 
 } // namespace voxel
