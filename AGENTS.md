@@ -62,10 +62,6 @@ game/
   device, which is what keeps the tests headless. `physics` is
   single-threaded and deterministic: iterate in handle order, never in hash
   map order.
-- Resource ownership is explicit and deterministic. Prefer RAII, make partial
-  initialization safe, and destroy Vulkan resources in dependency order. The
-  full lifetime and error rules, including swapchain handling and profiling
-  context teardown, are in [docs/architecture.md](docs/architecture.md).
 - Initialization failures must clean up what was created, log a useful message
   and return a nonzero exit code.
 - `RenderFrame` points into the scene's storage instead of copying it, so
