@@ -185,10 +185,19 @@ void Input::add_wheel(Vec2 delta) {
     mouse_wheel_.y += delta.y;
 }
 
-void Input::release_all() {
+void Input::release_keys() {
     std::ranges::fill(keys_, false);
+    refresh_actions();
+}
+
+void Input::release_mouse_buttons() {
     std::ranges::fill(mouse_buttons_, false);
     refresh_actions();
+}
+
+void Input::release_all() {
+    release_keys();
+    release_mouse_buttons();
 }
 
 void Input::refresh_actions() {

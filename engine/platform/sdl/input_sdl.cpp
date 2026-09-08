@@ -111,7 +111,23 @@ void InputAccess::begin_frame(Input& input) {
     input.begin_frame();
 }
 
-void InputAccess::process_event(Input& input, const SDL_Event& event) {
+void InputAccess::process_event(Input& input, const SDL_Event& event,
+                                bool capture_mouse, bool capture_keyboard) {
+    const bool is_mouse_event = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                                event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                                event.type == SDL_EVENT_MOUSE_MOTION ||
+                                event.type == SDL_EVENT_MOUSE_WHEEL;
+    const bool is_keyboard_event =
+        event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP;
+    if (capture_mouse && is_mouse_event) {
+        input.release_mouse_buttons();
+        return;
+    }
+    if (capture_keyboard && is_keyboard_event) {
+        input.release_keys();
+        return;
+    }
+
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:

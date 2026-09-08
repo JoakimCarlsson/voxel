@@ -166,6 +166,8 @@ class Input {
     void set_mouse_position(Vec2 position);
     void add_mouse_delta(Vec2 delta);
     void add_wheel(Vec2 delta);
+    void release_keys();
+    void release_mouse_buttons();
     void release_all();
     void refresh_actions();
 };

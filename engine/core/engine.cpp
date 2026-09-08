@@ -114,7 +114,8 @@ int run(App& app, const WindowConfig& window_config) {
         float physics_accumulator = 0.0F;
         auto handle_event = [&](const SDL_Event& event) {
             ui.process_event(event);
-            InputAccess::process_event(input, event);
+            InputAccess::process_event(input, event, ui.wants_mouse(),
+                                       ui.wants_keyboard());
             if (is_close_event(event)) {
                 running = false;
             } else if (is_resize_event(event)) {
