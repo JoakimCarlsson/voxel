@@ -37,7 +37,7 @@ pointing down is `{0, -1, 0}`. A fresh light shines down -Z.
 
 ### Energy units
 
-Units are artistic, following Godot's non-physical convention. GPU radiance is
+Units are artistic rather than physical. GPU radiance is
 `color * energy * pi`, so a directional light at energy 1 dominates the sky
 ambient. Useful values are usually below 1 rather than the large numbers a
 physical-units renderer would need. Tune with

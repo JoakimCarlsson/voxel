@@ -30,13 +30,6 @@ What the engine does:
 - Survives resize, minimize, restore and focus transitions, and tears every
   resource down in order without leaks or validation errors.
 
-What it deliberately does not do yet: input handling, a gameplay framework,
-joints, emissive materials, and
-day/night logic. A day/night cycle is game
-code that rotates a `DirectionalLight` and animates the `Environment`. The
-engine draws no game interface of its own; beyond the statistics overlay,
-`UiImgui` owns only the context and its backends. Do not introduce any of these as a side effect of unrelated work.
-
 ## Repository structure
 
 ```text
@@ -95,7 +88,9 @@ core
   that is the math and projection types, the generational `SlotMap` behind
   every handle, the frame loop and the profiling macros.
 - **platform** owns windows, events, input devices and clocks. SDL-specific
-  details stay private to its backend.
+  details stay private to its backend. It translates native events into the
+  driver-neutral input state exposed to games. Named action bindings remain
+  game-defined.
 - **voxel** owns spatial representation and queries. It stays usable without a
   window or a graphics device, which is what lets the tests run headless.
 - **physics** owns `RigidBody`, `StaticBody`, `BoxShape`, `PhysicsMaterial`

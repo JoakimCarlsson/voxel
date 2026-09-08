@@ -16,7 +16,8 @@
 ```
 
 Opens the window, creates the Vulkan device and renderer, constructs a
-`Scene`, calls `app.start(scene)` once, then drives the frame loop until the
+`Scene`, asks the app to configure its input map, calls `app.start(scene)`
+once, then drives the frame loop until the
 window closes. Each frame first runs the physics fixed steps that frame time
 owes, at most `PhysicsSettings::max_steps_per_frame` of them, then calls
 `app.update`, then renders. The first overload opens the default window; the second takes
@@ -35,8 +36,9 @@ The interface a game implements. `run` calls into it; it never calls back into
 
 | Member | Meaning |
 | --- | --- |
+| `virtual void configure_input(InputMap& input_map)` | Called once before `start`. Add named bindings here. The default implementation does nothing. |
 | `virtual void start(Scene& scene) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
-| `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, after the physics steps and before the frame is drawn. Move the camera and lights here, and read body transforms. |
+| `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. Input is available through `Input::get()`. |
 | `virtual ~App()` | Defaulted. |
 
 `App` is not copyable. Neither method is called while the window is minimized
@@ -86,4 +88,5 @@ int main() {
 ```
 
 See also: [Window](window.md), [Scene](scene/scene.md),
-[Camera](scene/camera.md), [Getting started](../getting-started.md).
+[Camera](scene/camera.md), [Input](input.md),
+[Getting started](../getting-started.md).

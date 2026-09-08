@@ -10,6 +10,8 @@ directional, point and spot lights, rigid and static bodies, and an
 environment (sky, ambient, exposure, tonemapping) that the game fills in
 through `voxel::App`.
 
+The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVoxel.
+
 ## Requirements
 
 - CMake 3.25 or newer
@@ -81,6 +83,7 @@ API reference:
 | Page | Types |
 | --- | --- |
 | [Engine](docs/api/engine.md) | `run`, `App`, `FrameInfo` |
+| [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Scene](docs/api/scene/scene.md) | `Scene` |
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |

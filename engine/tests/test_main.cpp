@@ -3,6 +3,7 @@
 #include <cstdio>
 
 namespace voxel::test {
+void test_input();
 void test_math();
 void test_projection();
 void test_material();
@@ -25,6 +26,7 @@ void test_physics_world();
 } // namespace voxel::test
 
 int main() {
+    voxel::test::test_input();
     voxel::test::test_math();
     voxel::test::test_projection();
     voxel::test::test_material();

@@ -7,7 +7,7 @@
 A dynamic body simulated by the [physics world](physics-world.md): it has
 mass, falls under gravity, collides with other bodies and can be pushed around
 with impulses and forces. Its collision volume is a set of
-[box shapes](box-shape.md) in body space. Modelled on Godot's `RigidBody3D`.
+[box shapes](box-shape.md) in body space.
 
 Bodies are created with [`Scene::create_rigid_body`](../scene/scene.md) and
 addressed through `RigidBodyHandle`. A body with no shapes falls but collides

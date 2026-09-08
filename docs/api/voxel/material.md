@@ -10,10 +10,9 @@ behaviour the physics and destruction systems read from it. A voxel is a single
 cell.
 
 The **palette slot decides the material type**. Index 9 is always foliage no
-matter what colour is stored there, in the same way Teardown fixes the meaning
-of each slot. `material_type` is therefore a pure function of the id, not a
-stored field, and `default_material` gives every slot sensible physics before an
-author touches it.
+matter what colour is stored there. `material_type` is therefore a pure
+function of the id, not a stored field, and `default_material` gives every slot
+sensible physics before an author touches it.
 
 `material.hpp` depends on nothing but the standard library and
 [math](../core/math.md), so it can be built and tested without a window or a

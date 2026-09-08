@@ -6,8 +6,7 @@
 
 Per-scene settings that are not attached to any object: what the camera sees
 where nothing is hit, where ambient light comes from, how strong ambient
-occlusion is, and how the final image is exposed and tonemapped. Modelled on
-Godot's `Environment`, trimmed to what the renderer supports.
+occlusion is, and how the final image is exposed and tonemapped.
 
 Exactly one exists per [Scene](scene.md), reached with `scene.environment()`.
 It is always present and cannot be created or destroyed.

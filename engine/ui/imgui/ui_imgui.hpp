@@ -20,6 +20,8 @@ class UiImgui final {
     UiImgui& operator=(const UiImgui&) = delete;
 
     void process_event(const SDL_Event& event) const noexcept;
+    [[nodiscard]] bool wants_mouse() const noexcept;
+    [[nodiscard]] bool wants_keyboard() const noexcept;
     void begin_frame() const;
     void end_frame() const;
     void record(vk::CommandBuffer command_buffer) const;
@@ -40,7 +42,7 @@ class UiImgui final {
     bool physics_visible_{true};
     float spawn_half_extent_{0.15F};
     float spawn_height_{4.0F};
-    float spawn_origin_{3.2F};
+    float spawn_origin_{};
     int spawn_count_{10};
     int spawn_band_{5};
 };

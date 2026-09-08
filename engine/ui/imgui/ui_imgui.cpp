@@ -132,6 +132,14 @@ void UiImgui::process_event(const SDL_Event& event) const noexcept {
     static_cast<void>(ImGui_ImplSDL3_ProcessEvent(&event));
 }
 
+bool UiImgui::wants_mouse() const noexcept {
+    return ImGui::GetIO().WantCaptureMouse;
+}
+
+bool UiImgui::wants_keyboard() const noexcept {
+    return ImGui::GetIO().WantCaptureKeyboard;
+}
+
 void UiImgui::begin_frame() const {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -436,6 +444,12 @@ namespace voxel {
 UiImgui::UiImgui(SDL_Window*, const RendererVulkanInterop&) {}
 UiImgui::~UiImgui() = default;
 void UiImgui::process_event(const SDL_Event&) const noexcept {}
+bool UiImgui::wants_mouse() const noexcept {
+    return false;
+}
+bool UiImgui::wants_keyboard() const noexcept {
+    return false;
+}
 void UiImgui::begin_frame() const {}
 void UiImgui::end_frame() const {}
 void UiImgui::record(vk::CommandBuffer) const {}

@@ -6,7 +6,7 @@
 
 An immovable collider: floors, walls and anything else rigid bodies rest on.
 It has a pose and a set of [box shapes](box-shape.md) but no mass, velocity or
-forces. Modelled on Godot's `StaticBody3D`.
+forces.
 
 Static bodies are created with
 [`Scene::create_static_body`](../scene/scene.md) and addressed through
