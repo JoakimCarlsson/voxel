@@ -14,14 +14,12 @@ constexpr float floor_half = 0.5F * floor_voxels * voxel_size;
 class DemoApp final : public voxel::App {
   public:
     void configure_input(voxel::InputMap& input_map) override {
-        input_map.bind_mouse_button("pan_camera", voxel::MouseButton::left);
-        input_map.bind_mouse_button("orbit_camera", voxel::MouseButton::right);
+        input_map.bind_mouse_button("pan_camera", voxel::MouseButton::right);
+        input_map.bind_mouse_button("orbit_camera", voxel::MouseButton::middle);
     }
 
     void start(voxel::Scene& scene) override {
         build_floor(scene);
-
-        scene.physics().debug().draw_colliders = true;
 
         camera_ = scene.create_camera();
         voxel::Camera& camera = scene.camera(camera_);
