@@ -12,6 +12,7 @@ void test_input() {
     map.bind_key("move_back", Key::s);
     map.bind_mouse_button("fire", MouseButton::left);
     Input input{map};
+    VOXEL_CHECK(&Input::get() == &input);
 
     InputAccess::begin_frame(input);
     SDL_Event event{};

@@ -5,8 +5,8 @@
 ```
 
 The input API separates game actions from physical devices. A game defines
-bindings in `App::configure_input`, then reads the `Input` passed to
-`App::update`. SDL types remain inside the platform backend.
+bindings in `App::configure_input`, then reads the engine-owned service through
+`Input::get()`. SDL types remain inside the platform backend.
 
 ```cpp
 void configure_input(voxel::InputMap& map) override {
@@ -16,8 +16,8 @@ void configure_input(voxel::InputMap& map) override {
     map.bind_mouse_button("orbit", voxel::MouseButton::right);
 }
 
-void update(voxel::Scene&, const voxel::FrameInfo&,
-            const voxel::Input& input) override {
+void update(voxel::Scene&, const voxel::FrameInfo&) override {
+    voxel::Input& input = voxel::Input::get();
     const float forward = input.get_action_strength("move_forward");
     if (input.is_action_just_pressed("detonate")) {
         detonate();
@@ -39,3 +39,8 @@ Just-pressed and just-released state lasts for one rendered update.
 then reset. Focus loss releases physical inputs so actions cannot remain
 stuck. Keys identify physical positions, making WASD-style controls independent
 of the active keyboard layout.
+
+The singleton exists from immediately before `App::start` until `run` returns
+and is intended for the main thread. This lets gameplay objects query input
+without threading it through every update function while keeping ownership and
+native event mutation inside the engine.

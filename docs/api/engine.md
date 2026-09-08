@@ -38,7 +38,7 @@ The interface a game implements. `run` calls into it; it never calls back into
 | --- | --- |
 | `virtual void configure_input(InputMap& input_map)` | Called once before `start`. Add named bindings here. The default implementation does nothing. |
 | `virtual void start(Scene& scene) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
-| `virtual void update(Scene& scene, const FrameInfo& frame, const Input& input) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. |
+| `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. Input is available through `Input::get()`. |
 | `virtual ~App()` | Defaulted. |
 
 `App` is not copyable. Neither method is called while the window is minimized
@@ -69,8 +69,7 @@ class DemoApp final : public voxel::App {
         scene.set_current_camera(camera_);
     }
 
-    void update(voxel::Scene& scene, const voxel::FrameInfo& frame,
-                const voxel::Input&) override {
+    void update(voxel::Scene& scene, const voxel::FrameInfo& frame) override {
         const float t = static_cast<float>(frame.elapsed_seconds);
         scene.camera(camera_).look_at_from(
             voxel::Vec3{std::cos(t) * 3.0F, 2.0F, std::sin(t) * 3.0F},

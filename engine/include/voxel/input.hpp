@@ -119,6 +119,12 @@ class InputAccess;
 class Input {
   public:
     explicit Input(const InputMap& map);
+    ~Input();
+
+    Input(const Input&) = delete;
+    Input& operator=(const Input&) = delete;
+
+    [[nodiscard]] static Input& get();
 
     [[nodiscard]] bool is_action_pressed(std::string_view action) const;
     [[nodiscard]] bool is_action_just_pressed(std::string_view action) const;

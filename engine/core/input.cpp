@@ -6,6 +6,8 @@
 namespace voxel {
 namespace {
 
+Input* active_input{};
+
 float checked_strength(float strength) {
     if (!std::isfinite(strength) || strength < 0.0F || strength > 1.0F) {
         throw std::invalid_argument{"input strength must be between 0 and 1"};
@@ -63,7 +65,22 @@ bool InputMap::has_action(std::string_view action) const {
 Input::Input(const InputMap& map)
     : map_{&map}, keys_(static_cast<std::size_t>(Key::count)),
       mouse_buttons_(static_cast<std::size_t>(MouseButton::count)) {
+    if (active_input != nullptr) {
+        throw std::logic_error{"only one input service may be active"};
+    }
     refresh_actions();
+    active_input = this;
+}
+
+Input::~Input() {
+    active_input = nullptr;
+}
+
+Input& Input::get() {
+    if (active_input == nullptr) {
+        throw std::logic_error{"input service is not active"};
+    }
+    return *active_input;
 }
 
 bool Input::is_action_pressed(std::string_view action) const {

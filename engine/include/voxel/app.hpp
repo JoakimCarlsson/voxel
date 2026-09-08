@@ -23,8 +23,7 @@ class App {
 
     virtual void configure_input(InputMap& input_map);
     virtual void start(Scene& scene) = 0;
-    virtual void update(Scene& scene, const FrameInfo& frame,
-                        const Input& input) = 0;
+    virtual void update(Scene& scene, const FrameInfo& frame) = 0;
 };
 
 } // namespace voxel

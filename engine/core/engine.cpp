@@ -202,7 +202,7 @@ int run(App& app, const WindowConfig& window_config) {
 
             {
                 VOXEL_PROFILE_ZONE("update");
-                app.update(scene, info, input);
+                app.update(scene, info);
             }
             const Clock::time_point update_end = Clock::now();
 
