@@ -5,7 +5,7 @@
 ```
 
 A projection matrix with the queries needed to recover the parameters that
-built it. Modelled on Godot's `Projection`.
+built it.
 
 `Projection` is deliberately API-agnostic: it produces OpenGL-style clip space
 with NDC z in [-1, 1]. The Vulkan fix-up, which flips Y, reverses Z and remaps

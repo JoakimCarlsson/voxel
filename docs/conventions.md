@@ -12,8 +12,8 @@
 
 ## Projection and depth
 
-`Projection` is API-agnostic OpenGL clip space with NDC z in [-1, 1], matching
-Godot. The renderer multiplies by `vulkan_depth_correction()` at its boundary,
+`Projection` is API-agnostic OpenGL clip space with NDC z in [-1, 1]. The
+renderer multiplies by `vulkan_depth_correction()` at its boundary,
 which flips Y, reverses Z and remaps to [0, 1]. The near plane therefore maps
 to depth 1 and the far plane to 0, the depth attachment clears to 0, and
 pipelines compare with `Greater`.
@@ -47,10 +47,10 @@ reusable and testable without a graphics API.
 ## Light
 
 - Every light carries a `Transform`. `direction()` is `-basis.z`, the direction
-  light travels along, so a fresh light shines down -Z the way Godot's does.
+  light travels along, so a fresh light shines down -Z.
   `set_direction`, `look_at` and `look_at_from` rebuild the basis and leave the
   origin alone, except `look_at_from` which sets both.
-- Light units are artistic, following Godot's non-physical convention. GPU
+- Light units are artistic rather than physical. GPU
   radiance is `color * energy * pi`, so a directional light at energy 1
   dominates the sky ambient. Expect useful energies below 1 for a bright scene
   rather than the tens you would use in a physical-units renderer.

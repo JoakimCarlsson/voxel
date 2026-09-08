@@ -4,9 +4,9 @@
 #include <voxel/camera.hpp>
 ```
 
-A perspective or orthographic camera, modelled on Godot's `Camera3D` without
-the scene-node machinery. It is plain data plus derived matrices and ray
-queries; there is no controller. Orbit, fly and follow behaviour is game code
+A perspective or orthographic camera without scene-node machinery. It is plain
+data plus derived matrices and ray queries; there is no controller. Orbit, fly
+and follow behaviour is game code
 that writes `position` and `target` each frame.
 
 Cameras are created through [`Scene::create_camera`](scene.md). A scene may
