@@ -121,6 +121,14 @@ bool Input::is_mouse_button_pressed(MouseButton button) const noexcept {
 Vec2 Input::mouse_position() const noexcept {
     return mouse_position_;
 }
+
+Vec2 Input::mouse_position_ndc() const noexcept {
+    if (!(viewport_size_.x > 0.0F) || !(viewport_size_.y > 0.0F)) {
+        return {};
+    }
+    return {2.0F * mouse_position_.x / viewport_size_.x - 1.0F,
+            1.0F - 2.0F * mouse_position_.y / viewport_size_.y};
+}
 Vec2 Input::mouse_delta() const noexcept {
     return mouse_delta_;
 }
@@ -173,6 +181,10 @@ void Input::set_mouse_button(MouseButton button, bool pressed) {
 
 void Input::set_mouse_position(Vec2 position) {
     mouse_position_ = position;
+}
+
+void Input::set_viewport_size(Vec2 size) noexcept {
+    viewport_size_ = size;
 }
 
 void Input::add_mouse_delta(Vec2 delta) {

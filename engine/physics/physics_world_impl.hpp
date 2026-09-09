@@ -6,6 +6,7 @@
 #include "physics/contact.hpp"
 #include "physics/contact_solver.hpp"
 #include "physics/island.hpp"
+#include "physics/ray_cast.hpp"
 
 #include <cstdint>
 #include <unordered_map>
@@ -99,6 +100,8 @@ struct PhysicsWorld::Impl {
 
     [[nodiscard]] BoxPose pose_of(ShapeRef ref) const;
     [[nodiscard]] const BoxShape& shape_of(ShapeRef ref) const;
+    [[nodiscard]] std::optional<RayCastHit>
+    ray_cast(const RayCastQuery& query) const;
     [[nodiscard]] float speculative_distance() const noexcept {
         return 4.0F * settings.linear_slop;
     }

@@ -494,6 +494,55 @@ const PhysicsDebug& PhysicsWorld::debug() const noexcept {
     return impl_->debug;
 }
 
+std::optional<RayCastHit>
+PhysicsWorld::Impl::ray_cast(const RayCastQuery& query) const {
+    std::optional<RayCastHit> closest;
+    ShapeRef closest_ref{};
+    float closest_fraction = 1.0F;
+    broad_phase.ray_cast(
+        query.origin, query.translation, closest_fraction,
+        [&](ShapeRef ref, float) {
+            const BoxRayCastHit candidate =
+                ray_cast_box(query, pose_of(ref), closest_fraction);
+            if (!candidate.hit) {
+                return closest_fraction;
+            }
+            const bool nearer = candidate.fraction < closest_fraction;
+            const bool ordered_tie =
+                candidate.fraction == closest_fraction && closest.has_value() &&
+                pack_shape_ref(ref) < pack_shape_ref(closest_ref);
+            if (!closest.has_value() || nearer || ordered_tie) {
+                closest_fraction = candidate.fraction;
+                closest_ref = ref;
+                closest = RayCastHit{ref.rigid,        ref.fixed,
+                                     ref.shape,        candidate.position,
+                                     candidate.normal, candidate.fraction};
+            }
+            return closest_fraction;
+        });
+    return closest;
+}
+
+std::optional<RayCastHit> PhysicsWorld::ray_cast(const RayCastQuery& query) {
+    const bool valid_origin = std::isfinite(query.origin.x) &&
+                              std::isfinite(query.origin.y) &&
+                              std::isfinite(query.origin.z);
+    const bool valid_translation =
+        std::isfinite(query.translation.x) &&
+        std::isfinite(query.translation.y) &&
+        std::isfinite(query.translation.z) &&
+        dot(query.translation, query.translation) > 0.0F;
+    if (!valid_origin || !valid_translation) {
+        return std::nullopt;
+    }
+    for (const RigidBodyHandle handle : impl_->rigid_bodies.handles()) {
+        PhysicsWorldAccess::refresh_mass_properties(
+            impl_->rigid_bodies.at(handle));
+    }
+    impl_->update_broad_phase();
+    return impl_->ray_cast(query);
+}
+
 void PhysicsWorld::step() {
     VOXEL_PROFILE_ZONE("rigid body step");
     Impl& impl = *impl_;

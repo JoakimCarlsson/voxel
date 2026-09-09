@@ -136,6 +136,7 @@ class Input {
     [[nodiscard]] bool
     is_mouse_button_pressed(MouseButton button) const noexcept;
     [[nodiscard]] Vec2 mouse_position() const noexcept;
+    [[nodiscard]] Vec2 mouse_position_ndc() const noexcept;
     [[nodiscard]] Vec2 mouse_delta() const noexcept;
     [[nodiscard]] Vec2 mouse_wheel() const noexcept;
 
@@ -157,6 +158,7 @@ class Input {
     std::vector<bool> keys_;
     std::vector<bool> mouse_buttons_;
     Vec2 mouse_position_{};
+    Vec2 viewport_size_{};
     Vec2 mouse_delta_{};
     Vec2 mouse_wheel_{};
 
@@ -164,6 +166,7 @@ class Input {
     void set_key(Key key, bool pressed);
     void set_mouse_button(MouseButton button, bool pressed);
     void set_mouse_position(Vec2 position);
+    void set_viewport_size(Vec2 size) noexcept;
     void add_mouse_delta(Vec2 delta);
     void add_wheel(Vec2 delta);
     void release_keys();

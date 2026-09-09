@@ -111,6 +111,10 @@ void InputAccess::begin_frame(Input& input) {
     input.begin_frame();
 }
 
+void InputAccess::set_viewport_size(Input& input, Vec2 size) noexcept {
+    input.set_viewport_size(size);
+}
+
 void InputAccess::process_event(Input& input, const SDL_Event& event,
                                 bool capture_mouse, bool capture_keyboard) {
     const bool is_mouse_event = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||

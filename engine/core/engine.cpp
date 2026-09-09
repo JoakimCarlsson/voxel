@@ -164,6 +164,15 @@ int run(App& app, const WindowConfig& window_config) {
                 continue;
             }
 
+            int window_width{};
+            int window_height{};
+            if (!window.size(window_width, window_height)) {
+                throw std::runtime_error{SDL_GetError()};
+            }
+            InputAccess::set_viewport_size(
+                input, Vec2{static_cast<float>(window_width),
+                            static_cast<float>(window_height)});
+
             const Clock::time_point now = Clock::now();
             FrameInfo info{};
             info.elapsed_seconds = seconds_between(start, now);
@@ -171,6 +180,8 @@ int run(App& app, const WindowConfig& window_config) {
                 std::min(static_cast<float>(seconds_between(previous, now)),
                          max_delta_seconds);
             info.frame_index = frame_index++;
+            info.aspect_ratio = static_cast<float>(pixel_width) /
+                                static_cast<float>(pixel_height);
             previous = now;
 
             {

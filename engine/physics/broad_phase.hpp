@@ -105,6 +105,25 @@ class BroadPhase final {
         move_buffer_.clear();
     }
 
+    template <class Callback>
+    void ray_cast(Vec3 origin, Vec3 translation, float max_fraction,
+                  Callback&& callback) const {
+        max_fraction = dynamic_tree_.ray_cast(
+            origin, translation, max_fraction,
+            [&](AabbTree::NodeId node, float fraction) {
+                const ProxyId proxy =
+                    static_cast<ProxyId>(dynamic_tree_.user_data(node));
+                return callback(shape(proxy), fraction);
+            });
+        static_cast<void>(static_tree_.ray_cast(
+            origin, translation, max_fraction,
+            [&](AabbTree::NodeId node, float fraction) {
+                const ProxyId proxy =
+                    static_cast<ProxyId>(static_tree_.user_data(node));
+                return callback(shape(proxy), fraction);
+            }));
+    }
+
   private:
     struct Proxy {
         ShapeRef ref{};

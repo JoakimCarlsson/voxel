@@ -40,6 +40,13 @@ then reset. Focus loss releases physical inputs so actions cannot remain
 stuck. Keys identify physical positions, making WASD-style controls independent
 of the active keyboard layout.
 
+`mouse_position()` is measured in logical window pixels from the upper-left.
+`mouse_position_ndc()` converts it to normalized device coordinates in
+`[-1, 1]`, with `(-1, 1)` at the upper-left and `(1, -1)` at the lower-right.
+The engine updates the conversion size after every resize. Pair it with
+`FrameInfo::aspect_ratio` when passing the position to a camera projection
+query.
+
 The singleton exists from immediately before `App::start` until `run` returns
 and is intended for the main thread. This lets gameplay objects query input
 without threading it through every update function while keeping ownership and

@@ -56,6 +56,7 @@ environment settings applied in `update` take effect the same frame.
 | `delta_seconds` | `float` | Seconds since the previous `update`, clamped to 0.25 to survive long stalls. |
 | `frame_index` | `std::uint64_t` | Counts rendered frames from 0. |
 | `physics_steps` | `std::uint32_t` | Fixed physics steps run this frame, usually 1 at 60 Hz, 0 when a frame arrives early. |
+| `aspect_ratio` | `float` | Current drawable pixel width divided by height. Use with camera projection queries. |
 
 ## Example
 

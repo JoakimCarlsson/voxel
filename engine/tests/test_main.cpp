@@ -6,6 +6,7 @@ namespace voxel::test {
 void test_input();
 void test_math();
 void test_projection();
+void test_ray_cast();
 void test_material();
 void test_voxel_grid();
 void test_vox_model();
@@ -32,6 +33,7 @@ int main() {
     voxel::test::test_input();
     voxel::test::test_math();
     voxel::test::test_projection();
+    voxel::test::test_ray_cast();
     voxel::test::test_material();
     voxel::test::test_voxel_grid();
     voxel::test::test_vox_model();

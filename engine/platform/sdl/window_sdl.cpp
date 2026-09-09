@@ -70,6 +70,10 @@ bool WindowSdl::wait_event(SDL_Event& event, int timeout_ms) const noexcept {
     return SDL_WaitEventTimeout(&event, timeout_ms);
 }
 
+bool WindowSdl::size(int& width, int& height) const noexcept {
+    return SDL_GetWindowSize(window_, &width, &height);
+}
+
 bool WindowSdl::drawable_size(int& width, int& height) const noexcept {
     return SDL_GetWindowSizeInPixels(window_, &width, &height);
 }

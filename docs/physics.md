@@ -118,6 +118,25 @@ order and no hash map order leaks into results.
 A 55-crate pyramid settles and sleeps in about 60 steps, one second of
 simulated time. `engine/tests/test_scene_debug.cpp` locks that in.
 
+## Ray queries
+
+`PhysicsWorld::ray_cast` is the public immediate-query boundary. It first
+synchronizes changed shapes and transforms, then asks the broadphase for the
+closest box intersecting the finite input segment. The query does not advance
+time, create contacts or wake bodies.
+
+The broadphase traverses its dynamic and static AABB trees without allocating.
+It rejects nodes with a segment-versus-AABB slab test, visits the nearer child
+first and shortens the active segment after every closer narrowphase hit. The
+narrowphase transforms the segment into each oriented box's local space and
+uses the same slab intervals to recover the entry fraction and face normal.
+Equal fractions are resolved in packed body and shape handle order rather than
+tree traversal order.
+
+The public result keeps rigid and static handles distinct. This lets a game
+apply an impulse only to a rigid result while using either kind for selection,
+surface placement or effects. See [Ray cast](api/physics/ray-cast.md).
+
 ## Debug views
 
 `PhysicsDebug` on the world holds a flag per view;

@@ -102,6 +102,7 @@ API reference:
 | [Box shape](docs/api/physics/box-shape.md) | `BoxShape`, `ShapeIndex` |
 | [Physics material](docs/api/physics/physics-material.md) | `PhysicsMaterial` |
 | [Physics world](docs/api/physics/physics-world.md) | `PhysicsWorld`, `PhysicsSettings`, `PhysicsStats` |
+| [Ray cast](docs/api/physics/ray-cast.md) | `RayCastQuery`, `RayCastHit` |
 | [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Color`, `Mat4`, `Basis`, `Quat`, `Transform`, `Aabb`, `ClipRange` |
 | [Projection](docs/api/core/projection.md) | `Projection` |
 | [Handle](docs/api/core/handle.md) | `Handle`, and the seven handle aliases |

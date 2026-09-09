@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include <voxel/engine.hpp>
 
 namespace {
@@ -16,10 +17,14 @@ class DemoApp final : public voxel::App {
     void configure_input(voxel::InputMap& input_map) override {
         input_map.bind_mouse_button("pan_camera", voxel::MouseButton::right);
         input_map.bind_mouse_button("orbit_camera", voxel::MouseButton::middle);
+        input_map.bind_mouse_button("shoot", voxel::MouseButton::left);
+        input_map.bind_key("throw_cube", voxel::Key::space);
+        input_map.bind_key("reset_targets", voxel::Key::r);
     }
 
     void start(voxel::Scene& scene) override {
         build_floor(scene);
+        build_targets(scene);
 
         camera_ = scene.create_camera();
         voxel::Camera& camera = scene.camera(camera_);
@@ -42,7 +47,7 @@ class DemoApp final : public voxel::App {
         environment.set_tonemapper(voxel::Tonemapper::Aces);
     }
 
-    void update(voxel::Scene& scene, const voxel::FrameInfo&) override {
+    void update(voxel::Scene& scene, const voxel::FrameInfo& frame) override {
         voxel::Input& input = voxel::Input::get();
         voxel::Camera& camera = scene.camera(camera_);
         if (input.is_action_pressed("pan_camera")) {
@@ -67,6 +72,18 @@ class DemoApp final : public voxel::App {
         }
 
         update_camera(camera);
+
+        if (input.is_action_just_pressed("throw_cube")) {
+            throw_cube(scene, camera, input.mouse_position_ndc(),
+                       frame.aspect_ratio);
+        }
+        if (input.is_action_just_pressed("shoot")) {
+            shoot(scene, camera, input.mouse_position_ndc(),
+                  frame.aspect_ratio);
+        }
+        if (input.is_action_just_pressed("reset_targets")) {
+            reset_targets(scene);
+        }
     }
 
   private:
@@ -100,12 +117,80 @@ class DemoApp final : public voxel::App {
         scene.static_body(ground).add_box(slab);
     }
 
+    voxel::VoxelBodyHandle create_cube(voxel::Scene& scene, voxel::Vec3 center,
+                                       voxel::MaterialId material_id) {
+        constexpr std::uint32_t side = 6;
+        constexpr float half = 0.5F * static_cast<float>(side) * voxel_size;
+        voxel::Transform transform{};
+        transform.origin = center - voxel::Vec3{half, half, half};
+        const voxel::VoxelBodyHandle handle = scene.create_voxel_body(
+            {voxel::GridDims{side, side, side}, transform,
+             voxel::VoxelBodyKind::Dynamic, -1});
+        voxel::VoxelGrid& grid =
+            scene.voxel_grid(scene.voxel_body_grid(handle));
+        grid.set_material(material_id, voxel::default_material(material_id));
+        grid.fill({{0, 0, 0}, {side - 1, side - 1, side - 1}}, material_id);
+        cubes_.push_back(handle);
+        return handle;
+    }
+
+    void build_targets(voxel::Scene& scene) {
+        constexpr voxel::MaterialId wood =
+            voxel::material_band_first(voxel::MaterialType::Wood);
+        constexpr voxel::MaterialId brick =
+            voxel::material_band_first(voxel::MaterialType::Brick);
+        constexpr voxel::MaterialId metal =
+            voxel::material_band_first(voxel::MaterialType::WeakMetal);
+        create_cube(scene, {-1.2F, 0.4F, 0.0F}, wood);
+        create_cube(scene, {0.0F, 0.4F, 0.0F}, brick);
+        create_cube(scene, {1.2F, 0.4F, 0.0F}, metal);
+    }
+
+    void throw_cube(voxel::Scene& scene, const voxel::Camera& camera,
+                    voxel::Vec2 pointer, float aspect) {
+        constexpr voxel::MaterialId material =
+            voxel::material_band_first(voxel::MaterialType::Plastic);
+        const voxel::Vec3 origin = camera.project_ray_origin(pointer, aspect);
+        const voxel::Vec3 direction =
+            camera.project_ray_normal(pointer, aspect);
+        const voxel::Vec3 center = origin + direction * 1.5F;
+        const voxel::VoxelBodyHandle handle =
+            create_cube(scene, center, material);
+        scene.rigid_body(scene.voxel_body_rigid_body(handle))
+            .set_linear_velocity(direction * throw_speed);
+    }
+
+    static void shoot(voxel::Scene& scene, const voxel::Camera& camera,
+                      voxel::Vec2 pointer, float aspect) {
+        const voxel::Vec3 direction =
+            camera.project_ray_normal(pointer, aspect);
+        const voxel::RayCastQuery query{
+            camera.project_ray_origin(pointer, aspect), direction * shot_range};
+        const auto hit = scene.physics().ray_cast(query);
+        if (!hit || !hit->rigid_body.valid()) {
+            return;
+        }
+        scene.rigid_body(hit->rigid_body)
+            .apply_impulse(direction * shot_impulse, hit->position);
+    }
+
+    void reset_targets(voxel::Scene& scene) {
+        for (const voxel::VoxelBodyHandle handle : cubes_) {
+            if (scene.has_voxel_body(handle)) {
+                scene.destroy_voxel_body(handle);
+            }
+        }
+        cubes_.clear();
+        build_targets(scene);
+    }
+
     voxel::CameraHandle camera_{};
     voxel::DirectionalLightHandle sun_{};
     voxel::Vec3 orbit_target_{0.0F, 0.4F, 0.0F};
     float orbit_yaw_{0.706F};
     float orbit_pitch_{0.493F};
     float orbit_distance_{10.12F};
+    std::vector<voxel::VoxelBodyHandle> cubes_;
 
     static constexpr float orbit_radians_per_pixel = 0.005F;
     static constexpr float pan_meters_per_pixel = 0.0015F;
@@ -114,6 +199,9 @@ class DemoApp final : public voxel::App {
     static constexpr float max_orbit_pitch = 1.45F;
     static constexpr float min_orbit_distance = 1.0F;
     static constexpr float max_orbit_distance = 40.0F;
+    static constexpr float throw_speed = 12.0F;
+    static constexpr float shot_range = 100.0F;
+    static constexpr float shot_impulse = 600.0F;
 };
 
 } // namespace

@@ -1,6 +1,8 @@
 #include "physics/aabb_tree.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 
 namespace voxel {
 
@@ -47,6 +49,38 @@ void AabbTree::move_proxy(NodeId proxy, const Aabb& aabb) {
 
 std::int32_t AabbTree::height() const noexcept {
     return root_ == null_node ? 0 : node(root_).height;
+}
+
+bool AabbTree::ray_intersects(const Aabb& aabb, Vec3 origin, Vec3 translation,
+                              float max_fraction,
+                              float& entry_fraction) noexcept {
+    const std::array<float, 3> origins{origin.x, origin.y, origin.z};
+    const std::array<float, 3> translations{translation.x, translation.y,
+                                            translation.z};
+    const std::array<float, 3> lower{aabb.min.x, aabb.min.y, aabb.min.z};
+    const std::array<float, 3> upper{aabb.max.x, aabb.max.y, aabb.max.z};
+    float entry = 0.0F;
+    float exit = max_fraction;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (std::fabs(translations[axis]) <= 1e-8F) {
+            if (origins[axis] < lower[axis] || origins[axis] > upper[axis]) {
+                return false;
+            }
+            continue;
+        }
+        float first = (lower[axis] - origins[axis]) / translations[axis];
+        float last = (upper[axis] - origins[axis]) / translations[axis];
+        if (first > last) {
+            std::swap(first, last);
+        }
+        entry = std::max(entry, first);
+        exit = std::min(exit, last);
+        if (entry > exit) {
+            return false;
+        }
+    }
+    entry_fraction = entry;
+    return exit >= 0.0F && entry <= max_fraction;
 }
 
 void AabbTree::insert_leaf(NodeId leaf) {

@@ -29,6 +29,17 @@ accessors are unordered. `Scene` forwards to them so a game can create bodies
 next to its grids and lights. Destroying a body removes its contacts and
 wakes whatever it touched.
 
+## Queries
+
+| Method | Notes |
+| --- | --- |
+| `std::optional<RayCastHit> ray_cast(const RayCastQuery&)` | Synchronizes changed shapes and transforms, then returns the closest box hit. |
+
+Ray casting is an immediate, side-effect-free query over the current body
+state. It is non-const because synchronizing the internal broadphase updates
+its acceleration structures. See [Ray cast](ray-cast.md) for the request,
+result and initial-overlap contracts.
+
 ## Stepping
 
 | Method | Notes |
@@ -139,5 +150,5 @@ most 64 grids, so past that a spawned crate still simulates but stops being
 drawn; the panel shows the grid count against the limit and warns when it is
 crossed.
 
-See also: [Rigid body](rigid-body.md), [Static body](static-body.md),
+See also: [Ray cast](ray-cast.md), [Rigid body](rigid-body.md), [Static body](static-body.md),
 [Scene](../scene/scene.md), [Physics](../../physics.md).

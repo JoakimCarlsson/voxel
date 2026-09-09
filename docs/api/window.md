@@ -24,9 +24,9 @@ again.
 
 The size is in logical pixels, not device pixels. The window is created for
 high pixel density, so on a display with a scale factor of 2 a 1920 by 1080
-window renders 3840 by 2160 pixels, and every pass pays for them. `Camera`
-aspect handling follows the drawable size, so a game never reads these numbers
-back; it reacts to whatever the window becomes.
+window renders 3840 by 2160 pixels, and every pass pays for them. `FrameInfo`
+reports the current drawable aspect ratio, while `Input::mouse_position_ndc()`
+uses the logical size to map the pointer into the same normalized viewport.
 
 The defaults are a 16:9 window that still fits, with room for system chrome, on
 a 1366 by 768 display.

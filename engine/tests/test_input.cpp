@@ -13,6 +13,7 @@ void test_input() {
     map.bind_mouse_button("fire", MouseButton::left);
     Input input{map};
     VOXEL_CHECK(&Input::get() == &input);
+    InputAccess::set_viewport_size(input, Vec2{100.0F, 50.0F});
 
     InputAccess::begin_frame(input);
     SDL_Event event{};
@@ -47,6 +48,7 @@ void test_input() {
     InputAccess::process_event(input, event);
     VOXEL_CHECK(approx(input.mouse_position().x, 40.0F));
     VOXEL_CHECK(approx(input.mouse_position().y, 20.0F));
+    VOXEL_CHECK(approx(input.mouse_position_ndc(), Vec2{-0.2F, 0.2F}));
     VOXEL_CHECK(approx(input.mouse_delta().x, 3.0F));
     VOXEL_CHECK(approx(input.mouse_delta().y, -2.0F));
     InputAccess::begin_frame(input);

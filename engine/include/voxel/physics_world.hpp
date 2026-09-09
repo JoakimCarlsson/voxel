@@ -2,9 +2,11 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <voxel/handle.hpp>
 #include <voxel/math.hpp>
+#include <voxel/ray_cast.hpp>
 #include <voxel/rigid_body.hpp>
 #include <voxel/static_body.hpp>
 
@@ -86,6 +88,8 @@ class PhysicsWorld final {
 
     [[nodiscard]] PhysicsDebug& debug() noexcept;
     [[nodiscard]] const PhysicsDebug& debug() const noexcept;
+
+    [[nodiscard]] std::optional<RayCastHit> ray_cast(const RayCastQuery& query);
 
     void step();
     [[nodiscard]] const PhysicsStats& stats() const noexcept;
