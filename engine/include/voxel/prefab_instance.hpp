@@ -16,10 +16,14 @@ struct PrefabLocation {
 };
 
 struct PrefabInstanceConfig {
+    std::string name{"Prefab"};
     Transform transform{};
+    EntityHandle parent{};
 };
 
 struct PrefabInstance {
+    EntityHandle root{};
+    std::vector<EntityHandle> entities;
     std::vector<VoxelGridHandle> grids;
     std::vector<VoxelBodyHandle> bodies;
     std::vector<DirectionalLightHandle> directional_lights;

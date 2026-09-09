@@ -1,5 +1,16 @@
 # Scene
 
+## Entities
+
+Every spatial scene component has an owning [Entity](entity.md). Entities form
+a named transform hierarchy. The overloads accepting `EntityHandle` attach a
+camera, light, voxel grid, voxel body, rigid body, or static body to that
+entity. Reverse lookup methods expose the owner. Recursive entity destruction
+also removes attached components.
+
+`Scene::ray_cast` uses the same query as `PhysicsWorld::ray_cast` and returns a
+`SceneRayCastHit` containing both the low-level physics hit and its entity.
+
 ```cpp
 #include <voxel/scene.hpp>
 ```

@@ -1,5 +1,9 @@
 # Voxel body
 
+After `Scene::step_physics`, `Scene::voxel_body_splits()` describes the latest
+destruction split. Each `VoxelBodySplit` identifies the source entity, the
+piece entity and body, and whether that piece retained the original source.
+
 ```cpp
 #include <voxel/voxel_body.hpp>
 #include <voxel/scene.hpp>

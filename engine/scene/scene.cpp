@@ -9,6 +9,8 @@
 #include <limits>
 #include <queue>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 #include <voxel/scene.hpp>
 
@@ -126,6 +128,7 @@ void build_voxel_colliders(Body& body, const VoxelGrid& grid) {
 } // namespace
 
 struct Scene::Impl {
+    SlotMap<Entity, EntityTag> entities;
     SlotMap<Camera, CameraTag> cameras;
     SlotMap<VoxelGrid, VoxelGridTag> grids;
     SlotMap<DirectionalLight, DirectionalLightTag> directional_lights;
@@ -135,18 +138,44 @@ struct Scene::Impl {
     PhysicsWorld physics;
     DestructionSettings destruction_settings{};
     DestructionStats destruction_stats{};
+    std::vector<VoxelBodySplit> voxel_body_splits;
     std::vector<VoxelBodyHandle> rigid_owners;
     std::vector<VoxelBodyHandle> static_owners;
     std::vector<std::size_t> damage_indices;
+    std::vector<EntityHandle> camera_owners;
+    std::vector<EntityHandle> grid_owners;
+    std::vector<EntityHandle> voxel_body_owners;
+    std::vector<EntityHandle> directional_light_owners;
+    std::vector<EntityHandle> point_light_owners;
+    std::vector<EntityHandle> spot_light_owners;
+    std::vector<EntityHandle> rigid_body_owners;
+    std::vector<EntityHandle> static_body_owners;
+    std::uint64_t generated_name{};
     CameraHandle current_camera{};
     Environment environment{};
     WorldVolume world_volume{};
 
     void synchronize_voxel_colliders();
     void process_destruction();
+    void synchronize_voxel_owners();
 };
 
 namespace {
+
+template <class HandleType>
+void set_owner(std::vector<EntityHandle>& owners, HandleType handle,
+               EntityHandle owner) {
+    if (owners.size() <= handle.index) {
+        owners.resize(handle.index + 1);
+    }
+    owners[handle.index] = owner;
+}
+
+template <class HandleType>
+[[nodiscard]] EntityHandle owner_of(const std::vector<EntityHandle>& owners,
+                                    HandleType handle) noexcept {
+    return handle.index < owners.size() ? owners[handle.index] : EntityHandle{};
+}
 
 struct Component {
     std::vector<std::size_t> cells;
@@ -316,7 +345,18 @@ create_piece(auto& impl, GridDims source_dims,
         state.fixed = impl.physics.create_static_body();
         impl.physics.static_body(state.fixed).set_transform(transform);
     }
-    return impl.voxel_bodies.emplace(state);
+    const EntityHandle entity = impl.entities.emplace(EntityConfig{
+        "VoxelPiece" + std::to_string(++impl.generated_name), transform});
+    set_owner(impl.grid_owners, grid, entity);
+    if (state.rigid.valid()) {
+        set_owner(impl.rigid_body_owners, state.rigid, entity);
+    }
+    if (state.fixed.valid()) {
+        set_owner(impl.static_body_owners, state.fixed, entity);
+    }
+    const VoxelBodyHandle handle = impl.voxel_bodies.emplace(state);
+    set_owner(impl.voxel_body_owners, handle, entity);
+    return handle;
 }
 
 } // namespace
@@ -338,9 +378,23 @@ void Scene::Impl::synchronize_voxel_colliders() {
     }
 }
 
+void Scene::Impl::synchronize_voxel_owners() {
+    for (const VoxelBodyHandle handle : voxel_bodies.handles()) {
+        const VoxelBodyState& state = voxel_bodies.at(handle);
+        const EntityHandle owner = owner_of(voxel_body_owners, handle);
+        if (state.rigid.valid()) {
+            set_owner(rigid_body_owners, state.rigid, owner);
+        }
+        if (state.fixed.valid()) {
+            set_owner(static_body_owners, state.fixed, owner);
+        }
+    }
+}
+
 void Scene::Impl::process_destruction() {
     VOXEL_PROFILE_ZONE("voxel destruction");
     destruction_stats = {};
+    voxel_body_splits.clear();
     if (!destruction_settings.enabled) {
         return;
     }
@@ -506,6 +560,8 @@ void Scene::Impl::process_destruction() {
             continue;
         }
         const Transform transform = state_transform(*this, state);
+        const EntityHandle source_entity =
+            owner_of(voxel_body_owners, buffer.body);
         const VoxelBodyKind source_kind = state.kind;
         const std::int32_t anchor_below = state.anchor_below;
         MotionState motion{};
@@ -561,6 +617,8 @@ void Scene::Impl::process_destruction() {
                     : VoxelBodyKind::Dynamic;
             set_state_kind(*this, state, retained_kind, transform, motion);
             state.collider_version = 0;
+            voxel_body_splits.push_back(
+                {source_entity, source_entity, buffer.body, true});
         } else {
             const VoxelBodyState removed = state;
             if (removed.rigid.valid()) {
@@ -580,9 +638,12 @@ void Scene::Impl::process_destruction() {
                                                solid_components[i].anchored
                                            ? VoxelBodyKind::Static
                                            : VoxelBodyKind::Dynamic;
-            static_cast<void>(create_piece(*this, dims, palette, cells,
-                                           solid_components[i], kind,
-                                           anchor_below, transform, motion));
+            const VoxelBodyHandle piece =
+                create_piece(*this, dims, palette, cells, solid_components[i],
+                             kind, anchor_below, transform, motion);
+            voxel_body_splits.push_back({source_entity,
+                                         owner_of(voxel_body_owners, piece),
+                                         piece, false});
             ++destruction_stats.bodies_created;
         }
         float failed_mass{};
@@ -598,9 +659,12 @@ void Scene::Impl::process_destruction() {
                 : motion.linear;
         const MotionState released{released_velocity, motion.angular};
         for (const Component& component : failed_components) {
-            static_cast<void>(create_piece(*this, dims, palette, cells,
-                                           component, VoxelBodyKind::Dynamic,
-                                           -1, transform, released));
+            const VoxelBodyHandle piece =
+                create_piece(*this, dims, palette, cells, component,
+                             VoxelBodyKind::Dynamic, -1, transform, released);
+            voxel_body_splits.push_back({source_entity,
+                                         owner_of(voxel_body_owners, piece),
+                                         piece, false});
             ++destruction_stats.bodies_created;
         }
     }
@@ -614,8 +678,283 @@ Scene::Scene(Scene&&) noexcept = default;
 
 Scene& Scene::operator=(Scene&&) noexcept = default;
 
+EntityHandle Scene::create_entity(EntityConfig config) {
+    if (config.parent.valid() && !impl_->entities.contains(config.parent)) {
+        throw std::out_of_range{"Entity parent is not live"};
+    }
+    const auto siblings = config.parent.valid()
+                              ? impl_->entities.at(config.parent).children_
+                              : std::vector<EntityHandle>{};
+    for (const EntityHandle sibling : siblings) {
+        if (impl_->entities.at(sibling).name_ == config.name) {
+            throw std::invalid_argument{
+                "Entity siblings must have unique names"};
+        }
+    }
+    if (!config.parent.valid()) {
+        for (const EntityHandle sibling : impl_->entities.handles()) {
+            const Entity& entity = impl_->entities.at(sibling);
+            if (!entity.parent_.valid() && entity.name_ == config.name) {
+                throw std::invalid_argument{
+                    "Root entities must have unique names"};
+            }
+        }
+    }
+    const EntityHandle handle = impl_->entities.emplace(std::move(config));
+    const EntityHandle parent = impl_->entities.at(handle).parent_;
+    if (parent.valid()) {
+        impl_->entities.at(parent).children_.push_back(handle);
+    }
+    return handle;
+}
+
+bool Scene::has_entity(EntityHandle handle) const noexcept {
+    return impl_->entities.contains(handle);
+}
+
+Entity& Scene::entity(EntityHandle handle) {
+    return impl_->entities.at(handle);
+}
+
+const Entity& Scene::entity(EntityHandle handle) const {
+    return impl_->entities.at(handle);
+}
+
+std::span<const EntityHandle> Scene::entities() const noexcept {
+    return impl_->entities.handles();
+}
+
+Transform Scene::entity_global_transform(EntityHandle handle) const {
+    const Entity& value = impl_->entities.at(handle);
+    if (!value.parent_.valid()) {
+        return value.transform_;
+    }
+    return entity_global_transform(value.parent_) * value.transform_;
+}
+
+void Scene::set_entity_name(EntityHandle handle, std::string name) {
+    if (name.empty()) {
+        throw std::invalid_argument{"Entity name must not be empty"};
+    }
+    const Entity& value = impl_->entities.at(handle);
+    for (const EntityHandle sibling : impl_->entities.handles()) {
+        const Entity& candidate = impl_->entities.at(sibling);
+        if (sibling != handle && candidate.parent_ == value.parent_ &&
+            candidate.name_ == name) {
+            throw std::invalid_argument{
+                "Entity siblings must have unique names"};
+        }
+    }
+    impl_->entities.at(handle).name_ = std::move(name);
+}
+
+void Scene::set_entity_transform(EntityHandle handle,
+                                 const Transform& transform) {
+    impl_->entities.at(handle).transform_ = transform;
+    const Transform global = entity_global_transform(handle);
+    for (const CameraHandle component : impl_->cameras.handles()) {
+        if (camera_entity(component) == handle) {
+            impl_->cameras.at(component).set_transform(global);
+        }
+    }
+    for (const DirectionalLightHandle component :
+         impl_->directional_lights.handles()) {
+        if (directional_light_entity(component) == handle) {
+            impl_->directional_lights.at(component).set_transform(global);
+        }
+    }
+    for (const PointLightHandle component : impl_->point_lights.handles()) {
+        if (point_light_entity(component) == handle) {
+            impl_->point_lights.at(component).set_transform(global);
+        }
+    }
+    for (const SpotLightHandle component : impl_->spot_lights.handles()) {
+        if (spot_light_entity(component) == handle) {
+            impl_->spot_lights.at(component).set_transform(global);
+        }
+    }
+    for (const VoxelGridHandle component : impl_->grids.handles()) {
+        if (voxel_grid_entity(component) == handle) {
+            impl_->grids.at(component).set_transform(global);
+        }
+    }
+    for (const RigidBodyHandle component : impl_->physics.rigid_bodies()) {
+        if (rigid_body_entity(component) == handle) {
+            impl_->physics.rigid_body(component).set_transform(global);
+        }
+    }
+    for (const StaticBodyHandle component : impl_->physics.static_bodies()) {
+        if (static_body_entity(component) == handle) {
+            impl_->physics.static_body(component).set_transform(global);
+        }
+    }
+    const auto children = impl_->entities.at(handle).children_;
+    for (const EntityHandle child : children) {
+        set_entity_transform(child, impl_->entities.at(child).transform_);
+    }
+}
+
+void Scene::set_entity_global_transform(EntityHandle handle,
+                                        const Transform& transform) {
+    const EntityHandle parent = impl_->entities.at(handle).parent_;
+    set_entity_transform(
+        handle,
+        parent.valid()
+            ? inverse_orthonormal(entity_global_transform(parent)) * transform
+            : transform);
+}
+
+void Scene::reparent_entity(EntityHandle handle, EntityHandle parent,
+                            bool keep_global) {
+    if (handle == parent || (parent.valid() && !has_entity(parent))) {
+        throw std::invalid_argument{"Entity parent is invalid"};
+    }
+    for (EntityHandle ancestor = parent; ancestor.valid();
+         ancestor = impl_->entities.at(ancestor).parent_) {
+        if (ancestor == handle) {
+            throw std::invalid_argument{
+                "Entity hierarchy cannot contain a cycle"};
+        }
+    }
+    Entity& value = impl_->entities.at(handle);
+    for (const EntityHandle sibling : impl_->entities.handles()) {
+        const Entity& candidate = impl_->entities.at(sibling);
+        if (sibling != handle && candidate.parent_ == parent &&
+            candidate.name_ == value.name_) {
+            throw std::invalid_argument{
+                "Entity siblings must have unique names"};
+        }
+    }
+    const Transform global = entity_global_transform(handle);
+    if (value.parent_.valid()) {
+        auto& children = impl_->entities.at(value.parent_).children_;
+        std::erase(children, handle);
+    }
+    value.parent_ = parent;
+    if (parent.valid()) {
+        Entity& new_parent = impl_->entities.at(parent);
+        new_parent.children_.push_back(handle);
+    }
+    if (keep_global) {
+        set_entity_global_transform(handle, global);
+    } else {
+        set_entity_transform(handle, value.transform_);
+    }
+}
+
+EntityHandle Scene::find_entity(EntityHandle root,
+                                std::string_view path) const {
+    EntityHandle current = root;
+    while (!path.empty()) {
+        const std::size_t separator = path.find('/');
+        const std::string_view part = path.substr(0, separator);
+        if (part.empty()) {
+            return {};
+        }
+        EntityHandle found{};
+        for (const EntityHandle child : impl_->entities.at(current).children_) {
+            if (impl_->entities.at(child).name_ == part) {
+                found = child;
+                break;
+            }
+        }
+        if (!found.valid()) {
+            return {};
+        }
+        current = found;
+        path = separator == std::string_view::npos ? std::string_view{}
+                                                   : path.substr(separator + 1);
+    }
+    return current;
+}
+
+void Scene::destroy_entity(EntityHandle handle) {
+    const auto children = impl_->entities.at(handle).children_;
+    for (const EntityHandle child : children) {
+        destroy_entity(child);
+    }
+    for (const VoxelBodyHandle component :
+         std::vector<VoxelBodyHandle>{impl_->voxel_bodies.handles().begin(),
+                                      impl_->voxel_bodies.handles().end()}) {
+        if (voxel_body_entity(component) == handle) {
+            destroy_voxel_body(component);
+        }
+    }
+    for (const CameraHandle component :
+         std::vector<CameraHandle>{impl_->cameras.handles().begin(),
+                                   impl_->cameras.handles().end()}) {
+        if (camera_entity(component) == handle) {
+            destroy_camera(component);
+        }
+    }
+    for (const DirectionalLightHandle component :
+         std::vector<DirectionalLightHandle>{
+             impl_->directional_lights.handles().begin(),
+             impl_->directional_lights.handles().end()}) {
+        if (directional_light_entity(component) == handle) {
+            destroy_directional_light(component);
+        }
+    }
+    for (const PointLightHandle component :
+         std::vector<PointLightHandle>{impl_->point_lights.handles().begin(),
+                                       impl_->point_lights.handles().end()}) {
+        if (point_light_entity(component) == handle) {
+            destroy_point_light(component);
+        }
+    }
+    for (const SpotLightHandle component :
+         std::vector<SpotLightHandle>{impl_->spot_lights.handles().begin(),
+                                      impl_->spot_lights.handles().end()}) {
+        if (spot_light_entity(component) == handle) {
+            destroy_spot_light(component);
+        }
+    }
+    for (const VoxelGridHandle component : std::vector<VoxelGridHandle>{
+             impl_->grids.handles().begin(), impl_->grids.handles().end()}) {
+        if (impl_->grids.contains(component) &&
+            voxel_grid_entity(component) == handle) {
+            destroy_voxel_grid(component);
+        }
+    }
+    for (const RigidBodyHandle component :
+         std::vector<RigidBodyHandle>{impl_->physics.rigid_bodies().begin(),
+                                      impl_->physics.rigid_bodies().end()}) {
+        if (impl_->physics.has_rigid_body(component) &&
+            rigid_body_entity(component) == handle) {
+            destroy_rigid_body(component);
+        }
+    }
+    for (const StaticBodyHandle component :
+         std::vector<StaticBodyHandle>{impl_->physics.static_bodies().begin(),
+                                       impl_->physics.static_bodies().end()}) {
+        if (impl_->physics.has_static_body(component) &&
+            static_body_entity(component) == handle) {
+            destroy_static_body(component);
+        }
+    }
+    Entity& value = impl_->entities.at(handle);
+    if (value.parent_.valid()) {
+        std::erase(impl_->entities.at(value.parent_).children_, handle);
+    }
+    impl_->entities.erase(handle);
+}
+
 CameraHandle Scene::create_camera() {
-    return impl_->cameras.emplace();
+    return create_camera(create_entity(
+        EntityConfig{"Camera" + std::to_string(++impl_->generated_name)}));
+}
+
+CameraHandle Scene::create_camera(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    const CameraHandle handle = impl_->cameras.emplace();
+    set_owner(impl_->camera_owners, handle, entity);
+    impl_->cameras.at(handle).set_transform(entity_global_transform(entity));
+    return handle;
+}
+
+EntityHandle Scene::camera_entity(CameraHandle handle) const {
+    static_cast<void>(impl_->cameras.at(handle));
+    return owner_of(impl_->camera_owners, handle);
 }
 
 Camera& Scene::camera(CameraHandle handle) {
@@ -653,7 +992,24 @@ const Camera* Scene::find_current_camera() const noexcept {
 }
 
 VoxelGridHandle Scene::create_voxel_grid(GridDims dims, Vec3 origin) {
-    return impl_->grids.emplace(dims, origin);
+    return create_voxel_grid(
+        create_entity(
+            EntityConfig{"VoxelGrid" + std::to_string(++impl_->generated_name),
+                         Transform{{}, origin}}),
+        dims);
+}
+
+VoxelGridHandle Scene::create_voxel_grid(EntityHandle entity, GridDims dims) {
+    static_cast<void>(impl_->entities.at(entity));
+    const VoxelGridHandle handle = impl_->grids.emplace(dims);
+    set_owner(impl_->grid_owners, handle, entity);
+    impl_->grids.at(handle).set_transform(entity_global_transform(entity));
+    return handle;
+}
+
+EntityHandle Scene::voxel_grid_entity(VoxelGridHandle handle) const {
+    static_cast<void>(impl_->grids.at(handle));
+    return owner_of(impl_->grid_owners, handle);
 }
 
 VoxelGrid& Scene::voxel_grid(VoxelGridHandle handle) {
@@ -689,9 +1045,20 @@ std::span<const VoxelGridHandle> Scene::voxel_grids() const noexcept {
 }
 
 VoxelBodyHandle Scene::create_voxel_body(const VoxelBodyConfig& config) {
+    const EntityHandle owner = create_entity(
+        EntityConfig{"VoxelBody" + std::to_string(++impl_->generated_name),
+                     config.transform});
+    return create_voxel_body(owner, config);
+}
+
+VoxelBodyHandle Scene::create_voxel_body(EntityHandle entity,
+                                         const VoxelBodyConfig& config) {
+    static_cast<void>(impl_->entities.at(entity));
+    const Transform transform = entity_global_transform(entity);
     const VoxelGridHandle grid = impl_->grids.emplace(config.dims);
+    set_owner(impl_->grid_owners, grid, entity);
     VoxelGrid& voxel_grid = impl_->grids.at(grid);
-    voxel_grid.set_transform(config.transform);
+    voxel_grid.set_transform(transform);
     VoxelBodyState state{};
     state.grid = grid;
     state.kind = config.kind;
@@ -699,13 +1066,22 @@ VoxelBodyHandle Scene::create_voxel_body(const VoxelBodyConfig& config) {
     if (config.kind == VoxelBodyKind::Dynamic) {
         state.rigid = impl_->physics.create_rigid_body();
         RigidBody& rigid = impl_->physics.rigid_body(state.rigid);
-        rigid.set_transform(config.transform);
+        rigid.set_transform(transform);
         rigid.set_voxel_grid(grid);
+        set_owner(impl_->rigid_body_owners, state.rigid, entity);
     } else {
         state.fixed = impl_->physics.create_static_body();
-        impl_->physics.static_body(state.fixed).set_transform(config.transform);
+        impl_->physics.static_body(state.fixed).set_transform(transform);
+        set_owner(impl_->static_body_owners, state.fixed, entity);
     }
-    return impl_->voxel_bodies.emplace(state);
+    const VoxelBodyHandle handle = impl_->voxel_bodies.emplace(state);
+    set_owner(impl_->voxel_body_owners, handle, entity);
+    return handle;
+}
+
+EntityHandle Scene::voxel_body_entity(VoxelBodyHandle handle) const {
+    static_cast<void>(impl_->voxel_bodies.at(handle));
+    return owner_of(impl_->voxel_body_owners, handle);
 }
 
 bool Scene::has_voxel_body(VoxelBodyHandle handle) const noexcept {
@@ -758,8 +1134,28 @@ const DestructionStats& Scene::destruction_stats() const noexcept {
     return impl_->destruction_stats;
 }
 
+std::span<const VoxelBodySplit> Scene::voxel_body_splits() const noexcept {
+    return impl_->voxel_body_splits;
+}
+
 DirectionalLightHandle Scene::create_directional_light() {
-    return impl_->directional_lights.emplace();
+    return create_directional_light(create_entity(EntityConfig{
+        "DirectionalLight" + std::to_string(++impl_->generated_name)}));
+}
+
+DirectionalLightHandle Scene::create_directional_light(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    const DirectionalLightHandle handle = impl_->directional_lights.emplace();
+    set_owner(impl_->directional_light_owners, handle, entity);
+    impl_->directional_lights.at(handle).set_transform(
+        entity_global_transform(entity));
+    return handle;
+}
+
+EntityHandle
+Scene::directional_light_entity(DirectionalLightHandle handle) const {
+    static_cast<void>(impl_->directional_lights.at(handle));
+    return owner_of(impl_->directional_light_owners, handle);
 }
 
 DirectionalLight& Scene::directional_light(DirectionalLightHandle handle) {
@@ -786,7 +1182,22 @@ Scene::directional_lights() const noexcept {
 }
 
 PointLightHandle Scene::create_point_light() {
-    return impl_->point_lights.emplace();
+    return create_point_light(create_entity(
+        EntityConfig{"PointLight" + std::to_string(++impl_->generated_name)}));
+}
+
+PointLightHandle Scene::create_point_light(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    const PointLightHandle handle = impl_->point_lights.emplace();
+    set_owner(impl_->point_light_owners, handle, entity);
+    impl_->point_lights.at(handle).set_transform(
+        entity_global_transform(entity));
+    return handle;
+}
+
+EntityHandle Scene::point_light_entity(PointLightHandle handle) const {
+    static_cast<void>(impl_->point_lights.at(handle));
+    return owner_of(impl_->point_light_owners, handle);
 }
 
 PointLight& Scene::point_light(PointLightHandle handle) {
@@ -810,7 +1221,22 @@ std::span<const PointLightHandle> Scene::point_lights() const noexcept {
 }
 
 SpotLightHandle Scene::create_spot_light() {
-    return impl_->spot_lights.emplace();
+    return create_spot_light(create_entity(
+        EntityConfig{"SpotLight" + std::to_string(++impl_->generated_name)}));
+}
+
+SpotLightHandle Scene::create_spot_light(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    const SpotLightHandle handle = impl_->spot_lights.emplace();
+    set_owner(impl_->spot_light_owners, handle, entity);
+    impl_->spot_lights.at(handle).set_transform(
+        entity_global_transform(entity));
+    return handle;
+}
+
+EntityHandle Scene::spot_light_entity(SpotLightHandle handle) const {
+    static_cast<void>(impl_->spot_lights.at(handle));
+    return owner_of(impl_->spot_light_owners, handle);
 }
 
 SpotLight& Scene::spot_light(SpotLightHandle handle) {
@@ -834,7 +1260,22 @@ std::span<const SpotLightHandle> Scene::spot_lights() const noexcept {
 }
 
 RigidBodyHandle Scene::create_rigid_body() {
-    return impl_->physics.create_rigid_body();
+    return create_rigid_body(create_entity(
+        EntityConfig{"RigidBody" + std::to_string(++impl_->generated_name)}));
+}
+
+RigidBodyHandle Scene::create_rigid_body(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    const RigidBodyHandle handle = impl_->physics.create_rigid_body();
+    set_owner(impl_->rigid_body_owners, handle, entity);
+    impl_->physics.rigid_body(handle).set_transform(
+        entity_global_transform(entity));
+    return handle;
+}
+
+EntityHandle Scene::rigid_body_entity(RigidBodyHandle handle) const {
+    static_cast<void>(impl_->physics.rigid_body(handle));
+    return owner_of(impl_->rigid_body_owners, handle);
 }
 
 RigidBody& Scene::rigid_body(RigidBodyHandle handle) {
@@ -864,7 +1305,22 @@ std::span<const RigidBodyHandle> Scene::rigid_bodies() const noexcept {
 }
 
 StaticBodyHandle Scene::create_static_body() {
-    return impl_->physics.create_static_body();
+    return create_static_body(create_entity(
+        EntityConfig{"StaticBody" + std::to_string(++impl_->generated_name)}));
+}
+
+StaticBodyHandle Scene::create_static_body(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    const StaticBodyHandle handle = impl_->physics.create_static_body();
+    set_owner(impl_->static_body_owners, handle, entity);
+    impl_->physics.static_body(handle).set_transform(
+        entity_global_transform(entity));
+    return handle;
+}
+
+EntityHandle Scene::static_body_entity(StaticBodyHandle handle) const {
+    static_cast<void>(impl_->physics.static_body(handle));
+    return owner_of(impl_->static_body_owners, handle);
 }
 
 StaticBody& Scene::static_body(StaticBodyHandle handle) {
@@ -902,17 +1358,40 @@ const PhysicsWorld& Scene::physics() const noexcept {
 }
 
 void Scene::step_physics() {
+    impl_->synchronize_voxel_owners();
     impl_->synchronize_voxel_colliders();
     impl_->physics.step();
     impl_->process_destruction();
     impl_->synchronize_voxel_colliders();
     for (const RigidBodyHandle handle : impl_->physics.rigid_bodies()) {
         const RigidBody& body = impl_->physics.rigid_body(handle);
+        const EntityHandle owner = owner_of(impl_->rigid_body_owners, handle);
+        if (owner.valid() && impl_->entities.contains(owner)) {
+            Entity& entity = impl_->entities.at(owner);
+            entity.transform_ =
+                entity.parent_.valid()
+                    ? inverse_orthonormal(
+                          entity_global_transform(entity.parent_)) *
+                          body.transform()
+                    : body.transform();
+        }
         VoxelGrid* grid = impl_->grids.find(body.voxel_grid());
         if (grid != nullptr) {
             grid->set_transform(body.transform());
         }
     }
+}
+
+std::optional<SceneRayCastHit>
+Scene::ray_cast(const RayCastQuery& query) const {
+    const std::optional<RayCastHit> hit = impl_->physics.ray_cast(query);
+    if (!hit.has_value()) {
+        return std::nullopt;
+    }
+    const EntityHandle owner =
+        hit->is_static() ? owner_of(impl_->static_body_owners, hit->static_body)
+                         : owner_of(impl_->rigid_body_owners, hit->rigid_body);
+    return SceneRayCastHit{owner, *hit};
 }
 
 Environment& Scene::environment() noexcept {

@@ -164,7 +164,8 @@ add_library(voxel_engine STATIC
     renderer/vulkan_buffers.cpp
     renderer/vulkan_pipelines.cpp
     renderer/world_volume_vulkan.cpp
-    scene/camera.cpp
+      scene/camera.cpp
+      scene/entity.cpp
     scene/light.cpp
     scene/prefab_instance.cpp
     scene/render_frame.cpp

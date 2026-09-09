@@ -17,6 +17,7 @@ template <class Tag> struct Handle {
 };
 
 struct CameraTag;
+struct EntityTag;
 struct VoxelGridTag;
 struct DirectionalLightTag;
 struct PointLightTag;
@@ -26,6 +27,7 @@ struct StaticBodyTag;
 struct VoxelBodyTag;
 
 using CameraHandle = Handle<CameraTag>;
+using EntityHandle = Handle<EntityTag>;
 using VoxelGridHandle = Handle<VoxelGridTag>;
 using DirectionalLightHandle = Handle<DirectionalLightTag>;
 using PointLightHandle = Handle<PointLightTag>;

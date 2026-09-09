@@ -30,21 +30,19 @@ struct InstanceContext {
     return model.objects().front();
 }
 
-void paint(VoxelGrid& grid, const VoxModel& model, const VoxObject& object,
-           const Transform& world) {
-    grid.set_transform(world);
+void paint(VoxelGrid& grid, const VoxModel& model, const VoxObject& object) {
     grid.set_palette(model.palette());
     grid.set_cells(object.cells);
 }
 
 void add_vox(const InstanceContext& context, const PrefabNode& node,
-             const Transform& world) {
+             EntityHandle entity) {
     const VoxModel& model = context.assets.vox_model(node.vox.file);
     const VoxObject& object = resolve_object(context.assets, node.vox);
     if (node.vox.body == PrefabBodyKind::None) {
         const VoxelGridHandle handle =
-            context.scene.create_voxel_grid(object.dims);
-        paint(context.scene.voxel_grid(handle), model, object, world);
+            context.scene.create_voxel_grid(entity, object.dims);
+        paint(context.scene.voxel_grid(handle), model, object);
         context.instance.grids.push_back(handle);
         return;
     }
@@ -52,20 +50,19 @@ void add_vox(const InstanceContext& context, const PrefabNode& node,
                                    ? VoxelBodyKind::Dynamic
                                    : VoxelBodyKind::Static;
     const VoxelBodyHandle body = context.scene.create_voxel_body(
-        VoxelBodyConfig{object.dims, world, kind, node.vox.anchor_below});
+        entity, VoxelBodyConfig{object.dims, {}, kind, node.vox.anchor_below});
     const VoxelGridHandle handle = context.scene.voxel_body_grid(body);
-    paint(context.scene.voxel_grid(handle), model, object, world);
+    paint(context.scene.voxel_grid(handle), model, object);
     context.instance.bodies.push_back(body);
 }
 
 void add_light(const InstanceContext& context, const PrefabNode& node,
-               const Transform& world) {
+               EntityHandle entity) {
     const PrefabLight& light = node.light;
     if (light.kind == PrefabLightKind::Directional) {
         const DirectionalLightHandle handle =
-            context.scene.create_directional_light();
+            context.scene.create_directional_light(entity);
         DirectionalLight& created = context.scene.directional_light(handle);
-        created.set_transform(world);
         created.set_color(light.color);
         created.set_energy(light.energy);
         created.set_angular_size(light.angular_size);
@@ -74,9 +71,8 @@ void add_light(const InstanceContext& context, const PrefabNode& node,
         return;
     }
     if (light.kind == PrefabLightKind::Spot) {
-        const SpotLightHandle handle = context.scene.create_spot_light();
+        const SpotLightHandle handle = context.scene.create_spot_light(entity);
         SpotLight& created = context.scene.spot_light(handle);
-        created.set_transform(world);
         created.set_color(light.color);
         created.set_energy(light.energy);
         created.set_range(light.range);
@@ -87,9 +83,8 @@ void add_light(const InstanceContext& context, const PrefabNode& node,
         context.instance.spot_lights.push_back(handle);
         return;
     }
-    const PointLightHandle handle = context.scene.create_point_light();
+    const PointLightHandle handle = context.scene.create_point_light(entity);
     PointLight& created = context.scene.point_light(handle);
-    created.set_transform(world);
     created.set_color(light.color);
     created.set_energy(light.energy);
     created.set_range(light.range);
@@ -99,35 +94,39 @@ void add_light(const InstanceContext& context, const PrefabNode& node,
 }
 
 void build(const InstanceContext& context, const Prefab& prefab,
-           const Transform& root, std::size_t depth) {
+           EntityHandle root, std::size_t depth) {
     if (depth > max_instance_depth) {
         throw std::runtime_error{"prefab instances are nested too deeply"};
     }
     const std::span<const PrefabNode> nodes = prefab.nodes();
-    std::vector<Transform> world;
-    world.reserve(nodes.size());
+    std::vector<EntityHandle> entities;
+    entities.reserve(nodes.size());
     for (const PrefabNode& node : nodes) {
-        const Transform parent =
+        const EntityHandle parent =
             node.parent < 0 ? root
-                            : world[static_cast<std::size_t>(node.parent)];
-        world.push_back(parent * node.transform);
-        const Transform& pose = world.back();
+                            : entities[static_cast<std::size_t>(node.parent)];
+        const EntityHandle entity = context.scene.create_entity(
+            {node.name.empty() ? "Entity" + std::to_string(entities.size())
+                               : node.name,
+             node.transform, parent});
+        entities.push_back(entity);
+        context.instance.entities.push_back(entity);
         switch (node.kind) {
         case PrefabNodeKind::Group:
             break;
         case PrefabNodeKind::Vox:
-            add_vox(context, node, pose);
+            add_vox(context, node, entity);
             break;
         case PrefabNodeKind::Light:
-            add_light(context, node, pose);
+            add_light(context, node, entity);
             break;
         case PrefabNodeKind::Location:
-            context.instance.locations.push_back(
-                PrefabLocation{node.name, pose});
+            context.instance.locations.push_back(PrefabLocation{
+                node.name, context.scene.entity_global_transform(entity)});
             break;
         case PrefabNodeKind::Instance:
             if (!node.instance.empty()) {
-                build(context, context.assets.prefab(node.instance), pose,
+                build(context, context.assets.prefab(node.instance), entity,
                       depth + 1);
             }
             break;
@@ -141,12 +140,19 @@ PrefabInstance instantiate_prefab(Scene& scene, AssetLibrary& assets,
                                   const Prefab& prefab,
                                   const PrefabInstanceConfig& config) {
     PrefabInstance instance;
+    instance.root =
+        scene.create_entity({config.name, config.transform, config.parent});
+    instance.entities.push_back(instance.root);
     const InstanceContext context{scene, assets, instance};
-    build(context, prefab, config.transform, 0);
+    build(context, prefab, instance.root, 0);
     return instance;
 }
 
 void destroy_prefab_instance(Scene& scene, const PrefabInstance& instance) {
+    if (scene.has_entity(instance.root)) {
+        scene.destroy_entity(instance.root);
+        return;
+    }
     for (const VoxelBodyHandle body : instance.bodies) {
         if (scene.has_voxel_body(body)) {
             scene.destroy_voxel_body(body);

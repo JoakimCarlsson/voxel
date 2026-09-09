@@ -26,15 +26,19 @@ class DemoApp final : public voxel::App {
         build_floor(scene);
         build_targets(scene);
 
-        camera_ = scene.create_camera();
+        camera_entity_ = scene.create_entity({"Camera"});
+        camera_ = scene.create_camera(camera_entity_);
         voxel::Camera& camera = scene.camera(camera_);
         camera.set_perspective(60.0F, voxel::ClipRange{0.05F, 100.0F});
-        update_camera(camera);
+        update_camera(scene);
         scene.set_current_camera(camera_);
 
-        sun_ = scene.create_directional_light();
+        const voxel::EntityHandle sun_entity = scene.create_entity({"Sun"});
+        sun_ = scene.create_directional_light(sun_entity);
         voxel::DirectionalLight& sun = scene.directional_light(sun_);
-        sun.set_direction(voxel::Vec3{0.6F, -0.45F, 0.65F});
+        scene.set_entity_global_transform(
+            sun_entity,
+            voxel::looking_at(voxel::Vec3{}, voxel::Vec3{0.6F, -0.45F, 0.65F}));
         sun.set_color(voxel::Color{1.0F, 0.96F, 0.9F});
         sun.set_energy(0.6F);
         sun.set_angular_size(1.5F);
@@ -71,7 +75,7 @@ class DemoApp final : public voxel::App {
                            min_orbit_distance, max_orbit_distance);
         }
 
-        update_camera(camera);
+        update_camera(scene);
 
         if (input.is_action_just_pressed("throw_cube")) {
             throw_cube(scene, camera, input.mouse_position_ndc(),
@@ -87,20 +91,24 @@ class DemoApp final : public voxel::App {
     }
 
   private:
-    void update_camera(voxel::Camera& camera) const {
+    void update_camera(voxel::Scene& scene) const {
         const float horizontal = orbit_distance_ * std::cos(orbit_pitch_);
         const voxel::Vec3 position{
             orbit_target_.x + horizontal * std::sin(orbit_yaw_),
             orbit_target_.y + orbit_distance_ * std::sin(orbit_pitch_),
             orbit_target_.z + horizontal * std::cos(orbit_yaw_)};
-        camera.look_at_from(position, orbit_target_);
+        scene.set_entity_global_transform(
+            camera_entity_, voxel::looking_at(position, orbit_target_));
     }
 
     static void build_floor(voxel::Scene& scene) {
+        voxel::Transform floor_transform{};
+        floor_transform.origin = {-floor_half, 0.0F, -floor_half};
+        const voxel::EntityHandle floor_entity =
+            scene.create_entity({"Floor", floor_transform});
         const voxel::VoxelGridHandle handle = scene.create_voxel_grid(
-            voxel::GridDims{floor_voxels, 1, floor_voxels});
+            floor_entity, voxel::GridDims{floor_voxels, 1, floor_voxels});
         voxel::VoxelGrid& grid = scene.voxel_grid(handle);
-        grid.set_origin(voxel::Vec3{-floor_half, 0.0F, -floor_half});
         voxel::Material floor = voxel::default_material(floor_material);
         floor.color = voxel::Color{0.55F, 0.55F, 0.58F};
         grid.set_material(floor_material, floor);
@@ -109,7 +117,8 @@ class DemoApp final : public voxel::App {
                                                     floor_voxels - 1}},
                   floor_material);
 
-        const voxel::StaticBodyHandle ground = scene.create_static_body();
+        const voxel::StaticBodyHandle ground =
+            scene.create_static_body(floor_entity);
         voxel::BoxShape slab{};
         slab.half_extents =
             voxel::Vec3{floor_half, 0.5F * voxel_size, floor_half};
@@ -123,9 +132,13 @@ class DemoApp final : public voxel::App {
         constexpr float half = 0.5F * static_cast<float>(side) * voxel_size;
         voxel::Transform transform{};
         transform.origin = center - voxel::Vec3{half, half, half};
-        const voxel::VoxelBodyHandle handle = scene.create_voxel_body(
-            {voxel::GridDims{side, side, side}, transform,
-             voxel::VoxelBodyKind::Dynamic, -1});
+        const voxel::EntityHandle entity = scene.create_entity(
+            {"Cube" + std::to_string(++cube_name_), transform});
+        const voxel::VoxelBodyHandle handle =
+            scene.create_voxel_body(entity, {voxel::GridDims{side, side, side},
+                                             {},
+                                             voxel::VoxelBodyKind::Dynamic,
+                                             -1});
         voxel::VoxelGrid& grid =
             scene.voxel_grid(scene.voxel_body_grid(handle));
         grid.set_material(material_id, voxel::default_material(material_id));
@@ -166,12 +179,12 @@ class DemoApp final : public voxel::App {
             camera.project_ray_normal(pointer, aspect);
         const voxel::RayCastQuery query{
             camera.project_ray_origin(pointer, aspect), direction * shot_range};
-        const auto hit = scene.physics().ray_cast(query);
-        if (!hit || !hit->rigid_body.valid()) {
+        const auto hit = scene.ray_cast(query);
+        if (!hit || !hit->physics.rigid_body.valid()) {
             return;
         }
-        scene.rigid_body(hit->rigid_body)
-            .apply_impulse(direction * shot_impulse, hit->position);
+        scene.rigid_body(hit->physics.rigid_body)
+            .apply_impulse(direction * shot_impulse, hit->physics.position);
     }
 
     void reset_targets(voxel::Scene& scene) {
@@ -185,12 +198,14 @@ class DemoApp final : public voxel::App {
     }
 
     voxel::CameraHandle camera_{};
+    voxel::EntityHandle camera_entity_{};
     voxel::DirectionalLightHandle sun_{};
     voxel::Vec3 orbit_target_{0.0F, 0.4F, 0.0F};
     float orbit_yaw_{0.706F};
     float orbit_pitch_{0.493F};
     float orbit_distance_{10.12F};
     std::vector<voxel::VoxelBodyHandle> cubes_;
+    std::uint64_t cube_name_{};
 
     static constexpr float orbit_radians_per_pixel = 0.005F;
     static constexpr float pan_meters_per_pixel = 0.0015F;

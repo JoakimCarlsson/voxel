@@ -1,17 +1,27 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <voxel/camera.hpp>
+#include <voxel/entity.hpp>
 #include <voxel/environment.hpp>
 #include <voxel/handle.hpp>
 #include <voxel/light.hpp>
 #include <voxel/physics_world.hpp>
+#include <voxel/ray_cast.hpp>
 #include <voxel/voxel_body.hpp>
 #include <voxel/voxel_grid.hpp>
 #include <voxel/world_volume.hpp>
 
 namespace voxel {
+
+struct SceneRayCastHit {
+    EntityHandle entity{};
+    RayCastHit physics{};
+};
 
 class Scene final {
   public:
@@ -23,7 +33,25 @@ class Scene final {
     Scene(const Scene&) = delete;
     Scene& operator=(const Scene&) = delete;
 
+    [[nodiscard]] EntityHandle create_entity(EntityConfig config);
+    [[nodiscard]] bool has_entity(EntityHandle handle) const noexcept;
+    [[nodiscard]] Entity& entity(EntityHandle handle);
+    [[nodiscard]] const Entity& entity(EntityHandle handle) const;
+    [[nodiscard]] std::span<const EntityHandle> entities() const noexcept;
+    void destroy_entity(EntityHandle handle);
+    void set_entity_name(EntityHandle handle, std::string name);
+    void set_entity_transform(EntityHandle handle, const Transform& transform);
+    void set_entity_global_transform(EntityHandle handle,
+                                     const Transform& transform);
+    [[nodiscard]] Transform entity_global_transform(EntityHandle handle) const;
+    void reparent_entity(EntityHandle handle, EntityHandle parent,
+                         bool keep_global = true);
+    [[nodiscard]] EntityHandle find_entity(EntityHandle root,
+                                           std::string_view path) const;
+
     [[nodiscard]] CameraHandle create_camera();
+    [[nodiscard]] CameraHandle create_camera(EntityHandle entity);
+    [[nodiscard]] EntityHandle camera_entity(CameraHandle handle) const;
     [[nodiscard]] Camera& camera(CameraHandle handle);
     [[nodiscard]] const Camera& camera(CameraHandle handle) const;
     [[nodiscard]] bool has_camera(CameraHandle handle) const noexcept;
@@ -34,6 +62,9 @@ class Scene final {
 
     [[nodiscard]] VoxelGridHandle create_voxel_grid(GridDims dims,
                                                     Vec3 origin = {});
+    [[nodiscard]] VoxelGridHandle create_voxel_grid(EntityHandle entity,
+                                                    GridDims dims);
+    [[nodiscard]] EntityHandle voxel_grid_entity(VoxelGridHandle handle) const;
     [[nodiscard]] VoxelGrid& voxel_grid(VoxelGridHandle handle);
     [[nodiscard]] const VoxelGrid& voxel_grid(VoxelGridHandle handle) const;
     [[nodiscard]] bool has_voxel_grid(VoxelGridHandle handle) const noexcept;
@@ -42,6 +73,9 @@ class Scene final {
 
     [[nodiscard]] VoxelBodyHandle
     create_voxel_body(const VoxelBodyConfig& config);
+    [[nodiscard]] VoxelBodyHandle
+    create_voxel_body(EntityHandle entity, const VoxelBodyConfig& config);
+    [[nodiscard]] EntityHandle voxel_body_entity(VoxelBodyHandle handle) const;
     [[nodiscard]] bool has_voxel_body(VoxelBodyHandle handle) const noexcept;
     void destroy_voxel_body(VoxelBodyHandle handle);
     [[nodiscard]] std::span<const VoxelBodyHandle>
@@ -56,8 +90,14 @@ class Scene final {
     [[nodiscard]] const DestructionSettings&
     destruction_settings() const noexcept;
     [[nodiscard]] const DestructionStats& destruction_stats() const noexcept;
+    [[nodiscard]] std::span<const VoxelBodySplit>
+    voxel_body_splits() const noexcept;
 
     [[nodiscard]] DirectionalLightHandle create_directional_light();
+    [[nodiscard]] DirectionalLightHandle
+    create_directional_light(EntityHandle entity);
+    [[nodiscard]] EntityHandle
+    directional_light_entity(DirectionalLightHandle handle) const;
     [[nodiscard]] DirectionalLight&
     directional_light(DirectionalLightHandle handle);
     [[nodiscard]] const DirectionalLight&
@@ -69,6 +109,9 @@ class Scene final {
     directional_lights() const noexcept;
 
     [[nodiscard]] PointLightHandle create_point_light();
+    [[nodiscard]] PointLightHandle create_point_light(EntityHandle entity);
+    [[nodiscard]] EntityHandle
+    point_light_entity(PointLightHandle handle) const;
     [[nodiscard]] PointLight& point_light(PointLightHandle handle);
     [[nodiscard]] const PointLight& point_light(PointLightHandle handle) const;
     [[nodiscard]] bool has_point_light(PointLightHandle handle) const noexcept;
@@ -77,6 +120,8 @@ class Scene final {
     point_lights() const noexcept;
 
     [[nodiscard]] SpotLightHandle create_spot_light();
+    [[nodiscard]] SpotLightHandle create_spot_light(EntityHandle entity);
+    [[nodiscard]] EntityHandle spot_light_entity(SpotLightHandle handle) const;
     [[nodiscard]] SpotLight& spot_light(SpotLightHandle handle);
     [[nodiscard]] const SpotLight& spot_light(SpotLightHandle handle) const;
     [[nodiscard]] bool has_spot_light(SpotLightHandle handle) const noexcept;
@@ -84,6 +129,8 @@ class Scene final {
     [[nodiscard]] std::span<const SpotLightHandle> spot_lights() const noexcept;
 
     [[nodiscard]] RigidBodyHandle create_rigid_body();
+    [[nodiscard]] RigidBodyHandle create_rigid_body(EntityHandle entity);
+    [[nodiscard]] EntityHandle rigid_body_entity(RigidBodyHandle handle) const;
     [[nodiscard]] RigidBody& rigid_body(RigidBodyHandle handle);
     [[nodiscard]] const RigidBody& rigid_body(RigidBodyHandle handle) const;
     [[nodiscard]] bool has_rigid_body(RigidBodyHandle handle) const noexcept;
@@ -92,6 +139,9 @@ class Scene final {
     rigid_bodies() const noexcept;
 
     [[nodiscard]] StaticBodyHandle create_static_body();
+    [[nodiscard]] StaticBodyHandle create_static_body(EntityHandle entity);
+    [[nodiscard]] EntityHandle
+    static_body_entity(StaticBodyHandle handle) const;
     [[nodiscard]] StaticBody& static_body(StaticBodyHandle handle);
     [[nodiscard]] const StaticBody& static_body(StaticBodyHandle handle) const;
     [[nodiscard]] bool has_static_body(StaticBodyHandle handle) const noexcept;
@@ -102,6 +152,8 @@ class Scene final {
     [[nodiscard]] PhysicsWorld& physics() noexcept;
     [[nodiscard]] const PhysicsWorld& physics() const noexcept;
     void step_physics();
+    [[nodiscard]] std::optional<SceneRayCastHit>
+    ray_cast(const RayCastQuery& query) const;
 
     [[nodiscard]] Environment& environment() noexcept;
     [[nodiscard]] const Environment& environment() const noexcept;

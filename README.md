@@ -88,6 +88,7 @@ API reference:
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Asset library](docs/api/asset-library.md) | `AssetLibrary` |
 | [Scene](docs/api/scene/scene.md) | `Scene` |
+| [Entity](docs/api/scene/entity.md) | `Entity`, `EntityConfig`, `EntityHandle`, `SceneRayCastHit` |
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
 | [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `AmbientSource`, `Tonemapper` |
@@ -105,6 +106,6 @@ API reference:
 | [Ray cast](docs/api/physics/ray-cast.md) | `RayCastQuery`, `RayCastHit` |
 | [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Color`, `Mat4`, `Basis`, `Quat`, `Transform`, `Aabb`, `ClipRange` |
 | [Projection](docs/api/core/projection.md) | `Projection` |
-| [Handle](docs/api/core/handle.md) | `Handle`, and the seven handle aliases |
+| [Handle](docs/api/core/handle.md) | `Handle` and the public handle aliases |
 
 `AGENTS.md` holds the rules for changing this repository.
