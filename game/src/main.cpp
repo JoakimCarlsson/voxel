@@ -122,7 +122,8 @@ class DemoApp final : public voxel::App {
         voxel::BoxShape slab{};
         slab.half_extents =
             voxel::Vec3{floor_half, 0.5F * voxel_size, floor_half};
-        slab.transform.origin = voxel::Vec3{0.0F, 0.5F * voxel_size, 0.0F};
+        slab.transform.origin =
+            voxel::Vec3{floor_half, 0.5F * voxel_size, floor_half};
         scene.static_body(ground).add_box(slab);
     }
 
