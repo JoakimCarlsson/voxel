@@ -46,6 +46,23 @@ across frames. Store the handle instead.
 Passing a stale or default-constructed handle to an accessor or a destroy
 method throws `std::out_of_range`.
 
+## Transforms
+
+| Method | Notes |
+| --- | --- |
+| `void set_entity_transform(EntityHandle, const Transform&)` | Sets the local transform and marks the subtree dirty. Consumers are written by the next resolve. |
+| `void set_entity_global_transform(EntityHandle, const Transform&)` | Derives the local transform from the parent's resolved global. |
+| `Transform entity_global_transform(EntityHandle) const` | Resolves and caches this entity's global transform. Throws `std::out_of_range` unless the entity is live. |
+| `void resolve_transforms()` | Resolves every dirty subtree and writes the results onto attached cameras, lights, grids and physics bodies, in ascending handle index order. Does nothing when nothing is dirty. |
+| `void apply_transform_interpolation(float alpha)` | Blends each rigid body's previous and current pose into its render consumers only. |
+| `void set_transform_interpolation(bool) noexcept` | On by default. |
+| `bool transform_interpolation() const noexcept` | |
+| `const TransformStats& transform_stats() const noexcept` | Counters for the last resolve. |
+
+The engine's frame loop calls `resolve_transforms` and
+`apply_transform_interpolation` for a game. Both contracts, including which
+consumers interpolation may touch, are in [Entity](entity.md).
+
 ## Activation
 
 | Method | Notes |
@@ -210,8 +227,8 @@ when it already has a rigid body, a static body, or a voxel body.
 
 | Method | Notes |
 | --- | --- |
-| `PhysicsWorld& physics() noexcept` | Settings, statistics and stepping. Const overload available. |
-| `void step_physics()` | One fixed step, then every simulated rigid body's transform is copied into its attached voxel grid. The engine loop calls this; a game only calls it when running its own schedule. Never destroys an entity, so a queued entity simulates until the flush. |
+| `PhysicsWorld& physics() noexcept` | Settings, statistics and stepping. Resolves dirty transforms first, so a body reached through it is never behind its entity. Const overload available. |
+| `void step_physics()` | Resolves dirty transforms, runs one fixed step, then copies every simulated rigid body's transform onto its owning entity, records the body's previous and current pose, and synchronizes the render consumers in its subtree. The engine loop calls this; a game only calls it when running its own schedule. Never destroys an entity, so a queued entity simulates until the flush. |
 
 A body on an entity that is inactive in the hierarchy is not simulated: the
 scene clears `RigidBody::simulated` and `StaticBody::simulated` for it, and

@@ -51,6 +51,11 @@ class Scene final {
     void set_entity_global_transform(EntityHandle handle,
                                      const Transform& transform);
     [[nodiscard]] Transform entity_global_transform(EntityHandle handle) const;
+    void resolve_transforms();
+    void apply_transform_interpolation(float alpha);
+    void set_transform_interpolation(bool enabled) noexcept;
+    [[nodiscard]] bool transform_interpolation() const noexcept;
+    [[nodiscard]] const TransformStats& transform_stats() const noexcept;
     void reparent_entity(EntityHandle handle, EntityHandle parent,
                          bool keep_global = true);
     [[nodiscard]] EntityHandle find_entity(EntityHandle root,

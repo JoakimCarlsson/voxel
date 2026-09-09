@@ -35,6 +35,12 @@ struct SceneCounts {
     std::uint32_t sleeping_bodies{};
     std::uint32_t inactive_bodies{};
     std::uint32_t contacts{};
+    std::size_t dirty_transforms{};
+    std::uint64_t invalidated_transforms{};
+    std::uint64_t resolved_transforms{};
+    std::uint64_t synchronized_transforms{};
+    std::size_t interpolated_bodies{};
+    bool interpolation{};
 };
 
 class FrameStats final {

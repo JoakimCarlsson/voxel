@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -8,6 +10,14 @@
 #include <voxel/math.hpp>
 
 namespace voxel {
+
+struct TransformStats {
+    std::size_t dirty{};
+    std::uint64_t invalidated{};
+    std::uint64_t resolved{};
+    std::uint64_t synchronized{};
+    std::size_t interpolated{};
+};
 
 struct EntityConfig {
     std::string name;

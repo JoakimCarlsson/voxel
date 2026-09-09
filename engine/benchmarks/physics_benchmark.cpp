@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <vector>
 
 namespace {
@@ -74,9 +75,15 @@ void run(bool destruction, bool sleeping) {
 } // namespace
 
 int main() {
-    for (int repeat = 0; repeat < 3; ++repeat) {
-        run(false, false);
-        run(true, false);
-        run(true, true);
+    try {
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            run(false, false);
+            run(true, false);
+            run(true, true);
+        }
+    } catch (const std::exception& error) {
+        std::printf("physics benchmark failed: %s\n", error.what());
+        return 1;
     }
+    return 0;
 }

@@ -185,6 +185,7 @@ int run(App& app, const WindowConfig& window_config) {
                                 static_cast<float>(pixel_height);
             previous = now;
 
+            float physics_alpha = 1.0F;
             {
                 VOXEL_PROFILE_ZONE("physics");
                 PhysicsWorld& physics = scene.physics();
@@ -210,6 +211,10 @@ int run(App& app, const WindowConfig& window_config) {
                     scene.step_physics();
                 }
                 info.physics_steps = steps;
+                physics_alpha =
+                    debug.paused
+                        ? 1.0F
+                        : std::clamp(physics_accumulator / step, 0.0F, 1.0F);
             }
             const Clock::time_point physics_end = Clock::now();
 
@@ -232,6 +237,8 @@ int run(App& app, const WindowConfig& window_config) {
                 scene.queued_destroy_entities().size();
             const std::size_t recent_changes = scene.changes().size();
             scene.flush_destroy_queue();
+            scene.resolve_transforms();
+            scene.apply_transform_interpolation(physics_alpha);
 
             const RenderFrame frame = build_render_frame(
                 scene, Extent{static_cast<std::uint32_t>(pixel_width),
@@ -252,6 +259,13 @@ int run(App& app, const WindowConfig& window_config) {
             counts.sleeping_bodies = scene.physics().stats().sleeping_bodies;
             counts.inactive_bodies = scene.physics().stats().inactive_bodies;
             counts.contacts = scene.physics().stats().touching_contacts;
+            const TransformStats& transforms = scene.transform_stats();
+            counts.dirty_transforms = transforms.dirty;
+            counts.invalidated_transforms = transforms.invalidated;
+            counts.resolved_transforms = transforms.resolved;
+            counts.synchronized_transforms = transforms.synchronized;
+            counts.interpolated_bodies = transforms.interpolated;
+            counts.interpolation = scene.transform_interpolation();
             stats.set_scene_counts(counts);
             const Clock::time_point build_end = Clock::now();
 

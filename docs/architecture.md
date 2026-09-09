@@ -125,7 +125,9 @@ core
 - **scene** owns `Camera`, the light types, `Environment`, `Scene`, and the
   voxel-body coordinator. It owns the `PhysicsWorld`, rebuilds voxel colliders,
   consumes solver impacts, splits disconnected voxel components, and copies
-  body transforms into attached grids in `step_physics`. It also owns
+  body transforms into attached grids in `step_physics`. It also owns the
+  entity transform cache and the per-body pose history in
+  `scene/entity_transforms.hpp`. It also owns
   `build_render_frame`, which snapshots the scene into
   the driver-neutral `RenderFrame` declared in `renderer/`. `scene` may include
   `renderer/render_frame.hpp`; `renderer` never includes `scene`.
@@ -164,9 +166,35 @@ grid's lifetime, so a frame built earlier would be left holding dangling
 pointers and the renderer would upload freed memory.
 
 The order in `core/engine.cpp` is therefore: physics steps, `App::update`,
-user interface, `Scene::flush_destroy_queue`, `build_render_frame`, draw.
-Nothing between `build_render_frame` and `RendererVulkan::draw` may touch the
-scene.
+user interface, `Scene::flush_destroy_queue`, `Scene::resolve_transforms`,
+`Scene::apply_transform_interpolation`, `build_render_frame`, draw. Nothing
+between `build_render_frame` and `RendererVulkan::draw` may touch the scene.
+
+## The transform resolution boundary
+
+Writing an entity transform marks its subtree dirty instead of walking it, so
+between the write and the resolve the attached cameras, lights, grids and
+bodies still hold their previous poses.
+`Scene::resolve_transforms` is where that debt is paid, and the frame loop calls
+it after the flush and before `build_render_frame` for the same reason the flush
+sits there: everything that can move an entity has already run, and nothing
+reads the scene again before the snapshot. Resolving after the flush also means
+no dirty root can name an entity the flush has destroyed.
+
+That single call is a placement, not a requirement. Every `Scene` accessor that
+hands out a transform-consuming object resolves first, and so do
+`Scene::step_physics` and `Scene::ray_cast`, so game code that moves an entity
+and immediately reads its camera or ray-casts against its body sees the new
+pose. Resolving twice costs nothing: the second call finds no dirty roots.
+
+`Scene::apply_transform_interpolation` runs immediately after, in the last slot
+before the snapshot, and it is the only scene write that happens with the dirty
+set already empty. It writes render consumers only — no local transform, no
+cached global, no physics body — so it cannot create new dirty work and the
+resolve inside `build_render_frame`'s accessors stays a no-op. Putting it after
+the resolve rather than inside it is what keeps interpolation off the
+simulation: a step's writeback and a hierarchy resolve both carry simulation
+poses, and only this last pass replaces them with blended ones.
 
 ## The destroy queue boundary
 
@@ -185,6 +213,14 @@ Immediate `Scene::destroy_entity` remains available for setup and teardown,
 where the caller knows nothing refers to the subtree. Destruction processing
 inside `Scene::step_physics` destroys components immediately for the same
 reason: it runs before anything in the frame has read the scene.
+
+The transform cache changes what the physics writeback touches. A step used to
+copy each body's transform onto its entity and onto that body's own grid, and
+stop there, so a grid or light parented under a falling body did not move. It
+now resolves the body's subtree and writes every render consumer in it. Physics
+bodies are deliberately left out of that walk: the solver owns a body's
+transform during a step, so a body parented under another body is not dragged
+by it, and physics results are unchanged.
 
 `build_render_frame` reads each entity's derived `active_in_hierarchy` state
 and leaves an inactive entity's grids, lights and current camera out of the

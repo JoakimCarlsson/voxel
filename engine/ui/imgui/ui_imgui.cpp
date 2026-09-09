@@ -235,6 +235,16 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         ImGui::Text("groups      %zu", counts.groups);
         ImGui::Text("queued      %zu", counts.queued_entities);
         ImGui::Text("changes     %zu", counts.recent_changes);
+        ImGui::Text(
+            "dirty tf    %zu roots   %llu marked", counts.dirty_transforms,
+            static_cast<unsigned long long>(counts.invalidated_transforms));
+        ImGui::Text(
+            "resolved tf %llu   %llu synced",
+            static_cast<unsigned long long>(counts.resolved_transforms),
+            static_cast<unsigned long long>(counts.synchronized_transforms));
+        ImGui::Text("interp      %s   %zu bodies",
+                    counts.interpolation ? "on" : "off",
+                    counts.interpolated_bodies);
         ImGui::Text("grids       %zu", counts.grids);
         ImGui::Text("voxel cells %llu",
                     static_cast<unsigned long long>(counts.voxel_cells));
@@ -417,6 +427,11 @@ void UiImgui::draw_physics(Scene& scene) {
         ImGui::Text("grids       %zu", scene.voxel_grids().size());
 
         ImGui::Text("entities    %zu", scene.entities().size());
+
+        bool interpolation = scene.transform_interpolation();
+        if (ImGui::Checkbox("interpolate render poses", &interpolation)) {
+            scene.set_transform_interpolation(interpolation);
+        }
 
         ImGui::SeparatorText("Groups");
         if (scene.group_names().empty()) {

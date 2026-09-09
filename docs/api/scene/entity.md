@@ -24,6 +24,8 @@ const voxel::EntityHandle wheel =
 `set_entity_global_transform` derives the corresponding local transform.
 `reparent_entity` rejects cycles and keeps the global transform by default.
 `find_entity` follows slash-separated child names from a supplied root.
+Global transforms are cached and recomputed only where the hierarchy changed;
+[Transform resolution](#transform-resolution) has the rules.
 
 Destroying an entity recursively destroys its descendants and all attached
 scene components. Handles are generational and become invalid after removal.
@@ -35,6 +37,80 @@ the engine reserves for it. `Scene::destroy_entity` destroys immediately and is
 for setup and teardown, where the caller knows nothing else refers to the
 subtree. [Scene](scene.md) has both contracts, and every step of a destruction
 is reported in the [scene change](scene-change.md) stream.
+
+## Transform resolution
+
+An entity stores its local transform and a cached global one. Writing a local
+transform does not walk the subtree: it marks the entity and every descendant
+stale, and records the entity as one dirty root. Nothing else happens until
+something needs the result.
+
+Two things need it, and they are separate.
+
+- **Reading a global transform.** `Scene::entity_global_transform` resolves the
+  cache for that entity alone, walking up to the nearest ancestor whose cache
+  is still valid and composing back down. A second read costs one comparison.
+  It never touches attached components.
+- **Synchronizing consumers.** `Scene::resolve_transforms` walks every dirty
+  root's subtree and writes the resolved global onto that entity's camera,
+  lights, voxel grid and physics body. This is what moves the objects a
+  parent's motion should drag along. The dirty roots are visited in ascending
+  handle index order and each subtree in child order, so the writes happen in
+  the same sequence from run to run.
+
+Resolution is idempotent. A hierarchy nothing has touched resolves nothing: no
+cache is recomputed and no consumer is written, however often
+`resolve_transforms` is called. Moving one entity costs one global per entity
+in its subtree and one write per attached component, never one walk to the root
+per descendant.
+
+A game does not have to call `resolve_transforms` itself. The engine's frame
+loop calls it at the point described in
+[the architecture](../../architecture.md), and every accessor that hands out a
+transform-consuming object — `camera`, the three light accessors, `voxel_grid`,
+`rigid_body`, `static_body`, `find_current_camera` — resolves first, as do
+`Scene::physics`, `Scene::step_physics` and `Scene::ray_cast`. Reading a camera immediately after
+moving its entity therefore sees the new pose, exactly as it did when the
+hierarchy was walked eagerly.
+
+`Scene::transform_stats` reports the last resolve as a `TransformStats`:
+
+| Field | Meaning |
+| --- | --- |
+| `dirty` | Dirty roots the resolve started from. |
+| `invalidated` | Entities marked stale since the previous resolve, including those marked by the physics writeback. |
+| `resolved` | Global transforms actually recomputed, whether by a resolve or by an on-demand read. |
+| `synchronized` | Entities whose consumers were written. |
+| `interpolated` | Bodies the last `apply_transform_interpolation` blended. |
+
+## Physics poses and render interpolation
+
+Physics runs on a fixed step and the renderer does not, so the last stepped
+pose is up to one step stale by the time it is drawn. The scene keeps the
+previous and current pose of every rigid body — a [`Pose`](../core/math.md)
+pair, recorded once per `Scene::step_physics` in ascending body handle order —
+and `Scene::apply_transform_interpolation(alpha)` blends them into the pose the
+renderer draws.
+
+The blend reaches render consumers only: the body's voxel grid, and the
+cameras, lights and grids on descendant entities, composed through their local
+transforms. It never writes an entity's local or cached global transform, never
+writes a rigid or static body, and never runs during a step. Simulation
+transforms, collider positions, contacts, islands, sleeping and every
+`Scene::ray_cast` result are therefore bit-for-bit what they would be with
+interpolation off; only what is drawn changes. Bodies that are not simulated are
+skipped, so an inactive entity's grid keeps the pose it had.
+
+| Method | Notes |
+| --- | --- |
+| `void set_transform_interpolation(bool)` | On by default. Turning it off restores every render consumer to its simulation pose on the next `apply_transform_interpolation`. |
+| `bool transform_interpolation() const noexcept` | |
+| `void apply_transform_interpolation(float alpha)` | `alpha` is the fraction of a step owed, clamped to `[0, 1]`. `0` draws the previous pose and `1` the current one. |
+
+The frame loop passes the fixed-step accumulator's remaining fraction, and `1`
+while physics is paused so a paused scene draws its true state. Bodies whose
+pose has not changed — asleep, or resting — blend to the same transform either
+way, so a settled stack costs nothing visible.
 
 ## Active state
 
@@ -59,7 +135,7 @@ Inactivity suspends an entity's components; it never discards their state.
 | Voxel grid | Not drawn and not traced, so it casts no shadow and receives none. Every voxel, the palette and the transform are kept. |
 | Directional, point, spot light | Not sent to the GPU and does not count against the 64-light budget. Its own `enabled` flag, color, energy and transform are kept. |
 | Camera | If it is the current camera, `Scene::find_current_camera` returns `nullptr` and the frame draws the background only. It stays the current camera and comes back when the entity is reactivated. |
-| Rigid body | `RigidBody::simulated` is cleared: no broad-phase proxies, no contacts, no integration, no ray-cast hits, no debug lines, and no sleep accounting. Transform, velocities, mass, shapes and sleep state are kept, and the scene stops copying the body's transform onto its entity. |
+| Rigid body | `RigidBody::simulated` is cleared: no broad-phase proxies, no contacts, no integration, no ray-cast hits, no debug lines, and no sleep accounting. Transform, velocities, mass, shapes and sleep state are kept, and the scene stops copying the body's transform onto its entity and stops interpolating its render pose. |
 | Static body | `StaticBody::simulated` is cleared, with the same loss of proxies, contacts, ray-cast hits and debug lines. Transform and shapes are kept. |
 | Voxel body | Both of its parts follow the rules above, and its colliders are still rebuilt from grid edits so they are correct the moment it reactivates. |
 

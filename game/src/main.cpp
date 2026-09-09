@@ -23,6 +23,9 @@ class DemoApp final : public voxel::App {
         input_map.bind_key("reset_targets", voxel::Key::r);
         input_map.bind_key("remove_target", voxel::Key::x);
         input_map.bind_key("toggle_targets", voxel::Key::t);
+        input_map.bind_key("drop_cubes", voxel::Key::f);
+        input_map.bind_key("stack_cubes", voxel::Key::g);
+        input_map.bind_key("toggle_interpolation", voxel::Key::i);
     }
 
     void start(voxel::Scene& scene) override {
@@ -99,6 +102,15 @@ class DemoApp final : public voxel::App {
         if (input.is_action_just_pressed("toggle_targets")) {
             scene.set_entity_active(targets_entity_,
                                     !scene.is_entity_active(targets_entity_));
+        }
+        if (input.is_action_just_pressed("drop_cubes")) {
+            drop_cubes(scene);
+        }
+        if (input.is_action_just_pressed("stack_cubes")) {
+            stack_cubes(scene);
+        }
+        if (input.is_action_just_pressed("toggle_interpolation")) {
+            scene.set_transform_interpolation(!scene.transform_interpolation());
         }
     }
 
@@ -180,6 +192,34 @@ class DemoApp final : public voxel::App {
         create_target(scene, {1.2F, 0.4F, 0.0F}, metal);
     }
 
+    void drop_cubes(voxel::Scene& scene) {
+        constexpr voxel::MaterialId material =
+            voxel::material_band_first(voxel::MaterialType::Unbreakable);
+        for (std::uint32_t i = 0; i < drop_cube_count; ++i) {
+            const float lane =
+                (static_cast<float>(i) - 0.5F * (drop_cube_count - 1)) *
+                drop_cube_spacing;
+            static_cast<void>(create_cube(
+                scene,
+                voxel::Vec3{lane, drop_height + static_cast<float>(i) * 0.35F,
+                            -1.6F},
+                material, voxel::EntityHandle{}));
+        }
+    }
+
+    void stack_cubes(voxel::Scene& scene) {
+        constexpr voxel::MaterialId material =
+            voxel::material_band_first(voxel::MaterialType::Unbreakable);
+        constexpr float side = 6.0F * voxel_size;
+        for (std::uint32_t i = 0; i < stack_cube_count; ++i) {
+            static_cast<void>(create_cube(
+                scene,
+                voxel::Vec3{2.4F, 0.5F * side + static_cast<float>(i) * side,
+                            1.6F},
+                material, voxel::EntityHandle{}));
+        }
+    }
+
     void throw_cube(voxel::Scene& scene, const voxel::Camera& camera,
                     voxel::Vec2 pointer, float aspect) {
         constexpr voxel::MaterialId material =
@@ -254,6 +294,10 @@ class DemoApp final : public voxel::App {
     static constexpr float min_orbit_distance = 1.0F;
     static constexpr float max_orbit_distance = 40.0F;
     static constexpr float throw_speed = 12.0F;
+    static constexpr std::uint32_t drop_cube_count = 5;
+    static constexpr std::uint32_t stack_cube_count = 6;
+    static constexpr float drop_cube_spacing = 0.9F;
+    static constexpr float drop_height = 2.2F;
     static constexpr float shot_range = 100.0F;
     static constexpr float shot_impulse = 600.0F;
 };

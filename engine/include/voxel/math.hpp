@@ -50,6 +50,10 @@ struct Color {
     return {a.x / s, a.y / s, a.z / s};
 }
 
+[[nodiscard]] constexpr Vec3 lerp(Vec3 a, Vec3 b, float t) noexcept {
+    return a + (b - a) * t;
+}
+
 [[nodiscard]] constexpr float dot(Vec3 a, Vec3 b) noexcept {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
@@ -177,6 +181,7 @@ struct Quat {
 [[nodiscard]] Quat quat_from_basis(const Basis& basis) noexcept;
 [[nodiscard]] Basis basis_from_quat(Quat q) noexcept;
 [[nodiscard]] Quat integrate_rotation(Quat q, Vec3 angular_delta) noexcept;
+[[nodiscard]] Quat slerp(Quat a, Quat b, float t) noexcept;
 
 struct Transform {
     Basis basis{};
@@ -190,6 +195,17 @@ struct Transform {
                                             const Transform& b) noexcept {
     return {a.basis * b.basis, a.basis * b.origin + a.origin};
 }
+
+struct Pose {
+    Vec3 position{};
+    Quat rotation{};
+
+    [[nodiscard]] constexpr bool
+    operator==(const Pose&) const noexcept = default;
+};
+
+[[nodiscard]] Transform to_transform(const Pose& pose) noexcept;
+[[nodiscard]] Pose interpolate(const Pose& a, const Pose& b, float t) noexcept;
 
 struct Aabb {
     Vec3 min{};
