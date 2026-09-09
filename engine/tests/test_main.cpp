@@ -16,6 +16,7 @@ void test_voxel_destruction();
 void test_camera();
 void test_frame_stats();
 void test_scene();
+void test_scene_changes();
 void test_entity_components();
 void test_light();
 void test_grid_table();
@@ -44,6 +45,7 @@ int main() {
     voxel::test::test_camera();
     voxel::test::test_frame_stats();
     voxel::test::test_scene();
+    voxel::test::test_scene_changes();
     voxel::test::test_entity_components();
     voxel::test::test_light();
     voxel::test::test_grid_table();

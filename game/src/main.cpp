@@ -20,10 +20,11 @@ class DemoApp final : public voxel::App {
         input_map.bind_mouse_button("shoot", voxel::MouseButton::left);
         input_map.bind_key("throw_cube", voxel::Key::space);
         input_map.bind_key("reset_targets", voxel::Key::r);
+        input_map.bind_key("remove_target", voxel::Key::x);
     }
 
     void start(voxel::Scene& scene) override {
-        build_floor(scene);
+        floor_entity_ = build_floor(scene);
         build_targets(scene);
 
         camera_entity_ = scene.create_entity({"Camera"});
@@ -88,6 +89,10 @@ class DemoApp final : public voxel::App {
         if (input.is_action_just_pressed("reset_targets")) {
             reset_targets(scene);
         }
+        if (input.is_action_just_pressed("remove_target")) {
+            remove_target(scene, camera, input.mouse_position_ndc(),
+                          frame.aspect_ratio);
+        }
     }
 
   private:
@@ -101,7 +106,7 @@ class DemoApp final : public voxel::App {
             camera_entity_, voxel::looking_at(position, orbit_target_));
     }
 
-    static void build_floor(voxel::Scene& scene) {
+    static voxel::EntityHandle build_floor(voxel::Scene& scene) {
         voxel::Transform floor_transform{};
         floor_transform.origin = {-floor_half, 0.0F, -floor_half};
         const voxel::EntityHandle floor_entity =
@@ -125,6 +130,7 @@ class DemoApp final : public voxel::App {
         slab.transform.origin =
             voxel::Vec3{floor_half, 0.5F * voxel_size, floor_half};
         scene.static_body(ground).add_box(slab);
+        return floor_entity;
     }
 
     voxel::VoxelBodyHandle create_cube(voxel::Scene& scene, voxel::Vec3 center,
@@ -188,6 +194,20 @@ class DemoApp final : public voxel::App {
             .apply_impulse(direction * shot_impulse, hit->physics.position);
     }
 
+    void remove_target(voxel::Scene& scene, const voxel::Camera& camera,
+                       voxel::Vec2 pointer, float aspect) const {
+        const voxel::Vec3 direction =
+            camera.project_ray_normal(pointer, aspect);
+        const voxel::RayCastQuery query{
+            camera.project_ray_origin(pointer, aspect), direction * shot_range};
+        const auto hit = scene.ray_cast(query);
+        if (!hit || !scene.has_entity(hit->entity) ||
+            hit->entity == floor_entity_) {
+            return;
+        }
+        scene.queue_destroy_entity(hit->entity);
+    }
+
     void reset_targets(voxel::Scene& scene) {
         for (const voxel::VoxelBodyHandle handle : cubes_) {
             if (scene.has_voxel_body(handle)) {
@@ -200,6 +220,7 @@ class DemoApp final : public voxel::App {
 
     voxel::CameraHandle camera_{};
     voxel::EntityHandle camera_entity_{};
+    voxel::EntityHandle floor_entity_{};
     voxel::DirectionalLightHandle sun_{};
     voxel::Vec3 orbit_target_{0.0F, 0.4F, 0.0F};
     float orbit_yaw_{0.706F};

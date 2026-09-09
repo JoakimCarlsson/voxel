@@ -164,8 +164,32 @@ grid's lifetime, so a frame built earlier would be left holding dangling
 pointers and the renderer would upload freed memory.
 
 The order in `core/engine.cpp` is therefore: physics steps, `App::update`,
-user interface, `build_render_frame`, draw. Nothing between
-`build_render_frame` and `RendererVulkan::draw` may touch the scene.
+user interface, `Scene::flush_destroy_queue`, `build_render_frame`, draw.
+Nothing between `build_render_frame` and `RendererVulkan::draw` may touch the
+scene.
+
+## The destroy queue boundary
+
+`Scene::queue_destroy_entity` records a handle and changes nothing else, and
+`Scene::flush_destroy_queue` is the one place in the frame where queued
+entities are actually destroyed. The frame loop calls it after the user
+interface and immediately before `build_render_frame`, which is the only
+position that satisfies both sides of the problem: everything that can queue an
+entity has already run, and nothing that holds a handle into the scene runs
+again before the snapshot is rebuilt. Physics results, a `Scene::ray_cast` hit
+handed to game code, and the diagnostics panels therefore all refer to entities
+that are still live for the whole frame in which they were queued, and the
+render frame is built from a scene the flush has already settled.
+
+Immediate `Scene::destroy_entity` remains available for setup and teardown,
+where the caller knows nothing refers to the subtree. Destruction processing
+inside `Scene::step_physics` destroys components immediately for the same
+reason: it runs before anything in the frame has read the scene.
+
+The flush is also what bounds the scene change stream, since it ends the
+previous window of `Scene::changes()`. Both contracts are in
+[docs/api/scene/scene.md](api/scene/scene.md) and
+[docs/api/scene/scene-change.md](api/scene/scene-change.md).
 
 ## The driver interop boundary
 

@@ -2,7 +2,10 @@
 
 After `Scene::step_physics`, `Scene::voxel_body_splits()` describes the latest
 destruction split. Each `VoxelBodySplit` identifies the source entity, the
-piece entity and body, and whether that piece retained the original source.
+piece entity and body, and whether that piece retained the original source. The
+same splits appear in order as `VoxelBodySplit` entries in the
+[scene change](../scene/scene-change.md) stream, next to the entity and
+component changes the split caused.
 
 ```cpp
 #include <voxel/voxel_body.hpp>
@@ -68,5 +71,9 @@ geometry receive the impact impulse.
 radius, and maximum damage radius. `DestructionStats` reports accepted impacts,
 failed voxels, and bodies created by the latest step.
 
+Destruction never destroys an entity, only its components, so an entity queued
+for destruction keeps splitting and simulating until the flush.
+
 See also: [Voxel grid](voxel-grid.md), [Scene](../scene/scene.md),
+[Scene change](../scene/scene-change.md),
 [Physics world](../physics/physics-world.md).

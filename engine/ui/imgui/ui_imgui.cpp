@@ -229,6 +229,8 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         const SceneCounts& counts = stats.scene_counts();
         ImGui::Text("resolution  %u x %u", counts.width, counts.height);
         ImGui::Text("entities    %zu", counts.entities);
+        ImGui::Text("queued      %zu", counts.queued_entities);
+        ImGui::Text("changes     %zu", counts.recent_changes);
         ImGui::Text("grids       %zu", counts.grids);
         ImGui::Text("voxel cells %llu",
                     static_cast<unsigned long long>(counts.voxel_cells));

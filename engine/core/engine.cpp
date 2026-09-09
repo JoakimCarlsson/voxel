@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <stdexcept>
@@ -227,12 +228,19 @@ int run(App& app, const WindowConfig& window_config) {
             }
             const Clock::time_point ui_end = Clock::now();
 
+            const std::size_t queued_entities =
+                scene.queued_destroy_entities().size();
+            const std::size_t recent_changes = scene.changes().size();
+            scene.flush_destroy_queue();
+
             const RenderFrame frame = build_render_frame(
                 scene, Extent{static_cast<std::uint32_t>(pixel_width),
                               static_cast<std::uint32_t>(pixel_height)});
             const Color background = frame.environment.background;
             SceneCounts counts = count_scene(frame);
             counts.entities = scene.entities().size();
+            counts.queued_entities = queued_entities;
+            counts.recent_changes = recent_changes;
             counts.physics_steps = info.physics_steps;
             counts.awake_bodies = scene.physics().stats().awake_bodies;
             counts.sleeping_bodies = scene.physics().stats().sleeping_bodies;

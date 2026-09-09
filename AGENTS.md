@@ -69,7 +69,11 @@ game/
   `build_render_frame` runs after everything that can mutate the scene,
   including the user interface, and nothing may touch the scene between it and
   the draw. Creating or destroying a grid or body invalidates a frame built
-  earlier. The order is in [docs/architecture.md](docs/architecture.md).
+  earlier. Entity removal during play therefore goes through
+  `Scene::queue_destroy_entity` and is flushed at the single boundary after the
+  user interface and before `build_render_frame`; immediate
+  `Scene::destroy_entity` is only for setup and teardown. The order is in
+  [docs/architecture.md](docs/architecture.md).
 - The renderer keeps one frame in flight, which is the only reason host writes
   and descriptor rebuilds during recording are safe. Any move to multiple
   frames in flight must revisit every host write.
@@ -129,7 +133,12 @@ reach zero. The physics panel is open beneath the statistics overlay, with every
 draw view, pause and single step, the solver sliders, the spawn buttons and
 the per-body table naming each rigid and static body's owning entity beside its
 island and sleep state. The statistics overlay's Scene section reports the
-entity count, which rises as crates are spawned and as they split. Spawned
+entity count, which rises as crates are spawned and as they split, plus the
+queued-entity and recent-change counts. Pointing at a crate and pressing X
+queues its entity for destruction: the crate stays visible and simulated for
+the rest of that frame, the queued count reads one and the change count rises,
+and the crate is gone on the next frame with no flicker, no validation error
+and no crash. Spawned
 crates are real voxel bodies, so they render as well as simulate, up to the
 renderer's 64-grid limit. The block casts
 a soft sun shadow, a warm point light pools on the floor beside it, and noise

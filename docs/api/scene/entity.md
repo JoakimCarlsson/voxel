@@ -25,6 +25,14 @@ const voxel::EntityHandle wheel =
 Destroying an entity recursively destroys its descendants and all attached
 scene components. Handles are generational and become invalid after removal.
 
+`Scene::queue_destroy_entity` is the form to use while the scene is running. It
+records the handle and nothing more, so the entity stays live, visible and
+simulated until `Scene::flush_destroy_queue` runs at the single frame boundary
+the engine reserves for it. `Scene::destroy_entity` destroys immediately and is
+for setup and teardown, where the caller knows nothing else refers to the
+subtree. [Scene](scene.md) has both contracts, and every step of a destruction
+is reported in the [scene change](scene-change.md) stream.
+
 ## Components
 
 An entity holds at most one component of each concrete type. Attaching a second
@@ -75,5 +83,7 @@ or a default handle when the owner is gone.
 
 Both directions are generation safe. A destroyed handle's index may be reused,
 but the stored generation differs, so neither an entity nor a component handle
-can ever resolve to an owner from a previous occupant of its slot.
+can ever resolve to an owner from a previous occupant of its slot. A handle
+sitting in the destroy queue is checked the same way, so it cannot destroy an
+entity that took over its index.
 `Scene::ray_cast` wraps the physics hit with that owning entity.

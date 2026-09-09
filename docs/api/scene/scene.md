@@ -42,6 +42,54 @@ across frames. Store the handle instead.
 Passing a stale or default-constructed handle to an accessor or a destroy
 method throws `std::out_of_range`.
 
+## Entity destruction
+
+| Method | Notes |
+| --- | --- |
+| `void queue_destroy_entity(EntityHandle)` | Records the handle and changes nothing else. Throws `std::out_of_range` unless the entity is live. Queueing the same entity twice is one entry. |
+| `bool is_destroy_queued(EntityHandle) const noexcept` | False for a stale or default handle. |
+| `std::span<const EntityHandle> queued_destroy_entities() const noexcept` | In the order they were queued. Invalidated by the next queue or flush. |
+| `void flush_destroy_queue()` | Destroys every queued entity that is still live, in ascending handle index order, and empties the queue. |
+| `void destroy_entity(EntityHandle)` | Destroys the entity, its descendants and their components immediately. |
+
+`queue_destroy_entity` is the safe way to remove an entity while the scene is
+being used. A queued entity stays completely live: it renders, simulates, and
+its handles and references keep working until the flush. Everything queued
+during a frame's physics steps, `App::update` and user interface is destroyed
+together at one boundary, which the engine's frame loop places after the user
+interface and immediately before `build_render_frame`. That is the only point
+in a frame at which entities disappear, so nothing that ran earlier in the
+frame can be left holding a handle to storage that was freed under it, and the
+render frame is built from a scene the flush has already settled. See
+[architecture](../../architecture.md).
+
+Recursive destruction still applies: the flush destroys each queued entity's
+descendants and every attached component. A queued handle whose entity was
+destroyed in the meantime is skipped, and because handles are generational it
+can never resolve to a new entity that reused the index, so the flush cannot
+destroy an unrelated occupant of that slot.
+
+`destroy_entity` remains immediate, and its safety contract is explicit: the
+caller must know that nothing holds a handle, reference or index into the
+destroyed subtree for the rest of the frame. That is true during `App::start`
+and in a game's own setup and teardown, which is what it is for. It is not
+true of a scene being played, where physics results, a hit from
+`Scene::ray_cast`, the diagnostics panels and a `RenderFrame` all refer to
+entities by handle; use `queue_destroy_entity` there. Calling either one
+between `build_render_frame` and the draw is never safe.
+
+## Changes
+
+| Method | Notes |
+| --- | --- |
+| `std::span<const SceneChange> changes() const noexcept` | The changes recorded since the last flush, oldest first. |
+| `std::uint64_t change_sequence() const noexcept` | Total changes ever recorded by this scene. |
+
+The stream reports entity creation, component attachment and removal, queued
+and final entity destruction, and destruction splits. It is read-only data with
+a defined lifetime and ordering; the engine never calls into game code. See
+[Scene change](scene-change.md).
+
 ## Cameras
 
 | Method | Notes |
@@ -127,7 +175,7 @@ when it already has a rigid body, a static body, or a voxel body.
 | Method | Notes |
 | --- | --- |
 | `PhysicsWorld& physics() noexcept` | Settings, statistics and stepping. Const overload available. |
-| `void step_physics()` | One fixed step, then every rigid body's transform is copied into its attached voxel grid. The engine loop calls this; a game only calls it when running its own schedule. |
+| `void step_physics()` | One fixed step, then every rigid body's transform is copied into its attached voxel grid. The engine loop calls this; a game only calls it when running its own schedule. Never destroys an entity, so a queued entity simulates until the flush. |
 
 ## Environment
 
@@ -163,7 +211,7 @@ void start(voxel::Scene& scene) override {
 }
 ```
 
-See also: [Camera](camera.md), [Light](light.md),
+See also: [Camera](camera.md), [Light](light.md), [Scene change](scene-change.md),
 [Environment](environment.md), [Voxel grid](../voxel/voxel-grid.md),
 [Voxel body](../voxel/voxel-body.md),
 [Rigid body](../physics/rigid-body.md), [Static body](../physics/static-body.md),

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -12,6 +13,7 @@
 #include <voxel/light.hpp>
 #include <voxel/physics_world.hpp>
 #include <voxel/ray_cast.hpp>
+#include <voxel/scene_change.hpp>
 #include <voxel/voxel_body.hpp>
 #include <voxel/voxel_grid.hpp>
 #include <voxel/world_volume.hpp>
@@ -39,6 +41,11 @@ class Scene final {
     [[nodiscard]] const Entity& entity(EntityHandle handle) const;
     [[nodiscard]] std::span<const EntityHandle> entities() const noexcept;
     void destroy_entity(EntityHandle handle);
+    void queue_destroy_entity(EntityHandle handle);
+    [[nodiscard]] bool is_destroy_queued(EntityHandle handle) const noexcept;
+    [[nodiscard]] std::span<const EntityHandle>
+    queued_destroy_entities() const noexcept;
+    void flush_destroy_queue();
     void set_entity_name(EntityHandle handle, std::string name);
     void set_entity_transform(EntityHandle handle, const Transform& transform);
     void set_entity_global_transform(EntityHandle handle,
@@ -169,6 +176,9 @@ class Scene final {
     void step_physics();
     [[nodiscard]] std::optional<SceneRayCastHit>
     ray_cast(const RayCastQuery& query) const;
+
+    [[nodiscard]] std::span<const SceneChange> changes() const noexcept;
+    [[nodiscard]] std::uint64_t change_sequence() const noexcept;
 
     [[nodiscard]] Environment& environment() noexcept;
     [[nodiscard]] const Environment& environment() const noexcept;

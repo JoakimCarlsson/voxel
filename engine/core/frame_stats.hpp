@@ -20,6 +20,8 @@ struct FrameSample {
 
 struct SceneCounts {
     std::size_t entities{};
+    std::size_t queued_entities{};
+    std::size_t recent_changes{};
     std::size_t grids{};
     std::size_t lights{};
     std::uint64_t voxel_cells{};
