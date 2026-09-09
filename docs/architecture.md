@@ -3,8 +3,13 @@
 The scene is organized as a hierarchy of stable `EntityHandle` values. An
 entity owns its name, local transform, parent, and ordered children. Spatial
 components attach to entities and cache the resolved global transform needed by
-their subsystem. Physics writes a simulated body's global pose back through its
-entity so parented bodies retain a meaningful local pose. Game-specific
+their subsystem. An entity holds at most one component of each concrete type,
+and the scene keeps both directions of that ownership in generation-stamped
+tables, so neither a reused entity slot nor a reused component slot can resolve
+to a previous occupant's owner. The rules and the typed lookups are in
+[docs/api/scene/entity.md](api/scene/entity.md). Physics writes a simulated
+body's global pose back through its entity so parented bodies retain a
+meaningful local pose. Game-specific
 behavior and composition remain in `game/`; the engine does not define scripts,
 characters, weapons, or vehicles.
 

@@ -52,6 +52,7 @@ class Scene final {
     [[nodiscard]] CameraHandle create_camera();
     [[nodiscard]] CameraHandle create_camera(EntityHandle entity);
     [[nodiscard]] EntityHandle camera_entity(CameraHandle handle) const;
+    [[nodiscard]] CameraHandle find_camera(EntityHandle entity) const noexcept;
     [[nodiscard]] Camera& camera(CameraHandle handle);
     [[nodiscard]] const Camera& camera(CameraHandle handle) const;
     [[nodiscard]] bool has_camera(CameraHandle handle) const noexcept;
@@ -65,6 +66,8 @@ class Scene final {
     [[nodiscard]] VoxelGridHandle create_voxel_grid(EntityHandle entity,
                                                     GridDims dims);
     [[nodiscard]] EntityHandle voxel_grid_entity(VoxelGridHandle handle) const;
+    [[nodiscard]] VoxelGridHandle
+    find_voxel_grid(EntityHandle entity) const noexcept;
     [[nodiscard]] VoxelGrid& voxel_grid(VoxelGridHandle handle);
     [[nodiscard]] const VoxelGrid& voxel_grid(VoxelGridHandle handle) const;
     [[nodiscard]] bool has_voxel_grid(VoxelGridHandle handle) const noexcept;
@@ -76,6 +79,8 @@ class Scene final {
     [[nodiscard]] VoxelBodyHandle
     create_voxel_body(EntityHandle entity, const VoxelBodyConfig& config);
     [[nodiscard]] EntityHandle voxel_body_entity(VoxelBodyHandle handle) const;
+    [[nodiscard]] VoxelBodyHandle
+    find_voxel_body(EntityHandle entity) const noexcept;
     [[nodiscard]] bool has_voxel_body(VoxelBodyHandle handle) const noexcept;
     void destroy_voxel_body(VoxelBodyHandle handle);
     [[nodiscard]] std::span<const VoxelBodyHandle>
@@ -98,6 +103,8 @@ class Scene final {
     create_directional_light(EntityHandle entity);
     [[nodiscard]] EntityHandle
     directional_light_entity(DirectionalLightHandle handle) const;
+    [[nodiscard]] DirectionalLightHandle
+    find_directional_light(EntityHandle entity) const noexcept;
     [[nodiscard]] DirectionalLight&
     directional_light(DirectionalLightHandle handle);
     [[nodiscard]] const DirectionalLight&
@@ -112,6 +119,8 @@ class Scene final {
     [[nodiscard]] PointLightHandle create_point_light(EntityHandle entity);
     [[nodiscard]] EntityHandle
     point_light_entity(PointLightHandle handle) const;
+    [[nodiscard]] PointLightHandle
+    find_point_light(EntityHandle entity) const noexcept;
     [[nodiscard]] PointLight& point_light(PointLightHandle handle);
     [[nodiscard]] const PointLight& point_light(PointLightHandle handle) const;
     [[nodiscard]] bool has_point_light(PointLightHandle handle) const noexcept;
@@ -122,6 +131,8 @@ class Scene final {
     [[nodiscard]] SpotLightHandle create_spot_light();
     [[nodiscard]] SpotLightHandle create_spot_light(EntityHandle entity);
     [[nodiscard]] EntityHandle spot_light_entity(SpotLightHandle handle) const;
+    [[nodiscard]] SpotLightHandle
+    find_spot_light(EntityHandle entity) const noexcept;
     [[nodiscard]] SpotLight& spot_light(SpotLightHandle handle);
     [[nodiscard]] const SpotLight& spot_light(SpotLightHandle handle) const;
     [[nodiscard]] bool has_spot_light(SpotLightHandle handle) const noexcept;
@@ -131,6 +142,8 @@ class Scene final {
     [[nodiscard]] RigidBodyHandle create_rigid_body();
     [[nodiscard]] RigidBodyHandle create_rigid_body(EntityHandle entity);
     [[nodiscard]] EntityHandle rigid_body_entity(RigidBodyHandle handle) const;
+    [[nodiscard]] RigidBodyHandle
+    find_rigid_body(EntityHandle entity) const noexcept;
     [[nodiscard]] RigidBody& rigid_body(RigidBodyHandle handle);
     [[nodiscard]] const RigidBody& rigid_body(RigidBodyHandle handle) const;
     [[nodiscard]] bool has_rigid_body(RigidBodyHandle handle) const noexcept;
@@ -142,6 +155,8 @@ class Scene final {
     [[nodiscard]] StaticBodyHandle create_static_body(EntityHandle entity);
     [[nodiscard]] EntityHandle
     static_body_entity(StaticBodyHandle handle) const;
+    [[nodiscard]] StaticBodyHandle
+    find_static_body(EntityHandle entity) const noexcept;
     [[nodiscard]] StaticBody& static_body(StaticBodyHandle handle);
     [[nodiscard]] const StaticBody& static_body(StaticBodyHandle handle) const;
     [[nodiscard]] bool has_static_body(StaticBodyHandle handle) const noexcept;

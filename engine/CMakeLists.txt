@@ -293,6 +293,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_projection.cpp
         tests/test_ray_cast.cpp
         tests/test_scene.cpp
+        tests/test_entity_components.cpp
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp
         tests/test_vox_model.cpp

@@ -12,6 +12,7 @@
 #include <backends/imgui_impl_vulkan.h>
 #include <imgui.h>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace voxel {
@@ -51,6 +52,15 @@ const char* profiler_status() {
         return "compiled out (-DVOXEL_ENABLE_PROFILER=ON)";
     }
     return VOXEL_PROFILE_CONNECTED ? "connected" : "waiting for a client";
+}
+
+void entity_text(const Scene& scene, EntityHandle entity) {
+    if (!scene.has_entity(entity)) {
+        ImGui::TextUnformatted("none");
+        return;
+    }
+    const std::string_view name = scene.entity(entity).name();
+    ImGui::TextUnformatted(name.data(), name.data() + name.size());
 }
 
 void check_vulkan_result(VkResult result) {
@@ -218,6 +228,7 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         ImGui::SeparatorText("Scene");
         const SceneCounts& counts = stats.scene_counts();
         ImGui::Text("resolution  %u x %u", counts.width, counts.height);
+        ImGui::Text("entities    %zu", counts.entities);
         ImGui::Text("grids       %zu", counts.grids);
         ImGui::Text("voxel cells %llu",
                     static_cast<unsigned long long>(counts.voxel_cells));
@@ -397,34 +408,61 @@ void UiImgui::draw_physics(Scene& scene) {
         ImGui::Text("rigid bodies %zu", scene.rigid_bodies().size());
         ImGui::Text("grids       %zu", scene.voxel_grids().size());
 
+        ImGui::Text("entities    %zu", scene.entities().size());
+
         ImGui::SeparatorText("Bodies");
         const ImGuiTableFlags table_flags = static_cast<ImGuiTableFlags>(
             static_cast<unsigned int>(ImGuiTableFlags_RowBg) |
             static_cast<unsigned int>(ImGuiTableFlags_ScrollY) |
             static_cast<unsigned int>(ImGuiTableFlags_SizingFixedFit));
-        if (ImGui::BeginTable("bodies", 4, table_flags,
+        if (ImGui::BeginTable("bodies", 6, table_flags,
                               ImVec2{0.0F, body_table_height})) {
             ImGui::TableSetupColumn("body");
+            ImGui::TableSetupColumn("kind");
+            ImGui::TableSetupColumn("entity");
             ImGui::TableSetupColumn("island");
             ImGui::TableSetupColumn("state");
             ImGui::TableSetupColumn("sleep v");
             ImGui::TableHeadersRow();
             std::size_t row = 0;
-            for (const RigidBodyHandle handle : world.rigid_bodies()) {
+            for (const RigidBodyHandle handle : scene.rigid_bodies()) {
                 if (row >= max_body_rows) {
                     break;
                 }
                 ++row;
-                const RigidBody& body = world.rigid_body(handle);
+                const RigidBody& body = scene.rigid_body(handle);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::Text("%u", handle.index);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted("rigid");
+                ImGui::TableNextColumn();
+                entity_text(scene, scene.rigid_body_entity(handle));
                 ImGui::TableNextColumn();
                 ImGui::Text("%u", body.island());
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(body.sleeping() ? "asleep" : "awake");
                 ImGui::TableNextColumn();
                 ImGui::Text("%.4f", static_cast<double>(body.sleep_velocity()));
+            }
+            for (const StaticBodyHandle handle : scene.static_bodies()) {
+                if (row >= max_body_rows) {
+                    break;
+                }
+                ++row;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::Text("%u", handle.index);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted("static");
+                ImGui::TableNextColumn();
+                entity_text(scene, scene.static_body_entity(handle));
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted("-");
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted("static");
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted("-");
             }
             ImGui::EndTable();
         }

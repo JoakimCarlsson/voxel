@@ -232,6 +232,7 @@ int run(App& app, const WindowConfig& window_config) {
                               static_cast<std::uint32_t>(pixel_height)});
             const Color background = frame.environment.background;
             SceneCounts counts = count_scene(frame);
+            counts.entities = scene.entities().size();
             counts.physics_steps = info.physics_steps;
             counts.awake_bodies = scene.physics().stats().awake_bodies;
             counts.sleeping_bodies = scene.physics().stats().sleeping_bodies;

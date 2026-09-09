@@ -14,6 +14,15 @@ destructible object: impacts can remove failed cells, split disconnected cells,
 and create more ordinary voxel bodies. There is no separate debris or fragment
 lifecycle.
 
+Because it is composite, a voxel body occupies its entity's voxel grid slot and
+its single physics body slot as well as its own. It can therefore only attach to
+an entity that has none of the three, and while it lives that entity accepts no
+separate voxel grid, rigid body, or static body. `Scene::find_voxel_grid`,
+`find_rigid_body`, and `find_static_body` on its entity return the objects it
+owns. Destroying the grid or the physics body destroys the whole voxel body, and
+destroying the voxel body destroys both; either way the entity survives with
+those slots cleared. See [Entity](../scene/entity.md).
+
 ## Creation
 
 `VoxelBodyConfig` contains grid dimensions, its world transform, whether it
@@ -42,6 +51,12 @@ then processes impacts. Only impacts whose pre-solve closing speed reaches
 `minimum_impact_speed` cause damage. Peak solved normal impulse is converted to
 force over the fixed step and distributed with a radial falloff. Contributions
 from the step accumulate before cells fail.
+
+A split that turns a static voxel body dynamic replaces its static body with a
+rigid body and updates its entity's physics body slot. Each piece that leaves a
+body gets its own entity, which owns that piece's grid and physics body under
+the same rules. When nothing remains to retain, the source voxel body, grid and
+physics body are destroyed and their entity keeps only its other components.
 
 Connectivity uses voxel faces only. Edge and corner contact do not connect
 cells. Each failed cell is conserved as a one-voxel dynamic body because its

@@ -5,8 +5,12 @@
 Every spatial scene component has an owning [Entity](entity.md). Entities form
 a named transform hierarchy. The overloads accepting `EntityHandle` attach a
 camera, light, voxel grid, voxel body, rigid body, or static body to that
-entity. Reverse lookup methods expose the owner. Recursive entity destruction
-also removes attached components.
+entity. An entity holds at most one component of each concrete type, and
+attaching a second one throws `std::invalid_argument` without changing the
+scene. The `find_` methods look a component up from its entity and the
+`_entity` methods look the owner up from a component; both are generation safe.
+[Entity](entity.md) has the complete rules and the lookup tables. Recursive
+entity destruction also removes attached components.
 
 `Scene::ray_cast` uses the same query as `PhysicsWorld::ray_cast` and returns a
 `SceneRayCastHit` containing both the low-level physics hit and its entity.
@@ -43,6 +47,8 @@ method throws `std::out_of_range`.
 | Method | Notes |
 | --- | --- |
 | `CameraHandle create_camera()` | Creates a camera with the defaults in [Camera](camera.md). Does not make it current. |
+| `CameraHandle create_camera(EntityHandle)` | Throws `std::invalid_argument` when the entity already has a camera. |
+| `CameraHandle find_camera(EntityHandle) const noexcept` | Default handle when the entity has none. |
 | `Camera& camera(CameraHandle)` | Throws `std::out_of_range` on a stale handle. Const overload available. |
 | `bool has_camera(CameraHandle) const noexcept` | False for stale and default handles. |
 | `void destroy_camera(CameraHandle)` | Clears the current camera if it was this one. |
@@ -57,6 +63,8 @@ A frame with no current camera draws the background and nothing else.
 | Method | Notes |
 | --- | --- |
 | `VoxelGridHandle create_voxel_grid(GridDims dims, Vec3 origin = {})` | Throws `std::invalid_argument` for a zero or oversized dimension. |
+| `VoxelGridHandle create_voxel_grid(EntityHandle, GridDims dims)` | Throws `std::invalid_argument` when the entity already has a voxel grid or a voxel body. |
+| `VoxelGridHandle find_voxel_grid(EntityHandle) const noexcept` | Includes a grid owned by a voxel body. |
 | `VoxelGrid& voxel_grid(VoxelGridHandle)` | Throws on a stale handle. Const overload available. |
 | `bool has_voxel_grid(VoxelGridHandle) const noexcept` | |
 | `void destroy_voxel_grid(VoxelGridHandle)` | |
@@ -70,8 +78,12 @@ boundaries.
 `create_voxel_body` creates an owned voxel grid paired with either a rigid or
 static physics body. Editing its grid causes exact greedy-box colliders to be
 rebuilt before the next physics step. Access the owned handles with
-`voxel_body_grid`, `voxel_body_rigid_body`, and `voxel_body_static_body`.
-Destroying any owned object destroys the whole voxel body.
+`voxel_body_grid`, `voxel_body_rigid_body`, and `voxel_body_static_body`, or
+from its entity with `find_voxel_body`, `find_voxel_grid`, `find_rigid_body`,
+and `find_static_body`. Destroying any owned object destroys the whole voxel
+body. Because a voxel body owns those three slots on its entity, attaching it
+requires an entity with no voxel grid and no physics body, and a later voxel
+grid, rigid body, or static body on the same entity is rejected.
 
 Physics impacts automatically apply material stress. Failed voxels and every
 disconnected six-neighbor component become ordinary voxel bodies. Static
@@ -85,6 +97,7 @@ The same five methods exist for each light type.
 | Directional | Point | Spot |
 | --- | --- | --- |
 | `create_directional_light()` | `create_point_light()` | `create_spot_light()` |
+| `find_directional_light(entity)` | `find_point_light(entity)` | `find_spot_light(entity)` |
 | `directional_light(handle)` | `point_light(handle)` | `spot_light(handle)` |
 | `has_directional_light(handle)` | `has_point_light(handle)` | `has_spot_light(handle)` |
 | `destroy_directional_light(handle)` | `destroy_point_light(handle)` | `destroy_spot_light(handle)` |
@@ -99,6 +112,7 @@ frame, directional first. Disabled lights cost nothing.
 | Rigid | Static |
 | --- | --- |
 | `create_rigid_body()` | `create_static_body()` |
+| `find_rigid_body(entity)` | `find_static_body(entity)` |
 | `rigid_body(handle)` | `static_body(handle)` |
 | `has_rigid_body(handle)` | `has_static_body(handle)` |
 | `destroy_rigid_body(handle)` | `destroy_static_body(handle)` |
@@ -106,7 +120,9 @@ frame, directional first. Disabled lights cost nothing.
 
 These forward to the scene's [`PhysicsWorld`](../physics/physics-world.md)
 and behave like the other object methods. `destroy_voxel_grid` clears the
-attachment of any rigid body that referenced the grid.
+attachment of any rigid body that referenced the grid. An entity carries at
+most one physics body, so the entity overloads throw `std::invalid_argument`
+when it already has a rigid body, a static body, or a voxel body.
 
 | Method | Notes |
 | --- | --- |

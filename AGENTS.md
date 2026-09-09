@@ -127,8 +127,11 @@ wireframes, tumble, settle without jitter and fall asleep, the wireframes
 turning grey as they do; the overlay's Physics section shows the awake count
 reach zero. The physics panel is open beneath the statistics overlay, with every
 draw view, pause and single step, the solver sliders, the spawn buttons and
-the per-body island and sleep table. Spawned crates are real voxel bodies, so
-they render as well as simulate, up to the renderer's 64-grid limit. The block casts
+the per-body table naming each rigid and static body's owning entity beside its
+island and sleep state. The statistics overlay's Scene section reports the
+entity count, which rises as crates are spawned and as they split. Spawned
+crates are real voxel bodies, so they render as well as simulate, up to the
+renderer's 64-grid limit. The block casts
 a soft sun shadow, a warm point light pools on the floor beside it, and noise
 settles within about half a second while the camera is still. Resize the window
 repeatedly, minimize and restore it, Alt-Tab away and back, then close it. The
