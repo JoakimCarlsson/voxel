@@ -33,6 +33,7 @@ for (const voxel::SceneChange& change : scene.changes()) {
 | `ComponentRemoved` | A component is removed from an entity. | none | the component |
 | `EntityDestroyQueued` | `Scene::queue_destroy_entity` accepts an entity. | none | none |
 | `EntityDestroyed` | An entity is erased, whether immediately or by a flush. | none | none |
+| `EntityActiveChanged` | An entity's `active_in_hierarchy` state changes, whether from its own flag or an ancestor's. | none | none |
 | `VoxelBodySplit` | A destruction split produces a piece or retains the source. | the piece entity | the piece's voxel body |
 
 A `VoxelBodySplit` change whose `related` equals its `entity` is the one that
@@ -85,6 +86,10 @@ made against it, never on hash or slot iteration order:
   fill the entity's own slots.
 - A flush destroys queued entities in ascending handle index order, whatever
   order they were queued in.
+- An activation change visits the subtree parents before children, children in
+  creation order, and reports only the entities whose derived state actually
+  changed. Setting an entity's flag to the value it already has reports
+  nothing.
 
 See also: [Scene](scene.md), [Entity](entity.md),
 [Voxel body](../voxel/voxel-body.md), [Handle](../core/handle.md).

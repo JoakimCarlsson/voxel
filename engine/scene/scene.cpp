@@ -153,6 +153,8 @@ struct Scene::Impl {
     ComponentOwners<RigidBodyTag> rigid_body_owners;
     ComponentOwners<StaticBodyTag> static_body_owners;
     std::vector<EntityHandle> destroy_queue;
+    std::vector<std::string> group_names;
+    std::vector<std::vector<EntityHandle>> group_members;
     std::vector<SceneChange> changes;
     std::uint64_t change_sequence{};
     std::uint64_t generated_name{};
@@ -163,6 +165,22 @@ struct Scene::Impl {
     void synchronize_voxel_colliders();
     void process_destruction();
     void synchronize_voxel_owners();
+    void apply_active(EntityHandle entity, bool active_in_hierarchy);
+    void refresh_active(EntityHandle entity, bool parent_active);
+    void leave_all_groups(EntityHandle entity);
+    void join_group(EntityHandle entity, std::string_view group);
+    void inherit_entity_state(EntityHandle source, EntityHandle target);
+    void refresh_component_active(EntityHandle entity);
+
+    [[nodiscard]] std::size_t
+    find_group(std::string_view group) const noexcept {
+        const auto position = std::ranges::lower_bound(group_names, group);
+        if (position == group_names.end() || *position != group) {
+            return group_names.size();
+        }
+        return static_cast<std::size_t>(
+            std::distance(group_names.begin(), position));
+    }
 
     void record(SceneChangeKind kind, EntityHandle entity, EntityHandle related,
                 SceneComponentRef component) {
@@ -401,11 +419,12 @@ void set_state_kind(auto& impl, VoxelBodyState& state, EntityHandle owner,
         components != nullptr) {
         attach_body_slot(*components, state);
     }
+    impl.refresh_component_active(owner);
     state.collider_version = 0;
 }
 
 [[nodiscard]] VoxelBodyHandle
-create_piece(auto& impl, GridDims source_dims,
+create_piece(auto& impl, EntityHandle source, GridDims source_dims,
              const std::array<Material, VoxelGrid::palette_size>& palette,
              std::span<const MaterialId> source_cells,
              const Component& component, VoxelBodyKind kind,
@@ -472,10 +491,103 @@ create_piece(auto& impl, GridDims source_dims,
     components.voxel_body = handle;
     components.voxel_grid = grid;
     attach_body_slot(components, state);
+    impl.inherit_entity_state(source, entity);
     return handle;
 }
 
 } // namespace
+
+void Scene::Impl::apply_active(EntityHandle entity, bool active_in_hierarchy) {
+    const EntityComponents* components = entity_components.find(entity);
+    if (components == nullptr) {
+        return;
+    }
+    if (physics.has_rigid_body(components->rigid_body)) {
+        physics.rigid_body(components->rigid_body)
+            .set_simulated(active_in_hierarchy);
+    }
+    if (physics.has_static_body(components->static_body)) {
+        physics.static_body(components->static_body)
+            .set_simulated(active_in_hierarchy);
+    }
+}
+
+void Scene::Impl::refresh_active(EntityHandle entity, bool parent_active) {
+    Entity& value = entities.at(entity);
+    const bool active = parent_active && value.active_;
+    if (value.active_in_hierarchy_ == active) {
+        return;
+    }
+    value.active_in_hierarchy_ = active;
+    apply_active(entity, active);
+    record(SceneChangeKind::EntityActiveChanged, entity, {}, {});
+    const std::vector<EntityHandle> children = value.children_;
+    for (const EntityHandle child : children) {
+        refresh_active(child, active);
+    }
+}
+
+void Scene::Impl::join_group(EntityHandle entity, std::string_view group) {
+    if (group.empty()) {
+        throw std::invalid_argument{"Group name must not be empty"};
+    }
+    Entity& value = entities.at(entity);
+    const auto member = std::ranges::lower_bound(value.groups_, group);
+    if (member != value.groups_.end() && *member == group) {
+        return;
+    }
+    value.groups_.insert(member, std::string{group});
+    const auto position = std::ranges::lower_bound(group_names, group);
+    const auto index = std::distance(group_names.begin(), position);
+    if (position == group_names.end() || *position != group) {
+        group_names.insert(position, std::string{group});
+        group_members.insert(group_members.begin() + index,
+                             std::vector<EntityHandle>{});
+    }
+    std::vector<EntityHandle>& members =
+        group_members[static_cast<std::size_t>(index)];
+    members.insert(std::ranges::lower_bound(members, entity.index, {},
+                                            &EntityHandle::index),
+                   entity);
+}
+
+void Scene::Impl::refresh_component_active(EntityHandle entity) {
+    if (entities.contains(entity)) {
+        apply_active(entity, entities.at(entity).active_in_hierarchy_);
+    }
+}
+
+void Scene::Impl::inherit_entity_state(EntityHandle source,
+                                       EntityHandle target) {
+    if (source == target || !entities.contains(source)) {
+        return;
+    }
+    const std::vector<std::string> groups = entities.at(source).groups_;
+    const bool active = entities.at(source).active_in_hierarchy_;
+    for (const std::string& group : groups) {
+        join_group(target, group);
+    }
+    entities.at(target).active_ = active;
+    refresh_active(target, true);
+}
+
+void Scene::Impl::leave_all_groups(EntityHandle entity) {
+    Entity& value = entities.at(entity);
+    for (const std::string& group : value.groups_) {
+        const std::size_t index = find_group(group);
+        if (index == group_names.size()) {
+            continue;
+        }
+        std::erase(group_members[index], entity);
+        if (group_members[index].empty()) {
+            group_names.erase(group_names.begin() +
+                              static_cast<std::ptrdiff_t>(index));
+            group_members.erase(group_members.begin() +
+                                static_cast<std::ptrdiff_t>(index));
+        }
+    }
+    value.groups_.clear();
+}
 
 void Scene::Impl::synchronize_voxel_colliders() {
     VOXEL_PROFILE_ZONE("voxel colliders");
@@ -769,9 +881,9 @@ void Scene::Impl::process_destruction() {
                                                solid_components[i].anchored
                                            ? VoxelBodyKind::Static
                                            : VoxelBodyKind::Dynamic;
-            const VoxelBodyHandle piece =
-                create_piece(*this, dims, palette, cells, solid_components[i],
-                             kind, anchor_below, transform, motion);
+            const VoxelBodyHandle piece = create_piece(
+                *this, source_entity, dims, palette, cells, solid_components[i],
+                kind, anchor_below, transform, motion);
             push_split(
                 {source_entity, voxel_body_owners.owner(piece), piece, false});
             ++destruction_stats.bodies_created;
@@ -789,9 +901,9 @@ void Scene::Impl::process_destruction() {
                 : motion.linear;
         const MotionState released{released_velocity, motion.angular};
         for (const Component& component : failed_components) {
-            const VoxelBodyHandle piece =
-                create_piece(*this, dims, palette, cells, component,
-                             VoxelBodyKind::Dynamic, -1, transform, released);
+            const VoxelBodyHandle piece = create_piece(
+                *this, source_entity, dims, palette, cells, component,
+                VoxelBodyKind::Dynamic, -1, transform, released);
             push_split(
                 {source_entity, voxel_body_owners.owner(piece), piece, false});
             ++destruction_stats.bodies_created;
@@ -834,6 +946,9 @@ EntityHandle Scene::create_entity(EntityConfig config) {
     if (parent.valid()) {
         impl_->entities.at(parent).children_.push_back(handle);
     }
+    impl_->refresh_active(handle,
+                          !parent.valid() ||
+                              impl_->entities.at(parent).active_in_hierarchy_);
     return handle;
 }
 
@@ -958,11 +1073,84 @@ void Scene::reparent_entity(EntityHandle handle, EntityHandle parent,
         Entity& new_parent = impl_->entities.at(parent);
         new_parent.children_.push_back(handle);
     }
+    impl_->refresh_active(handle,
+                          !parent.valid() ||
+                              impl_->entities.at(parent).active_in_hierarchy_);
     if (keep_global) {
         set_entity_global_transform(handle, global);
     } else {
         set_entity_transform(handle, value.transform_);
     }
+}
+
+void Scene::set_entity_active(EntityHandle handle, bool active) {
+    Entity& value = impl_->entities.at(handle);
+    if (value.active_ == active) {
+        return;
+    }
+    value.active_ = active;
+    const EntityHandle parent = value.parent_;
+    impl_->refresh_active(handle,
+                          !parent.valid() ||
+                              impl_->entities.at(parent).active_in_hierarchy_);
+}
+
+bool Scene::is_entity_active(EntityHandle handle) const noexcept {
+    const Entity* value = impl_->entities.find(handle);
+    return value != nullptr && value->active_;
+}
+
+bool Scene::is_entity_active_in_hierarchy(EntityHandle handle) const noexcept {
+    const Entity* value = impl_->entities.find(handle);
+    return value != nullptr && value->active_in_hierarchy_;
+}
+
+void Scene::add_entity_to_group(EntityHandle handle, std::string_view group) {
+    impl_->join_group(handle, group);
+}
+
+void Scene::remove_entity_from_group(EntityHandle handle,
+                                     std::string_view group) {
+    Entity& value = impl_->entities.at(handle);
+    const auto member = std::ranges::lower_bound(value.groups_, group);
+    if (member == value.groups_.end() || *member != group) {
+        return;
+    }
+    value.groups_.erase(member);
+    const std::size_t index = impl_->find_group(group);
+    if (index == impl_->group_names.size()) {
+        return;
+    }
+    std::erase(impl_->group_members[index], handle);
+    if (impl_->group_members[index].empty()) {
+        impl_->group_names.erase(impl_->group_names.begin() +
+                                 static_cast<std::ptrdiff_t>(index));
+        impl_->group_members.erase(impl_->group_members.begin() +
+                                   static_cast<std::ptrdiff_t>(index));
+    }
+}
+
+bool Scene::entity_in_group(EntityHandle handle,
+                            std::string_view group) const noexcept {
+    const Entity* value = impl_->entities.find(handle);
+    if (value == nullptr) {
+        return false;
+    }
+    const auto member = std::ranges::lower_bound(value->groups_, group);
+    return member != value->groups_.end() && *member == group;
+}
+
+std::span<const EntityHandle>
+Scene::group_entities(std::string_view group) const noexcept {
+    const std::size_t index = impl_->find_group(group);
+    if (index == impl_->group_names.size()) {
+        return {};
+    }
+    return impl_->group_members[index];
+}
+
+std::span<const std::string> Scene::group_names() const noexcept {
+    return impl_->group_names;
 }
 
 EntityHandle Scene::find_entity(EntityHandle root,
@@ -1021,6 +1209,7 @@ void Scene::destroy_entity(EntityHandle handle) {
     if (has_static_body(components.static_body)) {
         destroy_static_body(components.static_body);
     }
+    impl_->leave_all_groups(handle);
     Entity& value = impl_->entities.at(handle);
     if (value.parent_.valid()) {
         std::erase(impl_->entities.at(value.parent_).children_, handle);
@@ -1127,6 +1316,10 @@ CameraHandle Scene::current_camera() const noexcept {
 }
 
 const Camera* Scene::find_current_camera() const noexcept {
+    if (!is_entity_active_in_hierarchy(
+            impl_->camera_owners.owner(impl_->current_camera))) {
+        return nullptr;
+    }
     return impl_->cameras.find(impl_->current_camera);
 }
 
@@ -1244,6 +1437,7 @@ VoxelBodyHandle Scene::create_voxel_body(EntityHandle entity,
     components.voxel_body = handle;
     components.voxel_grid = grid;
     attach_body_slot(components, state);
+    impl_->refresh_component_active(entity);
     return handle;
 }
 
@@ -1508,6 +1702,7 @@ RigidBodyHandle Scene::create_rigid_body(EntityHandle entity) {
     impl_->physics.rigid_body(handle).set_transform(
         entity_global_transform(entity));
     impl_->record_attached(entity, SceneComponentKind::RigidBody, handle);
+    impl_->refresh_component_active(entity);
     return handle;
 }
 
@@ -1569,6 +1764,7 @@ StaticBodyHandle Scene::create_static_body(EntityHandle entity) {
     impl_->physics.static_body(handle).set_transform(
         entity_global_transform(entity));
     impl_->record_attached(entity, SceneComponentKind::StaticBody, handle);
+    impl_->refresh_component_active(entity);
     return handle;
 }
 
@@ -1632,6 +1828,9 @@ void Scene::step_physics() {
     impl_->synchronize_voxel_colliders();
     for (const RigidBodyHandle handle : impl_->physics.rigid_bodies()) {
         const RigidBody& body = impl_->physics.rigid_body(handle);
+        if (!body.simulated()) {
+            continue;
+        }
         const EntityHandle owner = impl_->rigid_body_owners.owner(handle);
         if (owner.valid() && impl_->entities.contains(owner)) {
             Entity& entity = impl_->entities.at(owner);

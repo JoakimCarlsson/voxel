@@ -15,6 +15,10 @@ entity destruction also removes attached components.
 `Scene::ray_cast` uses the same query as `PhysicsWorld::ray_cast` and returns a
 `SceneRayCastHit` containing both the low-level physics hit and its entity.
 
+Every entity carries an `active` flag and a derived `active_in_hierarchy`
+state, and may belong to any number of named groups. Both are described in
+[Entity](entity.md).
+
 ```cpp
 #include <voxel/scene.hpp>
 ```
@@ -41,6 +45,35 @@ across frames. Store the handle instead.
 
 Passing a stale or default-constructed handle to an accessor or a destroy
 method throws `std::out_of_range`.
+
+## Activation
+
+| Method | Notes |
+| --- | --- |
+| `void set_entity_active(EntityHandle, bool)` | Sets the entity's own flag. Throws `std::out_of_range` unless the entity is live. Setting the value it already has changes nothing and records nothing. |
+| `bool is_entity_active(EntityHandle) const noexcept` | The entity's own flag. False for a stale or default handle. |
+| `bool is_entity_active_in_hierarchy(EntityHandle) const noexcept` | The derived state: the entity's own flag and every ancestor's. False for a stale or default handle. |
+
+An entity is active in the hierarchy when its own flag and all of its
+ancestors' flags are set. Deactivating a branch therefore deactivates the whole
+subtree without touching any descendant's own flag, so reactivating the branch
+restores exactly the pattern that was there before. Every entity whose derived
+state changes records one `EntityActiveChanged`, parents before children.
+[Entity](entity.md) has the effect on each attached component.
+
+## Groups
+
+| Method | Notes |
+| --- | --- |
+| `void add_entity_to_group(EntityHandle, std::string_view)` | Throws `std::out_of_range` unless the entity is live and `std::invalid_argument` for an empty name. Adding twice is one membership. |
+| `void remove_entity_from_group(EntityHandle, std::string_view)` | Throws `std::out_of_range` unless the entity is live. Removing a membership that does not exist does nothing. |
+| `bool entity_in_group(EntityHandle, std::string_view) const noexcept` | False for a stale or default handle. |
+| `std::span<const EntityHandle> group_entities(std::string_view) const noexcept` | Members in ascending handle index order. Empty for a group with no members. |
+| `std::span<const std::string> group_names() const noexcept` | Every nonempty group, in ascending name order. |
+
+Groups are names the game gives to sets of entities; the engine attaches no
+meaning to any of them. Both spans iterate deterministically and are
+invalidated by the next membership change or entity destruction.
 
 ## Entity destruction
 
@@ -86,7 +119,8 @@ between `build_render_frame` and the draw is never safe.
 | `std::uint64_t change_sequence() const noexcept` | Total changes ever recorded by this scene. |
 
 The stream reports entity creation, component attachment and removal, queued
-and final entity destruction, and destruction splits. It is read-only data with
+and final entity destruction, derived activation changes, and destruction
+splits. It is read-only data with
 a defined lifetime and ordering; the engine never calls into game code. See
 [Scene change](scene-change.md).
 
@@ -102,7 +136,7 @@ a defined lifetime and ordering; the engine never calls into game code. See
 | `void destroy_camera(CameraHandle)` | Clears the current camera if it was this one. |
 | `void set_current_camera(CameraHandle)` | Throws `std::out_of_range` unless the handle is live. |
 | `CameraHandle current_camera() const noexcept` | Default handle when none is set. |
-| `const Camera* find_current_camera() const noexcept` | `nullptr` when no camera is current. |
+| `const Camera* find_current_camera() const noexcept` | `nullptr` when no camera is current or when the current camera's entity is inactive in the hierarchy. |
 
 A frame with no current camera draws the background and nothing else.
 
@@ -118,8 +152,9 @@ A frame with no current camera draws the background and nothing else.
 | `void destroy_voxel_grid(VoxelGridHandle)` | |
 | `std::span<const VoxelGridHandle> voxel_grids() const noexcept` | Unordered. Order changes when a grid is destroyed. |
 
-Every grid in the scene is drawn, and shadow and occlusion rays cross grid
-boundaries.
+Every grid whose entity is active in the hierarchy is drawn, and shadow and
+occlusion rays cross grid boundaries. A grid on an inactive entity keeps all of
+its voxels and draws again unchanged when the entity is reactivated.
 
 ## Voxel bodies
 
@@ -153,7 +188,8 @@ The same five methods exist for each light type.
 
 Accessors throw `std::out_of_range` on a stale handle; the span accessors
 return unordered views. At most 64 enabled lights are sent to the GPU per
-frame, directional first. Disabled lights cost nothing.
+frame, directional first. Disabled lights cost nothing, and so do lights on an
+entity that is inactive in the hierarchy.
 
 ## Physics bodies
 
@@ -175,7 +211,12 @@ when it already has a rigid body, a static body, or a voxel body.
 | Method | Notes |
 | --- | --- |
 | `PhysicsWorld& physics() noexcept` | Settings, statistics and stepping. Const overload available. |
-| `void step_physics()` | One fixed step, then every rigid body's transform is copied into its attached voxel grid. The engine loop calls this; a game only calls it when running its own schedule. Never destroys an entity, so a queued entity simulates until the flush. |
+| `void step_physics()` | One fixed step, then every simulated rigid body's transform is copied into its attached voxel grid. The engine loop calls this; a game only calls it when running its own schedule. Never destroys an entity, so a queued entity simulates until the flush. |
+
+A body on an entity that is inactive in the hierarchy is not simulated: the
+scene clears `RigidBody::simulated` and `StaticBody::simulated` for it, and
+restores them when the entity becomes active again. See
+[Physics world](../physics/physics-world.md).
 
 ## Environment
 

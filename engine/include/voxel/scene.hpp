@@ -56,6 +56,19 @@ class Scene final {
     [[nodiscard]] EntityHandle find_entity(EntityHandle root,
                                            std::string_view path) const;
 
+    void set_entity_active(EntityHandle handle, bool active);
+    [[nodiscard]] bool is_entity_active(EntityHandle handle) const noexcept;
+    [[nodiscard]] bool
+    is_entity_active_in_hierarchy(EntityHandle handle) const noexcept;
+
+    void add_entity_to_group(EntityHandle handle, std::string_view group);
+    void remove_entity_from_group(EntityHandle handle, std::string_view group);
+    [[nodiscard]] bool entity_in_group(EntityHandle handle,
+                                       std::string_view group) const noexcept;
+    [[nodiscard]] std::span<const EntityHandle>
+    group_entities(std::string_view group) const noexcept;
+    [[nodiscard]] std::span<const std::string> group_names() const noexcept;
+
     [[nodiscard]] CameraHandle create_camera();
     [[nodiscard]] CameraHandle create_camera(EntityHandle entity);
     [[nodiscard]] EntityHandle camera_entity(CameraHandle handle) const;

@@ -151,6 +151,14 @@ void RigidBody::set_constant_torque(Vec3 torque) noexcept {
     wake();
 }
 
+void RigidBody::set_simulated(bool simulated) noexcept {
+    if (simulated_ == simulated) {
+        return;
+    }
+    simulated_ = simulated;
+    ++shape_generation_;
+}
+
 void RigidBody::set_can_sleep(bool can_sleep) noexcept {
     can_sleep_ = can_sleep;
     if (!can_sleep) {

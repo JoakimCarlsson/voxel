@@ -35,8 +35,15 @@ There is no interpolation between steps: the renderer draws the last stepped
 transform, which at 60 Hz rendering and 60 Hz physics is one step behind at
 most.
 
-After each step the scene copies every rigid body's transform into the voxel
-grid it is attached to. Only the grid's transform version changes, so the
+A body whose `simulated` flag is clear is skipped by every stage of the step:
+it gets no broadphase proxies, so it forms no contacts and no ray cast reaches
+it, and it is neither integrated nor solved nor aged towards sleep. Its state
+is untouched, so setting the flag again resumes it where it stopped. `Scene`
+drives the flag from the owning entity's `active_in_hierarchy` state; see
+[Entity](api/scene/entity.md).
+
+After each step the scene copies every simulated rigid body's transform into
+the voxel grid it is attached to. Only the grid's transform version changes, so the
 renderer re-uploads the 80-byte grid table and nothing else.
 
 ## Solver
@@ -123,7 +130,8 @@ simulated time. `engine/tests/test_scene_debug.cpp` locks that in.
 `PhysicsWorld::ray_cast` is the public immediate-query boundary. It first
 synchronizes changed shapes and transforms, then asks the broadphase for the
 closest box intersecting the finite input segment. The query does not advance
-time, create contacts or wake bodies.
+time, create contacts or wake bodies. Bodies that are not simulated have no
+proxies, so they are invisible to it.
 
 The broadphase traverses its dynamic and static AABB trees without allocating.
 It rejects nodes with a segment-versus-AABB slab test, visits the nearer child

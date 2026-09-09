@@ -11,6 +11,7 @@ enum class SceneChangeKind : std::uint8_t {
     ComponentRemoved,
     EntityDestroyQueued,
     EntityDestroyed,
+    EntityActiveChanged,
     VoxelBodySplit,
 };
 

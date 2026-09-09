@@ -91,6 +91,30 @@ optimization. Run benchmarks without concurrent builds or profiling tools
 for useful timing comparisons. The benchmark opens no window or graphics
 device, though configuring the engine still requires its normal dependencies.
 
+## Demo controls
+
+`make run` starts the demo scene described in the [README](../README.md).
+
+| Input | Effect |
+| --- | --- |
+| Right mouse drag | Pan the orbit camera |
+| Middle mouse drag | Orbit the camera |
+| Mouse wheel | Zoom |
+| Left mouse | Push the body under the pointer with an impulse |
+| Space | Throw a cube from the pointer |
+| X | Queue the entity under the pointer for destruction |
+| R | Reset the target cubes |
+| T | Toggle the `Targets` branch active |
+| F3 | Toggle the statistics overlay |
+| F4 | Toggle the physics panel |
+
+The three starting cubes are children of a `Targets` entity and are members of
+the `targets` group. T flips that one parent's `active` flag, so the whole
+branch stops rendering and simulating in place and comes back exactly as it
+was; the overlay's Scene section reports the inactive entity and group counts,
+and the physics panel lists the groups and marks each body simulated or not.
+[Entity](api/scene/entity.md) has the rules this demonstrates.
+
 ## Frame statistics and profiling
 
 Every build with `VOXEL_ENABLE_IMGUI` draws a statistics overlay in the top

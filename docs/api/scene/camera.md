@@ -10,7 +10,10 @@ and follow behaviour is game code
 that writes `position` and `target` each frame.
 
 Cameras are created through [`Scene::create_camera`](scene.md). A scene may
-hold several; `Scene::set_current_camera` picks the one that renders.
+hold several; `Scene::set_current_camera` picks the one that renders. A camera
+whose entity is inactive in the hierarchy does not render even while it is the
+current one, and the frame draws the background alone; see
+[Entity](entity.md).
 
 The camera looks down its local -Z. The aspect ratio is never stored: the
 renderer supplies it each frame, and the query methods take it as an argument.

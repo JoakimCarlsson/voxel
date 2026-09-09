@@ -116,8 +116,9 @@ void draw_island_bounds(const RigidBodies& bodies, const ProxyTable& table,
     std::vector<bool> used(count, false);
 
     for (const RigidBodyHandle handle : bodies.handles()) {
-        const std::uint32_t island = bodies.at(handle).island();
-        if (island >= count || handle.index >= count) {
+        const RigidBody& body = bodies.at(handle);
+        const std::uint32_t island = body.island();
+        if (!body.simulated() || island >= count || handle.index >= count) {
             continue;
         }
         for (const BroadPhase::ProxyId proxy : table[handle.index].proxies) {
@@ -143,10 +144,16 @@ void build_physics_debug_lines(const PhysicsWorld& world, DebugLines& lines) {
     if (debug.draw_colliders) {
         for (const StaticBodyHandle handle : impl.static_bodies.handles()) {
             const StaticBody& body = impl.static_bodies.at(handle);
+            if (!body.simulated()) {
+                continue;
+            }
             draw_shapes(body.transform(), body.boxes(), static_color, lines);
         }
         for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
             const RigidBody& body = impl.rigid_bodies.at(handle);
+            if (!body.simulated()) {
+                continue;
+            }
             draw_shapes(body.transform(), body.boxes(),
                         body_color(body, debug.color_mode), lines);
         }
@@ -176,6 +183,9 @@ void build_physics_debug_lines(const PhysicsWorld& world, DebugLines& lines) {
     if (debug.draw_centers_of_mass) {
         for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
             const RigidBody& body = impl.rigid_bodies.at(handle);
+            if (!body.simulated()) {
+                continue;
+            }
             lines.axes(
                 Transform{body.transform().basis, body.world_center_of_mass()},
                 center_axis_length);
@@ -186,6 +196,9 @@ void build_physics_debug_lines(const PhysicsWorld& world, DebugLines& lines) {
         const float threshold = impl.settings.sleep_velocity_threshold;
         for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
             const RigidBody& body = impl.rigid_bodies.at(handle);
+            if (!body.simulated()) {
+                continue;
+            }
             const float ratio =
                 threshold > 0.0F ? body.sleep_velocity() / threshold : 0.0F;
             lines.cross(body.world_center_of_mass(), sleep_cross_size,

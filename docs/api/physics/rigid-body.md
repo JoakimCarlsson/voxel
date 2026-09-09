@@ -115,6 +115,26 @@ and costs almost nothing. It wakes when an awake body touches it, when a
 static body it rests on moves, when a setter above changes it, or when a body
 it touched is destroyed.
 
+## Simulation
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_simulated(bool)` | `true` | `false` takes the body out of the step entirely. |
+
+A body that is not simulated has no broad-phase proxies, so it forms no
+contacts, is never hit by a ray cast, and draws no debug lines. It is not
+integrated, not solved, and not counted by `awake_bodies` or `sleeping_bodies`
+but by `inactive_bodies` instead, and its sleep timer does not advance. Nothing
+about it is discarded: transform, velocities, mass properties, shapes, island
+and sleep state all survive, so `set_simulated(true)` resumes it exactly where
+it stopped. Clearing the flag drops the body's existing contacts and therefore
+wakes whatever was resting on it.
+
+[`Scene`](../scene/scene.md) owns this flag for a body it created: it clears
+and restores it from the owning entity's `active_in_hierarchy` state, so a game
+using entities toggles [activation](../scene/entity.md) rather than this
+setter.
+
 ## Voxel grid
 
 | Method | Notes |

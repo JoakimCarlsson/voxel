@@ -104,6 +104,11 @@ class RigidBody final {
         return sleep_velocity_;
     }
 
+    void set_simulated(bool simulated) noexcept;
+    [[nodiscard]] bool simulated() const noexcept {
+        return simulated_;
+    }
+
     void set_can_sleep(bool can_sleep) noexcept;
     [[nodiscard]] bool can_sleep() const noexcept {
         return can_sleep_;
@@ -147,6 +152,7 @@ class RigidBody final {
     float linear_damp_{};
     float angular_damp_{};
     bool collidable_{};
+    bool simulated_{true};
     bool can_sleep_{true};
     bool sleeping_{};
     float sleep_time_{};

@@ -74,6 +74,12 @@ failed voxels, and bodies created by the latest step.
 Destruction never destroys an entity, only its components, so an entity queued
 for destruction keeps splitting and simulating until the flush.
 
+A voxel body on an entity that is inactive in the hierarchy is not simulated at
+all, so it never takes impacts and never splits; its grid and colliders are
+kept and it resumes unchanged when the entity is reactivated. Each piece entity
+a split does create inherits the source entity's groups and its derived active
+state. See [Entity](../scene/entity.md).
+
 See also: [Voxel grid](voxel-grid.md), [Scene](../scene/scene.md),
 [Scene change](../scene/scene-change.md),
 [Physics world](../physics/physics-world.md).

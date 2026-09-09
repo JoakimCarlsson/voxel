@@ -239,11 +239,18 @@ int run(App& app, const WindowConfig& window_config) {
             const Color background = frame.environment.background;
             SceneCounts counts = count_scene(frame);
             counts.entities = scene.entities().size();
+            counts.inactive_entities =
+                static_cast<std::size_t>(std::ranges::count_if(
+                    scene.entities(), [&scene](EntityHandle entity) {
+                        return !scene.is_entity_active_in_hierarchy(entity);
+                    }));
+            counts.groups = scene.group_names().size();
             counts.queued_entities = queued_entities;
             counts.recent_changes = recent_changes;
             counts.physics_steps = info.physics_steps;
             counts.awake_bodies = scene.physics().stats().awake_bodies;
             counts.sleeping_bodies = scene.physics().stats().sleeping_bodies;
+            counts.inactive_bodies = scene.physics().stats().inactive_bodies;
             counts.contacts = scene.physics().stats().touching_contacts;
             stats.set_scene_counts(counts);
             const Clock::time_point build_end = Clock::now();

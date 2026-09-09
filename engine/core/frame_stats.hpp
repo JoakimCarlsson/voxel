@@ -20,6 +20,8 @@ struct FrameSample {
 
 struct SceneCounts {
     std::size_t entities{};
+    std::size_t inactive_entities{};
+    std::size_t groups{};
     std::size_t queued_entities{};
     std::size_t recent_changes{};
     std::size_t grids{};
@@ -31,6 +33,7 @@ struct SceneCounts {
     std::uint32_t physics_steps{};
     std::uint32_t awake_bodies{};
     std::uint32_t sleeping_bodies{};
+    std::uint32_t inactive_bodies{};
     std::uint32_t contacts{};
 };
 

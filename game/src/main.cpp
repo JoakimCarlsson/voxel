@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 #include <vector>
 #include <voxel/engine.hpp>
 
@@ -21,10 +22,12 @@ class DemoApp final : public voxel::App {
         input_map.bind_key("throw_cube", voxel::Key::space);
         input_map.bind_key("reset_targets", voxel::Key::r);
         input_map.bind_key("remove_target", voxel::Key::x);
+        input_map.bind_key("toggle_targets", voxel::Key::t);
     }
 
     void start(voxel::Scene& scene) override {
         floor_entity_ = build_floor(scene);
+        targets_entity_ = scene.create_entity({"Targets"});
         build_targets(scene);
 
         camera_entity_ = scene.create_entity({"Camera"});
@@ -93,6 +96,10 @@ class DemoApp final : public voxel::App {
             remove_target(scene, camera, input.mouse_position_ndc(),
                           frame.aspect_ratio);
         }
+        if (input.is_action_just_pressed("toggle_targets")) {
+            scene.set_entity_active(targets_entity_,
+                                    !scene.is_entity_active(targets_entity_));
+        }
     }
 
   private:
@@ -133,14 +140,15 @@ class DemoApp final : public voxel::App {
         return floor_entity;
     }
 
-    voxel::VoxelBodyHandle create_cube(voxel::Scene& scene, voxel::Vec3 center,
-                                       voxel::MaterialId material_id) {
+    voxel::EntityHandle create_cube(voxel::Scene& scene, voxel::Vec3 center,
+                                    voxel::MaterialId material_id,
+                                    voxel::EntityHandle parent) {
         constexpr std::uint32_t side = 6;
         constexpr float half = 0.5F * static_cast<float>(side) * voxel_size;
         voxel::Transform transform{};
         transform.origin = center - voxel::Vec3{half, half, half};
         const voxel::EntityHandle entity = scene.create_entity(
-            {"Cube" + std::to_string(++cube_name_), transform});
+            {"Cube" + std::to_string(++cube_name_), transform, parent});
         const voxel::VoxelBodyHandle handle =
             scene.create_voxel_body(entity, {voxel::GridDims{side, side, side},
                                              {},
@@ -150,8 +158,14 @@ class DemoApp final : public voxel::App {
             scene.voxel_grid(scene.voxel_body_grid(handle));
         grid.set_material(material_id, voxel::default_material(material_id));
         grid.fill({{0, 0, 0}, {side - 1, side - 1, side - 1}}, material_id);
-        cubes_.push_back(handle);
-        return handle;
+        return entity;
+    }
+
+    void create_target(voxel::Scene& scene, voxel::Vec3 center,
+                       voxel::MaterialId material_id) {
+        scene.add_entity_to_group(
+            create_cube(scene, center, material_id, targets_entity_),
+            target_group);
     }
 
     void build_targets(voxel::Scene& scene) {
@@ -161,9 +175,9 @@ class DemoApp final : public voxel::App {
             voxel::material_band_first(voxel::MaterialType::Brick);
         constexpr voxel::MaterialId metal =
             voxel::material_band_first(voxel::MaterialType::WeakMetal);
-        create_cube(scene, {-1.2F, 0.4F, 0.0F}, wood);
-        create_cube(scene, {0.0F, 0.4F, 0.0F}, brick);
-        create_cube(scene, {1.2F, 0.4F, 0.0F}, metal);
+        create_target(scene, {-1.2F, 0.4F, 0.0F}, wood);
+        create_target(scene, {0.0F, 0.4F, 0.0F}, brick);
+        create_target(scene, {1.2F, 0.4F, 0.0F}, metal);
     }
 
     void throw_cube(voxel::Scene& scene, const voxel::Camera& camera,
@@ -174,9 +188,9 @@ class DemoApp final : public voxel::App {
         const voxel::Vec3 direction =
             camera.project_ray_normal(pointer, aspect);
         const voxel::Vec3 center = origin + direction * 1.5F;
-        const voxel::VoxelBodyHandle handle =
-            create_cube(scene, center, material);
-        scene.rigid_body(scene.voxel_body_rigid_body(handle))
+        const voxel::EntityHandle entity =
+            create_cube(scene, center, material, voxel::EntityHandle{});
+        scene.rigid_body(scene.find_rigid_body(entity))
             .set_linear_velocity(direction * throw_speed);
     }
 
@@ -209,25 +223,28 @@ class DemoApp final : public voxel::App {
     }
 
     void reset_targets(voxel::Scene& scene) {
-        for (const voxel::VoxelBodyHandle handle : cubes_) {
-            if (scene.has_voxel_body(handle)) {
-                scene.destroy_voxel_body(handle);
-            }
+        const std::vector<voxel::EntityHandle> targets(
+            scene.group_entities(target_group).begin(),
+            scene.group_entities(target_group).end());
+        for (const voxel::EntityHandle entity : targets) {
+            scene.queue_destroy_entity(entity);
         }
-        cubes_.clear();
+        scene.set_entity_active(targets_entity_, true);
         build_targets(scene);
     }
 
     voxel::CameraHandle camera_{};
     voxel::EntityHandle camera_entity_{};
     voxel::EntityHandle floor_entity_{};
+    voxel::EntityHandle targets_entity_{};
     voxel::DirectionalLightHandle sun_{};
     voxel::Vec3 orbit_target_{0.0F, 0.4F, 0.0F};
     float orbit_yaw_{0.706F};
     float orbit_pitch_{0.493F};
     float orbit_distance_{10.12F};
-    std::vector<voxel::VoxelBodyHandle> cubes_;
     std::uint64_t cube_name_{};
+
+    static constexpr std::string_view target_group = "targets";
 
     static constexpr float orbit_radians_per_pixel = 0.005F;
     static constexpr float pan_meters_per_pixel = 0.0015F;

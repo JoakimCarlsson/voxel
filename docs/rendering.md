@@ -13,6 +13,13 @@ Everything here is internal. Games see only the
 `VoxelRendererVulkan::record_offscreen` runs before the swapchain pass;
 `record_composite` runs inside it, ahead of Dear ImGui.
 
+`build_render_frame` only collects grids, lights and a current camera whose
+owning entity is active in the hierarchy, so an inactive branch of the scene
+never reaches the GPU: it costs no grid slot, no light slot and no trace time,
+and it casts and receives nothing. Nothing about it is discarded, so
+reactivating the branch puts it back in the next frame unchanged. See
+[Entity](api/scene/entity.md).
+
 | # | Pass | Kind | Reads | Writes |
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |

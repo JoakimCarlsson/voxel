@@ -17,6 +17,9 @@ const voxel::EntityHandle wheel =
     scene.create_entity({"FrontLeftWheel", wheel_pose, vehicle});
 ```
 
+`Scene::set_entity_active` toggles an entity's own flag, and
+`Scene::add_entity_to_group` puts it in a named set. Both are described below.
+
 `set_entity_transform` changes the local transform.
 `set_entity_global_transform` derives the corresponding local transform.
 `reparent_entity` rejects cycles and keeps the global transform by default.
@@ -32,6 +35,85 @@ the engine reserves for it. `Scene::destroy_entity` destroys immediately and is
 for setup and teardown, where the caller knows nothing else refers to the
 subtree. [Scene](scene.md) has both contracts, and every step of a destruction
 is reported in the [scene change](scene-change.md) stream.
+
+## Active state
+
+An entity carries two pieces of activation state. `Entity::active` is its own
+flag, set by `EntityConfig::active` and changed by `Scene::set_entity_active`.
+`Entity::active_in_hierarchy` is derived: it is true only when the entity's own
+flag and every ancestor's flag are set. `Scene::is_entity_active` and
+`Scene::is_entity_active_in_hierarchy` read the same two values from a handle
+and answer false for a stale or default one.
+
+Deactivating an entity deactivates its whole subtree, because every descendant
+recomputes the derived state against its parent. No descendant's own flag is
+touched, so a branch reactivates to exactly the pattern it had: a child that
+was individually deactivated stays inactive when its parent comes back.
+Every entity whose derived state changes records one `EntityActiveChanged`
+[scene change](scene-change.md), parents before children.
+
+Inactivity suspends an entity's components; it never discards their state.
+
+| Component | While inactive in the hierarchy |
+| --- | --- |
+| Voxel grid | Not drawn and not traced, so it casts no shadow and receives none. Every voxel, the palette and the transform are kept. |
+| Directional, point, spot light | Not sent to the GPU and does not count against the 64-light budget. Its own `enabled` flag, color, energy and transform are kept. |
+| Camera | If it is the current camera, `Scene::find_current_camera` returns `nullptr` and the frame draws the background only. It stays the current camera and comes back when the entity is reactivated. |
+| Rigid body | `RigidBody::simulated` is cleared: no broad-phase proxies, no contacts, no integration, no ray-cast hits, no debug lines, and no sleep accounting. Transform, velocities, mass, shapes and sleep state are kept, and the scene stops copying the body's transform onto its entity. |
+| Static body | `StaticBody::simulated` is cleared, with the same loss of proxies, contacts, ray-cast hits and debug lines. Transform and shapes are kept. |
+| Voxel body | Both of its parts follow the rules above, and its colliders are still rebuilt from grid edits so they are correct the moment it reactivates. |
+
+Reactivating restores every one of those in place: the same handles keep
+working throughout, so nothing has to be recreated. A body that was asleep
+comes back asleep, and neighbours resting on a body that goes inactive are
+woken, because its contacts are removed.
+
+Activation does not change lifetime. An inactive entity is still live, still
+counted by `Scene::entities`, still reachable by `find_entity`, and still
+destroyed normally by `queue_destroy_entity`, `flush_destroy_queue` and
+`destroy_entity`.
+
+## Groups
+
+A group is a name a game gives to a set of entities. The engine stores
+membership and nothing else: it never gives a group meaning, and no engine
+system behaves differently because of one.
+
+```cpp
+scene.add_entity_to_group(cube, "targets");
+for (const voxel::EntityHandle target : scene.group_entities("targets")) {
+    scene.set_entity_active(target, false);
+}
+```
+
+| Method | Notes |
+| --- | --- |
+| `Scene::add_entity_to_group(EntityHandle, std::string_view)` | Adding an existing membership again is one membership. |
+| `Scene::remove_entity_from_group(EntityHandle, std::string_view)` | Removing a membership that does not exist does nothing. |
+| `Scene::entity_in_group(EntityHandle, std::string_view) const` | |
+| `Scene::group_entities(std::string_view) const` | The members, in ascending handle index order. |
+| `Scene::group_names() const` | Every nonempty group, in ascending name order. |
+| `Entity::groups() const` | The entity's own groups, in ascending name order. |
+
+Iteration is deterministic in both directions: members come back in handle
+index order and names in lexicographic order, never in hash order, so a game
+that walks a group behaves identically from run to run. An empty name is
+rejected with `std::invalid_argument`, and a group with no members does not
+exist, so `group_names` never lists one.
+
+Membership is generation safe. Destroying an entity removes it from every group
+first, including each descendant destroyed with it, so a stale handle can never
+be returned by `group_entities` and a new entity that reuses the index does not
+inherit the previous occupant's memberships. Reparenting changes nothing: an
+entity's groups are its own and follow it wherever it moves in the hierarchy.
+Group membership is also independent of active state, so an inactive entity is
+still listed by `group_entities`; test each member with
+`Scene::is_entity_active_in_hierarchy` when that matters.
+
+A [voxel body](../voxel/voxel-body.md) split creates a new entity per piece.
+Each piece inherits the source entity's groups and its derived active state, so
+a target that shatters leaves its fragments in the same group and, if the
+source branch was inactive, leaves them inactive too.
 
 ## Components
 

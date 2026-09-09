@@ -186,6 +186,14 @@ where the caller knows nothing refers to the subtree. Destruction processing
 inside `Scene::step_physics` destroys components immediately for the same
 reason: it runs before anything in the frame has read the scene.
 
+`build_render_frame` reads each entity's derived `active_in_hierarchy` state
+and leaves an inactive entity's grids, lights and current camera out of the
+snapshot, so activation costs nothing further downstream. The scene applies the
+same state to physics by clearing `RigidBody::simulated` and
+`StaticBody::simulated`, which takes the body out of the broadphase for the
+next step. Both directions are one-way reads of scene state at the boundaries
+that already exist; activation adds no new ordering constraint to the frame.
+
 The flush is also what bounds the scene change stream, since it ends the
 previous window of `Scene::changes()`. Both contracts are in
 [docs/api/scene/scene.md](api/scene/scene.md) and

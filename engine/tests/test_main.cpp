@@ -18,6 +18,7 @@ void test_frame_stats();
 void test_scene();
 void test_scene_changes();
 void test_entity_components();
+void test_entity_active_groups();
 void test_light();
 void test_grid_table();
 void test_voxel_constants();
@@ -47,6 +48,7 @@ int main() {
     voxel::test::test_scene();
     voxel::test::test_scene_changes();
     voxel::test::test_entity_components();
+    voxel::test::test_entity_active_groups();
     voxel::test::test_light();
     voxel::test::test_grid_table();
     voxel::test::test_voxel_constants();

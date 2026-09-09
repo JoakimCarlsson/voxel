@@ -11,7 +11,9 @@
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_vulkan.h>
 #include <imgui.h>
+#include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -229,6 +231,8 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         const SceneCounts& counts = stats.scene_counts();
         ImGui::Text("resolution  %u x %u", counts.width, counts.height);
         ImGui::Text("entities    %zu", counts.entities);
+        ImGui::Text("inactive    %zu", counts.inactive_entities);
+        ImGui::Text("groups      %zu", counts.groups);
         ImGui::Text("queued      %zu", counts.queued_entities);
         ImGui::Text("changes     %zu", counts.recent_changes);
         ImGui::Text("grids       %zu", counts.grids);
@@ -243,6 +247,7 @@ void UiImgui::draw_stats(const FrameStats& stats) const {
         ImGui::Text("steps       %u", counts.physics_steps);
         ImGui::Text("awake       %u", counts.awake_bodies);
         ImGui::Text("sleeping    %u", counts.sleeping_bodies);
+        ImGui::Text("inactive    %u", counts.inactive_bodies);
         ImGui::Text("contacts    %u", counts.contacts);
 
         ImGui::SeparatorText("Build");
@@ -285,8 +290,9 @@ void UiImgui::draw_physics(Scene& scene) {
         static_cast<unsigned int>(ImGuiWindowFlags_NoNav));
     if (ImGui::Begin("Physics", nullptr, flags)) {
         const PhysicsStats& stats = world.stats();
-        ImGui::Text("bodies      %u awake   %u asleep", stats.awake_bodies,
-                    stats.sleeping_bodies);
+        ImGui::Text("bodies      %u awake   %u asleep   %u inactive",
+                    stats.awake_bodies, stats.sleeping_bodies,
+                    stats.inactive_bodies);
         ImGui::Text("static      %u", stats.static_bodies);
         ImGui::Text("pairs       %u", stats.broad_phase_pairs);
         ImGui::Text("contacts    %u   %u points", stats.touching_contacts,
@@ -412,17 +418,33 @@ void UiImgui::draw_physics(Scene& scene) {
 
         ImGui::Text("entities    %zu", scene.entities().size());
 
+        ImGui::SeparatorText("Groups");
+        if (scene.group_names().empty()) {
+            ImGui::TextDisabled("no groups");
+        }
+        for (const std::string& group : scene.group_names()) {
+            const std::span<const EntityHandle> members =
+                scene.group_entities(group);
+            std::size_t active = 0;
+            for (const EntityHandle member : members) {
+                active += scene.is_entity_active_in_hierarchy(member) ? 1 : 0;
+            }
+            ImGui::Text("%-12s %zu members   %zu active", group.c_str(),
+                        members.size(), active);
+        }
+
         ImGui::SeparatorText("Bodies");
         const ImGuiTableFlags table_flags = static_cast<ImGuiTableFlags>(
             static_cast<unsigned int>(ImGuiTableFlags_RowBg) |
             static_cast<unsigned int>(ImGuiTableFlags_ScrollY) |
             static_cast<unsigned int>(ImGuiTableFlags_SizingFixedFit));
-        if (ImGui::BeginTable("bodies", 6, table_flags,
+        if (ImGui::BeginTable("bodies", 7, table_flags,
                               ImVec2{0.0F, body_table_height})) {
             ImGui::TableSetupColumn("body");
             ImGui::TableSetupColumn("kind");
             ImGui::TableSetupColumn("entity");
             ImGui::TableSetupColumn("island");
+            ImGui::TableSetupColumn("active");
             ImGui::TableSetupColumn("state");
             ImGui::TableSetupColumn("sleep v");
             ImGui::TableHeadersRow();
@@ -443,6 +465,8 @@ void UiImgui::draw_physics(Scene& scene) {
                 ImGui::TableNextColumn();
                 ImGui::Text("%u", body.island());
                 ImGui::TableNextColumn();
+                ImGui::TextUnformatted(body.simulated() ? "yes" : "no");
+                ImGui::TableNextColumn();
                 ImGui::TextUnformatted(body.sleeping() ? "asleep" : "awake");
                 ImGui::TableNextColumn();
                 ImGui::Text("%.4f", static_cast<double>(body.sleep_velocity()));
@@ -461,6 +485,9 @@ void UiImgui::draw_physics(Scene& scene) {
                 entity_text(scene, scene.static_body_entity(handle));
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted("-");
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(
+                    scene.static_body(handle).simulated() ? "yes" : "no");
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted("static");
                 ImGui::TableNextColumn();
