@@ -1,5 +1,12 @@
 # Voxel body
 
+After `Scene::step_physics`, `Scene::voxel_body_splits()` describes the latest
+destruction split. Each `VoxelBodySplit` identifies the source entity, the
+piece entity and body, and whether that piece retained the original source. The
+same splits appear in order as `VoxelBodySplit` entries in the
+[scene change](../scene/scene-change.md) stream, next to the entity and
+component changes the split caused.
+
 ```cpp
 #include <voxel/voxel_body.hpp>
 #include <voxel/scene.hpp>
@@ -9,6 +16,15 @@ A voxel body binds one `VoxelGrid` to one physics body. It is the engine's
 destructible object: impacts can remove failed cells, split disconnected cells,
 and create more ordinary voxel bodies. There is no separate debris or fragment
 lifecycle.
+
+Because it is composite, a voxel body occupies its entity's voxel grid slot and
+its single physics body slot as well as its own. It can therefore only attach to
+an entity that has none of the three, and while it lives that entity accepts no
+separate voxel grid, rigid body, or static body. `Scene::find_voxel_grid`,
+`find_rigid_body`, and `find_static_body` on its entity return the objects it
+owns. Destroying the grid or the physics body destroys the whole voxel body, and
+destroying the voxel body destroys both; either way the entity survives with
+those slots cleared. See [Entity](../scene/entity.md).
 
 ## Creation
 
@@ -39,6 +55,12 @@ then processes impacts. Only impacts whose pre-solve closing speed reaches
 force over the fixed step and distributed with a radial falloff. Contributions
 from the step accumulate before cells fail.
 
+A split that turns a static voxel body dynamic replaces its static body with a
+rigid body and updates its entity's physics body slot. Each piece that leaves a
+body gets its own entity, which owns that piece's grid and physics body under
+the same rules. When nothing remains to retain, the source voxel body, grid and
+physics body are destroyed and their entity keeps only its other components.
+
 Connectivity uses voxel faces only. Edge and corner contact do not connect
 cells. Each failed cell is conserved as a one-voxel dynamic body because its
 bonds have failed; remaining disconnected components also become voxel bodies.
@@ -49,5 +71,15 @@ geometry receive the impact impulse.
 radius, and maximum damage radius. `DestructionStats` reports accepted impacts,
 failed voxels, and bodies created by the latest step.
 
+Destruction never destroys an entity, only its components, so an entity queued
+for destruction keeps splitting and simulating until the flush.
+
+A voxel body on an entity that is inactive in the hierarchy is not simulated at
+all, so it never takes impacts and never splits; its grid and colliders are
+kept and it resumes unchanged when the entity is reactivated. Each piece entity
+a split does create inherits the source entity's groups and its derived active
+state. See [Entity](../scene/entity.md).
+
 See also: [Voxel grid](voxel-grid.md), [Scene](../scene/scene.md),
+[Scene change](../scene/scene-change.md),
 [Physics world](../physics/physics-world.md).

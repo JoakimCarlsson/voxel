@@ -114,16 +114,17 @@ toggles lives here, so a game can drive the same views itself.
 
 | Field | Meaning |
 | --- | --- |
-| `awake_bodies`, `sleeping_bodies` | Rigid bodies by state at the start of the step. |
-| `static_bodies` | |
+| `awake_bodies`, `sleeping_bodies` | Simulated rigid bodies by state at the start of the step. |
+| `inactive_bodies` | Rigid bodies whose `simulated` flag is clear, which the step skips entirely. |
+| `static_bodies` | Simulated static bodies. |
 | `broad_phase_pairs` | Shape pairs whose fat bounds overlap. |
 | `touching_contacts` | Pairs with at least one contact point. |
 | `contact_points` | Sum of points over touching pairs, at most 4 each. |
 | `islands` | Connected groups of rigid bodies. |
 | `recycled_contacts` | Pairs that reused their manifold instead of running the narrowphase. |
 
-The statistics overlay shows the step count, awake and sleeping bodies and
-touching contacts.
+The statistics overlay shows the step count, awake, sleeping and inactive
+bodies, and touching contacts.
 
 ## Example
 
@@ -140,8 +141,9 @@ Builds with Dear ImGui enabled draw a physics overlay, on by default and
 toggled with F4 next to the F3 statistics one. It shows the counts above, a
 checkbox for every `PhysicsDebug` flag, pause and single step, sliders over
 `PhysicsSettings`, buttons that spawn a crate, a column of them or a pyramid,
-a clear that removes what it spawned, and a table of every body with its
-island, sleep state and sleep velocity.
+a clear that removes what it spawned, a list of the scene's entity groups with
+their member and active counts, and a table of every body with its island,
+whether it is simulated, its sleep state and its sleep velocity.
 
 Spawned crates are real voxel bodies: each gets its own voxel grid sized from
 the half extent slider, a matching box collider and a colour of its own, so it

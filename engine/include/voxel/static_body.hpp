@@ -35,6 +35,11 @@ class StaticBody final {
         return rotation_;
     }
 
+    void set_simulated(bool simulated) noexcept;
+    [[nodiscard]] bool simulated() const noexcept {
+        return simulated_;
+    }
+
   private:
     friend struct PhysicsWorldAccess;
 
@@ -42,6 +47,7 @@ class StaticBody final {
     Transform transform_{};
     Quat rotation_{};
     std::uint32_t shape_generation_{1};
+    bool simulated_{true};
 };
 
 } // namespace voxel

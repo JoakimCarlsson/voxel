@@ -164,7 +164,8 @@ add_library(voxel_engine STATIC
     renderer/vulkan_buffers.cpp
     renderer/vulkan_pipelines.cpp
     renderer/world_volume_vulkan.cpp
-    scene/camera.cpp
+      scene/camera.cpp
+      scene/entity.cpp
     scene/light.cpp
     scene/prefab_instance.cpp
     scene/render_frame.cpp
@@ -262,6 +263,12 @@ endif()
 option(VOXEL_BUILD_BENCHMARKS "Build headless physics benchmarks" OFF)
 if(VOXEL_BUILD_BENCHMARKS)
     add_executable(voxel_physics_benchmark benchmarks/physics_benchmark.cpp)
+    add_executable(voxel_transform_benchmark benchmarks/transform_benchmark.cpp)
+    target_include_directories(voxel_transform_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(voxel_transform_benchmark PRIVATE voxel::engine)
+    target_compile_features(voxel_transform_benchmark PRIVATE cxx_std_23)
+    set_target_properties(voxel_transform_benchmark PROPERTIES CXX_EXTENSIONS OFF)
+    voxel_enable_clang_tidy(voxel_transform_benchmark)
     target_include_directories(voxel_physics_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(voxel_physics_benchmark PRIVATE voxel::engine)
     target_compile_features(voxel_physics_benchmark PRIVATE cxx_std_23)
@@ -269,12 +276,15 @@ if(VOXEL_BUILD_BENCHMARKS)
     voxel_enable_clang_tidy(voxel_physics_benchmark)
     add_custom_target(benchmark
         COMMAND $<TARGET_FILE:voxel_physics_benchmark>
-        DEPENDS voxel_physics_benchmark
+        COMMAND $<TARGET_FILE:voxel_transform_benchmark>
+        DEPENDS voxel_physics_benchmark voxel_transform_benchmark
         USES_TERMINAL)
     if(MSVC)
         target_compile_options(voxel_physics_benchmark PRIVATE /W4 /permissive-)
+        target_compile_options(voxel_transform_benchmark PRIVATE /W4 /permissive-)
     else()
         target_compile_options(voxel_physics_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(voxel_transform_benchmark PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endif()
 
@@ -292,6 +302,10 @@ if(VOXEL_BUILD_TESTS)
         tests/test_projection.cpp
         tests/test_ray_cast.cpp
         tests/test_scene.cpp
+        tests/test_scene_changes.cpp
+        tests/test_entity_components.cpp
+        tests/test_entity_active_groups.cpp
+        tests/test_entity_transforms.cpp
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp
         tests/test_vox_model.cpp

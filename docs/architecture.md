@@ -1,5 +1,18 @@
 # Architecture
 
+The scene is organized as a hierarchy of stable `EntityHandle` values. An
+entity owns its name, local transform, parent, and ordered children. Spatial
+components attach to entities and cache the resolved global transform needed by
+their subsystem. An entity holds at most one component of each concrete type,
+and the scene keeps both directions of that ownership in generation-stamped
+tables, so neither a reused entity slot nor a reused component slot can resolve
+to a previous occupant's owner. The rules and the typed lookups are in
+[docs/api/scene/entity.md](api/scene/entity.md). Physics writes a simulated
+body's global pose back through its entity so parented bodies retain a
+meaningful local pose. Game-specific
+behavior and composition remain in `game/`; the engine does not define scripts,
+characters, weapons, or vehicles.
+
 ## Scope today
 
 What the engine does:
@@ -112,7 +125,9 @@ core
 - **scene** owns `Camera`, the light types, `Environment`, `Scene`, and the
   voxel-body coordinator. It owns the `PhysicsWorld`, rebuilds voxel colliders,
   consumes solver impacts, splits disconnected voxel components, and copies
-  body transforms into attached grids in `step_physics`. It also owns
+  body transforms into attached grids in `step_physics`. It also owns the
+  entity transform cache and the per-body pose history in
+  `scene/entity_transforms.hpp`. It also owns
   `build_render_frame`, which snapshots the scene into
   the driver-neutral `RenderFrame` declared in `renderer/`. `scene` may include
   `renderer/render_frame.hpp`; `renderer` never includes `scene`.
@@ -151,8 +166,74 @@ grid's lifetime, so a frame built earlier would be left holding dangling
 pointers and the renderer would upload freed memory.
 
 The order in `core/engine.cpp` is therefore: physics steps, `App::update`,
-user interface, `build_render_frame`, draw. Nothing between
-`build_render_frame` and `RendererVulkan::draw` may touch the scene.
+user interface, `Scene::flush_destroy_queue`, `Scene::resolve_transforms`,
+`Scene::apply_transform_interpolation`, `build_render_frame`, draw. Nothing
+between `build_render_frame` and `RendererVulkan::draw` may touch the scene.
+
+## The transform resolution boundary
+
+Writing an entity transform marks its subtree dirty instead of walking it, so
+between the write and the resolve the attached cameras, lights, grids and
+bodies still hold their previous poses.
+`Scene::resolve_transforms` is where that debt is paid, and the frame loop calls
+it after the flush and before `build_render_frame` for the same reason the flush
+sits there: everything that can move an entity has already run, and nothing
+reads the scene again before the snapshot. Resolving after the flush also means
+no dirty root can name an entity the flush has destroyed.
+
+That single call is a placement, not a requirement. Every `Scene` accessor that
+hands out a transform-consuming object resolves first, and so do
+`Scene::step_physics` and `Scene::ray_cast`, so game code that moves an entity
+and immediately reads its camera or ray-casts against its body sees the new
+pose. Resolving twice costs nothing: the second call finds no dirty roots.
+
+`Scene::apply_transform_interpolation` runs immediately after, in the last slot
+before the snapshot, and it is the only scene write that happens with the dirty
+set already empty. It writes render consumers only — no local transform, no
+cached global, no physics body — so it cannot create new dirty work and the
+resolve inside `build_render_frame`'s accessors stays a no-op. Putting it after
+the resolve rather than inside it is what keeps interpolation off the
+simulation: a step's writeback and a hierarchy resolve both carry simulation
+poses, and only this last pass replaces them with blended ones.
+
+## The destroy queue boundary
+
+`Scene::queue_destroy_entity` records a handle and changes nothing else, and
+`Scene::flush_destroy_queue` is the one place in the frame where queued
+entities are actually destroyed. The frame loop calls it after the user
+interface and immediately before `build_render_frame`, which is the only
+position that satisfies both sides of the problem: everything that can queue an
+entity has already run, and nothing that holds a handle into the scene runs
+again before the snapshot is rebuilt. Physics results, a `Scene::ray_cast` hit
+handed to game code, and the diagnostics panels therefore all refer to entities
+that are still live for the whole frame in which they were queued, and the
+render frame is built from a scene the flush has already settled.
+
+Immediate `Scene::destroy_entity` remains available for setup and teardown,
+where the caller knows nothing refers to the subtree. Destruction processing
+inside `Scene::step_physics` destroys components immediately for the same
+reason: it runs before anything in the frame has read the scene.
+
+The transform cache changes what the physics writeback touches. A step used to
+copy each body's transform onto its entity and onto that body's own grid, and
+stop there, so a grid or light parented under a falling body did not move. It
+now resolves the body's subtree and writes every render consumer in it. Physics
+bodies are deliberately left out of that walk: the solver owns a body's
+transform during a step, so a body parented under another body is not dragged
+by it, and physics results are unchanged.
+
+`build_render_frame` reads each entity's derived `active_in_hierarchy` state
+and leaves an inactive entity's grids, lights and current camera out of the
+snapshot, so activation costs nothing further downstream. The scene applies the
+same state to physics by clearing `RigidBody::simulated` and
+`StaticBody::simulated`, which takes the body out of the broadphase for the
+next step. Both directions are one-way reads of scene state at the boundaries
+that already exist; activation adds no new ordering constraint to the frame.
+
+The flush is also what bounds the scene change stream, since it ends the
+previous window of `Scene::changes()`. Both contracts are in
+[docs/api/scene/scene.md](api/scene/scene.md) and
+[docs/api/scene/scene-change.md](api/scene/scene-change.md).
 
 ## The driver interop boundary
 

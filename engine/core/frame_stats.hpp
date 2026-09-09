@@ -19,6 +19,11 @@ struct FrameSample {
 };
 
 struct SceneCounts {
+    std::size_t entities{};
+    std::size_t inactive_entities{};
+    std::size_t groups{};
+    std::size_t queued_entities{};
+    std::size_t recent_changes{};
     std::size_t grids{};
     std::size_t lights{};
     std::uint64_t voxel_cells{};
@@ -28,7 +33,14 @@ struct SceneCounts {
     std::uint32_t physics_steps{};
     std::uint32_t awake_bodies{};
     std::uint32_t sleeping_bodies{};
+    std::uint32_t inactive_bodies{};
     std::uint32_t contacts{};
+    std::size_t dirty_transforms{};
+    std::uint64_t invalidated_transforms{};
+    std::uint64_t resolved_transforms{};
+    std::uint64_t synchronized_transforms{};
+    std::size_t interpolated_bodies{};
+    bool interpolation{};
 };
 
 class FrameStats final {

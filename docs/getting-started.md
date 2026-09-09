@@ -70,7 +70,7 @@ ctest --test-dir build/debug --output-on-failure
 | `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
 | `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
 | `VOXEL_BUILD_TESTS` | `ON` | Builds `voxel_engine_tests` |
-| `VOXEL_BUILD_BENCHMARKS` | `OFF` | Builds the headless `voxel_physics_benchmark` and `benchmark` run target |
+| `VOXEL_BUILD_BENCHMARKS` | `OFF` | Builds the headless `voxel_physics_benchmark` and `voxel_transform_benchmark` plus the `benchmark` run target |
 | `VOXEL_ENABLE_IPO` | `ON` | Enables interprocedural optimization for the engine in Release and RelWithDebInfo when the compiler supports it; Debug is unaffected |
 
 None of them change the signature of `voxel::run`.
@@ -85,11 +85,60 @@ synchronization, but exclude rendering, scene setup and result collection.
 Use the sleeping-disabled case to measure sustained active-body cost. The
 sleeping-enabled case includes time after bodies have settled.
 
-The executable is `build/release/engine/voxel_physics_benchmark` (`.exe` on
-Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
+`make benchmark` then runs a second executable that measures entity transform
+resolution. It builds a 512-deep chain and a 4161-entity fan two levels wide,
+and for each one reports, per 200 iterations: `cached_ms`, the cost of moving
+the root and calling `Scene::resolve_transforms`; `naive_ms`, the same work
+done by recomputing every descendant's global transform from the root, which is
+what the engine did before the transform cache; `settled_ms`, the cost of
+resolving when nothing is dirty; and `query_ms`, the cost of reading a leaf's
+global transform. It closes with 64 falling voxel bodies to separate
+`Scene::step_physics` from `Scene::apply_transform_interpolation`. The dirty,
+invalidated, resolved and synchronized counters come straight from
+`Scene::transform_stats`.
+
+The executables are `build/release/engine/voxel_physics_benchmark` and
+`build/release/engine/voxel_transform_benchmark` (`.exe` on Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
 optimization. Run benchmarks without concurrent builds or profiling tools
 for useful timing comparisons. The benchmark opens no window or graphics
 device, though configuring the engine still requires its normal dependencies.
+
+## Demo controls
+
+`make run` starts the demo scene described in the [README](../README.md).
+
+| Input | Effect |
+| --- | --- |
+| Right mouse drag | Pan the orbit camera |
+| Middle mouse drag | Orbit the camera |
+| Mouse wheel | Zoom |
+| Left mouse | Push the body under the pointer with an impulse |
+| Space | Throw a cube from the pointer |
+| F | Drop a staggered row of five unbreakable cubes |
+| G | Stack six unbreakable cubes on the floor |
+| I | Toggle render-pose interpolation |
+| X | Queue the entity under the pointer for destruction |
+| R | Reset the target cubes |
+| T | Toggle the `Targets` branch active |
+| F3 | Toggle the statistics overlay |
+| F4 | Toggle the physics panel |
+
+Space, F and G exist to compare interpolated and uninterpolated motion on the
+same frame budget: a thrown cube crossing the view, a row of cubes falling from
+different heights, and a stack settling. Hold I down for a moment on either
+side of the toggle, or use the physics panel's `interpolate render poses`
+checkbox, and watch the overlay's `interp` line. With interpolation off, motion
+steps once per fixed step and reads as a stutter whenever the render rate is
+not a multiple of the physics rate; with it on, the same bodies move smoothly
+while the solver, the collider wireframes and every ray cast stay exactly where
+the last step left them.
+
+The three starting cubes are children of a `Targets` entity and are members of
+the `targets` group. T flips that one parent's `active` flag, so the whole
+branch stops rendering and simulating in place and comes back exactly as it
+was; the overlay's Scene section reports the inactive entity and group counts,
+and the physics panel lists the groups and marks each body simulated or not.
+[Entity](api/scene/entity.md) has the rules this demonstrates.
 
 ## Frame statistics and profiling
 

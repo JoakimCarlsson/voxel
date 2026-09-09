@@ -29,4 +29,11 @@ struct DestructionStats {
     std::uint32_t bodies_created{};
 };
 
+struct VoxelBodySplit {
+    EntityHandle source{};
+    EntityHandle piece{};
+    VoxelBodyHandle body{};
+    bool retained_source{};
+};
+
 } // namespace voxel

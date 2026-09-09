@@ -30,7 +30,7 @@ engine/
   include/voxel/          Public engine headers available to games
   assets/                 Vox model reading, prefab data and files, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
-  scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
+  scene/                  Camera, lights, Scene, entity transforms, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   renderer/               RenderFrame types, GPU layouts, render targets, passes
@@ -69,7 +69,17 @@ game/
   `build_render_frame` runs after everything that can mutate the scene,
   including the user interface, and nothing may touch the scene between it and
   the draw. Creating or destroying a grid or body invalidates a frame built
-  earlier. The order is in [docs/architecture.md](docs/architecture.md).
+  earlier. Entity removal during play therefore goes through
+  `Scene::queue_destroy_entity` and is flushed at the single boundary after the
+  user interface and before `build_render_frame`; immediate
+  `Scene::destroy_entity` is only for setup and teardown. The order is in
+  [docs/architecture.md](docs/architecture.md).
+- `Scene::resolve_transforms` and `Scene::apply_transform_interpolation` are
+  the last two calls before `build_render_frame`, in that order. Setting an
+  entity transform only marks its subtree dirty, so nothing may read a
+  transform-consuming component without a resolve first, and interpolation may
+  write render consumers only: never an entity transform, a cached global or a
+  physics body.
 - The renderer keeps one frame in flight, which is the only reason host writes
   and descriptor rebuilds during recording are safe. Any move to multiple
   frames in flight must revisit every host write.
@@ -127,8 +137,24 @@ wireframes, tumble, settle without jitter and fall asleep, the wireframes
 turning grey as they do; the overlay's Physics section shows the awake count
 reach zero. The physics panel is open beneath the statistics overlay, with every
 draw view, pause and single step, the solver sliders, the spawn buttons and
-the per-body island and sleep table. Spawned crates are real voxel bodies, so
-they render as well as simulate, up to the renderer's 64-grid limit. The block casts
+the per-body table naming each rigid and static body's owning entity beside its
+island and sleep state. The statistics overlay's Scene section reports the
+entity count, which rises as crates are spawned and as they split, plus the
+queued-entity and recent-change counts and the dirty, resolved and interpolated
+transform counts. Those transform counts read zero while the camera is still
+and nothing has moved, and the resolved count matches the moved subtree's size
+when something has. Pressing F drops a row of five unbreakable cubes, G
+stacks six of them, Space throws a plastic one, and I toggles render-pose
+interpolation, which the
+physics panel also has a checkbox for: with it off the cubes visibly step once
+per fixed step, with it on the same motion is smooth while the collider
+wireframes, the per-body table and pointer ray casts are unchanged. Pointing at a crate and pressing X
+queues its entity for destruction: the crate stays visible and simulated for
+the rest of that frame, the queued count reads one and the change count rises,
+and the crate is gone on the next frame with no flicker, no validation error
+and no crash. Spawned
+crates are real voxel bodies, so they render as well as simulate, up to the
+renderer's 64-grid limit. The block casts
 a soft sun shadow, a warm point light pools on the floor beside it, and noise
 settles within about half a second while the camera is still. Resize the window
 repeatedly, minimize and restore it, Alt-Tab away and back, then close it. The

@@ -76,8 +76,10 @@ void test_prefab_instance() {
         vox_node(0, "post", PrefabBodyKind::Static, Vec3{0.0F, 0.5F, 0.0F})));
     static_cast<void>(root.add_node(
         vox_node(0, "head", PrefabBodyKind::Dynamic, Vec3{0.0F, 3.0F, 0.0F})));
-    static_cast<void>(root.add_node(
-        vox_node(0, "post", PrefabBodyKind::None, Vec3{0.0F, 6.0F, 0.0F})));
+    PrefabNode visual =
+        vox_node(0, "post", PrefabBodyKind::None, Vec3{0.0F, 6.0F, 0.0F});
+    visual.name = "post_visual";
+    static_cast<void>(root.add_node(std::move(visual)));
 
     PrefabNode marker{};
     marker.name = "attach";
@@ -104,6 +106,8 @@ void test_prefab_instance() {
     VOXEL_CHECK(instance.grids.size() == 1);
     VOXEL_CHECK(instance.point_lights.size() == 1);
     VOXEL_CHECK(instance.locations.size() == 1);
+    VOXEL_CHECK(scene.has_entity(instance.root));
+    VOXEL_CHECK(scene.find_entity(instance.root, "root/attach").valid());
     VOXEL_CHECK(scene.voxel_grids().size() == 3);
 
     VOXEL_CHECK(instance.locations.front().name == "attach");
@@ -134,6 +138,7 @@ void test_prefab_instance() {
     VOXEL_CHECK(scene.voxel_grids().empty());
     VOXEL_CHECK(scene.voxel_bodies().empty());
     VOXEL_CHECK(scene.point_lights().empty());
+    VOXEL_CHECK(!scene.has_entity(instance.root));
     destroy_prefab_instance(scene, instance);
 
     Prefab cyclic;

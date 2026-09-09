@@ -31,6 +31,7 @@ All are `constexpr` unless noted.
 | `Vec3 cross(Vec3, Vec3)` | Right-handed. |
 | `float length(Vec3)` | Not `constexpr`. |
 | `Vec3 normalize(Vec3)` | Not `constexpr`. Undefined for a zero vector. |
+| `Vec3 lerp(Vec3 a, Vec3 b, float t)` | Component-wise linear blend. Not clamped. |
 | `float radians(float degrees)`, `float degrees(float radians)` | |
 
 | Constant | Value |
@@ -84,6 +85,7 @@ rotation representation physics integrates; `Basis` is derived from it.
 | `Quat quat_from_axis_angle(Vec3 axis, float radians)` | Normalizes the axis. |
 | `Quat quat_from_basis(const Basis&)`, `Basis basis_from_quat(Quat)` | Round trip up to sign. |
 | `Quat integrate_rotation(Quat q, Vec3 angular_delta)` | `normalize(q + ½ (ω q))`, the first-order step a physics substep takes with `angular_delta = ω h`. |
+| `Quat slerp(Quat a, Quat b, float t)` | Shortest-arc spherical blend. Negates `b` when the pair is more than a quarter turn apart so the result never takes the long way round, and falls back to a normalized linear blend once the two are within `0.9995` of each other. Always returns a unit quaternion. |
 
 ## `Transform`
 
@@ -96,6 +98,21 @@ A `Basis basis` and a `Vec3 origin`. A rigid transform; there is no scale.
 | `Transform operator*(const Transform&, const Transform&)` | Composition; `a * b` applies `b` first. `constexpr`. |
 | `Mat4 to_mat4(const Transform&)` | |
 | `Vec3 transform_point(const Transform&, Vec3)` | `constexpr`. Rotates then translates. |
+
+## `Pose`
+
+A `Vec3 position` and a `Quat rotation`: the rigid placement of a body in the
+form physics keeps it, without the derived `Basis`. It exists so a pose can be
+stored and blended without converting a basis back into a quaternion, which is
+what render-time interpolation of physics results needs. Comparable with `==`.
+
+| Function | Notes |
+| --- | --- |
+| `Pose interpolate(const Pose& a, const Pose& b, float t)` | `lerp` on the position and `slerp` on the rotation. Not clamped; the caller clamps `t`. |
+| `Transform to_transform(const Pose&)` | Expands the rotation into a `Basis`. |
+
+[Entity](../scene/entity.md) describes where the two poses come from and which
+consumers the blended one reaches.
 
 ## `Aabb`
 
