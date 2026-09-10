@@ -39,6 +39,19 @@ at the next step, drops its contacts and wakes every rigid body that was
 touching it. Static bodies are meant to move rarely; a body that moves every
 frame belongs in a later kinematic type, not here.
 
+## Simulation
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_simulated(bool)` | `true` | `false` takes the body out of the step entirely. |
+
+A body that is not simulated has no broad-phase proxies, so nothing collides
+with it, no ray cast hits it, it draws no debug lines, and `static_bodies` does
+not count it. Its transform and shapes are kept, and clearing the flag drops
+its contacts and wakes the rigid bodies that were resting on it, exactly as
+moving it would. [`Scene`](../scene/scene.md) drives this flag from the owning
+entity's `active_in_hierarchy` state.
+
 ## Example
 
 ```cpp

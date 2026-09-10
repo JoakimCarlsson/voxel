@@ -174,6 +174,37 @@ Quat integrate_rotation(Quat q, Vec3 angular_delta) noexcept {
                           q.w + 0.5F * derivative.w});
 }
 
+Quat slerp(Quat a, Quat b, float t) noexcept {
+    float cosine = dot(a, b);
+    Quat target = b;
+    if (cosine < 0.0F) {
+        target = Quat{-b.x, -b.y, -b.z, -b.w};
+        cosine = -cosine;
+    }
+    constexpr float linear_threshold = 0.9995F;
+    if (cosine > linear_threshold) {
+        return normalize(
+            Quat{a.x + (target.x - a.x) * t, a.y + (target.y - a.y) * t,
+                 a.z + (target.z - a.z) * t, a.w + (target.w - a.w) * t});
+    }
+    const float angle = std::acos(cosine);
+    const float sine = std::sin(angle);
+    const float from = std::sin((1.0F - t) * angle) / sine;
+    const float to = std::sin(t * angle) / sine;
+    return normalize(
+        Quat{a.x * from + target.x * to, a.y * from + target.y * to,
+             a.z * from + target.z * to, a.w * from + target.w * to});
+}
+
+Transform to_transform(const Pose& pose) noexcept {
+    return Transform{basis_from_quat(pose.rotation), pose.position};
+}
+
+Pose interpolate(const Pose& a, const Pose& b, float t) noexcept {
+    return Pose{lerp(a.position, b.position, t),
+                slerp(a.rotation, b.rotation, t)};
+}
+
 Transform looking_at(Vec3 eye, Vec3 target, Vec3 up) noexcept {
     const Vec3 back = normalize(eye - target);
     const Vec3 right = normalize(cross(up, eye - target));

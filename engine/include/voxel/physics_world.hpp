@@ -49,6 +49,7 @@ struct PhysicsDebug {
 struct PhysicsStats {
     std::uint32_t awake_bodies{};
     std::uint32_t sleeping_bodies{};
+    std::uint32_t inactive_bodies{};
     std::uint32_t static_bodies{};
     std::uint32_t broad_phase_pairs{};
     std::uint32_t touching_contacts{};

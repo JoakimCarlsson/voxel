@@ -168,11 +168,13 @@ void PhysicsWorld::Impl::remove_contact(std::uint32_t index) {
 
 void PhysicsWorld::Impl::wake_neighbours(std::uint32_t index) noexcept {
     const Contact& contact = contacts[index];
-    if (RigidBody* body = rigid_bodies.find(contact.shape_a.rigid)) {
+    if (RigidBody* body = rigid_bodies.find(contact.shape_a.rigid);
+        body != nullptr && body->simulated()) {
         body->set_sleeping(false);
     }
     if (!contact.shape_b.is_static()) {
-        if (RigidBody* body = rigid_bodies.find(contact.shape_b.rigid)) {
+        if (RigidBody* body = rigid_bodies.find(contact.shape_b.rigid);
+            body != nullptr && body->simulated()) {
             body->set_sleeping(false);
         }
     }
@@ -217,7 +219,7 @@ void PhysicsWorld::Impl::sync_rigid_proxies(RigidBodyHandle handle,
     destroy_proxies(entry);
     remove_contacts_of(handle);
     entry.shape_generation = generation;
-    if (!collidable) {
+    if (!collidable || !body.simulated()) {
         return;
     }
     const float speculative = speculative_distance();
@@ -244,6 +246,9 @@ void PhysicsWorld::Impl::sync_static_proxies(StaticBodyHandle handle,
     destroy_proxies(entry);
     remove_contacts_of(handle);
     entry.shape_generation = generation;
+    if (!body.simulated()) {
+        return;
+    }
     const float speculative = speculative_distance();
     for (ShapeIndex i = 0; i < body.shape_count(); ++i) {
         const BoxShape& shape = body.box(i);
@@ -263,7 +268,7 @@ void PhysicsWorld::Impl::update_broad_phase() {
     for (const RigidBodyHandle handle : rigid_bodies.handles()) {
         RigidBody& body = rigid_bodies.at(handle);
         sync_rigid_proxies(handle, body);
-        if (body.sleeping()) {
+        if (body.sleeping() || !body.simulated()) {
             continue;
         }
         BodyProxies& entry = rigid_proxies[handle.index];
@@ -365,6 +370,9 @@ void PhysicsWorld::Impl::update_sleep(StepTime time, PhysicsStats& stats) {
     island_can_sleep.assign(deltas.size(), true);
     for (const RigidBodyHandle handle : rigid_bodies.handles()) {
         RigidBody& body = rigid_bodies.at(handle);
+        if (!body.simulated()) {
+            continue;
+        }
         const std::uint32_t island = islands.root(handle.index);
         PhysicsWorldAccess::island(body) = island;
         if (body.sleeping()) {
@@ -403,6 +411,9 @@ void PhysicsWorld::Impl::update_sleep(StepTime time, PhysicsStats& stats) {
     std::vector<bool> counted(deltas.size(), false);
     for (const RigidBodyHandle handle : rigid_bodies.handles()) {
         RigidBody& body = rigid_bodies.at(handle);
+        if (!body.simulated()) {
+            continue;
+        }
         const std::uint32_t island = islands.root(handle.index);
         if (!counted[island]) {
             counted[island] = true;
@@ -709,12 +720,18 @@ void PhysicsWorld::step() {
     time.h = time.dt / static_cast<float>(settings.substeps);
 
     PhysicsStats stats{};
-    stats.static_bodies = static_cast<std::uint32_t>(impl.static_bodies.size());
+    for (const StaticBodyHandle handle : impl.static_bodies.handles()) {
+        if (impl.static_bodies.at(handle).simulated()) {
+            ++stats.static_bodies;
+        }
+    }
 
     for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
         RigidBody& body = impl.rigid_bodies.at(handle);
         PhysicsWorldAccess::refresh_mass_properties(body);
-        if (body.sleeping()) {
+        if (!body.simulated()) {
+            ++stats.inactive_bodies;
+        } else if (body.sleeping()) {
             ++stats.sleeping_bodies;
         } else {
             ++stats.awake_bodies;
@@ -754,7 +771,7 @@ void PhysicsWorld::step() {
     impl.active_bodies.clear();
     for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
         RigidBody& body = impl.rigid_bodies.at(handle);
-        if (!body.sleeping()) {
+        if (!body.sleeping() && body.simulated()) {
             impl.active_bodies.push_back({&body, &impl.deltas[handle.index]});
         }
     }

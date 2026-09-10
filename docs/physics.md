@@ -31,13 +31,28 @@ The engine loop accumulates frame time and runs `Scene::step_physics` once
 per `fixed_step_seconds` owed, at most `max_steps_per_frame` times per frame;
 time beyond the cap is dropped so a stall does not turn into a spiral. Steps
 run before `App::update`, and `FrameInfo::physics_steps` says how many ran.
-There is no interpolation between steps: the renderer draws the last stepped
-transform, which at 60 Hz rendering and 60 Hz physics is one step behind at
-most.
+The scene records every rigid body's pose before and after each step, and the
+frame loop blends the pair with the accumulator's leftover fraction before it
+builds the render frame, so the renderer draws a smooth path between stepped
+poses rather than the last stepped transform. The blend is a render pose only:
+it never reaches a body, a collider, an entity transform or a ray cast, so
+nothing in this page's description of a step depends on it. It is on by default,
+`Scene::set_transform_interpolation` turns it off, and the physics panel has a
+checkbox for it. [Entity](api/scene/entity.md) has the contract.
 
-After each step the scene copies every rigid body's transform into the voxel
-grid it is attached to. Only the grid's transform version changes, so the
-renderer re-uploads the 80-byte grid table and nothing else.
+A body whose `simulated` flag is clear is skipped by every stage of the step:
+it gets no broadphase proxies, so it forms no contacts and no ray cast reaches
+it, and it is neither integrated nor solved nor aged towards sleep. Its state
+is untouched, so setting the flag again resumes it where it stopped. `Scene`
+drives the flag from the owning entity's `active_in_hierarchy` state; see
+[Entity](api/scene/entity.md).
+
+After each step the scene copies every simulated rigid body's transform onto
+its owning entity, in ascending body handle order, and synchronizes the render
+consumers in that entity's subtree: the attached voxel grid, and any grid,
+light or camera on a descendant. Only a grid's transform version changes, so the
+renderer re-uploads the 80-byte grid table and nothing else. Physics bodies on
+descendants are not written, because the solver owns a body's transform.
 
 ## Solver
 
@@ -123,7 +138,8 @@ simulated time. `engine/tests/test_scene_debug.cpp` locks that in.
 `PhysicsWorld::ray_cast` is the public immediate-query boundary. It first
 synchronizes changed shapes and transforms, then asks the broadphase for the
 closest box intersecting the finite input segment. The query does not advance
-time, create contacts or wake bodies.
+time, create contacts or wake bodies. Bodies that are not simulated have no
+proxies, so they are invisible to it.
 
 The broadphase traverses its dynamic and static AABB trees without allocating.
 It rejects nodes with a segment-versus-AABB slab test, visits the nearer child

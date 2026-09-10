@@ -50,4 +50,12 @@ void StaticBody::set_rotation(Quat rotation) noexcept {
     ++shape_generation_;
 }
 
+void StaticBody::set_simulated(bool simulated) noexcept {
+    if (simulated_ == simulated) {
+        return;
+    }
+    simulated_ = simulated;
+    ++shape_generation_;
+}
+
 } // namespace voxel

@@ -106,19 +106,22 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
 
     for (const DirectionalLightHandle handle : scene.directional_lights()) {
         const DirectionalLight& light = scene.directional_light(handle);
-        if (light.enabled()) {
+        if (light.enabled() && scene.is_entity_active_in_hierarchy(
+                                   scene.directional_light_entity(handle))) {
             append_directional(frame.lights, light);
         }
     }
     for (const PointLightHandle handle : scene.point_lights()) {
         const PointLight& light = scene.point_light(handle);
-        if (light.enabled()) {
+        if (light.enabled() && scene.is_entity_active_in_hierarchy(
+                                   scene.point_light_entity(handle))) {
             append_point(frame.lights, light);
         }
     }
     for (const SpotLightHandle handle : scene.spot_lights()) {
         const SpotLight& light = scene.spot_light(handle);
-        if (light.enabled()) {
+        if (light.enabled() && scene.is_entity_active_in_hierarchy(
+                                   scene.spot_light_entity(handle))) {
             append_spot(frame.lights, light);
         }
     }
@@ -131,6 +134,10 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
 
     frame.grids.reserve(scene.voxel_grids().size());
     for (const VoxelGridHandle handle : scene.voxel_grids()) {
+        if (!scene.is_entity_active_in_hierarchy(
+                scene.voxel_grid_entity(handle))) {
+            continue;
+        }
         frame.grids.push_back(RenderGrid{handle, &scene.voxel_grid(handle)});
     }
 

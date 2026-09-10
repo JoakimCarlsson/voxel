@@ -45,6 +45,22 @@ void test_scene() {
     test_slot_map();
 
     Scene scene;
+    const EntityHandle root = scene.create_entity({"root"});
+    Transform local{};
+    local.origin = {1.0F, 2.0F, 3.0F};
+    const EntityHandle child = scene.create_entity({"child", local, root});
+    VOXEL_CHECK(scene.find_entity(root, "child") == child);
+    VOXEL_CHECK(approx(scene.entity_global_transform(child).origin,
+                       Vec3{1.0F, 2.0F, 3.0F}));
+    Transform root_pose{};
+    root_pose.origin = {5.0F, 0.0F, 0.0F};
+    scene.set_entity_transform(root, root_pose);
+    VOXEL_CHECK(approx(scene.entity_global_transform(child).origin,
+                       Vec3{6.0F, 2.0F, 3.0F}));
+    scene.reparent_entity(child, {}, true);
+    VOXEL_CHECK(
+        approx(scene.entity(child).transform().origin, Vec3{6.0F, 2.0F, 3.0F}));
+    scene.destroy_entity(root);
     VOXEL_CHECK(!scene.current_camera().valid());
     VOXEL_CHECK(scene.find_current_camera() == nullptr);
     VOXEL_CHECK(scene.voxel_grids().empty());
