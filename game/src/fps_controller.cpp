@@ -22,20 +22,61 @@ void FpsController::set_position(voxel::Vec3 position) noexcept {
     velocity_ = voxel::Vec3{};
     floor_body_ = voxel::RigidBodyHandle{};
     on_floor_ = false;
+    coyote_seconds_ = 0.0F;
+    jump_buffer_seconds_ = 0.0F;
+    look_this_frame_ = voxel::Vec2{};
+    view_.reset();
 }
 
 voxel::Vec3 FpsController::half_extents() const noexcept {
     return voxel::Vec3{radius, 0.5F * current_height_, radius};
 }
 
+voxel::Vec3 FpsController::flat_forward() const noexcept {
+    return voxel::Vec3{-std::sin(yaw_), 0.0F, -std::cos(yaw_)};
+}
+
+voxel::Vec3 FpsController::flat_right() const noexcept {
+    return voxel::Vec3{std::cos(yaw_), 0.0F, -std::sin(yaw_)};
+}
+
 voxel::Vec3 FpsController::eye_position() const noexcept {
-    return position_ + voxel::Vec3{0.0F, current_height_ - eye_offset, 0.0F};
+    const voxel::Vec3 base =
+        position_ + voxel::Vec3{0.0F, current_height_ - eye_offset, 0.0F};
+    const voxel::Vec3 offset = view_.eye_offset();
+    return base + flat_right() * offset.x + voxel::Vec3{0.0F, offset.y, 0.0F} +
+           flat_forward() * offset.z;
 }
 
 voxel::Vec3 FpsController::forward() const noexcept {
-    const float cos_pitch = std::cos(pitch_);
-    return voxel::Vec3{-std::sin(yaw_) * cos_pitch, std::sin(pitch_),
-                       -std::cos(yaw_) * cos_pitch};
+    const float yaw = yaw_ + view_.yaw_radians();
+    const float pitch =
+        std::clamp(pitch_ + view_.pitch_radians(), -max_pitch, max_pitch);
+    const float cos_pitch = std::cos(pitch);
+    return voxel::Vec3{-std::sin(yaw) * cos_pitch, std::sin(pitch),
+                       -std::cos(yaw) * cos_pitch};
+}
+
+void FpsController::apply_to_camera(voxel::Camera& camera) const {
+    const voxel::Vec3 eye = eye_position();
+    const voxel::Vec3 ahead = forward();
+    const voxel::Vec3 right = normalize(cross(ahead, voxel::world_up));
+    const voxel::Vec3 up = cross(right, ahead);
+    const float roll = view_.roll_radians();
+    const voxel::Vec3 rolled_up = up * std::cos(roll) + right * std::sin(roll);
+    camera.look_at_from(eye, eye + ahead, rolled_up);
+    camera.set_fov_degrees(base_fov_degrees + view_.fov_offset_degrees());
+}
+
+void FpsController::update_view(float delta_seconds) {
+    ViewSample sample{};
+    sample.look_radians = look_this_frame_;
+    sample.lateral_fraction = dot(velocity_, flat_right()) / walk_speed;
+    sample.vertical_speed = velocity_.y;
+    sample.speed_fraction = horizontal_length(velocity_) / sprint_speed;
+    sample.on_floor = on_floor_;
+    view_.step(sample, delta_seconds);
+    look_this_frame_ = voxel::Vec2{};
 }
 
 float FpsController::speed() const noexcept {
@@ -43,19 +84,21 @@ float FpsController::speed() const noexcept {
 }
 
 void FpsController::add_look(voxel::Vec2 delta) noexcept {
-    yaw_ -= delta.x * look_radians_per_pixel;
-    pitch_ = std::clamp(pitch_ - delta.y * look_radians_per_pixel, -max_pitch,
-                        max_pitch);
+    const float yaw_delta = -delta.x * look_radians_per_pixel;
+    const float wanted_pitch = pitch_ - delta.y * look_radians_per_pixel;
+    const float clamped_pitch = std::clamp(wanted_pitch, -max_pitch, max_pitch);
+    yaw_ += yaw_delta;
+    look_this_frame_.x += yaw_delta;
+    look_this_frame_.y += clamped_pitch - pitch_;
+    pitch_ = clamped_pitch;
 }
 
 voxel::Vec3 FpsController::wish_direction() const noexcept {
     const voxel::Input& input = voxel::Input::get();
     const float forward_axis = input.get_axis("move_back", "move_forward");
     const float strafe_axis = input.get_axis("strafe_left", "strafe_right");
-    const voxel::Vec3 flat_forward{-std::sin(yaw_), 0.0F, -std::cos(yaw_)};
-    const voxel::Vec3 flat_right{std::cos(yaw_), 0.0F, -std::sin(yaw_)};
     const voxel::Vec3 wish =
-        flat_forward * forward_axis + flat_right * strafe_axis;
+        flat_forward() * forward_axis + flat_right() * strafe_axis;
     const float magnitude = horizontal_length(wish);
     if (magnitude <= 1e-4F) {
         return voxel::Vec3{};
@@ -249,56 +292,106 @@ void FpsController::push_bodies(voxel::Scene& scene, float step_seconds) {
     push_count_ = 0;
 }
 
-void FpsController::step(voxel::Scene& scene, float step_seconds) {
+float FpsController::target_speed() const noexcept {
     const voxel::Input& input = voxel::Input::get();
-    crouching_ = input.is_action_pressed("crouch");
+    if (crouching_) {
+        return crouch_speed;
+    }
+    const bool forward_intent =
+        input.get_axis("move_back", "move_forward") > 0.0F;
+    if (input.is_action_pressed("sprint") && forward_intent) {
+        return sprint_speed;
+    }
+    return walk_speed;
+}
 
-    const float wanted_height = crouching_ ? crouch_height : height;
-    if (wanted_height > current_height_) {
+void FpsController::resolve_height(voxel::Scene& scene, float step_seconds) {
+    const float wanted = crouching_ ? crouch_height : height;
+    const float difference = wanted - current_height_;
+    if (std::fabs(difference) < 1e-4F) {
+        current_height_ = wanted;
+        return;
+    }
+    const float blend = 1.0F - std::exp(-crouch_transition_rate * step_seconds);
+    const float blended = current_height_ + difference * blend;
+    if (blended > current_height_) {
         voxel::ShapeCastHit blocked{};
-        const voxel::Vec3 grow{0.0F, wanted_height - current_height_, 0.0F};
-        if (!sweep(scene, grow, blocked)) {
-            current_height_ = wanted_height;
-        }
-    } else {
-        current_height_ = wanted_height;
-    }
-
-    const voxel::Vec3 wish = wish_direction();
-    const float target_speed = crouching_ ? crouch_speed
-                               : input.is_action_pressed("sprint")
-                                   ? sprint_speed
-                                   : walk_speed;
-
-    if (on_floor_) {
-        const float drop = ground_friction * step_seconds;
-        const float current = horizontal_length(velocity_);
-        if (current > 0.0F) {
-            const float scaled = std::max(0.0F, current - current * drop);
-            velocity_.x *= current > 0.0F ? scaled / current : 0.0F;
-            velocity_.z *= current > 0.0F ? scaled / current : 0.0F;
+        const voxel::Vec3 grow{0.0F, blended - current_height_, 0.0F};
+        if (sweep(scene, grow, blocked)) {
+            return;
         }
     }
+    current_height_ = blended;
+}
 
-    const float acceleration =
-        on_floor_ ? ground_acceleration : air_acceleration;
-    const voxel::Vec3 wanted = wish * target_speed;
+void FpsController::apply_friction(float step_seconds) {
+    const float speed = horizontal_length(velocity_);
+    if (speed < 1e-4F) {
+        velocity_.x = 0.0F;
+        velocity_.z = 0.0F;
+        return;
+    }
+    const float control = std::max(speed, stop_speed);
+    const float drop = control * ground_friction * step_seconds;
+    const float scale = std::max(0.0F, speed - drop) / speed;
+    velocity_.x *= scale;
+    velocity_.z *= scale;
+}
+
+void FpsController::accelerate(voxel::Vec3 wish, float step_seconds) {
+    const voxel::Vec3 wanted = wish * target_speed();
     const voxel::Vec3 difference{wanted.x - velocity_.x, 0.0F,
                                  wanted.z - velocity_.z};
     const float difference_length = horizontal_length(difference);
-    if (difference_length > 1e-4F) {
-        const float change =
-            std::min(difference_length, acceleration * step_seconds);
-        velocity_ = velocity_ + (difference / difference_length) * change;
+    if (difference_length <= 1e-4F) {
+        return;
     }
+    const float change =
+        std::min(difference_length, ground_acceleration * step_seconds);
+    velocity_ = velocity_ + (difference / difference_length) * change;
+}
 
-    if (on_floor_ && input.is_action_just_pressed("jump")) {
+void FpsController::resolve_jump(float step_seconds) {
+    const voxel::Input& input = voxel::Input::get();
+    coyote_seconds_ = on_floor_
+                          ? coyote_time
+                          : std::max(0.0F, coyote_seconds_ - step_seconds);
+    jump_buffer_seconds_ =
+        input.is_action_just_pressed("jump")
+            ? jump_buffer_time
+            : std::max(0.0F, jump_buffer_seconds_ - step_seconds);
+
+    if (jump_buffer_seconds_ > 0.0F && coyote_seconds_ > 0.0F) {
         velocity_.y = jump_speed;
         on_floor_ = false;
         floor_body_ = voxel::RigidBodyHandle{};
+        coyote_seconds_ = 0.0F;
+        jump_buffer_seconds_ = 0.0F;
+        view_.jump();
+        return;
+    }
+    if (input.is_action_just_released("jump") && velocity_.y > 0.0F) {
+        velocity_.y *= jump_cut_scale;
+    }
+}
+
+void FpsController::step(voxel::Scene& scene, float step_seconds) {
+    crouching_ = voxel::Input::get().is_action_pressed("crouch");
+    resolve_height(scene, step_seconds);
+
+    if (on_floor_) {
+        apply_friction(step_seconds);
+        accelerate(wish_direction(), step_seconds);
     }
 
-    velocity_ = velocity_ + scene.physics().gravity() * step_seconds;
+    resolve_jump(step_seconds);
+
+    const float gravity_scale = velocity_.y > 0.0F ? 1.0F : fall_gravity_scale;
+    velocity_ =
+        velocity_ + scene.physics().gravity() * gravity_scale * step_seconds;
+
+    const bool was_on_floor = on_floor_;
+    const float impact_speed = std::max(0.0F, -velocity_.y);
 
     inherit_platform(scene, step_seconds);
     depenetrate(scene);
@@ -306,6 +399,9 @@ void FpsController::step(voxel::Scene& scene, float step_seconds) {
     snap_to_floor(scene);
     push_bodies(scene, step_seconds);
 
+    if (on_floor_ && !was_on_floor && impact_speed > landing_impact_speed) {
+        view_.land(impact_speed);
+    }
     if (on_floor_ && velocity_.y < 0.0F) {
         velocity_.y = 0.0F;
     }

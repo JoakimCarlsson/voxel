@@ -36,9 +36,10 @@ class DemoApp final : public voxel::App {
 
         camera_ = scene.create_camera();
         voxel::Camera& camera = scene.camera(camera_);
-        camera.set_perspective(90.0F, voxel::ClipRange{0.05F, 200.0F});
+        camera.set_perspective(FpsController::base_fov_degrees,
+                               voxel::ClipRange{0.05F, 200.0F});
         player_.set_position(voxel::Vec3{0.0F, voxel_size, 4.0F});
-        update_camera(camera);
+        player_.apply_to_camera(camera);
         scene.set_current_camera(camera_);
         voxel::Input::get().set_mouse_mode(voxel::MouseMode::Captured);
 
@@ -75,7 +76,8 @@ class DemoApp final : public voxel::App {
         if (input.mouse_mode() == voxel::MouseMode::Captured) {
             player_.add_look(input.mouse_delta());
         }
-        update_camera(camera);
+        player_.update_view(frame.delta_seconds);
+        player_.apply_to_camera(camera);
 
         if (input.is_action_just_pressed("throw_cube")) {
             throw_cube(scene, camera);
@@ -86,15 +88,9 @@ class DemoApp final : public voxel::App {
         if (input.is_action_just_pressed("reset_targets")) {
             reset_targets(scene);
         }
-        static_cast<void>(frame);
     }
 
   private:
-    void update_camera(voxel::Camera& camera) const {
-        const voxel::Vec3 eye = player_.eye_position();
-        camera.look_at_from(eye, eye + player_.forward());
-    }
-
     static void build_floor(voxel::Scene& scene) {
         const voxel::VoxelGridHandle handle = scene.create_voxel_grid(
             voxel::GridDims{floor_voxels, 1, floor_voxels});
