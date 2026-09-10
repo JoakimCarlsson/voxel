@@ -1,3 +1,5 @@
+#include "fps_controller.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <string_view>
@@ -16,11 +18,17 @@ constexpr float floor_half = 0.5F * floor_voxels * voxel_size;
 class DemoApp final : public voxel::App {
   public:
     void configure_input(voxel::InputMap& input_map) override {
-        input_map.bind_mouse_button("pan_camera", voxel::MouseButton::right);
-        input_map.bind_mouse_button("orbit_camera", voxel::MouseButton::middle);
+        input_map.bind_key("move_forward", voxel::Key::w);
+        input_map.bind_key("move_back", voxel::Key::s);
+        input_map.bind_key("strafe_left", voxel::Key::a);
+        input_map.bind_key("strafe_right", voxel::Key::d);
+        input_map.bind_key("jump", voxel::Key::space);
+        input_map.bind_key("sprint", voxel::Key::left_shift);
+        input_map.bind_key("crouch", voxel::Key::left_control);
         input_map.bind_mouse_button("shoot", voxel::MouseButton::left);
-        input_map.bind_key("throw_cube", voxel::Key::space);
+        input_map.bind_key("throw_cube", voxel::Key::f);
         input_map.bind_key("reset_targets", voxel::Key::r);
+        input_map.bind_key("release_mouse", voxel::Key::escape);
         input_map.bind_key("remove_target", voxel::Key::x);
         input_map.bind_key("toggle_targets", voxel::Key::t);
         input_map.bind_key("drop_cubes", voxel::Key::f);
@@ -36,9 +44,12 @@ class DemoApp final : public voxel::App {
         camera_entity_ = scene.create_entity({"Camera"});
         camera_ = scene.create_camera(camera_entity_);
         voxel::Camera& camera = scene.camera(camera_);
-        camera.set_perspective(60.0F, voxel::ClipRange{0.05F, 100.0F});
-        update_camera(scene);
+        camera.set_perspective(FpsController::base_fov_degrees,
+                               voxel::ClipRange{0.05F, 200.0F});
+        player_.set_position(voxel::Vec3{0.0F, voxel_size, 4.0F});
+        player_.apply_to_camera(camera);
         scene.set_current_camera(camera_);
+        voxel::Input::get().set_mouse_mode(voxel::MouseMode::Captured);
 
         const voxel::EntityHandle sun_entity = scene.create_entity({"Sun"});
         sun_ = scene.create_directional_light(sun_entity);
@@ -58,39 +69,32 @@ class DemoApp final : public voxel::App {
         environment.set_tonemapper(voxel::Tonemapper::Aces);
     }
 
+    void fixed_update(voxel::Scene& scene,
+                      const voxel::FixedFrameInfo& frame) override {
+        player_.step(scene, frame.step_seconds);
+    }
+
     void update(voxel::Scene& scene, const voxel::FrameInfo& frame) override {
         voxel::Input& input = voxel::Input::get();
         voxel::Camera& camera = scene.camera(camera_);
-        if (input.is_action_pressed("pan_camera")) {
-            const voxel::Vec2 delta = input.mouse_delta();
-            const float scale = orbit_distance_ * pan_meters_per_pixel;
-            orbit_target_ = orbit_target_ - camera.right() * (delta.x * scale) +
-                            camera.up() * (delta.y * scale);
-        }
-        if (input.is_action_pressed("orbit_camera")) {
-            const voxel::Vec2 delta = input.mouse_delta();
-            orbit_yaw_ -= delta.x * orbit_radians_per_pixel;
-            orbit_pitch_ =
-                std::clamp(orbit_pitch_ - delta.y * orbit_radians_per_pixel,
-                           min_orbit_pitch, max_orbit_pitch);
-        }
 
-        const float wheel = input.mouse_wheel().y;
-        if (wheel != 0.0F) {
-            orbit_distance_ =
-                std::clamp(orbit_distance_ * std::exp(-wheel * zoom_rate),
-                           min_orbit_distance, max_orbit_distance);
+        if (input.is_action_just_pressed("release_mouse")) {
+            input.set_mouse_mode(input.mouse_mode() ==
+                                         voxel::MouseMode::Captured
+                                     ? voxel::MouseMode::Visible
+                                     : voxel::MouseMode::Captured);
         }
-
-        update_camera(scene);
+        if (input.mouse_mode() == voxel::MouseMode::Captured) {
+            player_.add_look(input.mouse_delta());
+        }
+        player_.update_view(frame.delta_seconds);
+        player_.apply_to_camera(camera);
 
         if (input.is_action_just_pressed("throw_cube")) {
-            throw_cube(scene, camera, input.mouse_position_ndc(),
-                       frame.aspect_ratio);
+            throw_cube(scene, camera);
         }
         if (input.is_action_just_pressed("shoot")) {
-            shoot(scene, camera, input.mouse_position_ndc(),
-                  frame.aspect_ratio);
+            shoot(scene, camera);
         }
         if (input.is_action_just_pressed("reset_targets")) {
             reset_targets(scene);
@@ -115,16 +119,6 @@ class DemoApp final : public voxel::App {
     }
 
   private:
-    void update_camera(voxel::Scene& scene) const {
-        const float horizontal = orbit_distance_ * std::cos(orbit_pitch_);
-        const voxel::Vec3 position{
-            orbit_target_.x + horizontal * std::sin(orbit_yaw_),
-            orbit_target_.y + orbit_distance_ * std::sin(orbit_pitch_),
-            orbit_target_.z + horizontal * std::cos(orbit_yaw_)};
-        scene.set_entity_global_transform(
-            camera_entity_, voxel::looking_at(position, orbit_target_));
-    }
-
     static voxel::EntityHandle build_floor(voxel::Scene& scene) {
         voxel::Transform floor_transform{};
         floor_transform.origin = {-floor_half, 0.0F, -floor_half};
@@ -220,13 +214,11 @@ class DemoApp final : public voxel::App {
         }
     }
 
-    void throw_cube(voxel::Scene& scene, const voxel::Camera& camera,
-                    voxel::Vec2 pointer, float aspect) {
+    void throw_cube(voxel::Scene& scene, const voxel::Camera& camera) {
         constexpr voxel::MaterialId material =
             voxel::material_band_first(voxel::MaterialType::Plastic);
-        const voxel::Vec3 origin = camera.project_ray_origin(pointer, aspect);
-        const voxel::Vec3 direction =
-            camera.project_ray_normal(pointer, aspect);
+        const voxel::Vec3 origin = camera.position();
+        const voxel::Vec3 direction = camera.forward();
         const voxel::Vec3 center = origin + direction * 1.5F;
         const voxel::EntityHandle entity =
             create_cube(scene, center, material, voxel::EntityHandle{});
@@ -234,12 +226,10 @@ class DemoApp final : public voxel::App {
             .set_linear_velocity(direction * throw_speed);
     }
 
-    static void shoot(voxel::Scene& scene, const voxel::Camera& camera,
-                      voxel::Vec2 pointer, float aspect) {
-        const voxel::Vec3 direction =
-            camera.project_ray_normal(pointer, aspect);
-        const voxel::RayCastQuery query{
-            camera.project_ray_origin(pointer, aspect), direction * shot_range};
+    static void shoot(voxel::Scene& scene, const voxel::Camera& camera) {
+        const voxel::Vec3 direction = camera.forward();
+        const voxel::RayCastQuery query{camera.position(),
+                                        direction * shot_range};
         const auto hit = scene.ray_cast(query);
         if (!hit || !hit->physics.rigid_body.valid()) {
             return;
@@ -278,21 +268,11 @@ class DemoApp final : public voxel::App {
     voxel::EntityHandle floor_entity_{};
     voxel::EntityHandle targets_entity_{};
     voxel::DirectionalLightHandle sun_{};
-    voxel::Vec3 orbit_target_{0.0F, 0.4F, 0.0F};
-    float orbit_yaw_{0.706F};
-    float orbit_pitch_{0.493F};
-    float orbit_distance_{10.12F};
+    FpsController player_{};
     std::uint64_t cube_name_{};
 
     static constexpr std::string_view target_group = "targets";
 
-    static constexpr float orbit_radians_per_pixel = 0.005F;
-    static constexpr float pan_meters_per_pixel = 0.0015F;
-    static constexpr float zoom_rate = 0.12F;
-    static constexpr float min_orbit_pitch = -1.45F;
-    static constexpr float max_orbit_pitch = 1.45F;
-    static constexpr float min_orbit_distance = 1.0F;
-    static constexpr float max_orbit_distance = 40.0F;
     static constexpr float throw_speed = 12.0F;
     static constexpr std::uint32_t drop_cube_count = 5;
     static constexpr std::uint32_t stack_cube_count = 6;

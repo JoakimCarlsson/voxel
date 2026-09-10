@@ -111,6 +111,14 @@ void InputAccess::begin_frame(Input& input) {
     input.begin_frame();
 }
 
+void InputAccess::begin_step(Input& input) noexcept {
+    input.begin_step();
+}
+
+void InputAccess::end_step(Input& input) noexcept {
+    input.end_step();
+}
+
 void InputAccess::set_viewport_size(Input& input, Vec2 size) noexcept {
     input.set_viewport_size(size);
 }

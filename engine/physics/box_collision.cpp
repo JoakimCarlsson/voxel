@@ -389,6 +389,36 @@ Aabb box_aabb(const BoxPose& box) noexcept {
     return {box.center - extent, box.center + extent};
 }
 
+BoxSeparation box_separation(const BoxPose& a, const BoxPose& b) noexcept {
+    const Vec3 d = b.center - a.center;
+    BoxSeparation best{};
+    best.distance = -std::numeric_limits<float>::max();
+    for (int i = 0; i < 6; ++i) {
+        const Vec3 n = i < 3 ? axis_of(a.basis, i) : axis_of(b.basis, i - 3);
+        const float s = separation_along(a, b, n);
+        if (s > best.distance) {
+            best.distance = s;
+            best.axis = dot(n, d) >= 0.0F ? n : -n;
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            Vec3 n = cross(axis_of(a.basis, i), axis_of(b.basis, j));
+            const float length_sq = dot(n, n);
+            if (length_sq < parallel_edge_tolerance * parallel_edge_tolerance) {
+                continue;
+            }
+            n = n / std::sqrt(length_sq);
+            const float s = separation_along(a, b, n);
+            if (s > best.distance) {
+                best.distance = s;
+                best.axis = dot(n, d) >= 0.0F ? n : -n;
+            }
+        }
+    }
+    return best;
+}
+
 void collide_boxes(const BoxPose& a, const BoxPose& b,
                    const CollisionTolerances& tolerances,
                    Manifold& manifold) noexcept {

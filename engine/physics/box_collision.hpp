@@ -17,7 +17,15 @@ struct CollisionTolerances {
     float linear_slop{0.005F};
 };
 
+struct BoxSeparation {
+    Vec3 axis{};
+    float distance{};
+};
+
 [[nodiscard]] Aabb box_aabb(const BoxPose& box) noexcept;
+
+[[nodiscard]] BoxSeparation box_separation(const BoxPose& a,
+                                           const BoxPose& b) noexcept;
 
 void collide_boxes(const BoxPose& a, const BoxPose& b,
                    const CollisionTolerances& tolerances,

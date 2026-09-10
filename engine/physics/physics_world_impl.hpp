@@ -7,8 +7,10 @@
 #include "physics/contact_solver.hpp"
 #include "physics/island.hpp"
 #include "physics/ray_cast.hpp"
+#include "physics/shape_cast.hpp"
 
 #include <cstdint>
+#include <span>
 #include <unordered_map>
 #include <vector>
 #include <voxel/physics_world.hpp>
@@ -102,6 +104,16 @@ struct PhysicsWorld::Impl {
     [[nodiscard]] const BoxShape& shape_of(ShapeRef ref) const;
     [[nodiscard]] std::optional<RayCastHit>
     ray_cast(const RayCastQuery& query) const;
+    [[nodiscard]] std::optional<ShapeCastHit>
+    shape_cast(const ShapeCastQuery& query) const;
+    [[nodiscard]] std::size_t
+    shape_overlap(const ShapeOverlapQuery& query,
+                  std::span<ShapeOverlapContact> out) const;
+    [[nodiscard]] bool excluded(ShapeRef ref, RigidBodyHandle rigid,
+                                StaticBodyHandle fixed) const noexcept {
+        return (rigid.valid() && ref.rigid == rigid) ||
+               (fixed.valid() && ref.fixed == fixed);
+    }
     [[nodiscard]] float speculative_distance() const noexcept {
         return 4.0F * settings.linear_slop;
     }

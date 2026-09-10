@@ -5,7 +5,9 @@
 
 namespace voxel::test {
 
-void test_input() {
+namespace {
+
+void test_input_actions() {
     InputMap map;
     map.bind_key("move_forward", Key::w);
     map.bind_key("move_forward", Key::up);
@@ -59,6 +61,47 @@ void test_input() {
     VOXEL_CHECK(input.get_action_strength("fire") == 0.5F);
     input.action_release("fire");
     VOXEL_CHECK(input.is_action_just_released("fire"));
+}
+
+void test_input_fixed_step() {
+    InputMap map;
+    map.bind_key("jump", Key::space);
+    Input input{map};
+
+    SDL_Event press{};
+    press.type = SDL_EVENT_KEY_DOWN;
+    press.key.scancode = SDL_SCANCODE_SPACE;
+
+    InputAccess::begin_frame(input);
+    InputAccess::process_event(input, press);
+    VOXEL_CHECK(input.is_action_just_pressed("jump"));
+
+    InputAccess::begin_frame(input);
+    VOXEL_CHECK(!input.is_action_just_pressed("jump"));
+
+    InputAccess::begin_step(input);
+    VOXEL_CHECK(input.is_action_just_pressed("jump"));
+    InputAccess::end_step(input);
+
+    InputAccess::begin_step(input);
+    VOXEL_CHECK(!input.is_action_just_pressed("jump"));
+    InputAccess::end_step(input);
+
+    SDL_Event release{};
+    release.type = SDL_EVENT_KEY_UP;
+    release.key.scancode = SDL_SCANCODE_SPACE;
+    InputAccess::begin_frame(input);
+    InputAccess::process_event(input, release);
+    InputAccess::begin_step(input);
+    VOXEL_CHECK(input.is_action_just_released("jump"));
+    InputAccess::end_step(input);
+}
+
+} // namespace
+
+void test_input() {
+    test_input_actions();
+    test_input_fixed_step();
 }
 
 } // namespace voxel::test
