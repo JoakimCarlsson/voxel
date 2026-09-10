@@ -106,6 +106,23 @@ class BroadPhase final {
     }
 
     template <class Callback>
+    void query(const Aabb& aabb, Callback&& callback) const {
+        bool wants_more = true;
+        const auto visit = [&](const AabbTree& tree) {
+            tree.query(aabb, [&](AabbTree::NodeId node) {
+                const ProxyId proxy =
+                    static_cast<ProxyId>(tree.user_data(node));
+                wants_more = callback(shape(proxy));
+                return wants_more;
+            });
+        };
+        visit(static_tree_);
+        if (wants_more) {
+            visit(dynamic_tree_);
+        }
+    }
+
+    template <class Callback>
     void ray_cast(Vec3 origin, Vec3 translation, float max_fraction,
                   Callback&& callback) const {
         max_fraction = dynamic_tree_.ray_cast(

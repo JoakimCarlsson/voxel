@@ -92,6 +92,8 @@ enum class MouseButton : std::uint8_t {
     count
 };
 
+enum class MouseMode : std::uint8_t { Visible, Captured, Confined };
+
 struct InputBinding {
     enum class Type : std::uint8_t { key, mouse_button };
     Type type{};
@@ -143,6 +145,9 @@ class Input {
     void action_press(std::string_view action, float strength = 1.0F);
     void action_release(std::string_view action);
 
+    void set_mouse_mode(MouseMode mode) noexcept;
+    [[nodiscard]] MouseMode mouse_mode() const noexcept;
+
   private:
     friend class InputAccess;
 
@@ -161,6 +166,7 @@ class Input {
     Vec2 viewport_size_{};
     Vec2 mouse_delta_{};
     Vec2 mouse_wheel_{};
+    MouseMode mouse_mode_{MouseMode::Visible};
 
     void begin_frame();
     void set_key(Key key, bool pressed);

@@ -14,6 +14,12 @@ struct FrameInfo {
     float aspect_ratio{1.0F};
 };
 
+struct FixedFrameInfo {
+    double elapsed_seconds{};
+    float step_seconds{};
+    std::uint64_t step_index{};
+};
+
 class App {
   public:
     App() = default;
@@ -24,6 +30,7 @@ class App {
 
     virtual void configure_input(InputMap& input_map);
     virtual void start(Scene& scene) = 0;
+    virtual void fixed_update(Scene& scene, const FixedFrameInfo& frame);
     virtual void update(Scene& scene, const FrameInfo& frame) = 0;
 };
 

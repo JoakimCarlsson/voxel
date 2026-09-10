@@ -70,6 +70,14 @@ bool WindowSdl::wait_event(SDL_Event& event, int timeout_ms) const noexcept {
     return SDL_WaitEventTimeout(&event, timeout_ms);
 }
 
+bool WindowSdl::set_mouse_mode(MouseMode mode) const noexcept {
+    const bool relative = mode == MouseMode::Captured;
+    const bool confined = mode != MouseMode::Visible;
+    const bool relative_ok = SDL_SetWindowRelativeMouseMode(window_, relative);
+    const bool grab_ok = SDL_SetWindowMouseGrab(window_, confined);
+    return relative_ok && grab_ok;
+}
+
 bool WindowSdl::size(int& width, int& height) const noexcept {
     return SDL_GetWindowSize(window_, &width, &height);
 }

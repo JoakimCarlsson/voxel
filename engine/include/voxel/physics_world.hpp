@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -8,6 +9,7 @@
 #include <voxel/math.hpp>
 #include <voxel/ray_cast.hpp>
 #include <voxel/rigid_body.hpp>
+#include <voxel/shape_cast.hpp>
 #include <voxel/static_body.hpp>
 
 namespace voxel {
@@ -90,6 +92,10 @@ class PhysicsWorld final {
     [[nodiscard]] const PhysicsDebug& debug() const noexcept;
 
     [[nodiscard]] std::optional<RayCastHit> ray_cast(const RayCastQuery& query);
+    [[nodiscard]] std::optional<ShapeCastHit>
+    shape_cast(const ShapeCastQuery& query);
+    [[nodiscard]] std::size_t shape_overlap(const ShapeOverlapQuery& query,
+                                            std::span<ShapeOverlapContact> out);
 
     void step();
     [[nodiscard]] const PhysicsStats& stats() const noexcept;

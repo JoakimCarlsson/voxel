@@ -112,6 +112,7 @@ int run(App& app, const WindowConfig& window_config) {
 
         FrameStats stats;
         float physics_accumulator = 0.0F;
+        MouseMode applied_mouse_mode = MouseMode::Visible;
         auto handle_event = [&](const SDL_Event& event) {
             ui.process_event(event);
             InputAccess::process_event(input, event, ui.wants_mouse(),
@@ -173,6 +174,11 @@ int run(App& app, const WindowConfig& window_config) {
                 input, Vec2{static_cast<float>(window_width),
                             static_cast<float>(window_height)});
 
+            if (input.mouse_mode() != applied_mouse_mode) {
+                applied_mouse_mode = input.mouse_mode();
+                static_cast<void>(window.set_mouse_mode(applied_mouse_mode));
+            }
+
             const Clock::time_point now = Clock::now();
             FrameInfo info{};
             info.elapsed_seconds = seconds_between(start, now);
@@ -206,6 +212,11 @@ int run(App& app, const WindowConfig& window_config) {
                         step);
                 }
                 for (std::uint32_t i = 0; i < steps; ++i) {
+                    FixedFrameInfo fixed{};
+                    fixed.elapsed_seconds = info.elapsed_seconds;
+                    fixed.step_seconds = step;
+                    fixed.step_index = physics.step_index();
+                    app.fixed_update(scene, fixed);
                     scene.step_physics();
                 }
                 info.physics_steps = steps;

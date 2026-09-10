@@ -4,9 +4,12 @@
 #include "physics/physics_world_impl.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <vector>
 #include <voxel/physics_world.hpp>
 
@@ -17,6 +20,22 @@ namespace {
 constexpr float max_rotation_per_step = 0.25F * std::numbers::pi_v<float>;
 constexpr float max_aabb_margin = 0.05F;
 constexpr float aabb_margin_fraction = 0.125F;
+
+constexpr std::size_t max_overlap_candidates = 64;
+
+[[nodiscard]] bool is_finite(Vec3 v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+[[nodiscard]] bool is_finite(const Basis& basis) noexcept {
+    return is_finite(basis.x) && is_finite(basis.y) && is_finite(basis.z);
+}
+
+[[nodiscard]] bool valid_query_extents(Vec3 half_extents) noexcept {
+    return is_finite(half_extents) && half_extents.x >= min_box_half_extent &&
+           half_extents.y >= min_box_half_extent &&
+           half_extents.z >= min_box_half_extent;
+}
 
 [[nodiscard]] float shape_margin(const BoxShape& shape) noexcept {
     const float extent = std::max(
@@ -521,6 +540,143 @@ PhysicsWorld::Impl::ray_cast(const RayCastQuery& query) const {
             return closest_fraction;
         });
     return closest;
+}
+
+std::optional<ShapeCastHit>
+PhysicsWorld::Impl::shape_cast(const ShapeCastQuery& query) const {
+    const CollisionTolerances tolerances{speculative_distance(),
+                                         settings.linear_slop};
+    const BoxPose moving{query.half_extents, query.from.origin,
+                         query.from.basis};
+    const BoxPose swept_end{query.half_extents,
+                            query.from.origin + query.translation,
+                            query.from.basis};
+    const Aabb bounds = grow(merge(box_aabb(moving), box_aabb(swept_end)),
+                             speculative_distance());
+
+    std::optional<ShapeCastHit> closest;
+    ShapeRef closest_ref{};
+    float closest_fraction = query.max_fraction;
+    broad_phase.query(bounds, [&](ShapeRef ref) {
+        if (excluded(ref, query.exclude_rigid_body,
+                     query.exclude_static_body)) {
+            return true;
+        }
+        const BoxShapeCastHit candidate =
+            shape_cast_box(moving, query.translation, pose_of(ref), tolerances,
+                           query.max_fraction);
+        if (!candidate.hit) {
+            return true;
+        }
+        const bool nearer = candidate.fraction < closest_fraction;
+        const bool ordered_tie =
+            candidate.fraction == closest_fraction && closest.has_value() &&
+            pack_shape_ref(ref) < pack_shape_ref(closest_ref);
+        if (!closest.has_value() || nearer || ordered_tie) {
+            closest_fraction = candidate.fraction;
+            closest_ref = ref;
+            closest = ShapeCastHit{ref.rigid,
+                                   ref.fixed,
+                                   ref.shape,
+                                   candidate.position,
+                                   candidate.normal,
+                                   candidate.fraction,
+                                   candidate.initial_overlap};
+        }
+        return true;
+    });
+    return closest;
+}
+
+std::size_t
+PhysicsWorld::Impl::shape_overlap(const ShapeOverlapQuery& query,
+                                  std::span<ShapeOverlapContact> out) const {
+    const CollisionTolerances tolerances{speculative_distance(),
+                                         settings.linear_slop};
+    const BoxPose moving{query.half_extents, query.at.origin, query.at.basis};
+    const Aabb bounds = grow(box_aabb(moving), speculative_distance());
+
+    std::array<ShapeRef, max_overlap_candidates> candidates{};
+    std::size_t candidate_count = 0;
+    broad_phase.query(bounds, [&](ShapeRef ref) {
+        if (excluded(ref, query.exclude_rigid_body,
+                     query.exclude_static_body)) {
+            return true;
+        }
+        const std::uint32_t key = pack_shape_ref(ref);
+        if (candidate_count == candidates.size() &&
+            key >= pack_shape_ref(candidates[candidate_count - 1])) {
+            return true;
+        }
+        std::size_t position = candidate_count;
+        if (candidate_count < candidates.size()) {
+            ++candidate_count;
+        }
+        while (position > 0 && pack_shape_ref(candidates[position - 1]) > key) {
+            candidates[position] = candidates[position - 1];
+            --position;
+        }
+        candidates[position] = ref;
+        return true;
+    });
+
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < candidate_count && count < out.size(); ++i) {
+        const ShapeRef ref = candidates[i];
+        Manifold manifold{};
+        collide_boxes(moving, pose_of(ref), tolerances, manifold);
+        for (std::uint32_t point = 0;
+             point < manifold.point_count && count < out.size(); ++point) {
+            const float separation = manifold.points[point].separation;
+            if (separation >= 0.0F) {
+                continue;
+            }
+            out[count] = ShapeOverlapContact{
+                ref.rigid,        ref.fixed,
+                ref.shape,        manifold.points[point].point,
+                -manifold.normal, -separation};
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::optional<ShapeCastHit>
+PhysicsWorld::shape_cast(const ShapeCastQuery& query) {
+    const bool valid_from =
+        is_finite(query.from.origin) && is_finite(query.from.basis);
+    const bool valid_translation =
+        is_finite(query.translation) &&
+        dot(query.translation, query.translation) > 0.0F;
+    const bool valid_fraction =
+        std::isfinite(query.max_fraction) && query.max_fraction > 0.0F;
+    if (!valid_from || !valid_translation || !valid_fraction ||
+        !valid_query_extents(query.half_extents)) {
+        return std::nullopt;
+    }
+    ShapeCastQuery clamped = query;
+    clamped.max_fraction = std::min(query.max_fraction, 1.0F);
+    for (const RigidBodyHandle handle : impl_->rigid_bodies.handles()) {
+        PhysicsWorldAccess::refresh_mass_properties(
+            impl_->rigid_bodies.at(handle));
+    }
+    impl_->update_broad_phase();
+    return impl_->shape_cast(clamped);
+}
+
+std::size_t PhysicsWorld::shape_overlap(const ShapeOverlapQuery& query,
+                                        std::span<ShapeOverlapContact> out) {
+    if (out.empty() || !is_finite(query.at.origin) ||
+        !is_finite(query.at.basis) ||
+        !valid_query_extents(query.half_extents)) {
+        return 0;
+    }
+    for (const RigidBodyHandle handle : impl_->rigid_bodies.handles()) {
+        PhysicsWorldAccess::refresh_mass_properties(
+            impl_->rigid_bodies.at(handle));
+    }
+    impl_->update_broad_phase();
+    return impl_->shape_overlap(query, out);
 }
 
 std::optional<RayCastHit> PhysicsWorld::ray_cast(const RayCastQuery& query) {

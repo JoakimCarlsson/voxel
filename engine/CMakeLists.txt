@@ -151,6 +151,7 @@ add_library(voxel_engine STATIC
     physics/physics_debug.cpp
     physics/physics_world.cpp
     physics/ray_cast.cpp
+    physics/shape_cast.cpp
     physics/rigid_body.cpp
     physics/static_body.cpp
     platform/sdl/window_sdl.cpp
@@ -291,6 +292,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_math.cpp
         tests/test_projection.cpp
         tests/test_ray_cast.cpp
+        tests/test_shape_cast.cpp
         tests/test_scene.cpp
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp

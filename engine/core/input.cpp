@@ -183,6 +183,14 @@ void Input::set_mouse_position(Vec2 position) {
     mouse_position_ = position;
 }
 
+void Input::set_mouse_mode(MouseMode mode) noexcept {
+    mouse_mode_ = mode;
+}
+
+MouseMode Input::mouse_mode() const noexcept {
+    return mouse_mode_;
+}
+
 void Input::set_viewport_size(Vec2 size) noexcept {
     viewport_size_ = size;
 }
