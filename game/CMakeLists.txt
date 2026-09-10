@@ -1,4 +1,5 @@
-add_executable(voxel_game src/main.cpp src/fps_controller.cpp src/view_feel.cpp)
+add_executable(voxel_game src/main.cpp src/fps_controller.cpp
+                          src/orbit_controller.cpp src/view_feel.cpp)
 if(COMMAND voxel_enable_clang_tidy)
     voxel_enable_clang_tidy(voxel_game)
 endif()
