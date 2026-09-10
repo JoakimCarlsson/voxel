@@ -115,7 +115,9 @@ int run(App& app, const WindowConfig& window_config) {
         MouseMode applied_mouse_mode = MouseMode::Visible;
         auto handle_event = [&](const SDL_Event& event) {
             ui.process_event(event);
-            InputAccess::process_event(input, event, ui.wants_mouse(),
+            const bool ui_owns_mouse =
+                ui.wants_mouse() && input.mouse_mode() == MouseMode::Visible;
+            InputAccess::process_event(input, event, ui_owns_mouse,
                                        ui.wants_keyboard());
             if (is_close_event(event)) {
                 running = false;
