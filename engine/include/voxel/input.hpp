@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -151,11 +152,16 @@ class Input {
   private:
     friend class InputAccess;
 
+    static constexpr std::uint64_t no_tick =
+        std::numeric_limits<std::uint64_t>::max();
+
     struct ActionState {
         float strength{};
         float injected_strength{};
-        bool just_pressed{};
-        bool just_released{};
+        std::uint64_t pressed_frame{no_tick};
+        std::uint64_t pressed_step{no_tick};
+        std::uint64_t released_frame{no_tick};
+        std::uint64_t released_step{no_tick};
     };
 
     const InputMap* map_{};
@@ -167,8 +173,13 @@ class Input {
     Vec2 mouse_delta_{};
     Vec2 mouse_wheel_{};
     MouseMode mouse_mode_{MouseMode::Visible};
+    std::uint64_t frame_tick_{};
+    std::uint64_t step_tick_{};
+    bool in_fixed_step_{};
 
     void begin_frame();
+    void begin_step() noexcept;
+    void end_step() noexcept;
     void set_key(Key key, bool pressed);
     void set_mouse_button(MouseButton button, bool pressed);
     void set_mouse_position(Vec2 position);

@@ -218,7 +218,9 @@ int run(App& app, const WindowConfig& window_config) {
                     fixed.elapsed_seconds = info.elapsed_seconds;
                     fixed.step_seconds = step;
                     fixed.step_index = physics.step_index();
+                    InputAccess::begin_step(input);
                     app.fixed_update(scene, fixed);
+                    InputAccess::end_step(input);
                     scene.step_physics();
                 }
                 info.physics_steps = steps;

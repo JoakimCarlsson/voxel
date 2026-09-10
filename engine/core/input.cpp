@@ -89,12 +89,20 @@ bool Input::is_action_pressed(std::string_view action) const {
 
 bool Input::is_action_just_pressed(std::string_view action) const {
     const auto found = action_states_.find(std::string{action});
-    return found != action_states_.end() && found->second.just_pressed;
+    if (found == action_states_.end()) {
+        return false;
+    }
+    return in_fixed_step_ ? found->second.pressed_step == step_tick_
+                          : found->second.pressed_frame == frame_tick_;
 }
 
 bool Input::is_action_just_released(std::string_view action) const {
     const auto found = action_states_.find(std::string{action});
-    return found != action_states_.end() && found->second.just_released;
+    if (found == action_states_.end()) {
+        return false;
+    }
+    return in_fixed_step_ ? found->second.released_step == step_tick_
+                          : found->second.released_frame == frame_tick_;
 }
 
 float Input::get_action_strength(std::string_view action) const {
@@ -154,13 +162,18 @@ void Input::action_release(std::string_view action) {
 }
 
 void Input::begin_frame() {
-    for (auto& [name, state] : action_states_) {
-        static_cast<void>(name);
-        state.just_pressed = false;
-        state.just_released = false;
-    }
+    ++frame_tick_;
     mouse_delta_ = {};
     mouse_wheel_ = {};
+}
+
+void Input::begin_step() noexcept {
+    in_fixed_step_ = true;
+}
+
+void Input::end_step() noexcept {
+    in_fixed_step_ = false;
+    ++step_tick_;
 }
 
 void Input::set_key(Key key, bool pressed) {
@@ -236,9 +249,11 @@ void Input::refresh_actions() {
             }
         }
         if (state.strength == 0.0F && strength > 0.0F) {
-            state.just_pressed = true;
+            state.pressed_frame = frame_tick_;
+            state.pressed_step = step_tick_;
         } else if (state.strength > 0.0F && strength == 0.0F) {
-            state.just_released = true;
+            state.released_frame = frame_tick_;
+            state.released_step = step_tick_;
         }
         state.strength = strength;
     }
