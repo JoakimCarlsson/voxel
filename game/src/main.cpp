@@ -97,7 +97,7 @@ class DemoApp final : public voxel::App {
                 player_.add_look(input.mouse_delta());
             }
             player_.update_view(frame.delta_seconds);
-            player_.apply_to_camera(camera);
+            player_.apply_to_camera(camera, frame.physics_alpha);
         }
 
         const voxel::Vec2 pointer = input.mouse_position_ndc();

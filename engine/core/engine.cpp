@@ -225,6 +225,7 @@ int run(App& app, const WindowConfig& window_config) {
             }
             const Clock::time_point physics_end = Clock::now();
 
+            info.physics_alpha = physics_alpha;
             {
                 VOXEL_PROFILE_ZONE("update");
                 app.update(scene, info);

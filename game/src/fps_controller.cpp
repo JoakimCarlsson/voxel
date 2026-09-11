@@ -19,6 +19,8 @@ namespace {
 
 void FpsController::set_position(voxel::Vec3 position) noexcept {
     position_ = position;
+    previous_position_ = position;
+    previous_height_ = current_height_;
     velocity_ = voxel::Vec3{};
     floor_body_ = voxel::RigidBodyHandle{};
     on_floor_ = false;
@@ -40,9 +42,20 @@ voxel::Vec3 FpsController::flat_right() const noexcept {
     return voxel::Vec3{std::cos(yaw_), 0.0F, -std::sin(yaw_)};
 }
 
-voxel::Vec3 FpsController::eye_position() const noexcept {
+voxel::Vec3 FpsController::render_position(float alpha) const noexcept {
+    const float t = std::clamp(alpha, 0.0F, 1.0F);
+    return previous_position_ + (position_ - previous_position_) * t;
+}
+
+float FpsController::render_height(float alpha) const noexcept {
+    const float t = std::clamp(alpha, 0.0F, 1.0F);
+    return previous_height_ + (current_height_ - previous_height_) * t;
+}
+
+voxel::Vec3 FpsController::eye_position(float alpha) const noexcept {
     const voxel::Vec3 base =
-        position_ + voxel::Vec3{0.0F, current_height_ - eye_offset, 0.0F};
+        render_position(alpha) +
+        voxel::Vec3{0.0F, render_height(alpha) - eye_offset, 0.0F};
     const voxel::Vec3 offset = view_.eye_offset();
     return base + flat_right() * offset.x + voxel::Vec3{0.0F, offset.y, 0.0F} +
            flat_forward() * offset.z;
@@ -57,8 +70,8 @@ voxel::Vec3 FpsController::forward() const noexcept {
                        -std::cos(yaw) * cos_pitch};
 }
 
-void FpsController::apply_to_camera(voxel::Camera& camera) const {
-    const voxel::Vec3 eye = eye_position();
+void FpsController::apply_to_camera(voxel::Camera& camera, float alpha) const {
+    const voxel::Vec3 eye = eye_position(alpha);
     const voxel::Vec3 ahead = forward();
     const voxel::Vec3 right = normalize(cross(ahead, voxel::world_up));
     const voxel::Vec3 up = cross(right, ahead);
@@ -376,6 +389,8 @@ void FpsController::resolve_jump(float step_seconds) {
 }
 
 void FpsController::step(voxel::Scene& scene, float step_seconds) {
+    previous_position_ = position_;
+    previous_height_ = current_height_;
     crouching_ = voxel::Input::get().is_action_pressed("crouch");
     resolve_height(scene, step_seconds);
 

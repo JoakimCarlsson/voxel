@@ -40,6 +40,17 @@ nothing in this page's description of a step depends on it. It is on by default,
 `Scene::set_transform_interpolation` turns it off, and the debug panel's
 Physics tab has a checkbox for it. [Entity](api/scene/entity.md) has the contract.
 
+That blend covers rigid bodies and nothing else. A character controller or any
+other state a game advances itself in `App::fixed_update` changes only at the
+fixed rate, so reading it directly in `App::update` makes it step once per
+physics step while the display runs faster. On a camera that is the whole
+screen jumping together, which reads as jitter rather than as a slow object.
+`FrameInfo::physics_alpha` is how far the frame sits between the last step and
+the next: keep the previous value alongside the current one and blend the pair
+by it before handing anything to a camera. Interpolate every quantity that
+moves the view, not just position; a height that changes at the fixed rate
+steps just as visibly.
+
 A body whose `simulated` flag is clear is skipped by every stage of the step:
 it gets no broadphase proxies, so it forms no contacts and no ray cast reaches
 it, and it is neither integrated nor solved nor aged towards sleep. Its state

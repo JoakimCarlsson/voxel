@@ -11,6 +11,7 @@ struct FrameInfo {
     float delta_seconds{};
     std::uint64_t frame_index{};
     std::uint32_t physics_steps{};
+    float physics_alpha{1.0F};
     float aspect_ratio{1.0F};
 };
 

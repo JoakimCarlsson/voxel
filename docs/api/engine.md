@@ -59,6 +59,7 @@ environment settings applied in `update` take effect the same frame.
 | `delta_seconds` | `float` | Seconds since the previous `update`, clamped to 0.25 to survive long stalls. |
 | `frame_index` | `std::uint64_t` | Counts rendered frames from 0. |
 | `physics_steps` | `std::uint32_t` | Fixed physics steps run this frame, usually 1 at 60 Hz, 0 when a frame arrives early. |
+| `physics_alpha` | `float` | How far the frame sits between the last fixed step and the next, from 0 to 1. Blend anything advanced in `fixed_update` against its previous value by this before handing it to a camera; rigid-body interpolation does not cover game-owned state. See [Physics](../physics.md). |
 | `aspect_ratio` | `float` | Current drawable pixel width divided by height. Use with camera projection queries. |
 
 ## Example

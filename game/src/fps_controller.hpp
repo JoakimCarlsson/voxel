@@ -10,13 +10,13 @@ class FpsController final {
     [[nodiscard]] voxel::Vec3 position() const noexcept {
         return position_;
     }
-    [[nodiscard]] voxel::Vec3 eye_position() const noexcept;
+    [[nodiscard]] voxel::Vec3 eye_position(float alpha = 1.0F) const noexcept;
     [[nodiscard]] voxel::Vec3 forward() const noexcept;
 
     void add_look(voxel::Vec2 delta) noexcept;
     void step(voxel::Scene& scene, float step_seconds);
     void update_view(float delta_seconds);
-    void apply_to_camera(voxel::Camera& camera) const;
+    void apply_to_camera(voxel::Camera& camera, float alpha = 1.0F) const;
 
     [[nodiscard]] bool on_floor() const noexcept {
         return on_floor_;
@@ -31,6 +31,8 @@ class FpsController final {
 
   private:
     [[nodiscard]] voxel::Vec3 half_extents() const noexcept;
+    [[nodiscard]] voxel::Vec3 render_position(float alpha) const noexcept;
+    [[nodiscard]] float render_height(float alpha) const noexcept;
     [[nodiscard]] voxel::Vec3 flat_forward() const noexcept;
     [[nodiscard]] voxel::Vec3 flat_right() const noexcept;
     [[nodiscard]] voxel::Vec3 wish_direction() const noexcept;
@@ -49,10 +51,12 @@ class FpsController final {
                              voxel::ShapeCastHit& hit) const;
 
     voxel::Vec3 position_{};
+    voxel::Vec3 previous_position_{};
     voxel::Vec3 velocity_{};
     float yaw_{};
     float pitch_{};
     float current_height_{height};
+    float previous_height_{height};
     bool on_floor_{};
     bool crouching_{};
     voxel::Vec3 floor_normal_{voxel::world_up};
