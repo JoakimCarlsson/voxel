@@ -37,8 +37,8 @@ builds the render frame, so the renderer draws a smooth path between stepped
 poses rather than the last stepped transform. The blend is a render pose only:
 it never reaches a body, a collider, an entity transform or a ray cast, so
 nothing in this page's description of a step depends on it. It is on by default,
-`Scene::set_transform_interpolation` turns it off, and the physics panel has a
-checkbox for it. [Entity](api/scene/entity.md) has the contract.
+`Scene::set_transform_interpolation` turns it off, and the debug panel's
+Physics tab has a checkbox for it. [Entity](api/scene/entity.md) has the contract.
 
 A body whose `simulated` flag is clear is skipped by every stage of the step:
 it gets no broadphase proxies, so it forms no contacts and no ray cast reaches
@@ -197,12 +197,12 @@ five seconds, bounce a cube with restitution 1 back above 90 % of its drop
 height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and
 check that islands sleep together and wake when something lands on them.
 `make run` shows a 12.8 m demo floor with one static block per material band.
-F4 opens the physics panel, whose spawn buttons drop voxel crates of the
-material chosen in its picker, with collider wireframes on; they should
-tumble, settle without jitter, turn from green to grey as they sleep, and the
-overlay's awake count should fall to zero. Crates of a weak band break on
-impacts that leave a hard-metal crate intact, which the destruction counters
-in the same panel report.
+F3 opens the debug panel. The demo's Game tab has spawn buttons that drop
+voxel crates of the material chosen in its picker; with the Physics tab's
+collider wireframes on they should tumble, settle without jitter, turn from
+green to grey as they sleep, and the awake count should fall to zero. Crates
+of a weak band break on impacts that leave a hard-metal crate intact, which
+the destruction counters on the Physics tab report.
 
 See also: [Architecture](architecture.md), [Conventions](conventions.md),
 [Rendering](rendering.md).

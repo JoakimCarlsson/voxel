@@ -132,13 +132,14 @@ right in band order, ending in an orange block with a nonzero `emissive` that
 reads visibly brighter than the rest. Glass and ice show a tight specular
 highlight where the sun's mirror direction lines up; the three metal bands read
 as sky-tinted metal rather than black. The floor is 12.8 m square. Voxel crates
-spawned from the physics panel drop inside green collider
+spawned from the debug panel's Game tab drop inside green collider
 wireframes, tumble, settle without jitter and fall asleep, the wireframes
-turning grey as they do; the overlay's Physics section shows the awake count
-reach zero. The physics panel is open beneath the statistics overlay, with every
-draw view, pause and single step, the solver sliders, the spawn buttons and
-the per-body table naming each rigid and static body's owning entity beside its
-island and sleep state. The statistics overlay's Scene section reports the
+turning grey as they do; the Stats tab's Physics section shows the awake count
+reach zero. The debug panel is anchored to the right edge with its Stats,
+Physics and Game tabs: every draw view, pause and single step, the solver
+sliders and the per-body table naming each rigid and static body's owning
+entity beside its island and sleep state sit on the Physics tab, and the spawn
+buttons on the Game tab. The Stats tab's Scene section reports the
 entity count, which rises as crates are spawned and as they split, plus the
 queued-entity and recent-change counts and the dirty, resolved and interpolated
 transform counts. Those transform counts read zero while the camera is still
@@ -146,7 +147,7 @@ and nothing has moved, and the resolved count matches the moved subtree's size
 when something has. Pressing F drops a row of five unbreakable cubes, G
 stacks six of them, Space throws a plastic one, and I toggles render-pose
 interpolation, which the
-physics panel also has a checkbox for: with it off the cubes visibly step once
+Physics tab also has a checkbox for: with it off the cubes visibly step once
 per fixed step, with it on the same motion is smooth while the collider
 wireframes, the per-body table and pointer ray casts are unchanged. Pointing at a crate and pressing X
 queues its entity for destruction: the crate stays visible and simulated for
@@ -166,7 +167,6 @@ Run `ctest --test-dir build/debug --output-on-failure` after `make build`, and
 systems, keep them runnable without a window or graphics device, and still do a
 validation-enabled run for rendering changes.
 
-The statistics overlay is on by default and F3 toggles it; the physics panel
-is on by default and F4 toggles it. `make profile`
-builds with Tracy instrumentation; the overlay reports whether a Tracy client
+The debug panel is on by default and F3 toggles it. `make profile`
+builds with Tracy instrumentation; the Stats tab reports whether a Tracy client
 is connected.

@@ -38,7 +38,10 @@ The interface a game implements. `run` calls into it; it never calls back into
 | --- | --- |
 | `virtual void configure_input(InputMap& input_map)` | Called once before `start`. Add named bindings here. The default implementation does nothing. |
 | `virtual void start(Scene& scene) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
+| `virtual void fixed_update(Scene& scene, const FixedFrameInfo& frame)` | Called once per fixed physics step, before `update`. The default implementation does nothing. |
 | `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. Input is available through `Input::get()`. |
+| `virtual bool has_debug_ui() const` | Whether the app draws a tab in the engine debug panel. Returns false by default, which keeps the tab out of the panel. |
+| `virtual void debug_ui(Scene& scene)` | Called inside a tab the engine opens in its debug panel, so the app draws Dear ImGui widgets without owning a window. Only called when `has_debug_ui` returns true. Guard the body with `VOXEL_IMGUI`; the default implementation does nothing. |
 | `virtual ~App()` | Defaulted. |
 
 `App` is not copyable. Neither method is called while the window is minimized

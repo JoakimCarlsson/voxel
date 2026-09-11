@@ -29,12 +29,15 @@ What the engine does:
   The physics layer is described in [Physics](physics.md).
 - Renders through six passes, described in [Rendering](rendering.md).
 - Hosts a Dear ImGui context whose draw data is recorded after the composite,
-  and draws one built-in overlay: the frame statistics panel, toggled with F3.
+  and draws one debug panel, anchored to the right edge and toggled with F3.
+  Its Stats tab reports the frame statistics; its Physics tab toggles the debug
+  wireframes, edits the solver settings, and pauses and single-steps. A game
+  adds a third tab by overriding `App::has_debug_ui` and `App::debug_ui`, which
+  the engine calls inside a tab it opens, so the game draws its own controls
+  without owning a window.
 - Draws physics debug wireframes for colliders, broadphase bounds, islands,
-  contacts, centres of mass and sleep state, and a physics panel that toggles
-  them, edits the solver settings, pauses and single-steps, and spawns test
-  bodies. Toggled with F4.
-- Times each phase of the frame into `FrameStats`, which the overlay reads and
+  contacts, centres of mass and sleep state.
+- Times each phase of the frame into `FrameStats`, which the panel reads and
   which stays usable without a window or graphics device.
 - Compiles out, or emits, Tracy CPU and GPU instrumentation. The GPU context
   is created by `RendererVulkan` and reaches the passes through
@@ -138,7 +141,7 @@ core
   `drivers/vulkan`.
 - **drivers/vulkan** owns Vulkan objects and API-specific synchronization.
 - **ui** owns the debug and menu interface. It may use `platform`,
-  `drivers/vulkan` and `physics`, the last so the physics panel can read the
+  `drivers/vulkan` and `physics`, the last so the physics tab can read the
   world and spawn test bodies; none of them may depend on it.
 
 `core/debug_lines.hpp` holds the line-vertex builder that physics fills and

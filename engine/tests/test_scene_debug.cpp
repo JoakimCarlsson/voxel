@@ -1,9 +1,9 @@
-#include "scene/scene_debug.hpp"
 #include "tests/check.hpp"
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <voxel/scene_debug.hpp>
 
 namespace voxel::test {
 

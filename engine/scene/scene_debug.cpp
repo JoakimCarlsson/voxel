@@ -1,7 +1,6 @@
-#include "scene/scene_debug.hpp"
-
 #include <algorithm>
 #include <cmath>
+#include <voxel/scene_debug.hpp>
 
 namespace voxel {
 

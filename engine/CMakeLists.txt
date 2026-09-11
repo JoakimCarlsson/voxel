@@ -236,8 +236,8 @@ target_compile_definitions(voxel_engine PRIVATE
     VOXEL_BUILD_TYPE_NAME="$<CONFIG>")
 
 if(VOXEL_ENABLE_IMGUI)
-    target_link_libraries(voxel_engine PRIVATE voxel_imgui)
-    target_compile_definitions(voxel_engine PRIVATE VOXEL_IMGUI)
+    target_link_libraries(voxel_engine PUBLIC voxel_imgui)
+    target_compile_definitions(voxel_engine PUBLIC VOXEL_IMGUI)
 endif()
 
 if(VOXEL_ENABLE_PROFILER)

@@ -8,6 +8,7 @@ struct SDL_Window;
 
 namespace voxel {
 
+class App;
 class FrameStats;
 class Scene;
 
@@ -26,25 +27,18 @@ class UiImgui final {
     void end_frame() const;
     void record(vk::CommandBuffer command_buffer) const;
 
-    void toggle_stats() noexcept;
-    [[nodiscard]] bool stats_visible() const noexcept;
-    void draw_stats(const FrameStats& stats) const;
+    void draw_hud(const FrameStats& stats) const;
 
-    void toggle_physics() noexcept;
-    [[nodiscard]] bool physics_visible() const noexcept;
-    void draw_physics(Scene& scene);
+    void toggle_debug() noexcept;
+    [[nodiscard]] bool debug_visible() const noexcept;
+    void draw_debug(const FrameStats& stats, Scene& scene, App& app) const;
 
   private:
     vk::Device device_{};
+    VmaAllocator_T* allocator_{};
     bool sdl_initialized_{};
     bool vulkan_initialized_{};
-    bool stats_visible_{true};
-    bool physics_visible_{true};
-    float spawn_half_extent_{0.15F};
-    float spawn_height_{4.0F};
-    float spawn_origin_{};
-    int spawn_count_{10};
-    int spawn_band_{5};
+    bool debug_visible_{true};
 };
 
 } // namespace voxel

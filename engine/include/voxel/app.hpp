@@ -32,6 +32,9 @@ class App {
     virtual void start(Scene& scene) = 0;
     virtual void fixed_update(Scene& scene, const FixedFrameInfo& frame);
     virtual void update(Scene& scene, const FrameInfo& frame) = 0;
+
+    [[nodiscard]] virtual bool has_debug_ui() const;
+    virtual void debug_ui(Scene& scene);
 };
 
 } // namespace voxel

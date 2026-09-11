@@ -1,9 +1,14 @@
 #include "fps_controller.hpp"
 #include "orbit_controller.hpp"
 
-#include <string_view>
+#include <algorithm>
 #include <vector>
 #include <voxel/engine.hpp>
+#include <voxel/scene_debug.hpp>
+
+#ifdef VOXEL_IMGUI
+#include <imgui.h>
+#endif
 
 namespace {
 
@@ -25,11 +30,8 @@ class DemoApp final : public voxel::App {
         input_map.bind_key("sprint", voxel::Key::left_shift);
         input_map.bind_key("crouch", voxel::Key::left_control);
         input_map.bind_mouse_button("shoot", voxel::MouseButton::left);
-        input_map.bind_key("reset_targets", voxel::Key::r);
         input_map.bind_key("release_mouse", voxel::Key::escape);
         input_map.bind_key("remove_target", voxel::Key::x);
-        input_map.bind_key("toggle_targets", voxel::Key::t);
-        input_map.bind_key("stack_cubes", voxel::Key::g);
         input_map.bind_key("toggle_interpolation", voxel::Key::i);
         input_map.bind_key("toggle_camera_mode", voxel::Key::c);
         input_map.bind_mouse_button("pan_camera", voxel::MouseButton::right);
@@ -38,8 +40,6 @@ class DemoApp final : public voxel::App {
 
     void start(voxel::Scene& scene) override {
         floor_entity_ = build_floor(scene);
-        targets_entity_ = scene.create_entity({"Targets"});
-
         camera_entity_ = scene.create_entity({"Camera"});
         camera_ = scene.create_camera(camera_entity_);
         voxel::Camera& camera = scene.camera(camera_);
@@ -101,28 +101,74 @@ class DemoApp final : public voxel::App {
         }
 
         const voxel::Vec2 pointer = input.mouse_position_ndc();
-        if (!orbit_mode_) {
-            if (input.is_action_just_pressed("reset_targets")) {
-                reset_targets(scene);
-            }
-            if (input.is_action_just_pressed("stack_cubes")) {
-                stack_cubes(scene);
-            }
-        }
         if (input.is_action_just_pressed("shoot")) {
             shoot(scene, camera, pointer, frame.aspect_ratio);
         }
         if (input.is_action_just_pressed("remove_target")) {
             remove_target(scene, camera, pointer, frame.aspect_ratio);
         }
-        if (input.is_action_just_pressed("toggle_targets")) {
-            scene.set_entity_active(targets_entity_,
-                                    !scene.is_entity_active(targets_entity_));
-        }
         if (input.is_action_just_pressed("toggle_interpolation")) {
             scene.set_transform_interpolation(!scene.transform_interpolation());
         }
     }
+
+#ifdef VOXEL_IMGUI
+    [[nodiscard]] bool has_debug_ui() const override {
+        return true;
+    }
+
+    void debug_ui(voxel::Scene& scene) override {
+        ImGui::SeparatorText("Spawn");
+        ImGui::SliderFloat("size", &spawn_half_extent_, 0.05F, 1.0F, "%.2f m");
+        ImGui::SliderFloat("height", &spawn_height_, 1.0F, 30.0F, "%.1f m");
+        ImGui::SliderInt("count", &spawn_count_, 1, 400);
+        const auto band_count = static_cast<int>(voxel::material_bands.size());
+        spawn_band_ = std::clamp(spawn_band_, 0, band_count - 1);
+        const voxel::MaterialType spawn_type =
+            voxel::material_bands[static_cast<std::size_t>(spawn_band_)].type;
+        if (ImGui::BeginCombo("material",
+                              voxel::material_type_name(spawn_type))) {
+            for (int band = 0; band < band_count; ++band) {
+                const voxel::MaterialType type =
+                    voxel::material_bands[static_cast<std::size_t>(band)].type;
+                if (ImGui::Selectable(voxel::material_type_name(type),
+                                      band == spawn_band_)) {
+                    spawn_band_ = band;
+                }
+            }
+            ImGui::EndCombo();
+        }
+
+        voxel::CrateSpawn spawn{};
+        spawn.center = voxel::Vec3{spawn_origin_, spawn_height_, spawn_origin_};
+        spawn.half_extent = spawn_half_extent_;
+        spawn.material = voxel::material_band_first(spawn_type);
+        if (ImGui::Button("crate")) {
+            spawn.count = 1;
+            static_cast<void>(voxel::spawn_debug_crates(scene, spawn));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("column")) {
+            spawn.count = static_cast<std::uint32_t>(spawn_count_);
+            static_cast<void>(voxel::spawn_debug_crates(scene, spawn));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("pyramid")) {
+            spawn.center = voxel::Vec3{spawn_origin_, 0.0F, spawn_origin_};
+            spawn.count = static_cast<std::uint32_t>(
+                std::min(spawn_count_, max_pyramid_base));
+            static_cast<void>(voxel::spawn_debug_crate_pyramid(scene, spawn));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("clear")) {
+            const std::vector<voxel::RigidBodyHandle> bodies(
+                scene.rigid_bodies().begin(), scene.rigid_bodies().end());
+            for (const voxel::RigidBodyHandle handle : bodies) {
+                scene.destroy_rigid_body(handle);
+            }
+        }
+    }
+#endif
 
   private:
     void set_orbit_mode(voxel::Camera& camera, bool orbit) {
@@ -164,59 +210,6 @@ class DemoApp final : public voxel::App {
         return floor_entity;
     }
 
-    voxel::EntityHandle create_cube(voxel::Scene& scene, voxel::Vec3 center,
-                                    voxel::MaterialId material_id,
-                                    voxel::EntityHandle parent) {
-        constexpr std::uint32_t side = 6;
-        constexpr float half = 0.5F * static_cast<float>(side) * voxel_size;
-        voxel::Transform transform{};
-        transform.origin = center - voxel::Vec3{half, half, half};
-        const voxel::EntityHandle entity = scene.create_entity(
-            {"Cube" + std::to_string(++cube_name_), transform, parent});
-        const voxel::VoxelBodyHandle handle =
-            scene.create_voxel_body(entity, {voxel::GridDims{side, side, side},
-                                             {},
-                                             voxel::VoxelBodyKind::Dynamic,
-                                             -1});
-        voxel::VoxelGrid& grid =
-            scene.voxel_grid(scene.voxel_body_grid(handle));
-        grid.set_material(material_id, voxel::default_material(material_id));
-        grid.fill({{0, 0, 0}, {side - 1, side - 1, side - 1}}, material_id);
-        return entity;
-    }
-
-    void create_target(voxel::Scene& scene, voxel::Vec3 center,
-                       voxel::MaterialId material_id) {
-        scene.add_entity_to_group(
-            create_cube(scene, center, material_id, targets_entity_),
-            target_group);
-    }
-
-    void build_targets(voxel::Scene& scene) {
-        constexpr voxel::MaterialId wood =
-            voxel::material_band_first(voxel::MaterialType::Wood);
-        constexpr voxel::MaterialId brick =
-            voxel::material_band_first(voxel::MaterialType::Brick);
-        constexpr voxel::MaterialId metal =
-            voxel::material_band_first(voxel::MaterialType::WeakMetal);
-        create_target(scene, {-1.2F, 0.4F, 0.0F}, wood);
-        create_target(scene, {0.0F, 0.4F, 0.0F}, brick);
-        create_target(scene, {1.2F, 0.4F, 0.0F}, metal);
-    }
-
-    void stack_cubes(voxel::Scene& scene) {
-        constexpr voxel::MaterialId material =
-            voxel::material_band_first(voxel::MaterialType::Unbreakable);
-        constexpr float side = 6.0F * voxel_size;
-        for (std::uint32_t i = 0; i < stack_cube_count; ++i) {
-            static_cast<void>(create_cube(
-                scene,
-                voxel::Vec3{2.4F, 0.5F * side + static_cast<float>(i) * side,
-                            1.6F},
-                material, voxel::EntityHandle{}));
-        }
-    }
-
     void shoot(voxel::Scene& scene, const voxel::Camera& camera,
                voxel::Vec2 pointer, float aspect) const {
         const voxel::Vec3 direction =
@@ -248,30 +241,24 @@ class DemoApp final : public voxel::App {
         scene.queue_destroy_entity(hit->entity);
     }
 
-    void reset_targets(voxel::Scene& scene) {
-        const std::vector<voxel::EntityHandle> targets(
-            scene.group_entities(target_group).begin(),
-            scene.group_entities(target_group).end());
-        for (const voxel::EntityHandle entity : targets) {
-            scene.queue_destroy_entity(entity);
-        }
-        scene.set_entity_active(targets_entity_, true);
-        build_targets(scene);
-    }
-
     voxel::CameraHandle camera_{};
     voxel::EntityHandle camera_entity_{};
     voxel::EntityHandle floor_entity_{};
-    voxel::EntityHandle targets_entity_{};
     voxel::DirectionalLightHandle sun_{};
     FpsController player_{};
     OrbitController orbit_{};
     bool orbit_mode_{true};
-    std::uint64_t cube_name_{};
 
-    static constexpr std::string_view target_group = "targets";
+#ifdef VOXEL_IMGUI
+    float spawn_half_extent_{0.15F};
+    float spawn_height_{4.0F};
+    float spawn_origin_{};
+    int spawn_count_{10};
+    int spawn_band_{5};
 
-    static constexpr std::uint32_t stack_cube_count = 6;
+    static constexpr int max_pyramid_base = 20;
+#endif
+
     static constexpr float shot_range = 100.0F;
     static constexpr float shot_impulse = 600.0F;
 };

@@ -1,11 +1,11 @@
 #include "physics/physics_world_impl.hpp"
-#include "scene/scene_debug.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <exception>
 #include <vector>
+#include <voxel/scene_debug.hpp>
 
 namespace {
 

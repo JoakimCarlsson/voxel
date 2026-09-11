@@ -38,10 +38,12 @@ make lint   # Check formatting and run clang-tidy
 
 `make build` accepts `TARGET=game` (the default) or `TARGET=engine`.
 
-The window hosts a Dear ImGui context that draws a frame statistics overlay,
-toggled with F3. The engine is also instrumented for the Tracy profiler, but
-that instrumentation is compiled out unless configured on, which `make profile`
-does. See [docs/getting-started.md](docs/getting-started.md).
+The window hosts a Dear ImGui context that draws one debug panel, toggled with
+F3, holding the frame statistics, the physics controls, and whatever tab the
+game adds through `App::debug_ui`. The engine is also instrumented for the
+Tracy profiler, but that instrumentation is compiled out unless configured on,
+which `make profile` does. See
+[docs/getting-started.md](docs/getting-started.md).
 
 The first configure downloads pinned SDL3, Vulkan-Hpp, VMA, and Dear ImGui
 sources, plus Tracy when profiling is enabled. GLSL shaders under

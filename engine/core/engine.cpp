@@ -40,14 +40,9 @@ bool is_suspend_event(const SDL_Event& event) {
            event.type == SDL_EVENT_WINDOW_OCCLUDED;
 }
 
-bool is_stats_toggle_event(const SDL_Event& event) {
+bool is_debug_toggle_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
            event.key.scancode == SDL_SCANCODE_F3;
-}
-
-bool is_physics_toggle_event(const SDL_Event& event) {
-    return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
-           event.key.scancode == SDL_SCANCODE_F4;
 }
 
 bool is_resume_event(const SDL_Event& event) {
@@ -130,11 +125,8 @@ int run(App& app, const WindowConfig& window_config) {
             } else if (is_resume_event(event)) {
                 suspended = false;
             }
-            if (is_stats_toggle_event(event)) {
-                ui.toggle_stats();
-            }
-            if (is_physics_toggle_event(event)) {
-                ui.toggle_physics();
+            if (is_debug_toggle_event(event)) {
+                ui.toggle_debug();
             }
         };
 
@@ -242,8 +234,8 @@ int run(App& app, const WindowConfig& window_config) {
             {
                 VOXEL_PROFILE_ZONE("ui");
                 ui.begin_frame();
-                ui.draw_stats(stats);
-                ui.draw_physics(scene);
+                ui.draw_hud(stats);
+                ui.draw_debug(stats, scene, app);
                 ui.end_frame();
             }
             const Clock::time_point ui_end = Clock::now();

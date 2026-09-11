@@ -258,6 +258,11 @@ void RendererVulkan::initialize(SDL_Window* window) {
     if (has_device_extension(physical_device_, portability_subset_extension)) {
         device_extensions.push_back(portability_subset_extension);
     }
+    const bool memory_budget = has_device_extension(
+        physical_device_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memory_budget) {
+        device_extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
 
     constexpr float queue_priority = 1.0F;
     const vk::DeviceQueueCreateInfo queue_info{
@@ -286,6 +291,9 @@ void RendererVulkan::initialize(SDL_Window* window) {
     allocator_info.physicalDevice =
         static_cast<VkPhysicalDevice>(physical_device_);
     allocator_info.device = static_cast<VkDevice>(device_);
+    if (memory_budget) {
+        allocator_info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    }
     require(vmaCreateAllocator(&allocator_info, &allocator_),
             "Could not create VMA allocator");
 
