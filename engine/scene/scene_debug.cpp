@@ -12,11 +12,21 @@ namespace {
     return std::clamp(count, 1U, VoxelGrid::max_dim);
 }
 
+[[nodiscard]] float crate_size(const CrateSpawn& spawn) noexcept {
+    return static_cast<float>(voxels_across(spawn.half_extent)) *
+           VoxelGrid::voxel_size_meters;
+}
+
+[[nodiscard]] float crate_pitch(const CrateSpawn& spawn) noexcept {
+    return crate_size(spawn) + VoxelGrid::voxel_size_meters;
+}
+
 [[nodiscard]] RigidBodyHandle
-create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 position) {
+create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 anchor) {
     const std::uint32_t voxels = voxels_across(spawn.half_extent);
+    const float half = 0.1F * crate_size(spawn);
     Transform transform{};
-    transform.origin = position;
+    transform.origin = anchor - Vec3{half, 0.0F, half};
     const VoxelBodyHandle voxel_body = scene.create_voxel_body(
         VoxelBodyConfig{GridDims{voxels, voxels, voxels}, transform,
                         VoxelBodyKind::Dynamic, -1});
@@ -34,36 +44,30 @@ create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 position) {
 
 std::vector<RigidBodyHandle> spawn_debug_crates(Scene& scene,
                                                 const CrateSpawn& spawn) {
-    const std::uint32_t voxels = voxels_across(spawn.half_extent);
-    const float size =
-        static_cast<float>(voxels) * VoxelGrid::voxel_size_meters;
+    const float pitch = crate_pitch(spawn);
     std::vector<RigidBodyHandle> handles;
     handles.reserve(spawn.count);
     for (std::uint32_t i = 0; i < spawn.count; ++i) {
-        const Vec3 offset{0.0F, static_cast<float>(i) * (size + spawn.spacing),
-                          0.0F};
-        handles.push_back(create_crate(scene, spawn, spawn.center + offset));
+        const Vec3 offset{0.0F, static_cast<float>(i) * pitch, 0.0F};
+        handles.push_back(create_crate(scene, spawn, spawn.base + offset));
     }
     return handles;
 }
 
 std::vector<RigidBodyHandle>
 spawn_debug_crate_pyramid(Scene& scene, const CrateSpawn& spawn) {
-    const std::uint32_t voxels = voxels_across(spawn.half_extent);
-    const float size =
-        static_cast<float>(voxels) * VoxelGrid::voxel_size_meters;
-    const float pitch = size + spawn.spacing;
+    const float pitch = crate_pitch(spawn);
     const auto base = static_cast<int>(spawn.count);
     std::vector<RigidBodyHandle> handles;
     handles.reserve(static_cast<std::size_t>(base) *
                     static_cast<std::size_t>(base + 1) / 2);
     for (int row = 0; row < base; ++row) {
-        const float y = spawn.center.y + static_cast<float>(row) * pitch;
+        const float y = spawn.base.y + static_cast<float>(row) * pitch;
         const float start =
-            spawn.center.x - 0.5F * static_cast<float>(base - row - 1) * pitch;
+            spawn.base.x - 0.5F * static_cast<float>(base - row - 1) * pitch;
         for (int column = 0; column < base - row; ++column) {
             const Vec3 position{start + static_cast<float>(column) * pitch, y,
-                                spawn.center.z};
+                                spawn.base.z};
             handles.push_back(create_crate(scene, spawn, position));
         }
     }

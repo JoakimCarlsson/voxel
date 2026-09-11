@@ -9,9 +9,8 @@
 namespace voxel {
 
 struct CrateSpawn {
-    Vec3 center{0.0F, 4.0F, 0.0F};
+    Vec3 base{0.0F, 4.0F, 0.0F};
     float half_extent{0.15F};
-    float spacing{0.05F};
     MaterialId material{material_band_first(MaterialType::Wood)};
     std::uint32_t count{1};
 };

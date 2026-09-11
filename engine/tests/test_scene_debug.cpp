@@ -22,7 +22,7 @@ void test_crates_are_voxel_bodies() {
     add_floor(scene);
 
     CrateSpawn spawn{};
-    spawn.center = Vec3{1.0F, 5.0F, 2.0F};
+    spawn.base = Vec3{1.0F, 5.0F, 2.0F};
     spawn.count = 4;
     const std::vector<RigidBodyHandle> column =
         spawn_debug_crates(scene, spawn);
@@ -49,6 +49,44 @@ void test_crates_are_voxel_bodies() {
         const RigidBody& body = scene.rigid_body(handle);
         const VoxelGrid& grid = scene.voxel_grid(body.voxel_grid());
         VOXEL_CHECK(approx(grid.origin(), body.position()));
+        VOXEL_CHECK(approx(body.world_center_of_mass().x, 1.0F, 1e-4F));
+        VOXEL_CHECK(approx(body.world_center_of_mass().z, 2.0F, 1e-4F));
+    }
+}
+
+void test_column_stacks() {
+    Scene scene;
+    add_floor(scene);
+    CrateSpawn spawn{};
+    spawn.base = Vec3{0.0F, 0.0F, 0.0F};
+    spawn.count = 8;
+    const std::vector<RigidBodyHandle> column =
+        spawn_debug_crates(scene, spawn);
+
+    const float pitch = 2.0F * spawn.half_extent + 0.1F;
+    for (std::size_t i = 0; i < column.size(); ++i) {
+        VOXEL_CHECK(approx(scene.rigid_body(column[i]).position().y,
+                           static_cast<float>(i) * pitch, 1e-4F));
+    }
+
+    int steps = 0;
+    while (steps < 600) {
+        scene.step_physics();
+        ++steps;
+        if (steps > 5 && scene.physics().stats().awake_bodies == 0) {
+            break;
+        }
+    }
+    VOXEL_CHECK(scene.physics().stats().awake_bodies == 0);
+    VOXEL_CHECK(steps < 120);
+    VOXEL_CHECK(scene.destruction_stats().failed_voxels == 0);
+    const float size = 2.0F * spawn.half_extent;
+    for (std::size_t i = 0; i < column.size(); ++i) {
+        const RigidBody& body = scene.rigid_body(column[i]);
+        VOXEL_CHECK(
+            approx(body.position().y, static_cast<float>(i) * size, 0.02F));
+        VOXEL_CHECK(approx(rotate(body.rotation(), Vec3{0.0F, 1.0F, 0.0F}),
+                           Vec3{0.0F, 1.0F, 0.0F}, 0.02F));
     }
 }
 
@@ -111,7 +149,7 @@ void test_default_crate_breaks_from_four_meters() {
     Scene scene;
     add_floor(scene);
     CrateSpawn spawn{};
-    spawn.center = Vec3{0.0F, 4.0F, 0.0F};
+    spawn.base = Vec3{0.0F, 4.0F, 0.0F};
     const std::vector<RigidBodyHandle> made = spawn_debug_crates(scene, spawn);
     bool broke{};
     for (int i = 0; i < 180 && !broke; ++i) {
@@ -165,7 +203,7 @@ void test_pyramid_settles() {
     Scene scene;
     add_floor(scene);
     CrateSpawn spawn{};
-    spawn.center = Vec3{3.2F, 0.0F, 3.2F};
+    spawn.base = Vec3{3.2F, 0.0F, 3.2F};
     spawn.count = 10;
     const std::vector<RigidBodyHandle> pyramid =
         spawn_debug_crate_pyramid(scene, spawn);
@@ -196,6 +234,7 @@ void test_pyramid_settles() {
 void test_scene_debug() {
     test_crates_are_voxel_bodies();
     test_crate_size_follows_half_extent();
+    test_column_stacks();
     test_pyramid_and_clear();
     test_many_crates_do_not_throw();
     test_default_crate_breaks_from_four_meters();

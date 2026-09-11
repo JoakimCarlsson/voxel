@@ -18,6 +18,7 @@ constexpr voxel::MaterialId floor_material =
 constexpr float voxel_size = voxel::VoxelGrid::voxel_size_meters;
 constexpr std::uint32_t floor_voxels = 128;
 constexpr float floor_half = 0.5F * floor_voxels * voxel_size;
+constexpr float floor_top = voxel_size;
 
 class DemoApp final : public voxel::App {
   public:
@@ -120,7 +121,7 @@ class DemoApp final : public voxel::App {
     void debug_ui(voxel::Scene& scene) override {
         ImGui::SeparatorText("Spawn");
         ImGui::SliderFloat("size", &spawn_half_extent_, 0.05F, 1.0F, "%.2f m");
-        ImGui::SliderFloat("height", &spawn_height_, 1.0F, 30.0F, "%.1f m");
+        ImGui::SliderFloat("height", &spawn_height_, 0.0F, 30.0F, "%.1f m");
         ImGui::SliderInt("count", &spawn_count_, 1, 400);
         const auto band_count = static_cast<int>(voxel::material_bands.size());
         spawn_band_ = std::clamp(spawn_band_, 0, band_count - 1);
@@ -140,7 +141,8 @@ class DemoApp final : public voxel::App {
         }
 
         voxel::CrateSpawn spawn{};
-        spawn.center = voxel::Vec3{spawn_origin_, spawn_height_, spawn_origin_};
+        spawn.base = voxel::Vec3{spawn_origin_, floor_top + spawn_height_,
+                                 spawn_origin_};
         spawn.half_extent = spawn_half_extent_;
         spawn.material = voxel::material_band_first(spawn_type);
         if (ImGui::Button("crate")) {
@@ -154,7 +156,6 @@ class DemoApp final : public voxel::App {
         }
         ImGui::SameLine();
         if (ImGui::Button("pyramid")) {
-            spawn.center = voxel::Vec3{spawn_origin_, 0.0F, spawn_origin_};
             spawn.count = static_cast<std::uint32_t>(
                 std::min(spawn_count_, max_pyramid_base));
             static_cast<void>(voxel::spawn_debug_crate_pyramid(scene, spawn));
@@ -251,7 +252,7 @@ class DemoApp final : public voxel::App {
 
 #ifdef VOXEL_IMGUI
     float spawn_half_extent_{0.15F};
-    float spawn_height_{4.0F};
+    float spawn_height_{};
     float spawn_origin_{};
     int spawn_count_{10};
     int spawn_band_{5};
