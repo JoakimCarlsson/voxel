@@ -18,6 +18,9 @@ void main() {
     const GridRecord rec = grids[g];
     const uint total = rec.dims.x * rec.dims.y * rec.dims.z;
     const ivec3 bounds = ivec3(frame.world_dims);
+    const float half_voxel = 0.5 * frame.voxel_size;
+    const vec3 extent = half_voxel * (abs(rec.basis_x) + abs(rec.basis_y) +
+                                      abs(rec.basis_z));
 
     for (uint index = gl_LocalInvocationIndex; index < total;
          index += gl_WorkGroupSize.x) {
@@ -29,16 +32,25 @@ void main() {
         const uint z = index / (rec.dims.x * rec.dims.y);
         const vec3 local = (vec3(x, y, z) + 0.5) * frame.voxel_size;
         const vec3 world = rec.origin + grid_to_world(rec, local);
-        const vec3 cell = (world - frame.world_origin) / frame.voxel_size;
-        if (any(lessThan(cell, vec3(0.0)))) {
-            continue;
+        const vec3 base = (world - frame.world_origin) / frame.voxel_size;
+        const vec3 span = extent / frame.voxel_size;
+        const ivec3 lo = max(ivec3(floor(base - span - 0.5)), ivec3(0));
+        const ivec3 hi = min(ivec3(ceil(base + span - 0.5)), bounds - 1);
+
+        for (int cz = lo.z; cz <= hi.z; ++cz) {
+            for (int cy = lo.y; cy <= hi.y; ++cy) {
+                for (int cx = lo.x; cx <= hi.x; ++cx) {
+                    const ivec3 c = ivec3(cx, cy, cz);
+                    const vec3 centre =
+                        frame.world_origin +
+                        (vec3(c) + 0.5) * frame.voxel_size;
+                    const vec3 offset =
+                        world_to_grid(rec, centre - rec.origin) - local;
+                    if (all(lessThanEqual(abs(offset), vec3(half_voxel)))) {
+                        imageAtomicMax(world_ids, c, g + 1u);
+                    }
+                }
+            }
         }
-        const ivec3 c = ivec3(cell);
-        if (any(greaterThanEqual(c, bounds))) {
-            continue;
-        }
-        const uint bit = uint(c.x & 1) | (uint(c.y & 1) << 1u) |
-                         (uint(c.z & 1) << 2u);
-        imageAtomicOr(world_level0, c >> 1, 1u << bit);
     }
 }

@@ -25,8 +25,11 @@ void main() {
         imageStore(specular_out, px, vec4(0.0));
         return;
     }
-    const vec3 normal = surface_normal(imageLoad(gbuffer_surface, px).x);
-    const vec3 p = position.xyz + normal * (0.5 * frame.voxel_size);
+    const uint surface = imageLoad(gbuffer_surface, px).x;
+    const uint self_grid = surface_grid(surface);
+    const vec3 normal = surface_normal(surface);
+    const vec3 p = position.xyz + normal * (1e-3 * frame.voxel_size);
+    const vec3 self_p = position.xyz + normal * (0.5 * frame.voxel_size);
 
     const float roughness = clamp(imageLoad(gbuffer_material, px).r, 0.02, 1.0);
     const vec3 view = frame.orthographic != 0u
@@ -89,7 +92,7 @@ void main() {
             }
             float visibility = 1.0;
             if ((light.flags & flag_shadow) != 0u &&
-                world_trace_any(p, to_light, t_max)) {
+                world_trace_any(p, self_p, to_light, t_max, self_grid)) {
                 visibility = 0.0;
             }
             const float energy = attenuation * n_dot_l * visibility;
@@ -108,7 +111,7 @@ void main() {
         uint occluded = 0u;
         for (uint r = 0u; r < frame.ao_rays; ++r) {
             const vec3 direction = cosine_hemisphere(rand2(uvec2(px), 101u + r * 7u), normal);
-            if (world_trace_any(p, direction, frame.ao_distance)) {
+            if (world_trace_any(p, self_p, direction, frame.ao_distance, self_grid)) {
                 ++occluded;
             }
         }

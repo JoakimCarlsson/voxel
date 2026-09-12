@@ -9,11 +9,60 @@ layout(push_constant) uniform Level {
     uint level;
 } pc;
 
+uint source_value(ivec3 source) {
+    if (pc.level == 0u) {
+        if (any(greaterThanEqual(source, imageSize(world_ids)))) {
+            return 0u;
+        }
+        return imageLoad(world_ids, source).x;
+    }
+    if (pc.level == 1u) {
+        if (any(greaterThanEqual(source, imageSize(world_occupancy[0])))) {
+            return 0u;
+        }
+        return imageLoad(world_occupancy[0], source).x;
+    }
+    if (pc.level == 2u) {
+        if (any(greaterThanEqual(source, imageSize(world_occupancy[1])))) {
+            return 0u;
+        }
+        return imageLoad(world_occupancy[1], source).x;
+    }
+    if (any(greaterThanEqual(source, imageSize(world_occupancy[2])))) {
+        return 0u;
+    }
+    return imageLoad(world_occupancy[2], source).x;
+}
+
+ivec3 target_size() {
+    if (pc.level == 0u) {
+        return imageSize(world_occupancy[0]);
+    }
+    if (pc.level == 1u) {
+        return imageSize(world_occupancy[1]);
+    }
+    if (pc.level == 2u) {
+        return imageSize(world_occupancy[2]);
+    }
+    return imageSize(world_occupancy[3]);
+}
+
+void store(ivec3 target, uint value) {
+    const uvec4 texel = uvec4(value, 0u, 0u, 0u);
+    if (pc.level == 0u) {
+        imageStore(world_occupancy[0], target, texel);
+    } else if (pc.level == 1u) {
+        imageStore(world_occupancy[1], target, texel);
+    } else if (pc.level == 2u) {
+        imageStore(world_occupancy[2], target, texel);
+    } else {
+        imageStore(world_occupancy[3], target, texel);
+    }
+}
+
 void main() {
     const ivec3 target = ivec3(gl_GlobalInvocationID);
-    const ivec3 size = pc.level == 0u ? imageSize(world_level1)
-                                      : imageSize(world_level2);
-    if (any(greaterThanEqual(target, size))) {
+    if (any(greaterThanEqual(target, target_size()))) {
         return;
     }
 
@@ -21,19 +70,10 @@ void main() {
     for (int z = 0; z < 2; ++z) {
         for (int y = 0; y < 2; ++y) {
             for (int x = 0; x < 2; ++x) {
-                const ivec3 source = target * 2 + ivec3(x, y, z);
-                const uint value = pc.level == 0u
-                                       ? imageLoad(world_level0, source).x
-                                       : imageLoad(world_level1, source).x;
-                any_set |= value;
+                any_set |= source_value(target * 2 + ivec3(x, y, z));
             }
         }
     }
 
-    const uint result = any_set != 0u ? 1u : 0u;
-    if (pc.level == 0u) {
-        imageStore(world_level1, target, uvec4(result, 0u, 0u, 0u));
-    } else {
-        imageStore(world_level2, target, uvec4(result, 0u, 0u, 0u));
-    }
+    store(target, any_set != 0u ? 1u : 0u);
 }

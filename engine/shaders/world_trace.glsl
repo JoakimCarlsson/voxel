@@ -2,28 +2,37 @@
 #define VOXEL_WORLD_TRACE_GLSL
 
 #include "frame.glsl"
+#include "trace.glsl"
 
-bool world_solid(ivec3 cell) {
-    const uint bits = imageLoad(world_level0, cell >> 1).x;
-    const uint bit = uint(cell.x & 1) | (uint(cell.y & 1) << 1u) |
-                     (uint(cell.z & 1) << 2u);
-    return (bits & (1u << bit)) != 0u;
-}
+const uint clear_slots = 4u;
 
 int world_empty_block(ivec3 cell) {
-    if (imageLoad(world_level2, cell >> 3).x == 0u) {
+    if (imageLoad(world_occupancy[3], cell >> 4).x == 0u) {
+        return 16;
+    }
+    if (imageLoad(world_occupancy[2], cell >> 3).x == 0u) {
         return 8;
     }
-    if (imageLoad(world_level1, cell >> 2).x == 0u) {
+    if (imageLoad(world_occupancy[1], cell >> 2).x == 0u) {
         return 4;
     }
-    if (imageLoad(world_level0, cell >> 1).x == 0u) {
+    if (imageLoad(world_occupancy[0], cell >> 1).x == 0u) {
         return 2;
     }
     return 0;
 }
 
-bool world_trace_any(vec3 origin, vec3 direction, float t_max) {
+bool grid_trace_any(uint g, vec3 origin, vec3 direction, float t_max) {
+    Hit hit;
+    hit.t = t_max;
+    hit.grid = g;
+    hit.material = 0u;
+    hit.face = 0u;
+    return trace_grid(g, origin, direction, t_max, hit);
+}
+
+bool world_trace_any(vec3 origin, vec3 self_origin, vec3 direction,
+                     float t_max, uint self_grid) {
     if (frame.world_enabled == 0u) {
         return false;
     }
@@ -52,6 +61,9 @@ bool world_trace_any(vec3 origin, vec3 direction, float t_max) {
     vec3 t_next =
         (vec3(cell) + max(vec3(step), vec3(0.0)) - o) * inv;
 
+    uint clear[clear_slots] =
+        uint[clear_slots](no_grid, no_grid, no_grid, no_grid);
+    uint clear_slot = 0u;
     const uint max_steps =
         uint(frame.world_dims.x + frame.world_dims.y + frame.world_dims.z);
     for (uint i = 0u; i < max_steps; ++i) {
@@ -61,8 +73,18 @@ bool world_trace_any(vec3 origin, vec3 direction, float t_max) {
 
         const int block = world_empty_block(cell);
         if (block == 0) {
-            if (world_solid(cell)) {
-                return true;
+            const uint id = imageLoad(world_ids, cell).x;
+            if (id != 0u) {
+                const uint g = id - 1u;
+                if (g != clear[0] && g != clear[1] && g != clear[2] &&
+                    g != clear[3]) {
+                    const vec3 from = g == self_grid ? self_origin : origin;
+                    if (grid_trace_any(g, from, direction, t_max)) {
+                        return true;
+                    }
+                    clear[clear_slot] = g;
+                    clear_slot = (clear_slot + 1u) & (clear_slots - 1u);
+                }
             }
         } else {
             const vec3 lo = vec3((cell / block) * block);
