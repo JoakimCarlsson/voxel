@@ -27,8 +27,8 @@ class Spring final {
 struct ViewSample {
     voxel::Vec2 look_radians{};
     float lateral_fraction{};
+    float forward_fraction{};
     float vertical_speed{};
-    float speed_fraction{};
     bool on_floor{};
 };
 
@@ -43,7 +43,6 @@ class ViewFeel final {
     [[nodiscard]] float pitch_radians() const noexcept;
     [[nodiscard]] float yaw_radians() const noexcept;
     [[nodiscard]] float roll_radians() const noexcept;
-    [[nodiscard]] float fov_offset_degrees() const noexcept;
 
   private:
     Spring land_{};
@@ -53,7 +52,7 @@ class ViewFeel final {
     float lean_{};
     float turn_lean_{};
     float fall_pitch_{};
-    float fov_offset_{};
+    float drive_pitch_{};
 
     static constexpr float max_step_seconds = 1.0F / 45.0F;
 
@@ -69,6 +68,8 @@ class ViewFeel final {
 
     static constexpr float lean_degrees = 2.6F;
     static constexpr float lean_rate = 9.0F;
+    static constexpr float drive_pitch_degrees = 2.2F;
+    static constexpr float drive_pitch_rate = 8.0F;
     static constexpr float turn_lean_degrees = 2.2F;
     static constexpr float turn_lean_reference = 6.0F;
     static constexpr float turn_lean_rate = 7.0F;
@@ -80,8 +81,4 @@ class ViewFeel final {
     static constexpr float fall_pitch_degrees_per_speed = 0.22F;
     static constexpr float fall_max_pitch_degrees = 3.2F;
     static constexpr float fall_pitch_rate = 6.0F;
-
-    static constexpr float fov_speed_degrees = 9.0F;
-    static constexpr float fov_air_degrees = 2.5F;
-    static constexpr float fov_rate = 7.0F;
 };

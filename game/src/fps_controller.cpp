@@ -78,15 +78,15 @@ void FpsController::apply_to_camera(voxel::Camera& camera, float alpha) const {
     const float roll = view_.roll_radians();
     const voxel::Vec3 rolled_up = up * std::cos(roll) + right * std::sin(roll);
     camera.look_at_from(eye, eye + ahead, rolled_up);
-    camera.set_fov_degrees(base_fov_degrees + view_.fov_offset_degrees());
+    camera.set_fov_degrees(base_fov_degrees);
 }
 
 void FpsController::update_view(float delta_seconds) {
     ViewSample sample{};
     sample.look_radians = look_this_frame_;
     sample.lateral_fraction = dot(velocity_, flat_right()) / walk_speed;
+    sample.forward_fraction = dot(velocity_, flat_forward()) / walk_speed;
     sample.vertical_speed = velocity_.y;
-    sample.speed_fraction = horizontal_length(velocity_) / sprint_speed;
     sample.on_floor = on_floor_;
     view_.step(sample, delta_seconds);
     look_this_frame_ = voxel::Vec2{};

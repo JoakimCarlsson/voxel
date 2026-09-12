@@ -34,7 +34,7 @@ void ViewFeel::reset() noexcept {
     lean_ = 0.0F;
     turn_lean_ = 0.0F;
     fall_pitch_ = 0.0F;
-    fov_offset_ = 0.0F;
+    drive_pitch_ = 0.0F;
 }
 
 void ViewFeel::land(float impact_speed) noexcept {
@@ -60,6 +60,12 @@ void ViewFeel::step(const ViewSample& sample, float delta_seconds) noexcept {
         voxel::radians(lean_degrees) * (sample.on_floor ? 1.0F : 0.45F);
     lean_ = approach(lean_, lean_target, lean_rate, step_seconds);
 
+    const float drive_target =
+        -std::clamp(sample.forward_fraction, -1.0F, 1.0F) *
+        voxel::radians(drive_pitch_degrees) * (sample.on_floor ? 1.0F : 0.45F);
+    drive_pitch_ =
+        approach(drive_pitch_, drive_target, drive_pitch_rate, step_seconds);
+
     const float turn_rate =
         step_seconds > 0.0F ? sample.look_radians.x / step_seconds : 0.0F;
     const float turn_target =
@@ -83,11 +89,6 @@ void ViewFeel::step(const ViewSample& sample, float delta_seconds) noexcept {
     fall_pitch_ = approach(fall_pitch_, voxel::radians(fall_target),
                            fall_pitch_rate, step_seconds);
 
-    const float fov_target =
-        std::clamp(sample.speed_fraction, 0.0F, 1.5F) * fov_speed_degrees +
-        (sample.on_floor ? 0.0F : fov_air_degrees);
-    fov_offset_ = approach(fov_offset_, fov_target, fov_rate, step_seconds);
-
     land_.step(0.0F, land_tuning, step_seconds);
     pitch_punch_.step(0.0F, punch_tuning, step_seconds);
     sway_yaw_.step(yaw_lag, sway_tuning, step_seconds);
@@ -100,7 +101,8 @@ voxel::Vec3 ViewFeel::eye_offset() const noexcept {
 }
 
 float ViewFeel::pitch_radians() const noexcept {
-    return pitch_punch_.value() + sway_pitch_.value() + fall_pitch_;
+    return pitch_punch_.value() + sway_pitch_.value() + fall_pitch_ +
+           drive_pitch_;
 }
 
 float ViewFeel::yaw_radians() const noexcept {
@@ -109,8 +111,4 @@ float ViewFeel::yaw_radians() const noexcept {
 
 float ViewFeel::roll_radians() const noexcept {
     return lean_ + turn_lean_;
-}
-
-float ViewFeel::fov_offset_degrees() const noexcept {
-    return fov_offset_;
 }
