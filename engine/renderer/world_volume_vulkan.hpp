@@ -22,7 +22,7 @@ struct VolumeImage {
 class WorldVolumeVulkan final {
   public:
     static constexpr vk::Format format = vk::Format::eR32Uint;
-    static constexpr std::uint32_t level_count = 3;
+    static constexpr std::uint32_t occupancy_levels = 4;
 
     WorldVolumeVulkan(vk::Device device, VmaAllocator_T* allocator);
     ~WorldVolumeVulkan();
@@ -36,16 +36,22 @@ class WorldVolumeVulkan final {
     void record(vk::CommandBuffer command_buffer, vk::DescriptorSet frame_set,
                 std::uint32_t grid_count);
 
-    [[nodiscard]] vk::ImageView view(std::uint32_t level) const noexcept {
-        return levels_[level].view;
+    [[nodiscard]] vk::ImageView ids_view() const noexcept {
+        return ids_.view;
+    }
+    [[nodiscard]] vk::ImageView occupancy_view(std::uint32_t level) const
+        noexcept {
+        return occupancy_[level].view;
     }
     [[nodiscard]] bool ready() const noexcept {
-        return levels_[0].image != nullptr;
+        return ids_.image != nullptr;
     }
 
   private:
     void destroy() noexcept;
+    void destroy_level(VolumeImage& level) noexcept;
     [[nodiscard]] VolumeImage create_level(vk::Extent3D extent) const;
+    void clear(vk::CommandBuffer command_buffer, VolumeImage& level) const;
     void barrier(vk::CommandBuffer command_buffer, const VolumeImage& level,
                  vk::ImageLayout from, vk::ImageLayout to,
                  vk::PipelineStageFlags source_stage,
@@ -58,7 +64,8 @@ class WorldVolumeVulkan final {
     vk::PipelineLayout layout_{};
     vk::Pipeline build_pipeline_{};
     vk::Pipeline downsample_pipeline_{};
-    std::array<VolumeImage, level_count> levels_{};
+    VolumeImage ids_{};
+    std::array<VolumeImage, occupancy_levels> occupancy_{};
 };
 
 } // namespace voxel

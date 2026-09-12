@@ -158,11 +158,11 @@ struct FrameHistory {
     Mat4 view_projection{identity()};
     Vec3 camera_position{};
     std::uint32_t frame_index{};
-    std::uint32_t history_limit{32};
+    std::uint32_t history_limit{16};
 };
 
 inline constexpr std::uint32_t light_tile_size = 8;
-inline constexpr std::uint32_t default_history_limit = 32;
+inline constexpr std::uint32_t default_history_limit = 16;
 inline constexpr std::uint32_t changed_history_limit = 4;
 inline constexpr std::uint32_t ambient_occlusion_rays = 2;
 

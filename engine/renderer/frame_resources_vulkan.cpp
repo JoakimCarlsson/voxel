@@ -76,10 +76,9 @@ void FrameResourcesVulkan::initialize() {
                                        stages},
         vk::DescriptorSetLayoutBinding{5, vk::DescriptorType::eStorageImage, 1,
                                        stages},
-        vk::DescriptorSetLayoutBinding{6, vk::DescriptorType::eStorageImage, 1,
-                                       stages},
-        vk::DescriptorSetLayoutBinding{7, vk::DescriptorType::eStorageImage, 1,
-                                       stages},
+        vk::DescriptorSetLayoutBinding{
+            6, vk::DescriptorType::eStorageImage,
+            WorldVolumeVulkan::occupancy_levels, stages},
         vk::DescriptorSetLayoutBinding{8, vk::DescriptorType::eStorageBuffer, 1,
                                        stages},
     };
@@ -89,7 +88,8 @@ void FrameResourcesVulkan::initialize() {
     const std::array pool_sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 5},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage, 3},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
+                               1 + WorldVolumeVulkan::occupancy_levels},
     };
     pool_ = device_.createDescriptorPool(
         vk::DescriptorPoolCreateInfo{{}, 1, pool_sizes});
@@ -186,22 +186,25 @@ void FrameResourcesVulkan::write_descriptor_set() {
     if (!world_volume_.ready()) {
         return;
     }
-    std::array<vk::DescriptorImageInfo, WorldVolumeVulkan::level_count>
-        image_infos{};
-    std::array<vk::WriteDescriptorSet, WorldVolumeVulkan::level_count>
-        image_writes{};
-    for (std::uint32_t level = 0; level < WorldVolumeVulkan::level_count;
+    const vk::DescriptorImageInfo ids_info{
+        nullptr, world_volume_.ids_view(), vk::ImageLayout::eGeneral};
+    std::array<vk::DescriptorImageInfo, WorldVolumeVulkan::occupancy_levels>
+        occupancy_infos{};
+    for (std::uint32_t level = 0; level < WorldVolumeVulkan::occupancy_levels;
          ++level) {
-        image_infos[level] = vk::DescriptorImageInfo{
-            nullptr, world_volume_.view(level), vk::ImageLayout::eGeneral};
-        image_writes[level] =
-            vk::WriteDescriptorSet{set_,
-                                   5 + level,
-                                   0,
-                                   1,
-                                   vk::DescriptorType::eStorageImage,
-                                   &image_infos[level]};
+        occupancy_infos[level] =
+            vk::DescriptorImageInfo{nullptr,
+                                    world_volume_.occupancy_view(level),
+                                    vk::ImageLayout::eGeneral};
     }
+    const std::array image_writes{
+        vk::WriteDescriptorSet{set_, 5, 0, 1,
+                               vk::DescriptorType::eStorageImage, &ids_info},
+        vk::WriteDescriptorSet{set_, 6, 0,
+                               WorldVolumeVulkan::occupancy_levels,
+                               vk::DescriptorType::eStorageImage,
+                               occupancy_infos.data()},
+    };
     device_.updateDescriptorSets(image_writes, {});
 }
 

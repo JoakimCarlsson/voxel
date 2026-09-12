@@ -4,6 +4,8 @@
 #include "renderer/vulkan_buffers.hpp"
 #include "renderer/vulkan_pipelines.hpp"
 
+#include <algorithm>
+
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wnullability-completeness"
@@ -25,6 +27,12 @@ constexpr std::uint32_t downsample_group_size = 4;
 [[nodiscard]] std::uint32_t groups(std::uint32_t total,
                                    std::uint32_t size) noexcept {
     return (total + size - 1) / size;
+}
+
+[[nodiscard]] vk::Extent3D half(vk::Extent3D extent) noexcept {
+    return vk::Extent3D{std::max(extent.width / 2, 1U),
+                        std::max(extent.height / 2, 1U),
+                        std::max(extent.depth / 2, 1U)};
 }
 
 } // namespace
@@ -81,26 +89,31 @@ VolumeImage WorldVolumeVulkan::create_level(vk::Extent3D extent) const {
     return level;
 }
 
+void WorldVolumeVulkan::destroy_level(VolumeImage& level) noexcept {
+    if (device_ && level.view) {
+        device_.destroyImageView(level.view);
+    }
+    if (allocator_ != nullptr && level.image != nullptr) {
+        vmaDestroyImage(allocator_, level.image, level.allocation);
+    }
+    level = VolumeImage{};
+}
+
 bool WorldVolumeVulkan::ensure(WorldVolumeDims dims) {
     bool changed = false;
-    std::uint32_t x = std::max(dims.x / 2, 1U);
-    std::uint32_t y = std::max(dims.y / 2, 1U);
-    std::uint32_t z = std::max(dims.z / 2, 1U);
-    for (VolumeImage& level : levels_) {
-        const vk::Extent3D extent{x, y, z};
+    vk::Extent3D extent{dims.x, dims.y, dims.z};
+    if (ids_.image == nullptr || ids_.extent != extent) {
+        destroy_level(ids_);
+        ids_ = create_level(extent);
+        changed = true;
+    }
+    for (VolumeImage& level : occupancy_) {
+        extent = half(extent);
         if (level.image == nullptr || level.extent != extent) {
-            if (device_ && level.view) {
-                device_.destroyImageView(level.view);
-            }
-            if (level.image != nullptr) {
-                vmaDestroyImage(allocator_, level.image, level.allocation);
-            }
+            destroy_level(level);
             level = create_level(extent);
             changed = true;
         }
-        x = std::max(x / 2, 1U);
-        y = std::max(y / 2, 1U);
-        z = std::max(z / 2, 1U);
     }
     return changed;
 }
@@ -121,33 +134,38 @@ void WorldVolumeVulkan::barrier(vk::CommandBuffer command_buffer,
                                vk::Image{level.image}, range});
 }
 
-void WorldVolumeVulkan::record(vk::CommandBuffer command_buffer,
-                               vk::DescriptorSet frame_set,
-                               std::uint32_t grid_count) {
+void WorldVolumeVulkan::clear(vk::CommandBuffer command_buffer,
+                              VolumeImage& level) const {
     const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1,
                                           0, 1};
     const vk::ClearColorValue zero{std::array<std::uint32_t, 4>{}};
+    barrier(command_buffer, level,
+            level.initialized ? vk::ImageLayout::eGeneral
+                              : vk::ImageLayout::eUndefined,
+            vk::ImageLayout::eTransferDstOptimal,
+            vk::PipelineStageFlagBits::eComputeShader |
+                vk::PipelineStageFlagBits::eFragmentShader,
+            vk::AccessFlagBits::eShaderRead,
+            vk::PipelineStageFlagBits::eTransfer,
+            vk::AccessFlagBits::eTransferWrite);
+    command_buffer.clearColorImage(vk::Image{level.image},
+                                   vk::ImageLayout::eTransferDstOptimal, zero,
+                                   range);
+    barrier(command_buffer, level, vk::ImageLayout::eTransferDstOptimal,
+            vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits::eTransfer,
+            vk::AccessFlagBits::eTransferWrite,
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::AccessFlagBits::eShaderRead |
+                vk::AccessFlagBits::eShaderWrite);
+    level.initialized = true;
+}
 
-    for (VolumeImage& level : levels_) {
-        barrier(command_buffer, level,
-                level.initialized ? vk::ImageLayout::eGeneral
-                                  : vk::ImageLayout::eUndefined,
-                vk::ImageLayout::eTransferDstOptimal,
-                vk::PipelineStageFlagBits::eComputeShader |
-                    vk::PipelineStageFlagBits::eFragmentShader,
-                vk::AccessFlagBits::eShaderRead,
-                vk::PipelineStageFlagBits::eTransfer,
-                vk::AccessFlagBits::eTransferWrite);
-        command_buffer.clearColorImage(vk::Image{level.image},
-                                       vk::ImageLayout::eTransferDstOptimal,
-                                       zero, range);
-        barrier(command_buffer, level, vk::ImageLayout::eTransferDstOptimal,
-                vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits::eTransfer,
-                vk::AccessFlagBits::eTransferWrite,
-                vk::PipelineStageFlagBits::eComputeShader,
-                vk::AccessFlagBits::eShaderRead |
-                    vk::AccessFlagBits::eShaderWrite);
-        level.initialized = true;
+void WorldVolumeVulkan::record(vk::CommandBuffer command_buffer,
+                               vk::DescriptorSet frame_set,
+                               std::uint32_t grid_count) {
+    clear(command_buffer, ids_);
+    for (VolumeImage& level : occupancy_) {
+        clear(command_buffer, level);
     }
 
     command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, layout_,
@@ -161,8 +179,9 @@ void WorldVolumeVulkan::record(vk::CommandBuffer command_buffer,
 
     command_buffer.bindPipeline(vk::PipelineBindPoint::eCompute,
                                 downsample_pipeline_);
-    for (std::uint32_t level = 0; level + 1 < level_count; ++level) {
-        barrier(command_buffer, levels_[level], vk::ImageLayout::eGeneral,
+    for (std::uint32_t level = 0; level < occupancy_levels; ++level) {
+        const VolumeImage& source = level == 0 ? ids_ : occupancy_[level - 1];
+        barrier(command_buffer, source, vk::ImageLayout::eGeneral,
                 vk::ImageLayout::eGeneral,
                 vk::PipelineStageFlagBits::eComputeShader,
                 vk::AccessFlagBits::eShaderWrite,
@@ -170,32 +189,25 @@ void WorldVolumeVulkan::record(vk::CommandBuffer command_buffer,
                 vk::AccessFlagBits::eShaderRead);
         command_buffer.pushConstants(layout_, vk::ShaderStageFlagBits::eCompute,
                                      0, sizeof(level), &level);
-        const vk::Extent3D target = levels_[level + 1].extent;
+        const vk::Extent3D target = occupancy_[level].extent;
         command_buffer.dispatch(groups(target.width, downsample_group_size),
                                 groups(target.height, downsample_group_size),
                                 groups(target.depth, downsample_group_size));
     }
 
-    for (const VolumeImage& level : levels_) {
-        barrier(command_buffer, level, vk::ImageLayout::eGeneral,
-                vk::ImageLayout::eGeneral,
-                vk::PipelineStageFlagBits::eComputeShader,
-                vk::AccessFlagBits::eShaderWrite,
-                vk::PipelineStageFlagBits::eComputeShader |
-                    vk::PipelineStageFlagBits::eFragmentShader,
-                vk::AccessFlagBits::eShaderRead);
-    }
+    barrier(command_buffer, occupancy_[occupancy_levels - 1],
+            vk::ImageLayout::eGeneral, vk::ImageLayout::eGeneral,
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::AccessFlagBits::eShaderWrite,
+            vk::PipelineStageFlagBits::eComputeShader |
+                vk::PipelineStageFlagBits::eFragmentShader,
+            vk::AccessFlagBits::eShaderRead);
 }
 
 void WorldVolumeVulkan::destroy() noexcept {
-    for (VolumeImage& level : levels_) {
-        if (device_ && level.view) {
-            device_.destroyImageView(level.view);
-        }
-        if (allocator_ != nullptr && level.image != nullptr) {
-            vmaDestroyImage(allocator_, level.image, level.allocation);
-        }
-        level = VolumeImage{};
+    destroy_level(ids_);
+    for (VolumeImage& level : occupancy_) {
+        destroy_level(level);
     }
     if (device_ && build_pipeline_) {
         device_.destroyPipeline(build_pipeline_);

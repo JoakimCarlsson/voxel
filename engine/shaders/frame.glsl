@@ -87,9 +87,11 @@ layout(std430, set = 0, binding = 8) buffer LightClusters {
     uint clusters[];
 };
 
-layout(set = 0, binding = 5, r32ui) uniform uimage3D world_level0;
-layout(set = 0, binding = 6, r32ui) uniform uimage3D world_level1;
-layout(set = 0, binding = 7, r32ui) uniform uimage3D world_level2;
+const int world_occupancy_levels = 4;
+
+layout(set = 0, binding = 5, r32ui) uniform uimage3D world_ids;
+layout(set = 0, binding = 6, r32ui) uniform uimage3D
+    world_occupancy[world_occupancy_levels];
 
 const uint kind_directional = 0u;
 const uint kind_point = 1u;
@@ -99,6 +101,7 @@ const uint flag_lights_scene = 2u;
 const uint flag_in_sky = 4u;
 const uint background_sky = 1u;
 const uint palette_entry_vec4s = 2u;
+const uint no_grid = 0xFFFFFFFFu;
 const uint tonemapper_aces = 1u;
 
 vec3 face_normal(uint face) {
