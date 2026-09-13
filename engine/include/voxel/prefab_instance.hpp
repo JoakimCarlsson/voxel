@@ -19,9 +19,6 @@ struct PrefabInstanceConfig {
     std::string name{"Prefab"};
     Transform transform{};
     EntityHandle parent{};
-    // Make the instantiated scene camera the one the renderer draws from.
-    // The editor leaves this false so a Camera node cannot hijack the
-    // editor viewport camera.
     bool activate_camera{false};
 };
 
@@ -42,5 +39,4 @@ instantiate_prefab(Scene& scene, AssetLibrary& assets, const Prefab& prefab,
                    const PrefabInstanceConfig& config);
 
 void destroy_prefab_instance(Scene& scene, const PrefabInstance& instance);
-
 } // namespace voxel

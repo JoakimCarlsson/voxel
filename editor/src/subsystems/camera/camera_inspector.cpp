@@ -18,8 +18,6 @@ constexpr std::array<const char*, 2> projection_modes{"Perspective",
                                                       "Orthographic"};
 constexpr std::array<const char*, 2> keep_aspects{"Width", "Height"};
 
-// How far down -Z the frustum outline is drawn, so a camera stays readable
-// without stretching to its far plane.
 constexpr float gizmo_depth = 1.5F;
 
 class CameraInspector final : public InspectorContribution {
@@ -47,9 +45,8 @@ class CameraInspector final : public InspectorContribution {
         edit.track("Projection mode");
 
         if (camera.mode == ProjectionMode::Perspective) {
-            static_cast<void>(property_float("Field of view",
-                                             camera.fov_degrees, 0.25F, 1.0F,
-                                             179.0F));
+            static_cast<void>(property_float(
+                "Field of view", camera.fov_degrees, 0.25F, 1.0F, 179.0F));
             edit.track("Field of view");
         } else {
             static_cast<void>(
@@ -108,7 +105,6 @@ class CameraGizmo final : public GizmoContribution {
 
         draw.marker(global.origin, selected ? 7.0F : 5.0F, stroke);
 
-        // Half-extents of the outline at gizmo_depth, in camera-local units.
         float half_height = camera.size * 0.5F;
         if (camera.mode == ProjectionMode::Perspective) {
             const float half_fov =
@@ -132,7 +128,6 @@ class CameraGizmo final : public GizmoContribution {
             draw.line(GizmoSegment{global.origin, from}, stroke);
         }
 
-        // A short stub on +Y marks which way is up through the lens.
         draw.line(GizmoSegment{corners[3], corners[3] + (up * 0.35F)}, stroke);
         draw.line(GizmoSegment{corners[2], corners[2] + (up * 0.35F)}, stroke);
 
@@ -141,12 +136,10 @@ class CameraGizmo final : public GizmoContribution {
         }
     }
 };
-
 } // namespace
 
 void register_camera_subsystem(SubsystemRegistry& registry) {
     registry.add_inspector(std::make_unique<CameraInspector>());
     registry.add_gizmo(std::make_unique<CameraGizmo>());
 }
-
 } // namespace voxel::editor

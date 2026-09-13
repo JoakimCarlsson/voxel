@@ -41,7 +41,6 @@ namespace {
     node.transform.origin = position;
     return node;
 }
-
 } // namespace
 
 void test_prefab_instance() {
@@ -136,8 +135,6 @@ void test_prefab_instance() {
     VOXEL_CHECK(approx(
         scene.entity_global_transform(scene.camera_entity(view_camera)).origin,
         Vec3{11.0F, 5.0F, 0.0F}));
-    // The default config leaves the current camera alone, so a Camera node
-    // cannot hijack the editor viewport.
     VOXEL_CHECK(!scene.has_camera(scene.current_camera()));
 
     const VoxelGrid& post = scene.voxel_grid(instance.grids.front());
@@ -164,7 +161,6 @@ void test_prefab_instance() {
     VOXEL_CHECK(!scene.has_entity(instance.root));
     destroy_prefab_instance(scene, instance);
 
-    // With activate_camera the node marked current becomes the scene camera.
     Scene played;
     PrefabInstanceConfig play_config{};
     play_config.activate_camera = true;
@@ -209,5 +205,4 @@ void test_prefab_instance() {
     VOXEL_CHECK(throws<std::runtime_error>(
         [&assets] { static_cast<void>(assets.prefab("prefab/leaf.fab")); }));
 }
-
 } // namespace voxel::test

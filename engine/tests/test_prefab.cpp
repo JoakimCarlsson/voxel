@@ -126,7 +126,6 @@ void test_prefab() {
     VOXEL_CHECK(restored.nodes()[6].camera.keep_aspect == KeepAspect::Width);
     VOXEL_CHECK(restored.nodes()[6].camera.current);
 
-
     const std::vector<std::byte> again = write_prefab(restored);
     VOXEL_CHECK(again == bytes);
 

@@ -18,7 +18,6 @@ namespace {
     std::filesystem::create_directories(root, failure);
     return root;
 }
-
 } // namespace
 
 void test_project() {
@@ -73,10 +72,6 @@ void test_project() {
     VOXEL_CHECK(std::filesystem::exists(root / "made" / "scenes", failure));
     VOXEL_CHECK(!load_project(root / "made").game_executable.empty());
 
-    // A new project is empty: the generated player loads the scene it is
-    // given and creates nothing of its own. Anything the user did not author
-    // -- a camera, a light, an environment, input bindings, movement -- would
-    // be content they never asked for and cannot see in the hierarchy.
     std::ifstream source{root / "made" / "src" / "main.cpp"};
     const std::string player{std::istreambuf_iterator<char>{source},
                              std::istreambuf_iterator<char>{}};
@@ -91,5 +86,4 @@ void test_project() {
 
     std::filesystem::remove_all(root, failure);
 }
-
 } // namespace voxel::test

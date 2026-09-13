@@ -49,9 +49,6 @@ struct ProjectBuildStep {
     std::string failure_message;
 };
 
-// The steps build_project runs, handed over so a caller with a frame loop can
-// drive them one poll at a time instead of blocking until they finish.
 [[nodiscard]] std::vector<ProjectBuildStep>
 project_build_steps(const std::filesystem::path& root);
-
 } // namespace voxel

@@ -89,7 +89,6 @@ inserted_roots(const Prefab& fragment, std::span<const std::int32_t> added) {
     }
     return roots;
 }
-
 } // namespace
 
 EditorApp::EditorApp(std::filesystem::path project_root)
@@ -163,8 +162,6 @@ void EditorApp::start(Scene& scene) {
     if (!root.empty()) {
         open_project(root);
     }
-    // open_project bails out when the path is gone or is not a project, so
-    // fall back here rather than leaving make_context to dereference null.
     if (assets_ == nullptr) {
         assets_ =
             std::make_unique<AssetLibrary>(std::filesystem::current_path());
@@ -178,10 +175,11 @@ void EditorApp::start(Scene& scene) {
 }
 
 EditorContext EditorApp::make_context(Scene& scene) {
-    return EditorContext{documents_,  *assets_,   asset_watch_,  *preview_,
-                         console_,    settings_,  project_,      project_state_,
-                         subsystems_, viewport_,  launcher_,     actions_,
-                         edits_,      clipboard_, project_root_, &scene};
+    return EditorContext{documents_,  *assets_,  asset_watch_, *preview_,
+                         console_,    settings_, project_,     project_state_,
+                         subsystems_, viewport_, launcher_,    builder_,
+                         actions_,    edits_,    clipboard_,   project_root_,
+                         &scene};
 }
 
 void EditorApp::open_project(const std::filesystem::path& root) {
@@ -623,8 +621,6 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
 
         std::error_code missing;
         if (!std::filesystem::exists(game_binary(), missing)) {
-            // The build can take minutes, so run it in the background and
-            // launch from poll_build once it succeeds.
             if (build_project()) {
                 pending_launch_ = std::move(launch);
             }
@@ -839,6 +835,17 @@ void EditorApp::draw_status_bar(EditorContext& context) {
                     viewport_.space() == GizmoSpace::Local ? "local" : "world",
                     launcher_.running() ? "game running" : "game stopped");
         ImGui::PopStyleColor();
+        if (builder_.running()) {
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().accent));
+            if (builder_.total() > 0) {
+                ImGui::Text("  |  %s %d/%d", builder_.status().c_str(),
+                            builder_.done(), builder_.total());
+            } else {
+                ImGui::Text("  |  %s...", builder_.status().c_str());
+            }
+            ImGui::PopStyleColor();
+        }
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -904,5 +911,4 @@ void EditorApp::file_dropped(const FileDrop& drop) {
     document->apply(std::make_unique<AddNodeCommand>(
         std::move(node), document->selection().primary(), "Add Vox"));
 }
-
 } // namespace voxel::editor

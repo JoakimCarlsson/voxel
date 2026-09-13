@@ -1,13 +1,13 @@
 #include <algorithm>
-#include <chrono>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <sstream>
-#include <thread>
 #include <string>
 #include <string_view>
-#include <vector>
 #include <system_error>
+#include <thread>
+#include <vector>
 #include <voxel/process.hpp>
 #include <voxel/project.hpp>
 
@@ -93,7 +93,6 @@ class Game final : public voxel::App {
   private:
     Options options_;
 };
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -169,8 +168,6 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
         if (!chunk.empty() && output) {
             output(chunk);
         } else {
-            // Nothing to drain, so yield instead of spinning a core flat out
-            // for however long the compiler takes.
             std::this_thread::sleep_for(std::chrono::milliseconds{10});
         }
     }
@@ -183,7 +180,6 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     }
     return {true, {}};
 }
-
 } // namespace
 
 std::filesystem::path project_settings_path(const std::filesystem::path& root) {
@@ -364,5 +360,4 @@ ProjectResult build_project(const std::filesystem::path& root,
     }
     return {true, "Project built"};
 }
-
 } // namespace voxel

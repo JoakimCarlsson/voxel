@@ -73,8 +73,6 @@ class EditorApp final : public App {
     Viewport viewport_;
     GameLauncher launcher_;
     ProjectBuilder builder_;
-    // Set when Play had to build first: the launch it deferred, fired once the
-    // build reports success.
     std::optional<LaunchRequest> pending_launch_;
     ActionQueue actions_;
     EditTracker edits_;
@@ -89,5 +87,4 @@ class EditorApp final : public App {
     bool reset_layout_{false};
     bool was_focused_{true};
 };
-
 } // namespace voxel::editor

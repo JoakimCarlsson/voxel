@@ -3,6 +3,7 @@
 #include "app/theme.hpp"
 #include "panels/panels.hpp"
 #include "run/game_launcher.hpp"
+#include "run/project_builder.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -130,6 +131,36 @@ void copy_selection(const ConsoleLog& log, const TextSelection& selection) {
         set_clipboard_text(picked.empty() ? all_text(log) : picked));
 }
 
+void draw_build_spinner(float radius, ImU32 color) {
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float size = radius * 2.0F;
+    ImGui::Dummy(ImVec2{size, size});
+    const ImVec2 centre{origin.x + radius, origin.y + radius};
+    const auto turn = static_cast<float>(ImGui::GetTime()) * 3.0F;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PathClear();
+    draw->PathArcTo(centre, radius - 1.0F, turn, turn + 4.2F, 24);
+    draw->PathStroke(color, ImDrawFlags_None, 2.0F);
+}
+
+void draw_build_row(const ProjectBuilder& builder) {
+    ImGui::SameLine();
+    draw_build_spinner(ImGui::GetTextLineHeight() * 0.5F, palette().accent);
+    ImGui::SameLine();
+    if (builder.total() > 0) {
+        ImGui::Text("%s %d/%d", builder.status().c_str(), builder.done(),
+                    builder.total());
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetTextLineHeight() * 10.0F);
+        ImGui::ProgressBar(builder.fraction(),
+                           ImVec2{ImGui::GetTextLineHeight() * 10.0F,
+                                  ImGui::GetTextLineHeight()},
+                           "");
+    } else {
+        ImGui::Text("%s...", builder.status().c_str());
+    }
+}
+
 } // namespace
 
 void draw_console_panel(EditorContext& context) {
@@ -147,17 +178,26 @@ void draw_console_panel(EditorContext& context) {
         copy_selection(log, selection);
     }
     ImGui::SameLine();
-    if (context.launcher.running()) {
+    if (context.builder.running()) {
+        if (ImGui::Button("Cancel Build")) {
+            context.builder.cancel(context.console);
+        }
+    } else if (context.launcher.running()) {
         if (ImGui::Button(action_label(EditorAction::StopGame))) {
             context.actions.request(EditorAction::StopGame);
         }
     } else if (ImGui::Button(action_label(EditorAction::PlayGame))) {
         context.actions.request(EditorAction::PlayGame);
     }
-    ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().text_secondary));
-    ImGui::Text("%zu lines, %zu errors", log.lines().size(), log.error_count());
-    ImGui::PopStyleColor();
+    if (context.builder.running()) {
+        draw_build_row(context.builder);
+    } else {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().text_secondary));
+        ImGui::Text("%zu lines, %zu errors", log.lines().size(),
+                    log.error_count());
+        ImGui::PopStyleColor();
+    }
 
     if (!ImGui::BeginChild("output", ImVec2{0.0F, 0.0F},
                            ImGuiChildFlags_Borders,
@@ -166,8 +206,14 @@ void draw_console_panel(EditorContext& context) {
         return;
     }
 
-    const bool at_bottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY();
-    const float line_height = ImGui::GetTextLineHeight();
+    static bool follow = true;
+    const float line_height = ImGui::GetTextLineHeightWithSpacing();
+    if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0.0F) {
+        follow = ImGui::GetIO().MouseWheel < 0.0F &&
+                 ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - line_height;
+    } else if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - line_height) {
+        follow = true;
+    }
     const ImVec2 origin = ImGui::GetCursorScreenPos();
 
     if (ImGui::IsWindowHovered() && line_count > 0) {
@@ -239,9 +285,11 @@ void draw_console_panel(EditorContext& context) {
         copy_selection(log, selection);
     }
 
-    if (seen != log.revision() && at_bottom) {
+    if (seen != log.revision()) {
         seen = log.revision();
-        ImGui::SetScrollHereY(1.0F);
+    }
+    if (follow) {
+        ImGui::SetScrollY(static_cast<float>(line_count) * line_height);
     }
     ImGui::EndChild();
 }

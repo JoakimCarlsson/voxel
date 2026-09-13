@@ -18,6 +18,7 @@ class AssetWatch;
 class EditTracker;
 class ConsoleLog;
 class GameLauncher;
+class ProjectBuilder;
 class Preview;
 class SubsystemRegistry;
 class Viewport;
@@ -36,6 +37,7 @@ struct EditorContext {
     SubsystemRegistry& subsystems;
     Viewport& viewport;
     GameLauncher& launcher;
+    ProjectBuilder& builder;
     ActionQueue& actions;
     EditTracker& edits;
     Prefab& clipboard;
