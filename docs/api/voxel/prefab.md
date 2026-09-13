@@ -6,8 +6,8 @@
 ```
 
 A reusable asset composing several `.vox` models, lights, named locations and
-other prefabs into one thing that can be instantiated many times. This is the
-engine's answer to Teardown's prefab XML, stored as a binary `.fab` file.
+other prefabs into one thing that can be instantiated many times. It is stored
+as a binary `.fab` file.
 
 A prefab is **data, not scene objects**. It holds no handles and touches no
 `Scene`; [Prefab instance](prefab-instance.md) turns one into live geometry.

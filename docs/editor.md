@@ -57,9 +57,9 @@ never the source of truth.
 Several documents are open at once, as tabs across the top of the viewport.
 Undo history is per document and carries its own saved version, so the unsaved
 marker is per document and undo applies to whatever is current. One deliberate
-difference from Godot: live documents own voxel grids and their GPU residency,
-so only the current document has a preview scene; the others are their data
-alone until they become current.
+limit: live documents own voxel grids and their GPU residency, so only the
+current document has a preview scene; the others are their data alone until
+they become current.
 
 ## Running the game
 
@@ -148,7 +148,7 @@ class ParticleInspector final : public InspectorContribution {
 };
 ```
 
-`NodeEdit::track` is the handle protocol Godot's gizmos use, applied to every
+`NodeEdit::track` applies the gizmo handle protocol to every property
 widget: read the value, a drag sets it live on the document so the preview
 follows, and release commits one undo entry covering the whole drag. The
 transform gizmo in `viewport/` does the same thing with the pointer instead of
@@ -183,9 +183,19 @@ rather than a fixed one, and **View, Reset Layout** restores it.
 | `F` | Frame the selection |
 | `F5` / `Shift+F5` | Play, stop the game |
 
-Navigation in the viewport: right-drag orbits and `WASDQE` flies while it is
-held, middle-drag or `Shift`+right-drag pans, `Alt`+left-drag orbits, and the
-wheel zooms. Left-click picks, `Ctrl`+left-click adds to the selection.
+Viewport navigation:
+
+| Input | Action |
+| --- | --- |
+| Middle-drag | Orbit around the pivot |
+| `Shift`+middle-drag | Pan |
+| `Ctrl`+middle-drag | Zoom |
+| Wheel | Zoom |
+| Right-drag | Look around from where the camera stands |
+| `WASD` / `QE` while right-drag is held | Fly forward, back, left, right, down, up |
+| `Shift` / `Alt` while flying | Fly three times faster, three times slower |
+| Wheel while right-drag is held | Set the fly speed |
+| Left-click, `Ctrl`+left-click | Pick, add to the selection |
 
 The editor uses Dear ImGui rather than an engine-native widget toolkit.
 Building one would mean docking, trees, property grids, multi-column tables,

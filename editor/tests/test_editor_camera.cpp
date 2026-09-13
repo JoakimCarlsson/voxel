@@ -30,6 +30,33 @@ void test_editor_camera() {
         approx(length(camera.position() - camera.target()), camera.distance()));
     VOXEL_CHECK(std::isfinite(camera.position().y));
 
+    const Vec3 eye_before_look = camera.position();
+    const Vec3 target_before_look = camera.target();
+    CameraInput look{};
+    look.look = true;
+    look.pointer_delta = Vec2{40.0F, 15.0F};
+    camera.update(look);
+    VOXEL_CHECK(approx(camera.position(), eye_before_look, 1e-3F));
+    VOXEL_CHECK(!approx(camera.target(), target_before_look));
+    VOXEL_CHECK(
+        approx(length(camera.position() - camera.target()), camera.distance()));
+
+    CameraInput zoom_drag{};
+    zoom_drag.zoom_drag = true;
+    zoom_drag.pointer_delta = Vec2{0.0F, 80.0F};
+    const float distance_before_zoom_drag = camera.distance();
+    camera.update(zoom_drag);
+    VOXEL_CHECK(camera.distance() > distance_before_zoom_drag);
+
+    CameraInput fly_wheel{};
+    fly_wheel.fly = true;
+    fly_wheel.wheel = 1.0F;
+    const float distance_before_fly = camera.distance();
+    const float speed_before_fly = camera.fly_speed();
+    camera.update(fly_wheel);
+    VOXEL_CHECK(approx(camera.distance(), distance_before_fly));
+    VOXEL_CHECK(camera.fly_speed() > speed_before_fly);
+
     const Vec3 before_pan = camera.target();
     CameraInput pan{};
     pan.pan = true;

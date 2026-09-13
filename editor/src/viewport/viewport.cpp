@@ -276,6 +276,7 @@ void Viewport::draw(EditorContext& context, Scene& scene,
     navigation.delta_seconds = frame.delta_seconds;
     const bool alt = io.KeyAlt;
     const bool shift = io.KeyShift;
+    const bool ctrl = io.KeyCtrl;
     const bool right_down = ImGui::IsMouseDown(ImGuiMouseButton_Right);
     const bool middle_down = ImGui::IsMouseDown(ImGuiMouseButton_Middle);
     const bool left_down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -284,15 +285,20 @@ void Viewport::draw(EditorContext& context, Scene& scene,
 
     navigating_ = false;
     if (dragging_in_view) {
-        if (middle_down || (right_down && shift)) {
-            navigation.pan = true;
-        } else if (right_down) {
-            navigation.orbit = true;
+        if (right_down) {
+            navigation.look = true;
             navigation.fly = true;
-        } else if (alt && left_down) {
-            navigation.orbit = true;
+        } else if (middle_down) {
+            if (shift) {
+                navigation.pan = true;
+            } else if (ctrl) {
+                navigation.zoom_drag = true;
+            } else {
+                navigation.orbit = true;
+            }
         }
-        navigating_ = navigation.pan || navigation.orbit;
+        navigating_ = navigation.pan || navigation.orbit || navigation.look ||
+                      navigation.zoom_drag;
         navigation.pointer_delta = Vec2{io.MouseDelta.x, io.MouseDelta.y};
         if (hovered_) {
             navigation.wheel = io.MouseWheel;
@@ -305,7 +311,8 @@ void Viewport::draw(EditorContext& context, Scene& scene,
                          (ImGui::IsKeyDown(ImGuiKey_Q) ? 1.0F : 0.0F),
                      (ImGui::IsKeyDown(ImGuiKey_W) ? 1.0F : 0.0F) -
                          (ImGui::IsKeyDown(ImGuiKey_S) ? 1.0F : 0.0F)};
-            navigation.fly_speed_scale = shift ? 3.0F : 1.0F;
+            navigation.fly_speed_scale =
+                shift ? 3.0F : (alt ? 0.333333F : 1.0F);
         }
     }
     control_.update(navigation);

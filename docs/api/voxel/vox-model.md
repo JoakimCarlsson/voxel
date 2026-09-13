@@ -68,7 +68,7 @@ name and what a prefab addresses. A placement with `object == -1` is a group.
 
 Versions 150 and 200 are both accepted. Both throw `std::runtime_error` for a
 bad magic number, an unsupported version, a truncated chunk, a voxel outside its
-model, or voxels stored in Teardown's compressed `TDCZ` chunk instead of `XYZI`;
+model, or voxels stored in a compressed `TDCZ` chunk instead of `XYZI`;
 and `std::invalid_argument` when a model exceeds `VoxelGrid::max_dim` on any
 axis. `read_vox_model` takes bytes so it stays testable without data files.
 

@@ -53,7 +53,7 @@ nothing downstream has to.
 - **Colour space.** Palette entries are sRGB. They are converted to linear RGB,
   because colours in this API are linear and must never be pre-encoded.
 
-The palette index carries the material, exactly as in Teardown: index *i*
+The palette index carries the material: index *i*
 becomes `MaterialId` *i* and its band decides density, strength, roughness and
 metallic. An imported model therefore has real physics without an author
 touching anything but colour. A `MATL` chunk is honoured only when it declares a
@@ -62,7 +62,8 @@ obeying that would overwrite every band's shading.
 
 There is no voxel scale. `voxel_size_meters` is fixed and the renderer inverts a
 grid's basis by transposing it, so an imported or prefab transform must stay a
-rotation and a translation. Teardown's per-shape `scale` has no equivalent here.
+rotation and a translation. A per-shape `scale` in a source asset has no
+equivalent here.
 
 ## Physics
 
