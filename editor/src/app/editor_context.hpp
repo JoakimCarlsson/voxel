@@ -8,6 +8,7 @@
 namespace voxel {
 class AssetLibrary;
 class Scene;
+struct ProjectSettings;
 } // namespace voxel
 
 namespace voxel::editor {
@@ -19,7 +20,6 @@ class GameLauncher;
 class Preview;
 class SubsystemRegistry;
 class Viewport;
-struct ProjectSettings;
 struct ProjectState;
 struct UserSettings;
 

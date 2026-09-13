@@ -12,6 +12,7 @@ void test_material();
 void test_voxel_grid();
 void test_vox_model();
 void test_prefab();
+void test_project();
 void test_prefab_instance();
 void test_voxel_destruction();
 void test_camera();
@@ -44,6 +45,7 @@ int main() {
     voxel::test::test_voxel_grid();
     voxel::test::test_vox_model();
     voxel::test::test_prefab();
+    voxel::test::test_project();
     voxel::test::test_prefab_instance();
     voxel::test::test_voxel_destruction();
     voxel::test::test_camera();

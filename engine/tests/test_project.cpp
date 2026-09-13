@@ -1,0 +1,77 @@
+#include "tests/check.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <system_error>
+#include <voxel/project.hpp>
+
+namespace voxel::test {
+namespace {
+
+[[nodiscard]] std::filesystem::path scratch_root() {
+    std::error_code failure;
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path(failure) / "voxel_project_test";
+    std::filesystem::remove_all(root, failure);
+    std::filesystem::create_directories(root, failure);
+    return root;
+}
+
+} // namespace
+
+void test_project() {
+    const std::filesystem::path root = scratch_root();
+    std::error_code failure;
+
+    VOXEL_CHECK(project_settings_path(root).filename() == "project.voxel");
+    VOXEL_CHECK(project_state_directory(root).filename() == ".voxel-editor");
+    VOXEL_CHECK(project_state_path(root).filename() == "state.ini");
+    VOXEL_CHECK(!is_project(root));
+
+    ProjectSettings settings;
+    settings.name = "Demo";
+    settings.asset_root = "assets";
+    settings.game_executable = "build/demo.exe";
+    settings.game_arguments = "--windowed";
+    VOXEL_CHECK(save_project(root, settings));
+    VOXEL_CHECK(is_project(root));
+
+    const ProjectSettings loaded = load_project(root);
+    VOXEL_CHECK(loaded.name == "Demo");
+    VOXEL_CHECK(loaded.asset_root.generic_string() == "assets");
+    VOXEL_CHECK(loaded.game_executable.generic_string() == "build/demo.exe");
+    VOXEL_CHECK(loaded.game_arguments == "--windowed");
+
+    VOXEL_CHECK(project_binary(root, loaded) ==
+                std::filesystem::absolute(root / "build/demo.exe"));
+    VOXEL_CHECK(project_binary(root, ProjectSettings{}).empty());
+
+    ensure_project_state_directory(root);
+    VOXEL_CHECK(
+        std::filesystem::exists(project_state_directory(root), failure));
+    VOXEL_CHECK(std::filesystem::exists(
+        project_state_directory(root) / ".gitignore", failure));
+
+    const ProjectSettings missing = load_project(root / "nowhere");
+    VOXEL_CHECK(missing.name == "nowhere");
+
+    const ProjectResult built =
+        build_project(root / "nowhere", ProjectOutput{});
+    VOXEL_CHECK(!built.ok);
+    VOXEL_CHECK(!built.message.empty());
+
+    const ProjectResult created = create_project(root / "made");
+    VOXEL_CHECK(created.ok);
+    VOXEL_CHECK(is_project(root / "made"));
+    VOXEL_CHECK(
+        std::filesystem::exists(root / "made" / "CMakeLists.txt", failure));
+    VOXEL_CHECK(
+        std::filesystem::exists(root / "made" / "src" / "main.cpp", failure));
+    VOXEL_CHECK(std::filesystem::exists(root / "made" / "vox", failure));
+    VOXEL_CHECK(std::filesystem::exists(root / "made" / "scenes", failure));
+    VOXEL_CHECK(!load_project(root / "made").game_executable.empty());
+
+    std::filesystem::remove_all(root, failure);
+}
+
+} // namespace voxel::test

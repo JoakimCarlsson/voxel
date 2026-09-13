@@ -7,13 +7,15 @@
 namespace voxel::editor {
 namespace {
 
-constexpr std::array<ActionBinding, 25> bindings{{
+constexpr std::array<ActionBinding, 27> bindings{{
     {EditorAction::NewDocument, "New Scene", "Ctrl+N"},
     {EditorAction::OpenDocument, "Open Scene...", "Ctrl+O"},
     {EditorAction::SaveDocument, "Save Scene", "Ctrl+S"},
     {EditorAction::SaveDocumentAs, "Save Scene As...", "Ctrl+Shift+S"},
     {EditorAction::CloseDocument, "Close Scene", "Ctrl+W"},
     {EditorAction::OpenProject, "Open Project...", "Ctrl+Shift+O"},
+    {EditorAction::NewProject, "New Project...", nullptr},
+    {EditorAction::BuildProject, "Build Project", "Ctrl+B"},
     {EditorAction::Undo, "Undo", "Ctrl+Z"},
     {EditorAction::Redo, "Redo", "Ctrl+Y"},
     {EditorAction::DeleteSelection, "Delete", "Del"},

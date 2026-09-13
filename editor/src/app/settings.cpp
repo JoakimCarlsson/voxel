@@ -10,7 +10,6 @@ namespace voxel::editor {
 namespace {
 
 constexpr std::string_view list_separator = "|";
-constexpr const char* state_directory_name = ".voxel-editor";
 
 [[nodiscard]] std::string_view trim(std::string_view value) noexcept {
     while (!value.empty() && (value.front() == ' ' || value.front() == '\t' ||
@@ -200,20 +199,6 @@ void UserSettings::write(KeyValueFile& file) const {
     file.set_list("recent_projects", recent_projects);
 }
 
-void ProjectSettings::read(const KeyValueFile& file) {
-    name = file.get("name", name);
-    game_executable = file.get("game_executable");
-    game_arguments = file.get("game_arguments");
-    asset_root = file.get("asset_root", ".");
-}
-
-void ProjectSettings::write(KeyValueFile& file) const {
-    file.set("name", name);
-    file.set("game_executable", game_executable.generic_string());
-    file.set("game_arguments", game_arguments);
-    file.set("asset_root", asset_root.generic_string());
-}
-
 void ProjectState::read(const KeyValueFile& file) {
     open_documents = file.get_list("open_documents");
     current_document = file.get("current_document");
@@ -238,36 +223,6 @@ std::filesystem::path user_settings_path() {
 
 std::filesystem::path user_layout_path() {
     return user_settings_directory() / "layout.ini";
-}
-
-std::filesystem::path
-project_settings_path(const std::filesystem::path& project_root) {
-    return project_root / "project.voxel";
-}
-
-std::filesystem::path
-project_state_directory(const std::filesystem::path& project_root) {
-    return project_root / state_directory_name;
-}
-
-std::filesystem::path
-project_state_path(const std::filesystem::path& project_root) {
-    return project_state_directory(project_root) / "state.ini";
-}
-
-void ensure_project_state_directory(const std::filesystem::path& project_root) {
-    const std::filesystem::path directory =
-        project_state_directory(project_root);
-    std::error_code failure;
-    std::filesystem::create_directories(directory, failure);
-    const std::filesystem::path ignore = directory / ".gitignore";
-    if (std::filesystem::exists(ignore, failure)) {
-        return;
-    }
-    std::ofstream stream{ignore, std::ios::binary | std::ios::trunc};
-    if (stream) {
-        stream << "*\n";
-    }
 }
 
 } // namespace voxel::editor

@@ -52,32 +52,6 @@ void test_settings() {
     VOXEL_CHECK(approx(restored.font_size, 17.0F));
     VOXEL_CHECK(restored.recent_projects.size() == 2);
 
-    ProjectSettings project;
-    project.name = "Demo";
-    project.game_executable = "build/game.exe";
-    project.game_arguments = "--windowed";
-    KeyValueFile project_file;
-    project.write(project_file);
-    ProjectSettings project_back;
-    project_back.read(project_file);
-    VOXEL_CHECK(project_back.name == "Demo");
-    VOXEL_CHECK(project_back.game_executable.generic_string() ==
-                "build/game.exe");
-    VOXEL_CHECK(project_back.game_arguments == "--windowed");
-
-    ProjectState state;
-    state.open_documents = {"a.prefab", "b.prefab"};
-    state.current_document = "b.prefab";
-    KeyValueFile state_file;
-    state.write(state_file);
-    ProjectState state_back;
-    state_back.read(state_file);
-    VOXEL_CHECK(state_back.open_documents.size() == 2);
-    VOXEL_CHECK(state_back.current_document == "b.prefab");
-
-    VOXEL_CHECK(project_settings_path("root").filename() == "project.voxel");
-    VOXEL_CHECK(project_state_directory("root").filename() == ".voxel-editor");
-    VOXEL_CHECK(project_state_path("root").filename() == "state.ini");
     VOXEL_CHECK(user_settings_path().filename() == "editor.ini");
     VOXEL_CHECK(user_layout_path().filename() == "layout.ini");
 }

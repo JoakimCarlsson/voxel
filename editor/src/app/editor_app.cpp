@@ -14,6 +14,7 @@
 #include <utility>
 #include <voxel/desktop.hpp>
 #include <voxel/prefab_file.hpp>
+#include <voxel/project.hpp>
 
 namespace voxel::editor {
 namespace {
@@ -158,17 +159,11 @@ void EditorApp::open_project(const std::filesystem::path& root) {
     }
     project_root_ = std::filesystem::absolute(root, failure);
 
-    KeyValueFile settings;
-    project_ = ProjectSettings{};
-    if (settings.load(project_settings_path(project_root_))) {
-        project_.read(settings);
-    } else {
-        project_.name = project_root_.filename().string();
-        project_.write(settings);
-        static_cast<void>(settings.save(project_settings_path(project_root_)));
-        console_.info("Created " +
-                      project_settings_path(project_root_).string());
+    if (!is_project(project_root_)) {
+        console_.error("No project.voxel in " + project_root_.string());
+        return;
     }
+    project_ = load_project(project_root_);
 
     const std::filesystem::path asset_root = std::filesystem::weakly_canonical(
         project_root_ / project_.asset_root, failure);
@@ -420,6 +415,27 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
             previewed_document_ = DocumentList::not_found;
         }
         break;
+    case EditorAction::NewProject: {
+        FileDialog dialog;
+        dialog.title = "New Project Folder";
+        show_open_folder_dialog(
+            dialog, [this](std::span<const std::filesystem::path> paths) {
+                if (paths.empty()) {
+                    return;
+                }
+                const ProjectResult result = create_project(paths.front());
+                if (!result.ok) {
+                    console_.error(result.message);
+                    return;
+                }
+                console_.success("Created project " + result.message);
+                open_project(paths.front());
+            });
+        break;
+    }
+    case EditorAction::BuildProject:
+        static_cast<void>(build_project());
+        break;
     case EditorAction::OpenProject: {
         FileDialog dialog;
         dialog.title = "Open Project";
@@ -517,6 +533,11 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
                            "the project");
             break;
         }
+        std::error_code missing;
+        if (!std::filesystem::exists(game_binary(), missing) &&
+            !build_project()) {
+            break;
+        }
 
         LaunchRequest launch;
         launch.working_directory = project_root_;
@@ -578,7 +599,9 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         item(EditorAction::SaveDocumentAs, document != nullptr);
         item(EditorAction::CloseDocument, document != nullptr);
         ImGui::Separator();
+        item(EditorAction::NewProject);
         item(EditorAction::OpenProject);
+        item(EditorAction::BuildProject, !project_root_.empty());
         if (ImGui::BeginMenu("Recent Projects",
                              !settings_.recent_projects.empty())) {
             for (const std::string& recent : settings_.recent_projects) {
@@ -639,14 +662,12 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         std::ranges::copy_n(executable.begin(),
                             static_cast<std::ptrdiff_t>(copied),
                             buffer.begin());
-        if (ImGui::InputTextWithHint("Game", "build/voxel_game.exe",
-                                     buffer.data(), buffer.size())) {
+        if (ImGui::InputTextWithHint("Game", "build/game.exe", buffer.data(),
+                                     buffer.size())) {
             project_.game_executable = buffer.data();
         }
         if (ImGui::IsItemDeactivatedAfterEdit() && !project_root_.empty()) {
-            KeyValueFile file;
-            project_.write(file);
-            static_cast<void>(file.save(project_settings_path(project_root_)));
+            static_cast<void>(save_project(project_root_, project_));
         }
         ImGui::EndMenu();
     }
@@ -661,6 +682,28 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         context.actions.request(EditorAction::PlayGame);
     }
     ImGui::EndMainMenuBar();
+}
+
+std::filesystem::path EditorApp::game_binary() const {
+    return project_binary(project_root_, project_);
+}
+
+bool EditorApp::build_project() {
+    if (project_root_.empty()) {
+        console_.error("No project is open");
+        return false;
+    }
+    console_.info("Building " + project_.name);
+    const ProjectResult result =
+        voxel::build_project(project_root_, [this](std::string_view chunk) {
+            console_.append_stream(LogLevel::Game, chunk);
+        });
+    if (!result.ok) {
+        console_.error(result.message);
+        return false;
+    }
+    console_.success(result.message);
+    return true;
 }
 
 void EditorApp::place_game_window() {

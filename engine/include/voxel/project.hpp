@@ -1,0 +1,44 @@
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+
+namespace voxel {
+
+struct ProjectSettings {
+    std::string name{"Untitled Project"};
+    std::filesystem::path game_executable;
+    std::string game_arguments;
+    std::filesystem::path asset_root{"."};
+};
+
+struct ProjectResult {
+    bool ok{false};
+    std::string message;
+};
+
+using ProjectOutput = std::function<void(std::string_view)>;
+
+[[nodiscard]] std::filesystem::path
+project_settings_path(const std::filesystem::path& root);
+[[nodiscard]] std::filesystem::path
+project_state_directory(const std::filesystem::path& root);
+[[nodiscard]] std::filesystem::path
+project_state_path(const std::filesystem::path& root);
+void ensure_project_state_directory(const std::filesystem::path& root);
+
+[[nodiscard]] bool is_project(const std::filesystem::path& root);
+[[nodiscard]] ProjectSettings load_project(const std::filesystem::path& root);
+bool save_project(const std::filesystem::path& root,
+                  const ProjectSettings& settings);
+
+[[nodiscard]] ProjectResult create_project(const std::filesystem::path& root);
+[[nodiscard]] std::filesystem::path
+project_binary(const std::filesystem::path& root,
+               const ProjectSettings& settings);
+[[nodiscard]] ProjectResult build_project(const std::filesystem::path& root,
+                                          const ProjectOutput& output);
+
+} // namespace voxel

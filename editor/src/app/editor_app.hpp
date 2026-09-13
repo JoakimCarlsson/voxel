@@ -18,6 +18,7 @@
 #include <string>
 #include <voxel/app.hpp>
 #include <voxel/asset_library.hpp>
+#include <voxel/project.hpp>
 
 namespace voxel::editor {
 
@@ -44,6 +45,8 @@ class EditorApp final : public App {
     void draw_menu_bar(EditorContext& context);
     void draw_status_bar(EditorContext& context);
     void place_game_window();
+    bool build_project();
+    [[nodiscard]] std::filesystem::path game_binary() const;
     void run_actions(EditorContext& context);
     void perform(EditorContext& context, const ActionRequest& request);
     void sync_preview(Scene& scene);

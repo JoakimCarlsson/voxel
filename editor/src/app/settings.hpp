@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <voxel/project.hpp>
 
 namespace voxel::editor {
 
@@ -53,16 +54,6 @@ struct UserSettings {
     void write(KeyValueFile& file) const;
 };
 
-struct ProjectSettings {
-    std::string name{"Untitled Project"};
-    std::filesystem::path game_executable;
-    std::string game_arguments;
-    std::filesystem::path asset_root{"."};
-
-    void read(const KeyValueFile& file);
-    void write(KeyValueFile& file) const;
-};
-
 struct ProjectState {
     std::vector<std::string> open_documents;
     std::string current_document;
@@ -74,12 +65,5 @@ struct ProjectState {
 [[nodiscard]] std::filesystem::path user_settings_directory();
 [[nodiscard]] std::filesystem::path user_settings_path();
 [[nodiscard]] std::filesystem::path user_layout_path();
-[[nodiscard]] std::filesystem::path
-project_settings_path(const std::filesystem::path& project_root);
-[[nodiscard]] std::filesystem::path
-project_state_directory(const std::filesystem::path& project_root);
-[[nodiscard]] std::filesystem::path
-project_state_path(const std::filesystem::path& project_root);
-void ensure_project_state_directory(const std::filesystem::path& project_root);
 
 } // namespace voxel::editor

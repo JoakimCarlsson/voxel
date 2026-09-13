@@ -130,6 +130,7 @@ endif()
 add_library(voxel_engine STATIC
     assets/asset_library.cpp
     assets/prefab.cpp
+    assets/project.cpp
     assets/prefab_file.cpp
     assets/vox_reader.cpp
     core/app.cpp
@@ -235,7 +236,8 @@ target_link_libraries(voxel_engine
 )
 
 target_compile_definitions(voxel_engine PRIVATE
-    VOXEL_BUILD_TYPE_NAME="$<CONFIG>")
+    VOXEL_BUILD_TYPE_NAME="$<CONFIG>"
+    VOXEL_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(VOXEL_ENABLE_IMGUI)
     target_link_libraries(voxel_engine PUBLIC voxel_imgui)
@@ -314,6 +316,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_voxel_grid.cpp
         tests/test_vox_model.cpp
         tests/test_prefab.cpp
+        tests/test_project.cpp
         tests/test_prefab_instance.cpp
         tests/test_voxel_destruction.cpp
         tests/test_physics_math.cpp
