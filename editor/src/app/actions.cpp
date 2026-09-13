@@ -7,7 +7,7 @@
 namespace voxel::editor {
 namespace {
 
-constexpr std::array<ActionBinding, 32> bindings{{
+constexpr std::array<ActionBinding, 33> bindings{{
     {EditorAction::NewDocument, "New Scene", "Ctrl+N"},
     {EditorAction::OpenDocument, "Open Scene...", "Ctrl+O"},
     {EditorAction::SaveDocument, "Save Scene", "Ctrl+S"},
@@ -33,6 +33,7 @@ constexpr std::array<ActionBinding, 32> bindings{{
     {EditorAction::AddGroup, "Add Group", nullptr},
     {EditorAction::AddVox, "Add Vox", nullptr},
     {EditorAction::AddLight, "Add Light", nullptr},
+    {EditorAction::AddCamera, "Add Camera", nullptr},
     {EditorAction::AddLocation, "Add Location", nullptr},
     {EditorAction::AddInstance, "Add Prefab Instance", nullptr},
     {EditorAction::PlayGame, "Play", "F5"},

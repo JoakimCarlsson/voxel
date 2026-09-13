@@ -36,12 +36,13 @@ sequence of records.
 
 | Type | Fields |
 | --- | --- |
-| `PrefabNodeKind` | `Group`, `Vox`, `Light`, `Location`, `Instance` |
+| `PrefabNodeKind` | `Group`, `Vox`, `Light`, `Location`, `Instance`, `Camera` |
 | `PrefabBodyKind` | `None`, `Static`, `Dynamic` |
 | `PrefabLightKind` | `Directional`, `Point`, `Spot` |
 | `PrefabVox` | `std::string file, object`, `PrefabBodyKind body`, `std::int32_t anchor_below` |
 | `PrefabLight` | `PrefabLightKind kind`, `Color color`, `float energy, range, spot_angle_degrees, spot_angle_blend, size, angular_size`, `bool shadow` |
-| `PrefabNode` | `std::string name`, `Transform transform`, `std::int32_t parent`, `PrefabNodeKind kind`, `PrefabVox vox`, `PrefabLight light`, `std::string instance` |
+| `PrefabCamera` | `ProjectionMode mode`, `KeepAspect keep_aspect`, `float fov_degrees, size, z_near, z_far, h_offset, v_offset`, `bool current` |
+| `PrefabNode` | `std::string name`, `Transform transform`, `std::int32_t parent`, `PrefabNodeKind kind`, `PrefabVox vox`, `PrefabLight light`, `PrefabCamera camera`, `std::string instance` |
 
 What each kind uses:
 
@@ -52,6 +53,7 @@ What each kind uses:
 | `Light` | A directional, point or spot light built from `light`. |
 | `Location` | A named empty transform a game can query after instantiation: an attach point, a spawn point, a muzzle. Creates nothing. |
 | `Instance` | Another prefab, addressed by asset path in `instance`, composed in at this node's transform. |
+| `Camera` | A camera built from `camera`. The node's transform places it. `camera.current` marks it as the one a running game renders from, which only takes effect when `PrefabInstanceConfig::activate_camera` is set, so the editor viewport is never hijacked. |
 
 An empty `vox.object` selects the file's first model.
 

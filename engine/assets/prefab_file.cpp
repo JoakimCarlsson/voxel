@@ -196,6 +196,15 @@ std::vector<std::byte> write_prefab(const Prefab& prefab) {
         records.f32(node.light.size);
         records.f32(node.light.angular_size);
         records.u8(node.light.shadow ? 1U : 0U);
+        records.u8(static_cast<std::uint8_t>(node.camera.mode));
+        records.u8(static_cast<std::uint8_t>(node.camera.keep_aspect));
+        records.f32(node.camera.fov_degrees);
+        records.f32(node.camera.size);
+        records.f32(node.camera.z_near);
+        records.f32(node.camera.z_far);
+        records.f32(node.camera.h_offset);
+        records.f32(node.camera.v_offset);
+        records.u8(node.camera.current ? 1U : 0U);
         records.u32(strings.intern(node.instance));
     }
 
@@ -254,6 +263,15 @@ Prefab read_prefab(std::span<const std::byte> bytes) {
         node.light.size = reader.f32();
         node.light.angular_size = reader.f32();
         node.light.shadow = reader.u8() != 0;
+        node.camera.mode = static_cast<ProjectionMode>(reader.u8());
+        node.camera.keep_aspect = static_cast<KeepAspect>(reader.u8());
+        node.camera.fov_degrees = reader.f32();
+        node.camera.size = reader.f32();
+        node.camera.z_near = reader.f32();
+        node.camera.z_far = reader.f32();
+        node.camera.h_offset = reader.f32();
+        node.camera.v_offset = reader.f32();
+        node.camera.current = reader.u8() != 0;
         node.instance = resolve(strings, reader.u32());
         static_cast<void>(prefab.add_node(std::move(node)));
     }

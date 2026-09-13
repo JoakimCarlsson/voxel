@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <voxel/camera.hpp>
 #include <voxel/math.hpp>
 #include <voxel/vox_model.hpp>
 
@@ -16,6 +17,7 @@ enum class PrefabNodeKind : std::uint8_t {
     Light,
     Location,
     Instance,
+    Camera,
 };
 
 enum class PrefabBodyKind : std::uint8_t { None, Static, Dynamic };
@@ -53,6 +55,20 @@ struct PrefabLight {
     }
 };
 
+struct PrefabCamera {
+    ProjectionMode mode{ProjectionMode::Perspective};
+    KeepAspect keep_aspect{KeepAspect::Height};
+    float fov_degrees{75.0F};
+    float size{1.0F};
+    float z_near{0.05F};
+    float z_far{4000.0F};
+    float h_offset{};
+    float v_offset{};
+    bool current{};
+
+    [[nodiscard]] bool operator==(const PrefabCamera&) const noexcept = default;
+};
+
 struct PrefabNode {
     std::string name;
     Transform transform{};
@@ -60,6 +76,7 @@ struct PrefabNode {
     PrefabNodeKind kind{PrefabNodeKind::Group};
     PrefabVox vox{};
     PrefabLight light{};
+    PrefabCamera camera{};
     std::string instance;
 
     [[nodiscard]] bool operator==(const PrefabNode&) const noexcept = default;

@@ -10,6 +10,7 @@
 #include "panels/property_table.hpp"
 #include "preview/preview.hpp"
 #include "run/game_launcher.hpp"
+#include "run/project_builder.hpp"
 #include "viewport/viewport.hpp"
 
 #include <filesystem>
@@ -46,6 +47,7 @@ class EditorApp final : public App {
     void draw_status_bar(EditorContext& context);
     void place_game_window();
     bool build_project();
+    void poll_build();
     [[nodiscard]] std::filesystem::path game_binary() const;
     void run_actions(EditorContext& context);
     void perform(EditorContext& context, const ActionRequest& request);
@@ -70,11 +72,14 @@ class EditorApp final : public App {
     PanelRegistry panels_;
     Viewport viewport_;
     GameLauncher launcher_;
+    ProjectBuilder builder_;
+    // Set when Play had to build first: the launch it deferred, fired once the
+    // build reports success.
+    std::optional<LaunchRequest> pending_launch_;
     ActionQueue actions_;
     EditTracker edits_;
     Prefab clipboard_;
     CameraHandle camera_{};
-    DirectionalLightHandle sun_{};
     std::size_t previewed_document_{DocumentList::not_found};
     std::string window_title_;
     std::string saved_settings_;

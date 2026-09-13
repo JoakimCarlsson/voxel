@@ -45,8 +45,9 @@ deep. A prefab that instances itself is rejected by the
 | Type | Fields |
 | --- | --- |
 | `PrefabInstanceConfig` | `Transform transform` — where the instance goes. |
+| | `bool activate_camera` — when set, a `Camera` node marked `current` becomes the scene's current camera. The editor leaves it false so a Camera node cannot hijack the editor viewport. |
 | `PrefabLocation` | `std::string name`, `Transform transform` (world space) |
-| `PrefabInstance` | `std::vector` of `VoxelGridHandle grids`, `VoxelBodyHandle bodies`, `DirectionalLightHandle directional_lights`, `PointLightHandle point_lights`, `SpotLightHandle spot_lights`, and `PrefabLocation locations` |
+| `PrefabInstance` | `std::vector` of `VoxelGridHandle grids`, `VoxelBodyHandle bodies`, `DirectionalLightHandle directional_lights`, `PointLightHandle point_lights`, `SpotLightHandle spot_lights`, `CameraHandle cameras`, and `PrefabLocation locations` |
 
 ## A PrefabInstance is a record, not a guarantee
 

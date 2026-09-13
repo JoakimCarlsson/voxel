@@ -118,7 +118,7 @@ API reference:
 | [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `GridDims`, `VoxelCoord`, `VoxelBox` |
 | [Voxel body](docs/api/voxel/voxel-body.md) | `VoxelBodyConfig`, `VoxelBodyKind`, `DestructionSettings`, `DestructionStats` |
 | [Vox model](docs/api/voxel/vox-model.md) | `VoxModel`, `VoxObject`, `VoxPlacement` |
-| [Prefab](docs/api/voxel/prefab.md) | `Prefab`, `PrefabNode`, `PrefabNodeKind`, `PrefabVox`, `PrefabLight`, `PrefabBodyKind`, `PrefabLightKind` |
+| [Prefab](docs/api/voxel/prefab.md) | `Prefab`, `PrefabNode`, `PrefabNodeKind`, `PrefabVox`, `PrefabLight`, `PrefabCamera`, `PrefabBodyKind`, `PrefabLightKind` |
 | [Prefab instance](docs/api/voxel/prefab-instance.md) | `PrefabInstance`, `PrefabInstanceConfig`, `PrefabLocation` |
 | [Rigid body](docs/api/physics/rigid-body.md) | `RigidBody` |
 | [Static body](docs/api/physics/static-body.md) | `StaticBody` |

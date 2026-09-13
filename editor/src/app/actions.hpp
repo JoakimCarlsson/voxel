@@ -34,6 +34,7 @@ enum class EditorAction : std::uint8_t {
     AddGroup,
     AddVox,
     AddLight,
+    AddCamera,
     AddLocation,
     AddInstance,
     PlayGame,

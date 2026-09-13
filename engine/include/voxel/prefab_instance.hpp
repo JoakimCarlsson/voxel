@@ -19,6 +19,10 @@ struct PrefabInstanceConfig {
     std::string name{"Prefab"};
     Transform transform{};
     EntityHandle parent{};
+    // Make the instantiated scene camera the one the renderer draws from.
+    // The editor leaves this false so a Camera node cannot hijack the
+    // editor viewport camera.
+    bool activate_camera{false};
 };
 
 struct PrefabInstance {
@@ -26,6 +30,7 @@ struct PrefabInstance {
     std::vector<EntityHandle> entities;
     std::vector<VoxelGridHandle> grids;
     std::vector<VoxelBodyHandle> bodies;
+    std::vector<CameraHandle> cameras;
     std::vector<DirectionalLightHandle> directional_lights;
     std::vector<PointLightHandle> point_lights;
     std::vector<SpotLightHandle> spot_lights;

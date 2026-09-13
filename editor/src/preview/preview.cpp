@@ -41,6 +41,22 @@ constexpr float marker_half_extent = 0.1F;
     return result;
 }
 
+void apply_camera(Scene& scene, EntityHandle entity,
+                  const PrefabCamera& source) {
+    const CameraHandle handle = scene.find_camera(entity);
+    if (!handle.valid()) {
+        return;
+    }
+    Camera& target = scene.camera(handle);
+    target.set_projection_mode(source.mode);
+    target.set_keep_aspect(source.keep_aspect);
+    target.set_fov_degrees(source.fov_degrees);
+    target.set_size(source.size);
+    target.set_clip_range(ClipRange{source.z_near, source.z_far});
+    target.set_h_offset(source.h_offset);
+    target.set_v_offset(source.v_offset);
+}
+
 void apply_light(Scene& scene, EntityHandle entity, const PrefabLight& light) {
     if (const DirectionalLightHandle handle =
             scene.find_directional_light(entity);
@@ -175,6 +191,8 @@ void Preview::sync_node(Scene& scene, const Document& document,
     scene.set_entity_name(entity, source.name);
     if (source.kind == PrefabNodeKind::Light) {
         apply_light(scene, entity, source.light);
+    } else if (source.kind == PrefabNodeKind::Camera) {
+        apply_camera(scene, entity, source.camera);
     }
 }
 

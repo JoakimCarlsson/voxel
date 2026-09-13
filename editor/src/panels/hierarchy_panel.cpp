@@ -48,6 +48,8 @@ struct HierarchyState {
         return "light";
     case PrefabNodeKind::Location:
         return "location";
+    case PrefabNodeKind::Camera:
+        return "camera";
     case PrefabNodeKind::Instance:
         break;
     }
@@ -300,6 +302,9 @@ void draw_hierarchy_panel(EditorContext& context) {
             }
             if (ImGui::MenuItem(action_label(EditorAction::AddLight))) {
                 context.actions.request(EditorAction::AddLight);
+            }
+            if (ImGui::MenuItem(action_label(EditorAction::AddCamera))) {
+                context.actions.request(EditorAction::AddCamera);
             }
             if (ImGui::MenuItem(action_label(EditorAction::AddLocation))) {
                 context.actions.request(EditorAction::AddLocation);

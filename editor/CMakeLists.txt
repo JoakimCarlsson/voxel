@@ -47,6 +47,8 @@ add_library(voxel_editor_lib STATIC
     src/preview/node_index.cpp
     src/preview/preview.cpp
     src/run/game_launcher.cpp
+    src/run/project_builder.cpp
+    src/subsystems/camera/camera_inspector.cpp
     src/subsystems/light/light_inspector.cpp
     src/subsystems/voxel/voxel_inspector.cpp
     src/viewport/gizmo_draw.cpp

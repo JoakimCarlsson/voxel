@@ -1,6 +1,7 @@
 #include "app/subsystem.hpp"
 
 #include "panels/property_table.hpp"
+#include "subsystems/camera/camera_inspector.hpp"
 #include "subsystems/light/light_inspector.hpp"
 #include "subsystems/voxel/voxel_inspector.hpp"
 
@@ -51,6 +52,7 @@ void SubsystemRegistry::draw_gizmos(const GizmoDraw& draw,
 }
 
 void register_builtin_subsystems(SubsystemRegistry& registry) {
+    register_camera_subsystem(registry);
     register_light_subsystem(registry);
     register_voxel_subsystem(registry);
 }

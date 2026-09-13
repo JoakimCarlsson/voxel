@@ -88,6 +88,16 @@ void test_prefab_instance() {
     marker.transform.origin = Vec3{0.0F, 2.0F, 0.0F};
     static_cast<void>(root.add_node(std::move(marker)));
 
+    PrefabNode view{};
+    view.name = "view";
+    view.parent = 0;
+    view.kind = PrefabNodeKind::Camera;
+    view.camera.fov_degrees = 40.0F;
+    view.camera.z_far = 250.0F;
+    view.camera.current = true;
+    view.transform.origin = Vec3{0.0F, 5.0F, 0.0F};
+    static_cast<void>(root.add_node(std::move(view)));
+
     PrefabNode nested{};
     nested.name = "child";
     nested.parent = 0;
@@ -106,6 +116,7 @@ void test_prefab_instance() {
     VOXEL_CHECK(instance.grids.size() == 1);
     VOXEL_CHECK(instance.point_lights.size() == 1);
     VOXEL_CHECK(instance.locations.size() == 1);
+    VOXEL_CHECK(instance.cameras.size() == 1);
     VOXEL_CHECK(scene.has_entity(instance.root));
     VOXEL_CHECK(scene.find_entity(instance.root, "root/attach").valid());
     VOXEL_CHECK(scene.voxel_grids().size() == 3);
@@ -117,6 +128,17 @@ void test_prefab_instance() {
     const PointLight& bulb = scene.point_light(instance.point_lights.front());
     VOXEL_CHECK(approx(bulb.position(), Vec3{11.0F, 1.0F, 4.0F}));
     VOXEL_CHECK(approx(bulb.range(), 3.0F));
+
+    const CameraHandle view_camera = instance.cameras.front();
+    const Camera& camera = scene.camera(view_camera);
+    VOXEL_CHECK(approx(camera.fov_degrees(), 40.0F));
+    VOXEL_CHECK(approx(camera.z_far(), 250.0F));
+    VOXEL_CHECK(approx(
+        scene.entity_global_transform(scene.camera_entity(view_camera)).origin,
+        Vec3{11.0F, 5.0F, 0.0F}));
+    // The default config leaves the current camera alone, so a Camera node
+    // cannot hijack the editor viewport.
+    VOXEL_CHECK(!scene.has_camera(scene.current_camera()));
 
     const VoxelGrid& post = scene.voxel_grid(instance.grids.front());
     VOXEL_CHECK(post.dims().x == 2 && post.dims().y == 2 && post.dims().z == 2);
@@ -138,8 +160,19 @@ void test_prefab_instance() {
     VOXEL_CHECK(scene.voxel_grids().empty());
     VOXEL_CHECK(scene.voxel_bodies().empty());
     VOXEL_CHECK(scene.point_lights().empty());
+    VOXEL_CHECK(!scene.has_camera(view_camera));
     VOXEL_CHECK(!scene.has_entity(instance.root));
     destroy_prefab_instance(scene, instance);
+
+    // With activate_camera the node marked current becomes the scene camera.
+    Scene played;
+    PrefabInstanceConfig play_config{};
+    play_config.activate_camera = true;
+    const PrefabInstance play_instance =
+        instantiate_prefab(played, assets, root, play_config);
+    VOXEL_CHECK(play_instance.cameras.size() == 1);
+    VOXEL_CHECK(played.current_camera() == play_instance.cameras.front());
+    destroy_prefab_instance(played, play_instance);
 
     Prefab cyclic;
     PrefabNode cyclic_root{};

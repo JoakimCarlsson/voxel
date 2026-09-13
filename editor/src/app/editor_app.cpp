@@ -54,6 +54,9 @@ constexpr float status_bar_padding = 4.0F;
     case PrefabNodeKind::Instance:
         node.name = "Instance";
         break;
+    case PrefabNodeKind::Camera:
+        node.name = "Camera";
+        break;
     }
     return node;
 }
@@ -140,11 +143,6 @@ void EditorApp::start(Scene& scene) {
     scene.set_current_camera(camera_);
     viewport_.set_camera(camera_);
 
-    sun_ = scene.create_directional_light();
-    DirectionalLight& sun = scene.directional_light(sun_);
-    sun.look_at_from(Vec3{6.0F, 8.0F, 5.0F}, Vec3{});
-    sun.set_energy(3.0F);
-
     Environment& environment = scene.environment();
     environment.set_background_mode(BackgroundMode::Color);
     environment.set_background_color(Color{0.078F, 0.078F, 0.086F});
@@ -164,7 +162,10 @@ void EditorApp::start(Scene& scene) {
         project_root_.empty() ? settings_.last_project : project_root_;
     if (!root.empty()) {
         open_project(root);
-    } else {
+    }
+    // open_project bails out when the path is gone or is not a project, so
+    // fall back here rather than leaving make_context to dereference null.
+    if (assets_ == nullptr) {
         assets_ =
             std::make_unique<AssetLibrary>(std::filesystem::current_path());
         preview_ = std::make_unique<Preview>(*assets_);
@@ -583,6 +584,9 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
     case EditorAction::AddLight:
         add_node(context, PrefabNodeKind::Light);
         break;
+    case EditorAction::AddCamera:
+        add_node(context, PrefabNodeKind::Camera);
+        break;
     case EditorAction::AddLocation:
         add_node(context, PrefabNodeKind::Location);
         break;
@@ -606,12 +610,6 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
                            "the project");
             break;
         }
-        std::error_code missing;
-        if (!std::filesystem::exists(game_binary(), missing) &&
-            !build_project()) {
-            break;
-        }
-
         LaunchRequest launch;
         launch.working_directory = project_root_;
         launch.embed_handle = window_handle();
@@ -622,6 +620,16 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
         launch.arguments.push_back(assets_->root().generic_string());
         launch.arguments.emplace_back("--scene");
         launch.arguments.push_back(relative);
+
+        std::error_code missing;
+        if (!std::filesystem::exists(game_binary(), missing)) {
+            // The build can take minutes, so run it in the background and
+            // launch from poll_build once it succeeds.
+            if (build_project()) {
+                pending_launch_ = std::move(launch);
+            }
+            break;
+        }
 
         if (launcher_.launch(launch, console_) && launcher_.embedded()) {
             viewport_.set_centre(CentreView::Game);
@@ -714,6 +722,7 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         item(EditorAction::AddGroup, document != nullptr);
         item(EditorAction::AddVox, document != nullptr);
         item(EditorAction::AddLight, document != nullptr);
+        item(EditorAction::AddCamera, document != nullptr);
         item(EditorAction::AddLocation, document != nullptr);
         item(EditorAction::AddInstance, document != nullptr);
         ImGui::EndMenu();
@@ -771,21 +780,19 @@ std::filesystem::path EditorApp::game_binary() const {
 }
 
 bool EditorApp::build_project() {
-    if (project_root_.empty()) {
-        console_.error("No project is open");
-        return false;
+    return builder_.start(project_root_, project_.name, console_);
+}
+
+void EditorApp::poll_build() {
+    builder_.poll(console_);
+    if (!builder_.take_succeeded() || !pending_launch_.has_value()) {
+        return;
     }
-    console_.info("Building " + project_.name);
-    const ProjectResult result =
-        voxel::build_project(project_root_, [this](std::string_view chunk) {
-            console_.append_stream(LogLevel::Game, chunk);
-        });
-    if (!result.ok) {
-        console_.error(result.message);
-        return false;
+    const LaunchRequest launch = *std::move(pending_launch_);
+    pending_launch_.reset();
+    if (launcher_.launch(launch, console_) && launcher_.embedded()) {
+        viewport_.set_centre(CentreView::Game);
     }
-    console_.success(result.message);
-    return true;
 }
 
 void EditorApp::place_game_window() {
@@ -841,6 +848,7 @@ void EditorApp::update(Scene& scene, const FrameInfo& frame) {
     EditorContext context = make_context(scene);
 
     launcher_.poll(console_);
+    poll_build();
     poll_focus(context);
     poll_shortcuts(actions_, launcher_.running());
 

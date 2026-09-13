@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <string>
 #include <system_error>
 #include <voxel/project.hpp>
 
@@ -70,6 +72,22 @@ void test_project() {
     VOXEL_CHECK(std::filesystem::exists(root / "made" / "vox", failure));
     VOXEL_CHECK(std::filesystem::exists(root / "made" / "scenes", failure));
     VOXEL_CHECK(!load_project(root / "made").game_executable.empty());
+
+    // A new project is empty: the generated player loads the scene it is
+    // given and creates nothing of its own. Anything the user did not author
+    // -- a camera, a light, an environment, input bindings, movement -- would
+    // be content they never asked for and cannot see in the hierarchy.
+    std::ifstream source{root / "made" / "src" / "main.cpp"};
+    const std::string player{std::istreambuf_iterator<char>{source},
+                             std::istreambuf_iterator<char>{}};
+    VOXEL_CHECK(!player.empty());
+    VOXEL_CHECK(player.find("instantiate_prefab") != std::string::npos);
+    VOXEL_CHECK(player.find("create_camera") == std::string::npos);
+    VOXEL_CHECK(player.find("create_directional_light") == std::string::npos);
+    VOXEL_CHECK(player.find("Environment") == std::string::npos);
+    VOXEL_CHECK(player.find("bind_key") == std::string::npos);
+    VOXEL_CHECK(player.find("configure_input") == std::string::npos);
+    VOXEL_CHECK(player.find("look_at_from") == std::string::npos);
 
     std::filesystem::remove_all(root, failure);
 }

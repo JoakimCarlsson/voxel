@@ -64,6 +64,20 @@ namespace {
     nested.transform.origin = Vec3{0.3F, 2.0F, 0.0F};
     static_cast<void>(prefab.add_node(std::move(nested)));
 
+    PrefabNode view{};
+    view.name = "view";
+    view.parent = group;
+    view.kind = PrefabNodeKind::Camera;
+    view.camera.mode = ProjectionMode::Perspective;
+    view.camera.keep_aspect = KeepAspect::Width;
+    view.camera.fov_degrees = 52.5F;
+    view.camera.z_near = 0.25F;
+    view.camera.z_far = 900.0F;
+    view.camera.h_offset = 0.125F;
+    view.camera.current = true;
+    view.transform.origin = Vec3{0.0F, 4.0F, 6.0F};
+    static_cast<void>(prefab.add_node(std::move(view)));
+
     return prefab;
 }
 
@@ -72,7 +86,7 @@ namespace {
 void test_prefab() {
     const Prefab lamppost = build_lamppost();
     VOXEL_CHECK(!lamppost.empty());
-    VOXEL_CHECK(lamppost.nodes().size() == 6);
+    VOXEL_CHECK(lamppost.nodes().size() == 7);
     VOXEL_CHECK(lamppost.find("lamppost") == 0);
     VOXEL_CHECK(lamppost.find("head") == 2);
     VOXEL_CHECK(lamppost.find("nothing") == -1);
@@ -103,9 +117,15 @@ void test_prefab() {
     const std::vector<std::byte> bytes = write_prefab(lamppost);
     const Prefab restored = read_prefab(bytes);
     VOXEL_CHECK(restored == lamppost);
-    VOXEL_CHECK(restored.nodes().size() == 6);
+    VOXEL_CHECK(restored.nodes().size() == 7);
     VOXEL_CHECK(restored.nodes()[3].light.range == 6.5F);
     VOXEL_CHECK(restored.nodes()[5].instance == "prefab/sign.fab");
+    VOXEL_CHECK(restored.nodes()[6].kind == PrefabNodeKind::Camera);
+    VOXEL_CHECK(restored.nodes()[6].camera.fov_degrees == 52.5F);
+    VOXEL_CHECK(restored.nodes()[6].camera.z_far == 900.0F);
+    VOXEL_CHECK(restored.nodes()[6].camera.keep_aspect == KeepAspect::Width);
+    VOXEL_CHECK(restored.nodes()[6].camera.current);
+
 
     const std::vector<std::byte> again = write_prefab(restored);
     VOXEL_CHECK(again == bytes);

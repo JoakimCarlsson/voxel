@@ -1,9 +1,12 @@
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <fstream>
 #include <sstream>
+#include <thread>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <system_error>
 #include <voxel/process.hpp>
 #include <voxel/project.hpp>
@@ -17,9 +20,7 @@ namespace {
 
 constexpr const char* state_directory_name = ".voxel-editor";
 
-constexpr std::string_view player_source = R"SOURCE(#include <algorithm>
-#include <charconv>
-#include <cmath>
+constexpr std::string_view player_source = R"SOURCE(#include <charconv>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -69,118 +70,28 @@ class Game final : public voxel::App {
   public:
     explicit Game(Options options) : options_{std::move(options)} {}
 
-    void configure_input(voxel::InputMap& input_map) override {
-        input_map.bind_key("forward", voxel::Key::w);
-        input_map.bind_key("back", voxel::Key::s);
-        input_map.bind_key("left", voxel::Key::a);
-        input_map.bind_key("right", voxel::Key::d);
-        input_map.bind_key("up", voxel::Key::e);
-        input_map.bind_key("down", voxel::Key::q);
-        input_map.bind_key("sprint", voxel::Key::left_shift);
-        input_map.bind_key("quit", voxel::Key::escape);
-        input_map.bind_mouse_button("look", voxel::MouseButton::right);
-    }
-
     void start(voxel::Scene& scene) override {
-        camera_ = scene.create_camera();
-        scene.camera(camera_).set_perspective(
-            65.0F, voxel::ClipRange{0.05F, 500.0F});
-        scene.set_current_camera(camera_);
-
-        voxel::Environment& environment = scene.environment();
-        environment.set_background_mode(voxel::BackgroundMode::Sky);
-        environment.set_ambient_source(voxel::AmbientSource::Sky);
-        environment.set_exposure(0.8F);
-        environment.set_tonemapper(voxel::Tonemapper::Aces);
-
-        bool lit = false;
-        if (!options_.scene.empty()) {
-            try {
-                voxel::AssetLibrary assets{options_.project};
-                const voxel::Prefab prefab =
-                    voxel::load_prefab(options_.project / options_.scene);
-                voxel::PrefabInstanceConfig config;
-                config.name = "Scene";
-                const voxel::PrefabInstance instance =
-                    voxel::instantiate_prefab(scene, assets, prefab, config);
-                lit = !instance.directional_lights.empty() ||
-                      !instance.point_lights.empty() ||
-                      !instance.spot_lights.empty();
-            } catch (const std::exception&) {
-                lit = false;
-            }
-        }
-        if (!lit) {
-            const voxel::DirectionalLightHandle sun =
-                scene.create_directional_light();
-            voxel::DirectionalLight& light = scene.directional_light(sun);
-            light.look_at_from(voxel::Vec3{6.0F, 9.0F, 5.0F}, voxel::Vec3{});
-            light.set_energy(1.2F);
-        }
-
-        scene.resolve_transforms();
-        frame(scene);
-    }
-
-    void update(voxel::Scene& scene, const voxel::FrameInfo& info) override {
-        voxel::Input& input = voxel::Input::get();
-        if (input.is_action_just_pressed("quit")) {
-            voxel::request_quit();
-        }
-        if (input.is_action_pressed("look")) {
-            const voxel::Vec2 delta = input.mouse_delta();
-            yaw_ -= delta.x * 0.005F;
-            pitch_ = std::clamp(pitch_ + (delta.y * 0.005F), -1.5F, 1.5F);
-        }
-        distance_ = std::clamp(
-            distance_ * std::exp(-input.mouse_wheel().y * 0.12F), 0.5F, 400.0F);
-
-        voxel::Camera& camera = scene.camera(camera_);
-        const float cos_pitch = std::cos(pitch_);
-        const voxel::Vec3 offset{std::sin(yaw_) * cos_pitch, std::sin(pitch_),
-                                 std::cos(yaw_) * cos_pitch};
-        camera.look_at_from(target_ + (offset * distance_), target_);
-
-        const voxel::Vec3 move{input.get_axis("left", "right"),
-                               input.get_axis("down", "up"),
-                               input.get_axis("back", "forward")};
-        const float speed = 6.0F *
-                            (input.is_action_pressed("sprint") ? 3.0F : 1.0F) *
-                            info.delta_seconds;
-        target_ = target_ + (camera.right() * (move.x * speed)) +
-                  (voxel::world_up * (move.y * speed)) +
-                  (camera.forward() * (move.z * speed));
-    }
-
-  private:
-    void frame(const voxel::Scene& scene) {
-        bool any = false;
-        voxel::Aabb bounds{};
-        for (const voxel::VoxelGridHandle handle : scene.voxel_grids()) {
-            const voxel::VoxelGrid& grid = scene.voxel_grid(handle);
-            const voxel::GridDims dims = grid.dims();
-            const float size = voxel::VoxelGrid::voxel_size_meters;
-            const voxel::Vec3 extent{static_cast<float>(dims.x) * size,
-                                     static_cast<float>(dims.y) * size,
-                                     static_cast<float>(dims.z) * size};
-            const voxel::Aabb box{grid.origin(), grid.origin() + extent};
-            bounds = any ? voxel::merge(bounds, box) : box;
-            any = true;
-        }
-        if (!any) {
+        if (options_.scene.empty()) {
             return;
         }
-        target_ = voxel::center(bounds);
-        distance_ =
-            std::max(voxel::length(bounds.max - bounds.min) * 0.8F, 2.0F);
+        try {
+            voxel::AssetLibrary assets{options_.project};
+            const voxel::Prefab prefab =
+                voxel::load_prefab(options_.project / options_.scene);
+            voxel::PrefabInstanceConfig config;
+            config.name = "Scene";
+            config.activate_camera = true;
+            static_cast<void>(
+                voxel::instantiate_prefab(scene, assets, prefab, config));
+        } catch (const std::exception&) {
+        }
+        scene.resolve_transforms();
     }
 
+    void update(voxel::Scene&, const voxel::FrameInfo&) override {}
+
+  private:
     Options options_;
-    voxel::CameraHandle camera_{};
-    voxel::Vec3 target_{};
-    float distance_{8.0F};
-    float yaw_{0.6F};
-    float pitch_{0.4F};
 };
 
 } // namespace
@@ -257,6 +168,10 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
         const std::string chunk = process.take_output();
         if (!chunk.empty() && output) {
             output(chunk);
+        } else {
+            // Nothing to drain, so yield instead of spinning a core flat out
+            // for however long the compiler takes.
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
         }
     }
     const std::string tail = process.take_output();
@@ -407,38 +322,45 @@ ProjectResult create_project(const std::filesystem::path& root) {
     return {true, name};
 }
 
+std::vector<ProjectBuildStep>
+project_build_steps(const std::filesystem::path& root) {
+    const std::filesystem::path build = root / "build";
+
+    ProjectBuildStep configure;
+    configure.process.executable = "cmake";
+    configure.process.arguments = {"-S",
+                                   root.generic_string(),
+                                   "-B",
+                                   build.generic_string(),
+                                   "-G",
+                                   "Ninja",
+                                   "-DCMAKE_BUILD_TYPE=Release"};
+    configure.process.working_directory = root;
+    configure.description = "Configuring";
+    configure.failure_message = "Configuring the project failed";
+
+    ProjectBuildStep compile;
+    compile.process.executable = "cmake";
+    compile.process.arguments = {"--build", build.generic_string()};
+    compile.process.working_directory = root;
+    compile.description = "Compiling";
+    compile.failure_message = "Building the project failed";
+
+    return {std::move(configure), std::move(compile)};
+}
+
 ProjectResult build_project(const std::filesystem::path& root,
                             const ProjectOutput& output) {
     std::error_code failure;
     if (!std::filesystem::exists(root / "CMakeLists.txt", failure)) {
         return {false, "This project has no CMakeLists.txt to build"};
     }
-    const std::filesystem::path build = root / "build";
-
-    ProcessConfig configure;
-    configure.executable = "cmake";
-    configure.arguments = {"-S",
-                           root.generic_string(),
-                           "-B",
-                           build.generic_string(),
-                           "-G",
-                           "Ninja",
-                           "-DCMAKE_BUILD_TYPE=Release"};
-    configure.working_directory = root;
-    ProjectResult configured =
-        run_step(configure, output, "Configuring the project failed");
-    if (!configured.ok) {
-        return configured;
-    }
-
-    ProcessConfig compile;
-    compile.executable = "cmake";
-    compile.arguments = {"--build", build.generic_string()};
-    compile.working_directory = root;
-    ProjectResult compiled =
-        run_step(compile, output, "Building the project failed");
-    if (!compiled.ok) {
-        return compiled;
+    for (const ProjectBuildStep& step : project_build_steps(root)) {
+        const ProjectResult result =
+            run_step(step.process, output, step.failure_message);
+        if (!result.ok) {
+            return result;
+        }
     }
     return {true, "Project built"};
 }

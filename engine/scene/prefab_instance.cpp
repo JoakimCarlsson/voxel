@@ -11,6 +11,7 @@ struct InstanceContext {
     Scene& scene;
     AssetLibrary& assets;
     PrefabInstance& instance;
+    bool activate_camera{false};
 };
 
 [[nodiscard]] const VoxObject& resolve_object(AssetLibrary& assets,
@@ -54,6 +55,24 @@ void add_vox(const InstanceContext& context, const PrefabNode& node,
     const VoxelGridHandle handle = context.scene.voxel_body_grid(body);
     paint(context.scene.voxel_grid(handle), model, object);
     context.instance.bodies.push_back(body);
+}
+
+void add_camera(const InstanceContext& context, const PrefabNode& node,
+                EntityHandle entity) {
+    const PrefabCamera& source = node.camera;
+    const CameraHandle handle = context.scene.create_camera(entity);
+    Camera& camera = context.scene.camera(handle);
+    camera.set_projection_mode(source.mode);
+    camera.set_keep_aspect(source.keep_aspect);
+    camera.set_fov_degrees(source.fov_degrees);
+    camera.set_size(source.size);
+    camera.set_clip_range(ClipRange{source.z_near, source.z_far});
+    camera.set_h_offset(source.h_offset);
+    camera.set_v_offset(source.v_offset);
+    context.instance.cameras.push_back(handle);
+    if (context.activate_camera && source.current) {
+        context.scene.set_current_camera(handle);
+    }
 }
 
 void add_light(const InstanceContext& context, const PrefabNode& node,
@@ -124,6 +143,9 @@ void build(const InstanceContext& context, const Prefab& prefab,
             context.instance.locations.push_back(PrefabLocation{
                 node.name, context.scene.entity_global_transform(entity)});
             break;
+        case PrefabNodeKind::Camera:
+            add_camera(context, node, entity);
+            break;
         case PrefabNodeKind::Instance:
             if (!node.instance.empty()) {
                 build(context, context.assets.prefab(node.instance), entity,
@@ -143,8 +165,13 @@ PrefabInstance instantiate_prefab(Scene& scene, AssetLibrary& assets,
     instance.root =
         scene.create_entity({config.name, config.transform, config.parent});
     instance.entities.push_back(instance.root);
-    const InstanceContext context{scene, assets, instance};
+    const InstanceContext context{scene, assets, instance,
+                                  config.activate_camera};
     build(context, prefab, instance.root, 0);
+    if (config.activate_camera && !instance.cameras.empty() &&
+        !scene.has_camera(scene.current_camera())) {
+        scene.set_current_camera(instance.cameras.front());
+    }
     return instance;
 }
 
@@ -161,6 +188,11 @@ void destroy_prefab_instance(Scene& scene, const PrefabInstance& instance) {
     for (const VoxelGridHandle grid : instance.grids) {
         if (scene.has_voxel_grid(grid)) {
             scene.destroy_voxel_grid(grid);
+        }
+    }
+    for (const CameraHandle camera : instance.cameras) {
+        if (scene.has_camera(camera)) {
+            scene.destroy_camera(camera);
         }
     }
     for (const DirectionalLightHandle light : instance.directional_lights) {

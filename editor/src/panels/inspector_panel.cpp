@@ -32,6 +32,8 @@ void draw_identity(EditorContext& context, std::int32_t node) {
             return "Light";
         case PrefabNodeKind::Location:
             return "Location";
+        case PrefabNodeKind::Camera:
+            return "Camera";
         case PrefabNodeKind::Instance:
             break;
         }
