@@ -511,17 +511,19 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
                                       failure)
                 .generic_string();
 
+        if (project_.game_executable.empty()) {
+            console_.error("This project has no game_executable in "
+                           "project.voxel; set it to the program that runs "
+                           "the project");
+            break;
+        }
+
         LaunchRequest launch;
         launch.working_directory = project_root_;
         launch.embed_handle = window_handle();
-        if (project_.game_executable.empty()) {
-            launch.executable = executable_path();
-            launch.arguments.emplace_back("--play");
-        } else {
-            launch.executable = std::filesystem::absolute(
-                project_root_ / project_.game_executable);
-            launch.arguments = split_arguments(project_.game_arguments);
-        }
+        launch.executable =
+            std::filesystem::absolute(project_root_ / project_.game_executable);
+        launch.arguments = split_arguments(project_.game_arguments);
         launch.arguments.emplace_back("--project");
         launch.arguments.push_back(assets_->root().generic_string());
         launch.arguments.emplace_back("--scene");

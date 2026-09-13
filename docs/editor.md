@@ -63,8 +63,9 @@ alone until they become current.
 
 ## Running the game
 
-The editor does not run the game inside itself. It launches it as a separate
-process pointed at what is being edited, with its output piped back into the
+The editor does not run the game inside itself, and contains no game code. It
+launches the program the project names in `project.voxel` as a separate
+process, passing `--project` and `--scene`, with its output piped back into the
 console panel. Editing continues while it runs, and a crash in the game leaves
 the editor and its unsaved work intact. Output capture is there from the
 start because on Windows a spawned windowed process writes its standard output

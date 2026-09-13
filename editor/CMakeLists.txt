@@ -43,7 +43,6 @@ add_library(voxel_editor_lib STATIC
     src/panels/inspector_panel.cpp
     src/panels/property_table.cpp
     src/panels/search.cpp
-    src/player/player_app.cpp
     src/preview/editor_camera.cpp
     src/preview/node_index.cpp
     src/preview/preview.cpp

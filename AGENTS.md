@@ -178,9 +178,11 @@ Nothing simulates while authoring: give a voxel node a dynamic body and it stays
 exactly where it is placed, because `App::simulates_physics` is false for the
 editor and the fixed-step block is skipped entirely.
 
-Play launches the editor's own binary with `--play` as a separate process,
-pointed at the project and the saved scene, with its output drained into the
-console panel. On Windows that process's window is parked over the Game panel,
+Play launches the program named by the project's `game_executable` as a
+separate process, passing `--project <asset root>` and `--scene <path>`, with
+its output drained into the console panel. A project without a
+`game_executable` cannot be played, and Play says so: the editor contains no
+game code and never runs a scene itself. On Windows that process's window is parked over the Game panel,
 so it appears inside the editor while remaining its own process: it keeps its
 own swapchain, a crash there leaves the editor and its unsaved work intact, and
 switching back to the Scene panel hides it without stopping it. Switching

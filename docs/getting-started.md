@@ -244,8 +244,7 @@ int main() {
 The grid is 8 by 4 by 8 voxels, so at 0.1 m per voxel it spans 0.8 m on the
 horizontal axes. Material 0 is empty, so only the material 1 floor is solid.
 
-`editor/src/player/player_app.cpp` is a larger version of the same shape,
-adding marker
+The editor is a larger version of the same shape, adding marker
 voxels, a point light, a spot light and environment settings.
 
 ## Where to go next
