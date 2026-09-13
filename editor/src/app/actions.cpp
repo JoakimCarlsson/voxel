@@ -32,7 +32,7 @@ constexpr std::array<ActionBinding, 28> bindings{{
     {EditorAction::AddLocation, "Add Location", nullptr},
     {EditorAction::AddInstance, "Add Prefab Instance", nullptr},
     {EditorAction::PlayGame, "Play", "F5"},
-    {EditorAction::StopGame, "Stop", "Shift+F5"},
+    {EditorAction::StopGame, "Stop", "F5 or Esc"},
     {EditorAction::ResetLayout, "Reset Layout", nullptr},
     {EditorAction::ClearConsole, "Clear Console", nullptr},
     {EditorAction::Quit, "Quit", "Alt+F4"},

@@ -13,7 +13,7 @@ struct Shortcut {
     bool needs_viewport{false};
 };
 
-[[nodiscard]] std::array<Shortcut, 18> shortcuts() noexcept {
+[[nodiscard]] std::array<Shortcut, 17> shortcuts() noexcept {
     return {{
         {EditorAction::NewDocument, ImGuiMod_Ctrl | ImGuiKey_N, false},
         {EditorAction::OpenDocument, ImGuiMod_Ctrl | ImGuiKey_O, false},
@@ -34,13 +34,12 @@ struct Shortcut {
         {EditorAction::ToolRotate, ImGuiKey_E, true},
         {EditorAction::ToolRotate, ImGuiKey_R, true},
         {EditorAction::ToggleLocalSpace, ImGuiKey_T, true},
-        {EditorAction::PlayGame, ImGuiKey_F5, false},
     }};
 }
 
 } // namespace
 
-void poll_shortcuts(ActionQueue& actions) {
+void poll_shortcuts(ActionQueue& actions, bool game_running) {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) {
         return;
@@ -55,6 +54,15 @@ void poll_shortcuts(ActionQueue& actions) {
         }
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_F5)) {
+        actions.request(EditorAction::StopGame);
+        return;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiKey_F5)) {
+        actions.request(game_running ? EditorAction::StopGame
+                                     : EditorAction::PlayGame);
+        return;
+    }
+    if (game_running && ImGui::IsKeyChordPressed(ImGuiKey_Escape)) {
         actions.request(EditorAction::StopGame);
     }
 }

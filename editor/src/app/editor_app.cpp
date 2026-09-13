@@ -764,7 +764,7 @@ void EditorApp::update(Scene& scene, const FrameInfo& frame) {
 
     launcher_.poll(console_);
     poll_focus(context);
-    poll_shortcuts(actions_);
+    poll_shortcuts(actions_, launcher_.running());
 
     draw_menu_bar(context);
     const ImGuiID dock_space = begin_dock_space();

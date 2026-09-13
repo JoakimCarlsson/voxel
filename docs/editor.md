@@ -181,7 +181,7 @@ rather than a fixed one, and **View, Reset Layout** restores it.
 | `Q` / `W` / `E` | Select, move, rotate tool |
 | `X` | Toggle local and world space |
 | `F` | Frame the selection |
-| `F5` / `Shift+F5` | Play, stop the game |
+| `F5` / `Esc` | Play the game, and stop it while it runs |
 
 Viewport navigation:
 

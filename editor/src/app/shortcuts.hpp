@@ -6,6 +6,6 @@ namespace voxel::editor {
 
 class ActionQueue;
 
-void poll_shortcuts(ActionQueue& actions);
+void poll_shortcuts(ActionQueue& actions, bool game_running);
 
 } // namespace voxel::editor
