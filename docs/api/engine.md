@@ -37,9 +37,13 @@ The interface a game implements. `run` calls into it; it never calls back into
 | Member | Meaning |
 | --- | --- |
 | `virtual void configure_input(InputMap& input_map)` | Called once before `start`. Add named bindings here. The default implementation does nothing. |
+| `virtual void configure_ui()` | Called once after the Dear ImGui context and its backends exist and before the first frame. The app owns how the interface looks and behaves from here: configuration flags, the settings file path, fonts, style and palette. Guard the body with `VOXEL_IMGUI`; the default implementation does nothing, which leaves the engine's keyboard-navigation-only dark defaults with no settings file. |
 | `virtual void start(Scene& scene) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
 | `virtual void fixed_update(Scene& scene, const FixedFrameInfo& frame)` | Called once per fixed physics step, before `update`. The default implementation does nothing. |
 | `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. Input is available through `Input::get()`. |
+| `virtual void file_dropped(const FileDrop& drop)` | Called once per file dropped onto the window from the desktop, while events are being drained. See [`FileDrop`](desktop.md). The default implementation does nothing. |
+| `virtual bool has_engine_hud() const` | Whether the engine draws its own heads-up display. Returns true by default. A tool that owns the whole surface returns false. |
+| `virtual bool has_engine_debug_panel() const` | Whether the engine draws its own debug panel, the one F3 toggles. Returns true by default, and returning false also removes the app's own `debug_ui` tab with it. |
 | `virtual bool has_debug_ui() const` | Whether the app draws a tab in the engine debug panel. Returns false by default, which keeps the tab out of the panel. |
 | `virtual void debug_ui(Scene& scene)` | Called inside a tab the engine opens in its debug panel, so the app draws Dear ImGui widgets without owning a window. Only called when `has_debug_ui` returns true. Guard the body with `VOXEL_IMGUI`; the default implementation does nothing. |
 | `virtual ~App()` | Defaulted. |
@@ -47,6 +51,12 @@ The interface a game implements. `run` calls into it; it never calls back into
 `App` is not copyable. Neither method is called while the window is minimized
 or its surface is zero-sized, so `update` never runs for a frame that is not
 drawn.
+
+There is exactly one Dear ImGui context and one window, and the engine creates
+both, because initializing the Vulkan backend needs the instance, device,
+queue and attachment formats and the SDL3 backend needs the window. An app
+must not create a context of its own; it configures the engine's through
+`configure_ui`.
 
 A scene with no current camera renders the background only. Lights, grids and
 environment settings applied in `update` take effect the same frame.
@@ -93,5 +103,5 @@ int main() {
 ```
 
 See also: [Window](window.md), [Scene](scene/scene.md),
-[Camera](scene/camera.md), [Input](input.md),
-[Getting started](../getting-started.md).
+[Camera](scene/camera.md), [Input](input.md), [Desktop](desktop.md),
+[Process](process.md), [Getting started](../getting-started.md).

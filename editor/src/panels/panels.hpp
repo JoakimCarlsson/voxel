@@ -1,0 +1,12 @@
+#pragma once
+
+namespace voxel::editor {
+
+struct EditorContext;
+
+void draw_hierarchy_panel(EditorContext& context);
+void draw_inspector_panel(EditorContext& context);
+void draw_assets_panel(EditorContext& context);
+void draw_console_panel(EditorContext& context);
+
+} // namespace voxel::editor

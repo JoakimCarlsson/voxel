@@ -11,6 +11,12 @@ environment (sky, ambient, exposure, tonemapping) that the game fills in
 through `voxel::App`. Geometry can be authored in MagicaVoxel and composed
 into reusable prefabs of models, lights and nested prefabs.
 
+The repository is the tool: `engine/` is the library, `editor/` is the program
+built on it, and `game/` is a demo that exercises the engine. The editor opens
+a project — a directory of vox models and prefabs kept wherever its author
+keeps it — shows it live in the real engine, and writes the same files the
+game loads. See [docs/editor.md](docs/editor.md).
+
 The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVoxel.
 
 ## Requirements
@@ -29,14 +35,17 @@ The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVox
 
 ```sh
 make run    # Build and start the game
+make editor # Build and start the editor
 make build  # Build the game without running it
 make build TARGET=engine # Build only the standalone engine
+make build TARGET=editor # Build only the standalone editor
 make profile # Build and run with Tracy instrumentation
 make fmt    # Format first-party C++
 make lint   # Check formatting and run clang-tidy
 ```
 
-`make build` accepts `TARGET=game` (the default) or `TARGET=engine`.
+`make build` accepts `TARGET=game` (the default), `TARGET=engine` or
+`TARGET=editor`.
 
 The window hosts a Dear ImGui context that draws one debug panel, toggled with
 F3, holding the frame statistics, the physics controls, and whatever tab the
@@ -69,6 +78,13 @@ cmake -S engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/engine --target voxel_engine
 ```
 
+The editor is standalone in the same way, and pulls in the engine itself:
+
+```sh
+cmake -S editor -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/editor --target voxel_editor
+```
+
 ## Documentation
 
 Guides:
@@ -76,6 +92,7 @@ Guides:
 | Page | Contents |
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Requirements, build options, a minimal game |
+| [Editor](docs/editor.md) | What the editor is, its layers, and how a subsystem plugs into it |
 | [Architecture](docs/architecture.md) | Engine layers, dependency direction, lifetime and error rules |
 | [Rendering](docs/rendering.md) | The six render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
@@ -86,6 +103,8 @@ API reference:
 | Page | Types |
 | --- | --- |
 | [Engine](docs/api/engine.md) | `run`, `App`, `FrameInfo` |
+| [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit` |
+| [Process](docs/api/process.md) | `Process`, `ProcessConfig` |
 | [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Asset library](docs/api/asset-library.md) | `AssetLibrary` |

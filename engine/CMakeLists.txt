@@ -85,7 +85,7 @@ if(VOXEL_ENABLE_IMGUI)
     FetchContent_Declare(
         ImGui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG v1.92.9b
+        GIT_TAG v1.92.9b-docking
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(ImGui)
@@ -146,6 +146,7 @@ add_library(voxel_engine STATIC
     physics/contact_recycle.cpp
     physics/contact_solver.cpp
     physics/island.cpp
+    platform/sdl/desktop_sdl.cpp
     platform/sdl/input_sdl.cpp
     physics/mass_properties.cpp
     physics/physics_debug.cpp
@@ -154,6 +155,7 @@ add_library(voxel_engine STATIC
     physics/shape_cast.cpp
     physics/rigid_body.cpp
     physics/static_body.cpp
+    platform/sdl/process_sdl.cpp
     platform/sdl/window_sdl.cpp
     renderer/debug_renderer_vulkan.cpp
     renderer/depth_correction.cpp

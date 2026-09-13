@@ -1,0 +1,216 @@
+# Editor
+
+The editor is a live view of a scene, running the real engine, that can be
+edited while it runs. Whatever changes, the result is visible immediately.
+Every engine subsystem gets its authoring surface on top of that one view: a
+panel for its values and gizmos in the viewport for its spatial properties.
+
+`engine/` is the library and `editor/` is the program built on it. The
+dependency direction is `editor -> public engine API`, never the reverse. The
+editor does not link `game/` and knows nothing about it.
+
+## Running it
+
+```sh
+make editor                 # Build and start the editor
+make build TARGET=editor    # Build the editor without running it
+./build/editor/voxel_editor path/to/project
+```
+
+The editor and a game are connected by files, not code. The editor writes
+prefab files; the game reads them through the same engine loaders the editor
+used to display them. There is no export step and no editor-specific runtime,
+which is what makes the editor's view trustworthy.
+
+## Projects
+
+A game is not part of this repository. A game is a **project**: a directory of
+assets, prefabs and levels that the editor opens, kept wherever its author
+keeps it.
+
+| Path | Contents | Committed |
+| --- | --- | --- |
+| `<project>/project.voxel` | Project settings: name, asset root, the game executable to launch and its arguments. | Yes |
+| `<project>/.voxel-editor/` | Per-project editor state: which scenes were open, which was current. Carries its own `.gitignore`. | No |
+| The per-user configuration directory | The editor's own settings and its dock layout. | Not in the project at all |
+
+Nothing the editor owns for its own sake is written into a project's source
+tree, because that is what turns a second person on the project into a merge
+conflict on every commit. The per-user directory comes from
+[`voxel::preference_directory`](api/desktop.md).
+
+Assets reload when they change on disk. The editor records each `.vox` and
+`.prefab` file's modification time and rescans when the window regains focus,
+which is what catches the case that matters: leaving the editor, editing a
+model elsewhere, and coming back.
+
+## Documents
+
+The editor's document is engine data on disk: a
+[`Prefab`](api/voxel/prefab.md), a flat node list with names, transforms,
+parent indices and typed payloads. The live `Scene` it displays is produced
+from that document by `instantiate_prefab` and is disposable.
+
+Edits flow one way: change the document, and the view follows. The view is
+never the source of truth.
+
+Several documents are open at once, as tabs across the top of the viewport.
+Undo history is per document and carries its own saved version, so the unsaved
+marker is per document and undo applies to whatever is current. One deliberate
+difference from Godot: live documents own voxel grids and their GPU residency,
+so only the current document has a preview scene; the others are their data
+alone until they become current.
+
+## Running the game
+
+The editor does not run the game inside itself. It launches it as a separate
+process pointed at what is being edited, with its output piped back into the
+console panel. Editing continues while it runs, and a crash in the game leaves
+the editor and its unsaved work intact. Output capture is there from the
+start because on Windows a spawned windowed process writes its standard output
+nowhere visible, so without it a game that fails to start shows a window that
+vanishes and explains nothing. See [`voxel::Process`](api/process.md).
+
+## Layers
+
+Dependencies point down. Nothing below knows about anything above it.
+
+```text
+panels          interface only; read state, issue commands, never mutate
+   |
+viewport        camera, ray picking, tool dispatch, gizmos
+   |
+preview         document -> live Scene, node/entity index
+   |
+commands        mutations on the document, with undo
+   |
+document        the edited data, its path and dirty state
+```
+
+The bottom two layers hold most of the logic that can be wrong and neither
+needs a window, so they are tested headlessly in `editor/tests/`, the same way
+`voxel`, `physics` and `core` are.
+
+```text
+editor/
+  src/
+    main.cpp
+    app/            editor app, panel registry, actions, shortcuts, settings, theme
+    document/       document, command, history, selection, prefab editing
+    preview/        document to Scene, node/entity index, editor camera
+    viewport/       viewport, ray picking, tool dispatch, transform gizmo
+    panels/         hierarchy, inspector, assets, console, property rows, search
+    subsystems/     one folder per engine subsystem being authored
+      light/
+      voxel/
+    run/            launching the game
+  tests/
+```
+
+The four middle folders are horizontal and bounded: a document layer that is
+per-feature is not a document layer. Everything unbounded lives under
+`subsystems/`.
+
+## Adding a subsystem
+
+Adding support for a new engine subsystem means adding one folder under
+`subsystems/` and registering it in `register_builtin_subsystems`. It never
+means editing `viewport/` or `document/`. When it does, the interfaces those
+expose are wrong.
+
+Two interfaces carry that, both in `app/subsystem.hpp`:
+
+| Interface | Responsibility |
+| --- | --- |
+| `InspectorContribution` | Given a selected node it claims, draw its properties and emit commands. |
+| `GizmoContribution` | Given a node it claims, draw handles in the viewport. |
+
+```cpp
+class ParticleInspector final : public InspectorContribution {
+  public:
+    std::string_view title() const noexcept override { return "Particles"; }
+
+    bool can_handle(const PrefabNode& node) const noexcept override {
+        return node.kind == PrefabNodeKind::Particles;
+    }
+
+    void inspect(EditorContext& context, std::int32_t node) override {
+        NodeEdit edit{context, node};
+        if (!begin_property_table("particles")) {
+            return;
+        }
+        static_cast<void>(property_float("Rate", edit.value().particles.rate,
+                                         0.1F, 0.0F, 10000.0F));
+        edit.track("Emission rate");
+        end_property_table();
+    }
+};
+```
+
+`NodeEdit::track` is the handle protocol Godot's gizmos use, applied to every
+widget: read the value, a drag sets it live on the document so the preview
+follows, and release commits one undo entry covering the whole drag. The
+transform gizmo in `viewport/` does the same thing with the pointer instead of
+a slider.
+
+## Authoring is data; triggering stays in C++
+
+There is no scripting layer, so game logic stays compiled C++. The boundary is
+narrower than it first appears:
+
+- **Data**, authored in the editor: poses, timings, curves, offsets, colours,
+  ranges, emitter shapes, layouts, attachment points. Everything iterated on.
+- **Code**, compiled: the line that says *play this*, *spawn that*, *equip
+  this*. It does not change when the data is tuned.
+
+## Interface
+
+The arrangement is the one editors worth imitating converge on: the hierarchy
+and the inspector facing each other across the viewport, assets below the
+hierarchy, output along the bottom, open documents as tabs above the viewport.
+Dear ImGui persists whatever the user rearranges, so this is a starting layout
+rather than a fixed one, and **View, Reset Layout** restores it.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+W` | New, open, save, save as, close scene |
+| `Ctrl+Shift+O` | Open project |
+| `Ctrl+Z` / `Ctrl+Y` | Undo, redo |
+| `Ctrl+D` / `Del` | Duplicate, delete the selected node |
+| `Q` / `W` / `E` | Select, move, rotate tool |
+| `X` | Toggle local and world space |
+| `F` | Frame the selection |
+| `F5` / `Shift+F5` | Play, stop the game |
+
+Navigation in the viewport: right-drag orbits and `WASDQE` flies while it is
+held, middle-drag or `Shift`+right-drag pans, `Alt`+left-drag orbits, and the
+wheel zooms. Left-click picks, `Ctrl`+left-click adds to the selection.
+
+The editor uses Dear ImGui rather than an engine-native widget toolkit.
+Building one would mean docking, trees, property grids, multi-column tables,
+drag and drop, scroll containers and modal dialogs first, blocking the editor
+behind a UI system whose requirements are not yet known. This decides nothing
+about game UI: the engine can grow a runtime UI for players independently.
+
+The editor owns the whole surface, so it turns the engine's own heads-up
+display and debug panel off through `has_engine_hud` and
+`has_engine_debug_panel`, and configures the engine's single Dear ImGui context
+in `configure_ui` — docking, a settings path for the layout, a system interface
+font and its own palette. Sizes are multiplied by the display scale, which is
+read from the system once at startup and can be overridden in the editor's own
+settings.
+
+## Known gaps
+
+**A viewport that lives in a panel.** The engine composites the scene to the
+swapchain at window size. A viewport inside a panel needs the engine to render
+a scene into an offscreen target of arbitrary size and hand back something the
+interface can draw; the offscreen pass exists but its size is tied to the
+window. Until that is exposed the interface is built over a full-screen render
+with a pass-through central dock node, and the difference is confined to
+`ViewportView`, which already separates where the image is from where input is
+accepted. Render to texture is worth exposing on its own merits — games want
+it for mirrors, cameras, portals and minimaps.
+
+See also: [Architecture](architecture.md), [Prefab](api/voxel/prefab.md),
+[Desktop](api/desktop.md), [Process](api/process.md).

@@ -4,7 +4,19 @@ namespace voxel {
 
 void App::configure_input(InputMap&) {}
 
+void App::configure_ui() {}
+
 void App::fixed_update(Scene&, const FixedFrameInfo&) {}
+
+void App::file_dropped(const FileDrop&) {}
+
+bool App::has_engine_hud() const {
+    return true;
+}
+
+bool App::has_engine_debug_panel() const {
+    return true;
+}
 
 bool App::has_debug_ui() const {
     return false;

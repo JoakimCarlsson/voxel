@@ -39,8 +39,8 @@ class WorldVolumeVulkan final {
     [[nodiscard]] vk::ImageView ids_view() const noexcept {
         return ids_.view;
     }
-    [[nodiscard]] vk::ImageView occupancy_view(std::uint32_t level) const
-        noexcept {
+    [[nodiscard]] vk::ImageView
+    occupancy_view(std::uint32_t level) const noexcept {
         return occupancy_[level].view;
     }
     [[nodiscard]] bool ready() const noexcept {

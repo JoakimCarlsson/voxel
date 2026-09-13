@@ -1,6 +1,7 @@
 #include "core/frame_stats.hpp"
 #include "core/profiling.hpp"
 #include "drivers/vulkan/renderer_vulkan.hpp"
+#include "platform/sdl/desktop_sdl.hpp"
 #include "platform/sdl/input_sdl.hpp"
 #include "platform/sdl/window_sdl.hpp"
 #include "renderer/voxel_renderer_vulkan.hpp"
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <stdexcept>
 #include <voxel/engine.hpp>
 
@@ -93,6 +95,8 @@ int run(App& app, const WindowConfig& window_config) {
         RendererVulkan renderer{window.native_handle()};
         VoxelRendererVulkan voxel_renderer{renderer.interop()};
         UiImgui ui{window.native_handle(), renderer.interop()};
+        bind_desktop_window(window.native_handle());
+        app.configure_ui();
 
         InputMap input_map;
         app.configure_input(input_map);
@@ -128,6 +132,12 @@ int run(App& app, const WindowConfig& window_config) {
             if (is_debug_toggle_event(event)) {
                 ui.toggle_debug();
             }
+            if (event.type == SDL_EVENT_DROP_FILE &&
+                event.drop.data != nullptr) {
+                app.file_dropped(
+                    FileDrop{std::filesystem::path{event.drop.data},
+                             Vec2{event.drop.x, event.drop.y}});
+            }
         };
 
         while (running) {
@@ -141,6 +151,7 @@ int run(App& app, const WindowConfig& window_config) {
                     handle_event(event);
                 }
             }
+            pump_file_dialogs();
             const Clock::time_point events_end = Clock::now();
 
             if (!running) {
@@ -225,6 +236,12 @@ int run(App& app, const WindowConfig& window_config) {
             }
             const Clock::time_point physics_end = Clock::now();
 
+            {
+                VOXEL_PROFILE_ZONE("ui begin");
+                ui.begin_frame();
+            }
+            const Clock::time_point ui_begin_end = Clock::now();
+
             info.physics_alpha = physics_alpha;
             {
                 VOXEL_PROFILE_ZONE("update");
@@ -234,9 +251,12 @@ int run(App& app, const WindowConfig& window_config) {
 
             {
                 VOXEL_PROFILE_ZONE("ui");
-                ui.begin_frame();
-                ui.draw_hud(stats);
-                ui.draw_debug(stats, scene, app);
+                if (app.has_engine_hud()) {
+                    ui.draw_hud(stats);
+                }
+                if (app.has_engine_debug_panel()) {
+                    ui.draw_debug(stats, scene, app);
+                }
                 ui.end_frame();
             }
             const Clock::time_point ui_end = Clock::now();
@@ -299,8 +319,9 @@ int run(App& app, const WindowConfig& window_config) {
             sample.frame_ms = milliseconds_between(frame_begin, frame_end);
             sample.events_ms = milliseconds_between(frame_begin, events_end);
             sample.physics_ms = milliseconds_between(events_end, physics_end);
-            sample.update_ms = milliseconds_between(physics_end, update_end);
-            sample.ui_ms = milliseconds_between(update_end, ui_end);
+            sample.update_ms = milliseconds_between(ui_begin_end, update_end);
+            sample.ui_ms = milliseconds_between(physics_end, ui_begin_end) +
+                           milliseconds_between(update_end, ui_end);
             sample.build_ms = milliseconds_between(ui_end, build_end);
             sample.wait_ms = draw_timings.wait_ms;
             sample.record_ms = draw_timings.record_ms;
@@ -314,6 +335,7 @@ int run(App& app, const WindowConfig& window_config) {
             VOXEL_PROFILE_FRAME_MARK;
         }
 
+        release_desktop_resources();
         return 0;
     } catch (const std::exception& error) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", error.what());

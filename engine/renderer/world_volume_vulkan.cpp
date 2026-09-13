@@ -155,8 +155,7 @@ void WorldVolumeVulkan::clear(vk::CommandBuffer command_buffer,
             vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits::eTransfer,
             vk::AccessFlagBits::eTransferWrite,
             vk::PipelineStageFlagBits::eComputeShader,
-            vk::AccessFlagBits::eShaderRead |
-                vk::AccessFlagBits::eShaderWrite);
+            vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite);
     level.initialized = true;
 }
 

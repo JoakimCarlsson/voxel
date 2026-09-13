@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <voxel/desktop.hpp>
 #include <voxel/input.hpp>
 #include <voxel/scene.hpp>
 
@@ -30,10 +31,15 @@ class App {
     App& operator=(const App&) = delete;
 
     virtual void configure_input(InputMap& input_map);
+    virtual void configure_ui();
     virtual void start(Scene& scene) = 0;
     virtual void fixed_update(Scene& scene, const FixedFrameInfo& frame);
     virtual void update(Scene& scene, const FrameInfo& frame) = 0;
 
+    virtual void file_dropped(const FileDrop& drop);
+
+    [[nodiscard]] virtual bool has_engine_hud() const;
+    [[nodiscard]] virtual bool has_engine_debug_panel() const;
     [[nodiscard]] virtual bool has_debug_ui() const;
     virtual void debug_ui(Scene& scene);
 };

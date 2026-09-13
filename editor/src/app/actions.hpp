@@ -1,0 +1,65 @@
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace voxel::editor {
+
+enum class EditorAction : std::uint8_t {
+    None,
+    NewDocument,
+    OpenDocument,
+    SaveDocument,
+    SaveDocumentAs,
+    CloseDocument,
+    OpenProject,
+    Undo,
+    Redo,
+    DeleteSelection,
+    DuplicateSelection,
+    FocusSelection,
+    ToolSelect,
+    ToolMove,
+    ToolRotate,
+    ToggleLocalSpace,
+    AddGroup,
+    AddVox,
+    AddLight,
+    AddLocation,
+    AddInstance,
+    PlayGame,
+    StopGame,
+    ResetLayout,
+    ClearConsole,
+    Quit,
+};
+
+struct ActionBinding {
+    EditorAction action{EditorAction::None};
+    const char* label{};
+    const char* shortcut{};
+};
+
+[[nodiscard]] std::span<const ActionBinding> action_bindings() noexcept;
+[[nodiscard]] const ActionBinding* find_binding(EditorAction action) noexcept;
+[[nodiscard]] const char* action_label(EditorAction action) noexcept;
+[[nodiscard]] const char* action_shortcut(EditorAction action) noexcept;
+
+struct ActionRequest {
+    EditorAction action{EditorAction::None};
+    std::string payload;
+};
+
+class ActionQueue final {
+  public:
+    void request(EditorAction action, std::string payload = {});
+    [[nodiscard]] std::vector<ActionRequest> take();
+    [[nodiscard]] bool empty() const noexcept;
+
+  private:
+    std::vector<ActionRequest> pending_;
+};
+
+} // namespace voxel::editor
