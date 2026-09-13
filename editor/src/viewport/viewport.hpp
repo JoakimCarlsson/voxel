@@ -39,6 +39,7 @@ class Viewport final {
     void toggle_space() noexcept;
 
     void focus_selection(EditorContext& context);
+    void focus_origin();
     void draw(EditorContext& context, Scene& scene, const FrameInfo& frame,
               const DockArea& area);
 

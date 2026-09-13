@@ -489,6 +489,9 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
     case EditorAction::FocusSelection:
         viewport_.focus_selection(context);
         break;
+    case EditorAction::FocusOrigin:
+        viewport_.focus_origin();
+        break;
     case EditorAction::ToolSelect:
         viewport_.set_mode(GizmoMode::Select);
         break;
@@ -647,6 +650,7 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         }
         ImGui::Separator();
         item(EditorAction::FocusSelection, document != nullptr);
+        item(EditorAction::FocusOrigin, document != nullptr);
         item(EditorAction::ResetLayout);
         ImGui::EndMenu();
     }

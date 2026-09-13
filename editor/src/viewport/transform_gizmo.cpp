@@ -6,9 +6,10 @@
 #include "preview/preview.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 
 namespace voxel::editor {
@@ -19,6 +20,9 @@ constexpr float rotate_pixels = 100.0F;
 constexpr float hit_pixels = 9.0F;
 constexpr float screen_handle_pixels = 12.0F;
 constexpr float axis_thickness = 2.0F;
+constexpr float guide_meters = 1000.0F;
+constexpr int guide_alpha = 120;
+constexpr int hit_segments = 48;
 
 [[nodiscard]] float segment_distance(ImVec2 point, ImVec2 from,
                                      ImVec2 to) noexcept {
@@ -58,6 +62,11 @@ constexpr float axis_thickness = 2.0F;
     return palette().axis_z;
 }
 
+[[nodiscard]] ImU32 guide_color(int axis) noexcept {
+    return (axis_color(axis) & 0x00FFFFFFU) |
+           (static_cast<ImU32>(guide_alpha) << IM_COL32_A_SHIFT);
+}
+
 [[nodiscard]] Basis parent_basis(const Prefab& prefab,
                                  std::int32_t node) noexcept {
     const std::int32_t parent =
@@ -66,6 +75,44 @@ constexpr float axis_thickness = 2.0F;
         return Basis{};
     }
     return global_transform(prefab, parent).basis;
+}
+
+[[nodiscard]] Vec3 plane_tangent(Vec3 normal) noexcept {
+    return normalize(cross(normal, std::fabs(normal.y) < 0.9F
+                                       ? world_up
+                                       : Vec3{1.0F, 0.0F, 0.0F}));
+}
+
+[[nodiscard]] float circle_distance(const GizmoDraw& draw, ImVec2 pointer,
+                                    const GizmoCircle& circle) noexcept {
+    const Vec3 axis = normalize(circle.normal);
+    const Vec3 first = plane_tangent(axis);
+    const Vec3 second = cross(axis, first);
+    float best = std::numeric_limits<float>::max();
+    std::optional<ImVec2> previous =
+        draw.project(circle.center + (first * circle.radius));
+    for (int step = 1; step <= hit_segments; ++step) {
+        const float angle =
+            (2.0F * std::numbers::pi_v<float> * static_cast<float>(step)) /
+            static_cast<float>(hit_segments);
+        const std::optional<ImVec2> point = draw.project(
+            circle.center + (first * (std::cos(angle) * circle.radius)) +
+            (second * (std::sin(angle) * circle.radius)));
+        if (previous.has_value() && point.has_value()) {
+            best = std::min(best, segment_distance(pointer, *previous, *point));
+        }
+        previous = point;
+    }
+    return best;
+}
+
+[[nodiscard]] float plane_angle(const PickRay& ray, Vec3 origin,
+                                Vec3 normal) noexcept {
+    const std::optional<Vec3> point = ray_plane_point(ray, origin, normal);
+    const Vec3 reference = point.value_or(origin) - origin;
+    const Vec3 first = plane_tangent(normal);
+    const Vec3 second = cross(normal, first);
+    return std::atan2(dot(reference, second), dot(reference, first));
 }
 
 } // namespace
@@ -84,6 +131,28 @@ void TransformGizmo::cancel() noexcept {
     node_ = -1;
 }
 
+void TransformGizmo::anchor(const PickRay& ray, GizmoMode mode) noexcept {
+    const int axis = handle_axis(dragging_);
+    if (mode == GizmoMode::Rotate) {
+        const Vec3 normal =
+            axis < 0 ? grab_normal_ : axis_vector(grab_basis_, axis);
+        grab_angle_ = plane_angle(ray, grab_origin_, normal);
+        return;
+    }
+    if (axis < 0) {
+        grab_point_ = ray_plane_point(ray, grab_origin_, grab_normal_)
+                          .value_or(grab_origin_);
+        return;
+    }
+    const Vec3 direction = axis_vector(grab_basis_, axis);
+    if (handle_is_plane(dragging_)) {
+        grab_point_ = ray_plane_point(ray, grab_origin_, direction)
+                          .value_or(grab_origin_);
+        return;
+    }
+    grab_point_ = closest_point_on_axis(ray, grab_origin_, direction);
+}
+
 bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
                             const GizmoInput& input, GizmoMode mode,
                             GizmoSpace space, std::int32_t node) {
@@ -92,6 +161,9 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
         !is_valid_node(document->prefab(), node)) {
         cancel();
         return false;
+    }
+    if (dragging_ != Handle::None && node_ != node) {
+        cancel();
     }
 
     const Prefab& prefab = document->prefab();
@@ -109,26 +181,20 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
         if (input.hovered && screen_origin.has_value()) {
             float best = hit_pixels;
             for (int axis = 0; axis < 3; ++axis) {
-                const Vec3 tip =
-                    origin + (axis_vector(frame, axis) * length_meters);
-                const std::optional<ImVec2> screen_tip = draw.project(tip);
-                if (!screen_tip.has_value()) {
-                    continue;
-                }
+                const Vec3 direction = axis_vector(frame, axis);
                 float distance = 0.0F;
                 if (mode == GizmoMode::Move) {
+                    const std::optional<ImVec2> screen_tip =
+                        draw.project(origin + (direction * length_meters));
+                    if (!screen_tip.has_value()) {
+                        continue;
+                    }
                     distance = segment_distance(input.pointer, *screen_origin,
                                                 *screen_tip);
                 } else {
-                    const float dx = input.pointer.x - screen_origin->x;
-                    const float dy = input.pointer.y - screen_origin->y;
-                    const float radius = std::sqrt((dx * dx) + (dy * dy));
-                    const float wanted = length_meters * per_meter;
-                    const Vec3 normal = axis_vector(frame, axis);
-                    const float facing =
-                        std::fabs(dot(normal, input.ray.direction));
-                    distance =
-                        std::fabs(radius - wanted) + ((1.0F - facing) * 0.0F);
+                    distance = circle_distance(
+                        draw, input.pointer,
+                        GizmoCircle{origin, direction, length_meters});
                 }
                 if (distance < best) {
                     best = distance;
@@ -150,94 +216,69 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
             before_ = prefab.nodes()[static_cast<std::size_t>(node)];
             grab_origin_ = origin;
             grab_node_origin_ = global.origin;
+            grab_normal_ = input.ray.direction * -1.0F;
             grab_basis_ = frame;
-            if (dragging_ == Handle::Screen) {
-                const std::optional<Vec3> point =
-                    ray_plane_point(input.ray, origin, -input.ray.direction);
-                grab_point_ = point.value_or(origin);
-            } else {
-                const int axis =
-                    static_cast<int>(static_cast<std::uint8_t>(dragging_) -
-                                     static_cast<std::uint8_t>(Handle::AxisX));
-                const Vec3 direction = axis_vector(frame, axis);
-                if (mode == GizmoMode::Move) {
-                    grab_point_ =
-                        closest_point_on_axis(input.ray, origin, direction);
-                } else {
-                    const std::optional<Vec3> point =
-                        ray_plane_point(input.ray, origin, direction);
-                    const Vec3 reference = point.value_or(origin) - origin;
-                    const Vec3 first = normalize(
-                        cross(direction, std::fabs(direction.y) < 0.9F
-                                             ? world_up
-                                             : Vec3{1.0F, 0.0F, 0.0F}));
-                    const Vec3 second = cross(direction, first);
-                    grab_angle_ = std::atan2(dot(reference, second),
-                                             dot(reference, first));
-                }
-            }
+            anchor(input.ray, mode);
         }
     }
 
     bool changed = false;
-    if (dragging_ != Handle::None && node_ == node) {
-        PrefabNode working = prefab.nodes()[static_cast<std::size_t>(node)];
-        if (dragging_ == Handle::Screen) {
-            const std::optional<Vec3> point =
-                ray_plane_point(input.ray, grab_origin_, -input.ray.direction);
+    bool finished = false;
+    if (dragging_ != Handle::None) {
+        if (input.constrain_axis >= 0) {
+            const auto base = static_cast<std::uint8_t>(
+                input.constrain_plane ? Handle::PlaneX : Handle::AxisX);
+            const auto wanted = static_cast<Handle>(
+                base + static_cast<std::uint8_t>(input.constrain_axis));
+            dragging_ = dragging_ == wanted ? Handle::Screen : wanted;
+            document->preview_node(node, before_);
+            anchor(input.ray, mode);
+        }
+
+        const int axis = handle_axis(dragging_);
+        const Basis parent = parent_basis(prefab, node);
+        PrefabNode working = before_;
+        if (mode == GizmoMode::Move) {
+            std::optional<Vec3> point;
+            if (axis < 0) {
+                point = ray_plane_point(input.ray, grab_origin_, grab_normal_);
+            } else if (handle_is_plane(dragging_)) {
+                point = ray_plane_point(input.ray, grab_origin_,
+                                        axis_vector(grab_basis_, axis));
+            } else {
+                point = closest_point_on_axis(input.ray, grab_origin_,
+                                              axis_vector(grab_basis_, axis));
+            }
             if (point.has_value()) {
-                const Vec3 delta = *point - grab_point_;
-                const Basis parent = parent_basis(prefab, node);
                 working.transform.origin =
-                    before_.transform.origin + (inverse(parent) * delta);
+                    before_.transform.origin +
+                    (inverse(parent) * (*point - grab_point_));
                 changed = true;
             }
         } else {
-            const int axis =
-                static_cast<int>(static_cast<std::uint8_t>(dragging_) -
-                                 static_cast<std::uint8_t>(Handle::AxisX));
-            const Vec3 direction = axis_vector(grab_basis_, axis);
-            if (mode == GizmoMode::Move) {
-                const Vec3 point =
-                    closest_point_on_axis(input.ray, grab_origin_, direction);
-                const Vec3 delta = point - grab_point_;
-                const Basis parent = parent_basis(prefab, node);
-                working.transform.origin =
-                    before_.transform.origin + (inverse(parent) * delta);
-                changed = true;
-            } else {
-                const std::optional<Vec3> point =
-                    ray_plane_point(input.ray, grab_origin_, direction);
-                if (point.has_value()) {
-                    const Vec3 reference = *point - grab_origin_;
-                    const Vec3 first = normalize(
-                        cross(direction, std::fabs(direction.y) < 0.9F
-                                             ? world_up
-                                             : Vec3{1.0F, 0.0F, 0.0F}));
-                    const Vec3 second = cross(direction, first);
-                    const float angle = std::atan2(dot(reference, second),
-                                                   dot(reference, first));
-                    const Quat rotation =
-                        quat_from_axis_angle(direction, angle - grab_angle_);
-                    const Basis parent = parent_basis(prefab, node);
-                    const Basis turn = basis_from_quat(rotation);
-                    const Basis local_rotation =
-                        inverse(parent) * turn * parent;
-                    working.transform.basis =
-                        local_rotation * before_.transform.basis;
-                    const Vec3 offset = grab_node_origin_ - grab_origin_;
-                    const Vec3 swing =
-                        (grab_origin_ + (turn * offset)) - grab_node_origin_;
-                    working.transform.origin =
-                        before_.transform.origin + (inverse(parent) * swing);
-                    changed = true;
-                }
-            }
+            const Vec3 normal =
+                axis < 0 ? grab_normal_ : axis_vector(grab_basis_, axis);
+            const float angle = plane_angle(input.ray, grab_origin_, normal);
+            const Basis turn = basis_from_quat(
+                quat_from_axis_angle(normal, angle - grab_angle_));
+            working.transform.basis =
+                (inverse(parent) * turn * parent) * before_.transform.basis;
+            const Vec3 offset = grab_node_origin_ - grab_origin_;
+            const Vec3 swing =
+                (grab_origin_ + (turn * offset)) - grab_node_origin_;
+            working.transform.origin =
+                before_.transform.origin + (inverse(parent) * swing);
+            changed = true;
         }
         if (changed) {
             document->preview_node(node, working);
         }
-        if (input.released || !input.down) {
+
+        if (input.cancel) {
+            document->preview_node(node, before_);
+            cancel();
+            finished = true;
+        } else if (input.released || !input.down) {
             const PrefabNode after =
                 prefab.nodes()[static_cast<std::size_t>(node)];
             if (!(after == before_)) {
@@ -246,15 +287,18 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
                     mode == GizmoMode::Move ? "Move" : "Rotate",
                     DocumentChange::Node));
             }
-            dragging_ = Handle::None;
-            node_ = -1;
+            cancel();
+            finished = true;
         }
     }
 
     for (int axis = 0; axis < 3; ++axis) {
-        const Handle handle = static_cast<Handle>(
+        const auto line = static_cast<Handle>(
             static_cast<std::uint8_t>(Handle::AxisX) + axis);
-        const bool lit = hovered_ == handle || dragging_ == handle;
+        const auto plane = static_cast<Handle>(
+            static_cast<std::uint8_t>(Handle::PlaneX) + axis);
+        const bool lit =
+            hovered_ == line || dragging_ == line || dragging_ == plane;
         const ImU32 color = lit ? palette().accent : axis_color(axis);
         const Vec3 direction = axis_vector(frame, axis);
         const GizmoStroke stroke{color, axis_thickness};
@@ -265,6 +309,11 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
         } else {
             draw.circle(GizmoCircle{origin, direction, length_meters}, stroke);
         }
+        if (dragging_ == line) {
+            draw.line(GizmoSegment{origin - (direction * guide_meters),
+                                   origin + (direction * guide_meters)},
+                      GizmoStroke{guide_color(axis), 1.0F});
+        }
     }
     if (mode == GizmoMode::Move && screen_origin.has_value()) {
         const ImU32 color =
@@ -274,7 +323,8 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
         draw.list()->AddCircle(*screen_origin, screen_handle_pixels, color, 0,
                                1.0F);
     }
-    return changed || dragging_ != Handle::None || hovered_ != Handle::None;
+    return changed || finished || dragging_ != Handle::None ||
+           hovered_ != Handle::None;
 }
 
 } // namespace voxel::editor

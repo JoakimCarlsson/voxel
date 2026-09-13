@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace voxel::editor {
@@ -22,6 +23,9 @@ namespace {
 constexpr float grid_extent = 20.0F;
 constexpr float grid_spacing = 0.5F;
 constexpr float toolbar_spacing = 4.0F;
+constexpr float origin_focus_extent = 1.0F;
+constexpr std::array<ImGuiKey, 3> constrain_keys{ImGuiKey_X, ImGuiKey_Y,
+                                                 ImGuiKey_Z};
 
 [[nodiscard]] ImU32 faded(ImU32 color, int alpha) noexcept {
     return (color & 0x00FFFFFFU) |
@@ -104,6 +108,12 @@ void Viewport::focus_selection(EditorContext& context) {
     if (bounds.has_value()) {
         control_.frame(*bounds);
     }
+}
+
+void Viewport::focus_origin() {
+    control_.frame(Aabb{
+        Vec3{-origin_focus_extent, -origin_focus_extent, -origin_focus_extent},
+        Vec3{origin_focus_extent, origin_focus_extent, origin_focus_extent}});
 }
 
 void Viewport::draw_document_tabs(EditorContext& context) {
@@ -336,6 +346,15 @@ void Viewport::draw(EditorContext& context, Scene& scene,
         gizmo_input.hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
     gizmo_input.down = left_down;
     gizmo_input.released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+    if (!io.WantTextInput && gizmo_.active()) {
+        gizmo_input.cancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        gizmo_input.constrain_plane = shift;
+        for (std::int32_t axis = 0; axis < 3; ++axis) {
+            if (ImGui::IsKeyPressed(constrain_keys[axis], false)) {
+                gizmo_input.constrain_axis = axis;
+            }
+        }
+    }
 
     bool gizmo_used = false;
     if (document != nullptr && context.settings.show_gizmos && !navigating_) {

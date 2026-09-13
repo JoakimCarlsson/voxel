@@ -22,6 +22,7 @@ enum class EditorAction : std::uint8_t {
     DeleteSelection,
     DuplicateSelection,
     FocusSelection,
+    FocusOrigin,
     ToolSelect,
     ToolMove,
     ToolRotate,
