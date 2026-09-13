@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <span>
 #include <voxel/voxel_grid.hpp>
 
 namespace voxel::editor {
@@ -96,6 +97,38 @@ Aabb node_local_bounds(AssetLibrary& assets, const PrefabNode& node) {
     } catch (const std::exception&) {
         return marker_bounds();
     }
+}
+
+Aabb node_subtree_local_bounds(AssetLibrary& assets, const Prefab& prefab,
+                               std::int32_t node) {
+    if (!is_valid_node(prefab, node)) {
+        return marker_bounds();
+    }
+    const std::span<const PrefabNode> nodes = prefab.nodes();
+    Aabb result =
+        node_local_bounds(assets, nodes[static_cast<std::size_t>(node)]);
+    const Transform to_local =
+        inverse_orthonormal(global_transform(prefab, node));
+    for (const std::int32_t member : subtree_nodes(prefab, node)) {
+        if (member == node) {
+            continue;
+        }
+        const PrefabNode& source = nodes[static_cast<std::size_t>(member)];
+        const Transform relative = to_local * global_transform(prefab, member);
+        result = merge(
+            result,
+            transformed_bounds(relative, node_local_bounds(assets, source)));
+    }
+    return result;
+}
+
+Vec3 node_pivot(AssetLibrary& assets, const Prefab& prefab, std::int32_t node) {
+    if (!is_valid_node(prefab, node)) {
+        return {};
+    }
+    return transform_point(
+        global_transform(prefab, node),
+        center(node_subtree_local_bounds(assets, prefab, node)));
 }
 
 Preview::Preview(AssetLibrary& assets) : assets_{&assets} {}

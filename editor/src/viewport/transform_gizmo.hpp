@@ -43,6 +43,7 @@ class TransformGizmo final {
     PrefabNode before_{};
     Vec3 grab_point_{};
     Vec3 grab_origin_{};
+    Vec3 grab_node_origin_{};
     Basis grab_basis_{};
     float grab_angle_{};
 };

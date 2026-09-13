@@ -3,6 +3,7 @@
 #include "app/editor_context.hpp"
 #include "app/theme.hpp"
 #include "document/prefab_edit.hpp"
+#include "preview/preview.hpp"
 
 #include <algorithm>
 #include <array>
@@ -95,7 +96,7 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
 
     const Prefab& prefab = document->prefab();
     const Transform global = global_transform(prefab, node);
-    const Vec3 origin = global.origin;
+    const Vec3 origin = node_pivot(context.assets, prefab, node);
     const float per_meter = draw.pixels_per_meter(origin);
     const float length_meters =
         (mode == GizmoMode::Rotate ? rotate_pixels : handle_pixels) / per_meter;
@@ -148,6 +149,7 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
             node_ = node;
             before_ = prefab.nodes()[static_cast<std::size_t>(node)];
             grab_origin_ = origin;
+            grab_node_origin_ = global.origin;
             grab_basis_ = frame;
             if (dragging_ == Handle::Screen) {
                 const std::optional<Vec3> point =
@@ -218,10 +220,16 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
                     const Quat rotation =
                         quat_from_axis_angle(direction, angle - grab_angle_);
                     const Basis parent = parent_basis(prefab, node);
+                    const Basis turn = basis_from_quat(rotation);
                     const Basis local_rotation =
-                        inverse(parent) * basis_from_quat(rotation) * parent;
+                        inverse(parent) * turn * parent;
                     working.transform.basis =
                         local_rotation * before_.transform.basis;
+                    const Vec3 offset = grab_node_origin_ - grab_origin_;
+                    const Vec3 swing =
+                        (grab_origin_ + (turn * offset)) - grab_node_origin_;
+                    working.transform.origin =
+                        before_.transform.origin + (inverse(parent) * swing);
                     changed = true;
                 }
             }

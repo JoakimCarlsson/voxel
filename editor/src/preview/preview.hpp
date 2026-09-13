@@ -14,6 +14,11 @@ namespace voxel::editor {
 
 [[nodiscard]] Aabb node_local_bounds(AssetLibrary& assets,
                                      const PrefabNode& node);
+[[nodiscard]] Aabb node_subtree_local_bounds(AssetLibrary& assets,
+                                             const Prefab& prefab,
+                                             std::int32_t node);
+[[nodiscard]] Vec3 node_pivot(AssetLibrary& assets, const Prefab& prefab,
+                              std::int32_t node);
 
 class Preview final {
   public:
