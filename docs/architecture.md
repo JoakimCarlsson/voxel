@@ -10,7 +10,8 @@ to a previous occupant's owner. The rules and the typed lookups are in
 [docs/api/scene/entity.md](api/scene/entity.md). Physics writes a simulated
 body's global pose back through its entity so parented bodies retain a
 meaningful local pose. Game-specific
-behavior and composition remain in `game/`; the engine does not define scripts,
+behavior and composition remain in the application; the engine does not define
+scripts,
 characters, weapons, or vehicles.
 
 ## Scope today
@@ -64,15 +65,16 @@ engine/
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
-game/
-  src/                    The game executable and, later, game-specific code
-  CMakeLists.txt          The executable that links voxel::engine
+editor/
+  src/                    The editor and its player mode
+  tests/                  Headless editor tests (voxel_editor_tests, CTest)
+  CMakeLists.txt          Standalone project for voxel_editor
 ```
 
 Keep the engine's project declaration, C++23 requirement, options, dependency
 setup, warnings, sanitizers and static-analysis integration inside
 `engine/CMakeLists.txt`. The root CMake project is only a workspace that
-composes the engine and the game.
+composes the engine and the editor; either builds on its own.
 
 ## Dependency direction
 

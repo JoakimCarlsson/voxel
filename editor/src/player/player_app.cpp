@@ -99,8 +99,8 @@ void PlayerApp::frame_scene(const Scene& scene) {
     }
     target_ = center(bounds);
     const float radius = std::max(length(bounds.max - bounds.min) * 0.5F, 1.0F);
-    distance_ = std::clamp(radius * frame_margin, minimum_distance,
-                           maximum_distance);
+    distance_ =
+        std::clamp(radius * frame_margin, minimum_distance, maximum_distance);
     yaw_ = radians(35.0F);
     pitch_ = radians(22.0F);
 }

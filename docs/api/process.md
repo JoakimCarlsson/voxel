@@ -52,7 +52,7 @@ until the next call.
 
 ```cpp
 voxel::ProcessConfig config;
-config.executable = "build/voxel_game.exe";
+config.executable = player_path;
 config.arguments = {"--scene", "levels/warehouse.prefab"};
 config.working_directory = project_root;
 

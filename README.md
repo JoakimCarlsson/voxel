@@ -11,8 +11,10 @@ environment (sky, ambient, exposure, tonemapping) that the game fills in
 through `voxel::App`. Geometry can be authored in MagicaVoxel and composed
 into reusable prefabs of models, lights and nested prefabs.
 
-The repository is the tool: `engine/` is the library, `editor/` is the program
-built on it, and `game/` is a demo that exercises the engine. The editor opens
+The repository is the tool: `engine/` is the library and `editor/` is the
+program built on it. A game is not part of this repository. A game is a
+**project**: a directory of vox models, prefabs and levels kept wherever its
+author keeps it, which the editor opens, edits and plays. The editor opens
 a project — a directory of vox models and prefabs kept wherever its author
 keeps it — shows it live in the real engine, and writes the same files the
 game loads. See [docs/editor.md](docs/editor.md).
@@ -34,18 +36,16 @@ The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVox
 ## Run
 
 ```sh
-make run    # Build and start the game
-make editor # Build and start the editor
-make build  # Build the game without running it
+make run    # Build and start the editor
+make debug  # Build and start a debug editor
+make build  # Build the editor without running it
 make build TARGET=engine # Build only the standalone engine
-make build TARGET=editor # Build only the standalone editor
 make profile # Build and run with Tracy instrumentation
 make fmt    # Format first-party C++
 make lint   # Check formatting and run clang-tidy
 ```
 
-`make build` accepts `TARGET=game` (the default), `TARGET=engine` or
-`TARGET=editor`.
+`make build` accepts `TARGET=editor` (the default) and `TARGET=engine`.
 
 The window hosts a Dear ImGui context that draws one debug panel, toggled with
 F3, holding the frame statistics, the physics controls, and whatever tab the

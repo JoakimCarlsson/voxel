@@ -1,7 +1,7 @@
 #include <SDL3/SDL.h>
 #include <atomic>
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>

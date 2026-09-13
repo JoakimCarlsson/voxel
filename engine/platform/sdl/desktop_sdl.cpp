@@ -7,9 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <system_error>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #include <voxel/desktop.hpp>
@@ -148,9 +148,9 @@ filters_of(const DialogRequest& request) noexcept {
     if (window == nullptr) {
         return nullptr;
     }
-    return static_cast<HWND>(SDL_GetPointerProperty(
-        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER,
-        nullptr));
+    return static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                               SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
 }
 
 [[nodiscard]] EmbeddedWindow* embedded_window(DesktopState& desktop,
@@ -169,8 +169,8 @@ filters_of(const DialogRequest& request) noexcept {
     if (search.found == nullptr) {
         return nullptr;
     }
-    desktop.embedded.push_back(EmbeddedWindow{process_id, search.found, {},
-                                              false, false});
+    desktop.embedded.push_back(
+        EmbeddedWindow{process_id, search.found, {}, false, false});
     return &desktop.embedded.back();
 }
 
@@ -304,10 +304,9 @@ bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
         POINT origin{rect.x, rect.y};
         static_cast<void>(
             ClientToScreen(native_window(desktop.window), &origin));
-        static_cast<void>(SetWindowPos(target->handle, HWND_BOTTOM, origin.x,
-                                       origin.y, rect.width, rect.height,
-                                       SWP_NOZORDER | SWP_NOACTIVATE |
-                                           SWP_ASYNCWINDOWPOS));
+        static_cast<void>(SetWindowPos(
+            target->handle, HWND_BOTTOM, origin.x, origin.y, rect.width,
+            rect.height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS));
         target->applied = rect;
         target->placed = true;
     }
@@ -328,10 +327,9 @@ bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
 void release_embedded_window(std::uint64_t process_id) {
 #if defined(_WIN32)
     DesktopState& desktop = state();
-    std::erase_if(desktop.embedded,
-                  [process_id](const EmbeddedWindow& entry) {
-                      return entry.process_id == process_id;
-                  });
+    std::erase_if(desktop.embedded, [process_id](const EmbeddedWindow& entry) {
+        return entry.process_id == process_id;
+    });
 #else
     static_cast<void>(process_id);
 #endif
@@ -364,9 +362,8 @@ float display_scale() noexcept {
 std::filesystem::path executable_path() {
 #if defined(_WIN32)
     std::array<wchar_t, 4096> buffer{};
-    const DWORD length =
-        GetModuleFileNameW(nullptr, buffer.data(),
-                           static_cast<DWORD>(buffer.size()));
+    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(),
+                                            static_cast<DWORD>(buffer.size()));
     if (length == 0 || length >= buffer.size()) {
         return {};
     }

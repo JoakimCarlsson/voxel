@@ -98,10 +98,52 @@ void set_window_title(std::string_view title);
 
 `window_focused` reports whether the window has input focus, which is what an
 application polls to notice that it has been away and should rescan the files
-it depends on. `request_quit` asks the engine to leave its frame loop as if the
+it depends on. It must not be used to decide whether an embedded child window
+is shown: the child takes focus from its parent, so tying visibility to focus
+oscillates every frame. `window_handle` is this window's native handle, to be
+handed to a child process through [`WindowConfig::embed_handle`](window.md). `request_quit` asks the engine to leave its frame loop as if the
 window had been closed: the current frame finishes, then `run` returns 0.
 `display_scale` is the system scale factor of the display the window is on, and
 is 1 when there is no window.
+
+## Embedding another process
+
+```cpp
+struct WindowRect {
+    int x{};
+    int y{};
+    int width{};
+    int height{};
+};
+
+[[nodiscard]] bool embedding_supported() noexcept;
+bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
+                           bool visible);
+void release_embedded_window(std::uint64_t process_id);
+```
+
+Positions another process's main window over a rectangle of this window's
+client area, which is how a tool displays a program it launched inside one of
+its own panels. The child process must have been started with
+[`WindowConfig::embed_handle`](window.md) set to this process's
+[`window_handle`](#window), which makes its window borderless and owned by
+this one.
+
+`rect` is in client coordinates of this window, the same space a user
+interface lays out in. `process_id` comes from [`Process::id`](process.md).
+The window is located by process id on first use and then remembered, so
+calling this every frame is cheap: nothing is issued unless the rectangle or
+visibility actually changed. Pass `visible` as false to hide the child without
+stopping it, and call `release_embedded_window` when the process ends.
+
+Returns false when the process has no window yet, which is normal for the
+first frames after launching it, and when the platform has no implementation.
+`embedding_supported` reports the latter up front; embedding is implemented on
+Windows only.
+
+The child keeps its own window, process and swapchain: this moves that window,
+it does not draw into ours. A child that stops responding therefore cannot
+block the parent's interface.
 
 ## Configuration directory
 
@@ -109,11 +151,17 @@ is 1 when there is no window.
 [[nodiscard]] std::filesystem::path
 preference_directory(std::string_view organization,
                      std::string_view application);
+[[nodiscard]] std::filesystem::path executable_path();
 ```
 
 The per-user directory an application may write its own settings into,
 created if it does not exist. This is where settings belonging to the
 application itself go, never into a project's source tree.
+
+`executable_path` is the absolute path of the running program, which is what a
+tool uses to launch a second copy of itself in another mode rather than
+depending on some other binary being present. It returns an empty path if the
+platform cannot report it.
 
 ## Example
 

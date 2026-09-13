@@ -52,7 +52,8 @@ make fmt                 # Format all first-party C++ files
 make lint                # Check formatting and run clang-tidy
 ```
 
-`make build` accepts exactly `TARGET=game` (the default) and `TARGET=engine`.
+`make build` accepts exactly `TARGET=editor` (the default) and
+`TARGET=engine`.
 
 Run the headless tests after `make build`:
 
@@ -243,7 +244,8 @@ int main() {
 The grid is 8 by 4 by 8 voxels, so at 0.1 m per voxel it spans 0.8 m on the
 horizontal axes. Material 0 is empty, so only the material 1 floor is solid.
 
-`game/src/main.cpp` is a larger version of the same shape, adding marker
+`editor/src/player/player_app.cpp` is a larger version of the same shape,
+adding marker
 voxels, a point light, a spot light and environment settings.
 
 ## Where to go next

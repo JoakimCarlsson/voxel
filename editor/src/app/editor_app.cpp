@@ -671,8 +671,7 @@ void EditorApp::place_game_window() {
                           static_cast<int>(view.input_size.x),
                           static_cast<int>(view.input_size.y)};
     static_cast<void>(place_embedded_window(
-        launcher_.process_id(), rect,
-        viewport_.centre() == CentreView::Game));
+        launcher_.process_id(), rect, viewport_.centre() == CentreView::Game));
 }
 
 void EditorApp::draw_status_bar(EditorContext& context) {

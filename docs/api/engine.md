@@ -42,6 +42,7 @@ The interface a game implements. `run` calls into it; it never calls back into
 | `virtual void fixed_update(Scene& scene, const FixedFrameInfo& frame)` | Called once per fixed physics step, before `update`. The default implementation does nothing. |
 | `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. Input is available through `Input::get()`. |
 | `virtual void file_dropped(const FileDrop& drop)` | Called once per file dropped onto the window from the desktop, while events are being drained. See [`FileDrop`](desktop.md). The default implementation does nothing. |
+| `virtual bool simulates_physics() const` | Whether the engine runs fixed physics steps at all. Returns true by default. An editor returns false, which skips the whole fixed-step block: no `fixed_update`, no `Scene::step_physics`, and the accumulator stays at zero so nothing discharges in a burst when it is turned back on. |
 | `virtual bool has_engine_hud() const` | Whether the engine draws its own heads-up display. Returns true by default. A tool that owns the whole surface returns false. |
 | `virtual bool has_engine_debug_panel() const` | Whether the engine draws its own debug panel, the one F3 toggles. Returns true by default, and returning false also removes the app's own `debug_ui` tab with it. |
 | `virtual bool has_debug_ui() const` | Whether the app draws a tab in the engine debug panel. Returns false by default, which keeps the tab out of the panel. |

@@ -18,9 +18,9 @@ void adopt_embed_owner(SDL_Window* window, std::uintptr_t owner) {
     if (owner == 0) {
         return;
     }
-    auto* handle = static_cast<HWND>(SDL_GetPointerProperty(
-        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER,
-        nullptr));
+    auto* handle = static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                               SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
     if (handle == nullptr) {
         return;
     }

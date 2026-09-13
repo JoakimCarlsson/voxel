@@ -65,11 +65,11 @@ int main(int argc, char** argv) {
         if (arguments.play) {
             voxel::editor::PlayerApp app{voxel::editor::PlayerOptions{
                 arguments.project, arguments.scene}};
-            const voxel::WindowConfig window{
-                .title = "Voxel Player",
-                .width = 1280,
-                .height = 720,
-                .embed_handle = arguments.embed_handle};
+            const voxel::WindowConfig window{.title = "Voxel Player",
+                                             .width = 1280,
+                                             .height = 720,
+                                             .embed_handle =
+                                                 arguments.embed_handle};
             return voxel::run(app, window);
         }
 
