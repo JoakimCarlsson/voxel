@@ -32,6 +32,7 @@ class EditorApp final : public App {
     void update(Scene& scene, const FrameInfo& frame) override;
     void file_dropped(const FileDrop& drop) override;
 
+    [[nodiscard]] bool simulates_physics() const override;
     [[nodiscard]] bool has_engine_hud() const override;
     [[nodiscard]] bool has_engine_debug_panel() const override;
 
@@ -42,6 +43,7 @@ class EditorApp final : public App {
     void persist_project_state();
     void draw_menu_bar(EditorContext& context);
     void draw_status_bar(EditorContext& context);
+    void place_game_window();
     void run_actions(EditorContext& context);
     void perform(EditorContext& context, const ActionRequest& request);
     void sync_preview(Scene& scene);

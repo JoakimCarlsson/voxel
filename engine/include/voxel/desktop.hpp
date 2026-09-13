@@ -53,6 +53,7 @@ void set_cursor_shape(CursorShape shape);
 bool set_clipboard_text(std::string_view text);
 
 [[nodiscard]] bool window_focused() noexcept;
+[[nodiscard]] std::uintptr_t window_handle() noexcept;
 void request_quit();
 void set_window_title(std::string_view title);
 [[nodiscard]] float display_scale() noexcept;
@@ -60,5 +61,18 @@ void set_window_title(std::string_view title);
 [[nodiscard]] std::filesystem::path
 preference_directory(std::string_view organization,
                      std::string_view application);
+[[nodiscard]] std::filesystem::path executable_path();
+
+struct WindowRect {
+    int x{};
+    int y{};
+    int width{};
+    int height{};
+};
+
+[[nodiscard]] bool embedding_supported() noexcept;
+bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
+                           bool visible);
+void release_embedded_window(std::uint64_t process_id);
 
 } // namespace voxel

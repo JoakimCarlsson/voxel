@@ -61,6 +61,10 @@ EditorApp::EditorApp(std::filesystem::path project_root)
 
 EditorApp::~EditorApp() = default;
 
+bool EditorApp::simulates_physics() const {
+    return false;
+}
+
 bool EditorApp::has_engine_hud() const {
     return false;
 }
@@ -497,26 +501,40 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
         add_node(context, PrefabNodeKind::Instance);
         break;
     case EditorAction::PlayGame: {
-        LaunchRequest launch;
-        launch.executable = project_.game_executable.empty()
-                                ? std::filesystem::path{}
-                                : std::filesystem::absolute(
-                                      project_root_ / project_.game_executable);
-        launch.working_directory = project_root_;
-        launch.arguments = split_arguments(project_.game_arguments);
-        if (document != nullptr && !document->path().empty()) {
-            std::error_code failure;
-            launch.arguments.push_back("--scene");
-            launch.arguments.push_back(
-                std::filesystem::relative(document->path(), assets_->root(),
-                                          failure)
-                    .generic_string());
+        if (document == nullptr || document->path().empty()) {
+            console_.error("Save the scene before pressing Play");
+            break;
         }
-        static_cast<void>(launcher_.launch(launch, console_));
+        std::error_code failure;
+        const std::string relative =
+            std::filesystem::relative(document->path(), assets_->root(),
+                                      failure)
+                .generic_string();
+
+        LaunchRequest launch;
+        launch.working_directory = project_root_;
+        launch.embed_handle = window_handle();
+        if (project_.game_executable.empty()) {
+            launch.executable = executable_path();
+            launch.arguments.emplace_back("--play");
+        } else {
+            launch.executable = std::filesystem::absolute(
+                project_root_ / project_.game_executable);
+            launch.arguments = split_arguments(project_.game_arguments);
+        }
+        launch.arguments.emplace_back("--project");
+        launch.arguments.push_back(assets_->root().generic_string());
+        launch.arguments.emplace_back("--scene");
+        launch.arguments.push_back(relative);
+
+        if (launcher_.launch(launch, console_) && launcher_.embedded()) {
+            viewport_.set_centre(CentreView::Game);
+        }
         break;
     }
     case EditorAction::StopGame:
         launcher_.stop(console_);
+        viewport_.set_centre(CentreView::Scene);
         break;
     case EditorAction::ResetLayout:
         reset_layout_ = true;
@@ -643,6 +661,20 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
     ImGui::EndMainMenuBar();
 }
 
+void EditorApp::place_game_window() {
+    if (!launcher_.running() || !launcher_.embedded()) {
+        return;
+    }
+    const ViewportView& view = viewport_.view();
+    const WindowRect rect{static_cast<int>(view.input_min.x),
+                          static_cast<int>(view.input_min.y),
+                          static_cast<int>(view.input_size.x),
+                          static_cast<int>(view.input_size.y)};
+    static_cast<void>(place_embedded_window(
+        launcher_.process_id(), rect,
+        viewport_.centre() == CentreView::Game));
+}
+
 void EditorApp::draw_status_bar(EditorContext& context) {
     const ImGuiViewport* main = ImGui::GetMainViewport();
     const float height = ImGui::GetFrameHeight();
@@ -702,6 +734,7 @@ void EditorApp::update(Scene& scene, const FrameInfo& frame) {
 
     panels_.draw_all(context);
     viewport_.draw(context, scene, frame, central_area(dock_space));
+    place_game_window();
     draw_status_bar(context);
 
     run_actions(context);

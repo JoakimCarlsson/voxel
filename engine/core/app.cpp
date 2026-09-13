@@ -10,6 +10,10 @@ void App::fixed_update(Scene&, const FixedFrameInfo&) {}
 
 void App::file_dropped(const FileDrop&) {}
 
+bool App::simulates_physics() const {
+    return true;
+}
+
 bool App::has_engine_hud() const {
     return true;
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -25,6 +26,7 @@ class Process final {
     Process& operator=(const Process&) = delete;
 
     [[nodiscard]] bool started() const noexcept;
+    [[nodiscard]] std::uint64_t id() const noexcept;
     [[nodiscard]] const std::string& error() const noexcept;
     [[nodiscard]] bool running();
     [[nodiscard]] std::optional<int> exit_code();

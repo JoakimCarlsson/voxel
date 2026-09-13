@@ -14,6 +14,8 @@ namespace voxel::editor {
 
 struct EditorContext;
 
+enum class CentreView : std::uint8_t { Scene, Game };
+
 struct ViewportView {
     ImVec2 image_min{};
     ImVec2 image_size{};
@@ -27,6 +29,9 @@ class Viewport final {
     void set_camera(CameraHandle camera) noexcept;
     [[nodiscard]] CameraHandle camera() const noexcept;
     [[nodiscard]] EditorCamera& control() noexcept;
+
+    [[nodiscard]] CentreView centre() const noexcept;
+    void set_centre(CentreView centre) noexcept;
 
     [[nodiscard]] GizmoMode mode() const noexcept;
     void set_mode(GizmoMode mode) noexcept;
@@ -48,6 +53,7 @@ class Viewport final {
     EditorCamera control_;
     TransformGizmo gizmo_;
     CameraHandle camera_{};
+    CentreView centre_{CentreView::Scene};
     GizmoMode mode_{GizmoMode::Move};
     GizmoSpace space_{GizmoSpace::World};
     ViewportView view_{};

@@ -7,6 +7,7 @@
 #include "app/theme.hpp"
 #include "document/prefab_edit.hpp"
 #include "preview/preview.hpp"
+#include "run/game_launcher.hpp"
 #include "viewport/gizmo_draw.hpp"
 #include "viewport/picking.hpp"
 
@@ -54,6 +55,15 @@ CameraHandle Viewport::camera() const noexcept {
 
 EditorCamera& Viewport::control() noexcept {
     return control_;
+}
+
+CentreView Viewport::centre() const noexcept {
+    return centre_;
+}
+
+void Viewport::set_centre(CentreView centre) noexcept {
+    centre_ = centre;
+    gizmo_.cancel();
 }
 
 GizmoMode Viewport::mode() const noexcept {
@@ -124,6 +134,31 @@ void Viewport::draw_document_tabs(EditorContext& context) {
 }
 
 void Viewport::draw_toolbar(EditorContext& context) {
+    if (tool_button("Scene", centre_ == CentreView::Scene)) {
+        set_centre(CentreView::Scene);
+    }
+    ImGui::SameLine(0.0F, toolbar_spacing);
+    if (tool_button("Game", centre_ == CentreView::Game)) {
+        set_centre(CentreView::Game);
+    }
+    ImGui::SameLine(0.0F, toolbar_spacing * 3.0F);
+    if (centre_ == CentreView::Game) {
+        if (context.launcher.running()) {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  to_vec4(palette().text_secondary));
+            ImGui::TextUnformatted(context.launcher.embedded()
+                                       ? "The game is running in this panel"
+                                       : "The game is running in its own "
+                                         "window");
+            ImGui::PopStyleColor();
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  to_vec4(palette().text_disabled));
+            ImGui::TextUnformatted("Press Play to run the game here");
+            ImGui::PopStyleColor();
+        }
+        return;
+    }
     if (tool_button("Select", mode_ == GizmoMode::Select)) {
         context.actions.request(EditorAction::ToolSelect);
     }
@@ -229,6 +264,12 @@ void Viewport::draw(EditorContext& context, Scene& scene,
                                ImGuiButtonFlags_MouseButtonRight |
                                ImGuiButtonFlags_MouseButtonMiddle);
     hovered_ = ImGui::IsItemHovered();
+
+    if (centre_ == CentreView::Game) {
+        navigating_ = false;
+        ImGui::End();
+        return;
+    }
 
     const ImGuiIO& io = ImGui::GetIO();
     CameraInput navigation{};

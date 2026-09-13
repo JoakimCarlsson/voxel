@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -14,6 +15,7 @@ struct LaunchRequest {
     std::filesystem::path executable;
     std::filesystem::path working_directory;
     std::vector<std::string> arguments;
+    std::uintptr_t embed_handle{};
 };
 
 class GameLauncher final {
@@ -29,10 +31,16 @@ class GameLauncher final {
     void poll(ConsoleLog& console);
 
     [[nodiscard]] bool running() const noexcept;
+    [[nodiscard]] std::uint64_t process_id() const noexcept;
+    [[nodiscard]] bool embedded() const noexcept;
 
   private:
+    void release();
+
     std::unique_ptr<Process> process_;
+    std::uint64_t process_id_{};
     bool running_{false};
+    bool embedded_{false};
 };
 
 [[nodiscard]] std::vector<std::string> split_arguments(const std::string& line);

@@ -1,9 +1,20 @@
 #include "fps_controller.hpp"
 #include "orbit_controller.hpp"
 
+#include <SDL3/SDL_log.h>
 #include <algorithm>
+#include <charconv>
+#include <exception>
+#include <filesystem>
+#include <cstdint>
+#include <span>
+#include <string_view>
 #include <vector>
+#include <utility>
+#include <voxel/asset_library.hpp>
 #include <voxel/engine.hpp>
+#include <voxel/prefab_file.hpp>
+#include <voxel/prefab_instance.hpp>
 #include <voxel/scene_debug.hpp>
 
 #ifdef VOXEL_IMGUI
@@ -20,8 +31,16 @@ constexpr std::uint32_t floor_voxels = 128;
 constexpr float floor_half = 0.5F * floor_voxels * voxel_size;
 constexpr float floor_top = voxel_size;
 
+struct LaunchOptions {
+    std::filesystem::path project;
+    std::string scene;
+    std::uintptr_t embed_handle{};
+};
+
 class DemoApp final : public voxel::App {
   public:
+    explicit DemoApp(LaunchOptions options) : options_{std::move(options)} {}
+
     void configure_input(voxel::InputMap& input_map) override {
         input_map.bind_key("move_forward", voxel::Key::w);
         input_map.bind_key("move_back", voxel::Key::s);
@@ -40,7 +59,9 @@ class DemoApp final : public voxel::App {
     }
 
     void start(voxel::Scene& scene) override {
-        floor_entity_ = build_floor(scene);
+        if (!load_scene(scene)) {
+            floor_entity_ = build_floor(scene);
+        }
         camera_entity_ = scene.create_entity({"Camera"});
         camera_ = scene.create_camera(camera_entity_);
         voxel::Camera& camera = scene.camera(camera_);
@@ -184,6 +205,25 @@ class DemoApp final : public voxel::App {
         }
     }
 
+    [[nodiscard]] bool load_scene(voxel::Scene& scene) const {
+        if (options_.scene.empty()) {
+            return false;
+        }
+        try {
+            voxel::AssetLibrary assets{options_.project};
+            const voxel::Prefab prefab =
+                voxel::load_prefab(options_.project / options_.scene);
+            voxel::PrefabInstanceConfig config;
+            config.name = "Scene";
+            static_cast<void>(
+                voxel::instantiate_prefab(scene, assets, prefab, config));
+            return true;
+        } catch (const std::exception& error) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", error.what());
+            return false;
+        }
+    }
+
     static voxel::EntityHandle build_floor(voxel::Scene& scene) {
         voxel::Transform floor_transform{};
         floor_transform.origin = {-floor_half, 0.0F, -floor_half};
@@ -242,6 +282,7 @@ class DemoApp final : public voxel::App {
         scene.queue_destroy_entity(hit->entity);
     }
 
+    LaunchOptions options_;
     voxel::CameraHandle camera_{};
     voxel::EntityHandle camera_entity_{};
     voxel::EntityHandle floor_entity_{};
@@ -264,10 +305,43 @@ class DemoApp final : public voxel::App {
     static constexpr float shot_impulse = 600.0F;
 };
 
+[[nodiscard]] LaunchOptions read_options(int argc, char** argv) {
+    const std::span<char*> arguments{argv, static_cast<std::size_t>(argc)};
+    LaunchOptions options;
+    for (std::size_t index = 1; index + 1 < arguments.size(); ++index) {
+        const std::string_view name{arguments[index]};
+        const std::string_view value{arguments[index + 1]};
+        if (name == "--wid") {
+            std::uintptr_t handle = 0;
+            const std::from_chars_result parsed = std::from_chars(
+                value.data(), value.data() + value.size(), handle);
+            if (parsed.ec == std::errc{}) {
+                options.embed_handle = handle;
+            }
+        } else if (name == "--project") {
+            options.project = value;
+        } else if (name == "--scene") {
+            options.scene = value;
+        }
+    }
+    if (options.project.empty()) {
+        options.project = std::filesystem::current_path();
+    }
+    return options;
+}
+
 } // namespace
 
-int main() {
-    DemoApp app;
-    const voxel::WindowConfig window{.width = 1920, .height = 1080};
-    return voxel::run(app, window);
+int main(int argc, char** argv) {
+    try {
+        LaunchOptions options = read_options(argc, argv);
+        const std::uintptr_t embed = options.embed_handle;
+        DemoApp app{std::move(options)};
+        const voxel::WindowConfig window{
+            .width = 1920, .height = 1080, .embed_handle = embed};
+        return voxel::run(app, window);
+    } catch (const std::exception& error) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", error.what());
+        return 1;
+    }
 }

@@ -1,17 +1,55 @@
 #include "platform/sdl/desktop_sdl.hpp"
 
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <system_error>
 #include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 #include <voxel/desktop.hpp>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace voxel {
 namespace {
+
+#if defined(_WIN32)
+constexpr int minimum_embedded_extent = 8;
+
+struct WindowSearch {
+    DWORD process_id{};
+    HWND found{};
+};
+
+struct EmbeddedWindow {
+    std::uint64_t process_id{};
+    HWND handle{};
+    WindowRect applied{};
+    bool visible{};
+    bool placed{};
+};
+
+BOOL CALLBACK match_process_window(HWND window, LPARAM parameter) {
+    auto* search = std::bit_cast<WindowSearch*>(parameter);
+    DWORD owner = 0;
+    static_cast<void>(GetWindowThreadProcessId(window, &owner));
+    if (owner != search->process_id || GetWindow(window, GW_OWNER) != nullptr) {
+        return TRUE;
+    }
+    search->found = window;
+    return FALSE;
+}
+#endif
 
 using DialogDelivery =
     std::pair<FileDialogResult, std::vector<std::filesystem::path>>;
@@ -21,6 +59,9 @@ struct DesktopState {
     std::array<SDL_Cursor*, 9> cursors{};
     std::mutex pending_mutex;
     std::vector<DialogDelivery> pending;
+#if defined(_WIN32)
+    std::vector<EmbeddedWindow> embedded;
+#endif
 };
 
 DesktopState& state() {
@@ -101,6 +142,44 @@ void SDLCALL dialog_finished(void* userdata, const char* const* filelist, int) {
 filters_of(const DialogRequest& request) noexcept {
     return request.filters.empty() ? nullptr : request.filters.data();
 }
+
+#if defined(_WIN32)
+[[nodiscard]] HWND native_window(SDL_Window* window) noexcept {
+    if (window == nullptr) {
+        return nullptr;
+    }
+    return static_cast<HWND>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+        nullptr));
+}
+
+[[nodiscard]] EmbeddedWindow* embedded_window(DesktopState& desktop,
+                                              std::uint64_t process_id) {
+    const auto found = std::ranges::find(desktop.embedded, process_id,
+                                         &EmbeddedWindow::process_id);
+    if (found != desktop.embedded.end()) {
+        if (IsWindow(found->handle)) {
+            return &*found;
+        }
+        desktop.embedded.erase(found);
+    }
+    WindowSearch search{static_cast<DWORD>(process_id), nullptr};
+    static_cast<void>(
+        EnumWindows(match_process_window, std::bit_cast<LPARAM>(&search)));
+    if (search.found == nullptr) {
+        return nullptr;
+    }
+    desktop.embedded.push_back(EmbeddedWindow{process_id, search.found, {},
+                                              false, false});
+    return &desktop.embedded.back();
+}
+
+[[nodiscard]] bool same_rect(const WindowRect& a,
+                             const WindowRect& b) noexcept {
+    return a.x == b.x && a.y == b.y && a.width == b.width &&
+           a.height == b.height;
+}
+#endif
 
 } // namespace
 
@@ -193,6 +272,71 @@ bool window_focused() noexcept {
     return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
+std::uintptr_t window_handle() noexcept {
+#if defined(_WIN32)
+    return std::bit_cast<std::uintptr_t>(native_window(state().window));
+#else
+    return 0;
+#endif
+}
+
+bool embedding_supported() noexcept {
+#if defined(_WIN32)
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
+                           bool visible) {
+#if defined(_WIN32)
+    DesktopState& desktop = state();
+    EmbeddedWindow* target = embedded_window(desktop, process_id);
+    if (target == nullptr) {
+        return false;
+    }
+    const bool large_enough = rect.width >= minimum_embedded_extent &&
+                              rect.height >= minimum_embedded_extent;
+    const bool show = visible && large_enough;
+
+    if (show && (!target->placed || !same_rect(target->applied, rect))) {
+        POINT origin{rect.x, rect.y};
+        static_cast<void>(
+            ClientToScreen(native_window(desktop.window), &origin));
+        static_cast<void>(SetWindowPos(target->handle, HWND_BOTTOM, origin.x,
+                                       origin.y, rect.width, rect.height,
+                                       SWP_NOZORDER | SWP_NOACTIVATE |
+                                           SWP_ASYNCWINDOWPOS));
+        target->applied = rect;
+        target->placed = true;
+    }
+    if (target->visible != show) {
+        target->visible = show;
+        static_cast<void>(
+            ShowWindow(target->handle, show ? SW_SHOWNA : SW_HIDE));
+    }
+    return true;
+#else
+    static_cast<void>(process_id);
+    static_cast<void>(rect);
+    static_cast<void>(visible);
+    return false;
+#endif
+}
+
+void release_embedded_window(std::uint64_t process_id) {
+#if defined(_WIN32)
+    DesktopState& desktop = state();
+    std::erase_if(desktop.embedded,
+                  [process_id](const EmbeddedWindow& entry) {
+                      return entry.process_id == process_id;
+                  });
+#else
+    static_cast<void>(process_id);
+#endif
+}
+
 void request_quit() {
     SDL_Event event{};
     event.type = SDL_EVENT_QUIT;
@@ -215,6 +359,27 @@ float display_scale() noexcept {
     }
     const float scale = SDL_GetWindowDisplayScale(window);
     return scale > 0.0F ? scale : 1.0F;
+}
+
+std::filesystem::path executable_path() {
+#if defined(_WIN32)
+    std::array<wchar_t, 4096> buffer{};
+    const DWORD length =
+        GetModuleFileNameW(nullptr, buffer.data(),
+                           static_cast<DWORD>(buffer.size()));
+    if (length == 0 || length >= buffer.size()) {
+        return {};
+    }
+    return std::filesystem::path{std::wstring{buffer.data(), length}};
+#else
+    std::error_code failure;
+    std::filesystem::path resolved =
+        std::filesystem::read_symlink("/proc/self/exe", failure);
+    if (!failure) {
+        return resolved;
+    }
+    return {};
+#endif
 }
 
 std::filesystem::path preference_directory(std::string_view organization,

@@ -203,8 +203,11 @@ int run(App& app, const WindowConfig& window_config) {
                 PhysicsDebug& debug = physics.debug();
                 const PhysicsSettings& settings = physics.settings();
                 const float step = settings.fixed_step_seconds;
+                const bool simulating = app.simulates_physics();
                 std::uint32_t steps = 0;
-                if (debug.paused) {
+                if (!simulating) {
+                    physics_accumulator = 0.0F;
+                } else if (debug.paused) {
                     physics_accumulator = 0.0F;
                     steps = std::min(debug.single_steps,
                                      settings.max_steps_per_frame);
@@ -230,7 +233,7 @@ int run(App& app, const WindowConfig& window_config) {
                 }
                 info.physics_steps = steps;
                 physics_alpha =
-                    debug.paused
+                    (!simulating || debug.paused)
                         ? 1.0F
                         : std::clamp(physics_accumulator / step, 0.0F, 1.0F);
             }

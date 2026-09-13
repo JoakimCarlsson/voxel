@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 #include <atomic>
+#include <cstdint>
 #include <cstddef>
 #include <mutex>
 #include <string>
@@ -108,6 +109,19 @@ Process& Process::operator=(Process&&) noexcept = default;
 
 bool Process::started() const noexcept {
     return impl_ != nullptr && impl_->process != nullptr;
+}
+
+std::uint64_t Process::id() const noexcept {
+    if (!started()) {
+        return 0;
+    }
+    const SDL_PropertiesID properties =
+        SDL_GetProcessProperties(impl_->process);
+    if (properties == 0) {
+        return 0;
+    }
+    return static_cast<std::uint64_t>(
+        SDL_GetNumberProperty(properties, SDL_PROP_PROCESS_PID_NUMBER, 0));
 }
 
 const std::string& Process::error() const noexcept {
