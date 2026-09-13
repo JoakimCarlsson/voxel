@@ -98,6 +98,7 @@ if(VOXEL_EDITOR_BUILD_TESTS)
     add_executable(voxel_editor_tests
         tests/test_main.cpp
         tests/test_prefab_edit.cpp
+        tests/test_node_clipboard.cpp
         tests/test_history.cpp
         tests/test_selection.cpp
         tests/test_document.cpp

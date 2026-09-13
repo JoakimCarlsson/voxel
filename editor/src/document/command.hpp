@@ -62,6 +62,22 @@ class AddNodeCommand final : public Command {
     Prefab before_;
 };
 
+class ReplacePrefabCommand final : public Command {
+  public:
+    ReplacePrefabCommand(Prefab after, std::string name);
+
+    [[nodiscard]] std::string_view name() const noexcept override;
+    [[nodiscard]] DocumentChange change() const noexcept override;
+    [[nodiscard]] std::int32_t touched_node() const noexcept override;
+    void redo(Prefab& prefab) override;
+    void undo(Prefab& prefab) override;
+
+  private:
+    Prefab after_;
+    Prefab before_;
+    std::string name_;
+};
+
 class RemoveNodeCommand final : public Command {
   public:
     RemoveNodeCommand(std::int32_t node, std::string name);

@@ -177,11 +177,29 @@ rather than a fixed one, and **View, Reset Layout** restores it.
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+W` | New, open, save, save as, close scene |
 | `Ctrl+Shift+O` | Open project |
 | `Ctrl+Z` / `Ctrl+Y` | Undo, redo |
-| `Ctrl+D` / `Del` | Duplicate, delete the selected node |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy, cut, paste the selected nodes |
+| `Ctrl+D` / `Del` | Duplicate, delete the selected nodes |
+| `F2` | Rename the selected node |
 | `Q` / `W` / `E` | Select, move, rotate tool |
-| `X` | Toggle local and world space |
-| `F` | Frame the selection |
+| `T` | Toggle local and world space |
+| `F` / `O` | Frame the selection, frame the origin |
 | `F5` / `Esc` | Play the game, and stop it while it runs |
+
+Copy, cut, duplicate and delete take whole subtrees, and every selected node,
+not just the primary one. Paste puts the clipboard beside the selected node as
+a sibling, keeping each pasted node's local transform, so pasting repeatedly
+lays copies out flat rather than nesting them. Names collide with nothing: a
+pasted node is renamed to the first free variant.
+
+Hierarchy:
+
+| Input | Action |
+| --- | --- |
+| Click, `Ctrl`+click, `Shift`+click | Select, toggle one node, select the range |
+| `Up` / `Down`, with `Shift` | Move the selection, extend it |
+| Double-click, `F2` | Rename in place; `Enter` commits, `Esc` cancels |
+| Drag onto a node | Reparent, preserving the global transform |
+| `Esc` | Clear the selection |
 
 Viewport navigation:
 

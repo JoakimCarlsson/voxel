@@ -4,6 +4,7 @@
 
 namespace voxel::editor::test {
 void test_prefab_edit();
+void test_node_clipboard();
 void test_history();
 void test_selection();
 void test_document();
@@ -19,6 +20,7 @@ void test_launcher_arguments();
 
 int main() {
     voxel::editor::test::test_prefab_edit();
+    voxel::editor::test::test_node_clipboard();
     voxel::editor::test::test_history();
     voxel::editor::test::test_selection();
     voxel::editor::test::test_document();

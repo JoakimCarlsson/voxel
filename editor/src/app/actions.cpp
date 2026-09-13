@@ -7,7 +7,7 @@
 namespace voxel::editor {
 namespace {
 
-constexpr std::array<ActionBinding, 28> bindings{{
+constexpr std::array<ActionBinding, 32> bindings{{
     {EditorAction::NewDocument, "New Scene", "Ctrl+N"},
     {EditorAction::OpenDocument, "Open Scene...", "Ctrl+O"},
     {EditorAction::SaveDocument, "Save Scene", "Ctrl+S"},
@@ -20,6 +20,10 @@ constexpr std::array<ActionBinding, 28> bindings{{
     {EditorAction::Redo, "Redo", "Ctrl+Y"},
     {EditorAction::DeleteSelection, "Delete", "Del"},
     {EditorAction::DuplicateSelection, "Duplicate", "Ctrl+D"},
+    {EditorAction::CopySelection, "Copy", "Ctrl+C"},
+    {EditorAction::CutSelection, "Cut", "Ctrl+X"},
+    {EditorAction::PasteNodes, "Paste", "Ctrl+V"},
+    {EditorAction::RenameSelection, "Rename", "F2"},
     {EditorAction::FocusSelection, "Focus Selection", "F"},
     {EditorAction::FocusOrigin, "Focus Origin", "O"},
     {EditorAction::ToolSelect, "Select Tool", "Q"},

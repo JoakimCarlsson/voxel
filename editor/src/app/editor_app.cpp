@@ -8,10 +8,13 @@
 #include "viewport/gizmo_draw.hpp"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <imgui.h>
+#include <span>
 #include <system_error>
 #include <utility>
+#include <vector>
 #include <voxel/desktop.hpp>
 #include <voxel/prefab_file.hpp>
 #include <voxel/project.hpp>
@@ -53,6 +56,35 @@ constexpr float status_bar_padding = 4.0F;
         break;
     }
     return node;
+}
+
+void remove_selection(Document& document, std::string name) {
+    const std::vector<std::int32_t> roots =
+        selection_roots(document.prefab(), document.selection().nodes());
+    if (roots.empty()) {
+        return;
+    }
+    document.apply(std::make_unique<ReplacePrefabCommand>(
+        removed_nodes(document.prefab(), roots), std::move(name)));
+    document.selection().clear();
+}
+
+void select_nodes(Document& document, std::span<const std::int32_t> nodes) {
+    document.selection().clear();
+    for (const std::int32_t node : nodes) {
+        document.selection().add(node);
+    }
+}
+
+[[nodiscard]] std::vector<std::int32_t>
+inserted_roots(const Prefab& fragment, std::span<const std::int32_t> added) {
+    std::vector<std::int32_t> roots;
+    for (std::size_t index = 0; index < added.size(); ++index) {
+        if (fragment.nodes()[index].parent < 0) {
+            roots.push_back(added[index]);
+        }
+    }
+    return roots;
 }
 
 } // namespace
@@ -145,10 +177,10 @@ void EditorApp::start(Scene& scene) {
 }
 
 EditorContext EditorApp::make_context(Scene& scene) {
-    return EditorContext{
-        documents_, *assets_, asset_watch_,   *preview_,     console_,
-        settings_,  project_, project_state_, subsystems_,   viewport_,
-        launcher_,  actions_, edits_,         project_root_, &scene};
+    return EditorContext{documents_,  *assets_,   asset_watch_,  *preview_,
+                         console_,    settings_,  project_,      project_state_,
+                         subsystems_, viewport_,  launcher_,     actions_,
+                         edits_,      clipboard_, project_root_, &scene};
 }
 
 void EditorApp::open_project(const std::filesystem::path& root) {
@@ -459,31 +491,69 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
         break;
     case EditorAction::DeleteSelection:
         if (document != nullptr) {
-            const std::int32_t node = document->selection().primary();
-            if (is_valid_node(document->prefab(), node)) {
-                document->apply(
-                    std::make_unique<RemoveNodeCommand>(node, "Delete"));
-                document->selection().clear();
-            }
+            remove_selection(*document, "Delete");
         }
         break;
     case EditorAction::DuplicateSelection:
         if (document != nullptr) {
-            const std::int32_t node = document->selection().primary();
-            if (is_valid_node(document->prefab(), node)) {
-                PrefabNode copy =
-                    document->prefab().nodes()[static_cast<std::size_t>(node)];
-                document->apply(std::make_unique<AddNodeCommand>(
-                    std::move(copy),
-                    document->prefab()
-                        .nodes()[static_cast<std::size_t>(node)]
-                        .parent,
-                    "Duplicate"));
-                document->selection().set(
-                    static_cast<std::int32_t>(
-                        document->prefab().nodes().size()) -
-                    1);
+            const std::vector<std::int32_t> roots = selection_roots(
+                document->prefab(), document->selection().nodes());
+            if (roots.empty()) {
+                break;
             }
+            Prefab next = document->prefab();
+            std::vector<std::int32_t> copies;
+            for (const std::int32_t root : roots) {
+                const std::array<std::int32_t, 1> one{root};
+                const Prefab fragment =
+                    extracted_nodes(document->prefab(), one);
+                const std::vector<std::int32_t> added =
+                    inserted_prefab(next, fragment,
+                                    document->prefab()
+                                        .nodes()[static_cast<std::size_t>(root)]
+                                        .parent);
+                if (!added.empty()) {
+                    copies.push_back(added.front());
+                }
+            }
+            document->apply(std::make_unique<ReplacePrefabCommand>(
+                std::move(next), "Duplicate"));
+            select_nodes(*document, copies);
+        }
+        break;
+    case EditorAction::CopySelection:
+        if (document != nullptr && !document->selection().empty()) {
+            clipboard_ = extracted_nodes(document->prefab(),
+                                         document->selection().nodes());
+        }
+        break;
+    case EditorAction::CutSelection:
+        if (document != nullptr && !document->selection().empty()) {
+            clipboard_ = extracted_nodes(document->prefab(),
+                                         document->selection().nodes());
+            remove_selection(*document, "Cut");
+        }
+        break;
+    case EditorAction::PasteNodes:
+        if (document != nullptr && !clipboard_.empty()) {
+            const std::int32_t primary = document->selection().primary();
+            const std::int32_t parent =
+                is_valid_node(document->prefab(), primary)
+                    ? document->prefab()
+                          .nodes()[static_cast<std::size_t>(primary)]
+                          .parent
+                    : -1;
+            Prefab next = document->prefab();
+            const std::vector<std::int32_t> added =
+                inserted_prefab(next, clipboard_, parent);
+            document->apply(std::make_unique<ReplacePrefabCommand>(
+                std::move(next), "Paste"));
+            select_nodes(*document, inserted_roots(clipboard_, added));
+        }
+        break;
+    case EditorAction::RenameSelection:
+        if (document != nullptr && !document->selection().empty()) {
+            request_hierarchy_rename(document->selection().primary());
         }
         break;
     case EditorAction::FocusSelection:
@@ -624,11 +694,19 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
             document != nullptr && document->history().can_undo();
         const bool can_redo =
             document != nullptr && document->history().can_redo();
+        const bool has_selection =
+            document != nullptr && !document->selection().empty();
         item(EditorAction::Undo, can_undo);
         item(EditorAction::Redo, can_redo);
         ImGui::Separator();
-        item(EditorAction::DuplicateSelection, document != nullptr);
-        item(EditorAction::DeleteSelection, document != nullptr);
+        item(EditorAction::CopySelection, has_selection);
+        item(EditorAction::CutSelection, has_selection);
+        item(EditorAction::PasteNodes,
+             document != nullptr && !clipboard_.empty());
+        ImGui::Separator();
+        item(EditorAction::DuplicateSelection, has_selection);
+        item(EditorAction::RenameSelection, has_selection);
+        item(EditorAction::DeleteSelection, has_selection);
         ImGui::EndMenu();
     }
 

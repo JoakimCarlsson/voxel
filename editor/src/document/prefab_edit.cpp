@@ -1,6 +1,7 @@
 #include "document/prefab_edit.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <span>
 #include <utility>
@@ -146,11 +147,47 @@ Transform global_transform(const Prefab& prefab, std::int32_t node) noexcept {
     return result;
 }
 
+std::vector<std::int32_t> tree_order(const Prefab& prefab) {
+    std::vector<std::int32_t> order;
+    order.reserve(prefab.nodes().size());
+    visit_depth_first(parents_of(prefab), no_node, order);
+    return order;
+}
+
+std::vector<std::int32_t> selection_roots(const Prefab& prefab,
+                                          std::span<const std::int32_t> nodes) {
+    std::vector<std::int32_t> roots;
+    for (const std::int32_t node : tree_order(prefab)) {
+        if (std::ranges::find(nodes, node) == nodes.end()) {
+            continue;
+        }
+        const bool nested =
+            std::ranges::any_of(roots, [&prefab, node](std::int32_t root) {
+                return is_ancestor(prefab, root, node);
+            });
+        if (!nested) {
+            roots.push_back(node);
+        }
+    }
+    return roots;
+}
+
 Prefab removed_node(const Prefab& prefab, std::int32_t node) {
-    if (!is_valid_node(prefab, node)) {
+    const std::array<std::int32_t, 1> one{node};
+    return removed_nodes(prefab, one);
+}
+
+Prefab removed_nodes(const Prefab& prefab,
+                     std::span<const std::int32_t> nodes) {
+    std::vector<std::int32_t> removed;
+    for (const std::int32_t root : selection_roots(prefab, nodes)) {
+        for (const std::int32_t node : subtree_nodes(prefab, root)) {
+            removed.push_back(node);
+        }
+    }
+    if (removed.empty()) {
         return prefab;
     }
-    const std::vector<std::int32_t> removed = subtree_nodes(prefab, node);
     const std::vector<std::int32_t> parents = parents_of(prefab);
     std::vector<std::int32_t> order;
     order.reserve(prefab.nodes().size());
@@ -161,6 +198,37 @@ Prefab removed_node(const Prefab& prefab, std::int32_t node) {
         }
     }
     return rebuilt(prefab, RebuildPlan{parents, order});
+}
+
+Prefab extracted_nodes(const Prefab& prefab,
+                       std::span<const std::int32_t> nodes) {
+    Prefab fragment;
+    std::vector<std::int32_t> remapped(prefab.nodes().size(), no_node);
+    for (const std::int32_t root : selection_roots(prefab, nodes)) {
+        for (const std::int32_t source : subtree_nodes(prefab, root)) {
+            PrefabNode node = prefab.nodes()[static_cast<std::size_t>(source)];
+            node.parent = source == root
+                              ? no_node
+                              : remapped[static_cast<std::size_t>(node.parent)];
+            remapped[static_cast<std::size_t>(source)] =
+                fragment.add_node(std::move(node));
+        }
+    }
+    return fragment;
+}
+
+std::vector<std::int32_t>
+inserted_prefab(Prefab& prefab, const Prefab& fragment, std::int32_t parent) {
+    const std::span<const PrefabNode> sources = fragment.nodes();
+    std::vector<std::int32_t> added(sources.size(), no_node);
+    for (std::size_t index = 0; index < sources.size(); ++index) {
+        const PrefabNode& source = sources[index];
+        const std::int32_t target =
+            source.parent < 0 ? parent
+                              : added[static_cast<std::size_t>(source.parent)];
+        added[index] = appended_node(prefab, source, target);
+    }
+    return added;
 }
 
 Prefab reparented_node(const Prefab& prefab, std::int32_t node,

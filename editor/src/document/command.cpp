@@ -62,6 +62,30 @@ void AddNodeCommand::undo(Prefab& prefab) {
     prefab = before_;
 }
 
+ReplacePrefabCommand::ReplacePrefabCommand(Prefab after, std::string name)
+    : after_{std::move(after)}, name_{std::move(name)} {}
+
+std::string_view ReplacePrefabCommand::name() const noexcept {
+    return name_;
+}
+
+DocumentChange ReplacePrefabCommand::change() const noexcept {
+    return DocumentChange::Structure;
+}
+
+std::int32_t ReplacePrefabCommand::touched_node() const noexcept {
+    return -1;
+}
+
+void ReplacePrefabCommand::redo(Prefab& prefab) {
+    before_ = prefab;
+    prefab = after_;
+}
+
+void ReplacePrefabCommand::undo(Prefab& prefab) {
+    prefab = before_;
+}
+
 RemoveNodeCommand::RemoveNodeCommand(std::int32_t node, std::string name)
     : node_{node}, name_{std::move(name)} {}
 

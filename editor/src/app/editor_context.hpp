@@ -4,6 +4,7 @@
 #include "document/document_list.hpp"
 
 #include <filesystem>
+#include <voxel/prefab.hpp>
 
 namespace voxel {
 class AssetLibrary;
@@ -37,6 +38,7 @@ struct EditorContext {
     GameLauncher& launcher;
     ActionQueue& actions;
     EditTracker& edits;
+    Prefab& clipboard;
     const std::filesystem::path& project_root;
     Scene* scene{};
 

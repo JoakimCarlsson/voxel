@@ -72,6 +72,7 @@ class EditorApp final : public App {
     GameLauncher launcher_;
     ActionQueue actions_;
     EditTracker edits_;
+    Prefab clipboard_;
     CameraHandle camera_{};
     DirectionalLightHandle sun_{};
     std::size_t previewed_document_{DocumentList::not_found};
