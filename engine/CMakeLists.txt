@@ -137,7 +137,9 @@ add_library(voxel_engine STATIC
     assets/game_schema.cpp
     assets/guid.cpp
     assets/json.cpp
+    assets/change_coalescer.cpp
     assets/project.cpp
+    assets/project_tree.cpp
     assets/property.cpp
     assets/property_json.cpp
     assets/vox_reader.cpp
@@ -191,6 +193,11 @@ add_library(voxel_engine STATIC
     ui/imgui/ui_imgui.cpp
     voxel/voxel_grid.cpp
 )
+if(WIN32)
+    target_sources(voxel_engine PRIVATE platform/win32/dir_watch_win32.cpp)
+else()
+    target_sources(voxel_engine PRIVATE platform/null/dir_watch_null.cpp)
+endif()
 add_library(voxel::engine ALIAS voxel_engine)
 if(VOXEL_ENABLE_IPO AND VOXEL_IPO_SUPPORTED)
     set_target_properties(voxel_engine PROPERTIES
@@ -328,6 +335,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_voxel_grid.cpp
         tests/test_vox_model.cpp
         tests/test_project.cpp
+        tests/test_project_tree.cpp
         tests/test_entity_document.cpp
         tests/test_document_file.cpp
         tests/test_asset_meta.cpp

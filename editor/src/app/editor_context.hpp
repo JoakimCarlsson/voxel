@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <voxel/component_type.hpp>
 #include <voxel/entity_document.hpp>
+#include <voxel/project_tree.hpp>
 
 namespace voxel {
 class AssetLibrary;
@@ -15,7 +16,6 @@ struct ProjectSettings;
 
 namespace voxel::editor {
 
-class AssetWatch;
 class EditTracker;
 class ConsoleLog;
 class GameLauncher;
@@ -30,7 +30,7 @@ struct EditorContext {
     DocumentList& documents;
     AssetLibrary& assets;
     ComponentRegistry& components;
-    AssetWatch& asset_watch;
+    ProjectTree& project_tree;
     Preview& preview;
     ConsoleLog& console;
     UserSettings& settings;

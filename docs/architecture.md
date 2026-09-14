@@ -107,8 +107,9 @@ core
   allocation policies. It must not know about gameplay or graphics APIs. Today
   that is the math and projection types, the generational `SlotMap` behind
   every handle, the frame loop and the profiling macros.
-- **platform** owns windows, events, input devices and clocks. SDL-specific
-  details stay private to its backend. It translates native events into the
+- **platform** owns windows, events, input devices, clocks and directory
+  watching. SDL-specific and Win32-specific details stay private to its
+  backends. It translates native events into the
   driver-neutral input state exposed to games. Named action bindings remain
   game-defined.
 - **voxel** owns spatial representation and queries. It stays usable without a
@@ -117,9 +118,11 @@ core
   `VoxModel` and the MagicaVoxel reader, the `EntityDocument` record model and
   its validation, the versioned JSON `.scene` and `.prefab` formats, the
   `.meta` sidecars and the `AssetIndex` that maps identities to paths, the
-  component type registry, and the `AssetLibrary` cache. It depends on `core`
-  and `voxel` and nothing else, so it is headless too, and it is the only part
-  of the engine that opens files at runtime. It deliberately knows nothing
+  component type registry, the `AssetLibrary` cache, and the `ProjectTree`
+  that lists a project's files and reports changes to them. It depends on
+  `core`, `voxel` and, for the directory watcher behind `ProjectTree`,
+  `platform`. It stays headless, and it is the only part of the engine that
+  opens files at runtime. It deliberately knows nothing
   about `Scene`: turning records into live objects is `scene`'s job, in
   `scene/scene_realization.cpp`, the same downward dependency as the renderer's
   on `voxel`. The engine creates the `AssetLibrary` for the project root, so no

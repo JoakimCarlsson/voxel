@@ -106,11 +106,13 @@ API reference:
 | Page | Types |
 | --- | --- |
 | [Engine](docs/api/engine.md) | `run`, `run_tooling`, `RunOptions`, `ToolingRequest`, `App`, `AppContext`, `FrameInfo` |
-| [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit` |
+| [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit`, `open_path`, `reveal_path` |
 | [Process](docs/api/process.md) | `Process`, `ProcessConfig` |
 | [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Asset library](docs/api/asset-library.md) | `AssetLibrary` |
+| [Project](docs/api/project.md) | `ProjectSettings`, `ProjectResult`, `create_project`, `build_project`, `BehaviorRequest`, `add_project_behavior` |
+| [Project tree](docs/api/project-tree.md) | `ProjectTree`, `ProjectEntry`, `EntryKind`, `TreeChange`, `TreeChangeKind`, `create_document_asset`, `remove_project_entry` |
 | [Scene](docs/api/scene/scene.md) | `Scene` |
 | [Entity](docs/api/scene/entity.md) | `Entity`, `EntityConfig`, `EntityHandle`, `SceneRayCastHit`, `TransformStats` |
 | [Scene change](docs/api/scene/scene-change.md) | `SceneChange`, `SceneChangeKind`, `SceneComponentKind`, `SceneComponentRef` |
@@ -132,7 +134,7 @@ API reference:
 | [Game schema](docs/api/authoring/game-schema.md) | `GameSchema`, `export_game_schema`, `apply_game_schema`, `executable_identity` |
 | [Scene realisation](docs/api/scene/scene-realization.md) | `Realization`, `RealizeConfig`, `RealizeInput`, `RealizedEntity`, `RealizedBehavior`, `attach_voxel_body`, `detach_voxel_body` |
 | [Scene runtime](docs/api/scene/scene-runtime.md) | `SceneRuntime`, `SpawnRequest`, `SpawnToken`, `SpawnResult`, `SpawnState` |
-| [Behavior](docs/api/scene/behavior.md) | `Behavior` |
+| [Behavior](docs/api/scene/behavior.md) | `Behavior`, `BehaviorRegistrar` |
 | [Engine events](docs/api/scene/engine-events.md) | `ContactEvent`, `ContactPhase`, `VoxelDestructionEvent` |
 | [Rigid body](docs/api/physics/rigid-body.md) | `RigidBody` |
 | [Static body](docs/api/physics/static-body.md) | `StaticBody` |

@@ -20,6 +20,7 @@ void test_scene_runtime();
 void test_scene_events();
 void test_game_schema();
 void test_project();
+void test_project_tree();
 void test_voxel_destruction();
 void test_camera();
 void test_frame_stats();

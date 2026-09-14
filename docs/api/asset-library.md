@@ -69,7 +69,12 @@ const voxel::PrefabAsset& door =
 
 Note that the library's root is only ever read from.
 
-See also: [Vox model](voxel/vox-model.md),
+`forget` drops one cached model or prefab by path, which is what a project
+watcher needs when a single file changed; `clear` drops everything and is for
+the case where the tree was rescanned and nothing is known to be current.
+Neither touches the index.
+
+See also: [Project tree](project-tree.md), [Vox model](voxel/vox-model.md),
 [Asset metadata](authoring/asset-meta.md),
 [Document files](authoring/document-file.md),
 [Scene realisation](scene/scene-realization.md), [Engine](engine.md),

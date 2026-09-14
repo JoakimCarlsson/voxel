@@ -94,6 +94,42 @@ void test_project() {
     VOXEL_CHECK(player.find("configure_input") == std::string::npos);
     VOXEL_CHECK(player.find("look_at_from") == std::string::npos);
 
+    VOXEL_CHECK(behavior_class_name("door opener") == "DoorOpener");
+    VOXEL_CHECK(behavior_class_name("DoorOpener") == "DoorOpener");
+    VOXEL_CHECK(behavior_class_name("spinner") == "Spinner");
+    VOXEL_CHECK(behavior_class_name("2fast") == "B2fast");
+    VOXEL_CHECK(behavior_file_stem("Door Opener") == "door_opener");
+    VOXEL_CHECK(behavior_file_stem("DoorOpener") == "door_opener");
+    VOXEL_CHECK(behavior_type_key("Door Opener") == "game.door_opener");
+
+    BehaviorRequest request;
+    request.name = "Door Opener";
+    request.type_key = behavior_type_key(request.name);
+    const std::string generated = behavior_source(request);
+    VOXEL_CHECK(generated.find("class DoorOpener final") != std::string::npos);
+    VOXEL_CHECK(generated.find("game.door_opener") != std::string::npos);
+    VOXEL_CHECK(generated.find("BehaviorRegistrar") != std::string::npos);
+    VOXEL_CHECK(generated.find("\"Door Opener\"") != std::string::npos);
+
+    const BehaviorScaffold scaffold =
+        add_project_behavior(root / "made", request);
+    VOXEL_CHECK(scaffold.ok);
+    VOXEL_CHECK(scaffold.message == "src/door_opener.cpp");
+    VOXEL_CHECK(std::filesystem::exists(scaffold.source, failure));
+    VOXEL_CHECK(!add_project_behavior(root / "made", request).ok);
+    VOXEL_CHECK(!add_project_behavior(root / "nowhere", request).ok);
+
+    BehaviorRequest unnamed;
+    unnamed.name = "   ";
+    VOXEL_CHECK(!add_project_behavior(root / "made", unnamed).ok);
+
+    std::ifstream lists{root / "made" / "CMakeLists.txt"};
+    const std::string cmake{std::istreambuf_iterator<char>{lists},
+                            std::istreambuf_iterator<char>{}};
+    VOXEL_CHECK(cmake.find("VOXEL_GAME_SOURCES") != std::string::npos);
+    VOXEL_CHECK(cmake.find("CONFIGURE_DEPENDS") != std::string::npos);
+    VOXEL_CHECK(cmake.find("src/main.cpp") == std::string::npos);
+
     std::filesystem::remove_all(root, failure);
 }
 } // namespace voxel::test

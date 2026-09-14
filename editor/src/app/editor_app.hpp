@@ -1,7 +1,6 @@
 #pragma once
 
 #include "app/actions.hpp"
-#include "app/asset_watch.hpp"
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
 #include "app/panel_registry.hpp"
@@ -57,7 +56,7 @@ class EditorApp final : public App {
     void perform(EditorContext& context, const ActionRequest& request);
     void sync_preview(Scene& scene);
     void refresh_window_title();
-    void poll_focus(EditorContext& context);
+    void poll_project_changes(EditorContext& context);
     void add_entity(EditorContext& context);
     void save_selection_as_prefab(const std::filesystem::path& path);
     void open_document(const std::filesystem::path& path);
@@ -71,7 +70,7 @@ class EditorApp final : public App {
     std::unique_ptr<Preview> preview_;
     ComponentRegistry* components_{};
     DocumentList documents_;
-    AssetWatch asset_watch_;
+    ProjectTree project_tree_;
     ConsoleLog console_;
     UserSettings settings_;
     ProjectSettings project_;

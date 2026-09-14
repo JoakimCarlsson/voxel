@@ -35,6 +35,7 @@ class AssetLibrary final {
     void add_vox_model(std::string_view path, VoxModel model);
     void add_prefab(std::string_view path, PrefabAsset value);
 
+    void forget(std::string_view path);
     void clear() noexcept;
 
   private:

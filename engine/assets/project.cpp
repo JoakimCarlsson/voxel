@@ -7,6 +7,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <voxel/document_file.hpp>
 #include <voxel/process.hpp>
@@ -125,6 +126,49 @@ int main(int argc, char** argv) {
 }
 )SOURCE";
 
+constexpr std::string_view source_glob =
+    "file(GLOB VOXEL_GAME_SOURCES CONFIGURE_DEPENDS\n"
+    "     \"${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp\")\n";
+
+[[nodiscard]] std::vector<std::string> split_words(std::string_view name) {
+    std::vector<std::string> words;
+    std::string current;
+    char previous = 0;
+    for (const char character : name) {
+        const auto raw = static_cast<unsigned char>(character);
+        if (std::isalnum(raw) == 0) {
+            if (!current.empty()) {
+                words.push_back(std::exchange(current, {}));
+            }
+            previous = 0;
+            continue;
+        }
+        const bool boundary =
+            std::isupper(raw) != 0 &&
+            (std::islower(static_cast<unsigned char>(previous)) != 0 ||
+             std::isdigit(static_cast<unsigned char>(previous)) != 0);
+        if (boundary && !current.empty()) {
+            words.push_back(std::exchange(current, {}));
+        }
+        current.push_back(character);
+        previous = character;
+    }
+    if (!current.empty()) {
+        words.push_back(std::move(current));
+    }
+    return words;
+}
+
+[[nodiscard]] std::string lowered(std::string_view value) {
+    std::string result;
+    result.reserve(value.size());
+    for (const char character : value) {
+        result.push_back(static_cast<char>(
+            std::tolower(static_cast<unsigned char>(character))));
+    }
+    return result;
+}
+
 [[nodiscard]] std::string sanitized(std::string_view name) {
     std::string value;
     for (const char character : name) {
@@ -168,6 +212,31 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
         value.remove_suffix(1);
     }
     return value;
+}
+
+[[nodiscard]] bool ensure_source_listed(const std::filesystem::path& root,
+                                        const std::string& relative) {
+    const std::filesystem::path lists = root / "CMakeLists.txt";
+    std::string text = read_file(lists);
+    if (text.empty()) {
+        return false;
+    }
+    if (text.find("VOXEL_GAME_SOURCES") != std::string::npos ||
+        text.find(relative) != std::string::npos) {
+        return true;
+    }
+    const std::size_t start = text.find("add_executable(");
+    if (start == std::string::npos) {
+        return false;
+    }
+    const std::size_t close = text.find(')', start);
+    if (close == std::string::npos) {
+        return false;
+    }
+    const bool own_line = close > 0 && text[close - 1] == '\n';
+    text.insert(close, own_line ? "    " + relative + "\n"
+                                : "\n    " + relative + "\n");
+    return write_file(lists, text);
 }
 
 [[nodiscard]] ProjectResult run_step(const ProcessConfig& config,
@@ -319,7 +388,8 @@ ProjectResult create_project(const std::filesystem::path& root) {
              "\"\n    CACHE PATH \"Voxel engine source directory\")\n\n";
     lists += "add_subdirectory(\"${VOXEL_ENGINE_DIR}\"\n";
     lists += "                 \"${CMAKE_BINARY_DIR}/voxel-engine\")\n\n";
-    lists += "add_executable(" + target + " src/main.cpp)\n";
+    lists += std::string{source_glob} + "\n";
+    lists += "add_executable(" + target + " ${VOXEL_GAME_SOURCES})\n";
     lists += "target_link_libraries(" + target + " PRIVATE voxel::engine)\n";
     lists += "target_compile_features(" + target + " PRIVATE cxx_std_23)\n";
     lists +=
@@ -351,6 +421,135 @@ ProjectResult create_project(const std::filesystem::path& root) {
     }
     ensure_project_state_directory(root);
     return {true, name};
+}
+
+std::string behavior_class_name(std::string_view name) {
+    std::string result;
+    for (const std::string& word : split_words(name)) {
+        const std::string lower = lowered(word);
+        result.push_back(static_cast<char>(
+            std::toupper(static_cast<unsigned char>(lower.front()))));
+        result.append(lower, 1);
+    }
+    if (result.empty() ||
+        std::isdigit(static_cast<unsigned char>(result.front())) != 0) {
+        result.insert(result.begin(), 'B');
+    }
+    return result;
+}
+
+std::string behavior_file_stem(std::string_view name) {
+    std::string result;
+    for (const std::string& word : split_words(name)) {
+        if (!result.empty()) {
+            result.push_back('_');
+        }
+        result += lowered(word);
+    }
+    if (result.empty() ||
+        std::isdigit(static_cast<unsigned char>(result.front())) != 0) {
+        result.insert(result.begin(), 'b');
+    }
+    return result;
+}
+
+std::string behavior_type_key(std::string_view name) {
+    return "game." + behavior_file_stem(name);
+}
+
+std::string behavior_source(const BehaviorRequest& request) {
+    const std::string type = behavior_class_name(request.name);
+    const std::string key = request.type_key.empty()
+                                ? behavior_type_key(request.name)
+                                : request.type_key;
+    const std::string label = request.name.empty() ? type : request.name;
+
+    std::string text;
+    text += "#include <memory>\n";
+    text += "#include <string>\n";
+    text += "#include <string_view>\n";
+    text += "#include <utility>\n";
+    text += "#include <voxel/app.hpp>\n";
+    text += "#include <voxel/behavior.hpp>\n";
+    text += "#include <voxel/component_type.hpp>\n";
+    text += "#include <voxel/scene.hpp>\n\n";
+    text += "namespace {\n\n";
+    text += "class " + type + " final : public voxel::Behavior {\n";
+    text += "  public:\n";
+    text += "    void apply_property(std::string_view key,\n";
+    text += "                        const voxel::PropertyValue& value) "
+            "override {\n";
+    text += "        if (key == \"speed\") {\n";
+    text += "            speed_ = value.number;\n";
+    text += "        }\n";
+    text += "    }\n\n";
+    text += "    void initialize() override {\n";
+    text += "        start_ = scene().entity(entity()).transform();\n";
+    text += "    }\n\n";
+    text += "    void update(const voxel::FrameInfo& frame) override {\n";
+    text += "        turns_ += frame.delta_seconds * speed_;\n";
+    text += "        voxel::Transform moved = start_;\n";
+    text += "        moved.basis =\n";
+    text += "            voxel::basis_from_quat(voxel::quat_from_axis_angle(\n";
+    text += "                voxel::world_up, turns_)) *\n";
+    text += "            start_.basis;\n";
+    text += "        scene().set_entity_transform(entity(), moved);\n";
+    text += "    }\n\n";
+    text += "  private:\n";
+    text += "    float speed_{1.0F};\n";
+    text += "    float turns_{};\n";
+    text += "    voxel::Transform start_{};\n";
+    text += "};\n\n";
+    text += "[[nodiscard]] voxel::ComponentTypeDescriptor describe() {\n";
+    text += "    voxel::ComponentTypeDescriptor type;\n";
+    text += "    type.key = \"" + key + "\";\n";
+    text += "    type.label = \"" + label + "\";\n\n";
+    text += "    voxel::PropertyDescriptor speed;\n";
+    text += "    speed.key = \"speed\";\n";
+    text += "    speed.label = \"Speed\";\n";
+    text += "    speed.type = voxel::PropertyType::Float;\n";
+    text += "    speed.default_value = voxel::make_float(1.0F);\n";
+    text += "    speed.minimum = 0.0F;\n";
+    text += "    speed.maximum = 100.0F;\n";
+    text += "    speed.step = 0.05F;\n";
+    text += "    type.properties.push_back(std::move(speed));\n\n";
+    text += "    return type;\n";
+    text += "}\n\n";
+    text += "[[maybe_unused]] const voxel::BehaviorRegistrar registrar{\n";
+    text += "    describe(), [] { return std::make_unique<" + type;
+    text += ">(); }};\n\n";
+    text += "} // namespace\n";
+    return text;
+}
+
+BehaviorScaffold add_project_behavior(const std::filesystem::path& root,
+                                      const BehaviorRequest& request) {
+    if (split_words(request.name).empty()) {
+        return {false, "The behaviour needs a name", {}};
+    }
+    std::error_code failure;
+    if (!std::filesystem::exists(root / "CMakeLists.txt", failure)) {
+        return {false, "This project has no CMakeLists.txt", {}};
+    }
+    const std::filesystem::path directory = request.directory.empty()
+                                                ? std::filesystem::path{"src"}
+                                                : request.directory;
+    const std::string stem = behavior_file_stem(request.name);
+    const std::string relative = (directory / (stem + ".cpp")).generic_string();
+    const std::filesystem::path source = root / relative;
+    if (std::filesystem::exists(source, failure)) {
+        return {false, relative + " already exists", {}};
+    }
+    if (!write_file(source, behavior_source(request))) {
+        return {false, "Could not write " + relative, {}};
+    }
+    if (!ensure_source_listed(root, relative)) {
+        return {false,
+                "Wrote " + relative + " but could not add it to " +
+                    "CMakeLists.txt",
+                source};
+    }
+    return {true, relative, source};
 }
 
 std::vector<ProjectBuildStep>

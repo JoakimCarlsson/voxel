@@ -66,6 +66,17 @@ void AssetLibrary::rescan() {
     impl_->index.scan();
 }
 
+void AssetLibrary::forget(std::string_view path) {
+    std::string key;
+    try {
+        key = normalized(path);
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    impl_->vox_models.erase(key);
+    impl_->prefabs.erase(key);
+}
+
 std::string AssetLibrary::resolve(const AssetReference& reference) const {
     if (!reference.asset.valid()) {
         throw std::runtime_error{"asset reference " +

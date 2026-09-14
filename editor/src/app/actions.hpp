@@ -18,6 +18,7 @@ enum class EditorAction : std::uint8_t {
     OpenProject,
     NewProject,
     BuildProject,
+    NewBehavior,
     Undo,
     Redo,
     DeleteSelection,

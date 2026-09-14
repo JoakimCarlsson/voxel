@@ -47,6 +47,26 @@ project_schema_path(const std::filesystem::path& root,
 [[nodiscard]] ProjectResult build_project(const std::filesystem::path& root,
                                           const ProjectOutput& output);
 
+struct BehaviorRequest {
+    std::string name;
+    std::string type_key;
+    std::filesystem::path directory{"src"};
+};
+
+struct BehaviorScaffold {
+    bool ok{false};
+    std::string message;
+    std::filesystem::path source;
+};
+
+[[nodiscard]] std::string behavior_class_name(std::string_view name);
+[[nodiscard]] std::string behavior_file_stem(std::string_view name);
+[[nodiscard]] std::string behavior_type_key(std::string_view name);
+[[nodiscard]] std::string behavior_source(const BehaviorRequest& request);
+[[nodiscard]] BehaviorScaffold
+add_project_behavior(const std::filesystem::path& root,
+                     const BehaviorRequest& request);
+
 struct ProjectBuildStep {
     ProcessConfig process;
     std::string description;

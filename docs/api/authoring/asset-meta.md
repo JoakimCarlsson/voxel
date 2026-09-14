@@ -42,9 +42,13 @@ disposable: it is rebuilt from source metadata, never trusted as a cache.
 
 | Function | Notes |
 | --- | --- |
-| `bool move_asset(from, to, journal_directory, error)` | Moves the asset and its sidecar. Because that is two renames, it first writes a journal record so an interrupted move can be completed. |
+| `bool move_asset(const AssetMove& move, std::string& error)` | Moves the asset and its sidecar. Because that is two renames, it first writes a journal record so an interrupted move can be completed. |
 | `Guid duplicate_asset(from, to, error)` | Copies the file and writes a new identity, so a duplicate is a new asset. |
 | `void recover_asset_moves(const std::filesystem::path& journal_directory)` | Completes or discards interrupted moves. The editor runs it when a project opens. |
 
+`AssetMove` carries `from`, `to` and the `journal_directory`. A rename is a
+move within one directory; there is no separate rename. Creating and deleting
+files, and listing them, are [project tree](../project-tree.md) operations.
+
 See also: [Asset library](../asset-library.md),
-[Document files](document-file.md).
+[Document files](document-file.md), [Project tree](../project-tree.md).

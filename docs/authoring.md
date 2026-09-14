@@ -242,6 +242,13 @@ marks it stale, and blocks Play when the binary and schema do not match.
 Compiler output is shown through the existing console process capture.
 Editing serialised property values never needs a rebuild; changing C++ does.
 
+A behaviour source file registers itself with a
+[`BehaviorRegistrar`](api/scene/behavior.md) at namespace scope, so the editor
+can add one to a project by writing a single file: no header, no registration
+call in `main.cpp`, and no edit to the project's build script, which globs its
+sources. The build that follows re-exports the schema, which is what makes the
+new component appear in the inspector.
+
 Build and Play runs build, schema refresh, the required document saves, then
 launch. Plain Play uses the last successful matching build and shows its
 identity. No game code is loaded into the editor process and no game project

@@ -41,11 +41,15 @@ tree, because that is what turns a second person on the project into a merge
 conflict on every commit. The per-user directory comes from
 [`voxel::preference_directory`](api/desktop.md).
 
-Assets reload when they change on disk. The editor records each `.vox`,
-`.scene` and `.prefab` file's modification time and rescans when the window
-regains focus, which is what catches the case that matters: leaving the editor,
-editing a model elsewhere, and coming back. A save whose file changed since it
-was opened is refused rather than silently overwriting the other edit.
+Assets reload when they change on disk, while the editor is running. The
+engine watches the project with the operating system's own notifications
+through [`ProjectTree`](api/project-tree.md) and the editor drains the changes
+each frame, so editing a model in another application updates the viewport
+without touching the editor first. Bursts are coalesced, because every
+application saves by writing a temporary file and renaming it. Where a platform
+has no watcher the editor falls back to rescanning when the window regains
+focus. A save whose file changed since it was opened is refused rather than
+silently overwriting the other edit.
 
 References store an asset's identity from its `.meta` sidecar, so moving or
 renaming a model in the project does not break the scenes that use it. Two
@@ -126,7 +130,7 @@ editor/
     document/       document, command, history, selection, document editing
     preview/        document to Scene, editor camera
     viewport/       viewport, ray picking, tool dispatch, transform gizmo
-    panels/         hierarchy, inspector, assets, console, property rows, search
+    panels/         hierarchy, inspector, project, console, property rows, search
     subsystems/     one folder per engine subsystem being authored
       light/
       voxel/
@@ -196,7 +200,7 @@ narrower than it first appears:
 ## Interface
 
 The arrangement is the one editors worth imitating converge on: the hierarchy
-and the inspector facing each other across the viewport, assets below the
+and the inspector facing each other across the viewport, the project below the
 hierarchy, output along the bottom, open documents as tabs above the viewport.
 Dear ImGui persists whatever the user rearranges, so this is a starting layout
 rather than a fixed one, and **View, Reset Layout** restores it.
@@ -231,6 +235,24 @@ Hierarchy:
 | Double-click, `F2` | Rename in place; `Enter` commits, `Esc` cancels |
 | Drag onto a node | Reparent, preserving the global transform |
 | `Esc` | Clear the selection |
+
+Project:
+
+| Input | Action |
+| --- | --- |
+| Click a folder, double-click a folder row | Show its contents |
+| Double-click a scene or prefab | Open it as a document |
+| Double-click a model | Add it to the open document |
+| Double-click a source or text file | Open it in the desktop's editor |
+| Drag onto a folder | Move the file, keeping its identity |
+| Right-click | Open, rename, duplicate, delete, show in Explorer |
+| **Create** | Folder, scene, prefab, or a C++ behaviour |
+
+**Create, Behaviour** writes a `voxel::Behavior` subclass into the project's
+`src`, opens it in the desktop's editor, and builds. The behaviour registers
+itself, so no other file changes, and the build re-exports the schema, so the
+new component appears in **Add Component** when it finishes. The editor never
+edits C++ text itself.
 
 Viewport navigation:
 

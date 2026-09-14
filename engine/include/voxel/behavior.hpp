@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <voxel/component_type.hpp>
 #include <voxel/engine_events.hpp>
 #include <voxel/guid.hpp>
 #include <voxel/handle.hpp>
@@ -54,6 +55,17 @@ class Behavior {
     bool enabled_{true};
     bool initialized_{false};
     bool active_{false};
+};
+
+class BehaviorRegistrar final {
+  public:
+    BehaviorRegistrar(ComponentTypeDescriptor type, BehaviorFactory factory);
+    ~BehaviorRegistrar() = default;
+
+    BehaviorRegistrar(const BehaviorRegistrar&) = delete;
+    BehaviorRegistrar& operator=(const BehaviorRegistrar&) = delete;
+    BehaviorRegistrar(BehaviorRegistrar&&) = delete;
+    BehaviorRegistrar& operator=(BehaviorRegistrar&&) = delete;
 };
 
 } // namespace voxel

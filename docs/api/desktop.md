@@ -163,6 +163,17 @@ tool uses to launch a second copy of itself in another mode rather than
 depending on some other binary being present. It returns an empty path if the
 platform cannot report it.
 
+## Opening a path
+
+| Function | Notes |
+| --- | --- |
+| `bool open_path(const std::filesystem::path& path)` | Opens a file or folder with whatever the desktop has registered for it. False when the path does not exist or the desktop refused. |
+| `bool reveal_path(const std::filesystem::path& path)` | Shows the path in the desktop's file manager, selected where the platform supports it. |
+
+These exist so a tool can hand a source file to the editor a person already
+uses, rather than growing a text editor of its own. Nothing is assumed about
+which application answers.
+
 ## Example
 
 ```cpp

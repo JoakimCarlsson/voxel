@@ -63,6 +63,9 @@ preference_directory(std::string_view organization,
                      std::string_view application);
 [[nodiscard]] std::filesystem::path executable_path();
 
+bool open_path(const std::filesystem::path& path);
+bool reveal_path(const std::filesystem::path& path);
+
 struct WindowRect {
     int x{};
     int y{};

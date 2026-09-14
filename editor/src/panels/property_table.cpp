@@ -1,6 +1,5 @@
 #include "panels/property_table.hpp"
 
-#include "app/asset_watch.hpp"
 #include "app/theme.hpp"
 #include "document/document.hpp"
 

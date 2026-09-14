@@ -84,6 +84,34 @@ class Door final : public voxel::Behavior {
 };
 ```
 
+## `BehaviorRegistrar`
+
+| Member | Notes |
+| --- | --- |
+| `BehaviorRegistrar(ComponentTypeDescriptor type, BehaviorFactory factory)` | Registers the type with the process registry. Neither copyable nor movable. |
+
+Declaring one at namespace scope registers a behaviour as the program starts,
+so a source file added to a project needs no entry in `main.cpp` and no header
+of its own. This is what the editor's **New Behaviour** scaffolds, and it is
+why adding a component to a project is one file and a build.
+
+It works because a project compiles its sources straight into its executable,
+where a static initialiser is never discarded. A behaviour placed in a static
+library of its own would need the usual measures to keep it linked.
+
+```cpp
+namespace {
+
+class Door final : public voxel::Behavior { ... };
+
+[[nodiscard]] voxel::ComponentTypeDescriptor describe() { ... }
+
+[[maybe_unused]] const voxel::BehaviorRegistrar registrar{
+    describe(), [] { return std::make_unique<Door>(); }};
+
+} // namespace
+```
+
 See also: [Scene runtime](scene-runtime.md),
 [Component types](../authoring/component-type.md),
-[Engine events](engine-events.md).
+[Engine events](engine-events.md), [Project](../project.md).

@@ -22,7 +22,6 @@ endif()
 
 add_library(voxel_editor_lib STATIC
     src/app/actions.cpp
-    src/app/asset_watch.cpp
     src/app/console_log.cpp
     src/app/editor_app.cpp
     src/app/layout.cpp
@@ -37,7 +36,7 @@ add_library(voxel_editor_lib STATIC
     src/document/history.cpp
     src/document/document_edit.cpp
     src/document/selection.cpp
-    src/panels/assets_panel.cpp
+    src/panels/project_panel.cpp
     src/panels/console_panel.cpp
     src/panels/hierarchy_panel.cpp
     src/panels/inspector_panel.cpp

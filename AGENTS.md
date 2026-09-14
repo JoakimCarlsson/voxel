@@ -38,6 +38,8 @@ engine/
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                GLSL sources and includes compiled to SPIR-V by glslc
   platform/sdl/           Window creation and native event handling through SDL3
+  platform/win32/         Native directory watching
+  platform/null/          Directory watching where a platform has no backend
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
@@ -48,7 +50,7 @@ editor/
   src/document/           Document, command, history, selection, document editing
   src/preview/            Document to Scene, editor camera
   src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
-  src/panels/             Hierarchy, inspector, assets, console, property rows, search
+  src/panels/             Hierarchy, inspector, project, console, property rows, search
   src/subsystems/         One folder per engine subsystem being authored
   src/run/                Launching the game as a separate process
   tests/                  Headless editor tests (voxel_editor_tests, CTest)
@@ -177,19 +179,20 @@ change. Adding a public type means adding a page and linking it from
 
 Build and run with `make run`, then open a project directory: any folder with a
 `project.voxel` file beside its `.vox` models, `.prefab` hierarchies and
-`.scene` levels. The editor opens with the hierarchy and assets on the left,
-the inspector on the right, the console along the bottom and the viewport
+`.scene` levels. The editor opens with the hierarchy and the project on the
+left, the inspector on the right, the console along the bottom and the viewport
 between them, drawn over the live scene.
 
-The project's `.vox`, `.scene` and `.prefab` files appear in the assets panel.
-Double-click a model to add an entity with a voxel model component, double-click
-a scene or prefab to open it as a document, drag nodes in the hierarchy to
-reparent them, and drag the coloured gizmo axes to move and rotate the
-selection, watching the change land in the viewport as it is dragged. Add
+The project panel browses the project's folders and every file in them, not
+only assets. Double-click a model to add an entity with a voxel model
+component, double-click a scene or prefab to open it as a document, and use
+Create to add a folder, a scene, a prefab or a C++ behaviour. Drag nodes in the
+hierarchy to reparent them, and drag the coloured gizmo axes to move and rotate
+the selection, watching the change land in the viewport as it is dragged. Add
 Component adds a light, a camera, voxel physics or a game behaviour; adding one
 pulls in its prerequisites as a single undo entry. Ctrl+Z undoes one whole drag,
 not a frame of it, and the tab title's asterisk clears on save. Editing a `.vox`
-file in another program and returning to the editor reloads it.
+file in another program reloads it in the editor without switching windows.
 
 Nothing simulates while authoring: give an entity a dynamic voxel body and it
 stays exactly where it is placed, because `App::simulates_physics` is false for

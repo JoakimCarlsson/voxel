@@ -39,7 +39,7 @@ void build_default_layout(ImGuiID dock_space) {
         left, ImGuiDir_Down, assets_ratio, nullptr, &left);
 
     ImGui::DockBuilderDockWindow("Hierarchy", left);
-    ImGui::DockBuilderDockWindow("Assets", left_bottom);
+    ImGui::DockBuilderDockWindow("Project", left_bottom);
     ImGui::DockBuilderDockWindow("Inspector", right);
     ImGui::DockBuilderDockWindow("Console", bottom);
     ImGui::DockBuilderFinish(dock_space);

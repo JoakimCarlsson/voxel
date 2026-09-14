@@ -122,7 +122,8 @@ void EditorApp::start(const AppContext& context) {
                 draw_hierarchy_panel);
     panels_.add("inspector", "Inspector", &settings_.show_inspector,
                 draw_inspector_panel);
-    panels_.add("assets", "Assets", &settings_.show_assets, draw_assets_panel);
+    panels_.add("project", "Project", &settings_.show_assets,
+                draw_project_panel);
     panels_.add("console", "Console", &settings_.show_console,
                 draw_console_panel);
 
@@ -145,7 +146,7 @@ void EditorApp::start(const AppContext& context) {
 
 EditorContext EditorApp::make_context(Scene& scene) {
     return EditorContext{
-        documents_, *assets_,      *components_, asset_watch_,   *preview_,
+        documents_, *assets_,      *components_, project_tree_,  *preview_,
         console_,   settings_,     project_,     project_state_, subsystems_,
         viewport_,  launcher_,     builder_,     actions_,       edits_,
         clipboard_, project_root_, &scene};
@@ -177,8 +178,7 @@ void EditorApp::open_project(const std::filesystem::path& root) {
     assets_ = std::make_unique<AssetLibrary>(asset_root);
     preview_ = std::make_unique<Preview>(*assets_, *components_);
     previewed_document_ = DocumentList::not_found;
-    asset_watch_.set_root(asset_root);
-    asset_watch_.scan();
+    project_tree_.set_root(asset_root);
 
     ensure_project_state_directory(project_root_);
     recover_asset_moves(project_state_directory(project_root_));
@@ -273,7 +273,7 @@ bool EditorApp::save_document(Document& document,
         document.mark_saved();
         document.set_saved_at(std::filesystem::last_write_time(path, failure));
         console_.success("Saved " + path.filename().string());
-        asset_watch_.scan();
+        project_tree_.rescan();
         assets_->index().add(
             id, std::filesystem::relative(path, assets_->root(), failure)
                     .generic_string());
@@ -342,17 +342,48 @@ void EditorApp::refresh_window_title() {
     }
 }
 
-void EditorApp::poll_focus(EditorContext& context) {
-    const bool focused = window_focused();
-    if (focused && !was_focused_) {
-        const std::vector<std::string> changed = asset_watch_.poll_changes();
-        if (!changed.empty()) {
+void EditorApp::poll_project_changes(EditorContext& context) {
+    std::size_t reloaded = 0;
+    bool reindex = false;
+    for (const TreeChange& change : project_tree_.take_changes()) {
+        if (change.kind == TreeChangeKind::Rescanned) {
             assets_->clear();
             assets_->rescan();
-            context.console.info("Reloaded " + std::to_string(changed.size()) +
-                                 " changed asset(s)");
             previewed_document_ = DocumentList::not_found;
+            context.console.warning("Many files changed at once; the project "
+                                    "was rescanned");
+            reloaded = 0;
+            reindex = false;
+            continue;
         }
+        if (change.entry_kind == EntryKind::Source) {
+            continue;
+        }
+        if (change.kind != TreeChangeKind::Modified) {
+            reindex = true;
+        }
+        if (!is_placeable_entry(change.entry_kind) &&
+            !is_document_entry(change.entry_kind)) {
+            continue;
+        }
+        assets_->forget(change.relative);
+        previewed_document_ = DocumentList::not_found;
+        ++reloaded;
+    }
+    if (reindex) {
+        assets_->rescan();
+    }
+    if (reloaded != 0) {
+        context.console.info("Reloaded " + std::to_string(reloaded) +
+                             " changed asset(s)");
+    }
+
+    const bool focused = window_focused();
+    if (focused && !was_focused_ && !project_tree_.watching()) {
+        project_tree_.rescan();
+        assets_->clear();
+        assets_->rescan();
+        previewed_document_ = DocumentList::not_found;
     }
     was_focused_ = focused;
 }
@@ -437,7 +468,7 @@ void EditorApp::save_selection_as_prefab(const std::filesystem::path& path) {
     }
     try {
         const Guid id = save_prefab(asset, path, backup_directory());
-        asset_watch_.scan();
+        project_tree_.rescan();
         assets_->clear();
         assets_->rescan();
         console_.success("Saved prefab " + path.filename().string() + " (" +
@@ -614,6 +645,23 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
     case EditorAction::BuildProject:
         static_cast<void>(build_project());
         break;
+    case EditorAction::NewBehavior: {
+        BehaviorRequest wanted;
+        wanted.name = request.payload;
+        wanted.type_key = behavior_type_key(wanted.name);
+        const BehaviorScaffold scaffold =
+            add_project_behavior(project_root_, wanted);
+        if (!scaffold.ok) {
+            console_.error(scaffold.message);
+            break;
+        }
+        project_tree_.rescan();
+        console_.success("Created " + scaffold.message + " as " +
+                         wanted.type_key);
+        static_cast<void>(open_path(scaffold.source));
+        static_cast<void>(build_project());
+        break;
+    }
     case EditorAction::RefreshSchema:
         refresh_schema(false);
         break;
@@ -1039,7 +1087,7 @@ void EditorApp::update(const AppContext& app, const FrameInfo& frame) {
 
     launcher_.poll(console_);
     poll_build();
-    poll_focus(context);
+    poll_project_changes(context);
     poll_shortcuts(actions_, launcher_.running());
 
     draw_menu_bar(context);

@@ -1,3 +1,4 @@
+#include <utility>
 #include <voxel/behavior.hpp>
 
 namespace voxel {
@@ -50,6 +51,11 @@ bool Behavior::enabled() const noexcept {
 
 void Behavior::set_enabled(bool enabled) noexcept {
     enabled_ = enabled;
+}
+
+BehaviorRegistrar::BehaviorRegistrar(ComponentTypeDescriptor type,
+                                     BehaviorFactory factory) {
+    component_registry().add_behavior(std::move(type), std::move(factory));
 }
 
 } // namespace voxel

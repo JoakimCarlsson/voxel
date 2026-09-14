@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -20,8 +22,38 @@
 #include <windows.h>
 #endif
 
+#if defined(_WIN32)
+#include <shellapi.h>
+#endif
+
 namespace voxel {
 namespace {
+
+[[nodiscard]] std::string file_url(const std::filesystem::path& path) {
+    std::error_code failure;
+    const std::string text =
+        std::filesystem::absolute(path, failure).generic_string();
+    std::string url{"file://"};
+    if (!text.empty() && text.front() != '/') {
+        url.push_back('/');
+    }
+    for (const char character : text) {
+        const auto raw = static_cast<unsigned char>(character);
+        const bool plain = std::isalnum(raw) != 0 || character == '/' ||
+                           character == '-' || character == '_' ||
+                           character == '.' || character == '~' ||
+                           character == ':';
+        if (plain) {
+            url.push_back(character);
+            continue;
+        }
+        static constexpr std::string_view digits = "0123456789ABCDEF";
+        url.push_back('%');
+        url.push_back(digits[raw >> 4U]);
+        url.push_back(digits[raw & 0x0FU]);
+    }
+    return url;
+}
 
 #if defined(_WIN32)
 constexpr int minimum_embedded_extent = 8;
@@ -389,6 +421,35 @@ std::filesystem::path preference_directory(std::string_view organization,
     std::filesystem::path value{path};
     SDL_free(path);
     return value;
+}
+
+bool open_path(const std::filesystem::path& path) {
+    std::error_code failure;
+    if (!std::filesystem::exists(path, failure)) {
+        return false;
+    }
+    return SDL_OpenURL(file_url(path).c_str());
+}
+
+bool reveal_path(const std::filesystem::path& path) {
+    std::error_code failure;
+    if (!std::filesystem::exists(path, failure)) {
+        return false;
+    }
+#if defined(_WIN32)
+    const std::wstring arguments =
+        L"/select,\"" + std::filesystem::absolute(path, failure).wstring() +
+        L"\"";
+    const HINSTANCE result =
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", arguments.c_str(),
+                      nullptr, SW_SHOWNORMAL);
+    return std::bit_cast<std::intptr_t>(result) > 32;
+#else
+    const std::filesystem::path directory =
+        std::filesystem::is_directory(path, failure) ? path
+                                                     : path.parent_path();
+    return SDL_OpenURL(file_url(directory).c_str());
+#endif
 }
 
 } // namespace voxel
