@@ -5,7 +5,7 @@
 #include <unordered_set>
 #include <utility>
 #include <voxel/asset_library.hpp>
-#include <voxel/prefab_file.hpp>
+#include <voxel/document_file.hpp>
 
 namespace voxel {
 
@@ -32,15 +32,16 @@ namespace {
 } // namespace
 
 struct AssetLibrary::Impl {
-    std::filesystem::path root;
+    AssetIndex index;
     std::unordered_map<std::string, std::unique_ptr<VoxModel>> vox_models;
-    std::unordered_map<std::string, std::unique_ptr<Prefab>> prefabs;
+    std::unordered_map<std::string, std::unique_ptr<PrefabAsset>> prefabs;
     std::unordered_set<std::string> loading;
 };
 
 AssetLibrary::AssetLibrary(std::filesystem::path root)
     : impl_{std::make_unique<Impl>()} {
-    impl_->root = std::move(root);
+    impl_->index.set_root(std::move(root));
+    impl_->index.scan();
 }
 
 AssetLibrary::~AssetLibrary() = default;
@@ -50,7 +51,38 @@ AssetLibrary::AssetLibrary(AssetLibrary&&) noexcept = default;
 AssetLibrary& AssetLibrary::operator=(AssetLibrary&&) noexcept = default;
 
 const std::filesystem::path& AssetLibrary::root() const noexcept {
-    return impl_->root;
+    return impl_->index.root();
+}
+
+AssetIndex& AssetLibrary::index() noexcept {
+    return impl_->index;
+}
+
+const AssetIndex& AssetLibrary::index() const noexcept {
+    return impl_->index;
+}
+
+void AssetLibrary::rescan() {
+    impl_->index.scan();
+}
+
+std::string AssetLibrary::resolve(const AssetReference& reference) const {
+    if (!reference.asset.valid()) {
+        throw std::runtime_error{"asset reference " +
+                                 (reference.last_known_path.empty()
+                                      ? std::string{"(empty)"}
+                                      : reference.last_known_path) +
+                                 " has no asset identifier"};
+    }
+    std::string path = impl_->index.path_for(reference.asset);
+    if (path.empty()) {
+        throw std::runtime_error{
+            "no asset with identifier " + to_string(reference.asset) +
+            (reference.last_known_path.empty()
+                 ? std::string{}
+                 : " (last known as " + reference.last_known_path + ")")};
+    }
+    return path;
 }
 
 const VoxModel& AssetLibrary::vox_model(std::string_view path) {
@@ -59,13 +91,17 @@ const VoxModel& AssetLibrary::vox_model(std::string_view path) {
     if (known != impl_->vox_models.end()) {
         return *known->second;
     }
-    auto loaded = std::make_unique<VoxModel>(load_vox_model(impl_->root / key));
+    auto loaded = std::make_unique<VoxModel>(load_vox_model(root() / key));
     const VoxModel& result = *loaded;
     impl_->vox_models.emplace(key, std::move(loaded));
     return result;
 }
 
-const Prefab& AssetLibrary::prefab(std::string_view path) {
+const VoxModel& AssetLibrary::vox_model(const AssetReference& reference) {
+    return vox_model(resolve(reference));
+}
+
+const PrefabAsset& AssetLibrary::prefab(std::string_view path) {
     const std::string key = normalized(path);
     const auto known = impl_->prefabs.find(key);
     if (known != impl_->prefabs.end()) {
@@ -75,14 +111,11 @@ const Prefab& AssetLibrary::prefab(std::string_view path) {
         throw std::runtime_error{"prefab " + key + " instances itself"};
     }
     try {
-        auto loaded = std::make_unique<Prefab>(load_prefab(impl_->root / key));
-        for (const PrefabNode& node : loaded->nodes()) {
-            if (node.kind == PrefabNodeKind::Instance &&
-                !node.instance.empty()) {
-                static_cast<void>(prefab(node.instance));
-            }
+        auto loaded = std::make_unique<PrefabAsset>(load_prefab(root() / key));
+        for (const PrefabInstanceRecord& instance : loaded->content.instances) {
+            static_cast<void>(prefab(instance.prefab));
         }
-        const Prefab& result = *loaded;
+        const PrefabAsset& result = *loaded;
         impl_->prefabs.emplace(key, std::move(loaded));
         impl_->loading.erase(key);
         return result;
@@ -92,16 +125,23 @@ const Prefab& AssetLibrary::prefab(std::string_view path) {
     }
 }
 
+const PrefabAsset& AssetLibrary::prefab(const AssetReference& reference) {
+    return prefab(resolve(reference));
+}
+
 void AssetLibrary::add_vox_model(std::string_view path, VoxModel model) {
     const std::string key = normalized(path);
     impl_->vox_models.insert_or_assign(
         key, std::make_unique<VoxModel>(std::move(model)));
 }
 
-void AssetLibrary::add_prefab(std::string_view path, Prefab value) {
+void AssetLibrary::add_prefab(std::string_view path, PrefabAsset value) {
     const std::string key = normalized(path);
-    impl_->prefabs.insert_or_assign(key,
-                                    std::make_unique<Prefab>(std::move(value)));
+    if (value.id.valid()) {
+        impl_->index.add(value.id, key);
+    }
+    impl_->prefabs.insert_or_assign(
+        key, std::make_unique<PrefabAsset>(std::move(value)));
 }
 
 void AssetLibrary::clear() noexcept {

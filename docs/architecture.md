@@ -52,9 +52,9 @@ What the engine does:
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  assets/                 Vox model reading, prefab data and files, the asset library
+  assets/                 Vox model reading, the authored record model, JSON scene and prefab files, asset metadata, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
-  scene/                  Camera, lights, Scene, and the per-frame RenderFrame snapshot
+  scene/                  Camera, lights, Scene, realisation, the behaviour runtime, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   renderer/               RenderFrame types, GPU layouts, render targets, passes
@@ -66,7 +66,7 @@ engine/
   CMakeLists.txt          Standalone project for the voxel_engine library
 
 editor/
-  src/                    The editor and its player mode
+  src/                    The editor
   tests/                  Headless editor tests (voxel_editor_tests, CTest)
   CMakeLists.txt          Standalone project for voxel_editor
 ```
@@ -113,22 +113,27 @@ core
   game-defined.
 - **voxel** owns spatial representation and queries. It stays usable without a
   window or a graphics device, which is what lets the tests run headless.
-- **assets** owns reading content from disk: `VoxModel` and the MagicaVoxel
-  reader, `Prefab` and the binary `.fab` format, and the path-keyed
-  `AssetLibrary` cache. It depends on `core` and `voxel` and nothing else, so it
-  is headless too, and it is the only part of the engine that opens files at
-  runtime. It deliberately knows nothing about `Scene`: turning a prefab into
-  live objects is `scene`'s job, in `scene/prefab_instance.cpp`, the same
-  downward dependency as the renderer's on `voxel`. The game owns the
-  `AssetLibrary` instance, so no filesystem root reaches `Scene`.
+- **assets** owns reading content from disk and the authored data model:
+  `VoxModel` and the MagicaVoxel reader, the `EntityDocument` record model and
+  its validation, the versioned JSON `.scene` and `.prefab` formats, the
+  `.meta` sidecars and the `AssetIndex` that maps identities to paths, the
+  component type registry, and the `AssetLibrary` cache. It depends on `core`
+  and `voxel` and nothing else, so it is headless too, and it is the only part
+  of the engine that opens files at runtime. It deliberately knows nothing
+  about `Scene`: turning records into live objects is `scene`'s job, in
+  `scene/scene_realization.cpp`, the same downward dependency as the renderer's
+  on `voxel`. The engine creates the `AssetLibrary` for the project root, so no
+  filesystem root reaches `Scene`.
 - **physics** owns `RigidBody`, `StaticBody`, `BoxShape`, `PhysicsMaterial`
   and `PhysicsWorld`, plus the internal broadphase, narrowphase, contact
   solver and islands. It depends on `core` and, for `VoxelGridHandle` only, on
   `voxel`. It is headless and deterministic, and `PhysicsWorldAccess` in
   `physics/body_access.hpp` is the one friend that reaches private body state,
   so the public headers expose nothing internal.
-- **scene** owns `Camera`, the light types, `Environment`, `Scene`, and the
-  voxel-body coordinator. It owns the `PhysicsWorld`, rebuilds voxel colliders,
+- **scene** owns `Camera`, the light types, `Environment`, `Scene`, the
+  voxel-body coordinator, the component adapters that realise authored records,
+  and the `SceneRuntime` that owns behaviours, the spawn queue, scene
+  transitions and event delivery. It owns the `PhysicsWorld`, rebuilds voxel colliders,
   consumes solver impacts, splits disconnected voxel components, and copies
   body transforms into attached grids in `step_physics`. It also owns the
   entity transform cache and the per-body pose history in
@@ -170,10 +175,13 @@ Creating a grid reallocates the slot map's storage and destroying one ends a
 grid's lifetime, so a frame built earlier would be left holding dangling
 pointers and the renderer would upload freed memory.
 
-The order in `core/engine.cpp` is therefore: physics steps, `App::update`,
-user interface, `Scene::flush_destroy_queue`, `Scene::resolve_transforms`,
-`Scene::apply_transform_interpolation`, `build_render_frame`, draw. Nothing
-between `build_render_frame` and `RendererVulkan::draw` may touch the scene.
+The order in `core/engine.cpp` is therefore, per fixed step:
+`App::fixed_update`, `SceneRuntime::fixed_update`, `Scene::step_physics`,
+`SceneRuntime::after_physics_step`. Then, per rendered frame: `App::update`,
+`SceneRuntime::update`, user interface, `SceneRuntime::structural_boundary`,
+`Scene::resolve_transforms`, `Scene::apply_transform_interpolation`,
+`build_render_frame`, draw. Nothing between `build_render_frame` and
+`RendererVulkan::draw` may touch the scene.
 
 ## The transform resolution boundary
 
@@ -205,11 +213,16 @@ poses, and only this last pass replaces them with blended ones.
 
 `Scene::queue_destroy_entity` records a handle and changes nothing else, and
 `Scene::flush_destroy_queue` is the one place in the frame where queued
-entities are actually destroyed. The frame loop calls it after the user
-interface and immediately before `build_render_frame`, which is the only
-position that satisfies both sides of the problem: everything that can queue an
-entity has already run, and nothing that holds a handle into the scene runs
-again before the snapshot is rebuilt. Physics results, a `Scene::ray_cast` hit
+entities are actually destroyed. `SceneRuntime::structural_boundary` is what
+calls it, along with everything else structural: it detaches the pending spawn
+and scene-replacement requests, tears down the behaviours on dying entities,
+flushes the destroy queue, then realises the additions. The frame loop calls
+that boundary after the user interface and immediately before
+`build_render_frame`, which is the only position that satisfies both sides of
+the problem: everything that can queue an entity has already run, and nothing
+that holds a handle into the scene runs again before the snapshot is rebuilt.
+Destruction requested from a behaviour callback is queued for the next
+boundary and never recursively flushed. Physics results, a `Scene::ray_cast` hit
 handed to game code, and the diagnostics panels therefore all refer to entities
 that are still live for the whole frame in which they were queued, and the
 render frame is built from a scene the flush has already settled.

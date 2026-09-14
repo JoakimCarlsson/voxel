@@ -14,6 +14,7 @@ struct ProjectSettings {
     std::filesystem::path game_executable;
     std::string game_arguments;
     std::filesystem::path asset_root{"."};
+    std::filesystem::path startup_scene;
 };
 
 struct ProjectResult {
@@ -40,6 +41,9 @@ bool save_project(const std::filesystem::path& root,
 [[nodiscard]] std::filesystem::path
 project_binary(const std::filesystem::path& root,
                const ProjectSettings& settings);
+[[nodiscard]] std::filesystem::path
+project_schema_path(const std::filesystem::path& root,
+                    const ProjectSettings& settings);
 [[nodiscard]] ProjectResult build_project(const std::filesystem::path& root,
                                           const ProjectOutput& output);
 
@@ -50,5 +54,6 @@ struct ProjectBuildStep {
 };
 
 [[nodiscard]] std::vector<ProjectBuildStep>
-project_build_steps(const std::filesystem::path& root);
+project_build_steps(const std::filesystem::path& root,
+                    const ProjectSettings& settings);
 } // namespace voxel

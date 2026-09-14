@@ -3,13 +3,12 @@
 #include <cstdio>
 
 namespace voxel::editor::test {
-void test_prefab_edit();
-void test_node_clipboard();
+void test_document_edit();
+void test_workflow();
 void test_history();
 void test_selection();
 void test_document();
 void test_document_list();
-void test_node_index();
 void test_picking();
 void test_editor_camera();
 void test_search();
@@ -19,13 +18,12 @@ void test_launcher_arguments();
 } // namespace voxel::editor::test
 
 int main() {
-    voxel::editor::test::test_prefab_edit();
-    voxel::editor::test::test_node_clipboard();
+    voxel::editor::test::test_document_edit();
+    voxel::editor::test::test_workflow();
     voxel::editor::test::test_history();
     voxel::editor::test::test_selection();
     voxel::editor::test::test_document();
     voxel::editor::test::test_document_list();
-    voxel::editor::test::test_node_index();
     voxel::editor::test::test_picking();
     voxel::editor::test::test_editor_camera();
     voxel::editor::test::test_search();

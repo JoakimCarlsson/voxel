@@ -1,144 +1,128 @@
 #include "document/command.hpp"
 
-#include "document/prefab_edit.hpp"
-
 #include <utility>
 
 namespace voxel::editor {
+namespace {
 
-SetNodeCommand::SetNodeCommand(std::int32_t node, PrefabNode before,
-                               PrefabNode after, std::string name,
-                               DocumentChange change)
-    : node_{node}, before_{std::move(before)}, after_{std::move(after)},
+void replace_entity(DocumentState& state, const EntityRecord& value) {
+    for (EntityRecord& entity : state.content.entities) {
+        if (entity.id == value.id) {
+            entity = value;
+            return;
+        }
+    }
+}
+
+void replace_instance(DocumentState& state, const PrefabInstanceRecord& value) {
+    for (PrefabInstanceRecord& instance : state.content.instances) {
+        if (instance.id == value.id) {
+            instance = value;
+            return;
+        }
+    }
+}
+
+} // namespace
+
+SetEntityCommand::SetEntityCommand(EntityRecord before, EntityRecord after,
+                                   std::string name, DocumentChange change)
+    : before_{std::move(before)}, after_{std::move(after)},
       name_{std::move(name)}, change_{change} {}
 
-std::string_view SetNodeCommand::name() const noexcept {
+std::string_view SetEntityCommand::name() const noexcept {
     return name_;
 }
 
-DocumentChange SetNodeCommand::change() const noexcept {
+DocumentChange SetEntityCommand::change() const noexcept {
     return change_;
 }
 
-std::int32_t SetNodeCommand::touched_node() const noexcept {
-    return node_;
+Guid SetEntityCommand::touched() const noexcept {
+    return after_.id;
 }
 
-void SetNodeCommand::redo(Prefab& prefab) {
-    if (is_valid_node(prefab, node_)) {
-        prefab.set_node(node_, after_);
-    }
+void SetEntityCommand::redo(DocumentState& state) {
+    replace_entity(state, after_);
 }
 
-void SetNodeCommand::undo(Prefab& prefab) {
-    if (is_valid_node(prefab, node_)) {
-        prefab.set_node(node_, before_);
-    }
+void SetEntityCommand::undo(DocumentState& state) {
+    replace_entity(state, before_);
 }
 
-AddNodeCommand::AddNodeCommand(PrefabNode node, std::int32_t parent,
-                               std::string name)
-    : node_{std::move(node)}, parent_{parent}, name_{std::move(name)} {}
+SetInstanceCommand::SetInstanceCommand(PrefabInstanceRecord before,
+                                       PrefabInstanceRecord after,
+                                       std::string name, DocumentChange change)
+    : before_{std::move(before)}, after_{std::move(after)},
+      name_{std::move(name)}, change_{change} {}
 
-std::string_view AddNodeCommand::name() const noexcept {
+std::string_view SetInstanceCommand::name() const noexcept {
     return name_;
 }
 
-DocumentChange AddNodeCommand::change() const noexcept {
-    return DocumentChange::Structure;
+DocumentChange SetInstanceCommand::change() const noexcept {
+    return change_;
 }
 
-std::int32_t AddNodeCommand::touched_node() const noexcept {
-    return added_;
+Guid SetInstanceCommand::touched() const noexcept {
+    return after_.id;
 }
 
-void AddNodeCommand::redo(Prefab& prefab) {
-    before_ = prefab;
-    added_ = appended_node(prefab, node_, parent_);
-    node_ = prefab.nodes()[static_cast<std::size_t>(added_)];
+void SetInstanceCommand::redo(DocumentState& state) {
+    replace_instance(state, after_);
 }
 
-void AddNodeCommand::undo(Prefab& prefab) {
-    prefab = before_;
+void SetInstanceCommand::undo(DocumentState& state) {
+    replace_instance(state, before_);
 }
 
-ReplacePrefabCommand::ReplacePrefabCommand(Prefab after, std::string name)
-    : after_{std::move(after)}, name_{std::move(name)} {}
+ReplaceStateCommand::ReplaceStateCommand(DocumentState after, std::string name,
+                                         Guid focus)
+    : after_{std::move(after)}, name_{std::move(name)}, focus_{focus} {}
 
-std::string_view ReplacePrefabCommand::name() const noexcept {
+std::string_view ReplaceStateCommand::name() const noexcept {
     return name_;
 }
 
-DocumentChange ReplacePrefabCommand::change() const noexcept {
+DocumentChange ReplaceStateCommand::change() const noexcept {
     return DocumentChange::Structure;
 }
 
-std::int32_t ReplacePrefabCommand::touched_node() const noexcept {
-    return -1;
+Guid ReplaceStateCommand::touched() const noexcept {
+    return focus_;
 }
 
-void ReplacePrefabCommand::redo(Prefab& prefab) {
-    before_ = prefab;
-    prefab = after_;
+void ReplaceStateCommand::redo(DocumentState& state) {
+    before_ = state;
+    state = after_;
 }
 
-void ReplacePrefabCommand::undo(Prefab& prefab) {
-    prefab = before_;
+void ReplaceStateCommand::undo(DocumentState& state) {
+    state = before_;
 }
 
-RemoveNodeCommand::RemoveNodeCommand(std::int32_t node, std::string name)
-    : node_{node}, name_{std::move(name)} {}
+SetSettingsCommand::SetSettingsCommand(SceneSettings after, std::string name)
+    : after_{after}, name_{std::move(name)} {}
 
-std::string_view RemoveNodeCommand::name() const noexcept {
+std::string_view SetSettingsCommand::name() const noexcept {
     return name_;
 }
 
-DocumentChange RemoveNodeCommand::change() const noexcept {
+DocumentChange SetSettingsCommand::change() const noexcept {
     return DocumentChange::Structure;
 }
 
-std::int32_t RemoveNodeCommand::touched_node() const noexcept {
-    return -1;
+Guid SetSettingsCommand::touched() const noexcept {
+    return {};
 }
 
-void RemoveNodeCommand::redo(Prefab& prefab) {
-    before_ = prefab;
-    prefab = removed_node(prefab, node_);
+void SetSettingsCommand::redo(DocumentState& state) {
+    before_ = state.settings;
+    state.settings = after_;
 }
 
-void RemoveNodeCommand::undo(Prefab& prefab) {
-    prefab = before_;
-}
-
-ReparentNodeCommand::ReparentNodeCommand(std::int32_t node, std::int32_t parent,
-                                         std::string name)
-    : node_{node}, parent_{node == parent ? -1 : parent},
-      name_{std::move(name)} {}
-
-std::string_view ReparentNodeCommand::name() const noexcept {
-    return name_;
-}
-
-DocumentChange ReparentNodeCommand::change() const noexcept {
-    return DocumentChange::Structure;
-}
-
-std::int32_t ReparentNodeCommand::touched_node() const noexcept {
-    return moved_;
-}
-
-void ReparentNodeCommand::redo(Prefab& prefab) {
-    before_ = prefab;
-    const std::string moved_name =
-        is_valid_node(prefab, node_)
-            ? prefab.nodes()[static_cast<std::size_t>(node_)].name
-            : std::string{};
-    prefab = reparented_node(prefab, node_, parent_);
-    moved_ = prefab.find(moved_name);
-}
-
-void ReparentNodeCommand::undo(Prefab& prefab) {
-    prefab = before_;
+void SetSettingsCommand::undo(DocumentState& state) {
+    state.settings = before_;
 }
 
 } // namespace voxel::editor

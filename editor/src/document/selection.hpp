@@ -1,29 +1,30 @@
 #pragma once
 
-#include <cstdint>
+#include <cstddef>
 #include <span>
 #include <vector>
+#include <voxel/entity_document.hpp>
 
 namespace voxel::editor {
 
 class Selection final {
   public:
     void clear() noexcept;
-    void set(std::int32_t node);
-    void add(std::int32_t node);
-    void remove(std::int32_t node);
-    void toggle(std::int32_t node);
+    void set(Guid node);
+    void add(Guid node);
+    void remove(Guid node);
+    void toggle(Guid node);
 
-    [[nodiscard]] bool contains(std::int32_t node) const noexcept;
+    [[nodiscard]] bool contains(Guid node) const noexcept;
     [[nodiscard]] bool empty() const noexcept;
-    [[nodiscard]] std::int32_t primary() const noexcept;
-    [[nodiscard]] std::span<const std::int32_t> nodes() const noexcept;
+    [[nodiscard]] Guid primary() const noexcept;
+    [[nodiscard]] std::span<const Guid> nodes() const noexcept;
 
-    void retain_valid(std::size_t node_count);
+    void retain_valid(const EntityDocument& document);
 
   private:
-    std::vector<std::int32_t> nodes_;
-    std::int32_t primary_{-1};
+    std::vector<Guid> nodes_;
+    Guid primary_{};
 };
 
 } // namespace voxel::editor

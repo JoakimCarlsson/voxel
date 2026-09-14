@@ -4,11 +4,18 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <voxel/prefab.hpp>
+#include <voxel/entity_document.hpp>
+#include <voxel/scene_asset.hpp>
 
 namespace voxel::editor {
 
+enum class DocumentKind : std::uint8_t { Scene, Prefab };
 enum class DocumentChange : std::uint8_t { None, Node, Structure };
+
+struct DocumentState {
+    EntityDocument content;
+    SceneSettings settings{};
+};
 
 class Command {
   public:
@@ -20,97 +27,78 @@ class Command {
 
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
     [[nodiscard]] virtual DocumentChange change() const noexcept = 0;
-    [[nodiscard]] virtual std::int32_t touched_node() const noexcept = 0;
-    virtual void redo(Prefab& prefab) = 0;
-    virtual void undo(Prefab& prefab) = 0;
+    [[nodiscard]] virtual Guid touched() const noexcept = 0;
+    virtual void redo(DocumentState& state) = 0;
+    virtual void undo(DocumentState& state) = 0;
 };
 
-class SetNodeCommand final : public Command {
+class SetEntityCommand final : public Command {
   public:
-    SetNodeCommand(std::int32_t node, PrefabNode before, PrefabNode after,
-                   std::string name, DocumentChange change);
+    SetEntityCommand(EntityRecord before, EntityRecord after, std::string name,
+                     DocumentChange change);
 
     [[nodiscard]] std::string_view name() const noexcept override;
     [[nodiscard]] DocumentChange change() const noexcept override;
-    [[nodiscard]] std::int32_t touched_node() const noexcept override;
-    void redo(Prefab& prefab) override;
-    void undo(Prefab& prefab) override;
+    [[nodiscard]] Guid touched() const noexcept override;
+    void redo(DocumentState& state) override;
+    void undo(DocumentState& state) override;
 
   private:
-    std::int32_t node_{};
-    PrefabNode before_;
-    PrefabNode after_;
+    EntityRecord before_;
+    EntityRecord after_;
     std::string name_;
     DocumentChange change_{DocumentChange::Node};
 };
 
-class AddNodeCommand final : public Command {
+class SetInstanceCommand final : public Command {
   public:
-    AddNodeCommand(PrefabNode node, std::int32_t parent, std::string name);
+    SetInstanceCommand(PrefabInstanceRecord before, PrefabInstanceRecord after,
+                       std::string name, DocumentChange change);
 
     [[nodiscard]] std::string_view name() const noexcept override;
     [[nodiscard]] DocumentChange change() const noexcept override;
-    [[nodiscard]] std::int32_t touched_node() const noexcept override;
-    void redo(Prefab& prefab) override;
-    void undo(Prefab& prefab) override;
+    [[nodiscard]] Guid touched() const noexcept override;
+    void redo(DocumentState& state) override;
+    void undo(DocumentState& state) override;
 
   private:
-    PrefabNode node_;
-    std::int32_t parent_{-1};
-    std::int32_t added_{-1};
+    PrefabInstanceRecord before_;
+    PrefabInstanceRecord after_;
     std::string name_;
-    Prefab before_;
+    DocumentChange change_{DocumentChange::Node};
 };
 
-class ReplacePrefabCommand final : public Command {
+class ReplaceStateCommand final : public Command {
   public:
-    ReplacePrefabCommand(Prefab after, std::string name);
+    ReplaceStateCommand(DocumentState after, std::string name, Guid focus = {});
 
     [[nodiscard]] std::string_view name() const noexcept override;
     [[nodiscard]] DocumentChange change() const noexcept override;
-    [[nodiscard]] std::int32_t touched_node() const noexcept override;
-    void redo(Prefab& prefab) override;
-    void undo(Prefab& prefab) override;
+    [[nodiscard]] Guid touched() const noexcept override;
+    void redo(DocumentState& state) override;
+    void undo(DocumentState& state) override;
 
   private:
-    Prefab after_;
-    Prefab before_;
+    DocumentState after_;
+    DocumentState before_;
     std::string name_;
+    Guid focus_{};
 };
 
-class RemoveNodeCommand final : public Command {
+class SetSettingsCommand final : public Command {
   public:
-    RemoveNodeCommand(std::int32_t node, std::string name);
+    SetSettingsCommand(SceneSettings after, std::string name);
 
     [[nodiscard]] std::string_view name() const noexcept override;
     [[nodiscard]] DocumentChange change() const noexcept override;
-    [[nodiscard]] std::int32_t touched_node() const noexcept override;
-    void redo(Prefab& prefab) override;
-    void undo(Prefab& prefab) override;
+    [[nodiscard]] Guid touched() const noexcept override;
+    void redo(DocumentState& state) override;
+    void undo(DocumentState& state) override;
 
   private:
-    std::int32_t node_{};
+    SceneSettings after_{};
+    SceneSettings before_{};
     std::string name_;
-    Prefab before_;
-};
-
-class ReparentNodeCommand final : public Command {
-  public:
-    ReparentNodeCommand(std::int32_t node, std::int32_t parent,
-                        std::string name);
-
-    [[nodiscard]] std::string_view name() const noexcept override;
-    [[nodiscard]] DocumentChange change() const noexcept override;
-    [[nodiscard]] std::int32_t touched_node() const noexcept override;
-    void redo(Prefab& prefab) override;
-    void undo(Prefab& prefab) override;
-
-  private:
-    std::int32_t node_{};
-    std::int32_t parent_{-1};
-    std::int32_t moved_{-1};
-    std::string name_;
-    Prefab before_;
 };
 
 } // namespace voxel::editor

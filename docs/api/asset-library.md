@@ -32,10 +32,15 @@ throws `std::invalid_argument` — an asset path may not escape the root.
 | Method | Notes |
 | --- | --- |
 | `const std::filesystem::path& root() const noexcept` | |
+| `AssetIndex& index() noexcept` | The [id-to-path index](authoring/asset-meta.md), scanned on construction. |
+| `void rescan()` | Rebuilds the index from the sidecars on disk. |
+| `std::string resolve(const AssetReference& reference) const` | The relative path for an asset id. Throws when the reference has no id, or when no asset carries it, naming the last known path. |
 | `const VoxModel& vox_model(std::string_view path)` | Loads on first use, then returns the cached model. |
-| `const Prefab& prefab(std::string_view path)` | Loads on first use, resolving nested `Instance` nodes eagerly. |
+| `const VoxModel& vox_model(const AssetReference& reference)` | Resolves the id first. |
+| `const PrefabAsset& prefab(std::string_view path)` | Loads on first use, resolving nested prefab instances eagerly. |
+| `const PrefabAsset& prefab(const AssetReference& reference)` | |
 | `void add_vox_model(std::string_view path, VoxModel model)` | Registers a model built in memory under that path. |
-| `void add_prefab(std::string_view path, Prefab value)` | Registers a prefab built in memory under that path. |
+| `void add_prefab(std::string_view path, PrefabAsset value)` | Registers a prefab built in memory, indexing its id when it has one. |
 | `void clear() noexcept` | Drops every cached asset. |
 
 Returned references stay valid as more assets load, so a caller may hold one
@@ -44,8 +49,8 @@ across further loads — unlike the handles into `Scene`, whose storage moves.
 
 `prefab` tracks what it is loading and throws `std::runtime_error` if a prefab
 reaches itself, directly or through a chain. Loading errors propagate from
-[Vox model](voxel/vox-model.md) and [Prefab](voxel/prefab.md) unchanged, and a
-failed load caches nothing.
+[Vox model](voxel/vox-model.md) and [Document files](authoring/document-file.md)
+unchanged, and a failed load caches nothing.
 
 The `add_*` methods exist so content generated at runtime, or built by a game's
 own tools, can be instantiated and referenced by nested prefabs without being
@@ -55,29 +60,17 @@ instantiation without any data files.
 ## Example
 
 ```cpp
-class DemoApp final : public voxel::App {
-  public:
-    void start(voxel::Scene& scene) override {
-        const voxel::Prefab cabin = build_cabin(assets_);
-        voxel::save_prefab(cabin, "prefab/cabin.fab");
-        assets_.add_prefab("prefab/cabin.fab",
-                           voxel::load_prefab("prefab/cabin.fab"));
-
-        village_ = voxel::instantiate_prefab(
-            scene, assets_, voxel::load_prefab("prefab/village.fab"),
-            voxel::PrefabInstanceConfig{});
-    }
-
-  private:
-    voxel::AssetLibrary assets_{"assets"};
-    voxel::PrefabInstance village_{};
-};
+voxel::AssetLibrary assets{project_root};
+const voxel::AssetReference crate{crate_id, "crates/wooden.vox"};
+const voxel::VoxModel& model = assets.vox_model(crate);
+const voxel::PrefabAsset& door =
+    assets.prefab(voxel::AssetReference{door_id, "prefabs/door.prefab"});
 ```
 
-Note that the library's root is only ever read from. Writing a generated `.fab`
-somewhere else, and registering it, keeps a read-only asset directory
-read-only.
+Note that the library's root is only ever read from.
 
-See also: [Vox model](voxel/vox-model.md), [Prefab](voxel/prefab.md),
-[Prefab instance](voxel/prefab-instance.md), [Engine](engine.md),
+See also: [Vox model](voxel/vox-model.md),
+[Asset metadata](authoring/asset-meta.md),
+[Document files](authoring/document-file.md),
+[Scene realisation](scene/scene-realization.md), [Engine](engine.md),
 [Architecture](../architecture.md).

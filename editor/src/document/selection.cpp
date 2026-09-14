@@ -6,21 +6,21 @@ namespace voxel::editor {
 
 void Selection::clear() noexcept {
     nodes_.clear();
-    primary_ = -1;
+    primary_ = Guid{};
 }
 
-void Selection::set(std::int32_t node) {
+void Selection::set(Guid node) {
     nodes_.clear();
-    if (node < 0) {
-        primary_ = -1;
+    if (!node.valid()) {
+        primary_ = Guid{};
         return;
     }
     nodes_.push_back(node);
     primary_ = node;
 }
 
-void Selection::add(std::int32_t node) {
-    if (node < 0 || contains(node)) {
+void Selection::add(Guid node) {
+    if (!node.valid() || contains(node)) {
         primary_ = node;
         return;
     }
@@ -28,16 +28,16 @@ void Selection::add(std::int32_t node) {
     primary_ = node;
 }
 
-void Selection::remove(std::int32_t node) {
+void Selection::remove(Guid node) {
     const auto position = std::ranges::find(nodes_, node);
     if (position == nodes_.end()) {
         return;
     }
     nodes_.erase(position);
-    primary_ = nodes_.empty() ? -1 : nodes_.back();
+    primary_ = nodes_.empty() ? Guid{} : nodes_.back();
 }
 
-void Selection::toggle(std::int32_t node) {
+void Selection::toggle(Guid node) {
     if (contains(node)) {
         remove(node);
         return;
@@ -45,7 +45,7 @@ void Selection::toggle(std::int32_t node) {
     add(node);
 }
 
-bool Selection::contains(std::int32_t node) const noexcept {
+bool Selection::contains(Guid node) const noexcept {
     return std::ranges::find(nodes_, node) != nodes_.end();
 }
 
@@ -53,21 +53,19 @@ bool Selection::empty() const noexcept {
     return nodes_.empty();
 }
 
-std::int32_t Selection::primary() const noexcept {
+Guid Selection::primary() const noexcept {
     return primary_;
 }
 
-std::span<const std::int32_t> Selection::nodes() const noexcept {
+std::span<const Guid> Selection::nodes() const noexcept {
     return nodes_;
 }
 
-void Selection::retain_valid(std::size_t node_count) {
-    const auto limit = static_cast<std::int32_t>(node_count);
-    std::erase_if(nodes_, [limit](std::int32_t node) {
-        return node < 0 || node >= limit;
-    });
-    if (primary_ >= limit || primary_ < 0) {
-        primary_ = nodes_.empty() ? -1 : nodes_.back();
+void Selection::retain_valid(const EntityDocument& document) {
+    std::erase_if(nodes_,
+                  [&document](Guid node) { return !has_node(document, node); });
+    if (!has_node(document, primary_)) {
+        primary_ = nodes_.empty() ? Guid{} : nodes_.back();
     }
 }
 

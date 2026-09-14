@@ -11,7 +11,9 @@ model importer, and MagicaVoxel is therefore the geometry editor.
 `VoxModel` depends on nothing but the standard library, [math](../core/math.md),
 [Material](material.md) and [Voxel grid](voxel-grid.md), so it can be built and
 tested without a window or a graphics device. It holds no scene objects; turning
-one into live geometry is [Prefab](prefab.md)'s job.
+one into live geometry is the job of a
+[`voxel.model` component](../authoring/component-type.md) and
+[scene realisation](../scene/scene-realization.md).
 
 ## Layout
 
@@ -48,7 +50,8 @@ resolves each one. The details and their rationale are in
 
 `VoxObject::name` and `VoxPlacement::name` come from the `_name` attribute of
 the `nTRN` node above a shape, which is what MagicaVoxel shows as the object
-name and what a prefab addresses. A placement with `object == -1` is a group.
+name and what a voxel model component addresses. A placement with
+`object == -1` is a group.
 
 ## Reading
 
@@ -89,9 +92,10 @@ grid.set_transform(model.placements()[1].transform);
 ```
 
 That paints one named model into a grid at the pose the artist gave it in
-MagicaVoxel. [Prefab](prefab.md) does this for a whole composition.
+MagicaVoxel. [Scene realisation](../scene/scene-realization.md) does this for a
+whole document.
 
-See also: [Prefab](prefab.md),
-[Prefab instance](prefab-instance.md),
+See also: [Entity document](../authoring/entity-document.md),
+[Scene realisation](../scene/scene-realization.md),
 [Asset library](../asset-library.md), [Voxel grid](voxel-grid.md),
 [Material](material.md), [Conventions](../../conventions.md).

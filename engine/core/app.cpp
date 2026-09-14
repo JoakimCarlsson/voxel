@@ -6,7 +6,7 @@ void App::configure_input(InputMap&) {}
 
 void App::configure_ui() {}
 
-void App::fixed_update(Scene&, const FixedFrameInfo&) {}
+void App::fixed_update(const AppContext&, const FixedFrameInfo&) {}
 
 void App::file_dropped(const FileDrop&) {}
 

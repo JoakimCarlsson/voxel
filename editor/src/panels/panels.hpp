@@ -1,12 +1,12 @@
 #pragma once
 
-#include <cstdint>
+#include <voxel/guid.hpp>
 
 namespace voxel::editor {
 
 struct EditorContext;
 
-void request_hierarchy_rename(std::int32_t node);
+void request_hierarchy_rename(Guid node);
 
 void draw_hierarchy_panel(EditorContext& context);
 void draw_inspector_panel(EditorContext& context);

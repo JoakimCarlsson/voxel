@@ -1,0 +1,39 @@
+# Engine events
+
+```cpp
+#include <voxel/engine_events.hpp>
+```
+
+Typed buffered events for the two things gameplay most often reacts to. They
+carry handles and copied values, never borrowed pointers into mutable storage,
+and are delivered at defined boundaries rather than from inside the solver.
+
+There is no global string message bus: game-specific events are game code, and
+direct calls go through typed component references.
+
+## `ContactEvent`
+
+| Member | Notes |
+| --- | --- |
+| `ContactPhase phase` | `Began`, `Persisted` or `Ended`. |
+| `EntityHandle first`, `second` | Invalid when the body has no entity. |
+| `Vec3 point`, `normal` | |
+| `float impulse`, `closing_speed` | From the first manifold point. |
+
+Produced from `PhysicsWorld::contact_events` after each fixed step and mapped
+to entities by the runtime.
+
+## `VoxelDestructionEvent`
+
+| Member | Notes |
+| --- | --- |
+| `EntityHandle source` | The entity that was hit. |
+| `EntityHandle fragment` | The piece that split off; equal to `source` when it survived. |
+| `VoxelBodyHandle body` | |
+| `bool retained_source` | |
+
+Produced from `Scene::voxel_body_splits`. Consumers check liveness before
+using a handle, because destruction is queued.
+
+See also: [Behavior](behavior.md), [Scene runtime](scene-runtime.md),
+[Physics world](../physics/physics-world.md).

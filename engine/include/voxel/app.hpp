@@ -4,8 +4,17 @@
 #include <voxel/desktop.hpp>
 #include <voxel/input.hpp>
 #include <voxel/scene.hpp>
+#include <voxel/scene_runtime.hpp>
 
 namespace voxel {
+
+class AssetLibrary;
+
+struct AppContext {
+    Scene& scene;
+    SceneRuntime& runtime;
+    AssetLibrary& assets;
+};
 
 struct FrameInfo {
     double elapsed_seconds{};
@@ -32,9 +41,10 @@ class App {
 
     virtual void configure_input(InputMap& input_map);
     virtual void configure_ui();
-    virtual void start(Scene& scene) = 0;
-    virtual void fixed_update(Scene& scene, const FixedFrameInfo& frame);
-    virtual void update(Scene& scene, const FrameInfo& frame) = 0;
+    virtual void start(const AppContext& context) = 0;
+    virtual void fixed_update(const AppContext& context,
+                              const FixedFrameInfo& frame);
+    virtual void update(const AppContext& context, const FrameInfo& frame) = 0;
 
     virtual void file_dropped(const FileDrop& drop);
 

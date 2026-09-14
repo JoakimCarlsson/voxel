@@ -1,10 +1,10 @@
 #pragma once
 
-#include <cstdint>
 #include <optional>
 #include <voxel/asset_library.hpp>
+#include <voxel/component_type.hpp>
+#include <voxel/entity_document.hpp>
 #include <voxel/math.hpp>
-#include <voxel/prefab.hpp>
 
 namespace voxel::editor {
 
@@ -14,11 +14,11 @@ struct PickRay {
 };
 
 struct PickResult {
-    std::int32_t node{-1};
+    Guid node{};
     float distance{};
 
     [[nodiscard]] bool hit() const noexcept {
-        return node >= 0;
+        return node.valid();
     }
 };
 
@@ -26,7 +26,9 @@ struct PickResult {
                                                     const Transform& transform,
                                                     const Aabb& local);
 
-[[nodiscard]] PickResult pick_node(AssetLibrary& assets, const Prefab& prefab,
+[[nodiscard]] PickResult pick_node(const ComponentRegistry& registry,
+                                   AssetLibrary& assets,
+                                   const EntityDocument& document,
                                    const PickRay& ray);
 
 [[nodiscard]] std::optional<Vec3>

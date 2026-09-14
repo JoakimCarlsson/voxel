@@ -30,9 +30,9 @@ Build options and requirements are in [docs/getting-started.md](docs/getting-sta
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  assets/                 Vox model reading, prefab data and files, the asset library
+  assets/                 Vox model reading, the authored record model, JSON scene and prefab files, asset metadata, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
-  scene/                  Camera, lights, Scene, entity transforms, and the per-frame RenderFrame snapshot
+  scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   renderer/               RenderFrame types, GPU layouts, render targets, passes
@@ -45,8 +45,8 @@ engine/
 
 editor/
   src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
-  src/document/           Document, command, history, selection, prefab editing
-  src/preview/            Document to Scene, node and entity index, editor camera
+  src/document/           Document, command, history, selection, document editing
+  src/preview/            Document to Scene, editor camera
   src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
   src/panels/             Hierarchy, inspector, assets, console, property rows, search
   src/subsystems/         One folder per engine subsystem being authored
@@ -59,9 +59,11 @@ The editor is described in [docs/editor.md](docs/editor.md). List editor
 sources explicitly in `editor/CMakeLists.txt`; they are not globbed.
 
 No game lives in this repository. A game is a **project**: a directory of vox
-models, prefabs and levels kept outside the repository, which the editor opens.
-The editor plays a scene by launching its own binary with `--play`, so running a
-project never depends on a game-specific executable being built here.
+models, prefabs and scenes, plus its own CMake project that links the engine,
+kept outside the repository and opened by the editor. The editor has no play
+mode of its own: it launches the project's `game_executable` as a separate
+process, so no game code is ever loaded into the editor. A project without a
+`game_executable` cannot be played, and Play says so.
 
 ## Rules
 
@@ -87,8 +89,9 @@ project never depends on a game-specific executable being built here.
   including the user interface, and nothing may touch the scene between it and
   the draw. Creating or destroying a grid or body invalidates a frame built
   earlier. Entity removal during play therefore goes through
-  `Scene::queue_destroy_entity` and is flushed at the single boundary after the
-  user interface and before `build_render_frame`; immediate
+  `Scene::queue_destroy_entity`, and `SceneRuntime::structural_boundary` is the
+  single boundary after the user interface and before `build_render_frame`
+  where destruction, spawning and scene replacement all happen; immediate
   `Scene::destroy_entity` is only for setup and teardown. The order is in
   [docs/architecture.md](docs/architecture.md).
 - `Scene::resolve_transforms` and `Scene::apply_transform_interpolation` are
@@ -117,6 +120,16 @@ project never depends on a game-specific executable being built here.
   folder under `editor/src/subsystems/` and registering it in
   `register_builtin_subsystems`. It never means editing `viewport/` or
   `document/`; when it does, the contribution interfaces are wrong.
+- Authored data is entities with component records, identified by persistent
+  `Guid`s, in versioned JSON `.scene` and `.prefab` documents with committed
+  `.meta` sidecars. Component types are registered with their schema, defaults,
+  multiplicity and dependency rules, and realized through registered adapters;
+  shared document, viewport and realization code carries no per-component-type
+  switches. The contracts are in [docs/authoring.md](docs/authoring.md).
+- Versions detect mismatch; they never imply compatibility. Do not add
+  old-version readers, field aliases, coercions or migration chains: reject an
+  incompatible file with a diagnostic naming the version found and required.
+  Data whose schema is unavailable is preserved across a save, never deleted.
 - Nothing the editor owns for its own sake is written into a project's source
   tree. Editor settings and the dock layout live in the per-user configuration
   directory; per-project editor state lives in `<project>/.voxel-editor/`,
@@ -157,32 +170,39 @@ change. Adding a public type means adding a page and linking it from
 | [docs/rendering.md](docs/rendering.md) | Render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
+| [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
 | [docs/api/](docs/api/) | Reference for every public type |
 
 ## Verification
 
 Build and run with `make run`, then open a project directory: any folder with a
-`project.voxel` file beside its `.vox` models and `.prefab` scenes. The editor
-opens with the hierarchy and assets on the left, the inspector on the right, the
-console along the bottom and the viewport between them, drawn over the live
-scene.
+`project.voxel` file beside its `.vox` models, `.prefab` hierarchies and
+`.scene` levels. The editor opens with the hierarchy and assets on the left,
+the inspector on the right, the console along the bottom and the viewport
+between them, drawn over the live scene.
 
-The project's `.vox` and `.prefab` files appear in the assets panel.
-Double-click a model to add it, drag nodes in the hierarchy to reparent them,
-drag the coloured gizmo axes to move and rotate the selection, and watch the
-change land in the viewport as it is dragged. Ctrl+Z undoes one whole drag, not
-a frame of it, and the tab title's asterisk clears on save. Editing a `.vox`
+The project's `.vox`, `.scene` and `.prefab` files appear in the assets panel.
+Double-click a model to add an entity with a voxel model component, double-click
+a scene or prefab to open it as a document, drag nodes in the hierarchy to
+reparent them, and drag the coloured gizmo axes to move and rotate the
+selection, watching the change land in the viewport as it is dragged. Add
+Component adds a light, a camera, voxel physics or a game behaviour; adding one
+pulls in its prerequisites as a single undo entry. Ctrl+Z undoes one whole drag,
+not a frame of it, and the tab title's asterisk clears on save. Editing a `.vox`
 file in another program and returning to the editor reloads it.
 
-Nothing simulates while authoring: give a voxel node a dynamic body and it stays
-exactly where it is placed, because `App::simulates_physics` is false for the
-editor and the fixed-step block is skipped entirely.
+Nothing simulates while authoring: give an entity a dynamic voxel body and it
+stays exactly where it is placed, because `App::simulates_physics` is false for
+the editor and the fixed-step block is skipped entirely. Game behaviours are
+inert authored data in the editor; no game code runs in its process.
 
-Play launches the program named by the project's `game_executable` as a
-separate process, passing `--project <asset root>` and `--scene <path>`, with
-its output drained into the console panel. A project without a
-`game_executable` cannot be played, and Play says so: the editor contains no
-game code and never runs a scene itself. On Windows that process's window is parked over the Game panel,
+Play is Save and Play: it saves the selected scene and any dirty prefab
+documents, then launches the program named by the project's `game_executable`
+as a separate process, passing `--project <asset root>` and `--scene <path>`,
+with its output drained into the console panel. Cancelling a save, or any save
+failure, cancels Play. Build and Play builds the project, re-exports its game
+schema through `--voxel-export-schema` and then launches; plain Play refuses
+when the exported schema does not match the built executable. On Windows that process's window is parked over the Game panel,
 so it appears inside the editor while remaining its own process: it keeps its
 own swapchain, a crash there leaves the editor and its unsaved work intact, and
 switching back to the Scene panel hides it without stopping it. Switching

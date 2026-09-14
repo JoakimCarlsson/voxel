@@ -1,8 +1,10 @@
-#include "preview/preview.hpp"
+#include "document/document_edit.hpp"
 #include "tests/check.hpp"
+#include "tests/document_fixtures.hpp"
 #include "viewport/picking.hpp"
 
 #include <filesystem>
+#include <utility>
 
 namespace voxel::editor::test {
 namespace {
@@ -44,24 +46,23 @@ void test_picking() {
     VOXEL_CHECK(approx(on_axis, Vec3{2.0F, 0.0F, 0.0F}));
 
     AssetLibrary assets{std::filesystem::current_path()};
-    Prefab prefab;
-    PrefabNode near_node;
-    near_node.name = "near";
-    near_node.transform.origin = Vec3{0.0F, 0.0F, 0.0F};
-    static_cast<void>(prefab.add_node(std::move(near_node)));
-    PrefabNode far_node;
-    far_node.name = "far";
-    far_node.transform.origin = Vec3{0.0F, 0.0F, -4.0F};
-    static_cast<void>(prefab.add_node(std::move(far_node)));
+    ComponentRegistry& types = registry();
+    EntityDocument document;
+    EntityRecord near_entity = make_entity("near");
+    EntityRecord far_entity = make_entity("far");
+    far_entity.transform.origin = Vec3{0.0F, 0.0F, -4.0F};
+    const Guid near_id = near_entity.id;
+    document.entities.push_back(std::move(near_entity));
+    document.entities.push_back(std::move(far_entity));
 
-    const PickResult picked = pick_node(assets, prefab, forward);
+    const PickResult picked = pick_node(types, assets, document, forward);
     VOXEL_CHECK(picked.hit());
-    VOXEL_CHECK(picked.node == 0);
+    VOXEL_CHECK(picked.node == near_id);
 
     const PickRay behind{Vec3{0.0F, 20.0F, 5.0F}, Vec3{0.0F, 1.0F, 0.0F}};
-    VOXEL_CHECK(!pick_node(assets, prefab, behind).hit());
+    VOXEL_CHECK(!pick_node(types, assets, document, behind).hit());
 
-    const Aabb marker = node_local_bounds(assets, prefab.nodes()[0]);
+    const Aabb marker = node_local_bounds(types, assets, document, near_id);
     VOXEL_CHECK(approx(marker.max, Vec3{0.1F, 0.1F, 0.1F}));
 }
 

@@ -6,8 +6,11 @@ their behavior remains in game code. Cameras, lights, voxel grids, and
 scene-owned physics bodies attach to an entity and use its global transform.
 
 Create entities with `Scene::create_entity(EntityConfig)`. Names must be
-nonempty and unique among siblings. `Entity::transform()` is local to the
-parent; `Scene::entity_global_transform()` resolves the complete hierarchy.
+nonempty but need not be unique: identity is the handle at runtime and the
+authored [`Guid`](../authoring/guid.md) in a document, so instantiating one
+prefab twice under the same parent is ordinary. `Entity::transform()` is local
+to the parent; `Scene::entity_global_transform()` resolves the complete
+hierarchy.
 
 ```cpp
 const voxel::EntityHandle vehicle = scene.create_entity({"Vehicle"});
@@ -23,7 +26,9 @@ const voxel::EntityHandle wheel =
 `set_entity_transform` changes the local transform.
 `set_entity_global_transform` derives the corresponding local transform.
 `reparent_entity` rejects cycles and keeps the global transform by default.
-`find_entity` follows slash-separated child names from a supplied root.
+`find_entity` follows slash-separated child names from a supplied root, or
+from the scene's roots when the root handle is invalid, and takes the first
+sibling that matches each segment.
 Global transforms are cached and recomputed only where the hierarchy changed;
 [Transform resolution](#transform-resolution) has the rules.
 

@@ -4,7 +4,8 @@
 #include "document/document_list.hpp"
 
 #include <filesystem>
-#include <voxel/prefab.hpp>
+#include <voxel/component_type.hpp>
+#include <voxel/entity_document.hpp>
 
 namespace voxel {
 class AssetLibrary;
@@ -28,6 +29,7 @@ struct UserSettings;
 struct EditorContext {
     DocumentList& documents;
     AssetLibrary& assets;
+    ComponentRegistry& components;
     AssetWatch& asset_watch;
     Preview& preview;
     ConsoleLog& console;
@@ -40,7 +42,7 @@ struct EditorContext {
     ProjectBuilder& builder;
     ActionQueue& actions;
     EditTracker& edits;
-    Prefab& clipboard;
+    EntityDocument& clipboard;
     const std::filesystem::path& project_root;
     Scene* scene{};
 

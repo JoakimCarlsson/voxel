@@ -83,7 +83,8 @@ bool ProjectBuilder::take_succeeded() noexcept {
 }
 
 bool ProjectBuilder::start(const std::filesystem::path& root,
-                           const std::string& name, ConsoleLog& console) {
+                           const ProjectSettings& settings,
+                           ConsoleLog& console) {
     if (running_) {
         console.warning("A build is already running");
         return false;
@@ -98,7 +99,7 @@ bool ProjectBuilder::start(const std::filesystem::path& root,
         return false;
     }
 
-    steps_ = project_build_steps(root);
+    steps_ = project_build_steps(root, settings);
     step_ = 0;
     succeeded_ = false;
     done_ = 0;
@@ -107,7 +108,7 @@ bool ProjectBuilder::start(const std::filesystem::path& root,
     if (steps_.empty()) {
         return false;
     }
-    console.info("Building " + name);
+    console.info("Building " + settings.name);
     running_ = true;
     if (!start_step(console)) {
         finish(console, false);

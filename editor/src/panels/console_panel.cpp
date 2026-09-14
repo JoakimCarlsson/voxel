@@ -131,21 +131,27 @@ void copy_selection(const ConsoleLog& log, const TextSelection& selection) {
         set_clipboard_text(picked.empty() ? all_text(log) : picked));
 }
 
-void draw_build_spinner(float radius, ImU32 color) {
+struct Spinner {
+    float radius{};
+    ImU32 color{};
+};
+
+void draw_build_spinner(const Spinner& spinner) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const float size = radius * 2.0F;
+    const float size = spinner.radius * 2.0F;
     ImGui::Dummy(ImVec2{size, size});
-    const ImVec2 centre{origin.x + radius, origin.y + radius};
+    const ImVec2 centre{origin.x + spinner.radius, origin.y + spinner.radius};
     const auto turn = static_cast<float>(ImGui::GetTime()) * 3.0F;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->PathClear();
-    draw->PathArcTo(centre, radius - 1.0F, turn, turn + 4.2F, 24);
-    draw->PathStroke(color, ImDrawFlags_None, 2.0F);
+    draw->PathArcTo(centre, spinner.radius - 1.0F, turn, turn + 4.2F, 24);
+    draw->PathStroke(spinner.color, ImDrawFlags_None, 2.0F);
 }
 
 void draw_build_row(const ProjectBuilder& builder) {
     ImGui::SameLine();
-    draw_build_spinner(ImGui::GetTextLineHeight() * 0.5F, palette().accent);
+    draw_build_spinner(
+        Spinner{ImGui::GetTextLineHeight() * 0.5F, palette().accent});
     ImGui::SameLine();
     if (builder.total() > 0) {
         ImGui::Text("%s %d/%d", builder.status().c_str(), builder.done(),

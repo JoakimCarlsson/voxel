@@ -48,7 +48,8 @@ std::vector<AssetEntry> AssetWatch::collect() const {
             continue;
         }
         const std::string extension = lowered_extension(iterator->path());
-        if (extension != ".vox" && extension != ".prefab") {
+        if (extension != ".vox" && extension != ".prefab" &&
+            extension != ".scene") {
             continue;
         }
         AssetEntry entry;
@@ -58,7 +59,9 @@ std::vector<AssetEntry> AssetWatch::collect() const {
                 .generic_string();
         entry.modified =
             std::filesystem::last_write_time(iterator->path(), failure);
-        entry.kind = extension == ".vox" ? AssetKind::Vox : AssetKind::Prefab;
+        entry.kind = extension == ".vox"     ? AssetKind::Vox
+                     : extension == ".scene" ? AssetKind::Scene
+                                             : AssetKind::Prefab;
         found.push_back(std::move(entry));
     }
     std::ranges::sort(found, [](const AssetEntry& a, const AssetEntry& b) {

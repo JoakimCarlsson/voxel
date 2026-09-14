@@ -15,10 +15,19 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <voxel/asset_library.hpp>
+#include <voxel/document_file.hpp>
 #include <voxel/engine.hpp>
+#include <voxel/game_schema.hpp>
+#include <voxel/scene_runtime.hpp>
 
 namespace voxel {
 namespace {
@@ -88,7 +97,60 @@ int run(App& app) {
     return run(app, WindowConfig{});
 }
 
-int run(App& app, const WindowConfig& window_config) {
+int run(App& app, const WindowConfig& window) {
+    RunOptions options;
+    options.window = window;
+    return run(app, options);
+}
+
+RunOptions parse_run_options(int argc, char** argv) {
+    RunOptions options;
+    const std::span<char*> values{argv, static_cast<std::size_t>(argc)};
+    for (std::size_t index = 1; index + 1 < values.size(); ++index) {
+        const std::string_view name{values[index]};
+        if (name == "--project") {
+            options.project_root = values[index + 1];
+        } else if (name == "--scene") {
+            options.startup_scene = values[index + 1];
+        } else if (name == "--wid") {
+            options.window.embed_handle =
+                std::strtoull(values[index + 1], nullptr, 10);
+        }
+    }
+    return options;
+}
+
+ToolingRequest run_tooling(int argc, char** argv) {
+    const std::span<char*> values{argv, static_cast<std::size_t>(argc)};
+    const std::string executable =
+        values.empty() ? std::string{} : std::string{values.front()};
+    const std::string identity =
+        executable_identity(std::filesystem::path{executable});
+    for (std::size_t index = 1; index < values.size(); ++index) {
+        const std::string_view name{values[index]};
+        if (name == "--voxel-identity") {
+            std::fprintf(stdout, "protocol %u build %s fingerprint %s\n",
+                         schema_protocol_version, identity.c_str(),
+                         component_registry().fingerprint().c_str());
+            return ToolingRequest{true, 0};
+        }
+        if (name != "--voxel-export-schema" || index + 1 >= values.size()) {
+            continue;
+        }
+        try {
+            save_game_schema(export_game_schema(component_registry(), identity),
+                             std::filesystem::path{values[index + 1]});
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "%s\n", error.what());
+            return ToolingRequest{true, 1};
+        }
+        return ToolingRequest{true, 0};
+    }
+    return ToolingRequest{};
+}
+
+int run(App& app, const RunOptions& options) {
+    const WindowConfig& window_config = options.window;
     try {
         VOXEL_PROFILE_THREAD_NAME("main");
         WindowSdl window{window_config};
@@ -102,7 +164,18 @@ int run(App& app, const WindowConfig& window_config) {
         app.configure_input(input_map);
         Input input{input_map};
         Scene scene;
-        app.start(scene);
+        AssetLibrary assets{options.project_root.empty()
+                                ? std::filesystem::current_path()
+                                : options.project_root};
+        SceneRuntime runtime{scene, assets, component_registry()};
+        const AppContext context{scene, runtime, assets};
+        if (!options.startup_scene.empty()) {
+            runtime.load(load_scene(assets.root() / options.startup_scene));
+            if (!runtime.error().empty()) {
+                throw std::runtime_error{runtime.error()};
+            }
+        }
+        app.start(context);
 
         const Clock::time_point start = Clock::now();
         Clock::time_point previous = start;
@@ -227,9 +300,11 @@ int run(App& app, const WindowConfig& window_config) {
                     fixed.step_seconds = step;
                     fixed.step_index = physics.step_index();
                     InputAccess::begin_step(input);
-                    app.fixed_update(scene, fixed);
+                    app.fixed_update(context, fixed);
+                    runtime.fixed_update(fixed);
                     InputAccess::end_step(input);
                     scene.step_physics();
+                    runtime.after_physics_step();
                 }
                 info.physics_steps = steps;
                 physics_alpha =
@@ -248,7 +323,8 @@ int run(App& app, const WindowConfig& window_config) {
             info.physics_alpha = physics_alpha;
             {
                 VOXEL_PROFILE_ZONE("update");
-                app.update(scene, info);
+                app.update(context, info);
+                runtime.update(info);
             }
             const Clock::time_point update_end = Clock::now();
 
@@ -267,7 +343,7 @@ int run(App& app, const WindowConfig& window_config) {
             const std::size_t queued_entities =
                 scene.queued_destroy_entities().size();
             const std::size_t recent_changes = scene.changes().size();
-            scene.flush_destroy_queue();
+            runtime.structural_boundary();
             scene.resolve_transforms();
             scene.apply_transform_interpolation(physics_alpha);
 

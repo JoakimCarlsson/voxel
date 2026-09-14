@@ -1,0 +1,43 @@
+# Scene and prefab assets
+
+```cpp
+#include <voxel/scene_asset.hpp>
+```
+
+A scene and a prefab share the [entity document](entity-document.md) record
+model and differ in role: a scene is a level with its own settings, a prefab is
+a reusable hierarchy instantiated into scenes and other prefabs.
+
+## `EnvironmentSettings`
+
+Plain data mirroring [`Environment`](../scene/environment.md):
+`background_mode`, `background`, `sky_top`, `sky_horizon`, `sky_ground`,
+`sky_energy`, `ambient_source`, `ambient`, `ambient_energy`,
+`ambient_occlusion`, `ambient_occlusion_distance`,
+`ambient_occlusion_intensity`, `exposure`, `tonemapper`.
+
+| Function | Notes |
+| --- | --- |
+| `void apply_environment(const EnvironmentSettings& settings, Environment& environment)` | |
+| `EnvironmentSettings environment_settings(const Environment& environment)` | |
+
+## `SceneSettings`
+
+| Member | Notes |
+| --- | --- |
+| `EnvironmentSettings environment` | |
+| `DestructionSettings destruction` | The engine-level [voxel destruction](../voxel/voxel-body.md) settings. |
+| `Guid starting_camera` | The entity whose camera becomes current, or the invalid id. |
+
+## Assets
+
+| Type | Members |
+| --- | --- |
+| `SceneAsset` | `Guid id`, `EntityDocument content`, `SceneSettings settings`. |
+| `PrefabAsset` | `Guid id`, `EntityDocument content`. |
+
+The `id` comes from the asset's [`.meta` sidecar](asset-meta.md), not from the
+document body, so moving a file never changes its identity.
+
+See also: [Document files](document-file.md),
+[Scene runtime](../scene/scene-runtime.md).

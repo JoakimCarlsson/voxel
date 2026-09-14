@@ -35,7 +35,7 @@ add_library(voxel_editor_lib STATIC
     src/document/document.cpp
     src/document/document_list.cpp
     src/document/history.cpp
-    src/document/prefab_edit.cpp
+    src/document/document_edit.cpp
     src/document/selection.cpp
     src/panels/assets_panel.cpp
     src/panels/console_panel.cpp
@@ -44,7 +44,6 @@ add_library(voxel_editor_lib STATIC
     src/panels/property_table.cpp
     src/panels/search.cpp
     src/preview/editor_camera.cpp
-    src/preview/node_index.cpp
     src/preview/preview.cpp
     src/run/game_launcher.cpp
     src/run/project_builder.cpp
@@ -99,13 +98,12 @@ if(VOXEL_EDITOR_BUILD_TESTS)
     enable_testing()
     add_executable(voxel_editor_tests
         tests/test_main.cpp
-        tests/test_prefab_edit.cpp
-        tests/test_node_clipboard.cpp
+        tests/test_document_edit.cpp
+        tests/test_workflow.cpp
         tests/test_history.cpp
         tests/test_selection.cpp
         tests/test_document.cpp
         tests/test_document_list.cpp
-        tests/test_node_index.cpp
         tests/test_picking.cpp
         tests/test_editor_camera.cpp
         tests/test_search.cpp

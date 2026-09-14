@@ -1,12 +1,9 @@
 #include "app/subsystem.hpp"
 
-#include "panels/property_table.hpp"
 #include "subsystems/camera/camera_inspector.hpp"
 #include "subsystems/light/light_inspector.hpp"
 #include "subsystems/voxel/voxel_inspector.hpp"
 
-#include <imgui.h>
-#include <string>
 #include <utility>
 
 namespace voxel::editor {
@@ -25,28 +22,24 @@ void SubsystemRegistry::add_gizmo(
     }
 }
 
-void SubsystemRegistry::inspect(EditorContext& context, std::int32_t node,
-                                const PrefabNode& source) {
+InspectorContribution*
+SubsystemRegistry::inspector(std::string_view type) const noexcept {
     for (const std::unique_ptr<InspectorContribution>& contribution :
          inspectors_) {
-        if (!contribution->can_handle(source)) {
-            continue;
-        }
-        const std::string title{contribution->title()};
-        if (ImGui::CollapsingHeader(title.c_str(),
-                                    ImGuiTreeNodeFlags_DefaultOpen)) {
-            contribution->inspect(context, node);
+        if (contribution->component_type() == type) {
+            return contribution.get();
         }
     }
+    return nullptr;
 }
 
 void SubsystemRegistry::draw_gizmos(const GizmoDraw& draw,
-                                    EditorContext& context, std::int32_t node,
-                                    const PrefabNode& source,
+                                    EditorContext& context, Guid entity,
+                                    const ComponentRecord& component,
                                     bool selected) const {
     for (const std::unique_ptr<GizmoContribution>& contribution : gizmos_) {
-        if (contribution->can_handle(source)) {
-            contribution->draw(draw, context, node, selected);
+        if (contribution->component_type() == component.type) {
+            contribution->draw(draw, context, entity, component, selected);
         }
     }
 }

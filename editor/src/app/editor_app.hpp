@@ -19,6 +19,7 @@
 #include <string>
 #include <voxel/app.hpp>
 #include <voxel/asset_library.hpp>
+#include <voxel/game_schema.hpp>
 #include <voxel/project.hpp>
 
 namespace voxel::editor {
@@ -30,8 +31,8 @@ class EditorApp final : public App {
 
     void configure_ui() override;
     void configure_input(InputMap& input_map) override;
-    void start(Scene& scene) override;
-    void update(Scene& scene, const FrameInfo& frame) override;
+    void start(const AppContext& context) override;
+    void update(const AppContext& app, const FrameInfo& frame) override;
     void file_dropped(const FileDrop& drop) override;
 
     [[nodiscard]] bool simulates_physics() const override;
@@ -48,20 +49,27 @@ class EditorApp final : public App {
     void place_game_window();
     bool build_project();
     void poll_build();
+    void refresh_schema(bool quiet);
+    [[nodiscard]] bool schema_matches_binary() const;
     [[nodiscard]] std::filesystem::path game_binary() const;
+    [[nodiscard]] std::filesystem::path backup_directory() const;
     void run_actions(EditorContext& context);
     void perform(EditorContext& context, const ActionRequest& request);
     void sync_preview(Scene& scene);
     void refresh_window_title();
     void poll_focus(EditorContext& context);
-    void add_node(EditorContext& context, PrefabNodeKind kind);
+    void add_entity(EditorContext& context);
+    void save_selection_as_prefab(const std::filesystem::path& path);
     void open_document(const std::filesystem::path& path);
     bool save_document(Document& document, const std::filesystem::path& path);
+    bool save_for_play();
+    void start_game();
 
     std::filesystem::path project_root_;
     std::string layout_path_;
     std::unique_ptr<AssetLibrary> assets_;
     std::unique_ptr<Preview> preview_;
+    ComponentRegistry* components_{};
     DocumentList documents_;
     AssetWatch asset_watch_;
     ConsoleLog console_;
@@ -73,10 +81,12 @@ class EditorApp final : public App {
     Viewport viewport_;
     GameLauncher launcher_;
     ProjectBuilder builder_;
-    std::optional<LaunchRequest> pending_launch_;
+    std::optional<GameSchema> schema_;
+    bool schema_stale_{false};
+    bool play_after_build_{false};
     ActionQueue actions_;
     EditTracker edits_;
-    Prefab clipboard_;
+    EntityDocument clipboard_;
     CameraHandle camera_{};
     std::size_t previewed_document_{DocumentList::not_found};
     std::string window_title_;

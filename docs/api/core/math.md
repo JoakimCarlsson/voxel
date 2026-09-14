@@ -17,7 +17,7 @@ Everything is right-handed with +Y up and measured in metres. See
 | --- | --- | --- |
 | `Vec2` | `float x, y` | Used for normalized device coordinates and half-extents. |
 | `Vec3` | `float x, y, z` | Positions and directions. Comparable with `==`. |
-| `Color` | `float r, g, b` | Linear RGB, defaults to white. |
+| `Color` | `float r, g, b` | Linear RGB, defaults to white. Equality is defaulted. |
 
 ## Vector operations
 

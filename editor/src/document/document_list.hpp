@@ -11,8 +11,8 @@ namespace voxel::editor {
 
 class DocumentList final {
   public:
-    std::size_t open(std::filesystem::path path, Prefab prefab);
-    std::size_t create();
+    std::size_t add(Document document);
+    std::size_t create(DocumentKind kind);
     void close(std::size_t index);
     void set_current(std::size_t index) noexcept;
 

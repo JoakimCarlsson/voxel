@@ -7,7 +7,7 @@
 
 namespace voxel::editor {
 
-enum class AssetKind : std::uint8_t { Vox, Prefab };
+enum class AssetKind : std::uint8_t { Vox, Scene, Prefab };
 
 struct AssetEntry {
     std::string relative;

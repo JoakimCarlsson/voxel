@@ -1,0 +1,303 @@
+# Authoring model
+
+Scenes contain entities, entities have components, and prefabs are reusable
+entity hierarchies. Game behaviour is compiled C++ in the game's own
+executable; the editor edits its data without running it. Voxel models stay
+the engine's native visual asset.
+
+This page is the architecture decision record for that model: what each piece
+owns, how it is identified, how it is stored, and when it runs. The layer
+rules it sits inside are in [architecture.md](architecture.md).
+
+## Documents, assets and files
+
+| File | Holds | Read by |
+| --- | --- | --- |
+| `project.voxel` | Project name, asset root, game executable and arguments, startup scene | Editor and game |
+| `<name>.scene` | One level: entity records, prefab instance records, scene settings | Editor document, game |
+| `<name>.prefab` | One reusable hierarchy: entity records and prefab instance records | Instantiated into scenes and prefabs |
+| `<name>.vox` | Voxel cells, palette and named models | Referenced by a `voxel.model` component |
+| `<asset>.meta` | The asset's identity | Everything that resolves a reference |
+
+`.scene` and `.prefab` are UTF-8 JSON with stable field ordering and
+deterministic formatting, written by `engine/assets/json.cpp`. They share one
+record model, `EntityDocument`; a scene adds `SceneSettings`. Voxel payloads
+stay in `.vox`. This is the repository's own format, not Unity's.
+
+`.meta` sidecars are committed project data, not editor preference, and live
+beside the asset. `.voxel-editor/` holds only disposable editor state:
+recovery snapshots, previous versions and the open-document list.
+
+## Identity
+
+`Guid` is a random 128-bit identifier serialised as 32 lowercase hex digits.
+The same type identifies assets, authored entities, component records and
+prefab instances. Runtime handles stay generational and are never serialised.
+
+- An asset's `Guid` lives in its `.meta` sidecar. References store that id and
+  a `last_known_path` used only for diagnostics; a missing id is an
+  unresolved reference, never a silent path match.
+- `AssetIndex` builds id-to-path from the sidecars under the asset root. Any
+  cached index is disposable and rebuilt by scanning.
+- Editor moves keep the sidecar. Editor duplication writes a new asset id.
+  Duplicate ids are reported with both paths and repaired explicitly.
+- A `.vox` submodel is addressed by its name inside the asset. Renaming it in
+  another program breaks the reference explicitly; file identity does not
+  make submodel identity stable.
+- Entity references are an instance-id chain plus an entity id:
+  `EntityReference{instances, entity}`. Component references add a component
+  id. Duplicating a hierarchy regenerates the copied ids and remaps the
+  references inside it; references leaving the copied hierarchy are kept
+  inside one scene and reported when a prefab is extracted, because a prefab
+  may not depend on one scene's instance.
+- Runtime handles carry scene ownership: `Scene` stamps each realisation with
+  a scene id, so a handle from an unloaded scene cannot resolve in its
+  replacement.
+
+## Records
+
+```text
+EntityRecord      id, name, transform, parent, active, groups, components[]
+ComponentRecord   id, type, schema_version, enabled, properties[]
+PrefabInstanceRecord  id, name, transform, parent, active, prefab, overrides[]
+PropertyOverride  entity, component, property, value
+```
+
+Every spatial entity has exactly one transform, owned by the entity record and
+by `Entity` at runtime. The inspector shows Transform as a section; it is not
+a removable component and this refactor introduces no scaling. Hierarchy
+parenting is spatial composition: a simulated body keeps its own authority,
+and the existing transform resolution and interpolation boundaries are
+unchanged.
+
+A property value is self-describing in the file (`{"key":…, "type":…,
+"value":…}`), so a component whose schema is temporarily unavailable still
+round-trips instead of being erased. Supported types are `bool`, `int`,
+`float`, `string`, `enum` (stable option keys), `vec3`, `color`, `rotation`,
+`transform`, `asset`, `entity`, `component` and bounded `array`s of those. No
+raw pointers and no arbitrary object graphs.
+
+### Built-in component types
+
+| Type key | Purpose | Rules |
+| --- | --- | --- |
+| `voxel.model` | `.vox` asset and submodel selection | One per entity |
+| `voxel.body` | Static or dynamic voxel physics, anchor, destructibility | One per entity, requires `voxel.model`, conflicts with nothing else today |
+| `voxel.camera` | Projection, clip range, offsets, current flag | One per entity |
+| `voxel.directional_light`, `voxel.point_light`, `voxel.spot_light` | Lights | One of each per entity, mutually exclusive |
+
+Each type declares a stable namespaced key, a schema version, stable property
+keys, defaults, multiplicity and dependency rules in `ComponentRegistry`. The
+data and runtime layers validate those rules, not only the inspector.
+Registered defaults fill newly created components.
+
+Game behaviour types register the same way from the game's executable and are
+single-instance unless they opt into multiple instances. Every instance keeps
+its own component id; singular typed lookup fails as ambiguous when several
+exist, so plural lookup or an explicit component reference is required.
+
+Add Component pulls in missing prerequisites when they have valid defaults, as
+one undo transaction, and otherwise collects the missing input first.
+Dependency cycles and conflicting combinations are rejected. Removing a
+required component is blocked with the list of dependents; Remove with
+Dependents removes the validated closure in one transaction. Loading and
+runtime creation validate the same rules.
+
+## Versions
+
+The container format version (`format_version`) and each component's
+`schema_version` are separate. Only the current versions are accepted.
+Versions detect mismatch; they do not promise compatibility. There are no old
+readers, field aliases, coercions or migration chains: an incompatible file is
+rejected with a diagnostic naming the file, the found version and the expected
+version, and breaking schema changes mean recreating the affected data.
+
+Opaque data for a component type whose game schema is unavailable is preserved
+across save, shown as unavailable, and never deleted. That does not make it
+runnable: Play requires a matching current schema, and a player that cannot
+instantiate a required type fails with a clear message.
+
+## Voxel ownership
+
+`voxel.model` names the source asset. `voxel.body` configures the physical
+instance. They describe one runtime voxel instance, never two grids:
+
+- With `voxel.body` present, `VoxelBody` owns the grid and the physics body.
+- Without it, the model realisation owns a bare `VoxelGrid`.
+- Adding or removing `voxel.body` at a structural boundary copies the cells
+  and palette across the transition, creates no second grid, and invalidates
+  the old handles. Backend handles are not stable across that change.
+
+Runtime voxel instances own independent mutable grids: destroying one crate
+never touches another or the `.vox` asset. Immutable source data is shared;
+copy-on-write waits for profiling.
+
+On splitting, the surviving source entity keeps its behaviours and children.
+New fragments receive voxel rendering and physics plus group and activation
+inheritance only, never cloned gameplay behaviour. If the source is removed,
+normal subtree destruction applies and references to it become invalid rather
+than retargeted. `Scene::voxel_body_splits` reports source and fragment
+handles, and consumers check liveness.
+
+## Realisation
+
+`realize_document` turns records into runtime objects through the existing
+typed `Scene` API, and is the single path used by both the editor preview and
+the game:
+
+1. Create entities in document order, then apply parenting.
+2. Realise prefab instances recursively, applying overrides.
+3. Create components through registered adapters.
+4. Resolve references against the instance context.
+5. Construct behaviours, apply properties, validate the batch.
+6. Initialise behaviours once, in entity handle order then component id order.
+
+Every object created by one operation is tracked, so an asset or component
+failure destroys exactly what that operation created and leaves the scene as
+it was. Behaviour initialisation therefore always sees a complete hierarchy
+with resolved references.
+
+## Behaviour lifecycle
+
+```text
+construct -> apply properties -> resolve references -> validate batch
+          -> initialize (once) -> enable/disable follow activation
+          -> fixed_update / update while initialised and enabled
+          -> disable -> destroy
+```
+
+Constructors have no scene side effects. Initialisation does not imply that
+another behaviour has initialised; cross-object work begins after the batch
+barrier. There is no editable execution priority: application-level
+coordination handles specific ordering.
+
+Per fixed step: application fixed update, behaviour fixed updates, physics,
+then that step's physics and destruction events. Per rendered frame:
+application update, behaviour frame updates, user interface, structural
+boundary, transform resolution, interpolation, frame snapshot, draw. Behaviour
+fixed updates stay inside the existing simulation gate, and event handlers
+never mutate the solver while it steps.
+
+At the structural boundary the runtime detaches pending requests, flushes
+destruction and removals, then realises additions, revalidating parents and
+references and rejecting requests whose owner is gone. Destruction requested
+from a callback is queued for the next boundary and never recursively flushed.
+Rollback covers allocation, validation and reference resolution; a game
+callback's own side effects cannot be rolled back, and an escaping exception
+is logged with its context and ends the play process cleanly.
+
+Runtime prefab spawning is two-stage: submit asset, placement and overrides,
+receive a `SpawnToken`, and get the root handle when the batch is realised and
+initialised at the post-user-interface boundary. Newly spawned behaviours
+first update on the following frame or step. Initial scene setup realises
+synchronously before the frame loop starts.
+
+Communication is typed component references for direct calls, plus buffered
+engine events for contacts and voxel destruction that carry handles and copied
+values, never borrowed pointers into mutable storage. Subscriptions are scoped
+to the scene and the owning behaviour and are discarded when it is destroyed.
+Events produced while dispatching wait for the next delivery boundary. There
+is no global string message bus; game-specific events are game code.
+
+## Scene transitions and session state
+
+Scene replacement is queued for the structural boundary. The new scene's data
+and dependencies are parsed and validated before the current scene is torn
+down, so invalid input leaves the running scene alone. After teardown a
+realisation failure enters a reported empty state; there is no transactional
+rollback of a destroyed scene and no double residency of two complete worlds.
+
+Session state belongs to the application object that outlives scenes. There
+are no persistent scene entities and no automatic cross-scene reference
+repair: the game passes ordinary values into the next scene's spawn
+configuration. Unload clears subscriptions and invalidates old handles.
+
+## Saving
+
+A save writes the complete validated document to a uniquely named temporary
+file in the destination directory, flushes and closes it, then replaces the
+target through the platform's replacement operation. The original is never
+truncated first. The previous version is kept under `.voxel-editor/`, and a
+failed save reports the error and leaves the document dirty.
+
+An atomic namespace replacement is not a power-loss guarantee; the platform
+failure cases are handled and tested instead of claimed away. External
+modification since open or last save is detected and offers reload or Save As
+rather than silently overwriting. Each file save is independent, and Save and
+Play launches only after every required save succeeds. Moving an asset with a
+sidecar is two files, so it goes through a recoverable operation record.
+
+## External C++ projects
+
+A game is an external CMake project that links the standalone engine and
+registers its behaviours in its own executable. `voxel::run_tooling` gives it
+a headless mode entered before any window or device exists:
+`--voxel-export-schema <path>` registers types, writes the schema and exits
+without constructing behaviours or starting gameplay.
+
+The schema file carries the engine schema protocol version, the game build id
+and a fingerprint of the registered types. The executable reports the same
+identifiers. The editor keeps the last valid schema after a failed build,
+marks it stale, and blocks Play when the binary and schema do not match.
+Compiler output is shown through the existing console process capture.
+Editing serialised property values never needs a rebuild; changing C++ does.
+
+Build and Play runs build, schema refresh, the required document saves, then
+launch. Plain Play uses the last successful matching build and shows its
+identity. No game code is loaded into the editor process and no game project
+lives in this repository.
+
+## Editor
+
+Panels issue undoable commands against authored data; the live preview is
+disposable and never the source of truth. Selection, history, property editing
+and preview mapping are keyed by persistent entity and component ids, so
+component add and remove and property edits all participate in undo and redo,
+and one drag stays one history entry.
+
+Registered component adapters provide runtime realisation, preview updates,
+gizmos and, where useful, a specialised inspector; anything else uses the
+generic inspector driven by the registry. Shared document and viewport code
+carries no per-component switches. Built-in components can preview themselves;
+gameplay behaviours are inert authored data in the editor.
+
+The document workflow is New Scene, Open Scene, Save Scene, Save As, and the
+same operations for prefab documents. Play is Save and Play: the selected
+scene and any dirty referenced prefab documents are saved, then the game is
+launched with `--project <asset root> --scene <scene path>`. An untitled
+document needs a destination first; cancelling or any failure cancels Play.
+Unrelated documents are not saved. Without `--scene` the game may use the
+project's configured startup scene.
+
+There is one active gameplay scene. Additive loading, streaming, cross-scene
+references and runtime save games are separate features.
+
+### Editor play mode
+
+The editor never runs a scene itself and has no `--play` mode: it launches the
+project's `game_executable` as a separate process and parks its window over
+the Game panel on Windows. A project without a `game_executable` cannot be
+played and Play says so.
+
+## Worked example: a door
+
+1. Create an entity named `Door`. It gets an id and a transform.
+2. Drag `props/door.vox` onto it: a `voxel.model` component referencing the
+   asset id, and a `voxel.body` component set to `dynamic`.
+3. Add a child entity `Panel` with its own transform and `voxel.model`.
+4. Add Component, `game.door`, on `Door`. Its registered schema exposes
+   `open_speed` (float, default `1.5`) and `panel` (entity reference).
+5. Set `panel` to the `Panel` child. The reference stores an empty instance
+   chain and `Panel`'s entity id, because both live in the same document.
+6. Save as `prefabs/door.prefab`. A `.meta` sidecar gives the prefab its asset
+   id.
+7. Drag the prefab into `scenes/hall.scene` twice. Each placement is a
+   `PrefabInstanceRecord` with its own instance id and transform.
+8. Set `open_speed` to `0.8` on the second instance. That writes one
+   `PropertyOverride` keyed by the door entity id, the behaviour component id
+   and the property key `open_speed`; the first instance is untouched.
+9. Press Play. The scene saves, the game launches with `--project` and
+   `--scene`, and each instance resolves `panel` to its own `Panel` entity
+   because resolution runs inside that instance's context.
+10. Change the C++ and rebuild: the schema is re-exported and refreshed, and
+    both authored values survive because they are keyed by stable ids.

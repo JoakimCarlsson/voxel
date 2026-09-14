@@ -5,8 +5,8 @@
 
 #include <cstdint>
 #include <imgui.h>
+#include <voxel/entity_document.hpp>
 #include <voxel/math.hpp>
-#include <voxel/prefab.hpp>
 
 namespace voxel::editor {
 
@@ -35,7 +35,7 @@ class TransformGizmo final {
 
     bool update(EditorContext& context, const GizmoDraw& draw,
                 const GizmoInput& input, GizmoMode mode, GizmoSpace space,
-                std::int32_t node);
+                Guid node);
 
   private:
     enum class Handle : std::uint8_t {
@@ -73,8 +73,8 @@ class TransformGizmo final {
 
     Handle hovered_{Handle::None};
     Handle dragging_{Handle::None};
-    std::int32_t node_{-1};
-    PrefabNode before_{};
+    Guid node_{};
+    Transform before_{};
     Vec3 grab_point_{};
     Vec3 grab_origin_{};
     Vec3 grab_node_origin_{};

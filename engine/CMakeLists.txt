@@ -129,9 +129,17 @@ endif()
 
 add_library(voxel_engine STATIC
     assets/asset_library.cpp
-    assets/prefab.cpp
+    assets/asset_meta.cpp
+    assets/component_type.cpp
+    assets/document_file.cpp
+    assets/entity_document.cpp
+    assets/file_io.cpp
+    assets/game_schema.cpp
+    assets/guid.cpp
+    assets/json.cpp
     assets/project.cpp
-    assets/prefab_file.cpp
+    assets/property.cpp
+    assets/property_json.cpp
     assets/vox_reader.cpp
     core/app.cpp
     core/engine.cpp
@@ -170,9 +178,13 @@ add_library(voxel_engine STATIC
     renderer/world_volume_vulkan.cpp
       scene/camera.cpp
       scene/entity.cpp
+    scene/behavior.cpp
+    scene/component_adapters.cpp
     scene/light.cpp
-    scene/prefab_instance.cpp
     scene/render_frame.cpp
+    scene/scene_asset.cpp
+    scene/scene_realization.cpp
+    scene/scene_runtime.cpp
     scene/world_volume.cpp
     scene/scene_debug.cpp
     scene/scene.cpp
@@ -315,9 +327,14 @@ if(VOXEL_BUILD_TESTS)
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp
         tests/test_vox_model.cpp
-        tests/test_prefab.cpp
         tests/test_project.cpp
-        tests/test_prefab_instance.cpp
+        tests/test_entity_document.cpp
+        tests/test_document_file.cpp
+        tests/test_asset_meta.cpp
+        tests/test_scene_realization.cpp
+        tests/test_scene_runtime.cpp
+        tests/test_scene_events.cpp
+        tests/test_game_schema.cpp
         tests/test_voxel_destruction.cpp
         tests/test_physics_math.cpp
         tests/test_mass_properties.cpp

@@ -3,7 +3,7 @@
 #include "app/layout.hpp"
 #include "app/shortcuts.hpp"
 #include "app/theme.hpp"
-#include "document/prefab_edit.hpp"
+#include "document/document_edit.hpp"
 #include "panels/panels.hpp"
 #include "viewport/gizmo_draw.hpp"
 
@@ -15,13 +15,15 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#include <voxel/asset_meta.hpp>
 #include <voxel/desktop.hpp>
-#include <voxel/prefab_file.hpp>
+#include <voxel/document_file.hpp>
 #include <voxel/project.hpp>
 
 namespace voxel::editor {
 namespace {
 
+constexpr const char* scene_extension = ".scene";
 constexpr const char* prefab_extension = ".prefab";
 constexpr const char* vox_extension = ".vox";
 constexpr float status_bar_padding = 4.0F;
@@ -34,61 +36,26 @@ constexpr float status_bar_padding = 4.0F;
     return value;
 }
 
-[[nodiscard]] PrefabNode make_node(PrefabNodeKind kind) {
-    PrefabNode node;
-    node.kind = kind;
-    switch (kind) {
-    case PrefabNodeKind::Group:
-        node.name = "Group";
-        break;
-    case PrefabNodeKind::Vox:
-        node.name = "Vox";
-        break;
-    case PrefabNodeKind::Light:
-        node.name = "Light";
-        node.light.kind = PrefabLightKind::Point;
-        break;
-    case PrefabNodeKind::Location:
-        node.name = "Location";
-        break;
-    case PrefabNodeKind::Instance:
-        node.name = "Instance";
-        break;
-    case PrefabNodeKind::Camera:
-        node.name = "Camera";
-        break;
-    }
-    return node;
-}
-
 void remove_selection(Document& document, std::string name) {
-    const std::vector<std::int32_t> roots =
-        selection_roots(document.prefab(), document.selection().nodes());
+    const std::vector<Guid> roots =
+        selection_roots(document.content(), document.selection().nodes());
     if (roots.empty()) {
         return;
     }
-    document.apply(std::make_unique<ReplacePrefabCommand>(
-        removed_nodes(document.prefab(), roots), std::move(name)));
+    DocumentState next = document.state();
+    next.content = removed_nodes(next.content, roots);
+    document.apply(std::make_unique<ReplaceStateCommand>(std::move(next),
+                                                         std::move(name)));
     document.selection().clear();
 }
 
-void select_nodes(Document& document, std::span<const std::int32_t> nodes) {
+void select_nodes(Document& document, std::span<const Guid> nodes) {
     document.selection().clear();
-    for (const std::int32_t node : nodes) {
+    for (const Guid node : nodes) {
         document.selection().add(node);
     }
 }
 
-[[nodiscard]] std::vector<std::int32_t>
-inserted_roots(const Prefab& fragment, std::span<const std::int32_t> added) {
-    std::vector<std::int32_t> roots;
-    for (std::size_t index = 0; index < added.size(); ++index) {
-        if (fragment.nodes()[index].parent < 0) {
-            roots.push_back(added[index]);
-        }
-    }
-    return roots;
-}
 } // namespace
 
 EditorApp::EditorApp(std::filesystem::path project_root)
@@ -132,7 +99,9 @@ void EditorApp::configure_ui() {
     apply_theme(scale_, settings_.accent);
 }
 
-void EditorApp::start(Scene& scene) {
+void EditorApp::start(const AppContext& context) {
+    Scene& scene = context.scene;
+    components_ = &component_registry();
     register_builtin_subsystems(subsystems_);
 
     camera_ = scene.create_camera();
@@ -165,21 +134,28 @@ void EditorApp::start(Scene& scene) {
     if (assets_ == nullptr) {
         assets_ =
             std::make_unique<AssetLibrary>(std::filesystem::current_path());
-        preview_ = std::make_unique<Preview>(*assets_);
+        preview_ = std::make_unique<Preview>(*assets_, *components_);
         console_.info("No project open. Use File, Open Project to begin.");
     }
     if (documents_.empty()) {
-        static_cast<void>(documents_.create());
+        static_cast<void>(documents_.create(DocumentKind::Scene));
     }
     refresh_window_title();
 }
 
 EditorContext EditorApp::make_context(Scene& scene) {
-    return EditorContext{documents_,  *assets_,  asset_watch_, *preview_,
-                         console_,    settings_, project_,     project_state_,
-                         subsystems_, viewport_, launcher_,    builder_,
-                         actions_,    edits_,    clipboard_,   project_root_,
-                         &scene};
+    return EditorContext{
+        documents_, *assets_,      *components_, asset_watch_,   *preview_,
+        console_,   settings_,     project_,     project_state_, subsystems_,
+        viewport_,  launcher_,     builder_,     actions_,       edits_,
+        clipboard_, project_root_, &scene};
+}
+
+std::filesystem::path EditorApp::backup_directory() const {
+    if (project_root_.empty()) {
+        return {};
+    }
+    return project_state_directory(project_root_) / "backups";
 }
 
 void EditorApp::open_project(const std::filesystem::path& root) {
@@ -199,12 +175,17 @@ void EditorApp::open_project(const std::filesystem::path& root) {
     const std::filesystem::path asset_root = std::filesystem::weakly_canonical(
         project_root_ / project_.asset_root, failure);
     assets_ = std::make_unique<AssetLibrary>(asset_root);
-    preview_ = std::make_unique<Preview>(*assets_);
+    preview_ = std::make_unique<Preview>(*assets_, *components_);
     previewed_document_ = DocumentList::not_found;
     asset_watch_.set_root(asset_root);
     asset_watch_.scan();
 
     ensure_project_state_directory(project_root_);
+    recover_asset_moves(project_state_directory(project_root_));
+    for (const std::string& clash : assets_->index().duplicates()) {
+        console_.error("Duplicate asset identity: " + clash);
+    }
+
     KeyValueFile state;
     project_state_ = ProjectState{};
     if (state.load(project_state_path(project_root_))) {
@@ -224,6 +205,17 @@ void EditorApp::open_project(const std::filesystem::path& root) {
             documents_.set_current(index);
         }
     }
+    if (!project_.startup_scene.empty() &&
+        !std::filesystem::exists(asset_root / project_.startup_scene,
+                                 failure)) {
+        console_.warning("The project's startup scene " +
+                         project_.startup_scene.generic_string() +
+                         " does not exist");
+    } else if (documents_.empty() && !project_.startup_scene.empty()) {
+        open_document(asset_root / project_.startup_scene);
+    }
+
+    refresh_schema(true);
 
     settings_.last_project = project_root_;
     std::erase(settings_.recent_projects, project_root_.generic_string());
@@ -239,29 +231,56 @@ void EditorApp::open_project(const std::filesystem::path& root) {
 void EditorApp::open_document(const std::filesystem::path& path) {
     std::error_code failure;
     if (!std::filesystem::exists(path, failure)) {
-        console_.error("No such scene: " + path.string());
+        console_.error("No such document: " + path.string());
         return;
     }
+    const std::size_t existing = documents_.find(path);
+    if (existing != DocumentList::not_found) {
+        documents_.set_current(existing);
+        return;
+    }
+    const std::string extension = lowered(path.extension().string());
     try {
-        static_cast<void>(documents_.open(path, load_prefab(path)));
+        Document document = extension == prefab_extension
+                                ? Document::prefab(path, load_prefab(path))
+                                : Document::scene(path, load_scene(path));
+        document.set_saved_at(std::filesystem::last_write_time(path, failure));
+        static_cast<void>(documents_.add(std::move(document)));
         console_.info("Opened " + path.filename().string());
     } catch (const std::exception& error) {
-        console_.error(std::string{"Could not open the scene: "} +
+        console_.error(std::string{"Could not open the document: "} +
                        error.what());
     }
 }
 
 bool EditorApp::save_document(Document& document,
                               const std::filesystem::path& path) {
+    std::error_code failure;
+    if (!document.path().empty() && document.path() == path &&
+        changed_on_disk(path, document.saved_at())) {
+        console_.error(path.filename().string() +
+                       " changed on disk since it was opened; use Save As "
+                       "or reopen it");
+        return false;
+    }
     try {
-        save_prefab(document.prefab(), path);
+        const Guid id =
+            document.kind() == DocumentKind::Prefab
+                ? save_prefab(document.as_prefab(), path, backup_directory())
+                : save_scene(document.as_scene(), path, backup_directory());
+        document.set_asset(id);
         document.set_path(path);
         document.mark_saved();
+        document.set_saved_at(std::filesystem::last_write_time(path, failure));
         console_.success("Saved " + path.filename().string());
         asset_watch_.scan();
+        assets_->index().add(
+            id, std::filesystem::relative(path, assets_->root(), failure)
+                    .generic_string());
+        assets_->clear();
         return true;
     } catch (const std::exception& error) {
-        console_.error(std::string{"Could not save the scene: "} +
+        console_.error(std::string{"Could not save the document: "} +
                        error.what());
         return false;
     }
@@ -329,6 +348,7 @@ void EditorApp::poll_focus(EditorContext& context) {
         const std::vector<std::string> changed = asset_watch_.poll_changes();
         if (!changed.empty()) {
             assets_->clear();
+            assets_->rescan();
             context.console.info("Reloaded " + std::to_string(changed.size()) +
                                  " changed asset(s)");
             previewed_document_ = DocumentList::not_found;
@@ -351,18 +371,18 @@ void EditorApp::sync_preview(Scene& scene) {
             console_.error(preview_->error());
         }
         static_cast<void>(document->take_change());
-        static_cast<void>(document->take_focus_node());
+        static_cast<void>(document->take_focus());
         return;
     }
     const DocumentChange change = document->take_change();
-    const std::int32_t node = document->take_focus_node();
+    const Guid node = document->take_focus();
     if (change == DocumentChange::Structure) {
         preview_->rebuild(scene, *document);
         if (!preview_->error().empty()) {
             console_.error(preview_->error());
         }
     } else if (change == DocumentChange::Node) {
-        if (node >= 0) {
+        if (node.valid()) {
             preview_->sync_node(scene, *document, node);
         } else {
             preview_->rebuild(scene, *document);
@@ -370,16 +390,134 @@ void EditorApp::sync_preview(Scene& scene) {
     }
 }
 
-void EditorApp::add_node(EditorContext& context, PrefabNodeKind kind) {
+void EditorApp::add_entity(EditorContext& context) {
     Document* document = context.document();
     if (document == nullptr) {
         return;
     }
-    document->apply(std::make_unique<AddNodeCommand>(
-        make_node(kind), document->selection().primary(), "Add Node"));
-    const std::int32_t added =
-        static_cast<std::int32_t>(document->prefab().nodes().size()) - 1;
+    DocumentState next = document->state();
+    EntityRecord entity = make_entity(unique_node_name(next.content, "Entity"));
+    entity.parent = document->selection().primary();
+    if (!has_node(next.content, entity.parent)) {
+        entity.parent = Guid{};
+    }
+    const Guid added = entity.id;
+    next.content.entities.push_back(std::move(entity));
+    document->apply(std::make_unique<ReplaceStateCommand>(std::move(next),
+                                                          "Add Entity", added));
     document->selection().set(added);
+}
+
+void EditorApp::save_selection_as_prefab(const std::filesystem::path& path) {
+    Document* document = documents_.current();
+    if (document == nullptr || document->selection().empty()) {
+        return;
+    }
+    const std::vector<Guid> roots =
+        selection_roots(document->content(), document->selection().nodes());
+    PrefabAsset asset;
+    asset.content = extracted_nodes(document->content(), roots);
+    for (const EntityRecord& entity : asset.content.entities) {
+        for (const ComponentRecord& component : entity.components) {
+            for (const PropertyEntry& entry : component.properties) {
+                if (entry.value.type != PropertyType::EntityRef &&
+                    entry.value.type != PropertyType::ComponentRef) {
+                    continue;
+                }
+                if (entry.value.entity.entity.valid() &&
+                    !has_node(asset.content, entry.value.entity.entity)) {
+                    console_.error(
+                        "Clear the reference " + entry.key + " on " +
+                        entity.name +
+                        " before extracting a prefab: it leaves the selection");
+                    return;
+                }
+            }
+        }
+    }
+    try {
+        const Guid id = save_prefab(asset, path, backup_directory());
+        asset_watch_.scan();
+        assets_->clear();
+        assets_->rescan();
+        console_.success("Saved prefab " + path.filename().string() + " (" +
+                         to_string(id) + ")");
+    } catch (const std::exception& error) {
+        console_.error(std::string{"Could not save the prefab: "} +
+                       error.what());
+    }
+}
+
+bool EditorApp::save_for_play() {
+    Document* document = documents_.current();
+    if (document == nullptr || document->kind() != DocumentKind::Scene) {
+        console_.error("Open a scene document before pressing Play");
+        return false;
+    }
+    if (document->path().empty()) {
+        console_.error("Save the scene before pressing Play");
+        actions_.request(EditorAction::SaveDocumentAs);
+        return false;
+    }
+    if (document->modified() && !save_document(*document, document->path())) {
+        return false;
+    }
+    for (std::size_t index = 0; index < documents_.size(); ++index) {
+        Document& other = documents_.at(index);
+        if (index == documents_.current_index() ||
+            other.kind() != DocumentKind::Prefab || !other.modified()) {
+            continue;
+        }
+        if (other.path().empty()) {
+            console_.error("Save " + other.title() + " before pressing Play");
+            return false;
+        }
+        if (!save_document(other, other.path())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void EditorApp::start_game() {
+    Document* document = documents_.current();
+    if (document == nullptr) {
+        return;
+    }
+    if (project_.game_executable.empty()) {
+        console_.error("This project has no game_executable in project.voxel; "
+                       "set it to the program that runs the project");
+        return;
+    }
+    std::error_code failure;
+    if (!std::filesystem::exists(game_binary(), failure)) {
+        console_.error("The game has not been built yet; use Build and Play");
+        return;
+    }
+    if (!schema_matches_binary()) {
+        console_.error("The game schema does not match the built executable; "
+                       "use Build and Play");
+        return;
+    }
+    const std::string relative =
+        std::filesystem::relative(document->path(), assets_->root(), failure)
+            .generic_string();
+
+    LaunchRequest launch;
+    launch.working_directory = project_root_;
+    launch.embed_handle = window_handle();
+    launch.executable = game_binary();
+    launch.arguments = split_arguments(project_.game_arguments);
+    launch.arguments.emplace_back("--project");
+    launch.arguments.push_back(assets_->root().generic_string());
+    launch.arguments.emplace_back("--scene");
+    launch.arguments.push_back(relative);
+    if (schema_.has_value()) {
+        console_.info("Playing build " + schema_->build_id);
+    }
+    if (launcher_.launch(launch, console_) && launcher_.embedded()) {
+        viewport_.set_centre(CentreView::Game);
+    }
 }
 
 void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
@@ -387,16 +525,20 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
     switch (request.action) {
     case EditorAction::None:
         break;
-    case EditorAction::NewDocument:
-        static_cast<void>(documents_.create());
+    case EditorAction::NewScene:
+        static_cast<void>(documents_.create(DocumentKind::Scene));
+        break;
+    case EditorAction::NewPrefab:
+        static_cast<void>(documents_.create(DocumentKind::Prefab));
         break;
     case EditorAction::OpenDocument:
         if (!request.payload.empty()) {
             open_document(assets_->root() / request.payload);
         } else {
             FileDialog dialog;
-            dialog.title = "Open Scene";
+            dialog.title = "Open Scene or Prefab";
             dialog.directory = assets_->root();
+            dialog.filters.push_back(FileFilter{"Scene", "scene"});
             dialog.filters.push_back(FileFilter{"Prefab", "prefab"});
             show_open_file_dialog(
                 dialog, [this](std::span<const std::filesystem::path> paths) {
@@ -418,20 +560,25 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
         break;
     case EditorAction::SaveDocumentAs:
         if (document != nullptr) {
+            const bool prefab = document->kind() == DocumentKind::Prefab;
             FileDialog dialog;
-            dialog.title = "Save Scene As";
+            dialog.title = prefab ? "Save Prefab As" : "Save Scene As";
             dialog.directory = assets_->root();
-            dialog.filters.push_back(FileFilter{"Prefab", "prefab"});
+            dialog.filters.push_back(prefab ? FileFilter{"Prefab", "prefab"}
+                                            : FileFilter{"Scene", "scene"});
             show_save_file_dialog(
-                dialog, [this](std::span<const std::filesystem::path> paths) {
+                dialog,
+                [this, prefab](std::span<const std::filesystem::path> paths) {
                     Document* target = documents_.current();
                     if (target == nullptr || paths.empty()) {
                         return;
                     }
                     std::filesystem::path path = paths.front();
                     if (path.extension().empty()) {
-                        path.replace_extension(prefab_extension);
+                        path.replace_extension(prefab ? prefab_extension
+                                                      : scene_extension);
                     }
+                    target->set_asset(Guid{});
                     static_cast<void>(save_document(*target, path));
                 });
         }
@@ -467,6 +614,9 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
     case EditorAction::BuildProject:
         static_cast<void>(build_project());
         break;
+    case EditorAction::RefreshSchema:
+        refresh_schema(false);
+        break;
     case EditorAction::OpenProject: {
         FileDialog dialog;
         dialog.title = "Open Project";
@@ -495,64 +645,76 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
         break;
     case EditorAction::DuplicateSelection:
         if (document != nullptr) {
-            const std::vector<std::int32_t> roots = selection_roots(
-                document->prefab(), document->selection().nodes());
+            const std::vector<Guid> roots = selection_roots(
+                document->content(), document->selection().nodes());
             if (roots.empty()) {
                 break;
             }
-            Prefab next = document->prefab();
-            std::vector<std::int32_t> copies;
-            for (const std::int32_t root : roots) {
-                const std::array<std::int32_t, 1> one{root};
-                const Prefab fragment =
-                    extracted_nodes(document->prefab(), one);
-                const std::vector<std::int32_t> added =
-                    inserted_prefab(next, fragment,
-                                    document->prefab()
-                                        .nodes()[static_cast<std::size_t>(root)]
-                                        .parent);
-                if (!added.empty()) {
-                    copies.push_back(added.front());
-                }
+            DocumentState next = document->state();
+            std::vector<Guid> copies;
+            for (const Guid root : roots) {
+                const std::array<Guid, 1> one{root};
+                const EntityDocument fragment =
+                    extracted_nodes(document->content(), one);
+                const std::vector<Guid> added =
+                    inserted_document(next.content, fragment,
+                                      node_parent(document->content(), root));
+                copies.insert(copies.end(), added.begin(), added.end());
             }
-            document->apply(std::make_unique<ReplacePrefabCommand>(
+            document->apply(std::make_unique<ReplaceStateCommand>(
                 std::move(next), "Duplicate"));
             select_nodes(*document, copies);
         }
         break;
     case EditorAction::CopySelection:
         if (document != nullptr && !document->selection().empty()) {
-            clipboard_ = extracted_nodes(document->prefab(),
+            clipboard_ = extracted_nodes(document->content(),
                                          document->selection().nodes());
         }
         break;
     case EditorAction::CutSelection:
         if (document != nullptr && !document->selection().empty()) {
-            clipboard_ = extracted_nodes(document->prefab(),
+            clipboard_ = extracted_nodes(document->content(),
                                          document->selection().nodes());
             remove_selection(*document, "Cut");
         }
         break;
     case EditorAction::PasteNodes:
         if (document != nullptr && !clipboard_.empty()) {
-            const std::int32_t primary = document->selection().primary();
-            const std::int32_t parent =
-                is_valid_node(document->prefab(), primary)
-                    ? document->prefab()
-                          .nodes()[static_cast<std::size_t>(primary)]
-                          .parent
-                    : -1;
-            Prefab next = document->prefab();
-            const std::vector<std::int32_t> added =
-                inserted_prefab(next, clipboard_, parent);
-            document->apply(std::make_unique<ReplacePrefabCommand>(
+            const Guid primary = document->selection().primary();
+            const Guid parent = has_node(document->content(), primary)
+                                    ? node_parent(document->content(), primary)
+                                    : Guid{};
+            DocumentState next = document->state();
+            const std::vector<Guid> added =
+                inserted_document(next.content, clipboard_, parent);
+            document->apply(std::make_unique<ReplaceStateCommand>(
                 std::move(next), "Paste"));
-            select_nodes(*document, inserted_roots(clipboard_, added));
+            select_nodes(*document, added);
         }
         break;
     case EditorAction::RenameSelection:
         if (document != nullptr && !document->selection().empty()) {
             request_hierarchy_rename(document->selection().primary());
+        }
+        break;
+    case EditorAction::SaveSelectionAsPrefab:
+        if (document != nullptr && !document->selection().empty()) {
+            FileDialog dialog;
+            dialog.title = "Save Selection as Prefab";
+            dialog.directory = assets_->root();
+            dialog.filters.push_back(FileFilter{"Prefab", "prefab"});
+            show_save_file_dialog(
+                dialog, [this](std::span<const std::filesystem::path> paths) {
+                    if (paths.empty() || assets_ == nullptr) {
+                        return;
+                    }
+                    std::filesystem::path path = paths.front();
+                    if (path.extension().empty()) {
+                        path.replace_extension(prefab_extension);
+                    }
+                    save_selection_as_prefab(path);
+                });
         }
         break;
     case EditorAction::FocusSelection:
@@ -573,65 +735,19 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
     case EditorAction::ToggleLocalSpace:
         viewport_.toggle_space();
         break;
-    case EditorAction::AddGroup:
-        add_node(context, PrefabNodeKind::Group);
+    case EditorAction::AddEntity:
+        add_entity(context);
         break;
-    case EditorAction::AddVox:
-        add_node(context, PrefabNodeKind::Vox);
-        break;
-    case EditorAction::AddLight:
-        add_node(context, PrefabNodeKind::Light);
-        break;
-    case EditorAction::AddCamera:
-        add_node(context, PrefabNodeKind::Camera);
-        break;
-    case EditorAction::AddLocation:
-        add_node(context, PrefabNodeKind::Location);
-        break;
-    case EditorAction::AddInstance:
-        add_node(context, PrefabNodeKind::Instance);
-        break;
-    case EditorAction::PlayGame: {
-        if (document == nullptr || document->path().empty()) {
-            console_.error("Save the scene before pressing Play");
-            break;
-        }
-        std::error_code failure;
-        const std::string relative =
-            std::filesystem::relative(document->path(), assets_->root(),
-                                      failure)
-                .generic_string();
-
-        if (project_.game_executable.empty()) {
-            console_.error("This project has no game_executable in "
-                           "project.voxel; set it to the program that runs "
-                           "the project");
-            break;
-        }
-        LaunchRequest launch;
-        launch.working_directory = project_root_;
-        launch.embed_handle = window_handle();
-        launch.executable =
-            std::filesystem::absolute(project_root_ / project_.game_executable);
-        launch.arguments = split_arguments(project_.game_arguments);
-        launch.arguments.emplace_back("--project");
-        launch.arguments.push_back(assets_->root().generic_string());
-        launch.arguments.emplace_back("--scene");
-        launch.arguments.push_back(relative);
-
-        std::error_code missing;
-        if (!std::filesystem::exists(game_binary(), missing)) {
-            if (build_project()) {
-                pending_launch_ = std::move(launch);
-            }
-            break;
-        }
-
-        if (launcher_.launch(launch, console_) && launcher_.embedded()) {
-            viewport_.set_centre(CentreView::Game);
+    case EditorAction::BuildAndPlay:
+        if (save_for_play()) {
+            play_after_build_ = build_project();
         }
         break;
-    }
+    case EditorAction::PlayGame:
+        if (save_for_play()) {
+            start_game();
+        }
+        break;
     case EditorAction::StopGame:
         launcher_.stop(console_);
         viewport_.set_centre(CentreView::Scene);
@@ -669,7 +785,8 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
     Document* document = context.document();
 
     if (ImGui::BeginMenu("File")) {
-        item(EditorAction::NewDocument);
+        item(EditorAction::NewScene);
+        item(EditorAction::NewPrefab);
         item(EditorAction::OpenDocument);
         ImGui::Separator();
         item(EditorAction::SaveDocument, document != nullptr);
@@ -679,6 +796,7 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         item(EditorAction::NewProject);
         item(EditorAction::OpenProject);
         item(EditorAction::BuildProject, !project_root_.empty());
+        item(EditorAction::RefreshSchema, !project_root_.empty());
         if (ImGui::BeginMenu("Recent Projects",
                              !settings_.recent_projects.empty())) {
             for (const std::string& recent : settings_.recent_projects) {
@@ -711,16 +829,13 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         item(EditorAction::DuplicateSelection, has_selection);
         item(EditorAction::RenameSelection, has_selection);
         item(EditorAction::DeleteSelection, has_selection);
+        ImGui::Separator();
+        item(EditorAction::SaveSelectionAsPrefab, has_selection);
         ImGui::EndMenu();
     }
 
     if (ImGui::BeginMenu("Add")) {
-        item(EditorAction::AddGroup, document != nullptr);
-        item(EditorAction::AddVox, document != nullptr);
-        item(EditorAction::AddLight, document != nullptr);
-        item(EditorAction::AddCamera, document != nullptr);
-        item(EditorAction::AddLocation, document != nullptr);
-        item(EditorAction::AddInstance, document != nullptr);
+        item(EditorAction::AddEntity, document != nullptr);
         ImGui::EndMenu();
     }
 
@@ -756,6 +871,28 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         if (ImGui::IsItemDeactivatedAfterEdit() && !project_root_.empty()) {
             static_cast<void>(save_project(project_root_, project_));
         }
+        std::string startup = project_.startup_scene.generic_string();
+        std::array<char, 512> scene_buffer{};
+        const std::size_t scene_copied =
+            std::min(startup.size(), scene_buffer.size() - 1);
+        std::ranges::copy_n(startup.begin(),
+                            static_cast<std::ptrdiff_t>(scene_copied),
+                            scene_buffer.begin());
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 20.0F);
+        if (ImGui::InputTextWithHint("Startup scene", "scenes/main.scene",
+                                     scene_buffer.data(),
+                                     scene_buffer.size())) {
+            project_.startup_scene = scene_buffer.data();
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit() && !project_root_.empty()) {
+            static_cast<void>(save_project(project_root_, project_));
+        }
+        if (schema_.has_value()) {
+            ImGui::TextDisabled("Schema %s%s", schema_->build_id.c_str(),
+                                schema_stale_ ? " (stale)" : "");
+        } else {
+            ImGui::TextDisabled("No game schema");
+        }
         ImGui::EndMenu();
     }
 
@@ -776,18 +913,61 @@ std::filesystem::path EditorApp::game_binary() const {
 }
 
 bool EditorApp::build_project() {
-    return builder_.start(project_root_, project_.name, console_);
+    return builder_.start(project_root_, project_, console_);
+}
+
+void EditorApp::refresh_schema(bool quiet) {
+    const std::filesystem::path path =
+        project_schema_path(project_root_, project_);
+    std::error_code failure;
+    if (path.empty() || !std::filesystem::exists(path, failure)) {
+        schema_stale_ = schema_.has_value();
+        if (!quiet) {
+            console_.warning("No exported game schema; build the project");
+        }
+        return;
+    }
+    try {
+        GameSchema loaded = load_game_schema(path);
+        apply_game_schema(loaded, *components_);
+        schema_ = std::move(loaded);
+        schema_stale_ = !schema_matches_binary();
+        previewed_document_ = DocumentList::not_found;
+        if (!quiet) {
+            console_.success("Loaded game schema " + schema_->build_id + " (" +
+                             std::to_string(schema_->types.size()) +
+                             " type(s))");
+        }
+        if (schema_stale_) {
+            console_.warning("The game schema is older than the executable");
+        }
+    } catch (const std::exception& error) {
+        schema_stale_ = true;
+        console_.error(std::string{"Could not read the game schema: "} +
+                       error.what());
+    }
+}
+
+bool EditorApp::schema_matches_binary() const {
+    if (!schema_.has_value()) {
+        return false;
+    }
+    const std::filesystem::path binary = game_binary();
+    if (binary.empty()) {
+        return false;
+    }
+    return schema_->build_id == executable_identity(binary);
 }
 
 void EditorApp::poll_build() {
     builder_.poll(console_);
-    if (!builder_.take_succeeded() || !pending_launch_.has_value()) {
+    if (!builder_.take_succeeded()) {
         return;
     }
-    const LaunchRequest launch = *std::move(pending_launch_);
-    pending_launch_.reset();
-    if (launcher_.launch(launch, console_) && launcher_.embedded()) {
-        viewport_.set_centre(CentreView::Game);
+    refresh_schema(false);
+    if (play_after_build_) {
+        play_after_build_ = false;
+        start_game();
     }
 }
 
@@ -821,11 +1001,13 @@ void EditorApp::draw_status_bar(EditorContext& context) {
         const Document* document = context.document();
         ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().text_secondary));
         if (document == nullptr) {
-            ImGui::TextUnformatted("No scene");
+            ImGui::TextUnformatted("No document");
         } else {
             ImGui::Text(
-                "%s  |  %zu nodes  |  %s", document->tab_label().c_str(),
-                document->prefab().nodes().size(),
+                "%s  |  %zu entities  |  %zu prefab instances  |  %s",
+                document->tab_label().c_str(),
+                document->content().entities.size(),
+                document->content().instances.size(),
                 document->history().can_undo()
                     ? std::string{document->history().undo_name()}.c_str()
                     : "no history");
@@ -851,7 +1033,8 @@ void EditorApp::draw_status_bar(EditorContext& context) {
     ImGui::PopStyleVar();
 }
 
-void EditorApp::update(Scene& scene, const FrameInfo& frame) {
+void EditorApp::update(const AppContext& app, const FrameInfo& frame) {
+    Scene& scene = app.scene;
     EditorContext context = make_context(scene);
 
     launcher_.poll(console_);
@@ -887,7 +1070,7 @@ void EditorApp::update(Scene& scene, const FrameInfo& frame) {
 
 void EditorApp::file_dropped(const FileDrop& drop) {
     const std::string extension = lowered(drop.path.extension().string());
-    if (extension == prefab_extension) {
+    if (extension == scene_extension || extension == prefab_extension) {
         open_document(drop.path);
         return;
     }
@@ -904,11 +1087,18 @@ void EditorApp::file_dropped(const FileDrop& drop) {
     const std::string relative =
         std::filesystem::relative(drop.path, assets_->root(), failure)
             .generic_string();
-    PrefabNode node = make_node(PrefabNodeKind::Vox);
-    node.name = drop.path.stem().string();
-    node.vox.file = relative.empty() ? drop.path.string() : relative;
-    console_.info("Added " + node.vox.file);
-    document->apply(std::make_unique<AddNodeCommand>(
-        std::move(node), document->selection().primary(), "Add Vox"));
+    const AssetMeta meta = ensure_asset_meta(drop.path);
+    assets_->index().add(meta.id, relative);
+
+    DocumentState next = document->state();
+    EntityRecord entity = vox_entity(
+        *components_, unique_node_name(next.content, drop.path.stem().string()),
+        AssetReference{meta.id, relative});
+    const Guid added = entity.id;
+    next.content.entities.push_back(std::move(entity));
+    document->apply(std::make_unique<ReplaceStateCommand>(std::move(next),
+                                                          "Add Vox", added));
+    document->selection().set(added);
+    console_.info("Added " + relative);
 }
 } // namespace voxel::editor

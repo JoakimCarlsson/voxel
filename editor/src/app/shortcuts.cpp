@@ -15,7 +15,7 @@ struct Shortcut {
 
 [[nodiscard]] std::array<Shortcut, 21> shortcuts() noexcept {
     return {{
-        {EditorAction::NewDocument, ImGuiMod_Ctrl | ImGuiKey_N, false},
+        {EditorAction::NewScene, ImGuiMod_Ctrl | ImGuiKey_N, false},
         {EditorAction::OpenDocument, ImGuiMod_Ctrl | ImGuiKey_O, false},
         {EditorAction::SaveDocument, ImGuiMod_Ctrl | ImGuiKey_S, false},
         {EditorAction::SaveDocumentAs,
@@ -56,6 +56,10 @@ void poll_shortcuts(ActionQueue& actions, bool game_running) {
         if (ImGui::IsKeyChordPressed(shortcut.chord)) {
             actions.request(shortcut.action);
         }
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F5)) {
+        actions.request(EditorAction::BuildAndPlay);
+        return;
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Shift | ImGuiKey_F5)) {
         actions.request(EditorAction::StopGame);

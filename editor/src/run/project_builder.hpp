@@ -21,8 +21,8 @@ class ProjectBuilder final {
     ProjectBuilder(const ProjectBuilder&) = delete;
     ProjectBuilder& operator=(const ProjectBuilder&) = delete;
 
-    bool start(const std::filesystem::path& root, const std::string& name,
-               ConsoleLog& console);
+    bool start(const std::filesystem::path& root,
+               const ProjectSettings& settings, ConsoleLog& console);
     void poll(ConsoleLog& console);
     void cancel(ConsoleLog& console);
 

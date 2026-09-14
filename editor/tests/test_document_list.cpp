@@ -1,7 +1,9 @@
 #include "document/document_list.hpp"
 #include "tests/check.hpp"
+#include "tests/document_fixtures.hpp"
 
 #include <memory>
+#include <utility>
 
 namespace voxel::editor::test {
 
@@ -10,29 +12,29 @@ void test_document_list() {
     VOXEL_CHECK(documents.empty());
     VOXEL_CHECK(documents.current() == nullptr);
 
-    const std::size_t first = documents.open("a.prefab", Prefab{});
+    const std::size_t first =
+        documents.add(Document::scene("a.scene", SceneAsset{}));
     VOXEL_CHECK(first == 0);
     VOXEL_CHECK(documents.size() == 1);
     VOXEL_CHECK(documents.current_index() == 0);
 
-    const std::size_t second = documents.open("b.prefab", Prefab{});
+    const std::size_t second =
+        documents.add(Document::prefab("b.prefab", PrefabAsset{}));
     VOXEL_CHECK(second == 1);
     VOXEL_CHECK(documents.current_index() == 1);
-
-    VOXEL_CHECK(documents.open("a.prefab", Prefab{}) == 0);
-    VOXEL_CHECK(documents.size() == 2);
-    VOXEL_CHECK(documents.current_index() == 0);
+    VOXEL_CHECK(documents.at(1).kind() == DocumentKind::Prefab);
 
     VOXEL_CHECK(documents.find("b.prefab") == 1);
-    VOXEL_CHECK(documents.find("missing.prefab") == DocumentList::not_found);
-    VOXEL_CHECK(documents.find("") == DocumentList::not_found);
+    VOXEL_CHECK(documents.find("missing.scene") == DocumentList::not_found);
 
     VOXEL_CHECK(!documents.any_modified());
+    DocumentState next = documents.at(1).state();
+    next.content.entities.push_back(make_entity("Added"));
     documents.at(1).apply(
-        std::make_unique<AddNodeCommand>(PrefabNode{.name = "n"}, -1, "Add"));
+        std::make_unique<ReplaceStateCommand>(std::move(next), "Add"));
     VOXEL_CHECK(documents.any_modified());
 
-    const std::size_t created = documents.create();
+    const std::size_t created = documents.create(DocumentKind::Scene);
     VOXEL_CHECK(created == 2);
     VOXEL_CHECK(documents.current()->path().empty());
 

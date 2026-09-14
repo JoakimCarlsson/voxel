@@ -3,33 +3,36 @@
 #include "app/editor_context.hpp"
 #include "document/command.hpp"
 
-#include <cstdint>
 #include <imgui.h>
 #include <span>
 #include <string>
 #include <string_view>
+#include <voxel/component_type.hpp>
+#include <voxel/entity_document.hpp>
 #include <voxel/math.hpp>
-#include <voxel/prefab.hpp>
 
 namespace voxel::editor {
 
 struct EditKey {
     ImGuiID id{};
-    std::int32_t node{-1};
+    Guid node{};
 
     [[nodiscard]] bool operator==(const EditKey&) const noexcept = default;
 };
 
 class EditTracker final {
   public:
-    void begin(EditKey key, const PrefabNode& before);
+    void begin(EditKey key, const EntityRecord& before);
+    void begin(EditKey key, const PrefabInstanceRecord& before);
     [[nodiscard]] bool active(EditKey key) const noexcept;
-    [[nodiscard]] const PrefabNode& before() const noexcept;
+    [[nodiscard]] const EntityRecord& entity_before() const noexcept;
+    [[nodiscard]] const PrefabInstanceRecord& instance_before() const noexcept;
     void clear() noexcept;
 
   private:
     EditKey key_{};
-    PrefabNode before_;
+    EntityRecord entity_before_;
+    PrefabInstanceRecord instance_before_;
     bool active_{false};
 };
 
@@ -50,24 +53,48 @@ bool property_path(const char* label, std::string& value,
                    const char* hint = nullptr);
 void property_readonly(const char* label, std::string_view value);
 
+bool property_value_row(EditorContext& context,
+                        const PropertyDescriptor& descriptor,
+                        PropertyValue& value);
+
 [[nodiscard]] Vec3 euler_degrees_from_basis(const Basis& basis) noexcept;
 [[nodiscard]] Basis basis_from_euler_degrees(Vec3 euler) noexcept;
 
-class NodeEdit final {
+class EntityEdit final {
   public:
-    NodeEdit(EditorContext& context, std::int32_t node);
+    EntityEdit(EditorContext& context, Guid entity);
 
-    [[nodiscard]] PrefabNode& value() noexcept;
-    [[nodiscard]] std::int32_t node() const noexcept;
+    [[nodiscard]] bool valid() const noexcept;
+    [[nodiscard]] EntityRecord& value() noexcept;
+    [[nodiscard]] ComponentRecord* component(Guid id) noexcept;
     void track(const char* name, DocumentChange change = DocumentChange::Node);
     void commit(const char* name,
                 DocumentChange change = DocumentChange::Structure);
 
   private:
     EditorContext* context_{};
-    std::int32_t node_{-1};
-    PrefabNode original_;
-    PrefabNode working_;
+    Guid entity_{};
+    bool valid_{false};
+    EntityRecord original_;
+    EntityRecord working_;
+};
+
+class InstanceEdit final {
+  public:
+    InstanceEdit(EditorContext& context, Guid instance);
+
+    [[nodiscard]] bool valid() const noexcept;
+    [[nodiscard]] PrefabInstanceRecord& value() noexcept;
+    void track(const char* name, DocumentChange change = DocumentChange::Node);
+    void commit(const char* name,
+                DocumentChange change = DocumentChange::Structure);
+
+  private:
+    EditorContext* context_{};
+    Guid instance_{};
+    bool valid_{false};
+    PrefabInstanceRecord original_;
+    PrefabInstanceRecord working_;
 };
 
 } // namespace voxel::editor

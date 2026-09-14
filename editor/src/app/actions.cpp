@@ -7,12 +7,13 @@
 namespace voxel::editor {
 namespace {
 
-constexpr std::array<ActionBinding, 33> bindings{{
-    {EditorAction::NewDocument, "New Scene", "Ctrl+N"},
-    {EditorAction::OpenDocument, "Open Scene...", "Ctrl+O"},
-    {EditorAction::SaveDocument, "Save Scene", "Ctrl+S"},
-    {EditorAction::SaveDocumentAs, "Save Scene As...", "Ctrl+Shift+S"},
-    {EditorAction::CloseDocument, "Close Scene", "Ctrl+W"},
+constexpr std::array<ActionBinding, 34> bindings{{
+    {EditorAction::NewScene, "New Scene", "Ctrl+N"},
+    {EditorAction::NewPrefab, "New Prefab", nullptr},
+    {EditorAction::OpenDocument, "Open...", "Ctrl+O"},
+    {EditorAction::SaveDocument, "Save", "Ctrl+S"},
+    {EditorAction::SaveDocumentAs, "Save As...", "Ctrl+Shift+S"},
+    {EditorAction::CloseDocument, "Close", "Ctrl+W"},
     {EditorAction::OpenProject, "Open Project...", "Ctrl+Shift+O"},
     {EditorAction::NewProject, "New Project...", nullptr},
     {EditorAction::BuildProject, "Build Project", "Ctrl+B"},
@@ -30,12 +31,10 @@ constexpr std::array<ActionBinding, 33> bindings{{
     {EditorAction::ToolMove, "Move Tool", "W"},
     {EditorAction::ToolRotate, "Rotate Tool", "E or R"},
     {EditorAction::ToggleLocalSpace, "Local Space", "T"},
-    {EditorAction::AddGroup, "Add Group", nullptr},
-    {EditorAction::AddVox, "Add Vox", nullptr},
-    {EditorAction::AddLight, "Add Light", nullptr},
-    {EditorAction::AddCamera, "Add Camera", nullptr},
-    {EditorAction::AddLocation, "Add Location", nullptr},
-    {EditorAction::AddInstance, "Add Prefab Instance", nullptr},
+    {EditorAction::AddEntity, "Add Entity", nullptr},
+    {EditorAction::SaveSelectionAsPrefab, "Save as Prefab...", nullptr},
+    {EditorAction::RefreshSchema, "Refresh Game Schema", nullptr},
+    {EditorAction::BuildAndPlay, "Build and Play", "Ctrl+F5"},
     {EditorAction::PlayGame, "Play", "F5"},
     {EditorAction::StopGame, "Stop", "F5 or Esc"},
     {EditorAction::ResetLayout, "Reset Layout", nullptr},

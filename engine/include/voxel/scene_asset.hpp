@@ -1,0 +1,69 @@
+#pragma once
+
+#include <voxel/entity_document.hpp>
+#include <voxel/environment.hpp>
+#include <voxel/guid.hpp>
+#include <voxel/math.hpp>
+#include <voxel/voxel_body.hpp>
+
+namespace voxel {
+
+struct EnvironmentSettings {
+    BackgroundMode background_mode{BackgroundMode::Color};
+    Color background{0.018F, 0.024F, 0.035F};
+    Color sky_top{0.25F, 0.45F, 0.85F};
+    Color sky_horizon{0.65F, 0.75F, 0.90F};
+    Color sky_ground{0.20F, 0.18F, 0.16F};
+    float sky_energy{1.0F};
+    AmbientSource ambient_source{AmbientSource::Sky};
+    Color ambient{0.35F, 0.38F, 0.45F};
+    float ambient_energy{1.0F};
+    bool ambient_occlusion{true};
+    float ambient_occlusion_distance{2.4F};
+    float ambient_occlusion_intensity{1.0F};
+    float exposure{1.0F};
+    Tonemapper tonemapper{Tonemapper::Aces};
+
+    [[nodiscard]] bool
+    operator==(const EnvironmentSettings&) const noexcept = default;
+};
+
+struct SceneSettings {
+    EnvironmentSettings environment{};
+    DestructionSettings destruction{};
+    Guid starting_camera{};
+
+    [[nodiscard]] bool operator==(const SceneSettings& other) const noexcept {
+        return environment == other.environment &&
+               destruction.enabled == other.destruction.enabled &&
+               destruction.minimum_impact_speed ==
+                   other.destruction.minimum_impact_speed &&
+               destruction.stress_falloff_radius ==
+                   other.destruction.stress_falloff_radius &&
+               destruction.maximum_damage_radius ==
+                   other.destruction.maximum_damage_radius &&
+               starting_camera == other.starting_camera;
+    }
+};
+
+struct SceneAsset {
+    Guid id{};
+    EntityDocument content;
+    SceneSettings settings{};
+
+    [[nodiscard]] bool operator==(const SceneAsset&) const noexcept = default;
+};
+
+struct PrefabAsset {
+    Guid id{};
+    EntityDocument content;
+
+    [[nodiscard]] bool operator==(const PrefabAsset&) const noexcept = default;
+};
+
+void apply_environment(const EnvironmentSettings& settings,
+                       Environment& environment);
+[[nodiscard]] EnvironmentSettings
+environment_settings(const Environment& environment);
+
+} // namespace voxel

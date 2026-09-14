@@ -2,8 +2,7 @@
 
 #include "app/editor_context.hpp"
 #include "app/theme.hpp"
-#include "document/prefab_edit.hpp"
-#include "preview/preview.hpp"
+#include "document/document_edit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -67,14 +66,13 @@ constexpr int hit_segments = 48;
            (static_cast<ImU32>(guide_alpha) << IM_COL32_A_SHIFT);
 }
 
-[[nodiscard]] Basis parent_basis(const Prefab& prefab,
-                                 std::int32_t node) noexcept {
-    const std::int32_t parent =
-        prefab.nodes()[static_cast<std::size_t>(node)].parent;
-    if (parent < 0) {
+[[nodiscard]] Basis parent_basis(const EntityDocument& document,
+                                 Guid node) noexcept {
+    const Guid parent = node_parent(document, node);
+    if (!parent.valid()) {
         return Basis{};
     }
-    return global_transform(prefab, parent).basis;
+    return node_global_transform(document, parent).basis;
 }
 
 [[nodiscard]] Vec3 plane_tangent(Vec3 normal) noexcept {
@@ -128,7 +126,7 @@ bool TransformGizmo::hovered() const noexcept {
 void TransformGizmo::cancel() noexcept {
     dragging_ = Handle::None;
     hovered_ = Handle::None;
-    node_ = -1;
+    node_ = Guid{};
 }
 
 void TransformGizmo::anchor(const PickRay& ray, GizmoMode mode) noexcept {
@@ -155,10 +153,10 @@ void TransformGizmo::anchor(const PickRay& ray, GizmoMode mode) noexcept {
 
 bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
                             const GizmoInput& input, GizmoMode mode,
-                            GizmoSpace space, std::int32_t node) {
+                            GizmoSpace space, Guid node) {
     Document* document = context.document();
     if (document == nullptr || mode == GizmoMode::Select ||
-        !is_valid_node(document->prefab(), node)) {
+        !has_node(document->content(), node)) {
         cancel();
         return false;
     }
@@ -166,9 +164,10 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
         cancel();
     }
 
-    const Prefab& prefab = document->prefab();
-    const Transform global = global_transform(prefab, node);
-    const Vec3 origin = node_pivot(context.assets, prefab, node);
+    const EntityDocument& content = document->content();
+    const Transform global = node_global_transform(content, node);
+    const Vec3 origin =
+        node_pivot(context.components, context.assets, content, node);
     const float per_meter = draw.pixels_per_meter(origin);
     const float length_meters =
         (mode == GizmoMode::Rotate ? rotate_pixels : handle_pixels) / per_meter;
@@ -213,7 +212,7 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
         if (input.pressed && hovered_ != Handle::None) {
             dragging_ = hovered_;
             node_ = node;
-            before_ = prefab.nodes()[static_cast<std::size_t>(node)];
+            before_ = node_transform(content, node);
             grab_origin_ = origin;
             grab_node_origin_ = global.origin;
             grab_normal_ = input.ray.direction * -1.0F;
@@ -231,13 +230,13 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
             const auto wanted = static_cast<Handle>(
                 base + static_cast<std::uint8_t>(input.constrain_axis));
             dragging_ = dragging_ == wanted ? Handle::Screen : wanted;
-            document->preview_node(node, before_);
+            preview_node_transform(*document, node, before_);
             anchor(input.ray, mode);
         }
 
         const int axis = handle_axis(dragging_);
-        const Basis parent = parent_basis(prefab, node);
-        PrefabNode working = before_;
+        const Basis parent = parent_basis(content, node);
+        Transform working = before_;
         if (mode == GizmoMode::Move) {
             std::optional<Vec3> point;
             if (axis < 0) {
@@ -250,9 +249,8 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
                                               axis_vector(grab_basis_, axis));
             }
             if (point.has_value()) {
-                working.transform.origin =
-                    before_.transform.origin +
-                    (inverse(parent) * (*point - grab_point_));
+                working.origin =
+                    before_.origin + (inverse(parent) * (*point - grab_point_));
                 changed = true;
             }
         } else {
@@ -261,32 +259,25 @@ bool TransformGizmo::update(EditorContext& context, const GizmoDraw& draw,
             const float angle = plane_angle(input.ray, grab_origin_, normal);
             const Basis turn = basis_from_quat(
                 quat_from_axis_angle(normal, angle - grab_angle_));
-            working.transform.basis =
-                (inverse(parent) * turn * parent) * before_.transform.basis;
+            working.basis = (inverse(parent) * turn * parent) * before_.basis;
             const Vec3 offset = grab_node_origin_ - grab_origin_;
             const Vec3 swing =
                 (grab_origin_ + (turn * offset)) - grab_node_origin_;
-            working.transform.origin =
-                before_.transform.origin + (inverse(parent) * swing);
+            working.origin = before_.origin + (inverse(parent) * swing);
             changed = true;
         }
         if (changed) {
-            document->preview_node(node, working);
+            preview_node_transform(*document, node, working);
         }
 
         if (input.cancel) {
-            document->preview_node(node, before_);
+            preview_node_transform(*document, node, before_);
             cancel();
             finished = true;
         } else if (input.released || !input.down) {
-            const PrefabNode after =
-                prefab.nodes()[static_cast<std::size_t>(node)];
-            if (!(after == before_)) {
-                document->apply(std::make_unique<SetNodeCommand>(
-                    node, before_, after,
-                    mode == GizmoMode::Move ? "Move" : "Rotate",
-                    DocumentChange::Node));
-            }
+            const Transform after = node_transform(content, node);
+            commit_node_transform(*document, node, before_, after,
+                                  mode == GizmoMode::Move ? "Move" : "Rotate");
             cancel();
             finished = true;
         }

@@ -5,7 +5,7 @@
 #include "app/settings.hpp"
 #include "app/subsystem.hpp"
 #include "app/theme.hpp"
-#include "document/prefab_edit.hpp"
+#include "document/document_edit.hpp"
 #include "preview/preview.hpp"
 #include "run/game_launcher.hpp"
 #include "viewport/gizmo_draw.hpp"
@@ -101,10 +101,10 @@ void Viewport::focus_selection(EditorContext& context) {
     if (document == nullptr) {
         return;
     }
-    const std::int32_t node = document->selection().primary();
+    const Guid node = document->selection().primary();
     const std::optional<Aabb> bounds =
-        node >= 0 ? context.preview.node_bounds(*document, node)
-                  : context.preview.document_bounds(*document);
+        node.valid() ? context.preview.node_bounds(*document, node)
+                     : context.preview.document_bounds(*document);
     if (bounds.has_value()) {
         control_.frame(*bounds);
     }
@@ -223,18 +223,21 @@ void Viewport::draw_overlay(EditorContext& context,
     }
 
     if (document != nullptr && context.settings.show_gizmos) {
-        const Prefab& prefab = document->prefab();
-        for (std::size_t index = 0; index < prefab.nodes().size(); ++index) {
-            const auto node = static_cast<std::int32_t>(index);
-            const bool selected = document->selection().contains(node);
-            context.subsystems.draw_gizmos(draw, context, node,
-                                           prefab.nodes()[index], selected);
+        const EntityDocument& content = document->content();
+        for (const NodeRef& node : node_order(content)) {
+            const bool selected = document->selection().contains(node.id);
+            if (const EntityRecord* entity = find_entity(content, node.id)) {
+                for (const ComponentRecord& component : entity->components) {
+                    context.subsystems.draw_gizmos(draw, context, node.id,
+                                                   component, selected);
+                }
+            }
             if (!selected) {
                 continue;
             }
-            const Aabb local =
-                node_local_bounds(context.assets, prefab.nodes()[index]);
-            draw.box(global_transform(prefab, node), local,
+            const Aabb local = node_local_bounds(
+                context.components, context.assets, content, node.id);
+            draw.box(node_global_transform(content, node.id), local,
                      GizmoStroke{palette().accent, 1.0F});
         }
     }
@@ -375,8 +378,8 @@ void Viewport::draw(EditorContext& context, Scene& scene,
         ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
         io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] <
             (io.MouseDragThreshold * io.MouseDragThreshold)) {
-        const PickResult hit =
-            pick_node(context.assets, document->prefab(), gizmo_input.ray);
+        const PickResult hit = pick_node(context.components, context.assets,
+                                         document->content(), gizmo_input.ray);
         if (hit.hit()) {
             if (io.KeyCtrl) {
                 document->selection().toggle(hit.node);

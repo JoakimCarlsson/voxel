@@ -4,38 +4,39 @@
 
 namespace voxel::editor {
 
-HistoryStep History::push(Prefab& prefab, std::unique_ptr<Command> command) {
+HistoryStep History::push(DocumentState& state,
+                          std::unique_ptr<Command> command) {
     if (command == nullptr) {
         return {};
     }
     commands_.resize(position_);
     versions_.resize(position_);
-    command->redo(prefab);
-    const HistoryStep step{command->change(), command->touched_node(), true};
+    command->redo(state);
+    const HistoryStep step{command->change(), command->touched(), true};
     commands_.push_back(std::move(command));
     versions_.push_back(next_version_++);
     position_ = commands_.size();
     return step;
 }
 
-HistoryStep History::undo(Prefab& prefab) {
+HistoryStep History::undo(DocumentState& state) {
     if (!can_undo()) {
         return {};
     }
     --position_;
     Command& command = *commands_[position_];
-    command.undo(prefab);
-    return HistoryStep{command.change(), -1, true};
+    command.undo(state);
+    return HistoryStep{command.change(), Guid{}, true};
 }
 
-HistoryStep History::redo(Prefab& prefab) {
+HistoryStep History::redo(DocumentState& state) {
     if (!can_redo()) {
         return {};
     }
     Command& command = *commands_[position_];
-    command.redo(prefab);
+    command.redo(state);
     ++position_;
-    return HistoryStep{command.change(), command.touched_node(), true};
+    return HistoryStep{command.change(), command.touched(), true};
 }
 
 bool History::can_undo() const noexcept {

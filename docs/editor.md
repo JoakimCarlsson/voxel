@@ -18,9 +18,10 @@ make build TARGET=editor    # Build the editor without running it
 ```
 
 The editor and a game are connected by files, not code. The editor writes
-prefab files; the game reads them through the same engine loaders the editor
-used to display them. There is no export step and no editor-specific runtime,
-which is what makes the editor's view trustworthy.
+`.scene` and `.prefab` files; the game reads them through the same engine
+loaders, and realises them through the same code path the editor's preview
+uses. There is no export step and no editor-specific runtime, which is what
+makes the editor's view trustworthy.
 
 ## Projects
 
@@ -30,8 +31,9 @@ keeps it.
 
 | Path | Contents | Committed |
 | --- | --- | --- |
-| `<project>/project.voxel` | Project settings: name, asset root, the game executable to launch and its arguments. | Yes |
-| `<project>/.voxel-editor/` | Per-project editor state: which scenes were open, which was current. Carries its own `.gitignore`. | No |
+| `<project>/project.voxel` | Project settings: name, asset root, startup scene, the game executable to launch and its arguments. | Yes |
+| `<project>/**/*.meta` | One committed sidecar per `.vox`, `.scene` and `.prefab`, holding that asset's identity. | Yes |
+| `<project>/.voxel-editor/` | Per-project editor state: which documents were open, which was current, previous versions of saved files and asset-move journals. Carries its own `.gitignore`. | No |
 | The per-user configuration directory | The editor's own settings and its dock layout. | Not in the project at all |
 
 Nothing the editor owns for its own sake is written into a project's source
@@ -39,17 +41,30 @@ tree, because that is what turns a second person on the project into a merge
 conflict on every commit. The per-user directory comes from
 [`voxel::preference_directory`](api/desktop.md).
 
-Assets reload when they change on disk. The editor records each `.vox` and
-`.prefab` file's modification time and rescans when the window regains focus,
-which is what catches the case that matters: leaving the editor, editing a
-model elsewhere, and coming back.
+Assets reload when they change on disk. The editor records each `.vox`,
+`.scene` and `.prefab` file's modification time and rescans when the window
+regains focus, which is what catches the case that matters: leaving the editor,
+editing a model elsewhere, and coming back. A save whose file changed since it
+was opened is refused rather than silently overwriting the other edit.
+
+References store an asset's identity from its `.meta` sidecar, so moving or
+renaming a model in the project does not break the scenes that use it. Two
+assets carrying the same identity are reported when the project opens and are
+repaired explicitly, never guessed.
 
 ## Documents
 
 The editor's document is engine data on disk: a
-[`Prefab`](api/voxel/prefab.md), a flat node list with names, transforms,
-parent indices and typed payloads. The live `Scene` it displays is produced
-from that document by `instantiate_prefab` and is disposable.
+[scene or prefab asset](api/authoring/scene-asset.md) over the shared
+[entity document](api/authoring/entity-document.md) record model. Entities have
+persistent identifiers, a transform and a list of component records; prefab
+instances place a reusable hierarchy with their own placement and property
+overrides. A scene document adds scene settings: the environment, the
+destruction settings and the starting camera.
+
+The live `Scene` it displays is produced from that document by
+[`realize_document`](api/scene/scene-realization.md) - the same function the
+game uses - and is disposable.
 
 Edits flow one way: change the document, and the view follows. The view is
 never the source of truth.
@@ -64,11 +79,22 @@ they become current.
 ## Running the game
 
 The editor does not run the game inside itself, and contains no game code. It
-launches the program the project names in `project.voxel` as a separate
-process, passing `--project` and `--scene`, with its output piped back into the
-console panel. Editing continues while it runs, and a crash in the game leaves
-the editor and its unsaved work intact. Output capture is there from the
-start because on Windows a spawned windowed process writes its standard output
+has no play mode of its own. Play is Save and Play: the selected scene and any
+dirty prefab documents are saved first, and cancelling or any save failure
+cancels Play. It then launches the program the project names in `project.voxel`
+as a separate process, passing `--project` and `--scene`, with its output piped
+back into the console panel.
+
+A game's own component types reach the editor as data. A successful build
+exports a [game schema](api/authoring/game-schema.md) beside the executable;
+the editor reads it, edits those components without running any game code, and
+blocks Play when the schema does not match the built executable. **Build and
+Play** builds, refreshes the schema, saves and launches in one step. Editing a
+serialised value never needs a rebuild; changing the C++ does.
+
+Editing continues while the game runs, and a crash in the game leaves the
+editor and its unsaved work intact. Output capture is there from the start
+because on Windows a spawned windowed process writes its standard output
 nowhere visible, so without it a game that fails to start shows a window that
 vanishes and explains nothing. See [`voxel::Process`](api/process.md).
 
@@ -81,7 +107,7 @@ panels          interface only; read state, issue commands, never mutate
    |
 viewport        camera, ray picking, tool dispatch, gizmos
    |
-preview         document -> live Scene, node/entity index
+preview         document -> live Scene, identity to entity mapping
    |
 commands        mutations on the document, with undo
    |
@@ -97,8 +123,8 @@ editor/
   src/
     main.cpp
     app/            editor app, panel registry, actions, shortcuts, settings, theme
-    document/       document, command, history, selection, prefab editing
-    preview/        document to Scene, node/entity index, editor camera
+    document/       document, command, history, selection, document editing
+    preview/        document to Scene, editor camera
     viewport/       viewport, ray picking, tool dispatch, transform gizmo
     panels/         hierarchy, inspector, assets, console, property rows, search
     subsystems/     one folder per engine subsystem being authored
@@ -119,36 +145,39 @@ Adding support for a new engine subsystem means adding one folder under
 means editing `viewport/` or `document/`. When it does, the interfaces those
 expose are wrong.
 
-Two interfaces carry that, both in `app/subsystem.hpp`:
+Two interfaces carry that, both in `app/subsystem.hpp`. Both claim a component
+type by its stable key, so nothing dispatches on an enumeration:
 
 | Interface | Responsibility |
 | --- | --- |
-| `InspectorContribution` | Given a selected node it claims, draw its properties and emit commands. |
-| `GizmoContribution` | Given a node it claims, draw handles in the viewport. |
+| `InspectorContribution` | Draw a specialised inspector for that component type and emit commands. Optional: a type with no contribution is drawn by the generic inspector from its registered properties. |
+| `GizmoContribution` | Draw handles in the viewport for that component type. |
 
 ```cpp
 class ParticleInspector final : public InspectorContribution {
   public:
-    std::string_view title() const noexcept override { return "Particles"; }
-
-    bool can_handle(const PrefabNode& node) const noexcept override {
-        return node.kind == PrefabNodeKind::Particles;
+    std::string_view component_type() const noexcept override {
+        return "voxel.particles";
     }
 
-    void inspect(EditorContext& context, std::int32_t node) override {
-        NodeEdit edit{context, node};
-        if (!begin_property_table("particles")) {
+    void inspect(EditorContext& context,
+                 const ComponentTarget& target) override {
+        EntityEdit edit{context, target.entity};
+        ComponentRecord* record = edit.component(target.component);
+        if (record == nullptr || !begin_property_table("particles")) {
             return;
         }
-        static_cast<void>(property_float("Rate", edit.value().particles.rate,
-                                         0.1F, 0.0F, 10000.0F));
+        float rate = property_float(*record, "rate", 1.0F);
+        if (property_float("Rate", rate, 0.1F, 0.0F, 10000.0F)) {
+            record->set("rate", make_float(rate));
+        }
         edit.track("Emission rate");
         end_property_table();
     }
 };
 ```
 
-`NodeEdit::track` applies the gizmo handle protocol to every property
+`EntityEdit::track` applies the gizmo handle protocol to every property
 widget: read the value, a drag sets it live on the document so the preview
 follows, and release commits one undo entry covering the whole drag. The
 transform gizmo in `viewport/` does the same thing with the pointer instead of
@@ -174,7 +203,7 @@ rather than a fixed one, and **View, Reset Layout** restores it.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+W` | New, open, save, save as, close scene |
+| `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+W` | New scene, open, save, save as, close document |
 | `Ctrl+Shift+O` | Open project |
 | `Ctrl+Z` / `Ctrl+Y` | Undo, redo |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy, cut, paste the selected nodes |
@@ -183,13 +212,15 @@ rather than a fixed one, and **View, Reset Layout** restores it.
 | `Q` / `W` / `E` | Select, move, rotate tool |
 | `T` | Toggle local and world space |
 | `F` / `O` | Frame the selection, frame the origin |
+| `Ctrl+B` / `Ctrl+F5` | Build the project, build and play |
 | `F5` / `Esc` | Play the game, and stop it while it runs |
 
 Copy, cut, duplicate and delete take whole subtrees, and every selected node,
 not just the primary one. Paste puts the clipboard beside the selected node as
 a sibling, keeping each pasted node's local transform, so pasting repeatedly
-lays copies out flat rather than nesting them. Names collide with nothing: a
-pasted node is renamed to the first free variant.
+lays copies out flat rather than nesting them. Copies get new identifiers, and
+references inside the copied hierarchy are remapped to the copy, so duplicating
+a door twice gives two doors that each move their own panel.
 
 Hierarchy:
 
@@ -241,5 +272,24 @@ with a pass-through central dock node, and the difference is confined to
 accepted. Render to texture is worth exposing on its own merits — games want
 it for mirrors, cameras, portals and minimaps.
 
-See also: [Architecture](architecture.md), [Prefab](api/voxel/prefab.md),
+## Inspector
+
+The inspector shows the selected entity's identity, its transform, then one
+section per component. **Add Component** lists the registered types and
+disables the ones that are already there or that conflict; adding a type pulls
+in its missing prerequisites as one undo entry. Removing a component that
+others require is blocked and names them, and **Remove with Dependents**
+removes the validated closure in one entry.
+
+A component whose type has no schema - because the game has not been built, or
+its type was renamed - is shown as unavailable with its property keys. Its data
+is preserved across a save and never deleted.
+
+A prefab instance shows its placement and its overrides: the source prefab's
+properties with the instance's own values on top. An overridden property is
+marked with a leading asterisk and is revertible from its context menu. Overrides whose target no longer exists, or whose type changed,
+stay visible as diagnostics until they are repaired or removed.
+
+See also: [Authoring model](authoring.md), [Architecture](architecture.md),
+[Entity document](api/authoring/entity-document.md),
 [Desktop](api/desktop.md), [Process](api/process.md).

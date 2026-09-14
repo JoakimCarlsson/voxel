@@ -8,13 +8,15 @@ to. The engine and the game are separate CMake targets; the engine owns
 platform and renderer lifetime and a `Scene` of cameras, voxel grids,
 directional, point and spot lights, rigid and static bodies, and an
 environment (sky, ambient, exposure, tonemapping) that the game fills in
-through `voxel::App`. Geometry can be authored in MagicaVoxel and composed
-into reusable prefabs of models, lights and nested prefabs.
+through `voxel::App`. Geometry is authored in MagicaVoxel and composed into scenes of
+entities that carry components, with reusable hierarchies saved as prefabs and
+gameplay written as compiled C++ behaviour components.
 
 The repository is the tool: `engine/` is the library and `editor/` is the
 program built on it. A game is not part of this repository. A game is a
-**project**: a directory of vox models, prefabs and levels kept wherever its
-author keeps it, which the editor opens, edits and plays. The editor opens
+**project**: a directory of vox models, prefabs and scenes plus its own CMake
+project, kept wherever its author keeps it, which the editor opens, edits and
+plays. The editor opens
 a project — a directory of vox models and prefabs kept wherever its author
 keeps it — shows it live in the real engine, and writes the same files the
 game loads. See [docs/editor.md](docs/editor.md).
@@ -97,12 +99,13 @@ Guides:
 | [Rendering](docs/rendering.md) | The six render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [Physics](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
+| [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
 
 API reference:
 
 | Page | Types |
 | --- | --- |
-| [Engine](docs/api/engine.md) | `run`, `App`, `FrameInfo` |
+| [Engine](docs/api/engine.md) | `run`, `run_tooling`, `RunOptions`, `ToolingRequest`, `App`, `AppContext`, `FrameInfo` |
 | [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit` |
 | [Process](docs/api/process.md) | `Process`, `ProcessConfig` |
 | [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
@@ -118,13 +121,24 @@ API reference:
 | [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `GridDims`, `VoxelCoord`, `VoxelBox` |
 | [Voxel body](docs/api/voxel/voxel-body.md) | `VoxelBodyConfig`, `VoxelBodyKind`, `DestructionSettings`, `DestructionStats` |
 | [Vox model](docs/api/voxel/vox-model.md) | `VoxModel`, `VoxObject`, `VoxPlacement` |
-| [Prefab](docs/api/voxel/prefab.md) | `Prefab`, `PrefabNode`, `PrefabNodeKind`, `PrefabVox`, `PrefabLight`, `PrefabCamera`, `PrefabBodyKind`, `PrefabLightKind` |
-| [Prefab instance](docs/api/voxel/prefab-instance.md) | `PrefabInstance`, `PrefabInstanceConfig`, `PrefabLocation` |
+| [Guid](docs/api/authoring/guid.md) | `Guid`, `GuidHash`, `generate_guid`, `to_string`, `guid_from_string` |
+| [Property values](docs/api/authoring/property.md) | `PropertyType`, `PropertyValue`, `PropertyEntry`, `AssetReference`, `EntityReference` |
+| [Component types](docs/api/authoring/component-type.md) | `ComponentTypeDescriptor`, `PropertyDescriptor`, `PropertyEnumOption`, `ComponentRegistry`, `ComponentSource`, `BehaviorFactory`, `component_keys` |
+| [Component adapter](docs/api/authoring/component-adapter.md) | `ComponentAdapter`, `ComponentContext` |
+| [Entity document](docs/api/authoring/entity-document.md) | `EntityDocument`, `EntityRecord`, `ComponentRecord`, `PrefabInstanceRecord`, `PropertyOverride`, `NodeRef`, `NodeKind`, `DocumentDiagnostic` |
+| [Scene assets](docs/api/authoring/scene-asset.md) | `SceneAsset`, `PrefabAsset`, `SceneSettings`, `EnvironmentSettings` |
+| [Asset metadata](docs/api/authoring/asset-meta.md) | `AssetMeta`, `AssetIndex`, `AssetIndexEntry` |
+| [Document files](docs/api/authoring/document-file.md) | `load_scene`, `save_scene`, `load_prefab`, `save_prefab` and the text forms |
+| [Game schema](docs/api/authoring/game-schema.md) | `GameSchema`, `export_game_schema`, `apply_game_schema`, `executable_identity` |
+| [Scene realisation](docs/api/scene/scene-realization.md) | `Realization`, `RealizeConfig`, `RealizeInput`, `RealizedEntity`, `RealizedBehavior`, `attach_voxel_body`, `detach_voxel_body` |
+| [Scene runtime](docs/api/scene/scene-runtime.md) | `SceneRuntime`, `SpawnRequest`, `SpawnToken`, `SpawnResult`, `SpawnState` |
+| [Behavior](docs/api/scene/behavior.md) | `Behavior` |
+| [Engine events](docs/api/scene/engine-events.md) | `ContactEvent`, `ContactPhase`, `VoxelDestructionEvent` |
 | [Rigid body](docs/api/physics/rigid-body.md) | `RigidBody` |
 | [Static body](docs/api/physics/static-body.md) | `StaticBody` |
 | [Box shape](docs/api/physics/box-shape.md) | `BoxShape`, `ShapeIndex` |
 | [Physics material](docs/api/physics/physics-material.md) | `PhysicsMaterial` |
-| [Physics world](docs/api/physics/physics-world.md) | `PhysicsWorld`, `PhysicsSettings`, `PhysicsStats` |
+| [Physics world](docs/api/physics/physics-world.md) | `PhysicsWorld`, `PhysicsSettings`, `PhysicsStats`, `PhysicsContactEvent` |
 | [Ray cast](docs/api/physics/ray-cast.md) | `RayCastQuery`, `RayCastHit` |
 | [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Color`, `Mat4`, `Basis`, `Quat`, `Transform`, `Pose`, `Aabb`, `ClipRange` |
 | [Projection](docs/api/core/projection.md) | `Projection` |

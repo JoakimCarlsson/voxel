@@ -196,9 +196,11 @@ cmake --build build/engine --target voxel_engine
 
 A game implements [`voxel::App`](api/engine.md) and hands it to `voxel::run`.
 `start` runs once before the first frame; `update` runs once per rendered
-frame. Passing a [`voxel::WindowConfig`](api/window.md) as well chooses the
-size, title and mode of the window; without one the engine opens its default
-1152 by 648 window.
+frame. Both receive an `AppContext` with the `Scene`, the
+[`SceneRuntime`](api/scene/scene-runtime.md) and the project's
+[`AssetLibrary`](api/asset-library.md). Passing a
+[`voxel::WindowConfig`](api/window.md) as well chooses the size, title and mode
+of the window; without one the engine opens its default 1152 by 648 window.
 
 ```cpp
 #include <voxel/engine.hpp>
@@ -207,7 +209,8 @@ namespace {
 
 class MinimalApp final : public voxel::App {
   public:
-    void start(voxel::Scene& scene) override {
+    void start(const voxel::AppContext& context) override {
+        voxel::Scene& scene = context.scene;
         const voxel::VoxelGridHandle grid_handle =
             scene.create_voxel_grid(voxel::GridDims{8, 4, 8});
         voxel::VoxelGrid& grid = scene.voxel_grid(grid_handle);
@@ -230,14 +233,19 @@ class MinimalApp final : public voxel::App {
         scene.directional_light(sun).set_energy(0.6F);
     }
 
-    void update(voxel::Scene&, const voxel::FrameInfo&) override {}
+    void update(const voxel::AppContext&,
+                const voxel::FrameInfo&) override {}
 };
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
+    if (tooling.handled) {
+        return tooling.exit_code;
+    }
     MinimalApp app;
-    return voxel::run(app);
+    return voxel::run(app, voxel::parse_run_options(argc, argv));
 }
 ```
 
@@ -247,10 +255,35 @@ horizontal axes. Material 0 is empty, so only the material 1 floor is solid.
 The editor is a larger version of the same shape, adding marker
 voxels, a point light, a spot light and environment settings.
 
+A game that the editor opens usually builds nothing in code at all: it
+registers its [behaviour types](api/scene/behavior.md) and lets `run` load the
+scene named by `--scene`, which the editor passes when it launches the game.
+`run_tooling` must come first so `--voxel-export-schema` can write the
+[game schema](api/authoring/game-schema.md) without opening a window.
+
+```cpp
+int main(int argc, char** argv) {
+    register_types(voxel::component_registry());
+    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
+    if (tooling.handled) {
+        return tooling.exit_code;
+    }
+    Game game;
+    return voxel::run(game, voxel::parse_run_options(argc, argv));
+}
+```
+
+`make run`, then **File, New Project** writes exactly that project: a
+`CMakeLists.txt` linking the engine, a `src/main.cpp` with a door behaviour
+registered, a `project.voxel` naming the executable and the startup scene, and
+an empty `scenes/main.scene`.
+
 ## Where to go next
 
 - [Window](api/window.md) sets the size, title and mode of the window.
 - [Scene](api/scene/scene.md) creates and destroys everything a frame draws.
 - [Camera](api/scene/camera.md) and [Light](api/scene/light.md) are what game
   code moves each frame.
+- [Authoring](authoring.md) explains entities, components, scenes, prefabs and
+  the behaviour lifecycle.
 - [Conventions](conventions.md) explains the units and axes the API assumes.

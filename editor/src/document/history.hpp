@@ -12,15 +12,15 @@ namespace voxel::editor {
 
 struct HistoryStep {
     DocumentChange change{DocumentChange::None};
-    std::int32_t node{-1};
+    Guid node{};
     bool applied{false};
 };
 
 class History final {
   public:
-    HistoryStep push(Prefab& prefab, std::unique_ptr<Command> command);
-    HistoryStep undo(Prefab& prefab);
-    HistoryStep redo(Prefab& prefab);
+    HistoryStep push(DocumentState& state, std::unique_ptr<Command> command);
+    HistoryStep undo(DocumentState& state);
+    HistoryStep redo(DocumentState& state);
 
     [[nodiscard]] bool can_undo() const noexcept;
     [[nodiscard]] bool can_redo() const noexcept;

@@ -7,16 +7,30 @@
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <voxel/prefab.hpp>
 
 namespace voxel::editor {
 
 class Document final {
   public:
     Document() = default;
-    Document(std::filesystem::path path, Prefab prefab);
+    Document(DocumentKind kind, std::filesystem::path path, DocumentState state,
+             Guid asset);
 
-    [[nodiscard]] const Prefab& prefab() const noexcept;
+    [[nodiscard]] static Document scene(std::filesystem::path path,
+                                        SceneAsset asset);
+    [[nodiscard]] static Document prefab(std::filesystem::path path,
+                                         PrefabAsset asset);
+
+    [[nodiscard]] DocumentKind kind() const noexcept;
+    [[nodiscard]] const EntityDocument& content() const noexcept;
+    [[nodiscard]] const SceneSettings& settings() const noexcept;
+    [[nodiscard]] const DocumentState& state() const noexcept;
+    [[nodiscard]] Guid asset() const noexcept;
+    void set_asset(Guid asset) noexcept;
+
+    [[nodiscard]] SceneAsset as_scene() const;
+    [[nodiscard]] PrefabAsset as_prefab() const;
+
     [[nodiscard]] const std::filesystem::path& path() const noexcept;
     void set_path(std::filesystem::path path);
     [[nodiscard]] std::string title() const;
@@ -32,22 +46,28 @@ class Document final {
     void undo();
     void redo();
 
-    void preview_node(std::int32_t node, const PrefabNode& value);
+    void preview_entity(Guid id, const EntityRecord& value);
+    void preview_instance(Guid id, const PrefabInstanceRecord& value);
     [[nodiscard]] DocumentChange take_change() noexcept;
-    [[nodiscard]] std::int32_t take_focus_node() noexcept;
+    [[nodiscard]] Guid take_focus() noexcept;
     void note_change(DocumentChange change) noexcept;
 
     void mark_saved();
+    [[nodiscard]] std::filesystem::file_time_type saved_at() const noexcept;
+    void set_saved_at(std::filesystem::file_time_type stamp) noexcept;
 
   private:
     void after(const HistoryStep& step);
 
-    Prefab prefab_;
+    DocumentKind kind_{DocumentKind::Scene};
+    DocumentState state_;
+    Guid asset_{};
     std::filesystem::path path_;
     History history_;
     Selection selection_;
     DocumentChange pending_{DocumentChange::None};
-    std::int32_t focus_node_{-1};
+    Guid focus_{};
+    std::filesystem::file_time_type saved_at_{};
 };
 
 } // namespace voxel::editor

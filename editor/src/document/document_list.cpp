@@ -5,22 +5,16 @@
 
 namespace voxel::editor {
 
-std::size_t DocumentList::open(std::filesystem::path path, Prefab prefab) {
-    const std::size_t existing = find(path);
-    if (existing != not_found) {
-        current_ = existing;
-        return existing;
-    }
-    documents_.push_back(
-        std::make_unique<Document>(std::move(path), std::move(prefab)));
+std::size_t DocumentList::add(Document document) {
+    documents_.push_back(std::make_unique<Document>(std::move(document)));
     current_ = documents_.size() - 1;
     return current_;
 }
 
-std::size_t DocumentList::create() {
-    documents_.push_back(std::make_unique<Document>());
-    current_ = documents_.size() - 1;
-    return current_;
+std::size_t DocumentList::create(DocumentKind kind) {
+    return add(kind == DocumentKind::Scene
+                   ? Document::scene({}, SceneAsset{})
+                   : Document::prefab({}, PrefabAsset{}));
 }
 
 void DocumentList::close(std::size_t index) {
@@ -54,17 +48,11 @@ std::size_t DocumentList::current_index() const noexcept {
 }
 
 Document* DocumentList::current() noexcept {
-    if (documents_.empty()) {
-        return nullptr;
-    }
-    return documents_[current_].get();
+    return current_ < documents_.size() ? documents_[current_].get() : nullptr;
 }
 
 const Document* DocumentList::current() const noexcept {
-    if (documents_.empty()) {
-        return nullptr;
-    }
-    return documents_[current_].get();
+    return current_ < documents_.size() ? documents_[current_].get() : nullptr;
 }
 
 Document& DocumentList::at(std::size_t index) noexcept {
@@ -76,9 +64,6 @@ const Document& DocumentList::at(std::size_t index) const noexcept {
 }
 
 std::size_t DocumentList::find(const std::filesystem::path& path) const {
-    if (path.empty()) {
-        return not_found;
-    }
     for (std::size_t index = 0; index < documents_.size(); ++index) {
         if (documents_[index]->path() == path) {
             return index;

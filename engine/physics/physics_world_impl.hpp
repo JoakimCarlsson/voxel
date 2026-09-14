@@ -69,6 +69,7 @@ struct PhysicsWorld::Impl {
     std::vector<BodyProxies> static_proxies;
     std::vector<Contact> contacts;
     std::vector<ImpactSample> impacts;
+    std::vector<PhysicsContactEvent> contact_events;
     std::unordered_map<std::uint64_t, std::uint32_t> contact_index;
     std::vector<BodyDelta> deltas;
     std::vector<ActiveBody> active_bodies;

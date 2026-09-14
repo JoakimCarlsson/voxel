@@ -1,20 +1,23 @@
 #include "panels/property_table.hpp"
 
+#include "app/asset_watch.hpp"
 #include "app/theme.hpp"
 #include "document/document.hpp"
-#include "document/prefab_edit.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
 #include <utility>
+#include <vector>
+#include <voxel/asset_library.hpp>
 
 namespace voxel::editor {
 namespace {
 
 constexpr float label_column_ratio = 0.38F;
 constexpr std::size_t text_capacity = 256;
+constexpr const char* asset_payload = "voxel.editor.asset";
 
 constexpr std::array<ImU32, 3> axis_colors() noexcept {
     return {palette().axis_x, palette().axis_y, palette().axis_z};
@@ -31,11 +34,114 @@ bool drag_axis(const char* id, int axis, float& value, float speed,
     return changed;
 }
 
+[[nodiscard]] std::string reference_label(EditorContext& context,
+                                          const AssetReference& reference) {
+    if (!reference.asset.valid()) {
+        return "none";
+    }
+    std::string path = context.assets.index().path_for(reference.asset);
+    if (!path.empty()) {
+        return path;
+    }
+    return reference.last_known_path.empty()
+               ? "missing " + to_string(reference.asset)
+               : "missing " + reference.last_known_path;
+}
+
+bool asset_row(EditorContext& context, const PropertyDescriptor& descriptor,
+               PropertyValue& value) {
+    property_label(descriptor.label.c_str());
+    const std::string text = reference_label(context, value.asset);
+    ImGui::PushID(descriptor.key.c_str());
+    ImGui::Button(text.c_str(), ImVec2{-FLT_MIN, 0.0F});
+    ImGui::PopID();
+    bool changed = false;
+    if (ImGui::BeginDragDropTarget()) {
+        const ImGuiPayload* payload =
+            ImGui::AcceptDragDropPayload(asset_payload);
+        if (payload != nullptr && payload->Data != nullptr) {
+            const std::string relative{static_cast<const char*>(payload->Data)};
+            const Guid id = context.assets.index().id_for(relative);
+            if (id.valid()) {
+                value.asset = AssetReference{id, relative};
+                changed = true;
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    return changed;
+}
+
+bool entity_row(EditorContext& context, const PropertyDescriptor& descriptor,
+                PropertyValue& value) {
+    const Document* document = context.document();
+    if (document == nullptr) {
+        return false;
+    }
+    property_label(descriptor.label.c_str());
+    std::vector<Guid> choices{Guid{}};
+    std::vector<std::string> labels{"none"};
+    for (const NodeRef& node : node_order(document->content())) {
+        choices.push_back(node.id);
+        labels.emplace_back(node_name(document->content(), node.id));
+    }
+    int current = 0;
+    for (std::size_t index = 0; index < choices.size(); ++index) {
+        if (choices[index] == value.entity.entity) {
+            current = static_cast<int>(index);
+        }
+    }
+    std::vector<const char*> items;
+    items.reserve(labels.size());
+    for (const std::string& label : labels) {
+        items.push_back(label.c_str());
+    }
+    ImGui::PushID(descriptor.key.c_str());
+    const bool changed = ImGui::Combo("##value", &current, items.data(),
+                                      static_cast<int>(items.size()));
+    ImGui::PopID();
+    if (changed) {
+        value.entity.instances.clear();
+        value.entity.entity = choices[static_cast<std::size_t>(current)];
+    }
+    return changed;
+}
+
+bool enum_row(const PropertyDescriptor& descriptor, PropertyValue& value) {
+    property_label(descriptor.label.c_str());
+    std::vector<const char*> items;
+    items.reserve(descriptor.options.size());
+    int current = 0;
+    for (std::size_t index = 0; index < descriptor.options.size(); ++index) {
+        items.push_back(descriptor.options[index].label.c_str());
+        if (descriptor.options[index].key == value.text) {
+            current = static_cast<int>(index);
+        }
+    }
+    if (items.empty()) {
+        return false;
+    }
+    ImGui::PushID(descriptor.key.c_str());
+    const bool changed = ImGui::Combo("##value", &current, items.data(),
+                                      static_cast<int>(items.size()));
+    ImGui::PopID();
+    if (changed) {
+        value.text = descriptor.options[static_cast<std::size_t>(current)].key;
+    }
+    return changed;
+}
+
 } // namespace
 
-void EditTracker::begin(EditKey key, const PrefabNode& before) {
+void EditTracker::begin(EditKey key, const EntityRecord& before) {
     key_ = key;
-    before_ = before;
+    entity_before_ = before;
+    active_ = true;
+}
+
+void EditTracker::begin(EditKey key, const PrefabInstanceRecord& before) {
+    key_ = key;
+    instance_before_ = before;
     active_ = true;
 }
 
@@ -43,8 +149,12 @@ bool EditTracker::active(EditKey key) const noexcept {
     return active_ && key_ == key;
 }
 
-const PrefabNode& EditTracker::before() const noexcept {
-    return before_;
+const EntityRecord& EditTracker::entity_before() const noexcept {
+    return entity_before_;
+}
+
+const PrefabInstanceRecord& EditTracker::instance_before() const noexcept {
+    return instance_before_;
 }
 
 void EditTracker::clear() noexcept {
@@ -183,6 +293,62 @@ void property_readonly(const char* label, std::string_view value) {
     ImGui::PopStyleColor();
 }
 
+bool property_value_row(EditorContext& context,
+                        const PropertyDescriptor& descriptor,
+                        PropertyValue& value) {
+    const char* label = descriptor.label.empty() ? descriptor.key.c_str()
+                                                 : descriptor.label.c_str();
+    switch (value.type) {
+    case PropertyType::Bool:
+        return property_checkbox(label, value.boolean);
+    case PropertyType::Int: {
+        property_label(label);
+        int number = static_cast<int>(value.integer);
+        ImGui::PushID(descriptor.key.c_str());
+        const bool changed =
+            ImGui::DragInt("##value", &number, std::max(descriptor.step, 1.0F),
+                           static_cast<int>(descriptor.minimum),
+                           static_cast<int>(descriptor.maximum));
+        ImGui::PopID();
+        if (changed) {
+            value.integer = number;
+        }
+        return changed;
+    }
+    case PropertyType::Float:
+        return property_float(label, value.number,
+                              descriptor.step <= 0.0F ? 0.01F : descriptor.step,
+                              descriptor.minimum, descriptor.maximum);
+    case PropertyType::String:
+        return property_text(label, value.text);
+    case PropertyType::Enum:
+        return enum_row(descriptor, value);
+    case PropertyType::Vec3:
+        return property_vector(label, value.vector, 0.01F);
+    case PropertyType::Color:
+        return property_color(label, value.color);
+    case PropertyType::Rotation: {
+        Vec3 euler = euler_degrees_from_basis(basis_from_quat(value.rotation));
+        if (property_rotation(label, euler)) {
+            value.rotation = quat_from_basis(basis_from_euler_degrees(euler));
+            return true;
+        }
+        return false;
+    }
+    case PropertyType::Transform:
+        return property_vector(label, value.transform.origin, 0.01F);
+    case PropertyType::AssetRef:
+        return asset_row(context, descriptor, value);
+    case PropertyType::EntityRef:
+    case PropertyType::ComponentRef:
+        return entity_row(context, descriptor, value);
+    case PropertyType::Array:
+        break;
+    }
+    property_readonly(label, std::to_string(value.items.size()) + " item(s)");
+    return false;
+}
+
 Vec3 euler_degrees_from_basis(const Basis& basis) noexcept {
     const float pitch = std::asin(std::clamp(-basis.x.z, -1.0F, 1.0F));
     const float roll = std::atan2(basis.y.z, basis.z.z);
@@ -200,30 +366,45 @@ Basis basis_from_euler_degrees(Vec3 euler) noexcept {
     return basis_from_quat(normalize(around_z * around_y * around_x));
 }
 
-NodeEdit::NodeEdit(EditorContext& context, std::int32_t node)
-    : context_{&context}, node_{node} {
+EntityEdit::EntityEdit(EditorContext& context, Guid entity)
+    : context_{&context}, entity_{entity} {
     Document* document = context.document();
-    if (document != nullptr && is_valid_node(document->prefab(), node)) {
-        original_ = document->prefab().nodes()[static_cast<std::size_t>(node)];
-        working_ = original_;
+    if (document == nullptr) {
+        return;
     }
+    const EntityRecord* record = find_entity(document->content(), entity);
+    if (record == nullptr) {
+        return;
+    }
+    original_ = *record;
+    working_ = *record;
+    valid_ = true;
 }
 
-PrefabNode& NodeEdit::value() noexcept {
+bool EntityEdit::valid() const noexcept {
+    return valid_;
+}
+
+EntityRecord& EntityEdit::value() noexcept {
     return working_;
 }
 
-std::int32_t NodeEdit::node() const noexcept {
-    return node_;
+ComponentRecord* EntityEdit::component(Guid id) noexcept {
+    for (ComponentRecord& record : working_.components) {
+        if (record.id == id) {
+            return &record;
+        }
+    }
+    return nullptr;
 }
 
-void NodeEdit::track(const char* name, DocumentChange change) {
+void EntityEdit::track(const char* name, DocumentChange change) {
     Document* document = context_->document();
-    if (document == nullptr || node_ < 0) {
+    if (document == nullptr || !valid_) {
         return;
     }
     EditTracker& tracker = context_->edits;
-    const EditKey key{ImGui::GetItemID(), node_};
+    const EditKey key{ImGui::GetItemID(), entity_};
     const bool live = change == DocumentChange::Node;
 
     if (ImGui::IsItemActivated()) {
@@ -231,21 +412,21 @@ void NodeEdit::track(const char* name, DocumentChange change) {
     }
     if (ImGui::IsItemEdited()) {
         if (live) {
-            document->preview_node(node_, working_);
+            document->preview_entity(entity_, working_);
         }
         if (!tracker.active(key)) {
-            document->apply(std::make_unique<SetNodeCommand>(
-                node_, original_, working_, name, change));
+            document->apply(std::make_unique<SetEntityCommand>(
+                original_, working_, name, change));
             original_ = working_;
             return;
         }
     }
     if (ImGui::IsItemDeactivatedAfterEdit() && tracker.active(key)) {
-        const PrefabNode before = tracker.before();
+        const EntityRecord before = tracker.entity_before();
         tracker.clear();
         if (!(before == working_)) {
-            document->apply(std::make_unique<SetNodeCommand>(
-                node_, before, working_, name, change));
+            document->apply(std::make_unique<SetEntityCommand>(before, working_,
+                                                               name, change));
         }
         original_ = working_;
     } else if (ImGui::IsItemDeactivated() && tracker.active(key)) {
@@ -253,13 +434,83 @@ void NodeEdit::track(const char* name, DocumentChange change) {
     }
 }
 
-void NodeEdit::commit(const char* name, DocumentChange change) {
+void EntityEdit::commit(const char* name, DocumentChange change) {
     Document* document = context_->document();
-    if (document == nullptr || node_ < 0 || original_ == working_) {
+    if (document == nullptr || !valid_ || original_ == working_) {
         return;
     }
-    document->apply(std::make_unique<SetNodeCommand>(node_, original_, working_,
-                                                     name, change));
+    document->apply(
+        std::make_unique<SetEntityCommand>(original_, working_, name, change));
+    original_ = working_;
+}
+
+InstanceEdit::InstanceEdit(EditorContext& context, Guid instance)
+    : context_{&context}, instance_{instance} {
+    Document* document = context.document();
+    if (document == nullptr) {
+        return;
+    }
+    const PrefabInstanceRecord* record =
+        find_instance(document->content(), instance);
+    if (record == nullptr) {
+        return;
+    }
+    original_ = *record;
+    working_ = *record;
+    valid_ = true;
+}
+
+bool InstanceEdit::valid() const noexcept {
+    return valid_;
+}
+
+PrefabInstanceRecord& InstanceEdit::value() noexcept {
+    return working_;
+}
+
+void InstanceEdit::track(const char* name, DocumentChange change) {
+    Document* document = context_->document();
+    if (document == nullptr || !valid_) {
+        return;
+    }
+    EditTracker& tracker = context_->edits;
+    const EditKey key{ImGui::GetItemID(), instance_};
+    const bool live = change == DocumentChange::Node;
+
+    if (ImGui::IsItemActivated()) {
+        tracker.begin(key, original_);
+    }
+    if (ImGui::IsItemEdited()) {
+        if (live) {
+            document->preview_instance(instance_, working_);
+        }
+        if (!tracker.active(key)) {
+            document->apply(std::make_unique<SetInstanceCommand>(
+                original_, working_, name, change));
+            original_ = working_;
+            return;
+        }
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit() && tracker.active(key)) {
+        const PrefabInstanceRecord before = tracker.instance_before();
+        tracker.clear();
+        if (!(before == working_)) {
+            document->apply(std::make_unique<SetInstanceCommand>(
+                before, working_, name, change));
+        }
+        original_ = working_;
+    } else if (ImGui::IsItemDeactivated() && tracker.active(key)) {
+        tracker.clear();
+    }
+}
+
+void InstanceEdit::commit(const char* name, DocumentChange change) {
+    Document* document = context_->document();
+    if (document == nullptr || !valid_ || original_ == working_) {
+        return;
+    }
+    document->apply(std::make_unique<SetInstanceCommand>(original_, working_,
+                                                         name, change));
     original_ = working_;
 }
 

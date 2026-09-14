@@ -1,7 +1,6 @@
 #include "viewport/picking.hpp"
 
-#include "document/prefab_edit.hpp"
-#include "preview/preview.hpp"
+#include "document/document_edit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -59,21 +58,20 @@ std::optional<float> ray_box_distance(const PickRay& ray,
     return near_hit;
 }
 
-PickResult pick_node(AssetLibrary& assets, const Prefab& prefab,
-                     const PickRay& ray) {
+PickResult pick_node(const ComponentRegistry& registry, AssetLibrary& assets,
+                     const EntityDocument& document, const PickRay& ray) {
     PickResult best{};
     best.distance = std::numeric_limits<float>::max();
-    for (std::size_t index = 0; index < prefab.nodes().size(); ++index) {
-        const PrefabNode& node = prefab.nodes()[index];
-        const Aabb local = node_local_bounds(assets, node);
-        const Transform global =
-            global_transform(prefab, static_cast<std::int32_t>(index));
+    for (const NodeRef& node : node_order(document)) {
+        const Aabb local =
+            node_local_bounds(registry, assets, document, node.id);
+        const Transform global = node_global_transform(document, node.id);
         const std::optional<float> distance =
             ray_box_distance(ray, global, local);
         if (!distance.has_value() || *distance >= best.distance) {
             continue;
         }
-        best.node = static_cast<std::int32_t>(index);
+        best.node = node.id;
         best.distance = *distance;
     }
     if (!best.hit()) {
