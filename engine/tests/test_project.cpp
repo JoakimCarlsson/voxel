@@ -106,6 +106,8 @@ void test_project() {
     request.name = "Door Opener";
     request.type_key = behavior_type_key(request.name);
     const std::string generated = behavior_source(request);
+    VOXEL_CHECK(!generated.empty());
+    VOXEL_CHECK(generated.find('@') == std::string::npos);
     VOXEL_CHECK(generated.find("class DoorOpener final") != std::string::npos);
     VOXEL_CHECK(generated.find("game.door_opener") != std::string::npos);
     VOXEL_CHECK(generated.find("BehaviorRegistrar") != std::string::npos);

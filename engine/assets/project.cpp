@@ -126,6 +126,15 @@ int main(int argc, char** argv) {
 }
 )SOURCE";
 
+void substitute(std::string& text, std::string_view token,
+                std::string_view value) {
+    std::size_t at = text.find(token);
+    while (at != std::string::npos) {
+        text.replace(at, token.size(), value);
+        at = text.find(token, at + value.size());
+    }
+}
+
 constexpr std::string_view source_glob =
     "file(GLOB VOXEL_GAME_SOURCES CONFIGURE_DEPENDS\n"
     "     \"${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp\")\n";
@@ -212,6 +221,14 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
         value.remove_suffix(1);
     }
     return value;
+}
+
+[[nodiscard]] std::filesystem::path behavior_template_path() {
+    const std::filesystem::path engine{VOXEL_ENGINE_SOURCE_DIR};
+    if (engine.empty()) {
+        return {};
+    }
+    return engine / "templates" / "behavior.cpp.in";
 }
 
 [[nodiscard]] bool ensure_source_listed(const std::filesystem::path& root,
@@ -464,61 +481,13 @@ std::string behavior_source(const BehaviorRequest& request) {
                                 : request.type_key;
     const std::string label = request.name.empty() ? type : request.name;
 
-    std::string text;
-    text += "#include <memory>\n";
-    text += "#include <string>\n";
-    text += "#include <string_view>\n";
-    text += "#include <utility>\n";
-    text += "#include <voxel/app.hpp>\n";
-    text += "#include <voxel/behavior.hpp>\n";
-    text += "#include <voxel/component_type.hpp>\n";
-    text += "#include <voxel/scene.hpp>\n\n";
-    text += "namespace {\n\n";
-    text += "class " + type + " final : public voxel::Behavior {\n";
-    text += "  public:\n";
-    text += "    void apply_property(std::string_view key,\n";
-    text += "                        const voxel::PropertyValue& value) "
-            "override {\n";
-    text += "        if (key == \"speed\") {\n";
-    text += "            speed_ = value.number;\n";
-    text += "        }\n";
-    text += "    }\n\n";
-    text += "    void initialize() override {\n";
-    text += "        start_ = scene().entity(entity()).transform();\n";
-    text += "    }\n\n";
-    text += "    void update(const voxel::FrameInfo& frame) override {\n";
-    text += "        turns_ += frame.delta_seconds * speed_;\n";
-    text += "        voxel::Transform moved = start_;\n";
-    text += "        moved.basis =\n";
-    text += "            voxel::basis_from_quat(voxel::quat_from_axis_angle(\n";
-    text += "                voxel::world_up, turns_)) *\n";
-    text += "            start_.basis;\n";
-    text += "        scene().set_entity_transform(entity(), moved);\n";
-    text += "    }\n\n";
-    text += "  private:\n";
-    text += "    float speed_{1.0F};\n";
-    text += "    float turns_{};\n";
-    text += "    voxel::Transform start_{};\n";
-    text += "};\n\n";
-    text += "[[nodiscard]] voxel::ComponentTypeDescriptor describe() {\n";
-    text += "    voxel::ComponentTypeDescriptor type;\n";
-    text += "    type.key = \"" + key + "\";\n";
-    text += "    type.label = \"" + label + "\";\n\n";
-    text += "    voxel::PropertyDescriptor speed;\n";
-    text += "    speed.key = \"speed\";\n";
-    text += "    speed.label = \"Speed\";\n";
-    text += "    speed.type = voxel::PropertyType::Float;\n";
-    text += "    speed.default_value = voxel::make_float(1.0F);\n";
-    text += "    speed.minimum = 0.0F;\n";
-    text += "    speed.maximum = 100.0F;\n";
-    text += "    speed.step = 0.05F;\n";
-    text += "    type.properties.push_back(std::move(speed));\n\n";
-    text += "    return type;\n";
-    text += "}\n\n";
-    text += "[[maybe_unused]] const voxel::BehaviorRegistrar registrar{\n";
-    text += "    describe(), [] { return std::make_unique<" + type;
-    text += ">(); }};\n\n";
-    text += "} // namespace\n";
+    std::string text = read_file(behavior_template_path());
+    if (text.empty()) {
+        return {};
+    }
+    substitute(text, "@TYPE@", type);
+    substitute(text, "@KEY@", key);
+    substitute(text, "@LABEL@", label);
     return text;
 }
 
@@ -540,7 +509,14 @@ BehaviorScaffold add_project_behavior(const std::filesystem::path& root,
     if (std::filesystem::exists(source, failure)) {
         return {false, relative + " already exists", {}};
     }
-    if (!write_file(source, behavior_source(request))) {
+    const std::string generated = behavior_source(request);
+    if (generated.empty()) {
+        return {false,
+                "Could not read the behaviour template at " +
+                    behavior_template_path().string(),
+                {}};
+    }
+    if (!write_file(source, generated)) {
         return {false, "Could not write " + relative, {}};
     }
     if (!ensure_source_listed(root, relative)) {

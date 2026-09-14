@@ -76,8 +76,16 @@ void draw_generic_component(EditorContext& context,
                 value = &entry.value;
             }
         }
-        if (value == nullptr || value->type != descriptor.type) {
+        if (value != nullptr && value->type != descriptor.type) {
             property_readonly(descriptor.label.c_str(), "unavailable");
+            continue;
+        }
+        if (value == nullptr) {
+            PropertyValue fallback = descriptor.default_value;
+            if (property_value_row(context, descriptor, fallback)) {
+                record->set(descriptor.key, std::move(fallback));
+            }
+            edit.track(type.label.c_str(), DocumentChange::Structure);
             continue;
         }
         static_cast<void>(property_value_row(context, descriptor, *value));
