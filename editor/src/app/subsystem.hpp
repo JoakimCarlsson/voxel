@@ -1,5 +1,7 @@
 #pragma once
 
+#include "document/command.hpp"
+
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -9,11 +11,6 @@ namespace voxel::editor {
 
 struct EditorContext;
 class GizmoDraw;
-
-struct ComponentTarget {
-    Guid entity{};
-    Guid component{};
-};
 
 class InspectorContribution {
   public:

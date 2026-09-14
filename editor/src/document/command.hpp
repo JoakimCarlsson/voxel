@@ -9,6 +9,13 @@
 
 namespace voxel::editor {
 
+// One component of one entity: the unit every component-level edit and every
+// inspector contribution addresses.
+struct ComponentTarget {
+    Guid entity{};
+    Guid component{};
+};
+
 enum class DocumentKind : std::uint8_t { Scene, Prefab };
 enum class DocumentChange : std::uint8_t { None, Node, Structure };
 

@@ -1,5 +1,6 @@
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
+#include "app/icons.hpp"
 #include "app/theme.hpp"
 #include "document/document_edit.hpp"
 #include "panels/panels.hpp"
@@ -67,16 +68,21 @@ struct HierarchyState {
     return value;
 }
 
-// The colour of a node's badge stands in for Unity's per-type icon.
-[[nodiscard]] ImU32 badge_color(const EditorContext& context,
-                                const EntityDocument& document,
-                                const NodeRef& node) {
+struct Badge {
+    const char* glyph{VOXEL_ICON_ENTITY};
+    ImU32 color{};
+};
+
+// What a node is, read off its components: Unity's per-type row icon.
+[[nodiscard]] Badge node_badge(const EditorContext& context,
+                               const EntityDocument& document,
+                               const NodeRef& node) {
     if (node.kind == NodeKind::Instance) {
-        return palette().accent;
+        return Badge{VOXEL_ICON_PREFAB, palette().accent};
     }
     const EntityRecord* record = find_entity(document, node.id);
     if (record == nullptr || record->components.empty()) {
-        return palette().text_disabled;
+        return Badge{VOXEL_ICON_ENTITY, palette().text_disabled};
     }
     for (const ComponentRecord& component : record->components) {
         const ComponentTypeDescriptor* type =
@@ -84,14 +90,29 @@ struct HierarchyState {
         if (type == nullptr) {
             continue;
         }
-        if (type->category == "Light") {
-            return palette().warning;
-        }
-        if (type->key == component_keys::camera) {
-            return palette().accent;
-        }
+        const ImU32 color = type->category == "Light"
+                                ? palette().warning
+                                : palette().text_secondary;
+        return Badge{component_glyph(type), color};
     }
-    return palette().text_secondary;
+    return Badge{VOXEL_ICON_COMPONENT, palette().text_secondary};
+}
+
+// Without the icon font a filled dot still separates the kinds by colour, so a
+// build that could not fetch it stays usable.
+void draw_badge(const Badge& badge) {
+    if (icons_available()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(badge.color));
+        ImGui::TextUnformatted(badge.glyph);
+        ImGui::PopStyleColor();
+        return;
+    }
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2{badge_radius * 3.0F, ImGui::GetFontSize()});
+    ImGui::GetWindowDrawList()->AddCircleFilled(
+        ImVec2{origin.x + badge_radius,
+               origin.y + (ImGui::GetFontSize() * 0.5F)},
+        badge_radius, badge.color);
 }
 
 [[nodiscard]] bool matches_type(const EditorContext& context,
@@ -295,23 +316,32 @@ void drop_gap(Guid parent, std::size_t index) {
 }
 
 void draw_active_toggle(Guid node, bool active) {
-    const float size = ImGui::GetFontSize() * 0.75F;
+    const char* glyph = active ? VOXEL_ICON_EYE : VOXEL_ICON_EYE_OFF;
+    const bool drawn = icons_available();
+    const float size =
+        drawn ? ImGui::CalcTextSize(glyph).x : ImGui::GetFontSize() * 0.75F;
     const float right = ImGui::GetWindowContentRegionMax().x;
     ImGui::SameLine(right - size - ImGui::GetStyle().FramePadding.x);
     ImGui::PushID("active");
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##active", ImVec2{size, size});
+    ImGui::InvisibleButton("##active", ImVec2{size, ImGui::GetFontSize()});
     const bool hovered = ImGui::IsItemHovered();
-    const ImVec2 centre{origin.x + (size * 0.5F), origin.y + (size * 0.5F)};
-    const ImU32 color = active ? palette().text : palette().text_disabled;
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    if (active) {
-        draw->AddCircleFilled(centre, size * 0.3F, color);
-    }
-    draw->AddCircle(centre, size * 0.45F, hovered ? palette().accent : color, 0,
-                    1.0F);
     if (ImGui::IsItemClicked()) {
         state().toggled = node;
+    }
+    const ImU32 color = hovered  ? palette().accent
+                        : active ? palette().text_secondary
+                                 : palette().text_disabled;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (drawn) {
+        draw->AddText(origin, color, glyph);
+    } else {
+        const ImVec2 centre{origin.x + (size * 0.5F),
+                            origin.y + (ImGui::GetFontSize() * 0.5F)};
+        if (active) {
+            draw->AddCircleFilled(centre, size * 0.3F, color);
+        }
+        draw->AddCircle(centre, size * 0.45F, color, 0, 1.0F);
     }
     ImGui::PopID();
 }
@@ -364,12 +394,7 @@ void draw_row_label(EditorContext& context, const Document& document,
                     const NodeRef& node, bool renaming, bool active) {
     const std::string label{node_name(document.content(), node.id)};
     const std::string shown = label.empty() ? std::string{"Entity"} : label;
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2{badge_radius * 3.0F, ImGui::GetFontSize()});
-    ImGui::GetWindowDrawList()->AddCircleFilled(
-        ImVec2{origin.x + badge_radius,
-               origin.y + (ImGui::GetFontSize() * 0.5F)},
-        badge_radius, badge_color(context, document.content(), node));
+    draw_badge(node_badge(context, document.content(), node));
     if (renaming) {
         return;
     }
@@ -561,7 +586,8 @@ void poll_tree_keys(EditorContext& context, Document& document,
 }
 
 void draw_toolbar(EditorContext& context) {
-    if (ImGui::Button("+ Create")) {
+    if (ImGui::Button(icons_available() ? VOXEL_ICON_PLUS "  Create"
+                                        : "+ Create")) {
         ImGui::OpenPopup("create_menu");
     }
     if (ImGui::BeginPopup("create_menu")) {
@@ -570,7 +596,10 @@ void draw_toolbar(EditorContext& context) {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputTextWithHint("##filter", "Filter, or t:Light",
+    ImGui::InputTextWithHint("##filter",
+                             icons_available() ? VOXEL_ICON_SEARCH
+                                 "  Filter, or t:Light"
+                                               : "Filter, or t:Light",
                              state().filter.data(), state().filter.size());
 }
 
@@ -580,7 +609,9 @@ void draw_root_row(EditorContext& context, Document& document,
         ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
         ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_Framed;
     ImGui::PushID("document_root");
-    const std::string root = document.tab_label();
+    const std::string root = std::string{icon(VOXEL_ICON_SCENE)} +
+                             (icons_available() ? "  " : "") +
+                             document.tab_label();
     const bool expanded =
         ImGui::TreeNodeEx("##root", flags, "%s", root.c_str());
     accept_drop(Guid{}, sibling_count(document.content(), Guid{}));
@@ -603,6 +634,32 @@ void draw_root_row(EditorContext& context, Document& document,
 }
 
 } // namespace
+
+const char* component_glyph(const ComponentTypeDescriptor* type) {
+    if (type == nullptr) {
+        return VOXEL_ICON_COMPONENT;
+    }
+    if (type->key == component_keys::directional_light) {
+        return VOXEL_ICON_SUN;
+    }
+    if (type->key == component_keys::point_light) {
+        return VOXEL_ICON_BULB;
+    }
+    if (type->key == component_keys::spot_light) {
+        return VOXEL_ICON_LAMP;
+    }
+    if (type->key == component_keys::camera) {
+        return VOXEL_ICON_CAMERA;
+    }
+    if (type->key == component_keys::voxel_model ||
+        type->key == component_keys::voxel_body) {
+        return VOXEL_ICON_VOXEL;
+    }
+    if (type->source == ComponentSource::Game) {
+        return VOXEL_ICON_SCRIPT;
+    }
+    return VOXEL_ICON_COMPONENT;
+}
 
 void request_hierarchy_rename(Guid node) {
     state().rename_node = node;

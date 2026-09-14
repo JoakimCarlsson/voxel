@@ -1,6 +1,9 @@
 #pragma once
 
+#include "document/command.hpp"
+
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -97,6 +100,20 @@ void set_nodes_active(class Document& document, std::span<const Guid> nodes,
 [[nodiscard]] std::vector<Guid> insert_nodes(class Document& document,
                                              const EntityDocument& source,
                                              Guid parent, const char* name);
+// Component-level edits behind the inspector's header menu. Each applies one
+// undo entry, and each is a no-op when the component is gone.
+void set_component_enabled(class Document& document,
+                           const ComponentTarget& target, bool enabled);
+void reset_component(class Document& document,
+                     const ComponentRegistry& registry,
+                     const ComponentTarget& target);
+void move_component(class Document& document, const ComponentTarget& target,
+                    std::ptrdiff_t delta);
+[[nodiscard]] bool paste_component_values(class Document& document,
+                                          const ComponentTarget& target,
+                                          const ComponentRecord& source,
+                                          std::string& error);
+
 [[nodiscard]] Guid instantiate_asset(class Document& document,
                                      const ComponentRegistry& registry,
                                      const AssetLibrary& assets,

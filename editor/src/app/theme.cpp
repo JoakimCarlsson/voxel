@@ -1,12 +1,17 @@
 #include "app/theme.hpp"
 
+#include "app/icons.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <voxel/desktop.hpp>
 
 namespace voxel::editor {
 namespace {
+
+bool icons_loaded = false;
 
 [[nodiscard]] float to_linear(std::uint32_t channel) noexcept {
     const float encoded = static_cast<float>(channel) / 255.0F;
@@ -172,6 +177,29 @@ void apply_theme(float scale, AccentColor accent) {
     set_color(ImGuiCol_PlotHistogramHovered, highlight);
 }
 
+namespace {
+
+// Merges the icon font into whatever interface font was just added, so a glyph
+// is drawn by writing its code point inline with ordinary text.
+void merge_icon_font(float pixels) {
+    std::error_code failure;
+    const std::filesystem::path font =
+        executable_path().parent_path() / "fonts" / "lucide.ttf";
+    if (!std::filesystem::exists(font, failure)) {
+        return;
+    }
+    ImFontConfig config;
+    config.MergeMode = true;
+    // Icons are drawn in line with text, so they are given a common advance
+    // and nudged onto the text baseline rather than the ascender.
+    config.GlyphMinAdvanceX = pixels;
+    config.GlyphOffset = ImVec2{0.0F, std::round(pixels * 0.15F)};
+    icons_loaded = ImGui::GetIO().Fonts->AddFontFromFileTTF(
+                       font.string().c_str(), pixels, &config) != nullptr;
+}
+
+} // namespace
+
 std::string load_interface_font(float scale, float size_points) {
     ImGuiIO& io = ImGui::GetIO();
     const float pixels = size_points * scale;
@@ -181,13 +209,23 @@ std::string load_interface_font(float scale, float size_points) {
             continue;
         }
         if (io.Fonts->AddFontFromFileTTF(candidate, pixels) != nullptr) {
+            merge_icon_font(pixels);
             return candidate;
         }
     }
     ImFontConfig config;
     config.SizePixels = pixels;
     static_cast<void>(io.Fonts->AddFontDefault(&config));
+    merge_icon_font(pixels);
     return {};
+}
+
+bool icons_available() noexcept {
+    return icons_loaded;
+}
+
+const char* icon(const char* glyph) noexcept {
+    return icons_loaded ? glyph : "";
 }
 
 } // namespace voxel::editor

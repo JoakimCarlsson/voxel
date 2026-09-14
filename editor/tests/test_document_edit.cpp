@@ -229,4 +229,84 @@ void test_hierarchy_operations() {
     VOXEL_CHECK(node_active(document.content(), light));
 }
 
+void test_component_operations() {
+    ComponentRegistry& types = registry();
+    Document document = scene_document();
+    const Guid node = child_nodes(document.content(), Guid{}).front().id;
+
+    const auto components = [&document, node] {
+        return find_entity(document.content(), node)->components;
+    };
+
+    std::string error;
+    VOXEL_CHECK(create_entity(document, types, Guid{}, {}, error).valid());
+    document.selection().set(node);
+
+    const ComponentEdit with_camera =
+        added_component(*find_entity(document.content(), node),
+                        *types.find(component_keys::camera), types);
+    VOXEL_CHECK(with_camera.ok());
+    document.apply(std::make_unique<SetEntityCommand>(
+        *find_entity(document.content(), node), with_camera.entity,
+        "Add Component", DocumentChange::Structure));
+    const ComponentEdit with_light =
+        added_component(*find_entity(document.content(), node),
+                        *types.find(component_keys::point_light), types);
+    VOXEL_CHECK(with_light.ok());
+    document.apply(std::make_unique<SetEntityCommand>(
+        *find_entity(document.content(), node), with_light.entity,
+        "Add Component", DocumentChange::Structure));
+
+    VOXEL_CHECK(components().size() == 2);
+    const Guid camera = components()[0].id;
+    const Guid light = components()[1].id;
+
+    // The enabled flag is real data, and toggling it is one undo entry.
+    VOXEL_CHECK(components()[0].enabled);
+    set_component_enabled(document, ComponentTarget{node, camera}, false);
+    VOXEL_CHECK(!components()[0].enabled);
+    document.undo();
+    VOXEL_CHECK(components()[0].enabled);
+
+    // Reset restores the descriptor defaults but keeps the component's id.
+    EntityRecord edited = *find_entity(document.content(), node);
+    edited.components[0].set("fov_degrees", make_float(12.0F));
+    document.apply(std::make_unique<SetEntityCommand>(
+        *find_entity(document.content(), node), edited, "Edit",
+        DocumentChange::Structure));
+    VOXEL_CHECK(property_float(components()[0], "fov_degrees") == 12.0F);
+    reset_component(document, types, ComponentTarget{node, camera});
+    VOXEL_CHECK(property_float(components()[0], "fov_degrees") == 75.0F);
+    VOXEL_CHECK(components()[0].id == camera);
+
+    // Move Down and Move Up reorder within the entity.
+    move_component(document, ComponentTarget{node, camera}, 1);
+    VOXEL_CHECK(components()[0].id == light);
+    VOXEL_CHECK(components()[1].id == camera);
+    move_component(document, ComponentTarget{node, camera}, -1);
+    VOXEL_CHECK(components()[0].id == camera);
+
+    // Moving past either end clamps rather than dropping the component.
+    move_component(document, ComponentTarget{node, camera}, -5);
+    VOXEL_CHECK(components().size() == 2);
+    VOXEL_CHECK(components()[0].id == camera);
+    move_component(document, ComponentTarget{node, camera}, 9);
+    VOXEL_CHECK(components().size() == 2);
+    VOXEL_CHECK(components()[1].id == camera);
+    move_component(document, ComponentTarget{node, camera}, -1);
+
+    // Pasting values needs a matching type, and refuses rather than corrupts.
+    ComponentRecord source = components()[0];
+    source.set("fov_degrees", make_float(30.0F));
+    VOXEL_CHECK(paste_component_values(document, ComponentTarget{node, camera},
+                                       source, error));
+    VOXEL_CHECK(property_float(components()[0], "fov_degrees") == 30.0F);
+
+    error.clear();
+    VOXEL_CHECK(!paste_component_values(document, ComponentTarget{node, light},
+                                        source, error));
+    VOXEL_CHECK(!error.empty());
+    VOXEL_CHECK(property_float(components()[1], "energy") == 1.0F);
+}
+
 } // namespace voxel::editor::test

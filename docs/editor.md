@@ -288,11 +288,11 @@ A right-click on a row also carries the edit commands: cut, copy, paste, paste
 as child, rename, duplicate, delete, select children, create empty parent, and
 set as first or last sibling.
 
-Rows carry a badge coloured by what the node is - a light, a camera, a model, a
-prefab instance - and a toggle on the right for the active flag; an inactive
-node and everything under it is drawn greyed. A prefab instance is named in the
-accent colour. Filtering flattens the tree to the matching nodes, by name, or
-by component with a `t:` prefix such as `t:Light`.
+Rows carry an icon for what the node is - a sun, a bulb, a lamp, a camera, a
+model, a prefab, a behaviour - and an eye on the right for the active flag; an
+inactive node and everything under it is drawn greyed. A prefab instance is
+named in the accent colour. Filtering flattens the tree to the matching nodes,
+by name, or by component with a `t:` prefix such as `t:Light`.
 
 Sibling order is explicit and authored: nodes carry an `order` and drag between
 rows rewrites it, so a prefab instance can sit between two entities rather than
@@ -345,6 +345,16 @@ font and its own palette. Sizes are multiplied by the display scale, which is
 read from the system once at startup and can be overridden in the editor's own
 settings.
 
+Icons are glyphs, not images. The interface font is whatever the system
+provides; the [Lucide](https://lucide.dev) icon font is fetched and pinned by
+CMake the way every other dependency is, copied beside the executable, and
+merged into the same atlas, so an icon is drawn by writing its code point in
+line with text and scales with the display scale on its own. `app/icons.hpp`
+names each glyph after its upstream icon, so one can be swapped by looking the
+name up in the font's `codepoints.json`. A build that could not fetch the font
+still runs: `icons_available()` is false, `icon()` yields an empty string, and
+every surface falls back to text, or in the hierarchy to a coloured dot.
+
 ## Known gaps
 
 **A viewport that lives in a panel.** The engine composites the scene to the
@@ -365,6 +375,21 @@ disables the ones that are already there or that conflict; adding a type pulls
 in its missing prerequisites as one undo entry. Removing a component that
 others require is blocked and names them, and **Remove with Dependents**
 removes the validated closure in one entry.
+
+A component's header carries its foldout, a checkbox for the component's own
+`enabled` flag, its type icon and name, and its menu. A disabled component
+keeps its values and its place; it is the record's flag, not a deletion.
+
+| Header command | Effect |
+| --- | --- |
+| Reset | Puts every property back to its type's default, keeping the component's identifier so references to it survive. |
+| Remove Component, Remove with Dependents | As above. |
+| Move Up, Move Down | Reorder within the entity. Dragging a header onto another does the same. |
+| Copy Component | Takes the component's values. |
+| Paste Component Values | Writes them into another component **of the same type**; a mismatch is refused and says so rather than half-applying. |
+
+Component order is the order of the entity's own component list, so reordering
+needs no new data and is saved with the document.
 
 A component whose type has no schema - because the game has not been built, or
 its type was renamed - is shown as unavailable with its property keys. Its data

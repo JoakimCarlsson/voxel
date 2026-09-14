@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -513,6 +514,117 @@ Guid instantiate_asset(Document& document, const ComponentRegistry& registry,
                                                          "Add Asset", added));
     document.selection().set(added);
     return added;
+}
+
+void set_component_enabled(Document& document, const ComponentTarget& target,
+                           bool enabled) {
+    const EntityRecord* record = find_entity(document.content(), target.entity);
+    if (record == nullptr) {
+        return;
+    }
+    EntityRecord after = *record;
+    for (ComponentRecord& part : after.components) {
+        if (part.id == target.component) {
+            part.enabled = enabled;
+        }
+    }
+    if (after == *record) {
+        return;
+    }
+    document.apply(std::make_unique<SetEntityCommand>(
+        *record, std::move(after),
+        enabled ? "Enable Component" : "Disable Component",
+        DocumentChange::Structure));
+}
+
+void reset_component(Document& document, const ComponentRegistry& registry,
+                     const ComponentTarget& target) {
+    const EntityRecord* record = find_entity(document.content(), target.entity);
+    if (record == nullptr) {
+        return;
+    }
+    EntityRecord after = *record;
+    for (ComponentRecord& part : after.components) {
+        if (part.id != target.component) {
+            continue;
+        }
+        const ComponentTypeDescriptor* type = registry.find(part.type);
+        if (type == nullptr) {
+            return;
+        }
+        // Keep the component's own identity; only its values go back to the
+        // descriptor's defaults.
+        ComponentRecord fresh = make_component(*type);
+        fresh.id = part.id;
+        fresh.enabled = part.enabled;
+        part = std::move(fresh);
+    }
+    if (after == *record) {
+        return;
+    }
+    document.apply(std::make_unique<SetEntityCommand>(
+        *record, std::move(after), "Reset Component",
+        DocumentChange::Structure));
+}
+
+void move_component(Document& document, const ComponentTarget& target,
+                    std::ptrdiff_t delta) {
+    const EntityRecord* record = find_entity(document.content(), target.entity);
+    if (record == nullptr || delta == 0) {
+        return;
+    }
+    EntityRecord after = *record;
+    const auto begin = after.components.begin();
+    const auto found = std::ranges::find(after.components, target.component,
+                                         &ComponentRecord::id);
+    if (found == after.components.end()) {
+        return;
+    }
+    const auto count = static_cast<std::ptrdiff_t>(after.components.size());
+    const std::ptrdiff_t from = found - begin;
+    const std::ptrdiff_t to =
+        std::clamp(from + delta, std::ptrdiff_t{0}, count - 1);
+    if (from == to) {
+        return;
+    }
+    // Rotating the span between the two positions moves the component without
+    // copying it out of the vector first.
+    if (to > from) {
+        std::rotate(begin + from, begin + from + 1, begin + to + 1);
+    } else {
+        std::rotate(begin + to, begin + from, begin + from + 1);
+    }
+    document.apply(std::make_unique<SetEntityCommand>(
+        *record, std::move(after), "Move Component",
+        DocumentChange::Structure));
+}
+
+bool paste_component_values(Document& document, const ComponentTarget& target,
+                            const ComponentRecord& source, std::string& error) {
+    const EntityRecord* record = find_entity(document.content(), target.entity);
+    if (record == nullptr) {
+        return false;
+    }
+    EntityRecord after = *record;
+    for (ComponentRecord& part : after.components) {
+        if (part.id != target.component) {
+            continue;
+        }
+        if (part.type != source.type) {
+            error =
+                "the clipboard holds a " + source.type + ", not a " + part.type;
+            return false;
+        }
+        part.properties = source.properties;
+        part.enabled = source.enabled;
+    }
+    if (after == *record) {
+        return true;
+    }
+    document.apply(std::make_unique<SetEntityCommand>(
+        *record, std::move(after), "Paste Component Values",
+        DocumentChange::Structure));
+    return true;
 }
 
 } // namespace voxel::editor

@@ -65,6 +65,23 @@ if(COMMAND voxel_enable_clang_tidy)
     voxel_enable_clang_tidy(voxel_editor_lib)
 endif()
 
+# The interface font comes from the system; the icon font does not, so it is
+# fetched and pinned the way every other third-party dependency is, and copied
+# beside the executable. A build without network access still runs: the editor
+# falls back to text alone when the file is absent.
+include(FetchContent)
+FetchContent_Declare(
+    LucideFont
+    URL https://github.com/lucide-icons/lucide/releases/download/1.46.0/lucide-font-1.46.0.zip
+    URL_HASH SHA256=9d31b16f2241119f85f05d518cfc20c85666da1dd7a9c34001b3102d3de8597a
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(LucideFont)
+
+find_file(VOXEL_ICON_FONT lucide.ttf
+    PATHS "${lucidefont_SOURCE_DIR}" "${lucidefont_SOURCE_DIR}/lucide-font"
+    NO_DEFAULT_PATH)
+
 add_executable(voxel_editor src/main.cpp)
 target_link_libraries(voxel_editor PRIVATE voxel::editor_lib)
 target_compile_features(voxel_editor PRIVATE cxx_std_23)
@@ -80,6 +97,17 @@ foreach(target voxel_editor_lib voxel_editor)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endforeach()
+
+if(VOXEL_ICON_FONT)
+    add_custom_command(TARGET voxel_editor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${VOXEL_ICON_FONT}"
+            "$<TARGET_FILE_DIR:voxel_editor>/fonts/lucide.ttf"
+        VERBATIM)
+else()
+    message(WARNING
+        "lucide.ttf was not found: the editor will render without icons")
+endif()
 
 if(APPLE AND Vulkan_LIBRARY)
     get_filename_component(VOXEL_VULKAN_LIBRARY_DIR "${Vulkan_LIBRARY}" DIRECTORY)

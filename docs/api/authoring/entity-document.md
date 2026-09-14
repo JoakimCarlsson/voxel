@@ -14,7 +14,7 @@ so an entity and a prefab instance interleave freely under one parent.
 
 | Type | Members |
 | --- | --- |
-| `ComponentRecord` | `id`, `type`, `schema_version`, `enabled`, `properties`, plus `find(key)` and `set(key, value)`. |
+| `ComponentRecord` | `id`, `type`, `schema_version`, `enabled`, `properties`, plus `find(key)` and `set(key, value)`. Order within the entity is authored: it is the order of `EntityRecord::components`. |
 | `EntityRecord` | `id`, `name`, `transform`, `parent`, `order`, `active`, `groups`, `components`, plus `find_component(type)`. |
 | `PropertyOverride` | `entity`, `component`, `property`, `value`. An invalid `component` targets the entity's own `name`, `transform` or `active`. |
 | `PrefabInstanceRecord` | `id`, `name`, `transform`, `parent`, `order`, `active`, `prefab`, `overrides`. |

@@ -1,4 +1,5 @@
 #include "app/editor_context.hpp"
+#include "app/icons.hpp"
 #include "app/subsystem.hpp"
 #include "app/theme.hpp"
 #include "document/document_edit.hpp"
@@ -7,8 +8,11 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <imgui.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,8 +22,30 @@
 namespace voxel::editor {
 namespace {
 
+constexpr const char* component_payload = "voxel.editor.component";
+
+// Deferred so a header command never edits the component list that the header
+// loop is walking.
+enum class ComponentCommand : std::uint8_t {
+    None,
+    Enable,
+    Disable,
+    Reset,
+    Remove,
+    RemoveWithDependents,
+    MoveUp,
+    MoveDown,
+    Copy,
+    Paste,
+};
+
 struct InspectorState {
     std::string message;
+    std::optional<ComponentRecord> clipboard;
+    ComponentCommand command{ComponentCommand::None};
+    ComponentTarget target{};
+    Guid drag_from{};
+    Guid drag_to{};
 };
 
 [[nodiscard]] InspectorState& state() {
@@ -153,6 +179,185 @@ void add_component(EditorContext& context, Guid node,
         *record, edit.entity, "Add Component", DocumentChange::Structure));
 }
 
+void request(ComponentCommand command, const ComponentTarget& target) {
+    state().command = command;
+    state().target = target;
+}
+
+void draw_component_menu(const ComponentTarget& target,
+                         const ComponentRecord& component,
+                         const ComponentTypeDescriptor* type, bool first,
+                         bool last) {
+    const auto item = [&target](const char* glyph, const char* label,
+                                ComponentCommand command, bool enabled) {
+        const std::string shown =
+            icons_available() ? std::string{glyph} + "  " + label : label;
+        if (ImGui::MenuItem(shown.c_str(), nullptr, false, enabled)) {
+            request(command, target);
+        }
+    };
+    const bool known = type != nullptr;
+    const bool removable = known && type->removable;
+    item(VOXEL_ICON_RESET, "Reset", ComponentCommand::Reset, known);
+    ImGui::Separator();
+    item(VOXEL_ICON_TRASH, "Remove Component", ComponentCommand::Remove,
+         removable);
+    item(VOXEL_ICON_TRASH, "Remove with Dependents",
+         ComponentCommand::RemoveWithDependents, removable);
+    ImGui::Separator();
+    item(VOXEL_ICON_UP, "Move Up", ComponentCommand::MoveUp, !first);
+    item(VOXEL_ICON_DOWN, "Move Down", ComponentCommand::MoveDown, !last);
+    ImGui::Separator();
+    item(VOXEL_ICON_COPY, "Copy Component", ComponentCommand::Copy, true);
+    const std::optional<ComponentRecord>& clipboard = state().clipboard;
+    const bool pasteable =
+        clipboard.has_value() && clipboard->type == component.type;
+    item(VOXEL_ICON_PASTE, "Paste Component Values", ComponentCommand::Paste,
+         pasteable);
+}
+
+// The header carries what Unity's does: a foldout, an enable box, the type
+// icon and name, and the type's own menu on the right.
+[[nodiscard]] bool draw_component_header(const ComponentTarget& target,
+                                         const ComponentRecord& component,
+                                         const ComponentTypeDescriptor* type,
+                                         bool first, bool last) {
+    const std::string title =
+        type == nullptr ? component.type + " (unavailable)" : type->label;
+    const bool open = ImGui::CollapsingHeader(
+        "##header",
+        ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+    ImGui::OpenPopupOnItemClick("component_menu",
+                                ImGuiPopupFlags_MouseButtonRight);
+    if (ImGui::BeginDragDropSource()) {
+        const Guid moved = component.id;
+        ImGui::SetDragDropPayload(component_payload, &moved, sizeof(moved));
+        ImGui::TextUnformatted(title.c_str());
+        ImGui::EndDragDropSource();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        const ImGuiPayload* payload =
+            ImGui::AcceptDragDropPayload(component_payload);
+        if (payload != nullptr &&
+            payload->DataSize == static_cast<int>(sizeof(Guid))) {
+            Guid moved{};
+            std::memcpy(&moved, payload->Data, sizeof(moved));
+            state().drag_from = moved;
+            state().drag_to = component.id;
+        }
+        ImGui::EndDragDropTarget();
+    }
+
+    ImGui::SameLine(ImGui::GetFrameHeight());
+    bool enabled = component.enabled;
+    if (ImGui::Checkbox("##enabled", &enabled)) {
+        request(enabled ? ComponentCommand::Enable : ComponentCommand::Disable,
+                target);
+    }
+    ImGui::SameLine(0.0F, ImGui::GetStyle().ItemInnerSpacing.x);
+    if (icons_available()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().text_secondary));
+        ImGui::TextUnformatted(component_glyph(type));
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0F, ImGui::GetStyle().ItemInnerSpacing.x);
+    }
+    ImGui::PushStyleColor(
+        ImGuiCol_Text,
+        to_vec4(component.enabled ? palette().text : palette().text_disabled));
+    ImGui::TextUnformatted(title.c_str());
+    ImGui::PopStyleColor();
+
+    const char* kebab = icons_available() ? VOXEL_ICON_KEBAB : "...";
+    const float width = ImGui::CalcTextSize(kebab).x +
+                        (ImGui::GetStyle().FramePadding.x * 2.0F);
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - width);
+    if (ImGui::SmallButton(kebab)) {
+        ImGui::OpenPopup("component_menu");
+    }
+    if (ImGui::BeginPopup("component_menu")) {
+        draw_component_menu(target, component, type, first, last);
+        ImGui::EndPopup();
+    }
+    return open;
+}
+
+void run_component_command(EditorContext& context) {
+    Document* document = context.document();
+    const ComponentCommand command =
+        std::exchange(state().command, ComponentCommand::None);
+    const ComponentTarget target = state().target;
+    if (document == nullptr || command == ComponentCommand::None) {
+        return;
+    }
+    const EntityRecord* record =
+        find_entity(document->content(), target.entity);
+    const ComponentRecord* component =
+        record == nullptr ? nullptr : record->find_component(target.component);
+    if (component == nullptr) {
+        return;
+    }
+    switch (command) {
+    case ComponentCommand::None:
+        break;
+    case ComponentCommand::Enable:
+    case ComponentCommand::Disable:
+        set_component_enabled(*document, target,
+                              command == ComponentCommand::Enable);
+        break;
+    case ComponentCommand::Reset:
+        reset_component(*document, context.components, target);
+        break;
+    case ComponentCommand::Remove:
+        remove_component(context, target, false);
+        break;
+    case ComponentCommand::RemoveWithDependents:
+        remove_component(context, target, true);
+        break;
+    case ComponentCommand::MoveUp:
+        move_component(*document, target, -1);
+        break;
+    case ComponentCommand::MoveDown:
+        move_component(*document, target, 1);
+        break;
+    case ComponentCommand::Copy:
+        state().clipboard = *component;
+        state().message.clear();
+        break;
+    case ComponentCommand::Paste: {
+        const std::optional<ComponentRecord>& clipboard = state().clipboard;
+        std::string error;
+        if (clipboard.has_value() &&
+            !paste_component_values(*document, target, *clipboard, error)) {
+            state().message = error;
+        }
+        break;
+    }
+    }
+}
+
+void run_component_drag(EditorContext& context) {
+    Document* document = context.document();
+    const Guid from = std::exchange(state().drag_from, Guid{});
+    const Guid onto = std::exchange(state().drag_to, Guid{});
+    if (document == nullptr || !from.valid() || !onto.valid() || from == onto) {
+        return;
+    }
+    const Guid node = document->selection().primary();
+    const EntityRecord* record = find_entity(document->content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    const auto index = [record](Guid id) {
+        const auto found =
+            std::ranges::find(record->components, id, &ComponentRecord::id);
+        return found == record->components.end()
+                   ? std::ptrdiff_t{0}
+                   : found - record->components.begin();
+    };
+    move_component(*document, ComponentTarget{node, from},
+                   index(onto) - index(from));
+}
+
 void draw_components(EditorContext& context, Guid node) {
     Document* document = context.document();
     const EntityRecord* record = find_entity(document->content(), node);
@@ -160,49 +365,44 @@ void draw_components(EditorContext& context, Guid node) {
         return;
     }
     const std::vector<ComponentRecord> components = record->components;
-    for (const ComponentRecord& component : components) {
+    for (std::size_t at = 0; at < components.size(); ++at) {
+        const ComponentRecord& component = components[at];
         const ComponentTypeDescriptor* type =
             context.components.find(component.type);
-        const std::string title =
-            type == nullptr ? component.type + " (unavailable)" : type->label;
+        const ComponentTarget target{node, component.id};
         ImGui::PushID(to_string(component.id).c_str());
-        const bool open = ImGui::CollapsingHeader(
-            title.c_str(),
-            ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
-        if (ImGui::BeginPopupContextItem("component_menu")) {
-            if (ImGui::MenuItem("Remove Component")) {
-                remove_component(context, ComponentTarget{node, component.id},
-                                 false);
-            }
-            if (ImGui::MenuItem("Remove with Dependents")) {
-                remove_component(context, ComponentTarget{node, component.id},
-                                 true);
-            }
-            ImGui::EndPopup();
-        }
+        const bool open = draw_component_header(
+            target, component, type, at == 0, at + 1 == components.size());
         if (open) {
             if (type == nullptr) {
                 draw_unavailable_component(component);
             } else if (InspectorContribution* contribution =
                            context.subsystems.inspector(component.type)) {
-                contribution->inspect(context,
-                                      ComponentTarget{node, component.id});
+                contribution->inspect(context, target);
             } else {
-                draw_generic_component(
-                    context, ComponentTarget{node, component.id}, *type);
+                draw_generic_component(context, target, *type);
             }
         }
         ImGui::PopID();
     }
+    run_component_command(context);
+    run_component_drag(context);
 
-    if (ImGui::Button("Add Component", ImVec2{-FLT_MIN, 0.0F})) {
+    const std::string add = icons_available() ? VOXEL_ICON_PLUS
+                                "  Add Component"
+                                              : std::string{"Add Component"};
+    if (ImGui::Button(add.c_str(), ImVec2{-FLT_MIN, 0.0F})) {
         ImGui::OpenPopup("add_component");
     }
     if (ImGui::BeginPopup("add_component")) {
         for (const ComponentTypeDescriptor& type : context.components.types()) {
             std::string reason;
             const bool allowed = can_add_component(*record, type, reason);
-            if (ImGui::MenuItem(type.label.c_str(), nullptr, false, allowed)) {
+            const std::string label =
+                icons_available()
+                    ? std::string{component_glyph(&type)} + "  " + type.label
+                    : type.label;
+            if (ImGui::MenuItem(label.c_str(), nullptr, false, allowed)) {
                 add_component(context, node, type);
             }
         }

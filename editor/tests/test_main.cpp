@@ -5,6 +5,7 @@
 namespace voxel::editor::test {
 void test_document_edit();
 void test_hierarchy_operations();
+void test_component_operations();
 void test_workflow();
 void test_history();
 void test_selection();
@@ -22,6 +23,7 @@ void test_game_view();
 int main() {
     voxel::editor::test::test_document_edit();
     voxel::editor::test::test_hierarchy_operations();
+    voxel::editor::test::test_component_operations();
     voxel::editor::test::test_workflow();
     voxel::editor::test::test_history();
     voxel::editor::test::test_selection();
