@@ -423,22 +423,21 @@ void EditorApp::sync_preview(Scene& scene) {
     }
 }
 
-void EditorApp::add_entity(EditorContext& context) {
+void EditorApp::add_entity(EditorContext& context, std::string_view type,
+                           bool as_child) {
     Document* document = context.document();
     if (document == nullptr) {
         return;
     }
-    DocumentState next = document->state();
-    EntityRecord entity = make_entity(unique_node_name(next.content, "Entity"));
-    entity.parent = document->selection().primary();
-    if (!has_node(next.content, entity.parent)) {
-        entity.parent = Guid{};
+    const Guid parent = as_child ? document->selection().primary() : Guid{};
+    std::string error;
+    const Guid added =
+        create_entity(*document, context.components, parent, type, error);
+    if (!added.valid()) {
+        console_.error(error.empty() ? "Could not create the entity" : error);
+        return;
     }
-    const Guid added = entity.id;
-    next.content.entities.push_back(std::move(entity));
-    document->apply(std::make_unique<ReplaceStateCommand>(std::move(next),
-                                                          "Add Entity", added));
-    document->selection().set(added);
+    request_hierarchy_rename(added);
 }
 
 void EditorApp::save_selection_as_prefab(const std::filesystem::path& path) {
@@ -709,6 +708,11 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
                 const std::vector<Guid> added =
                     inserted_document(next.content, fragment,
                                       node_parent(document->content(), root));
+                for (const Guid copy : added) {
+                    set_node_sibling_index(
+                        next.content, copy,
+                        node_sibling_index(next.content, root) + 1);
+                }
                 copies.insert(copies.end(), added.begin(), added.end());
             }
             document->apply(std::make_unique<ReplaceStateCommand>(
@@ -786,7 +790,59 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
         viewport_.toggle_space();
         break;
     case EditorAction::AddEntity:
-        add_entity(context);
+        add_entity(context, request.payload, false);
+        break;
+    case EditorAction::AddChildEntity:
+        add_entity(context, request.payload, true);
+        break;
+    case EditorAction::CreateEmptyParent:
+        if (document != nullptr && !document->selection().empty()) {
+            if (!create_empty_parent(*document, document->selection().nodes())
+                     .valid()) {
+                console_.error(
+                    "Select nodes that share a parent before grouping them");
+            }
+        }
+        break;
+    case EditorAction::PasteAsChild:
+        if (document != nullptr && !clipboard_.empty()) {
+            const Guid parent = document->selection().primary();
+            select_nodes(*document, insert_nodes(*document, clipboard_, parent,
+                                                 "Paste As Child"));
+        }
+        break;
+    case EditorAction::SelectChildren:
+        if (document != nullptr && !document->selection().empty()) {
+            std::vector<Guid> wanted;
+            for (const Guid root : selection_roots(
+                     document->content(), document->selection().nodes())) {
+                for (const NodeRef& node :
+                     subtree_nodes(document->content(), root)) {
+                    wanted.push_back(node.id);
+                }
+            }
+            select_nodes(*document, wanted);
+        }
+        break;
+    case EditorAction::SetAsFirstSibling:
+    case EditorAction::SetAsLastSibling:
+        if (document != nullptr && !document->selection().empty()) {
+            const Guid primary = document->selection().primary();
+            const Guid parent = node_parent(document->content(), primary);
+            const std::size_t index =
+                request.action == EditorAction::SetAsFirstSibling
+                    ? 0
+                    : sibling_count(document->content(), parent);
+            const std::array<Guid, 1> one{primary};
+            move_nodes(*document, one, parent, index);
+        }
+        break;
+    case EditorAction::ToggleActive:
+        if (document != nullptr && !document->selection().empty()) {
+            const bool active = node_active(document->content(),
+                                            document->selection().primary());
+            set_nodes_active(*document, document->selection().nodes(), !active);
+        }
         break;
     case EditorAction::BuildAndPlay:
         if (save_for_play()) {
@@ -885,7 +941,12 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
     }
 
     if (ImGui::BeginMenu("Add")) {
-        item(EditorAction::AddEntity, document != nullptr);
+        const bool open = document != nullptr;
+        const bool has_selection = open && !document->selection().empty();
+        draw_create_menu(context, EditorAction::AddEntity, open);
+        ImGui::Separator();
+        item(EditorAction::AddChildEntity, has_selection);
+        item(EditorAction::CreateEmptyParent, has_selection);
         ImGui::EndMenu();
     }
 

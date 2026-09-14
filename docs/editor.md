@@ -240,7 +240,10 @@ rather than a fixed one, and **View, Reset Layout** restores it.
 | `Ctrl+Shift+O` | Open project |
 | `Ctrl+Z` / `Ctrl+Y` | Undo, redo |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy, cut, paste the selected nodes |
+| `Ctrl+Shift+V` | Paste as a child of the selected node |
 | `Ctrl+D` / `Del` | Duplicate, delete the selected nodes |
+| `Ctrl+Shift+N` / `Alt+Shift+N` | Create an empty node at the root, or under the selection |
+| `Ctrl+Shift+G` | Group the selection under a new empty parent |
 | `F2` | Rename the selected node |
 | `Q` / `W` / `E` | Select, move, rotate tool |
 | `T` | Toggle local and world space |
@@ -251,7 +254,8 @@ rather than a fixed one, and **View, Reset Layout** restores it.
 Copy, cut, duplicate and delete take whole subtrees, and every selected node,
 not just the primary one. Paste puts the clipboard beside the selected node as
 a sibling, keeping each pasted node's local transform, so pasting repeatedly
-lays copies out flat rather than nesting them. Copies get new identifiers, and
+lays copies out flat rather than nesting them; **Paste As Child** puts it
+inside instead. A duplicate is placed directly after the node it came from. Copies get new identifiers, and
 references inside the copied hierarchy are remapped to the copy, so duplicating
 a door twice gives two doors that each move their own panel.
 
@@ -261,9 +265,39 @@ Hierarchy:
 | --- | --- |
 | Click, `Ctrl`+click, `Shift`+click | Select, toggle one node, select the range |
 | `Up` / `Down`, with `Shift` | Move the selection, extend it |
+| `Left` / `Right` | Collapse, expand the selected node |
+| `Alt`+click the arrow | Collapse or expand the whole subtree |
 | Double-click, `F2` | Rename in place; `Enter` commits, `Esc` cancels |
-| Drag onto a node | Reparent, preserving the global transform |
+| Drag **onto** a node | Reparent, preserving the global transform |
+| Drag **between** two nodes | Reorder within that level, or move into it at that position |
+| Drag a file from Project | Place the model or prefab at the drop position |
+| `H` | Toggle the selected node's active flag |
 | `Esc` | Clear the selection |
+
+The panel's **+ Create** button, the **Add** menu and a right-click all open
+the same Create menu; only the parent differs. From the button, the menu bar or
+the background the new node lands at the root, and from a right-click on a row
+it lands inside that row - which is the distinction Unity draws between its
+main menu and its hierarchy context menu. The menu itself is generated from the
+registered component types and grouped by their category, so a camera, each
+light and a game's own components appear as one-click entries that create a
+named node with the component already on it, rather than an empty node to add
+one to. New nodes open in rename mode.
+
+A right-click on a row also carries the edit commands: cut, copy, paste, paste
+as child, rename, duplicate, delete, select children, create empty parent, and
+set as first or last sibling.
+
+Rows carry a badge coloured by what the node is - a light, a camera, a model, a
+prefab instance - and a toggle on the right for the active flag; an inactive
+node and everything under it is drawn greyed. A prefab instance is named in the
+accent colour. Filtering flattens the tree to the matching nodes, by name, or
+by component with a `t:` prefix such as `t:Light`.
+
+Sibling order is explicit and authored: nodes carry an `order` and drag between
+rows rewrites it, so a prefab instance can sit between two entities rather than
+after all of them. A document saved before this reads back in its existing
+order.
 
 Project:
 
@@ -271,7 +305,7 @@ Project:
 | --- | --- |
 | Click a folder, double-click a folder row | Show its contents |
 | Double-click a scene or prefab | Open it as a document |
-| Double-click a model | Add it to the open document |
+| Double-click a model | Add it to the open document, under the selection |
 | Double-click a source or text file | Open it in the desktop's editor |
 | Drag onto a folder | Move the file, keeping its identity |
 | Right-click | Open, rename, duplicate, delete, show in Explorer |

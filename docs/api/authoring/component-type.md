@@ -32,6 +32,7 @@ process.
 | --- | --- |
 | `std::string key` | Stable and namespaced, such as `voxel.model` or `game.door`. |
 | `std::string label` | |
+| `std::string category` | Groups the type in the editor's Create menu. Empty puts it at the top level; a game's own types default to `Behaviour`. |
 | `std::uint32_t schema_version` | Compared on load; a mismatch is an error, not a migration. |
 | `ComponentSource source` | `Engine` or `Game`. |
 | `bool allow_multiple` | Single-instance by default. |
@@ -55,7 +56,7 @@ Move-only, with a pimpl.
 | `const BehaviorFactory* behavior_factory(std::string_view key) const noexcept` | |
 | `std::span<const ComponentTypeDescriptor> types() const noexcept` | Registration order. |
 | `void remove_source(ComponentSource source)` | Drops every type from that source; how the editor replaces an imported game schema. |
-| `std::string fingerprint() const` | A stable hash of every key, version, property and enum option. |
+| `std::string fingerprint() const` | A stable hash of every key, version, property and enum option. Presentation - labels and the category - is excluded, so renaming a menu entry never makes a built schema stale. |
 
 Adding a type whose key is already registered replaces its descriptor and
 keeps the existing adapter or factory unless a new one is supplied.

@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cstddef>
+#include <iterator>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -57,18 +59,41 @@ void collect_ids(const EntityDocument& document, GuidMap& mapping) {
     return found == mapping.end() ? id : found->second;
 }
 
+struct OrderedNode {
+    std::int32_t order{};
+    NodeRef node{};
+};
+
 void append_children(const EntityDocument& document, Guid parent,
                      std::vector<NodeRef>& out) {
+    std::vector<OrderedNode> children;
     for (const EntityRecord& entity : document.entities) {
         if (entity.parent == parent) {
-            out.push_back(NodeRef{NodeKind::Entity, entity.id});
+            children.push_back(OrderedNode{
+                entity.order, NodeRef{NodeKind::Entity, entity.id}});
         }
     }
     for (const PrefabInstanceRecord& instance : document.instances) {
         if (instance.parent == parent) {
-            out.push_back(NodeRef{NodeKind::Instance, instance.id});
+            children.push_back(OrderedNode{
+                instance.order, NodeRef{NodeKind::Instance, instance.id}});
         }
     }
+    std::ranges::stable_sort(children, {}, &OrderedNode::order);
+    for (const OrderedNode& child : children) {
+        out.push_back(child.node);
+    }
+}
+
+[[nodiscard]] std::int32_t* order_of(EntityDocument& document,
+                                     Guid id) noexcept {
+    if (EntityRecord* entity = find_entity(document, id)) {
+        return &entity->order;
+    }
+    if (PrefabInstanceRecord* instance = find_instance(document, id)) {
+        return &instance->order;
+    }
+    return nullptr;
 }
 
 void visit_depth_first(const EntityDocument& document, Guid parent,
@@ -333,11 +358,17 @@ void set_node_parent(EntityDocument& document, Guid id, Guid parent,
     if (parent.valid() && is_ancestor(document, id, parent)) {
         return;
     }
+    if (node_parent(document, id) == parent) {
+        return;
+    }
     const Transform global = node_global_transform(document, id);
+    const std::int32_t order = next_sibling_order(document, parent);
     if (EntityRecord* entity = find_entity(document, id)) {
         entity->parent = parent;
+        entity->order = order;
     } else if (PrefabInstanceRecord* instance = find_instance(document, id)) {
         instance->parent = parent;
+        instance->order = order;
     }
     if (!keep_global) {
         return;
@@ -346,6 +377,75 @@ void set_node_parent(EntityDocument& document, Guid id, Guid parent,
         parent.valid() ? node_global_transform(document, parent) : Transform{};
     set_node_transform(document, id,
                        inverse_orthonormal(parent_global) * global);
+}
+
+std::size_t sibling_count(const EntityDocument& document, Guid parent) {
+    return child_nodes(document, parent).size();
+}
+
+std::size_t node_sibling_index(const EntityDocument& document, Guid id) {
+    const std::vector<NodeRef> siblings =
+        child_nodes(document, node_parent(document, id));
+    const auto found = std::ranges::find(siblings, id, &NodeRef::id);
+    return found == siblings.end()
+               ? siblings.size()
+               : static_cast<std::size_t>(found - siblings.begin());
+}
+
+std::int32_t next_sibling_order(const EntityDocument& document,
+                                Guid parent) noexcept {
+    std::int32_t next = 0;
+    for (const EntityRecord& entity : document.entities) {
+        if (entity.parent == parent && entity.order >= next) {
+            next = entity.order + 1;
+        }
+    }
+    for (const PrefabInstanceRecord& instance : document.instances) {
+        if (instance.parent == parent && instance.order >= next) {
+            next = instance.order + 1;
+        }
+    }
+    return next;
+}
+
+void set_node_sibling_index(EntityDocument& document, Guid id,
+                            std::size_t index) {
+    if (!has_node(document, id)) {
+        return;
+    }
+    std::vector<NodeRef> siblings =
+        child_nodes(document, node_parent(document, id));
+    const auto found = std::ranges::find(siblings, id, &NodeRef::id);
+    if (found == siblings.end()) {
+        return;
+    }
+    const NodeRef moved = *found;
+    siblings.erase(found);
+    siblings.insert(siblings.begin() + static_cast<std::ptrdiff_t>(
+                                           std::min(index, siblings.size())),
+                    moved);
+    std::int32_t order = 0;
+    for (const NodeRef& sibling : siblings) {
+        if (std::int32_t* slot = order_of(document, sibling.id)) {
+            *slot = order;
+        }
+        ++order;
+    }
+}
+
+void move_node(EntityDocument& document, Guid id, Guid parent,
+               std::size_t index, bool keep_global) {
+    if (!has_node(document, id) || id == parent) {
+        return;
+    }
+    if (parent.valid() &&
+        (!has_node(document, parent) || is_ancestor(document, id, parent))) {
+        return;
+    }
+    if (node_parent(document, id) != parent) {
+        set_node_parent(document, id, parent, keep_global);
+    }
+    set_node_sibling_index(document, id, index);
 }
 
 std::string unique_node_name(const EntityDocument& document,
@@ -442,6 +542,7 @@ std::vector<Guid> inserted_document(EntityDocument& document,
     GuidMap mapping;
     collect_ids(source, mapping);
     std::vector<Guid> roots;
+    std::int32_t order = next_sibling_order(document, parent);
 
     for (const EntityRecord& entity : source.entities) {
         EntityRecord copy = entity;
@@ -450,6 +551,7 @@ std::vector<Guid> inserted_document(EntityDocument& document,
             entity.parent.valid() ? mapped(mapping, entity.parent) : parent;
         if (!entity.parent.valid()) {
             copy.name = unique_node_name(document, copy.name);
+            copy.order = order++;
             roots.push_back(copy.id);
         }
         for (ComponentRecord& component : copy.components) {
@@ -467,6 +569,7 @@ std::vector<Guid> inserted_document(EntityDocument& document,
             instance.parent.valid() ? mapped(mapping, instance.parent) : parent;
         if (!instance.parent.valid()) {
             copy.name = unique_node_name(document, copy.name);
+            copy.order = order++;
             roots.push_back(copy.id);
         }
         document.instances.push_back(std::move(copy));

@@ -13,7 +13,7 @@ struct Shortcut {
     bool needs_viewport{false};
 };
 
-[[nodiscard]] std::array<Shortcut, 21> shortcuts() noexcept {
+[[nodiscard]] std::array<Shortcut, 25> shortcuts() noexcept {
     return {{
         {EditorAction::NewScene, ImGuiMod_Ctrl | ImGuiKey_N, false},
         {EditorAction::OpenDocument, ImGuiMod_Ctrl | ImGuiKey_O, false},
@@ -29,6 +29,14 @@ struct Shortcut {
         {EditorAction::CopySelection, ImGuiMod_Ctrl | ImGuiKey_C, false},
         {EditorAction::CutSelection, ImGuiMod_Ctrl | ImGuiKey_X, false},
         {EditorAction::PasteNodes, ImGuiMod_Ctrl | ImGuiKey_V, false},
+        {EditorAction::PasteAsChild,
+         ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_V, false},
+        {EditorAction::AddEntity, ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_N,
+         false},
+        {EditorAction::AddChildEntity,
+         ImGuiMod_Alt | ImGuiMod_Shift | ImGuiKey_N, false},
+        {EditorAction::CreateEmptyParent,
+         ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_G, false},
         {EditorAction::RenameSelection, ImGuiKey_F2, true},
         {EditorAction::DeleteSelection, ImGuiKey_Delete, true},
         {EditorAction::FocusSelection, ImGuiKey_F, true},

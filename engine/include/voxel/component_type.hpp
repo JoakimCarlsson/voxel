@@ -39,6 +39,7 @@ struct PropertyDescriptor {
 struct ComponentTypeDescriptor {
     std::string key;
     std::string label;
+    std::string category;
     std::uint32_t schema_version{1};
     ComponentSource source{ComponentSource::Engine};
     bool allow_multiple{false};

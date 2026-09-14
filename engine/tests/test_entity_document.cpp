@@ -3,6 +3,7 @@
 
 #include <array>
 #include <string>
+#include <utility>
 #include <vector>
 #include <voxel/entity_document.hpp>
 
@@ -150,6 +151,65 @@ void test_entity_document() {
     lit.components.push_back(fixture.light_component());
     VOXEL_CHECK(!can_add_component(
         lit, *fixture.registry.find(component_keys::spot_light), reason));
+}
+
+void test_sibling_order() {
+    EntityDocument document;
+    EntityRecord first = make_entity("First");
+    EntityRecord second = make_entity("Second");
+    EntityRecord third = make_entity("Third");
+    const Guid a = first.id;
+    const Guid b = second.id;
+    const Guid c = third.id;
+    first.order = 0;
+    second.order = 1;
+    third.order = 2;
+    document.entities.push_back(std::move(first));
+    document.entities.push_back(std::move(second));
+    document.entities.push_back(std::move(third));
+
+    std::vector<NodeRef> roots = child_nodes(document, Guid{});
+    VOXEL_CHECK(roots.size() == 3);
+    VOXEL_CHECK(roots[0].id == a);
+    VOXEL_CHECK(roots[2].id == c);
+    VOXEL_CHECK(node_sibling_index(document, c) == 2);
+    VOXEL_CHECK(sibling_count(document, Guid{}) == 3);
+
+    // Moving the last node to the front renumbers the whole level.
+    set_node_sibling_index(document, c, 0);
+    roots = child_nodes(document, Guid{});
+    VOXEL_CHECK(roots[0].id == c);
+    VOXEL_CHECK(roots[1].id == a);
+    VOXEL_CHECK(roots[2].id == b);
+    VOXEL_CHECK(node_sibling_index(document, c) == 0);
+
+    // A prefab instance can sort between two entities.
+    PrefabInstanceRecord instance{};
+    instance.id = generate_guid();
+    instance.name = "Instance";
+    instance.order = next_sibling_order(document, Guid{});
+    const Guid placed = instance.id;
+    document.instances.push_back(std::move(instance));
+    set_node_sibling_index(document, placed, 1);
+    roots = child_nodes(document, Guid{});
+    VOXEL_CHECK(roots.size() == 4);
+    VOXEL_CHECK(roots[1].id == placed);
+    VOXEL_CHECK(roots[1].kind == NodeKind::Instance);
+    VOXEL_CHECK(roots[2].id == a);
+
+    // Reparenting appends, and an index places the node within the new parent.
+    move_node(document, placed, a, 0, true);
+    VOXEL_CHECK(node_parent(document, placed) == a);
+    VOXEL_CHECK(child_nodes(document, a).size() == 1);
+    VOXEL_CHECK(child_nodes(document, Guid{}).size() == 3);
+
+    // A node can never be moved beneath its own descendant.
+    move_node(document, a, placed, 0, true);
+    VOXEL_CHECK(node_parent(document, a) == Guid{});
+
+    // An out-of-range index clamps to the end rather than dropping the node.
+    set_node_sibling_index(document, c, 99);
+    VOXEL_CHECK(node_sibling_index(document, c) == 2);
 }
 
 } // namespace voxel::test

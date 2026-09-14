@@ -2,8 +2,10 @@
 #include "tests/check.hpp"
 #include "tests/document_fixtures.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -143,6 +145,88 @@ void test_document_edit() {
     std::filesystem::last_write_time(file, opened + std::chrono::seconds{5},
                                      failed);
     VOXEL_CHECK(changed_on_disk(file, opened));
+}
+
+void test_hierarchy_operations() {
+    ComponentRegistry& types = registry();
+
+    // The Create menu is generated from the registry, so a game's own
+    // components reach it without the editor naming them.
+    const std::vector<CreateEntry> entries = create_entries(types);
+    VOXEL_CHECK(!entries.empty());
+    VOXEL_CHECK(std::ranges::none_of(
+        entries, [](const CreateEntry& entry) { return entry.type.empty(); }));
+    VOXEL_CHECK(std::ranges::any_of(entries, [](const CreateEntry& entry) {
+        return entry.type == component_keys::point_light &&
+               entry.category == "Light";
+    }));
+    VOXEL_CHECK(std::ranges::any_of(entries, [](const CreateEntry& entry) {
+        return entry.type == component_keys::camera && entry.category.empty();
+    }));
+
+    Document document = scene_document();
+    const Guid root = child_nodes(document.content(), Guid{}).front().id;
+
+    // Creating with a type attaches the component and names the node after it.
+    std::string error;
+    const Guid light = create_entity(document, types, root,
+                                     component_keys::point_light, error);
+    VOXEL_CHECK(light.valid());
+    VOXEL_CHECK(error.empty());
+    VOXEL_CHECK(node_parent(document.content(), light) == root);
+    VOXEL_CHECK(node_name(document.content(), light) == "Point Light");
+    VOXEL_CHECK(find_entity(document.content(), light)
+                    ->find_component(component_keys::point_light) != nullptr);
+
+    // A type that pulls in a prerequisite creates both components at once.
+    const Guid body = create_entity(document, types, Guid{},
+                                    component_keys::voxel_body, error);
+    VOXEL_CHECK(body.valid());
+    VOXEL_CHECK(find_entity(document.content(), body)->components.size() == 2);
+
+    // An unknown type is refused rather than creating a nameless entity.
+    const Guid missing =
+        create_entity(document, types, Guid{}, "no.such", error);
+    VOXEL_CHECK(!missing.valid());
+    VOXEL_CHECK(!error.empty());
+
+    // Grouping reparents the selection under a new empty placed where the
+    // first of them stood.
+    const std::size_t before = node_sibling_index(document.content(), body);
+    const std::array<Guid, 1> one{body};
+    const Guid group = create_empty_parent(document, one);
+    VOXEL_CHECK(group.valid());
+    VOXEL_CHECK(node_parent(document.content(), body) == group);
+    VOXEL_CHECK(node_sibling_index(document.content(), group) == before);
+
+    // Nodes at different levels cannot be grouped together.
+    const std::array<Guid, 2> mixed{light, group};
+    VOXEL_CHECK(!create_empty_parent(document, mixed).valid());
+
+    // Moving to root appends, and moving to index 0 puts the node first.
+    const std::array<Guid, 1> moved{light};
+    move_nodes(document, moved, Guid{}, 0);
+    VOXEL_CHECK(node_parent(document.content(), light) == Guid{});
+    VOXEL_CHECK(node_sibling_index(document.content(), light) == 0);
+    VOXEL_CHECK(document.history().can_undo());
+
+    // Reordering a node within its own level accounts for the slot it vacates.
+    const std::size_t count = sibling_count(document.content(), Guid{});
+    move_nodes(document, moved, Guid{}, count);
+    VOXEL_CHECK(node_sibling_index(document.content(), light) == count - 1);
+
+    // Dropping a node onto its own descendant is refused.
+    const std::array<Guid, 1> ancestor{group};
+    move_nodes(document, ancestor, body, 0);
+    VOXEL_CHECK(node_parent(document.content(), group) == Guid{});
+
+    // Deactivating is one undo entry over the whole selection.
+    const std::array<Guid, 2> both{light, group};
+    set_nodes_active(document, both, false);
+    VOXEL_CHECK(!node_active(document.content(), light));
+    VOXEL_CHECK(!node_active(document.content(), group));
+    document.undo();
+    VOXEL_CHECK(node_active(document.content(), light));
 }
 
 } // namespace voxel::editor::test

@@ -7,7 +7,7 @@
 namespace voxel::editor {
 namespace {
 
-constexpr std::array<ActionBinding, 35> bindings{{
+constexpr std::array<ActionBinding, 42> bindings{{
     {EditorAction::NewScene, "New Scene", "Ctrl+N"},
     {EditorAction::NewPrefab, "New Prefab", nullptr},
     {EditorAction::OpenDocument, "Open...", "Ctrl+O"},
@@ -32,7 +32,14 @@ constexpr std::array<ActionBinding, 35> bindings{{
     {EditorAction::ToolMove, "Move Tool", "W"},
     {EditorAction::ToolRotate, "Rotate Tool", "E or R"},
     {EditorAction::ToggleLocalSpace, "Local Space", "T"},
-    {EditorAction::AddEntity, "Add Entity", nullptr},
+    {EditorAction::AddEntity, "Create Empty", "Ctrl+Shift+N"},
+    {EditorAction::AddChildEntity, "Create Empty Child", "Alt+Shift+N"},
+    {EditorAction::CreateEmptyParent, "Create Empty Parent", "Ctrl+Shift+G"},
+    {EditorAction::PasteAsChild, "Paste As Child", "Ctrl+Shift+V"},
+    {EditorAction::SelectChildren, "Select Children", nullptr},
+    {EditorAction::SetAsFirstSibling, "Set as First Sibling", nullptr},
+    {EditorAction::SetAsLastSibling, "Set as Last Sibling", nullptr},
+    {EditorAction::ToggleActive, "Toggle Active", nullptr},
     {EditorAction::SaveSelectionAsPrefab, "Save as Prefab...", nullptr},
     {EditorAction::RefreshSchema, "Refresh Game Schema", nullptr},
     {EditorAction::BuildAndPlay, "Build and Play", "Ctrl+F5"},

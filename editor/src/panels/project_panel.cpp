@@ -129,28 +129,14 @@ void place(EditorContext& context, const ProjectEntry& entry) {
     if (document == nullptr) {
         return;
     }
-    const AssetReference reference{
-        context.assets.index().id_for(entry.relative), entry.relative};
-    if (!reference.asset.valid()) {
-        context.console.error("No .meta sidecar for " + entry.relative);
+    std::string error;
+    const Guid added = instantiate_asset(
+        *document, context.components, context.assets, entry.relative,
+        document->selection().primary(), error);
+    if (!added.valid()) {
+        context.console.error(error);
         return;
     }
-    DocumentState next = document->state();
-    const std::string name =
-        std::filesystem::path{entry.relative}.stem().string();
-    Guid added{};
-    if (entry.kind == EntryKind::Prefab) {
-        PrefabInstanceRecord instance = prefab_instance(name, reference);
-        added = instance.id;
-        next.content.instances.push_back(std::move(instance));
-    } else {
-        EntityRecord created = vox_entity(context.components, name, reference);
-        added = created.id;
-        next.content.entities.push_back(std::move(created));
-    }
-    document->apply(std::make_unique<ReplaceStateCommand>(std::move(next),
-                                                          "Add Asset", added));
-    document->selection().set(added);
     context.console.info("Added " + entry.relative);
 }
 

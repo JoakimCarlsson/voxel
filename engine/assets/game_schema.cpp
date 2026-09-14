@@ -91,6 +91,7 @@ read_property_descriptor(const json::Value& source) {
     json::Value result = json::Value::object();
     result.set("key", json::Value::text(type.key));
     result.set("label", json::Value::text(type.label));
+    result.set("category", json::Value::text(type.category));
     result.set("schema_version", json::Value::number(type.schema_version));
     result.set("allow_multiple", json::Value::boolean(type.allow_multiple));
     result.set("removable", json::Value::boolean(type.removable));
@@ -104,6 +105,7 @@ read_property_descriptor(const json::Value& source) {
     ComponentTypeDescriptor type;
     type.key = source.string_or("key", {});
     type.label = source.string_or("label", {});
+    type.category = source.string_or("category", "Behaviour");
     type.schema_version =
         static_cast<std::uint32_t>(source.number_or("schema_version", 1));
     type.source = ComponentSource::Game;

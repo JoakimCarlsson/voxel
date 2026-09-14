@@ -6,17 +6,18 @@
 
 The headless record model shared by [scenes and prefabs](scene-asset.md): a
 flat list of entity records and prefab instance records, each with a persistent
-[`Guid`](guid.md) and a parent id. Order in the vectors is storage, not
-hierarchy, and never identity.
+[`Guid`](guid.md), a parent id and a sibling `order`. Position in the vectors is
+storage, not hierarchy, and never identity: siblings are sequenced by `order`,
+so an entity and a prefab instance interleave freely under one parent.
 
 ## Records
 
 | Type | Members |
 | --- | --- |
 | `ComponentRecord` | `id`, `type`, `schema_version`, `enabled`, `properties`, plus `find(key)` and `set(key, value)`. |
-| `EntityRecord` | `id`, `name`, `transform`, `parent`, `active`, `groups`, `components`, plus `find_component(type)`. |
+| `EntityRecord` | `id`, `name`, `transform`, `parent`, `order`, `active`, `groups`, `components`, plus `find_component(type)`. |
 | `PropertyOverride` | `entity`, `component`, `property`, `value`. An invalid `component` targets the entity's own `name`, `transform` or `active`. |
-| `PrefabInstanceRecord` | `id`, `name`, `transform`, `parent`, `active`, `prefab`, `overrides`. |
+| `PrefabInstanceRecord` | `id`, `name`, `transform`, `parent`, `order`, `active`, `prefab`, `overrides`. |
 | `EntityDocument` | `entities`, `instances`, `empty()`. |
 
 Every spatial entity has exactly one transform, owned by the entity record. It
@@ -31,13 +32,17 @@ Entities and prefab instances are both nodes of one tree. `NodeRef` pairs a
 | --- | --- |
 | `find_entity`, `find_instance`, `find_component` | Const and mutable lookups by id. |
 | `find_node`, `has_node` | |
-| `node_order(document)` | Depth first from the roots: entities before instances at each level. |
+| `node_order(document)` | Depth first from the roots, each level in `order`. |
 | `child_nodes`, `subtree_nodes` | |
 | `node_parent`, `node_name`, `node_transform`, `node_active` | |
 | `node_global_transform` | Walks the parent chain. |
 | `is_ancestor`, `node_depth` | Cycle-safe. |
 | `set_node_name`, `set_node_transform`, `set_node_active` | |
-| `set_node_parent(document, id, parent, keep_global)` | Refuses cycles and missing parents; recomputes the local transform when `keep_global`. |
+| `set_node_parent(document, id, parent, keep_global)` | Refuses cycles and missing parents; appends to the new parent and recomputes the local transform when `keep_global`. |
+| `sibling_count`, `node_sibling_index` | The node's position among its siblings. |
+| `next_sibling_order(document, parent)` | The `order` that places a new node last under `parent`. |
+| `set_node_sibling_index(document, id, index)` | Moves the node within its level and renumbers that level from zero. An index past the end clamps. |
+| `move_node(document, id, parent, index, keep_global)` | Reparent and position in one step; refuses cycles. |
 | `unique_node_name(document, wanted)` | A convenience for the editor; names are not identity. |
 
 ## Structural edits
@@ -47,7 +52,7 @@ Entities and prefab instances are both nodes of one tree. `NodeRef` pairs a
 | `selection_roots(document, nodes)` | Drops nodes already covered by a selected ancestor. |
 | `removed_nodes(document, nodes)` | A copy with those subtrees gone. |
 | `extracted_nodes(document, nodes)` | A fragment whose roots have no parent; ids are preserved. |
-| `inserted_document(document, source, parent)` | Copies a fragment in under `parent`, regenerating every copied id and remapping the references inside the copy. Returns the new root ids. |
+| `inserted_document(document, source, parent)` | Copies a fragment in after `parent`'s existing children, regenerating every copied id and remapping the references inside the copy. Returns the new root ids. |
 
 References that leave the copied hierarchy keep pointing at the original, which
 is correct inside one scene and reported when a prefab is extracted.

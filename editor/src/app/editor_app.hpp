@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <voxel/app.hpp>
 #include <voxel/asset_library.hpp>
 #include <voxel/game_schema.hpp>
@@ -57,7 +58,8 @@ class EditorApp final : public App {
     void sync_preview(Scene& scene);
     void refresh_window_title();
     void poll_project_changes(EditorContext& context);
-    void add_entity(EditorContext& context);
+    void add_entity(EditorContext& context, std::string_view type,
+                    bool as_child);
     void save_selection_as_prefab(const std::filesystem::path& path);
     void open_document(const std::filesystem::path& path);
     bool save_document(Document& document, const std::filesystem::path& path);

@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <filesystem>
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <voxel/component_adapter.hpp>
+#include <voxel/project_tree.hpp>
 
 namespace voxel::editor {
 namespace {
@@ -335,6 +337,182 @@ PrefabInstanceRecord prefab_instance(std::string name,
     instance.name = std::move(name);
     instance.prefab = prefab;
     return instance;
+}
+
+std::vector<CreateEntry> create_entries(const ComponentRegistry& registry) {
+    std::vector<CreateEntry> entries;
+    for (const ComponentTypeDescriptor& type : registry.types()) {
+        entries.push_back(CreateEntry{type.category, type.label, type.key});
+    }
+    return entries;
+}
+
+Guid create_entity(Document& document, const ComponentRegistry& registry,
+                   Guid parent, std::string_view type, std::string& error) {
+    DocumentState next = document.state();
+    if (!has_node(next.content, parent)) {
+        parent = Guid{};
+    }
+    const ComponentTypeDescriptor* descriptor =
+        type.empty() ? nullptr : registry.find(type);
+    if (!type.empty() && descriptor == nullptr) {
+        error = "no component type named " + std::string{type};
+        return Guid{};
+    }
+    const std::string wanted =
+        descriptor == nullptr ? std::string{"Entity"} : descriptor->label;
+    EntityRecord entity = make_entity(unique_node_name(next.content, wanted));
+    entity.parent = parent;
+    entity.order = next_sibling_order(next.content, parent);
+    if (descriptor != nullptr) {
+        const ComponentEdit edit =
+            added_component(entity, *descriptor, registry);
+        if (!edit.ok()) {
+            error = edit.error;
+            return Guid{};
+        }
+        entity = edit.entity;
+    }
+    const Guid added = entity.id;
+    next.content.entities.push_back(std::move(entity));
+    document.apply(std::make_unique<ReplaceStateCommand>(
+        std::move(next), "Create " + wanted, added));
+    document.selection().set(added);
+    return added;
+}
+
+Guid create_empty_parent(Document& document, std::span<const Guid> nodes) {
+    const std::vector<Guid> roots = selection_roots(document.content(), nodes);
+    if (roots.empty()) {
+        return Guid{};
+    }
+    const Guid parent = node_parent(document.content(), roots.front());
+    for (const Guid root : roots) {
+        if (node_parent(document.content(), root) != parent) {
+            return Guid{};
+        }
+    }
+
+    DocumentState next = document.state();
+    EntityRecord group = make_entity(unique_node_name(next.content, "Group"));
+    group.parent = parent;
+    group.order = next_sibling_order(next.content, parent);
+    Vec3 centre{};
+    for (const Guid root : roots) {
+        centre = centre + node_transform(next.content, root).origin;
+    }
+    group.transform.origin = centre * (1.0F / static_cast<float>(roots.size()));
+    const Guid added = group.id;
+    const std::size_t index = node_sibling_index(next.content, roots.front());
+    next.content.entities.push_back(std::move(group));
+    set_node_sibling_index(next.content, added, index);
+    std::size_t child = 0;
+    for (const Guid root : roots) {
+        move_node(next.content, root, added, child++, true);
+    }
+    document.apply(std::make_unique<ReplaceStateCommand>(
+        std::move(next), "Create Empty Parent", added));
+    document.selection().set(added);
+    return added;
+}
+
+void move_nodes(Document& document, std::span<const Guid> nodes, Guid parent,
+                std::size_t index) {
+    const std::vector<Guid> roots = selection_roots(document.content(), nodes);
+    if (roots.empty()) {
+        return;
+    }
+    DocumentState next = document.state();
+    if (parent.valid() && !has_node(next.content, parent)) {
+        return;
+    }
+    std::size_t slot = index;
+    for (const Guid root : roots) {
+        if (root == parent || is_ancestor(next.content, root, parent)) {
+            continue;
+        }
+        const bool same = node_parent(next.content, root) == parent;
+        const std::size_t from = node_sibling_index(next.content, root);
+        if (same && from < slot) {
+            --slot;
+        }
+        move_node(next.content, root, parent, slot, true);
+        ++slot;
+    }
+    if (next.content == document.content()) {
+        return;
+    }
+    document.apply(
+        std::make_unique<ReplaceStateCommand>(std::move(next), "Reorder"));
+}
+
+void set_nodes_active(Document& document, std::span<const Guid> nodes,
+                      bool active) {
+    DocumentState next = document.state();
+    for (const Guid node : nodes) {
+        set_node_active(next.content, node, active);
+    }
+    if (next.content == document.content()) {
+        return;
+    }
+    document.apply(std::make_unique<ReplaceStateCommand>(
+        std::move(next), active ? "Activate" : "Deactivate"));
+}
+
+std::vector<Guid> insert_nodes(Document& document, const EntityDocument& source,
+                               Guid parent, const char* name) {
+    if (source.empty()) {
+        return {};
+    }
+    DocumentState next = document.state();
+    if (!has_node(next.content, parent)) {
+        parent = Guid{};
+    }
+    const std::vector<Guid> added =
+        inserted_document(next.content, source, parent);
+    document.apply(
+        std::make_unique<ReplaceStateCommand>(std::move(next), name));
+    return added;
+}
+
+Guid instantiate_asset(Document& document, const ComponentRegistry& registry,
+                       const AssetLibrary& assets, const std::string& relative,
+                       Guid parent, std::string& error) {
+    const EntryKind kind = entry_kind_of(std::filesystem::path{relative});
+    if (!is_placeable_entry(kind)) {
+        error = relative + " cannot be placed in a document";
+        return Guid{};
+    }
+    const AssetReference reference{assets.index().id_for(relative), relative};
+    if (!reference.asset.valid()) {
+        error = "No .meta sidecar for " + relative;
+        return Guid{};
+    }
+    DocumentState next = document.state();
+    if (!has_node(next.content, parent)) {
+        parent = Guid{};
+    }
+    const std::string name = std::filesystem::path{relative}.stem().string();
+    Guid added{};
+    if (kind == EntryKind::Prefab) {
+        PrefabInstanceRecord instance =
+            prefab_instance(unique_node_name(next.content, name), reference);
+        instance.parent = parent;
+        instance.order = next_sibling_order(next.content, parent);
+        added = instance.id;
+        next.content.instances.push_back(std::move(instance));
+    } else {
+        EntityRecord created = vox_entity(
+            registry, unique_node_name(next.content, name), reference);
+        created.parent = parent;
+        created.order = next_sibling_order(next.content, parent);
+        added = created.id;
+        next.content.entities.push_back(std::move(created));
+    }
+    document.apply(std::make_unique<ReplaceStateCommand>(std::move(next),
+                                                         "Add Asset", added));
+    document.selection().set(added);
+    return added;
 }
 
 } // namespace voxel::editor

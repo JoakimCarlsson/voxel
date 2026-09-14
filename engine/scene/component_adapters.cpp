@@ -288,6 +288,7 @@ class SpotLightAdapter final : public ComponentAdapter {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::voxel_model};
     type.label = "Voxel Model";
+    type.category = "Voxel";
     type.properties.push_back(
         scalar("asset", "Model", make_asset_ref(AssetReference{})));
     type.properties.push_back(scalar("object", "Object", make_string({})));
@@ -298,6 +299,7 @@ class SpotLightAdapter final : public ComponentAdapter {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::voxel_body};
     type.label = "Voxel Body";
+    type.category = "Voxel";
     type.required_types.emplace_back(component_keys::voxel_model);
     type.properties.push_back(choice("mode", "Mode",
                                      {PropertyEnumOption{"static", "Static"},
@@ -355,6 +357,7 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::directional_light};
     type.label = "Directional Light";
+    type.category = "Light";
     add_light_exclusions(type);
     type.properties.push_back(scalar("color", "Colour", make_color(Color{})));
     type.properties.push_back(
@@ -369,6 +372,7 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::point_light};
     type.label = "Point Light";
+    type.category = "Light";
     add_light_exclusions(type);
     type.properties.push_back(scalar("color", "Colour", make_color(Color{})));
     type.properties.push_back(
@@ -385,6 +389,7 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::spot_light};
     type.label = "Spot Light";
+    type.category = "Light";
     add_light_exclusions(type);
     type.properties.push_back(scalar("color", "Colour", make_color(Color{})));
     type.properties.push_back(

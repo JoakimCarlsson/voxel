@@ -12,6 +12,7 @@ void test_material();
 void test_voxel_grid();
 void test_vox_model();
 void test_entity_document();
+void test_sibling_order();
 void test_document_file();
 void test_asset_meta();
 void test_scene_realization();
@@ -52,6 +53,7 @@ int main() {
     voxel::test::test_voxel_grid();
     voxel::test::test_vox_model();
     voxel::test::test_entity_document();
+    voxel::test::test_sibling_order();
     voxel::test::test_document_file();
     voxel::test::test_asset_meta();
     voxel::test::test_scene_realization();

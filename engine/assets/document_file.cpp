@@ -3,6 +3,7 @@
 #include "assets/property_json.hpp"
 
 #include <array>
+#include <cstdint>
 #include <stdexcept>
 #include <utility>
 #include <voxel/asset_meta.hpp>
@@ -63,6 +64,7 @@ constexpr const char* prefab_format = "voxel.prefab";
     result.set("id", guid_text(entity.id));
     result.set("name", json::Value::text(entity.name));
     result.set("parent", guid_text(entity.parent));
+    result.set("order", json::Value::number(entity.order));
     result.set("active", json::Value::boolean(entity.active));
     result.set("transform", write_transform(entity.transform));
     result.set("groups", std::move(groups));
@@ -75,6 +77,7 @@ constexpr const char* prefab_format = "voxel.prefab";
     result.id = read_guid(source, "id");
     result.name = source.string_or("name", {});
     result.parent = read_guid(source, "parent");
+    result.order = static_cast<std::int32_t>(source.number_or("order", 0.0));
     result.active = source.bool_or("active", true);
     result.transform = read_transform(source.find("transform"));
     if (const json::Value* groups = source.find("groups");
@@ -121,6 +124,7 @@ constexpr const char* prefab_format = "voxel.prefab";
     result.set("id", guid_text(instance.id));
     result.set("name", json::Value::text(instance.name));
     result.set("parent", guid_text(instance.parent));
+    result.set("order", json::Value::number(instance.order));
     result.set("active", json::Value::boolean(instance.active));
     result.set("transform", write_transform(instance.transform));
     result.set("prefab", write_asset_reference(instance.prefab));
@@ -133,6 +137,7 @@ constexpr const char* prefab_format = "voxel.prefab";
     result.id = read_guid(source, "id");
     result.name = source.string_or("name", {});
     result.parent = read_guid(source, "parent");
+    result.order = static_cast<std::int32_t>(source.number_or("order", 0.0));
     result.active = source.bool_or("active", true);
     result.transform = read_transform(source.find("transform"));
     result.prefab = read_asset_reference(source.find("prefab"));

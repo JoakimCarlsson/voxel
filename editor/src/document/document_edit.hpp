@@ -1,8 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <voxel/asset_library.hpp>
 #include <voxel/component_type.hpp>
@@ -71,5 +74,33 @@ void commit_node_transform(class Document& document, Guid node,
                                       const AssetReference& model);
 [[nodiscard]] PrefabInstanceRecord
 prefab_instance(std::string name, const AssetReference& prefab);
+
+// One typed leaf of the Create menu, named and grouped by its component.
+struct CreateEntry {
+    std::string category;
+    std::string label;
+    std::string type;
+};
+
+[[nodiscard]] std::vector<CreateEntry>
+create_entries(const ComponentRegistry& registry);
+
+[[nodiscard]] Guid create_entity(class Document& document,
+                                 const ComponentRegistry& registry, Guid parent,
+                                 std::string_view type, std::string& error);
+[[nodiscard]] Guid create_empty_parent(class Document& document,
+                                       std::span<const Guid> nodes);
+void move_nodes(class Document& document, std::span<const Guid> nodes,
+                Guid parent, std::size_t index);
+void set_nodes_active(class Document& document, std::span<const Guid> nodes,
+                      bool active);
+[[nodiscard]] std::vector<Guid> insert_nodes(class Document& document,
+                                             const EntityDocument& source,
+                                             Guid parent, const char* name);
+[[nodiscard]] Guid instantiate_asset(class Document& document,
+                                     const ComponentRegistry& registry,
+                                     const AssetLibrary& assets,
+                                     const std::string& relative, Guid parent,
+                                     std::string& error);
 
 } // namespace voxel::editor

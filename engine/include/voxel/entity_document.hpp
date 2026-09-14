@@ -32,6 +32,7 @@ struct EntityRecord {
     std::string name;
     Transform transform{};
     Guid parent{};
+    std::int32_t order{};
     bool active{true};
     std::vector<std::string> groups;
     std::vector<ComponentRecord> components;
@@ -59,6 +60,7 @@ struct PrefabInstanceRecord {
     std::string name;
     Transform transform{};
     Guid parent{};
+    std::int32_t order{};
     bool active{true};
     AssetReference prefab{};
     std::vector<PropertyOverride> overrides;
@@ -127,6 +129,17 @@ void set_node_transform(EntityDocument& document, Guid id,
 void set_node_active(EntityDocument& document, Guid id, bool active);
 void set_node_parent(EntityDocument& document, Guid id, Guid parent,
                      bool keep_global);
+
+[[nodiscard]] std::size_t sibling_count(const EntityDocument& document,
+                                        Guid parent);
+[[nodiscard]] std::size_t node_sibling_index(const EntityDocument& document,
+                                             Guid id);
+[[nodiscard]] std::int32_t next_sibling_order(const EntityDocument& document,
+                                              Guid parent) noexcept;
+void set_node_sibling_index(EntityDocument& document, Guid id,
+                            std::size_t index);
+void move_node(EntityDocument& document, Guid id, Guid parent,
+               std::size_t index, bool keep_global);
 
 [[nodiscard]] std::string unique_node_name(const EntityDocument& document,
                                            std::string_view wanted);
