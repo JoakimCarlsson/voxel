@@ -425,9 +425,8 @@ void draw_instance(EditorContext& context, Guid node) {
     int background_mode =
         environment.background_mode == BackgroundMode::Sky ? 1 : 0;
     if (property_combo("Background", background_mode, background_modes)) {
-        environment.background_mode = background_mode == 1
-                                          ? BackgroundMode::Sky
-                                          : BackgroundMode::Color;
+        environment.background_mode =
+            background_mode == 1 ? BackgroundMode::Sky : BackgroundMode::Color;
         changed = true;
     }
     if (environment.background_mode == BackgroundMode::Color) {
@@ -458,18 +457,16 @@ void draw_instance(EditorContext& context, Guid node) {
 
     changed |= property_checkbox("Occlusion", environment.ambient_occlusion);
     if (environment.ambient_occlusion) {
-        changed |=
-            property_float("Occlusion distance",
-                           environment.ambient_occlusion_distance, 0.05F, 0.1F,
-                           50.0F);
-        changed |=
-            property_float("Occlusion intensity",
-                           environment.ambient_occlusion_intensity, 0.01F, 0.0F,
-                           1.0F);
+        changed |= property_float("Occlusion distance",
+                                  environment.ambient_occlusion_distance, 0.05F,
+                                  0.1F, 50.0F);
+        changed |= property_float("Occlusion intensity",
+                                  environment.ambient_occlusion_intensity,
+                                  0.01F, 0.0F, 1.0F);
     }
 
-    changed |= property_float("Exposure", environment.exposure, 0.01F, 0.001F,
-                              100.0F);
+    changed |=
+        property_float("Exposure", environment.exposure, 0.01F, 0.001F, 100.0F);
     int tonemapper = environment.tonemapper == Tonemapper::Aces ? 1 : 0;
     if (property_combo("Tonemapper", tonemapper, tonemappers)) {
         environment.tonemapper =
