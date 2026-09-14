@@ -285,6 +285,8 @@ void Viewport::draw_scene_overlays(EditorContext& context) {
         ImGui::Checkbox("Grid", &context.settings.show_grid);
         ImGui::SameLine(0.0F, toolbar_spacing * 2.0F);
         ImGui::Checkbox("Gizmos", &context.settings.show_gizmos);
+        ImGui::SameLine(0.0F, toolbar_spacing * 2.0F);
+        ImGui::Checkbox("Lighting", &context.settings.scene_lighting);
         const Preview& preview = context.preview;
         if (!preview.error().empty()) {
             ImGui::SameLine(0.0F, toolbar_spacing * 3.0F);

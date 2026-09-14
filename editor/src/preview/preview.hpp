@@ -8,9 +8,15 @@
 #include <voxel/asset_library.hpp>
 #include <voxel/component_type.hpp>
 #include <voxel/scene.hpp>
+#include <voxel/scene_asset.hpp>
 #include <voxel/scene_realization.hpp>
 
 namespace voxel::editor {
+
+[[nodiscard]] EnvironmentSettings editor_environment();
+
+void apply_preview_environment(Scene& scene, const Document* document,
+                               bool scene_lighting);
 
 class Preview final {
   public:

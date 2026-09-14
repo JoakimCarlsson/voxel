@@ -115,12 +115,7 @@ void EditorApp::start(const AppContext& context) {
     scene.set_current_camera(camera_);
     viewport_.set_camera(camera_);
 
-    Environment& environment = scene.environment();
-    environment.set_background_mode(BackgroundMode::Color);
-    environment.set_background_color(Color{0.078F, 0.078F, 0.086F});
-    environment.set_ambient_source(AmbientSource::Color);
-    environment.set_ambient_color(Color{0.30F, 0.31F, 0.36F});
-    environment.set_ambient_energy(0.8F);
+    apply_preview_environment(scene, nullptr, false);
 
     panels_.add("hierarchy", "Hierarchy", &settings_.show_hierarchy,
                 draw_hierarchy_panel);
@@ -396,6 +391,7 @@ void EditorApp::poll_project_changes(EditorContext& context) {
 
 void EditorApp::sync_preview(Scene& scene) {
     Document* document = documents_.current();
+    apply_preview_environment(scene, document, settings_.scene_lighting);
     if (document == nullptr) {
         preview_->clear(scene);
         previewed_document_ = DocumentList::not_found;

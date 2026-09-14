@@ -5,6 +5,7 @@
 #include "panels/panels.hpp"
 #include "panels/property_table.hpp"
 
+#include <array>
 #include <cstddef>
 #include <imgui.h>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <utility>
 #include <vector>
 #include <voxel/asset_library.hpp>
+#include <voxel/scene_asset.hpp>
 
 namespace voxel::editor {
 namespace {
@@ -414,6 +416,69 @@ void draw_instance(EditorContext& context, Guid node) {
     draw_overrides(context, node);
 }
 
+[[nodiscard]] bool draw_environment(EnvironmentSettings& environment) {
+    constexpr std::array<const char*, 2> background_modes{"color", "sky"};
+    constexpr std::array<const char*, 2> ambient_sources{"color", "sky"};
+    constexpr std::array<const char*, 2> tonemappers{"linear", "aces"};
+    bool changed = false;
+
+    int background_mode =
+        environment.background_mode == BackgroundMode::Sky ? 1 : 0;
+    if (property_combo("Background", background_mode, background_modes)) {
+        environment.background_mode = background_mode == 1
+                                          ? BackgroundMode::Sky
+                                          : BackgroundMode::Color;
+        changed = true;
+    }
+    if (environment.background_mode == BackgroundMode::Color) {
+        changed |= property_color("Background color", environment.background);
+    }
+
+    int ambient_source =
+        environment.ambient_source == AmbientSource::Sky ? 1 : 0;
+    if (property_combo("Ambient", ambient_source, ambient_sources)) {
+        environment.ambient_source =
+            ambient_source == 1 ? AmbientSource::Sky : AmbientSource::Color;
+        changed = true;
+    }
+    if (environment.ambient_source == AmbientSource::Color) {
+        changed |= property_color("Ambient color", environment.ambient);
+    }
+    changed |= property_float("Ambient energy", environment.ambient_energy,
+                              0.01F, 0.0F, 100.0F);
+
+    if (environment.background_mode == BackgroundMode::Sky ||
+        environment.ambient_source == AmbientSource::Sky) {
+        changed |= property_color("Sky top", environment.sky_top);
+        changed |= property_color("Sky horizon", environment.sky_horizon);
+        changed |= property_color("Sky ground", environment.sky_ground);
+        changed |= property_float("Sky energy", environment.sky_energy, 0.01F,
+                                  0.0F, 100.0F);
+    }
+
+    changed |= property_checkbox("Occlusion", environment.ambient_occlusion);
+    if (environment.ambient_occlusion) {
+        changed |=
+            property_float("Occlusion distance",
+                           environment.ambient_occlusion_distance, 0.05F, 0.1F,
+                           50.0F);
+        changed |=
+            property_float("Occlusion intensity",
+                           environment.ambient_occlusion_intensity, 0.01F, 0.0F,
+                           1.0F);
+    }
+
+    changed |= property_float("Exposure", environment.exposure, 0.01F, 0.001F,
+                              100.0F);
+    int tonemapper = environment.tonemapper == Tonemapper::Aces ? 1 : 0;
+    if (property_combo("Tonemapper", tonemapper, tonemappers)) {
+        environment.tonemapper =
+            tonemapper == 1 ? Tonemapper::Aces : Tonemapper::Linear;
+        changed = true;
+    }
+    return changed;
+}
+
 void draw_settings(EditorContext& context) {
     Document* document = context.document();
     if (document == nullptr || document->kind() != DocumentKind::Scene) {
@@ -425,14 +490,7 @@ void draw_settings(EditorContext& context) {
     SceneSettings settings = document->settings();
     bool changed = false;
     if (begin_property_table("scene_settings")) {
-        changed |=
-            property_color("Background", settings.environment.background);
-        changed |= property_float("Exposure", settings.environment.exposure,
-                                  0.01F, 0.001F, 100.0F);
-        changed |= property_color("Ambient", settings.environment.ambient);
-        changed |= property_float("Ambient energy",
-                                  settings.environment.ambient_energy, 0.01F,
-                                  0.0F, 100.0F);
+        changed |= draw_environment(settings.environment);
         changed |=
             property_checkbox("Destruction", settings.destruction.enabled);
         changed |= property_float("Impact speed",

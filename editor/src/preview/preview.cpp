@@ -7,6 +7,25 @@
 
 namespace voxel::editor {
 
+EnvironmentSettings editor_environment() {
+    EnvironmentSettings settings{};
+    settings.background_mode = BackgroundMode::Color;
+    settings.background = Color{0.078F, 0.078F, 0.086F};
+    settings.ambient_source = AmbientSource::Color;
+    settings.ambient = Color{0.30F, 0.31F, 0.36F};
+    settings.ambient_energy = 0.8F;
+    return settings;
+}
+
+void apply_preview_environment(Scene& scene, const Document* document,
+                               bool scene_lighting) {
+    const bool authored = scene_lighting && document != nullptr &&
+                          document->kind() == DocumentKind::Scene;
+    apply_environment(authored ? document->settings().environment
+                               : editor_environment(),
+                      scene.environment());
+}
+
 Preview::Preview(AssetLibrary& assets, const ComponentRegistry& registry)
     : assets_{&assets}, registry_{&registry} {}
 
