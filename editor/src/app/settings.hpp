@@ -47,6 +47,8 @@ struct UserSettings {
     bool show_console{true};
     bool show_grid{true};
     bool show_gizmos{true};
+    int game_resolution{};
+    float game_zoom{1.0F};
     std::filesystem::path last_project;
     std::vector<std::string> recent_projects;
 

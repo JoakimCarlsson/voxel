@@ -73,7 +73,9 @@ game uses - and is disposable.
 Edits flow one way: change the document, and the view follows. The view is
 never the source of truth.
 
-Several documents are open at once, as tabs across the top of the viewport.
+The current document is the root row of the hierarchy, named after the file
+and carrying the unsaved marker, with its entities under it - so the scene is
+visible as the thing that contains them rather than as a tab strip of its own.
 Undo history is per document and carries its own saved version, so the unsaved
 marker is per document and undo applies to whatever is current. One deliberate
 limit: live documents own voxel grids and their GPU residency, so only the
@@ -95,6 +97,29 @@ the editor reads it, edits those components without running any game code, and
 blocks Play when the schema does not match the built executable. **Build and
 Play** builds, refreshes the schema, saves and launches in one step. Editing a
 serialised value never needs a rebuild; changing the C++ does.
+
+The centre of the editor is two tabs, **Scene** and **Game**, and Play selects
+the Game tab. The game is not stretched to the panel: it is given the
+resolution the Game tab asks for. **Free Aspect** takes whatever shape the
+panel is, a ratio letterboxes inside it, and a named resolution is fitted into
+the panel and never blown up past one drawn pixel per target pixel. The
+**Scale** slider zooms from there, and the figure beside it is the scale the
+view actually ended up at, not the slider's own position - a 2560x1440 game in
+a panel half that wide reads `0.50x`. Zooming stops at the panel edge, because
+the game is a real window placed over the panel rather than an image that
+could be cropped. The chosen resolution and zoom are remembered across
+sessions.
+
+| Entry | Surface |
+| --- | --- |
+| Free Aspect | The whole panel |
+| 16:9, 16:10 | That ratio, letterboxed and centred |
+| Full HD, WXGA, QHD, 4K UHD | That resolution, fitted and centred |
+
+Because the scene is composited behind the whole window and the centre panel
+is pass-through, the Game tab paints an opaque backdrop over the entire panel,
+its toolbar strip included. Without it the scene shows through around the
+game.
 
 Editing continues while the game runs, and a crash in the game leaves the
 editor and its unsaved work intact. Output capture is there from the start
@@ -201,7 +226,11 @@ narrower than it first appears:
 
 The arrangement is the one editors worth imitating converge on: the hierarchy
 and the inspector facing each other across the viewport, the project below the
-hierarchy, output along the bottom, open documents as tabs above the viewport.
+hierarchy, output along the bottom.
+The Scene view keeps no toolbar strip of its own: the tools float over the
+viewport, a column at its top left and the display toggles at its bottom left,
+so the view runs edge to edge. An orientation indicator in the top right shows
+which way the camera faces.
 Dear ImGui persists whatever the user rearranges, so this is a starting layout
 rather than a fixed one, and **View, Reset Layout** restores it.
 

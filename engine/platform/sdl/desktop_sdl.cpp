@@ -67,8 +67,10 @@ struct EmbeddedWindow {
     std::uint64_t process_id{};
     HWND handle{};
     WindowRect applied{};
+    std::vector<WindowRect> cutouts;
     bool visible{};
     bool placed{};
+    bool clipped{};
 };
 
 BOOL CALLBACK match_process_window(HWND window, LPARAM parameter) {
@@ -202,7 +204,7 @@ filters_of(const DialogRequest& request) noexcept {
         return nullptr;
     }
     desktop.embedded.push_back(
-        EmbeddedWindow{process_id, search.found, {}, false, false});
+        EmbeddedWindow{process_id, search.found, {}, {}, false, false, false});
     return &desktop.embedded.back();
 }
 
@@ -210,6 +212,41 @@ filters_of(const DialogRequest& request) noexcept {
                              const WindowRect& b) noexcept {
     return a.x == b.x && a.y == b.y && a.width == b.width &&
            a.height == b.height;
+}
+
+[[nodiscard]] bool same_cutouts(const std::vector<WindowRect>& applied,
+                                std::span<const WindowRect> wanted) noexcept {
+    return std::ranges::equal(applied, wanted, same_rect);
+}
+
+void clip_embedded_window(EmbeddedWindow& target, const WindowRect& rect,
+                          std::span<const WindowRect> cutouts) {
+    if (cutouts.empty()) {
+        if (target.clipped) {
+            static_cast<void>(SetWindowRgn(target.handle, nullptr, TRUE));
+            target.clipped = false;
+        }
+        return;
+    }
+    RECT bounds{};
+    if (GetWindowRect(target.handle, &bounds) == 0) {
+        return;
+    }
+    POINT client{0, 0};
+    static_cast<void>(ClientToScreen(target.handle, &client));
+    const int inset_x = client.x - bounds.left;
+    const int inset_y = client.y - bounds.top;
+    HRGN region = CreateRectRgn(0, 0, bounds.right - bounds.left,
+                                bounds.bottom - bounds.top);
+    for (const WindowRect& cutout : cutouts) {
+        const int x = (cutout.x - rect.x) + inset_x;
+        const int y = (cutout.y - rect.y) + inset_y;
+        HRGN hole = CreateRectRgn(x, y, x + cutout.width, y + cutout.height);
+        static_cast<void>(CombineRgn(region, region, hole, RGN_DIFF));
+        static_cast<void>(DeleteObject(hole));
+    }
+    static_cast<void>(SetWindowRgn(target.handle, region, TRUE));
+    target.clipped = true;
 }
 #endif
 
@@ -321,7 +358,7 @@ bool embedding_supported() noexcept {
 }
 
 bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
-                           bool visible) {
+                           bool visible, std::span<const WindowRect> cutouts) {
 #if defined(_WIN32)
     DesktopState& desktop = state();
     EmbeddedWindow* target = embedded_window(desktop, process_id);
@@ -341,6 +378,15 @@ bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
             rect.height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS));
         target->applied = rect;
         target->placed = true;
+        target->cutouts.clear();
+        if (target->clipped) {
+            static_cast<void>(SetWindowRgn(target->handle, nullptr, TRUE));
+            target->clipped = false;
+        }
+    }
+    if (show && !same_cutouts(target->cutouts, cutouts)) {
+        clip_embedded_window(*target, rect, cutouts);
+        target->cutouts.assign(cutouts.begin(), cutouts.end());
     }
     if (target->visible != show) {
         target->visible = show;
@@ -352,6 +398,7 @@ bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
     static_cast<void>(process_id);
     static_cast<void>(rect);
     static_cast<void>(visible);
+    static_cast<void>(cutouts);
     return false;
 #endif
 }

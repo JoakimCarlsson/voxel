@@ -118,7 +118,8 @@ struct WindowRect {
 
 [[nodiscard]] bool embedding_supported() noexcept;
 bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
-                           bool visible);
+                           bool visible,
+                           std::span<const WindowRect> cutouts = {});
 void release_embedded_window(std::uint64_t process_id);
 ```
 
@@ -140,6 +141,13 @@ Returns false when the process has no window yet, which is normal for the
 first frames after launching it, and when the platform has no implementation.
 `embedding_supported` reports the latter up front; embedding is implemented on
 Windows only.
+
+`cutouts` are rectangles, in the same client coordinates as `rect`, cut out of
+the child window so what is behind them shows through. The child is a real
+window on top of ours, so without this nothing the parent draws over it is
+visible - a menu or a dropdown opened above an embedded window would be hidden
+by it. Pass the rectangles of whatever the parent needs to draw on top, and an
+empty span to clear them.
 
 The child keeps its own window, process and swapchain: this moves that window,
 it does not draw into ours. A child that stops responding therefore cannot

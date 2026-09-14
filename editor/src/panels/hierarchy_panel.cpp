@@ -298,7 +298,29 @@ void draw_hierarchy_panel(EditorContext& context) {
     if (ImGui::BeginChild("tree", ImVec2{0.0F, 0.0F},
                           ImGuiChildFlags_Borders)) {
         state().rows.clear();
-        draw_children(context, *document, Guid{}, query);
+        const ImGuiTreeNodeFlags root_flags =
+            ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
+            ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_Framed;
+        ImGui::PushID("document_root");
+        const std::string root = document->tab_label();
+        const bool expanded =
+            ImGui::TreeNodeEx("##root", root_flags, "%s", root.c_str());
+        if (ImGui::BeginDragDropTarget()) {
+            const ImGuiPayload* payload =
+                ImGui::AcceptDragDropPayload(drag_payload);
+            if (payload != nullptr &&
+                payload->DataSize == static_cast<int>(sizeof(Guid))) {
+                Guid moved{};
+                std::memcpy(&moved, payload->Data, sizeof(moved));
+                reparent(*document, moved, Guid{});
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (expanded) {
+            draw_children(context, *document, Guid{}, query);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
         if (state().range_target.valid()) {
             select_range(*document, state().range_anchor, state().range_target);
             state().range_target = Guid{};

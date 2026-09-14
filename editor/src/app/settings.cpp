@@ -181,6 +181,8 @@ void UserSettings::read(const KeyValueFile& file) {
     show_console = file.get_bool("show_console", show_console);
     show_grid = file.get_bool("show_grid", show_grid);
     show_gizmos = file.get_bool("show_gizmos", show_gizmos);
+    game_resolution = file.get_int("game_resolution", game_resolution);
+    game_zoom = file.get_float("game_zoom", game_zoom);
     last_project = file.get("last_project");
     recent_projects = file.get_list("recent_projects");
 }
@@ -195,6 +197,8 @@ void UserSettings::write(KeyValueFile& file) const {
     file.set_bool("show_console", show_console);
     file.set_bool("show_grid", show_grid);
     file.set_bool("show_gizmos", show_gizmos);
+    file.set_int("game_resolution", game_resolution);
+    file.set_float("game_zoom", game_zoom);
     file.set("last_project", last_project.generic_string());
     file.set_list("recent_projects", recent_projects);
 }

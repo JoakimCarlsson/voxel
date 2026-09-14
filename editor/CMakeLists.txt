@@ -49,6 +49,7 @@ add_library(voxel_editor_lib STATIC
     src/subsystems/camera/camera_inspector.cpp
     src/subsystems/light/light_inspector.cpp
     src/subsystems/voxel/voxel_inspector.cpp
+    src/viewport/game_view.cpp
     src/viewport/gizmo_draw.cpp
     src/viewport/picking.cpp
     src/viewport/transform_gizmo.cpp
@@ -109,6 +110,7 @@ if(VOXEL_EDITOR_BUILD_TESTS)
         tests/test_settings.cpp
         tests/test_console_log.cpp
         tests/test_launcher_arguments.cpp
+        tests/test_game_view.cpp
     )
     target_include_directories(voxel_editor_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -5,6 +5,7 @@
 #include "app/theme.hpp"
 #include "document/document_edit.hpp"
 #include "panels/panels.hpp"
+#include "viewport/game_view.hpp"
 #include "viewport/gizmo_draw.hpp"
 
 #include <algorithm>
@@ -103,6 +104,9 @@ void EditorApp::start(const AppContext& context) {
     Scene& scene = context.scene;
     components_ = &component_registry();
     register_builtin_subsystems(subsystems_);
+
+    viewport_.game_settings() =
+        GameViewSettings{settings_.game_resolution, settings_.game_zoom};
 
     camera_ = scene.create_camera();
     Camera& camera = scene.camera(camera_);
@@ -287,6 +291,8 @@ bool EditorApp::save_document(Document& document,
 }
 
 void EditorApp::persist_settings() {
+    settings_.game_resolution = viewport_.game_settings().resolution;
+    settings_.game_zoom = viewport_.game_settings().zoom;
     KeyValueFile file;
     settings_.write(file);
     std::string text = file.to_text();
@@ -1023,13 +1029,15 @@ void EditorApp::place_game_window() {
     if (!launcher_.running() || !launcher_.embedded()) {
         return;
     }
-    const ViewportView& view = viewport_.view();
-    const WindowRect rect{static_cast<int>(view.input_min.x),
-                          static_cast<int>(view.input_min.y),
-                          static_cast<int>(view.input_size.x),
-                          static_cast<int>(view.input_size.y)};
-    static_cast<void>(place_embedded_window(
-        launcher_.process_id(), rect, viewport_.centre() == CentreView::Game));
+    const GameSurface& surface = viewport_.game_surface();
+    const bool showing = viewport_.centre() == CentreView::Game &&
+                         surface.visible && surface.size.x >= 1.0F &&
+                         surface.size.y >= 1.0F;
+    const WindowRect rect{
+        static_cast<int>(surface.min.x), static_cast<int>(surface.min.y),
+        static_cast<int>(surface.size.x), static_cast<int>(surface.size.y)};
+    static_cast<void>(place_embedded_window(launcher_.process_id(), rect,
+                                            showing, viewport_.game_cutouts()));
 }
 
 void EditorApp::draw_status_bar(EditorContext& context) {

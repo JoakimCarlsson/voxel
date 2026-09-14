@@ -75,7 +75,8 @@ struct WindowRect {
 
 [[nodiscard]] bool embedding_supported() noexcept;
 bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
-                           bool visible);
+                           bool visible,
+                           std::span<const WindowRect> cutouts = {});
 void release_embedded_window(std::uint64_t process_id);
 
 } // namespace voxel

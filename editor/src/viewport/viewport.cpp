@@ -8,6 +8,7 @@
 #include "document/document_edit.hpp"
 #include "preview/preview.hpp"
 #include "run/game_launcher.hpp"
+#include "viewport/game_view.hpp"
 #include "viewport/gizmo_draw.hpp"
 #include "viewport/picking.hpp"
 
@@ -15,7 +16,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <imgui_internal.h>
 #include <string>
+#include <vector>
 
 namespace voxel::editor {
 namespace {
@@ -23,6 +26,11 @@ namespace {
 constexpr float grid_extent = 20.0F;
 constexpr float grid_spacing = 0.5F;
 constexpr float toolbar_spacing = 4.0F;
+constexpr float overlay_margin = 0.6F;
+constexpr float overlay_alpha = 0.85F;
+constexpr float overlay_button_width = 4.4F;
+constexpr float axis_radius = 2.2F;
+constexpr float axis_label_offset = 0.35F;
 constexpr float origin_focus_extent = 1.0F;
 constexpr std::array<ImGuiKey, 3> constrain_keys{ImGuiKey_X, ImGuiKey_Y,
                                                  ImGuiKey_Z};
@@ -38,11 +46,95 @@ constexpr std::array<ImGuiKey, 3> constrain_keys{ImGuiKey_X, ImGuiKey_Y,
     return Vec2{(x * 2.0F) - 1.0F, 1.0F - (y * 2.0F)};
 }
 
-bool tool_button(const char* label, bool selected) {
+[[nodiscard]] std::vector<WindowRect> popup_cutouts(const GameSurface& game) {
+    std::vector<WindowRect> cutouts;
+    const ImGuiContext* context = ImGui::GetCurrentContext();
+    if (context == nullptr || game.size.x < 1.0F) {
+        return cutouts;
+    }
+    const float game_max_x = game.min.x + game.size.x;
+    const float game_max_y = game.min.y + game.size.y;
+    constexpr auto popup_flags = static_cast<ImGuiWindowFlags>(
+        static_cast<int>(ImGuiWindowFlags_Popup) |
+        static_cast<int>(ImGuiWindowFlags_Tooltip));
+    for (const ImGuiWindow* window : context->Windows) {
+        if (window == nullptr || !window->WasActive || window->Hidden) {
+            continue;
+        }
+        if ((window->Flags & popup_flags) == 0) {
+            continue;
+        }
+        const float min_x = std::max(window->Pos.x, game.min.x);
+        const float min_y = std::max(window->Pos.y, game.min.y);
+        const float max_x =
+            std::min(window->Pos.x + window->Size.x, game_max_x);
+        const float max_y =
+            std::min(window->Pos.y + window->Size.y, game_max_y);
+        if (max_x <= min_x || max_y <= min_y) {
+            continue;
+        }
+        cutouts.push_back(WindowRect{
+            static_cast<int>(min_x), static_cast<int>(min_y),
+            static_cast<int>(max_x - min_x), static_cast<int>(max_y - min_y)});
+    }
+    return cutouts;
+}
+
+void mask_around(ImVec2 hole_min, ImVec2 hole_size) {
+    const ImGuiViewport* main = ImGui::GetMainViewport();
+    const ImVec2 top_left = main->Pos;
+    const ImVec2 bottom_right{main->Pos.x + main->Size.x,
+                              main->Pos.y + main->Size.y};
+    const ImVec2 min{std::clamp(hole_min.x, top_left.x, bottom_right.x),
+                     std::clamp(hole_min.y, top_left.y, bottom_right.y)};
+    const ImVec2 max{
+        std::clamp(hole_min.x + hole_size.x, min.x, bottom_right.x),
+        std::clamp(hole_min.y + hole_size.y, min.y, bottom_right.y)};
+    const ImU32 color = palette().window_background;
+    ImDrawList* list = ImGui::GetBackgroundDrawList();
+    list->AddRectFilled(top_left, ImVec2{bottom_right.x, min.y}, color);
+    list->AddRectFilled(ImVec2{top_left.x, max.y}, bottom_right, color);
+    list->AddRectFilled(ImVec2{top_left.x, min.y}, ImVec2{min.x, max.y}, color);
+    list->AddRectFilled(ImVec2{max.x, min.y}, ImVec2{bottom_right.x, max.y},
+                        color);
+}
+
+void draw_axis_indicator(ImDrawList* list, const Camera& camera, ImVec2 centre,
+                         float radius) {
+    const std::array<Vec3, 3> axes{
+        Vec3{1.0F, 0.0F, 0.0F}, Vec3{0.0F, 1.0F, 0.0F}, Vec3{0.0F, 0.0F, 1.0F}};
+    const std::array<ImU32, 3> colors{palette().axis_x, palette().axis_y,
+                                      palette().axis_z};
+    const std::array<const char*, 3> names{"X", "Y", "Z"};
+    const Vec3 right = camera.right();
+    const Vec3 up = camera.up();
+    const Vec3 forward = camera.forward();
+
+    std::array<int, 3> order{0, 1, 2};
+    const auto depth = [&](int axis) {
+        return dot(axes[static_cast<std::size_t>(axis)], forward);
+    };
+    std::ranges::sort(order, [&](int a, int b) { return depth(a) > depth(b); });
+
+    for (const int index : order) {
+        const auto slot = static_cast<std::size_t>(index);
+        const Vec3 axis = axes[slot];
+        const ImVec2 tip{centre.x + (dot(axis, right) * radius),
+                         centre.y - (dot(axis, up) * radius)};
+        const ImU32 color = colors[slot];
+        list->AddLine(centre, tip, color, 1.5F);
+        list->AddCircleFilled(tip, radius * axis_label_offset, color);
+        const ImVec2 text = ImGui::CalcTextSize(names[slot]);
+        list->AddText(ImVec2{tip.x - (text.x * 0.5F), tip.y - (text.y * 0.5F)},
+                      palette().text, names[slot]);
+    }
+}
+
+bool tool_button(const char* label, bool selected, float width = 0.0F) {
     ImGui::PushStyleColor(
         ImGuiCol_Button,
         to_vec4(selected ? palette().input_active : palette().input_field));
-    const bool pressed = ImGui::Button(label);
+    const bool pressed = ImGui::Button(label, ImVec2{width, 0.0F});
     ImGui::PopStyleColor();
     return pressed;
 }
@@ -66,6 +158,9 @@ CentreView Viewport::centre() const noexcept {
 }
 
 void Viewport::set_centre(CentreView centre) noexcept {
+    if (centre_ != centre) {
+        pending_centre_ = centre;
+    }
     centre_ = centre;
     gizmo_.cancel();
 }
@@ -92,6 +187,18 @@ const ViewportView& Viewport::view() const noexcept {
     return view_;
 }
 
+const GameSurface& Viewport::game_surface() const noexcept {
+    return game_surface_;
+}
+
+std::span<const WindowRect> Viewport::game_cutouts() const noexcept {
+    return game_cutouts_;
+}
+
+GameViewSettings& Viewport::game_settings() noexcept {
+    return game_;
+}
+
 bool Viewport::navigating() const noexcept {
     return navigating_;
 }
@@ -116,86 +223,77 @@ void Viewport::focus_origin() {
         Vec3{origin_focus_extent, origin_focus_extent, origin_focus_extent}});
 }
 
-void Viewport::draw_document_tabs(EditorContext& context) {
-    if (context.documents.empty()) {
+void Viewport::draw_view_tabs() {
+    if (!ImGui::BeginTabBar("centre_views", ImGuiTabBarFlags_None)) {
         return;
     }
-    if (!ImGui::BeginTabBar("documents",
-                            ImGuiTabBarFlags_Reorderable |
-                                ImGuiTabBarFlags_AutoSelectNewTabs)) {
-        return;
-    }
-    for (std::size_t index = 0; index < context.documents.size(); ++index) {
-        Document& document = context.documents.at(index);
-        bool open = true;
-        ImGui::PushID(static_cast<int>(index));
-        const std::string label = document.tab_label();
-        if (ImGui::BeginTabItem(label.c_str(), &open, ImGuiTabItemFlags_None)) {
-            context.documents.set_current(index);
+    const auto tab = [this](const char* label, CentreView view) {
+        ImGuiTabItemFlags flags = ImGuiTabItemFlags_None;
+        if (pending_centre_.has_value() && *pending_centre_ == view) {
+            flags = ImGuiTabItemFlags_SetSelected;
+        }
+        if (ImGui::BeginTabItem(label, nullptr, flags)) {
+            if (centre_ != view) {
+                centre_ = view;
+                gizmo_.cancel();
+            }
             ImGui::EndTabItem();
         }
-        ImGui::PopID();
-        if (!open) {
-            context.documents.set_current(index);
-            context.actions.request(EditorAction::CloseDocument);
-        }
-    }
+    };
+    tab("Scene", CentreView::Scene);
+    tab("Game", CentreView::Game);
+    pending_centre_.reset();
     ImGui::EndTabBar();
 }
 
-void Viewport::draw_toolbar(EditorContext& context) {
-    if (tool_button("Scene", centre_ == CentreView::Scene)) {
-        set_centre(CentreView::Scene);
+void Viewport::draw_scene_overlays(EditorContext& context) {
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+        ImGuiWindowFlags_NoMove;
+    const float pad = overlay_margin * ImGui::GetFontSize();
+
+    ImGui::SetNextWindowPos(
+        ImVec2{view_.input_min.x + pad, view_.input_min.y + pad});
+    ImGui::SetNextWindowBgAlpha(overlay_alpha);
+    if (ImGui::Begin("##viewport_tools", nullptr, flags)) {
+        const float width = ImGui::GetFontSize() * overlay_button_width;
+        if (tool_button("Select", mode_ == GizmoMode::Select, width)) {
+            context.actions.request(EditorAction::ToolSelect);
+        }
+        if (tool_button("Move", mode_ == GizmoMode::Move, width)) {
+            context.actions.request(EditorAction::ToolMove);
+        }
+        if (tool_button("Rotate", mode_ == GizmoMode::Rotate, width)) {
+            context.actions.request(EditorAction::ToolRotate);
+        }
+        ImGui::Separator();
+        if (tool_button(space_ == GizmoSpace::Local ? "Local" : "World", false,
+                        width)) {
+            context.actions.request(EditorAction::ToggleLocalSpace);
+        }
     }
-    ImGui::SameLine(0.0F, toolbar_spacing);
-    if (tool_button("Game", centre_ == CentreView::Game)) {
-        set_centre(CentreView::Game);
-    }
-    ImGui::SameLine(0.0F, toolbar_spacing * 3.0F);
-    if (centre_ == CentreView::Game) {
-        if (context.launcher.running()) {
-            ImGui::PushStyleColor(ImGuiCol_Text,
-                                  to_vec4(palette().text_secondary));
-            ImGui::TextUnformatted(context.launcher.embedded()
-                                       ? "The game is running in this panel"
-                                       : "The game is running in its own "
-                                         "window");
-            ImGui::PopStyleColor();
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Text,
-                                  to_vec4(palette().text_disabled));
-            ImGui::TextUnformatted("Press Play to run the game here");
+    ImGui::End();
+
+    ImGui::SetNextWindowPos(
+        ImVec2{view_.input_min.x + pad,
+               view_.input_min.y + view_.input_size.y - pad},
+        ImGuiCond_Always, ImVec2{0.0F, 1.0F});
+    ImGui::SetNextWindowBgAlpha(overlay_alpha);
+    if (ImGui::Begin("##viewport_display", nullptr, flags)) {
+        ImGui::Checkbox("Grid", &context.settings.show_grid);
+        ImGui::SameLine(0.0F, toolbar_spacing * 2.0F);
+        ImGui::Checkbox("Gizmos", &context.settings.show_gizmos);
+        const Preview& preview = context.preview;
+        if (!preview.error().empty()) {
+            ImGui::SameLine(0.0F, toolbar_spacing * 3.0F);
+            ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().error));
+            ImGui::TextUnformatted(preview.error().c_str());
             ImGui::PopStyleColor();
         }
-        return;
     }
-    if (tool_button("Select", mode_ == GizmoMode::Select)) {
-        context.actions.request(EditorAction::ToolSelect);
-    }
-    ImGui::SameLine(0.0F, toolbar_spacing);
-    if (tool_button("Move", mode_ == GizmoMode::Move)) {
-        context.actions.request(EditorAction::ToolMove);
-    }
-    ImGui::SameLine(0.0F, toolbar_spacing);
-    if (tool_button("Rotate", mode_ == GizmoMode::Rotate)) {
-        context.actions.request(EditorAction::ToolRotate);
-    }
-    ImGui::SameLine(0.0F, toolbar_spacing * 3.0F);
-    if (tool_button(space_ == GizmoSpace::Local ? "Local" : "World", false)) {
-        context.actions.request(EditorAction::ToggleLocalSpace);
-    }
-    ImGui::SameLine(0.0F, toolbar_spacing * 3.0F);
-    ImGui::Checkbox("Grid", &context.settings.show_grid);
-    ImGui::SameLine(0.0F, toolbar_spacing);
-    ImGui::Checkbox("Gizmos", &context.settings.show_gizmos);
-
-    const Preview& preview = context.preview;
-    if (!preview.error().empty()) {
-        ImGui::SameLine(0.0F, toolbar_spacing * 3.0F);
-        ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().error));
-        ImGui::TextUnformatted(preview.error().c_str());
-        ImGui::PopStyleColor();
-    }
+    ImGui::End();
 }
 
 void Viewport::draw_overlay(EditorContext& context,
@@ -209,6 +307,13 @@ void Viewport::draw_overlay(EditorContext& context,
     const GizmoDraw draw{
         list, scene_camera,
         GizmoView{view_.image_min, view_.image_size, view_.aspect}};
+
+    draw_axis_indicator(
+        list, scene_camera,
+        ImVec2{view_.input_min.x + view_.input_size.x -
+                   (axis_radius * ImGui::GetFontSize()),
+               view_.input_min.y + (axis_radius * ImGui::GetFontSize())},
+        (axis_radius - axis_label_offset) * ImGui::GetFontSize() * 0.5F);
 
     if (context.settings.show_grid) {
         draw.grid(GizmoGrid{grid_extent, grid_spacing,
@@ -252,21 +357,30 @@ void Viewport::draw(EditorContext& context, Scene& scene,
     view_.image_size = main->Size;
     view_.aspect = aspect;
 
-    const ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoDecoration |
-        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoScrollWithMouse |
+    const bool opaque = centre_ == CentreView::Game;
+    ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse |
         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
+    if (!opaque) {
+        flags |= ImGuiWindowFlags_NoBackground;
+    }
     ImGui::SetNextWindowPos(area.min);
     ImGui::SetNextWindowSize(area.size);
-    ImGui::SetNextWindowBgAlpha(0.0F);
-    if (!ImGui::Begin("Viewport", nullptr, flags)) {
+    ImGui::SetNextWindowBgAlpha(opaque ? 1.0F : 0.0F);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg,
+                          to_vec4(palette().viewport_surround));
+    const bool open = ImGui::Begin("Viewport", nullptr, flags);
+    ImGui::PopStyleColor();
+    if (!open) {
         ImGui::End();
         return;
     }
 
-    draw_document_tabs(context);
-    draw_toolbar(context);
+    draw_view_tabs();
+    if (centre_ == CentreView::Game) {
+        draw_game_toolbar(context, game_, game_surface_);
+    }
 
     const ImVec2 surface = ImGui::GetContentRegionAvail();
     view_.input_min = ImGui::GetCursorScreenPos();
@@ -278,11 +392,22 @@ void Viewport::draw(EditorContext& context, Scene& scene,
                                ImGuiButtonFlags_MouseButtonMiddle);
     hovered_ = ImGui::IsItemHovered();
 
+    if (centre_ != CentreView::Game) {
+        draw_scene_overlays(context);
+    }
+
     if (centre_ == CentreView::Game) {
         navigating_ = false;
+        mask_around(ImVec2{}, ImVec2{});
+        game_surface_ =
+            draw_game_view(context, game_, view_.input_min, view_.input_size);
+        game_cutouts_ = popup_cutouts(game_surface_);
         ImGui::End();
         return;
     }
+    game_surface_ = GameSurface{};
+    game_cutouts_.clear();
+    mask_around(view_.input_min, view_.input_size);
 
     const ImGuiIO& io = ImGui::GetIO();
     CameraInput navigation{};
