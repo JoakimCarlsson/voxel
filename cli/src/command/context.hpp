@@ -9,6 +9,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 #include <voxel/asset_library.hpp>
 #include <voxel/component_type.hpp>
 #include <voxel/game_schema.hpp>
@@ -38,6 +40,8 @@ struct Environment {
 find_project_root(const std::filesystem::path& from);
 
 enum class SchemaPolicy : std::uint8_t { Require, Report };
+
+struct OpenDocument;
 
 class Context final {
   public:
@@ -75,6 +79,15 @@ class Context final {
     using Listener = std::function<void(const Value&)>;
     void set_listener(Listener listener);
     void emit(const Value& event) const;
+
+    [[nodiscard]] OpenDocument* document(std::string_view spec,
+                                         Failure& failure);
+    void set_deferred_saves(bool deferred) noexcept;
+    [[nodiscard]] bool deferred_saves() const noexcept;
+    [[nodiscard]] std::optional<Failure> save_open_documents();
+    [[nodiscard]] std::vector<std::string> dirty_documents() const;
+    [[nodiscard]] std::optional<Failure>
+    collapse_open_history(const std::string& name);
 
   private:
     struct Impl;

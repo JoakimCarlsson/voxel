@@ -15,6 +15,8 @@
 
 namespace voxel::cli {
 
+[[nodiscard]] bool read_vector(std::string_view text, Vec3& value);
+
 [[nodiscard]] Value from_vec3(Vec3 value);
 [[nodiscard]] Value from_color(Color value);
 [[nodiscard]] Value from_transform(const Transform& value);

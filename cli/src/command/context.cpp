@@ -1,5 +1,7 @@
 #include "command/context.hpp"
 
+#include "command/workspace.hpp"
+
 #include <cstdlib>
 #include <exception>
 #include <system_error>
@@ -57,6 +59,8 @@ struct Context::Impl {
     bool schema_stale{false};
     std::string schema_message;
     Listener listener;
+    std::vector<std::unique_ptr<OpenDocument>> documents;
+    bool deferred_saves{false};
 };
 
 Context::Context(std::filesystem::path working_directory, Options options)
@@ -204,6 +208,77 @@ void Context::emit(const Value& event) const {
     if (impl_->listener) {
         impl_->listener(event);
     }
+}
+
+OpenDocument* Context::document(std::string_view spec, Failure& failure) {
+    const std::optional<Located> located =
+        resolve_document(*this, spec, failure);
+    if (!located.has_value()) {
+        return nullptr;
+    }
+    for (const std::unique_ptr<OpenDocument>& open : impl_->documents) {
+        if (open->located.path == located->path) {
+            return open.get();
+        }
+    }
+    std::unique_ptr<OpenDocument> open =
+        load_document(*this, located->relative, failure);
+    if (!open) {
+        return nullptr;
+    }
+    impl_->documents.push_back(std::move(open));
+    return impl_->documents.back().get();
+}
+
+void Context::set_deferred_saves(bool deferred) noexcept {
+    impl_->deferred_saves = deferred;
+}
+
+bool Context::deferred_saves() const noexcept {
+    return impl_->deferred_saves;
+}
+
+std::optional<Failure> Context::save_open_documents() {
+    for (const std::unique_ptr<OpenDocument>& open : impl_->documents) {
+        if (!open->dirty) {
+            continue;
+        }
+        if (std::optional<Failure> problem = write_document(*this, *open);
+            problem.has_value()) {
+            return problem;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Failure> Context::collapse_open_history(const std::string& name) {
+    for (const std::unique_ptr<OpenDocument>& open : impl_->documents) {
+        if (!open->dirty) {
+            continue;
+        }
+        authoring::DocumentState after = open->document.state();
+        Failure problem;
+        std::unique_ptr<OpenDocument> fresh =
+            load_document(*this, open->located.relative, problem);
+        if (!fresh) {
+            return problem;
+        }
+        fresh->document.apply(std::make_unique<authoring::ReplaceStateCommand>(
+            std::move(after), name));
+        open->document = std::move(fresh->document);
+        open->opened_at = fresh->opened_at;
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> Context::dirty_documents() const {
+    std::vector<std::string> names;
+    for (const std::unique_ptr<OpenDocument>& open : impl_->documents) {
+        if (open->dirty) {
+            names.push_back(open->located.relative);
+        }
+    }
+    return names;
 }
 
 std::string Context::relative_of(const std::filesystem::path& path) const {

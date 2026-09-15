@@ -57,6 +57,19 @@ Entities and prefab instances are both nodes of one tree. `NodeRef` pairs a
 References that leave the copied hierarchy keep pointing at the original, which
 is correct inside one scene and reported when a prefab is extracted.
 
+## Prefab overrides
+
+A `PrefabInstanceRecord` carries the prefab it stands for and the property
+overrides applied to it. An override names the entity and component inside the
+prefab and the property on it; a component of `Guid{}` means the node's own
+`name`, `transform` or `active`.
+
+| Function | Notes |
+| --- | --- |
+| `find_override(instance, entity, component, property)` | The override for that property, or null. |
+| `effective_entity(source, instance)` | One prefab entity with the instance's overrides applied. A null instance returns the source unchanged. |
+| `effective_document(source, instance)` | The whole prefab with the instance's overrides applied, which is what realization draws and what unpacking and applying a prefab both start from. |
+
 ## Components
 
 | Function | Notes |

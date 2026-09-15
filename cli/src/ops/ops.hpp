@@ -1,23 +1,58 @@
 #pragma once
 
 #include "command/table.hpp"
+#include "command/workspace.hpp"
 
 namespace voxel::cli {
 
 [[nodiscard]] OpResult project_info(Context& context, const Invocation& call);
+[[nodiscard]] OpResult project_init(Context& context, const Invocation& call);
 
+[[nodiscard]] OpResult scene_new(Context& context, const Invocation& call);
 [[nodiscard]] OpResult scene_tree(Context& context, const Invocation& call);
 [[nodiscard]] OpResult scene_show(Context& context, const Invocation& call);
 [[nodiscard]] OpResult scene_validate(Context& context, const Invocation& call);
 [[nodiscard]] OpResult scene_settings(Context& context, const Invocation& call);
 
+[[nodiscard]] OpResult prefab_new(Context& context, const Invocation& call);
+[[nodiscard]] OpResult prefab_apply(Context& context, const Invocation& call);
+[[nodiscard]] OpResult prefab_unpack(Context& context, const Invocation& call);
+
+[[nodiscard]] OpResult entity_create(Context& context, const Invocation& call);
+[[nodiscard]] OpResult entity_delete(Context& context, const Invocation& call);
+[[nodiscard]] OpResult entity_rename(Context& context, const Invocation& call);
+[[nodiscard]] OpResult entity_reparent(Context& context,
+                                       const Invocation& call);
+[[nodiscard]] OpResult entity_reorder(Context& context, const Invocation& call);
+[[nodiscard]] OpResult entity_show(Context& context, const Invocation& call);
+[[nodiscard]] OpResult entity_transform(Context& context,
+                                        const Invocation& call);
+
 [[nodiscard]] OpResult component_types(Context& context,
                                        const Invocation& call);
 [[nodiscard]] OpResult component_list(Context& context, const Invocation& call);
+[[nodiscard]] OpResult component_add(Context& context, const Invocation& call);
+[[nodiscard]] OpResult component_remove(Context& context,
+                                        const Invocation& call);
+[[nodiscard]] OpResult component_set(Context& context, const Invocation& call);
+[[nodiscard]] OpResult component_reset(Context& context,
+                                       const Invocation& call);
+
+[[nodiscard]] OpResult instance_override(Context& context,
+                                         const Invocation& call);
+[[nodiscard]] OpResult instance_revert(Context& context,
+                                       const Invocation& call);
 
 [[nodiscard]] OpResult asset_list(Context& context, const Invocation& call);
 [[nodiscard]] OpResult asset_find(Context& context, const Invocation& call);
 [[nodiscard]] OpResult asset_show(Context& context, const Invocation& call);
+[[nodiscard]] OpResult asset_reimport(Context& context, const Invocation& call);
+[[nodiscard]] OpResult asset_move(Context& context, const Invocation& call);
+[[nodiscard]] OpResult asset_remove(Context& context, const Invocation& call);
+[[nodiscard]] OpResult asset_folder(Context& context, const Invocation& call);
+
+[[nodiscard]] OpResult apply_batch(Context& context, const Invocation& call);
+[[nodiscard]] OpResult behavior_new(Context& context, const Invocation& call);
 
 [[nodiscard]] OpResult validate_project(Context& context,
                                         const Invocation& call);

@@ -1,5 +1,6 @@
 #include "command/dispatch.hpp"
 
+#include "ops/lock.hpp"
 #include "ops/ops.hpp"
 
 #include <algorithm>
@@ -153,6 +154,68 @@ void apply_global_options(Options& options, const Invocation& call,
 
 } // namespace
 
+Resolved resolve_command(std::span<const std::string> tokens) {
+    Resolved resolved;
+    if (tokens.empty()) {
+        resolved.failure = Failure{ExitCode::Usage,
+                                   "no_command",
+                                   "Name a command; voxel help lists them",
+                                   {},
+                                   {}};
+        return resolved;
+    }
+    const std::string& noun = tokens.front();
+    std::size_t first_argument = 1;
+    resolved.command = find_command(noun, {});
+    if (resolved.command == nullptr) {
+        if (tokens.size() > 1 && !tokens[1].starts_with("-")) {
+            resolved.command = find_command(noun, tokens[1]);
+            first_argument = 2;
+        }
+        if (resolved.command == nullptr) {
+            const std::string verbs = known_verbs(noun);
+            std::string message;
+            if (verbs.empty()) {
+                message = "There is no command ";
+                message += noun;
+                message += "; voxel help lists them";
+            } else {
+                message = noun;
+                message += " takes one of ";
+                message += verbs;
+            }
+            resolved.failure = Failure{
+                ExitCode::Usage, "unknown_command", std::move(message), {}, {}};
+            return resolved;
+        }
+    }
+    const std::span<const std::string> rest{
+        tokens.begin() + static_cast<std::ptrdiff_t>(first_argument),
+        tokens.end()};
+    resolved.failure = read_options(*resolved.command, rest, resolved.call);
+    return resolved;
+}
+
+OpResult run_line(Context& context, std::span<const std::string> tokens) {
+    const Resolved resolved = resolve_command(tokens);
+    if (resolved.failure.has_value()) {
+        return failed(resolved.failure->code, resolved.failure->error,
+                      resolved.failure->message, resolved.failure->address,
+                      resolved.failure->property);
+    }
+    if (resolved.command->noun == "apply") {
+        return failed(ExitCode::Usage, "nested_apply",
+                      "A batch cannot contain apply");
+    }
+    if (const std::optional<Failure> problem =
+            check_arity(*resolved.command, resolved.call);
+        problem.has_value()) {
+        return failed(problem->code, problem->error, problem->message,
+                      problem->address, problem->property);
+    }
+    return resolved.command->run(context, resolved.call);
+}
+
 Execution execute(std::span<const std::string> arguments,
                   const std::filesystem::path& working_directory,
                   bool interactive, const Context::Listener& listener) {
@@ -169,74 +232,39 @@ Execution execute(std::span<const std::string> arguments,
     if (tokens.front() == "--version" || tokens.front() == "-v") {
         tokens.front() = "version";
     }
+
+    Execution execution;
+    execution.options = options;
     if (tokens.front().starts_with("-")) {
-        Execution execution;
-        execution.options = options;
         execution.result = failed(ExitCode::Usage, "no_command",
                                   "Name a command; voxel help lists them");
         return execution;
     }
 
-    const std::string noun = tokens.front();
-    std::size_t first_argument = 1;
-    const CommandSpec* command = find_command(noun, {});
-    if (command == nullptr) {
-        if (tokens.size() > 1 && !tokens[1].starts_with("-")) {
-            command = find_command(noun, tokens[1]);
-            first_argument = 2;
-        }
-        if (command == nullptr) {
-            Execution execution;
-            execution.options = options;
-            const std::string verbs = known_verbs(noun);
-            std::string message;
-            if (verbs.empty()) {
-                message = "There is no command ";
-                message += noun;
-                message += "; voxel help lists them";
-            } else {
-                message = noun;
-                message += " takes one of ";
-                message += verbs;
-            }
-            execution.result =
-                failed(ExitCode::Usage, "unknown_command", std::move(message));
-            return execution;
-        }
-    }
-
-    Invocation call;
-    const std::span<const std::string> rest{
-        tokens.begin() + static_cast<std::ptrdiff_t>(first_argument),
-        tokens.end()};
-    if (const std::optional<Failure> problem =
-            read_options(*command, rest, call);
-        problem.has_value()) {
-        Execution execution;
-        apply_global_options(options, call, interactive);
-        execution.options = options;
+    const Resolved resolved = resolve_command(tokens);
+    apply_global_options(options, resolved.call, interactive);
+    execution.options = options;
+    if (resolved.failure.has_value()) {
         execution.result =
-            failed(problem->code, problem->error, problem->message,
-                   problem->address, problem->property);
+            failed(resolved.failure->code, resolved.failure->error,
+                   resolved.failure->message, resolved.failure->address,
+                   resolved.failure->property);
         return execution;
     }
 
-    apply_global_options(options, call, interactive);
-
-    Execution execution;
-    execution.options = options;
-    if (call.flag("help")) {
+    if (resolved.call.flag("help")) {
         Invocation help_call;
-        help_call.arguments.push_back(command->noun);
-        if (!command->verb.empty()) {
-            help_call.arguments.push_back(command->verb);
+        help_call.arguments.push_back(resolved.command->noun);
+        if (!resolved.command->verb.empty()) {
+            help_call.arguments.push_back(resolved.command->verb);
         }
         Context help_context{working_directory, options};
         execution.result = show_help(help_context, help_call);
         return execution;
     }
 
-    if (const std::optional<Failure> problem = check_arity(*command, call);
+    if (const std::optional<Failure> problem =
+            check_arity(*resolved.command, resolved.call);
         problem.has_value()) {
         execution.result =
             failed(problem->code, problem->error, problem->message,
@@ -248,9 +276,9 @@ Execution execute(std::span<const std::string> arguments,
     if (listener) {
         context.set_listener(listener);
     }
-    if (command->needs_project) {
+    if (resolved.command->needs_project) {
         if (const std::optional<Failure> problem =
-                context.open(command->schema);
+                context.open(resolved.command->schema);
             problem.has_value()) {
             execution.result =
                 failed(problem->code, problem->error, problem->message,
@@ -258,7 +286,18 @@ Execution execute(std::span<const std::string> arguments,
             return execution;
         }
     }
-    execution.result = command->run(context, call);
+    ProjectLock lock;
+    if (resolved.command->mutating && resolved.command->needs_project &&
+        !options.dry_run && !options.attach) {
+        if (const std::optional<Failure> problem = lock.acquire(context.root());
+            problem.has_value()) {
+            execution.result =
+                failed(problem->code, problem->error, problem->message,
+                       problem->address, problem->property);
+            return execution;
+        }
+    }
+    execution.result = resolved.command->run(context, resolved.call);
     return execution;
 }
 

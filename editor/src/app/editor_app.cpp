@@ -38,16 +38,7 @@ constexpr float status_bar_padding = 4.0F;
 }
 
 void remove_selection(Document& document, std::string name) {
-    const std::vector<Guid> roots =
-        selection_roots(document.content(), document.selection().nodes());
-    if (roots.empty()) {
-        return;
-    }
-    DocumentState next = document.state();
-    next.content = removed_nodes(next.content, roots);
-    document.apply(std::make_unique<ReplaceStateCommand>(std::move(next),
-                                                         std::move(name)));
-    document.selection().clear();
+    remove_nodes(document, document.selection().nodes(), std::move(name));
 }
 
 void select_nodes(Document& document, std::span<const Guid> nodes) {
@@ -432,7 +423,8 @@ void EditorApp::add_entity(EditorContext& context, std::string_view type,
     const Guid parent = as_child ? document->selection().primary() : Guid{};
     std::string error;
     const Guid added =
-        create_entity(*document, context.components, parent, type, error);
+        create_entity(*document, context.components,
+                      EntityRequest{parent, std::string{type}, {}}, error);
     if (!added.valid()) {
         console_.error(error.empty() ? "Could not create the entity" : error);
         return;
@@ -445,30 +437,14 @@ void EditorApp::save_selection_as_prefab(const std::filesystem::path& path) {
     if (document == nullptr || document->selection().empty()) {
         return;
     }
-    const std::vector<Guid> roots =
-        selection_roots(document->content(), document->selection().nodes());
-    PrefabAsset asset;
-    asset.content = extracted_nodes(document->content(), roots);
-    for (const EntityRecord& entity : asset.content.entities) {
-        for (const ComponentRecord& component : entity.components) {
-            for (const PropertyEntry& entry : component.properties) {
-                if (entry.value.type != PropertyType::EntityRef &&
-                    entry.value.type != PropertyType::ComponentRef) {
-                    continue;
-                }
-                if (entry.value.entity.entity.valid() &&
-                    !has_node(asset.content, entry.value.entity.entity)) {
-                    console_.error(
-                        "Clear the reference " + entry.key + " on " +
-                        entity.name +
-                        " before extracting a prefab: it leaves the selection");
-                    return;
-                }
-            }
-        }
+    const PrefabExtract extract =
+        extracted_prefab(document->content(), document->selection().nodes());
+    if (!extract.ok()) {
+        console_.error(extract.error);
+        return;
     }
     try {
-        const Guid id = save_prefab(asset, path, backup_directory());
+        const Guid id = save_prefab(extract.asset, path, backup_directory());
         project_tree_.rescan();
         assets_->clear();
         assets_->rescan();

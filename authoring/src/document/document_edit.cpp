@@ -367,20 +367,22 @@ std::vector<CreateEntry> create_entries(const ComponentRegistry& registry) {
 }
 
 Guid create_entity(Document& document, const ComponentRegistry& registry,
-                   Guid parent, std::string_view type, std::string& error) {
+                   const EntityRequest& request, std::string& error) {
     DocumentState next = document.state();
+    Guid parent = request.parent;
     if (!has_node(next.content, parent)) {
         parent = Guid{};
     }
     const ComponentTypeDescriptor* descriptor =
-        type.empty() ? nullptr : registry.find(type);
-    if (!type.empty() && descriptor == nullptr) {
-        error = "no component type named " + std::string{type};
+        request.type.empty() ? nullptr : registry.find(request.type);
+    if (!request.type.empty() && descriptor == nullptr) {
+        error = "no component type named " + request.type;
         return Guid{};
     }
     const std::string wanted =
         descriptor == nullptr ? std::string{"Entity"} : descriptor->label;
-    EntityRecord entity = make_entity(unique_node_name(next.content, wanted));
+    EntityRecord entity = make_entity(unique_node_name(
+        next.content, request.name.empty() ? wanted : request.name));
     entity.parent = parent;
     entity.order = next_sibling_order(next.content, parent);
     if (descriptor != nullptr) {
@@ -398,6 +400,179 @@ Guid create_entity(Document& document, const ComponentRegistry& registry,
         std::move(next), "Create " + wanted, added));
     document.selection().set(added);
     return added;
+}
+
+void rename_node(Document& document, Guid node, const std::string& wanted) {
+    if (!has_node(document.content(), node) || wanted.empty()) {
+        return;
+    }
+    if (node_name(document.content(), node) == wanted) {
+        return;
+    }
+    if (const EntityRecord* record = find_entity(document.content(), node)) {
+        EntityRecord after = *record;
+        after.name = wanted;
+        document.apply(std::make_unique<SetEntityCommand>(
+            *record, std::move(after), "Rename", DocumentChange::Node));
+        return;
+    }
+    const PrefabInstanceRecord* record =
+        find_instance(document.content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    PrefabInstanceRecord after = *record;
+    after.name = wanted;
+    document.apply(std::make_unique<SetInstanceCommand>(
+        *record, std::move(after), "Rename", DocumentChange::Node));
+}
+
+void remove_nodes(Document& document, std::span<const Guid> nodes,
+                  std::string name) {
+    const std::vector<Guid> roots = selection_roots(document.content(), nodes);
+    if (roots.empty()) {
+        return;
+    }
+    DocumentState next = document.state();
+    next.content = removed_nodes(next.content, roots);
+    document.apply(std::make_unique<ReplaceStateCommand>(std::move(next),
+                                                         std::move(name)));
+    document.selection().clear();
+}
+
+void set_instance_override(Document& document, Guid node,
+                           const ComponentTarget& target,
+                           const std::string& property,
+                           const PropertyValue& value) {
+    const PrefabInstanceRecord* record =
+        find_instance(document.content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    PrefabInstanceRecord after = *record;
+    for (PropertyOverride& existing : after.overrides) {
+        if (existing.entity == target.entity &&
+            existing.component == target.component &&
+            existing.property == property) {
+            existing.value = value;
+            document.apply(std::make_unique<SetInstanceCommand>(
+                *record, std::move(after), "Override",
+                DocumentChange::Structure));
+            return;
+        }
+    }
+    after.overrides.push_back(
+        PropertyOverride{target.entity, target.component, property, value});
+    document.apply(std::make_unique<SetInstanceCommand>(
+        *record, std::move(after), "Override", DocumentChange::Structure));
+}
+
+void clear_instance_override(Document& document, Guid node,
+                             const ComponentTarget& target,
+                             const std::string& property) {
+    const PrefabInstanceRecord* record =
+        find_instance(document.content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    PrefabInstanceRecord after = *record;
+    std::erase_if(after.overrides, [&](const PropertyOverride& existing) {
+        return existing.entity == target.entity &&
+               existing.component == target.component &&
+               existing.property == property;
+    });
+    if (after.overrides.size() == record->overrides.size()) {
+        return;
+    }
+    document.apply(std::make_unique<SetInstanceCommand>(
+        *record, std::move(after), "Revert Override",
+        DocumentChange::Structure));
+}
+
+void clear_instance_overrides(Document& document, Guid node) {
+    const PrefabInstanceRecord* record =
+        find_instance(document.content(), node);
+    if (record == nullptr || record->overrides.empty()) {
+        return;
+    }
+    PrefabInstanceRecord after = *record;
+    after.overrides.clear();
+    document.apply(std::make_unique<SetInstanceCommand>(
+        *record, std::move(after), "Apply Prefab", DocumentChange::Structure));
+}
+
+bool merge_overrides(const PrefabInstanceRecord& instance,
+                     EntityDocument& source) {
+    EntityDocument updated = effective_document(source, instance);
+    if (updated == source) {
+        return false;
+    }
+    source = std::move(updated);
+    return true;
+}
+
+std::vector<Guid> unpack_instance(Document& document, Guid node,
+                                  const EntityDocument& source,
+                                  std::string& error) {
+    const PrefabInstanceRecord* found = find_instance(document.content(), node);
+    if (found == nullptr) {
+        error = "that node is not a prefab instance";
+        return {};
+    }
+    const PrefabInstanceRecord record = *found;
+    DocumentState next = document.state();
+    const EntityDocument content = effective_document(source, record);
+    const std::vector<Guid> added =
+        inserted_document(next.content, content, record.parent);
+    for (const Guid root : added) {
+        EntityRecord* entity = find_entity(next.content, root);
+        if (entity == nullptr) {
+            continue;
+        }
+        entity->transform = record.transform * entity->transform;
+        entity->order = record.order;
+        entity->active = entity->active && record.active;
+    }
+    if (added.size() == 1) {
+        set_node_name(next.content, added.front(), record.name);
+    }
+    const std::array<Guid, 1> removed{node};
+    next.content = removed_nodes(next.content, removed);
+    document.apply(std::make_unique<ReplaceStateCommand>(std::move(next),
+                                                         "Unpack Prefab"));
+    document.selection().clear();
+    return added;
+}
+
+PrefabExtract extracted_prefab(const EntityDocument& document,
+                               std::span<const Guid> nodes) {
+    PrefabExtract result;
+    const std::vector<Guid> roots = selection_roots(document, nodes);
+    if (roots.empty()) {
+        result.error = "Name the nodes to extract";
+        return result;
+    }
+    result.asset.content = extracted_nodes(document, roots);
+    for (const EntityRecord& entity : result.asset.content.entities) {
+        for (const ComponentRecord& component : entity.components) {
+            for (const PropertyEntry& entry : component.properties) {
+                if (entry.value.type != PropertyType::EntityRef &&
+                    entry.value.type != PropertyType::ComponentRef) {
+                    continue;
+                }
+                if (entry.value.entity.entity.valid() &&
+                    !has_node(result.asset.content,
+                              entry.value.entity.entity)) {
+                    result.error = "Clear the reference " + entry.key + " on " +
+                                   entity.name +
+                                   " before extracting a prefab: it leaves "
+                                   "the selection";
+                    return result;
+                }
+            }
+        }
+    }
+    return result;
 }
 
 Guid create_empty_parent(Document& document, std::span<const Guid> nodes) {

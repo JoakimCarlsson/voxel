@@ -13,6 +13,15 @@ void test_scene_reads();
 void test_registry_reads();
 void test_asset_reads();
 void test_project_validate();
+void test_entity_structure();
+void test_entity_transform();
+void test_component_edits();
+void test_dry_run();
+void test_scene_and_asset_edits();
+void test_project_lock();
+void test_batch_apply();
+void test_prefab_round_trip();
+void test_instance_revert();
 } // namespace voxel::cli::test
 
 int main() {
@@ -26,6 +35,15 @@ int main() {
     voxel::cli::test::test_registry_reads();
     voxel::cli::test::test_asset_reads();
     voxel::cli::test::test_project_validate();
+    voxel::cli::test::test_entity_structure();
+    voxel::cli::test::test_entity_transform();
+    voxel::cli::test::test_component_edits();
+    voxel::cli::test::test_dry_run();
+    voxel::cli::test::test_scene_and_asset_edits();
+    voxel::cli::test::test_project_lock();
+    voxel::cli::test::test_batch_apply();
+    voxel::cli::test::test_prefab_round_trip();
+    voxel::cli::test::test_instance_revert();
     const int failed = voxel::cli::test::failures();
     if (failed == 0) {
         std::puts("All CLI tests passed");

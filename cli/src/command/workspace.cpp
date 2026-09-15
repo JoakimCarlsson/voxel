@@ -1,4 +1,4 @@
-#include "ops/document.hpp"
+#include "command/workspace.hpp"
 
 #include "document/document_edit.hpp"
 
@@ -9,30 +9,26 @@
 
 namespace voxel::cli {
 
-std::optional<OpenDocument>
-open_document(Context& context, std::string_view spec, Failure& failure) {
+std::unique_ptr<OpenDocument>
+load_document(Context& context, std::string_view spec, Failure& failure) {
     const std::optional<Located> located =
         resolve_document(context, spec, failure);
     if (!located.has_value()) {
-        return std::nullopt;
+        return nullptr;
     }
     std::error_code problem;
     const std::filesystem::file_time_type stamp =
         std::filesystem::last_write_time(located->path, problem);
     try {
-        if (located->kind == authoring::DocumentKind::Scene) {
-            OpenDocument open{*located,
-                              authoring::Document::scene(
-                                  located->path, load_scene(located->path)),
-                              stamp};
-            open.document.set_saved_at(stamp);
-            return open;
-        }
-        OpenDocument open{*located,
-                          authoring::Document::prefab(
-                              located->path, load_prefab(located->path)),
-                          stamp};
-        open.document.set_saved_at(stamp);
+        auto open = std::make_unique<OpenDocument>();
+        open->located = *located;
+        open->document = located->kind == authoring::DocumentKind::Scene
+                             ? authoring::Document::scene(
+                                   located->path, load_scene(located->path))
+                             : authoring::Document::prefab(
+                                   located->path, load_prefab(located->path));
+        open->opened_at = stamp;
+        open->document.set_saved_at(stamp);
         return open;
     } catch (const std::exception& reason) {
         failure = Failure{ExitCode::Document,
@@ -40,7 +36,7 @@ open_document(Context& context, std::string_view spec, Failure& failure) {
                           reason.what(),
                           located->relative,
                           {}};
-        return std::nullopt;
+        return nullptr;
     }
 }
 
@@ -75,6 +71,7 @@ std::optional<Failure> write_document(Context& context, OpenDocument& open) {
     open.opened_at =
         std::filesystem::last_write_time(open.located.path, problem);
     open.document.set_saved_at(open.opened_at);
+    open.dirty = false;
     return std::nullopt;
 }
 
@@ -105,6 +102,32 @@ Guid node_or_default(const OpenDocument& open, const Address& address) {
         return address.entity;
     }
     return {};
+}
+
+OpenDocument* open_document(Context& context, std::string_view spec,
+                            Failure& failure) {
+    return context.document(spec, failure);
+}
+
+OpResult dry_run(Value result, std::string command) {
+    result.set("command", std::move(command));
+    result.set("dry_run", true);
+    return fields(std::move(result));
+}
+
+OpResult saved(Context& context, OpenDocument& open, Value result,
+               std::string command) {
+    result.set("command", std::move(command));
+    open.dirty = true;
+    if (!context.deferred_saves()) {
+        if (const std::optional<Failure> problem =
+                write_document(context, open);
+            problem.has_value()) {
+            return failed(problem->code, problem->error, problem->message,
+                          problem->address, problem->property);
+        }
+    }
+    return fields(std::move(result));
 }
 
 } // namespace voxel::cli

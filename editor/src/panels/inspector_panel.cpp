@@ -418,53 +418,17 @@ void draw_components(EditorContext& context, Guid node) {
 void set_override(EditorContext& context, Guid node,
                   const ComponentTarget& target, const std::string& property,
                   const PropertyValue& value) {
-    Document* document = context.document();
-    const PrefabInstanceRecord* record =
-        document == nullptr ? nullptr
-                            : find_instance(document->content(), node);
-    if (record == nullptr) {
-        return;
+    if (Document* document = context.document(); document != nullptr) {
+        set_instance_override(*document, node, target, property, value);
     }
-    PrefabInstanceRecord after = *record;
-    for (PropertyOverride& existing : after.overrides) {
-        if (existing.entity == target.entity &&
-            existing.component == target.component &&
-            existing.property == property) {
-            existing.value = value;
-            document->apply(std::make_unique<SetInstanceCommand>(
-                *record, std::move(after), "Override",
-                DocumentChange::Structure));
-            return;
-        }
-    }
-    after.overrides.push_back(
-        PropertyOverride{target.entity, target.component, property, value});
-    document->apply(std::make_unique<SetInstanceCommand>(
-        *record, std::move(after), "Override", DocumentChange::Structure));
 }
 
 void clear_override(EditorContext& context, Guid node,
                     const ComponentTarget& target,
                     const std::string& property) {
-    Document* document = context.document();
-    const PrefabInstanceRecord* record =
-        document == nullptr ? nullptr
-                            : find_instance(document->content(), node);
-    if (record == nullptr) {
-        return;
+    if (Document* document = context.document(); document != nullptr) {
+        clear_instance_override(*document, node, target, property);
     }
-    PrefabInstanceRecord after = *record;
-    std::erase_if(after.overrides, [&](const PropertyOverride& existing) {
-        return existing.entity == target.entity &&
-               existing.component == target.component &&
-               existing.property == property;
-    });
-    if (after.overrides.size() == record->overrides.size()) {
-        return;
-    }
-    document->apply(std::make_unique<SetInstanceCommand>(
-        *record, std::move(after), "Revert Override",
-        DocumentChange::Structure));
 }
 
 [[nodiscard]] const PropertyOverride*

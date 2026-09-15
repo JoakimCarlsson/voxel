@@ -72,15 +72,6 @@ namespace {
            result.ptr == clean.data() + clean.size();
 }
 
-[[nodiscard]] bool read_vec3(std::string_view text, Vec3& value) {
-    const std::vector<std::string_view> parts = split(text, ',');
-    if (parts.size() != 3) {
-        return false;
-    }
-    return read_float(parts[0], value.x) && read_float(parts[1], value.y) &&
-           read_float(parts[2], value.z);
-}
-
 [[nodiscard]] bool read_color(std::string_view text, Color& value) {
     const std::string_view clean = trimmed(text);
     if (!clean.empty() && clean.front() == '#' && clean.size() == 7) {
@@ -96,7 +87,7 @@ namespace {
         return true;
     }
     Vec3 parts{};
-    if (!read_vec3(clean, parts)) {
+    if (!read_vector(clean, parts)) {
         return false;
     }
     value = Color{parts.x, parts.y, parts.z};
@@ -135,6 +126,15 @@ namespace {
 }
 
 } // namespace
+
+bool read_vector(std::string_view text, Vec3& value) {
+    const std::vector<std::string_view> parts = split(text, ',');
+    if (parts.size() != 3) {
+        return false;
+    }
+    return read_float(parts[0], value.x) && read_float(parts[1], value.y) &&
+           read_float(parts[2], value.z);
+}
 
 Value from_vec3(Vec3 value) {
     Value out = Value::array();
@@ -418,7 +418,7 @@ std::optional<Failure> read_property(Context& context,
     }
     case PropertyType::Vec3: {
         Vec3 parts{};
-        if (!read_vec3(clean, parts)) {
+        if (!read_vector(clean, parts)) {
             return bad_value(descriptor, target, "x,y,z");
         }
         value = make_vec3(parts);
@@ -434,7 +434,7 @@ std::optional<Failure> read_property(Context& context,
     }
     case PropertyType::Rotation: {
         Vec3 euler{};
-        if (!read_vec3(clean, euler)) {
+        if (!read_vector(clean, euler)) {
             return bad_value(descriptor, target, "pitch,yaw,roll in degrees");
         }
         value = make_rotation(

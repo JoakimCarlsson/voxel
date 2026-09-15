@@ -1,5 +1,5 @@
+#include "command/workspace.hpp"
 #include "ops/describe.hpp"
-#include "ops/document.hpp"
 #include "ops/ops.hpp"
 
 #include <utility>
@@ -32,9 +32,9 @@ OpResult component_list(Context& context, const Invocation& call) {
                       "Could not read the address " +
                           std::string{call.argument(0)});
     }
-    const std::optional<OpenDocument> open =
+    const OpenDocument* open =
         open_document(context, address.document, failure);
-    if (!open.has_value()) {
+    if (open == nullptr) {
         return failed(failure.code, std::move(failure.error),
                       std::move(failure.message), std::move(failure.address),
                       std::move(failure.property));

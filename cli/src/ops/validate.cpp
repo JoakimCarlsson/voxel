@@ -1,6 +1,6 @@
+#include "command/workspace.hpp"
 #include "document/document_edit.hpp"
 #include "ops/describe.hpp"
-#include "ops/document.hpp"
 #include "ops/ops.hpp"
 
 #include <system_error>
@@ -73,9 +73,8 @@ void check_instance(Value& out, Context& context, const std::string& relative,
         return;
     }
     Failure inner;
-    const std::optional<OpenDocument> source =
-        open_document(context, source_path, inner);
-    if (!source.has_value()) {
+    const OpenDocument* source = open_document(context, source_path, inner);
+    if (source == nullptr) {
         add_problem(out, Problem{"error", inner.message,
                                  format_address(relative, instance.id)});
         return;
@@ -91,9 +90,8 @@ void check_instance(Value& out, Context& context, const std::string& relative,
 
 void check_document(Value& out, Context& context, const std::string& relative) {
     Failure failure;
-    const std::optional<OpenDocument> open =
-        open_document(context, relative, failure);
-    if (!open.has_value()) {
+    const OpenDocument* open = open_document(context, relative, failure);
+    if (open == nullptr) {
         add_problem(out, Problem{"error", failure.message, relative});
         return;
     }

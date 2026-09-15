@@ -14,6 +14,7 @@
 #include <voxel/component_type.hpp>
 #include <voxel/entity_document.hpp>
 #include <voxel/math.hpp>
+#include <voxel/scene_asset.hpp>
 
 namespace voxel::authoring {
 
@@ -66,6 +67,33 @@ orphaned_overrides(const PrefabInstanceRecord& instance,
                    const EntityDocument& source,
                    const ComponentRegistry& registry);
 
+void set_instance_override(class Document& document, Guid node,
+                           const ComponentTarget& target,
+                           const std::string& property,
+                           const PropertyValue& value);
+void clear_instance_override(class Document& document, Guid node,
+                             const ComponentTarget& target,
+                             const std::string& property);
+void clear_instance_overrides(class Document& document, Guid node);
+[[nodiscard]] bool merge_overrides(const PrefabInstanceRecord& instance,
+                                   EntityDocument& source);
+[[nodiscard]] std::vector<Guid> unpack_instance(class Document& document,
+                                                Guid node,
+                                                const EntityDocument& source,
+                                                std::string& error);
+
+struct PrefabExtract {
+    PrefabAsset asset;
+    std::string error;
+
+    [[nodiscard]] bool ok() const noexcept {
+        return error.empty();
+    }
+};
+
+[[nodiscard]] PrefabExtract extracted_prefab(const EntityDocument& document,
+                                             std::span<const Guid> nodes);
+
 [[nodiscard]] bool changed_on_disk(const std::filesystem::path& path,
                                    std::filesystem::file_time_type opened_at);
 
@@ -91,9 +119,20 @@ struct CreateEntry {
 [[nodiscard]] std::vector<CreateEntry>
 create_entries(const ComponentRegistry& registry);
 
+struct EntityRequest {
+    Guid parent{};
+    std::string type;
+    std::string name;
+};
+
 [[nodiscard]] Guid create_entity(class Document& document,
-                                 const ComponentRegistry& registry, Guid parent,
-                                 std::string_view type, std::string& error);
+                                 const ComponentRegistry& registry,
+                                 const EntityRequest& request,
+                                 std::string& error);
+void rename_node(class Document& document, Guid node,
+                 const std::string& wanted);
+void remove_nodes(class Document& document, std::span<const Guid> nodes,
+                  std::string name);
 [[nodiscard]] Guid create_empty_parent(class Document& document,
                                        std::span<const Guid> nodes);
 void move_nodes(class Document& document, std::span<const Guid> nodes,

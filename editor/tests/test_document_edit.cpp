@@ -169,8 +169,10 @@ void test_hierarchy_operations() {
 
     // Creating with a type attaches the component and names the node after it.
     std::string error;
-    const Guid light = create_entity(document, types, root,
-                                     component_keys::point_light, error);
+    const Guid light = create_entity(
+        document, types,
+        EntityRequest{root, std::string{component_keys::point_light}, {}},
+        error);
     VOXEL_CHECK(light.valid());
     VOXEL_CHECK(error.empty());
     VOXEL_CHECK(node_parent(document.content(), light) == root);
@@ -179,14 +181,15 @@ void test_hierarchy_operations() {
                     ->find_component(component_keys::point_light) != nullptr);
 
     // A type that pulls in a prerequisite creates both components at once.
-    const Guid body = create_entity(document, types, Guid{},
-                                    component_keys::voxel_body, error);
+    const Guid body = create_entity(
+        document, types,
+        EntityRequest{{}, std::string{component_keys::voxel_body}, {}}, error);
     VOXEL_CHECK(body.valid());
     VOXEL_CHECK(find_entity(document.content(), body)->components.size() == 2);
 
     // An unknown type is refused rather than creating a nameless entity.
     const Guid missing =
-        create_entity(document, types, Guid{}, "no.such", error);
+        create_entity(document, types, EntityRequest{{}, "no.such", {}}, error);
     VOXEL_CHECK(!missing.valid());
     VOXEL_CHECK(!error.empty());
 
@@ -239,7 +242,7 @@ void test_component_operations() {
     };
 
     std::string error;
-    VOXEL_CHECK(create_entity(document, types, Guid{}, {}, error).valid());
+    VOXEL_CHECK(create_entity(document, types, EntityRequest{}, error).valid());
     document.selection().set(node);
 
     const ComponentEdit with_camera =

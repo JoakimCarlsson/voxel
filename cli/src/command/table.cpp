@@ -2,7 +2,6 @@
 
 #include "ops/ops.hpp"
 
-#include <algorithm>
 #include <utility>
 
 namespace voxel::cli {
@@ -28,13 +27,20 @@ namespace {
 }
 
 [[nodiscard]] OptionSpec value_option(std::string name, ArgumentType type,
-                                      std::string description,
-                                      std::string fallback = {}) {
+                                      std::string description) {
     OptionSpec option;
     option.name = std::move(name);
     option.type = type;
     option.description = std::move(description);
-    option.default_value = std::move(fallback);
+    return option;
+}
+
+[[nodiscard]] OptionSpec choice_option(std::string name,
+                                       std::string description,
+                                       std::vector<std::string> accepted) {
+    OptionSpec option = value_option(std::move(name), ArgumentType::Enum,
+                                     std::move(description));
+    option.options = std::move(accepted);
     return option;
 }
 
@@ -51,164 +57,369 @@ namespace {
 [[nodiscard]] std::vector<CommandSpec> build_table() {
     std::vector<CommandSpec> table;
 
-    table.push_back(
-        CommandSpec{"help",
-                    {},
-                    "The command table, its arguments and their types",
-                    false,
-                    false,
-                    false,
-                    {many("command", ArgumentType::String,
-                          "A command name, such as \"scene tree\"")},
-                    {},
-                    show_help});
-
-    table.push_back(CommandSpec{"version",
-                                {},
-                                "The version of this build",
-                                false,
-                                false,
-                                false,
-                                {},
-                                {},
-                                show_version});
-
-    table.push_back(CommandSpec{"env",
-                                {},
-                                "The environment this command reads",
-                                false,
-                                false,
-                                false,
-                                {},
-                                {},
-                                show_environment});
-
-    table.push_back(CommandSpec{"doctor",
-                                {},
-                                "Check the project, the schema and the tools",
-                                false,
-                                false,
-                                false,
-                                {},
-                                {},
-                                run_doctor});
-
-    table.push_back(CommandSpec{"project",
-                                "info",
-                                "Report settings, asset root, startup scene "
-                                "and game executable",
-                                false,
-                                true,
-                                false,
-                                {},
-                                {},
-                                project_info});
-
     table.push_back(CommandSpec{
-        "scene",
-        "tree",
-        "Print a document's hierarchy",
-        false,
-        true,
-        false,
-        {required("document", ArgumentType::Address,
-                  "A scene or prefab, optionally with a root entity")},
-        {},
-        scene_tree});
+        .noun = "help",
+        .summary = "The command table, its arguments and their types",
+        .needs_project = false,
+        .arguments = {many("command", ArgumentType::String,
+                           "A command name, such as \"scene tree\"")},
+        .run = show_help});
 
-    table.push_back(CommandSpec{
-        "scene",
-        "show",
-        "Print one node, or the document when no node is named",
-        false,
-        true,
-        false,
-        {required("address", ArgumentType::Address, "A document or a node")},
-        {},
-        scene_show});
+    table.push_back(CommandSpec{.noun = "version",
+                                .summary = "The version of this build",
+                                .needs_project = false,
+                                .run = show_version});
 
-    table.push_back(CommandSpec{
-        "scene",
-        "validate",
-        "Report one document's diagnostics",
-        false,
-        true,
-        false,
-        {required("document", ArgumentType::Address, "A scene or prefab")},
-        {},
-        scene_validate});
+    table.push_back(CommandSpec{.noun = "env",
+                                .summary = "The environment this command reads",
+                                .needs_project = false,
+                                .run = show_environment});
 
     table.push_back(
-        CommandSpec{"component",
-                    "types",
-                    "The component registry, including the project's own types",
-                    false,
-                    true,
-                    false,
-                    {},
-                    {value_option("category", ArgumentType::String,
-                                  "Only types in this category"),
-                     value_option("source", ArgumentType::Enum,
-                                  "Only engine or game types")},
-                    component_types});
-
-    table.back().options[1].options = {"engine", "game"};
+        CommandSpec{.noun = "doctor",
+                    .summary = "Check the project, the schema and the tools",
+                    .needs_project = false,
+                    .run = run_doctor});
 
     table.push_back(CommandSpec{
-        "component",
-        "list",
-        "The components on one entity",
-        false,
-        true,
-        false,
-        {required("entity", ArgumentType::Address, "An entity address")},
-        {},
-        component_list});
-
-    table.push_back(CommandSpec{"asset",
-                                "list",
-                                "Every asset in the project",
-                                false,
-                                true,
-                                false,
-                                {},
-                                {value_option("kind", ArgumentType::String,
-                                              "Only assets of this kind")},
-                                asset_list});
+        .noun = "project",
+        .verb = "init",
+        .summary = "Create a project with its CMake project and startup scene",
+        .mutating = true,
+        .needs_project = false,
+        .arguments = {optional_argument("directory", ArgumentType::Path,
+                                        "Where to create it")},
+        .run = project_init});
 
     table.push_back(CommandSpec{
-        "asset",
-        "find",
-        "Assets whose path contains a needle",
-        false,
-        true,
-        false,
-        {required("needle", ArgumentType::String, "Part of a path")},
-        {value_option("kind", ArgumentType::String,
-                      "Only assets of this kind")},
-        asset_find});
+        .noun = "project",
+        .verb = "info",
+        .summary =
+            "Report settings, asset root, startup scene and game executable",
+        .run = project_info});
+
+    table.push_back(
+        CommandSpec{.noun = "scene",
+                    .verb = "new",
+                    .summary = "Create an empty scene",
+                    .mutating = true,
+                    .arguments = {required("path", ArgumentType::Path,
+                                           "Where to create it")},
+                    .run = scene_new});
+
+    table.push_back(
+        CommandSpec{.noun = "scene",
+                    .verb = "tree",
+                    .summary = "Print a document's hierarchy",
+                    .arguments = {required(
+                        "document", ArgumentType::Address,
+                        "A scene or prefab, optionally with a root entity")},
+                    .run = scene_tree});
 
     table.push_back(CommandSpec{
-        "asset",
-        "show",
-        "One asset and its .meta identity",
-        false,
-        true,
-        false,
-        {required("asset", ArgumentType::String, "A path or an asset Guid")},
-        {},
-        asset_show});
+        .noun = "scene",
+        .verb = "show",
+        .summary = "Print one node, or the document when no node is named",
+        .arguments = {required("address", ArgumentType::Address,
+                               "A document or a node")},
+        .run = scene_show});
+
+    table.push_back(
+        CommandSpec{.noun = "scene",
+                    .verb = "validate",
+                    .summary = "Report one document's diagnostics",
+                    .arguments = {required("document", ArgumentType::Address,
+                                           "A scene or prefab")},
+                    .run = scene_validate});
 
     table.push_back(CommandSpec{
-        "validate",
-        {},
-        "The whole project: identities, sidecars, references and overrides",
-        false,
-        true,
-        false,
-        {},
-        {},
-        validate_project});
+        .noun = "scene",
+        .verb = "settings",
+        .summary = "Read and write environment, destruction and camera",
+        .mutating = true,
+        .arguments = {required("document", ArgumentType::Address, "A scene"),
+                      many("assignment", ArgumentType::Assignment,
+                           "<key>=<value>")},
+        .run = scene_settings});
+
+    table.push_back(CommandSpec{
+        .noun = "prefab",
+        .verb = "new",
+        .summary = "Create a prefab, optionally from an existing subtree",
+        .mutating = true,
+        .arguments = {required("path", ArgumentType::Path,
+                               "Where to create it")},
+        .options = {value_option("from", ArgumentType::Address,
+                                 "The node to extract")},
+        .run = prefab_new});
+
+    table.push_back(CommandSpec{
+        .noun = "prefab",
+        .verb = "apply",
+        .summary = "Write an instance's overrides back into its prefab",
+        .mutating = true,
+        .arguments = {required("instance", ArgumentType::Address,
+                               "A prefab instance")},
+        .run = prefab_apply});
+
+    table.push_back(CommandSpec{
+        .noun = "prefab",
+        .verb = "unpack",
+        .summary = "Replace an instance with the entities it stands for",
+        .mutating = true,
+        .arguments = {required("instance", ArgumentType::Address,
+                               "A prefab instance")},
+        .run = prefab_unpack});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "create",
+        .summary = "Create an entity, optionally with one component",
+        .mutating = true,
+        .arguments = {optional_argument("document", ArgumentType::Address,
+                                        "The document to create it in")},
+        .options = {value_option("parent", ArgumentType::Address,
+                                 "The parent node"),
+                    value_option("type", ArgumentType::String,
+                                 "A component type to add"),
+                    value_option("asset", ArgumentType::Path,
+                                 "A model or prefab to place instead"),
+                    value_option("name", ArgumentType::String,
+                                 "The entity's name")},
+        .run = entity_create});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "delete",
+        .summary = "Delete a node and its subtree",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node")},
+        .run = entity_delete});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "rename",
+        .summary = "Rename a node",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node"),
+                      required("name", ArgumentType::String, "The new name")},
+        .run = entity_rename});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "reparent",
+        .summary =
+            "Move a node under another parent, keeping its place in the world",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node")},
+        .options = {value_option("parent", ArgumentType::Address,
+                                 "The new parent, empty for the root"),
+                    value_option("index", ArgumentType::Integer,
+                                 "Where among its siblings")},
+        .run = entity_reparent});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "reorder",
+        .summary = "Move a node among its siblings",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node"),
+                      required("index", ArgumentType::Integer,
+                               "The sibling index")},
+        .run = entity_reorder});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "show",
+        .summary = "Print one node",
+        .arguments = {required("address", ArgumentType::Address, "A node")},
+        .run = entity_show});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "transform",
+        .summary = "Read and write a node's local transform",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node")},
+        .options = {value_option("position", ArgumentType::String, "x,y,z"),
+                    value_option("rotation", ArgumentType::String,
+                                 "pitch,yaw,roll in degrees"),
+                    value_option("scale", ArgumentType::String, "x,y,z")},
+        .run = entity_transform});
+
+    table.push_back(CommandSpec{
+        .noun = "component",
+        .verb = "types",
+        .summary = "The component registry, including the project's own types",
+        .options = {value_option("category", ArgumentType::String,
+                                 "Only types in this category"),
+                    choice_option("source", "Only engine or game types",
+                                  {"engine", "game"})},
+        .run = component_types});
+
+    table.push_back(
+        CommandSpec{.noun = "component",
+                    .verb = "list",
+                    .summary = "The components on one entity",
+                    .arguments = {required("entity", ArgumentType::Address,
+                                           "An entity address")},
+                    .run = component_list});
+
+    table.push_back(
+        CommandSpec{.noun = "component",
+                    .verb = "add",
+                    .summary = "Add a component, pulling in its prerequisites",
+                    .mutating = true,
+                    .arguments = {required("entity", ArgumentType::Address,
+                                           "An entity address"),
+                                  required("type", ArgumentType::String,
+                                           "A component type key")},
+                    .run = component_add});
+
+    table.push_back(CommandSpec{
+        .noun = "component",
+        .verb = "remove",
+        .summary = "Remove a component",
+        .mutating = true,
+        .arguments = {required("entity", ArgumentType::Address,
+                               "An entity address"),
+                      required("type", ArgumentType::String,
+                               "A component type key or component Guid")},
+        .options = {flag_option("with-dependents",
+                                "Also remove the components that need it")},
+        .run = component_remove});
+
+    table.push_back(
+        CommandSpec{.noun = "component",
+                    .verb = "set",
+                    .summary = "Write component properties",
+                    .mutating = true,
+                    .arguments = {required("entity", ArgumentType::Address,
+                                           "An entity address"),
+                                  many("assignment", ArgumentType::Assignment,
+                                       "<type>.<property>=<value>")},
+                    .run = component_set});
+
+    table.push_back(CommandSpec{
+        .noun = "component",
+        .verb = "reset",
+        .summary = "Put a component's properties back to their defaults",
+        .mutating = true,
+        .arguments = {required("entity", ArgumentType::Address,
+                               "An entity address"),
+                      required("type", ArgumentType::String,
+                               "A component type key or component Guid")},
+        .run = component_reset});
+
+    table.push_back(CommandSpec{
+        .noun = "instance",
+        .verb = "override",
+        .summary = "Override a property inside a prefab instance",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address,
+                               "<document>#<instance>@<entity>"),
+                      required("assignment", ArgumentType::Assignment,
+                               "<type>.<property>=<value>")},
+        .run = instance_override});
+
+    table.push_back(CommandSpec{
+        .noun = "instance",
+        .verb = "revert",
+        .summary = "Drop one override, or every override on the instance",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address,
+                               "<document>#<instance>@<entity>"),
+                      optional_argument("property", ArgumentType::String,
+                                        "<type>.<property>")},
+        .run = instance_revert});
+
+    table.push_back(
+        CommandSpec{.noun = "asset",
+                    .verb = "list",
+                    .summary = "Every asset in the project",
+                    .options = {value_option("kind", ArgumentType::String,
+                                             "Only assets of this kind")},
+                    .run = asset_list});
+
+    table.push_back(
+        CommandSpec{.noun = "asset",
+                    .verb = "find",
+                    .summary = "Assets whose path contains a needle",
+                    .arguments = {required("needle", ArgumentType::String,
+                                           "Part of a path")},
+                    .options = {value_option("kind", ArgumentType::String,
+                                             "Only assets of this kind")},
+                    .run = asset_find});
+
+    table.push_back(
+        CommandSpec{.noun = "asset",
+                    .verb = "show",
+                    .summary = "One asset and its .meta identity",
+                    .arguments = {required("asset", ArgumentType::String,
+                                           "A path or an asset Guid")},
+                    .run = asset_show});
+
+    table.push_back(CommandSpec{
+        .noun = "asset",
+        .verb = "reimport",
+        .summary = "Rescan an asset, or the whole library",
+        .mutating = true,
+        .arguments = {optional_argument("path", ArgumentType::Path,
+                                        "One asset, or nothing for all")},
+        .run = asset_reimport});
+
+    table.push_back(CommandSpec{
+        .noun = "asset",
+        .verb = "move",
+        .summary = "Move an asset with its .meta, journalling the move",
+        .mutating = true,
+        .arguments = {required("from", ArgumentType::Path, "The asset"),
+                      required("to", ArgumentType::Path, "Its new path")},
+        .run = asset_move});
+
+    table.push_back(CommandSpec{
+        .noun = "asset",
+        .verb = "remove",
+        .summary = "Delete an asset and its .meta",
+        .mutating = true,
+        .arguments = {required("path", ArgumentType::Path, "The asset")},
+        .run = asset_remove});
+
+    table.push_back(
+        CommandSpec{.noun = "asset",
+                    .verb = "folder",
+                    .summary = "Create a folder in the project",
+                    .mutating = true,
+                    .arguments = {required("path", ArgumentType::Path,
+                                           "Where to create it")},
+                    .run = asset_folder});
+
+    table.push_back(CommandSpec{
+        .noun = "apply",
+        .summary = "Apply a file of commands under one lock, as one undo entry",
+        .mutating = true,
+        .arguments = {required("file", ArgumentType::Path,
+                               "A file of command lines")},
+        .run = apply_batch});
+
+    table.push_back(CommandSpec{
+        .noun = "behavior",
+        .verb = "new",
+        .summary = "Scaffold a C++ behaviour and list it in CMakeLists.txt",
+        .mutating = true,
+        .arguments = {required("name", ArgumentType::String,
+                               "The behaviour's name")},
+        .options = {value_option("key", ArgumentType::String,
+                                 "Its component type key"),
+                    value_option("directory", ArgumentType::Path,
+                                 "Where to write the source")},
+        .run = behavior_new});
+
+    table.push_back(CommandSpec{
+        .noun = "validate",
+        .summary =
+            "The whole project: identities, sidecars, references and overrides",
+        .run = validate_project});
 
     return table;
 }
@@ -216,9 +427,9 @@ namespace {
 [[nodiscard]] std::vector<OptionSpec> build_global_options() {
     std::vector<OptionSpec> options;
     OptionSpec format =
-        value_option("format", ArgumentType::Enum,
-                     "human on a terminal, tsv when piped", "human");
-    format.options = {"human", "json", "ndjson", "tsv"};
+        choice_option("format", "human on a terminal, tsv when piped",
+                      {"human", "json", "ndjson", "tsv"});
+    format.default_value = "human";
     options.push_back(std::move(format));
     options.push_back(flag_option(
         "dry-run", "Print the commands that would be applied, and apply none"));
