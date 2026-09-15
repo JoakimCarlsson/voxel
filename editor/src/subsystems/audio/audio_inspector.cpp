@@ -21,15 +21,21 @@
 namespace voxel::editor {
 namespace {
 
+struct SourceState {
+    bool selected{};
+    bool missing{};
+    bool muted{};
+};
+
 [[nodiscard]] ImU32 source_color(const ComponentRecord& component,
-                                 bool selected, bool missing) {
-    if (missing) {
+                                 const SourceState& state) {
+    if (state.missing) {
         return palette().error;
     }
-    if (!component.enabled) {
+    if (!component.enabled || state.muted) {
         return palette().text_disabled;
     }
-    return selected ? palette().accent : palette().text_secondary;
+    return state.selected ? palette().accent : palette().text_secondary;
 }
 
 void generic_rows(EditorContext& context, EntityEdit& edit,
@@ -163,10 +169,18 @@ class AudioSourceGizmo final : public GizmoContribution {
         const bool missing =
             !resource.asset.valid() ||
             context.assets.index().path_for(resource.asset).empty();
-        const ImU32 color = source_color(component, selected, missing);
+        const bool muted = property_float(component, "gain", 1.0F) <= 0.0F;
+        const ImU32 color =
+            source_color(component, SourceState{selected, missing, muted});
         const GizmoStroke stroke{color, selected ? 1.5F : 1.0F};
 
         draw.marker(global.origin, selected ? 7.0F : 5.0F, stroke);
+        if (selected && (muted || missing || !component.enabled)) {
+            draw.label(global.origin, color,
+                       missing              ? "missing"
+                       : !component.enabled ? "disabled"
+                                            : "muted");
+        }
         const Vec3 forward = -global.basis.z;
         draw.line(GizmoSegment{global.origin,
                                global.origin + (global.basis.x * 0.25F)},

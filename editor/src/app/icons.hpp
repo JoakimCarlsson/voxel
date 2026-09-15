@@ -47,9 +47,19 @@
 // clipboard-paste - Paste Component Values
 #define VOXEL_ICON_PASTE "\xEE\x8F\xA8"
 // volume-2 - an audio source
-#define VOXEL_ICON_AUDIO "\xEE\x86\xA2"
+#define VOXEL_ICON_AUDIO "\xEE\x86\xAB"
 // ear - an audio listener
-#define VOXEL_ICON_LISTENER "\xEE\x8C\xA7"
+#define VOXEL_ICON_LISTENER "\xEE\x8E\x82"
+// list-music - an audio selection resource
+#define VOXEL_ICON_AUDIO_LIST "\xEE\x8B\xA0"
+// waves - an acoustic zone
+#define VOXEL_ICON_ZONE "\xEE\x8A\x83"
+// folder - a project folder
+#define VOXEL_ICON_FOLDER "\xEE\x83\x97"
+// file - a file with no icon of its own
+#define VOXEL_ICON_FILE "\xEE\x83\x80"
+// file-text - a readable text file
+#define VOXEL_ICON_TEXT "\xEE\x83\x8C"
 // grip-vertical - a drag handle
 #define VOXEL_ICON_GRIP "\xEE\x83\xAB"
 

@@ -1,6 +1,7 @@
 #include "app/authoring.hpp"
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
+#include "app/icons.hpp"
 #include "app/theme.hpp"
 #include "panels/panels.hpp"
 #include "panels/search.hpp"
@@ -109,6 +110,30 @@ void begin_modal(Modal modal, const ModalRequest& request) {
     panel.open_modal = true;
     panel.error.clear();
     set_name(request.initial);
+}
+
+[[nodiscard]] const char* glyph_for(EntryKind kind) {
+    switch (kind) {
+    case EntryKind::Folder:
+        return VOXEL_ICON_FOLDER;
+    case EntryKind::Vox:
+        return VOXEL_ICON_VOXEL;
+    case EntryKind::Scene:
+        return VOXEL_ICON_SCENE;
+    case EntryKind::Prefab:
+        return VOXEL_ICON_PREFAB;
+    case EntryKind::Audio:
+        return VOXEL_ICON_AUDIO;
+    case EntryKind::AudioResource:
+        return VOXEL_ICON_AUDIO_LIST;
+    case EntryKind::Source:
+        return VOXEL_ICON_SCRIPT;
+    case EntryKind::Text:
+        return VOXEL_ICON_TEXT;
+    case EntryKind::Other:
+        break;
+    }
+    return VOXEL_ICON_FILE;
 }
 
 [[nodiscard]] ImU32 color_for(EntryKind kind) {
@@ -446,7 +471,9 @@ void draw_file_row(EditorContext& context, const ProjectEntry& entry,
                    const std::string& label) {
     ImGui::PushID(entry.relative.c_str());
     ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(color_for(entry.kind)));
-    if (ImGui::Selectable(label.c_str(), state().selected == entry.relative)) {
+    const std::string badged = std::string{icon(glyph_for(entry.kind))} +
+                               (icons_available() ? "  " : "") + label;
+    if (ImGui::Selectable(badged.c_str(), state().selected == entry.relative)) {
         state().selected = entry.relative;
     }
     ImGui::PopStyleColor();
