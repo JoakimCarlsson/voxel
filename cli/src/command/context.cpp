@@ -48,18 +48,19 @@ std::filesystem::path find_project_root(const std::filesystem::path& from) {
 }
 
 struct Context::Impl {
-    std::filesystem::path working_directory;
-    Options options;
-    bool opened{false};
-    std::filesystem::path root;
-    ProjectSettings settings;
+    Listener listener;
     ComponentRegistry registry;
     std::unique_ptr<AssetLibrary> assets;
-    std::optional<GameSchema> schema;
-    bool schema_stale{false};
+    std::filesystem::path working_directory;
+    std::filesystem::path root;
     std::string schema_message;
-    Listener listener;
     std::vector<std::unique_ptr<OpenDocument>> documents;
+    Options options;
+    std::optional<GameSchema> schema;
+    std::optional<SessionEntry> session;
+    ProjectSettings settings;
+    bool opened{false};
+    bool schema_stale{false};
     bool deferred_saves{false};
 };
 
@@ -210,6 +211,21 @@ void Context::emit(const Value& event) const {
     }
 }
 
+std::optional<Failure> Context::attach() {
+    Failure failure;
+    std::optional<SessionEntry> found =
+        choose_session(impl_->root, impl_->options.session, failure);
+    if (!found.has_value()) {
+        return failure;
+    }
+    impl_->session = std::move(found);
+    return std::nullopt;
+}
+
+const SessionEntry* Context::session() const noexcept {
+    return impl_->session.has_value() ? &*impl_->session : nullptr;
+}
+
 OpenDocument* Context::document(std::string_view spec, Failure& failure) {
     const std::optional<Located> located =
         resolve_document(*this, spec, failure);
@@ -222,7 +238,9 @@ OpenDocument* Context::document(std::string_view spec, Failure& failure) {
         }
     }
     std::unique_ptr<OpenDocument> open =
-        load_document(*this, located->relative, failure);
+        impl_->session.has_value()
+            ? fetch_document(*this, *located, failure)
+            : load_document(*this, located->relative, failure);
     if (!open) {
         return nullptr;
     }

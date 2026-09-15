@@ -286,6 +286,15 @@ Execution execute(std::span<const std::string> arguments,
             return execution;
         }
     }
+    if (options.attach && resolved.command->needs_project) {
+        if (const std::optional<Failure> problem = context.attach();
+            problem.has_value()) {
+            execution.result =
+                failed(problem->code, problem->error, problem->message,
+                       problem->address, problem->property);
+            return execution;
+        }
+    }
     ProjectLock lock;
     if (resolved.command->mutating && resolved.command->needs_project &&
         !options.dry_run && !options.attach) {

@@ -100,6 +100,7 @@ Guides:
 | [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [Physics](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
+| [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 
 API reference:
 

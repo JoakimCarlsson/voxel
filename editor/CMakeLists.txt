@@ -26,6 +26,7 @@ add_library(voxel_editor_lib STATIC
     src/app/editor_app.cpp
     src/app/layout.cpp
     src/app/panel_registry.cpp
+    src/app/session_server.cpp
     src/app/settings.cpp
     src/app/shortcuts.cpp
     src/app/subsystem.cpp
@@ -131,6 +132,7 @@ if(VOXEL_EDITOR_BUILD_TESTS)
         tests/test_console_log.cpp
         tests/test_launcher_arguments.cpp
         tests/test_game_view.cpp
+        tests/test_session_server.cpp
     )
     target_include_directories(voxel_editor_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}")

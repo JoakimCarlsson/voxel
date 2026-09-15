@@ -310,6 +310,7 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
             std::this_thread::sleep_for(std::chrono::milliseconds{10});
         }
     }
+    process.drain();
     const std::string tail = process.take_output();
     if (!tail.empty() && output) {
         output(tail);

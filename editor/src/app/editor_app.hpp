@@ -5,6 +5,7 @@
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
 #include "app/panel_registry.hpp"
+#include "app/session_server.hpp"
 #include "app/settings.hpp"
 #include "app/subsystem.hpp"
 #include "panels/property_table.hpp"
@@ -82,6 +83,7 @@ class EditorApp final : public App {
     Viewport viewport_;
     GameLauncher launcher_;
     ProjectBuilder builder_;
+    SessionServer session_;
     std::optional<GameSchema> schema_;
     bool schema_stale_{false};
     bool play_after_build_{false};

@@ -57,6 +57,27 @@ namespace voxel::cli {
 [[nodiscard]] OpResult validate_project(Context& context,
                                         const Invocation& call);
 
+[[nodiscard]] OpResult diff_documents(Context& context, const Invocation& call);
+[[nodiscard]] OpResult project_status(Context& context, const Invocation& call);
+[[nodiscard]] OpResult merge_conflicts(Context& context,
+                                       const Invocation& call);
+
+[[nodiscard]] OpResult project_build(Context& context, const Invocation& call);
+[[nodiscard]] OpResult schema_export(Context& context, const Invocation& call);
+[[nodiscard]] OpResult schema_show(Context& context, const Invocation& call);
+[[nodiscard]] OpResult schema_diff(Context& context, const Invocation& call);
+[[nodiscard]] OpResult open_editor(Context& context, const Invocation& call);
+[[nodiscard]] OpResult run_game(Context& context, const Invocation& call);
+[[nodiscard]] OpResult run_tests(Context& context, const Invocation& call);
+
+[[nodiscard]] OpResult session_list(Context& context, const Invocation& call);
+[[nodiscard]] OpResult session_attach(Context& context, const Invocation& call);
+[[nodiscard]] OpResult session_status(Context& context, const Invocation& call);
+[[nodiscard]] OpResult session_undo(Context& context, const Invocation& call);
+[[nodiscard]] OpResult session_redo(Context& context, const Invocation& call);
+[[nodiscard]] OpResult session_history(Context& context,
+                                       const Invocation& call);
+
 [[nodiscard]] OpResult show_help(Context& context, const Invocation& call);
 [[nodiscard]] OpResult show_version(Context& context, const Invocation& call);
 [[nodiscard]] OpResult show_environment(Context& context,

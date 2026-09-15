@@ -1,0 +1,177 @@
+# The command line
+
+`voxel` is the command-line front end onto the same documents and commands the
+editor drives. It is not a scripting bridge and not a second authoring model:
+every mutation goes through the same `Command` objects the editor's menus
+issue, validated against the same `ComponentRegistry`, written by the same
+`save_scene` and `save_prefab`. The design and its reasoning are in
+[cli.md](../cli.md); this page is the reference.
+
+```sh
+voxel scene tree Levels/arena.scene
+voxel entity create Levels/arena.scene --type voxel.point_light --name "Key light"
+voxel component set Levels/arena.scene#91c4... voxel.point_light.range=6.0
+voxel project build
+```
+
+## Getting it on the PATH
+
+```sh
+make build TARGET=cli
+ctest --test-dir build/cli --output-on-failure
+make env          # build it and put build/cli on the PATH, idempotently
+```
+
+`make env` appends to `~/.profile`, `~/.bashrc` and `~/.zshrc` behind a
+`# voxel-env:<dir>` marker on Unix, and prepends the directory to the user
+`Path` on Windows. It warns when another `voxel` is earlier on the PATH and
+says to open a new terminal, because neither an already-sourced shell nor a
+running `cmd` picks the change up.
+
+## Finding the project
+
+`voxel` runs inside the project it edits. It walks up from the working
+directory until it finds a `project.voxel`, the way git finds `.git`.
+`VOXEL_PROJECT` overrides the walk. There is no project flag: `cd` is the flag.
+
+The registry it validates against is the built-in component types plus the
+project's exported [game schema](api/authoring/game-schema.md) when one is
+beside the game binary. A schema older than the executable is refused rather
+than used, with the same check that blocks Play, because an agent editing game
+components against a stale schema is writing against a contract that no longer
+exists. The commands that exist to report or repair that state — `schema`,
+`doctor`, `project build`, `open`, `run`, `test` and `session` — report it
+instead.
+
+## Addressing
+
+A `Guid` names a node inside a document but not which document, so an address
+carries both:
+
+```text
+Levels/arena.scene#3f2a1c...          entity 3f2a1c in that scene
+8d41...#3f2a1c...                     the same, by the document's asset Guid
+Levels/arena.scene#3f2a1c...@9b02...  entity 9b02 inside prefab instance 3f2a1c
+```
+
+The document is a project-relative path or the asset `Guid` from its `.meta`;
+both resolve through the asset index. The `@` suffix names an entity inside a
+prefab instance and is what `instance override` and `instance revert` address.
+Every mutating command prints the address of what it created or changed.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `voxel project init\|info\|build` | Create a project, report its settings, or run its build steps. |
+| `voxel scene new\|tree\|show\|validate` | Create a scene, print its hierarchy, print one node, or report diagnostics. |
+| `voxel scene settings` | Read and write environment, destruction and starting camera. |
+| `voxel prefab new\|apply\|unpack` | Prefab authoring and instance reconciliation. |
+| `voxel entity create\|delete\|rename\|reparent\|reorder\|show` | Entity structure, one undo entry each. |
+| `voxel entity transform` | Read and write local transforms. |
+| `voxel component add\|remove\|set\|reset\|list\|types` | Component edits and registry introspection. |
+| `voxel instance override\|revert` | Prefab instance property overrides. |
+| `voxel asset list\|find\|show\|reimport` | The asset library and `.meta` identity. |
+| `voxel asset move\|remove\|folder` | Move, delete and create, carrying the `.meta` and journalling the move. |
+| `voxel apply <file>` | A file of commands, under one lock, as one undo entry. |
+| `voxel validate` | The whole project: identities, sidecars, references, overrides. |
+| `voxel behavior new` | Scaffold a C++ behaviour and list it in `CMakeLists.txt`. |
+| `voxel schema export\|show\|diff` | Game schema, and whether it matches the built executable. |
+| `voxel open` | Launch the editor on this project, or report the one already on it. |
+| `voxel run` | Launch the game as a separate process and stream its output. |
+| `voxel test` | Run the project's tests, filtered by `--filter`, `--category`, `--suite`. |
+| `voxel diff\|status\|conflicts` | Document-aware comparison against a revision, the working tree, or a merge. |
+| `voxel session list\|attach\|status` | Find and talk to a running editor. |
+| `voxel undo\|redo\|history` | Attached only: the editor's undo stack. |
+| `voxel help\|version\|env\|doctor` | Discovery and diagnostics. |
+
+`voxel help` prints the table and `voxel help <command>` one command's
+arguments with their types and accepted values. Under `--format json` it emits
+the whole table as data. Neither that nor `voxel component types` is
+hand-maintained: both are generated from the structures that define them, so a
+project's own component types are addressable with no CLI change at all.
+
+## One writer at a time, and batching
+
+A mutating command takes an exclusive lock on the project for the milliseconds
+it holds a document open, writes its own process id into
+`<project>/.voxel-editor/voxel.lock`, and releases it on exit. A lock whose
+process is gone is stale and is taken over, not reported. Read-only commands
+take no lock.
+
+`voxel apply <file>` reads a file of command lines, opens each document once,
+applies them in order under one lock and saves once, as one undo entry. A
+failure anywhere applies nothing. Lines beginning with `#` are comments and
+quotes group an argument.
+
+`--dry-run` is accepted by every mutating command and reports the command that
+would be applied without applying it.
+
+Assets are never moved, renamed or deleted with the filesystem: a `.vox` and
+its `.meta` carry one identity between them. `asset move` and `asset remove`
+move both and write the journal entry in `.voxel-editor/` the editor already
+keeps, and `validate` is what catches it when someone used `mv` instead.
+
+## Output and exit codes
+
+`--format human|json|ndjson|tsv`, defaulting to `human` on a terminal and `tsv`
+when piped. Results go to stdout, errors to stderr, and progress-carrying
+commands stream events before their one result object. Under `--format json`
+an error is an object on stderr carrying the exit code, a stable
+machine-readable `error` key, the message, and the address and property it is
+about when it has one:
+
+```json
+{"code": 5, "error": "property_out_of_range", "message": "Range is 0 to 50",
+ "address": "Levels/arena.scene#3f2a1c", "property": "voxel.point_light.range"}
+```
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | General error |
+| 2 | Usage error |
+| 3 | No project, or the path is not a project |
+| 4 | Document rejected: version mismatch, a stale schema, or a file that changed underneath the command |
+| 5 | Validation failed: unknown component key, property out of range, missing prerequisite |
+| 6 | Operation failed: build, save, launch |
+| 7 | No running editor to attach to, or it refused |
+| 8 | Tests ran and failed |
+| 9 | The project is locked by another `voxel` that is still alive |
+| 130 | Interrupted |
+| 143 | Terminated |
+
+Code 8 is separate from 6 on purpose: a failed test run is a result, not an
+error, and an agent must not retry it.
+
+Environment: `VOXEL_PROJECT`, `VOXEL_FORMAT`, `VOXEL_SESSION`,
+`VOXEL_NO_COLOR`.
+
+## Detached and attached
+
+**Detached** is the default. No editor is running; the CLI opens the documents
+it needs, applies commands, saves through `save_scene` and `save_prefab` with
+the project's `.voxel-editor/` backup directory, and exits. It refuses a save
+whose file moved underneath it, the same refusal the editor makes.
+
+**Attached** forwards to a running editor. The editor advertises a loopback
+endpoint in `<project>/.voxel-editor/session.json`; `voxel session list` finds
+it, and any command run with `--attach` reads and writes the editor's live
+documents instead of the files. The editor applies the result through
+`Document::apply` on the main thread where it already drains its action queue,
+so the change is visible in the viewport on the next frame, is one labelled
+entry in the human's undo history that `Ctrl+Z` reverts, and leaves the
+document dirty for the human to save.
+
+The transport is a loopback socket carrying one JSON request and one JSON
+response per command. It is not a shell and it evaluates nothing: the editor
+answers `hello`, `document`, `apply`, `undo`, `redo` and `history` and refuses
+everything else. The CLI sends the document it edited and the label to file it
+under; the editor never runs CLI code and the CLI never runs editor code.
+
+**Project, Allow attached sessions** turns the endpoint off, and the status bar
+shows the session's name and how many edits it has served, so an agent can
+never edit a project someone has open without that being visible.
+
+See also: [The editor](editor.md), [Authoring model](authoring.md),
+[Architecture](architecture.md), [the design](../cli.md).

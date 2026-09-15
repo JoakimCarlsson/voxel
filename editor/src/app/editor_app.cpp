@@ -207,6 +207,9 @@ void EditorApp::open_project(const std::filesystem::path& root) {
 
     refresh_schema(true);
 
+    session_.set_allowed(settings_.allow_attach);
+    session_.start(project_root_, console_);
+
     settings_.last_project = project_root_;
     std::erase(settings_.recent_projects, project_root_.generic_string());
     settings_.recent_projects.insert(settings_.recent_projects.begin(),
@@ -980,6 +983,22 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         } else {
             ImGui::TextDisabled("No game schema");
         }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Allow attached sessions", nullptr,
+                            &settings_.allow_attach)) {
+            session_.set_allowed(settings_.allow_attach);
+            if (settings_.allow_attach) {
+                session_.start(project_root_, console_);
+            } else {
+                session_.stop();
+                console_.info("Attached sessions refused");
+            }
+        }
+        if (session_.listening()) {
+            ImGui::TextDisabled("Session %s on 127.0.0.1:%u",
+                                session_.name().c_str(),
+                                static_cast<unsigned>(session_.port()));
+        }
         ImGui::EndMenu();
     }
 
@@ -1117,6 +1136,18 @@ void EditorApp::draw_status_bar(EditorContext& context) {
             }
             ImGui::PopStyleColor();
         }
+        ImGui::SameLine();
+        if (!settings_.allow_attach) {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  to_vec4(palette().text_secondary));
+            ImGui::TextUnformatted("  |  attach refused");
+            ImGui::PopStyleColor();
+        } else if (session_.listening()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().accent));
+            ImGui::Text("  |  session %s  |  %zu edit(s) attached",
+                        session_.name().c_str(), session_.served());
+            ImGui::PopStyleColor();
+        }
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -1151,6 +1182,7 @@ void EditorApp::update(const AppContext& app, const FrameInfo& frame) {
     draw_status_bar(context);
 
     run_actions(context);
+    session_.poll(documents_, assets_->root(), console_);
     sync_preview(scene);
     refresh_window_title();
     persist_project_state();

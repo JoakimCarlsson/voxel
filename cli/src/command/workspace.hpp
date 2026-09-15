@@ -16,11 +16,15 @@ struct OpenDocument {
     Located located;
     authoring::Document document;
     std::filesystem::file_time_type opened_at{};
+    std::string label;
     bool dirty{false};
 };
 
 [[nodiscard]] std::unique_ptr<OpenDocument>
 load_document(Context& context, std::string_view spec, Failure& failure);
+
+[[nodiscard]] std::unique_ptr<OpenDocument>
+fetch_document(Context& context, const Located& located, Failure& failure);
 
 [[nodiscard]] std::optional<Failure> write_document(Context& context,
                                                     OpenDocument& open);

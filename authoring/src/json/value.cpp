@@ -1,4 +1,4 @@
-#include "output/value.hpp"
+#include "json/value.hpp"
 
 #include <array>
 #include <cctype>
@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <utility>
 
-namespace voxel::cli {
+namespace voxel::authoring {
 namespace {
 
 void write_escaped(std::string& out, std::string_view text) {
@@ -529,4 +529,4 @@ std::optional<Value> read_json(std::string_view source) {
     return parser.parse();
 }
 
-} // namespace voxel::cli
+} // namespace voxel::authoring

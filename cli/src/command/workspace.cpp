@@ -1,6 +1,7 @@
 #include "command/workspace.hpp"
 
 #include "document/document_edit.hpp"
+#include "session/attach.hpp"
 
 #include <exception>
 #include <system_error>
@@ -40,7 +41,74 @@ load_document(Context& context, std::string_view spec, Failure& failure) {
     }
 }
 
+std::unique_ptr<OpenDocument>
+fetch_document(Context& context, const Located& located, Failure& failure) {
+    Value request = Value::object();
+    request.set("request", "document");
+    request.set("path", located.relative);
+    const Reply reply = ask_session(*context.session(), request);
+    if (!reply.ok) {
+        failure = Failure{ExitCode::NoSession,
+                          "session_refused",
+                          reply.error,
+                          located.relative,
+                          {}};
+        return nullptr;
+    }
+    const Value* text = reply.value.find("text");
+    if (text == nullptr) {
+        failure = Failure{ExitCode::NoSession,
+                          "session_refused",
+                          "The editor sent no document",
+                          located.relative,
+                          {}};
+        return nullptr;
+    }
+    try {
+        auto open = std::make_unique<OpenDocument>();
+        open->located = located;
+        open->document =
+            located.kind == authoring::DocumentKind::Scene
+                ? authoring::Document::scene(located.path,
+                                             read_scene_text(text->as_text()))
+                : authoring::Document::prefab(
+                      located.path, read_prefab_text(text->as_text()));
+        return open;
+    } catch (const std::exception& reason) {
+        failure = Failure{ExitCode::Document,
+                          "document_rejected",
+                          reason.what(),
+                          located.relative,
+                          {}};
+        return nullptr;
+    }
+}
+
+[[nodiscard]] std::optional<Failure> send_document(Context& context,
+                                                   OpenDocument& open) {
+    Value request = Value::object();
+    request.set("request", "apply");
+    request.set("path", open.located.relative);
+    request.set("label", open.label.empty() ? std::string{"Edit"} : open.label);
+    request.set("text", open.document.kind() == authoring::DocumentKind::Scene
+                            ? write_scene_text(open.document.as_scene())
+                            : write_prefab_text(open.document.as_prefab()));
+    const Reply reply = ask_session(*context.session(), request);
+    if (!reply.ok) {
+        return Failure{ExitCode::NoSession,
+                       "session_refused",
+                       reply.error,
+                       open.located.relative,
+                       {}};
+    }
+    open.dirty = false;
+    return std::nullopt;
+}
+
 std::optional<Failure> write_document(Context& context, OpenDocument& open) {
+    if (context.session() != nullptr) {
+        return send_document(context, open);
+    }
     if (authoring::changed_on_disk(open.located.path, open.opened_at)) {
         return Failure{ExitCode::Document,
                        "changed_on_disk",
@@ -117,6 +185,7 @@ OpResult dry_run(Value result, std::string command) {
 
 OpResult saved(Context& context, OpenDocument& open, Value result,
                std::string command) {
+    open.label = command;
     result.set("command", std::move(command));
     open.dirty = true;
     if (!context.deferred_saves()) {

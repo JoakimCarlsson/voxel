@@ -191,6 +191,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
+| [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 | [docs/api/](docs/api/) | Reference for every public type |
 
 ## Verification
@@ -234,7 +235,16 @@ Resize the window repeatedly, minimize and restore it, Alt-Tab away and back,
 then close it. The process must exit cleanly with no AddressSanitizer report and
 no Vulkan validation errors.
 
-Run `ctest --test-dir build/editor --output-on-failure` after `make build`, and
+Build the CLI with `make build TARGET=cli` and check it against a project:
+`voxel help`, `voxel scene tree <scene>` and `voxel component types` read,
+`voxel entity create` and `voxel component set` write one undo entry each, and
+`--dry-run` applies nothing. With the editor open on the same project,
+`voxel session list` finds it and `--attach` lands the edit in the human's
+viewport and undo stack instead of on disk; **Project, Allow attached
+sessions** turns that off and the status bar says so.
+
+Run `ctest --test-dir build/editor --output-on-failure` and
+`ctest --test-dir build/cli --output-on-failure` after `make build`, and
 `make lint` before finishing. Introduce focused tests alongside new testable
 systems, keep them runnable without a window or graphics device, and still do a
 validation-enabled run for rendering changes.

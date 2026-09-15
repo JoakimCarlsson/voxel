@@ -56,10 +56,12 @@ void write_to(std::FILE* stream, const std::string& text) {
     for (const Value& event : execution.result.events) {
         write_to(stdout, render_event(event, execution.options.format));
     }
-    write_to(stdout, render(execution.result, execution.options.format));
+    write_to(stdout, render(execution.result, execution.options.format,
+                            execution.options.color));
     if (execution.result.failure.has_value()) {
         write_to(stderr, render_failure(*execution.result.failure,
-                                        execution.options.format));
+                                        execution.options.format,
+                                        execution.options.color));
     }
     return static_cast<int>(execution.result.code());
 }

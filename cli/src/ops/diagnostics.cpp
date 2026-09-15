@@ -1,4 +1,6 @@
 #include "ops/ops.hpp"
+#include "ops/process.hpp"
+#include "session/attach.hpp"
 
 #include <system_error>
 #include <utility>
@@ -46,6 +48,22 @@ OpResult run_doctor(Context& context, const Invocation&) {
           duplicates == 0
               ? "No duplicate identities"
               : std::to_string(duplicates) + " assets share an identity");
+
+    for (const char* tool : {"cmake", "ninja", "ctest", "git"}) {
+        ProcessConfig config;
+        config.executable = tool;
+        config.arguments = {"--version"};
+        config.working_directory = context.root();
+        const CommandOutput ran = run_process(config);
+        check(out, tool, ran.ok(),
+              ran.ok() ? "on the PATH" : "not on the PATH");
+    }
+
+    const std::vector<SessionEntry> sessions = find_sessions(context.root());
+    check(out, "editor session", true,
+          sessions.empty()
+              ? "no editor is open on this project"
+              : sessions.front().name + " at " + sessions.front().endpoint);
 
     const std::filesystem::path startup =
         context.settings().startup_scene.empty()

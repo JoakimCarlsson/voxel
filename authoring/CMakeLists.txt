@@ -17,6 +17,9 @@ endif()
 
 add_library(voxel_authoring STATIC
     src/document/command.cpp
+    src/json/value.cpp
+    src/session/session.cpp
+    src/session/socket.cpp
     src/document/document.cpp
     src/document/document_edit.cpp
     src/document/document_list.cpp
@@ -29,6 +32,9 @@ add_library(voxel::authoring ALIAS voxel_authoring)
 target_include_directories(voxel_authoring PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(voxel_authoring PUBLIC voxel::engine)
+if(WIN32)
+    target_link_libraries(voxel_authoring PUBLIC ws2_32)
+endif()
 target_compile_features(voxel_authoring PUBLIC cxx_std_23)
 set_target_properties(voxel_authoring PROPERTIES CXX_EXTENSIONS OFF)
 if(COMMAND voxel_enable_clang_tidy)

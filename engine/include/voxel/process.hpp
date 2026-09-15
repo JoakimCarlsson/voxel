@@ -31,6 +31,7 @@ class Process final {
     [[nodiscard]] bool running();
     [[nodiscard]] std::optional<int> exit_code();
     [[nodiscard]] std::string take_output();
+    void drain();
     void kill(bool force = false);
 
   private:

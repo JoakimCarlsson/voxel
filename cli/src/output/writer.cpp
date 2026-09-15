@@ -100,7 +100,11 @@ void human_fields(std::string& out, const Value& value, std::size_t indent) {
     }
 }
 
-void human_table(std::string& out, const Value& table) {
+constexpr std::string_view dim = "\x1b[2m";
+constexpr std::string_view red = "\x1b[31m";
+constexpr std::string_view plain = "\x1b[0m";
+
+void human_table(std::string& out, const Value& table, bool color) {
     const std::vector<std::string> names = column_names(table);
     if (names.empty()) {
         return;
@@ -116,11 +120,17 @@ void human_table(std::string& out, const Value& table) {
                 std::max(widths[index], cell_of(row, names[index]).size());
         }
     }
+    if (color) {
+        out += dim;
+    }
     for (std::size_t index = 0; index < names.size(); ++index) {
         out += names[index];
         if (index + 1 < names.size()) {
             out += std::string(widths[index] - names[index].size() + 2, ' ');
         }
+    }
+    if (color) {
+        out += plain;
     }
     out.push_back('\n');
     for (const Value& row : table.items()) {
@@ -215,7 +225,7 @@ bool format_from_key(std::string_view key, Format& format) noexcept {
     return true;
 }
 
-std::string render(const OpResult& result, Format format) {
+std::string render(const OpResult& result, Format format, bool color) {
     if (result.shape == Shape::None && result.value.is_null()) {
         return {};
     }
@@ -229,7 +239,7 @@ std::string render(const OpResult& result, Format format) {
             human_fields(out, result.value, 0);
             break;
         case Shape::Rows:
-            human_table(out, result.value);
+            human_table(out, result.value, color);
             break;
         case Shape::Tree:
             human_tree(out, result.value, 0);
@@ -276,7 +286,7 @@ std::string render(const OpResult& result, Format format) {
     return out;
 }
 
-std::string render_failure(const Failure& failure, Format format) {
+std::string render_failure(const Failure& failure, Format format, bool color) {
     if (format == Format::Json || format == Format::Ndjson) {
         Value object = Value::object();
         object.set("code", static_cast<std::int64_t>(failure.code));
@@ -290,13 +300,20 @@ std::string render_failure(const Failure& failure, Format format) {
         }
         return write_json(object) + "\n";
     }
-    std::string out = failure.message;
+    std::string out;
+    if (color) {
+        out += red;
+    }
+    out += failure.message;
     if (!failure.address.empty()) {
         out += " (" + failure.address;
         if (!failure.property.empty()) {
             out += " " + failure.property;
         }
         out += ")";
+    }
+    if (color) {
+        out += plain;
     }
     out.push_back('\n');
     return out;

@@ -172,6 +172,19 @@ editor/
 The horizontal folders are bounded: a document layer that is per-feature is
 not a document layer. Everything unbounded lives under `subsystems/`.
 
+## Attached sessions
+
+The editor advertises a loopback endpoint in
+`<project>/.voxel-editor/session.json` so [the CLI](cli.md) can edit the
+documents it has open. A forwarded edit arrives as one labelled
+`ReplaceStateCommand` applied through `Document::apply` where the editor
+already drains its action queue, so it reaches the viewport on the next frame,
+sits in the undo history as one entry, and leaves the document dirty for the
+human to save. The editor answers `hello`, `document`, `apply`, `undo`, `redo`
+and `history` and refuses everything else; it runs no CLI code and evaluates
+nothing it is sent. **Project, Allow attached sessions** turns the endpoint
+off, and the status bar names the session and counts the edits it has served.
+
 ## Adding a subsystem
 
 Adding support for a new engine subsystem means adding one folder under

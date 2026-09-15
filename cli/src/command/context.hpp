@@ -3,6 +3,7 @@
 #include "output/result.hpp"
 #include "output/value.hpp"
 #include "output/writer.hpp"
+#include "session/attach.hpp"
 
 #include <filesystem>
 #include <functional>
@@ -88,6 +89,9 @@ class Context final {
     [[nodiscard]] std::vector<std::string> dirty_documents() const;
     [[nodiscard]] std::optional<Failure>
     collapse_open_history(const std::string& name);
+
+    [[nodiscard]] std::optional<Failure> attach();
+    [[nodiscard]] const SessionEntry* session() const noexcept;
 
   private:
     struct Impl;

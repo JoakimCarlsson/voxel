@@ -416,6 +416,125 @@ namespace {
         .run = behavior_new});
 
     table.push_back(CommandSpec{
+        .noun = "diff",
+        .summary = "Compare two documents, or one against a revision",
+        .arguments = {required("document", ArgumentType::Address,
+                               "A scene or prefab"),
+                      optional_argument("other", ArgumentType::Address,
+                                        "A second document to compare with")},
+        .options = {value_option("revision", ArgumentType::String,
+                                 "The revision to compare against")},
+        .run = diff_documents});
+
+    table.push_back(CommandSpec{
+        .noun = "status",
+        .summary = "What the working tree changed, as document changes",
+        .options = {value_option("revision", ArgumentType::String,
+                                 "The revision to compare against")},
+        .run = project_status});
+
+    table.push_back(CommandSpec{
+        .noun = "conflicts",
+        .summary = "Documents a merge left unresolved, each side against base",
+        .run = merge_conflicts});
+
+    table.push_back(CommandSpec{
+        .noun = "project",
+        .verb = "build",
+        .summary = "Run the project's build steps and stream their output",
+        .mutating = true,
+        .streams = true,
+        .schema = SchemaPolicy::Report,
+        .run = project_build});
+
+    table.push_back(CommandSpec{
+        .noun = "schema",
+        .verb = "export",
+        .summary = "Run the game executable to write its component schema",
+        .mutating = true,
+        .streams = true,
+        .schema = SchemaPolicy::Report,
+        .run = schema_export});
+
+    table.push_back(CommandSpec{.noun = "schema",
+                                .verb = "show",
+                                .summary = "The exported game schema",
+                                .schema = SchemaPolicy::Report,
+                                .run = schema_show});
+
+    table.push_back(CommandSpec{
+        .noun = "schema",
+        .verb = "diff",
+        .summary = "Whether the schema matches the built executable",
+        .schema = SchemaPolicy::Report,
+        .run = schema_diff});
+
+    table.push_back(CommandSpec{
+        .noun = "open",
+        .summary = "Launch the editor on this project, or find the one on it",
+        .options = {value_option("scene", ArgumentType::Path,
+                                 "The scene to open")},
+        .schema = SchemaPolicy::Report,
+        .run = open_editor});
+
+    table.push_back(CommandSpec{
+        .noun = "run",
+        .summary = "Launch the game as a separate process and stream it",
+        .streams = true,
+        .options = {value_option("scene", ArgumentType::Path,
+                                 "The scene to start in")},
+        .schema = SchemaPolicy::Report,
+        .run = run_game});
+
+    table.push_back(CommandSpec{
+        .noun = "test",
+        .summary = "Run the project's tests",
+        .streams = true,
+        .options = {value_option("filter", ArgumentType::String,
+                                 "Only tests matching this expression"),
+                    value_option("category", ArgumentType::String,
+                                 "Only tests with this label"),
+                    value_option("suite", ArgumentType::String,
+                                 "Only tests in this suite")},
+        .schema = SchemaPolicy::Report,
+        .run = run_tests});
+
+    table.push_back(CommandSpec{.noun = "session",
+                                .verb = "list",
+                                .summary = "Editors open on this project",
+                                .schema = SchemaPolicy::Report,
+                                .run = session_list});
+
+    table.push_back(CommandSpec{.noun = "session",
+                                .verb = "attach",
+                                .summary = "Talk to a running editor",
+                                .schema = SchemaPolicy::Report,
+                                .run = session_attach});
+
+    table.push_back(CommandSpec{.noun = "session",
+                                .verb = "status",
+                                .summary = "Whether a session is reachable",
+                                .schema = SchemaPolicy::Report,
+                                .run = session_status});
+
+    table.push_back(CommandSpec{
+        .noun = "undo",
+        .summary = "Undo the last entry in the attached editor's history",
+        .schema = SchemaPolicy::Report,
+        .run = session_undo});
+
+    table.push_back(CommandSpec{
+        .noun = "redo",
+        .summary = "Redo the last undone entry in the attached editor",
+        .schema = SchemaPolicy::Report,
+        .run = session_redo});
+
+    table.push_back(CommandSpec{.noun = "history",
+                                .summary = "The attached editor's undo history",
+                                .schema = SchemaPolicy::Report,
+                                .run = session_history});
+
+    table.push_back(CommandSpec{
         .noun = "validate",
         .summary =
             "The whole project: identities, sidecars, references and overrides",

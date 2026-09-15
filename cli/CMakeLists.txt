@@ -31,17 +31,22 @@ add_library(voxel_cli_lib STATIC
     src/ops/component_edit.cpp
     src/ops/describe.cpp
     src/ops/diagnostics.cpp
+    src/ops/diff.cpp
     src/ops/entity.cpp
+    src/ops/launch.cpp
     src/ops/lock.cpp
     src/ops/prefab.cpp
+    src/ops/process.cpp
     src/ops/project.cpp
     src/ops/project_edit.cpp
+    src/ops/revision.cpp
     src/ops/scene.cpp
+    src/ops/session_ops.cpp
     src/ops/settings.cpp
     src/ops/validate.cpp
     src/output/result.cpp
-    src/output/value.cpp
     src/output/writer.cpp
+    src/session/attach.cpp
 )
 add_library(voxel::cli_lib ALIAS voxel_cli_lib)
 target_include_directories(voxel_cli_lib PUBLIC
@@ -81,6 +86,8 @@ if(VOXEL_CLI_BUILD_TESTS)
         tests/test_mutations.cpp
         tests/test_batch.cpp
         tests/test_prefabs.cpp
+        tests/test_diff.cpp
+        tests/test_attach.cpp
     )
     target_include_directories(voxel_cli_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}")
