@@ -515,12 +515,10 @@ void EditorApp::start_game() {
             .generic_string();
 
     LaunchRequest launch;
-    launch.working_directory = project_root_;
+    launch.working_directory = assets_->root();
     launch.embed_handle = window_handle();
     launch.executable = game_binary();
     launch.arguments = split_arguments(project_.game_arguments);
-    launch.arguments.emplace_back("--project");
-    launch.arguments.push_back(assets_->root().generic_string());
     launch.arguments.emplace_back("--scene");
     launch.arguments.push_back(relative);
     if (schema_.has_value()) {

@@ -341,6 +341,14 @@ bool window_focused() noexcept {
     return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
+void raise_window() {
+    SDL_Window* window = state().window;
+    if (window == nullptr) {
+        return;
+    }
+    static_cast<void>(SDL_RaiseWindow(window));
+}
+
 std::uintptr_t window_handle() noexcept {
 #if defined(_WIN32)
     return std::bit_cast<std::uintptr_t>(native_window(state().window));

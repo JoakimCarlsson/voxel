@@ -46,9 +46,12 @@ scene objects past the end of `run`.
 | `std::filesystem::path startup_scene` | Relative to the asset root. Empty starts with an empty scene. |
 
 The engine parses no arguments. A program that links it fills `RunOptions`
-itself, which is what the project template's `main` does with `--project`,
-`--scene` and `--wid`, the arguments the editor and
-[the CLI](../cli.md) pass when they launch a game.
+itself, which is what the project template's `main` does with `--scene` and
+`--wid`, the arguments the editor and [the CLI](../cli.md) pass when they
+launch a game. `project_root` defaults to the working directory, which is how
+a launched game finds its project: the editor and the CLI start it in the
+asset root and neither passes a project path. The template still reads
+`--project` so a game can be started from anywhere by hand.
 
 ## `AppContext`
 

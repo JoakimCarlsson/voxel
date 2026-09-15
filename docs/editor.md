@@ -88,7 +88,7 @@ The editor does not run the game inside itself, and contains no game code. It
 has no play mode of its own. Play is Save and Play: the selected scene and any
 dirty prefab documents are saved first, and cancelling or any save failure
 cancels Play. It then launches the program the project names in `project.voxel`
-as a separate process, passing `--project` and `--scene`, with its output piped
+as a separate process in the asset root, passing `--scene`, with its output piped
 back into the console panel.
 
 A game's own component types reach the editor as data. A successful build

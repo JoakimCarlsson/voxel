@@ -8,36 +8,14 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#include <voxel/desktop.hpp>
 #include <voxel/game_schema.hpp>
-
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 namespace voxel::cli {
 namespace {
 
-[[nodiscard]] std::filesystem::path own_directory() {
-#ifdef _WIN32
-    std::array<wchar_t, 1024> buffer{};
-    const DWORD written = GetModuleFileNameW(nullptr, buffer.data(),
-                                             static_cast<DWORD>(buffer.size()));
-    if (written == 0) {
-        return {};
-    }
-    return std::filesystem::path{
-        std::wstring{buffer.data(), static_cast<std::size_t>(written)}}
-        .parent_path();
-#else
-    std::error_code problem;
-    const std::filesystem::path self =
-        std::filesystem::read_symlink("/proc/self/exe", problem);
-    return problem ? std::filesystem::path{} : self.parent_path();
-#endif
-}
-
 [[nodiscard]] std::filesystem::path find_editor() {
-    const std::filesystem::path directory = own_directory();
+    const std::filesystem::path directory = executable_path().parent_path();
     std::error_code problem;
 #ifdef _WIN32
     const char* name = "voxel_editor.exe";
@@ -216,7 +194,13 @@ OpResult open_editor(Context& context, const Invocation& call) {
     if (!sessions.empty()) {
         out.set("session", sessions.front().name);
         out.set("endpoint", sessions.front().endpoint);
-        out.set("focused", true);
+        Value request = Value::object();
+        request.set("request", "focus");
+        const Reply reply = ask_session(sessions.front(), request);
+        out.set("focused", reply.ok);
+        if (!reply.ok) {
+            out.set("message", reply.error);
+        }
         return fields(std::move(out));
     }
     const std::filesystem::path editor = find_editor();
@@ -226,12 +210,7 @@ OpResult open_editor(Context& context, const Invocation& call) {
     }
     ProcessConfig config;
     config.executable = editor;
-    config.arguments = {"--project", context.root().generic_string()};
-    const std::string scene = call.option_or("scene", {});
-    if (!scene.empty()) {
-        config.arguments.emplace_back("--scene");
-        config.arguments.push_back(scene);
-    }
+    config.arguments = {context.root().generic_string()};
     config.working_directory = context.root();
     Process process{config};
     if (!process.started()) {
@@ -262,12 +241,11 @@ OpResult run_game(Context& context, const Invocation& call) {
         "scene", context.settings().startup_scene.generic_string());
     ProcessConfig config;
     config.executable = binary;
-    config.arguments = {"--project", context.asset_root().generic_string()};
     if (!scene.empty()) {
         config.arguments.emplace_back("--scene");
         config.arguments.push_back(scene);
     }
-    config.working_directory = context.root();
+    config.working_directory = context.asset_root();
     Value out = Value::object();
     out.set("executable", binary.generic_string());
     out.set("scene", scene);

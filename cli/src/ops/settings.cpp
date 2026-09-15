@@ -190,7 +190,9 @@ OpResult scene_settings(Context& context, const Invocation& call) {
                       {});
     }
     if (call.count() < 2) {
-        return fields(read_settings(open->document.settings()));
+        Value current = read_settings(open->document.settings());
+        current.set("address", open->located.relative);
+        return fields(std::move(current));
     }
     SceneSettings after = open->document.settings();
     for (std::size_t index = 1; index < call.count(); ++index) {
@@ -263,6 +265,7 @@ OpResult scene_settings(Context& context, const Invocation& call) {
         }
     }
     Value out = read_settings(after);
+    out.set("address", open->located.relative);
     if (context.options().dry_run) {
         return dry_run(std::move(out), "Scene Settings");
     }

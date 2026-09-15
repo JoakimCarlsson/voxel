@@ -126,6 +126,19 @@ about when it has one:
  "address": "Levels/arena.scene#3f2a1c", "property": "voxel.point_light.range"}
 ```
 
+Results come in three shapes, and the format writers derive from them rather
+than from per-command formatting code:
+
+| Shape | JSON | Human | TSV | Commands |
+| --- | --- | --- | --- | --- |
+| Fields | One object | `key: value` lines | Two columns | Everything that changes something, plus `project info`, `scene show`, `asset show`, `schema diff\|export`, `session attach\|status`, `undo`, `redo` |
+| Rows | An array of objects | A table of the scalar columns | A header and a row per entry | `help`, `component types\|list`, `asset list\|find`, `schema show`, `validate`, `scene validate`, `doctor`, `diff`, `status`, `conflicts`, `session list`, `history` |
+| Tree | Nested objects with `children` | An indented tree | Flattened with a `depth` column | `scene tree` |
+
+Columns whose value is an array or an object are left out of the human and TSV
+tables and kept in the JSON, so `--format json` never loses what the narrower
+formats cannot show.
+
 | Code | Meaning |
 | --- | --- |
 | 0 | Success |

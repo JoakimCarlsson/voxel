@@ -3,7 +3,7 @@
 namespace voxel {
 
 std::unique_ptr<DirWatch> make_dir_watch(const std::filesystem::path&,
-                                         DirWatchFilter) {
+                                         const DirWatchFilter&) {
     return nullptr;
 }
 

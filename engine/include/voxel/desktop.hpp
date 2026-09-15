@@ -53,6 +53,7 @@ void set_cursor_shape(CursorShape shape);
 bool set_clipboard_text(std::string_view text);
 
 [[nodiscard]] bool window_focused() noexcept;
+void raise_window();
 [[nodiscard]] std::uintptr_t window_handle() noexcept;
 void request_quit();
 void set_window_title(std::string_view title);

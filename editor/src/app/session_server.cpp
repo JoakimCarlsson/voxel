@@ -6,6 +6,7 @@
 #include <memory>
 #include <system_error>
 #include <utility>
+#include <voxel/desktop.hpp>
 #include <voxel/document_file.hpp>
 
 #ifdef _WIN32
@@ -143,6 +144,12 @@ Value SessionServer::handle(DocumentList& documents,
         return refuse("this editor is not accepting attached sessions");
     }
     const std::string what = text_of(request, "request");
+    if (what == "focus") {
+        raise_window();
+        Value out = Value::object();
+        out.set("name", name_);
+        return accept(std::move(out));
+    }
     if (what == "hello") {
         Value out = Value::object();
         out.set("name", name_);

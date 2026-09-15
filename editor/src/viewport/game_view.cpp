@@ -48,7 +48,7 @@ std::span<const GameResolution> game_resolutions() noexcept {
 
 const GameResolution& game_resolution(int index) noexcept {
     const int last = static_cast<int>(resolutions.size()) - 1;
-    return resolutions.at(static_cast<std::size_t>(std::clamp(index, 0, last)));
+    return resolutions[static_cast<std::size_t>(std::clamp(index, 0, last))];
 }
 
 GameSurface fit_game_surface(ImVec2 area_min, ImVec2 area_size,

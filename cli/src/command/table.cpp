@@ -472,8 +472,6 @@ namespace {
     table.push_back(CommandSpec{
         .noun = "open",
         .summary = "Launch the editor on this project, or find the one on it",
-        .options = {value_option("scene", ArgumentType::Path,
-                                 "The scene to open")},
         .schema = SchemaPolicy::Report,
         .run = open_editor});
 

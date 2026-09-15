@@ -220,7 +220,7 @@ inert authored data in the editor; no game code runs in its process.
 
 Play is Save and Play: it saves the selected scene and any dirty prefab
 documents, then launches the program named by the project's `game_executable`
-as a separate process, passing `--project <asset root>` and `--scene <path>`,
+as a separate process in the asset root, passing `--scene <path>`,
 with its output drained into the console panel. Cancelling a save, or any save
 failure, cancels Play. Build and Play builds the project, re-exports its game
 schema through `--voxel-export-schema` and then launches; plain Play refuses

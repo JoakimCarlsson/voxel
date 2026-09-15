@@ -125,6 +125,10 @@ void test_session_server() {
         node_name(load_scene(project.root() / "scenes" / "main.scene").content,
                   project.entity()) == "Root");
 
+    const Value focused =
+        server.handle(documents, project.root(), request_of("focus"), console);
+    VOXEL_CHECK(accepted(focused));
+
     const Value history = server.handle(documents, project.root(),
                                         request_of("history"), console);
     VOXEL_CHECK(accepted(history));

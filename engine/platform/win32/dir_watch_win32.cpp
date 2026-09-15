@@ -56,8 +56,9 @@ constexpr DWORD notify_filter = FILE_NOTIFY_CHANGE_FILE_NAME |
 
 class DirWatchWin32 final : public DirWatch {
   public:
-    DirWatchWin32(const std::filesystem::path& root, DirWatchFilter filter)
-        : filter_{std::move(filter)}, root_{root} {
+    DirWatchWin32(const std::filesystem::path& root,
+                  const DirWatchFilter& filter)
+        : filter_{filter}, root_{root} {
         directory_ = CreateFileW(
             root.wstring().c_str(), FILE_LIST_DIRECTORY,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -257,12 +258,12 @@ class DirWatchWin32 final : public DirWatch {
 } // namespace
 
 std::unique_ptr<DirWatch> make_dir_watch(const std::filesystem::path& root,
-                                         DirWatchFilter filter) {
+                                         const DirWatchFilter& filter) {
     std::error_code failure;
     if (root.empty() || !std::filesystem::is_directory(root, failure)) {
         return nullptr;
     }
-    auto watch = std::make_unique<DirWatchWin32>(root, std::move(filter));
+    auto watch = std::make_unique<DirWatchWin32>(root, filter);
     if (!watch->active()) {
         return nullptr;
     }

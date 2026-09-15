@@ -91,6 +91,7 @@ empty string when the clipboard holds no text.
 
 ```cpp
 [[nodiscard]] bool window_focused() noexcept;
+void raise_window();
 void request_quit();
 void set_window_title(std::string_view title);
 [[nodiscard]] float display_scale() noexcept;
@@ -103,6 +104,8 @@ is shown: the child takes focus from its parent, so tying visibility to focus
 oscillates every frame. `window_handle` is this window's native handle, to be
 handed to a child process through [`WindowConfig::embed_handle`](window.md). `request_quit` asks the engine to leave its frame loop as if the
 window had been closed: the current frame finishes, then `run` returns 0.
+`raise_window` brings the window to the front, which is what an editor does
+when something asks it to show itself rather than start a second copy.
 `display_scale` is the system scale factor of the display the window is on, and
 is 1 when there is no window.
 
