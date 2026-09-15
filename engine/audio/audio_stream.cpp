@@ -216,9 +216,9 @@ open_audio_stream(const std::filesystem::path& path) {
     return opened;
 }
 
-void StreamRing::configure(std::uint32_t channels, std::size_t frames) {
-    channels_ = channels == 0 ? 1 : channels;
-    capacity_ = frames + 1;
+void StreamRing::configure(const StreamShape& shape) {
+    channels_ = shape.channels == 0 ? 1 : shape.channels;
+    capacity_ = shape.frames + 1;
     data_.assign(capacity_ * channels_, 0.0F);
     reset();
 }
@@ -263,7 +263,7 @@ void StreamRing::write(std::span<const float> interleaved) noexcept {
     head_.store(head, std::memory_order_release);
 }
 
-bool StreamRing::read_frame(float& left, float& right) noexcept {
+bool StreamRing::read_frame(StereoSample& out) noexcept {
     if (capacity_ == 0) {
         return false;
     }
@@ -272,8 +272,8 @@ bool StreamRing::read_frame(float& left, float& right) noexcept {
         return false;
     }
     const std::size_t base = tail * channels_;
-    left = data_[base];
-    right = channels_ > 1 ? data_[base + 1] : data_[base];
+    out.left = data_[base];
+    out.right = channels_ > 1 ? data_[base + 1] : data_[base];
     tail_.store((tail + 1) % capacity_, std::memory_order_release);
     return true;
 }

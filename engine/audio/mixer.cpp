@@ -343,16 +343,17 @@ void Mixer::render_block(std::span<float> block) noexcept {
                     voice.stream_fraction -= 1.0;
                     voice.stream_a_left = voice.stream_b_left;
                     voice.stream_a_right = voice.stream_b_right;
-                    if (!voice.ring->read_frame(voice.stream_b_left,
-                                                voice.stream_b_right)) {
+                    StereoSample next{};
+                    if (!voice.ring->read_frame(next)) {
                         if (voice.ring->exhausted()) {
                             finished = true;
                             break;
                         }
                         voice.ring->count_underrun();
-                        voice.stream_b_left = 0.0F;
-                        voice.stream_b_right = 0.0F;
+                        next = StereoSample{};
                     }
+                    voice.stream_b_left = next.left;
+                    voice.stream_b_right = next.right;
                     voice.position += 1.0;
                 }
                 if (finished) {

@@ -27,15 +27,25 @@ class AudioStream {
 [[nodiscard]] std::unique_ptr<AudioStream>
 open_audio_stream(const std::filesystem::path& path);
 
+struct StereoSample {
+    float left{};
+    float right{};
+};
+
+struct StreamShape {
+    std::uint32_t channels{1};
+    std::size_t frames{};
+};
+
 class StreamRing final {
   public:
-    void configure(std::uint32_t channels, std::size_t frames);
+    void configure(const StreamShape& shape);
     void reset() noexcept;
 
     [[nodiscard]] std::size_t writable_frames() const noexcept;
     [[nodiscard]] std::size_t readable_frames() const noexcept;
     void write(std::span<const float> interleaved) noexcept;
-    [[nodiscard]] bool read_frame(float& left, float& right) noexcept;
+    [[nodiscard]] bool read_frame(StereoSample& out) noexcept;
 
     void set_exhausted(bool exhausted) noexcept {
         exhausted_.store(exhausted, std::memory_order_release);

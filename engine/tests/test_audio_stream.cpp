@@ -94,7 +94,7 @@ void test_audio_stream() {
     VOXEL_CHECK(header.frames.value == 624000);
 
     StreamRing ring;
-    ring.configure(1, 8);
+    ring.configure(StreamShape{1, 8});
     VOXEL_CHECK(ring.channels() == 1);
     VOXEL_CHECK(ring.readable_frames() == 0);
     VOXEL_CHECK(ring.writable_frames() == 8);
@@ -102,14 +102,13 @@ void test_audio_stream() {
     ring.write(three);
     VOXEL_CHECK(ring.readable_frames() == 3);
     VOXEL_CHECK(ring.writable_frames() == 5);
-    float left = 0.0F;
-    float right = 0.0F;
-    VOXEL_CHECK(ring.read_frame(left, right));
-    VOXEL_CHECK(approx(left, 0.25F));
-    VOXEL_CHECK(approx(right, 0.25F));
-    VOXEL_CHECK(ring.read_frame(left, right));
-    VOXEL_CHECK(ring.read_frame(left, right));
-    VOXEL_CHECK(!ring.read_frame(left, right));
+    StereoSample frame{};
+    VOXEL_CHECK(ring.read_frame(frame));
+    VOXEL_CHECK(approx(frame.left, 0.25F));
+    VOXEL_CHECK(approx(frame.right, 0.25F));
+    VOXEL_CHECK(ring.read_frame(frame));
+    VOXEL_CHECK(ring.read_frame(frame));
+    VOXEL_CHECK(!ring.read_frame(frame));
     VOXEL_CHECK(!ring.exhausted());
     ring.set_exhausted(true);
     VOXEL_CHECK(ring.exhausted());

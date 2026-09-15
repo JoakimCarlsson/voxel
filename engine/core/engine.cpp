@@ -183,7 +183,8 @@ int run(App& app, const RunOptions& options) {
         AssetLibrary assets{options.project_root.empty()
                                 ? std::filesystem::current_path()
                                 : options.project_root};
-        if (!headless) {
+        const bool audible = app.plays_audio();
+        if (!headless && audible) {
             AudioWorldConfig audio_config;
             audio_config.backend = AudioBackendKind::Device;
             scene.configure_audio(audio_config);
@@ -191,6 +192,9 @@ int run(App& app, const RunOptions& options) {
                 std::fprintf(stderr, "voxel: audio is silent: %s\n",
                              scene.audio().diagnostic().c_str());
             }
+        }
+        if (!audible) {
+            scene.audio().set_suspended(true);
         }
         SceneRuntime runtime{scene, assets, component_registry()};
         const AppContext context{scene, runtime, assets};
@@ -384,7 +388,7 @@ int run(App& app, const RunOptions& options) {
             runtime.structural_boundary();
             scene.resolve_transforms();
             scene.apply_transform_interpolation(physics_alpha);
-            {
+            if (audible) {
                 VOXEL_PROFILE_ZONE("audio");
                 submit_scene_audio(scene, info.delta_seconds);
             }

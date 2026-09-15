@@ -88,9 +88,11 @@ void build(voxel::Scene& scene, const SceneShape& shape) {
         const voxel::EntityHandle entity = scene.create_entity(
             voxel::EntityConfig{"Wall" + std::to_string(index)});
         voxel::Transform pose{};
+        const std::size_t column = index % 8;
+        const std::size_t row = index / 8;
         pose.origin =
-            voxel::Vec3{static_cast<float>((index % 8)) * 3.0F - 12.0F, 0.0F,
-                        static_cast<float>((index / 8)) * 3.0F - 6.0F};
+            voxel::Vec3{(static_cast<float>(column) * 3.0F) - 12.0F, 0.0F,
+                        (static_cast<float>(row) * 3.0F) - 6.0F};
         scene.set_entity_transform(entity, pose);
         const voxel::StaticBodyHandle body = scene.create_static_body(entity);
         static_cast<void>(scene.static_body(body).add_box(voxel::BoxShape{
@@ -129,7 +131,8 @@ void run_mix(std::size_t blocks) {
     build(scene, SceneShape{"mix", 32, 4, 8, 8});
     scene.audio().update(1.0F / 60.0F);
 
-    std::vector<float> output(1024 * voxel::audio_channel_count, 0.0F);
+    std::vector<float> output(std::size_t{1024} * voxel::audio_channel_count,
+                              0.0F);
     const Clock::time_point start = Clock::now();
     for (std::size_t block = 0; block < blocks; ++block) {
         static_cast<void>(scene.audio().render(output));

@@ -55,6 +55,10 @@ EditorApp::EditorApp(std::filesystem::path project_root)
 
 EditorApp::~EditorApp() = default;
 
+bool EditorApp::plays_audio() const {
+    return false;
+}
+
 bool EditorApp::simulates_physics() const {
     return false;
 }

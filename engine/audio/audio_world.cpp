@@ -598,8 +598,8 @@ struct AudioWorld::Impl {
         playback.stream->seek(static_cast<std::int64_t>(playback.position));
         playback.ring = index;
         playback.has_ring = true;
-        rings[index]->configure(playback.stream->info().channels,
-                                config.stream_buffer_frames);
+        rings[index]->configure(StreamShape{playback.stream->info().channels,
+                                            config.stream_buffer_frames});
         pump(playback);
         return true;
     }

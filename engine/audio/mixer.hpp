@@ -122,11 +122,6 @@ struct MixerVoiceState {
     float low_pass_right{};
 };
 
-struct StereoSample {
-    float left{};
-    float right{};
-};
-
 class Reverb final {
   public:
     Reverb();
