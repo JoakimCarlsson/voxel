@@ -51,7 +51,8 @@ the new component reaches the inspector.
 
 | Type | Notes |
 | --- | --- |
-| `BehaviorRequest` | `name` as a person typed it, `type_key`, and the `directory` to write into (default `src`). |
+| `BehaviorRequest` | `name` as a person typed it, `type_key`, the `directory` to write into (default `src`), and the `recipes` to compose. |
+| `BehaviorRecipe` | A recipe's `key` and the one-line `summary` that says what it gives you. |
 | `BehaviorScaffold` | `ok`, `message` (the project-relative path on success, the reason on failure), and the `source` written. |
 
 | Function | Notes |
@@ -59,6 +60,7 @@ the new component reaches the inspector.
 | `std::string behavior_class_name(std::string_view name)` | `Door Opener` and `DoorOpener` both give `DoorOpener`. |
 | `std::string behavior_file_stem(std::string_view name)` | `door_opener`. |
 | `std::string behavior_type_key(std::string_view name)` | `game.door_opener`. |
+| `std::vector<BehaviorRecipe> behavior_recipes()` | Every recipe the engine ships, by key. |
 | `std::string behavior_source(const BehaviorRequest&)` | The file's text, without writing it. |
 | `BehaviorScaffold add_project_behavior(root, const BehaviorRequest&)` | Writes the source and, for a project whose build script lists sources explicitly, adds it to that list. Refuses to overwrite. |
 
@@ -95,3 +97,18 @@ if (scaffold.ok) {
 See also: [Project tree](project-tree.md), [Behavior](scene/behavior.md),
 [Game schema](authoring/game-schema.md), [Process](process.md),
 [Authoring model](../authoring.md).
+
+## Recipes
+
+`BehaviorRequest::recipes` names capabilities to scaffold over. Each is a file
+under `engine/templates/recipes` divided into sections — `summary`, `includes`,
+`properties`, `apply_property`, `fields`, `helpers`, `members`, `initialize`,
+`update`, `fixed_update` — and `behavior_source` merges the sections of every
+named recipe into the one behaviour: includes are unioned and sorted, the
+property descriptors are concatenated, and a hook is only written when some
+recipe filled it.
+
+What comes out is working code, not a stub with holes in it. That is the point:
+it is how someone writing a behaviour learns which engine calls do the job,
+without reading the engine. Adding a recipe is adding a file; nothing else
+knows their names.

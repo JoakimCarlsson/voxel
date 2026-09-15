@@ -39,8 +39,8 @@ project's exported [game schema](api/authoring/game-schema.md) when one is
 beside the game binary. A schema older than the executable is refused rather
 than used, with the same check that blocks Play, because an agent editing game
 components against a stale schema is writing against a contract that no longer
-exists. The commands that exist to report or repair that state — `schema`,
-`doctor`, `project build`, `open`, `run`, `test` and `session` — report it
+exists. The commands that exist to report or repair that state â€” `schema`,
+`doctor`, `project build`, `open`, `run`, `test` and `session` â€” report it
 instead.
 
 ## Addressing
@@ -76,6 +76,8 @@ Every mutating command prints the address of what it created or changed.
 | `voxel apply <file>` | A file of commands, under one lock, as one undo entry. |
 | `voxel validate` | The whole project: identities, sidecars, references, overrides. |
 | `voxel behavior new` | Scaffold a C++ behaviour and list it in `CMakeLists.txt`. |
+| `voxel behavior new --with <recipes>` | Scaffold it over working examples of the engine capabilities it needs. |
+| `voxel behavior recipes` | The capabilities `--with` can start from, and what each one does. |
 | `voxel schema export\|show\|diff` | Game schema, and whether it matches the built executable. |
 | `voxel open` | Launch the editor on this project, or report the one already on it. |
 | `voxel run` | Launch the game as a separate process and stream its output. |
@@ -198,6 +200,18 @@ time to settle.
 The game reads `--screenshot` and `--after` itself and fills
 [`RunOptions`](api/engine.md) with them; `voxel project init` writes a `main`
 that does. A project whose `main` predates it ignores both.
+
+## Writing a behaviour from the command line
+
+A behaviour that has to cast a ray, read the mouse or push a body needs engine
+calls that no amount of reading the command table will reveal. `voxel behavior
+recipes` lists the capabilities the scaffolder knows, and
+`voxel behavior new carry --with input,ray-cast,rigid-body` writes a behaviour
+that already does each of them: the includes, the tuning properties with their
+ranges, the `apply_property` arms that read them, and small working members
+like `look_at()` and `drive()`. What comes out compiles and runs before it is
+edited, so the engine's API arrives as code rather than as documentation the
+CLI would have to carry and keep true.
 
 See also: [The editor](editor.md), [Authoring model](authoring.md),
 [Architecture](architecture.md), [the design](../cli.md).

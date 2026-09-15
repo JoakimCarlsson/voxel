@@ -1,0 +1,46 @@
+#summary
+Wake a dynamic body and drive it by velocity towards a point
+#includes
+<voxel/rigid_body.hpp>
+#properties
+    voxel::PropertyDescriptor response;
+    response.key = "response";
+    response.label = "Response";
+    response.type = voxel::PropertyType::Float;
+    response.default_value = voxel::make_float(12.0F);
+    response.minimum = 0.1F;
+    response.maximum = 60.0F;
+    type.properties.push_back(std::move(response));
+
+#apply_property
+        if (key == "response") {
+            response_ = value.number;
+        }
+#fields
+    float response_{12.0F};
+    float top_speed_{8.0F};
+#members
+    [[nodiscard]] voxel::RigidBodyHandle
+    body_of(voxel::EntityHandle target) const {
+        const voxel::VoxelBodyHandle voxels = scene().find_voxel_body(target);
+        if (voxels.valid()) {
+            return scene().voxel_body_rigid_body(voxels);
+        }
+        return scene().find_rigid_body(target);
+    }
+
+    void drive(voxel::RigidBodyHandle handle, voxel::Vec3 target) {
+        if (!scene().has_rigid_body(handle)) {
+            return;
+        }
+        voxel::RigidBody& body = scene().rigid_body(handle);
+        body.set_sleeping(false);
+        const voxel::Vec3 offset = target - body.world_center_of_mass();
+        voxel::Vec3 wanted = offset * response_;
+        const float speed = length(wanted);
+        if (speed > top_speed_) {
+            wanted = wanted * (top_speed_ / speed);
+        }
+        body.set_linear_velocity(wanted);
+        body.set_angular_velocity(body.angular_velocity() * 0.5F);
+    }

@@ -28,6 +28,9 @@ void test_revision_diff();
 void test_launch_failures();
 void test_sessions();
 void test_attached_session();
+void test_behavior_recipes();
+void test_behavior_with_recipes();
+void test_behavior_rejects_unknown_recipe();
 } // namespace voxel::cli::test
 
 int main() {
@@ -56,6 +59,9 @@ int main() {
     voxel::cli::test::test_launch_failures();
     voxel::cli::test::test_sessions();
     voxel::cli::test::test_attached_session();
+    voxel::cli::test::test_behavior_recipes();
+    voxel::cli::test::test_behavior_with_recipes();
+    voxel::cli::test::test_behavior_rejects_unknown_recipe();
     const int failed = voxel::cli::test::failures();
     if (failed == 0) {
         std::puts("All CLI tests passed");

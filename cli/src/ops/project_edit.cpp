@@ -1,9 +1,11 @@
 #include "ops/describe.hpp"
 #include "ops/ops.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <system_error>
 #include <utility>
+#include <vector>
 #include <voxel/document_file.hpp>
 #include <voxel/project_tree.hpp>
 
@@ -65,10 +67,54 @@ OpResult scene_new(Context& context, const Invocation& call) {
     return fields(std::move(out));
 }
 
+OpResult behavior_recipe_list(Context&, const Invocation&) {
+    Value out = Value::array();
+    for (const BehaviorRecipe& recipe : behavior_recipes()) {
+        Value row = Value::object();
+        row.set("recipe", recipe.key);
+        row.set("summary", recipe.summary);
+        out.push(std::move(row));
+    }
+    return rows(std::move(out));
+}
+
 OpResult behavior_new(Context& context, const Invocation& call) {
     BehaviorRequest request;
     request.name = std::string{call.argument(0)};
     request.type_key = call.option_or("key", {});
+    const std::string wanted = call.option_or("with", {});
+    std::size_t start = 0;
+    while (start < wanted.size()) {
+        std::size_t end = wanted.find(',', start);
+        if (end == std::string::npos) {
+            end = wanted.size();
+        }
+        std::string one = wanted.substr(start, end - start);
+        start = end + 1;
+        if (one.empty()) {
+            continue;
+        }
+        const std::vector<BehaviorRecipe> known = behavior_recipes();
+        const bool exists =
+            std::ranges::any_of(known, [&](const BehaviorRecipe& recipe) {
+                return recipe.key == one;
+            });
+        if (!exists) {
+            std::string named;
+            for (const BehaviorRecipe& recipe : known) {
+                if (!named.empty()) {
+                    named += ", ";
+                }
+                named += recipe.key;
+            }
+            std::string message{"No behaviour recipe is named "};
+            message += one;
+            message += "; voxel behavior recipes lists ";
+            message += named;
+            return failed(ExitCode::Usage, "unknown_recipe", message, {}, one);
+        }
+        request.recipes.push_back(std::move(one));
+    }
     const std::string directory = call.option_or("directory", {});
     if (!directory.empty()) {
         request.directory = directory;

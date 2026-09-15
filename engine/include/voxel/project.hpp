@@ -51,7 +51,15 @@ struct BehaviorRequest {
     std::string name;
     std::string type_key;
     std::filesystem::path directory{"src"};
+    std::vector<std::string> recipes;
 };
+
+struct BehaviorRecipe {
+    std::string key;
+    std::string summary;
+};
+
+[[nodiscard]] std::vector<BehaviorRecipe> behavior_recipes();
 
 struct BehaviorScaffold {
     bool ok{false};

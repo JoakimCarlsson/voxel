@@ -411,9 +411,18 @@ namespace {
                                "The behaviour's name")},
         .options = {value_option("key", ArgumentType::String,
                                  "Its component type key"),
+                    value_option("with", ArgumentType::String,
+                                 "Recipes to scaffold, comma separated"),
                     value_option("directory", ArgumentType::Path,
                                  "Where to write the source")},
         .run = behavior_new});
+
+    table.push_back(CommandSpec{
+        .noun = "behavior",
+        .verb = "recipes",
+        .summary = "The engine capabilities a new behaviour can start from",
+        .needs_project = false,
+        .run = behavior_recipe_list});
 
     table.push_back(CommandSpec{
         .noun = "diff",

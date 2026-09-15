@@ -85,6 +85,7 @@ if(VOXEL_CLI_BUILD_TESTS)
         tests/test_address.cpp
         tests/test_help.cpp
         tests/test_read_only.cpp
+        tests/test_behavior.cpp
         tests/test_mutations.cpp
         tests/test_batch.cpp
         tests/test_prefabs.cpp
