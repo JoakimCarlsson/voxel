@@ -6,6 +6,8 @@
 #include <system_error>
 #include <utility>
 #include <voxel/asset_meta.hpp>
+#include <voxel/audio_clip.hpp>
+#include <voxel/audio_resource.hpp>
 
 namespace voxel {
 namespace {
@@ -38,7 +40,8 @@ std::filesystem::path asset_meta_path(const std::filesystem::path& asset) {
 bool is_asset_path(const std::filesystem::path& asset) {
     const std::string extension = lowered(asset.extension().string());
     return extension == ".vox" || extension == ".scene" ||
-           extension == ".prefab";
+           extension == ".prefab" || extension == audio_resource_extension ||
+           is_audio_extension(asset);
 }
 
 std::optional<AssetMeta> load_asset_meta(const std::filesystem::path& asset) {

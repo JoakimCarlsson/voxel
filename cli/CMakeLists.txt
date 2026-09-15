@@ -91,6 +91,7 @@ if(VOXEL_CLI_BUILD_TESTS)
         tests/test_prefabs.cpp
         tests/test_diff.cpp
         tests/test_attach.cpp
+        tests/test_audio.cpp
     )
     target_include_directories(voxel_cli_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}")

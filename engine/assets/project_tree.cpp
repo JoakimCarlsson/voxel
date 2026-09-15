@@ -8,6 +8,8 @@
 #include <system_error>
 #include <utility>
 #include <voxel/asset_meta.hpp>
+#include <voxel/audio_clip.hpp>
+#include <voxel/audio_resource.hpp>
 #include <voxel/document_file.hpp>
 #include <voxel/project_tree.hpp>
 
@@ -62,6 +64,12 @@ EntryKind entry_kind_of(const std::filesystem::path& path) {
     if (extension == ".prefab") {
         return EntryKind::Prefab;
     }
+    if (extension == audio_resource_extension) {
+        return EntryKind::AudioResource;
+    }
+    if (is_audio_extension(path)) {
+        return EntryKind::Audio;
+    }
     if (extension == ".cpp" || extension == ".hpp" || extension == ".h" ||
         extension == ".cc" || extension == ".cxx" || extension == ".ixx") {
         return EntryKind::Source;
@@ -84,6 +92,10 @@ bool is_placeable_entry(EntryKind kind) noexcept {
 
 bool is_editable_entry(EntryKind kind) noexcept {
     return kind == EntryKind::Source || kind == EntryKind::Text;
+}
+
+bool is_audio_entry(EntryKind kind) noexcept {
+    return kind == EntryKind::Audio || kind == EntryKind::AudioResource;
 }
 
 bool is_ignored_directory(std::string_view name) noexcept {
@@ -133,6 +145,8 @@ ProjectResult create_document_asset(const std::filesystem::path& path,
     try {
         if (kind == DocumentAssetKind::Scene) {
             static_cast<void>(save_scene(SceneAsset{}, path));
+        } else if (kind == DocumentAssetKind::AudioResource) {
+            static_cast<void>(save_audio_resource(AudioResourceAsset{}, path));
         } else {
             static_cast<void>(save_prefab(PrefabAsset{}, path));
         }
