@@ -182,6 +182,25 @@ void test_attached_session() {
     VOXEL_CHECK(shown.result.ok());
     VOXEL_CHECK(text_at(shown.result.value, "name") == "From the CLI");
 
+    const std::string light =
+        "scenes/main.scene#" + to_string(project.sample().light);
+    const Execution sounded = project.run(
+        {"component", "add", light, "voxel.audio_source", "--attach"});
+    VOXEL_CHECK(sounded.result.ok());
+    VOXEL_CHECK(editor.applied_label() == "Add Component");
+    const SceneAsset sounding = read_scene_text(editor.document());
+    const EntityRecord* emitter =
+        find_entity(sounding.content, project.sample().light);
+    VOXEL_CHECK(emitter != nullptr &&
+                emitter->find_component(component_keys::audio_source) !=
+                    nullptr);
+    const SceneAsset saved = load_scene(project.scene_path());
+    const EntityRecord* on_disk =
+        find_entity(saved.content, project.sample().light);
+    VOXEL_CHECK(on_disk != nullptr &&
+                on_disk->find_component(component_keys::audio_source) ==
+                    nullptr);
+
     const Execution undone = project.run({"undo"});
     VOXEL_CHECK(undone.result.ok());
     VOXEL_CHECK(editor.undos() == 1);

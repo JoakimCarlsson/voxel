@@ -83,6 +83,7 @@ class SubsystemRegistry final {
     inspector(std::string_view type) const noexcept;
     void draw_gizmos(const GizmoDraw& draw, EditorContext& context, Guid entity,
                      const ComponentRecord& component, bool selected) const;
+    [[nodiscard]] bool has_gizmo(std::string_view type) const noexcept;
     [[nodiscard]] std::span<const std::unique_ptr<PanelContribution>>
     panels() const noexcept;
     void update_frame(EditorContext& context, const FrameInfo& frame) const;

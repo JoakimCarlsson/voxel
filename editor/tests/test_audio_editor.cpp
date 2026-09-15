@@ -43,6 +43,11 @@ void test_audio_editor() {
     VOXEL_CHECK(subsystems.inspector(component_keys::audio_listener) !=
                 nullptr);
     VOXEL_CHECK(subsystems.inspector(component_keys::audio_zone) != nullptr);
+    VOXEL_CHECK(subsystems.has_gizmo(component_keys::audio_source));
+    VOXEL_CHECK(subsystems.has_gizmo(component_keys::audio_listener));
+    VOXEL_CHECK(subsystems.has_gizmo(component_keys::audio_zone));
+    VOXEL_CHECK(subsystems.has_gizmo(component_keys::point_light));
+    VOXEL_CHECK(!subsystems.has_gizmo("game.nothing"));
     VOXEL_CHECK(has_panel(subsystems, "audio_resource"));
     for (const std::unique_ptr<PanelContribution>& panel :
          subsystems.panels()) {

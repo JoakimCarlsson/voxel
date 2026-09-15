@@ -5,6 +5,7 @@
 #include "subsystems/light/light_inspector.hpp"
 #include "subsystems/voxel/voxel_inspector.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace voxel::editor {
@@ -61,6 +62,13 @@ void SubsystemRegistry::draw_gizmos(const GizmoDraw& draw,
             contribution->draw(draw, context, entity, component, selected);
         }
     }
+}
+
+bool SubsystemRegistry::has_gizmo(std::string_view type) const noexcept {
+    return std::ranges::any_of(
+        gizmos_, [type](const std::unique_ptr<GizmoContribution>& gizmo) {
+            return gizmo->component_type() == type;
+        });
 }
 
 std::span<const std::unique_ptr<PanelContribution>>
