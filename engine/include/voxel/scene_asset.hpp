@@ -1,5 +1,6 @@
 #pragma once
 
+#include <voxel/audio_zone.hpp>
 #include <voxel/entity_document.hpp>
 #include <voxel/environment.hpp>
 #include <voxel/guid.hpp>
@@ -30,11 +31,13 @@ struct EnvironmentSettings {
 
 struct SceneSettings {
     EnvironmentSettings environment{};
+    AudioEnvironment acoustics{};
     DestructionSettings destruction{};
     Guid starting_camera{};
 
     [[nodiscard]] bool operator==(const SceneSettings& other) const noexcept {
         return environment == other.environment &&
+               acoustics == other.acoustics &&
                destruction.enabled == other.destruction.enabled &&
                destruction.minimum_impact_speed ==
                    other.destruction.minimum_impact_speed &&

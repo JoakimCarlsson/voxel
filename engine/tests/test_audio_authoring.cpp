@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <string>
 #include <vector>
+#include <voxel/document_file.hpp>
 #include <voxel/scene.hpp>
 #include <voxel/scene_audio.hpp>
 #include <voxel/scene_realization.hpp>
@@ -124,7 +125,25 @@ void test_audio_authoring() {
         AssetReference{fixture.resource_asset, "audio/steps.audio"});
     VOXEL_CHECK(shared == scene.audio().source(source).resource());
 
+    SceneAsset asset;
+    asset.content = document;
+    asset.settings.acoustics.reverb.send = 0.6F;
+    asset.settings.acoustics.high_frequency_damping = 0.3F;
+    asset.settings.acoustics.ambient_gain = 0.4F;
+    const SceneAsset parsed = read_scene_text(write_scene_text(asset));
+    VOXEL_CHECK(parsed.settings.acoustics == asset.settings.acoustics);
+    VOXEL_CHECK(parsed.settings == asset.settings);
+
     destroy_realization(scene, realized);
+    Scene levelled;
+    levelled.configure_audio(config);
+    const RealizeInput level_input{levelled, fixture.base.assets, registry};
+    const Realization level = realize_scene(level_input, asset);
+    VOXEL_CHECK(levelled.audio().default_environment() ==
+                asset.settings.acoustics);
+    VOXEL_CHECK(levelled.audio().environment() == asset.settings.acoustics);
+    destroy_realization(levelled, level);
+
     VOXEL_CHECK(scene.audio_sources().empty());
     VOXEL_CHECK(scene.audio_listeners().empty());
     VOXEL_CHECK(scene.audio_zones().empty());

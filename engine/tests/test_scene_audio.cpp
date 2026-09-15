@@ -75,6 +75,30 @@ void test_scene_audio() {
     const SceneAudioStats queries = resolve_audio_obstruction(scene);
     VOXEL_CHECK(queries.queries >= 1);
     VOXEL_CHECK(queries.obstructed == 0);
+    VOXEL_CHECK(approx(scene.audio().source(source).obstruction(), 0.0F));
+
+    const EntityHandle wall = scene.create_entity(EntityConfig{"Wall"});
+    scene.set_entity_transform(wall,
+                               Transform{Basis{}, Vec3{-2.0F, 0.0F, 0.0F}});
+    const StaticBodyHandle blocker = scene.create_static_body(wall);
+    static_cast<void>(scene.static_body(blocker).add_box(
+        BoxShape{Vec3{0.5F, 4.0F, 4.0F}, Transform{}}));
+    scene.resolve_transforms();
+    submit_scene_audio(scene, 1.0F / 60.0F);
+    const SceneAudioStats blocked = resolve_audio_obstruction(scene);
+    VOXEL_CHECK(blocked.queries >= 1);
+    VOXEL_CHECK(blocked.obstructed == blocked.queries);
+    VOXEL_CHECK(approx(scene.audio().source(source).obstruction(), 1.0F));
+    for (int index = 0; index < 60; ++index) {
+        submit_scene_audio(scene, 1.0F / 60.0F);
+    }
+    scene.destroy_entity(wall);
+    scene.resolve_transforms();
+    submit_scene_audio(scene, 1.0F / 60.0F);
+    static_cast<void>(resolve_audio_obstruction(scene));
+    VOXEL_CHECK(approx(scene.audio().source(source).obstruction(), 0.0F));
+
+    scene.audio().set_default_environment(AudioEnvironment{});
 
     scene.audio().obstruction_settings().enabled = false;
     submit_scene_audio(scene, 1.0F / 60.0F);
