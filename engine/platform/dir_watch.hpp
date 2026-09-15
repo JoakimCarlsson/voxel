@@ -39,6 +39,6 @@ class DirWatch {
 };
 
 [[nodiscard]] std::unique_ptr<DirWatch>
-make_dir_watch(const std::filesystem::path& root, DirWatchFilter filter);
+make_dir_watch(const std::filesystem::path& root, const DirWatchFilter& filter);
 
 } // namespace voxel

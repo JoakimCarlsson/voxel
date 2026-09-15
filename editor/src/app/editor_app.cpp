@@ -1,9 +1,9 @@
 #include "app/editor_app.hpp"
 
+#include "app/authoring.hpp"
 #include "app/layout.hpp"
 #include "app/shortcuts.hpp"
 #include "app/theme.hpp"
-#include "document/document_edit.hpp"
 #include "panels/panels.hpp"
 #include "viewport/game_view.hpp"
 #include "viewport/gizmo_draw.hpp"
@@ -38,16 +38,7 @@ constexpr float status_bar_padding = 4.0F;
 }
 
 void remove_selection(Document& document, std::string name) {
-    const std::vector<Guid> roots =
-        selection_roots(document.content(), document.selection().nodes());
-    if (roots.empty()) {
-        return;
-    }
-    DocumentState next = document.state();
-    next.content = removed_nodes(next.content, roots);
-    document.apply(std::make_unique<ReplaceStateCommand>(std::move(next),
-                                                         std::move(name)));
-    document.selection().clear();
+    remove_nodes(document, document.selection().nodes(), std::move(name));
 }
 
 void select_nodes(Document& document, std::span<const Guid> nodes) {
@@ -216,6 +207,9 @@ void EditorApp::open_project(const std::filesystem::path& root) {
 
     refresh_schema(true);
 
+    session_.set_allowed(settings_.allow_attach);
+    session_.start(project_root_, console_);
+
     settings_.last_project = project_root_;
     std::erase(settings_.recent_projects, project_root_.generic_string());
     settings_.recent_projects.insert(settings_.recent_projects.begin(),
@@ -343,6 +337,29 @@ void EditorApp::refresh_window_title() {
     }
 }
 
+void EditorApp::reload_open_document(EditorContext& context,
+                                     const std::string& relative) {
+    const std::size_t index = documents_.find(assets_->root() / relative);
+    if (index == DocumentList::not_found) {
+        return;
+    }
+    std::string message;
+    switch (reload_document(documents_.at(index), message)) {
+    case ReloadOutcome::Reloaded:
+        previewed_document_ = DocumentList::not_found;
+        context.console.info(message);
+        break;
+    case ReloadOutcome::Conflict:
+        context.console.warning(message);
+        break;
+    case ReloadOutcome::Failed:
+        context.console.error(message);
+        break;
+    case ReloadOutcome::Unchanged:
+        break;
+    }
+}
+
 void EditorApp::poll_project_changes(EditorContext& context) {
     std::size_t reloaded = 0;
     bool reindex = false;
@@ -370,6 +387,9 @@ void EditorApp::poll_project_changes(EditorContext& context) {
         assets_->forget(change.relative);
         previewed_document_ = DocumentList::not_found;
         ++reloaded;
+        if (is_document_entry(change.entry_kind)) {
+            reload_open_document(context, change.relative);
+        }
     }
     if (reindex) {
         assets_->rescan();
@@ -432,7 +452,8 @@ void EditorApp::add_entity(EditorContext& context, std::string_view type,
     const Guid parent = as_child ? document->selection().primary() : Guid{};
     std::string error;
     const Guid added =
-        create_entity(*document, context.components, parent, type, error);
+        create_entity(*document, context.components,
+                      EntityRequest{parent, std::string{type}, {}}, error);
     if (!added.valid()) {
         console_.error(error.empty() ? "Could not create the entity" : error);
         return;
@@ -445,30 +466,14 @@ void EditorApp::save_selection_as_prefab(const std::filesystem::path& path) {
     if (document == nullptr || document->selection().empty()) {
         return;
     }
-    const std::vector<Guid> roots =
-        selection_roots(document->content(), document->selection().nodes());
-    PrefabAsset asset;
-    asset.content = extracted_nodes(document->content(), roots);
-    for (const EntityRecord& entity : asset.content.entities) {
-        for (const ComponentRecord& component : entity.components) {
-            for (const PropertyEntry& entry : component.properties) {
-                if (entry.value.type != PropertyType::EntityRef &&
-                    entry.value.type != PropertyType::ComponentRef) {
-                    continue;
-                }
-                if (entry.value.entity.entity.valid() &&
-                    !has_node(asset.content, entry.value.entity.entity)) {
-                    console_.error(
-                        "Clear the reference " + entry.key + " on " +
-                        entity.name +
-                        " before extracting a prefab: it leaves the selection");
-                    return;
-                }
-            }
-        }
+    const PrefabExtract extract =
+        extracted_prefab(document->content(), document->selection().nodes());
+    if (!extract.ok()) {
+        console_.error(extract.error);
+        return;
     }
     try {
-        const Guid id = save_prefab(asset, path, backup_directory());
+        const Guid id = save_prefab(extract.asset, path, backup_directory());
         project_tree_.rescan();
         assets_->clear();
         assets_->rescan();
@@ -536,12 +541,10 @@ void EditorApp::start_game() {
             .generic_string();
 
     LaunchRequest launch;
-    launch.working_directory = project_root_;
+    launch.working_directory = assets_->root();
     launch.embed_handle = window_handle();
     launch.executable = game_binary();
     launch.arguments = split_arguments(project_.game_arguments);
-    launch.arguments.emplace_back("--project");
-    launch.arguments.push_back(assets_->root().generic_string());
     launch.arguments.emplace_back("--scene");
     launch.arguments.push_back(relative);
     if (schema_.has_value()) {
@@ -1004,6 +1007,22 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
         } else {
             ImGui::TextDisabled("No game schema");
         }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Allow attached sessions", nullptr,
+                            &settings_.allow_attach)) {
+            session_.set_allowed(settings_.allow_attach);
+            if (settings_.allow_attach) {
+                session_.start(project_root_, console_);
+            } else {
+                session_.stop();
+                console_.info("Attached sessions refused");
+            }
+        }
+        if (session_.listening()) {
+            ImGui::TextDisabled("Session %s on 127.0.0.1:%u",
+                                session_.name().c_str(),
+                                static_cast<unsigned>(session_.port()));
+        }
         ImGui::EndMenu();
     }
 
@@ -1141,6 +1160,18 @@ void EditorApp::draw_status_bar(EditorContext& context) {
             }
             ImGui::PopStyleColor();
         }
+        ImGui::SameLine();
+        if (!settings_.allow_attach) {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  to_vec4(palette().text_secondary));
+            ImGui::TextUnformatted("  |  attach refused");
+            ImGui::PopStyleColor();
+        } else if (session_.listening()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().accent));
+            ImGui::Text("  |  session %s  |  %zu edit(s) attached",
+                        session_.name().c_str(), session_.served());
+            ImGui::PopStyleColor();
+        }
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -1175,6 +1206,7 @@ void EditorApp::update(const AppContext& app, const FrameInfo& frame) {
     draw_status_bar(context);
 
     run_actions(context);
+    session_.poll(documents_, assets_->root(), console_);
     sync_preview(scene);
     refresh_window_title();
     persist_project_state();

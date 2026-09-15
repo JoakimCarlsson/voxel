@@ -12,13 +12,18 @@ through `voxel::App`. Geometry is authored in MagicaVoxel and composed into scen
 entities that carry components, with reusable hierarchies saved as prefabs and
 gameplay written as compiled C++ behaviour components.
 
-The repository is the tool: `engine/` is the library and `editor/` is the
-program built on it. A game is not part of this repository. A game is a
+The repository is the tool. `engine/` is the library a game links: the runtime
+and the authored data model it loads, entities, components, scenes and prefabs
+included. `authoring/` is the editing layer over it, undo history and the
+session protocol, which no game links. `editor/` and `cli/` are the two
+programs built on both: the one a person drives and the one an agent drives.
+
+A game is not part of this repository. A game is a
 **project**: a directory of vox models, prefabs and scenes plus its own CMake
 project, kept wherever its author keeps it, which the editor opens, edits and
 plays. The editor opens
-a project — a directory of vox models and prefabs kept wherever its author
-keeps it — shows it live in the real engine, and writes the same files the
+a project ï¿½ a directory of vox models and prefabs kept wherever its author
+keeps it ï¿½ shows it live in the real engine, and writes the same files the
 game loads. See [docs/editor.md](docs/editor.md).
 
 The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVoxel.
@@ -100,14 +105,16 @@ Guides:
 | [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [Physics](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
+| [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 
 API reference:
 
 | Page | Types |
 | --- | --- |
-| [Engine](docs/api/engine.md) | `run`, `run_tooling`, `RunOptions`, `ToolingRequest`, `App`, `AppContext`, `FrameInfo` |
-| [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit`, `open_path`, `reveal_path` |
+| [Engine](docs/api/engine.md) | `run`, `RunOptions`, `App`, `AppContext`, `FrameInfo` |
+| [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit`, `raise_window`, `open_path`, `reveal_path` |
 | [Process](docs/api/process.md) | `Process`, `ProcessConfig` |
+| [Image](docs/api/image.md) | `Image`, `write_png`, `save_png` |
 | [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Asset library](docs/api/asset-library.md) | `AssetLibrary` |

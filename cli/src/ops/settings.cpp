@@ -1,0 +1,280 @@
+#include "document/document_edit.hpp"
+#include "ops/describe.hpp"
+#include "ops/ops.hpp"
+
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace voxel::cli {
+namespace {
+
+enum class SettingType : std::uint8_t { Bool, Float, Color, Enum, Guid };
+
+struct SettingSpec {
+    std::string_view key;
+    SettingType type{SettingType::Float};
+    std::vector<std::string_view> options;
+};
+
+[[nodiscard]] const std::vector<SettingSpec>& setting_specs() {
+    static const std::vector<SettingSpec> specs{
+        {"environment.background_mode", SettingType::Enum, {"color", "sky"}},
+        {"environment.background", SettingType::Color, {}},
+        {"environment.sky_top", SettingType::Color, {}},
+        {"environment.sky_horizon", SettingType::Color, {}},
+        {"environment.sky_ground", SettingType::Color, {}},
+        {"environment.sky_energy", SettingType::Float, {}},
+        {"environment.ambient_source", SettingType::Enum, {"color", "sky"}},
+        {"environment.ambient", SettingType::Color, {}},
+        {"environment.ambient_energy", SettingType::Float, {}},
+        {"environment.ambient_occlusion", SettingType::Bool, {}},
+        {"environment.ambient_occlusion_distance", SettingType::Float, {}},
+        {"environment.ambient_occlusion_intensity", SettingType::Float, {}},
+        {"environment.exposure", SettingType::Float, {}},
+        {"environment.tonemapper", SettingType::Enum, {"linear", "aces"}},
+        {"destruction.enabled", SettingType::Bool, {}},
+        {"destruction.minimum_impact_speed", SettingType::Float, {}},
+        {"destruction.stress_falloff_radius", SettingType::Float, {}},
+        {"destruction.maximum_damage_radius", SettingType::Float, {}},
+        {"starting_camera", SettingType::Guid, {}},
+    };
+    return specs;
+}
+
+[[nodiscard]] const SettingSpec* find_setting(std::string_view key) {
+    for (const SettingSpec& spec : setting_specs()) {
+        if (spec.key == key) {
+            return &spec;
+        }
+    }
+    return nullptr;
+}
+
+[[nodiscard]] float* float_of(SceneSettings& settings, std::string_view key) {
+    EnvironmentSettings& environment = settings.environment;
+    if (key == "environment.sky_energy") {
+        return &environment.sky_energy;
+    }
+    if (key == "environment.ambient_energy") {
+        return &environment.ambient_energy;
+    }
+    if (key == "environment.ambient_occlusion_distance") {
+        return &environment.ambient_occlusion_distance;
+    }
+    if (key == "environment.ambient_occlusion_intensity") {
+        return &environment.ambient_occlusion_intensity;
+    }
+    if (key == "environment.exposure") {
+        return &environment.exposure;
+    }
+    if (key == "destruction.minimum_impact_speed") {
+        return &settings.destruction.minimum_impact_speed;
+    }
+    if (key == "destruction.stress_falloff_radius") {
+        return &settings.destruction.stress_falloff_radius;
+    }
+    if (key == "destruction.maximum_damage_radius") {
+        return &settings.destruction.maximum_damage_radius;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] bool* bool_of(SceneSettings& settings, std::string_view key) {
+    if (key == "environment.ambient_occlusion") {
+        return &settings.environment.ambient_occlusion;
+    }
+    if (key == "destruction.enabled") {
+        return &settings.destruction.enabled;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] Color* color_of(SceneSettings& settings, std::string_view key) {
+    EnvironmentSettings& environment = settings.environment;
+    if (key == "environment.background") {
+        return &environment.background;
+    }
+    if (key == "environment.sky_top") {
+        return &environment.sky_top;
+    }
+    if (key == "environment.sky_horizon") {
+        return &environment.sky_horizon;
+    }
+    if (key == "environment.sky_ground") {
+        return &environment.sky_ground;
+    }
+    if (key == "environment.ambient") {
+        return &environment.ambient;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] std::string enum_text(const SceneSettings& settings,
+                                    std::string_view key) {
+    const EnvironmentSettings& environment = settings.environment;
+    if (key == "environment.background_mode") {
+        return environment.background_mode == BackgroundMode::Sky ? "sky"
+                                                                  : "color";
+    }
+    if (key == "environment.ambient_source") {
+        return environment.ambient_source == AmbientSource::Sky ? "sky"
+                                                                : "color";
+    }
+    return environment.tonemapper == Tonemapper::Aces ? "aces" : "linear";
+}
+
+void set_enum(SceneSettings& settings, const SettingSpec& spec,
+              std::string_view value) {
+    const std::string_view key = spec.key;
+    EnvironmentSettings& environment = settings.environment;
+    if (key == "environment.background_mode") {
+        environment.background_mode =
+            value == "sky" ? BackgroundMode::Sky : BackgroundMode::Color;
+        return;
+    }
+    if (key == "environment.ambient_source") {
+        environment.ambient_source =
+            value == "sky" ? AmbientSource::Sky : AmbientSource::Color;
+        return;
+    }
+    environment.tonemapper =
+        value == "aces" ? Tonemapper::Aces : Tonemapper::Linear;
+}
+
+[[nodiscard]] Value read_settings(const SceneSettings& settings) {
+    Value out = Value::object();
+    SceneSettings copy = settings;
+    for (const SettingSpec& spec : setting_specs()) {
+        const std::string key{spec.key};
+        switch (spec.type) {
+        case SettingType::Bool:
+            out.set(key, Value::boolean(*bool_of(copy, spec.key)));
+            break;
+        case SettingType::Float:
+            out.set(key, Value::number(
+                             static_cast<double>(*float_of(copy, spec.key))));
+            break;
+        case SettingType::Color:
+            out.set(key, from_color(*color_of(copy, spec.key)));
+            break;
+        case SettingType::Enum:
+            out.set(key, Value::text(enum_text(settings, spec.key)));
+            break;
+        case SettingType::Guid:
+            out.set(key, Value::text(to_string(settings.starting_camera)));
+            break;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+OpResult scene_settings(Context& context, const Invocation& call) {
+    Address address;
+    if (!parse_address(call.argument(0), address)) {
+        return failed(ExitCode::Usage, "bad_address",
+                      "Could not read the address " +
+                          std::string{call.argument(0)});
+    }
+    Failure failure;
+    OpenDocument* open = open_document(context, address.document, failure);
+    if (open == nullptr) {
+        return failed(failure.code, failure.error, failure.message,
+                      failure.address, failure.property);
+    }
+    if (open->document.kind() != authoring::DocumentKind::Scene) {
+        return failed(ExitCode::Usage, "not_a_scene",
+                      "Only a scene carries settings", open->located.relative,
+                      {});
+    }
+    if (call.count() < 2) {
+        Value current = read_settings(open->document.settings());
+        current.set("address", open->located.relative);
+        return fields(std::move(current));
+    }
+    SceneSettings after = open->document.settings();
+    for (std::size_t index = 1; index < call.count(); ++index) {
+        const std::string_view text = call.argument(index);
+        const std::size_t equals = text.find('=');
+        if (equals == std::string_view::npos) {
+            return failed(ExitCode::Usage, "bad_assignment",
+                          "Write settings as <key>=<value>",
+                          open->located.relative, std::string{text});
+        }
+        const std::string_view key = text.substr(0, equals);
+        const std::string_view value = text.substr(equals + 1);
+        const SettingSpec* spec = find_setting(key);
+        if (spec == nullptr) {
+            return failed(ExitCode::Validation, "unknown_setting",
+                          "No scene setting is named " + std::string{key},
+                          open->located.relative, std::string{key});
+        }
+        switch (spec->type) {
+        case SettingType::Bool:
+            *bool_of(after, key) = value == "true" || value == "1";
+            break;
+        case SettingType::Float: {
+            Vec3 parsed{};
+            if (!read_vector(std::string{value} + ",0,0", parsed)) {
+                return failed(ExitCode::Validation, "bad_number",
+                              std::string{key} + " takes a number",
+                              open->located.relative, std::string{key});
+            }
+            *float_of(after, key) = parsed.x;
+            break;
+        }
+        case SettingType::Color: {
+            Vec3 parsed{};
+            if (!read_vector(value, parsed)) {
+                return failed(ExitCode::Validation, "bad_color",
+                              std::string{key} + " takes r,g,b",
+                              open->located.relative, std::string{key});
+            }
+            *color_of(after, key) = Color{parsed.x, parsed.y, parsed.z};
+            break;
+        }
+        case SettingType::Enum: {
+            const bool known =
+                std::ranges::find(spec->options, value) != spec->options.end();
+            if (!known) {
+                return failed(ExitCode::Validation, "bad_option",
+                              std::string{key} + " takes one of " +
+                                  std::string{spec->options.front()} + ", " +
+                                  std::string{spec->options.back()},
+                              open->located.relative, std::string{key});
+            }
+            set_enum(after, *spec, value);
+            break;
+        }
+        case SettingType::Guid: {
+            if (value.empty() || value == "none") {
+                after.starting_camera = Guid{};
+                break;
+            }
+            const std::optional<Guid> camera = guid_from_string(value);
+            if (!camera.has_value()) {
+                return failed(ExitCode::Validation, "bad_guid",
+                              std::string{key} + " takes an entity Guid",
+                              open->located.relative, std::string{key});
+            }
+            after.starting_camera = *camera;
+            break;
+        }
+        }
+    }
+    Value out = read_settings(after);
+    out.set("address", open->located.relative);
+    if (context.options().dry_run) {
+        return dry_run(std::move(out), "Scene Settings");
+    }
+    if (after == open->document.settings()) {
+        return fields(std::move(out));
+    }
+    open->document.apply(std::make_unique<authoring::SetSettingsCommand>(
+        after, "Scene Settings"));
+    return saved(context, *open, std::move(out), "Scene Settings");
+}
+
+} // namespace voxel::cli

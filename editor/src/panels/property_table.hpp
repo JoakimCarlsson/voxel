@@ -1,7 +1,7 @@
 #pragma once
 
+#include "app/authoring.hpp"
 #include "app/editor_context.hpp"
-#include "document/command.hpp"
 
 #include <imgui.h>
 #include <span>
@@ -56,9 +56,6 @@ void property_readonly(const char* label, std::string_view value);
 bool property_value_row(EditorContext& context,
                         const PropertyDescriptor& descriptor,
                         PropertyValue& value);
-
-[[nodiscard]] Vec3 euler_degrees_from_basis(const Basis& basis) noexcept;
-[[nodiscard]] Basis basis_from_euler_degrees(Vec3 euler) noexcept;
 
 class EntityEdit final {
   public:

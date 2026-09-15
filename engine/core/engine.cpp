@@ -19,20 +19,22 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
-#include <span>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <voxel/asset_library.hpp>
+#include <voxel/component_type.hpp>
 #include <voxel/document_file.hpp>
 #include <voxel/engine.hpp>
-#include <voxel/game_schema.hpp>
+#include <voxel/image.hpp>
 #include <voxel/scene_runtime.hpp>
 
 namespace voxel {
 namespace {
 
 constexpr float max_delta_seconds = 0.25F;
+constexpr float headless_step_seconds = 1.0F / 60.0F;
 
 bool is_close_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_QUIT ||
@@ -97,68 +99,81 @@ int run(App& app) {
     return run(app, WindowConfig{});
 }
 
+[[nodiscard]] std::string_view argument(std::span<char* const> arguments,
+                                        std::string_view name) {
+    for (std::size_t index = 1; index + 1 < arguments.size(); ++index) {
+        if (std::string_view{arguments[index]} == name) {
+            return arguments[index + 1];
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] bool has_argument(std::span<char* const> arguments,
+                                std::string_view name) {
+    for (std::size_t index = 1; index < arguments.size(); ++index) {
+        if (std::string_view{arguments[index]} == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] std::uint64_t number(std::span<char* const> arguments,
+                                   std::string_view name,
+                                   std::uint64_t fallback) {
+    const std::string_view text = argument(arguments, name);
+    if (text.empty()) {
+        return fallback;
+    }
+    return std::strtoull(std::string{text}.c_str(), nullptr, 10);
+}
+
+RunOptions parse_run_options(int argc, char** argv) {
+    const std::span<char* const> arguments{argv,
+                                           static_cast<std::size_t>(argc)};
+    RunOptions options;
+    options.project_root = argument(arguments, "--project");
+    options.startup_scene = argument(arguments, "--scene");
+    options.screenshot = argument(arguments, "--screenshot");
+    options.screenshot_frame = number(arguments, "--after", 0);
+    options.max_frames = number(arguments, "--frames", 0);
+    options.headless = has_argument(arguments, "--headless");
+    options.window.embed_handle =
+        static_cast<std::uintptr_t>(number(arguments, "--wid", 0));
+    options.window.width = static_cast<int>(number(arguments, "--width", 1280));
+    options.window.height =
+        static_cast<int>(number(arguments, "--height", 720));
+    return options;
+}
+
 int run(App& app, const WindowConfig& window) {
     RunOptions options;
     options.window = window;
     return run(app, options);
 }
 
-RunOptions parse_run_options(int argc, char** argv) {
-    RunOptions options;
-    const std::span<char*> values{argv, static_cast<std::size_t>(argc)};
-    for (std::size_t index = 1; index + 1 < values.size(); ++index) {
-        const std::string_view name{values[index]};
-        if (name == "--project") {
-            options.project_root = values[index + 1];
-        } else if (name == "--scene") {
-            options.startup_scene = values[index + 1];
-        } else if (name == "--wid") {
-            options.window.embed_handle =
-                std::strtoull(values[index + 1], nullptr, 10);
-        }
-    }
-    return options;
-}
-
-ToolingRequest run_tooling(int argc, char** argv) {
-    const std::span<char*> values{argv, static_cast<std::size_t>(argc)};
-    const std::string executable =
-        values.empty() ? std::string{} : std::string{values.front()};
-    const std::string identity =
-        executable_identity(std::filesystem::path{executable});
-    for (std::size_t index = 1; index < values.size(); ++index) {
-        const std::string_view name{values[index]};
-        if (name == "--voxel-identity") {
-            std::fprintf(stdout, "protocol %u build %s fingerprint %s\n",
-                         schema_protocol_version, identity.c_str(),
-                         component_registry().fingerprint().c_str());
-            return ToolingRequest{true, 0};
-        }
-        if (name != "--voxel-export-schema" || index + 1 >= values.size()) {
-            continue;
-        }
-        try {
-            save_game_schema(export_game_schema(component_registry(), identity),
-                             std::filesystem::path{values[index + 1]});
-        } catch (const std::exception& error) {
-            std::fprintf(stderr, "%s\n", error.what());
-            return ToolingRequest{true, 1};
-        }
-        return ToolingRequest{true, 0};
-    }
-    return ToolingRequest{};
-}
-
 int run(App& app, const RunOptions& options) {
     const WindowConfig& window_config = options.window;
     try {
         VOXEL_PROFILE_THREAD_NAME("main");
-        WindowSdl window{window_config};
-        RendererVulkan renderer{window.native_handle()};
-        VoxelRendererVulkan voxel_renderer{renderer.interop()};
-        UiImgui ui{window.native_handle(), renderer.interop()};
-        bind_desktop_window(window.native_handle());
-        app.configure_ui();
+        const bool headless = options.headless;
+        std::optional<WindowSdl> window;
+        std::optional<RendererVulkan> renderer;
+        std::optional<UiImgui> ui;
+        if (headless) {
+            renderer.emplace(static_cast<std::uint32_t>(window_config.width),
+                             static_cast<std::uint32_t>(window_config.height));
+        } else {
+            window.emplace(window_config);
+            renderer.emplace(window->native_handle());
+        }
+        VoxelRendererVulkan voxel_renderer{renderer->interop()};
+        if (!headless) {
+            ui.emplace(window->native_handle(), renderer->interop());
+            bind_desktop_window(window->native_handle());
+            app.configure_ui();
+        }
 
         InputMap input_map;
         app.configure_input(input_map);
@@ -187,15 +202,15 @@ int run(App& app, const RunOptions& options) {
         float physics_accumulator = 0.0F;
         MouseMode applied_mouse_mode = MouseMode::Visible;
         auto handle_event = [&](const SDL_Event& event) {
-            ui.process_event(event);
+            ui->process_event(event);
             const bool ui_owns_mouse =
-                ui.wants_mouse() && input.mouse_mode() == MouseMode::Visible;
+                ui->wants_mouse() && input.mouse_mode() == MouseMode::Visible;
             InputAccess::process_event(input, event, ui_owns_mouse,
-                                       ui.wants_keyboard());
+                                       ui->wants_keyboard());
             if (is_close_event(event)) {
                 running = false;
             } else if (is_resize_event(event)) {
-                renderer.request_resize();
+                renderer->request_resize();
             }
             if (is_suspend_event(event)) {
                 suspended = true;
@@ -203,7 +218,7 @@ int run(App& app, const RunOptions& options) {
                 suspended = false;
             }
             if (is_debug_toggle_event(event)) {
-                ui.toggle_debug();
+                ui->toggle_debug();
             }
             if (event.type == SDL_EVENT_DROP_FILE &&
                 event.drop.data != nullptr) {
@@ -218,52 +233,65 @@ int run(App& app, const RunOptions& options) {
             const Clock::time_point frame_begin = Clock::now();
             InputAccess::begin_frame(input);
             SDL_Event event{};
-            {
+            if (!headless) {
                 VOXEL_PROFILE_ZONE("events");
-                while (window.poll_event(event)) {
+                while (window->poll_event(event)) {
                     handle_event(event);
                 }
+                pump_file_dialogs();
             }
-            pump_file_dialogs();
             const Clock::time_point events_end = Clock::now();
 
             if (!running) {
                 break;
             }
 
-            int pixel_width{};
-            int pixel_height{};
-            if (!window.drawable_size(pixel_width, pixel_height)) {
-                throw std::runtime_error{SDL_GetError()};
-            }
-
-            if (suspended || pixel_width == 0 || pixel_height == 0) {
-                if (window.wait_event(event, 100)) {
-                    handle_event(event);
+            int pixel_width = window_config.width;
+            int pixel_height = window_config.height;
+            if (!headless) {
+                if (!window->drawable_size(pixel_width, pixel_height)) {
+                    throw std::runtime_error{SDL_GetError()};
                 }
-                continue;
-            }
 
-            int window_width{};
-            int window_height{};
-            if (!window.size(window_width, window_height)) {
-                throw std::runtime_error{SDL_GetError()};
-            }
-            InputAccess::set_viewport_size(
-                input, Vec2{static_cast<float>(window_width),
-                            static_cast<float>(window_height)});
+                if (suspended || pixel_width == 0 || pixel_height == 0) {
+                    if (window->wait_event(event, 100)) {
+                        handle_event(event);
+                    }
+                    continue;
+                }
 
-            if (input.mouse_mode() != applied_mouse_mode) {
-                applied_mouse_mode = input.mouse_mode();
-                static_cast<void>(window.set_mouse_mode(applied_mouse_mode));
+                int window_width{};
+                int window_height{};
+                if (!window->size(window_width, window_height)) {
+                    throw std::runtime_error{SDL_GetError()};
+                }
+                InputAccess::set_viewport_size(
+                    input, Vec2{static_cast<float>(window_width),
+                                static_cast<float>(window_height)});
+
+                if (input.mouse_mode() != applied_mouse_mode) {
+                    applied_mouse_mode = input.mouse_mode();
+                    static_cast<void>(
+                        window->set_mouse_mode(applied_mouse_mode));
+                }
+            } else {
+                InputAccess::set_viewport_size(
+                    input, Vec2{static_cast<float>(pixel_width),
+                                static_cast<float>(pixel_height)});
             }
 
             const Clock::time_point now = Clock::now();
             FrameInfo info{};
-            info.elapsed_seconds = seconds_between(start, now);
-            info.delta_seconds =
-                std::min(static_cast<float>(seconds_between(previous, now)),
-                         max_delta_seconds);
+            if (headless) {
+                info.delta_seconds = headless_step_seconds;
+                info.elapsed_seconds =
+                    static_cast<double>(frame_index) * headless_step_seconds;
+            } else {
+                info.elapsed_seconds = seconds_between(start, now);
+                info.delta_seconds =
+                    std::min(static_cast<float>(seconds_between(previous, now)),
+                             max_delta_seconds);
+            }
             info.frame_index = frame_index++;
             info.aspect_ratio = static_cast<float>(pixel_width) /
                                 static_cast<float>(pixel_height);
@@ -314,9 +342,9 @@ int run(App& app, const RunOptions& options) {
             }
             const Clock::time_point physics_end = Clock::now();
 
-            {
+            if (!headless) {
                 VOXEL_PROFILE_ZONE("ui begin");
-                ui.begin_frame();
+                ui->begin_frame();
             }
             const Clock::time_point ui_begin_end = Clock::now();
 
@@ -328,15 +356,15 @@ int run(App& app, const RunOptions& options) {
             }
             const Clock::time_point update_end = Clock::now();
 
-            {
+            if (!headless) {
                 VOXEL_PROFILE_ZONE("ui");
                 if (app.has_engine_hud()) {
-                    ui.draw_hud(stats);
+                    ui->draw_hud(stats);
                 }
                 if (app.has_engine_debug_panel()) {
-                    ui.draw_debug(stats, scene, app);
+                    ui->draw_debug(stats, scene, app);
                 }
-                ui.end_frame();
+                ui->end_frame();
             }
             const Clock::time_point ui_end = Clock::now();
 
@@ -385,13 +413,35 @@ int run(App& app, const RunOptions& options) {
                 [&voxel_renderer](const RecordContext& context) {
                     voxel_renderer.record_composite(context);
                 };
-            passes.record_overlay = [&ui](vk::CommandBuffer command_buffer) {
-                ui.record(command_buffer);
-            };
-            const DrawTimings draw_timings = renderer.draw(
+            if (!headless) {
+                passes.record_overlay =
+                    [&ui](vk::CommandBuffer command_buffer) {
+                        ui->record(command_buffer);
+                    };
+            }
+            const bool wants_capture = !options.screenshot.empty() &&
+                                       frame_index > options.screenshot_frame;
+            if (wants_capture && !renderer->capture_pending()) {
+                renderer->request_capture();
+            }
+            const DrawTimings draw_timings = renderer->draw(
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},
                 passes);
+            if (Image captured; renderer->take_capture(captured)) {
+                try {
+                    save_png(captured, options.screenshot);
+                    std::fprintf(stdout, "wrote %s (%ux%u)\n",
+                                 options.screenshot.string().c_str(),
+                                 captured.width, captured.height);
+                    std::fflush(stdout);
+                } catch (const std::exception& problem) {
+                    std::fprintf(stderr, "%s\n", problem.what());
+                }
+                if (options.quit_after_screenshot) {
+                    running = false;
+                }
+            }
 
             const Clock::time_point frame_end = Clock::now();
             FrameSample sample{};
@@ -412,6 +462,9 @@ int run(App& app, const RunOptions& options) {
             VOXEL_PROFILE_PLOT("record ms", sample.record_ms);
             VOXEL_PROFILE_PLOT("present wait ms", sample.wait_ms);
             VOXEL_PROFILE_FRAME_MARK;
+            if (options.max_frames != 0 && frame_index >= options.max_frames) {
+                running = false;
+            }
         }
 
         release_desktop_resources();

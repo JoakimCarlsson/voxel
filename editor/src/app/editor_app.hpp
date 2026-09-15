@@ -1,13 +1,14 @@
 #pragma once
 
 #include "app/actions.hpp"
+#include "app/authoring.hpp"
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
 #include "app/panel_registry.hpp"
+#include "app/session_server.hpp"
 #include "app/settings.hpp"
 #include "app/subsystem.hpp"
 #include "panels/property_table.hpp"
-#include "preview/preview.hpp"
 #include "run/game_launcher.hpp"
 #include "run/project_builder.hpp"
 #include "viewport/viewport.hpp"
@@ -58,6 +59,8 @@ class EditorApp final : public App {
     void sync_preview(Scene& scene);
     void refresh_window_title();
     void poll_project_changes(EditorContext& context);
+    void reload_open_document(EditorContext& context,
+                              const std::string& relative);
     void add_entity(EditorContext& context, std::string_view type,
                     bool as_child);
     void save_selection_as_prefab(const std::filesystem::path& path);
@@ -82,6 +85,7 @@ class EditorApp final : public App {
     Viewport viewport_;
     GameLauncher launcher_;
     ProjectBuilder builder_;
+    SessionServer session_;
     std::optional<GameSchema> schema_;
     bool schema_stale_{false};
     bool play_after_build_{false};

@@ -88,7 +88,7 @@ The editor does not run the game inside itself, and contains no game code. It
 has no play mode of its own. Play is Save and Play: the selected scene and any
 dirty prefab documents are saved first, and cancelling or any save failure
 cancels Play. It then launches the program the project names in `project.voxel`
-as a separate process, passing `--project` and `--scene`, with its output piped
+as a separate process in the asset root, passing `--scene`, with its output piped
 back into the console panel.
 
 A game's own component types reach the editor as data. A successful build
@@ -143,17 +143,23 @@ commands        mutations on the document, with undo
 document        the edited data, its path and dirty state
 ```
 
-The bottom two layers hold most of the logic that can be wrong and neither
-needs a window, so they are tested headlessly in `editor/tests/`, the same way
-`voxel`, `physics` and `core` are.
+The bottom three layers hold most of the logic that can be wrong and none of
+them needs a window, so they live outside the editor entirely, in the
+`voxel_authoring` library under `authoring/`, and are tested headlessly in
+`editor/tests/`, the same way `voxel`, `physics` and `core` are. The
+[CLI](../cli.md) links the same library, which is what makes an agent's edit
+and a menu's edit the same `Command` applied to the same `Document`.
 
 ```text
+authoring/
+  src/
+    document/       document, command, history, selection, document editing
+    preview/        document to Scene, authoring camera
+
 editor/
   src/
     main.cpp
     app/            editor app, panel registry, actions, shortcuts, settings, theme
-    document/       document, command, history, selection, document editing
-    preview/        document to Scene, editor camera
     viewport/       viewport, ray picking, tool dispatch, transform gizmo
     panels/         hierarchy, inspector, project, console, property rows, search
     subsystems/     one folder per engine subsystem being authored
@@ -163,9 +169,21 @@ editor/
   tests/
 ```
 
-The four middle folders are horizontal and bounded: a document layer that is
-per-feature is not a document layer. Everything unbounded lives under
-`subsystems/`.
+The horizontal folders are bounded: a document layer that is per-feature is
+not a document layer. Everything unbounded lives under `subsystems/`.
+
+## Attached sessions
+
+The editor advertises a loopback endpoint in
+`<project>/.voxel-editor/session.json` so [the CLI](cli.md) can edit the
+documents it has open. A forwarded edit arrives as one labelled
+`ReplaceStateCommand` applied through `Document::apply` where the editor
+already drains its action queue, so it reaches the viewport on the next frame,
+sits in the undo history as one entry, and leaves the document dirty for the
+human to save. The editor answers `hello`, `document`, `apply`, `undo`, `redo`
+and `history` and refuses everything else; it runs no CLI code and evaluates
+nothing it is sent. **Project, Allow attached sessions** turns the endpoint
+off, and the status bar names the session and counts the edits it has served.
 
 ## Adding a subsystem
 

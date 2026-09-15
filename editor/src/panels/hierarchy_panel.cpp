@@ -1,8 +1,8 @@
+#include "app/authoring.hpp"
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
 #include "app/icons.hpp"
 #include "app/theme.hpp"
-#include "document/document_edit.hpp"
 #include "panels/panels.hpp"
 #include "panels/search.hpp"
 #include "run/game_launcher.hpp"
@@ -151,31 +151,6 @@ void draw_badge(const Badge& badge) {
         }
     }
     return true;
-}
-
-void apply_rename(Document& document, Guid node, const std::string& wanted) {
-    if (!has_node(document.content(), node) || wanted.empty()) {
-        return;
-    }
-    if (node_name(document.content(), node) == wanted) {
-        return;
-    }
-    if (const EntityRecord* record = find_entity(document.content(), node)) {
-        EntityRecord after = *record;
-        after.name = wanted;
-        document.apply(std::make_unique<SetEntityCommand>(
-            *record, std::move(after), "Rename", DocumentChange::Node));
-        return;
-    }
-    const PrefabInstanceRecord* record =
-        find_instance(document.content(), node);
-    if (record == nullptr) {
-        return;
-    }
-    PrefabInstanceRecord after = *record;
-    after.name = wanted;
-    document.apply(std::make_unique<SetInstanceCommand>(
-        *record, std::move(after), "Rename", DocumentChange::Node));
 }
 
 void select_range(Document& document, Guid anchor, Guid target) {
@@ -422,7 +397,7 @@ void draw_rename_field(Document& document, Guid node) {
                              ImGuiInputTextFlags_AutoSelectAll);
     if (entered || ImGui::IsItemDeactivated()) {
         state().rename_node = Guid{};
-        apply_rename(document, node, std::string{state().name.data()});
+        rename_node(document, node, std::string{state().name.data()});
     }
 }
 

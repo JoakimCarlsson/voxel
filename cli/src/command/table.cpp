@@ -1,0 +1,680 @@
+#include "command/table.hpp"
+
+#include "ops/ops.hpp"
+
+#include <utility>
+
+namespace voxel::cli {
+namespace {
+
+[[nodiscard]] ArgumentSpec required(std::string name, ArgumentType type,
+                                    std::string description) {
+    return ArgumentSpec{std::move(name), type, std::move(description), true,
+                        false};
+}
+
+[[nodiscard]] ArgumentSpec optional_argument(std::string name,
+                                             ArgumentType type,
+                                             std::string description) {
+    return ArgumentSpec{std::move(name), type, std::move(description), false,
+                        false};
+}
+
+[[nodiscard]] ArgumentSpec many(std::string name, ArgumentType type,
+                                std::string description) {
+    return ArgumentSpec{std::move(name), type, std::move(description), false,
+                        true};
+}
+
+[[nodiscard]] OptionSpec value_option(std::string name, ArgumentType type,
+                                      std::string description) {
+    OptionSpec option;
+    option.name = std::move(name);
+    option.type = type;
+    option.description = std::move(description);
+    return option;
+}
+
+[[nodiscard]] OptionSpec choice_option(std::string name,
+                                       std::string description,
+                                       std::vector<std::string> accepted) {
+    OptionSpec option = value_option(std::move(name), ArgumentType::Enum,
+                                     std::move(description));
+    option.options = std::move(accepted);
+    return option;
+}
+
+[[nodiscard]] OptionSpec flag_option(std::string name,
+                                     std::string description) {
+    OptionSpec option;
+    option.name = std::move(name);
+    option.type = ArgumentType::Boolean;
+    option.description = std::move(description);
+    option.flag = true;
+    return option;
+}
+
+[[nodiscard]] std::vector<CommandSpec> build_table() {
+    std::vector<CommandSpec> table;
+
+    table.push_back(CommandSpec{
+        .noun = "help",
+        .summary = "The command table, its arguments and their types",
+        .needs_project = false,
+        .arguments = {many("command", ArgumentType::String,
+                           "A command name, such as \"scene tree\"")},
+        .run = show_help});
+
+    table.push_back(CommandSpec{.noun = "version",
+                                .summary = "The version of this build",
+                                .needs_project = false,
+                                .run = show_version});
+
+    table.push_back(CommandSpec{.noun = "env",
+                                .summary = "The environment this command reads",
+                                .needs_project = false,
+                                .run = show_environment});
+
+    table.push_back(
+        CommandSpec{.noun = "doctor",
+                    .summary = "Check the project, the schema and the tools",
+                    .needs_project = false,
+                    .run = run_doctor});
+
+    table.push_back(CommandSpec{
+        .noun = "project",
+        .verb = "init",
+        .summary = "Create a project with its CMake project and startup scene",
+        .mutating = true,
+        .needs_project = false,
+        .arguments = {optional_argument("directory", ArgumentType::Path,
+                                        "Where to create it")},
+        .run = project_init});
+
+    table.push_back(CommandSpec{
+        .noun = "project",
+        .verb = "info",
+        .summary =
+            "Report settings, asset root, startup scene and game executable",
+        .run = project_info});
+
+    table.push_back(
+        CommandSpec{.noun = "scene",
+                    .verb = "new",
+                    .summary = "Create an empty scene",
+                    .mutating = true,
+                    .arguments = {required("path", ArgumentType::Path,
+                                           "Where to create it")},
+                    .run = scene_new});
+
+    table.push_back(
+        CommandSpec{.noun = "scene",
+                    .verb = "tree",
+                    .summary = "Print a document's hierarchy",
+                    .arguments = {required(
+                        "document", ArgumentType::Address,
+                        "A scene or prefab, optionally with a root entity")},
+                    .run = scene_tree});
+
+    table.push_back(CommandSpec{
+        .noun = "scene",
+        .verb = "show",
+        .summary = "Print one node, or the document when no node is named",
+        .arguments = {required("address", ArgumentType::Address,
+                               "A document or a node")},
+        .run = scene_show});
+
+    table.push_back(
+        CommandSpec{.noun = "scene",
+                    .verb = "validate",
+                    .summary = "Report one document's diagnostics",
+                    .arguments = {required("document", ArgumentType::Address,
+                                           "A scene or prefab")},
+                    .run = scene_validate});
+
+    table.push_back(CommandSpec{
+        .noun = "scene",
+        .verb = "settings",
+        .summary = "Read and write environment, destruction and camera",
+        .mutating = true,
+        .arguments = {required("document", ArgumentType::Address, "A scene"),
+                      many("assignment", ArgumentType::Assignment,
+                           "<key>=<value>")},
+        .run = scene_settings});
+
+    table.push_back(CommandSpec{
+        .noun = "prefab",
+        .verb = "new",
+        .summary = "Create a prefab, optionally from an existing subtree",
+        .mutating = true,
+        .arguments = {required("path", ArgumentType::Path,
+                               "Where to create it")},
+        .options = {value_option("from", ArgumentType::Address,
+                                 "The node to extract")},
+        .run = prefab_new});
+
+    table.push_back(CommandSpec{
+        .noun = "prefab",
+        .verb = "apply",
+        .summary = "Write an instance's overrides back into its prefab",
+        .mutating = true,
+        .arguments = {required("instance", ArgumentType::Address,
+                               "A prefab instance")},
+        .run = prefab_apply});
+
+    table.push_back(CommandSpec{
+        .noun = "prefab",
+        .verb = "unpack",
+        .summary = "Replace an instance with the entities it stands for",
+        .mutating = true,
+        .arguments = {required("instance", ArgumentType::Address,
+                               "A prefab instance")},
+        .run = prefab_unpack});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "create",
+        .summary = "Create an entity, optionally with one component",
+        .mutating = true,
+        .arguments = {optional_argument("document", ArgumentType::Address,
+                                        "The document to create it in")},
+        .options = {value_option("parent", ArgumentType::Address,
+                                 "The parent node"),
+                    value_option("type", ArgumentType::String,
+                                 "A component type to add"),
+                    value_option("asset", ArgumentType::Path,
+                                 "A model or prefab to place instead"),
+                    value_option("name", ArgumentType::String,
+                                 "The entity's name")},
+        .run = entity_create});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "delete",
+        .summary = "Delete a node and its subtree",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node")},
+        .run = entity_delete});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "rename",
+        .summary = "Rename a node",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node"),
+                      required("name", ArgumentType::String, "The new name")},
+        .run = entity_rename});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "reparent",
+        .summary =
+            "Move a node under another parent, keeping its place in the world",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node")},
+        .options = {value_option("parent", ArgumentType::Address,
+                                 "The new parent, empty for the root"),
+                    value_option("index", ArgumentType::Integer,
+                                 "Where among its siblings")},
+        .run = entity_reparent});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "reorder",
+        .summary = "Move a node among its siblings",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node"),
+                      required("index", ArgumentType::Integer,
+                               "The sibling index")},
+        .run = entity_reorder});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "show",
+        .summary = "Print one node",
+        .arguments = {required("address", ArgumentType::Address, "A node")},
+        .run = entity_show});
+
+    table.push_back(CommandSpec{
+        .noun = "entity",
+        .verb = "transform",
+        .summary = "Read and write a node's local transform",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address, "A node")},
+        .options = {value_option("position", ArgumentType::String, "x,y,z"),
+                    value_option("rotation", ArgumentType::String,
+                                 "pitch,yaw,roll in degrees"),
+                    value_option("scale", ArgumentType::String, "x,y,z")},
+        .run = entity_transform});
+
+    table.push_back(CommandSpec{
+        .noun = "component",
+        .verb = "types",
+        .summary = "The component registry, including the project's own types",
+        .options = {value_option("category", ArgumentType::String,
+                                 "Only types in this category"),
+                    choice_option("source", "Only engine or game types",
+                                  {"engine", "game"})},
+        .run = component_types});
+
+    table.push_back(
+        CommandSpec{.noun = "component",
+                    .verb = "list",
+                    .summary = "The components on one entity",
+                    .arguments = {required("entity", ArgumentType::Address,
+                                           "An entity address")},
+                    .run = component_list});
+
+    table.push_back(
+        CommandSpec{.noun = "component",
+                    .verb = "add",
+                    .summary = "Add a component, pulling in its prerequisites",
+                    .mutating = true,
+                    .arguments = {required("entity", ArgumentType::Address,
+                                           "An entity address"),
+                                  required("type", ArgumentType::String,
+                                           "A component type key")},
+                    .run = component_add});
+
+    table.push_back(CommandSpec{
+        .noun = "component",
+        .verb = "remove",
+        .summary = "Remove a component",
+        .mutating = true,
+        .arguments = {required("entity", ArgumentType::Address,
+                               "An entity address"),
+                      required("type", ArgumentType::String,
+                               "A component type key or component Guid")},
+        .options = {flag_option("with-dependents",
+                                "Also remove the components that need it")},
+        .run = component_remove});
+
+    table.push_back(
+        CommandSpec{.noun = "component",
+                    .verb = "set",
+                    .summary = "Write component properties",
+                    .mutating = true,
+                    .arguments = {required("entity", ArgumentType::Address,
+                                           "An entity address"),
+                                  many("assignment", ArgumentType::Assignment,
+                                       "<type>.<property>=<value>")},
+                    .run = component_set});
+
+    table.push_back(CommandSpec{
+        .noun = "component",
+        .verb = "reset",
+        .summary = "Put a component's properties back to their defaults",
+        .mutating = true,
+        .arguments = {required("entity", ArgumentType::Address,
+                               "An entity address"),
+                      required("type", ArgumentType::String,
+                               "A component type key or component Guid")},
+        .run = component_reset});
+
+    table.push_back(CommandSpec{
+        .noun = "instance",
+        .verb = "override",
+        .summary = "Override a property inside a prefab instance",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address,
+                               "<document>#<instance>@<entity>"),
+                      required("assignment", ArgumentType::Assignment,
+                               "<type>.<property>=<value>")},
+        .run = instance_override});
+
+    table.push_back(CommandSpec{
+        .noun = "instance",
+        .verb = "revert",
+        .summary = "Drop one override, or every override on the instance",
+        .mutating = true,
+        .arguments = {required("address", ArgumentType::Address,
+                               "<document>#<instance>@<entity>"),
+                      optional_argument("property", ArgumentType::String,
+                                        "<type>.<property>")},
+        .run = instance_revert});
+
+    table.push_back(
+        CommandSpec{.noun = "asset",
+                    .verb = "list",
+                    .summary = "Every asset in the project",
+                    .options = {value_option("kind", ArgumentType::String,
+                                             "Only assets of this kind")},
+                    .run = asset_list});
+
+    table.push_back(
+        CommandSpec{.noun = "asset",
+                    .verb = "find",
+                    .summary = "Assets whose path contains a needle",
+                    .arguments = {required("needle", ArgumentType::String,
+                                           "Part of a path")},
+                    .options = {value_option("kind", ArgumentType::String,
+                                             "Only assets of this kind")},
+                    .run = asset_find});
+
+    table.push_back(
+        CommandSpec{.noun = "asset",
+                    .verb = "show",
+                    .summary = "One asset and its .meta identity",
+                    .arguments = {required("asset", ArgumentType::String,
+                                           "A path or an asset Guid")},
+                    .run = asset_show});
+
+    table.push_back(CommandSpec{
+        .noun = "asset",
+        .verb = "reimport",
+        .summary = "Rescan an asset, or the whole library",
+        .mutating = true,
+        .arguments = {optional_argument("path", ArgumentType::Path,
+                                        "One asset, or nothing for all")},
+        .run = asset_reimport});
+
+    table.push_back(CommandSpec{
+        .noun = "asset",
+        .verb = "move",
+        .summary = "Move an asset with its .meta, journalling the move",
+        .mutating = true,
+        .arguments = {required("from", ArgumentType::Path, "The asset"),
+                      required("to", ArgumentType::Path, "Its new path")},
+        .run = asset_move});
+
+    table.push_back(CommandSpec{
+        .noun = "asset",
+        .verb = "remove",
+        .summary = "Delete an asset and its .meta",
+        .mutating = true,
+        .arguments = {required("path", ArgumentType::Path, "The asset")},
+        .run = asset_remove});
+
+    table.push_back(
+        CommandSpec{.noun = "asset",
+                    .verb = "folder",
+                    .summary = "Create a folder in the project",
+                    .mutating = true,
+                    .arguments = {required("path", ArgumentType::Path,
+                                           "Where to create it")},
+                    .run = asset_folder});
+
+    table.push_back(CommandSpec{
+        .noun = "apply",
+        .summary = "Apply a file of commands under one lock, as one undo entry",
+        .mutating = true,
+        .arguments = {required("file", ArgumentType::Path,
+                               "A file of command lines")},
+        .run = apply_batch});
+
+    table.push_back(CommandSpec{
+        .noun = "behavior",
+        .verb = "new",
+        .summary = "Scaffold a C++ behaviour and list it in CMakeLists.txt",
+        .mutating = true,
+        .arguments = {required("name", ArgumentType::String,
+                               "The behaviour's name")},
+        .options = {value_option("key", ArgumentType::String,
+                                 "Its component type key"),
+                    value_option("with", ArgumentType::String,
+                                 "Recipes to scaffold, comma separated"),
+                    value_option("directory", ArgumentType::Path,
+                                 "Where to write the source")},
+        .run = behavior_new});
+
+    table.push_back(CommandSpec{
+        .noun = "behavior",
+        .verb = "recipes",
+        .summary = "The engine capabilities a new behaviour can start from",
+        .needs_project = false,
+        .run = behavior_recipe_list});
+
+    table.push_back(CommandSpec{
+        .noun = "diff",
+        .summary = "Compare two documents, or one against a revision",
+        .arguments = {required("document", ArgumentType::Address,
+                               "A scene or prefab"),
+                      optional_argument("other", ArgumentType::Address,
+                                        "A second document to compare with")},
+        .options = {value_option("revision", ArgumentType::String,
+                                 "The revision to compare against")},
+        .run = diff_documents});
+
+    table.push_back(CommandSpec{
+        .noun = "status",
+        .summary = "What the working tree changed, as document changes",
+        .options = {value_option("revision", ArgumentType::String,
+                                 "The revision to compare against")},
+        .run = project_status});
+
+    table.push_back(CommandSpec{
+        .noun = "conflicts",
+        .summary = "Documents a merge left unresolved, each side against base",
+        .run = merge_conflicts});
+
+    table.push_back(CommandSpec{
+        .noun = "project",
+        .verb = "build",
+        .summary = "Run the project's build steps and stream their output",
+        .mutating = true,
+        .streams = true,
+        .schema = SchemaPolicy::Report,
+        .run = project_build});
+
+    table.push_back(CommandSpec{
+        .noun = "schema",
+        .verb = "export",
+        .summary = "Run the game executable to write its component schema",
+        .mutating = true,
+        .streams = true,
+        .schema = SchemaPolicy::Report,
+        .run = schema_export});
+
+    table.push_back(CommandSpec{.noun = "schema",
+                                .verb = "show",
+                                .summary = "The exported game schema",
+                                .schema = SchemaPolicy::Report,
+                                .run = schema_show});
+
+    table.push_back(CommandSpec{
+        .noun = "schema",
+        .verb = "diff",
+        .summary = "Whether the schema matches the built executable",
+        .schema = SchemaPolicy::Report,
+        .run = schema_diff});
+
+    table.push_back(CommandSpec{
+        .noun = "open",
+        .summary = "Launch the editor on this project, or find the one on it",
+        .schema = SchemaPolicy::Report,
+        .run = open_editor});
+
+    table.push_back(CommandSpec{
+        .noun = "run",
+        .summary = "Launch the game as a separate process and stream it",
+        .streams = true,
+        .options = {value_option("scene", ArgumentType::Path,
+                                 "The scene to start in"),
+                    value_option("screenshot", ArgumentType::Path,
+                                 "Write one rendered frame here and leave"),
+                    value_option("after", ArgumentType::Integer,
+                                 "Frames to run before the screenshot"),
+                    value_option("frames", ArgumentType::Integer,
+                                 "Frames to run before quitting")},
+        .schema = SchemaPolicy::Report,
+        .run = run_game});
+
+    table.push_back(CommandSpec{
+        .noun = "render",
+        .summary = "Render one frame offscreen, without opening a window",
+        .streams = true,
+        .arguments = {required("output", ArgumentType::Path,
+                               "Where to write the PNG")},
+        .options =
+            {value_option("scene", ArgumentType::Path, "The scene to render"),
+             value_option("after", ArgumentType::Integer,
+                          "Frames to simulate before the frame"),
+             value_option("width", ArgumentType::Integer, "Pixels across"),
+             value_option("height", ArgumentType::Integer, "Pixels down")},
+        .schema = SchemaPolicy::Report,
+        .run = render_game});
+
+    table.push_back(CommandSpec{
+        .noun = "test",
+        .summary = "Run the project's tests",
+        .streams = true,
+        .options = {value_option("filter", ArgumentType::String,
+                                 "Only tests matching this expression"),
+                    value_option("category", ArgumentType::String,
+                                 "Only tests with this label"),
+                    value_option("suite", ArgumentType::String,
+                                 "Only tests in this suite")},
+        .schema = SchemaPolicy::Report,
+        .run = run_tests});
+
+    table.push_back(CommandSpec{.noun = "session",
+                                .verb = "list",
+                                .summary = "Editors open on this project",
+                                .schema = SchemaPolicy::Report,
+                                .run = session_list});
+
+    table.push_back(CommandSpec{.noun = "session",
+                                .verb = "attach",
+                                .summary = "Talk to a running editor",
+                                .schema = SchemaPolicy::Report,
+                                .run = session_attach});
+
+    table.push_back(CommandSpec{.noun = "session",
+                                .verb = "status",
+                                .summary = "Whether a session is reachable",
+                                .schema = SchemaPolicy::Report,
+                                .run = session_status});
+
+    table.push_back(CommandSpec{
+        .noun = "undo",
+        .summary = "Undo the last entry in the attached editor's history",
+        .schema = SchemaPolicy::Report,
+        .run = session_undo});
+
+    table.push_back(CommandSpec{
+        .noun = "redo",
+        .summary = "Redo the last undone entry in the attached editor",
+        .schema = SchemaPolicy::Report,
+        .run = session_redo});
+
+    table.push_back(CommandSpec{.noun = "history",
+                                .summary = "The attached editor's undo history",
+                                .schema = SchemaPolicy::Report,
+                                .run = session_history});
+
+    table.push_back(CommandSpec{
+        .noun = "validate",
+        .summary =
+            "The whole project: identities, sidecars, references and overrides",
+        .run = validate_project});
+
+    return table;
+}
+
+[[nodiscard]] std::vector<OptionSpec> build_global_options() {
+    std::vector<OptionSpec> options;
+    OptionSpec format =
+        choice_option("format", "human on a terminal, tsv when piped",
+                      {"human", "json", "ndjson", "tsv"});
+    format.default_value = "human";
+    options.push_back(std::move(format));
+    options.push_back(flag_option(
+        "dry-run", "Print the commands that would be applied, and apply none"));
+    options.push_back(
+        flag_option("attach", "Forward the command to a running editor"));
+    options.push_back(value_option("session", ArgumentType::String,
+                                   "The session to attach to"));
+    options.push_back(flag_option("no-color", "Never colour the output"));
+    options.push_back(flag_option("help", "Print this command's arguments"));
+    return options;
+}
+
+} // namespace
+
+std::string_view argument_type_key(ArgumentType type) noexcept {
+    switch (type) {
+    case ArgumentType::String:
+        return "string";
+    case ArgumentType::Path:
+        return "path";
+    case ArgumentType::Guid:
+        return "guid";
+    case ArgumentType::Address:
+        return "address";
+    case ArgumentType::Integer:
+        return "integer";
+    case ArgumentType::Number:
+        return "number";
+    case ArgumentType::Boolean:
+        return "boolean";
+    case ArgumentType::Enum:
+        return "enum";
+    case ArgumentType::Assignment:
+        return "assignment";
+    }
+    return "string";
+}
+
+std::string_view Invocation::argument(std::size_t index) const noexcept {
+    return index < arguments.size() ? std::string_view{arguments[index]}
+                                    : std::string_view{};
+}
+
+std::size_t Invocation::count() const noexcept {
+    return arguments.size();
+}
+
+const std::string* Invocation::option(std::string_view name) const noexcept {
+    for (const auto& entry : named) {
+        if (entry.first == name) {
+            return &entry.second;
+        }
+    }
+    return nullptr;
+}
+
+bool Invocation::flag(std::string_view name) const noexcept {
+    const std::string* found = option(name);
+    return found != nullptr && *found != "false";
+}
+
+std::string Invocation::option_or(std::string_view name,
+                                  const std::string& fallback) const {
+    const std::string* found = option(name);
+    return found == nullptr ? fallback : *found;
+}
+
+std::string CommandSpec::name() const {
+    return verb.empty() ? noun : noun + " " + verb;
+}
+
+std::span<const CommandSpec> command_table() {
+    static const std::vector<CommandSpec> table = build_table();
+    return table;
+}
+
+const CommandSpec* find_command(std::string_view noun, std::string_view verb) {
+    for (const CommandSpec& entry : command_table()) {
+        if (entry.noun == noun && entry.verb == verb) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<const CommandSpec*> commands_for(std::string_view noun) {
+    std::vector<const CommandSpec*> found;
+    for (const CommandSpec& entry : command_table()) {
+        if (entry.noun == noun) {
+            found.push_back(&entry);
+        }
+    }
+    return found;
+}
+
+std::span<const OptionSpec> global_options() {
+    static const std::vector<OptionSpec> options = build_global_options();
+    return options;
+}
+
+} // namespace voxel::cli

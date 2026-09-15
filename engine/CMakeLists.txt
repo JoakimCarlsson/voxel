@@ -136,6 +136,7 @@ add_library(voxel_engine STATIC
     assets/file_io.cpp
     assets/game_schema.cpp
     assets/guid.cpp
+    assets/image_png.cpp
     assets/json.cpp
     assets/change_coalescer.cpp
     assets/project.cpp
@@ -319,6 +320,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_camera.cpp
         tests/test_frame_stats.cpp
         tests/test_grid_table.cpp
+        tests/test_image.cpp
         tests/test_input.cpp
         tests/test_light.cpp
         tests/test_material.cpp

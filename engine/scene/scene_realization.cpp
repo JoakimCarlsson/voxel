@@ -25,49 +25,6 @@ struct Builder {
     }
 };
 
-[[nodiscard]] const PropertyOverride*
-find_override(const PrefabInstanceRecord& instance, Guid entity, Guid component,
-              std::string_view property) noexcept {
-    for (const PropertyOverride& value : instance.overrides) {
-        if (value.entity == entity && value.component == component &&
-            value.property == property) {
-            return &value;
-        }
-    }
-    return nullptr;
-}
-
-[[nodiscard]] EntityRecord
-effective_entity(const EntityRecord& source,
-                 const PrefabInstanceRecord* instance) {
-    EntityRecord result = source;
-    if (instance == nullptr) {
-        return result;
-    }
-    if (const PropertyOverride* value =
-            find_override(*instance, source.id, Guid{}, "name")) {
-        result.name = value->value.text;
-    }
-    if (const PropertyOverride* value =
-            find_override(*instance, source.id, Guid{}, "transform")) {
-        result.transform = value->value.transform;
-    }
-    if (const PropertyOverride* value =
-            find_override(*instance, source.id, Guid{}, "active")) {
-        result.active = value->value.boolean;
-    }
-    for (ComponentRecord& component : result.components) {
-        for (PropertyEntry& entry : component.properties) {
-            const PropertyOverride* value =
-                find_override(*instance, source.id, component.id, entry.key);
-            if (value != nullptr && value->value.type == entry.value.type) {
-                entry.value = value->value;
-            }
-        }
-    }
-    return result;
-}
-
 void build(Builder& builder, const EntityDocument& document, EntityHandle root,
            const std::vector<Guid>& path, const PrefabInstanceRecord* instance,
            std::size_t depth);

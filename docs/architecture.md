@@ -65,21 +65,38 @@ engine/
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
+authoring/
+  src/document/           Document, command, history, selection, document editing
+  src/preview/            Document to Scene, authoring camera
+  CMakeLists.txt          Standalone project for the voxel_authoring library
+
 editor/
   src/                    The editor
   tests/                  Headless editor tests (voxel_editor_tests, CTest)
   CMakeLists.txt          Standalone project for voxel_editor
+
+cli/
+  src/                    The command-line front end
+  tests/                  Headless CLI tests (voxel_cli_tests, CTest)
+  CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
 ```
 
 Keep the engine's project declaration, C++23 requirement, options, dependency
 setup, warnings, sanitizers and static-analysis integration inside
 `engine/CMakeLists.txt`. The root CMake project is only a workspace that
-composes the engine and the editor; either builds on its own.
+composes the four; each builds on its own.
+
+`authoring/` is the headless document and command layer both front ends share.
+It is not engine, because it is authoring tooling over the engine, and it is
+not editor, because the CLI uses it without a window. Neither front end
+re-implements an edit on an `EntityDocument`, and neither links the other.
 
 ## Dependency direction
 
 ```text
-game -> public engine API -> engine implementation -> platform/rendering drivers
+game   -> public engine API -> engine implementation -> platform/rendering drivers
+editor -> authoring -> public engine API
+cli    -> authoring -> public engine API
 ```
 
 Dependencies never point the other way. Public headers belong under

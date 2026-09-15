@@ -18,6 +18,8 @@ void test_settings();
 void test_console_log();
 void test_launcher_arguments();
 void test_game_view();
+void test_session_server();
+void test_reload_document();
 } // namespace voxel::editor::test
 
 int main() {
@@ -36,6 +38,8 @@ int main() {
     voxel::editor::test::test_console_log();
     voxel::editor::test::test_launcher_arguments();
     voxel::editor::test::test_game_view();
+    voxel::editor::test::test_session_server();
+    voxel::editor::test::test_reload_document();
     const int failed = voxel::editor::test::failures();
     if (failed == 0) {
         std::puts("All editor tests passed");

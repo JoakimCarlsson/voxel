@@ -1,9 +1,9 @@
 #include "subsystems/camera/camera_inspector.hpp"
 
+#include "app/authoring.hpp"
 #include "app/editor_context.hpp"
 #include "app/subsystem.hpp"
 #include "app/theme.hpp"
-#include "document/document_edit.hpp"
 #include "panels/property_table.hpp"
 #include "viewport/gizmo_draw.hpp"
 

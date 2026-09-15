@@ -1,7 +1,7 @@
 #pragma once
 
 #include "app/actions.hpp"
-#include "document/document_list.hpp"
+#include "app/authoring.hpp"
 
 #include <filesystem>
 #include <voxel/component_type.hpp>
@@ -20,7 +20,6 @@ class EditTracker;
 class ConsoleLog;
 class GameLauncher;
 class ProjectBuilder;
-class Preview;
 class SubsystemRegistry;
 class Viewport;
 struct ProjectState;

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include <voxel/image.hpp>
 #include <vulkan/vulkan.hpp>
 
 struct SDL_Window;
@@ -66,12 +67,16 @@ class RendererVulkan final {
     static constexpr vk::Format depth_format = vk::Format::eD32Sfloat;
 
     explicit RendererVulkan(SDL_Window* window);
+    RendererVulkan(std::uint32_t width, std::uint32_t height);
     ~RendererVulkan();
 
     RendererVulkan(const RendererVulkan&) = delete;
     RendererVulkan& operator=(const RendererVulkan&) = delete;
 
     void request_resize() noexcept;
+    void request_capture() noexcept;
+    [[nodiscard]] bool capture_pending() const noexcept;
+    [[nodiscard]] bool take_capture(Image& out);
     [[nodiscard]] RendererVulkanInterop interop() const noexcept;
     DrawTimings draw(int pixel_width, int pixel_height,
                      std::array<float, 4> clear_color,
@@ -81,11 +86,17 @@ class RendererVulkan final {
     void initialize(SDL_Window* window);
     void cleanup() noexcept;
     void create_swapchain(int pixel_width, int pixel_height);
+    void create_offscreen_target();
     void create_depth_attachment(vk::Extent2D extent);
+    void copy_for_capture(vk::Image image, vk::Extent2D extent);
+    void read_capture(vk::Extent2D extent);
     void destroy_swapchain() noexcept;
     void recreate_swapchain(int pixel_width, int pixel_height);
 
     SDL_Window* window_{};
+    bool headless_{};
+    VkImage color_image_{};
+    VmaAllocation_T* color_allocation_{};
     vk::Instance instance_{};
     vk::DebugUtilsMessengerEXT debug_messenger_{};
     vk::SurfaceKHR surface_{};
@@ -111,6 +122,12 @@ class RendererVulkan final {
     std::vector<vk::Semaphore> render_finished_;
     vk::Fence frame_fence_{};
     tracy::VkCtx* gpu_profiler_{};
+    VkBuffer capture_buffer_{};
+    VmaAllocation_T* capture_allocation_{};
+    std::size_t capture_bytes_{};
+    Image capture_;
+    bool capture_requested_{false};
+    bool capture_ready_{false};
     bool resize_requested_{true};
 };
 

@@ -31,12 +31,15 @@ values without running any game code.
 
 ## Transport
 
-The game's `main` registers its types, then calls
-[`run_tooling`](../engine.md), which handles `--voxel-export-schema <path>`
-and `--voxel-identity` before any window or device exists. A successful build
-exports the schema beside the executable; the editor compares `build_id`
-against the executable's current identity, marks a stale schema, and blocks
-Play on a mismatch.
+A project's own component types are compiled into its executable, so only that
+process can export them. The game's `main` registers its types, and answers
+`--voxel-export-schema <path>` itself by calling `export_game_schema` and
+`save_game_schema` before any window or device exists. The flag name and the
+decision to exit belong to the program, not to the engine; the project
+template's `main` is written that way by **File, New Project** and by
+`voxel project init`. A successful build exports the schema beside the
+executable; the editor compares `build_id` against the executable's current
+identity, marks a stale schema, and blocks Play on a mismatch.
 
 See also: [Component types](component-type.md),
 [Engine](../engine.md), [Authoring model](../../authoring.md).

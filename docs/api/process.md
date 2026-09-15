@@ -38,6 +38,7 @@ never throws: ask `started()` whether it worked and `error()` why it did not.
 | `[[nodiscard]] bool running()` | Whether the child is still alive. Does not block. |
 | `[[nodiscard]] std::optional<int> exit_code()` | The exit code once the child has ended, `std::nullopt` while it runs. Does not block. |
 | `[[nodiscard]] std::string take_output()` | Everything printed since the last call, and clears the buffer. |
+| `void drain()` | Waits for the child to close its output and for the reader to finish, so the next `take_output` returns everything. Call it once the process has exited; before then it blocks until the child closes its output. |
 | `void kill(bool force = false)` | Asks the child to stop, or forces it. |
 
 The destructor forces the child to stop, waits for it and joins the reader

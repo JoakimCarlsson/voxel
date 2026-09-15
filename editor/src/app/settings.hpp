@@ -48,6 +48,7 @@ struct UserSettings {
     bool show_grid{true};
     bool show_gizmos{true};
     bool scene_lighting{true};
+    bool allow_attach{true};
     int game_resolution{};
     float game_zoom{1.0F};
     std::filesystem::path last_project;

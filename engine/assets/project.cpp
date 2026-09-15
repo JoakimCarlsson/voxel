@@ -2,6 +2,8 @@
 #include <cctype>
 #include <chrono>
 #include <fstream>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -23,12 +25,16 @@ namespace {
 constexpr const char* state_directory_name = ".voxel-editor";
 
 constexpr std::string_view player_source = R"SOURCE(#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <voxel/behavior.hpp>
 #include <voxel/component_type.hpp>
 #include <voxel/engine.hpp>
+#include <voxel/game_schema.hpp>
 
 namespace {
 
@@ -109,18 +115,39 @@ class Game final : public voxel::App {
     void update(const voxel::AppContext&, const voxel::FrameInfo&) override {}
 };
 
+[[nodiscard]] std::string_view option(std::span<char*> arguments,
+                                      std::string_view name) {
+    for (std::size_t index = 1; index + 1 < arguments.size(); ++index) {
+        if (std::string_view{arguments[index]} == name) {
+            return arguments[index + 1];
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] bool schema_export_requested(std::span<char*> arguments) {
+    return !option(arguments, "--voxel-export-schema").empty();
+}
+
+[[nodiscard]] std::filesystem::path schema_path(std::span<char*> arguments) {
+    return std::filesystem::path{option(arguments, "--voxel-export-schema")};
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     register_types(voxel::component_registry());
-    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
-    if (tooling.handled) {
-        return tooling.exit_code;
+    const std::span<char*> arguments{argv, static_cast<std::size_t>(argc)};
+    if (schema_export_requested(arguments)) {
+        const std::string build =
+            voxel::executable_identity(std::filesystem::path{argv[0]});
+        voxel::save_game_schema(
+            voxel::export_game_schema(voxel::component_registry(), build),
+            schema_path(arguments));
+        return 0;
     }
     voxel::RunOptions options = voxel::parse_run_options(argc, argv);
     options.window.title = "Game";
-    options.window.width = 1280;
-    options.window.height = 720;
     Game game;
     return voxel::run(game, options);
 }
@@ -231,6 +258,99 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     return engine / "templates" / "behavior.cpp.in";
 }
 
+[[nodiscard]] std::filesystem::path recipe_directory() {
+    const std::filesystem::path engine{VOXEL_ENGINE_SOURCE_DIR};
+    if (engine.empty()) {
+        return {};
+    }
+    return engine / "templates" / "recipes";
+}
+
+using Sections = std::map<std::string, std::string>;
+
+[[nodiscard]] Sections read_sections(const std::filesystem::path& path) {
+    Sections sections;
+    const std::string text = read_file(path);
+    std::string name;
+    std::string body;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find('\n', start);
+        const bool last = end == std::string::npos;
+        if (last) {
+            end = text.size();
+        }
+        const std::string_view line{
+            std::string_view{text}.substr(start, end - start)};
+        start = end + 1;
+        if (line.starts_with("#")) {
+            if (!name.empty()) {
+                sections.emplace(name, body);
+            }
+            name = std::string{trim(line.substr(1))};
+            body.clear();
+            continue;
+        }
+        if (name.empty()) {
+            continue;
+        }
+        body += line;
+        body += '\n';
+        if (last) {
+            break;
+        }
+    }
+    if (!name.empty()) {
+        sections.emplace(name, body);
+    }
+    for (auto& [ignored, text] : sections) {
+        const std::size_t keep = text.find_last_not_of(" \t\r\n");
+        if (keep == std::string::npos) {
+            text.clear();
+            continue;
+        }
+        text.erase(keep + 1);
+        text += '\n';
+    }
+    return sections;
+}
+
+[[nodiscard]] std::string section_of(const Sections& sections,
+                                     std::string_view name) {
+    const auto found = sections.find(std::string{name});
+    return found == sections.end() ? std::string{} : found->second;
+}
+
+[[nodiscard]] std::string first_line(const std::string& text) {
+    const std::size_t end = text.find('\n');
+    return std::string{trim(end == std::string::npos
+                                ? std::string_view{text}
+                                : std::string_view{text}.substr(0, end))};
+}
+
+void spaced(std::string& all, const std::string& body) {
+    if (body.empty()) {
+        return;
+    }
+    if (!all.empty()) {
+        all += '\n';
+    }
+    all += body;
+}
+
+[[nodiscard]] std::string hook(std::string_view signature,
+                               const std::string& body) {
+    if (body.empty()) {
+        return {};
+    }
+    std::string out{"    "};
+    out += signature;
+    out += " {\n";
+    out += body;
+    out += "    }\n\n";
+    return out;
+}
+
 [[nodiscard]] bool ensure_source_listed(const std::filesystem::path& root,
                                         const std::string& relative) {
     const std::filesystem::path lists = root / "CMakeLists.txt";
@@ -271,6 +391,7 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
             std::this_thread::sleep_for(std::chrono::milliseconds{10});
         }
     }
+    process.drain();
     const std::string tail = process.take_output();
     if (!tail.empty() && output) {
         output(tail);
@@ -474,6 +595,28 @@ std::string behavior_type_key(std::string_view name) {
     return "game." + behavior_file_stem(name);
 }
 
+std::vector<BehaviorRecipe> behavior_recipes() {
+    std::vector<BehaviorRecipe> found;
+    const std::filesystem::path directory = recipe_directory();
+    std::error_code failure;
+    if (directory.empty() ||
+        !std::filesystem::is_directory(directory, failure)) {
+        return found;
+    }
+    for (const std::filesystem::directory_entry& entry :
+         std::filesystem::directory_iterator{directory, failure}) {
+        if (entry.path().extension() != ".in") {
+            continue;
+        }
+        const Sections sections = read_sections(entry.path());
+        found.push_back(
+            BehaviorRecipe{entry.path().stem().string(),
+                           first_line(section_of(sections, "summary"))});
+    }
+    std::ranges::sort(found, {}, &BehaviorRecipe::key);
+    return found;
+}
+
 std::string behavior_source(const BehaviorRequest& request) {
     const std::string type = behavior_class_name(request.name);
     const std::string key = request.type_key.empty()
@@ -485,6 +628,95 @@ std::string behavior_source(const BehaviorRequest& request) {
     if (text.empty()) {
         return {};
     }
+
+    std::set<std::string> includes{
+        "<memory>", "<voxel/app.hpp>", "<voxel/behavior.hpp>",
+        "<voxel/component_type.hpp>", "<voxel/scene.hpp>"};
+    std::string helpers;
+    std::string members;
+    std::string fields;
+    std::string properties;
+    std::string apply_property;
+    std::string initialize;
+    std::string update;
+    std::string fixed_update;
+
+    for (const std::string& wanted : request.recipes) {
+        const std::filesystem::path path =
+            recipe_directory() / (wanted + ".in");
+        std::error_code failure;
+        if (!std::filesystem::exists(path, failure)) {
+            continue;
+        }
+        const Sections sections = read_sections(path);
+        std::string listed = section_of(sections, "includes");
+        std::size_t start = 0;
+        while (start < listed.size()) {
+            std::size_t end = listed.find('\n', start);
+            if (end == std::string::npos) {
+                end = listed.size();
+            }
+            const std::string_view line =
+                trim(std::string_view{listed}.substr(start, end - start));
+            if (!line.empty()) {
+                includes.emplace(line);
+            }
+            start = end + 1;
+        }
+        spaced(helpers, section_of(sections, "helpers"));
+        spaced(members, section_of(sections, "members"));
+        fields += section_of(sections, "fields");
+        spaced(properties, section_of(sections, "properties"));
+        apply_property += section_of(sections, "apply_property");
+        initialize += section_of(sections, "initialize");
+        update += section_of(sections, "update");
+        fixed_update += section_of(sections, "fixed_update");
+    }
+
+    if (!apply_property.empty()) {
+        includes.emplace("<string>");
+        includes.emplace("<string_view>");
+        includes.emplace("<utility>");
+    }
+
+    std::string include_text;
+    for (const std::string& entry : includes) {
+        include_text += "#include " + entry + "\n";
+    }
+
+    std::string body;
+    body += hook("void apply_property(std::string_view key,\n"
+                 "                        const voxel::PropertyValue& value) "
+                 "override",
+                 apply_property);
+    body += hook("void initialize() override", initialize);
+    body += hook(update.find("frame") == std::string::npos
+                     ? "void update(const voxel::FrameInfo&) override"
+                     : "void update(const voxel::FrameInfo& frame) override",
+                 update);
+    body +=
+        hook(fixed_update.find("frame") == std::string::npos
+                 ? "void fixed_update(const voxel::FixedFrameInfo&) override"
+                 : "void fixed_update(const voxel::FixedFrameInfo& frame) "
+                   "override",
+             fixed_update);
+    if (!members.empty()) {
+        body += members;
+        body += '\n';
+    }
+    if (body.empty()) {
+        body = "    void initialize() override {}\n\n"
+               "    void update(const voxel::FrameInfo&) override {}\n";
+    }
+
+    substitute(text, "@INCLUDES@", include_text);
+    substitute(text, "@HELPERS@", helpers.empty() ? "" : "\n" + helpers + "\n");
+    substitute(text, "@MEMBERS@", body);
+    substitute(text, "@FIELDS@", fields.empty() ? "" : "  private:\n" + fields);
+    if (!properties.empty()) {
+        properties += '\n';
+    }
+    substitute(text, "@PROPERTIES@", properties);
     substitute(text, "@TYPE@", type);
     substitute(text, "@KEY@", key);
     substitute(text, "@LABEL@", label);

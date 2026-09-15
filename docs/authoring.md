@@ -230,10 +230,11 @@ sidecar is two files, so it goes through a recoverable operation record.
 ## External C++ projects
 
 A game is an external CMake project that links the standalone engine and
-registers its behaviours in its own executable. `voxel::run_tooling` gives it
-a headless mode entered before any window or device exists:
-`--voxel-export-schema <path>` registers types, writes the schema and exits
-without constructing behaviours or starting gameplay.
+registers its behaviours in its own executable. Its `main` owns a headless
+mode entered before any window or device exists: `--voxel-export-schema
+<path>` registers types, calls `export_game_schema` and `save_game_schema`,
+and exits without constructing behaviours or starting gameplay. The engine
+parses no arguments of its own.
 
 The schema file carries the engine schema protocol version, the game build id
 and a fingerprint of the registered types. The executable reports the same
@@ -271,7 +272,9 @@ gameplay behaviours are inert authored data in the editor.
 The document workflow is New Scene, Open Scene, Save Scene, Save As, and the
 same operations for prefab documents. Play is Save and Play: the selected
 scene and any dirty referenced prefab documents are saved, then the game is
-launched with `--project <asset root> --scene <scene path>`. An untitled
+launched in the asset root with `--scene <scene path>`, which is how it finds
+its project: the game resolves the project from the directory it is started
+in, and neither the editor nor the CLI passes a project path. An untitled
 document needs a destination first; cancelling or any failure cancels Play.
 Unrelated documents are not saved. Without `--scene` the game may use the
 project's configured startup scene.
@@ -303,7 +306,7 @@ played and Play says so.
 8. Set `open_speed` to `0.8` on the second instance. That writes one
    `PropertyOverride` keyed by the door entity id, the behaviour component id
    and the property key `open_speed`; the first instance is untouched.
-9. Press Play. The scene saves, the game launches with `--project` and
+9. Press Play. The scene saves, the game launches in the asset root with
    `--scene`, and each instance resolves `panel` to its own `Panel` entity
    because resolution runs inside that instance's context.
 10. Change the C++ and rebuild: the schema is re-exported and refreshed, and

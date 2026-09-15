@@ -158,6 +158,13 @@ std::string Process::take_output() {
     return value;
 }
 
+void Process::drain() {
+    if (impl_ == nullptr || !impl_->reader.joinable()) {
+        return;
+    }
+    impl_->reader.join();
+}
+
 void Process::kill(bool force) {
     if (!started()) {
         return;

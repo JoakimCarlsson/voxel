@@ -1,7 +1,7 @@
 #pragma once
 
+#include "app/authoring.hpp"
 #include "app/layout.hpp"
-#include "preview/editor_camera.hpp"
 #include "viewport/game_view.hpp"
 #include "viewport/transform_gizmo.hpp"
 

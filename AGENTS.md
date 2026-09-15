@@ -15,14 +15,17 @@ make run   # Configure, build, and start the editor
 make debug # Configure, build, and start a debug editor
 make build # Configure and build the editor without running it
 make build TARGET=engine # Configure and build only the standalone engine
+make build TARGET=cli # Configure and build the command-line front end
+make env   # Build the CLI and put it on the PATH
 make profile # Configure and run a Tracy-instrumented RelWithDebInfo build
 make fmt   # Format all first-party C++ files
 make lint  # Check formatting and run clang-tidy
 ctest --test-dir build/editor --output-on-failure  # Headless tests
+ctest --test-dir build/cli --output-on-failure     # Headless CLI tests
 ```
 
-`make build` accepts exactly `TARGET=editor` (the default) and
-`TARGET=engine`.
+`make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine`,
+`TARGET=authoring` and `TARGET=cli`.
 Build options and requirements are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Repository structure
@@ -45,20 +48,32 @@ engine/
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
+authoring/
+  src/document/           Document, command, history, selection, document editing
+  src/preview/            Document to Scene, authoring camera
+  CMakeLists.txt          Standalone project for the voxel_authoring library
+
 editor/
   src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
-  src/document/           Document, command, history, selection, document editing
-  src/preview/            Document to Scene, editor camera
   src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
   src/panels/             Hierarchy, inspector, project, console, property rows, search
   src/subsystems/         One folder per engine subsystem being authored
   src/run/                Launching the game as a separate process
   tests/                  Headless editor tests (voxel_editor_tests, CTest)
   CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
+
+cli/
+  src/command/            Command table, parsing, dispatch, help
+  src/output/             Human, json, ndjson and tsv writers, exit codes
+  src/session/            Discovery of and attachment to a running editor
+  src/ops/                One file per noun: project, scene, prefab, entity, component, asset, schema
+  tests/                  Headless CLI tests (voxel_cli_tests, CTest)
+  CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
 ```
 
-The editor is described in [docs/editor.md](docs/editor.md). List editor
-sources explicitly in `editor/CMakeLists.txt`; they are not globbed.
+The editor is described in [docs/editor.md](docs/editor.md) and the CLI in
+[cli.md](cli.md). List editor and CLI sources explicitly in their
+`CMakeLists.txt`; they are not globbed.
 
 No game lives in this repository. A game is a **project**: a directory of vox
 models, prefabs and scenes, plus its own CMake project that links the engine,
@@ -70,7 +85,7 @@ process, so no game code is ever loaded into the editor. A project without a
 ## Rules
 
 - The dependency direction is always
-  `editor -> public engine API -> engine implementation -> platform/rendering drivers`,
+  `editor|cli -> authoring -> public engine API -> engine implementation -> platform/rendering drivers`,
   and never the reverse. The engine must not know about the editor. A higher layer may use a lower one; a lower layer must
   not know about a higher one. Adding a dependency upward, or between unrelated
   subsystems, is an architectural change. The layers are described in
@@ -108,8 +123,9 @@ process, so no game code is ever loaded into the editor. A project without a
 - Keep the engine independently configurable and buildable without the root
   project or `editor/`. Its project declaration, C++23 requirement,
   options, dependencies, warnings, sanitizers and static analysis stay in
-  `engine/CMakeLists.txt`. The editor is standalone the same way: configuring
-  `editor/` alone pulls the engine in as a subdirectory.
+  `engine/CMakeLists.txt`. The authoring library, the editor and the CLI are
+  standalone the same way: configuring `editor/` or `cli/` alone pulls
+  `authoring/`, and through it the engine, in as a subdirectory.
 - There is exactly one Dear ImGui context and one window, and the engine
   creates both. An application never creates a context or vendors its own copy
   of Dear ImGui; it configures the engine's through `App::configure_ui` and
@@ -117,7 +133,9 @@ process, so no game code is ever loaded into the editor. A project without a
   `App::has_engine_hud` and `App::has_engine_debug_panel`.
 - Editor layers depend downwards only: panels -> viewport -> preview ->
   commands -> document. Panels read state and issue commands; they never mutate
-  the document directly. `document/` and `preview/` stay headless and tested.
+  the document directly. `document/` and `preview/` stay headless and tested,
+  and live in `authoring/`, the library both the editor and the CLI link. The
+  CLI never links the editor and the editor never links the CLI.
 - Adding support for a new engine subsystem in the editor means adding one
   folder under `editor/src/subsystems/` and registering it in
   `register_builtin_subsystems`. It never means editing `viewport/` or
@@ -173,6 +191,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
+| [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 | [docs/api/](docs/api/) | Reference for every public type |
 
 ## Verification
@@ -201,7 +220,7 @@ inert authored data in the editor; no game code runs in its process.
 
 Play is Save and Play: it saves the selected scene and any dirty prefab
 documents, then launches the program named by the project's `game_executable`
-as a separate process, passing `--project <asset root>` and `--scene <path>`,
+as a separate process in the asset root, passing `--scene <path>`,
 with its output drained into the console panel. Cancelling a save, or any save
 failure, cancels Play. Build and Play builds the project, re-exports its game
 schema through `--voxel-export-schema` and then launches; plain Play refuses
@@ -216,7 +235,16 @@ Resize the window repeatedly, minimize and restore it, Alt-Tab away and back,
 then close it. The process must exit cleanly with no AddressSanitizer report and
 no Vulkan validation errors.
 
-Run `ctest --test-dir build/editor --output-on-failure` after `make build`, and
+Build the CLI with `make build TARGET=cli` and check it against a project:
+`voxel help`, `voxel scene tree <scene>` and `voxel component types` read,
+`voxel entity create` and `voxel component set` write one undo entry each, and
+`--dry-run` applies nothing. With the editor open on the same project,
+`voxel session list` finds it and `--attach` lands the edit in the human's
+viewport and undo stack instead of on disk; **Project, Allow attached
+sessions** turns that off and the status bar says so.
+
+Run `ctest --test-dir build/editor --output-on-failure` and
+`ctest --test-dir build/cli --output-on-failure` after `make build`, and
 `make lint` before finishing. Introduce focused tests alongside new testable
 systems, keep them runnable without a window or graphics device, and still do a
 validation-enabled run for rendering changes.

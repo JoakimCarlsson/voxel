@@ -154,6 +154,16 @@ void move_node(EntityDocument& document, Guid id, Guid parent,
                                                   const EntityDocument& source,
                                                   Guid parent);
 
+[[nodiscard]] const PropertyOverride*
+find_override(const PrefabInstanceRecord& instance, Guid entity, Guid component,
+              std::string_view property) noexcept;
+[[nodiscard]] EntityRecord
+effective_entity(const EntityRecord& source,
+                 const PrefabInstanceRecord* instance);
+[[nodiscard]] EntityDocument
+effective_document(const EntityDocument& source,
+                   const PrefabInstanceRecord& instance);
+
 [[nodiscard]] EntityRecord make_entity(std::string name);
 [[nodiscard]] ComponentRecord
 make_component(const ComponentTypeDescriptor& type);

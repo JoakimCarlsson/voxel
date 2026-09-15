@@ -44,23 +44,47 @@ scene objects past the end of `run`.
 | `WindowConfig window` | Read once during window creation. |
 | `std::filesystem::path project_root` | The asset root. Defaults to the current directory. |
 | `std::filesystem::path startup_scene` | Relative to the asset root. Empty starts with an empty scene. |
+| `std::filesystem::path screenshot` | Empty writes nothing. Otherwise one frame is copied out of the renderer's colour attachment and written there as a PNG. |
+| `std::uint64_t screenshot_frame` | The frame to capture after, which gives the scene time to load and settle. |
+| `bool quit_after_screenshot` | Leaves the frame loop once the file is written, which is what makes the capture usable from a script. |
+| `std::uint64_t max_frames` | Zero runs until the window closes. Otherwise the loop ends after that many frames, whether or not anything was captured. |
+| `bool headless` | Renders with no window, no surface and no user interface. |
 
-`parse_run_options(argc, argv)` fills it from `--project`, `--scene` and
-`--wid`, which is exactly what the editor passes when it launches a game.
+The captured frame is the renderer's own output, not a picture of the window,
+so it is unaffected by what is in front of the window or whether it has focus.
+See [Image](image.md).
 
-## `voxel::run_tooling`
+## Headless
+
+`headless` runs the whole loop with no window at all. The renderer creates its
+own colour image instead of a swapchain, needs no surface and no presentation,
+and skips the user interface, so nothing an overlay draws can reach the
+capture and the loop runs where no display does. Frames advance at a fixed
+sixtieth of a second rather than at wall-clock speed, so a headless run of the
+same scene for the same number of frames produces the same picture on every
+machine. `WindowConfig::width` and `height` size the image; the rest of
+`WindowConfig` is unread.
+
+A headless run polls no events, so nothing closes it: give it either a
+`screenshot` with `quit_after_screenshot`, or a `max_frames`.
+
+## `voxel::parse_run_options`
 
 ```cpp
-[[nodiscard]] ToolingRequest run_tooling(int argc, char** argv);
+[[nodiscard]] RunOptions parse_run_options(int argc, char** argv);
 ```
 
-The headless tooling mode, entered before any window or device exists. It
-handles `--voxel-export-schema <path>`, which writes the
-[game schema](authoring/game-schema.md) for the registered types, and
-`--voxel-identity`, which prints the protocol version, build identity and
-fingerprint. `ToolingRequest::handled` says whether the process should exit
-with `exit_code` instead of running. Schema export registers types but never
-constructs behaviours or starts gameplay.
+Fills `RunOptions` from the arguments the editor and [the CLI](../cli.md) pass
+when they launch a game: `--project`, `--scene`, `--screenshot`, `--after`,
+`--frames`, `--headless`, `--width`, `--height` and `--wid`. Unknown arguments
+are ignored, so a game is free to read its own alongside these. The project
+template's `main` calls it and then overrides what it cares about, such as the
+window title.
+
+`project_root` defaults to the working directory, which is how a launched game
+finds its project: the editor and the CLI start it in the asset root and
+neither passes a project path. `--project` is still read so a game can be
+started from anywhere by hand.
 
 ## `AppContext`
 
@@ -138,14 +162,10 @@ class DemoApp final : public voxel::App {
     voxel::CameraHandle camera_{};
 };
 
-int main(int argc, char** argv) {
+int main() {
     register_types(voxel::component_registry());
-    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
-    if (tooling.handled) {
-        return tooling.exit_code;
-    }
     DemoApp app;
-    voxel::RunOptions options = voxel::parse_run_options(argc, argv);
+    voxel::RunOptions options;
     options.window.width = 1920;
     options.window.height = 1080;
     return voxel::run(app, options);

@@ -1,0 +1,29 @@
+#summary
+Read named actions and the mouse, and act while a button is held
+#includes
+<voxel/input.hpp>
+#properties
+    voxel::PropertyDescriptor action;
+    action.key = "action";
+    action.label = "Action";
+    action.type = voxel::PropertyType::String;
+    action.default_value = voxel::make_string("interact");
+    type.properties.push_back(std::move(action));
+
+#apply_property
+        if (key == "action") {
+            action_ = value.text;
+        }
+#fields
+    std::string action_{"interact"};
+    bool holding_{};
+#update
+        const voxel::Input& input = voxel::Input::get();
+        const bool held =
+            input.is_mouse_button_pressed(voxel::MouseButton::left) ||
+            input.is_action_pressed(action_);
+        if (held && !holding_) {
+            holding_ = true;
+        } else if (!held && holding_) {
+            holding_ = false;
+        }
