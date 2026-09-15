@@ -16,6 +16,8 @@ option(VOXEL_PROFILER_ON_DEMAND
     "Record profiling data only while a Tracy client is connected" ON)
 option(VOXEL_BUILD_TESTS
     "Build the headless engine tests" ON)
+option(VOXEL_ENABLE_AUDIO
+    "Build the miniaudio device and decoder backend" ON)
 option(VOXEL_ENABLE_IPO
     "Optimize across engine translation units in release builds" ON)
 
@@ -112,6 +114,30 @@ if(VOXEL_ENABLE_IMGUI)
     endif()
 endif()
 
+if(VOXEL_ENABLE_AUDIO)
+    FetchContent_Declare(
+        MiniAudio
+        GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+        GIT_TAG 0.11.25
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(MiniAudio)
+
+    add_library(voxel_miniaudio STATIC
+        drivers/audio/miniaudio/miniaudio_impl.c)
+    target_include_directories(voxel_miniaudio SYSTEM PUBLIC
+        ${miniaudio_SOURCE_DIR})
+    if(MSVC)
+        target_compile_options(voxel_miniaudio PRIVATE /w)
+    else()
+        target_compile_options(voxel_miniaudio PRIVATE -w)
+    endif()
+    if(UNIX AND NOT APPLE)
+        find_package(Threads REQUIRED)
+        target_link_libraries(voxel_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+    endif()
+endif()
+
 if(VOXEL_ENABLE_PROFILER)
     set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
     set(TRACY_STATIC ON CACHE BOOL "" FORCE)
@@ -130,6 +156,7 @@ endif()
 add_library(voxel_engine STATIC
     assets/asset_library.cpp
     assets/asset_meta.cpp
+    assets/audio_resource.cpp
     assets/component_type.cpp
     assets/document_file.cpp
     assets/entity_document.cpp
@@ -144,6 +171,12 @@ add_library(voxel_engine STATIC
     assets/property.cpp
     assets/property_json.cpp
     assets/vox_reader.cpp
+    audio/audio.cpp
+    audio/audio_clip.cpp
+    audio/audio_world.cpp
+    audio/audio_zone.cpp
+    audio/mixer.cpp
+    audio/spatial.cpp
     core/app.cpp
     core/engine.cpp
     core/debug_lines.cpp
@@ -191,6 +224,7 @@ add_library(voxel_engine STATIC
     scene/world_volume.cpp
     scene/scene_debug.cpp
     scene/scene.cpp
+    scene/scene_audio.cpp
     ui/imgui/ui_imgui.cpp
     voxel/voxel_grid.cpp
 )
@@ -198,6 +232,15 @@ if(WIN32)
     target_sources(voxel_engine PRIVATE platform/win32/dir_watch_win32.cpp)
 else()
     target_sources(voxel_engine PRIVATE platform/null/dir_watch_null.cpp)
+endif()
+if(VOXEL_ENABLE_AUDIO)
+    target_sources(voxel_engine PRIVATE
+        drivers/audio/miniaudio/audio_decode_miniaudio.cpp
+        drivers/audio/miniaudio/audio_device_miniaudio.cpp)
+else()
+    target_sources(voxel_engine PRIVATE
+        drivers/audio/null/audio_decode_null.cpp
+        drivers/audio/null/audio_device_null.cpp)
 endif()
 add_library(voxel::engine ALIAS voxel_engine)
 if(VOXEL_ENABLE_IPO AND VOXEL_IPO_SUPPORTED)
@@ -262,6 +305,11 @@ target_compile_definitions(voxel_engine PRIVATE
 if(VOXEL_ENABLE_IMGUI)
     target_link_libraries(voxel_engine PUBLIC voxel_imgui)
     target_compile_definitions(voxel_engine PUBLIC VOXEL_IMGUI)
+endif()
+
+if(VOXEL_ENABLE_AUDIO)
+    target_link_libraries(voxel_engine PRIVATE voxel_miniaudio)
+    target_compile_definitions(voxel_engine PUBLIC VOXEL_AUDIO)
 endif()
 
 if(VOXEL_ENABLE_PROFILER)
@@ -341,6 +389,13 @@ if(VOXEL_BUILD_TESTS)
         tests/test_entity_document.cpp
         tests/test_document_file.cpp
         tests/test_asset_meta.cpp
+        tests/test_audio_clip.cpp
+        tests/test_audio_mixer.cpp
+        tests/test_audio_resource.cpp
+        tests/test_audio_spatial.cpp
+        tests/test_audio_world.cpp
+        tests/test_audio_zone.cpp
+        tests/test_scene_audio.cpp
         tests/test_scene_realization.cpp
         tests/test_scene_runtime.cpp
         tests/test_scene_events.cpp

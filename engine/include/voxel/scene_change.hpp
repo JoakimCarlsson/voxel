@@ -25,6 +25,9 @@ enum class SceneComponentKind : std::uint8_t {
     SpotLight,
     RigidBody,
     StaticBody,
+    AudioSource,
+    AudioListener,
+    AudioZone,
 };
 
 struct SceneComponentRef {
