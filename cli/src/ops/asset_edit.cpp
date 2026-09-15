@@ -91,8 +91,23 @@ OpResult asset_reimport(Context& context, const Invocation& call) {
     const std::string relative{call.argument(0)};
     Value out = Value::object();
     if (relative.empty()) {
+        ProjectTree tree;
+        tree.set_root(context.asset_root());
+        tree.rescan();
+        Value added = Value::array();
+        for (const ProjectEntry& entry : tree.files()) {
+            if (is_asset_path(entry.absolute) &&
+                !load_asset_meta(entry.absolute).has_value()) {
+                added.push(Value::text(entry.relative));
+            }
+        }
+        out.set("imported", added);
         if (context.options().dry_run) {
             return dry_run(std::move(out), "Reimport");
+        }
+        for (const Value& entry : added.items()) {
+            static_cast<void>(
+                ensure_asset_meta(context.absolute(entry.as_text())));
         }
         context.assets().clear();
         context.assets().rescan();

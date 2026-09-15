@@ -59,6 +59,8 @@ class EditorApp final : public App {
     void sync_preview(Scene& scene);
     void refresh_window_title();
     void poll_project_changes(EditorContext& context);
+    void reload_open_document(EditorContext& context,
+                              const std::string& relative);
     void add_entity(EditorContext& context, std::string_view type,
                     bool as_child);
     void save_selection_as_prefab(const std::filesystem::path& path);

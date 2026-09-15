@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include <voxel/image.hpp>
 #include <vulkan/vulkan.hpp>
 
 struct SDL_Window;
@@ -72,6 +73,9 @@ class RendererVulkan final {
     RendererVulkan& operator=(const RendererVulkan&) = delete;
 
     void request_resize() noexcept;
+    void request_capture() noexcept;
+    [[nodiscard]] bool capture_pending() const noexcept;
+    [[nodiscard]] bool take_capture(Image& out);
     [[nodiscard]] RendererVulkanInterop interop() const noexcept;
     DrawTimings draw(int pixel_width, int pixel_height,
                      std::array<float, 4> clear_color,
@@ -82,6 +86,8 @@ class RendererVulkan final {
     void cleanup() noexcept;
     void create_swapchain(int pixel_width, int pixel_height);
     void create_depth_attachment(vk::Extent2D extent);
+    void copy_for_capture(vk::Image image, vk::Extent2D extent);
+    void read_capture(vk::Extent2D extent);
     void destroy_swapchain() noexcept;
     void recreate_swapchain(int pixel_width, int pixel_height);
 
@@ -111,6 +117,12 @@ class RendererVulkan final {
     std::vector<vk::Semaphore> render_finished_;
     vk::Fence frame_fence_{};
     tracy::VkCtx* gpu_profiler_{};
+    VkBuffer capture_buffer_{};
+    VmaAllocation_T* capture_allocation_{};
+    std::size_t capture_bytes_{};
+    Image capture_;
+    bool capture_requested_{false};
+    bool capture_ready_{false};
     bool resize_requested_{true};
 };
 

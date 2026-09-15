@@ -18,6 +18,7 @@ void test_entity_transform();
 void test_component_edits();
 void test_dry_run();
 void test_scene_and_asset_edits();
+void test_reimport();
 void test_project_lock();
 void test_batch_apply();
 void test_prefab_round_trip();
@@ -45,6 +46,7 @@ int main() {
     voxel::cli::test::test_component_edits();
     voxel::cli::test::test_dry_run();
     voxel::cli::test::test_scene_and_asset_edits();
+    voxel::cli::test::test_reimport();
     voxel::cli::test::test_project_lock();
     voxel::cli::test::test_batch_apply();
     voxel::cli::test::test_prefab_round_trip();

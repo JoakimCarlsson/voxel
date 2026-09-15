@@ -12,6 +12,7 @@
 #include <system_error>
 #include <utility>
 #include <voxel/component_adapter.hpp>
+#include <voxel/document_file.hpp>
 #include <voxel/project_tree.hpp>
 
 namespace voxel::authoring {
@@ -289,6 +290,42 @@ bool changed_on_disk(const std::filesystem::path& path,
     const std::filesystem::file_time_type stamp =
         std::filesystem::last_write_time(path, failed);
     return !failed && stamp != opened_at;
+}
+
+ReloadOutcome reload_document(Document& document, std::string& message) {
+    const std::filesystem::path path = document.path();
+    std::error_code failure;
+    if (path.empty() || !std::filesystem::exists(path, failure)) {
+        return ReloadOutcome::Unchanged;
+    }
+    if (!changed_on_disk(path, document.saved_at())) {
+        return ReloadOutcome::Unchanged;
+    }
+    const std::string name = path.filename().string();
+    if (document.modified()) {
+        message = name + " changed on disk and has unsaved edits; save it "
+                         "somewhere else or close it to take the new one";
+        return ReloadOutcome::Conflict;
+    }
+    try {
+        Document fresh = document.kind() == DocumentKind::Prefab
+                             ? Document::prefab(path, load_prefab(path))
+                             : Document::scene(path, load_scene(path));
+        fresh.set_saved_at(std::filesystem::last_write_time(path, failure));
+        const std::vector<Guid> selected{document.selection().nodes().begin(),
+                                         document.selection().nodes().end()};
+        document = std::move(fresh);
+        for (const Guid node : selected) {
+            document.selection().add(node);
+        }
+        document.selection().retain_valid(document.content());
+        document.note_change(DocumentChange::Structure);
+        message = "Reloaded " + name;
+        return ReloadOutcome::Reloaded;
+    } catch (const std::exception& problem) {
+        message = "Could not reload " + name + ": " + problem.what();
+        return ReloadOutcome::Failed;
+    }
 }
 
 void preview_node_transform(Document& document, Guid node,

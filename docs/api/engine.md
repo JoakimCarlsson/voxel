@@ -44,6 +44,13 @@ scene objects past the end of `run`.
 | `WindowConfig window` | Read once during window creation. |
 | `std::filesystem::path project_root` | The asset root. Defaults to the current directory. |
 | `std::filesystem::path startup_scene` | Relative to the asset root. Empty starts with an empty scene. |
+| `std::filesystem::path screenshot` | Empty writes nothing. Otherwise one frame is copied out of the renderer's colour attachment and written there as a PNG. |
+| `std::uint64_t screenshot_frame` | The frame to capture after, which gives the scene time to load and settle. |
+| `bool quit_after_screenshot` | Leaves the frame loop once the file is written, which is what makes the capture usable from a script. |
+
+The captured frame is the renderer's own output, not a picture of the window,
+so it is unaffected by what is in front of the window or whether it has focus.
+See [Image](image.md).
 
 The engine parses no arguments. A program that links it fills `RunOptions`
 itself, which is what the project template's `main` does with `--scene` and

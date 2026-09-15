@@ -79,6 +79,7 @@ Every mutating command prints the address of what it created or changed.
 | `voxel schema export\|show\|diff` | Game schema, and whether it matches the built executable. |
 | `voxel open` | Launch the editor on this project, or report the one already on it. |
 | `voxel run` | Launch the game as a separate process and stream its output. |
+| `voxel run --screenshot <path>` | Write one rendered frame and leave, for checking what a scene looks like without a human at the window. |
 | `voxel test` | Run the project's tests, filtered by `--filter`, `--category`, `--suite`. |
 | `voxel diff\|status\|conflicts` | Document-aware comparison against a revision, the working tree, or a merge. |
 | `voxel session list\|attach\|status` | Find and talk to a running editor. |
@@ -185,6 +186,18 @@ under; the editor never runs CLI code and the CLI never runs editor code.
 **Project, Allow attached sessions** turns the endpoint off, and the status bar
 shows the session's name and how many edits it has served, so an agent can
 never edit a project someone has open without that being visible.
+
+## Seeing what was built
+
+`voxel run --screenshot shot.png --after 120` runs the game, writes frame 120
+to a PNG and exits. The pixels come from the renderer's colour attachment
+rather than from the screen, so nothing needs focus and nothing else can end
+up in the picture. `--after` gives the scene time to load and anything falling
+time to settle.
+
+The game reads `--screenshot` and `--after` itself and fills
+[`RunOptions`](api/engine.md) with them; `voxel project init` writes a `main`
+that does. A project whose `main` predates it ignores both.
 
 See also: [The editor](editor.md), [Authoring model](authoring.md),
 [Architecture](architecture.md), [the design](../cli.md).

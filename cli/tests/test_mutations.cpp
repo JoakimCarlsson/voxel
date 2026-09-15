@@ -4,6 +4,7 @@
 #include "tests/project_fixture.hpp"
 
 #include <fstream>
+#include <voxel/asset_meta.hpp>
 #include <voxel/document_file.hpp>
 
 namespace voxel::cli::test {
@@ -234,6 +235,33 @@ void test_scene_and_asset_edits() {
         {"scene", "settings", "scenes/main.scene", "environment.nope=1"});
     VOXEL_CHECK(!unknown.result.ok());
     VOXEL_CHECK(unknown.result.error_key() == "unknown_setting");
+}
+
+void test_reimport() {
+    const TempProject project;
+    const std::filesystem::path model = project.root() / "vox" / "block.vox";
+    std::ofstream stream{model, std::ios::binary | std::ios::trunc};
+    stream << "not really a model";
+    stream.close();
+
+    const Execution planned = project.run({"asset", "reimport", "--dry-run"});
+    VOXEL_CHECK(planned.result.ok());
+    VOXEL_CHECK(count_at(planned.result.value, "imported") == 1);
+    std::error_code problem;
+    VOXEL_CHECK(!std::filesystem::exists(asset_meta_path(model), problem));
+
+    const Execution imported = project.run({"asset", "reimport"});
+    VOXEL_CHECK(imported.result.ok());
+    VOXEL_CHECK(count_at(imported.result.value, "imported") == 1);
+    VOXEL_CHECK(std::filesystem::exists(asset_meta_path(model), problem));
+
+    const Execution listed = project.run({"asset", "list", "--kind", "vox"});
+    VOXEL_CHECK(listed.result.ok());
+    VOXEL_CHECK(listed.result.value.items().size() == 1);
+
+    const Execution again = project.run({"asset", "reimport"});
+    VOXEL_CHECK(again.result.ok());
+    VOXEL_CHECK(count_at(again.result.value, "imported") == 0);
 }
 
 void test_project_lock() {

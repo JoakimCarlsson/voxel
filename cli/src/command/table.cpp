@@ -480,7 +480,11 @@ namespace {
         .summary = "Launch the game as a separate process and stream it",
         .streams = true,
         .options = {value_option("scene", ArgumentType::Path,
-                                 "The scene to start in")},
+                                 "The scene to start in"),
+                    value_option("screenshot", ArgumentType::Path,
+                                 "Write one rendered frame here and leave"),
+                    value_option("after", ArgumentType::Integer,
+                                 "Frames to run before the screenshot")},
         .schema = SchemaPolicy::Report,
         .run = run_game});
 

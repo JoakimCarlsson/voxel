@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <stdexcept>
@@ -24,6 +25,7 @@
 #include <voxel/component_type.hpp>
 #include <voxel/document_file.hpp>
 #include <voxel/engine.hpp>
+#include <voxel/image.hpp>
 #include <voxel/scene_runtime.hpp>
 
 namespace voxel {
@@ -339,10 +341,29 @@ int run(App& app, const RunOptions& options) {
             passes.record_overlay = [&ui](vk::CommandBuffer command_buffer) {
                 ui.record(command_buffer);
             };
+            const bool wants_capture = !options.screenshot.empty() &&
+                                       frame_index > options.screenshot_frame;
+            if (wants_capture && !renderer.capture_pending()) {
+                renderer.request_capture();
+            }
             const DrawTimings draw_timings = renderer.draw(
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},
                 passes);
+            if (Image captured; renderer.take_capture(captured)) {
+                try {
+                    save_png(captured, options.screenshot);
+                    std::fprintf(stdout, "wrote %s (%ux%u)\n",
+                                 options.screenshot.string().c_str(),
+                                 captured.width, captured.height);
+                    std::fflush(stdout);
+                } catch (const std::exception& problem) {
+                    std::fprintf(stderr, "%s\n", problem.what());
+                }
+                if (options.quit_after_screenshot) {
+                    running = false;
+                }
+            }
 
             const Clock::time_point frame_end = Clock::now();
             FrameSample sample{};

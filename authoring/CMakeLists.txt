@@ -8,7 +8,9 @@ enable_testing()
 
 if(NOT TARGET voxel::engine)
     if(NOT DEFINED FETCHCONTENT_BASE_DIR)
-        set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.fetchcontent-cache"
+        get_filename_component(VOXEL_FETCHCONTENT_CACHE
+            "${CMAKE_CURRENT_SOURCE_DIR}/../.fetchcontent-cache" ABSOLUTE)
+        set(FETCHCONTENT_BASE_DIR "${VOXEL_FETCHCONTENT_CACHE}"
             CACHE PATH "Shared FetchContent dependency cache")
     endif()
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../engine"

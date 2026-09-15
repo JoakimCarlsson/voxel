@@ -651,6 +651,10 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
         }
         command_buffer_.endRendering();
 
+        if (capture_requested_) {
+            copy_for_capture(swapchain_images_[image_index], swapchain_extent_);
+        }
+
         const vk::ImageMemoryBarrier to_present{
             vk::AccessFlagBits::eColorAttachmentWrite,
             {},
@@ -715,14 +719,147 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
         }
     }
 
+    if (capture_requested_) {
+        read_capture(swapchain_extent_);
+    }
+
     timings.submit_ms = elapsed_ms(record_end, Clock::now());
     return timings;
+}
+
+void RendererVulkan::request_capture() noexcept {
+    capture_requested_ = true;
+}
+
+bool RendererVulkan::capture_pending() const noexcept {
+    return capture_requested_;
+}
+
+bool RendererVulkan::take_capture(Image& out) {
+    if (!capture_ready_) {
+        return false;
+    }
+    out = std::move(capture_);
+    capture_ = Image{};
+    capture_ready_ = false;
+    return true;
+}
+
+void RendererVulkan::copy_for_capture(vk::Image image, vk::Extent2D extent) {
+    const std::size_t wanted =
+        static_cast<std::size_t>(extent.width) * extent.height * 4;
+    if (wanted == 0) {
+        return;
+    }
+    if (capture_buffer_ == nullptr || capture_bytes_ < wanted) {
+        if (capture_buffer_ != nullptr) {
+            vmaDestroyBuffer(allocator_, capture_buffer_, capture_allocation_);
+            capture_buffer_ = nullptr;
+        }
+        const VkBufferCreateInfo buffer_info =
+            vk::BufferCreateInfo{{},
+                                 wanted,
+                                 vk::BufferUsageFlagBits::eTransferDst,
+                                 vk::SharingMode::eExclusive};
+        VmaAllocationCreateInfo allocation_info{};
+        allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
+        allocation_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT |
+                                VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        require(vmaCreateBuffer(allocator_, &buffer_info, &allocation_info,
+                                &capture_buffer_, &capture_allocation_,
+                                nullptr),
+                "Could not create the Vulkan capture buffer");
+        capture_bytes_ = wanted;
+    }
+
+    constexpr vk::ImageSubresourceRange color_range{
+        vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    const vk::ImageMemoryBarrier to_source{
+        vk::AccessFlagBits::eColorAttachmentWrite,
+        vk::AccessFlagBits::eTransferRead,
+        vk::ImageLayout::eColorAttachmentOptimal,
+        vk::ImageLayout::eTransferSrcOptimal,
+        VK_QUEUE_FAMILY_IGNORED,
+        VK_QUEUE_FAMILY_IGNORED,
+        image,
+        color_range};
+    command_buffer_.pipelineBarrier(
+        vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, to_source);
+
+    const vk::BufferImageCopy region{
+        0,
+        0,
+        0,
+        vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+        vk::Offset3D{0, 0, 0},
+        vk::Extent3D{extent.width, extent.height, 1}};
+    command_buffer_.copyImageToBuffer(image,
+                                      vk::ImageLayout::eTransferSrcOptimal,
+                                      vk::Buffer{capture_buffer_}, region);
+
+    const vk::ImageMemoryBarrier back_to_attachment{
+        vk::AccessFlagBits::eTransferRead,
+        vk::AccessFlagBits::eColorAttachmentWrite,
+        vk::ImageLayout::eTransferSrcOptimal,
+        vk::ImageLayout::eColorAttachmentOptimal,
+        VK_QUEUE_FAMILY_IGNORED,
+        VK_QUEUE_FAMILY_IGNORED,
+        image,
+        color_range};
+    command_buffer_.pipelineBarrier(
+        vk::PipelineStageFlagBits::eTransfer,
+        vk::PipelineStageFlagBits::eColorAttachmentOutput, {}, {}, {},
+        back_to_attachment);
+}
+
+void RendererVulkan::read_capture(vk::Extent2D extent) {
+    capture_requested_ = false;
+    if (capture_buffer_ == nullptr) {
+        return;
+    }
+    const VkFence raw_fence = static_cast<VkFence>(frame_fence_);
+    require(vkWaitForFences(static_cast<VkDevice>(device_), 1, &raw_fence,
+                            VK_TRUE, UINT64_MAX),
+            "Could not wait for the Vulkan capture");
+
+    void* mapped = nullptr;
+    require(vmaMapMemory(allocator_, capture_allocation_, &mapped),
+            "Could not map the Vulkan capture buffer");
+    require(vmaInvalidateAllocation(allocator_, capture_allocation_, 0,
+                                    VK_WHOLE_SIZE),
+            "Could not invalidate the Vulkan capture buffer");
+
+    capture_.width = extent.width;
+    capture_.height = extent.height;
+    capture_.pixels.resize(capture_.expected_bytes());
+    const auto* source = static_cast<const std::uint8_t*>(mapped);
+    const bool swap_red_and_blue =
+        swapchain_format_ == vk::Format::eB8G8R8A8Unorm ||
+        swapchain_format_ == vk::Format::eB8G8R8A8Srgb;
+    for (std::size_t at = 0; at + 3 < capture_.pixels.size(); at += 4) {
+        const std::uint8_t first = source[at];
+        const std::uint8_t second = source[at + 1];
+        const std::uint8_t third = source[at + 2];
+        capture_.pixels[at] = swap_red_and_blue ? third : first;
+        capture_.pixels[at + 1] = second;
+        capture_.pixels[at + 2] = swap_red_and_blue ? first : third;
+        capture_.pixels[at + 3] = 255;
+    }
+    vmaUnmapMemory(allocator_, capture_allocation_);
+    capture_ready_ = true;
 }
 
 void RendererVulkan::cleanup() noexcept {
     if (device_) {
         static_cast<void>(vkDeviceWaitIdle(static_cast<VkDevice>(device_)));
     }
+    if (allocator_ != nullptr && capture_buffer_ != nullptr) {
+        vmaDestroyBuffer(allocator_, capture_buffer_, capture_allocation_);
+    }
+    capture_buffer_ = nullptr;
+    capture_allocation_ = nullptr;
+    capture_bytes_ = 0;
     destroy_swapchain();
     if (gpu_profiler_ != nullptr) {
         VOXEL_PROFILE_GPU_DESTROY(gpu_profiler_);

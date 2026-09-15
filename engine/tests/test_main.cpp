@@ -8,6 +8,7 @@ void test_math();
 void test_projection();
 void test_ray_cast();
 void test_shape_cast();
+void test_image();
 void test_material();
 void test_voxel_grid();
 void test_vox_model();
@@ -49,6 +50,7 @@ int main() {
     voxel::test::test_projection();
     voxel::test::test_ray_cast();
     voxel::test::test_shape_cast();
+    voxel::test::test_image();
     voxel::test::test_material();
     voxel::test::test_voxel_grid();
     voxel::test::test_vox_model();

@@ -187,7 +187,7 @@ OpResult schema_diff(Context& context, const Invocation&) {
     return result;
 }
 
-OpResult open_editor(Context& context, const Invocation& call) {
+OpResult open_editor(Context& context, const Invocation&) {
     const std::vector<SessionEntry> sessions = find_sessions(context.root());
     Value out = Value::object();
     out.set("project", context.root().generic_string());
@@ -245,10 +245,21 @@ OpResult run_game(Context& context, const Invocation& call) {
         config.arguments.emplace_back("--scene");
         config.arguments.push_back(scene);
     }
+    const std::string screenshot = call.option_or("screenshot", {});
+    if (!screenshot.empty()) {
+        config.arguments.emplace_back("--screenshot");
+        config.arguments.push_back(
+            context.absolute(screenshot).generic_string());
+        config.arguments.emplace_back("--after");
+        config.arguments.push_back(call.option_or("after", "60"));
+    }
     config.working_directory = context.asset_root();
     Value out = Value::object();
     out.set("executable", binary.generic_string());
     out.set("scene", scene);
+    if (!screenshot.empty()) {
+        out.set("screenshot", context.absolute(screenshot).generic_string());
+    }
     if (context.options().dry_run) {
         return dry_run(std::move(out), "Run");
     }

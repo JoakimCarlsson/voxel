@@ -337,6 +337,29 @@ void EditorApp::refresh_window_title() {
     }
 }
 
+void EditorApp::reload_open_document(EditorContext& context,
+                                     const std::string& relative) {
+    const std::size_t index = documents_.find(assets_->root() / relative);
+    if (index == DocumentList::not_found) {
+        return;
+    }
+    std::string message;
+    switch (reload_document(documents_.at(index), message)) {
+    case ReloadOutcome::Reloaded:
+        previewed_document_ = DocumentList::not_found;
+        context.console.info(message);
+        break;
+    case ReloadOutcome::Conflict:
+        context.console.warning(message);
+        break;
+    case ReloadOutcome::Failed:
+        context.console.error(message);
+        break;
+    case ReloadOutcome::Unchanged:
+        break;
+    }
+}
+
 void EditorApp::poll_project_changes(EditorContext& context) {
     std::size_t reloaded = 0;
     bool reindex = false;
@@ -364,6 +387,9 @@ void EditorApp::poll_project_changes(EditorContext& context) {
         assets_->forget(change.relative);
         previewed_document_ = DocumentList::not_found;
         ++reloaded;
+        if (is_document_entry(change.entry_kind)) {
+            reload_open_document(context, change.relative);
+        }
     }
     if (reindex) {
         assets_->rescan();

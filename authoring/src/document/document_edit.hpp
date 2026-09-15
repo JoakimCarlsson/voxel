@@ -97,6 +97,16 @@ struct PrefabExtract {
 [[nodiscard]] bool changed_on_disk(const std::filesystem::path& path,
                                    std::filesystem::file_time_type opened_at);
 
+enum class ReloadOutcome : std::uint8_t {
+    Unchanged,
+    Reloaded,
+    Conflict,
+    Failed,
+};
+
+[[nodiscard]] ReloadOutcome reload_document(class Document& document,
+                                            std::string& message);
+
 void preview_node_transform(class Document& document, Guid node,
                             const Transform& transform);
 void commit_node_transform(class Document& document, Guid node,

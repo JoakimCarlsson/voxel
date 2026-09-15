@@ -135,6 +135,12 @@ class Game final : public voxel::App {
     voxel::RunOptions options;
     options.project_root = option(arguments, "--project");
     options.startup_scene = option(arguments, "--scene");
+    options.screenshot = option(arguments, "--screenshot");
+    const std::string_view after = option(arguments, "--after");
+    if (!after.empty()) {
+        options.screenshot_frame =
+            std::strtoull(std::string{after}.c_str(), nullptr, 10);
+    }
     const std::string_view embed = option(arguments, "--wid");
     if (!embed.empty()) {
         options.window.embed_handle =
