@@ -53,6 +53,13 @@ before the render frame is built. Source, listener and zone poses have already
 landed by then, because `Scene` writes them as it resolves transforms, the same
 way it feeds cameras and lights. Submission never mutates the scene.
 
+`App::plays_audio` is the opt-out, alongside `App::simulates_physics`. A game
+leaves it true, which opens a device and submits every frame. The editor
+returns false: no device is opened, the scene's audio world is suspended and
+submission is skipped, so an authored source sits inert in a document the way
+an authored physics body does. Anything the editor makes audible is its own
+preview mixer, never the scene's.
+
 Creation, destruction, play, pause, stop and parameter updates all happen on
 the main thread. The device callback drains a bounded command queue and renders
 from an immutable clip; it does not allocate, lock an unbounded mutex, touch

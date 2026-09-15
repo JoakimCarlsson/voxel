@@ -236,6 +236,11 @@ a slider.
 
 ### Audio preview
 
+Nothing in a document sounds while authoring, for the same reason nothing
+simulates: `EditorApp::plays_audio` is false, so the engine opens no device for
+the editor's scene and skips audio submission entirely. An authored source with
+autoplay is inert data here.
+
 `subsystems/audio/` owns everything audible in the editor. Its preview mixer is
 a second `AudioWorld` that belongs to the editor alone: it never simulates
 game-triggered playback, it has an explicit mute toggle, it ducks when the game

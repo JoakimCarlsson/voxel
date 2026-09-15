@@ -220,7 +220,10 @@ file in another program reloads it in the editor without switching windows.
 
 Nothing simulates while authoring: give an entity a dynamic voxel body and it
 stays exactly where it is placed, because `App::simulates_physics` is false for
-the editor and the fixed-step block is skipped entirely. Game behaviours are
+the editor and the fixed-step block is skipped entirely. Nothing sounds either:
+`App::plays_audio` is false, so the editor opens no output device for the scene
+and an authored audio source is inert until the game runs. Preview playback in
+the inspector and the Project panel is the editor's own mixer. Game behaviours are
 inert authored data in the editor; no game code runs in its process.
 
 Play is Save and Play: it saves the selected scene and any dirty prefab
