@@ -95,6 +95,15 @@ void EditorApp::start(const AppContext& context) {
     Scene& scene = context.scene;
     components_ = &component_registry();
     register_builtin_subsystems(subsystems_);
+    for (const std::unique_ptr<PanelContribution>& panel :
+         subsystems_.panels()) {
+        PanelContribution* contribution = panel.get();
+        panels_.add(contribution->id(), contribution->title(),
+                    contribution->visible(),
+                    [contribution](EditorContext& context) {
+                        contribution->draw(context);
+                    });
+    }
 
     viewport_.game_settings() =
         GameViewSettings{settings_.game_resolution, settings_.game_zoom};
@@ -218,6 +227,7 @@ void EditorApp::open_project(const std::filesystem::path& root) {
         settings_.recent_projects.resize(8);
     }
     persist_settings();
+    subsystems_.project_changed();
     console_.success("Opened project " + project_.name);
 }
 
@@ -1201,6 +1211,7 @@ void EditorApp::update(const AppContext& app, const FrameInfo& frame) {
     }
 
     panels_.draw_all(context);
+    subsystems_.update_frame(context, frame);
     viewport_.draw(context, scene, frame, central_area(dock_space));
     place_game_window();
     draw_status_bar(context);

@@ -4,6 +4,8 @@
 #include "app/theme.hpp"
 #include "panels/panels.hpp"
 #include "panels/search.hpp"
+#include "subsystems/audio/audio_preview.hpp"
+#include "subsystems/audio/audio_resource_editor.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +21,7 @@
 #include <vector>
 #include <voxel/asset_library.hpp>
 #include <voxel/asset_meta.hpp>
+#include <voxel/audio_resource.hpp>
 #include <voxel/desktop.hpp>
 #include <voxel/project.hpp>
 #include <voxel/project_tree.hpp>
@@ -36,6 +39,7 @@ enum class Modal : std::uint8_t {
     NewFolder,
     NewScene,
     NewPrefab,
+    NewAudioResource,
     NewBehavior,
     Rename,
     Delete,
@@ -116,6 +120,9 @@ void begin_modal(Modal modal, const ModalRequest& request) {
         return palette().warning;
     case EntryKind::Vox:
         return palette().text;
+    case EntryKind::Audio:
+    case EntryKind::AudioResource:
+        return palette().axis_z;
     case EntryKind::Folder:
     case EntryKind::Text:
     case EntryKind::Other:
@@ -147,6 +154,13 @@ void open_entry(EditorContext& context, const ProjectEntry& entry) {
     }
     if (entry.kind == EntryKind::Vox) {
         place(context, entry);
+        return;
+    }
+    if (is_audio_entry(entry.kind)) {
+        audio_preview().play(context, entry.relative);
+        if (entry.kind == EntryKind::AudioResource) {
+            open_audio_resource(entry.relative);
+        }
         return;
     }
     if (!open_path(entry.absolute)) {
@@ -226,8 +240,12 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
         state().error = "The document needs a name";
         return false;
     }
-    const std::string extension =
-        kind == DocumentAssetKind::Scene ? ".scene" : ".prefab";
+    std::string extension = ".prefab";
+    if (kind == DocumentAssetKind::Scene) {
+        extension = ".scene";
+    } else if (kind == DocumentAssetKind::AudioResource) {
+        extension = std::string{audio_resource_extension};
+    }
     std::string name{wanted};
     if (!name.ends_with(extension)) {
         name += extension;
@@ -242,7 +260,11 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     context.project_tree.rescan();
     context.assets.rescan();
     context.console.success("Created " + relative);
-    context.actions.request(EditorAction::OpenDocument, relative);
+    if (kind == DocumentAssetKind::AudioResource) {
+        open_audio_resource(relative);
+    } else {
+        context.actions.request(EditorAction::OpenDocument, relative);
+    }
     return true;
 }
 
@@ -317,6 +339,10 @@ void draw_create_menu(EditorContext& context) {
     }
     if (ImGui::MenuItem("Prefab")) {
         begin_modal(Modal::NewPrefab, ModalRequest{{}, "New Prefab"});
+    }
+    if (ImGui::MenuItem("Audio Resource")) {
+        begin_modal(Modal::NewAudioResource,
+                    ModalRequest{{}, "New Audio Resource"});
     }
     ImGui::Separator();
     const bool buildable = !context.project_root.empty();
@@ -499,6 +525,8 @@ void draw_contents(EditorContext& context, std::string_view query) {
         return "New Scene";
     case Modal::NewPrefab:
         return "New Prefab";
+    case Modal::NewAudioResource:
+        return "New Audio Resource";
     case Modal::NewBehavior:
         return "New Behaviour";
     case Modal::Rename:
@@ -522,6 +550,9 @@ void draw_contents(EditorContext& context, std::string_view query) {
     case Modal::NewPrefab:
         return commit_create_document(context, wanted,
                                       DocumentAssetKind::Prefab);
+    case Modal::NewAudioResource:
+        return commit_create_document(context, wanted,
+                                      DocumentAssetKind::AudioResource);
     case Modal::NewBehavior:
         return commit_create_behavior(context, wanted);
     case Modal::Rename:

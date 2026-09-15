@@ -46,6 +46,10 @@
 #define VOXEL_ICON_COPY "\xEE\x82\x9E"
 // clipboard-paste - Paste Component Values
 #define VOXEL_ICON_PASTE "\xEE\x8F\xA8"
+// volume-2 - an audio source
+#define VOXEL_ICON_AUDIO "\xEE\x86\xA2"
+// ear - an audio listener
+#define VOXEL_ICON_LISTENER "\xEE\x8C\xA7"
 // grip-vertical - a drag handle
 #define VOXEL_ICON_GRIP "\xEE\x83\xAB"
 

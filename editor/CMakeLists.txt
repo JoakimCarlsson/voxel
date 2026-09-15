@@ -41,6 +41,9 @@ add_library(voxel_editor_lib STATIC
     src/panels/search.cpp
     src/run/game_launcher.cpp
     src/run/project_builder.cpp
+    src/subsystems/audio/audio_inspector.cpp
+    src/subsystems/audio/audio_preview.cpp
+    src/subsystems/audio/audio_resource_editor.cpp
     src/subsystems/camera/camera_inspector.cpp
     src/subsystems/light/light_inspector.cpp
     src/subsystems/voxel/voxel_inspector.cpp
@@ -135,6 +138,7 @@ if(VOXEL_EDITOR_BUILD_TESTS)
         tests/test_launcher_arguments.cpp
         tests/test_game_view.cpp
         tests/test_session_server.cpp
+        tests/test_audio_editor.cpp
         tests/test_reload.cpp
     )
     target_include_directories(voxel_editor_tests PRIVATE

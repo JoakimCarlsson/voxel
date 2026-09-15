@@ -87,7 +87,8 @@ bool is_document_entry(EntryKind kind) noexcept {
 }
 
 bool is_placeable_entry(EntryKind kind) noexcept {
-    return kind == EntryKind::Vox || kind == EntryKind::Prefab;
+    return kind == EntryKind::Vox || kind == EntryKind::Prefab ||
+           kind == EntryKind::Audio || kind == EntryKind::AudioResource;
 }
 
 bool is_editable_entry(EntryKind kind) noexcept {
