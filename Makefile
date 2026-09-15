@@ -47,6 +47,12 @@ benchmark:
 		-DVOXEL_BUILD_BENCHMARKS=ON
 	cmake --build build/engine-release --target benchmark
 
+env:
+	cmake -S cli -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release \
+		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_CLI_BUILD_TESTS=OFF
+	cmake --build build/cli --target voxel
+	cmake -P cmake/env.cmake
+
 fmt:
 	cmake -DVOXEL_FORMAT_CHECK=OFF -P cmake/format.cmake
 

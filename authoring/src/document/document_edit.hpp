@@ -17,6 +17,9 @@
 
 namespace voxel::authoring {
 
+[[nodiscard]] Vec3 euler_degrees_from_basis(const Basis& basis) noexcept;
+[[nodiscard]] Basis basis_from_euler_degrees(Vec3 euler) noexcept;
+
 [[nodiscard]] Aabb marker_bounds() noexcept;
 [[nodiscard]] Aabb transformed_bounds(const Transform& transform,
                                       const Aabb& local) noexcept;

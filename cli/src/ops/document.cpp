@@ -1,0 +1,110 @@
+#include "ops/document.hpp"
+
+#include "document/document_edit.hpp"
+
+#include <exception>
+#include <system_error>
+#include <utility>
+#include <voxel/document_file.hpp>
+
+namespace voxel::cli {
+
+std::optional<OpenDocument>
+open_document(Context& context, std::string_view spec, Failure& failure) {
+    const std::optional<Located> located =
+        resolve_document(context, spec, failure);
+    if (!located.has_value()) {
+        return std::nullopt;
+    }
+    std::error_code problem;
+    const std::filesystem::file_time_type stamp =
+        std::filesystem::last_write_time(located->path, problem);
+    try {
+        if (located->kind == authoring::DocumentKind::Scene) {
+            OpenDocument open{*located,
+                              authoring::Document::scene(
+                                  located->path, load_scene(located->path)),
+                              stamp};
+            open.document.set_saved_at(stamp);
+            return open;
+        }
+        OpenDocument open{*located,
+                          authoring::Document::prefab(
+                              located->path, load_prefab(located->path)),
+                          stamp};
+        open.document.set_saved_at(stamp);
+        return open;
+    } catch (const std::exception& reason) {
+        failure = Failure{ExitCode::Document,
+                          "document_rejected",
+                          reason.what(),
+                          located->relative,
+                          {}};
+        return std::nullopt;
+    }
+}
+
+std::optional<Failure> write_document(Context& context, OpenDocument& open) {
+    if (authoring::changed_on_disk(open.located.path, open.opened_at)) {
+        return Failure{ExitCode::Document,
+                       "changed_on_disk",
+                       open.located.relative +
+                           " changed on disk since this command opened it",
+                       open.located.relative,
+                       {}};
+    }
+    ensure_project_state_directory(context.root());
+    try {
+        const std::filesystem::path backup = context.state_directory();
+        const Guid identity =
+            open.document.kind() == authoring::DocumentKind::Scene
+                ? save_scene(open.document.as_scene(), open.located.path,
+                             backup)
+                : save_prefab(open.document.as_prefab(), open.located.path,
+                              backup);
+        open.document.set_asset(identity);
+        open.document.mark_saved();
+    } catch (const std::exception& reason) {
+        return Failure{ExitCode::Operation,
+                       "save_failed",
+                       reason.what(),
+                       open.located.relative,
+                       {}};
+    }
+    std::error_code problem;
+    open.opened_at =
+        std::filesystem::last_write_time(open.located.path, problem);
+    open.document.set_saved_at(open.opened_at);
+    return std::nullopt;
+}
+
+std::optional<Failure> resolve_node(const OpenDocument& open,
+                                    const Address& address, Guid& node) {
+    if (!address.entity.valid()) {
+        return Failure{ExitCode::Usage,
+                       "no_entity",
+                       "This command needs an entity address",
+                       format_address(open.located.relative, {}),
+                       {}};
+    }
+    if (!has_node(open.document.content(), address.entity)) {
+        return Failure{ExitCode::Usage,
+                       "unknown_entity",
+                       open.located.relative + " has no node " +
+                           to_string(address.entity),
+                       format_address(open.located.relative, address.entity),
+                       {}};
+    }
+    node = address.entity;
+    return std::nullopt;
+}
+
+Guid node_or_default(const OpenDocument& open, const Address& address) {
+    if (address.entity.valid() &&
+        has_node(open.document.content(), address.entity)) {
+        return address.entity;
+    }
+    return {};
+}
+
+} // namespace voxel::cli

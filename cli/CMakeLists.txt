@@ -1,0 +1,88 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(voxel_cli VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(VOXEL_CLI_BUILD_TESTS "Build the headless CLI tests" ON)
+
+enable_testing()
+
+if(NOT TARGET voxel::authoring)
+    if(NOT DEFINED FETCHCONTENT_BASE_DIR)
+        set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.fetchcontent-cache"
+            CACHE PATH "Shared FetchContent dependency cache")
+    endif()
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../authoring"
+                     "${CMAKE_CURRENT_BINARY_DIR}/authoring")
+endif()
+
+add_library(voxel_cli_lib STATIC
+    src/command/address.cpp
+    src/command/context.cpp
+    src/command/dispatch.cpp
+    src/command/help.cpp
+    src/command/table.cpp
+    src/ops/asset.cpp
+    src/ops/component.cpp
+    src/ops/describe.cpp
+    src/ops/diagnostics.cpp
+    src/ops/document.cpp
+    src/ops/project.cpp
+    src/ops/scene.cpp
+    src/ops/validate.cpp
+    src/output/result.cpp
+    src/output/value.cpp
+    src/output/writer.cpp
+)
+add_library(voxel::cli_lib ALIAS voxel_cli_lib)
+target_include_directories(voxel_cli_lib PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(voxel_cli_lib PUBLIC voxel::authoring)
+target_compile_features(voxel_cli_lib PUBLIC cxx_std_23)
+target_compile_definitions(voxel_cli_lib PUBLIC
+    VOXEL_CLI_VERSION="${PROJECT_VERSION}")
+set_target_properties(voxel_cli_lib PROPERTIES CXX_EXTENSIONS OFF)
+if(COMMAND voxel_enable_clang_tidy)
+    voxel_enable_clang_tidy(voxel_cli_lib)
+endif()
+
+add_executable(voxel src/main.cpp)
+target_link_libraries(voxel PRIVATE voxel::cli_lib)
+target_compile_features(voxel PRIVATE cxx_std_23)
+set_target_properties(voxel PROPERTIES CXX_EXTENSIONS OFF)
+if(COMMAND voxel_enable_clang_tidy)
+    voxel_enable_clang_tidy(voxel)
+endif()
+
+foreach(target voxel_cli_lib voxel)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endforeach()
+
+if(VOXEL_CLI_BUILD_TESTS)
+    add_executable(voxel_cli_tests
+        tests/test_main.cpp
+        tests/test_value.cpp
+        tests/test_address.cpp
+        tests/test_help.cpp
+        tests/test_read_only.cpp
+    )
+    target_include_directories(voxel_cli_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(voxel_cli_tests PRIVATE voxel::cli_lib)
+    target_compile_features(voxel_cli_tests PRIVATE cxx_std_23)
+    set_target_properties(voxel_cli_tests PROPERTIES CXX_EXTENSIONS OFF)
+    if(COMMAND voxel_enable_clang_tidy)
+        voxel_enable_clang_tidy(voxel_cli_tests)
+    endif()
+    if(MSVC)
+        target_compile_options(voxel_cli_tests PRIVATE /W4 /permissive-)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(voxel_cli_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME voxel_cli_tests COMMAND voxel_cli_tests)
+endif()

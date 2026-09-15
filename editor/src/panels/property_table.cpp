@@ -348,23 +348,6 @@ bool property_value_row(EditorContext& context,
     return false;
 }
 
-Vec3 euler_degrees_from_basis(const Basis& basis) noexcept {
-    const float pitch = std::asin(std::clamp(-basis.x.z, -1.0F, 1.0F));
-    const float roll = std::atan2(basis.y.z, basis.z.z);
-    const float yaw = std::atan2(basis.x.y, basis.x.x);
-    return Vec3{degrees(roll), degrees(pitch), degrees(yaw)};
-}
-
-Basis basis_from_euler_degrees(Vec3 euler) noexcept {
-    const Quat around_x =
-        quat_from_axis_angle(Vec3{1.0F, 0.0F, 0.0F}, radians(euler.x));
-    const Quat around_y =
-        quat_from_axis_angle(Vec3{0.0F, 1.0F, 0.0F}, radians(euler.y));
-    const Quat around_z =
-        quat_from_axis_angle(Vec3{0.0F, 0.0F, 1.0F}, radians(euler.z));
-    return basis_from_quat(normalize(around_z * around_y * around_x));
-}
-
 EntityEdit::EntityEdit(EditorContext& context, Guid entity)
     : context_{&context}, entity_{entity} {
     Document* document = context.document();
