@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <voxel/app.hpp>
 #include <voxel/window.hpp>
 
@@ -13,8 +14,12 @@ struct RunOptions {
     std::filesystem::path startup_scene;
     std::filesystem::path screenshot;
     std::uint64_t screenshot_frame{};
+    std::uint64_t max_frames{};
     bool quit_after_screenshot{true};
+    bool headless{};
 };
+
+[[nodiscard]] RunOptions parse_run_options(int argc, char** argv);
 
 [[nodiscard]] int run(App& app);
 [[nodiscard]] int run(App& app, const WindowConfig& window);

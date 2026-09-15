@@ -39,8 +39,8 @@ project's exported [game schema](api/authoring/game-schema.md) when one is
 beside the game binary. A schema older than the executable is refused rather
 than used, with the same check that blocks Play, because an agent editing game
 components against a stale schema is writing against a contract that no longer
-exists. The commands that exist to report or repair that state â€” `schema`,
-`doctor`, `project build`, `open`, `run`, `test` and `session` â€” report it
+exists. The commands that exist to report or repair that state — `schema`,
+`doctor`, `project build`, `open`, `run`, `test` and `session` — report it
 instead.
 
 ## Addressing
@@ -82,6 +82,8 @@ Every mutating command prints the address of what it created or changed.
 | `voxel open` | Launch the editor on this project, or report the one already on it. |
 | `voxel run` | Launch the game as a separate process and stream its output. |
 | `voxel run --screenshot <path>` | Write one rendered frame and leave, for checking what a scene looks like without a human at the window. |
+| `voxel run --frames <n>` | Run for `n` frames and quit, for a repeatable run that ends by itself. |
+| `voxel render <path>` | Render one frame offscreen, with no window and no overlay. |
 | `voxel test` | Run the project's tests, filtered by `--filter`, `--category`, `--suite`. |
 | `voxel diff\|status\|conflicts` | Document-aware comparison against a revision, the working tree, or a merge. |
 | `voxel session list\|attach\|status` | Find and talk to a running editor. |
@@ -197,9 +199,20 @@ rather than from the screen, so nothing needs focus and nothing else can end
 up in the picture. `--after` gives the scene time to load and anything falling
 time to settle.
 
-The game reads `--screenshot` and `--after` itself and fills
-[`RunOptions`](api/engine.md) with them; `voxel project init` writes a `main`
-that does. A project whose `main` predates it ignores both.
+`voxel render shot.png --after 120` does the same without opening a window at
+all. It renders into an image the engine owns rather than into a swapchain, so
+there is no surface, no presentation and no debug overlay in the picture, and
+it runs where no display does. Frames are stepped at a fixed sixtieth of a
+second rather than at wall-clock speed, so `--after 120` always means the same
+two seconds of simulation and the same picture comes back every time. `--width`
+and `--height` size the frame.
+
+`voxel run --frames <n>` is the windowed counterpart for a run that has to end
+by itself: it plays for `n` frames and quits, without writing anything.
+
+The game reads these itself and fills [`RunOptions`](api/engine.md) from them
+through `voxel::parse_run_options`; `voxel project init` writes a `main` that
+does. A project whose `main` predates it ignores them.
 
 ## Writing a behaviour from the command line
 

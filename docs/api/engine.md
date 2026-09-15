@@ -47,18 +47,44 @@ scene objects past the end of `run`.
 | `std::filesystem::path screenshot` | Empty writes nothing. Otherwise one frame is copied out of the renderer's colour attachment and written there as a PNG. |
 | `std::uint64_t screenshot_frame` | The frame to capture after, which gives the scene time to load and settle. |
 | `bool quit_after_screenshot` | Leaves the frame loop once the file is written, which is what makes the capture usable from a script. |
+| `std::uint64_t max_frames` | Zero runs until the window closes. Otherwise the loop ends after that many frames, whether or not anything was captured. |
+| `bool headless` | Renders with no window, no surface and no user interface. |
 
 The captured frame is the renderer's own output, not a picture of the window,
 so it is unaffected by what is in front of the window or whether it has focus.
 See [Image](image.md).
 
-The engine parses no arguments. A program that links it fills `RunOptions`
-itself, which is what the project template's `main` does with `--scene` and
-`--wid`, the arguments the editor and [the CLI](../cli.md) pass when they
-launch a game. `project_root` defaults to the working directory, which is how
-a launched game finds its project: the editor and the CLI start it in the
-asset root and neither passes a project path. The template still reads
-`--project` so a game can be started from anywhere by hand.
+## Headless
+
+`headless` runs the whole loop with no window at all. The renderer creates its
+own colour image instead of a swapchain, needs no surface and no presentation,
+and skips the user interface, so nothing an overlay draws can reach the
+capture and the loop runs where no display does. Frames advance at a fixed
+sixtieth of a second rather than at wall-clock speed, so a headless run of the
+same scene for the same number of frames produces the same picture on every
+machine. `WindowConfig::width` and `height` size the image; the rest of
+`WindowConfig` is unread.
+
+A headless run polls no events, so nothing closes it: give it either a
+`screenshot` with `quit_after_screenshot`, or a `max_frames`.
+
+## `voxel::parse_run_options`
+
+```cpp
+[[nodiscard]] RunOptions parse_run_options(int argc, char** argv);
+```
+
+Fills `RunOptions` from the arguments the editor and [the CLI](../cli.md) pass
+when they launch a game: `--project`, `--scene`, `--screenshot`, `--after`,
+`--frames`, `--headless`, `--width`, `--height` and `--wid`. Unknown arguments
+are ignored, so a game is free to read its own alongside these. The project
+template's `main` calls it and then overrides what it cares about, such as the
+window title.
+
+`project_root` defaults to the working directory, which is how a launched game
+finds its project: the editor and the CLI start it in the asset root and
+neither passes a project path. `--project` is still read so a game can be
+started from anywhere by hand.
 
 ## `AppContext`
 

@@ -223,6 +223,73 @@ OpResult open_editor(Context& context, const Invocation&) {
     return fields(std::move(out));
 }
 
+[[nodiscard]] OpResult game_process(Context& context,
+                                    const ProcessConfig& config, Value out,
+                                    const char* label) {
+    if (context.options().dry_run) {
+        return dry_run(std::move(out), label);
+    }
+    const CommandOutput ran = run_process(config, [&](std::string_view chunk) {
+        stream(context, "output", chunk);
+    });
+    if (!ran.started) {
+        return failed(ExitCode::Operation, "launch_failed", ran.output);
+    }
+    out.set("exit_code", static_cast<std::int64_t>(ran.exit_code));
+    OpResult result = fields(std::move(out));
+    if (ran.exit_code != 0) {
+        result.failure =
+            Failure{code_for(ran.exit_code),
+                    "game_failed",
+                    "The game exited with " + std::to_string(ran.exit_code),
+                    {},
+                    {}};
+    }
+    return result;
+}
+
+OpResult render_game(Context& context, const Invocation& call) {
+    const std::filesystem::path binary =
+        project_binary(context.root(), context.settings());
+    if (binary.empty()) {
+        return failed(ExitCode::Operation, "no_game_executable",
+                      "This project names no game_executable");
+    }
+    std::error_code problem;
+    if (!std::filesystem::exists(binary, problem)) {
+        return failed(ExitCode::Operation, "not_built",
+                      binary.generic_string() +
+                          " does not exist; run voxel project build",
+                      binary.generic_string(), {});
+    }
+    const std::filesystem::path output =
+        context.absolute(std::string{call.argument(0)});
+    const std::string scene = call.option_or(
+        "scene", context.settings().startup_scene.generic_string());
+    ProcessConfig config;
+    config.executable = binary;
+    config.arguments.emplace_back("--headless");
+    if (!scene.empty()) {
+        config.arguments.emplace_back("--scene");
+        config.arguments.push_back(scene);
+    }
+    config.arguments.emplace_back("--screenshot");
+    config.arguments.push_back(output.generic_string());
+    config.arguments.emplace_back("--after");
+    config.arguments.push_back(call.option_or("after", "1"));
+    config.arguments.emplace_back("--width");
+    config.arguments.push_back(call.option_or("width", "1280"));
+    config.arguments.emplace_back("--height");
+    config.arguments.push_back(call.option_or("height", "720"));
+    config.working_directory = context.asset_root();
+
+    Value out = Value::object();
+    out.set("executable", binary.generic_string());
+    out.set("scene", scene);
+    out.set("output", output.generic_string());
+    return game_process(context, config, std::move(out), "Render");
+}
+
 OpResult run_game(Context& context, const Invocation& call) {
     const std::filesystem::path binary =
         project_binary(context.root(), context.settings());
@@ -253,6 +320,11 @@ OpResult run_game(Context& context, const Invocation& call) {
         config.arguments.emplace_back("--after");
         config.arguments.push_back(call.option_or("after", "60"));
     }
+    const std::string frames = call.option_or("frames", {});
+    if (!frames.empty()) {
+        config.arguments.emplace_back("--frames");
+        config.arguments.push_back(frames);
+    }
     config.working_directory = context.asset_root();
     Value out = Value::object();
     out.set("executable", binary.generic_string());
@@ -260,26 +332,7 @@ OpResult run_game(Context& context, const Invocation& call) {
     if (!screenshot.empty()) {
         out.set("screenshot", context.absolute(screenshot).generic_string());
     }
-    if (context.options().dry_run) {
-        return dry_run(std::move(out), "Run");
-    }
-    const CommandOutput ran = run_process(config, [&](std::string_view chunk) {
-        stream(context, "output", chunk);
-    });
-    if (!ran.started) {
-        return failed(ExitCode::Operation, "launch_failed", ran.output);
-    }
-    out.set("exit_code", static_cast<std::int64_t>(ran.exit_code));
-    OpResult result = fields(std::move(out));
-    if (ran.exit_code != 0) {
-        result.failure =
-            Failure{code_for(ran.exit_code),
-                    "game_failed",
-                    "The game exited with " + std::to_string(ran.exit_code),
-                    {},
-                    {}};
-    }
-    return result;
+    return game_process(context, config, std::move(out), "Run");
 }
 
 OpResult run_tests(Context& context, const Invocation& call) {

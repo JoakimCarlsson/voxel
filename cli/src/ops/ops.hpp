@@ -70,6 +70,7 @@ namespace voxel::cli {
 [[nodiscard]] OpResult schema_diff(Context& context, const Invocation& call);
 [[nodiscard]] OpResult open_editor(Context& context, const Invocation& call);
 [[nodiscard]] OpResult run_game(Context& context, const Invocation& call);
+[[nodiscard]] OpResult render_game(Context& context, const Invocation& call);
 [[nodiscard]] OpResult run_tests(Context& context, const Invocation& call);
 
 [[nodiscard]] OpResult session_list(Context& context, const Invocation& call);

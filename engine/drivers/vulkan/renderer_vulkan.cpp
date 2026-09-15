@@ -89,6 +89,16 @@ bool has_device_extension(vk::PhysicalDevice device, const char* wanted) {
     });
 }
 
+std::optional<std::uint32_t> graphics_family(vk::PhysicalDevice device) {
+    const auto families = device.getQueueFamilyProperties();
+    for (std::uint32_t index = 0; index < families.size(); ++index) {
+        if (families[index].queueFlags & vk::QueueFlagBits::eGraphics) {
+            return index;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<std::uint32_t> graphics_present_family(vk::PhysicalDevice device,
                                                      vk::SurfaceKHR surface) {
     const auto families = device.getQueueFamilyProperties();
@@ -129,6 +139,17 @@ RendererVulkan::RendererVulkan(SDL_Window* window) {
     }
 }
 
+RendererVulkan::RendererVulkan(std::uint32_t width, std::uint32_t height) {
+    headless_ = true;
+    swapchain_extent_ = vk::Extent2D{width, height};
+    try {
+        initialize(nullptr);
+    } catch (...) {
+        cleanup();
+        throw;
+    }
+}
+
 RendererVulkan::~RendererVulkan() {
     cleanup();
 }
@@ -136,15 +157,16 @@ RendererVulkan::~RendererVulkan() {
 void RendererVulkan::initialize(SDL_Window* window) {
     window_ = window;
 
-    std::uint32_t extension_count{};
-    const char* const* sdl_extensions =
-        SDL_Vulkan_GetInstanceExtensions(&extension_count);
-    if (sdl_extensions == nullptr) {
-        throw std::runtime_error{SDL_GetError()};
+    std::vector<const char*> extensions;
+    if (!headless_) {
+        std::uint32_t extension_count{};
+        const char* const* sdl_extensions =
+            SDL_Vulkan_GetInstanceExtensions(&extension_count);
+        if (sdl_extensions == nullptr) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        extensions.assign(sdl_extensions, sdl_extensions + extension_count);
     }
-
-    std::vector<const char*> extensions{sdl_extensions,
-                                        sdl_extensions + extension_count};
     std::vector<const char*> layers;
 #ifndef NDEBUG
     constexpr const char* validation_layer = "VK_LAYER_KHRONOS_validation";
@@ -223,19 +245,34 @@ void RendererVulkan::initialize(SDL_Window* window) {
     }
 #endif
 
-    VkSurfaceKHR raw_surface{};
-    if (!SDL_Vulkan_CreateSurface(window_, static_cast<VkInstance>(instance_),
-                                  nullptr, &raw_surface)) {
-        throw std::runtime_error{SDL_GetError()};
+    if (!headless_) {
+        VkSurfaceKHR raw_surface{};
+        if (!SDL_Vulkan_CreateSurface(window_,
+                                      static_cast<VkInstance>(instance_),
+                                      nullptr, &raw_surface)) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        surface_ = raw_surface;
     }
-    surface_ = raw_surface;
 
     for (const auto candidate : instance_.enumeratePhysicalDevices()) {
         const auto properties = candidate.getProperties();
-        const auto family = graphics_present_family(candidate, surface_);
         const auto features = supported_features13(candidate);
-        if (properties.apiVersion >= VK_API_VERSION_1_3 && family &&
-            features.dynamicRendering && features.synchronization2 &&
+        if (properties.apiVersion < VK_API_VERSION_1_3 ||
+            !features.dynamicRendering || !features.synchronization2) {
+            continue;
+        }
+        if (headless_) {
+            const auto family = graphics_family(candidate);
+            if (family) {
+                physical_device_ = candidate;
+                graphics_queue_family_ = *family;
+                break;
+            }
+            continue;
+        }
+        const auto family = graphics_present_family(candidate, surface_);
+        if (family &&
             has_device_extension(candidate, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
             const auto capabilities =
                 candidate.getSurfaceCapabilitiesKHR(surface_);
@@ -253,8 +290,11 @@ void RendererVulkan::initialize(SDL_Window* window) {
             "attachments, dynamic rendering, and synchronization2"};
     }
 
-    std::vector<const char*> device_extensions{
-        required_device_extensions.begin(), required_device_extensions.end()};
+    std::vector<const char*> device_extensions;
+    if (!headless_) {
+        device_extensions.assign(required_device_extensions.begin(),
+                                 required_device_extensions.end());
+    }
     if (has_device_extension(physical_device_, portability_subset_extension)) {
         device_extensions.push_back(portability_subset_extension);
     }
@@ -309,12 +349,16 @@ void RendererVulkan::initialize(SDL_Window* window) {
     frame_fence_ = device_.createFence(
         vk::FenceCreateInfo{vk::FenceCreateFlagBits::eSignaled});
 
-    int pixel_width{};
-    int pixel_height{};
-    if (!SDL_GetWindowSizeInPixels(window_, &pixel_width, &pixel_height)) {
-        throw std::runtime_error{SDL_GetError()};
+    if (headless_) {
+        create_offscreen_target();
+    } else {
+        int pixel_width{};
+        int pixel_height{};
+        if (!SDL_GetWindowSizeInPixels(window_, &pixel_width, &pixel_height)) {
+            throw std::runtime_error{SDL_GetError()};
+        }
+        create_swapchain(pixel_width, pixel_height);
     }
-    create_swapchain(pixel_width, pixel_height);
 
     gpu_profiler_ = VOXEL_PROFILE_GPU_CONTEXT(
         static_cast<VkPhysicalDevice>(physical_device_),
@@ -418,6 +462,47 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
     resize_requested_ = false;
 }
 
+void RendererVulkan::create_offscreen_target() {
+    swapchain_format_ = vk::Format::eR8G8B8A8Srgb;
+    min_image_count_ = 1;
+    image_count_ = 1;
+
+    const VkImageCreateInfo image_info = vk::ImageCreateInfo{
+        {},
+        vk::ImageType::e2D,
+        swapchain_format_,
+        vk::Extent3D{swapchain_extent_.width, swapchain_extent_.height, 1},
+        1,
+        1,
+        vk::SampleCountFlagBits::e1,
+        vk::ImageTiling::eOptimal,
+        vk::ImageUsageFlagBits::eColorAttachment |
+            vk::ImageUsageFlagBits::eTransferSrc,
+        vk::SharingMode::eExclusive,
+        0,
+        nullptr,
+        vk::ImageLayout::eUndefined};
+
+    VmaAllocationCreateInfo allocation_info{};
+    allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
+    require(vmaCreateImage(allocator_, &image_info, &allocation_info,
+                           &color_image_, &color_allocation_, nullptr),
+            "Could not create the offscreen colour target");
+
+    swapchain_images_.assign(1, vk::Image{color_image_});
+    image_initialized_.assign(1, false);
+    swapchain_views_.push_back(device_.createImageView(vk::ImageViewCreateInfo{
+        {},
+        vk::Image{color_image_},
+        vk::ImageViewType::e2D,
+        swapchain_format_,
+        {},
+        vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0,
+                                  1}}));
+    create_depth_attachment(swapchain_extent_);
+    resize_requested_ = false;
+}
+
 void RendererVulkan::create_depth_attachment(vk::Extent2D extent) {
     const VkImageCreateInfo image_info =
         vk::ImageCreateInfo{{},
@@ -451,6 +536,17 @@ void RendererVulkan::create_depth_attachment(vk::Extent2D extent) {
 }
 
 void RendererVulkan::destroy_swapchain() noexcept {
+    if (allocator_ != nullptr && color_image_ != nullptr) {
+        if (device_) {
+            for (const auto view : swapchain_views_) {
+                device_.destroyImageView(view);
+            }
+        }
+        swapchain_views_.clear();
+        vmaDestroyImage(allocator_, color_image_, color_allocation_);
+        color_image_ = nullptr;
+        color_allocation_ = nullptr;
+    }
     if (device_ && depth_view_) {
         device_.destroyImageView(depth_view_);
     }
@@ -498,10 +594,10 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
 
     DrawTimings timings{};
     const Clock::time_point draw_begin = Clock::now();
-    if (!swapchain_ || resize_requested_) {
+    if (!headless_ && (!swapchain_ || resize_requested_)) {
         recreate_swapchain(pixel_width, pixel_height);
     }
-    if (!swapchain_) {
+    if (!headless_ && !swapchain_) {
         return timings;
     }
 
@@ -514,27 +610,30 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
     }
 
     std::uint32_t image_index{};
-    VkResult acquire{};
-    {
-        VOXEL_PROFILE_ZONE("acquire");
-        acquire = vkAcquireNextImageKHR(
-            static_cast<VkDevice>(device_),
-            static_cast<VkSwapchainKHR>(swapchain_), UINT64_MAX,
-            static_cast<VkSemaphore>(image_available_), VK_NULL_HANDLE,
-            &image_index);
+    if (!headless_) {
+        VkResult acquire{};
+        {
+            VOXEL_PROFILE_ZONE("acquire");
+            acquire = vkAcquireNextImageKHR(
+                static_cast<VkDevice>(device_),
+                static_cast<VkSwapchainKHR>(swapchain_), UINT64_MAX,
+                static_cast<VkSemaphore>(image_available_), VK_NULL_HANDLE,
+                &image_index);
+        }
+        if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
+            resize_requested_ = true;
+            timings.wait_ms = elapsed_ms(draw_begin, Clock::now());
+            return timings;
+        }
+        if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
+            require(acquire, "Could not acquire a Vulkan swapchain image");
+        }
+        if (acquire == VK_SUBOPTIMAL_KHR) {
+            resize_requested_ = true;
+        }
     }
     const Clock::time_point wait_end = Clock::now();
     timings.wait_ms = elapsed_ms(draw_begin, wait_end);
-    if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
-        resize_requested_ = true;
-        return timings;
-    }
-    if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
-        require(acquire, "Could not acquire a Vulkan swapchain image");
-    }
-    if (acquire == VK_SUBOPTIMAL_KHR) {
-        resize_requested_ = true;
-    }
 
     require(vkResetFences(static_cast<VkDevice>(device_), 1, &raw_fence),
             "Could not reset the Vulkan frame fence");
@@ -557,8 +656,9 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
         const vk::ImageMemoryBarrier to_attachment{
             {},
             vk::AccessFlagBits::eColorAttachmentWrite,
-            image_initialized_[image_index] ? vk::ImageLayout::ePresentSrcKHR
-                                            : vk::ImageLayout::eUndefined,
+            !image_initialized_[image_index] ? vk::ImageLayout::eUndefined
+            : headless_ ? vk::ImageLayout::eColorAttachmentOptimal
+                        : vk::ImageLayout::ePresentSrcKHR,
             vk::ImageLayout::eColorAttachmentOptimal,
             VK_QUEUE_FAMILY_IGNORED,
             VK_QUEUE_FAMILY_IGNORED,
@@ -655,18 +755,21 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
             copy_for_capture(swapchain_images_[image_index], swapchain_extent_);
         }
 
-        const vk::ImageMemoryBarrier to_present{
-            vk::AccessFlagBits::eColorAttachmentWrite,
-            {},
-            vk::ImageLayout::eColorAttachmentOptimal,
-            vk::ImageLayout::ePresentSrcKHR,
-            VK_QUEUE_FAMILY_IGNORED,
-            VK_QUEUE_FAMILY_IGNORED,
-            swapchain_images_[image_index],
-            color_range};
-        command_buffer_.pipelineBarrier(
-            vk::PipelineStageFlagBits::eColorAttachmentOutput,
-            vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {}, to_present);
+        if (!headless_) {
+            const vk::ImageMemoryBarrier to_present{
+                vk::AccessFlagBits::eColorAttachmentWrite,
+                {},
+                vk::ImageLayout::eColorAttachmentOptimal,
+                vk::ImageLayout::ePresentSrcKHR,
+                VK_QUEUE_FAMILY_IGNORED,
+                VK_QUEUE_FAMILY_IGNORED,
+                swapchain_images_[image_index],
+                color_range};
+            command_buffer_.pipelineBarrier(
+                vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {},
+                to_present);
+        }
     }
 
     VOXEL_PROFILE_GPU_COLLECT(gpu_profiler_,
@@ -682,40 +785,58 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         const VkSemaphore wait_semaphore =
             static_cast<VkSemaphore>(image_available_);
-        const VkSemaphore signal_semaphore =
-            static_cast<VkSemaphore>(render_finished_[image_index]);
         const VkCommandBuffer raw_command =
             static_cast<VkCommandBuffer>(command_buffer_);
-        const VkSubmitInfo submit_info{VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                                       nullptr,
-                                       1,
-                                       &wait_semaphore,
-                                       &wait_stage,
-                                       1,
-                                       &raw_command,
-                                       1,
-                                       &signal_semaphore};
-        require(vkQueueSubmit(static_cast<VkQueue>(graphics_queue_), 1,
-                              &submit_info, static_cast<VkFence>(frame_fence_)),
-                "Could not submit the Vulkan frame");
-
-        const VkSwapchainKHR raw_swapchain =
-            static_cast<VkSwapchainKHR>(swapchain_);
-        const VkPresentInfoKHR present_info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-                                            nullptr,
-                                            1,
-                                            &signal_semaphore,
-                                            1,
-                                            &raw_swapchain,
-                                            &image_index,
-                                            nullptr};
-        const VkResult present = vkQueuePresentKHR(
-            static_cast<VkQueue>(graphics_queue_), &present_info);
-        if (present == VK_ERROR_OUT_OF_DATE_KHR ||
-            present == VK_SUBOPTIMAL_KHR) {
-            resize_requested_ = true;
+        if (headless_) {
+            const VkSubmitInfo submit_info{VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                                           nullptr,
+                                           0,
+                                           nullptr,
+                                           nullptr,
+                                           1,
+                                           &raw_command,
+                                           0,
+                                           nullptr};
+            require(vkQueueSubmit(static_cast<VkQueue>(graphics_queue_), 1,
+                                  &submit_info,
+                                  static_cast<VkFence>(frame_fence_)),
+                    "Could not submit the offscreen frame");
         } else {
-            require(present, "Could not present the Vulkan frame");
+            const VkSemaphore signal_semaphore =
+                static_cast<VkSemaphore>(render_finished_[image_index]);
+            const VkSubmitInfo submit_info{VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                                           nullptr,
+                                           1,
+                                           &wait_semaphore,
+                                           &wait_stage,
+                                           1,
+                                           &raw_command,
+                                           1,
+                                           &signal_semaphore};
+            require(vkQueueSubmit(static_cast<VkQueue>(graphics_queue_), 1,
+                                  &submit_info,
+                                  static_cast<VkFence>(frame_fence_)),
+                    "Could not submit the Vulkan frame");
+
+            const VkSwapchainKHR raw_swapchain =
+                static_cast<VkSwapchainKHR>(swapchain_);
+            const VkPresentInfoKHR present_info{
+                VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+                nullptr,
+                1,
+                &signal_semaphore,
+                1,
+                &raw_swapchain,
+                &image_index,
+                nullptr};
+            const VkResult present = vkQueuePresentKHR(
+                static_cast<VkQueue>(graphics_queue_), &present_info);
+            if (present == VK_ERROR_OUT_OF_DATE_KHR ||
+                present == VK_SUBOPTIMAL_KHR) {
+                resize_requested_ = true;
+            } else {
+                require(present, "Could not present the Vulkan frame");
+            }
         }
     }
 

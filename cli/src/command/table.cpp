@@ -493,9 +493,26 @@ namespace {
                     value_option("screenshot", ArgumentType::Path,
                                  "Write one rendered frame here and leave"),
                     value_option("after", ArgumentType::Integer,
-                                 "Frames to run before the screenshot")},
+                                 "Frames to run before the screenshot"),
+                    value_option("frames", ArgumentType::Integer,
+                                 "Frames to run before quitting")},
         .schema = SchemaPolicy::Report,
         .run = run_game});
+
+    table.push_back(CommandSpec{
+        .noun = "render",
+        .summary = "Render one frame offscreen, without opening a window",
+        .streams = true,
+        .arguments = {required("output", ArgumentType::Path,
+                               "Where to write the PNG")},
+        .options =
+            {value_option("scene", ArgumentType::Path, "The scene to render"),
+             value_option("after", ArgumentType::Integer,
+                          "Frames to simulate before the frame"),
+             value_option("width", ArgumentType::Integer, "Pixels across"),
+             value_option("height", ArgumentType::Integer, "Pixels down")},
+        .schema = SchemaPolicy::Report,
+        .run = render_game});
 
     table.push_back(CommandSpec{
         .noun = "test",

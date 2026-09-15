@@ -67,6 +67,7 @@ class RendererVulkan final {
     static constexpr vk::Format depth_format = vk::Format::eD32Sfloat;
 
     explicit RendererVulkan(SDL_Window* window);
+    RendererVulkan(std::uint32_t width, std::uint32_t height);
     ~RendererVulkan();
 
     RendererVulkan(const RendererVulkan&) = delete;
@@ -85,6 +86,7 @@ class RendererVulkan final {
     void initialize(SDL_Window* window);
     void cleanup() noexcept;
     void create_swapchain(int pixel_width, int pixel_height);
+    void create_offscreen_target();
     void create_depth_attachment(vk::Extent2D extent);
     void copy_for_capture(vk::Image image, vk::Extent2D extent);
     void read_capture(vk::Extent2D extent);
@@ -92,6 +94,9 @@ class RendererVulkan final {
     void recreate_swapchain(int pixel_width, int pixel_height);
 
     SDL_Window* window_{};
+    bool headless_{};
+    VkImage color_image_{};
+    VmaAllocation_T* color_allocation_{};
     vk::Instance instance_{};
     vk::DebugUtilsMessengerEXT debug_messenger_{};
     vk::SurfaceKHR surface_{};
