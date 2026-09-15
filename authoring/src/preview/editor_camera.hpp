@@ -2,7 +2,7 @@
 
 #include <voxel/math.hpp>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 struct CameraInput {
     Vec2 pointer_delta{};
@@ -43,4 +43,4 @@ class EditorCamera final {
     float fly_speed_{5.0F};
 };
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

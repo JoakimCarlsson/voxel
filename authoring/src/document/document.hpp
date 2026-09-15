@@ -8,7 +8,7 @@
 #include <memory>
 #include <string>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 class Document final {
   public:
@@ -70,4 +70,4 @@ class Document final {
     std::filesystem::file_time_type saved_at_{};
 };
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

@@ -15,7 +15,7 @@
 #include <voxel/entity_document.hpp>
 #include <voxel/math.hpp>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 [[nodiscard]] Aabb marker_bounds() noexcept;
 [[nodiscard]] Aabb transformed_bounds(const Transform& transform,
@@ -120,4 +120,4 @@ void move_component(class Document& document, const ComponentTarget& target,
                                      const std::string& relative, Guid parent,
                                      std::string& error);
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

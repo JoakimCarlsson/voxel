@@ -1,7 +1,7 @@
+#include "app/authoring.hpp"
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
 #include "app/theme.hpp"
-#include "document/document_edit.hpp"
 #include "panels/panels.hpp"
 #include "panels/search.hpp"
 

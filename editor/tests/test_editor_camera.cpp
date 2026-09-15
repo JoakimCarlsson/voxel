@@ -1,4 +1,4 @@
-#include "preview/editor_camera.hpp"
+#include "app/authoring.hpp"
 #include "tests/check.hpp"
 
 #include <cmath>

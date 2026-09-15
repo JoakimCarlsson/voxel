@@ -5,7 +5,7 @@
 #include <exception>
 #include <voxel/component_adapter.hpp>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 EnvironmentSettings editor_environment() {
     EnvironmentSettings settings{};
@@ -136,4 +136,4 @@ std::optional<Aabb> Preview::document_bounds(const Document& document) const {
     return result;
 }
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

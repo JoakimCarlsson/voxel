@@ -1,8 +1,8 @@
 #include "viewport/transform_gizmo.hpp"
 
+#include "app/authoring.hpp"
 #include "app/editor_context.hpp"
 #include "app/theme.hpp"
-#include "document/document_edit.hpp"
 
 #include <algorithm>
 #include <cmath>

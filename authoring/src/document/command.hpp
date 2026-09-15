@@ -7,7 +7,7 @@
 #include <voxel/entity_document.hpp>
 #include <voxel/scene_asset.hpp>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 // One component of one entity: the unit every component-level edit and every
 // inspector contribution addresses.
@@ -108,4 +108,4 @@ class SetSettingsCommand final : public Command {
     std::string name_;
 };
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

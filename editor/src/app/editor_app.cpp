@@ -1,9 +1,9 @@
 #include "app/editor_app.hpp"
 
+#include "app/authoring.hpp"
 #include "app/layout.hpp"
 #include "app/shortcuts.hpp"
 #include "app/theme.hpp"
-#include "document/document_edit.hpp"
 #include "panels/panels.hpp"
 #include "viewport/game_view.hpp"
 #include "viewport/gizmo_draw.hpp"

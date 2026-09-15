@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 namespace {
 
 constexpr float rotate_radians_per_pixel = radians(0.25F);
@@ -120,4 +120,4 @@ void EditorCamera::set_fov_degrees(float degrees) noexcept {
     fov_degrees_ = std::clamp(degrees, 20.0F, 110.0F);
 }
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

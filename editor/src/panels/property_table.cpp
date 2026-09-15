@@ -1,7 +1,7 @@
 #include "panels/property_table.hpp"
 
+#include "app/authoring.hpp"
 #include "app/theme.hpp"
-#include "document/document.hpp"
 
 #include <algorithm>
 #include <array>

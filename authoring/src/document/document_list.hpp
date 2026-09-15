@@ -7,7 +7,7 @@
 #include <memory>
 #include <vector>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 class DocumentList final {
   public:
@@ -33,4 +33,4 @@ class DocumentList final {
     std::size_t current_{};
 };
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

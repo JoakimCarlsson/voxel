@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 std::size_t DocumentList::add(Document document) {
     documents_.push_back(std::make_unique<Document>(std::move(document)));
@@ -79,4 +79,4 @@ bool DocumentList::any_modified() const noexcept {
                                });
 }
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

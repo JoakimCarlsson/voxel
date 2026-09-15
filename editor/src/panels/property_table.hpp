@@ -1,7 +1,7 @@
 #pragma once
 
+#include "app/authoring.hpp"
 #include "app/editor_context.hpp"
-#include "document/command.hpp"
 
 #include <imgui.h>
 #include <span>

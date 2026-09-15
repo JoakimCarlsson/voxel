@@ -1,12 +1,11 @@
 #include "viewport/viewport.hpp"
 
+#include "app/authoring.hpp"
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
 #include "app/settings.hpp"
 #include "app/subsystem.hpp"
 #include "app/theme.hpp"
-#include "document/document_edit.hpp"
-#include "preview/preview.hpp"
 #include "run/game_launcher.hpp"
 #include "viewport/game_view.hpp"
 #include "viewport/gizmo_draw.hpp"

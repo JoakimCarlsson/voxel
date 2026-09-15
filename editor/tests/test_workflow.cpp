@@ -1,6 +1,4 @@
-#include "document/document.hpp"
-#include "document/document_edit.hpp"
-#include "preview/preview.hpp"
+#include "app/authoring.hpp"
 #include "tests/check.hpp"
 #include "tests/document_fixtures.hpp"
 

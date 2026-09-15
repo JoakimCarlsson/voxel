@@ -25,6 +25,6 @@ Checks: >
   readability-uniqueptr-delete-release,
   readability-use-anyofallof
 WarningsAsErrors: '*'
-HeaderFilterRegex: '.*[\/](engine[\/](include|assets|core|platform|drivers|ui|scene|physics|renderer|voxel|tests)|editor[\/](src|tests))[\/].*'
+HeaderFilterRegex: '.*[\/](engine[\/](include|assets|core|platform|drivers|ui|scene|physics|renderer|voxel|tests)|authoring[\/]src|editor[\/](src|tests)|cli[\/](src|tests))[\/].*'
 FormatStyle: file
 SystemHeaders: false

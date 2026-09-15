@@ -1,4 +1,4 @@
-#include "document/document.hpp"
+#include "app/authoring.hpp"
 #include "tests/check.hpp"
 #include "tests/document_fixtures.hpp"
 

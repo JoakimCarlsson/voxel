@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 namespace {
 
 void replace_entity(DocumentState& state, const EntityRecord& value) {
@@ -125,4 +125,4 @@ void SetSettingsCommand::undo(DocumentState& state) {
     state.settings = before_;
 }
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 struct HistoryStep {
     DocumentChange change{DocumentChange::None};
@@ -42,4 +42,4 @@ class History final {
     std::uint64_t saved_version_{};
 };
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

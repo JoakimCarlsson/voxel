@@ -13,7 +13,7 @@
 #include <voxel/component_adapter.hpp>
 #include <voxel/project_tree.hpp>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 namespace {
 
 constexpr float marker_half_extent = 0.1F;
@@ -627,4 +627,4 @@ bool paste_component_values(Document& document, const ComponentTarget& target,
     return true;
 }
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

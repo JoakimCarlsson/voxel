@@ -143,17 +143,23 @@ commands        mutations on the document, with undo
 document        the edited data, its path and dirty state
 ```
 
-The bottom two layers hold most of the logic that can be wrong and neither
-needs a window, so they are tested headlessly in `editor/tests/`, the same way
-`voxel`, `physics` and `core` are.
+The bottom three layers hold most of the logic that can be wrong and none of
+them needs a window, so they live outside the editor entirely, in the
+`voxel_authoring` library under `authoring/`, and are tested headlessly in
+`editor/tests/`, the same way `voxel`, `physics` and `core` are. The
+[CLI](../cli.md) links the same library, which is what makes an agent's edit
+and a menu's edit the same `Command` applied to the same `Document`.
 
 ```text
+authoring/
+  src/
+    document/       document, command, history, selection, document editing
+    preview/        document to Scene, authoring camera
+
 editor/
   src/
     main.cpp
     app/            editor app, panel registry, actions, shortcuts, settings, theme
-    document/       document, command, history, selection, document editing
-    preview/        document to Scene, editor camera
     viewport/       viewport, ray picking, tool dispatch, transform gizmo
     panels/         hierarchy, inspector, project, console, property rows, search
     subsystems/     one folder per engine subsystem being authored
@@ -163,9 +169,8 @@ editor/
   tests/
 ```
 
-The four middle folders are horizontal and bounded: a document layer that is
-per-feature is not a document layer. Everything unbounded lives under
-`subsystems/`.
+The horizontal folders are bounded: a document layer that is per-feature is
+not a document layer. Everything unbounded lives under `subsystems/`.
 
 ## Adding a subsystem
 

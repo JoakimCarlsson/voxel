@@ -11,7 +11,7 @@
 #include <voxel/scene_asset.hpp>
 #include <voxel/scene_realization.hpp>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 [[nodiscard]] EnvironmentSettings editor_environment();
 
@@ -45,4 +45,4 @@ class Preview final {
     bool built_{false};
 };
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

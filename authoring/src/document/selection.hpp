@@ -5,7 +5,7 @@
 #include <vector>
 #include <voxel/entity_document.hpp>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 class Selection final {
   public:
@@ -27,4 +27,4 @@ class Selection final {
     Guid primary_{};
 };
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

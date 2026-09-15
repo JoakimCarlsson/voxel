@@ -1,8 +1,8 @@
+#include "app/authoring.hpp"
 #include "app/editor_context.hpp"
 #include "app/icons.hpp"
 #include "app/subsystem.hpp"
 #include "app/theme.hpp"
-#include "document/document_edit.hpp"
 #include "panels/panels.hpp"
 #include "panels/property_table.hpp"
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "document/document.hpp"
+#include "app/authoring.hpp"
 
 #include <string>
 #include <utility>

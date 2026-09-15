@@ -1,13 +1,13 @@
 #pragma once
 
 #include "app/actions.hpp"
+#include "app/authoring.hpp"
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
 #include "app/panel_registry.hpp"
 #include "app/settings.hpp"
 #include "app/subsystem.hpp"
 #include "panels/property_table.hpp"
-#include "preview/preview.hpp"
 #include "run/game_launcher.hpp"
 #include "run/project_builder.hpp"
 #include "viewport/viewport.hpp"

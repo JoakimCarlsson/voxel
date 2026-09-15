@@ -6,13 +6,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(VOXEL_EDITOR_BUILD_TESTS "Build the headless editor tests" ON)
 
-if(NOT TARGET voxel::engine)
+if(NOT TARGET voxel::authoring)
     if(NOT DEFINED FETCHCONTENT_BASE_DIR)
         set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.fetchcontent-cache"
             CACHE PATH "Shared FetchContent dependency cache")
     endif()
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../engine"
-                     "${CMAKE_CURRENT_BINARY_DIR}/engine")
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../authoring"
+                     "${CMAKE_CURRENT_BINARY_DIR}/authoring")
 endif()
 
 if(NOT VOXEL_ENABLE_IMGUI)
@@ -30,20 +30,12 @@ add_library(voxel_editor_lib STATIC
     src/app/shortcuts.cpp
     src/app/subsystem.cpp
     src/app/theme.cpp
-    src/document/command.cpp
-    src/document/document.cpp
-    src/document/document_list.cpp
-    src/document/history.cpp
-    src/document/document_edit.cpp
-    src/document/selection.cpp
     src/panels/project_panel.cpp
     src/panels/console_panel.cpp
     src/panels/hierarchy_panel.cpp
     src/panels/inspector_panel.cpp
     src/panels/property_table.cpp
     src/panels/search.cpp
-    src/preview/editor_camera.cpp
-    src/preview/preview.cpp
     src/run/game_launcher.cpp
     src/run/project_builder.cpp
     src/subsystems/camera/camera_inspector.cpp
@@ -58,7 +50,7 @@ add_library(voxel_editor_lib STATIC
 add_library(voxel::editor_lib ALIAS voxel_editor_lib)
 target_include_directories(voxel_editor_lib PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(voxel_editor_lib PUBLIC voxel::engine)
+target_link_libraries(voxel_editor_lib PUBLIC voxel::authoring)
 target_compile_features(voxel_editor_lib PUBLIC cxx_std_23)
 set_target_properties(voxel_editor_lib PROPERTIES CXX_EXTENSIONS OFF)
 if(COMMAND voxel_enable_clang_tidy)

@@ -1,6 +1,6 @@
 #include "viewport/picking.hpp"
 
-#include "document/document_edit.hpp"
+#include "app/authoring.hpp"
 
 #include <algorithm>
 #include <cmath>

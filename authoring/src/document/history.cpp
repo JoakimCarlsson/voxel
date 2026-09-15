@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 HistoryStep History::push(DocumentState& state,
                           std::unique_ptr<Command> command) {
@@ -78,4 +78,4 @@ std::uint64_t History::current_version() const noexcept {
     return position_ == 0 ? 0 : versions_[position_ - 1];
 }
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

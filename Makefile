@@ -4,15 +4,23 @@ ifeq ($(TARGET),engine)
 BUILD_SOURCE := engine
 BUILD_DIRECTORY := build/engine
 BUILD_TARGET := voxel_engine
+else ifeq ($(TARGET),authoring)
+BUILD_SOURCE := authoring
+BUILD_DIRECTORY := build/authoring
+BUILD_TARGET := voxel_authoring
 else ifeq ($(TARGET),editor)
 BUILD_SOURCE := editor
 BUILD_DIRECTORY := build/editor
 BUILD_TARGET := voxel_editor voxel_editor_tests
+else ifeq ($(TARGET),cli)
+BUILD_SOURCE := cli
+BUILD_DIRECTORY := build/cli
+BUILD_TARGET := voxel voxel_cli_tests
 else
-$(error TARGET must be either 'engine' or 'editor')
+$(error TARGET must be 'engine', 'authoring', 'editor' or 'cli')
 endif
 
-.PHONY: run debug build profile benchmark fmt lint
+.PHONY: run debug build profile benchmark fmt lint env
 
 run:
 	cmake -S editor -B build/editor-release -G Ninja -DCMAKE_BUILD_TYPE=Release \

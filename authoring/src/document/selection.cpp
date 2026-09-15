@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 void Selection::clear() noexcept {
     nodes_.clear();
@@ -69,4 +69,4 @@ void Selection::retain_valid(const EntityDocument& document) {
     }
 }
 
-} // namespace voxel::editor
+} // namespace voxel::authoring

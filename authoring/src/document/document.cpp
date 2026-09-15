@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace voxel::editor {
+namespace voxel::authoring {
 
 Document::Document(DocumentKind kind, std::filesystem::path path,
                    DocumentState state, Guid asset)
@@ -164,4 +164,4 @@ void Document::after(const HistoryStep& step) {
     selection_.retain_valid(state_.content);
 }
 
-} // namespace voxel::editor
+} // namespace voxel::authoring
