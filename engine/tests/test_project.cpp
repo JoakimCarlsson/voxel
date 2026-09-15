@@ -76,9 +76,11 @@ void test_project() {
     const std::string player{std::istreambuf_iterator<char>{source},
                              std::istreambuf_iterator<char>{}};
     VOXEL_CHECK(!player.empty());
-    VOXEL_CHECK(player.find("run_tooling") != std::string::npos);
+    VOXEL_CHECK(player.find("run_tooling") == std::string::npos);
+    VOXEL_CHECK(player.find("parse_run_options") == std::string::npos);
     VOXEL_CHECK(player.find("add_behavior") != std::string::npos);
-    VOXEL_CHECK(player.find("parse_run_options") != std::string::npos);
+    VOXEL_CHECK(player.find("export_game_schema") != std::string::npos);
+    VOXEL_CHECK(player.find("--voxel-export-schema") != std::string::npos);
     VOXEL_CHECK(std::filesystem::exists(root / "made" / "scenes" / "main.scene",
                                         failure));
     VOXEL_CHECK(load_project(root / "made").startup_scene ==

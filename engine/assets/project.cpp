@@ -23,12 +23,16 @@ namespace {
 constexpr const char* state_directory_name = ".voxel-editor";
 
 constexpr std::string_view player_source = R"SOURCE(#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <voxel/behavior.hpp>
 #include <voxel/component_type.hpp>
 #include <voxel/engine.hpp>
+#include <voxel/game_schema.hpp>
 
 namespace {
 
@@ -109,15 +113,50 @@ class Game final : public voxel::App {
     void update(const voxel::AppContext&, const voxel::FrameInfo&) override {}
 };
 
+[[nodiscard]] std::string_view option(std::span<char*> arguments,
+                                      std::string_view name) {
+    for (std::size_t index = 1; index + 1 < arguments.size(); ++index) {
+        if (std::string_view{arguments[index]} == name) {
+            return arguments[index + 1];
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] bool schema_export_requested(std::span<char*> arguments) {
+    return !option(arguments, "--voxel-export-schema").empty();
+}
+
+[[nodiscard]] std::filesystem::path schema_path(std::span<char*> arguments) {
+    return std::filesystem::path{option(arguments, "--voxel-export-schema")};
+}
+
+[[nodiscard]] voxel::RunOptions run_options(std::span<char*> arguments) {
+    voxel::RunOptions options;
+    options.project_root = option(arguments, "--project");
+    options.startup_scene = option(arguments, "--scene");
+    const std::string_view embed = option(arguments, "--wid");
+    if (!embed.empty()) {
+        options.window.embed_handle =
+            std::strtoull(std::string{embed}.c_str(), nullptr, 10);
+    }
+    return options;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     register_types(voxel::component_registry());
-    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
-    if (tooling.handled) {
-        return tooling.exit_code;
+    const std::span<char*> arguments{argv, static_cast<std::size_t>(argc)};
+    if (schema_export_requested(arguments)) {
+        const std::string build =
+            voxel::executable_identity(std::filesystem::path{argv[0]});
+        voxel::save_game_schema(
+            voxel::export_game_schema(voxel::component_registry(), build),
+            schema_path(arguments));
+        return 0;
     }
-    voxel::RunOptions options = voxel::parse_run_options(argc, argv);
+    voxel::RunOptions options = run_options(arguments);
     options.window.title = "Game";
     options.window.width = 1280;
     options.window.height = 720;

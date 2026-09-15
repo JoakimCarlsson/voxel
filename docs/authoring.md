@@ -230,10 +230,11 @@ sidecar is two files, so it goes through a recoverable operation record.
 ## External C++ projects
 
 A game is an external CMake project that links the standalone engine and
-registers its behaviours in its own executable. `voxel::run_tooling` gives it
-a headless mode entered before any window or device exists:
-`--voxel-export-schema <path>` registers types, writes the schema and exits
-without constructing behaviours or starting gameplay.
+registers its behaviours in its own executable. Its `main` owns a headless
+mode entered before any window or device exists: `--voxel-export-schema
+<path>` registers types, calls `export_game_schema` and `save_game_schema`,
+and exits without constructing behaviours or starting gameplay. The engine
+parses no arguments of its own.
 
 The schema file carries the engine schema protocol version, the game build id
 and a fingerprint of the registered types. The executable reports the same

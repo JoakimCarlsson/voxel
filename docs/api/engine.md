@@ -45,22 +45,10 @@ scene objects past the end of `run`.
 | `std::filesystem::path project_root` | The asset root. Defaults to the current directory. |
 | `std::filesystem::path startup_scene` | Relative to the asset root. Empty starts with an empty scene. |
 
-`parse_run_options(argc, argv)` fills it from `--project`, `--scene` and
-`--wid`, which is exactly what the editor passes when it launches a game.
-
-## `voxel::run_tooling`
-
-```cpp
-[[nodiscard]] ToolingRequest run_tooling(int argc, char** argv);
-```
-
-The headless tooling mode, entered before any window or device exists. It
-handles `--voxel-export-schema <path>`, which writes the
-[game schema](authoring/game-schema.md) for the registered types, and
-`--voxel-identity`, which prints the protocol version, build identity and
-fingerprint. `ToolingRequest::handled` says whether the process should exit
-with `exit_code` instead of running. Schema export registers types but never
-constructs behaviours or starts gameplay.
+The engine parses no arguments. A program that links it fills `RunOptions`
+itself, which is what the project template's `main` does with `--project`,
+`--scene` and `--wid`, the arguments the editor and
+[the CLI](../cli.md) pass when they launch a game.
 
 ## `AppContext`
 
@@ -138,14 +126,10 @@ class DemoApp final : public voxel::App {
     voxel::CameraHandle camera_{};
 };
 
-int main(int argc, char** argv) {
+int main() {
     register_types(voxel::component_registry());
-    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
-    if (tooling.handled) {
-        return tooling.exit_code;
-    }
     DemoApp app;
-    voxel::RunOptions options = voxel::parse_run_options(argc, argv);
+    voxel::RunOptions options;
     options.window.width = 1920;
     options.window.height = 1080;
     return voxel::run(app, options);

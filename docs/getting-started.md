@@ -239,13 +239,9 @@ class MinimalApp final : public voxel::App {
 
 } // namespace
 
-int main(int argc, char** argv) {
-    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
-    if (tooling.handled) {
-        return tooling.exit_code;
-    }
+int main() {
     MinimalApp app;
-    return voxel::run(app, voxel::parse_run_options(argc, argv));
+    return voxel::run(app, voxel::RunOptions{});
 }
 ```
 
@@ -258,18 +254,23 @@ voxels, a point light, a spot light and environment settings.
 A game that the editor opens usually builds nothing in code at all: it
 registers its [behaviour types](api/scene/behavior.md) and lets `run` load the
 scene named by `--scene`, which the editor passes when it launches the game.
-`run_tooling` must come first so `--voxel-export-schema` can write the
+The program reads its own arguments, and the schema export must come first so
+`--voxel-export-schema` can write the
 [game schema](api/authoring/game-schema.md) without opening a window.
 
 ```cpp
 int main(int argc, char** argv) {
     register_types(voxel::component_registry());
-    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
-    if (tooling.handled) {
-        return tooling.exit_code;
+    const std::span<char*> arguments{argv, static_cast<std::size_t>(argc)};
+    if (schema_export_requested(arguments)) {
+        voxel::save_game_schema(
+            voxel::export_game_schema(voxel::component_registry(),
+                                      voxel::executable_identity(argv[0])),
+            schema_path(arguments));
+        return 0;
     }
     Game game;
-    return voxel::run(game, voxel::parse_run_options(argc, argv));
+    return voxel::run(game, run_options(arguments));
 }
 ```
 
