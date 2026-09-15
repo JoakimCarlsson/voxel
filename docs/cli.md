@@ -65,13 +65,13 @@ Every mutating command prints the address of what it created or changed.
 | --- | --- |
 | `voxel project init\|info\|build` | Create a project, report its settings, or run its build steps. |
 | `voxel scene new\|tree\|show\|validate` | Create a scene, print its hierarchy, print one node, or report diagnostics. |
-| `voxel scene settings` | Read and write environment, destruction and starting camera. |
+| `voxel scene settings` | Read and write environment, acoustics, destruction and starting camera. |
 | `voxel prefab new\|apply\|unpack` | Prefab authoring and instance reconciliation. |
 | `voxel entity create\|delete\|rename\|reparent\|reorder\|show` | Entity structure, one undo entry each. |
 | `voxel entity transform` | Read and write local transforms. |
 | `voxel component add\|remove\|set\|reset\|list\|types` | Component edits and registry introspection. |
 | `voxel instance override\|revert` | Prefab instance property overrides. |
-| `voxel asset list\|find\|show\|reimport` | The asset library and `.meta` identity. |
+| `voxel asset list\|find\|show\|reimport` | The asset library and `.meta` identity. Audio assets report format, channels, sample rate, duration and streaming policy, and a `.audio` resource reports its selection mode, ranges and entries. |
 | `voxel asset move\|remove\|folder` | Move, delete and create, carrying the `.meta` and journalling the move. |
 | `voxel apply <file>` | A file of commands, under one lock, as one undo entry. |
 | `voxel validate` | The whole project: identities, sidecars, references, overrides. |
@@ -95,6 +95,23 @@ arguments with their types and accepted values. Under `--format json` it emits
 the whole table as data. Neither that nor `voxel component types` is
 hand-maintained: both are generated from the structures that define them, so a
 project's own component types are addressable with no CLI change at all.
+
+Audio needs no commands of its own. An audio source is authored through the
+same schema-driven component path as anything else, with the same validation,
+dry-run, batching, attached-session and undo semantics:
+
+```sh
+voxel component add Levels/room.scene#<entity> voxel.audio_source
+voxel component set Levels/room.scene#<entity> voxel.audio_source.resource=<asset>
+voxel component set Levels/room.scene#<entity> voxel.audio_source.spatial=true
+```
+
+`voxel validate` and `voxel scene validate` diagnose missing clips, unreadable
+or unsupported audio, invalid `.audio` entries, inverted distance or cone
+ranges, unknown buses and more than one active listener. The CLI stays headless
+throughout: it opens no audio device to inspect or validate an asset. An
+offline `voxel audio render` for deterministic mixer tests is reasonable later;
+interactive playback from the command line is not part of this module.
 
 ## One writer at a time, and batching
 

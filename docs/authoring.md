@@ -17,12 +17,15 @@ rules it sits inside are in [architecture.md](architecture.md).
 | `<name>.scene` | One level: entity records, prefab instance records, scene settings | Editor document, game |
 | `<name>.prefab` | One reusable hierarchy: entity records and prefab instance records | Instantiated into scenes and prefabs |
 | `<name>.vox` | Voxel cells, palette and named models | Referenced by a `voxel.model` component |
+| `<name>.audio` | One selection resource: weighted clip entries, selection mode, repeat avoidance, gain and pitch ranges | Referenced by a `voxel.audio_source` component |
+| `<name>.wav`, `.flac`, `.mp3` | Audio samples | Referenced directly, or through a `.audio` resource |
 | `<asset>.meta` | The asset's identity | Everything that resolves a reference |
 
-`.scene` and `.prefab` are UTF-8 JSON with stable field ordering and
-deterministic formatting, written by `engine/assets/json.cpp`. They share one
-record model, `EntityDocument`; a scene adds `SceneSettings`. Voxel payloads
-stay in `.vox`. This is the repository's own format, not Unity's.
+`.scene`, `.prefab` and `.audio` are UTF-8 JSON with stable field ordering and
+deterministic formatting, written by `engine/assets/json.cpp`. The first two
+share one record model, `EntityDocument`; a scene adds `SceneSettings`. Voxel
+payloads stay in `.vox` and audio samples stay in their own files. This is the
+repository's own format, not Unity's.
 
 `.meta` sidecars are committed project data, not editor preference, and live
 beside the asset. `.voxel-editor/` holds only disposable editor state:
@@ -85,11 +88,21 @@ raw pointers and no arbitrary object graphs.
 | `voxel.body` | Static or dynamic voxel physics, anchor, destructibility | One per entity, requires `voxel.model`, conflicts with nothing else today |
 | `voxel.camera` | Projection, clip range, offsets, current flag | One per entity |
 | `voxel.directional_light`, `voxel.point_light`, `voxel.spot_light` | Lights | One of each per entity, mutually exclusive |
+| `voxel.audio_source` | Persistent spatial or non-spatial emitter | One per entity; references an audio asset |
+| `voxel.audio_listener` | Output listener pose | One per entity; only one active in a realised scene |
+| `voxel.audio_zone` | Box-shaped acoustic environment | One per entity |
 
 Each type declares a stable namespaced key, a schema version, stable property
 keys, defaults, multiplicity and dependency rules in `ComponentRegistry`. The
 data and runtime layers validate those rules, not only the inspector.
 Registered defaults fill newly created components.
+
+`voxel.audio_source` exposes resource, autoplay, loop, spatial, bus, gain,
+pitch, minimum and maximum distance, attenuation, cone, Doppler, reverb send,
+priority and occlusion. Playback that game code triggers is runtime state and
+is never written back into a `.scene` or `.prefab`. More than one active
+`voxel.audio_listener` in a document is a validation error, which
+`validate_audio_document` raises and `voxel validate` reports.
 
 Game behaviour types register the same way from the game's executable and are
 single-instance unless they opt into multiple instances. Every instance keeps
@@ -104,6 +117,9 @@ Dependents removes the validated closure in one transaction. Loading and
 runtime creation validate the same rules.
 
 ## Versions
+
+`.audio` carries its own `format_version`, currently 1, and follows the same
+rule as every other versioned file below.
 
 The container format version (`format_version`) and each component's
 `schema_version` are separate. Only the current versions are accepted.

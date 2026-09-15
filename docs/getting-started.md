@@ -11,7 +11,7 @@
 
 `glslc` compiles the GLSL under `engine/shaders` into SPIR-V that is embedded
 in the engine at build time. The first configure downloads the pinned SDL3,
-Vulkan-Hpp, VMA and Dear ImGui sources into `.fetchcontent-cache`.
+Vulkan-Hpp, VMA, Dear ImGui and miniaudio sources into `.fetchcontent-cache`.
 
 ### Windows and Linux
 
@@ -68,6 +68,7 @@ ctest --test-dir build/debug --output-on-failure
 | `VOXEL_ENABLE_SANITIZERS` | `ON` | AddressSanitizer in Debug builds |
 | `VOXEL_ENABLE_CLANG_TIDY` | `ON` | Runs clang-tidy while compiling first-party C++ |
 | `VOXEL_ENABLE_IMGUI` | `ON` | Builds the Dear ImGui interface; `OFF` compiles it out |
+| `VOXEL_ENABLE_AUDIO` | `ON` | Builds the miniaudio device and FLAC/MP3 decoder; `OFF` still reads WAV and still mixes, into memory rather than a device |
 | `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
 | `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
 | `VOXEL_BUILD_TESTS` | `ON` | Builds `voxel_engine_tests` |

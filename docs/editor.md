@@ -163,6 +163,8 @@ editor/
     viewport/       viewport, ray picking, tool dispatch, transform gizmo
     panels/         hierarchy, inspector, project, console, property rows, search
     subsystems/     one folder per engine subsystem being authored
+      audio/
+      camera/
       light/
       voxel/
     run/            launching the game
@@ -192,13 +194,15 @@ Adding support for a new engine subsystem means adding one folder under
 means editing `viewport/` or `document/`. When it does, the interfaces those
 expose are wrong.
 
-Two interfaces carry that, both in `app/subsystem.hpp`. Both claim a component
-type by its stable key, so nothing dispatches on an enumeration:
+Four interfaces carry that, all in `app/subsystem.hpp`. The first two claim a
+component type by its stable key, so nothing dispatches on an enumeration:
 
 | Interface | Responsibility |
 | --- | --- |
 | `InspectorContribution` | Draw a specialised inspector for that component type and emit commands. Optional: a type with no contribution is drawn by the generic inspector from its registered properties. |
 | `GizmoContribution` | Draw handles in the viewport for that component type. |
+| `PanelContribution` | Own a dockable panel. The app registers it with the panel registry without knowing what it is; the audio subsystem uses one for the `.audio` selection-resource editor. |
+| `FrameContribution` | Run once a frame, and hear that the project changed or a document closed. The audio subsystem uses one to advance its preview mixer, duck it while the game runs and stop it on those two events. |
 
 ```cpp
 class ParticleInspector final : public InspectorContribution {
@@ -229,6 +233,21 @@ widget: read the value, a drag sets it live on the document so the preview
 follows, and release commits one undo entry covering the whole drag. The
 transform gizmo in `viewport/` does the same thing with the pointer instead of
 a slider.
+
+### Audio preview
+
+`subsystems/audio/` owns everything audible in the editor. Its preview mixer is
+a second `AudioWorld` that belongs to the editor alone: it never simulates
+game-triggered playback, it has an explicit mute toggle, it ducks when the game
+process starts so two independent mixers do not compete, and it stops when a
+document closes or the project changes. Preview playback is never serialised.
+
+The Project panel previews an audio file or a `.audio` resource on
+double-click, opens the selection-resource editor for the latter, creates new
+`.audio` files from Create, and drags either into a document as an entity with
+a `voxel.audio_source` already pointing at it. Audio Source, Audio Listener and
+Audio Zone reach the Create menu the same way cameras and lights do, from the
+registered component types.
 
 ## Authoring is data; triggering stays in C++
 

@@ -104,6 +104,7 @@ Guides:
 | [Rendering](docs/rendering.md) | The six render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [Physics](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
+| [Audio](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
 | [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 
@@ -126,6 +127,12 @@ API reference:
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
 | [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `AmbientSource`, `Tonemapper` |
+| [Audio values](docs/api/audio/audio.md) | `AudioFrames`, `AudioBusId`, `audio_buses`, `AudioRolloff`, `AudioStreamPolicy`, `AudioPlaybackState`, `AudioPlaybackStatus`, `AudioAttenuation`, `AudioCone`, `AudioOneShot`, `AudioBusSettings`, `AudioReverb`, `AudioStats` |
+| [Audio clips](docs/api/audio/audio-clip.md) | `AudioClip`, `AudioClipInfo`, `AudioFormat`, `decode_audio`, `load_audio_clip`, `resolved_stream_policy`, `make_audio_tone` |
+| [Audio resources](docs/api/audio/audio-resource.md) | `AudioResourceAsset`, `AudioResourceEntry`, `AudioRange`, `AudioSelectionMode`, `AudioSelector`, `AudioSelection`, `validate_audio_resource` and the file forms |
+| [Audio world](docs/api/audio/audio-world.md) | `AudioWorld`, `AudioWorldConfig`, `AudioBackendKind`, `AudioSource`, `AudioListener`, `AudioBus` |
+| [Audio zones](docs/api/audio/audio-zone.md) | `AudioZone`, `AudioZoneSettings`, `AudioEnvironment`, `AudioObstructionSettings`, `AudioObstructionQuery`, `blend` |
+| [Scene audio](docs/api/scene/scene-audio.md) | `audio_resource_handle`, `submit_scene_audio`, `resolve_audio_obstruction`, `validate_audio_document`, `SceneAudioStats` |
 | [Material](docs/api/voxel/material.md) | `Material`, `MaterialId`, `MaterialType`, `MaterialBand` |
 | [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `GridDims`, `VoxelCoord`, `VoxelBox` |
 | [Voxel body](docs/api/voxel/voxel-body.md) | `VoxelBodyConfig`, `VoxelBodyKind`, `DestructionSettings`, `DestructionStats` |

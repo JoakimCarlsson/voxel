@@ -69,12 +69,19 @@ const voxel::PrefabAsset& door =
 
 Note that the library's root is only ever read from.
 
-`forget` drops one cached model or prefab by path, which is what a project
+`audio_clip` decodes and caches an audio file and `audio_resource` reads a
+`.audio` selection resource, both by path or by asset reference, with
+`add_audio_clip` and `add_audio_resource` for data the caller already holds.
+The audio backend never opens a project path itself: it plays what the library
+hands it.
+
+`forget` drops one cached model, prefab, clip or audio resource by path, which is what a project
 watcher needs when a single file changed; `clear` drops everything and is for
 the case where the tree was rescanned and nothing is known to be current.
 Neither touches the index.
 
 See also: [Project tree](project-tree.md), [Vox model](voxel/vox-model.md),
+[Audio clips](audio/audio-clip.md), [Audio resources](audio/audio-resource.md),
 [Asset metadata](authoring/asset-meta.md),
 [Document files](authoring/document-file.md),
 [Scene realisation](scene/scene-realization.md), [Engine](engine.md),

@@ -38,12 +38,14 @@ engine/
   scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
+  audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                GLSL sources and includes compiled to SPIR-V by glslc
   platform/sdl/           Window creation and native event handling through SDL3
   platform/win32/         Native directory watching
   platform/null/          Directory watching where a platform has no backend
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
+  drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
@@ -92,11 +94,12 @@ process, so no game code is ever loaded into the editor. A project without a
   [docs/architecture.md](docs/architecture.md).
 - Public headers live under `engine/include/voxel` and include only the
   standard library and each other. Internal headers stay beside their
-  subsystem. SDL and Vulkan types must never appear in the public API.
+  subsystem. SDL, Vulkan and miniaudio types must never appear in the public API.
 - `RendererVulkanInterop`, `FramePasses` and the recorder callbacks are an
   internal interop boundary. They must not reach the public API.
-- `voxel`, `physics` and `core` stay usable without a window or graphics
-  device, which is what keeps the tests headless. `physics` is
+- `voxel`, `physics`, `audio` and `core` stay usable without a window or
+  graphics device, which is what keeps the tests headless. Audio opens no
+  device unless asked: its null and offline backends mix into memory. `physics` is
   single-threaded and deterministic: iterate in handle order, never in hash
   map order.
 - Initialization failures must clean up what was created, log a useful message
@@ -112,7 +115,8 @@ process, so no game code is ever loaded into the editor. A project without a
   `Scene::destroy_entity` is only for setup and teardown. The order is in
   [docs/architecture.md](docs/architecture.md).
 - `Scene::resolve_transforms` and `Scene::apply_transform_interpolation` are
-  the last two calls before `build_render_frame`, in that order. Setting an
+  the last two calls before `submit_scene_audio` and `build_render_frame`, in
+  that order. Audio reads resolved poses and never mutates the scene. Setting an
   entity transform only marks its subtree dirty, so nothing may read a
   transform-consuming component without a resolve first, and interpolation may
   write render consumers only: never an entity transform, a cached global or a
@@ -190,6 +194,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/rendering.md](docs/rendering.md) | Render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
+| [docs/audio.md](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
 | [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 | [docs/api/](docs/api/) | Reference for every public type |

@@ -39,6 +39,12 @@ are declared, never defined.
 | `RigidBodyHandle` | [`RigidBody`](../physics/rigid-body.md) |
 | `StaticBodyHandle` | [`StaticBody`](../physics/static-body.md) |
 | `VoxelBodyHandle` | [`Voxel body`](../voxel/voxel-body.md) |
+| `AudioClipHandle` | [`AudioClip`](../audio/audio-clip.md) |
+| `AudioResourceHandle` | [An audio resource](../audio/audio-resource.md) |
+| `AudioSourceHandle` | [`AudioSource`](../audio/audio-world.md) |
+| `AudioListenerHandle` | [`AudioListener`](../audio/audio-world.md) |
+| `AudioPlaybackHandle` | One playback voice |
+| `AudioZoneHandle` | [`AudioZone`](../audio/audio-zone.md) |
 
 ## Checking validity
 
