@@ -1,0 +1,405 @@
+# Editor
+
+The editor is a live view of a scene, running the real engine, that can be
+edited while it runs. Whatever changes, the result is visible immediately.
+Every engine subsystem gets its authoring surface on top of that one view: a
+panel for its values and gizmos in the viewport for its spatial properties.
+
+`engine/` is the library and `editor/` is the program built on it. The
+dependency direction is `editor -> public engine API`, never the reverse. The
+editor does not link `game/` and knows nothing about it.
+
+## Running it
+
+```sh
+make editor                 # Build and start the editor
+make build TARGET=editor    # Build the editor without running it
+./build/editor/voxel_editor path/to/project
+```
+
+The editor and a game are connected by files, not code. The editor writes
+`.scene` and `.prefab` files; the game reads them through the same engine
+loaders, and realises them through the same code path the editor's preview
+uses. There is no export step and no editor-specific runtime, which is what
+makes the editor's view trustworthy.
+
+## Projects
+
+A game is not part of this repository. A game is a **project**: a directory of
+assets, prefabs and levels that the editor opens, kept wherever its author
+keeps it.
+
+| Path | Contents | Committed |
+| --- | --- | --- |
+| `<project>/project.voxel` | Project settings: name, asset root, startup scene, the game executable to launch and its arguments. | Yes |
+| `<project>/**/*.meta` | One committed sidecar per `.vox`, `.scene` and `.prefab`, holding that asset's identity. | Yes |
+| `<project>/.voxel-editor/` | Per-project editor state: which documents were open, which was current, previous versions of saved files and asset-move journals. Carries its own `.gitignore`. | No |
+| The per-user configuration directory | The editor's own settings and its dock layout. | Not in the project at all |
+
+Nothing the editor owns for its own sake is written into a project's source
+tree, because that is what turns a second person on the project into a merge
+conflict on every commit. The per-user directory comes from
+[`voxel::preference_directory`](api/desktop.md).
+
+Assets reload when they change on disk, while the editor is running. The
+engine watches the project with the operating system's own notifications
+through [`ProjectTree`](api/project-tree.md) and the editor drains the changes
+each frame, so editing a model in another application updates the viewport
+without touching the editor first. Bursts are coalesced, because every
+application saves by writing a temporary file and renaming it. Where a platform
+has no watcher the editor falls back to rescanning when the window regains
+focus. A save whose file changed since it was opened is refused rather than
+silently overwriting the other edit.
+
+References store an asset's identity from its `.meta` sidecar, so moving or
+renaming a model in the project does not break the scenes that use it. Two
+assets carrying the same identity are reported when the project opens and are
+repaired explicitly, never guessed.
+
+## Documents
+
+The editor's document is engine data on disk: a
+[scene or prefab asset](api/authoring/scene-asset.md) over the shared
+[entity document](api/authoring/entity-document.md) record model. Entities have
+persistent identifiers, a transform and a list of component records; prefab
+instances place a reusable hierarchy with their own placement and property
+overrides. A scene document adds scene settings: the environment, the
+destruction settings and the starting camera.
+
+The live `Scene` it displays is produced from that document by
+[`realize_document`](api/scene/scene-realization.md) - the same function the
+game uses - and is disposable.
+
+Edits flow one way: change the document, and the view follows. The view is
+never the source of truth.
+
+The current document is the root row of the hierarchy, named after the file
+and carrying the unsaved marker, with its entities under it - so the scene is
+visible as the thing that contains them rather than as a tab strip of its own.
+Undo history is per document and carries its own saved version, so the unsaved
+marker is per document and undo applies to whatever is current. One deliberate
+limit: live documents own voxel grids and their GPU residency, so only the
+current document has a preview scene; the others are their data alone until
+they become current.
+
+## Running the game
+
+The editor does not run the game inside itself, and contains no game code. It
+has no play mode of its own. Play is Save and Play: the selected scene and any
+dirty prefab documents are saved first, and cancelling or any save failure
+cancels Play. It then launches the program the project names in `project.voxel`
+as a separate process, passing `--project` and `--scene`, with its output piped
+back into the console panel.
+
+A game's own component types reach the editor as data. A successful build
+exports a [game schema](api/authoring/game-schema.md) beside the executable;
+the editor reads it, edits those components without running any game code, and
+blocks Play when the schema does not match the built executable. **Build and
+Play** builds, refreshes the schema, saves and launches in one step. Editing a
+serialised value never needs a rebuild; changing the C++ does.
+
+The centre of the editor is two tabs, **Scene** and **Game**, and Play selects
+the Game tab. The game is not stretched to the panel: it is given the
+resolution the Game tab asks for. **Free Aspect** takes whatever shape the
+panel is, a ratio letterboxes inside it, and a named resolution is fitted into
+the panel and never blown up past one drawn pixel per target pixel. The
+**Scale** slider zooms from there, and the figure beside it is the scale the
+view actually ended up at, not the slider's own position - a 2560x1440 game in
+a panel half that wide reads `0.50x`. Zooming stops at the panel edge, because
+the game is a real window placed over the panel rather than an image that
+could be cropped. The chosen resolution and zoom are remembered across
+sessions.
+
+| Entry | Surface |
+| --- | --- |
+| Free Aspect | The whole panel |
+| 16:9, 16:10 | That ratio, letterboxed and centred |
+| Full HD, WXGA, QHD, 4K UHD | That resolution, fitted and centred |
+
+Because the scene is composited behind the whole window and the centre panel
+is pass-through, the Game tab paints an opaque backdrop over the entire panel,
+its toolbar strip included. Without it the scene shows through around the
+game.
+
+Editing continues while the game runs, and a crash in the game leaves the
+editor and its unsaved work intact. Output capture is there from the start
+because on Windows a spawned windowed process writes its standard output
+nowhere visible, so without it a game that fails to start shows a window that
+vanishes and explains nothing. See [`voxel::Process`](api/process.md).
+
+## Layers
+
+Dependencies point down. Nothing below knows about anything above it.
+
+```text
+panels          interface only; read state, issue commands, never mutate
+   |
+viewport        camera, ray picking, tool dispatch, gizmos
+   |
+preview         document -> live Scene, identity to entity mapping
+   |
+commands        mutations on the document, with undo
+   |
+document        the edited data, its path and dirty state
+```
+
+The bottom two layers hold most of the logic that can be wrong and neither
+needs a window, so they are tested headlessly in `editor/tests/`, the same way
+`voxel`, `physics` and `core` are.
+
+```text
+editor/
+  src/
+    main.cpp
+    app/            editor app, panel registry, actions, shortcuts, settings, theme
+    document/       document, command, history, selection, document editing
+    preview/        document to Scene, editor camera
+    viewport/       viewport, ray picking, tool dispatch, transform gizmo
+    panels/         hierarchy, inspector, project, console, property rows, search
+    subsystems/     one folder per engine subsystem being authored
+      light/
+      voxel/
+    run/            launching the game
+  tests/
+```
+
+The four middle folders are horizontal and bounded: a document layer that is
+per-feature is not a document layer. Everything unbounded lives under
+`subsystems/`.
+
+## Adding a subsystem
+
+Adding support for a new engine subsystem means adding one folder under
+`subsystems/` and registering it in `register_builtin_subsystems`. It never
+means editing `viewport/` or `document/`. When it does, the interfaces those
+expose are wrong.
+
+Two interfaces carry that, both in `app/subsystem.hpp`. Both claim a component
+type by its stable key, so nothing dispatches on an enumeration:
+
+| Interface | Responsibility |
+| --- | --- |
+| `InspectorContribution` | Draw a specialised inspector for that component type and emit commands. Optional: a type with no contribution is drawn by the generic inspector from its registered properties. |
+| `GizmoContribution` | Draw handles in the viewport for that component type. |
+
+```cpp
+class ParticleInspector final : public InspectorContribution {
+  public:
+    std::string_view component_type() const noexcept override {
+        return "voxel.particles";
+    }
+
+    void inspect(EditorContext& context,
+                 const ComponentTarget& target) override {
+        EntityEdit edit{context, target.entity};
+        ComponentRecord* record = edit.component(target.component);
+        if (record == nullptr || !begin_property_table("particles")) {
+            return;
+        }
+        float rate = property_float(*record, "rate", 1.0F);
+        if (property_float("Rate", rate, 0.1F, 0.0F, 10000.0F)) {
+            record->set("rate", make_float(rate));
+        }
+        edit.track("Emission rate");
+        end_property_table();
+    }
+};
+```
+
+`EntityEdit::track` applies the gizmo handle protocol to every property
+widget: read the value, a drag sets it live on the document so the preview
+follows, and release commits one undo entry covering the whole drag. The
+transform gizmo in `viewport/` does the same thing with the pointer instead of
+a slider.
+
+## Authoring is data; triggering stays in C++
+
+There is no scripting layer, so game logic stays compiled C++. The boundary is
+narrower than it first appears:
+
+- **Data**, authored in the editor: poses, timings, curves, offsets, colours,
+  ranges, emitter shapes, layouts, attachment points. Everything iterated on.
+- **Code**, compiled: the line that says *play this*, *spawn that*, *equip
+  this*. It does not change when the data is tuned.
+
+## Interface
+
+The arrangement is the one editors worth imitating converge on: the hierarchy
+and the inspector facing each other across the viewport, the project below the
+hierarchy, output along the bottom.
+The Scene view keeps no toolbar strip of its own: the tools float over the
+viewport, a column at its top left and the display toggles at its bottom left,
+so the view runs edge to edge. An orientation indicator in the top right shows
+which way the camera faces.
+Dear ImGui persists whatever the user rearranges, so this is a starting layout
+rather than a fixed one, and **View, Reset Layout** restores it.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+W` | New scene, open, save, save as, close document |
+| `Ctrl+Shift+O` | Open project |
+| `Ctrl+Z` / `Ctrl+Y` | Undo, redo |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy, cut, paste the selected nodes |
+| `Ctrl+Shift+V` | Paste as a child of the selected node |
+| `Ctrl+D` / `Del` | Duplicate, delete the selected nodes |
+| `Ctrl+Shift+N` / `Alt+Shift+N` | Create an empty node at the root, or under the selection |
+| `Ctrl+Shift+G` | Group the selection under a new empty parent |
+| `F2` | Rename the selected node |
+| `Q` / `W` / `E` | Select, move, rotate tool |
+| `T` | Toggle local and world space |
+| `F` / `O` | Frame the selection, frame the origin |
+| `Ctrl+B` / `Ctrl+F5` | Build the project, build and play |
+| `F5` / `Esc` | Play the game, and stop it while it runs |
+
+Copy, cut, duplicate and delete take whole subtrees, and every selected node,
+not just the primary one. Paste puts the clipboard beside the selected node as
+a sibling, keeping each pasted node's local transform, so pasting repeatedly
+lays copies out flat rather than nesting them; **Paste As Child** puts it
+inside instead. A duplicate is placed directly after the node it came from. Copies get new identifiers, and
+references inside the copied hierarchy are remapped to the copy, so duplicating
+a door twice gives two doors that each move their own panel.
+
+Hierarchy:
+
+| Input | Action |
+| --- | --- |
+| Click, `Ctrl`+click, `Shift`+click | Select, toggle one node, select the range |
+| `Up` / `Down`, with `Shift` | Move the selection, extend it |
+| `Left` / `Right` | Collapse, expand the selected node |
+| `Alt`+click the arrow | Collapse or expand the whole subtree |
+| Double-click, `F2` | Rename in place; `Enter` commits, `Esc` cancels |
+| Drag **onto** a node | Reparent, preserving the global transform |
+| Drag **between** two nodes | Reorder within that level, or move into it at that position |
+| Drag a file from Project | Place the model or prefab at the drop position |
+| `H` | Toggle the selected node's active flag |
+| `Esc` | Clear the selection |
+
+The panel's **+ Create** button, the **Add** menu and a right-click all open
+the same Create menu; only the parent differs. From the button, the menu bar or
+the background the new node lands at the root, and from a right-click on a row
+it lands inside that row - which is the distinction Unity draws between its
+main menu and its hierarchy context menu. The menu itself is generated from the
+registered component types and grouped by their category, so a camera, each
+light and a game's own components appear as one-click entries that create a
+named node with the component already on it, rather than an empty node to add
+one to. New nodes open in rename mode.
+
+A right-click on a row also carries the edit commands: cut, copy, paste, paste
+as child, rename, duplicate, delete, select children, create empty parent, and
+set as first or last sibling.
+
+Rows carry an icon for what the node is - a sun, a bulb, a lamp, a camera, a
+model, a prefab, a behaviour - and an eye on the right for the active flag; an
+inactive node and everything under it is drawn greyed. A prefab instance is
+named in the accent colour. Filtering flattens the tree to the matching nodes,
+by name, or by component with a `t:` prefix such as `t:Light`.
+
+Sibling order is explicit and authored: nodes carry an `order` and drag between
+rows rewrites it, so a prefab instance can sit between two entities rather than
+after all of them. A document saved before this reads back in its existing
+order.
+
+Project:
+
+| Input | Action |
+| --- | --- |
+| Click a folder, double-click a folder row | Show its contents |
+| Double-click a scene or prefab | Open it as a document |
+| Double-click a model | Add it to the open document, under the selection |
+| Double-click a source or text file | Open it in the desktop's editor |
+| Drag onto a folder | Move the file, keeping its identity |
+| Right-click | Open, rename, duplicate, delete, show in Explorer |
+| **Create** | Folder, scene, prefab, or a C++ behaviour |
+
+**Create, Behaviour** writes a `voxel::Behavior` subclass into the project's
+`src`, opens it in the desktop's editor, and builds. The behaviour registers
+itself, so no other file changes, and the build re-exports the schema, so the
+new component appears in **Add Component** when it finishes. The editor never
+edits C++ text itself.
+
+Viewport navigation:
+
+| Input | Action |
+| --- | --- |
+| Middle-drag | Orbit around the pivot |
+| `Shift`+middle-drag | Pan |
+| `Ctrl`+middle-drag | Zoom |
+| Wheel | Zoom |
+| Right-drag | Look around from where the camera stands |
+| `WASD` / `QE` while right-drag is held | Fly forward, back, left, right, down, up |
+| `Shift` / `Alt` while flying | Fly three times faster, three times slower |
+| Wheel while right-drag is held | Set the fly speed |
+| Left-click, `Ctrl`+left-click | Pick, add to the selection |
+
+The editor uses Dear ImGui rather than an engine-native widget toolkit.
+Building one would mean docking, trees, property grids, multi-column tables,
+drag and drop, scroll containers and modal dialogs first, blocking the editor
+behind a UI system whose requirements are not yet known. This decides nothing
+about game UI: the engine can grow a runtime UI for players independently.
+
+The editor owns the whole surface, so it turns the engine's own heads-up
+display and debug panel off through `has_engine_hud` and
+`has_engine_debug_panel`, and configures the engine's single Dear ImGui context
+in `configure_ui` — docking, a settings path for the layout, a system interface
+font and its own palette. Sizes are multiplied by the display scale, which is
+read from the system once at startup and can be overridden in the editor's own
+settings.
+
+Icons are glyphs, not images. The interface font is whatever the system
+provides; the [Lucide](https://lucide.dev) icon font is fetched and pinned by
+CMake the way every other dependency is, copied beside the executable, and
+merged into the same atlas, so an icon is drawn by writing its code point in
+line with text and scales with the display scale on its own. `app/icons.hpp`
+names each glyph after its upstream icon, so one can be swapped by looking the
+name up in the font's `codepoints.json`. A build that could not fetch the font
+still runs: `icons_available()` is false, `icon()` yields an empty string, and
+every surface falls back to text, or in the hierarchy to a coloured dot.
+
+## Known gaps
+
+**A viewport that lives in a panel.** The engine composites the scene to the
+swapchain at window size. A viewport inside a panel needs the engine to render
+a scene into an offscreen target of arbitrary size and hand back something the
+interface can draw; the offscreen pass exists but its size is tied to the
+window. Until that is exposed the interface is built over a full-screen render
+with a pass-through central dock node, and the difference is confined to
+`ViewportView`, which already separates where the image is from where input is
+accepted. Render to texture is worth exposing on its own merits — games want
+it for mirrors, cameras, portals and minimaps.
+
+## Inspector
+
+The inspector shows the selected entity's identity, its transform, then one
+section per component. **Add Component** lists the registered types and
+disables the ones that are already there or that conflict; adding a type pulls
+in its missing prerequisites as one undo entry. Removing a component that
+others require is blocked and names them, and **Remove with Dependents**
+removes the validated closure in one entry.
+
+A component's header carries its foldout, a checkbox for the component's own
+`enabled` flag, its type icon and name, and its menu. A disabled component
+keeps its values and its place; it is the record's flag, not a deletion.
+
+| Header command | Effect |
+| --- | --- |
+| Reset | Puts every property back to its type's default, keeping the component's identifier so references to it survive. |
+| Remove Component, Remove with Dependents | As above. |
+| Move Up, Move Down | Reorder within the entity. Dragging a header onto another does the same. |
+| Copy Component | Takes the component's values. |
+| Paste Component Values | Writes them into another component **of the same type**; a mismatch is refused and says so rather than half-applying. |
+
+Component order is the order of the entity's own component list, so reordering
+needs no new data and is saved with the document.
+
+A component whose type has no schema - because the game has not been built, or
+its type was renamed - is shown as unavailable with its property keys. Its data
+is preserved across a save and never deleted.
+
+A prefab instance shows its placement and its overrides: the source prefab's
+properties with the instance's own values on top. An overridden property is
+marked with a leading asterisk and is revertible from its context menu. Overrides whose target no longer exists, or whose type changed,
+stay visible as diagnostics until they are repaired or removed.
+
+See also: [Authoring model](authoring.md), [Architecture](architecture.md),
+[Entity document](api/authoring/entity-document.md),
+[Desktop](api/desktop.md), [Process](api/process.md).

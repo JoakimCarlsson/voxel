@@ -10,4 +10,4 @@ set(FETCHCONTENT_BASE_DIR "${CMAKE_SOURCE_DIR}/.fetchcontent-cache" CACHE PATH
 enable_testing()
 
 add_subdirectory(engine)
-add_subdirectory(game)
+add_subdirectory(editor)

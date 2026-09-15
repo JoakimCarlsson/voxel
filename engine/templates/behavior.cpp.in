@@ -1,0 +1,26 @@
+#include <memory>
+#include <voxel/app.hpp>
+#include <voxel/behavior.hpp>
+#include <voxel/component_type.hpp>
+#include <voxel/scene.hpp>
+
+namespace {
+
+class @TYPE@ final : public voxel::Behavior {
+  public:
+    void initialize() override {}
+
+    void update(const voxel::FrameInfo&) override {}
+};
+
+[[nodiscard]] voxel::ComponentTypeDescriptor describe() {
+    voxel::ComponentTypeDescriptor type;
+    type.key = "@KEY@";
+    type.label = "@LABEL@";
+    return type;
+}
+
+[[maybe_unused]] const voxel::BehaviorRegistrar registrar{
+    describe(), [] { return std::make_unique<@TYPE@>(); }};
+
+} // namespace

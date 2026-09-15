@@ -24,6 +24,9 @@ struct Color {
     float r{1.0F};
     float g{1.0F};
     float b{1.0F};
+
+    [[nodiscard]] constexpr bool
+    operator==(const Color&) const noexcept = default;
 };
 
 [[nodiscard]] constexpr Vec3 operator+(Vec3 a, Vec3 b) noexcept {

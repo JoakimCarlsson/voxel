@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <voxel/engine_events.hpp>
 #include <voxel/handle.hpp>
 #include <voxel/math.hpp>
 #include <voxel/ray_cast.hpp>
@@ -58,6 +59,18 @@ struct PhysicsStats {
     std::uint32_t recycled_contacts{};
 };
 
+struct PhysicsContactEvent {
+    ContactPhase phase{ContactPhase::Began};
+    RigidBodyHandle rigid_a{};
+    StaticBodyHandle static_a{};
+    RigidBodyHandle rigid_b{};
+    StaticBodyHandle static_b{};
+    Vec3 point{};
+    Vec3 normal{};
+    float impulse{};
+    float closing_speed{};
+};
+
 class PhysicsWorld final {
   public:
     PhysicsWorld();
@@ -99,6 +112,8 @@ class PhysicsWorld final {
                                             std::span<ShapeOverlapContact> out);
 
     void step();
+    [[nodiscard]] std::span<const PhysicsContactEvent>
+    contact_events() const noexcept;
     [[nodiscard]] const PhysicsStats& stats() const noexcept;
     [[nodiscard]] std::uint64_t step_index() const noexcept;
 

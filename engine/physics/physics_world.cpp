@@ -795,7 +795,27 @@ void PhysicsWorld::step() {
     }
     impl.apply_restitution(context);
     impl.impacts.clear();
-    for (const Contact& contact : impl.contacts) {
+    impl.contact_events.clear();
+    for (Contact& contact : impl.contacts) {
+        if (contact.touching != contact.was_touching || contact.touching) {
+            PhysicsContactEvent event{};
+            event.phase = !contact.touching      ? ContactPhase::Ended
+                          : contact.was_touching ? ContactPhase::Persisted
+                                                 : ContactPhase::Began;
+            event.rigid_a = contact.shape_a.rigid;
+            event.static_a = contact.shape_a.fixed;
+            event.rigid_b = contact.shape_b.rigid;
+            event.static_b = contact.shape_b.fixed;
+            event.normal = contact.manifold.normal;
+            if (contact.manifold.point_count > 0) {
+                const ManifoldPoint& first = contact.manifold.points[0];
+                event.point = first.point;
+                event.impulse = first.peak_normal_impulse;
+                event.closing_speed = std::max(-first.relative_velocity, 0.0F);
+            }
+            impl.contact_events.push_back(event);
+        }
+        contact.was_touching = contact.touching;
         if (!contact.touching) {
             continue;
         }
@@ -819,6 +839,11 @@ void PhysicsWorld::step() {
 
     impl.stats = stats;
     ++impl.step_index;
+}
+
+std::span<const PhysicsContactEvent>
+PhysicsWorld::contact_events() const noexcept {
+    return impl_->contact_events;
 }
 
 const PhysicsStats& PhysicsWorld::stats() const noexcept {

@@ -94,6 +94,7 @@ struct Contact {
     float restitution{};
     float rolling_resistance{};
     bool touching{};
+    bool was_touching{};
     bool solve{};
 };
 

@@ -194,6 +194,16 @@ struct Scene::Impl {
     [[nodiscard]] std::span<const RigidBodyHandle> ordered_rigid_bodies();
     void apply_active(EntityHandle entity, bool active_in_hierarchy);
     void refresh_active(EntityHandle entity, bool parent_active);
+
+    [[nodiscard]] std::vector<EntityHandle> root_entities() const {
+        std::vector<EntityHandle> roots;
+        for (const EntityHandle handle : entities.handles()) {
+            if (!entities.at(handle).parent_.valid()) {
+                roots.push_back(handle);
+            }
+        }
+        return roots;
+    }
     void leave_all_groups(EntityHandle entity);
     void join_group(EntityHandle entity, std::string_view group);
     void inherit_entity_state(EntityHandle source, EntityHandle target);
@@ -1186,24 +1196,6 @@ EntityHandle Scene::create_entity(EntityConfig config) {
     if (config.parent.valid() && !impl_->entities.contains(config.parent)) {
         throw std::out_of_range{"Entity parent is not live"};
     }
-    const auto siblings = config.parent.valid()
-                              ? impl_->entities.at(config.parent).children_
-                              : std::vector<EntityHandle>{};
-    for (const EntityHandle sibling : siblings) {
-        if (impl_->entities.at(sibling).name_ == config.name) {
-            throw std::invalid_argument{
-                "Entity siblings must have unique names"};
-        }
-    }
-    if (!config.parent.valid()) {
-        for (const EntityHandle sibling : impl_->entities.handles()) {
-            const Entity& entity = impl_->entities.at(sibling);
-            if (!entity.parent_.valid() && entity.name_ == config.name) {
-                throw std::invalid_argument{
-                    "Root entities must have unique names"};
-            }
-        }
-    }
     const EntityHandle handle = emplace_entity(*impl_, std::move(config));
     const EntityHandle parent = impl_->entities.at(handle).parent_;
     if (parent.valid()) {
@@ -1261,15 +1253,6 @@ void Scene::set_entity_name(EntityHandle handle, std::string name) {
     if (name.empty()) {
         throw std::invalid_argument{"Entity name must not be empty"};
     }
-    const Entity& value = impl_->entities.at(handle);
-    for (const EntityHandle sibling : impl_->entities.handles()) {
-        const Entity& candidate = impl_->entities.at(sibling);
-        if (sibling != handle && candidate.parent_ == value.parent_ &&
-            candidate.name_ == name) {
-            throw std::invalid_argument{
-                "Entity siblings must have unique names"};
-        }
-    }
     impl_->entities.at(handle).name_ = std::move(name);
 }
 
@@ -1302,14 +1285,6 @@ void Scene::reparent_entity(EntityHandle handle, EntityHandle parent,
         }
     }
     Entity& value = impl_->entities.at(handle);
-    for (const EntityHandle sibling : impl_->entities.handles()) {
-        const Entity& candidate = impl_->entities.at(sibling);
-        if (sibling != handle && candidate.parent_ == parent &&
-            candidate.name_ == value.name_) {
-            throw std::invalid_argument{
-                "Entity siblings must have unique names"};
-        }
-    }
     const Transform global = entity_global_transform(handle);
     if (value.parent_.valid()) {
         auto& children = impl_->entities.at(value.parent_).children_;
@@ -1410,7 +1385,10 @@ EntityHandle Scene::find_entity(EntityHandle root,
             return {};
         }
         EntityHandle found{};
-        for (const EntityHandle child : impl_->entities.at(current).children_) {
+        const std::vector<EntityHandle> candidates =
+            current.valid() ? impl_->entities.at(current).children_
+                            : impl_->root_entities();
+        for (const EntityHandle child : candidates) {
             if (impl_->entities.at(child).name_ == part) {
                 found = child;
                 break;

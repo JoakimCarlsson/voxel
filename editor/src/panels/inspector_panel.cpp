@@ -1,0 +1,752 @@
+#include "app/editor_context.hpp"
+#include "app/icons.hpp"
+#include "app/subsystem.hpp"
+#include "app/theme.hpp"
+#include "document/document_edit.hpp"
+#include "panels/panels.hpp"
+#include "panels/property_table.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <imgui.h>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+#include <voxel/asset_library.hpp>
+#include <voxel/scene_asset.hpp>
+
+namespace voxel::editor {
+namespace {
+
+constexpr const char* component_payload = "voxel.editor.component";
+
+// Deferred so a header command never edits the component list that the header
+// loop is walking.
+enum class ComponentCommand : std::uint8_t {
+    None,
+    Enable,
+    Disable,
+    Reset,
+    Remove,
+    RemoveWithDependents,
+    MoveUp,
+    MoveDown,
+    Copy,
+    Paste,
+};
+
+struct InspectorState {
+    std::string message;
+    std::optional<ComponentRecord> clipboard;
+    ComponentCommand command{ComponentCommand::None};
+    ComponentTarget target{};
+    Guid drag_from{};
+    Guid drag_to{};
+};
+
+[[nodiscard]] InspectorState& state() {
+    static InspectorState value;
+    return value;
+}
+
+void draw_identity(EditorContext& context, Guid node) {
+    EntityEdit edit{context, node};
+    if (!edit.valid() || !begin_property_table("identity")) {
+        return;
+    }
+    static_cast<void>(property_text("Name", edit.value().name));
+    edit.track("Rename", DocumentChange::Node);
+    static_cast<void>(property_checkbox("Active", edit.value().active));
+    edit.track("Activate", DocumentChange::Node);
+    property_readonly("Id", to_string(node));
+    end_property_table();
+}
+
+void draw_transform(EditorContext& context, Guid node) {
+    if (!ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
+        return;
+    }
+    EntityEdit edit{context, node};
+    if (!edit.valid() || !begin_property_table("transform")) {
+        return;
+    }
+    static_cast<void>(
+        property_vector("Position", edit.value().transform.origin, 0.01F));
+    edit.track("Move");
+
+    Vec3 euler = euler_degrees_from_basis(edit.value().transform.basis);
+    if (property_rotation("Rotation", euler)) {
+        edit.value().transform.basis = basis_from_euler_degrees(euler);
+    }
+    edit.track("Rotate");
+    end_property_table();
+}
+
+void draw_generic_component(EditorContext& context,
+                            const ComponentTarget& target,
+                            const ComponentTypeDescriptor& type) {
+    EntityEdit edit{context, target.entity};
+    if (!edit.valid()) {
+        return;
+    }
+    ComponentRecord* record = edit.component(target.component);
+    if (record == nullptr || !begin_property_table(type.key.c_str())) {
+        return;
+    }
+    for (const PropertyDescriptor& descriptor : type.properties) {
+        PropertyValue* value = nullptr;
+        for (PropertyEntry& entry : record->properties) {
+            if (entry.key == descriptor.key) {
+                value = &entry.value;
+            }
+        }
+        if (value != nullptr && value->type != descriptor.type) {
+            property_readonly(descriptor.label.c_str(), "unavailable");
+            continue;
+        }
+        if (value == nullptr) {
+            PropertyValue fallback = descriptor.default_value;
+            if (property_value_row(context, descriptor, fallback)) {
+                record->set(descriptor.key, std::move(fallback));
+            }
+            edit.track(type.label.c_str(), DocumentChange::Structure);
+            continue;
+        }
+        static_cast<void>(property_value_row(context, descriptor, *value));
+        edit.track(type.label.c_str(), DocumentChange::Structure);
+    }
+    end_property_table();
+}
+
+void draw_unavailable_component(const ComponentRecord& component) {
+    if (!begin_property_table(component.type.c_str())) {
+        return;
+    }
+    property_readonly("Type", component.type);
+    property_readonly("Schema", std::to_string(component.schema_version));
+    property_readonly("Status", "no schema; the data is preserved");
+    for (const PropertyEntry& entry : component.properties) {
+        property_readonly(entry.key.c_str(),
+                          property_type_key(entry.value.type));
+    }
+    end_property_table();
+}
+
+void remove_component(EditorContext& context, const ComponentTarget& target,
+                      bool with_dependents) {
+    Document* document = context.document();
+    if (document == nullptr) {
+        return;
+    }
+    const EntityRecord* record =
+        find_entity(document->content(), target.entity);
+    if (record == nullptr) {
+        return;
+    }
+    const ComponentEdit edit = removed_component(
+        *record, target.component, context.components, with_dependents);
+    if (!edit.ok()) {
+        state().message = edit.error;
+        return;
+    }
+    state().message.clear();
+    document->apply(std::make_unique<SetEntityCommand>(
+        *record, edit.entity, "Remove Component", DocumentChange::Structure));
+}
+
+void add_component(EditorContext& context, Guid node,
+                   const ComponentTypeDescriptor& type) {
+    Document* document = context.document();
+    if (document == nullptr) {
+        return;
+    }
+    const EntityRecord* record = find_entity(document->content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    const ComponentEdit edit =
+        added_component(*record, type, context.components);
+    if (!edit.ok()) {
+        state().message = edit.error;
+        return;
+    }
+    state().message.clear();
+    document->apply(std::make_unique<SetEntityCommand>(
+        *record, edit.entity, "Add Component", DocumentChange::Structure));
+}
+
+void request(ComponentCommand command, const ComponentTarget& target) {
+    state().command = command;
+    state().target = target;
+}
+
+void draw_component_menu(const ComponentTarget& target,
+                         const ComponentRecord& component,
+                         const ComponentTypeDescriptor* type, bool first,
+                         bool last) {
+    const auto item = [&target](const char* glyph, const char* label,
+                                ComponentCommand command, bool enabled) {
+        const std::string shown =
+            icons_available() ? std::string{glyph} + "  " + label : label;
+        if (ImGui::MenuItem(shown.c_str(), nullptr, false, enabled)) {
+            request(command, target);
+        }
+    };
+    const bool known = type != nullptr;
+    const bool removable = known && type->removable;
+    item(VOXEL_ICON_RESET, "Reset", ComponentCommand::Reset, known);
+    ImGui::Separator();
+    item(VOXEL_ICON_TRASH, "Remove Component", ComponentCommand::Remove,
+         removable);
+    item(VOXEL_ICON_TRASH, "Remove with Dependents",
+         ComponentCommand::RemoveWithDependents, removable);
+    ImGui::Separator();
+    item(VOXEL_ICON_UP, "Move Up", ComponentCommand::MoveUp, !first);
+    item(VOXEL_ICON_DOWN, "Move Down", ComponentCommand::MoveDown, !last);
+    ImGui::Separator();
+    item(VOXEL_ICON_COPY, "Copy Component", ComponentCommand::Copy, true);
+    const std::optional<ComponentRecord>& clipboard = state().clipboard;
+    const bool pasteable =
+        clipboard.has_value() && clipboard->type == component.type;
+    item(VOXEL_ICON_PASTE, "Paste Component Values", ComponentCommand::Paste,
+         pasteable);
+}
+
+// The header carries what Unity's does: a foldout, an enable box, the type
+// icon and name, and the type's own menu on the right.
+[[nodiscard]] bool draw_component_header(const ComponentTarget& target,
+                                         const ComponentRecord& component,
+                                         const ComponentTypeDescriptor* type,
+                                         bool first, bool last) {
+    const std::string title =
+        type == nullptr ? component.type + " (unavailable)" : type->label;
+    const bool open = ImGui::CollapsingHeader(
+        "##header",
+        ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+    ImGui::OpenPopupOnItemClick("component_menu",
+                                ImGuiPopupFlags_MouseButtonRight);
+    if (ImGui::BeginDragDropSource()) {
+        const Guid moved = component.id;
+        ImGui::SetDragDropPayload(component_payload, &moved, sizeof(moved));
+        ImGui::TextUnformatted(title.c_str());
+        ImGui::EndDragDropSource();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        const ImGuiPayload* payload =
+            ImGui::AcceptDragDropPayload(component_payload);
+        if (payload != nullptr &&
+            payload->DataSize == static_cast<int>(sizeof(Guid))) {
+            Guid moved{};
+            std::memcpy(&moved, payload->Data, sizeof(moved));
+            state().drag_from = moved;
+            state().drag_to = component.id;
+        }
+        ImGui::EndDragDropTarget();
+    }
+
+    ImGui::SameLine(ImGui::GetFrameHeight());
+    bool enabled = component.enabled;
+    if (ImGui::Checkbox("##enabled", &enabled)) {
+        request(enabled ? ComponentCommand::Enable : ComponentCommand::Disable,
+                target);
+    }
+    ImGui::SameLine(0.0F, ImGui::GetStyle().ItemInnerSpacing.x);
+    if (icons_available()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().text_secondary));
+        ImGui::TextUnformatted(component_glyph(type));
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0F, ImGui::GetStyle().ItemInnerSpacing.x);
+    }
+    ImGui::PushStyleColor(
+        ImGuiCol_Text,
+        to_vec4(component.enabled ? palette().text : palette().text_disabled));
+    ImGui::TextUnformatted(title.c_str());
+    ImGui::PopStyleColor();
+
+    const char* kebab = icons_available() ? VOXEL_ICON_KEBAB : "...";
+    const float width = ImGui::CalcTextSize(kebab).x +
+                        (ImGui::GetStyle().FramePadding.x * 2.0F);
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - width);
+    if (ImGui::SmallButton(kebab)) {
+        ImGui::OpenPopup("component_menu");
+    }
+    if (ImGui::BeginPopup("component_menu")) {
+        draw_component_menu(target, component, type, first, last);
+        ImGui::EndPopup();
+    }
+    return open;
+}
+
+void run_component_command(EditorContext& context) {
+    Document* document = context.document();
+    const ComponentCommand command =
+        std::exchange(state().command, ComponentCommand::None);
+    const ComponentTarget target = state().target;
+    if (document == nullptr || command == ComponentCommand::None) {
+        return;
+    }
+    const EntityRecord* record =
+        find_entity(document->content(), target.entity);
+    const ComponentRecord* component =
+        record == nullptr ? nullptr : record->find_component(target.component);
+    if (component == nullptr) {
+        return;
+    }
+    switch (command) {
+    case ComponentCommand::None:
+        break;
+    case ComponentCommand::Enable:
+    case ComponentCommand::Disable:
+        set_component_enabled(*document, target,
+                              command == ComponentCommand::Enable);
+        break;
+    case ComponentCommand::Reset:
+        reset_component(*document, context.components, target);
+        break;
+    case ComponentCommand::Remove:
+        remove_component(context, target, false);
+        break;
+    case ComponentCommand::RemoveWithDependents:
+        remove_component(context, target, true);
+        break;
+    case ComponentCommand::MoveUp:
+        move_component(*document, target, -1);
+        break;
+    case ComponentCommand::MoveDown:
+        move_component(*document, target, 1);
+        break;
+    case ComponentCommand::Copy:
+        state().clipboard = *component;
+        state().message.clear();
+        break;
+    case ComponentCommand::Paste: {
+        const std::optional<ComponentRecord>& clipboard = state().clipboard;
+        std::string error;
+        if (clipboard.has_value() &&
+            !paste_component_values(*document, target, *clipboard, error)) {
+            state().message = error;
+        }
+        break;
+    }
+    }
+}
+
+void run_component_drag(EditorContext& context) {
+    Document* document = context.document();
+    const Guid from = std::exchange(state().drag_from, Guid{});
+    const Guid onto = std::exchange(state().drag_to, Guid{});
+    if (document == nullptr || !from.valid() || !onto.valid() || from == onto) {
+        return;
+    }
+    const Guid node = document->selection().primary();
+    const EntityRecord* record = find_entity(document->content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    const auto index = [record](Guid id) {
+        const auto found =
+            std::ranges::find(record->components, id, &ComponentRecord::id);
+        return found == record->components.end()
+                   ? std::ptrdiff_t{0}
+                   : found - record->components.begin();
+    };
+    move_component(*document, ComponentTarget{node, from},
+                   index(onto) - index(from));
+}
+
+void draw_components(EditorContext& context, Guid node) {
+    Document* document = context.document();
+    const EntityRecord* record = find_entity(document->content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    const std::vector<ComponentRecord> components = record->components;
+    for (std::size_t at = 0; at < components.size(); ++at) {
+        const ComponentRecord& component = components[at];
+        const ComponentTypeDescriptor* type =
+            context.components.find(component.type);
+        const ComponentTarget target{node, component.id};
+        ImGui::PushID(to_string(component.id).c_str());
+        const bool open = draw_component_header(
+            target, component, type, at == 0, at + 1 == components.size());
+        if (open) {
+            if (type == nullptr) {
+                draw_unavailable_component(component);
+            } else if (InspectorContribution* contribution =
+                           context.subsystems.inspector(component.type)) {
+                contribution->inspect(context, target);
+            } else {
+                draw_generic_component(context, target, *type);
+            }
+        }
+        ImGui::PopID();
+    }
+    run_component_command(context);
+    run_component_drag(context);
+
+    const std::string add = icons_available() ? VOXEL_ICON_PLUS
+                                "  Add Component"
+                                              : std::string{"Add Component"};
+    if (ImGui::Button(add.c_str(), ImVec2{-FLT_MIN, 0.0F})) {
+        ImGui::OpenPopup("add_component");
+    }
+    if (ImGui::BeginPopup("add_component")) {
+        for (const ComponentTypeDescriptor& type : context.components.types()) {
+            std::string reason;
+            const bool allowed = can_add_component(*record, type, reason);
+            const std::string label =
+                icons_available()
+                    ? std::string{component_glyph(&type)} + "  " + type.label
+                    : type.label;
+            if (ImGui::MenuItem(label.c_str(), nullptr, false, allowed)) {
+                add_component(context, node, type);
+            }
+        }
+        ImGui::EndPopup();
+    }
+    if (!state().message.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().warning));
+        ImGui::TextWrapped("%s", state().message.c_str());
+        ImGui::PopStyleColor();
+    }
+}
+
+void set_override(EditorContext& context, Guid node,
+                  const ComponentTarget& target, const std::string& property,
+                  const PropertyValue& value) {
+    Document* document = context.document();
+    const PrefabInstanceRecord* record =
+        document == nullptr ? nullptr
+                            : find_instance(document->content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    PrefabInstanceRecord after = *record;
+    for (PropertyOverride& existing : after.overrides) {
+        if (existing.entity == target.entity &&
+            existing.component == target.component &&
+            existing.property == property) {
+            existing.value = value;
+            document->apply(std::make_unique<SetInstanceCommand>(
+                *record, std::move(after), "Override",
+                DocumentChange::Structure));
+            return;
+        }
+    }
+    after.overrides.push_back(
+        PropertyOverride{target.entity, target.component, property, value});
+    document->apply(std::make_unique<SetInstanceCommand>(
+        *record, std::move(after), "Override", DocumentChange::Structure));
+}
+
+void clear_override(EditorContext& context, Guid node,
+                    const ComponentTarget& target,
+                    const std::string& property) {
+    Document* document = context.document();
+    const PrefabInstanceRecord* record =
+        document == nullptr ? nullptr
+                            : find_instance(document->content(), node);
+    if (record == nullptr) {
+        return;
+    }
+    PrefabInstanceRecord after = *record;
+    std::erase_if(after.overrides, [&](const PropertyOverride& existing) {
+        return existing.entity == target.entity &&
+               existing.component == target.component &&
+               existing.property == property;
+    });
+    if (after.overrides.size() == record->overrides.size()) {
+        return;
+    }
+    document->apply(std::make_unique<SetInstanceCommand>(
+        *record, std::move(after), "Revert Override",
+        DocumentChange::Structure));
+}
+
+[[nodiscard]] const PropertyOverride*
+find_override(const PrefabInstanceRecord& instance,
+              const ComponentTarget& target, const std::string& property) {
+    for (const PropertyOverride& value : instance.overrides) {
+        if (value.entity == target.entity &&
+            value.component == target.component && value.property == property) {
+            return &value;
+        }
+    }
+    return nullptr;
+}
+
+void draw_orphaned_overrides(EditorContext& context, Guid node,
+                             const PrefabInstanceRecord& instance,
+                             const PrefabAsset& source) {
+    const std::vector<OverrideDiagnostic> orphans =
+        orphaned_overrides(instance, source.content, context.components);
+    if (orphans.empty()) {
+        return;
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().warning));
+    ImGui::TextWrapped("%zu override(s) no longer match the prefab",
+                       orphans.size());
+    ImGui::PopStyleColor();
+    for (const OverrideDiagnostic& orphan : orphans) {
+        ImGui::PushID(orphan.value.property.c_str());
+        ImGui::TextUnformatted(
+            (orphan.value.property + ": " + orphan.message).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove")) {
+            clear_override(
+                context, node,
+                ComponentTarget{orphan.value.entity, orphan.value.component},
+                orphan.value.property);
+        }
+        ImGui::PopID();
+    }
+}
+
+void draw_overrides(EditorContext& context, Guid node) {
+    Document* document = context.document();
+    const PrefabInstanceRecord* instance =
+        document == nullptr ? nullptr
+                            : find_instance(document->content(), node);
+    if (instance == nullptr) {
+        return;
+    }
+    const PrefabAsset* source = nullptr;
+    try {
+        source = &context.assets.prefab(instance->prefab);
+    } catch (const std::exception& failure) {
+        ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().error));
+        ImGui::TextWrapped("%s", failure.what());
+        ImGui::PopStyleColor();
+        return;
+    }
+    if (!ImGui::CollapsingHeader("Prefab Overrides",
+                                 ImGuiTreeNodeFlags_DefaultOpen)) {
+        return;
+    }
+    draw_orphaned_overrides(context, node, *instance, *source);
+
+    for (const EntityRecord& entity : source->content.entities) {
+        for (const ComponentRecord& component : entity.components) {
+            const ComponentTypeDescriptor* type =
+                context.components.find(component.type);
+            if (type == nullptr) {
+                continue;
+            }
+            const std::string title = entity.name + " / " + type->label;
+            ImGui::PushID(to_string(component.id).c_str());
+            if (ImGui::TreeNodeEx("##component",
+                                  ImGuiTreeNodeFlags_SpanAvailWidth, "%s",
+                                  title.c_str())) {
+                if (begin_property_table("overrides")) {
+                    for (const PropertyDescriptor& descriptor :
+                         type->properties) {
+                        const PropertyValue* authored =
+                            component.find(descriptor.key);
+                        if (authored == nullptr) {
+                            continue;
+                        }
+                        const ComponentTarget target{entity.id, component.id};
+                        const PropertyOverride* existing =
+                            find_override(*instance, target, descriptor.key);
+                        PropertyValue value =
+                            existing == nullptr ? *authored : existing->value;
+                        PropertyDescriptor shown = descriptor;
+                        if (existing != nullptr) {
+                            shown.label = "* " + shown.label;
+                        }
+                        ImGui::PushID(descriptor.key.c_str());
+                        if (property_value_row(context, shown, value)) {
+                            set_override(context, node, target, descriptor.key,
+                                         value);
+                        }
+                        if (existing != nullptr &&
+                            ImGui::BeginPopupContextItem("revert")) {
+                            if (ImGui::MenuItem("Revert to prefab")) {
+                                clear_override(context, node, target,
+                                               descriptor.key);
+                            }
+                            ImGui::EndPopup();
+                        }
+                        ImGui::PopID();
+                    }
+                    end_property_table();
+                }
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        }
+    }
+}
+
+void draw_instance(EditorContext& context, Guid node) {
+    InstanceEdit edit{context, node};
+    if (!edit.valid()) {
+        return;
+    }
+    if (begin_property_table("instance")) {
+        static_cast<void>(property_text("Name", edit.value().name));
+        edit.track("Rename", DocumentChange::Node);
+        static_cast<void>(property_checkbox("Active", edit.value().active));
+        edit.track("Activate", DocumentChange::Node);
+        property_readonly("Prefab", context.assets.index().path_for(
+                                        edit.value().prefab.asset));
+        property_readonly("Id", to_string(node));
+        end_property_table();
+    }
+    if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
+        InstanceEdit placement{context, node};
+        if (placement.valid() && begin_property_table("instance_transform")) {
+            static_cast<void>(property_vector(
+                "Position", placement.value().transform.origin, 0.01F));
+            placement.track("Move");
+            Vec3 euler =
+                euler_degrees_from_basis(placement.value().transform.basis);
+            if (property_rotation("Rotation", euler)) {
+                placement.value().transform.basis =
+                    basis_from_euler_degrees(euler);
+            }
+            placement.track("Rotate");
+            end_property_table();
+        }
+    }
+    draw_overrides(context, node);
+}
+
+[[nodiscard]] bool draw_environment(EnvironmentSettings& environment) {
+    constexpr std::array<const char*, 2> background_modes{"color", "sky"};
+    constexpr std::array<const char*, 2> ambient_sources{"color", "sky"};
+    constexpr std::array<const char*, 2> tonemappers{"linear", "aces"};
+    bool changed = false;
+
+    int background_mode =
+        environment.background_mode == BackgroundMode::Sky ? 1 : 0;
+    if (property_combo("Background", background_mode, background_modes)) {
+        environment.background_mode =
+            background_mode == 1 ? BackgroundMode::Sky : BackgroundMode::Color;
+        changed = true;
+    }
+    if (environment.background_mode == BackgroundMode::Color) {
+        changed |= property_color("Background color", environment.background);
+    }
+
+    int ambient_source =
+        environment.ambient_source == AmbientSource::Sky ? 1 : 0;
+    if (property_combo("Ambient", ambient_source, ambient_sources)) {
+        environment.ambient_source =
+            ambient_source == 1 ? AmbientSource::Sky : AmbientSource::Color;
+        changed = true;
+    }
+    if (environment.ambient_source == AmbientSource::Color) {
+        changed |= property_color("Ambient color", environment.ambient);
+    }
+    changed |= property_float("Ambient energy", environment.ambient_energy,
+                              0.01F, 0.0F, 100.0F);
+
+    if (environment.background_mode == BackgroundMode::Sky ||
+        environment.ambient_source == AmbientSource::Sky) {
+        changed |= property_color("Sky top", environment.sky_top);
+        changed |= property_color("Sky horizon", environment.sky_horizon);
+        changed |= property_color("Sky ground", environment.sky_ground);
+        changed |= property_float("Sky energy", environment.sky_energy, 0.01F,
+                                  0.0F, 100.0F);
+    }
+
+    changed |= property_checkbox("Occlusion", environment.ambient_occlusion);
+    if (environment.ambient_occlusion) {
+        changed |= property_float("Occlusion distance",
+                                  environment.ambient_occlusion_distance, 0.05F,
+                                  0.1F, 50.0F);
+        changed |= property_float("Occlusion intensity",
+                                  environment.ambient_occlusion_intensity,
+                                  0.01F, 0.0F, 1.0F);
+    }
+
+    changed |=
+        property_float("Exposure", environment.exposure, 0.01F, 0.001F, 100.0F);
+    int tonemapper = environment.tonemapper == Tonemapper::Aces ? 1 : 0;
+    if (property_combo("Tonemapper", tonemapper, tonemappers)) {
+        environment.tonemapper =
+            tonemapper == 1 ? Tonemapper::Aces : Tonemapper::Linear;
+        changed = true;
+    }
+    return changed;
+}
+
+void draw_settings(EditorContext& context) {
+    Document* document = context.document();
+    if (document == nullptr || document->kind() != DocumentKind::Scene) {
+        return;
+    }
+    if (!ImGui::CollapsingHeader("Scene Settings")) {
+        return;
+    }
+    SceneSettings settings = document->settings();
+    bool changed = false;
+    if (begin_property_table("scene_settings")) {
+        changed |= draw_environment(settings.environment);
+        changed |=
+            property_checkbox("Destruction", settings.destruction.enabled);
+        changed |= property_float("Impact speed",
+                                  settings.destruction.minimum_impact_speed,
+                                  0.05F, 0.0F, 100.0F);
+
+        std::vector<Guid> choices{Guid{}};
+        std::vector<std::string> labels{"none"};
+        for (const EntityRecord& entity : document->content().entities) {
+            if (entity.find_component(component_keys::camera) != nullptr) {
+                choices.push_back(entity.id);
+                labels.push_back(entity.name);
+            }
+        }
+        std::vector<const char*> items;
+        items.reserve(labels.size());
+        for (const std::string& label : labels) {
+            items.push_back(label.c_str());
+        }
+        int current = 0;
+        for (std::size_t index = 0; index < choices.size(); ++index) {
+            if (choices[index] == settings.starting_camera) {
+                current = static_cast<int>(index);
+            }
+        }
+        if (property_combo("Start camera", current, items)) {
+            settings.starting_camera =
+                choices[static_cast<std::size_t>(current)];
+            changed = true;
+        }
+        end_property_table();
+    }
+    if (changed) {
+        document->apply(
+            std::make_unique<SetSettingsCommand>(settings, "Scene Settings"));
+    }
+}
+
+} // namespace
+
+void draw_inspector_panel(EditorContext& context) {
+    Document* document = context.document();
+    if (document == nullptr) {
+        ImGui::TextDisabled("No document open");
+        return;
+    }
+    draw_settings(context);
+    const Guid node = document->selection().primary();
+    if (!has_node(document->content(), node)) {
+        ImGui::TextDisabled("Nothing selected");
+        return;
+    }
+    if (find_instance(document->content(), node) != nullptr) {
+        draw_instance(context, node);
+        return;
+    }
+    draw_identity(context, node);
+    draw_transform(context, node);
+    draw_components(context, node);
+}
+
+} // namespace voxel::editor

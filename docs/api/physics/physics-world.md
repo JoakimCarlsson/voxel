@@ -40,6 +40,16 @@ state. It is non-const because synchronizing the internal broadphase updates
 its acceleration structures. See [Ray cast](ray-cast.md) for the request,
 result and initial-overlap contracts.
 
+## Contact events
+
+`std::span<const PhysicsContactEvent> contact_events() const noexcept` returns
+the contacts that changed or persisted during the last `step`. Each event
+carries its `ContactPhase` (`Began`, `Persisted` or `Ended`), the rigid and
+static body handles of both shapes, and the first manifold point's position,
+normal, impulse and closing speed. The span is rebuilt by every step, so copy
+what outlives it. [`SceneRuntime`](../scene/scene-runtime.md) maps these to
+entities and delivers them as [`ContactEvent`](../scene/engine-events.md).
+
 ## Stepping
 
 | Method | Notes |

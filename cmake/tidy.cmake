@@ -16,7 +16,7 @@ endif()
 file(GLOB_RECURSE VOXEL_TIDY_FILES
     LIST_DIRECTORIES FALSE
     "${VOXEL_ROOT}/engine/*.cpp"
-    "${VOXEL_ROOT}/game/*.cpp"
+    "${VOXEL_ROOT}/editor/*.cpp"
 )
 list(SORT VOXEL_TIDY_FILES)
 

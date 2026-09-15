@@ -1,0 +1,564 @@
+#include <algorithm>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include <voxel/app.hpp>
+#include <voxel/asset_library.hpp>
+#include <voxel/scene.hpp>
+#include <voxel/scene_realization.hpp>
+#include <voxel/scene_runtime.hpp>
+
+namespace voxel {
+namespace {
+
+struct BehaviorSlot {
+    std::unique_ptr<Behavior> behavior;
+    Guid component{};
+    EntityHandle entity{};
+    std::string type;
+    bool initialized{false};
+};
+
+[[nodiscard]] bool before(const BehaviorSlot& a, const BehaviorSlot& b) {
+    if (a.entity.index != b.entity.index) {
+        return a.entity.index < b.entity.index;
+    }
+    if (a.entity.generation != b.entity.generation) {
+        return a.entity.generation < b.entity.generation;
+    }
+    return a.component < b.component;
+}
+
+} // namespace
+
+struct SceneRuntime::Impl {
+    Scene& scene;
+    AssetLibrary& assets;
+    const ComponentRegistry& registry;
+
+    Realization realization;
+    bool loaded{false};
+    std::string error;
+    std::vector<std::string> diagnostics;
+    std::vector<BehaviorSlot> behaviors;
+    std::vector<Behavior*> contact_subscribers;
+    std::vector<Behavior*> destruction_subscribers;
+    std::vector<ContactEvent> contacts;
+    std::vector<VoxelDestructionEvent> destructions;
+    std::vector<std::pair<std::uint64_t, SpawnRequest>> pending_spawns;
+    std::vector<std::pair<std::uint64_t, SpawnResult>> spawn_results;
+    std::vector<Realization> spawned;
+    std::optional<SceneAsset> pending_scene;
+    std::uint64_t next_token{1};
+
+    Impl(Scene& scene_in, AssetLibrary& assets_in,
+         const ComponentRegistry& registry_in)
+        : scene{scene_in}, assets{assets_in}, registry{registry_in} {}
+
+    [[nodiscard]] EntityHandle resolve(const Realization& local,
+                                       std::span<const Guid> context,
+                                       const EntityReference& reference) const {
+        const EntityHandle handle =
+            resolve_entity_reference(local, context, reference);
+        if (handle.valid()) {
+            return handle;
+        }
+        return resolve_entity_reference(realization, context, reference);
+    }
+
+    void forget(Behavior* behavior) {
+        std::erase(contact_subscribers, behavior);
+        std::erase(destruction_subscribers, behavior);
+    }
+
+    void teardown(BehaviorSlot& slot) {
+        Behavior& behavior = *slot.behavior;
+        if (behavior.active_) {
+            behavior.active_ = false;
+            behavior.disable();
+        }
+        behavior.destroy();
+        forget(&behavior);
+    }
+
+    void teardown_all() {
+        for (auto slot = behaviors.rbegin(); slot != behaviors.rend(); ++slot) {
+            teardown(*slot);
+        }
+        behaviors.clear();
+        contact_subscribers.clear();
+        destruction_subscribers.clear();
+    }
+
+    [[nodiscard]] std::size_t construct(const Realization& local,
+                                        SceneRuntime& owner) {
+        const std::size_t first = behaviors.size();
+        for (const RealizedBehavior& created : local.behaviors) {
+            const BehaviorFactory* factory =
+                registry.behavior_factory(created.record.type);
+            if (factory == nullptr) {
+                diagnostics.push_back("no factory for behaviour " +
+                                      created.record.type);
+                continue;
+            }
+            std::unique_ptr<Behavior> behavior = (*factory)();
+            if (behavior == nullptr) {
+                diagnostics.push_back("behaviour " + created.record.type +
+                                      " could not be constructed");
+                continue;
+            }
+            behavior->scene_ = &scene;
+            behavior->runtime_ = &owner;
+            behavior->entity_ = created.handle;
+            behavior->component_ = created.record.id;
+            behavior->enabled_ = created.record.enabled;
+            behaviors.push_back(BehaviorSlot{std::move(behavior),
+                                             created.record.id, created.handle,
+                                             created.record.type, false});
+        }
+        std::sort(behaviors.begin() + static_cast<std::ptrdiff_t>(first),
+                  behaviors.end(), before);
+
+        for (std::size_t index = first; index < behaviors.size(); ++index) {
+            BehaviorSlot& slot = behaviors[index];
+            const RealizedBehavior* source = nullptr;
+            for (const RealizedBehavior& created : local.behaviors) {
+                if (created.record.id == slot.component) {
+                    source = &created;
+                }
+            }
+            if (source == nullptr) {
+                continue;
+            }
+            for (const PropertyEntry& entry : source->record.properties) {
+                if (entry.value.type == PropertyType::EntityRef) {
+                    const EntityHandle target =
+                        resolve(local, source->instances, entry.value.entity);
+                    if (!target.valid() && entry.value.entity.valid()) {
+                        diagnostics.push_back("unresolved entity reference " +
+                                              entry.key + " on " + slot.type);
+                    }
+                    slot.behavior->apply_entity(entry.key, target);
+                    continue;
+                }
+                if (entry.value.type == PropertyType::ComponentRef) {
+                    const EntityHandle target =
+                        resolve(local, source->instances, entry.value.entity);
+                    if (!target.valid() && entry.value.entity.valid()) {
+                        diagnostics.push_back(
+                            "unresolved component reference " + entry.key +
+                            " on " + slot.type);
+                    }
+                    slot.behavior->apply_component(entry.key, target,
+                                                   entry.value.component);
+                    continue;
+                }
+                slot.behavior->apply_property(entry.key, entry.value);
+            }
+        }
+
+        std::string failure;
+        for (std::size_t index = first; index < behaviors.size(); ++index) {
+            if (!behaviors[index].behavior->validate(failure)) {
+                throw std::runtime_error{
+                    behaviors[index].type +
+                    " rejected its authored data: " + failure};
+            }
+        }
+        return first;
+    }
+
+    void initialize_from(std::size_t first) {
+        for (std::size_t index = first; index < behaviors.size(); ++index) {
+            behaviors[index].behavior->initialized_ = true;
+            behaviors[index].initialized = true;
+            behaviors[index].behavior->initialize();
+        }
+        refresh_activation();
+    }
+
+    void discard_from(std::size_t first) {
+        while (behaviors.size() > first) {
+            teardown(behaviors.back());
+            behaviors.pop_back();
+        }
+    }
+
+    void refresh_activation() {
+        for (BehaviorSlot& slot : behaviors) {
+            if (!slot.initialized) {
+                continue;
+            }
+            Behavior& behavior = *slot.behavior;
+            const bool wanted =
+                behavior.enabled_ && scene.has_entity(slot.entity) &&
+                scene.is_entity_active_in_hierarchy(slot.entity);
+            if (wanted == behavior.active_) {
+                continue;
+            }
+            behavior.active_ = wanted;
+            if (wanted) {
+                behavior.enable();
+            } else {
+                behavior.disable();
+            }
+        }
+    }
+
+    [[nodiscard]] EntityHandle entity_of(RigidBodyHandle rigid,
+                                         StaticBodyHandle fixed) const {
+        if (rigid.valid() && scene.has_rigid_body(rigid)) {
+            return scene.rigid_body_entity(rigid);
+        }
+        if (fixed.valid() && scene.has_static_body(fixed)) {
+            return scene.static_body_entity(fixed);
+        }
+        return {};
+    }
+
+    void collect_events() {
+        contacts.clear();
+        for (const PhysicsContactEvent& source :
+             scene.physics().contact_events()) {
+            ContactEvent event{};
+            event.phase = source.phase;
+            event.first = entity_of(source.rigid_a, source.static_a);
+            event.second = entity_of(source.rigid_b, source.static_b);
+            event.point = source.point;
+            event.normal = source.normal;
+            event.impulse = source.impulse;
+            event.closing_speed = source.closing_speed;
+            contacts.push_back(event);
+        }
+        destructions.clear();
+        for (const VoxelBodySplit& split : scene.voxel_body_splits()) {
+            destructions.push_back(VoxelDestructionEvent{
+                split.source, split.piece, split.body, split.retained_source});
+        }
+    }
+
+    void dispatch_events() {
+        const std::vector<Behavior*> contact_targets = contact_subscribers;
+        for (Behavior* behavior : contact_targets) {
+            if (!behavior->active_) {
+                continue;
+            }
+            for (const ContactEvent& event : contacts) {
+                behavior->contact(event);
+            }
+        }
+        const std::vector<Behavior*> destruction_targets =
+            destruction_subscribers;
+        for (Behavior* behavior : destruction_targets) {
+            if (!behavior->active_) {
+                continue;
+            }
+            for (const VoxelDestructionEvent& event : destructions) {
+                behavior->voxel_destruction(event);
+            }
+        }
+    }
+
+    void drop_destroyed() {
+        const std::span<const EntityHandle> queued =
+            scene.queued_destroy_entities();
+        std::vector<EntityHandle> doomed;
+        for (const EntityHandle entity : queued) {
+            for (const EntityHandle member : scene.entities()) {
+                if (member == entity) {
+                    doomed.push_back(member);
+                }
+            }
+        }
+        for (auto slot = behaviors.rbegin(); slot != behaviors.rend(); ++slot) {
+            const bool dying =
+                !scene.has_entity(slot->entity) ||
+                std::ranges::any_of(doomed, [&slot, this](EntityHandle root) {
+                    EntityHandle current = slot->entity;
+                    while (current.valid() && scene.has_entity(current)) {
+                        if (current == root) {
+                            return true;
+                        }
+                        current = scene.entity(current).parent();
+                    }
+                    return false;
+                });
+            if (dying) {
+                teardown(*slot);
+                slot->behavior.reset();
+            }
+        }
+        std::erase_if(behaviors, [](const BehaviorSlot& slot) {
+            return slot.behavior == nullptr;
+        });
+    }
+};
+
+SceneRuntime::SceneRuntime(Scene& scene, AssetLibrary& assets,
+                           const ComponentRegistry& registry)
+    : impl_{std::make_unique<Impl>(scene, assets, registry)} {}
+
+SceneRuntime::~SceneRuntime() {
+    impl_->teardown_all();
+}
+
+Scene& SceneRuntime::scene() const noexcept {
+    return impl_->scene;
+}
+
+AssetLibrary& SceneRuntime::assets() const noexcept {
+    return impl_->assets;
+}
+
+const ComponentRegistry& SceneRuntime::registry() const noexcept {
+    return impl_->registry;
+}
+
+void SceneRuntime::load(const SceneAsset& asset) {
+    unload();
+    const std::vector<DocumentDiagnostic> problems =
+        validate_document(asset.content, impl_->registry);
+    for (const DocumentDiagnostic& problem : problems) {
+        impl_->diagnostics.push_back(problem.message);
+    }
+    if (has_errors(problems)) {
+        impl_->error = "the scene did not validate";
+        return;
+    }
+    try {
+        const RealizeInput input{impl_->scene, impl_->assets, impl_->registry};
+        impl_->realization = realize_scene(input, asset);
+        for (const std::string& note : impl_->realization.diagnostics) {
+            impl_->diagnostics.push_back(note);
+        }
+        const std::size_t first = impl_->construct(impl_->realization, *this);
+        impl_->initialize_from(first);
+        impl_->loaded = true;
+        impl_->error.clear();
+    } catch (const std::exception& failure) {
+        impl_->teardown_all();
+        destroy_realization(impl_->scene, impl_->realization);
+        impl_->realization = Realization{};
+        impl_->loaded = false;
+        impl_->error = failure.what();
+    }
+}
+
+void SceneRuntime::queue_scene(SceneAsset asset) {
+    const std::vector<DocumentDiagnostic> problems =
+        validate_document(asset.content, impl_->registry);
+    if (has_errors(problems)) {
+        impl_->error = "the queued scene did not validate";
+        for (const DocumentDiagnostic& problem : problems) {
+            impl_->diagnostics.push_back(problem.message);
+        }
+        return;
+    }
+    impl_->pending_scene = std::move(asset);
+}
+
+void SceneRuntime::unload() {
+    impl_->teardown_all();
+    for (const Realization& spawned : impl_->spawned) {
+        destroy_realization(impl_->scene, spawned);
+    }
+    impl_->spawned.clear();
+    destroy_realization(impl_->scene, impl_->realization);
+    impl_->realization = Realization{};
+    impl_->loaded = false;
+    impl_->diagnostics.clear();
+    impl_->error.clear();
+    impl_->contacts.clear();
+    impl_->destructions.clear();
+    impl_->pending_spawns.clear();
+    impl_->spawn_results.clear();
+}
+
+bool SceneRuntime::loaded() const noexcept {
+    return impl_->loaded;
+}
+
+const std::string& SceneRuntime::error() const noexcept {
+    return impl_->error;
+}
+
+std::span<const std::string> SceneRuntime::diagnostics() const noexcept {
+    return impl_->diagnostics;
+}
+
+SpawnToken SceneRuntime::spawn(SpawnRequest request) {
+    const std::uint64_t token = impl_->next_token++;
+    impl_->pending_spawns.emplace_back(token, std::move(request));
+    impl_->spawn_results.emplace_back(token, SpawnResult{});
+    return SpawnToken{token};
+}
+
+SpawnResult SceneRuntime::spawn_result(SpawnToken token) const {
+    for (const std::pair<std::uint64_t, SpawnResult>& result :
+         impl_->spawn_results) {
+        if (result.first == token.id) {
+            return result.second;
+        }
+    }
+    return SpawnResult{SpawnState::Failed, {}, "unknown spawn request"};
+}
+
+void SceneRuntime::queue_destroy(EntityHandle entity) {
+    impl_->scene.queue_destroy_entity(entity);
+}
+
+void SceneRuntime::fixed_update(const FixedFrameInfo& frame) {
+    for (BehaviorSlot& slot : impl_->behaviors) {
+        if (slot.initialized && slot.behavior->active_) {
+            slot.behavior->fixed_update(frame);
+        }
+    }
+}
+
+void SceneRuntime::after_physics_step() {
+    impl_->collect_events();
+    impl_->dispatch_events();
+}
+
+void SceneRuntime::update(const FrameInfo& frame) {
+    impl_->refresh_activation();
+    for (BehaviorSlot& slot : impl_->behaviors) {
+        if (slot.initialized && slot.behavior->active_) {
+            slot.behavior->update(frame);
+        }
+    }
+}
+
+void SceneRuntime::structural_boundary() {
+    std::vector<std::pair<std::uint64_t, SpawnRequest>> requests;
+    requests.swap(impl_->pending_spawns);
+    std::optional<SceneAsset> replacement;
+    replacement.swap(impl_->pending_scene);
+
+    impl_->drop_destroyed();
+    impl_->scene.flush_destroy_queue();
+
+    if (replacement.has_value()) {
+        for (const std::pair<std::uint64_t, SpawnRequest>& request : requests) {
+            for (std::pair<std::uint64_t, SpawnResult>& result :
+                 impl_->spawn_results) {
+                if (result.first == request.first) {
+                    result.second = SpawnResult{
+                        SpawnState::Failed, {}, "the scene was replaced"};
+                }
+            }
+        }
+        load(*replacement);
+        return;
+    }
+
+    for (std::pair<std::uint64_t, SpawnRequest>& request : requests) {
+        SpawnResult outcome{};
+        if (request.second.parent.valid() &&
+            !impl_->scene.has_entity(request.second.parent)) {
+            outcome = SpawnResult{
+                SpawnState::Failed, {}, "the spawn parent no longer exists"};
+        } else {
+            try {
+                PrefabInstanceRecord instance{};
+                instance.id = generate_guid();
+                instance.name = request.second.name;
+                instance.transform = request.second.transform;
+                instance.prefab = request.second.prefab;
+                instance.overrides = request.second.overrides;
+
+                RealizeConfig config;
+                config.parent = request.second.parent;
+                config.create_root = false;
+                const RealizeInput input{impl_->scene, impl_->assets,
+                                         impl_->registry};
+                EntityDocument holder;
+                holder.instances.push_back(instance);
+                Realization realized = realize_document(input, holder, config);
+                const std::size_t first = impl_->construct(realized, *this);
+                try {
+                    impl_->initialize_from(first);
+                } catch (...) {
+                    impl_->discard_from(first);
+                    throw;
+                }
+                outcome =
+                    SpawnResult{SpawnState::Succeeded,
+                                realized_entity(realized, {}, instance.id),
+                                {}};
+                impl_->spawned.push_back(std::move(realized));
+            } catch (const std::exception& failure) {
+                outcome = SpawnResult{SpawnState::Failed, {}, failure.what()};
+            }
+        }
+        for (std::pair<std::uint64_t, SpawnResult>& result :
+             impl_->spawn_results) {
+            if (result.first == request.first) {
+                result.second = outcome;
+            }
+        }
+    }
+    impl_->refresh_activation();
+}
+
+Behavior* SceneRuntime::find_behavior(Guid component) const noexcept {
+    for (const BehaviorSlot& slot : impl_->behaviors) {
+        if (slot.component == component) {
+            return slot.behavior.get();
+        }
+    }
+    return nullptr;
+}
+
+Behavior* SceneRuntime::find_behavior(EntityHandle entity,
+                                      std::string_view type) const {
+    Behavior* found = nullptr;
+    for (const BehaviorSlot& slot : impl_->behaviors) {
+        if (slot.entity != entity || slot.type != type) {
+            continue;
+        }
+        if (found != nullptr) {
+            throw std::runtime_error{
+                "several " + std::string{type} +
+                " behaviours are on this entity; use find_behaviors"};
+        }
+        found = slot.behavior.get();
+    }
+    return found;
+}
+
+std::vector<Behavior*>
+SceneRuntime::find_behaviors(EntityHandle entity, std::string_view type) const {
+    std::vector<Behavior*> found;
+    for (const BehaviorSlot& slot : impl_->behaviors) {
+        if (slot.entity == entity && slot.type == type) {
+            found.push_back(slot.behavior.get());
+        }
+    }
+    return found;
+}
+
+void SceneRuntime::subscribe_contacts(Behavior& behavior) {
+    if (std::ranges::find(impl_->contact_subscribers, &behavior) ==
+        impl_->contact_subscribers.end()) {
+        impl_->contact_subscribers.push_back(&behavior);
+    }
+}
+
+void SceneRuntime::subscribe_voxel_destruction(Behavior& behavior) {
+    if (std::ranges::find(impl_->destruction_subscribers, &behavior) ==
+        impl_->destruction_subscribers.end()) {
+        impl_->destruction_subscribers.push_back(&behavior);
+    }
+}
+
+std::span<const ContactEvent> SceneRuntime::contacts() const noexcept {
+    return impl_->contacts;
+}
+
+std::span<const VoxelDestructionEvent>
+SceneRuntime::destructions() const noexcept {
+    return impl_->destructions;
+}
+
+} // namespace voxel

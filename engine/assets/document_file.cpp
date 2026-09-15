@@ -1,0 +1,393 @@
+#include "assets/file_io.hpp"
+#include "assets/json.hpp"
+#include "assets/property_json.hpp"
+
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+#include <utility>
+#include <voxel/asset_meta.hpp>
+#include <voxel/document_file.hpp>
+
+namespace voxel {
+namespace {
+
+constexpr const char* scene_format = "voxel.scene";
+constexpr const char* prefab_format = "voxel.prefab";
+
+[[nodiscard]] json::Value write_component(const ComponentRecord& component) {
+    json::Value properties = json::Value::array();
+    for (const PropertyEntry& entry : component.properties) {
+        json::Value property = write_property_value(entry.value);
+        json::Value ordered = json::Value::object();
+        ordered.set("key", json::Value::text(entry.key));
+        ordered.set("type", *property.find("type"));
+        ordered.set("value", *property.find("value"));
+        properties.push(std::move(ordered));
+    }
+    json::Value result = json::Value::object();
+    result.set("id", guid_text(component.id));
+    result.set("type", json::Value::text(component.type));
+    result.set("schema_version", json::Value::number(component.schema_version));
+    result.set("enabled", json::Value::boolean(component.enabled));
+    result.set("properties", std::move(properties));
+    return result;
+}
+
+[[nodiscard]] ComponentRecord read_component(const json::Value& source) {
+    ComponentRecord result{};
+    result.id = read_guid(source, "id");
+    result.type = source.string_or("type", {});
+    result.schema_version =
+        static_cast<std::uint32_t>(source.number_or("schema_version", 1));
+    result.enabled = source.bool_or("enabled", true);
+    if (const json::Value* properties = source.find("properties");
+        properties != nullptr && properties->is(json::Kind::Array)) {
+        for (const json::Value& entry : properties->items()) {
+            result.properties.push_back(PropertyEntry{
+                entry.string_or("key", {}), read_property_value(entry)});
+        }
+    }
+    return result;
+}
+
+[[nodiscard]] json::Value write_entity(const EntityRecord& entity) {
+    json::Value groups = json::Value::array();
+    for (const std::string& group : entity.groups) {
+        groups.push(json::Value::text(group));
+    }
+    json::Value components = json::Value::array();
+    for (const ComponentRecord& component : entity.components) {
+        components.push(write_component(component));
+    }
+    json::Value result = json::Value::object();
+    result.set("id", guid_text(entity.id));
+    result.set("name", json::Value::text(entity.name));
+    result.set("parent", guid_text(entity.parent));
+    result.set("order", json::Value::number(entity.order));
+    result.set("active", json::Value::boolean(entity.active));
+    result.set("transform", write_transform(entity.transform));
+    result.set("groups", std::move(groups));
+    result.set("components", std::move(components));
+    return result;
+}
+
+[[nodiscard]] EntityRecord read_entity(const json::Value& source) {
+    EntityRecord result{};
+    result.id = read_guid(source, "id");
+    result.name = source.string_or("name", {});
+    result.parent = read_guid(source, "parent");
+    result.order = static_cast<std::int32_t>(source.number_or("order", 0.0));
+    result.active = source.bool_or("active", true);
+    result.transform = read_transform(source.find("transform"));
+    if (const json::Value* groups = source.find("groups");
+        groups != nullptr && groups->is(json::Kind::Array)) {
+        for (const json::Value& group : groups->items()) {
+            result.groups.push_back(group.as_string());
+        }
+    }
+    if (const json::Value* components = source.find("components");
+        components != nullptr && components->is(json::Kind::Array)) {
+        for (const json::Value& component : components->items()) {
+            result.components.push_back(read_component(component));
+        }
+    }
+    return result;
+}
+
+[[nodiscard]] json::Value write_override(const PropertyOverride& value) {
+    json::Value property = write_property_value(value.value);
+    json::Value result = json::Value::object();
+    result.set("entity", guid_text(value.entity));
+    result.set("component", guid_text(value.component));
+    result.set("property", json::Value::text(value.property));
+    result.set("type", *property.find("type"));
+    result.set("value", *property.find("value"));
+    return result;
+}
+
+[[nodiscard]] PropertyOverride read_override(const json::Value& source) {
+    PropertyOverride result{};
+    result.entity = read_guid(source, "entity");
+    result.component = read_guid(source, "component");
+    result.property = source.string_or("property", {});
+    result.value = read_property_value(source);
+    return result;
+}
+
+[[nodiscard]] json::Value write_instance(const PrefabInstanceRecord& instance) {
+    json::Value overrides = json::Value::array();
+    for (const PropertyOverride& value : instance.overrides) {
+        overrides.push(write_override(value));
+    }
+    json::Value result = json::Value::object();
+    result.set("id", guid_text(instance.id));
+    result.set("name", json::Value::text(instance.name));
+    result.set("parent", guid_text(instance.parent));
+    result.set("order", json::Value::number(instance.order));
+    result.set("active", json::Value::boolean(instance.active));
+    result.set("transform", write_transform(instance.transform));
+    result.set("prefab", write_asset_reference(instance.prefab));
+    result.set("overrides", std::move(overrides));
+    return result;
+}
+
+[[nodiscard]] PrefabInstanceRecord read_instance(const json::Value& source) {
+    PrefabInstanceRecord result{};
+    result.id = read_guid(source, "id");
+    result.name = source.string_or("name", {});
+    result.parent = read_guid(source, "parent");
+    result.order = static_cast<std::int32_t>(source.number_or("order", 0.0));
+    result.active = source.bool_or("active", true);
+    result.transform = read_transform(source.find("transform"));
+    result.prefab = read_asset_reference(source.find("prefab"));
+    if (const json::Value* overrides = source.find("overrides");
+        overrides != nullptr && overrides->is(json::Kind::Array)) {
+        for (const json::Value& value : overrides->items()) {
+            result.overrides.push_back(read_override(value));
+        }
+    }
+    return result;
+}
+
+[[nodiscard]] json::Value write_document(const EntityDocument& document) {
+    json::Value entities = json::Value::array();
+    for (const EntityRecord& entity : document.entities) {
+        entities.push(write_entity(entity));
+    }
+    json::Value instances = json::Value::array();
+    for (const PrefabInstanceRecord& instance : document.instances) {
+        instances.push(write_instance(instance));
+    }
+    json::Value result = json::Value::object();
+    result.set("entities", std::move(entities));
+    result.set("instances", std::move(instances));
+    return result;
+}
+
+[[nodiscard]] EntityDocument read_document(const json::Value& source) {
+    EntityDocument result;
+    if (const json::Value* entities = source.find("entities");
+        entities != nullptr && entities->is(json::Kind::Array)) {
+        for (const json::Value& entity : entities->items()) {
+            result.entities.push_back(read_entity(entity));
+        }
+    }
+    if (const json::Value* instances = source.find("instances");
+        instances != nullptr && instances->is(json::Kind::Array)) {
+        for (const json::Value& instance : instances->items()) {
+            result.instances.push_back(read_instance(instance));
+        }
+    }
+    return result;
+}
+
+[[nodiscard]] const char* background_key(BackgroundMode mode) noexcept {
+    return mode == BackgroundMode::Sky ? "sky" : "color";
+}
+
+[[nodiscard]] const char* ambient_key(AmbientSource source) noexcept {
+    return source == AmbientSource::Sky ? "sky" : "color";
+}
+
+[[nodiscard]] const char* tonemapper_key(Tonemapper value) noexcept {
+    return value == Tonemapper::Aces ? "aces" : "linear";
+}
+
+[[nodiscard]] json::Value
+write_environment(const EnvironmentSettings& settings) {
+    json::Value result = json::Value::object();
+    result.set("background_mode",
+               json::Value::text(background_key(settings.background_mode)));
+    result.set("background", write_color(settings.background));
+    result.set("sky_top", write_color(settings.sky_top));
+    result.set("sky_horizon", write_color(settings.sky_horizon));
+    result.set("sky_ground", write_color(settings.sky_ground));
+    result.set("sky_energy", json::Value::number(settings.sky_energy));
+    result.set("ambient_source",
+               json::Value::text(ambient_key(settings.ambient_source)));
+    result.set("ambient", write_color(settings.ambient));
+    result.set("ambient_energy", json::Value::number(settings.ambient_energy));
+    result.set("ambient_occlusion",
+               json::Value::boolean(settings.ambient_occlusion));
+    result.set("ambient_occlusion_distance",
+               json::Value::number(settings.ambient_occlusion_distance));
+    result.set("ambient_occlusion_intensity",
+               json::Value::number(settings.ambient_occlusion_intensity));
+    result.set("exposure", json::Value::number(settings.exposure));
+    result.set("tonemapper",
+               json::Value::text(tonemapper_key(settings.tonemapper)));
+    return result;
+}
+
+[[nodiscard]] EnvironmentSettings read_environment(const json::Value* source) {
+    EnvironmentSettings settings{};
+    if (source == nullptr) {
+        return settings;
+    }
+    settings.background_mode =
+        source->string_or("background_mode", "color") == "sky"
+            ? BackgroundMode::Sky
+            : BackgroundMode::Color;
+    settings.background = read_color(source->find("background"));
+    settings.sky_top = read_color(source->find("sky_top"));
+    settings.sky_horizon = read_color(source->find("sky_horizon"));
+    settings.sky_ground = read_color(source->find("sky_ground"));
+    settings.sky_energy =
+        static_cast<float>(source->number_or("sky_energy", 1.0));
+    settings.ambient_source =
+        source->string_or("ambient_source", "sky") == "color"
+            ? AmbientSource::Color
+            : AmbientSource::Sky;
+    settings.ambient = read_color(source->find("ambient"));
+    settings.ambient_energy =
+        static_cast<float>(source->number_or("ambient_energy", 1.0));
+    settings.ambient_occlusion = source->bool_or("ambient_occlusion", true);
+    settings.ambient_occlusion_distance = static_cast<float>(
+        source->number_or("ambient_occlusion_distance", 2.4));
+    settings.ambient_occlusion_intensity = static_cast<float>(
+        source->number_or("ambient_occlusion_intensity", 1.0));
+    settings.exposure = static_cast<float>(source->number_or("exposure", 1.0));
+    settings.tonemapper = source->string_or("tonemapper", "aces") == "linear"
+                              ? Tonemapper::Linear
+                              : Tonemapper::Aces;
+    return settings;
+}
+
+[[nodiscard]] json::Value
+write_destruction(const DestructionSettings& settings) {
+    json::Value result = json::Value::object();
+    result.set("enabled", json::Value::boolean(settings.enabled));
+    result.set("minimum_impact_speed",
+               json::Value::number(settings.minimum_impact_speed));
+    result.set("stress_falloff_radius",
+               json::Value::number(settings.stress_falloff_radius));
+    result.set("maximum_damage_radius",
+               json::Value::number(settings.maximum_damage_radius));
+    return result;
+}
+
+[[nodiscard]] DestructionSettings read_destruction(const json::Value* source) {
+    DestructionSettings settings{};
+    if (source == nullptr) {
+        return settings;
+    }
+    settings.enabled = source->bool_or("enabled", true);
+    settings.minimum_impact_speed =
+        static_cast<float>(source->number_or("minimum_impact_speed", 2.0));
+    settings.stress_falloff_radius =
+        static_cast<float>(source->number_or("stress_falloff_radius", 0.15));
+    settings.maximum_damage_radius =
+        static_cast<float>(source->number_or("maximum_damage_radius", 0.4));
+    return settings;
+}
+
+void expect_format(const json::Value& document, const char* format,
+                   std::uint32_t version) {
+    const std::string found = document.string_or("format", {});
+    if (found != format) {
+        throw std::runtime_error{"not a " + std::string{format} +
+                                 " document (found \"" + found + "\")"};
+    }
+    const auto found_version =
+        static_cast<std::uint32_t>(document.number_or("format_version", 0));
+    if (found_version != version) {
+        throw std::runtime_error{std::string{format} + " format version " +
+                                 std::to_string(found_version) +
+                                 " is not supported; version " +
+                                 std::to_string(version) + " is required"};
+    }
+}
+
+[[nodiscard]] Guid persist(const std::filesystem::path& path,
+                           const std::string& text, Guid id,
+                           const std::filesystem::path& backup_directory) {
+    replace_text_file(path, text, backup_directory);
+    if (id.valid()) {
+        save_asset_meta(path, AssetMeta{id});
+        return id;
+    }
+    return ensure_asset_meta(path).id;
+}
+
+[[nodiscard]] Guid identity_of(const std::filesystem::path& path) {
+    const std::optional<AssetMeta> meta = load_asset_meta(path);
+    return meta.has_value() ? meta->id : Guid{};
+}
+
+} // namespace
+
+std::string write_scene_text(const SceneAsset& asset) {
+    json::Value settings = json::Value::object();
+    settings.set("environment", write_environment(asset.settings.environment));
+    settings.set("destruction", write_destruction(asset.settings.destruction));
+    settings.set("starting_camera", guid_text(asset.settings.starting_camera));
+
+    json::Value document = json::Value::object();
+    document.set("format", json::Value::text(scene_format));
+    document.set("format_version", json::Value::number(scene_format_version));
+    document.set("settings", std::move(settings));
+    const json::Value content = write_document(asset.content);
+    document.set("entities", *content.find("entities"));
+    document.set("instances", *content.find("instances"));
+    return json::write(document);
+}
+
+SceneAsset read_scene_text(std::string_view source) {
+    const json::Value document = json::parse(source);
+    expect_format(document, scene_format, scene_format_version);
+    SceneAsset asset;
+    const json::Value* settings = document.find("settings");
+    if (settings != nullptr) {
+        asset.settings.environment =
+            read_environment(settings->find("environment"));
+        asset.settings.destruction =
+            read_destruction(settings->find("destruction"));
+        asset.settings.starting_camera =
+            read_guid(*settings, "starting_camera");
+    }
+    asset.content = read_document(document);
+    return asset;
+}
+
+std::string write_prefab_text(const PrefabAsset& asset) {
+    json::Value document = json::Value::object();
+    document.set("format", json::Value::text(prefab_format));
+    document.set("format_version", json::Value::number(prefab_format_version));
+    const json::Value content = write_document(asset.content);
+    document.set("entities", *content.find("entities"));
+    document.set("instances", *content.find("instances"));
+    return json::write(document);
+}
+
+PrefabAsset read_prefab_text(std::string_view source) {
+    const json::Value document = json::parse(source);
+    expect_format(document, prefab_format, prefab_format_version);
+    PrefabAsset asset;
+    asset.content = read_document(document);
+    return asset;
+}
+
+SceneAsset load_scene(const std::filesystem::path& path) {
+    SceneAsset asset = read_scene_text(read_text_file(path));
+    asset.id = identity_of(path);
+    return asset;
+}
+
+PrefabAsset load_prefab(const std::filesystem::path& path) {
+    PrefabAsset asset = read_prefab_text(read_text_file(path));
+    asset.id = identity_of(path);
+    return asset;
+}
+
+Guid save_scene(const SceneAsset& asset, const std::filesystem::path& path,
+                const std::filesystem::path& backup_directory) {
+    return persist(path, write_scene_text(asset), asset.id, backup_directory);
+}
+
+Guid save_prefab(const PrefabAsset& asset, const std::filesystem::path& path,
+                 const std::filesystem::path& backup_directory) {
+    return persist(path, write_prefab_text(asset), asset.id, backup_directory);
+}
+
+} // namespace voxel

@@ -85,7 +85,7 @@ if(VOXEL_ENABLE_IMGUI)
     FetchContent_Declare(
         ImGui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG v1.92.9b
+        GIT_TAG v1.92.9b-docking
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(ImGui)
@@ -129,8 +129,19 @@ endif()
 
 add_library(voxel_engine STATIC
     assets/asset_library.cpp
-    assets/prefab.cpp
-    assets/prefab_file.cpp
+    assets/asset_meta.cpp
+    assets/component_type.cpp
+    assets/document_file.cpp
+    assets/entity_document.cpp
+    assets/file_io.cpp
+    assets/game_schema.cpp
+    assets/guid.cpp
+    assets/json.cpp
+    assets/change_coalescer.cpp
+    assets/project.cpp
+    assets/project_tree.cpp
+    assets/property.cpp
+    assets/property_json.cpp
     assets/vox_reader.cpp
     core/app.cpp
     core/engine.cpp
@@ -146,6 +157,7 @@ add_library(voxel_engine STATIC
     physics/contact_recycle.cpp
     physics/contact_solver.cpp
     physics/island.cpp
+    platform/sdl/desktop_sdl.cpp
     platform/sdl/input_sdl.cpp
     physics/mass_properties.cpp
     physics/physics_debug.cpp
@@ -154,6 +166,7 @@ add_library(voxel_engine STATIC
     physics/shape_cast.cpp
     physics/rigid_body.cpp
     physics/static_body.cpp
+    platform/sdl/process_sdl.cpp
     platform/sdl/window_sdl.cpp
     renderer/debug_renderer_vulkan.cpp
     renderer/depth_correction.cpp
@@ -167,15 +180,24 @@ add_library(voxel_engine STATIC
     renderer/world_volume_vulkan.cpp
       scene/camera.cpp
       scene/entity.cpp
+    scene/behavior.cpp
+    scene/component_adapters.cpp
     scene/light.cpp
-    scene/prefab_instance.cpp
     scene/render_frame.cpp
+    scene/scene_asset.cpp
+    scene/scene_realization.cpp
+    scene/scene_runtime.cpp
     scene/world_volume.cpp
     scene/scene_debug.cpp
     scene/scene.cpp
     ui/imgui/ui_imgui.cpp
     voxel/voxel_grid.cpp
 )
+if(WIN32)
+    target_sources(voxel_engine PRIVATE platform/win32/dir_watch_win32.cpp)
+else()
+    target_sources(voxel_engine PRIVATE platform/null/dir_watch_null.cpp)
+endif()
 add_library(voxel::engine ALIAS voxel_engine)
 if(VOXEL_ENABLE_IPO AND VOXEL_IPO_SUPPORTED)
     set_target_properties(voxel_engine PROPERTIES
@@ -233,7 +255,8 @@ target_link_libraries(voxel_engine
 )
 
 target_compile_definitions(voxel_engine PRIVATE
-    VOXEL_BUILD_TYPE_NAME="$<CONFIG>")
+    VOXEL_BUILD_TYPE_NAME="$<CONFIG>"
+    VOXEL_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(VOXEL_ENABLE_IMGUI)
     target_link_libraries(voxel_engine PUBLIC voxel_imgui)
@@ -311,8 +334,15 @@ if(VOXEL_BUILD_TESTS)
         tests/test_voxel_constants.cpp
         tests/test_voxel_grid.cpp
         tests/test_vox_model.cpp
-        tests/test_prefab.cpp
-        tests/test_prefab_instance.cpp
+        tests/test_project.cpp
+        tests/test_project_tree.cpp
+        tests/test_entity_document.cpp
+        tests/test_document_file.cpp
+        tests/test_asset_meta.cpp
+        tests/test_scene_realization.cpp
+        tests/test_scene_runtime.cpp
+        tests/test_scene_events.cpp
+        tests/test_game_schema.cpp
         tests/test_voxel_destruction.cpp
         tests/test_physics_math.cpp
         tests/test_mass_properties.cpp

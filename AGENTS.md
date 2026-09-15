@@ -1,7 +1,7 @@
 # Voxel Engine
 
-A C++23 voxel game engine and a separate game built on top of it. Keep the
-engine reusable: engine code must never depend on the game or contain
+A C++23 voxel game engine and the editor built on it. Keep the engine
+reusable: engine code must never depend on the editor, or contain
 game-specific rules, content, controls or scenes.
 
 Read this file before changing the repository. It holds the rules. The
@@ -11,16 +11,18 @@ detail belongs there, not here.
 ## Commands
 
 ```sh
-make run   # Configure, build, and start the game
-make build # Configure and build the game without running it
+make run   # Configure, build, and start the editor
+make debug # Configure, build, and start a debug editor
+make build # Configure and build the editor without running it
 make build TARGET=engine # Configure and build only the standalone engine
 make profile # Configure and run a Tracy-instrumented RelWithDebInfo build
 make fmt   # Format all first-party C++ files
 make lint  # Check formatting and run clang-tidy
-ctest --test-dir build/debug --output-on-failure  # Headless tests
+ctest --test-dir build/editor --output-on-failure  # Headless tests
 ```
 
-`make build` accepts exactly `TARGET=game` (the default) and `TARGET=engine`.
+`make build` accepts exactly `TARGET=editor` (the default) and
+`TARGET=engine`.
 Build options and requirements are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Repository structure
@@ -28,29 +30,48 @@ Build options and requirements are in [docs/getting-started.md](docs/getting-sta
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  assets/                 Vox model reading, prefab data and files, the asset library
+  assets/                 Vox model reading, the authored record model, JSON scene and prefab files, asset metadata, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
-  scene/                  Camera, lights, Scene, entity transforms, and the per-frame RenderFrame snapshot
+  scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                GLSL sources and includes compiled to SPIR-V by glslc
   platform/sdl/           Window creation and native event handling through SDL3
+  platform/win32/         Native directory watching
+  platform/null/          Directory watching where a platform has no backend
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
-game/
-  src/                    The game executable and, later, game-specific code
-  CMakeLists.txt          The executable that links voxel::engine
+editor/
+  src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
+  src/document/           Document, command, history, selection, document editing
+  src/preview/            Document to Scene, editor camera
+  src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
+  src/panels/             Hierarchy, inspector, project, console, property rows, search
+  src/subsystems/         One folder per engine subsystem being authored
+  src/run/                Launching the game as a separate process
+  tests/                  Headless editor tests (voxel_editor_tests, CTest)
+  CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
 ```
+
+The editor is described in [docs/editor.md](docs/editor.md). List editor
+sources explicitly in `editor/CMakeLists.txt`; they are not globbed.
+
+No game lives in this repository. A game is a **project**: a directory of vox
+models, prefabs and scenes, plus its own CMake project that links the engine,
+kept outside the repository and opened by the editor. The editor has no play
+mode of its own: it launches the project's `game_executable` as a separate
+process, so no game code is ever loaded into the editor. A project without a
+`game_executable` cannot be played, and Play says so.
 
 ## Rules
 
 - The dependency direction is always
-  `game -> public engine API -> engine implementation -> platform/rendering drivers`,
-  and never the reverse. A higher layer may use a lower one; a lower layer must
+  `editor -> public engine API -> engine implementation -> platform/rendering drivers`,
+  and never the reverse. The engine must not know about the editor. A higher layer may use a lower one; a lower layer must
   not know about a higher one. Adding a dependency upward, or between unrelated
   subsystems, is an architectural change. The layers are described in
   [docs/architecture.md](docs/architecture.md).
@@ -70,8 +91,9 @@ game/
   including the user interface, and nothing may touch the scene between it and
   the draw. Creating or destroying a grid or body invalidates a frame built
   earlier. Entity removal during play therefore goes through
-  `Scene::queue_destroy_entity` and is flushed at the single boundary after the
-  user interface and before `build_render_frame`; immediate
+  `Scene::queue_destroy_entity`, and `SceneRuntime::structural_boundary` is the
+  single boundary after the user interface and before `build_render_frame`
+  where destruction, spawning and scene replacement all happen; immediate
   `Scene::destroy_entity` is only for setup and teardown. The order is in
   [docs/architecture.md](docs/architecture.md).
 - `Scene::resolve_transforms` and `Scene::apply_transform_interpolation` are
@@ -84,9 +106,36 @@ game/
   and descriptor rebuilds during recording are safe. Any move to multiple
   frames in flight must revisit every host write.
 - Keep the engine independently configurable and buildable without the root
-  project or `game/`. Its project declaration, C++23 requirement, options,
-  dependencies, warnings, sanitizers and static analysis stay in
-  `engine/CMakeLists.txt`.
+  project or `editor/`. Its project declaration, C++23 requirement,
+  options, dependencies, warnings, sanitizers and static analysis stay in
+  `engine/CMakeLists.txt`. The editor is standalone the same way: configuring
+  `editor/` alone pulls the engine in as a subdirectory.
+- There is exactly one Dear ImGui context and one window, and the engine
+  creates both. An application never creates a context or vendors its own copy
+  of Dear ImGui; it configures the engine's through `App::configure_ui` and
+  opts the engine's own heads-up display and debug panel out through
+  `App::has_engine_hud` and `App::has_engine_debug_panel`.
+- Editor layers depend downwards only: panels -> viewport -> preview ->
+  commands -> document. Panels read state and issue commands; they never mutate
+  the document directly. `document/` and `preview/` stay headless and tested.
+- Adding support for a new engine subsystem in the editor means adding one
+  folder under `editor/src/subsystems/` and registering it in
+  `register_builtin_subsystems`. It never means editing `viewport/` or
+  `document/`; when it does, the contribution interfaces are wrong.
+- Authored data is entities with component records, identified by persistent
+  `Guid`s, in versioned JSON `.scene` and `.prefab` documents with committed
+  `.meta` sidecars. Component types are registered with their schema, defaults,
+  multiplicity and dependency rules, and realized through registered adapters;
+  shared document, viewport and realization code carries no per-component-type
+  switches. The contracts are in [docs/authoring.md](docs/authoring.md).
+- Versions detect mismatch; they never imply compatibility. Do not add
+  old-version readers, field aliases, coercions or migration chains: reject an
+  incompatible file with a diagnostic naming the version found and required.
+  Data whose schema is unavailable is preserved across a save, never deleted.
+- Nothing the editor owns for its own sake is written into a project's source
+  tree. Editor settings and the dock layout live in the per-user configuration
+  directory; per-project editor state lives in `<project>/.voxel-editor/`,
+  which is not committed.
 - Do not add speculative subsystems before their contracts and
   responsibilities are defined. Keep commits and changes scoped.
 
@@ -118,55 +167,61 @@ change. Adding a public type means adding a page and linking it from
 | Document | Contents |
 | --- | --- |
 | [docs/getting-started.md](docs/getting-started.md) | Requirements, build options, a minimal game |
+| [docs/editor.md](docs/editor.md) | What the editor is, its layers, projects, and adding a subsystem |
 | [docs/architecture.md](docs/architecture.md) | Layers, dependency direction, lifetime and error rules |
 | [docs/rendering.md](docs/rendering.md) | Render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
+| [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
 | [docs/api/](docs/api/) | Reference for every public type |
 
 ## Verification
 
-Build and run with `make run`. The demo scene shows a grey voxel floor under a
-gradient sky with one static block per material band standing on it, left to
-right in band order, ending in an orange block with a nonzero `emissive` that
-reads visibly brighter than the rest. Glass and ice show a tight specular
-highlight where the sun's mirror direction lines up; the three metal bands read
-as sky-tinted metal rather than black. The floor is 12.8 m square. Voxel crates
-spawned from the debug panel's Game tab drop inside green collider
-wireframes, tumble, settle without jitter and fall asleep, the wireframes
-turning grey as they do; the Stats tab's Physics section shows the awake count
-reach zero. The debug panel is anchored to the right edge with its Stats,
-Physics and Game tabs: every draw view, pause and single step, the solver
-sliders and the per-body table naming each rigid and static body's owning
-entity beside its island and sleep state sit on the Physics tab, and the spawn
-buttons on the Game tab. The Stats tab's Scene section reports the
-entity count, which rises as crates are spawned and as they split, plus the
-queued-entity and recent-change counts and the dirty, resolved and interpolated
-transform counts. Those transform counts read zero while the camera is still
-and nothing has moved, and the resolved count matches the moved subtree's size
-when something has. Pressing F drops a row of five unbreakable cubes, G
-stacks six of them, Space throws a plastic one, and I toggles render-pose
-interpolation, which the
-Physics tab also has a checkbox for: with it off the cubes visibly step once
-per fixed step, with it on the same motion is smooth while the collider
-wireframes, the per-body table and pointer ray casts are unchanged. Pointing at a crate and pressing X
-queues its entity for destruction: the crate stays visible and simulated for
-the rest of that frame, the queued count reads one and the change count rises,
-and the crate is gone on the next frame with no flicker, no validation error
-and no crash. Spawned
-crates are real voxel bodies, so they render as well as simulate, up to the
-renderer's 64-grid limit. The block casts
-a soft sun shadow, a warm point light pools on the floor beside it, and noise
-settles within about half a second while the camera is still. Resize the window
-repeatedly, minimize and restore it, Alt-Tab away and back, then close it. The
-process must exit cleanly with no AddressSanitizer report and no Vulkan
-validation errors.
+Build and run with `make run`, then open a project directory: any folder with a
+`project.voxel` file beside its `.vox` models, `.prefab` hierarchies and
+`.scene` levels. The editor opens with the hierarchy and the project on the
+left, the inspector on the right, the console along the bottom and the viewport
+between them, drawn over the live scene.
 
-Run `ctest --test-dir build/debug --output-on-failure` after `make build`, and
+The project panel browses the project's folders and every file in them, not
+only assets. Double-click a model to add an entity with a voxel model
+component, double-click a scene or prefab to open it as a document, and use
+Create to add a folder, a scene, a prefab or a C++ behaviour. Drag nodes in the
+hierarchy to reparent them, and drag the coloured gizmo axes to move and rotate
+the selection, watching the change land in the viewport as it is dragged. Add
+Component adds a light, a camera, voxel physics or a game behaviour; adding one
+pulls in its prerequisites as a single undo entry. Ctrl+Z undoes one whole drag,
+not a frame of it, and the tab title's asterisk clears on save. Editing a `.vox`
+file in another program reloads it in the editor without switching windows.
+
+Nothing simulates while authoring: give an entity a dynamic voxel body and it
+stays exactly where it is placed, because `App::simulates_physics` is false for
+the editor and the fixed-step block is skipped entirely. Game behaviours are
+inert authored data in the editor; no game code runs in its process.
+
+Play is Save and Play: it saves the selected scene and any dirty prefab
+documents, then launches the program named by the project's `game_executable`
+as a separate process, passing `--project <asset root>` and `--scene <path>`,
+with its output drained into the console panel. Cancelling a save, or any save
+failure, cancels Play. Build and Play builds the project, re-exports its game
+schema through `--voxel-export-schema` and then launches; plain Play refuses
+when the exported schema does not match the built executable. On Windows that process's window is parked over the Game panel,
+so it appears inside the editor while remaining its own process: it keeps its
+own swapchain, a crash there leaves the editor and its unsaved work intact, and
+switching back to the Scene panel hides it without stopping it. Switching
+between the Scene and Game panels must not flicker, and the editor stays usable
+throughout. Stop ends the process and the console reports its exit code.
+
+Resize the window repeatedly, minimize and restore it, Alt-Tab away and back,
+then close it. The process must exit cleanly with no AddressSanitizer report and
+no Vulkan validation errors.
+
+Run `ctest --test-dir build/editor --output-on-failure` after `make build`, and
 `make lint` before finishing. Introduce focused tests alongside new testable
 systems, keep them runnable without a window or graphics device, and still do a
 validation-enabled run for rendering changes.
 
-The debug panel is on by default and F3 toggles it. `make profile`
-builds with Tracy instrumentation; the Stats tab reports whether a Tracy client
-is connected.
+The engine's heads-up display and debug panel are opt-out through
+`App::has_engine_hud` and `App::has_engine_debug_panel`; the editor turns both
+off and owns the whole surface. `make profile` builds with Tracy
+instrumentation.

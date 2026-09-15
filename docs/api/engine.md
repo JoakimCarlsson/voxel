@@ -13,21 +13,62 @@
 ```cpp
 [[nodiscard]] int run(App& app);
 [[nodiscard]] int run(App& app, const WindowConfig& window);
+[[nodiscard]] int run(App& app, const RunOptions& options);
 ```
 
-Opens the window, creates the Vulkan device and renderer, constructs a
-`Scene`, asks the app to configure its input map, calls `app.start(scene)`
-once, then drives the frame loop until the
-window closes. Each frame first runs the physics fixed steps that frame time
-owes, at most `PhysicsSettings::max_steps_per_frame` of them, then calls
-`app.update`, then renders. The first overload opens the default window; the second takes
-the game's [`WindowConfig`](window.md), which is read once during window
-creation. Returns the process exit code: 0 on a clean exit, 1 after a
-fatal error, which is logged through SDL before returning.
+Opens the window, creates the Vulkan device and renderer, constructs a `Scene`,
+an [`AssetLibrary`](asset-library.md) rooted at the project directory and a
+[`SceneRuntime`](scene/scene-runtime.md), loads the startup scene when one is
+given, asks the app to configure its input map, calls `app.start(context)`
+once, then drives the frame loop until the window closes.
 
-The engine owns the `Scene`. It is destroyed with the renderer after the loop
-ends, so a game must not keep references to scene objects past the end of
-`run`.
+Each fixed step runs the application's `fixed_update`, then the behaviour fixed
+updates, then `Scene::step_physics`, then that step's physics and destruction
+events, at most `PhysicsSettings::max_steps_per_frame` times. Each frame then
+runs `app.update`, the behaviour frame updates, the user interface, the
+structural boundary where destruction and spawning are flushed, transform
+resolution, interpolation and the draw.
+
+Returns the process exit code: 0 on a clean exit, 1 after a fatal error, which
+is logged through SDL before returning. A scene that fails to load is fatal and
+its message names the cause.
+
+The engine owns the `Scene`, the library and the runtime. They are destroyed
+with the renderer after the loop ends, so a game must not keep references to
+scene objects past the end of `run`.
+
+## `RunOptions`
+
+| Field | Meaning |
+| --- | --- |
+| `WindowConfig window` | Read once during window creation. |
+| `std::filesystem::path project_root` | The asset root. Defaults to the current directory. |
+| `std::filesystem::path startup_scene` | Relative to the asset root. Empty starts with an empty scene. |
+
+`parse_run_options(argc, argv)` fills it from `--project`, `--scene` and
+`--wid`, which is exactly what the editor passes when it launches a game.
+
+## `voxel::run_tooling`
+
+```cpp
+[[nodiscard]] ToolingRequest run_tooling(int argc, char** argv);
+```
+
+The headless tooling mode, entered before any window or device exists. It
+handles `--voxel-export-schema <path>`, which writes the
+[game schema](authoring/game-schema.md) for the registered types, and
+`--voxel-identity`, which prints the protocol version, build identity and
+fingerprint. `ToolingRequest::handled` says whether the process should exit
+with `exit_code` instead of running. Schema export registers types but never
+constructs behaviours or starts gameplay.
+
+## `AppContext`
+
+| Member | Meaning |
+| --- | --- |
+| `Scene& scene` | |
+| `SceneRuntime& runtime` | Spawning, scene transitions and behaviour lookup. |
+| `AssetLibrary& assets` | Rooted at `RunOptions::project_root`. |
 
 ## `App`
 
@@ -37,9 +78,14 @@ The interface a game implements. `run` calls into it; it never calls back into
 | Member | Meaning |
 | --- | --- |
 | `virtual void configure_input(InputMap& input_map)` | Called once before `start`. Add named bindings here. The default implementation does nothing. |
-| `virtual void start(Scene& scene) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
-| `virtual void fixed_update(Scene& scene, const FixedFrameInfo& frame)` | Called once per fixed physics step, before `update`. The default implementation does nothing. |
-| `virtual void update(Scene& scene, const FrameInfo& frame) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. Input is available through `Input::get()`. |
+| `virtual void configure_ui()` | Called once after the Dear ImGui context and its backends exist and before the first frame. The app owns how the interface looks and behaves from here: configuration flags, the settings file path, fonts, style and palette. Guard the body with `VOXEL_IMGUI`; the default implementation does nothing, which leaves the engine's keyboard-navigation-only dark defaults with no settings file. |
+| `virtual void start(const AppContext& context) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
+| `virtual void fixed_update(const AppContext& context, const FixedFrameInfo& frame)` | Called once per fixed physics step, before `update`. The default implementation does nothing. |
+| `virtual void update(const AppContext& context, const FrameInfo& frame) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. Input is available through `Input::get()`. |
+| `virtual void file_dropped(const FileDrop& drop)` | Called once per file dropped onto the window from the desktop, while events are being drained. See [`FileDrop`](desktop.md). The default implementation does nothing. |
+| `virtual bool simulates_physics() const` | Whether the engine runs fixed physics steps at all. Returns true by default. An editor returns false, which skips the whole fixed-step block: no `fixed_update`, no `Scene::step_physics`, and the accumulator stays at zero so nothing discharges in a burst when it is turned back on. |
+| `virtual bool has_engine_hud() const` | Whether the engine draws its own heads-up display. Returns true by default. A tool that owns the whole surface returns false. |
+| `virtual bool has_engine_debug_panel() const` | Whether the engine draws its own debug panel, the one F3 toggles. Returns true by default, and returning false also removes the app's own `debug_ui` tab with it. |
 | `virtual bool has_debug_ui() const` | Whether the app draws a tab in the engine debug panel. Returns false by default, which keeps the tab out of the panel. |
 | `virtual void debug_ui(Scene& scene)` | Called inside a tab the engine opens in its debug panel, so the app draws Dear ImGui widgets without owning a window. Only called when `has_debug_ui` returns true. Guard the body with `VOXEL_IMGUI`; the default implementation does nothing. |
 | `virtual ~App()` | Defaulted. |
@@ -47,6 +93,12 @@ The interface a game implements. `run` calls into it; it never calls back into
 `App` is not copyable. Neither method is called while the window is minimized
 or its surface is zero-sized, so `update` never runs for a frame that is not
 drawn.
+
+There is exactly one Dear ImGui context and one window, and the engine creates
+both, because initializing the Vulkan backend needs the instance, device,
+queue and attachment formats and the SDL3 backend needs the window. An app
+must not create a context of its own; it configures the engine's through
+`configure_ui`.
 
 A scene with no current camera renders the background only. Lights, grids and
 environment settings applied in `update` take effect the same frame.
@@ -67,16 +119,17 @@ environment settings applied in `update` take effect the same frame.
 ```cpp
 class DemoApp final : public voxel::App {
   public:
-    void start(voxel::Scene& scene) override {
-        camera_ = scene.create_camera();
-        scene.camera(camera_).set_perspective(
+    void start(const voxel::AppContext& context) override {
+        camera_ = context.scene.create_camera();
+        context.scene.camera(camera_).set_perspective(
             60.0F, voxel::ClipRange{0.05F, 100.0F});
-        scene.set_current_camera(camera_);
+        context.scene.set_current_camera(camera_);
     }
 
-    void update(voxel::Scene& scene, const voxel::FrameInfo& frame) override {
+    void update(const voxel::AppContext& context,
+                const voxel::FrameInfo& frame) override {
         const float t = static_cast<float>(frame.elapsed_seconds);
-        scene.camera(camera_).look_at_from(
+        context.scene.camera(camera_).look_at_from(
             voxel::Vec3{std::cos(t) * 3.0F, 2.0F, std::sin(t) * 3.0F},
             voxel::Vec3{0.8F, 0.3F, 0.8F});
     }
@@ -85,13 +138,21 @@ class DemoApp final : public voxel::App {
     voxel::CameraHandle camera_{};
 };
 
-int main() {
+int main(int argc, char** argv) {
+    register_types(voxel::component_registry());
+    const voxel::ToolingRequest tooling = voxel::run_tooling(argc, argv);
+    if (tooling.handled) {
+        return tooling.exit_code;
+    }
     DemoApp app;
-    const voxel::WindowConfig window{.width = 1920, .height = 1080};
-    return voxel::run(app, window);
+    voxel::RunOptions options = voxel::parse_run_options(argc, argv);
+    options.window.width = 1920;
+    options.window.height = 1080;
+    return voxel::run(app, options);
 }
 ```
 
 See also: [Window](window.md), [Scene](scene/scene.md),
-[Camera](scene/camera.md), [Input](input.md),
-[Getting started](../getting-started.md).
+[Scene runtime](scene/scene-runtime.md), [Behavior](scene/behavior.md),
+[Camera](scene/camera.md), [Input](input.md), [Desktop](desktop.md),
+[Process](process.md), [Getting started](../getting-started.md).

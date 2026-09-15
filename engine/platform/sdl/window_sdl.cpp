@@ -4,15 +4,46 @@
 #include <stdexcept>
 #include <string>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace voxel {
 namespace {
+
+void adopt_embed_owner(SDL_Window* window, std::uintptr_t owner) {
+#if defined(_WIN32)
+    if (owner == 0) {
+        return;
+    }
+    auto* handle = static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                               SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (handle == nullptr) {
+        return;
+    }
+    static_cast<void>(ShowWindow(handle, SW_HIDE));
+    LONG_PTR extended = GetWindowLongPtrW(handle, GWL_EXSTYLE);
+    extended &= ~static_cast<LONG_PTR>(WS_EX_APPWINDOW);
+    extended |= static_cast<LONG_PTR>(WS_EX_TOOLWINDOW);
+    static_cast<void>(SetWindowLongPtrW(handle, GWL_EXSTYLE, extended));
+    static_cast<void>(SetWindowLongPtrW(handle, GWLP_HWNDPARENT,
+                                        static_cast<LONG_PTR>(owner)));
+    static_cast<void>(ShowWindow(handle, SW_SHOWNA));
+#else
+    static_cast<void>(window);
+    static_cast<void>(owner);
+#endif
+}
 
 SDL_WindowFlags window_flags(const WindowConfig& config) {
     SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (config.resizable) {
         flags |= SDL_WINDOW_RESIZABLE;
     }
-    if (config.borderless) {
+    if (config.borderless || config.embed_handle != 0) {
         flags |= SDL_WINDOW_BORDERLESS;
     }
     if (config.always_on_top) {
@@ -49,6 +80,8 @@ WindowSdl::WindowSdl(const WindowConfig& config) {
         SDL_Quit();
         throw std::runtime_error{error};
     }
+
+    adopt_embed_owner(window_, config.embed_handle);
 }
 
 WindowSdl::~WindowSdl() {
