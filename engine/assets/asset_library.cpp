@@ -35,6 +35,10 @@ struct AssetLibrary::Impl {
     AssetIndex index;
     std::unordered_map<std::string, std::unique_ptr<VoxModel>> vox_models;
     std::unordered_map<std::string, std::unique_ptr<PrefabAsset>> prefabs;
+    std::unordered_map<std::string, std::unique_ptr<AudioClip>> audio_clips;
+    std::unordered_map<std::string, std::unique_ptr<AudioResourceAsset>>
+        audio_resources;
+    std::unordered_map<std::string, AudioClipInfo> audio_infos;
     std::unordered_set<std::string> loading;
 };
 
@@ -75,6 +79,9 @@ void AssetLibrary::forget(std::string_view path) {
     }
     impl_->vox_models.erase(key);
     impl_->prefabs.erase(key);
+    impl_->audio_clips.erase(key);
+    impl_->audio_resources.erase(key);
+    impl_->audio_infos.erase(key);
 }
 
 std::string AssetLibrary::resolve(const AssetReference& reference) const {
@@ -140,6 +147,58 @@ const PrefabAsset& AssetLibrary::prefab(const AssetReference& reference) {
     return prefab(resolve(reference));
 }
 
+const AudioClip& AssetLibrary::audio_clip(std::string_view path) {
+    const std::string key = normalized(path);
+    const auto known = impl_->audio_clips.find(key);
+    if (known != impl_->audio_clips.end()) {
+        return *known->second;
+    }
+    auto loaded = std::make_unique<AudioClip>(load_audio_clip(root() / key));
+    const AudioClip& result = *loaded;
+    impl_->audio_clips.emplace(key, std::move(loaded));
+    return result;
+}
+
+const AudioClip& AssetLibrary::audio_clip(const AssetReference& reference) {
+    return audio_clip(resolve(reference));
+}
+
+const AudioClipInfo& AssetLibrary::audio_clip_info(std::string_view path) {
+    const std::string key = normalized(path);
+    const auto known = impl_->audio_infos.find(key);
+    if (known != impl_->audio_infos.end()) {
+        return known->second;
+    }
+    const auto cached = impl_->audio_clips.find(key);
+    const AudioClipInfo info = cached != impl_->audio_clips.end()
+                                   ? cached->second->info()
+                                   : read_audio_clip_info(root() / key);
+    return impl_->audio_infos.emplace(key, info).first->second;
+}
+
+const AudioClipInfo&
+AssetLibrary::audio_clip_info(const AssetReference& reference) {
+    return audio_clip_info(resolve(reference));
+}
+
+const AudioResourceAsset& AssetLibrary::audio_resource(std::string_view path) {
+    const std::string key = normalized(path);
+    const auto known = impl_->audio_resources.find(key);
+    if (known != impl_->audio_resources.end()) {
+        return *known->second;
+    }
+    auto loaded =
+        std::make_unique<AudioResourceAsset>(load_audio_resource(root() / key));
+    const AudioResourceAsset& result = *loaded;
+    impl_->audio_resources.emplace(key, std::move(loaded));
+    return result;
+}
+
+const AudioResourceAsset&
+AssetLibrary::audio_resource(const AssetReference& reference) {
+    return audio_resource(resolve(reference));
+}
+
 void AssetLibrary::add_vox_model(std::string_view path, VoxModel model) {
     const std::string key = normalized(path);
     impl_->vox_models.insert_or_assign(
@@ -155,9 +214,29 @@ void AssetLibrary::add_prefab(std::string_view path, PrefabAsset value) {
         key, std::make_unique<PrefabAsset>(std::move(value)));
 }
 
+void AssetLibrary::add_audio_clip(std::string_view path, AudioClip value) {
+    const std::string key = normalized(path);
+    impl_->audio_infos.insert_or_assign(key, value.info());
+    impl_->audio_clips.insert_or_assign(
+        key, std::make_unique<AudioClip>(std::move(value)));
+}
+
+void AssetLibrary::add_audio_resource(std::string_view path,
+                                      AudioResourceAsset value) {
+    const std::string key = normalized(path);
+    if (value.id.valid()) {
+        impl_->index.add(value.id, key);
+    }
+    impl_->audio_resources.insert_or_assign(
+        key, std::make_unique<AudioResourceAsset>(std::move(value)));
+}
+
 void AssetLibrary::clear() noexcept {
     impl_->vox_models.clear();
     impl_->prefabs.clear();
+    impl_->audio_clips.clear();
+    impl_->audio_resources.clear();
+    impl_->audio_infos.clear();
     impl_->loading.clear();
 }
 

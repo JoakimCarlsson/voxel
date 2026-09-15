@@ -1,12 +1,18 @@
 #include "app/subsystem.hpp"
 
+#include "subsystems/audio/audio_inspector.hpp"
 #include "subsystems/camera/camera_inspector.hpp"
 #include "subsystems/light/light_inspector.hpp"
 #include "subsystems/voxel/voxel_inspector.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace voxel::editor {
+
+void FrameContribution::project_changed() {}
+
+void FrameContribution::document_closed() {}
 
 void SubsystemRegistry::add_inspector(
     std::unique_ptr<InspectorContribution> contribution) {
@@ -19,6 +25,20 @@ void SubsystemRegistry::add_gizmo(
     std::unique_ptr<GizmoContribution> contribution) {
     if (contribution != nullptr) {
         gizmos_.push_back(std::move(contribution));
+    }
+}
+
+void SubsystemRegistry::add_panel(
+    std::unique_ptr<PanelContribution> contribution) {
+    if (contribution != nullptr) {
+        panels_.push_back(std::move(contribution));
+    }
+}
+
+void SubsystemRegistry::add_frame(
+    std::unique_ptr<FrameContribution> contribution) {
+    if (contribution != nullptr) {
+        frames_.push_back(std::move(contribution));
     }
 }
 
@@ -44,10 +64,42 @@ void SubsystemRegistry::draw_gizmos(const GizmoDraw& draw,
     }
 }
 
+bool SubsystemRegistry::has_gizmo(std::string_view type) const noexcept {
+    return std::ranges::any_of(
+        gizmos_, [type](const std::unique_ptr<GizmoContribution>& gizmo) {
+            return gizmo->component_type() == type;
+        });
+}
+
+std::span<const std::unique_ptr<PanelContribution>>
+SubsystemRegistry::panels() const noexcept {
+    return panels_;
+}
+
+void SubsystemRegistry::update_frame(EditorContext& context,
+                                     const FrameInfo& frame) const {
+    for (const std::unique_ptr<FrameContribution>& contribution : frames_) {
+        contribution->update(context, frame);
+    }
+}
+
+void SubsystemRegistry::project_changed() const {
+    for (const std::unique_ptr<FrameContribution>& contribution : frames_) {
+        contribution->project_changed();
+    }
+}
+
+void SubsystemRegistry::document_closed() const {
+    for (const std::unique_ptr<FrameContribution>& contribution : frames_) {
+        contribution->document_closed();
+    }
+}
+
 void register_builtin_subsystems(SubsystemRegistry& registry) {
     register_camera_subsystem(registry);
     register_light_subsystem(registry);
     register_voxel_subsystem(registry);
+    register_audio_subsystem(registry);
 }
 
 } // namespace voxel::editor

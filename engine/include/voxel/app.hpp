@@ -49,6 +49,7 @@ class App {
     virtual void file_dropped(const FileDrop& drop);
 
     [[nodiscard]] virtual bool simulates_physics() const;
+    [[nodiscard]] virtual bool plays_audio() const;
 
     [[nodiscard]] virtual bool has_engine_hud() const;
     [[nodiscard]] virtual bool has_engine_debug_panel() const;

@@ -122,7 +122,8 @@ void test_document_file() {
         entity.components.push_back(make_component(type));
         every.content.entities.push_back(std::move(entity));
     }
-    VOXEL_CHECK(every.content.entities.size() == 6);
+    VOXEL_CHECK(every.content.entities.size() ==
+                fixture.registry.types().size());
     const SceneAsset every_parsed = read_scene_text(write_scene_text(every));
     VOXEL_CHECK(every_parsed.content == every.content);
     VOXEL_CHECK(

@@ -5,8 +5,12 @@
 
 #include <system_error>
 #include <utility>
+#include <vector>
 #include <voxel/asset_meta.hpp>
+#include <voxel/audio_clip.hpp>
+#include <voxel/audio_resource.hpp>
 #include <voxel/project_tree.hpp>
+#include <voxel/scene_audio.hpp>
 
 namespace voxel::cli {
 namespace {
@@ -96,8 +100,13 @@ void check_document(Value& out, Context& context, const std::string& relative) {
         return;
     }
     const EntityDocument& document = open->document.content();
-    for (const DocumentDiagnostic& entry :
-         validate_document(document, context.registry())) {
+    std::vector<DocumentDiagnostic> problems =
+        validate_document(document, context.registry());
+    for (DocumentDiagnostic& entry :
+         validate_audio_document(document, context.registry())) {
+        problems.push_back(std::move(entry));
+    }
+    for (const DocumentDiagnostic& entry : problems) {
         add_problem(out, Problem{entry.severity == DiagnosticSeverity::Error
                                      ? "error"
                                      : "warning",
@@ -116,6 +125,49 @@ void check_document(Value& out, Context& context, const std::string& relative) {
     }
     for (const PrefabInstanceRecord& instance : document.instances) {
         check_instance(out, context, relative, instance);
+    }
+}
+
+void check_audio_resource(Value& out, Context& context,
+                          const ProjectEntry& entry) {
+    try {
+        const AudioResourceAsset asset = load_audio_resource(entry.absolute);
+        for (const std::string& problem : validate_audio_resource(asset)) {
+            add_problem(out, Problem{"error", problem, entry.relative});
+        }
+        for (const AudioResourceEntry& row : asset.entries) {
+            if (!row.clip.asset.valid()) {
+                continue;
+            }
+            if (context.assets().index().path_for(row.clip.asset).empty()) {
+                add_problem(out,
+                            Problem{"error",
+                                    "The selection entry points at a missing "
+                                    "clip " +
+                                        row.clip.last_known_path,
+                                    entry.relative});
+            }
+        }
+    } catch (const std::exception& problem) {
+        add_problem(out, Problem{"error", problem.what(), entry.relative});
+    }
+}
+
+void check_audio_clip(Value& out, const ProjectEntry& entry) {
+    if (!audio_decoding_available(audio_format_of(entry.absolute))) {
+        add_problem(out, Problem{"warning",
+                                 "This build cannot decode this audio format",
+                                 entry.relative});
+        return;
+    }
+    try {
+        const AudioClip clip = load_audio_clip(entry.absolute);
+        if (clip.frames().value <= 0) {
+            add_problem(out, Problem{"warning", "The clip has no samples",
+                                     entry.relative});
+        }
+    } catch (const std::exception& problem) {
+        add_problem(out, Problem{"error", problem.what(), entry.relative});
     }
 }
 
@@ -163,6 +215,10 @@ OpResult validate_project(Context& context, const Invocation&) {
     for (const ProjectEntry& entry : tree.files()) {
         if (entry.kind == EntryKind::Scene || entry.kind == EntryKind::Prefab) {
             check_document(out, context, entry.relative);
+        } else if (entry.kind == EntryKind::AudioResource) {
+            check_audio_resource(out, context, entry);
+        } else if (entry.kind == EntryKind::Audio) {
+            check_audio_clip(out, entry);
         }
     }
 

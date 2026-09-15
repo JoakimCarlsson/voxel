@@ -30,12 +30,32 @@ void test_behavior_recipes() {
     VOXEL_CHECK(!listed.result.value.items().empty());
 
     bool found_ray_cast = false;
+    bool found_audio = false;
     for (const Value& row : listed.result.value.items()) {
         VOXEL_CHECK(!text_at(row, "recipe").empty());
         VOXEL_CHECK(!text_at(row, "summary").empty());
         found_ray_cast = found_ray_cast || text_at(row, "recipe") == "ray-cast";
+        found_audio = found_audio || text_at(row, "recipe") == "audio";
     }
     VOXEL_CHECK(found_ray_cast);
+    VOXEL_CHECK(found_audio);
+}
+
+void test_behavior_with_audio_recipe() {
+    const TempProject project{"behavior-audio"};
+    make_buildable(project);
+
+    const Execution made =
+        project.run({"behavior", "new", "Chime", "--with", "audio"});
+    VOXEL_CHECK(made.result.ok());
+
+    const std::string source = read(text_at(made.result.value, "source"));
+    VOXEL_CHECK(contains(source, "#include <voxel/audio_world.hpp>"));
+    VOXEL_CHECK(contains(source, "#include <voxel/scene_audio.hpp>"));
+    VOXEL_CHECK(contains(source, "voxel::AudioOneShot shot"));
+    VOXEL_CHECK(contains(source, "play_one_shot(shot)"));
+    VOXEL_CHECK(contains(source, "sound.key = \"sound\""));
+    VOXEL_CHECK(contains(source, "audio_resource_handle"));
 }
 
 void test_behavior_with_recipes() {

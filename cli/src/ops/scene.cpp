@@ -3,6 +3,8 @@
 #include "ops/ops.hpp"
 
 #include <utility>
+#include <vector>
+#include <voxel/scene_audio.hpp>
 
 namespace voxel::cli {
 namespace {
@@ -44,8 +46,13 @@ namespace {
                                     std::string_view relative,
                                     const ComponentRegistry& registry) {
     Value out = Value::array();
-    for (const DocumentDiagnostic& entry :
-         validate_document(document, registry)) {
+    std::vector<DocumentDiagnostic> problems =
+        validate_document(document, registry);
+    for (DocumentDiagnostic& entry :
+         validate_audio_document(document, registry)) {
+        problems.push_back(std::move(entry));
+    }
+    for (const DocumentDiagnostic& entry : problems) {
         Value row = Value::object();
         row.set("severity", entry.severity == DiagnosticSeverity::Error
                                 ? "error"

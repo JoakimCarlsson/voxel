@@ -138,6 +138,7 @@ struct Scene::Impl {
     SlotMap<SpotLight, SpotLightTag> spot_lights;
     SlotMap<VoxelBodyState, VoxelBodyTag> voxel_bodies;
     PhysicsWorld physics;
+    AudioWorld audio;
     DestructionSettings destruction_settings{};
     DestructionStats destruction_stats{};
     std::vector<VoxelBodySplit> voxel_body_splits;
@@ -165,6 +166,9 @@ struct Scene::Impl {
     ComponentOwners<SpotLightTag> spot_light_owners;
     ComponentOwners<RigidBodyTag> rigid_body_owners;
     ComponentOwners<StaticBodyTag> static_body_owners;
+    ComponentOwners<AudioSourceTag> audio_source_owners;
+    ComponentOwners<AudioListenerTag> audio_listener_owners;
+    ComponentOwners<AudioZoneTag> audio_zone_owners;
     std::vector<EntityHandle> destroy_queue;
     std::vector<std::string> group_names;
     std::vector<std::vector<EntityHandle>> group_members;
@@ -707,6 +711,15 @@ void Scene::Impl::synchronize_consumers(EntityHandle entity,
     if (VoxelGrid* component = grids.find(components->voxel_grid);
         component != nullptr) {
         component->set_transform(global);
+    }
+    if (audio.has_source(components->audio_source)) {
+        audio.source(components->audio_source).set_transform(global);
+    }
+    if (audio.has_listener(components->audio_listener)) {
+        audio.listener(components->audio_listener).set_transform(global);
+    }
+    if (audio.has_zone(components->audio_zone)) {
+        audio.zone(components->audio_zone).set_transform(global);
     }
     if (!physics_bodies) {
         return;
@@ -1434,6 +1447,15 @@ void Scene::destroy_entity(EntityHandle handle) {
     if (has_static_body(components.static_body)) {
         destroy_static_body(components.static_body);
     }
+    if (components.audio_source.valid()) {
+        destroy_audio_source(components.audio_source);
+    }
+    if (components.audio_listener.valid()) {
+        destroy_audio_listener(components.audio_listener);
+    }
+    if (components.audio_zone.valid()) {
+        destroy_audio_zone(components.audio_zone);
+    }
     impl_->leave_all_groups(handle);
     Entity& value = impl_->entities.at(handle);
     if (value.parent_.valid()) {
@@ -2052,6 +2074,138 @@ void Scene::destroy_static_body(StaticBodyHandle handle) {
 
 std::span<const StaticBodyHandle> Scene::static_bodies() const noexcept {
     return impl_->physics.static_bodies();
+}
+
+AudioSourceHandle Scene::create_audio_source(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    require_unattached(impl_->entity_components.at(entity).audio_source.valid(),
+                       "Entity already has an audio source");
+    const AudioSourceHandle handle = impl_->audio.create_source();
+    impl_->audio_source_owners.set(handle, entity);
+    impl_->entity_components.at(entity).audio_source = handle;
+    impl_->audio.source(handle).teleport(entity_global_transform(entity));
+    impl_->record_attached(entity, SceneComponentKind::AudioSource, handle);
+    return handle;
+}
+
+EntityHandle Scene::audio_source_entity(AudioSourceHandle handle) const {
+    static_cast<void>(impl_->audio.source(handle));
+    return impl_->live_owner(impl_->audio_source_owners.owner(handle));
+}
+
+AudioSourceHandle Scene::find_audio_source(EntityHandle entity) const noexcept {
+    const EntityComponents* components = impl_->entity_components.find(entity);
+    return components != nullptr ? components->audio_source
+                                 : AudioSourceHandle{};
+}
+
+void Scene::destroy_audio_source(AudioSourceHandle handle) {
+    const EntityHandle owner = impl_->audio_source_owners.owner(handle);
+    impl_->audio.destroy_source(handle);
+    impl_->audio_source_owners.clear(handle);
+    if (EntityComponents* components = impl_->entity_components.find(owner);
+        components != nullptr && components->audio_source == handle) {
+        components->audio_source = {};
+    }
+    impl_->record_removed(owner, SceneComponentKind::AudioSource, handle);
+}
+
+std::span<const AudioSourceHandle> Scene::audio_sources() const noexcept {
+    return impl_->audio.sources();
+}
+
+AudioListenerHandle Scene::create_audio_listener(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    require_unattached(
+        impl_->entity_components.at(entity).audio_listener.valid(),
+        "Entity already has an audio listener");
+    const AudioListenerHandle handle = impl_->audio.create_listener();
+    impl_->audio_listener_owners.set(handle, entity);
+    impl_->entity_components.at(entity).audio_listener = handle;
+    impl_->audio.listener(handle).teleport(entity_global_transform(entity));
+    impl_->record_attached(entity, SceneComponentKind::AudioListener, handle);
+    return handle;
+}
+
+EntityHandle Scene::audio_listener_entity(AudioListenerHandle handle) const {
+    static_cast<void>(impl_->audio.listener(handle));
+    return impl_->live_owner(impl_->audio_listener_owners.owner(handle));
+}
+
+AudioListenerHandle
+Scene::find_audio_listener(EntityHandle entity) const noexcept {
+    const EntityComponents* components = impl_->entity_components.find(entity);
+    return components != nullptr ? components->audio_listener
+                                 : AudioListenerHandle{};
+}
+
+void Scene::destroy_audio_listener(AudioListenerHandle handle) {
+    const EntityHandle owner = impl_->audio_listener_owners.owner(handle);
+    impl_->audio.destroy_listener(handle);
+    impl_->audio_listener_owners.clear(handle);
+    if (EntityComponents* components = impl_->entity_components.find(owner);
+        components != nullptr && components->audio_listener == handle) {
+        components->audio_listener = {};
+    }
+    impl_->record_removed(owner, SceneComponentKind::AudioListener, handle);
+}
+
+std::span<const AudioListenerHandle> Scene::audio_listeners() const noexcept {
+    return impl_->audio.listeners();
+}
+
+AudioZoneHandle Scene::create_audio_zone(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    require_unattached(impl_->entity_components.at(entity).audio_zone.valid(),
+                       "Entity already has an audio zone");
+    const AudioZoneHandle handle = impl_->audio.create_zone();
+    impl_->audio_zone_owners.set(handle, entity);
+    impl_->entity_components.at(entity).audio_zone = handle;
+    impl_->audio.zone(handle).set_transform(entity_global_transform(entity));
+    impl_->record_attached(entity, SceneComponentKind::AudioZone, handle);
+    return handle;
+}
+
+EntityHandle Scene::audio_zone_entity(AudioZoneHandle handle) const {
+    static_cast<void>(impl_->audio.zone(handle));
+    return impl_->live_owner(impl_->audio_zone_owners.owner(handle));
+}
+
+AudioZoneHandle Scene::find_audio_zone(EntityHandle entity) const noexcept {
+    const EntityComponents* components = impl_->entity_components.find(entity);
+    return components != nullptr ? components->audio_zone : AudioZoneHandle{};
+}
+
+void Scene::destroy_audio_zone(AudioZoneHandle handle) {
+    const EntityHandle owner = impl_->audio_zone_owners.owner(handle);
+    impl_->audio.destroy_zone(handle);
+    impl_->audio_zone_owners.clear(handle);
+    if (EntityComponents* components = impl_->entity_components.find(owner);
+        components != nullptr && components->audio_zone == handle) {
+        components->audio_zone = {};
+    }
+    impl_->record_removed(owner, SceneComponentKind::AudioZone, handle);
+}
+
+std::span<const AudioZoneHandle> Scene::audio_zones() const noexcept {
+    return impl_->audio.zones();
+}
+
+AudioWorld& Scene::audio() noexcept {
+    return impl_->audio;
+}
+
+const AudioWorld& Scene::audio() const noexcept {
+    return impl_->audio;
+}
+
+void Scene::configure_audio(const AudioWorldConfig& config) {
+    if (!impl_->audio.sources().empty() || !impl_->audio.listeners().empty() ||
+        !impl_->audio.zones().empty()) {
+        throw std::runtime_error{
+            "the audio world cannot be reconfigured once it owns objects"};
+    }
+    impl_->audio = AudioWorld{config};
 }
 
 PhysicsWorld& Scene::physics() noexcept {

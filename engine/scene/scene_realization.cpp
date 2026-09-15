@@ -184,6 +184,8 @@ Realization realize_scene(const RealizeInput& input, const SceneAsset& asset) {
     config.create_root = false;
     config.activate_camera = true;
     apply_environment(asset.settings.environment, input.scene.environment());
+    input.scene.audio().set_default_environment(asset.settings.acoustics);
+    input.scene.audio().reset_environment();
     input.scene.destruction_settings() = asset.settings.destruction;
     Realization result = realize_document(input, asset.content, config);
     if (asset.settings.starting_camera.valid()) {

@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <system_error>
 #include <utility>
+#include <voxel/audio_clip.hpp>
+#include <voxel/audio_resource.hpp>
 #include <voxel/project_tree.hpp>
 
 namespace voxel::cli {
@@ -19,6 +21,10 @@ namespace {
         return "scene";
     case EntryKind::Prefab:
         return "prefab";
+    case EntryKind::Audio:
+        return "audio";
+    case EntryKind::AudioResource:
+        return "audio_resource";
     case EntryKind::Source:
         return "source";
     case EntryKind::Text:
@@ -39,6 +45,58 @@ namespace {
                    std::tolower(static_cast<unsigned char>(right));
         });
     return !found.empty();
+}
+
+void describe_audio_clip(Value& out, const std::filesystem::path& absolute) {
+    out.set("audio_format",
+            std::string{audio_format_key(audio_format_of(absolute))});
+    try {
+        const AudioClip clip = load_audio_clip(absolute);
+        out.set("channels", static_cast<std::int64_t>(clip.channels()));
+        out.set("sample_rate", static_cast<std::int64_t>(clip.sample_rate()));
+        out.set("frames", static_cast<std::int64_t>(clip.frames().value));
+        out.set("duration_seconds", clip.info().duration_seconds());
+        out.set("streaming",
+                std::string{audio_stream_policy_key(resolved_stream_policy(
+                    AudioStreamPolicy::Automatic, clip.info()))});
+    } catch (const std::exception& problem) {
+        out.set("error", std::string{problem.what()});
+    }
+}
+
+void describe_audio_resource(Value& out, Context& context,
+                             const std::filesystem::path& absolute) {
+    try {
+        const AudioResourceAsset asset = load_audio_resource(absolute);
+        out.set("mode", std::string{audio_selection_mode_key(asset.mode)});
+        out.set("avoid_recent", static_cast<std::int64_t>(asset.avoid_recent));
+        out.set("gain_minimum", static_cast<double>(asset.gain.minimum));
+        out.set("gain_maximum", static_cast<double>(asset.gain.maximum));
+        out.set("pitch_minimum", static_cast<double>(asset.pitch.minimum));
+        out.set("pitch_maximum", static_cast<double>(asset.pitch.maximum));
+        Value entries = Value::array();
+        for (const AudioResourceEntry& entry : asset.entries) {
+            const std::string path =
+                entry.clip.asset.valid()
+                    ? context.assets().index().path_for(entry.clip.asset)
+                    : std::string{};
+            Value row = Value::object();
+            row.set("entry", to_string(entry.id));
+            row.set("clip", path.empty() ? entry.clip.last_known_path : path);
+            row.set("weight", static_cast<double>(entry.weight));
+            row.set("gain", static_cast<double>(entry.gain));
+            row.set("missing", path.empty());
+            entries.push(std::move(row));
+        }
+        out.set("entries", std::move(entries));
+        Value problems = Value::array();
+        for (const std::string& problem : validate_audio_resource(asset)) {
+            problems.push(Value::text(problem));
+        }
+        out.set("problems", std::move(problems));
+    } catch (const std::exception& problem) {
+        out.set("error", std::string{problem.what()});
+    }
 }
 
 struct AssetFilter {
@@ -107,6 +165,12 @@ OpResult asset_show(Context& context, const Invocation& call) {
     if (std::filesystem::is_regular_file(absolute, problem)) {
         out.set("size", static_cast<std::int64_t>(
                             std::filesystem::file_size(absolute, problem)));
+    }
+    const EntryKind kind = entry_kind_of(absolute);
+    if (kind == EntryKind::Audio) {
+        describe_audio_clip(out, absolute);
+    } else if (kind == EntryKind::AudioResource) {
+        describe_audio_resource(out, context, absolute);
     }
     return fields(std::move(out));
 }

@@ -12,6 +12,10 @@ void test_project_info();
 void test_scene_reads();
 void test_registry_reads();
 void test_asset_reads();
+void test_audio_assets();
+void test_audio_scene_validation();
+void test_audio_asset_formats();
+void test_audio_component_dry_run();
 void test_project_validate();
 void test_entity_structure();
 void test_entity_transform();
@@ -30,6 +34,7 @@ void test_sessions();
 void test_attached_session();
 void test_behavior_recipes();
 void test_behavior_with_recipes();
+void test_behavior_with_audio_recipe();
 void test_behavior_rejects_unknown_recipe();
 } // namespace voxel::cli::test
 
@@ -44,6 +49,10 @@ int main() {
     voxel::cli::test::test_registry_reads();
     voxel::cli::test::test_asset_reads();
     voxel::cli::test::test_project_validate();
+    voxel::cli::test::test_audio_assets();
+    voxel::cli::test::test_audio_scene_validation();
+    voxel::cli::test::test_audio_asset_formats();
+    voxel::cli::test::test_audio_component_dry_run();
     voxel::cli::test::test_entity_structure();
     voxel::cli::test::test_entity_transform();
     voxel::cli::test::test_component_edits();
@@ -61,6 +70,7 @@ int main() {
     voxel::cli::test::test_attached_session();
     voxel::cli::test::test_behavior_recipes();
     voxel::cli::test::test_behavior_with_recipes();
+    voxel::cli::test::test_behavior_with_audio_recipe();
     voxel::cli::test::test_behavior_rejects_unknown_recipe();
     const int failed = voxel::cli::test::failures();
     if (failed == 0) {

@@ -16,6 +16,8 @@ enum class EntryKind : std::uint8_t {
     Vox,
     Scene,
     Prefab,
+    Audio,
+    AudioResource,
     Source,
     Text,
     Other,
@@ -40,12 +42,13 @@ struct TreeChange {
     EntryKind entry_kind{EntryKind::Other};
 };
 
-enum class DocumentAssetKind : std::uint8_t { Scene, Prefab };
+enum class DocumentAssetKind : std::uint8_t { Scene, Prefab, AudioResource };
 
 [[nodiscard]] EntryKind entry_kind_of(const std::filesystem::path& path);
 [[nodiscard]] bool is_document_entry(EntryKind kind) noexcept;
 [[nodiscard]] bool is_placeable_entry(EntryKind kind) noexcept;
 [[nodiscard]] bool is_editable_entry(EntryKind kind) noexcept;
+[[nodiscard]] bool is_audio_entry(EntryKind kind) noexcept;
 [[nodiscard]] bool is_ignored_directory(std::string_view name) noexcept;
 [[nodiscard]] bool is_ignored_relative(std::string_view relative) noexcept;
 

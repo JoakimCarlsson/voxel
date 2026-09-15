@@ -37,6 +37,7 @@ class EditorApp final : public App {
     void file_dropped(const FileDrop& drop) override;
 
     [[nodiscard]] bool simulates_physics() const override;
+    [[nodiscard]] bool plays_audio() const override;
     [[nodiscard]] bool has_engine_hud() const override;
     [[nodiscard]] bool has_engine_debug_panel() const override;
 

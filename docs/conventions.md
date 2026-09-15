@@ -95,6 +95,27 @@ equivalent here.
 - Colours everywhere in the API are linear RGB. The swapchain is sRGB and
   applies the transfer function on write, so never pre-encode.
 
+## Audio
+
+- Distances are metres and the world is the same right-handed, +Y up, local -Z
+  forward space as everything else, so listener and directional-source poses go
+  straight from resolved entity transforms with no axis conversion.
+- Durations at the public API are `AudioFrames` on the mixer clock, never
+  seconds implied by a sample rate and never the render-frame index.
+  `audio_frames_from_seconds` and `audio_seconds_from_frames` convert.
+- Gain is a linear multiplier, clamped to at least zero. `AudioRolloff::None`
+  keeps full gain at any distance; the other two fall to zero at the maximum
+  distance. `audio_decibels_to_gain` converts for an author-facing control.
+- Cone angles are full cone angles in degrees, not half-angles, so a
+  non-directional source is 360.
+- A low-pass value is 1 for fully open and 0 for fully damped, so multiplying
+  two of them damps further, which is why the environment and obstruction
+  combine that way.
+- The output is interleaved stereo 32-bit float. `audio_channel_count` is 2 and
+  `audio_default_sample_rate` is 48000; a clip at another rate is resampled.
+- Bus identifiers are stable hashes of a bus's name, compared
+  case-insensitively, never an editor display index.
+
 ## Shading
 
 Lighting writes diffuse irradiance and specular separately from albedo, with

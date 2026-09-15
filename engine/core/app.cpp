@@ -10,6 +10,10 @@ void App::fixed_update(const AppContext&, const FixedFrameInfo&) {}
 
 void App::file_dropped(const FileDrop&) {}
 
+bool App::plays_audio() const {
+    return true;
+}
+
 bool App::simulates_physics() const {
     return true;
 }

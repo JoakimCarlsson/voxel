@@ -386,6 +386,20 @@ EntityRecord vox_entity(const ComponentRegistry& registry, std::string name,
     return entity;
 }
 
+EntityRecord audio_entity(const ComponentRegistry& registry, std::string name,
+                          const AssetReference& resource) {
+    EntityRecord entity = make_entity(std::move(name));
+    const ComponentTypeDescriptor* type =
+        registry.find(component_keys::audio_source);
+    if (type == nullptr) {
+        return entity;
+    }
+    ComponentRecord component = make_component(*type);
+    component.set("resource", make_asset_ref(resource));
+    entity.components.push_back(std::move(component));
+    return entity;
+}
+
 PrefabInstanceRecord prefab_instance(std::string name,
                                      const AssetReference& prefab) {
     PrefabInstanceRecord instance{};
@@ -733,8 +747,12 @@ Guid instantiate_asset(Document& document, const ComponentRegistry& registry,
         added = instance.id;
         next.content.instances.push_back(std::move(instance));
     } else {
-        EntityRecord created = vox_entity(
-            registry, unique_node_name(next.content, name), reference);
+        EntityRecord created =
+            (kind == EntryKind::Audio || kind == EntryKind::AudioResource)
+                ? audio_entity(registry, unique_node_name(next.content, name),
+                               reference)
+                : vox_entity(registry, unique_node_name(next.content, name),
+                             reference);
         created.parent = parent;
         created.order = next_sibling_order(next.content, parent);
         added = created.id;

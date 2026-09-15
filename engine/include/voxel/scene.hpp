@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <voxel/audio_world.hpp>
 #include <voxel/camera.hpp>
 #include <voxel/entity.hpp>
 #include <voxel/environment.hpp>
@@ -188,6 +189,36 @@ class Scene final {
     void destroy_static_body(StaticBodyHandle handle);
     [[nodiscard]] std::span<const StaticBodyHandle>
     static_bodies() const noexcept;
+
+    [[nodiscard]] AudioSourceHandle create_audio_source(EntityHandle entity);
+    [[nodiscard]] EntityHandle
+    audio_source_entity(AudioSourceHandle handle) const;
+    [[nodiscard]] AudioSourceHandle
+    find_audio_source(EntityHandle entity) const noexcept;
+    void destroy_audio_source(AudioSourceHandle handle);
+    [[nodiscard]] std::span<const AudioSourceHandle>
+    audio_sources() const noexcept;
+
+    [[nodiscard]] AudioListenerHandle
+    create_audio_listener(EntityHandle entity);
+    [[nodiscard]] EntityHandle
+    audio_listener_entity(AudioListenerHandle handle) const;
+    [[nodiscard]] AudioListenerHandle
+    find_audio_listener(EntityHandle entity) const noexcept;
+    void destroy_audio_listener(AudioListenerHandle handle);
+    [[nodiscard]] std::span<const AudioListenerHandle>
+    audio_listeners() const noexcept;
+
+    [[nodiscard]] AudioZoneHandle create_audio_zone(EntityHandle entity);
+    [[nodiscard]] EntityHandle audio_zone_entity(AudioZoneHandle handle) const;
+    [[nodiscard]] AudioZoneHandle
+    find_audio_zone(EntityHandle entity) const noexcept;
+    void destroy_audio_zone(AudioZoneHandle handle);
+    [[nodiscard]] std::span<const AudioZoneHandle> audio_zones() const noexcept;
+
+    [[nodiscard]] AudioWorld& audio() noexcept;
+    [[nodiscard]] const AudioWorld& audio() const noexcept;
+    void configure_audio(const AudioWorldConfig& config);
 
     [[nodiscard]] PhysicsWorld& physics() noexcept;
     [[nodiscard]] const PhysicsWorld& physics() const noexcept;

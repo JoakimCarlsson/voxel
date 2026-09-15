@@ -254,6 +254,36 @@ write_environment(const EnvironmentSettings& settings) {
     return settings;
 }
 
+[[nodiscard]] json::Value write_acoustics(const AudioEnvironment& settings) {
+    json::Value result = json::Value::object();
+    result.set("reverb_send", json::Value::number(settings.reverb.send));
+    result.set("reverb_decay",
+               json::Value::number(settings.reverb.decay_seconds));
+    result.set("reverb_damping", json::Value::number(settings.reverb.damping));
+    result.set("high_frequency_damping",
+               json::Value::number(settings.high_frequency_damping));
+    result.set("ambient_gain", json::Value::number(settings.ambient_gain));
+    return result;
+}
+
+[[nodiscard]] AudioEnvironment read_acoustics(const json::Value* source) {
+    AudioEnvironment settings{};
+    if (source == nullptr) {
+        return settings;
+    }
+    settings.reverb.send =
+        static_cast<float>(source->number_or("reverb_send", 0.0));
+    settings.reverb.decay_seconds =
+        static_cast<float>(source->number_or("reverb_decay", 1.2));
+    settings.reverb.damping =
+        static_cast<float>(source->number_or("reverb_damping", 0.5));
+    settings.high_frequency_damping =
+        static_cast<float>(source->number_or("high_frequency_damping", 0.0));
+    settings.ambient_gain =
+        static_cast<float>(source->number_or("ambient_gain", 1.0));
+    return settings;
+}
+
 [[nodiscard]] json::Value
 write_destruction(const DestructionSettings& settings) {
     json::Value result = json::Value::object();
@@ -320,6 +350,7 @@ void expect_format(const json::Value& document, const char* format,
 std::string write_scene_text(const SceneAsset& asset) {
     json::Value settings = json::Value::object();
     settings.set("environment", write_environment(asset.settings.environment));
+    settings.set("acoustics", write_acoustics(asset.settings.acoustics));
     settings.set("destruction", write_destruction(asset.settings.destruction));
     settings.set("starting_camera", guid_text(asset.settings.starting_camera));
 
@@ -341,6 +372,7 @@ SceneAsset read_scene_text(std::string_view source) {
     if (settings != nullptr) {
         asset.settings.environment =
             read_environment(settings->find("environment"));
+        asset.settings.acoustics = read_acoustics(settings->find("acoustics"));
         asset.settings.destruction =
             read_destruction(settings->find("destruction"));
         asset.settings.starting_camera =

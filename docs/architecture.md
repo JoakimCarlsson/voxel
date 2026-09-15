@@ -57,10 +57,12 @@ engine/
   scene/                  Camera, lights, Scene, realisation, the behaviour runtime, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
+  audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                GLSL sources and includes compiled to SPIR-V by glslc
   platform/sdl/           Window creation and native event handling through SDL3
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
+  drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
@@ -100,9 +102,9 @@ cli    -> authoring -> public engine API
 ```
 
 Dependencies never point the other way. Public headers belong under
-`engine/include/voxel`; internal headers stay beside their subsystem. SDL and
-Vulkan types must not appear in the public API unless a future feature
-genuinely requires a native interop boundary.
+`engine/include/voxel`; internal headers stay beside their subsystem. SDL,
+Vulkan and miniaudio types must not appear in the public API unless a future
+feature genuinely requires a native interop boundary.
 
 ## Layers
 
@@ -150,6 +152,19 @@ core
   `voxel`. It is headless and deterministic, and `PhysicsWorldAccess` in
   `physics/body_access.hpp` is the one friend that reaches private body state,
   so the public headers expose nothing internal.
+- **audio** owns `AudioClip`, the `.audio` selection resource's runtime side,
+  the voices, buses, spatial maths, acoustic zones and obstruction policy, and
+  the `AudioWorld` that holds them. It depends on `core` and `assets`, and it
+  is headless: `AudioBackendKind::Null` and `AudioBackendKind::Offline` mix
+  into memory, so tests never open a device. It deliberately knows nothing
+  about `Scene`, the editor, authored component records or gameplay rules, in
+  the same way `physics` does not.
+- **drivers/audio** owns miniaudio. It decodes FLAC and MP3 and opens the
+  output device behind the narrow `audio_driver` interface in
+  `audio/audio_device.hpp` and `audio/audio_decode.hpp`. `VOXEL_ENABLE_AUDIO`
+  chooses it; without it the null driver reports no device and no decoder and
+  the engine still builds, still reads WAV and still mixes. No miniaudio type
+  reaches a public header.
 - **scene** owns `Camera`, the light types, `Environment`, `Scene`, the
   voxel-body coordinator, the component adapters that realise authored records,
   and the `SceneRuntime` that owns behaviours, the spawn queue, scene
@@ -200,8 +215,15 @@ The order in `core/engine.cpp` is therefore, per fixed step:
 `SceneRuntime::after_physics_step`. Then, per rendered frame: `App::update`,
 `SceneRuntime::update`, user interface, `SceneRuntime::structural_boundary`,
 `Scene::resolve_transforms`, `Scene::apply_transform_interpolation`,
-`build_render_frame`, draw. Nothing between `build_render_frame` and
-`RendererVulkan::draw` may touch the scene.
+`submit_scene_audio`, `build_render_frame`, draw. Nothing between
+`build_render_frame` and `RendererVulkan::draw` may touch the scene.
+
+Audio sits where it does for the same reason the render frame does: source,
+listener and zone poses are only correct once transforms have resolved and
+interpolation has run, and audio submission must not mutate the scene. It reads
+resolved poses, casts its budgeted obstruction rays and publishes a mixer
+snapshot; the device callback then consumes that snapshot on its own thread
+without allocating, locking an unbounded mutex or touching `Scene`.
 
 ## The transform resolution boundary
 

@@ -25,6 +25,12 @@ struct SpotLightTag;
 struct RigidBodyTag;
 struct StaticBodyTag;
 struct VoxelBodyTag;
+struct AudioClipTag;
+struct AudioResourceTag;
+struct AudioSourceTag;
+struct AudioListenerTag;
+struct AudioPlaybackTag;
+struct AudioZoneTag;
 
 using CameraHandle = Handle<CameraTag>;
 using EntityHandle = Handle<EntityTag>;
@@ -35,5 +41,11 @@ using SpotLightHandle = Handle<SpotLightTag>;
 using RigidBodyHandle = Handle<RigidBodyTag>;
 using StaticBodyHandle = Handle<StaticBodyTag>;
 using VoxelBodyHandle = Handle<VoxelBodyTag>;
+using AudioClipHandle = Handle<AudioClipTag>;
+using AudioResourceHandle = Handle<AudioResourceTag>;
+using AudioSourceHandle = Handle<AudioSourceTag>;
+using AudioListenerHandle = Handle<AudioListenerTag>;
+using AudioPlaybackHandle = Handle<AudioPlaybackTag>;
+using AudioZoneHandle = Handle<AudioZoneTag>;
 
 } // namespace voxel

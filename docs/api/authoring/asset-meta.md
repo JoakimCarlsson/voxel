@@ -21,6 +21,13 @@ lives beside the asset and not in `.voxel-editor/`.
 | `void save_asset_meta(const std::filesystem::path& asset, const AssetMeta& meta)` | |
 | `AssetMeta ensure_asset_meta(const std::filesystem::path& asset)` | Returns the existing identity, or writes a new one. |
 
+`AssetMeta` also carries `audio_policy` for an audio file: `automatic`,
+`decompressed` or `stream`. It is written into the sidecar only for audio
+assets, and `automatic` lets
+[`resolved_stream_policy`](../audio/audio-clip.md) decide from the clip's
+duration and decoded size. Putting it here rather than on a component is what
+makes one file behave the same way everywhere it is played.
+
 ## `AssetIndex`
 
 Maps ids to paths by scanning the sidecars under a root. The index is

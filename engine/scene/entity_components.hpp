@@ -49,6 +49,9 @@ struct EntityComponents {
     SpotLightHandle spot_light{};
     RigidBodyHandle rigid_body{};
     StaticBodyHandle static_body{};
+    AudioSourceHandle audio_source{};
+    AudioListenerHandle audio_listener{};
+    AudioZoneHandle audio_zone{};
 };
 
 class EntityComponentTable final {

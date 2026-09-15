@@ -33,6 +33,11 @@ struct SettingSpec {
         {"environment.ambient_occlusion_intensity", SettingType::Float, {}},
         {"environment.exposure", SettingType::Float, {}},
         {"environment.tonemapper", SettingType::Enum, {"linear", "aces"}},
+        {"acoustics.reverb_send", SettingType::Float, {}},
+        {"acoustics.reverb_decay", SettingType::Float, {}},
+        {"acoustics.reverb_damping", SettingType::Float, {}},
+        {"acoustics.high_frequency_damping", SettingType::Float, {}},
+        {"acoustics.ambient_gain", SettingType::Float, {}},
         {"destruction.enabled", SettingType::Bool, {}},
         {"destruction.minimum_impact_speed", SettingType::Float, {}},
         {"destruction.stress_falloff_radius", SettingType::Float, {}},
@@ -67,6 +72,21 @@ struct SettingSpec {
     }
     if (key == "environment.exposure") {
         return &environment.exposure;
+    }
+    if (key == "acoustics.reverb_send") {
+        return &settings.acoustics.reverb.send;
+    }
+    if (key == "acoustics.reverb_decay") {
+        return &settings.acoustics.reverb.decay_seconds;
+    }
+    if (key == "acoustics.reverb_damping") {
+        return &settings.acoustics.reverb.damping;
+    }
+    if (key == "acoustics.high_frequency_damping") {
+        return &settings.acoustics.high_frequency_damping;
+    }
+    if (key == "acoustics.ambient_gain") {
+        return &settings.acoustics.ambient_gain;
     }
     if (key == "destruction.minimum_impact_speed") {
         return &settings.destruction.minimum_impact_speed;
