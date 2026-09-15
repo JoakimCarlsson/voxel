@@ -3,14 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 namespace voxel {
 namespace {
 
-[[nodiscard]] Vec3 safe_normal(Vec3 value, Vec3 fallback) noexcept {
+[[nodiscard]] std::optional<Vec3> unit(Vec3 value) noexcept {
     const float size = length(value);
     if (size <= 1e-6F) {
-        return fallback;
+        return std::nullopt;
     }
     return value / size;
 }
@@ -41,13 +42,13 @@ float distance_attenuation(const AudioAttenuation& attenuation,
     return std::clamp((inverse - edge) / (1.0F - edge), 0.0F, 1.0F);
 }
 
-float cone_attenuation(const AudioCone& cone, Vec3 source_forward,
-                       Vec3 to_listener) noexcept {
+float cone_attenuation(const AudioCone& cone, const ConeAim& aim) noexcept {
     if (!cone.directional()) {
         return 1.0F;
     }
-    const Vec3 forward = safe_normal(source_forward, Vec3{0.0F, 0.0F, -1.0F});
-    const Vec3 direction = safe_normal(to_listener, forward);
+    const Vec3 forward =
+        unit(aim.source_forward).value_or(Vec3{0.0F, 0.0F, -1.0F});
+    const Vec3 direction = unit(aim.to_listener).value_or(forward);
     const float cosine = std::clamp(dot(forward, direction), -1.0F, 1.0F);
     const float angle = degrees(std::acos(cosine)) * 2.0F;
     const float inner = std::clamp(cone.inner_degrees, 0.0F, 360.0F);
@@ -87,18 +88,18 @@ SpatialResult spatialize(const SpatialInput& input) noexcept {
     const float attenuation =
         distance_attenuation(input.attenuation, result.distance);
     const float cone =
-        cone_attenuation(input.cone, input.source_forward, -offset);
+        cone_attenuation(input.cone, ConeAim{input.source_forward, -offset});
     result.gain = attenuation * cone;
     result.rate = doppler_rate(input, result.distance);
 
     const Vec3 right =
-        safe_normal(input.listener_right, Vec3{1.0F, 0.0F, 0.0F});
-    const Vec3 direction = safe_normal(offset, Vec3{});
+        unit(input.listener_right).value_or(Vec3{1.0F, 0.0F, 0.0F});
+    const Vec3 direction = unit(offset).value_or(Vec3{});
     const float lateral = result.distance <= 1e-4F
                               ? 0.0F
                               : std::clamp(dot(direction, right), -1.0F, 1.0F);
     const Vec3 forward =
-        safe_normal(input.listener_forward, Vec3{0.0F, 0.0F, -1.0F});
+        unit(input.listener_forward).value_or(Vec3{0.0F, 0.0F, -1.0F});
     const float behind = std::clamp(dot(direction, forward), -1.0F, 1.0F);
     const float rear = behind < 0.0F ? 1.0F + (behind * 0.25F) : 1.0F;
 

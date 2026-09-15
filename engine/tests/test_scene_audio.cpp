@@ -122,7 +122,7 @@ void test_scene_audio() {
     submit_scene_audio(scene, 1.0F);
     VOXEL_CHECK(approx(scene.audio().environment().reverb.send, 0.0F));
 
-    std::vector<float> block(256 * audio_channel_count, 0.0F);
+    std::vector<float> block(std::size_t{256} * audio_channel_count, 0.0F);
     VOXEL_CHECK(scene.audio().render(block) == 256);
 
     scene.destroy_entity(speaker);

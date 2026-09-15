@@ -22,25 +22,25 @@ void test_audio_spatial() {
 
     AudioCone cone{};
     VOXEL_CHECK(!cone.directional());
-    VOXEL_CHECK(approx(
-        cone_attenuation(cone, Vec3{0.0F, 0.0F, -1.0F}, Vec3{0.0F, 0.0F, 1.0F}),
-        1.0F));
+    VOXEL_CHECK(approx(cone_attenuation(cone, ConeAim{Vec3{0.0F, 0.0F, -1.0F},
+                                                      Vec3{0.0F, 0.0F, 1.0F}}),
+                       1.0F));
     cone.inner_degrees = 60.0F;
     cone.outer_degrees = 120.0F;
     cone.outer_gain = 0.25F;
     VOXEL_CHECK(cone.directional());
-    VOXEL_CHECK(approx(cone_attenuation(cone, Vec3{0.0F, 0.0F, -1.0F},
-                                        Vec3{0.0F, 0.0F, -1.0F}),
+    VOXEL_CHECK(approx(cone_attenuation(cone, ConeAim{Vec3{0.0F, 0.0F, -1.0F},
+                                                      Vec3{0.0F, 0.0F, -1.0F}}),
                        1.0F));
-    VOXEL_CHECK(approx(
-        cone_attenuation(cone, Vec3{0.0F, 0.0F, -1.0F}, Vec3{0.0F, 0.0F, 1.0F}),
-        0.25F));
-    const float edge = cone_attenuation(cone, Vec3{0.0F, 0.0F, -1.0F},
-                                        Vec3{1.0F, 0.0F, -1.0F});
+    VOXEL_CHECK(approx(cone_attenuation(cone, ConeAim{Vec3{0.0F, 0.0F, -1.0F},
+                                                      Vec3{0.0F, 0.0F, 1.0F}}),
+                       0.25F));
+    const float edge = cone_attenuation(
+        cone, ConeAim{Vec3{0.0F, 0.0F, -1.0F}, Vec3{1.0F, 0.0F, -1.0F}});
     VOXEL_CHECK(approx(edge, 0.625F, 1e-3F));
-    VOXEL_CHECK(approx(
-        cone_attenuation(cone, Vec3{0.0F, 0.0F, -1.0F}, Vec3{1.0F, 0.0F, 0.0F}),
-        0.25F));
+    VOXEL_CHECK(approx(cone_attenuation(cone, ConeAim{Vec3{0.0F, 0.0F, -1.0F},
+                                                      Vec3{1.0F, 0.0F, 0.0F}}),
+                       0.25F));
 
     SpatialInput input;
     input.source_position = Vec3{5.0F, 0.0F, 0.0F};

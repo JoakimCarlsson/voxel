@@ -21,6 +21,7 @@ void test_audio_clip();
 void test_audio_mixer();
 void test_audio_resource();
 void test_audio_spatial();
+void test_audio_stream();
 void test_audio_world();
 void test_audio_zone();
 void test_scene_audio();
@@ -70,6 +71,7 @@ int main() {
     voxel::test::test_audio_resource();
     voxel::test::test_audio_spatial();
     voxel::test::test_audio_zone();
+    voxel::test::test_audio_stream();
     voxel::test::test_audio_mixer();
     voxel::test::test_audio_world();
     voxel::test::test_scene_audio();

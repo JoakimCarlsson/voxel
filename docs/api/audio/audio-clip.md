@@ -51,9 +51,14 @@ the count the samples actually hold.
 ```cpp
 [[nodiscard]] AudioClip decode_audio(std::span<const std::byte>, AudioFormat);
 [[nodiscard]] AudioClip load_audio_clip(const std::filesystem::path&);
+[[nodiscard]] AudioClipInfo read_audio_clip_info(const std::filesystem::path&);
 ```
 
-Both throw `std::runtime_error` naming the file and the problem. Games should
+`read_audio_clip_info` reads only the header, which is what decides whether a
+file is worth decoding whole. It returns `Automatic` as the policy, leaving the
+decision to `resolved_stream_policy`.
+
+All three throw `std::runtime_error` naming the file and the problem. Games should
 load through [`AssetLibrary::audio_clip`](../asset-library.md) instead, which
 caches by path and resolves asset references; the audio backend never opens a
 project path of its own.
@@ -67,7 +72,13 @@ resolved_stream_policy(AudioStreamPolicy requested, const AudioClipInfo&);
 
 `Automatic` becomes `Stream` once a clip runs 12 seconds or takes 2 MiB
 decoded, and `Decompressed` otherwise, so short effects are decoded up front
-and music and ambience stream. An explicit policy is returned unchanged.
+and music and ambience stream. An explicit policy is returned unchanged, and an
+asset's `.meta` sidecar is where that explicit choice is authored, so the same
+file streams the same way wherever it is played.
+
+A streamed file is never an `AudioClip`:
+[`AudioWorld::add_streaming_clip`](audio-world.md) keeps the path and decodes
+into a bounded ring as the voice consumes it.
 
 ## Test tones
 

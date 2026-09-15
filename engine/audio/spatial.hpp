@@ -30,8 +30,13 @@ struct SpatialResult {
 
 [[nodiscard]] float distance_attenuation(const AudioAttenuation& attenuation,
                                          float distance) noexcept;
-[[nodiscard]] float cone_attenuation(const AudioCone& cone, Vec3 source_forward,
-                                     Vec3 to_listener) noexcept;
+struct ConeAim {
+    Vec3 source_forward{0.0F, 0.0F, -1.0F};
+    Vec3 to_listener{0.0F, 0.0F, -1.0F};
+};
+
+[[nodiscard]] float cone_attenuation(const AudioCone& cone,
+                                     const ConeAim& aim) noexcept;
 [[nodiscard]] float doppler_rate(const SpatialInput& input,
                                  float distance) noexcept;
 [[nodiscard]] SpatialResult spatialize(const SpatialInput& input) noexcept;

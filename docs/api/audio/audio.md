@@ -78,6 +78,15 @@ need no persistent source.
 | `AudioBusSettings` | `gain`, `muted`, `low_pass` (1 is open, 0 is fully damped), `reverb_send` |
 | `AudioReverb` | `send`, `decay_seconds`, `damping` |
 
+## Mix states
+
+`AudioMixBus` is one bus's contribution to a whole-mix state: a `gain`
+multiplier, a `low_pass` ceiling and an added `reverb_send`. A set of them plus
+a master gain is an [`AudioMix`](audio-world.md), which is what pause,
+underwater or indoor is expressed as. It is a typed value, not a string-addressed
+DSP parameter, and it overlays the buses rather than replacing what a game set
+on them.
+
 ## Streaming
 
 `AudioStreamPolicy` is `Automatic`, `Decompressed` or `Stream`. It is asset

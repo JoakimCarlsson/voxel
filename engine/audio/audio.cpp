@@ -16,7 +16,7 @@ AudioFrames audio_frames_from_seconds(double seconds,
         return AudioFrames{};
     }
     return AudioFrames{static_cast<std::int64_t>(
-        seconds * static_cast<double>(sample_rate) + 0.5)};
+        std::llround(seconds * static_cast<double>(sample_rate)))};
 }
 
 double audio_seconds_from_frames(AudioFrames frames,

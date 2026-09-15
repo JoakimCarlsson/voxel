@@ -6,12 +6,14 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <voxel/audio.hpp>
 #include <voxel/guid.hpp>
 
 namespace voxel {
 
 struct AssetMeta {
     Guid id{};
+    AudioStreamPolicy audio_policy{AudioStreamPolicy::Automatic};
 };
 
 struct AssetIndexEntry {

@@ -69,7 +69,9 @@ const voxel::PrefabAsset& door =
 
 Note that the library's root is only ever read from.
 
-`audio_clip` decodes and caches an audio file and `audio_resource` reads a
+`audio_clip_info` reads and caches just an audio file's header, which is how the
+scene layer decides whether to decode it or stream it without touching the
+samples. `audio_clip` decodes and caches an audio file and `audio_resource` reads a
 `.audio` selection resource, both by path or by asset reference, with
 `add_audio_clip` and `add_audio_resource` for data the caller already holds.
 The audio backend never opens a project path itself: it plays what the library

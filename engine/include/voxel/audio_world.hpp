@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
@@ -25,7 +26,9 @@ struct AudioWorldConfig {
     AudioBackendKind backend{AudioBackendKind::Null};
     std::uint32_t sample_rate{audio_default_sample_rate};
     std::uint32_t voice_budget{audio_default_voice_budget};
-    std::uint32_t command_capacity{512};
+    std::uint32_t command_capacity{1024};
+    std::uint32_t stream_voices{4};
+    std::uint32_t stream_buffer_frames{16384};
     std::string device_name;
     float ramp_seconds{0.02F};
 };
@@ -259,6 +262,20 @@ class AudioBus final {
     AudioBusSettings settings_{};
 };
 
+struct AudioMix {
+    std::string name;
+    float master_gain{1.0F};
+    std::vector<AudioMixBus> buses;
+
+    [[nodiscard]] const AudioMixBus* find(AudioBusId bus) const noexcept;
+    void set(AudioBusId bus, const AudioMixBus& settings);
+
+    [[nodiscard]] bool operator==(const AudioMix&) const noexcept = default;
+};
+
+[[nodiscard]] AudioMix blend(const AudioMix& from, const AudioMix& to,
+                             float weight);
+
 class AudioWorld final {
   public:
     AudioWorld();
@@ -278,6 +295,9 @@ class AudioWorld final {
     [[nodiscard]] const AudioStats& stats() const noexcept;
 
     [[nodiscard]] AudioClipHandle add_clip(AudioClip clip);
+    [[nodiscard]] AudioClipHandle
+    add_streaming_clip(std::filesystem::path path);
+    [[nodiscard]] bool clip_streams(AudioClipHandle handle) const noexcept;
     [[nodiscard]] bool has_clip(AudioClipHandle handle) const noexcept;
     [[nodiscard]] const AudioClipInfo& clip_info(AudioClipHandle handle) const;
     void destroy_clip(AudioClipHandle handle);
@@ -359,6 +379,12 @@ class AudioWorld final {
     playbacks() const noexcept;
     [[nodiscard]] std::span<const AudioPlaybackHandle>
     finished() const noexcept;
+
+    void set_mix(const AudioMix& mix, float seconds = 0.0F);
+    void clear_mix(float seconds = 0.0F);
+    [[nodiscard]] const AudioMix& mix() const noexcept;
+    [[nodiscard]] const AudioMix& target_mix() const noexcept;
+    [[nodiscard]] bool mixing() const noexcept;
 
     void set_master_gain(float gain);
     [[nodiscard]] float master_gain() const noexcept;

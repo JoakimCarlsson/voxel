@@ -11,15 +11,20 @@ constexpr std::size_t render_block_frames = 256;
 constexpr std::array<std::size_t, 4> comb_lengths{1557, 1617, 1491, 1422};
 constexpr std::array<std::size_t, 2> allpass_lengths{225, 341};
 
-[[nodiscard]] float approach(float current, float target, float step) noexcept {
-    if (step <= 0.0F) {
-        return target;
+struct Approach {
+    float target{};
+    float step{};
+};
+
+[[nodiscard]] float approach(float current, const Approach& to) noexcept {
+    if (to.step <= 0.0F) {
+        return to.target;
     }
-    const float delta = target - current;
-    if (std::fabs(delta) <= step) {
-        return target;
+    const float delta = to.target - current;
+    if (std::fabs(delta) <= to.step) {
+        return to.target;
     }
-    return current + (delta > 0.0F ? step : -step);
+    return current + (delta > 0.0F ? to.step : -to.step);
 }
 
 [[nodiscard]] float clip_frame_mono(const AudioClip& clip,
@@ -37,13 +42,19 @@ constexpr std::array<std::size_t, 2> allpass_lengths{225, 341};
     return ((first * (1.0F - fraction)) + (second * fraction)) * scale;
 }
 
-[[nodiscard]] float clip_frame_channel(const AudioClip& clip, double position,
-                                       std::uint32_t channel) noexcept {
+struct ClipCursor {
+    double position{};
+    std::uint32_t channel{};
+};
+
+[[nodiscard]] float clip_frame_channel(const AudioClip& clip,
+                                       const ClipCursor& cursor) noexcept {
+    const double position = cursor.position;
     const auto index = static_cast<std::int64_t>(position);
     const auto fraction =
         static_cast<float>(position - static_cast<double>(index));
     const std::uint32_t source =
-        channel < clip.channels() ? channel : clip.channels() - 1;
+        cursor.channel < clip.channels() ? cursor.channel : clip.channels() - 1;
     return (clip.sample(index, source) * (1.0F - fraction)) +
            (clip.sample(index + 1, source) * fraction);
 }
@@ -55,7 +66,7 @@ Reverb::Reverb() {
     allpasses_.resize(allpass_lengths.size());
 }
 
-void Reverb::configure(const AudioReverb& settings, std::uint32_t sample_rate) {
+void Reverb::resize(std::uint32_t sample_rate) {
     const float scale = static_cast<float>(sample_rate) / 44100.0F;
     for (std::size_t index = 0; index < combs_.size(); ++index) {
         const auto length = static_cast<std::size_t>(
@@ -75,6 +86,9 @@ void Reverb::configure(const AudioReverb& settings, std::uint32_t sample_rate) {
             allpasses_[index].cursor = 0;
         }
     }
+}
+
+void Reverb::configure(const AudioReverb& settings) noexcept {
     const float decay = std::clamp(settings.decay_seconds, 0.05F, 12.0F);
     feedback_ = std::clamp(1.0F - (0.45F / decay), 0.1F, 0.96F);
     damping_ = std::clamp(settings.damping, 0.0F, 0.98F);
@@ -90,7 +104,7 @@ void Reverb::reset() noexcept {
     }
 }
 
-void Reverb::process(float input, float& left, float& right) noexcept {
+void Reverb::process(float input, StereoSample& out) noexcept {
     float accumulated = 0.0F;
     for (Comb& comb : combs_) {
         if (comb.line.empty()) {
@@ -113,27 +127,29 @@ void Reverb::process(float input, float& left, float& right) noexcept {
         allpass.cursor = (allpass.cursor + 1) % allpass.line.size();
         value = output;
     }
-    left = value;
-    right = -value;
+    out.left = value;
+    out.right = -value;
 }
 
-Mixer::Mixer(std::uint32_t sample_rate, std::uint32_t voice_budget,
-             std::uint32_t bus_capacity, std::uint32_t command_capacity,
-             float ramp_seconds)
-    : sample_rate_{sample_rate == 0 ? audio_default_sample_rate : sample_rate},
-      voices_(voice_budget == 0 ? 1 : voice_budget),
-      buses_(bus_capacity == 0 ? 1 : bus_capacity),
-      bus_scratch_(
-          static_cast<std::size_t>(bus_capacity == 0 ? 1 : bus_capacity) * 2 *
-          render_block_frames),
-      bus_low_pass_(
-          static_cast<std::size_t>(bus_capacity == 0 ? 1 : bus_capacity) * 2),
-      reverb_scratch_(render_block_frames), commands_{command_capacity},
-      events_{command_capacity} {
-    ramp_ = ramp_seconds <= 0.0F
-                ? 0.0F
-                : 1.0F / (ramp_seconds * static_cast<float>(sample_rate_));
-    reverb_.configure(reverb_settings_, sample_rate_);
+Mixer::Mixer(const MixerConfig& config)
+    : sample_rate_{config.sample_rate == 0 ? audio_default_sample_rate
+                                           : config.sample_rate},
+      voices_(config.voice_budget == 0 ? 1 : config.voice_budget),
+      buses_(config.bus_capacity == 0 ? 1 : config.bus_capacity),
+      bus_scratch_(static_cast<std::size_t>(
+                       config.bus_capacity == 0 ? 1 : config.bus_capacity) *
+                   2 * render_block_frames),
+      bus_low_pass_(static_cast<std::size_t>(
+                        config.bus_capacity == 0 ? 1 : config.bus_capacity) *
+                    2),
+      reverb_scratch_(render_block_frames), commands_{config.command_capacity},
+      events_{config.command_capacity} {
+    ramp_ =
+        config.ramp_seconds <= 0.0F
+            ? 0.0F
+            : 1.0F / (config.ramp_seconds * static_cast<float>(sample_rate_));
+    reverb_.resize(sample_rate_);
+    reverb_.configure(reverb_settings_);
 }
 
 bool Mixer::submit(const MixerCommand& command) noexcept {
@@ -145,19 +161,22 @@ bool Mixer::take_event(MixerEvent& event) noexcept {
 }
 
 void Mixer::release(MixerVoiceState& voice, MixerEventKind kind) noexcept {
-    if (voice.clip != nullptr) {
-        MixerEvent event;
-        event.kind = kind;
-        event.voice = static_cast<std::uint32_t>(&voice - voices_.data());
-        event.generation = voice.generation;
-        event.clip = voice.clip;
-        event.position = static_cast<std::int64_t>(voice.position);
-        static_cast<void>(events_.push(event));
+    if (!voice.active) {
+        return;
     }
+    MixerEvent event;
+    event.kind = kind;
+    event.voice = static_cast<std::uint32_t>(&voice - voices_.data());
+    event.generation = voice.generation;
+    event.clip = voice.clip;
+    event.ring = voice.ring;
+    event.position = static_cast<std::int64_t>(voice.position);
+    static_cast<void>(events_.push(event));
     voice.active = false;
     voice.paused = false;
     voice.started = false;
     voice.clip = nullptr;
+    voice.ring = nullptr;
     voice.position = 0.0;
 }
 
@@ -171,7 +190,7 @@ void Mixer::apply(const MixerCommand& command) noexcept {
         return;
     case MixerCommandKind::Reverb:
         reverb_settings_ = command.reverb;
-        reverb_.configure(reverb_settings_, sample_rate_);
+        reverb_.configure(reverb_settings_);
         return;
     case MixerCommandKind::Bus:
         if (command.bus < buses_.size()) {
@@ -202,8 +221,18 @@ void Mixer::apply(const MixerCommand& command) noexcept {
         voice.generation = command.generation;
         voice.bus = command.bus;
         voice.clip = command.clip;
+        voice.ring = command.ring;
         voice.looping = command.looping;
         voice.position = static_cast<double>(command.offset);
+        voice.rate_scale = command.source_rate == 0
+                               ? 1.0
+                               : static_cast<double>(command.source_rate) /
+                                     static_cast<double>(sample_rate_);
+        voice.stream_fraction = 2.0;
+        voice.stream_a_left = 0.0F;
+        voice.stream_a_right = 0.0F;
+        voice.stream_b_left = 0.0F;
+        voice.stream_b_right = 0.0F;
         voice.start_frame = command.start_frame;
         voice.target = command.parameters;
         voice.current = command.parameters;
@@ -258,18 +287,22 @@ void Mixer::render_block(std::span<float> block) noexcept {
     std::ranges::fill(reverb_input, 0.0F);
 
     for (MixerVoiceState& voice : voices_) {
-        if (!voice.active || voice.clip == nullptr) {
+        if (!voice.active || (voice.clip == nullptr && voice.ring == nullptr)) {
             continue;
         }
-        const AudioClip& clip = *voice.clip;
+        const AudioClip* clip = voice.clip;
         const std::size_t bus =
             voice.bus < bus_count ? voice.bus : bus_count - 1;
         const AudioBusSettings& settings = buses_[bus];
         const double rate =
             static_cast<double>(std::max(voice.target.rate, 0.001F)) *
-            (static_cast<double>(clip.sample_rate()) /
-             static_cast<double>(sample_rate_));
-        const bool stereo_source = clip.channels() > 1 && !voice.target.spatial;
+            (clip != nullptr ? static_cast<double>(clip->sample_rate()) /
+                                   static_cast<double>(sample_rate_)
+                             : voice.rate_scale);
+        const bool stereo_source =
+            !voice.target.spatial &&
+            (clip != nullptr ? clip->channels() > 1
+                             : voice.ring->channels() > 1);
         bool finished = false;
         for (std::size_t frame = 0; frame < frames && !finished; ++frame) {
             const std::int64_t now = clock + static_cast<std::int64_t>(frame);
@@ -282,30 +315,65 @@ void Mixer::render_block(std::span<float> block) noexcept {
             if (voice.paused || suspended_) {
                 continue;
             }
-            if (voice.position >= static_cast<double>(clip.frames().value)) {
-                if (!voice.looping || clip.frames().value <= 0) {
+            if (clip != nullptr &&
+                voice.position >= static_cast<double>(clip->frames().value)) {
+                if (!voice.looping || clip->frames().value <= 0) {
                     finished = true;
                     break;
                 }
                 voice.position = std::fmod(
-                    voice.position, static_cast<double>(clip.frames().value));
+                    voice.position, static_cast<double>(clip->frames().value));
             }
-            voice.current.gain_left = approach(voice.current.gain_left,
-                                               voice.target.gain_left, ramp_);
-            voice.current.gain_right = approach(voice.current.gain_right,
-                                                voice.target.gain_right, ramp_);
-            voice.current.low_pass =
-                approach(voice.current.low_pass, voice.target.low_pass, ramp_);
-            voice.current.reverb_send = approach(
-                voice.current.reverb_send, voice.target.reverb_send, ramp_);
+            voice.current.gain_left =
+                approach(voice.current.gain_left,
+                         Approach{voice.target.gain_left, ramp_});
+            voice.current.gain_right =
+                approach(voice.current.gain_right,
+                         Approach{voice.target.gain_right, ramp_});
+            voice.current.low_pass = approach(
+                voice.current.low_pass, Approach{voice.target.low_pass, ramp_});
+            voice.current.reverb_send =
+                approach(voice.current.reverb_send,
+                         Approach{voice.target.reverb_send, ramp_});
 
             float left = 0.0F;
             float right = 0.0F;
-            if (stereo_source) {
-                left = clip_frame_channel(clip, voice.position, 0);
-                right = clip_frame_channel(clip, voice.position, 1);
+            if (clip == nullptr) {
+                while (voice.stream_fraction >= 1.0) {
+                    voice.stream_fraction -= 1.0;
+                    voice.stream_a_left = voice.stream_b_left;
+                    voice.stream_a_right = voice.stream_b_right;
+                    if (!voice.ring->read_frame(voice.stream_b_left,
+                                                voice.stream_b_right)) {
+                        if (voice.ring->exhausted()) {
+                            finished = true;
+                            break;
+                        }
+                        voice.ring->count_underrun();
+                        voice.stream_b_left = 0.0F;
+                        voice.stream_b_right = 0.0F;
+                    }
+                    voice.position += 1.0;
+                }
+                if (finished) {
+                    break;
+                }
+                const auto blend = static_cast<float>(voice.stream_fraction);
+                left = voice.stream_a_left +
+                       ((voice.stream_b_left - voice.stream_a_left) * blend);
+                right = voice.stream_a_right +
+                        ((voice.stream_b_right - voice.stream_a_right) * blend);
+                if (!stereo_source) {
+                    const float mono = (left + right) * 0.5F;
+                    left = mono;
+                    right = mono;
+                }
+            } else if (stereo_source) {
+                left = clip_frame_channel(*clip, ClipCursor{voice.position, 0});
+                right =
+                    clip_frame_channel(*clip, ClipCursor{voice.position, 1});
             } else {
-                const float mono = clip_frame_mono(clip, voice.position);
+                const float mono = clip_frame_mono(*clip, voice.position);
                 left = mono;
                 right = mono;
             }
@@ -324,7 +392,11 @@ void Mixer::render_block(std::span<float> block) noexcept {
                 (left + right) * 0.5F *
                 std::clamp(voice.current.reverb_send + settings.reverb_send,
                            0.0F, 1.0F);
-            voice.position += rate;
+            if (clip == nullptr) {
+                voice.stream_fraction += rate;
+            } else {
+                voice.position += rate;
+            }
         }
         if (finished) {
             release(voice, MixerEventKind::Finished);
@@ -351,14 +423,13 @@ void Mixer::render_block(std::span<float> block) noexcept {
     }
 
     for (std::size_t frame = 0; frame < frames; ++frame) {
-        master_current_ = approach(master_current_, master_gain_, ramp_);
-        float wet_left = 0.0F;
-        float wet_right = 0.0F;
-        reverb_.process(reverb_input[frame] * reverb_settings_.send, wet_left,
-                        wet_right);
+        master_current_ =
+            approach(master_current_, Approach{master_gain_, ramp_});
+        StereoSample wet{};
+        reverb_.process(reverb_input[frame] * reverb_settings_.send, wet);
         const std::size_t offset = frame * audio_channel_count;
-        block[offset] = (block[offset] + wet_left) * master_current_;
-        block[offset + 1] = (block[offset + 1] + wet_right) * master_current_;
+        block[offset] = (block[offset] + wet.left) * master_current_;
+        block[offset + 1] = (block[offset + 1] + wet.right) * master_current_;
     }
 
     clock_.store(clock + static_cast<std::int64_t>(frames),

@@ -1,3 +1,4 @@
+#include "output/writer.hpp"
 #include "tests/check.hpp"
 #include "tests/project_fixture.hpp"
 
@@ -143,6 +144,66 @@ void test_audio_assets() {
     VOXEL_CHECK(!invalid.result.ok());
     VOXEL_CHECK(invalid.result.code() == ExitCode::Validation);
     VOXEL_CHECK(contains(write_json(invalid.result.value), "missing"));
+
+    const Execution unreadable =
+        project.run({"asset", "show", "audio/nothing.wav"});
+    VOXEL_CHECK(!unreadable.result.ok());
+    VOXEL_CHECK(unreadable.result.error_key() == "unknown_asset");
+}
+
+void test_audio_asset_formats() {
+    const TempProject project{"audio-formats"};
+    write_bytes(project.root() / "audio" / "step.wav", wav_bytes(4800));
+    static_cast<void>(ensure_asset_meta(project.root() / "audio" / "step.wav"));
+
+    const Execution listed = project.run({"asset", "list", "--kind", "audio"});
+    VOXEL_CHECK(listed.result.ok());
+    VOXEL_CHECK(listed.result.value.items().size() == 1);
+    for (const Format format :
+         {Format::Human, Format::Json, Format::Ndjson, Format::Tsv}) {
+        const std::string text = render(listed.result, format);
+        VOXEL_CHECK(contains(text, "audio/step.wav"));
+        VOXEL_CHECK(contains(text, "audio"));
+    }
+
+    const Execution shown = project.run({"asset", "show", "audio/step.wav"});
+    VOXEL_CHECK(shown.result.ok());
+    for (const Format format :
+         {Format::Human, Format::Json, Format::Ndjson, Format::Tsv}) {
+        const std::string text = render(shown.result, format);
+        VOXEL_CHECK(contains(text, "48000"));
+        VOXEL_CHECK(contains(text, "wav"));
+    }
+}
+
+void test_audio_component_dry_run() {
+    const TempProject project{"audio-dry-run"};
+    const std::string address =
+        "scenes/main.scene#" + to_string(project.sample().light);
+
+    const Execution attempted = project.run(
+        {"component", "add", address, "voxel.audio_source", "--dry-run"});
+    VOXEL_CHECK(attempted.result.ok());
+    const Execution listed = project.run({"component", "list", address});
+    VOXEL_CHECK(listed.result.ok());
+    VOXEL_CHECK(
+        !contains(write_json(listed.result.value), "voxel.audio_source"));
+
+    VOXEL_CHECK(project.run({"component", "add", address, "voxel.audio_source"})
+                    .result.ok());
+    const Execution missing =
+        project.run({"component", "set", address,
+                     "voxel.audio_source.resource=audio/gone.wav"});
+    VOXEL_CHECK(!missing.result.ok());
+
+    const Execution zoned =
+        project.run({"component", "add", address, "voxel.audio_zone"});
+    VOXEL_CHECK(zoned.result.ok());
+    const Execution sized = project.run(
+        {"component", "set", address, "voxel.audio_zone.half_extents=3,2,3"});
+    VOXEL_CHECK(sized.result.ok());
+    const Execution shown = project.run({"component", "list", address});
+    VOXEL_CHECK(contains(write_json(shown.result.value), "voxel.audio_zone"));
 }
 
 void test_audio_scene_validation() {

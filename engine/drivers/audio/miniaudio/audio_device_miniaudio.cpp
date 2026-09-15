@@ -59,7 +59,7 @@ class MiniaudioDevice final : public Device {
         self->callback_(self->user_, static_cast<float*>(output), frames);
     }
 
-    ma_device device_{};
+    ma_device device_;
     RenderCallback callback_{};
     void* user_{};
     std::string name_;

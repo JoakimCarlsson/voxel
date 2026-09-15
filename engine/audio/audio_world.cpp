@@ -1,4 +1,5 @@
 #include "audio/audio_device.hpp"
+#include "audio/audio_stream.hpp"
 #include "audio/mixer.hpp"
 #include "audio/spatial.hpp"
 #include "core/slot_map.hpp"
@@ -20,6 +21,9 @@ constexpr float minimum_audible_gain = 0.0005F;
 
 struct ClipSlot {
     std::shared_ptr<AudioClip> clip;
+    AudioClipInfo info{};
+    std::filesystem::path path;
+    bool streaming{};
     std::int32_t outstanding{};
     bool doomed{};
 };
@@ -58,6 +62,9 @@ struct PlaybackSlot {
     double position{};
     float audibility{};
     VoiceParameters parameters{};
+    std::unique_ptr<AudioStream> stream;
+    std::size_t ring{};
+    bool has_ring{};
 };
 
 struct VoiceSlot {
@@ -65,12 +72,17 @@ struct VoiceSlot {
     bool used{};
 };
 
-[[nodiscard]] float smoothed(float current, float target, float delta,
-                             float seconds) noexcept {
-    if (seconds <= 0.0F || delta <= 0.0F) {
+struct Ramp {
+    float delta{};
+    float seconds{};
+};
+
+[[nodiscard]] float smoothed(float current, float target,
+                             const Ramp& ramp) noexcept {
+    if (ramp.seconds <= 0.0F || ramp.delta <= 0.0F) {
         return target;
     }
-    const float step = std::clamp(delta / seconds, 0.0F, 1.0F);
+    const float step = std::clamp(ramp.delta / ramp.seconds, 0.0F, 1.0F);
     return current + ((target - current) * step);
 }
 
@@ -155,6 +167,63 @@ void AudioListener::set_gain(float gain) noexcept {
     gain_ = std::max(gain, 0.0F);
 }
 
+const AudioMixBus* AudioMix::find(AudioBusId bus) const noexcept {
+    for (const AudioMixBus& entry : buses) {
+        if (entry.bus == bus) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+void AudioMix::set(AudioBusId bus, const AudioMixBus& settings) {
+    for (AudioMixBus& entry : buses) {
+        if (entry.bus == bus) {
+            entry = settings;
+            entry.bus = bus;
+            return;
+        }
+    }
+    AudioMixBus added = settings;
+    added.bus = bus;
+    buses.push_back(added);
+}
+
+AudioMix blend(const AudioMix& from, const AudioMix& to, float weight) {
+    const float t = std::clamp(weight, 0.0F, 1.0F);
+    AudioMix result;
+    result.name = t >= 0.5F ? to.name : from.name;
+    result.master_gain =
+        from.master_gain + ((to.master_gain - from.master_gain) * t);
+    for (const AudioMixBus& entry : from.buses) {
+        const AudioMixBus* other = to.find(entry.bus);
+        const AudioMixBus wanted =
+            other != nullptr ? *other : AudioMixBus{entry.bus};
+        AudioMixBus mixed;
+        mixed.bus = entry.bus;
+        mixed.gain = entry.gain + ((wanted.gain - entry.gain) * t);
+        mixed.low_pass =
+            entry.low_pass + ((wanted.low_pass - entry.low_pass) * t);
+        mixed.reverb_send =
+            entry.reverb_send + ((wanted.reverb_send - entry.reverb_send) * t);
+        result.buses.push_back(mixed);
+    }
+    for (const AudioMixBus& entry : to.buses) {
+        if (from.find(entry.bus) != nullptr) {
+            continue;
+        }
+        const AudioMixBus rest{entry.bus};
+        AudioMixBus mixed;
+        mixed.bus = entry.bus;
+        mixed.gain = rest.gain + ((entry.gain - rest.gain) * t);
+        mixed.low_pass = rest.low_pass + ((entry.low_pass - rest.low_pass) * t);
+        mixed.reverb_send =
+            rest.reverb_send + ((entry.reverb_send - rest.reverb_send) * t);
+        result.buses.push_back(mixed);
+    }
+    return result;
+}
+
 void AudioBus::set_gain(float gain) noexcept {
     settings_.gain = std::max(gain, 0.0F);
 }
@@ -185,6 +254,9 @@ struct AudioWorld::Impl {
     AudioListenerHandle active{};
 
     std::vector<VoiceSlot> voices;
+    std::vector<std::unique_ptr<StreamRing>> rings;
+    std::vector<bool> ring_busy;
+    std::vector<float> stream_scratch;
     std::uint32_t next_generation{1};
 
     AudioEnvironment default_environment{};
@@ -204,6 +276,12 @@ struct AudioWorld::Impl {
     bool suspended{};
     bool buses_dirty{true};
     AudioReverb published_reverb{};
+    AudioMix mix_from{};
+    AudioMix mix_to{};
+    AudioMix mix_now{};
+    float mix_seconds{};
+    float mix_elapsed{};
+    bool mix_running{};
 
     std::unique_ptr<Mixer> mixer;
     std::unique_ptr<audio_driver::Device> device;
@@ -222,10 +300,20 @@ struct AudioWorld::Impl {
         if (backend == AudioBackendKind::Device) {
             open_device();
         }
-        mixer = std::make_unique<Mixer>(config.sample_rate, config.voice_budget,
-                                        bus_capacity, config.command_capacity,
-                                        config.ramp_seconds);
+        mixer = std::make_unique<Mixer>(
+            MixerConfig{config.sample_rate, config.voice_budget, bus_capacity,
+                        config.command_capacity, config.ramp_seconds});
         voices.resize(config.voice_budget);
+        if (config.stream_buffer_frames < 1024) {
+            config.stream_buffer_frames = 1024;
+        }
+        rings.reserve(config.stream_voices);
+        for (std::uint32_t index = 0; index < config.stream_voices; ++index) {
+            rings.push_back(std::make_unique<StreamRing>());
+        }
+        ring_busy.assign(config.stream_voices, false);
+        stream_scratch.resize(
+            static_cast<std::size_t>(config.stream_buffer_frames) * 2);
         for (const std::string_view name :
              {audio_buses::master, audio_buses::music, audio_buses::effects,
               audio_buses::ambient, audio_buses::ui}) {
@@ -331,6 +419,66 @@ struct AudioWorld::Impl {
         return slot == nullptr ? nullptr : slot->clip.get();
     }
 
+    [[nodiscard]] const ClipSlot* clip_slot(AudioClipHandle handle) const {
+        return clips.find(handle);
+    }
+
+    [[nodiscard]] std::size_t claim_ring() {
+        for (std::size_t index = 0; index < ring_busy.size(); ++index) {
+            if (!ring_busy[index]) {
+                ring_busy[index] = true;
+                return index;
+            }
+        }
+        return ring_busy.size();
+    }
+
+    void return_ring(const StreamRing* ring) {
+        for (std::size_t index = 0; index < rings.size(); ++index) {
+            if (rings[index].get() == ring) {
+                ring_busy[index] = false;
+                return;
+            }
+        }
+    }
+
+    void pump(PlaybackSlot& playback) {
+        if (!playback.has_ring || playback.stream == nullptr ||
+            playback.ring >= rings.size()) {
+            return;
+        }
+        StreamRing& ring = *rings[playback.ring];
+        const std::uint32_t channels = ring.channels();
+        while (true) {
+            const std::size_t room = ring.writable_frames();
+            if (room == 0) {
+                break;
+            }
+            const std::size_t wanted =
+                std::min(room, stream_scratch.size() / channels);
+            if (wanted == 0) {
+                break;
+            }
+            const std::span<float> block{stream_scratch.data(),
+                                         wanted * channels};
+            const std::size_t read = playback.stream->read(block);
+            if (read > 0) {
+                ring.write(block.first(read * channels));
+            }
+            if (read < wanted) {
+                if (playback.looping) {
+                    playback.stream->seek(0);
+                    if (read == 0) {
+                        break;
+                    }
+                    continue;
+                }
+                ring.set_exhausted(true);
+                break;
+            }
+        }
+    }
+
     void retain(AudioClipHandle handle) {
         if (ClipSlot* slot = clips.find(handle); slot != nullptr) {
             ++slot->outstanding;
@@ -391,8 +539,18 @@ struct AudioWorld::Impl {
 
     bool start_voice(PlaybackSlot& playback, AudioPlaybackHandle handle,
                      std::uint32_t voice) {
-        const AudioClip* clip = clip_pointer(playback.clip);
-        if (clip == nullptr) {
+        const ClipSlot* slot = clip_slot(playback.clip);
+        if (slot == nullptr) {
+            return false;
+        }
+        const AudioClip* clip = slot->clip.get();
+        StreamRing* ring = nullptr;
+        if (slot->streaming) {
+            if (!open_stream_for(playback, *slot)) {
+                return false;
+            }
+            ring = rings[playback.ring].get();
+        } else if (clip == nullptr) {
             return false;
         }
         playback.voice = voice;
@@ -408,13 +566,47 @@ struct AudioWorld::Impl {
         command.generation = playback.generation;
         command.bus = bus_index(playback.bus);
         command.clip = clip;
+        command.ring = ring;
+        command.source_rate =
+            clip != nullptr ? clip->sample_rate() : slot->info.sample_rate;
         command.looping = playback.looping;
         command.start_frame = playback.start.value;
         command.offset = static_cast<std::int64_t>(playback.position);
         command.parameters = playback.parameters;
-        retain(playback.clip);
+        if (clip != nullptr) {
+            retain(playback.clip);
+        }
         push(command);
         return true;
+    }
+
+    [[nodiscard]] bool open_stream_for(PlaybackSlot& playback,
+                                       const ClipSlot& slot) {
+        if (playback.has_ring) {
+            return false;
+        }
+        const std::size_t index = claim_ring();
+        if (index >= rings.size()) {
+            return false;
+        }
+        try {
+            playback.stream = open_audio_stream(slot.path);
+        } catch (const std::exception&) {
+            ring_busy[index] = false;
+            return false;
+        }
+        playback.stream->seek(static_cast<std::int64_t>(playback.position));
+        playback.ring = index;
+        playback.has_ring = true;
+        rings[index]->configure(playback.stream->info().channels,
+                                config.stream_buffer_frames);
+        pump(playback);
+        return true;
+    }
+
+    void forget_stream(PlaybackSlot& playback) {
+        playback.has_ring = false;
+        playback.stream.reset();
     }
 
     void publish_buses() {
@@ -423,6 +615,17 @@ struct AudioWorld::Impl {
             command.kind = MixerCommandKind::Bus;
             command.bus = static_cast<std::uint32_t>(index);
             command.bus_settings = bus_storage[index].settings();
+            if (const AudioMixBus* overlay =
+                    mix_now.find(bus_storage[index].id());
+                overlay != nullptr) {
+                command.bus_settings.gain *= std::max(overlay->gain, 0.0F);
+                command.bus_settings.low_pass =
+                    std::min(command.bus_settings.low_pass,
+                             std::clamp(overlay->low_pass, 0.0F, 1.0F));
+                command.bus_settings.reverb_send = std::clamp(
+                    command.bus_settings.reverb_send + overlay->reverb_send,
+                    0.0F, 1.0F);
+            }
             if (bus_storage[index].id() != master) {
                 command.bus_settings.low_pass =
                     std::min(command.bus_settings.low_pass,
@@ -431,6 +634,27 @@ struct AudioWorld::Impl {
             push(command);
         }
         buses_dirty = false;
+    }
+
+    void advance_mix(float delta) {
+        if (!mix_running) {
+            return;
+        }
+        mix_elapsed += delta;
+        const float weight =
+            mix_seconds <= 0.0F
+                ? 1.0F
+                : std::clamp(mix_elapsed / mix_seconds, 0.0F, 1.0F);
+        mix_now = blend(mix_from, mix_to, weight);
+        buses_dirty = true;
+        if (weight >= 1.0F) {
+            mix_now = mix_to;
+            mix_running = false;
+        }
+    }
+
+    [[nodiscard]] float mix_master() const noexcept {
+        return std::max(mix_now.master_gain, 0.0F);
     }
 
     void publish_reverb() {
@@ -498,19 +722,19 @@ struct AudioWorld::Impl {
                 std::max(transition, zone.settings().transition_seconds);
         }
         const float previous_damping = environment.high_frequency_damping;
-        environment.reverb.send = smoothed(
-            environment.reverb.send, target.reverb.send, delta, transition);
+        const Ramp ramp{delta, transition};
+        environment.reverb.send =
+            smoothed(environment.reverb.send, target.reverb.send, ramp);
         environment.reverb.decay_seconds =
             smoothed(environment.reverb.decay_seconds,
-                     target.reverb.decay_seconds, delta, transition);
+                     target.reverb.decay_seconds, ramp);
         environment.reverb.damping =
-            smoothed(environment.reverb.damping, target.reverb.damping, delta,
-                     transition);
+            smoothed(environment.reverb.damping, target.reverb.damping, ramp);
         environment.high_frequency_damping =
             smoothed(environment.high_frequency_damping,
-                     target.high_frequency_damping, delta, transition);
-        environment.ambient_gain = smoothed(
-            environment.ambient_gain, target.ambient_gain, delta, transition);
+                     target.high_frequency_damping, ramp);
+        environment.ambient_gain =
+            smoothed(environment.ambient_gain, target.ambient_gain, ramp);
         if (std::fabs(previous_damping - environment.high_frequency_damping) >
             1e-4F) {
             buses_dirty = true;
@@ -568,6 +792,9 @@ struct AudioWorld::Impl {
                     }
                 }
             }
+            if (event.ring != nullptr) {
+                return_ring(event.ring);
+            }
             if (event.voice >= voices.size()) {
                 continue;
             }
@@ -580,6 +807,9 @@ struct AudioWorld::Impl {
             voices[event.voice].used = false;
             voices[event.voice].owner = AudioPlaybackHandle{};
             playback->has_voice = false;
+            if (event.ring != nullptr) {
+                forget_stream(*playback);
+            }
             if (event.kind == MixerEventKind::Finished) {
                 playback->finished = true;
             }
@@ -598,6 +828,8 @@ struct AudioWorld::Impl {
         for (const AudioPlaybackHandle handle : doomed) {
             PlaybackSlot& playback = playbacks.at(handle);
             stop_voice(playback);
+            playback.stream.reset();
+            playback.has_ring = false;
             release(playback.clip);
             finished.push_back(handle);
             playbacks.erase(handle);
@@ -715,8 +947,25 @@ const AudioStats& AudioWorld::stats() const noexcept {
 
 AudioClipHandle AudioWorld::add_clip(AudioClip clip) {
     ClipSlot slot;
+    slot.info = clip.info();
     slot.clip = std::make_shared<AudioClip>(std::move(clip));
+    slot.info.frames = slot.clip->frames();
     return impl_->clips.emplace(std::move(slot));
+}
+
+AudioClipHandle AudioWorld::add_streaming_clip(std::filesystem::path path) {
+    const std::unique_ptr<AudioStream> stream = open_audio_stream(path);
+    ClipSlot slot;
+    slot.info = stream->info();
+    slot.info.policy = AudioStreamPolicy::Stream;
+    slot.path = std::move(path);
+    slot.streaming = true;
+    return impl_->clips.emplace(std::move(slot));
+}
+
+bool AudioWorld::clip_streams(AudioClipHandle handle) const noexcept {
+    const ClipSlot* slot = impl_->clips.find(handle);
+    return slot != nullptr && slot->streaming;
 }
 
 bool AudioWorld::has_clip(AudioClipHandle handle) const noexcept {
@@ -729,7 +978,7 @@ const AudioClipInfo& AudioWorld::clip_info(AudioClipHandle handle) const {
     if (slot == nullptr) {
         throw std::out_of_range{"no audio clip for this handle"};
     }
-    return slot->clip->info();
+    return slot->info;
 }
 
 void AudioWorld::destroy_clip(AudioClipHandle handle) {
@@ -848,12 +1097,9 @@ AudioBusId AudioWorld::find_bus(std::string_view name) const noexcept {
 }
 
 bool AudioWorld::has_bus(AudioBusId id) const noexcept {
-    for (const AudioBus& bus : impl_->bus_storage) {
-        if (bus.id() == id) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(impl_->bus_storage, [id](const AudioBus& bus) {
+        return bus.id() == id;
+    });
 }
 
 AudioBus& AudioWorld::bus(AudioBusId id) {
@@ -888,7 +1134,7 @@ AudioSourceHandle AudioWorld::create_source() {
     if (!source.bus_.valid()) {
         source.bus_ = impl_->master;
     }
-    return impl_->sources.emplace(std::move(source));
+    return impl_->sources.emplace(source);
 }
 
 bool AudioWorld::has_source(AudioSourceHandle handle) const noexcept {
@@ -1041,7 +1287,7 @@ AudioPlaybackHandle AudioWorld::play_scheduled(AudioSourceHandle handle,
     }
     AudioSelection selection{};
     const AudioClipHandle clip = impl_->clip_of(source->resource_, selection);
-    if (!clip.valid() || impl_->clip_pointer(clip) == nullptr) {
+    if (!clip.valid() || impl_->clip_slot(clip) == nullptr) {
         return {};
     }
     PlaybackSlot playback;
@@ -1067,7 +1313,7 @@ AudioPlaybackHandle AudioWorld::play_scheduled(AudioSourceHandle handle,
 AudioPlaybackHandle AudioWorld::play_one_shot(const AudioOneShot& shot) {
     AudioSelection selection{};
     const AudioClipHandle clip = impl_->clip_of(shot.resource, selection);
-    if (!clip.valid() || impl_->clip_pointer(clip) == nullptr) {
+    if (!clip.valid() || impl_->clip_slot(clip) == nullptr) {
         return {};
     }
     PlaybackSlot playback;
@@ -1170,6 +1416,39 @@ std::span<const AudioPlaybackHandle> AudioWorld::finished() const noexcept {
     return impl_->finished;
 }
 
+void AudioWorld::set_mix(const AudioMix& mix, float seconds) {
+    impl_->mix_from = impl_->mix_now;
+    impl_->mix_to = mix;
+    impl_->mix_seconds = std::max(seconds, 0.0F);
+    impl_->mix_elapsed = 0.0F;
+    impl_->mix_running = true;
+    if (impl_->mix_seconds <= 0.0F) {
+        impl_->mix_now = impl_->mix_to;
+        impl_->mix_running = false;
+        impl_->buses_dirty = true;
+    }
+}
+
+void AudioWorld::clear_mix(float seconds) {
+    AudioMix rest;
+    for (const AudioMixBus& entry : impl_->mix_now.buses) {
+        rest.set(entry.bus, AudioMixBus{entry.bus});
+    }
+    set_mix(rest, seconds);
+}
+
+const AudioMix& AudioWorld::mix() const noexcept {
+    return impl_->mix_now;
+}
+
+const AudioMix& AudioWorld::target_mix() const noexcept {
+    return impl_->mix_to;
+}
+
+bool AudioWorld::mixing() const noexcept {
+    return impl_->mix_running;
+}
+
 void AudioWorld::set_master_gain(float gain) {
     impl_->master_gain = std::max(gain, 0.0F);
 }
@@ -1200,8 +1479,8 @@ void AudioWorld::update(float delta_seconds) {
         const float seconds = target > source.smoothed_obstruction_
                                   ? state.obstruction.attack_seconds
                                   : state.obstruction.release_seconds;
-        source.smoothed_obstruction_ =
-            smoothed(source.smoothed_obstruction_, target, delta, seconds);
+        source.smoothed_obstruction_ = smoothed(source.smoothed_obstruction_,
+                                                target, Ramp{delta, seconds});
     }
 
     AudioListener* listener = state.listeners.find(state.active);
@@ -1216,6 +1495,7 @@ void AudioWorld::update(float delta_seconds) {
         }
     }
 
+    state.advance_mix(delta);
     state.evaluate_environment(delta, listener_position);
 
     const float listener_gain =
@@ -1241,8 +1521,8 @@ void AudioWorld::update(float delta_seconds) {
             playback.attenuation = source->attenuation_;
             playback.cone = source->cone_;
         }
-        const AudioClip* clip = state.clip_pointer(playback.clip);
-        if (clip == nullptr) {
+        const ClipSlot* slot = state.clip_slot(playback.clip);
+        if (slot == nullptr) {
             playback.finished = true;
             continue;
         }
@@ -1286,7 +1566,7 @@ void AudioWorld::update(float delta_seconds) {
             parameters.gain_right *= direct;
             gain *= direct;
         }
-        if (state.bus_storage.size() > 0 &&
+        if (!state.bus_storage.empty() &&
             playback.bus == state.find_bus(audio_buses::ambient)) {
             const float ambient =
                 std::max(state.environment.ambient_gain, 0.0F);
@@ -1372,7 +1652,7 @@ void AudioWorld::update(float delta_seconds) {
             continue;
         }
         if (!state.start_voice(playback, handle, free_voice)) {
-            playback.finished = true;
+            playback.virtualized = true;
             continue;
         }
         if (playback.paused) {
@@ -1386,19 +1666,25 @@ void AudioWorld::update(float delta_seconds) {
 
     for (const AudioPlaybackHandle handle : state.live) {
         PlaybackSlot& playback = state.playbacks.at(handle);
-        if (playback.finished || playback.paused || state.suspended) {
+        if (playback.finished) {
             continue;
         }
-        const AudioClip* clip = state.clip_pointer(playback.clip);
-        if (clip == nullptr) {
+        if (playback.has_ring && !playback.paused && !state.suspended) {
+            state.pump(playback);
+        }
+        if (playback.paused || state.suspended) {
+            continue;
+        }
+        const ClipSlot* slot = state.clip_slot(playback.clip);
+        if (slot == nullptr) {
             continue;
         }
         const double advance =
             static_cast<double>(delta) * rate *
             static_cast<double>(playback.parameters.rate) *
-            (static_cast<double>(clip->sample_rate()) / rate);
+            (static_cast<double>(slot->info.sample_rate) / rate);
         playback.position += advance;
-        const auto frames = static_cast<double>(clip->frames().value);
+        const auto frames = static_cast<double>(slot->info.frames.value);
         if (frames > 0.0 && playback.position >= frames) {
             if (playback.looping) {
                 playback.position = std::fmod(playback.position, frames);
@@ -1413,7 +1699,8 @@ void AudioWorld::update(float delta_seconds) {
     {
         MixerCommand command;
         command.kind = MixerCommandKind::Master;
-        command.master_gain = state.suspended ? 0.0F : state.master_gain;
+        command.master_gain =
+            state.suspended ? 0.0F : state.master_gain * state.mix_master();
         state.push(command);
     }
     {

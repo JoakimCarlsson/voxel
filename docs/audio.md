@@ -70,6 +70,37 @@ virtualised — still advancing, still finishing, reported as `virtualized`, and
 promoted the moment a voice frees up. Gain, filter and send changes ramp over
 `ramp_seconds`, which is what keeps a moving source from clicking.
 
+## Clips and streams
+
+Short effects are decoded once and held in memory. Long music and ambience are
+streamed: the world keeps the path, each voice opens its own decoder, and the
+main thread refills a bounded ring inside `submit_scene_audio` while the audio
+thread pops frames from it. The audio thread therefore never opens a file,
+never decodes and never allocates; a ring that runs dry plays silence and
+counts an underrun instead of stalling.
+
+The choice is asset metadata, not a source property, so the same file behaves
+the same way wherever it is played. An asset's `.meta` sidecar carries an
+explicit `audio_policy`, and the default `automatic` streams anything that runs
+12 seconds or would take 2 MiB decoded.
+
+`stream_voices` bounds how many streamed sounds are audible at once. A streamed
+playback that cannot claim a ring is virtualised exactly as one that cannot
+claim a voice, and is promoted, seeking to its tracked position, when one frees.
+
+## Mix states
+
+Zones say how a place sounds. A mix says how the whole mixer sounds: paused,
+underwater, ducked under a cutscene. `AudioMix` is a small blendable value —
+a master gain plus a gain, low-pass ceiling and reverb send per bus — that
+overlays the buses rather than replacing them, so a game's own bus settings
+survive a mix change. `AudioWorld::set_mix(mix, seconds)` crossfades into one
+and `clear_mix` back out.
+
+Deliberately absent: an arbitrary user-editable mixer graph and
+string-addressed DSP parameters. Routing is the five stable buses plus whatever
+a game adds, and a mix names them by identifier.
+
 ## Space
 
 Voxel and miniaudio share a right-handed world with `+Y` up and local `-Z`
@@ -126,6 +157,14 @@ for an optional Steam Audio processor once this module has been profiled in a
 real game, and the mixer boundary already carries the per-source direct gain,
 frequency damping and reverb send such a processor would need. A general
 user-editable DSP graph is outside the scope of this module.
+
+## Profiling it
+
+`make benchmark` includes `voxel_audio_benchmark`, which runs representative
+outdoor, indoor and crowded scenes and reports per-frame coordination cost,
+audible against virtualised voice counts, rays actually cast per frame and
+dropped commands, then times the mixer alone against real time. It is where an
+obstruction budget or a voice budget should be argued from rather than guessed.
 
 ## Building it
 

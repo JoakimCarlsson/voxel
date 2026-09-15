@@ -127,10 +127,10 @@ API reference:
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
 | [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `AmbientSource`, `Tonemapper` |
-| [Audio values](docs/api/audio/audio.md) | `AudioFrames`, `AudioBusId`, `audio_buses`, `AudioRolloff`, `AudioStreamPolicy`, `AudioPlaybackState`, `AudioPlaybackStatus`, `AudioAttenuation`, `AudioCone`, `AudioOneShot`, `AudioBusSettings`, `AudioReverb`, `AudioStats` |
-| [Audio clips](docs/api/audio/audio-clip.md) | `AudioClip`, `AudioClipInfo`, `AudioFormat`, `decode_audio`, `load_audio_clip`, `resolved_stream_policy`, `make_audio_tone` |
+| [Audio values](docs/api/audio/audio.md) | `AudioFrames`, `AudioBusId`, `audio_buses`, `AudioRolloff`, `AudioStreamPolicy`, `AudioPlaybackState`, `AudioPlaybackStatus`, `AudioAttenuation`, `AudioCone`, `AudioOneShot`, `AudioBusSettings`, `AudioMixBus`, `AudioReverb`, `AudioStats` |
+| [Audio clips](docs/api/audio/audio-clip.md) | `AudioClip`, `AudioClipInfo`, `AudioFormat`, `decode_audio`, `load_audio_clip`, `read_audio_clip_info`, `resolved_stream_policy`, `make_audio_tone` |
 | [Audio resources](docs/api/audio/audio-resource.md) | `AudioResourceAsset`, `AudioResourceEntry`, `AudioRange`, `AudioSelectionMode`, `AudioSelector`, `AudioSelection`, `validate_audio_resource` and the file forms |
-| [Audio world](docs/api/audio/audio-world.md) | `AudioWorld`, `AudioWorldConfig`, `AudioBackendKind`, `AudioSource`, `AudioListener`, `AudioBus` |
+| [Audio world](docs/api/audio/audio-world.md) | `AudioWorld`, `AudioWorldConfig`, `AudioBackendKind`, `AudioSource`, `AudioListener`, `AudioBus`, `AudioMix` |
 | [Audio zones](docs/api/audio/audio-zone.md) | `AudioZone`, `AudioZoneSettings`, `AudioEnvironment`, `AudioObstructionSettings`, `AudioObstructionQuery`, `blend` |
 | [Scene audio](docs/api/scene/scene-audio.md) | `audio_resource_handle`, `submit_scene_audio`, `resolve_audio_obstruction`, `validate_audio_document`, `SceneAudioStats` |
 | [Material](docs/api/voxel/material.md) | `Material`, `MaterialId`, `MaterialType`, `MaterialBand` |

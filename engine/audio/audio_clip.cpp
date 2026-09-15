@@ -1,5 +1,6 @@
 #include "assets/file_io.hpp"
 #include "audio/audio_decode.hpp"
+#include "audio/audio_stream.hpp"
 
 #include <algorithm>
 #include <array>
@@ -61,11 +62,17 @@ constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
     return true;
 }
 
+struct PcmField {
+    std::size_t offset{};
+    std::uint16_t bits{};
+    bool floating{};
+};
+
 [[nodiscard]] float sample_from_pcm(std::span<const std::byte> bytes,
-                                    std::size_t offset,
-                                    std::uint16_t bits_per_sample,
-                                    bool floating) {
-    if (floating) {
+                                    const PcmField& field) {
+    const std::size_t offset = field.offset;
+    const std::uint16_t bits_per_sample = field.bits;
+    if (field.floating) {
         if (bits_per_sample == 32) {
             float value = 0.0F;
             std::memcpy(&value, bytes.data() + offset, sizeof(value));
@@ -152,8 +159,9 @@ constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
 
     std::vector<float> samples(frames * channels);
     for (std::size_t index = 0; index < samples.size(); ++index) {
-        samples[index] = sample_from_pcm(bytes, data_offset + index * stride,
-                                         bits_per_sample, floating);
+        samples[index] =
+            sample_from_pcm(bytes, PcmField{data_offset + (index * stride),
+                                            bits_per_sample, floating});
     }
 
     AudioClipInfo info;
@@ -181,7 +189,7 @@ std::string_view audio_format_key(AudioFormat format) noexcept {
     return "unknown";
 }
 
-AudioFormat audio_format_of(const std::filesystem::path& path) noexcept {
+AudioFormat audio_format_of(const std::filesystem::path& path) {
     const std::string extension = lowered(path.extension().string());
     if (extension == ".wav") {
         return AudioFormat::Wav;
@@ -195,7 +203,7 @@ AudioFormat audio_format_of(const std::filesystem::path& path) noexcept {
     return AudioFormat::Unknown;
 }
 
-bool is_audio_extension(const std::filesystem::path& path) noexcept {
+bool is_audio_extension(const std::filesystem::path& path) {
     return audio_format_of(path) != AudioFormat::Unknown;
 }
 
@@ -263,6 +271,11 @@ AudioClip load_audio_clip(const std::filesystem::path& path) {
     }
 }
 
+AudioClipInfo read_audio_clip_info(const std::filesystem::path& path) {
+    const std::unique_ptr<AudioStream> stream = open_audio_stream(path);
+    return stream->info();
+}
+
 AudioStreamPolicy resolved_stream_policy(AudioStreamPolicy requested,
                                          const AudioClipInfo& info) {
     if (requested != AudioStreamPolicy::Automatic) {
@@ -282,16 +295,15 @@ bool audio_decoding_available(AudioFormat format) noexcept {
     return audio_driver::can_decode(format);
 }
 
-AudioClip make_audio_tone(float frequency_hz, double seconds,
-                          std::uint32_t sample_rate, std::uint32_t channels) {
+AudioClip make_audio_tone(const AudioTone& tone) {
     const std::uint32_t rate =
-        sample_rate == 0 ? audio_default_sample_rate : sample_rate;
-    const std::uint32_t count = channels == 0 ? 1 : channels;
-    const auto frames = static_cast<std::int64_t>(std::max(0.0, seconds) *
+        tone.sample_rate == 0 ? audio_default_sample_rate : tone.sample_rate;
+    const std::uint32_t count = tone.channels == 0 ? 1 : tone.channels;
+    const auto frames = static_cast<std::int64_t>(std::max(0.0, tone.seconds) *
                                                   static_cast<double>(rate));
     std::vector<float> samples(static_cast<std::size_t>(frames) * count);
     const double step = 2.0 * std::numbers::pi *
-                        static_cast<double>(frequency_hz) /
+                        static_cast<double>(tone.frequency_hz) /
                         static_cast<double>(rate);
     for (std::int64_t frame = 0; frame < frames; ++frame) {
         const auto value =

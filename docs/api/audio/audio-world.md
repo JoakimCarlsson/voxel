@@ -17,7 +17,9 @@ struct AudioWorldConfig {
     AudioBackendKind backend{AudioBackendKind::Null};
     std::uint32_t sample_rate{48000};
     std::uint32_t voice_budget{64};
-    std::uint32_t command_capacity{512};
+    std::uint32_t command_capacity{1024};
+    std::uint32_t stream_voices{4};
+    std::uint32_t stream_buffer_frames{16384};
     std::string device_name;
     float ramp_seconds{0.02F};
 };
@@ -38,11 +40,21 @@ than leaving a half-initialised world behind.
 `ramp_seconds` is how long a gain, filter or send change takes to reach its new
 value, which is what keeps parameter changes from clicking.
 
+`stream_voices` is how many streamed sounds can be audible at once and
+`stream_buffer_frames` how far ahead each one decodes. A streamed playback that
+cannot claim one of the rings stays virtualised until one frees up, exactly as
+it would if the voice budget were full. Refilling happens on the main thread
+inside `update`; the audio thread only pops frames, so it never reads a file
+and never allocates. A ring that runs dry counts an underrun and the voice
+plays silence rather than stuttering or blocking.
+
 ## Clips and resources
 
 | Method | Notes |
 | --- | --- |
 | `add_clip(AudioClip)` | Takes ownership and returns an `AudioClipHandle`. |
+| `add_streaming_clip(path)` | Reads the header and keeps the path. Each voice on it decodes into its own bounded ring instead of holding the whole file. Throws if the file cannot be opened or this build cannot stream its format. |
+| `clip_streams(handle)` | Whether that clip streams. |
 | `has_clip`, `clip_info`, `clips` | `clip_info` throws for a dead handle. |
 | `destroy_clip` | Stops every voice on the clip and frees it once the mixer has released it. |
 | `add_resource(asset, clips)` | A selection resource, with one clip handle per authored entry. |
@@ -122,6 +134,45 @@ high frequencies. `obstruction_queries()` lists the listener-to-source rays the
 scene layer should cast this frame, prioritised by audibility and staggered
 across frames; `set_obstruction(source, value)` submits the answer. The audio
 callback never performs a world query.
+
+## Mix states
+
+```cpp
+struct AudioMix {
+    std::string name;
+    float master_gain{1.0F};
+    std::vector<AudioMixBus> buses;
+};
+```
+
+A mix is a whole-mixer state: pause, underwater, indoor, a cutscene duck. It
+overlays the buses instead of replacing them, so a game's own bus settings
+survive: a bus's published gain is its own multiplied by the mix's, its
+published low-pass is the tighter of the two, and the sends add.
+
+| Call | Notes |
+| --- | --- |
+| `set_mix(mix, seconds)` | Transitions from wherever the mix currently is, over `seconds`. Zero applies it at once. |
+| `clear_mix(seconds)` | Transitions back to no overlay. |
+| `mix()` | The blended state right now. |
+| `target_mix()` | What it is heading for. |
+| `mixing()` | Whether a transition is still running. |
+
+`blend(from, to, weight)` interpolates two mixes, filling in a neutral bus for
+any the other side does not mention, which is what lets a transition run
+between two states that name different buses.
+
+```cpp
+voxel::AudioMix underwater;
+underwater.name = "underwater";
+underwater.master_gain = 0.8F;
+underwater.set(audio.find_bus(voxel::audio_buses::effects),
+               {{}, 0.7F, 0.2F, 0.3F});
+audio.set_mix(underwater, 0.4F);
+```
+
+There is no arbitrary mixer graph here and no string-addressed DSP parameter:
+a mix names buses by their stable identifier and carries typed values.
 
 ## Running it
 

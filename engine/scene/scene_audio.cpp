@@ -1,7 +1,10 @@
+#include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
 #include <voxel/asset_library.hpp>
+#include <voxel/asset_meta.hpp>
 #include <voxel/scene.hpp>
 #include <voxel/scene_audio.hpp>
 
@@ -18,20 +21,24 @@ namespace {
     if (known.valid()) {
         return known;
     }
-    const AudioClipHandle loaded = audio.add_clip(assets.audio_clip(reference));
+    const std::string path = assets.resolve(reference);
+    const AudioClipInfo& info = assets.audio_clip_info(path);
+    const std::optional<AssetMeta> meta = load_asset_meta(assets.root() / path);
+    const AudioStreamPolicy wanted =
+        meta.has_value() ? meta->audio_policy : AudioStreamPolicy::Automatic;
+    const AudioClipHandle loaded =
+        resolved_stream_policy(wanted, info) == AudioStreamPolicy::Stream
+            ? audio.add_streaming_clip(assets.root() / path)
+            : audio.add_clip(assets.audio_clip(path));
     audio.bind_asset_clip(reference.asset, loaded);
     return loaded;
 }
 
 [[nodiscard]] bool known_audio_bus(std::string_view name) {
-    for (const std::string_view bus :
-         {audio_buses::master, audio_buses::music, audio_buses::effects,
-          audio_buses::ambient, audio_buses::ui}) {
-        if (bus == name) {
-            return true;
-        }
-    }
-    return false;
+    const std::array<std::string_view, 5> known{
+        audio_buses::master, audio_buses::music, audio_buses::effects,
+        audio_buses::ambient, audio_buses::ui};
+    return std::ranges::find(known, name) != known.end();
 }
 
 } // namespace

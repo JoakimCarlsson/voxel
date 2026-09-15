@@ -15,10 +15,8 @@ namespace voxel {
 enum class AudioFormat : std::uint8_t { Unknown, Wav, Flac, Mp3 };
 
 [[nodiscard]] std::string_view audio_format_key(AudioFormat format) noexcept;
-[[nodiscard]] AudioFormat
-audio_format_of(const std::filesystem::path& path) noexcept;
-[[nodiscard]] bool
-is_audio_extension(const std::filesystem::path& path) noexcept;
+[[nodiscard]] AudioFormat audio_format_of(const std::filesystem::path& path);
+[[nodiscard]] bool is_audio_extension(const std::filesystem::path& path);
 [[nodiscard]] std::span<const std::string_view> audio_extensions() noexcept;
 
 struct AudioClipInfo {
@@ -69,15 +67,22 @@ class AudioClip final {
 [[nodiscard]] AudioClip decode_audio(std::span<const std::byte> bytes,
                                      AudioFormat format);
 [[nodiscard]] AudioClip load_audio_clip(const std::filesystem::path& path);
+[[nodiscard]] AudioClipInfo
+read_audio_clip_info(const std::filesystem::path& path);
 
 [[nodiscard]] AudioStreamPolicy
 resolved_stream_policy(AudioStreamPolicy requested, const AudioClipInfo& info);
 
 [[nodiscard]] bool audio_decoding_available(AudioFormat format) noexcept;
 
-[[nodiscard]] AudioClip make_audio_tone(float frequency_hz, double seconds,
-                                        std::uint32_t sample_rate,
-                                        std::uint32_t channels);
+struct AudioTone {
+    float frequency_hz{440.0F};
+    double seconds{1.0};
+    std::uint32_t sample_rate{audio_default_sample_rate};
+    std::uint32_t channels{1};
+};
+
+[[nodiscard]] AudioClip make_audio_tone(const AudioTone& tone);
 
 inline constexpr double audio_stream_threshold_seconds = 12.0;
 inline constexpr std::size_t audio_stream_threshold_bytes = 2u << 20u;

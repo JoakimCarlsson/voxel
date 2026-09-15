@@ -35,6 +35,9 @@ class AssetLibrary final {
     [[nodiscard]] const PrefabAsset& prefab(const AssetReference& reference);
     [[nodiscard]] const AudioClip& audio_clip(std::string_view path);
     [[nodiscard]] const AudioClip& audio_clip(const AssetReference& reference);
+    [[nodiscard]] const AudioClipInfo& audio_clip_info(std::string_view path);
+    [[nodiscard]] const AudioClipInfo&
+    audio_clip_info(const AssetReference& reference);
     [[nodiscard]] const AudioResourceAsset&
     audio_resource(std::string_view path);
     [[nodiscard]] const AudioResourceAsset&

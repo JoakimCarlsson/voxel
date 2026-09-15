@@ -38,6 +38,7 @@ struct AssetLibrary::Impl {
     std::unordered_map<std::string, std::unique_ptr<AudioClip>> audio_clips;
     std::unordered_map<std::string, std::unique_ptr<AudioResourceAsset>>
         audio_resources;
+    std::unordered_map<std::string, AudioClipInfo> audio_infos;
     std::unordered_set<std::string> loading;
 };
 
@@ -80,6 +81,7 @@ void AssetLibrary::forget(std::string_view path) {
     impl_->prefabs.erase(key);
     impl_->audio_clips.erase(key);
     impl_->audio_resources.erase(key);
+    impl_->audio_infos.erase(key);
 }
 
 std::string AssetLibrary::resolve(const AssetReference& reference) const {
@@ -161,6 +163,24 @@ const AudioClip& AssetLibrary::audio_clip(const AssetReference& reference) {
     return audio_clip(resolve(reference));
 }
 
+const AudioClipInfo& AssetLibrary::audio_clip_info(std::string_view path) {
+    const std::string key = normalized(path);
+    const auto known = impl_->audio_infos.find(key);
+    if (known != impl_->audio_infos.end()) {
+        return known->second;
+    }
+    const auto cached = impl_->audio_clips.find(key);
+    const AudioClipInfo info = cached != impl_->audio_clips.end()
+                                   ? cached->second->info()
+                                   : read_audio_clip_info(root() / key);
+    return impl_->audio_infos.emplace(key, info).first->second;
+}
+
+const AudioClipInfo&
+AssetLibrary::audio_clip_info(const AssetReference& reference) {
+    return audio_clip_info(resolve(reference));
+}
+
 const AudioResourceAsset& AssetLibrary::audio_resource(std::string_view path) {
     const std::string key = normalized(path);
     const auto known = impl_->audio_resources.find(key);
@@ -196,6 +216,7 @@ void AssetLibrary::add_prefab(std::string_view path, PrefabAsset value) {
 
 void AssetLibrary::add_audio_clip(std::string_view path, AudioClip value) {
     const std::string key = normalized(path);
+    impl_->audio_infos.insert_or_assign(key, value.info());
     impl_->audio_clips.insert_or_assign(
         key, std::make_unique<AudioClip>(std::move(value)));
 }
@@ -215,6 +236,7 @@ void AssetLibrary::clear() noexcept {
     impl_->prefabs.clear();
     impl_->audio_clips.clear();
     impl_->audio_resources.clear();
+    impl_->audio_infos.clear();
     impl_->loading.clear();
 }
 

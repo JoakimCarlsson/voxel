@@ -130,6 +130,16 @@ struct AudioBusSettings {
     operator==(const AudioBusSettings&) const noexcept = default;
 };
 
+struct AudioMixBus {
+    AudioBusId bus{};
+    float gain{1.0F};
+    float low_pass{1.0F};
+    float reverb_send{};
+
+    [[nodiscard]] constexpr bool
+    operator==(const AudioMixBus&) const noexcept = default;
+};
+
 struct AudioReverb {
     float send{};
     float decay_seconds{1.2F};

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio/audio_stream.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <span>
@@ -38,6 +40,8 @@ struct MixerCommand {
     std::uint32_t generation{};
     std::uint32_t bus{};
     const AudioClip* clip{};
+    StreamRing* ring{};
+    std::uint32_t source_rate{};
     bool looping{};
     bool flag{};
     std::int64_t start_frame{};
@@ -55,6 +59,7 @@ struct MixerEvent {
     std::uint32_t voice{};
     std::uint32_t generation{};
     const AudioClip* clip{};
+    StreamRing* ring{};
     std::int64_t position{};
 };
 
@@ -102,7 +107,14 @@ struct MixerVoiceState {
     std::uint32_t generation{};
     std::uint32_t bus{};
     const AudioClip* clip{};
+    StreamRing* ring{};
     double position{};
+    double rate_scale{1.0};
+    double stream_fraction{};
+    float stream_a_left{};
+    float stream_a_right{};
+    float stream_b_left{};
+    float stream_b_right{};
     std::int64_t start_frame{};
     VoiceParameters target{};
     VoiceParameters current{};
@@ -110,12 +122,18 @@ struct MixerVoiceState {
     float low_pass_right{};
 };
 
+struct StereoSample {
+    float left{};
+    float right{};
+};
+
 class Reverb final {
   public:
     Reverb();
-    void configure(const AudioReverb& settings, std::uint32_t sample_rate);
+    void resize(std::uint32_t sample_rate);
+    void configure(const AudioReverb& settings) noexcept;
     void reset() noexcept;
-    void process(float input, float& left, float& right) noexcept;
+    void process(float input, StereoSample& out) noexcept;
 
   private:
     struct Comb {
@@ -134,11 +152,17 @@ class Reverb final {
     float damping_{0.2F};
 };
 
+struct MixerConfig {
+    std::uint32_t sample_rate{audio_default_sample_rate};
+    std::uint32_t voice_budget{audio_default_voice_budget};
+    std::uint32_t bus_capacity{32};
+    std::uint32_t command_capacity{1024};
+    float ramp_seconds{0.02F};
+};
+
 class Mixer final {
   public:
-    Mixer(std::uint32_t sample_rate, std::uint32_t voice_budget,
-          std::uint32_t bus_capacity, std::uint32_t command_capacity,
-          float ramp_seconds);
+    explicit Mixer(const MixerConfig& config);
 
     [[nodiscard]] bool submit(const MixerCommand& command) noexcept;
     [[nodiscard]] bool take_event(MixerEvent& event) noexcept;

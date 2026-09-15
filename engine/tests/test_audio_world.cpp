@@ -102,7 +102,7 @@ void test_audio_world() {
     world.update(0.0F);
     VOXEL_CHECK(!world.status(playback).virtualized);
 
-    std::vector<float> block(480 * audio_channel_count, 0.0F);
+    std::vector<float> block(std::size_t{480} * audio_channel_count, 0.0F);
     VOXEL_CHECK(world.render(block) == 480);
     VOXEL_CHECK(peak(block) > 0.4F);
     VOXEL_CHECK(world.clock().value == 480);
@@ -219,6 +219,72 @@ void test_audio_world() {
     silent.set_master_gain(-1.0F);
     VOXEL_CHECK(approx(silent.master_gain(), 0.0F));
     silent.set_master_gain(1.0F);
+
+    AudioWorld mixed{offline()};
+    const AudioBusId effects = mixed.find_bus(audio_buses::effects);
+    const AudioBusId music = mixed.find_bus(audio_buses::music);
+    VOXEL_CHECK(mixed.mix().buses.empty());
+    VOXEL_CHECK(!mixed.mixing());
+    VOXEL_CHECK(approx(mixed.mix().master_gain, 1.0F));
+
+    AudioMix underwater;
+    underwater.name = "underwater";
+    underwater.master_gain = 0.5F;
+    underwater.set(effects, AudioMixBus{effects, 0.25F, 0.2F, 0.4F});
+    VOXEL_CHECK(underwater.find(effects) != nullptr);
+    VOXEL_CHECK(underwater.find(music) == nullptr);
+    underwater.set(effects, AudioMixBus{effects, 0.5F, 0.3F, 0.4F});
+    VOXEL_CHECK(underwater.buses.size() == 1);
+    VOXEL_CHECK(approx(underwater.find(effects)->gain, 0.5F));
+
+    AudioMix dry;
+    dry.set(music, AudioMixBus{music, 1.0F, 1.0F, 0.0F});
+    const AudioMix halfway = blend(dry, underwater, 0.5F);
+    VOXEL_CHECK(approx(halfway.master_gain, 0.75F));
+    VOXEL_CHECK(halfway.buses.size() == 2);
+    VOXEL_CHECK(approx(halfway.find(effects)->gain, 0.75F));
+    VOXEL_CHECK(approx(halfway.find(music)->gain, 1.0F));
+    VOXEL_CHECK(blend(dry, underwater, 0.0F).find(effects) != nullptr);
+
+    mixed.set_mix(underwater);
+    VOXEL_CHECK(!mixed.mixing());
+    VOXEL_CHECK(mixed.mix().name == "underwater");
+    VOXEL_CHECK(approx(mixed.mix().master_gain, 0.5F));
+
+    mixed.clear_mix(1.0F);
+    VOXEL_CHECK(mixed.mixing());
+    VOXEL_CHECK(mixed.target_mix().buses.size() == 1);
+    mixed.update(0.5F);
+    VOXEL_CHECK(mixed.mixing());
+    VOXEL_CHECK(approx(mixed.mix().master_gain, 0.75F, 1e-3F));
+    VOXEL_CHECK(approx(mixed.mix().find(effects)->gain, 0.75F, 1e-3F));
+    mixed.update(0.6F);
+    VOXEL_CHECK(!mixed.mixing());
+    VOXEL_CHECK(approx(mixed.mix().master_gain, 1.0F));
+    VOXEL_CHECK(approx(mixed.mix().find(effects)->gain, 1.0F));
+
+    const AudioClipHandle ping = mixed.add_clip(flat_clip(0.5F, 4800));
+    const AudioResourceHandle tone = mixed.add_clip_resource(ping);
+    static_cast<void>(mixed.create_listener());
+    const AudioSourceHandle beeper = mixed.create_source();
+    mixed.source(beeper).set_resource(tone);
+    mixed.source(beeper).set_spatial(false);
+    mixed.source(beeper).set_looping(true);
+    static_cast<void>(mixed.play(beeper));
+    mixed.update(0.0F);
+    std::vector<float> loud(std::size_t{240} * audio_channel_count, 0.0F);
+    static_cast<void>(mixed.render(loud));
+    const float open_peak = peak(loud);
+    VOXEL_CHECK(open_peak > 0.4F);
+
+    AudioMix silence;
+    silence.name = "paused";
+    silence.set(effects, AudioMixBus{effects, 0.0F, 1.0F, 0.0F});
+    mixed.set_mix(silence);
+    mixed.update(0.0F);
+    std::ranges::fill(loud, 0.0F);
+    static_cast<void>(mixed.render(loud));
+    VOXEL_CHECK(peak(loud) < open_peak * 0.5F);
 
     AudioWorld requested{[] {
         AudioWorldConfig config;

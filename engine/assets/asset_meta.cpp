@@ -57,7 +57,8 @@ std::optional<AssetMeta> load_asset_meta(const std::filesystem::path& asset) {
         throw std::runtime_error{"asset metadata " + path.string() +
                                  " has no usable identifier"};
     }
-    return AssetMeta{*id};
+    return AssetMeta{*id, audio_stream_policy_from_key(
+                              document.string_or("audio_policy", "automatic"))};
 }
 
 void save_asset_meta(const std::filesystem::path& asset,
@@ -65,6 +66,11 @@ void save_asset_meta(const std::filesystem::path& asset,
     json::Value document = json::Value::object();
     document.set("format_version", json::Value::number(meta_format_version));
     document.set("id", json::Value::text(to_string(meta.id)));
+    if (is_audio_extension(asset)) {
+        document.set("audio_policy",
+                     json::Value::text(std::string{
+                         audio_stream_policy_key(meta.audio_policy)}));
+    }
     replace_text_file(asset_meta_path(asset), json::write(document), {});
 }
 
@@ -72,7 +78,7 @@ AssetMeta ensure_asset_meta(const std::filesystem::path& asset) {
     if (const std::optional<AssetMeta> existing = load_asset_meta(asset)) {
         return *existing;
     }
-    const AssetMeta meta{generate_guid()};
+    const AssetMeta meta{generate_guid(), AudioStreamPolicy::Automatic};
     save_asset_meta(asset, meta);
     return meta;
 }
@@ -235,7 +241,7 @@ Guid duplicate_asset(const std::filesystem::path& from,
         error = "could not copy " + from.string() + ": " + failed.message();
         return Guid{};
     }
-    const AssetMeta meta{generate_guid()};
+    const AssetMeta meta{generate_guid(), AudioStreamPolicy::Automatic};
     try {
         save_asset_meta(to, meta);
     } catch (const std::exception& problem) {

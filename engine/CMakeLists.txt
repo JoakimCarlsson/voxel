@@ -173,6 +173,7 @@ add_library(voxel_engine STATIC
     assets/vox_reader.cpp
     audio/audio.cpp
     audio/audio_clip.cpp
+    audio/audio_stream.cpp
     audio/audio_world.cpp
     audio/audio_zone.cpp
     audio/mixer.cpp
@@ -337,6 +338,12 @@ option(VOXEL_BUILD_BENCHMARKS "Build headless physics benchmarks" OFF)
 if(VOXEL_BUILD_BENCHMARKS)
     add_executable(voxel_physics_benchmark benchmarks/physics_benchmark.cpp)
     add_executable(voxel_transform_benchmark benchmarks/transform_benchmark.cpp)
+    add_executable(voxel_audio_benchmark benchmarks/audio_benchmark.cpp)
+    target_include_directories(voxel_audio_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(voxel_audio_benchmark PRIVATE voxel::engine)
+    target_compile_features(voxel_audio_benchmark PRIVATE cxx_std_23)
+    set_target_properties(voxel_audio_benchmark PROPERTIES CXX_EXTENSIONS OFF)
+    voxel_enable_clang_tidy(voxel_audio_benchmark)
     target_include_directories(voxel_transform_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(voxel_transform_benchmark PRIVATE voxel::engine)
     target_compile_features(voxel_transform_benchmark PRIVATE cxx_std_23)
@@ -350,14 +357,17 @@ if(VOXEL_BUILD_BENCHMARKS)
     add_custom_target(benchmark
         COMMAND $<TARGET_FILE:voxel_physics_benchmark>
         COMMAND $<TARGET_FILE:voxel_transform_benchmark>
-        DEPENDS voxel_physics_benchmark voxel_transform_benchmark
+        COMMAND $<TARGET_FILE:voxel_audio_benchmark>
+        DEPENDS voxel_physics_benchmark voxel_transform_benchmark voxel_audio_benchmark
         USES_TERMINAL)
     if(MSVC)
         target_compile_options(voxel_physics_benchmark PRIVATE /W4 /permissive-)
         target_compile_options(voxel_transform_benchmark PRIVATE /W4 /permissive-)
+        target_compile_options(voxel_audio_benchmark PRIVATE /W4 /permissive-)
     else()
         target_compile_options(voxel_physics_benchmark PRIVATE -Wall -Wextra -Wpedantic)
         target_compile_options(voxel_transform_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(voxel_audio_benchmark PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endif()
 
@@ -393,6 +403,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_audio_clip.cpp
         tests/test_audio_mixer.cpp
         tests/test_audio_resource.cpp
+        tests/test_audio_stream.cpp
         tests/test_audio_spatial.cpp
         tests/test_audio_world.cpp
         tests/test_audio_zone.cpp

@@ -72,7 +72,7 @@ ctest --test-dir build/debug --output-on-failure
 | `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
 | `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
 | `VOXEL_BUILD_TESTS` | `ON` | Builds `voxel_engine_tests` |
-| `VOXEL_BUILD_BENCHMARKS` | `OFF` | Builds the headless `voxel_physics_benchmark` and `voxel_transform_benchmark` plus the `benchmark` run target |
+| `VOXEL_BUILD_BENCHMARKS` | `OFF` | Builds the headless `voxel_physics_benchmark`, `voxel_transform_benchmark` and `voxel_audio_benchmark` plus the `benchmark` run target |
 | `VOXEL_ENABLE_IPO` | `ON` | Enables interprocedural optimization for the engine in Release and RelWithDebInfo when the compiler supports it; Debug is unaffected |
 
 None of them change the signature of `voxel::run`.
@@ -99,8 +99,19 @@ global transform. It closes with 64 falling voxel bodies to separate
 invalidated, resolved and synchronized counters come straight from
 `Scene::transform_stats`.
 
-The executables are `build/release/engine/voxel_physics_benchmark` and
-`build/release/engine/voxel_transform_benchmark` (`.exe` on Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
+A third executable profiles audio in representative scenes: outdoor with 64
+sources, indoor with 48 sources behind 24 walls and 12 acoustic zones, the same
+indoor scene with the obstruction budget raised from 8 rays a frame to 32, and
+a crowded scene of 256 sources against a 64-voice budget. Each line reports the
+per-frame cost of obstruction ray casts plus `AudioWorld::update`, how many
+voices were audible and how many were virtualised, the rays actually cast per
+frame and the dropped-command count, which stays at zero while the bounded
+main-to-audio queue keeps up. It closes by timing the mixer alone, as a
+percentage of real time for a 1024-frame block.
+
+The executables are `build/release/engine/voxel_physics_benchmark`,
+`build/release/engine/voxel_transform_benchmark` and
+`build/release/engine/voxel_audio_benchmark` (`.exe` on Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
 optimization. Run benchmarks without concurrent builds or profiling tools
 for useful timing comparisons. The benchmark opens no window or graphics
 device, though configuring the engine still requires its normal dependencies.

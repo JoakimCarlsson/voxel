@@ -9,16 +9,13 @@
 namespace voxel::test {
 namespace {
 
-[[nodiscard]] AudioClip constant_clip(float value, std::int64_t frames,
-                                      std::uint32_t channels = 1,
-                                      std::uint32_t rate = 48000) {
+[[nodiscard]] AudioClip constant_clip(float value, std::int64_t frames) {
     AudioClipInfo info;
-    info.sample_rate = rate;
-    info.channels = channels;
+    info.sample_rate = 48000;
+    info.channels = 1;
     info.frames = AudioFrames{frames};
-    std::vector<float> samples(static_cast<std::size_t>(frames) * channels,
-                               value);
-    return AudioClip{info, std::move(samples)};
+    return AudioClip{
+        info, std::vector<float>(static_cast<std::size_t>(frames), value)};
 }
 
 [[nodiscard]] float peak(const std::vector<float>& block) {
@@ -34,7 +31,7 @@ namespace {
 void test_audio_mixer() {
     const AudioClip clip = constant_clip(0.5F, 480);
 
-    Mixer mixer{48000, 4, 4, 64, 0.0F};
+    Mixer mixer{MixerConfig{48000, 4, 4, 64, 0.0F}};
     VOXEL_CHECK(mixer.voice_capacity() == 4);
     VOXEL_CHECK(mixer.sample_rate() == 48000);
     VOXEL_CHECK(mixer.clock() == 0);
@@ -54,7 +51,7 @@ void test_audio_mixer() {
     start.parameters = VoiceParameters{1.0F, 1.0F, 1.0F, 1.0F, 0.0F, false};
     VOXEL_CHECK(mixer.submit(start));
 
-    std::vector<float> block(240 * audio_channel_count, 0.0F);
+    std::vector<float> block(std::size_t{240} * audio_channel_count, 0.0F);
     VOXEL_CHECK(mixer.render(block) == 240);
     VOXEL_CHECK(mixer.clock() == 240);
     VOXEL_CHECK(mixer.rendered_frames() == 240);
@@ -112,7 +109,7 @@ void test_audio_mixer() {
     VOXEL_CHECK(mixer.take_event(event));
     VOXEL_CHECK(event.kind == MixerEventKind::Released);
 
-    Mixer ramping{48000, 2, 2, 32, 0.01F};
+    Mixer ramping{MixerConfig{48000, 2, 2, 32, 0.01F}};
     MixerCommand busy;
     busy.kind = MixerCommandKind::Bus;
     busy.bus = 0;
@@ -123,12 +120,12 @@ void test_audio_mixer() {
     voice.looping = true;
     voice.parameters = VoiceParameters{1.0F, 1.0F, 1.0F, 1.0F, 0.0F, false};
     VOXEL_CHECK(ramping.submit(voice));
-    std::vector<float> ramp(16 * audio_channel_count, 0.0F);
+    std::vector<float> ramp(std::size_t{16} * audio_channel_count, 0.0F);
     static_cast<void>(ramping.render(ramp));
     VOXEL_CHECK(ramp[0] < ramp[ramp.size() - 2]);
     VOXEL_CHECK(ramp[0] < 0.5F);
 
-    Mixer bounded{48000, 1, 1, 4, 0.0F};
+    Mixer bounded{MixerConfig{48000, 1, 1, 4, 0.0F}};
     bool refused = false;
     for (int index = 0; index < 16; ++index) {
         MixerCommand flood;
@@ -141,7 +138,7 @@ void test_audio_mixer() {
     }
     VOXEL_CHECK(refused);
 
-    Mixer paused{48000, 1, 1, 16, 0.0F};
+    Mixer paused{MixerConfig{48000, 1, 1, 16, 0.0F}};
     MixerCommand simple = start;
     simple.generation = 4;
     simple.looping = true;
@@ -152,7 +149,7 @@ void test_audio_mixer() {
     hold.voice = 0;
     hold.generation = 4;
     VOXEL_CHECK(paused.submit(hold));
-    std::vector<float> quiet(32 * audio_channel_count, 0.0F);
+    std::vector<float> quiet(std::size_t{32} * audio_channel_count, 0.0F);
     static_cast<void>(paused.render(quiet));
     VOXEL_CHECK(approx(peak(quiet), 0.0F));
     MixerCommand go;
@@ -163,7 +160,7 @@ void test_audio_mixer() {
     static_cast<void>(paused.render(quiet));
     VOXEL_CHECK(peak(quiet) > 0.1F);
 
-    Mixer advancing{48000, 1, 1, 16, 0.0F};
+    Mixer advancing{MixerConfig{48000, 1, 1, 16, 0.0F}};
     advancing.advance(1000);
     VOXEL_CHECK(advancing.clock() == 1000);
     VOXEL_CHECK(advancing.rendered_frames() == 1000);

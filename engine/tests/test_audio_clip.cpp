@@ -99,14 +99,14 @@ void test_audio_clip() {
     AudioClipInfo lengthy{};
     lengthy.sample_rate = 48000;
     lengthy.channels = 2;
-    lengthy.frames = AudioFrames{48000 * 60};
+    lengthy.frames = AudioFrames{std::int64_t{48000} * 60};
     VOXEL_CHECK(resolved_stream_policy(AudioStreamPolicy::Automatic, lengthy) ==
                 AudioStreamPolicy::Stream);
     VOXEL_CHECK(
         resolved_stream_policy(AudioStreamPolicy::Decompressed, lengthy) ==
         AudioStreamPolicy::Decompressed);
 
-    const AudioClip tone = make_audio_tone(440.0F, 0.25, 48000, 1);
+    const AudioClip tone = make_audio_tone(AudioTone{440.0F, 0.25, 48000, 1});
     VOXEL_CHECK(tone.frames().value == 12000);
     VOXEL_CHECK(tone.channels() == 1);
     VOXEL_CHECK(approx(tone.sample(0, 0), 0.0F));
