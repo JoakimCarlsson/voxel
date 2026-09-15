@@ -32,6 +32,7 @@ void test_sessions();
 void test_attached_session();
 void test_behavior_recipes();
 void test_behavior_with_recipes();
+void test_behavior_with_audio_recipe();
 void test_behavior_rejects_unknown_recipe();
 } // namespace voxel::cli::test
 
@@ -65,6 +66,7 @@ int main() {
     voxel::cli::test::test_attached_session();
     voxel::cli::test::test_behavior_recipes();
     voxel::cli::test::test_behavior_with_recipes();
+    voxel::cli::test::test_behavior_with_audio_recipe();
     voxel::cli::test::test_behavior_rejects_unknown_recipe();
     const int failed = voxel::cli::test::failures();
     if (failed == 0) {
