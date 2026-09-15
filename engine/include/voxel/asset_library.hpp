@@ -4,6 +4,8 @@
 #include <memory>
 #include <string_view>
 #include <voxel/asset_meta.hpp>
+#include <voxel/audio_clip.hpp>
+#include <voxel/audio_resource.hpp>
 #include <voxel/property.hpp>
 #include <voxel/scene_asset.hpp>
 #include <voxel/vox_model.hpp>
@@ -31,9 +33,17 @@ class AssetLibrary final {
     [[nodiscard]] const VoxModel& vox_model(const AssetReference& reference);
     [[nodiscard]] const PrefabAsset& prefab(std::string_view path);
     [[nodiscard]] const PrefabAsset& prefab(const AssetReference& reference);
+    [[nodiscard]] const AudioClip& audio_clip(std::string_view path);
+    [[nodiscard]] const AudioClip& audio_clip(const AssetReference& reference);
+    [[nodiscard]] const AudioResourceAsset&
+    audio_resource(std::string_view path);
+    [[nodiscard]] const AudioResourceAsset&
+    audio_resource(const AssetReference& reference);
 
     void add_vox_model(std::string_view path, VoxModel model);
     void add_prefab(std::string_view path, PrefabAsset value);
+    void add_audio_clip(std::string_view path, AudioClip value);
+    void add_audio_resource(std::string_view path, AudioResourceAsset value);
 
     void forget(std::string_view path);
     void clear() noexcept;

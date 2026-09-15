@@ -6,6 +6,7 @@
 #include <voxel/asset_library.hpp>
 #include <voxel/component_adapter.hpp>
 #include <voxel/scene.hpp>
+#include <voxel/scene_audio.hpp>
 
 namespace voxel {
 namespace {
@@ -406,6 +407,259 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     return type;
 }
 
+[[nodiscard]] AudioBusId bus_of(const ComponentRecord& record,
+                                std::string_view fallback) {
+    const std::string name = property_string(record, "bus", std::string{});
+    return audio_bus_id(name.empty() ? std::string{fallback} : name);
+}
+
+class AudioSourceAdapter final : public ComponentAdapter {
+  public:
+    void create(const ComponentContext& context) const override {
+        static_cast<void>(context.scene.create_audio_source(context.entity));
+        apply(context);
+    }
+
+    void apply(const ComponentContext& context) const override {
+        const AudioSourceHandle handle =
+            context.scene.find_audio_source(context.entity);
+        if (!handle.valid()) {
+            return;
+        }
+        AudioWorld& audio = context.scene.audio();
+        AudioSource& source = audio.source(handle);
+        const AssetReference reference =
+            property_asset(context.record, "resource");
+        AudioResourceHandle resource{};
+        if (reference.asset.valid()) {
+            resource = audio_resource_handle(audio, context.assets, reference);
+        }
+        source.set_resource(resource);
+        source.set_enabled(context.record.enabled);
+        source.set_bus(bus_of(context.record, audio_buses::effects));
+        source.set_gain(property_float(context.record, "gain", 1.0F));
+        source.set_pitch(property_float(context.record, "pitch", 1.0F));
+        source.set_looping(property_bool(context.record, "loop", false));
+        source.set_spatial(property_bool(context.record, "spatial", true));
+        source.set_attenuation(AudioAttenuation{
+            audio_rolloff_from_key(
+                property_string(context.record, "attenuation", "inverse")),
+            property_float(context.record, "minimum_distance", 1.0F),
+            property_float(context.record, "maximum_distance", 100.0F)});
+        source.set_cone(AudioCone{
+            property_float(context.record, "cone_inner_degrees", 360.0F),
+            property_float(context.record, "cone_outer_degrees", 360.0F),
+            property_float(context.record, "cone_outer_gain", 0.0F)});
+        source.set_doppler(property_bool(context.record, "doppler", false));
+        source.set_doppler_scale(
+            property_float(context.record, "doppler_scale", 1.0F));
+        source.set_reverb_send(
+            property_float(context.record, "reverb_send", 0.0F));
+        source.set_priority(static_cast<std::int32_t>(
+            property_int(context.record, "priority", 0)));
+        source.set_occlusion_enabled(
+            property_bool(context.record, "occlusion", true));
+
+        const bool wanted = property_bool(context.record, "autoplay", false) &&
+                            context.record.enabled && resource.valid();
+        audio.stop_source(handle);
+        if (wanted) {
+            static_cast<void>(audio.play(handle));
+        }
+    }
+
+    void remove(Scene& scene, EntityHandle entity) const override {
+        const AudioSourceHandle handle = scene.find_audio_source(entity);
+        if (handle.valid()) {
+            scene.destroy_audio_source(handle);
+        }
+    }
+};
+
+class AudioListenerAdapter final : public ComponentAdapter {
+  public:
+    void create(const ComponentContext& context) const override {
+        static_cast<void>(context.scene.create_audio_listener(context.entity));
+        apply(context);
+    }
+
+    void apply(const ComponentContext& context) const override {
+        const AudioListenerHandle handle =
+            context.scene.find_audio_listener(context.entity);
+        if (!handle.valid()) {
+            return;
+        }
+        AudioWorld& audio = context.scene.audio();
+        AudioListener& listener = audio.listener(handle);
+        listener.set_enabled(context.record.enabled);
+        listener.set_gain(property_float(context.record, "gain", 1.0F));
+        if (property_bool(context.record, "active", true)) {
+            audio.set_active_listener(handle);
+        }
+    }
+
+    void remove(Scene& scene, EntityHandle entity) const override {
+        const AudioListenerHandle handle = scene.find_audio_listener(entity);
+        if (handle.valid()) {
+            scene.destroy_audio_listener(handle);
+        }
+    }
+};
+
+class AudioZoneAdapter final : public ComponentAdapter {
+  public:
+    void create(const ComponentContext& context) const override {
+        static_cast<void>(context.scene.create_audio_zone(context.entity));
+        apply(context);
+    }
+
+    void apply(const ComponentContext& context) const override {
+        const AudioZoneHandle handle =
+            context.scene.find_audio_zone(context.entity);
+        if (!handle.valid()) {
+            return;
+        }
+        AudioWorld& audio = context.scene.audio();
+        AudioZone& zone = audio.zone(handle);
+        zone.set_enabled(context.record.enabled);
+        AudioZoneSettings settings;
+        settings.half_extents = property_vec3(context.record, "half_extents",
+                                              Vec3{2.0F, 2.0F, 2.0F});
+        settings.priority = static_cast<std::int32_t>(
+            property_int(context.record, "priority", 0));
+        settings.exclusive = property_bool(context.record, "exclusive", false);
+        settings.transition_distance =
+            property_float(context.record, "transition_distance", 1.0F);
+        settings.transition_seconds =
+            property_float(context.record, "transition_seconds", 0.35F);
+        settings.environment.reverb.send =
+            property_float(context.record, "reverb_send", 0.0F);
+        settings.environment.reverb.decay_seconds =
+            property_float(context.record, "reverb_decay", 1.2F);
+        settings.environment.reverb.damping =
+            property_float(context.record, "reverb_damping", 0.5F);
+        settings.environment.high_frequency_damping =
+            property_float(context.record, "high_frequency_damping", 0.0F);
+        settings.environment.ambient_gain =
+            property_float(context.record, "ambient_gain", 1.0F);
+        const AssetReference ambience =
+            property_asset(context.record, "ambience");
+        if (ambience.asset.valid()) {
+            settings.ambience =
+                audio_resource_handle(audio, context.assets, ambience);
+        }
+        zone.set_settings(settings);
+    }
+
+    void remove(Scene& scene, EntityHandle entity) const override {
+        const AudioZoneHandle handle = scene.find_audio_zone(entity);
+        if (handle.valid()) {
+            scene.destroy_audio_zone(handle);
+        }
+    }
+};
+
+[[nodiscard]] std::vector<PropertyEnumOption> bus_options() {
+    return {PropertyEnumOption{std::string{audio_buses::master}, "Master"},
+            PropertyEnumOption{std::string{audio_buses::music}, "Music"},
+            PropertyEnumOption{std::string{audio_buses::effects}, "Effects"},
+            PropertyEnumOption{std::string{audio_buses::ambient}, "Ambient"},
+            PropertyEnumOption{std::string{audio_buses::ui}, "Interface"}};
+}
+
+[[nodiscard]] ComponentTypeDescriptor audio_source_type() {
+    ComponentTypeDescriptor type;
+    type.key = std::string{component_keys::audio_source};
+    type.label = "Audio Source";
+    type.category = "Audio";
+    type.properties.push_back(
+        scalar("resource", "Resource", make_asset_ref(AssetReference{})));
+    type.properties.push_back(scalar("autoplay", "Autoplay", make_bool(false)));
+    type.properties.push_back(scalar("loop", "Loop", make_bool(false)));
+    type.properties.push_back(scalar("spatial", "Spatial", make_bool(true)));
+    type.properties.push_back(
+        choice("bus", "Bus", bus_options(), std::string{audio_buses::effects}));
+    type.properties.push_back(
+        number("gain", "Gain", 1.0F, Range{0.0F, 4.0F, 0.01F}));
+    type.properties.push_back(
+        number("pitch", "Pitch", 1.0F, Range{0.01F, 8.0F, 0.01F}));
+    type.properties.push_back(number("minimum_distance", "Minimum distance",
+                                     1.0F, Range{0.01F, 1000.0F, 0.05F}));
+    type.properties.push_back(number("maximum_distance", "Maximum distance",
+                                     100.0F, Range{0.02F, 10000.0F, 0.5F}));
+    type.properties.push_back(
+        choice("attenuation", "Attenuation",
+               {PropertyEnumOption{"inverse", "Inverse distance"},
+                PropertyEnumOption{"linear", "Linear"},
+                PropertyEnumOption{"none", "None"}},
+               "inverse"));
+    type.properties.push_back(number("cone_inner_degrees", "Cone inner", 360.0F,
+                                     Range{0.0F, 360.0F, 1.0F}));
+    type.properties.push_back(number("cone_outer_degrees", "Cone outer", 360.0F,
+                                     Range{0.0F, 360.0F, 1.0F}));
+    type.properties.push_back(number("cone_outer_gain", "Cone outer gain", 0.0F,
+                                     Range{0.0F, 1.0F, 0.01F}));
+    type.properties.push_back(scalar("doppler", "Doppler", make_bool(false)));
+    type.properties.push_back(number("doppler_scale", "Doppler scale", 1.0F,
+                                     Range{0.0F, 10.0F, 0.05F}));
+    type.properties.push_back(
+        number("reverb_send", "Reverb send", 0.0F, Range{0.0F, 1.0F, 0.01F}));
+    PropertyDescriptor priority = scalar("priority", "Priority", make_int(0));
+    priority.minimum = -128.0F;
+    priority.maximum = 127.0F;
+    priority.step = 1.0F;
+    type.properties.push_back(std::move(priority));
+    type.properties.push_back(
+        scalar("occlusion", "Occlusion", make_bool(true)));
+    return type;
+}
+
+[[nodiscard]] ComponentTypeDescriptor audio_listener_type() {
+    ComponentTypeDescriptor type;
+    type.key = std::string{component_keys::audio_listener};
+    type.label = "Audio Listener";
+    type.category = "Audio";
+    type.properties.push_back(
+        number("gain", "Gain", 1.0F, Range{0.0F, 4.0F, 0.01F}));
+    type.properties.push_back(scalar("active", "Active", make_bool(true)));
+    return type;
+}
+
+[[nodiscard]] ComponentTypeDescriptor audio_zone_type() {
+    ComponentTypeDescriptor type;
+    type.key = std::string{component_keys::audio_zone};
+    type.label = "Audio Zone";
+    type.category = "Audio";
+    type.properties.push_back(scalar("half_extents", "Half extents",
+                                     make_vec3(Vec3{2.0F, 2.0F, 2.0F})));
+    PropertyDescriptor priority = scalar("priority", "Priority", make_int(0));
+    priority.minimum = -128.0F;
+    priority.maximum = 127.0F;
+    priority.step = 1.0F;
+    type.properties.push_back(std::move(priority));
+    type.properties.push_back(
+        scalar("exclusive", "Exclusive", make_bool(false)));
+    type.properties.push_back(number("transition_distance",
+                                     "Transition distance", 1.0F,
+                                     Range{0.01F, 100.0F, 0.05F}));
+    type.properties.push_back(number("transition_seconds", "Transition time",
+                                     0.35F, Range{0.0F, 10.0F, 0.01F}));
+    type.properties.push_back(
+        number("reverb_send", "Reverb send", 0.0F, Range{0.0F, 1.0F, 0.01F}));
+    type.properties.push_back(number("reverb_decay", "Reverb decay", 1.2F,
+                                     Range{0.05F, 12.0F, 0.05F}));
+    type.properties.push_back(number("reverb_damping", "Reverb damping", 0.5F,
+                                     Range{0.0F, 1.0F, 0.01F}));
+    type.properties.push_back(number("high_frequency_damping",
+                                     "High frequency damping", 0.0F,
+                                     Range{0.0F, 1.0F, 0.01F}));
+    type.properties.push_back(
+        number("ambient_gain", "Ambient gain", 1.0F, Range{0.0F, 4.0F, 0.01F}));
+    type.properties.push_back(
+        scalar("ambience", "Ambience", make_asset_ref(AssetReference{})));
+    return type;
+}
+
 } // namespace
 
 std::optional<Aabb>
@@ -421,6 +675,10 @@ void register_builtin_component_types(ComponentRegistry& registry) {
                  std::make_unique<DirectionalLightAdapter>());
     registry.add(point_light_type(), std::make_unique<PointLightAdapter>());
     registry.add(spot_light_type(), std::make_unique<SpotLightAdapter>());
+    registry.add(audio_source_type(), std::make_unique<AudioSourceAdapter>());
+    registry.add(audio_listener_type(),
+                 std::make_unique<AudioListenerAdapter>());
+    registry.add(audio_zone_type(), std::make_unique<AudioZoneAdapter>());
 }
 
 } // namespace voxel

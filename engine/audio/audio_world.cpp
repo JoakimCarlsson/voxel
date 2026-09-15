@@ -193,6 +193,8 @@ struct AudioWorld::Impl {
     std::vector<AudioObstructionQuery> queries;
     std::size_t query_cursor{};
 
+    std::vector<std::pair<Guid, AudioClipHandle>> asset_clips;
+    std::vector<std::pair<Guid, AudioResourceHandle>> asset_resources;
     std::vector<AudioPlaybackHandle> finished;
     std::vector<AudioPlaybackHandle> live;
     std::vector<AudioSourceHandle> source_handles;
@@ -790,6 +792,45 @@ AudioClipHandle AudioWorld::resource_clip(AudioResourceHandle handle) const {
         return {};
     }
     return slot->clips.front();
+}
+
+AudioClipHandle AudioWorld::find_asset_clip(Guid asset) const noexcept {
+    for (const std::pair<Guid, AudioClipHandle>& entry : impl_->asset_clips) {
+        if (entry.first == asset && impl_->clips.contains(entry.second)) {
+            return entry.second;
+        }
+    }
+    return {};
+}
+
+void AudioWorld::bind_asset_clip(Guid asset, AudioClipHandle handle) {
+    for (std::pair<Guid, AudioClipHandle>& entry : impl_->asset_clips) {
+        if (entry.first == asset) {
+            entry.second = handle;
+            return;
+        }
+    }
+    impl_->asset_clips.emplace_back(asset, handle);
+}
+
+AudioResourceHandle AudioWorld::find_asset_resource(Guid asset) const noexcept {
+    for (const std::pair<Guid, AudioResourceHandle>& entry :
+         impl_->asset_resources) {
+        if (entry.first == asset && impl_->resources.contains(entry.second)) {
+            return entry.second;
+        }
+    }
+    return {};
+}
+
+void AudioWorld::bind_asset_resource(Guid asset, AudioResourceHandle handle) {
+    for (std::pair<Guid, AudioResourceHandle>& entry : impl_->asset_resources) {
+        if (entry.first == asset) {
+            entry.second = handle;
+            return;
+        }
+    }
+    impl_->asset_resources.emplace_back(asset, handle);
 }
 
 AudioBusId AudioWorld::create_bus(std::string name) {

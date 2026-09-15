@@ -95,6 +95,9 @@ inline constexpr std::string_view camera = "voxel.camera";
 inline constexpr std::string_view directional_light = "voxel.directional_light";
 inline constexpr std::string_view point_light = "voxel.point_light";
 inline constexpr std::string_view spot_light = "voxel.spot_light";
+inline constexpr std::string_view audio_source = "voxel.audio_source";
+inline constexpr std::string_view audio_listener = "voxel.audio_listener";
+inline constexpr std::string_view audio_zone = "voxel.audio_zone";
 
 } // namespace component_keys
 

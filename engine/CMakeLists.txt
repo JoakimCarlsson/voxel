@@ -389,6 +389,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_entity_document.cpp
         tests/test_document_file.cpp
         tests/test_asset_meta.cpp
+        tests/test_audio_authoring.cpp
         tests/test_audio_clip.cpp
         tests/test_audio_mixer.cpp
         tests/test_audio_resource.cpp

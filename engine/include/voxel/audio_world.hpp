@@ -11,6 +11,7 @@
 #include <voxel/audio_clip.hpp>
 #include <voxel/audio_resource.hpp>
 #include <voxel/audio_zone.hpp>
+#include <voxel/guid.hpp>
 #include <voxel/math.hpp>
 
 namespace voxel {
@@ -292,6 +293,11 @@ class AudioWorld final {
     resources() const noexcept;
     [[nodiscard]] AudioClipHandle
     resource_clip(AudioResourceHandle handle) const;
+    [[nodiscard]] AudioClipHandle find_asset_clip(Guid asset) const noexcept;
+    void bind_asset_clip(Guid asset, AudioClipHandle handle);
+    [[nodiscard]] AudioResourceHandle
+    find_asset_resource(Guid asset) const noexcept;
+    void bind_asset_resource(Guid asset, AudioResourceHandle handle);
 
     [[nodiscard]] AudioBusId create_bus(std::string name);
     [[nodiscard]] AudioBusId find_bus(std::string_view name) const noexcept;

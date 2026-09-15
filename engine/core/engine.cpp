@@ -28,6 +28,7 @@
 #include <voxel/document_file.hpp>
 #include <voxel/engine.hpp>
 #include <voxel/image.hpp>
+#include <voxel/scene_audio.hpp>
 #include <voxel/scene_runtime.hpp>
 
 namespace voxel {
@@ -182,6 +183,15 @@ int run(App& app, const RunOptions& options) {
         AssetLibrary assets{options.project_root.empty()
                                 ? std::filesystem::current_path()
                                 : options.project_root};
+        if (!headless) {
+            AudioWorldConfig audio_config;
+            audio_config.backend = AudioBackendKind::Device;
+            scene.configure_audio(audio_config);
+            if (scene.audio().backend() != AudioBackendKind::Device) {
+                std::fprintf(stderr, "voxel: audio is silent: %s\n",
+                             scene.audio().diagnostic().c_str());
+            }
+        }
         SceneRuntime runtime{scene, assets, component_registry()};
         const AppContext context{scene, runtime, assets};
         if (!options.startup_scene.empty()) {
@@ -374,6 +384,10 @@ int run(App& app, const RunOptions& options) {
             runtime.structural_boundary();
             scene.resolve_transforms();
             scene.apply_transform_interpolation(physics_alpha);
+            {
+                VOXEL_PROFILE_ZONE("audio");
+                submit_scene_audio(scene, info.delta_seconds);
+            }
 
             const RenderFrame frame = build_render_frame(
                 scene, Extent{static_cast<std::uint32_t>(pixel_width),

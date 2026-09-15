@@ -16,6 +16,7 @@ void test_entity_document();
 void test_sibling_order();
 void test_document_file();
 void test_asset_meta();
+void test_audio_authoring();
 void test_audio_clip();
 void test_audio_mixer();
 void test_audio_resource();
@@ -72,6 +73,7 @@ int main() {
     voxel::test::test_audio_mixer();
     voxel::test::test_audio_world();
     voxel::test::test_scene_audio();
+    voxel::test::test_audio_authoring();
     voxel::test::test_scene_realization();
     voxel::test::test_prefab_instances();
     voxel::test::test_scene_runtime();
