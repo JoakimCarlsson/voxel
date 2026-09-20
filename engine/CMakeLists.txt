@@ -299,6 +299,14 @@ target_link_libraries(voxel_engine
         GPUOpen::VulkanMemoryAllocator
 )
 
+if(UNIX AND NOT APPLE)
+    find_package(X11)
+    if(X11_FOUND AND X11_Xext_FOUND)
+        target_link_libraries(voxel_engine PRIVATE X11::X11 X11::Xext)
+        target_compile_definitions(voxel_engine PRIVATE VOXEL_X11)
+    endif()
+endif()
+
 target_compile_definitions(voxel_engine PRIVATE
     VOXEL_BUILD_TYPE_NAME="$<CONFIG>"
     VOXEL_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

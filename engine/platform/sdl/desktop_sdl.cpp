@@ -26,6 +26,14 @@
 #include <shellapi.h>
 #endif
 
+#if defined(VOXEL_X11)
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/extensions/shape.h>
+#include <cstring>
+#undef CursorShape
+#endif
+
 namespace voxel {
 namespace {
 
@@ -55,9 +63,11 @@ namespace {
     return url;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(VOXEL_X11)
 constexpr int minimum_embedded_extent = 8;
+#endif
 
+#if defined(_WIN32)
 struct WindowSearch {
     DWORD process_id{};
     HWND found{};
@@ -88,12 +98,24 @@ BOOL CALLBACK match_process_window(HWND window, LPARAM parameter) {
 using DialogDelivery =
     std::pair<FileDialogResult, std::vector<std::filesystem::path>>;
 
+#if defined(VOXEL_X11)
+struct EmbeddedWindow {
+    std::uint64_t process_id{};
+    ::Window handle{};
+    WindowRect applied{};
+    std::vector<WindowRect> cutouts;
+    bool visible{};
+    bool placed{};
+    bool clipped{};
+};
+#endif
+
 struct DesktopState {
     SDL_Window* window{};
     std::array<SDL_Cursor*, 9> cursors{};
     std::mutex pending_mutex;
     std::vector<DialogDelivery> pending;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(VOXEL_X11)
     std::vector<EmbeddedWindow> embedded;
 #endif
 };
@@ -177,6 +199,19 @@ filters_of(const DialogRequest& request) noexcept {
     return request.filters.empty() ? nullptr : request.filters.data();
 }
 
+#if defined(_WIN32) || defined(VOXEL_X11)
+[[nodiscard]] bool same_rect(const WindowRect& a,
+                             const WindowRect& b) noexcept {
+    return a.x == b.x && a.y == b.y && a.width == b.width &&
+           a.height == b.height;
+}
+
+[[nodiscard]] bool same_cutouts(const std::vector<WindowRect>& applied,
+                                std::span<const WindowRect> wanted) noexcept {
+    return std::ranges::equal(applied, wanted, same_rect);
+}
+#endif
+
 #if defined(_WIN32)
 [[nodiscard]] HWND native_window(SDL_Window* window) noexcept {
     if (window == nullptr) {
@@ -208,17 +243,6 @@ filters_of(const DialogRequest& request) noexcept {
     return &desktop.embedded.back();
 }
 
-[[nodiscard]] bool same_rect(const WindowRect& a,
-                             const WindowRect& b) noexcept {
-    return a.x == b.x && a.y == b.y && a.width == b.width &&
-           a.height == b.height;
-}
-
-[[nodiscard]] bool same_cutouts(const std::vector<WindowRect>& applied,
-                                std::span<const WindowRect> wanted) noexcept {
-    return std::ranges::equal(applied, wanted, same_rect);
-}
-
 void clip_embedded_window(EmbeddedWindow& target, const WindowRect& rect,
                           std::span<const WindowRect> cutouts) {
     if (cutouts.empty()) {
@@ -246,6 +270,167 @@ void clip_embedded_window(EmbeddedWindow& target, const WindowRect& rect,
         static_cast<void>(DeleteObject(hole));
     }
     static_cast<void>(SetWindowRgn(target.handle, region, TRUE));
+    target.clipped = true;
+}
+#endif
+
+#if defined(VOXEL_X11)
+[[nodiscard]] bool x11_session() noexcept {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver != nullptr && std::string_view{driver} == "x11";
+}
+
+[[nodiscard]] Display* x11_display(SDL_Window* window) noexcept {
+    if (window == nullptr || !x11_session()) {
+        return nullptr;
+    }
+    return static_cast<Display*>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                               SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
+}
+
+[[nodiscard]] ::Window x11_window(SDL_Window* window) noexcept {
+    if (window == nullptr || !x11_session()) {
+        return 0;
+    }
+    return static_cast<::Window>(SDL_GetNumberProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+}
+
+int discard_x_error(Display*, XErrorEvent*) {
+    return 0;
+}
+
+class XErrorSilence {
+  public:
+    XErrorSilence() : previous_{XSetErrorHandler(discard_x_error)} {}
+    XErrorSilence(const XErrorSilence&) = delete;
+    XErrorSilence(XErrorSilence&&) = delete;
+    XErrorSilence& operator=(const XErrorSilence&) = delete;
+    XErrorSilence& operator=(XErrorSilence&&) = delete;
+    ~XErrorSilence() {
+        static_cast<void>(XSetErrorHandler(previous_));
+    }
+
+  private:
+    XErrorHandler previous_{};
+};
+
+[[nodiscard]] float pixel_ratio(SDL_Window* window) noexcept {
+    int points = 0;
+    int pixels = 0;
+    int ignored = 0;
+    if (!SDL_GetWindowSize(window, &points, &ignored) ||
+        !SDL_GetWindowSizeInPixels(window, &pixels, &ignored) || points <= 0) {
+        return 1.0F;
+    }
+    return static_cast<float>(pixels) / static_cast<float>(points);
+}
+
+[[nodiscard]] WindowRect scaled_rect(const WindowRect& rect,
+                                     float scale) noexcept {
+    return WindowRect{
+        static_cast<int>(static_cast<float>(rect.x) * scale),
+        static_cast<int>(static_cast<float>(rect.y) * scale),
+        static_cast<int>(static_cast<float>(rect.width) * scale),
+        static_cast<int>(static_cast<float>(rect.height) * scale)};
+}
+
+[[nodiscard]] std::uint64_t window_process(Display* display, ::Window window) {
+    const Atom name = XInternAtom(display, "_NET_WM_PID", 1);
+    if (name == 0) {
+        return 0;
+    }
+    Atom type = 0;
+    int format = 0;
+    unsigned long count = 0;
+    unsigned long remaining = 0;
+    unsigned char* data = nullptr;
+    if (XGetWindowProperty(display, window, name, 0, 1, 0, XA_CARDINAL, &type,
+                           &format, &count, &remaining, &data) != Success ||
+        data == nullptr) {
+        return 0;
+    }
+    unsigned long value = 0;
+    if (format == 32 && count >= 1) {
+        std::memcpy(&value, data, sizeof(value));
+    }
+    static_cast<void>(XFree(data));
+    return static_cast<std::uint64_t>(value);
+}
+
+[[nodiscard]] EmbeddedWindow* embedded_window(DesktopState& desktop,
+                                              Display* display,
+                                              std::uint64_t process_id) {
+    const auto found = std::ranges::find(desktop.embedded, process_id,
+                                         &EmbeddedWindow::process_id);
+    if (found != desktop.embedded.end()) {
+        XWindowAttributes attributes{};
+        if (XGetWindowAttributes(display, found->handle, &attributes) != 0) {
+            return &*found;
+        }
+        desktop.embedded.erase(found);
+    }
+    ::Window root = 0;
+    ::Window parent = 0;
+    ::Window* children = nullptr;
+    unsigned int count = 0;
+    if (XQueryTree(display, x11_window(desktop.window), &root, &parent,
+                   &children, &count) == 0) {
+        return nullptr;
+    }
+    ::Window match = 0;
+    for (unsigned int i = 0; i < count; ++i) {
+        if (window_process(display, children[i]) == process_id) {
+            match = children[i];
+            break;
+        }
+    }
+    if (children != nullptr) {
+        static_cast<void>(XFree(children));
+    }
+    if (match == 0) {
+        return nullptr;
+    }
+    desktop.embedded.push_back(
+        EmbeddedWindow{process_id, match, {}, {}, false, false, false});
+    return &desktop.embedded.back();
+}
+
+void clear_clip(Display* display, EmbeddedWindow& target) {
+    if (!target.clipped) {
+        return;
+    }
+    XShapeCombineMask(display, target.handle, ShapeBounding, 0, 0, 0, ShapeSet);
+    target.clipped = false;
+}
+
+void clip_embedded_window(Display* display, EmbeddedWindow& target,
+                          const WindowRect& rect,
+                          std::span<const WindowRect> cutouts, float scale) {
+    if (cutouts.empty()) {
+        clear_clip(display, target);
+        return;
+    }
+    XRectangle full{0, 0, static_cast<unsigned short>(target.applied.width),
+                    static_cast<unsigned short>(target.applied.height)};
+    XShapeCombineRectangles(display, target.handle, ShapeBounding, 0, 0, &full,
+                            1, ShapeSet, Unsorted);
+    std::vector<XRectangle> holes;
+    holes.reserve(cutouts.size());
+    for (const WindowRect& cutout : cutouts) {
+        const WindowRect scaled =
+            scaled_rect(WindowRect{cutout.x - rect.x, cutout.y - rect.y,
+                                   cutout.width, cutout.height},
+                        scale);
+        holes.push_back(XRectangle{static_cast<short>(scaled.x),
+                                   static_cast<short>(scaled.y),
+                                   static_cast<unsigned short>(scaled.width),
+                                   static_cast<unsigned short>(scaled.height)});
+    }
+    XShapeCombineRectangles(display, target.handle, ShapeBounding, 0, 0,
+                            holes.data(), static_cast<int>(holes.size()),
+                            ShapeSubtract, Unsorted);
     target.clipped = true;
 }
 #endif
@@ -352,6 +537,8 @@ void raise_window() {
 std::uintptr_t window_handle() noexcept {
 #if defined(_WIN32)
     return std::bit_cast<std::uintptr_t>(native_window(state().window));
+#elif defined(VOXEL_X11)
+    return static_cast<std::uintptr_t>(x11_window(state().window));
 #else
     return 0;
 #endif
@@ -360,6 +547,8 @@ std::uintptr_t window_handle() noexcept {
 bool embedding_supported() noexcept {
 #if defined(_WIN32)
     return true;
+#elif defined(VOXEL_X11)
+    return x11_session();
 #else
     return false;
 #endif
@@ -402,6 +591,50 @@ bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
             ShowWindow(target->handle, show ? SW_SHOWNA : SW_HIDE));
     }
     return true;
+#elif defined(VOXEL_X11)
+    DesktopState& desktop = state();
+    Display* display = x11_display(desktop.window);
+    if (display == nullptr) {
+        return false;
+    }
+    const XErrorSilence silence;
+    EmbeddedWindow* target = embedded_window(desktop, display, process_id);
+    if (target == nullptr) {
+        return false;
+    }
+    const float scale = pixel_ratio(desktop.window);
+    const WindowRect placement = scaled_rect(rect, scale);
+    const bool large_enough = placement.width >= minimum_embedded_extent &&
+                              placement.height >= minimum_embedded_extent;
+    const bool show = visible && large_enough;
+
+    if (show && (!target->placed || !same_rect(target->applied, placement))) {
+        XMoveResizeWindow(display, target->handle, placement.x, placement.y,
+                          static_cast<unsigned int>(placement.width),
+                          static_cast<unsigned int>(placement.height));
+        target->applied = placement;
+        target->placed = true;
+        target->cutouts.clear();
+        clear_clip(display, *target);
+    }
+    if (show && !same_cutouts(target->cutouts, cutouts)) {
+        clip_embedded_window(display, *target, rect, cutouts, scale);
+        target->cutouts.assign(cutouts.begin(), cutouts.end());
+    }
+    if (target->visible != show) {
+        target->visible = show;
+        if (show) {
+            XMapWindow(display, target->handle);
+            XSetInputFocus(display, target->handle, RevertToParent,
+                           CurrentTime);
+        } else {
+            XUnmapWindow(display, target->handle);
+            XSetInputFocus(display, x11_window(desktop.window), RevertToParent,
+                           CurrentTime);
+        }
+    }
+    static_cast<void>(XFlush(display));
+    return true;
 #else
     static_cast<void>(process_id);
     static_cast<void>(rect);
@@ -412,7 +645,7 @@ bool place_embedded_window(std::uint64_t process_id, const WindowRect& rect,
 }
 
 void release_embedded_window(std::uint64_t process_id) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(VOXEL_X11)
     DesktopState& desktop = state();
     std::erase_if(desktop.embedded, [process_id](const EmbeddedWindow& entry) {
         return entry.process_id == process_id;

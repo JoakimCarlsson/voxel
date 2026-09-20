@@ -28,7 +28,8 @@ int main(int argc, char** argv) {
         const voxel::WindowConfig window{.title = "Voxel Editor",
                                          .width = 1600,
                                          .height = 900,
-                                         .mode = voxel::WindowMode::Maximized};
+                                         .mode = voxel::WindowMode::Maximized,
+                                         .embed_host = true};
         return voxel::run(app, window);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

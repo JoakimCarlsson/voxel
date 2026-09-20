@@ -232,7 +232,7 @@ as a separate process in the asset root, passing `--scene <path>`,
 with its output drained into the console panel. Cancelling a save, or any save
 failure, cancels Play. Build and Play builds the project, re-exports its game
 schema through `--voxel-export-schema` and then launches; plain Play refuses
-when the exported schema does not match the built executable. On Windows that process's window is parked over the Game panel,
+when the exported schema does not match the built executable. On Windows, and on Linux under X11, that process's window is parked over the Game panel,
 so it appears inside the editor while remaining its own process: it keeps its
 own swapchain, a crash there leaves the editor and its unsaved work intact, and
 switching back to the Scene panel hides it without stopping it. Switching

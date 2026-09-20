@@ -143,7 +143,10 @@ stopping it, and call `release_embedded_window` when the process ends.
 Returns false when the process has no window yet, which is normal for the
 first frames after launching it, and when the platform has no implementation.
 `embedding_supported` reports the latter up front; embedding is implemented on
-Windows only.
+Windows, and on Linux when the session runs through X11. Wayland has no
+protocol for hosting another client's window, so a window that intends to host
+one asks for the X11 backend through
+[`WindowConfig::embed_host`](window.md).
 
 `cutouts` are rectangles, in the same client coordinates as `rect`, cut out of
 the child window so what is behind them shows through. The child is a real

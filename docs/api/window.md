@@ -22,6 +22,7 @@ again.
 | `borderless` | `bool` | `false` | Whether the window opens without a title bar or border. |
 | `always_on_top` | `bool` | `false` | Whether the window stays above other windows. |
 | `embed_handle` | `std::uintptr_t` | `0` | A native window handle from [`voxel::window_handle`](desktop.md) in another process. Non-zero opens the window borderless and owned by that handle, so it floats above the owner, stays out of the taskbar and closes with it. The owner then positions it with [`place_embedded_window`](desktop.md). Zero opens a normal top-level window. |
+| `embed_host` | `bool` | `false` | This window will host other processes' windows over its own panels. On Linux it asks for the X11 backend, which is the only one that can host them; elsewhere it changes nothing. Set it before the window is created, and an `SDL_VIDEODRIVER` in the environment still wins. |
 
 The size is in logical pixels, not device pixels. The window is created for
 high pixel density, so on a display with a scale factor of 2 a 1920 by 1080

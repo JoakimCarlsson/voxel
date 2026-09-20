@@ -121,6 +121,12 @@ is pass-through, the Game tab paints an opaque backdrop over the entire panel,
 its toolbar strip included. Without it the scene shows through around the
 game.
 
+Placing a real window over the panel needs a window system that lets one
+process host another's window: on Linux that is X11, so the editor opens on the
+X11 backend when it is available. Where it is not, on Wayland without
+XWayland, the game still runs and its output is still captured, but it appears
+as its own window beside the editor.
+
 Editing continues while the game runs, and a crash in the game leaves the
 editor and its unsaved work intact. Output capture is there from the start
 because on Windows a spawned windowed process writes its standard output

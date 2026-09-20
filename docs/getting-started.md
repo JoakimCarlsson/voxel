@@ -18,6 +18,11 @@ Vulkan-Hpp, VMA, Dear ImGui and miniaudio sources into `.fetchcontent-cache`.
 Install the Vulkan SDK, which provides the loader, the validation layers and
 `glslc`.
 
+On Linux the Xlib and Xext development headers are an optional dependency. With
+them the engine can host another process's window inside its own, which is how
+the editor shows a running game in its Game panel; without them that window
+opens beside the editor instead.
+
 ### macOS
 
 There is no native Vulkan driver on macOS. The engine runs on MoltenVK, which

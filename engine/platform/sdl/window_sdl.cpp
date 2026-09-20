@@ -10,6 +10,15 @@
 #include <windows.h>
 #endif
 
+#if defined(VOXEL_X11)
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <array>
+#include <cstring>
+#include <string_view>
+#include <unistd.h>
+#endif
+
 namespace voxel {
 namespace {
 
@@ -32,9 +41,48 @@ void adopt_embed_owner(SDL_Window* window, std::uintptr_t owner) {
     static_cast<void>(SetWindowLongPtrW(handle, GWLP_HWNDPARENT,
                                         static_cast<LONG_PTR>(owner)));
     static_cast<void>(ShowWindow(handle, SW_SHOWNA));
+#elif defined(VOXEL_X11)
+    if (owner == 0) {
+        return;
+    }
+    const char* driver = SDL_GetCurrentVideoDriver();
+    if (driver == nullptr || std::string_view{driver} != "x11") {
+        return;
+    }
+    const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+    auto* display = static_cast<Display*>(SDL_GetPointerProperty(
+        properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
+    const auto handle = static_cast<::Window>(SDL_GetNumberProperty(
+        properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+    if (display == nullptr || handle == 0) {
+        return;
+    }
+    const unsigned long identity = static_cast<unsigned long>(getpid());
+    std::array<unsigned char, sizeof(identity)> bytes{};
+    std::memcpy(bytes.data(), &identity, sizeof(identity));
+    XChangeProperty(display, handle, XInternAtom(display, "_NET_WM_PID", 0),
+                    XA_CARDINAL, 32, PropModeReplace, bytes.data(), 1);
+    XReparentWindow(display, handle, static_cast<::Window>(owner), 0, 0);
+    XMapWindow(display, handle);
+    static_cast<void>(XFlush(display));
 #else
     static_cast<void>(window);
     static_cast<void>(owner);
+#endif
+}
+
+void prefer_embedding_driver(const WindowConfig& config) {
+#if defined(VOXEL_X11)
+    if (!config.embed_host && config.embed_handle == 0) {
+        return;
+    }
+    if (SDL_getenv("SDL_VIDEODRIVER") != nullptr ||
+        SDL_getenv("DISPLAY") == nullptr) {
+        return;
+    }
+    static_cast<void>(SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland"));
+#else
+    static_cast<void>(config);
 #endif
 }
 
@@ -68,6 +116,8 @@ WindowSdl::WindowSdl(const WindowConfig& config) {
     if (config.width <= 0 || config.height <= 0) {
         throw std::runtime_error{"Window size must be positive"};
     }
+
+    prefer_embedding_driver(config);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error{SDL_GetError()};

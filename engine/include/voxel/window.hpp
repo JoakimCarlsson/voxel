@@ -15,6 +15,7 @@ struct WindowConfig {
     bool borderless{false};
     bool always_on_top{false};
     std::uintptr_t embed_handle{};
+    bool embed_host{false};
 };
 
 } // namespace voxel
