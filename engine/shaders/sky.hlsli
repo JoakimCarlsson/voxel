@@ -1,20 +1,21 @@
-#ifndef VOXEL_SKY_GLSL
-#define VOXEL_SKY_GLSL
+#ifndef VOXEL_SKY_HLSLI
+#define VOXEL_SKY_HLSLI
 
-#include "frame.glsl"
+#include "frame.hlsli"
 
-vec3 sky(vec3 direction) {
+float3 sky(float3 direction) {
     const float t = direction.y;
-    vec3 color;
+    float3 color;
     if (t >= 0.0) {
-        color = mix(frame.sky_horizon, frame.sky_top, pow(t, 0.35));
+        color = lerp(frame.sky_horizon, frame.sky_top, pow(t, 0.35));
     } else {
-        color = mix(frame.sky_horizon, frame.sky_ground, pow(-t, 0.35));
+        color = lerp(frame.sky_horizon, frame.sky_ground, pow(-t, 0.35));
     }
     color *= frame.sky_energy;
     for (uint i = 0u; i < frame.light_count; ++i) {
         const Light light = lights[i];
-        if (light.kind != kind_directional || (light.flags & flag_in_sky) == 0u) {
+        if (light.kind != kind_directional ||
+            (light.flags & flag_in_sky) == 0u) {
             continue;
         }
         const float radius = max(atan(light.source_radius), 0.002);

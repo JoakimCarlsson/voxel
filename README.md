@@ -35,10 +35,10 @@ The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVox
 - A C++23 compiler
 - clang-format and clang-tidy
 - GNU Make
-- A Vulkan 1.3 driver and `glslc`: the Vulkan SDK on Windows and Linux, or
-  Homebrew's `molten-vk`, `vulkan-loader` and `shaderc` on macOS, where the
-  engine runs on MoltenVK through the Vulkan portability extensions. The exact
-  packages are in [docs/getting-started.md](docs/getting-started.md).
+- A Vulkan 1.3 driver and `dxc`: the Vulkan SDK, which ships `dxc` on Windows,
+  Linux and macOS. On macOS the engine runs on MoltenVK through the Vulkan
+  portability extensions. The exact packages are in
+  [docs/getting-started.md](docs/getting-started.md).
 
 ## Run
 
@@ -62,8 +62,8 @@ which `make profile` does. See
 [docs/getting-started.md](docs/getting-started.md).
 
 The first configure downloads pinned SDL3, Vulkan-Hpp, VMA, and Dear ImGui
-sources, plus Tracy when profiling is enabled. GLSL shaders under
-`engine/shaders` are compiled to SPIR-V by `glslc` during the build and embedded
+sources, plus Tracy when profiling is enabled. HLSL shaders under
+`engine/shaders` are compiled to SPIR-V by `dxc` during the build and embedded
 into the engine.
 
 ## Tests

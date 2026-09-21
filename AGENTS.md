@@ -40,7 +40,7 @@ engine/
   physics/                Rigid bodies, box collision, contact solver, islands
   audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
-  shaders/                GLSL sources and includes compiled to SPIR-V by glslc
+  shaders/                HLSL sources and includes compiled to SPIR-V by dxc
   platform/sdl/           Window creation and native event handling through SDL3
   platform/win32/         Native directory watching
   platform/null/          Directory watching where a platform has no backend

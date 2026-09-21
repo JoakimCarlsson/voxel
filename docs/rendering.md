@@ -70,8 +70,8 @@ throws with the format name.
 | `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT` | À-trous ping-pong for diffuse |
 | `specular_filter_a`, `specular_filter_b` | `R16G16B16A16_SFLOAT` | À-trous ping-pong for specular |
 
-Non-attachment images stay in the general layout and are read with
-`imageLoad`, so the renderer uses no samplers. The G-buffer flips between
+Non-attachment images stay in the general layout and are read by subscript on
+an `RWTexture2D`, so the renderer uses no samplers. The G-buffer flips between
 colour-attachment and general layout around the primary pass.
 
 ## Descriptor layout
@@ -109,7 +109,7 @@ grid attached to a rotating rigid body renders without any change to the
 traversal; the basis is orthonormal, so `t` needs no rescaling. On a hit the
 pass writes the world position, the view distance, the palette colour and
 emissive, the roughness and metallic pair, and the surface id
-`grid * 8 + face`, and sets `gl_FragDepth` from the view-projection. The face id stays in grid space; the lighting pass rotates
+`grid * 8 + face`, and sets `SV_Depth` from the view-projection. The face id stays in grid space; the lighting pass rotates
 `face_normal(face)` by the hit grid's basis to get the world normal. On a miss it writes zeroes and depth
 zero, so the G-buffer is always fully defined.
 
@@ -177,25 +177,40 @@ whose sky mode includes the sky.
 
 ## Shaders
 
-Sources live in `engine/shaders`. `glslc` compiles each entry point to SPIR-V
-at build time and the result is embedded through
-`engine/renderer/shaders_vulkan.hpp`, so there is no runtime file loading.
-Editing any `.glsl` include rebuilds every shader.
+Sources live in `engine/shaders`, written in HLSL. `dxc` compiles each entry
+point to SPIR-V at build time with `-spirv -fspv-target-env=vulkan1.3
+-fvk-use-gl-layout`, so uniform buffers keep std140 and storage buffers std430,
+and the result is embedded through `engine/renderer/shaders_vulkan.hpp`, so
+there is no runtime file loading. Every entry point is named `main`; the stage
+comes from the file name, `.vert`, `.frag` or `.comp` before `.hlsl`. Editing
+any `.hlsli` include rebuilds every shader.
+
+Descriptor sets and bindings are pinned with `[[vk::binding(binding, set)]]`
+and storage-image formats with `[[vk::image_format(...)]]`, so the SPIR-V
+matches the layouts `FrameResourcesVulkan` and each pass create. Read-only
+storage images are still declared `RWTexture2D`: they are bound as storage
+images in the general layout, never sampled.
 
 | File | Role |
 | --- | --- |
-| `fullscreen.vert` | Three-vertex triangle, outputs clip-space xy |
-| `primary.frag` | Camera rays into the G-buffer |
-| `lighting.comp` | Shadow rays, light falloff, GGX specular, ambient occlusion |
-| `temporal.comp` | Reprojection and accumulation |
-| `atrous.comp` | Edge-aware spatial filter, step in a push constant |
-| `composite.frag` | Sky, albedo, exposure, tonemap |
-| `frame.glsl` | Set 0 declarations, camera ray, face id helpers |
-| `trace.glsl` | `trace_closest` and `trace_any` over the grid table |
-| `noise.glsl` | Interleaved gradient noise, disc and hemisphere sampling |
-| `lighting.glsl` | Windowed inverse square, spot cone, luminance |
-| `sky.glsl` | Gradient sky and sun discs |
-| `tonemap.glsl` | ACES fit |
+| `fullscreen.vert.hlsl` | Three-vertex triangle, outputs clip-space xy |
+| `grid_box.vert.hlsl` | One box per grid, bounding the primary pass |
+| `primary.frag.hlsl` | Camera rays into the G-buffer |
+| `lighting.comp.hlsl` | Shadow rays, light falloff, GGX specular, ambient occlusion |
+| `light_cluster.comp.hlsl` | Per-tile bounds and the light bitmask |
+| `temporal.comp.hlsl` | Reprojection and accumulation |
+| `atrous.comp.hlsl` | Edge-aware spatial filter, step in a push constant |
+| `composite.frag.hlsl` | Sky, albedo, exposure, tonemap |
+| `world_build.comp.hlsl` | Grid voxels into the world id volume |
+| `world_downsample.comp.hlsl` | One occupancy level from the one below |
+| `debug.vert.hlsl`, `debug.frag.hlsl` | Debug line list |
+| `frame.hlsli` | Set 0 declarations, camera ray, face id helpers |
+| `trace.hlsli` | `trace_grid` over one grid |
+| `world_trace.hlsli` | `world_trace_any` over the world volume |
+| `noise.hlsli` | Interleaved gradient noise, disc and hemisphere sampling |
+| `lighting.hlsli` | Windowed inverse square, spot cone, luminance, GGX |
+| `sky.hlsli` | Gradient sky and sun discs |
+| `tonemap.hlsli` | ACES fit |
 
 See [Conventions](conventions.md) for the coordinate, depth and light-unit
 conventions these passes assume, and [Architecture](architecture.md) for the

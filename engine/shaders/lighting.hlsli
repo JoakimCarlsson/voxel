@@ -1,5 +1,5 @@
-#ifndef VOXEL_LIGHTING_GLSL
-#define VOXEL_LIGHTING_GLSL
+#ifndef VOXEL_LIGHTING_HLSLI
+#define VOXEL_LIGHTING_HLSLI
 
 float windowed_inverse_square(float distance_squared, float inv_range_sq) {
     const float factor = distance_squared * inv_range_sq;
@@ -12,8 +12,8 @@ float spot_cone(float cos_angle, float scale, float offset) {
     return ramp * ramp;
 }
 
-float luminance(vec3 color) {
-    return dot(color, vec3(0.2126, 0.7152, 0.0722));
+float luminance(float3 color) {
+    return dot(color, float3(0.2126, 0.7152, 0.0722));
 }
 
 float d_ggx(float n_dot_h, float roughness) {

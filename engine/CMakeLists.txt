@@ -48,7 +48,7 @@ endfunction()
 
 include(FetchContent)
 
-find_package(Vulkan REQUIRED COMPONENTS glslc)
+find_package(Vulkan REQUIRED COMPONENTS dxc)
 
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -251,35 +251,54 @@ if(VOXEL_ENABLE_IPO AND VOXEL_IPO_SUPPORTED)
 endif()
 voxel_enable_clang_tidy(voxel_engine)
 
+set(VOXEL_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 set(VOXEL_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/voxel_shaders")
-file(GLOB VOXEL_SHADER_INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl")
+file(GLOB VOXEL_SHADER_INCLUDES "${VOXEL_SHADER_SOURCE_DIR}/*.hlsli")
 function(voxel_add_shader target source)
-    set(input "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${source}")
-    set(output "${VOXEL_SHADER_OUTPUT_DIR}/${source}.inc")
+    if(NOT source MATCHES "\\.(vert|frag|comp)\\.hlsl$")
+        message(FATAL_ERROR "${source} does not name a shader stage")
+    endif()
+    set(stage "${CMAKE_MATCH_1}")
+    if(stage STREQUAL "vert")
+        set(profile vs_6_0)
+    elseif(stage STREQUAL "frag")
+        set(profile ps_6_0)
+    else()
+        set(profile cs_6_0)
+    endif()
+    string(REGEX REPLACE "\\.hlsl$" "" stem "${source}")
+    set(input "${VOXEL_SHADER_SOURCE_DIR}/${source}")
+    set(spirv "${VOXEL_SHADER_OUTPUT_DIR}/${stem}.spv")
+    set(output "${VOXEL_SHADER_OUTPUT_DIR}/${stem}.inc")
     add_custom_command(
         OUTPUT "${output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${VOXEL_SHADER_OUTPUT_DIR}"
-        COMMAND Vulkan::glslc --target-env=vulkan1.3 -mfmt=c
-                -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
-                -o "${output}" "${input}"
+        COMMAND Vulkan::dxc_exe -spirv -fspv-target-env=vulkan1.3
+                -fvk-use-gl-layout -T ${profile} -E main -WX
+                -I "${VOXEL_SHADER_SOURCE_DIR}"
+                -Fo "${spirv}" "${input}"
+        COMMAND ${CMAKE_COMMAND}
+                -DSPIRV_INPUT=${spirv} -DSPIRV_OUTPUT=${output}
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv_to_inc.cmake"
         DEPENDS "${input}" ${VOXEL_SHADER_INCLUDES}
-        COMMENT "glslc ${source}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv_to_inc.cmake"
+        COMMENT "dxc ${source}"
         VERBATIM
     )
     target_sources(${target} PRIVATE "${output}")
 endfunction()
-voxel_add_shader(voxel_engine fullscreen.vert)
-voxel_add_shader(voxel_engine grid_box.vert)
-voxel_add_shader(voxel_engine primary.frag)
-voxel_add_shader(voxel_engine lighting.comp)
-voxel_add_shader(voxel_engine temporal.comp)
-voxel_add_shader(voxel_engine atrous.comp)
-voxel_add_shader(voxel_engine composite.frag)
-voxel_add_shader(voxel_engine light_cluster.comp)
-voxel_add_shader(voxel_engine world_build.comp)
-voxel_add_shader(voxel_engine world_downsample.comp)
-voxel_add_shader(voxel_engine debug.vert)
-voxel_add_shader(voxel_engine debug.frag)
+voxel_add_shader(voxel_engine fullscreen.vert.hlsl)
+voxel_add_shader(voxel_engine grid_box.vert.hlsl)
+voxel_add_shader(voxel_engine primary.frag.hlsl)
+voxel_add_shader(voxel_engine lighting.comp.hlsl)
+voxel_add_shader(voxel_engine temporal.comp.hlsl)
+voxel_add_shader(voxel_engine atrous.comp.hlsl)
+voxel_add_shader(voxel_engine composite.frag.hlsl)
+voxel_add_shader(voxel_engine light_cluster.comp.hlsl)
+voxel_add_shader(voxel_engine world_build.comp.hlsl)
+voxel_add_shader(voxel_engine world_downsample.comp.hlsl)
+voxel_add_shader(voxel_engine debug.vert.hlsl)
+voxel_add_shader(voxel_engine debug.frag.hlsl)
 
 target_include_directories(voxel_engine
     PUBLIC

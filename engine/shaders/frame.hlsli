@@ -1,0 +1,149 @@
+#ifndef VOXEL_FRAME_HLSLI
+#define VOXEL_FRAME_HLSLI
+
+struct FrameUniforms {
+    column_major float4x4 view_projection;
+    column_major float4x4 prev_view_projection;
+    float3 camera_position;
+    float z_near;
+    float3 camera_right;
+    float near_half_width;
+    float3 camera_up;
+    float near_half_height;
+    float3 camera_forward;
+    uint orthographic;
+    float3 prev_camera_position;
+    uint frame_index;
+    float3 ambient;
+    uint light_count;
+    float3 sky_top;
+    float sky_energy;
+    float3 sky_horizon;
+    float exposure;
+    float3 sky_ground;
+    uint tonemapper;
+    uint2 extent;
+    uint grid_count;
+    uint history_limit;
+    float voxel_size;
+    float ao_distance;
+    uint ao_rays;
+    uint background_mode;
+    float3 background_color;
+    float ao_intensity;
+    float3 world_origin;
+    uint world_enabled;
+    uint3 world_dims;
+    uint light_words;
+    uint tile_count_x;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+struct Light {
+    float3 position;
+    uint kind;
+    float3 direction;
+    float range;
+    float3 radiance;
+    float inv_range_sq;
+    float spot_scale;
+    float spot_offset;
+    float source_radius;
+    uint flags;
+};
+
+struct GridRecord {
+    float3 origin;
+    uint voxel_word_offset;
+    uint3 dims;
+    uint palette_offset;
+    float3 basis_x;
+    uint pad_x;
+    float3 basis_y;
+    uint pad_y;
+    float3 basis_z;
+    uint pad_z;
+};
+
+[[vk::binding(0, 0)]] ConstantBuffer<FrameUniforms> frame;
+[[vk::binding(1, 0)]] StructuredBuffer<Light> lights;
+[[vk::binding(2, 0)]] StructuredBuffer<GridRecord> grids;
+[[vk::binding(3, 0)]] StructuredBuffer<uint> voxels;
+[[vk::binding(4, 0)]] StructuredBuffer<float4> palettes;
+[[vk::binding(8, 0)]] RWStructuredBuffer<uint> clusters;
+
+#define VOXEL_READONLY [[vk::ext_decorate(24)]]
+#define VOXEL_WRITEONLY [[vk::ext_decorate(25)]]
+
+static const int world_occupancy_levels = 4;
+
+[[vk::binding(5, 0)]] [[vk::image_format("r32ui")]]
+RWTexture3D<uint> world_ids;
+[[vk::binding(6, 0)]] [[vk::image_format("r32ui")]]
+RWTexture3D<uint> world_occupancy[world_occupancy_levels];
+
+static const uint kind_directional = 0u;
+static const uint kind_point = 1u;
+static const uint kind_spot = 2u;
+static const uint flag_shadow = 1u;
+static const uint flag_lights_scene = 2u;
+static const uint flag_in_sky = 4u;
+static const uint background_sky = 1u;
+static const uint palette_entry_vec4s = 2u;
+static const uint no_grid = 0xFFFFFFFFu;
+static const uint tonemapper_aces = 1u;
+
+float3 face_normal(uint face) {
+    float3 normal = float3(0.0, 0.0, 0.0);
+    normal[face >> 1u] = (face & 1u) == 0u ? 1.0 : -1.0;
+    return normal;
+}
+
+float3 grid_to_world(GridRecord rec, float3 v) {
+    return rec.basis_x * v.x + rec.basis_y * v.y + rec.basis_z * v.z;
+}
+
+float3 world_to_grid(GridRecord rec, float3 v) {
+    return float3(dot(rec.basis_x, v), dot(rec.basis_y, v), dot(rec.basis_z, v));
+}
+
+float4 palette_color(uint palette_offset, uint material) {
+    return palettes[(palette_offset + material) * palette_entry_vec4s];
+}
+
+float4 palette_surface(uint palette_offset, uint material) {
+    return palettes[(palette_offset + material) * palette_entry_vec4s + 1u];
+}
+
+uint encode_surface(uint grid, uint face) {
+    return grid * 8u + face;
+}
+
+uint surface_face(uint surface) {
+    return surface & 7u;
+}
+
+uint surface_grid(uint surface) {
+    return surface >> 3u;
+}
+
+float3 surface_normal(uint surface) {
+    return grid_to_world(grids[surface_grid(surface)],
+                         face_normal(surface_face(surface)));
+}
+
+void camera_ray(float2 ndc, out float3 origin, out float3 direction) {
+    const float3 offset = frame.camera_right * (ndc.x * frame.near_half_width) +
+                          frame.camera_up * (ndc.y * frame.near_half_height);
+    if (frame.orthographic != 0u) {
+        origin = frame.camera_position + offset;
+        direction = frame.camera_forward;
+    } else {
+        origin = frame.camera_position;
+        direction = normalize(frame.camera_forward * frame.z_near + offset);
+    }
+}
+
+#endif
