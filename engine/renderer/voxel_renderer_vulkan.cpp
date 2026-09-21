@@ -392,6 +392,12 @@ void VoxelRendererVulkan::barrier_compute_to_compute(
                                vk::AccessFlagBits::eShaderRead});
 }
 
+VoxelRendererVulkan::~VoxelRendererVulkan() {
+    if (device_) {
+        static_cast<void>(vkDeviceWaitIdle(static_cast<VkDevice>(device_)));
+    }
+}
+
 void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                            const RenderFrame& frame) {
     VOXEL_PROFILE_FUNCTION;

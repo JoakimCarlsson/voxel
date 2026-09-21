@@ -88,7 +88,7 @@ class CompositePassVulkan final {
 class VoxelRendererVulkan final {
   public:
     explicit VoxelRendererVulkan(const RendererVulkanInterop& renderer);
-    ~VoxelRendererVulkan() = default;
+    ~VoxelRendererVulkan();
 
     VoxelRendererVulkan(const VoxelRendererVulkan&) = delete;
     VoxelRendererVulkan& operator=(const VoxelRendererVulkan&) = delete;
