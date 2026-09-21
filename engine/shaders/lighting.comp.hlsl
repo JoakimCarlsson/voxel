@@ -1,0 +1,128 @@
+#include "frame.hlsli"
+#include "world_trace.hlsli"
+#include "noise.hlsli"
+#include "lighting.hlsli"
+
+[[vk::binding(0, 1)]] VOXEL_READONLY [[vk::image_format("rgba32f")]]
+RWTexture2D<float4> gbuffer_position;
+[[vk::binding(1, 1)]] VOXEL_READONLY [[vk::image_format("r32ui")]]
+RWTexture2D<uint> gbuffer_surface;
+[[vk::binding(2, 1)]] VOXEL_READONLY [[vk::image_format("rg8")]]
+RWTexture2D<float4> gbuffer_material;
+[[vk::binding(3, 1)]] VOXEL_WRITEONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> irradiance_out;
+[[vk::binding(4, 1)]] VOXEL_WRITEONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> specular_out;
+
+[numthreads(8, 8, 1)]
+void main(uint3 thread_id : SV_DispatchThreadID) {
+    const int2 px = int2(thread_id.xy);
+    if (any(uint2(px) >= frame.extent)) {
+        return;
+    }
+    const float4 position = gbuffer_position[px];
+    if (position.w <= 0.0) {
+        irradiance_out[px] = float4(0.0, 0.0, 0.0, 0.0);
+        specular_out[px] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+    const uint surface = gbuffer_surface[px];
+    const uint self_grid = surface_grid(surface);
+    const float3 normal = surface_normal(surface);
+    const float3 p = position.xyz + normal * (1e-3 * frame.voxel_size);
+    const float3 self_p = position.xyz + normal * (0.5 * frame.voxel_size);
+
+    const float roughness = clamp(gbuffer_material[px].r, 0.02, 1.0);
+    const float3 view = frame.orthographic != 0u
+                            ? -frame.camera_forward
+                            : normalize(frame.camera_position - position.xyz);
+    const float n_dot_v = max(dot(normal, view), 1e-4);
+
+    const uint2 tile = uint2(px) / 8u;
+    const uint cluster_base =
+        (tile.y * frame.tile_count_x + tile.x) * frame.light_words;
+
+    float3 irradiance = float3(0.0, 0.0, 0.0);
+    float3 specular = float3(0.0, 0.0, 0.0);
+    for (uint word = 0u; word < frame.light_words; ++word) {
+        uint bits = clusters[cluster_base + word];
+        while (bits != 0u) {
+            const uint bit = firstbitlow(bits);
+            bits &= ~(1u << bit);
+            const uint i = word * 32u + bit;
+            const Light light = lights[i];
+            if ((light.flags & flag_lights_scene) == 0u) {
+                continue;
+            }
+            const float2 d = disc_sample(rand2(uint2(px), i + 1u));
+            float3 to_light;
+            float attenuation = 1.0;
+            float t_max = 1e6;
+            float3 tangent;
+            float3 bitangent;
+            if (light.kind == kind_directional) {
+                const float3 l = -light.direction;
+                tangent_frame(l, tangent, bitangent);
+                to_light = normalize(
+                    l + (tangent * d.x + bitangent * d.y) * light.source_radius);
+            } else {
+                const float3 delta = light.position - p;
+                const float d2 = dot(delta, delta);
+                if (d2 > light.range * light.range) {
+                    continue;
+                }
+                const float3 l = delta * rsqrt(max(d2, 1e-8));
+                attenuation = windowed_inverse_square(d2, light.inv_range_sq);
+                if (light.kind == kind_spot) {
+                    attenuation *= spot_cone(dot(-l, light.direction),
+                                             light.spot_scale, light.spot_offset);
+                    if (attenuation <= 0.0) {
+                        continue;
+                    }
+                }
+                tangent_frame(l, tangent, bitangent);
+                const float3 target =
+                    light.position +
+                    (tangent * d.x + bitangent * d.y) * light.source_radius;
+                const float3 segment = target - p;
+                const float segment_length = length(segment);
+                to_light = segment / segment_length;
+                t_max = segment_length - 1e-3;
+            }
+            const float n_dot_l = dot(normal, to_light);
+            if (n_dot_l <= 0.0) {
+                continue;
+            }
+            float visibility = 1.0;
+            if ((light.flags & flag_shadow) != 0u &&
+                world_trace_any(p, self_p, to_light, t_max, self_grid)) {
+                visibility = 0.0;
+            }
+            const float energy = attenuation * n_dot_l * visibility;
+            irradiance += light.radiance * energy;
+            const float3 half_vector = normalize(to_light + view);
+            const float n_dot_h = max(dot(normal, half_vector), 0.0);
+            const float lobe = d_ggx(n_dot_h, roughness) *
+                               g_smith(n_dot_v, n_dot_l, roughness) /
+                               (4.0 * n_dot_v * n_dot_l);
+            specular += light.radiance * (energy * lobe);
+        }
+    }
+
+    float ambient_occlusion = 1.0;
+    if (frame.ao_rays > 0u) {
+        uint occluded = 0u;
+        for (uint r = 0u; r < frame.ao_rays; ++r) {
+            const float3 direction =
+                cosine_hemisphere(rand2(uint2(px), 101u + r * 7u), normal);
+            if (world_trace_any(p, self_p, direction, frame.ao_distance,
+                                self_grid)) {
+                ++occluded;
+            }
+        }
+        ambient_occlusion =
+            1.0 - frame.ao_intensity * float(occluded) / float(frame.ao_rays);
+    }
+    irradiance_out[px] = float4(irradiance, ambient_occlusion);
+    specular_out[px] = float4(specular, 0.0);
+}

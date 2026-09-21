@@ -453,8 +453,8 @@ namespace {
         .summary = "Run the project's build steps and stream their output",
         .mutating = true,
         .streams = true,
-        .schema = SchemaPolicy::Report,
-        .run = project_build});
+        .run = project_build,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "schema",
@@ -462,27 +462,27 @@ namespace {
         .summary = "Run the game executable to write its component schema",
         .mutating = true,
         .streams = true,
-        .schema = SchemaPolicy::Report,
-        .run = schema_export});
+        .run = schema_export,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{.noun = "schema",
                                 .verb = "show",
                                 .summary = "The exported game schema",
-                                .schema = SchemaPolicy::Report,
-                                .run = schema_show});
+                                .run = schema_show,
+                                .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "schema",
         .verb = "diff",
         .summary = "Whether the schema matches the built executable",
-        .schema = SchemaPolicy::Report,
-        .run = schema_diff});
+        .run = schema_diff,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "open",
         .summary = "Launch the editor on this project, or find the one on it",
-        .schema = SchemaPolicy::Report,
-        .run = open_editor});
+        .run = open_editor,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "run",
@@ -496,8 +496,8 @@ namespace {
                                  "Frames to run before the screenshot"),
                     value_option("frames", ArgumentType::Integer,
                                  "Frames to run before quitting")},
-        .schema = SchemaPolicy::Report,
-        .run = run_game});
+        .run = run_game,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "render",
@@ -511,8 +511,8 @@ namespace {
                           "Frames to simulate before the frame"),
              value_option("width", ArgumentType::Integer, "Pixels across"),
              value_option("height", ArgumentType::Integer, "Pixels down")},
-        .schema = SchemaPolicy::Report,
-        .run = render_game});
+        .run = render_game,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "test",
@@ -524,43 +524,43 @@ namespace {
                                  "Only tests with this label"),
                     value_option("suite", ArgumentType::String,
                                  "Only tests in this suite")},
-        .schema = SchemaPolicy::Report,
-        .run = run_tests});
+        .run = run_tests,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{.noun = "session",
                                 .verb = "list",
                                 .summary = "Editors open on this project",
-                                .schema = SchemaPolicy::Report,
-                                .run = session_list});
+                                .run = session_list,
+                                .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{.noun = "session",
                                 .verb = "attach",
                                 .summary = "Talk to a running editor",
-                                .schema = SchemaPolicy::Report,
-                                .run = session_attach});
+                                .run = session_attach,
+                                .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{.noun = "session",
                                 .verb = "status",
                                 .summary = "Whether a session is reachable",
-                                .schema = SchemaPolicy::Report,
-                                .run = session_status});
+                                .run = session_status,
+                                .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "undo",
         .summary = "Undo the last entry in the attached editor's history",
-        .schema = SchemaPolicy::Report,
-        .run = session_undo});
+        .run = session_undo,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "redo",
         .summary = "Redo the last undone entry in the attached editor",
-        .schema = SchemaPolicy::Report,
-        .run = session_redo});
+        .run = session_redo,
+        .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{.noun = "history",
                                 .summary = "The attached editor's undo history",
-                                .schema = SchemaPolicy::Report,
-                                .run = session_history});
+                                .run = session_history,
+                                .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "validate",

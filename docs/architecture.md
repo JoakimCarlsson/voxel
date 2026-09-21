@@ -59,7 +59,7 @@ engine/
   physics/                Rigid bodies, box collision, contact solver, islands
   audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
-  shaders/                GLSL sources and includes compiled to SPIR-V by glslc
+  shaders/                HLSL sources and includes compiled to SPIR-V by dxc
   platform/sdl/           Window creation and native event handling through SDL3
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it

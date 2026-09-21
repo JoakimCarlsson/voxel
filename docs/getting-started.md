@@ -7,16 +7,18 @@
 - A C++23 compiler
 - clang-format and clang-tidy
 - GNU Make
-- A Vulkan 1.3 driver and `glslc`
+- A Vulkan 1.3 driver and `dxc`
 
-`glslc` compiles the GLSL under `engine/shaders` into SPIR-V that is embedded
-in the engine at build time. The first configure downloads the pinned SDL3,
+`dxc` compiles the HLSL under `engine/shaders` into SPIR-V that is embedded
+in the engine at build time. It is invoked with `-spirv`,
+`-fspv-target-env=vulkan1.3` and `-fvk-use-gl-layout`, so uniform buffers keep
+std140 and storage buffers std430, matching the layouts the C++ side asserts. The first configure downloads the pinned SDL3,
 Vulkan-Hpp, VMA, Dear ImGui and miniaudio sources into `.fetchcontent-cache`.
 
 ### Windows and Linux
 
 Install the Vulkan SDK, which provides the loader, the validation layers and
-`glslc`.
+`dxc`.
 
 On Linux the Xlib and Xext development headers are an optional dependency. With
 them the engine can host another process's window inside its own, which is how
@@ -32,12 +34,14 @@ only when the loader reports them, so the same code path is a no-op on a native
 driver.
 
 ```sh
-brew install cmake ninja shaderc molten-vk vulkan-loader vulkan-headers \
+brew install cmake ninja molten-vk vulkan-loader vulkan-headers \
              vulkan-validationlayers llvm
 ```
 
-`shaderc` provides `glslc`, `molten-vk` provides the driver, and `llvm`
-provides clang-format and clang-tidy, which Apple's toolchain does not ship.
+`molten-vk` provides the driver and `llvm` provides clang-format and
+clang-tidy, which Apple's toolchain does not ship. Homebrew has no `dxc`
+formula, so install the LunarG Vulkan SDK for macOS alongside these and put
+its `dxc` on the `PATH`.
 No `VULKAN_SDK` environment variable is needed. `brew install vulkan-tools`
 adds `vulkaninfo --summary`, which must list a MoltenVK device before the
 engine can run.
