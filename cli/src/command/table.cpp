@@ -395,6 +395,98 @@ namespace {
                     .run = asset_folder});
 
     table.push_back(CommandSpec{
+        .noun = "anim",
+        .verb = "new",
+        .summary = "Create an animation clip",
+        .mutating = true,
+        .arguments = {required("path", ArgumentType::Path,
+                               "Where to create it")},
+        .options = {value_option("name", ArgumentType::String,
+                                 "The clip name the player addresses"),
+                    value_option("duration", ArgumentType::Number,
+                                 "Length in seconds"),
+                    choice_option("loop", "How the clip repeats",
+                                  {"none", "linear", "pingpong"})},
+        .run = animation_new});
+
+    table.push_back(
+        CommandSpec{.noun = "anim",
+                    .verb = "show",
+                    .summary = "A clip, its tracks and their keys",
+                    .arguments = {required("clip", ArgumentType::String,
+                                           "A path or an asset Guid")},
+                    .run = animation_show});
+
+    table.push_back(CommandSpec{
+        .noun = "anim",
+        .verb = "set",
+        .summary = "Change a clip name, duration, loop mode or step",
+        .mutating = true,
+        .arguments = {required("clip", ArgumentType::String,
+                               "A path or an asset Guid")},
+        .options = {value_option("name", ArgumentType::String,
+                                 "The clip name the player addresses"),
+                    value_option("duration", ArgumentType::Number,
+                                 "Length in seconds"),
+                    choice_option("loop", "How the clip repeats",
+                                  {"none", "linear", "pingpong"}),
+                    value_option("step", ArgumentType::Number,
+                                 "The authoring snap in seconds")},
+        .run = animation_set});
+
+    table.push_back(CommandSpec{
+        .noun = "anim",
+        .verb = "track-add",
+        .summary = "Add a track to a clip",
+        .mutating = true,
+        .arguments = {required("clip", ArgumentType::String,
+                               "A path or an asset Guid"),
+                      required("kind", ArgumentType::Enum,
+                               "position, rotation, active or event")},
+        .options = {value_option("target", ArgumentType::String,
+                                 "An entity path under the player"),
+                    choice_option("interpolation", "How keys are read between",
+                                  {"linear", "nearest"})},
+        .run = animation_track_add});
+
+    table.push_back(
+        CommandSpec{.noun = "anim",
+                    .verb = "track-remove",
+                    .summary = "Remove a track from a clip",
+                    .mutating = true,
+                    .arguments = {required("clip", ArgumentType::String,
+                                           "A path or an asset Guid"),
+                                  required("track", ArgumentType::Integer,
+                                           "The track index")},
+                    .run = animation_track_remove});
+
+    table.push_back(CommandSpec{
+        .noun = "anim",
+        .verb = "key-set",
+        .summary = "Write a key on a track",
+        .mutating = true,
+        .arguments =
+            {required("clip", ArgumentType::String, "A path or an asset Guid"),
+             required("track", ArgumentType::Integer, "The track index"),
+             required("time", ArgumentType::Number, "Seconds into the clip")},
+        .options = {value_option(
+            "value", ArgumentType::String,
+            "x,y,z for position, x,y,z,degrees for rotation, "
+            "true or false for active, a name for event")},
+        .run = animation_key_set});
+
+    table.push_back(CommandSpec{
+        .noun = "anim",
+        .verb = "key-remove",
+        .summary = "Remove a key from a track",
+        .mutating = true,
+        .arguments =
+            {required("clip", ArgumentType::String, "A path or an asset Guid"),
+             required("track", ArgumentType::Integer, "The track index"),
+             required("time", ArgumentType::Number, "Seconds into the clip")},
+        .run = animation_key_remove});
+
+    table.push_back(CommandSpec{
         .noun = "apply",
         .summary = "Apply a file of commands under one lock, as one undo entry",
         .mutating = true,

@@ -6,6 +6,7 @@
 #include <voxel/asset_library.hpp>
 #include <voxel/component_adapter.hpp>
 #include <voxel/scene.hpp>
+#include <voxel/scene_animation.hpp>
 #include <voxel/scene_audio.hpp>
 
 namespace voxel {
@@ -559,6 +560,59 @@ class AudioZoneAdapter final : public ComponentAdapter {
     }
 };
 
+class AnimationPlayerAdapter final : public ComponentAdapter {
+  public:
+    void create(const ComponentContext& context) const override {
+        static_cast<void>(
+            context.scene.create_animation_player(context.entity));
+        apply(context);
+    }
+
+    void apply(const ComponentContext& context) const override {
+        const AnimationPlayerHandle handle =
+            context.scene.find_animation_player(context.entity);
+        if (!handle.valid()) {
+            return;
+        }
+        AnimationWorld& animations = context.scene.animations();
+        AnimationPlayer& player = animations.player(handle);
+        player.stop();
+        player.clear_clips();
+        const PropertyValue* clips = context.record.find("clips");
+        if (clips != nullptr) {
+            for (const PropertyValue& item : clips->items) {
+                if (!item.asset.asset.valid()) {
+                    continue;
+                }
+                const AnimationClipHandle clip = animation_clip_handle(
+                    animations, context.assets, item.asset);
+                if (!clip.valid()) {
+                    continue;
+                }
+                player.add_clip(animations.clip(clip).name, clip);
+            }
+        }
+        player.set_enabled(context.record.enabled);
+        player.set_speed_scale(property_float(context.record, "speed", 1.0F));
+        player.set_default_blend_seconds(
+            property_float(context.record, "blend", 0.0F));
+        player.set_autoplay(property_string(context.record, "autoplay"));
+        const std::string& autoplay = player.autoplay();
+        if (!autoplay.empty() && context.record.enabled &&
+            player.has_clip(autoplay)) {
+            player.play(autoplay, AnimationPlay{0.0F});
+        }
+    }
+
+    void remove(Scene& scene, EntityHandle entity) const override {
+        const AnimationPlayerHandle handle =
+            scene.find_animation_player(entity);
+        if (handle.valid()) {
+            scene.destroy_animation_player(handle);
+        }
+    }
+};
+
 [[nodiscard]] std::vector<PropertyEnumOption> bus_options() {
     return {PropertyEnumOption{std::string{audio_buses::master}, "Master"},
             PropertyEnumOption{std::string{audio_buses::music}, "Music"},
@@ -660,6 +714,25 @@ class AudioZoneAdapter final : public ComponentAdapter {
     return type;
 }
 
+[[nodiscard]] ComponentTypeDescriptor animation_player_type() {
+    ComponentTypeDescriptor type;
+    type.key = std::string{component_keys::animation_player};
+    type.label = "Animation Player";
+    type.category = "Animation";
+    PropertyDescriptor clips =
+        scalar("clips", "Clips", make_array(std::vector<PropertyValue>{}));
+    clips.element_type = PropertyType::AssetRef;
+    clips.max_items = 32;
+    type.properties.push_back(std::move(clips));
+    type.properties.push_back(
+        scalar("autoplay", "Autoplay", make_string(std::string{})));
+    type.properties.push_back(
+        number("speed", "Speed", 1.0F, Range{-8.0F, 8.0F, 0.01F}));
+    type.properties.push_back(
+        number("blend", "Blend", 0.0F, Range{0.0F, 4.0F, 0.01F}));
+    return type;
+}
+
 } // namespace
 
 std::optional<Aabb>
@@ -679,6 +752,8 @@ void register_builtin_component_types(ComponentRegistry& registry) {
     registry.add(audio_listener_type(),
                  std::make_unique<AudioListenerAdapter>());
     registry.add(audio_zone_type(), std::make_unique<AudioZoneAdapter>());
+    registry.add(animation_player_type(),
+                 std::make_unique<AnimationPlayerAdapter>());
 }
 
 } // namespace voxel

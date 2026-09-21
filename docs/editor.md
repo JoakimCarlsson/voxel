@@ -256,9 +256,23 @@ document closes or the project changes. Preview playback is never serialised.
 The Project panel previews an audio file or a `.audio` resource on
 double-click, opens the selection-resource editor for the latter, creates new
 `.audio` files from Create, and drags either into a document as an entity with
-a `voxel.audio_source` already pointing at it. Audio Source, Audio Listener and
-Audio Zone reach the Create menu the same way cameras and lights do, from the
-registered component types.
+a `voxel.audio_source` already pointing at it. Audio Source, Audio Listener,
+Audio Zone and Animation Player reach the Create menu the same way cameras and
+lights do, from the registered component types.
+
+`subsystems/animation/` owns the Animation panel. It edits one `.anim` clip:
+its duration, loop mode and authoring step, its track list, and the keys on each
+track. The Project panel opens it on double-click and creates new clips from
+Create, and the Animation Player inspector opens it for any clip in the
+component's library.
+
+The panel does not simulate: `App::plays_animation` is false for the editor, so
+authored clips are inert the way authored bodies and audio sources are.
+Scrubbing the playhead moves nothing by itself. **Key from selection** writes
+the selected entity's authored transform as a key at the playhead, and **Pose
+selection** writes the sampled value back onto that entity as one undo entry, so
+a pose is built with the gizmo in the viewport and captured, then read back to
+check it.
 
 ## Authoring is data; triggering stays in C++
 

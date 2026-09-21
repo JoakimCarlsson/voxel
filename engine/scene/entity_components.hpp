@@ -52,6 +52,7 @@ struct EntityComponents {
     AudioSourceHandle audio_source{};
     AudioListenerHandle audio_listener{};
     AudioZoneHandle audio_zone{};
+    AnimationPlayerHandle animation_player{};
 };
 
 class EntityComponentTable final {

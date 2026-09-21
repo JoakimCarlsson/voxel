@@ -14,6 +14,10 @@ bool App::plays_audio() const {
     return true;
 }
 
+bool App::plays_animation() const {
+    return true;
+}
+
 bool App::simulates_physics() const {
     return true;
 }

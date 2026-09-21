@@ -6,8 +6,10 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <voxel/animation.hpp>
 #include <voxel/audio_world.hpp>
 #include <voxel/camera.hpp>
+#include <voxel/engine_events.hpp>
 #include <voxel/entity.hpp>
 #include <voxel/environment.hpp>
 #include <voxel/handle.hpp>
@@ -215,6 +217,21 @@ class Scene final {
     find_audio_zone(EntityHandle entity) const noexcept;
     void destroy_audio_zone(AudioZoneHandle handle);
     [[nodiscard]] std::span<const AudioZoneHandle> audio_zones() const noexcept;
+
+    [[nodiscard]] AnimationPlayerHandle
+    create_animation_player(EntityHandle entity);
+    [[nodiscard]] EntityHandle
+    animation_player_entity(AnimationPlayerHandle handle) const;
+    [[nodiscard]] AnimationPlayerHandle
+    find_animation_player(EntityHandle entity) const noexcept;
+    void destroy_animation_player(AnimationPlayerHandle handle);
+    [[nodiscard]] std::span<const AnimationPlayerHandle>
+    animation_players() const noexcept;
+    [[nodiscard]] AnimationWorld& animations() noexcept;
+    [[nodiscard]] const AnimationWorld& animations() const noexcept;
+    void advance_animations(float delta_seconds);
+    [[nodiscard]] std::span<const AnimationEvent>
+    animation_events() const noexcept;
 
     [[nodiscard]] AudioWorld& audio() noexcept;
     [[nodiscard]] const AudioWorld& audio() const noexcept;

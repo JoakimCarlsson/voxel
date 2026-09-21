@@ -235,6 +235,23 @@ scene clears `RigidBody::simulated` and `StaticBody::simulated` for it, and
 restores them when the entity becomes active again. See
 [Physics world](../physics/physics-world.md).
 
+## Animation players
+
+| Method | Notes |
+| --- | --- |
+| `AnimationPlayerHandle create_animation_player(EntityHandle entity)` | One per entity; throws when the entity already has one. |
+| `AnimationPlayerHandle find_animation_player(EntityHandle entity) const noexcept` | |
+| `EntityHandle animation_player_entity(AnimationPlayerHandle handle) const` | |
+| `void destroy_animation_player(AnimationPlayerHandle handle)` | Also happens when the entity is destroyed. |
+| `std::span<const AnimationPlayerHandle> animation_players() const noexcept` | |
+| `AnimationWorld& animations() noexcept` | The clip and player storage. Const overload available. |
+| `void advance_animations(float delta_seconds)` | Advances every player and writes the sampled poses. |
+| `std::span<const AnimationEvent> animation_events() const noexcept` | The last advance's event keys. |
+
+`advance_animations` writes entity transforms, so it belongs before
+`resolve_transforms`; `SceneRuntime::update` places it there. See
+[Animation](animation.md).
+
 ## Environment
 
 | Method | Notes |

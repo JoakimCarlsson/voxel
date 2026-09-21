@@ -142,6 +142,8 @@ struct Scene::Impl {
     SlotMap<VoxelBodyState, VoxelBodyTag> voxel_bodies;
     PhysicsWorld physics;
     AudioWorld audio;
+    AnimationWorld animations;
+    std::vector<AnimationEvent> animation_events;
     std::uint64_t physics_step{};
     DestructionSettings destruction_settings{};
     DestructionStats destruction_stats{};
@@ -171,6 +173,7 @@ struct Scene::Impl {
     ComponentOwners<RigidBodyTag> rigid_body_owners;
     ComponentOwners<StaticBodyTag> static_body_owners;
     ComponentOwners<AudioSourceTag> audio_source_owners;
+    ComponentOwners<AnimationPlayerTag> animation_player_owners;
     ComponentOwners<AudioListenerTag> audio_listener_owners;
     ComponentOwners<AudioZoneTag> audio_zone_owners;
     std::vector<EntityHandle> destroy_queue;
@@ -1478,6 +1481,9 @@ void Scene::destroy_entity(EntityHandle handle) {
     if (components.audio_zone.valid()) {
         destroy_audio_zone(components.audio_zone);
     }
+    if (components.animation_player.valid()) {
+        destroy_animation_player(components.animation_player);
+    }
     impl_->leave_all_groups(handle);
     Entity& value = impl_->entities.at(handle);
     if (value.parent_.valid()) {
@@ -2212,6 +2218,106 @@ void Scene::destroy_audio_zone(AudioZoneHandle handle) {
 
 std::span<const AudioZoneHandle> Scene::audio_zones() const noexcept {
     return impl_->audio.zones();
+}
+
+AnimationPlayerHandle Scene::create_animation_player(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    require_unattached(
+        impl_->entity_components.at(entity).animation_player.valid(),
+        "Entity already has an animation player");
+    const AnimationPlayerHandle handle = impl_->animations.create_player();
+    impl_->animation_player_owners.set(handle, entity);
+    impl_->entity_components.at(entity).animation_player = handle;
+    impl_->record_attached(entity, SceneComponentKind::AnimationPlayer, handle);
+    return handle;
+}
+
+EntityHandle
+Scene::animation_player_entity(AnimationPlayerHandle handle) const {
+    static_cast<void>(impl_->animations.player(handle));
+    return impl_->live_owner(impl_->animation_player_owners.owner(handle));
+}
+
+AnimationPlayerHandle
+Scene::find_animation_player(EntityHandle entity) const noexcept {
+    const EntityComponents* components = impl_->entity_components.find(entity);
+    return components != nullptr ? components->animation_player
+                                 : AnimationPlayerHandle{};
+}
+
+void Scene::destroy_animation_player(AnimationPlayerHandle handle) {
+    const EntityHandle owner = impl_->animation_player_owners.owner(handle);
+    impl_->animations.destroy_player(handle);
+    impl_->animation_player_owners.clear(handle);
+    if (EntityComponents* components = impl_->entity_components.find(owner);
+        components != nullptr && components->animation_player == handle) {
+        components->animation_player = {};
+    }
+    impl_->record_removed(owner, SceneComponentKind::AnimationPlayer, handle);
+}
+
+std::span<const AnimationPlayerHandle>
+Scene::animation_players() const noexcept {
+    return impl_->animations.players();
+}
+
+AnimationWorld& Scene::animations() noexcept {
+    return impl_->animations;
+}
+
+const AnimationWorld& Scene::animations() const noexcept {
+    return impl_->animations;
+}
+
+void Scene::advance_animations(float delta_seconds) {
+    VOXEL_PROFILE_ZONE("animations");
+    impl_->animation_events.clear();
+    impl_->animations.advance(delta_seconds);
+    for (const AnimationPlayerHandle handle : impl_->animations.players()) {
+        const EntityHandle owner =
+            impl_->live_owner(impl_->animation_player_owners.owner(handle));
+        if (!owner.valid()) {
+            continue;
+        }
+        for (const AnimationSample& sample :
+             impl_->animations.samples(handle)) {
+            const EntityHandle target = sample.target.empty()
+                                            ? owner
+                                            : find_entity(owner, sample.target);
+            if (!has_entity(target)) {
+                continue;
+            }
+            Transform pose = entity(target).transform();
+            switch (sample.kind) {
+            case AnimationTrackKind::Position:
+                pose.origin = sample.vector;
+                set_entity_transform(target, pose);
+                break;
+            case AnimationTrackKind::Rotation:
+                pose.basis = basis_from_quat(sample.rotation);
+                set_entity_transform(target, pose);
+                break;
+            case AnimationTrackKind::Active:
+                set_entity_active(target, sample.flag);
+                break;
+            case AnimationTrackKind::Event:
+                break;
+            }
+        }
+        for (const AnimationTrigger& trigger :
+             impl_->animations.triggers(handle)) {
+            const EntityHandle target =
+                trigger.target.empty() ? owner
+                                       : find_entity(owner, trigger.target);
+            impl_->animation_events.push_back(AnimationEvent{
+                owner, has_entity(target) ? target : EntityHandle{},
+                trigger.clip, trigger.event, trigger.time});
+        }
+    }
+}
+
+std::span<const AnimationEvent> Scene::animation_events() const noexcept {
+    return impl_->animation_events;
 }
 
 AudioWorld& Scene::audio() noexcept {

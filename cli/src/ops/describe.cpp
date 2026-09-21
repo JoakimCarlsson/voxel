@@ -517,9 +517,32 @@ std::optional<Failure> read_property(Context& context,
         value = make_component_ref(std::move(reference), *member);
         return std::nullopt;
     }
-    case PropertyType::Array:
-        return bad_value(descriptor, target,
-                         "values this command cannot write");
+    case PropertyType::Array: {
+        std::vector<PropertyValue> items;
+        if (!clean.empty()) {
+            PropertyDescriptor element = descriptor;
+            element.type = descriptor.element_type;
+            element.element_type = PropertyType::Float;
+            for (const std::string_view part : split(clean, ';')) {
+                if (descriptor.max_items > 0 &&
+                    items.size() >= descriptor.max_items) {
+                    return bad_value(descriptor, target,
+                                     "at most " +
+                                         std::to_string(descriptor.max_items) +
+                                         " values separated by ;");
+                }
+                PropertyValue item;
+                if (std::optional<Failure> failure =
+                        read_property(context, element, target, part, item);
+                    failure.has_value()) {
+                    return failure;
+                }
+                items.push_back(std::move(item));
+            }
+        }
+        value = make_array(std::move(items));
+        return std::nullopt;
+    }
     }
     return bad_value(descriptor, target, "a supported value");
 }

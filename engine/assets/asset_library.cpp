@@ -38,6 +38,8 @@ struct AssetLibrary::Impl {
     std::unordered_map<std::string, std::unique_ptr<AudioClip>> audio_clips;
     std::unordered_map<std::string, std::unique_ptr<AudioResourceAsset>>
         audio_resources;
+    std::unordered_map<std::string, std::unique_ptr<AnimationClipAsset>>
+        animation_clips;
     std::unordered_map<std::string, AudioClipInfo> audio_infos;
     std::unordered_set<std::string> loading;
 };
@@ -81,6 +83,7 @@ void AssetLibrary::forget(std::string_view path) {
     impl_->prefabs.erase(key);
     impl_->audio_clips.erase(key);
     impl_->audio_resources.erase(key);
+    impl_->animation_clips.erase(key);
     impl_->audio_infos.erase(key);
 }
 
@@ -199,6 +202,24 @@ AssetLibrary::audio_resource(const AssetReference& reference) {
     return audio_resource(resolve(reference));
 }
 
+const AnimationClipAsset& AssetLibrary::animation_clip(std::string_view path) {
+    const std::string key = normalized(path);
+    const auto known = impl_->animation_clips.find(key);
+    if (known != impl_->animation_clips.end()) {
+        return *known->second;
+    }
+    auto loaded =
+        std::make_unique<AnimationClipAsset>(load_animation_clip(root() / key));
+    const AnimationClipAsset& result = *loaded;
+    impl_->animation_clips.emplace(key, std::move(loaded));
+    return result;
+}
+
+const AnimationClipAsset&
+AssetLibrary::animation_clip(const AssetReference& reference) {
+    return animation_clip(resolve(reference));
+}
+
 void AssetLibrary::add_vox_model(std::string_view path, VoxModel model) {
     const std::string key = normalized(path);
     impl_->vox_models.insert_or_assign(
@@ -231,11 +252,22 @@ void AssetLibrary::add_audio_resource(std::string_view path,
         key, std::make_unique<AudioResourceAsset>(std::move(value)));
 }
 
+void AssetLibrary::add_animation_clip(std::string_view path,
+                                      AnimationClipAsset value) {
+    const std::string key = normalized(path);
+    if (value.id.valid()) {
+        impl_->index.add(value.id, key);
+    }
+    impl_->animation_clips.insert_or_assign(
+        key, std::make_unique<AnimationClipAsset>(std::move(value)));
+}
+
 void AssetLibrary::clear() noexcept {
     impl_->vox_models.clear();
     impl_->prefabs.clear();
     impl_->audio_clips.clear();
     impl_->audio_resources.clear();
+    impl_->animation_clips.clear();
     impl_->audio_infos.clear();
     impl_->loading.clear();
 }

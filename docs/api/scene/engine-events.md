@@ -35,5 +35,18 @@ to entities by the runtime.
 Produced from `Scene::voxel_body_splits`. Consumers check liveness before
 using a handle, because destruction is queued.
 
+## `AnimationEvent`
+
+| Member | Notes |
+| --- | --- |
+| `EntityHandle player` | The entity whose animation player fired it. |
+| `EntityHandle target` | The track's target entity; invalid when the path resolved to nothing. |
+| `std::string clip` | The clip that was playing. |
+| `std::string name` | The event key's name. |
+| `float time` | Where the key sits in the clip, not the frame time. |
+
+Produced from `Scene::advance_animations` for every event key crossed during
+that advance. Seeking crosses nothing, so scrubbing fires no events.
+
 See also: [Behavior](behavior.md), [Scene runtime](scene-runtime.md),
 [Physics world](../physics/physics-world.md).

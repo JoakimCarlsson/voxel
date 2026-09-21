@@ -197,6 +197,7 @@ int run(App& app, const RunOptions& options) {
             scene.audio().set_suspended(true);
         }
         SceneRuntime runtime{scene, assets, component_registry()};
+        runtime.set_animating(app.plays_animation());
         const AppContext context{scene, runtime, assets};
         if (!options.startup_scene.empty()) {
             runtime.load(load_scene(assets.root() / options.startup_scene));

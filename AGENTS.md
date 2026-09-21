@@ -33,9 +33,9 @@ Build options and requirements are in [docs/getting-started.md](docs/getting-sta
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  assets/                 Vox model reading, the authored record model, JSON scene and prefab files, asset metadata, the asset library
+  assets/                 Vox model reading, the authored record model, JSON scene, prefab and animation files, asset metadata, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
-  scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, and the per-frame RenderFrame snapshot
+  scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, animation players, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
@@ -194,6 +194,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/rendering.md](docs/rendering.md) | Render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
+| [docs/animation.md](docs/animation.md) | Clips, tracks, players, blending and animation events |
 | [docs/audio.md](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
 | [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
@@ -223,7 +224,9 @@ stays exactly where it is placed, because `App::simulates_physics` is false for
 the editor and the fixed-step block is skipped entirely. Nothing sounds either:
 `App::plays_audio` is false, so the editor opens no output device for the scene
 and an authored audio source is inert until the game runs. Preview playback in
-the inspector and the Project panel is the editor's own mixer. Game behaviours are
+the inspector and the Project panel is the editor's own mixer. Nothing animates
+either: `App::plays_animation` is false, so authored clips stay data and the
+Animation panel scrubs them by hand. Game behaviours are
 inert authored data in the editor; no game code runs in its process.
 
 Play is Save and Play: it saves the selected scene and any dirty prefab

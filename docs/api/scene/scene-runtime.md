@@ -67,10 +67,18 @@ recursively flushed.
 
 ## Events
 
-`subscribe_contacts(Behavior&)` and `subscribe_voxel_destruction(Behavior&)`
-scope a subscription to that behaviour; it is discarded when the behaviour is
-destroyed. `contacts()` and `destructions()` expose the current step's buffers
-for code that prefers to poll.
+`subscribe_contacts(Behavior&)`, `subscribe_voxel_destruction(Behavior&)` and
+`subscribe_animation_events(Behavior&)` scope a subscription to that behaviour;
+it is discarded when the behaviour is destroyed. `contacts()`, `destructions()`
+and `animation_events()` expose the current step's or frame's buffers for code
+that prefers to poll.
+
+## Animation
+
+`update` advances the scene's animation players and delivers their events
+before any behaviour's `update`, so a behaviour reacting to an event sees the
+pose that fired it. `set_animating(bool)` gates that pass; the engine sets it
+from `App::plays_animation`, and the editor turns it off.
 
 See also: [Behavior](behavior.md), [Scene realisation](scene-realization.md),
 [Engine](../engine.md).

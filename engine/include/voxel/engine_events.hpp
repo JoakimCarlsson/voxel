@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <voxel/handle.hpp>
 #include <voxel/math.hpp>
 
@@ -18,6 +19,17 @@ struct ContactEvent {
     float closing_speed{};
 
     [[nodiscard]] bool operator==(const ContactEvent&) const noexcept = default;
+};
+
+struct AnimationEvent {
+    EntityHandle player{};
+    EntityHandle target{};
+    std::string clip;
+    std::string name;
+    float time{};
+
+    [[nodiscard]] bool
+    operator==(const AnimationEvent&) const noexcept = default;
 };
 
 struct VoxelDestructionEvent {

@@ -26,6 +26,7 @@ add_library(voxel_cli_lib STATIC
     src/command/help.cpp
     src/command/table.cpp
     src/command/workspace.cpp
+    src/ops/animation.cpp
     src/ops/apply.cpp
     src/ops/asset.cpp
     src/ops/asset_edit.cpp
@@ -92,6 +93,7 @@ if(VOXEL_CLI_BUILD_TESTS)
         tests/test_diff.cpp
         tests/test_attach.cpp
         tests/test_audio.cpp
+        tests/test_animation.cpp
     )
     target_include_directories(voxel_cli_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}")

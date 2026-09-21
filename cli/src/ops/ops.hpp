@@ -51,6 +51,18 @@ namespace voxel::cli {
 [[nodiscard]] OpResult asset_remove(Context& context, const Invocation& call);
 [[nodiscard]] OpResult asset_folder(Context& context, const Invocation& call);
 
+[[nodiscard]] OpResult animation_new(Context& context, const Invocation& call);
+[[nodiscard]] OpResult animation_show(Context& context, const Invocation& call);
+[[nodiscard]] OpResult animation_set(Context& context, const Invocation& call);
+[[nodiscard]] OpResult animation_track_add(Context& context,
+                                           const Invocation& call);
+[[nodiscard]] OpResult animation_track_remove(Context& context,
+                                              const Invocation& call);
+[[nodiscard]] OpResult animation_key_set(Context& context,
+                                         const Invocation& call);
+[[nodiscard]] OpResult animation_key_remove(Context& context,
+                                            const Invocation& call);
+
 [[nodiscard]] OpResult apply_batch(Context& context, const Invocation& call);
 [[nodiscard]] OpResult behavior_new(Context& context, const Invocation& call);
 [[nodiscard]] OpResult behavior_recipe_list(Context& context,

@@ -22,7 +22,7 @@ calling `rescan()` itself.
 
 | Type | Notes |
 | --- | --- |
-| `EntryKind` | `Folder`, `Vox`, `Scene`, `Prefab`, `Source`, `Text`, `Other`. Decided by extension. |
+| `EntryKind` | `Folder`, `Vox`, `Scene`, `Prefab`, `Audio`, `AudioResource`, `Animation`, `Source`, `Text`, `Other`. Decided by extension. |
 | `ProjectEntry` | `relative` (generic, `/`-separated, from the root), `absolute`, `kind`. |
 
 | Function | Notes |
@@ -75,7 +75,7 @@ had no home.
 | Function | Notes |
 | --- | --- |
 | `ProjectResult create_project_folder(const std::filesystem::path& folder)` | Refuses an existing path rather than merging into it. |
-| `ProjectResult create_document_asset(const std::filesystem::path& path, DocumentAssetKind kind)` | An empty `.scene` or `.prefab` with its identity, the same call `create_project` uses. |
+| `ProjectResult create_document_asset(const std::filesystem::path& path, DocumentAssetKind kind)` | An empty `.scene`, `.prefab`, `.audio` or `.anim` with its identity, the same call `create_project` uses. A new `.anim` is named after the file. |
 | `ProjectResult remove_project_entry(const std::filesystem::path& path)` | Removes a file and its sidecar, or a folder and its contents. Permanent; there is no trash. |
 
 ## Example

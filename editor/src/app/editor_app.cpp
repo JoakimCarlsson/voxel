@@ -59,6 +59,10 @@ bool EditorApp::plays_audio() const {
     return false;
 }
 
+bool EditorApp::plays_animation() const {
+    return false;
+}
+
 bool EditorApp::simulates_physics() const {
     return false;
 }
