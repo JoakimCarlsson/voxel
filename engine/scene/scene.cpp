@@ -27,7 +27,10 @@ struct VoxelBodyState {
     VoxelBodyKind kind{VoxelBodyKind::Static};
     std::int32_t anchor_below{-1};
     std::uint64_t collider_version{};
+    std::uint64_t created_step{};
 };
+
+inline constexpr std::uint64_t destruction_settle_steps = 8;
 
 [[nodiscard]] std::size_t cell_index(GridDims dims, VoxelCoord coord) noexcept {
     return coord.x + static_cast<std::size_t>(dims.x) *
@@ -139,6 +142,7 @@ struct Scene::Impl {
     SlotMap<VoxelBodyState, VoxelBodyTag> voxel_bodies;
     PhysicsWorld physics;
     AudioWorld audio;
+    std::uint64_t physics_step{};
     DestructionSettings destruction_settings{};
     DestructionStats destruction_stats{};
     std::vector<VoxelBodySplit> voxel_body_splits;
@@ -500,6 +504,7 @@ create_piece(auto& impl, EntityHandle source, GridDims source_dims,
     state.kind = kind;
     state.anchor_below =
         anchor_below - static_cast<std::int32_t>(component.min.y);
+    state.created_step = impl.physics_step;
     if (kind == VoxelBodyKind::Dynamic) {
         state.rigid = impl.physics.create_rigid_body();
         RigidBody& body = impl.physics.rigid_body(state.rigid);
@@ -913,6 +918,7 @@ void Scene::Impl::synchronize_voxel_owners() {
 
 void Scene::Impl::process_destruction() {
     VOXEL_PROFILE_ZONE("voxel destruction");
+    ++physics_step;
     destruction_stats = {};
     voxel_body_splits.clear();
     if (!destruction_settings.enabled) {
@@ -929,10 +935,12 @@ void Scene::Impl::process_destruction() {
         VoxelBodyHandle body{};
         std::vector<float> stress;
         Vec3 impulse{};
+        float closing_speed{};
     };
     struct DamagePoint {
         Vec3 world{};
         Vec3 direction{};
+        float closing_speed{};
     };
     std::vector<DamageBuffer> damage;
     rigid_owners.clear();
@@ -987,6 +995,8 @@ void Scene::Impl::process_destruction() {
         }
         DamageBuffer* found = &damage[damage_index];
         found->impulse = found->impulse + point.direction * impulse;
+        found->closing_speed =
+            std::max(found->closing_speed, point.closing_speed);
         const Transform transform = state_transform(*this, state);
         const Vec3 local =
             transposed(transform.basis) * (point.world - transform.origin);
@@ -1038,17 +1048,30 @@ void Scene::Impl::process_destruction() {
         }
     };
 
+    const auto settled = [&](VoxelBodyHandle handle) {
+        return !handle.valid() ||
+               physics_step - voxel_bodies.at(handle).created_step >=
+                   destruction_settle_steps;
+    };
+
     for (const ImpactSample& impact : impacts) {
         if (impact.closing_speed < destruction_settings.minimum_impact_speed) {
             continue;
         }
+        const VoxelBodyHandle first = body_handle_of(impact.shape_a);
+        const VoxelBodyHandle second = body_handle_of(impact.shape_b);
+        if (!settled(first) || !settled(second)) {
+            continue;
+        }
         ++destruction_stats.impacts;
         const float offset = VoxelGrid::voxel_size_meters * 0.25F;
-        accumulate(body_handle_of(impact.shape_a),
-                   {impact.point - impact.normal * offset, -impact.normal},
+        accumulate(first,
+                   {impact.point - impact.normal * offset, -impact.normal,
+                    impact.closing_speed},
                    impact.impulse);
-        accumulate(body_handle_of(impact.shape_b),
-                   {impact.point + impact.normal * offset, impact.normal},
+        accumulate(second,
+                   {impact.point + impact.normal * offset, impact.normal,
+                    impact.closing_speed},
                    impact.impulse);
     }
 
@@ -1091,14 +1114,8 @@ void Scene::Impl::process_destruction() {
         }
         std::vector<Component> solid_components =
             connected_components(source, remaining, anchor_below);
-        std::vector<Component> failed_components;
-        for (std::size_t i = 0; i < failed.size(); ++i) {
-            if (!failed[i]) {
-                continue;
-            }
-            const VoxelCoord coord = cell_coord(dims, i);
-            failed_components.push_back(Component{{i}, coord, coord, false});
-        }
+        std::vector<Component> failed_components =
+            connected_components(source, failed, -1);
         std::size_t retained = std::numeric_limits<std::size_t>::max();
         for (std::size_t i = 0; i < solid_components.size(); ++i) {
             const bool eligible = source_kind == VoxelBodyKind::Dynamic ||
@@ -1181,10 +1198,15 @@ void Scene::Impl::process_destruction() {
                                std::pow(VoxelGrid::voxel_size_meters, 3.0F);
             }
         }
+        const float released_impulse = length(buffer.impulse);
+        const float released_speed =
+            std::min(released_impulse / std::max(failed_mass, 0.001F),
+                     buffer.closing_speed);
         const Vec3 released_velocity =
-            source_kind == VoxelBodyKind::Static
-                ? buffer.impulse / std::max(failed_mass, 0.001F)
-                : motion.linear;
+            source_kind == VoxelBodyKind::Static && released_impulse > 0.0F
+                ? buffer.impulse * (released_speed / released_impulse)
+                : (source_kind == VoxelBodyKind::Static ? Vec3{}
+                                                        : motion.linear);
         const MotionState released{released_velocity, motion.angular};
         for (const Component& component : failed_components) {
             const VoxelBodyHandle piece = create_piece(
@@ -1668,6 +1690,7 @@ VoxelBodyHandle Scene::create_voxel_body(EntityHandle entity,
     state.grid = grid;
     state.kind = config.kind;
     state.anchor_below = config.anchor_below;
+    state.created_step = impl_->physics_step;
     if (config.kind == VoxelBodyKind::Dynamic) {
         state.rigid = impl_->physics.create_rigid_body();
         RigidBody& rigid = impl_->physics.rigid_body(state.rigid);

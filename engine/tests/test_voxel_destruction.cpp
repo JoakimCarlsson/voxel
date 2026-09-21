@@ -7,6 +7,8 @@ namespace voxel::test {
 
 namespace {
 
+constexpr MaterialId mortar_id = material_band_first(MaterialType::Plaster);
+constexpr MaterialId brick_id = material_band_first(MaterialType::Brick);
 constexpr MaterialId glass_id = material_band_first(MaterialType::Glass);
 constexpr MaterialId metal_id = material_band_first(MaterialType::HardMetal);
 constexpr MaterialId unbreakable_id =
@@ -112,6 +114,66 @@ void test_impact_conserves_voxels(bool reuse_handles) {
     VOXEL_CHECK(solid_voxels(scene) == 4);
 }
 
+void test_masonry_breaks_into_chunks() {
+    constexpr std::uint32_t width = 24;
+    constexpr std::uint32_t depth = 3;
+    constexpr std::uint32_t height = 14;
+    Scene scene;
+    scene.physics().set_gravity({});
+    scene.destruction_settings().minimum_impact_speed = 4.0F;
+    scene.destruction_settings().maximum_damage_radius = 0.25F;
+
+    const VoxelBodyHandle wall = scene.create_voxel_body(VoxelBodyConfig{
+        GridDims{width, height, depth}, {}, VoxelBodyKind::Static, 1});
+    VoxelGrid& grid = scene.voxel_grid(scene.voxel_body_grid(wall));
+    grid.fill({{0, 0, 0}, {width - 1, height - 1, depth - 1}}, mortar_id);
+    for (std::uint32_t y = 2; y + 1 < height; y += 3) {
+        const std::uint32_t offset = (y / 3) % 2 == 0 ? 0U : 3U;
+        for (std::uint32_t x = offset; x + 5 <= width; x += 6) {
+            grid.fill({{x, y, 0}, {x + 4, y + 1, depth - 1}}, brick_id);
+        }
+    }
+    const std::size_t masonry = solid_voxels(scene);
+
+    Transform shot{};
+    shot.origin = {1.0F, 0.6F, 1.0F};
+    const VoxelBodyHandle hammer = scene.create_voxel_body(
+        VoxelBodyConfig{GridDims{3, 3, 3}, shot, VoxelBodyKind::Dynamic, -1});
+    VoxelGrid& hammer_grid = scene.voxel_grid(scene.voxel_body_grid(hammer));
+    hammer_grid.fill({{0, 0, 0}, {2, 2, 2}},
+                     material_band_first(MaterialType::HeavyMetal));
+    scene.rigid_body(scene.voxel_body_rigid_body(hammer))
+        .set_linear_velocity({0.0F, 0.0F, -12.0F});
+
+    std::uint32_t failed{};
+    for (std::size_t step = 0; step < 120; ++step) {
+        scene.step_physics();
+        failed += scene.destruction_stats().failed_voxels;
+    }
+
+    std::size_t pieces{};
+    std::size_t largest{};
+    for (const VoxelBodyHandle body : scene.voxel_bodies()) {
+        if (body == wall || body == hammer) {
+            continue;
+        }
+        std::size_t count{};
+        for (const MaterialId material :
+             scene.voxel_grid(scene.voxel_body_grid(body)).materials()) {
+            count += material != 0 ? 1U : 0U;
+        }
+        ++pieces;
+        largest = std::max(largest, count);
+    }
+
+    VOXEL_CHECK(failed > 0);
+    VOXEL_CHECK(pieces > 0);
+    VOXEL_CHECK(largest > 8);
+    VOXEL_CHECK(pieces < 16);
+    VOXEL_CHECK(failed < masonry / 4);
+    VOXEL_CHECK(solid_voxels(scene) == masonry + 27);
+}
+
 } // namespace
 
 void test_voxel_destruction() {
@@ -119,6 +181,7 @@ void test_voxel_destruction() {
     test_unphysical_voxels_have_no_collider();
     test_impact_conserves_voxels(false);
     test_impact_conserves_voxels(true);
+    test_masonry_breaks_into_chunks();
 }
 
 } // namespace voxel::test

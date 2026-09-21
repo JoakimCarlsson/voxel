@@ -144,6 +144,40 @@ order and no hash map order leaks into results.
 A 55-crate pyramid settles and sleeps in about 60 steps, one second of
 simulated time. `engine/tests/test_scene_debug.cpp` locks that in.
 
+## Destruction
+
+Destruction runs after the solver, inside `Scene::step_physics`, and reads the
+impacts the step recorded. An impact below `minimum_impact_speed` is ignored.
+Every other impact spreads stress over the voxels within
+`maximum_damage_radius` of its contact point, falling off with
+`stress_falloff_radius`, and a voxel fails when the stress it has taken this
+step reaches its material's `strength`.
+
+What the failures leave behind is decided by connectivity, never per voxel:
+
+- The voxels that survive are flood filled into connected components. The
+  largest component that is still anchored keeps the original body; on a static
+  body an anchored component stays static, and every other component becomes a
+  dynamic body of its own. `anchor_below` names the last grid row that counts
+  as anchored.
+- The voxels that failed are flood filled the same way, so what breaks out is
+  the chunk they form, not one body per voxel. A wall built with weak mortar
+  between strong bricks therefore sheds bricks, because the joints fail first
+  and the bricks are what is left connected.
+- Debris off a static body leaves along the accumulated impulse, but never
+  faster than the closing speed of the impact that freed it. Without that cap a
+  small failed mass divides a large impulse and the piece leaves at hundreds of
+  metres a second.
+- A body spends its first `destruction_settle_steps` steps unable to take part
+  in destruction, as either side of an impact. Pieces are created exactly where
+  they broke off, still touching what they came from, and without the settle
+  window their first contacts feed straight back into the stress field: one hit
+  then removes a third of a wall in a chain reaction instead of punching a hole
+  in it.
+
+`DestructionStats` reports the impacts, failed voxels and bodies created by
+the last step, and the editor's Physics tab reads it.
+
 ## Ray queries
 
 `PhysicsWorld::ray_cast` is the public immediate-query boundary. It first
