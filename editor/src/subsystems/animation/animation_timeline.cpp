@@ -426,6 +426,18 @@ void AnimationPanel::draw_toolbar(EditorContext& context) {
     if (ImGui::Button("Revert")) {
         load(context, relative_);
     }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(clip_.tracks.empty());
+    if (ImGui::Button("Key all tracks")) {
+        for (std::size_t index = 0; index < clip_.tracks.size(); ++index) {
+            insert_key(context, KeySlot{index, playhead_});
+        }
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered() && !clip_.tracks.empty()) {
+        ImGui::SetTooltip(
+            "Key every track at the playhead from the selected entity");
+    }
 
     if (begin_property_table("animation_clip")) {
         if (property_text("Name", clip_.name)) {
@@ -488,6 +500,13 @@ void AnimationPanel::draw_track_header(EditorContext& context,
     ImGui::PushID(static_cast<int>(index));
     if (ImGui::Checkbox("##enabled", &track.enabled)) {
         dirty_ = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+Key")) {
+        insert_key(context, KeySlot{index, playhead_});
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Key this track at the playhead");
     }
     ImGui::SameLine();
     ImDrawList* list = ImGui::GetWindowDrawList();
@@ -713,6 +732,9 @@ void AnimationPanel::draw_timeline(EditorContext& context) {
     if (ImGui::Button("+ Add Track")) {
         ImGui::OpenPopup("##add_track");
     }
+    ImGui::SameLine();
+    ImGui::TextDisabled(
+        "double-click a lane to key it, drag keys to retime, Delete removes");
     if (ImGui::BeginPopup("##add_track")) {
         for (std::size_t kind = 0; kind < kind_labels.size(); ++kind) {
             if (ImGui::MenuItem(kind_labels[kind])) {

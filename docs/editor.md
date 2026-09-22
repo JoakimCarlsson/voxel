@@ -267,11 +267,20 @@ as diamonds joined by a line. The Project panel opens a clip on double-click and
 creates new ones from Create, and the Animation Player inspector opens any clip
 in the component's library.
 
+| Inserting | Does |
+| --- | --- |
+| **+Key** on a track row | Key that track at the playhead |
+| **Key all tracks** in the toolbar | Key every track at the playhead |
+| Double-click an empty lane | Key that track where you clicked |
+
+A key takes its value from the selected entity's authored transform, so the pose
+is built with the gizmo in the viewport and captured here. With nothing
+selected, it samples the track's own curve instead.
+
 | In the lane | Does |
 | --- | --- |
 | Click a key | Select it and move the playhead to it |
 | Drag a key | Move it in time, snapped to the clip's step while Snap is on |
-| Double-click empty lane | Insert a key there, valued from the selected entity |
 | Right-click a key | Delete it, or key the playhead |
 | Right-click a track header | Target, interpolation, key at playhead, remove |
 | Ctrl+wheel, wheel | Zoom about the pointer, pan along the clip |
