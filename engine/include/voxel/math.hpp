@@ -9,7 +9,85 @@ namespace voxel {
 struct Vec2 {
     float x{};
     float y{};
+
+    [[nodiscard]] constexpr bool
+    operator==(const Vec2&) const noexcept = default;
 };
+
+[[nodiscard]] constexpr Vec2 operator+(Vec2 a, Vec2 b) noexcept {
+    return {a.x + b.x, a.y + b.y};
+}
+
+[[nodiscard]] constexpr Vec2 operator-(Vec2 a, Vec2 b) noexcept {
+    return {a.x - b.x, a.y - b.y};
+}
+
+[[nodiscard]] constexpr Vec2 operator-(Vec2 a) noexcept {
+    return {-a.x, -a.y};
+}
+
+[[nodiscard]] constexpr Vec2 operator*(Vec2 a, float s) noexcept {
+    return {a.x * s, a.y * s};
+}
+
+[[nodiscard]] constexpr Vec2 operator*(float s, Vec2 a) noexcept {
+    return {a.x * s, a.y * s};
+}
+
+[[nodiscard]] constexpr Vec2 operator/(Vec2 a, float s) noexcept {
+    return {a.x / s, a.y / s};
+}
+
+[[nodiscard]] constexpr Vec2 min(Vec2 a, Vec2 b) noexcept {
+    return {a.x < b.x ? a.x : b.x, a.y < b.y ? a.y : b.y};
+}
+
+[[nodiscard]] constexpr Vec2 max(Vec2 a, Vec2 b) noexcept {
+    return {a.x > b.x ? a.x : b.x, a.y > b.y ? a.y : b.y};
+}
+
+struct Rect2 {
+    Vec2 position{};
+    Vec2 size{};
+
+    [[nodiscard]] constexpr bool
+    operator==(const Rect2&) const noexcept = default;
+
+    [[nodiscard]] constexpr float left() const noexcept {
+        return position.x;
+    }
+    [[nodiscard]] constexpr float top() const noexcept {
+        return position.y;
+    }
+    [[nodiscard]] constexpr float right() const noexcept {
+        return position.x + size.x;
+    }
+    [[nodiscard]] constexpr float bottom() const noexcept {
+        return position.y + size.y;
+    }
+    [[nodiscard]] constexpr Vec2 end() const noexcept {
+        return position + size;
+    }
+    [[nodiscard]] constexpr Vec2 center() const noexcept {
+        return position + size * 0.5F;
+    }
+    [[nodiscard]] constexpr bool contains(Vec2 point) const noexcept {
+        return point.x >= position.x && point.y >= position.y &&
+               point.x < position.x + size.x && point.y < position.y + size.y;
+    }
+};
+
+[[nodiscard]] constexpr Rect2 intersection(const Rect2& a,
+                                           const Rect2& b) noexcept {
+    const Vec2 lower = max(a.position, b.position);
+    const Vec2 upper = min(a.end(), b.end());
+    return Rect2{lower, max(upper - lower, Vec2{})};
+}
+
+[[nodiscard]] constexpr Rect2 grow(const Rect2& rect, float amount) noexcept {
+    return Rect2{rect.position - Vec2{amount, amount},
+                 rect.size + Vec2{amount * 2.0F, amount * 2.0F}};
+}
 
 struct Vec3 {
     float x{};

@@ -65,6 +65,9 @@ EntryKind entry_kind_of(const std::filesystem::path& path) {
     if (extension == ".prefab") {
         return EntryKind::Prefab;
     }
+    if (extension == ".ui") {
+        return EntryKind::Ui;
+    }
     if (extension == animation_clip_extension) {
         return EntryKind::Animation;
     }
@@ -87,7 +90,8 @@ EntryKind entry_kind_of(const std::filesystem::path& path) {
 }
 
 bool is_document_entry(EntryKind kind) noexcept {
-    return kind == EntryKind::Scene || kind == EntryKind::Prefab;
+    return kind == EntryKind::Scene || kind == EntryKind::Prefab ||
+           kind == EntryKind::Ui;
 }
 
 bool is_placeable_entry(EntryKind kind) noexcept {
@@ -150,6 +154,8 @@ ProjectResult create_document_asset(const std::filesystem::path& path,
     try {
         if (kind == DocumentAssetKind::Scene) {
             static_cast<void>(save_scene(SceneAsset{}, path));
+        } else if (kind == DocumentAssetKind::Ui) {
+            static_cast<void>(save_ui(UiAsset{}, path));
         } else if (kind == DocumentAssetKind::AudioResource) {
             static_cast<void>(save_audio_resource(AudioResourceAsset{}, path));
         } else if (kind == DocumentAssetKind::Animation) {

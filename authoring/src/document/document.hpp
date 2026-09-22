@@ -7,8 +7,15 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <voxel/document_file.hpp>
 
 namespace voxel::authoring {
+
+[[nodiscard]] std::string_view document_extension(DocumentKind kind) noexcept;
+[[nodiscard]] std::string_view document_label(DocumentKind kind) noexcept;
+[[nodiscard]] DocumentKind
+document_kind_of(const std::filesystem::path& path) noexcept;
 
 class Document final {
   public:
@@ -20,6 +27,7 @@ class Document final {
                                         SceneAsset asset);
     [[nodiscard]] static Document prefab(std::filesystem::path path,
                                          PrefabAsset asset);
+    [[nodiscard]] static Document ui(std::filesystem::path path, UiAsset asset);
 
     [[nodiscard]] DocumentKind kind() const noexcept;
     [[nodiscard]] const EntityDocument& content() const noexcept;
@@ -30,6 +38,7 @@ class Document final {
 
     [[nodiscard]] SceneAsset as_scene() const;
     [[nodiscard]] PrefabAsset as_prefab() const;
+    [[nodiscard]] UiAsset as_ui() const;
 
     [[nodiscard]] const std::filesystem::path& path() const noexcept;
     void set_path(std::filesystem::path path);
@@ -52,6 +61,8 @@ class Document final {
     [[nodiscard]] Guid take_focus() noexcept;
     void note_change(DocumentChange change) noexcept;
 
+    [[nodiscard]] std::string text() const;
+
     void mark_saved();
     [[nodiscard]] std::filesystem::file_time_type saved_at() const noexcept;
     void set_saved_at(std::filesystem::file_time_type stamp) noexcept;
@@ -69,5 +80,13 @@ class Document final {
     Guid focus_{};
     std::filesystem::file_time_type saved_at_{};
 };
+
+[[nodiscard]] Document load_document(const std::filesystem::path& path);
+[[nodiscard]] DocumentState read_document_text(DocumentKind kind,
+                                               std::string_view text,
+                                               const SceneSettings& fallback);
+Guid save_document_file(const Document& document,
+                        const std::filesystem::path& path,
+                        const std::filesystem::path& backup_directory = {});
 
 } // namespace voxel::authoring

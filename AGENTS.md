@@ -46,7 +46,8 @@ engine/
   platform/null/          Directory watching where a platform has no backend
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
-  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
+  ui/                     The game-facing control tree: layout, theme, widgets, input routing
+  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, and the canvas that draws the control tree
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -158,6 +159,16 @@ process, so no game code is ever loaded into the editor. A project without a
   tree. Editor settings and the dock layout live in the per-user configuration
   directory; per-project editor state lives in `<project>/.voxel-editor/`,
   which is not committed.
+- A game's user interface is the `voxel::ui` control tree, owned by the
+  `Scene` and drawn through a `Canvas`. Dear ImGui stays the editor's and the
+  engine debug panel's surface, never a game's: a widget must never name a
+  graphics backend, and the control tree stays laid out, themed and routed
+  without a window or a device. It is built in code or authored as a `.ui`
+  entity document, one `Interface` component per control; entity parentage is
+  control parentage and `Scene::resolve_ui_hierarchy` is the one shared pass
+  that applies it, so a new widget is one adapter and never a change to
+  realization, the viewport or the document. The contracts are in
+  [docs/ui.md](docs/ui.md).
 - Do not add speculative subsystems before their contracts and
   responsibilities are defined. Keep commits and changes scoped.
 
@@ -197,6 +208,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/animation.md](docs/animation.md) | Clips, tracks, players, blending and animation events |
 | [docs/audio.md](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
+| [docs/ui.md](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
 | [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 | [docs/api/](docs/api/) | Reference for every public type |
 

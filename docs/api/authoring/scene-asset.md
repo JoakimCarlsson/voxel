@@ -35,6 +35,7 @@ Plain data mirroring [`Environment`](../scene/environment.md):
 | --- | --- |
 | `SceneAsset` | `Guid id`, `EntityDocument content`, `SceneSettings settings`. |
 | `PrefabAsset` | `Guid id`, `EntityDocument content`. |
+| `UiAsset` | `Guid id`, `EntityDocument content`. A `.ui` document; see [the interface page](../../ui.md). |
 
 The `id` comes from the asset's [`.meta` sidecar](asset-meta.md), not from the
 document body, so moving a file never changes its identity.

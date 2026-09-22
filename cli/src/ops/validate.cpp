@@ -231,7 +231,7 @@ OpResult validate_project(Context& context, const Invocation&) {
     tree.rescan();
     check_sidecars(out, tree);
     for (const ProjectEntry& entry : tree.files()) {
-        if (entry.kind == EntryKind::Scene || entry.kind == EntryKind::Prefab) {
+        if (is_document_entry(entry.kind)) {
             check_document(out, context, entry.relative);
         } else if (entry.kind == EntryKind::AudioResource) {
             check_audio_resource(out, context, entry);

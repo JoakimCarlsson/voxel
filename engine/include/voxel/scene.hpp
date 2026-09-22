@@ -17,6 +17,7 @@
 #include <voxel/physics_world.hpp>
 #include <voxel/ray_cast.hpp>
 #include <voxel/scene_change.hpp>
+#include <voxel/ui.hpp>
 #include <voxel/voxel_body.hpp>
 #include <voxel/voxel_grid.hpp>
 #include <voxel/world_volume.hpp>
@@ -235,6 +236,15 @@ class Scene final {
     animation_events() const noexcept;
     [[nodiscard]] std::span<const AnimationStatusEvent>
     animation_status_events() const noexcept;
+
+    [[nodiscard]] ui::Ui& ui() noexcept;
+    [[nodiscard]] const ui::Ui& ui() const noexcept;
+    void attach_ui_control(EntityHandle entity,
+                           std::unique_ptr<ui::Control> control);
+    [[nodiscard]] ui::Control*
+    find_ui_control(EntityHandle entity) const noexcept;
+    void detach_ui_control(EntityHandle entity);
+    void resolve_ui_hierarchy();
 
     [[nodiscard]] AudioWorld& audio() noexcept;
     [[nodiscard]] const AudioWorld& audio() const noexcept;

@@ -1,0 +1,177 @@
+# User interface
+
+The engine draws one retained control tree over the rendered scene. It is the
+same machinery whether a game wants a crosshair and a health bar or a full
+options menu, and it is independent of the editor: the editor's panels are Dear
+ImGui and stay that way, while a game's interface is built from `voxel::ui`
+controls.
+
+The public API is under [`docs/api/ui`](api/ui/). This page is how the pieces
+fit together.
+
+## The tree
+
+`Ui` owns a root `Control` sized to the viewport every frame. Everything else
+is a `Control` under it, owned by its parent through `std::unique_ptr`, so a
+tree is destroyed by destroying its root and no handle can dangle.
+
+```cpp
+void start(const voxel::AppContext& context) override {
+    auto& margin = context.ui.add<voxel::ui::MarginContainer>();
+    margin.set_anchors_and_offsets_preset(voxel::ui::LayoutPreset::FullRect);
+    margin.add_constant_override("margin_left", 24.0F);
+    margin.add_constant_override("margin_bottom", 24.0F);
+
+    auto& column = margin.add<voxel::ui::VBoxContainer>();
+    column.set_v_size_flags(voxel::ui::SizeFlags::ShrinkEnd);
+
+    health_ = &column.add<voxel::ui::ProgressBar>();
+    health_->set_custom_minimum_size({240.0F, 18.0F});
+    ammo_ = &column.add<voxel::ui::Label>();
+}
+```
+
+The game keeps raw pointers to the controls it updates and writes to them from
+`update`. Nothing is rebuilt per frame.
+
+## Layout
+
+Two rules cover everything.
+
+A free-standing control is placed by an anchor and an offset per side. The
+anchor is a fraction of the parent rectangle and the offset is pixels on top of
+it, so `edge = offset + anchor * parent_size`. That one expression is the whole
+solver, and it is why a control anchored to the bottom-right stays there
+through every resize without a resize handler. `LayoutPreset` writes the common
+anchor and offset sets.
+
+A control inside a [container](api/ui/ui-container.md) is placed by the
+container, and its anchors are ignored. `SizeFlags` says what it does with the
+slot it is given: fill it, expand into the leftover space in proportion to
+`stretch_ratio`, or sit at its minimum size against one end.
+
+Minimum sizes flow the other way. Each control reports `get_minimum_size`,
+containers sum or max their children's, and the result is cached until
+`update_minimum_size` invalidates it up the chain. Changing a label's text
+therefore resizes the box that holds it.
+
+Layout runs once per frame in `Ui::update`, and only when something marked it
+dirty. Godot defers a sort through its message queue; this engine keeps a
+single dirty flag and one ordered pass, which is deterministic and needs no
+queue.
+
+## Drawing
+
+`Ui::draw` walks the tree in order and calls `Control::draw` with the
+[`Canvas`](api/ui/ui-canvas.md). Controls draw in local coordinates; the walk
+pushes each control's position onto the canvas offset stack as it descends.
+Nothing is retained between frames — the tree is the retained state, and the
+draw calls are rebuilt from it.
+
+The shipping backend emits into Dear ImGui's background draw list, which puts
+the interface above the scene and below the engine's own debug panels, and
+reuses the font atlas and the Vulkan recording the engine already has. The
+`Canvas` interface is what keeps that a detail: a native 2D pass can replace it
+without touching a widget.
+
+`NullCanvas` answers measurement with fixed metrics and discards draw calls, so
+a `Ui` works with no window and no device. That is what makes layout, theming
+and input routing testable headlessly.
+
+## Theming
+
+A widget never names a colour. It asks for `theme_stylebox("normal")` or
+`theme_color("font_color")`, and the lookup walks the control's own overrides,
+then each ancestor carrying a [`Theme`](api/ui/ui-theme.md), then the `Ui`
+fallback. At each theme the control's type chain is tried: an optional type
+variation first, then its class names, each following the theme's type-base
+chain.
+
+That is what lets one theme restyle every button in a game, a subtree carry its
+own theme, and a single control deviate with an override — without a widget
+knowing any of it happened.
+
+`StyleBox` is the drawable: a flat rounded rectangle, a nine-patch texture, or
+a rule. Its `content_margins` are the padding a widget lays out inside and
+contribute to the widget's minimum size, so padding comes from the theme rather
+than from the layout code.
+
+## Input
+
+Events arrive translated from the platform, are queued through
+`Ui::push_event`, and are routed in `Ui::process_events` before the game's
+`update`. So a button's callback has already run by the time game code looks at
+the world for that frame.
+
+Routing hit-tests the tree back to front, skipping anything with
+`MouseFilter::Ignore` and anything outside a clipping ancestor, then delivers
+the event up the ancestor chain from the control it hit. Delivery stops at the
+first handler that returns true or the first `MouseFilter::Stop`. Decorative
+controls — labels, texture rectangles, progress bars — ignore the pointer by
+default, so they never eat a click meant for the world.
+
+While a mouse button is held, motion goes to the control that was pressed
+rather than the one under the pointer, which is what makes a drag off a slider
+keep working.
+
+Keyboard events go to the focused control and bubble the same way. What nothing
+handles becomes navigation: tab and shift+tab walk the focusable controls in
+tree order, and the arrow keys take the nearest control in that direction
+unless `set_focus_neighbor` names one.
+
+`Ui::wants_mouse` and `Ui::wants_keyboard` tell the engine to hold game input
+back and to start or stop platform text input, so a focused text field does not
+also drive the player.
+
+## Popups
+
+A `Popup` sets `top_level`, so its parent neither positions nor draws it. The
+`Ui` keeps a stack of open popups, lays each out at its own minimum size, and
+draws and hit-tests them above the rest of the tree. A click outside closes the
+ones that allow it, and escape closes the newest. The popup stays a child of
+the control that owns it, which keeps its theme lookup and its lifetime where
+they belong.
+
+## Authored interfaces
+
+An interface can also be authored rather than written. A `.ui` document is an
+entity document like a `.scene` or a `.prefab`: entities carry component
+records, keep persistent `Guid`s, and are realized through registered adapters.
+The [authoring contracts](authoring.md) are the same ones every other
+subsystem follows, so the hierarchy, the inspector, undo, prefabs and the
+`voxel` command work on it without any interface-specific code.
+
+Every widget is one component in the `Interface` category — `voxel.ui_panel`,
+`voxel.ui_label`, `voxel.ui_button`, `voxel.ui_box_container` and the rest —
+and they conflict with each other, because an entity is one control. Each
+carries the layout properties as well as its own: the anchors preset, the four
+anchors and offsets, the minimum size, the size flags, visibility, the mouse
+filter, the focus mode, the modulate colour and the theme variation.
+
+Entity parentage is control parentage. `Scene::attach_ui_control` parks a
+control under the interface root when its adapter creates it, and
+`Scene::resolve_ui_hierarchy` re-parents each one under its nearest ancestor
+entity that has a control. That pass is shared and carries no per-component
+switches; a new widget is one adapter and nothing else.
+
+A game loads one the same way it loads any document:
+
+```cpp
+const voxel::UiAsset asset = voxel::load_ui(context.assets.root() / "hud.ui");
+const voxel::RealizeInput input{context.scene, context.assets,
+                                voxel::component_registry()};
+realize_document(input, asset.content, voxel::RealizeConfig{"Hud"});
+```
+
+Destroying the realization detaches the controls with the entities.
+
+In the editor, **Create, Interface** makes one and double-clicking it opens it.
+The interface subsystem confines the preview to the Scene panel with
+`Ui::set_viewport_rect` and holds it inert with `Ui::set_interactive(false)`,
+so an authored button is selected rather than pressed. From the command line,
+`voxel ui new hud.ui` creates one and the ordinary `entity` and `component`
+verbs edit it.
+
+Nothing about the runtime changes: an authored tree and a tree built in code
+are the same controls in the same `Ui`, laid out, themed and routed the same
+way.

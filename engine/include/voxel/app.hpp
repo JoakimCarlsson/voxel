@@ -5,6 +5,7 @@
 #include <voxel/input.hpp>
 #include <voxel/scene.hpp>
 #include <voxel/scene_runtime.hpp>
+#include <voxel/ui.hpp>
 
 namespace voxel {
 
@@ -14,6 +15,7 @@ struct AppContext {
     Scene& scene;
     SceneRuntime& runtime;
     AssetLibrary& assets;
+    ui::Ui& ui;
 };
 
 struct FrameInfo {

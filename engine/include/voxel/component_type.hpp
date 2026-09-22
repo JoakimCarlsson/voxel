@@ -99,6 +99,25 @@ inline constexpr std::string_view audio_source = "voxel.audio_source";
 inline constexpr std::string_view audio_listener = "voxel.audio_listener";
 inline constexpr std::string_view audio_zone = "voxel.audio_zone";
 inline constexpr std::string_view animation_player = "voxel.animation_player";
+inline constexpr std::string_view ui_panel = "voxel.ui_panel";
+inline constexpr std::string_view ui_label = "voxel.ui_label";
+inline constexpr std::string_view ui_texture_rect = "voxel.ui_texture_rect";
+inline constexpr std::string_view ui_progress_bar = "voxel.ui_progress_bar";
+inline constexpr std::string_view ui_slider = "voxel.ui_slider";
+inline constexpr std::string_view ui_button = "voxel.ui_button";
+inline constexpr std::string_view ui_check_box = "voxel.ui_check_box";
+inline constexpr std::string_view ui_line_edit = "voxel.ui_line_edit";
+inline constexpr std::string_view ui_box_container = "voxel.ui_box_container";
+inline constexpr std::string_view ui_margin_container =
+    "voxel.ui_margin_container";
+inline constexpr std::string_view ui_center_container =
+    "voxel.ui_center_container";
+inline constexpr std::string_view ui_grid_container = "voxel.ui_grid_container";
+inline constexpr std::string_view ui_panel_container =
+    "voxel.ui_panel_container";
+inline constexpr std::string_view ui_scroll_container =
+    "voxel.ui_scroll_container";
+inline constexpr std::string_view ui_tab_container = "voxel.ui_tab_container";
 
 } // namespace component_keys
 

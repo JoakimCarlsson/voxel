@@ -3,7 +3,6 @@
 #include <SDL3/SDL_scancode.h>
 
 namespace voxel {
-namespace {
 
 Key key_from_sdl(SDL_Scancode code) {
     if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z) {
@@ -104,8 +103,6 @@ MouseButton mouse_button_from_sdl(std::uint8_t button) {
         return MouseButton::count;
     }
 }
-
-} // namespace
 
 void InputAccess::begin_frame(Input& input) {
     input.begin_frame();

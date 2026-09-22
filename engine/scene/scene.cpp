@@ -138,6 +138,8 @@ void build_voxel_colliders(Body& body, const VoxelGrid& grid) {
 
 struct Scene::Impl {
     SlotMap<Entity, EntityTag> entities;
+    ui::Ui interface;
+    std::vector<EntityHandle> ui_entities;
     SlotMap<Camera, CameraTag> cameras;
     SlotMap<VoxelGrid, VoxelGridTag> grids;
     SlotMap<DirectionalLight, DirectionalLightTag> directional_lights;
@@ -1504,6 +1506,9 @@ void Scene::destroy_entity(EntityHandle handle) {
     if (components.animation_player.valid()) {
         destroy_animation_player(components.animation_player);
     }
+    if (components.ui_control != nullptr) {
+        detach_ui_control(handle);
+    }
     impl_->leave_all_groups(handle);
     Entity& value = impl_->entities.at(handle);
     if (value.parent_.valid()) {
@@ -2428,6 +2433,68 @@ Scene::animation_status_events() const noexcept {
 
 std::span<const AnimationEvent> Scene::animation_events() const noexcept {
     return impl_->animation_events;
+}
+
+ui::Ui& Scene::ui() noexcept {
+    return impl_->interface;
+}
+
+const ui::Ui& Scene::ui() const noexcept {
+    return impl_->interface;
+}
+
+void Scene::attach_ui_control(EntityHandle entity,
+                              std::unique_ptr<ui::Control> control) {
+    static_cast<void>(impl_->entities.at(entity));
+    EntityComponents& components = impl_->entity_components.at(entity);
+    require_unattached(components.ui_control != nullptr,
+                       "Entity already has a user interface control");
+    components.ui_control =
+        &impl_->interface.root().add_child(std::move(control));
+    impl_->ui_entities.push_back(entity);
+}
+
+ui::Control* Scene::find_ui_control(EntityHandle entity) const noexcept {
+    const EntityComponents* components = impl_->entity_components.find(entity);
+    return components != nullptr ? components->ui_control : nullptr;
+}
+
+void Scene::detach_ui_control(EntityHandle entity) {
+    EntityComponents* components = impl_->entity_components.find(entity);
+    if (components == nullptr || components->ui_control == nullptr) {
+        return;
+    }
+    ui::Control* control = components->ui_control;
+    components->ui_control = nullptr;
+    std::erase(impl_->ui_entities, entity);
+    if (ui::Control* parent = control->parent(); parent != nullptr) {
+        static_cast<void>(parent->take_child(*control));
+    }
+}
+
+void Scene::resolve_ui_hierarchy() {
+    for (const EntityHandle entity : impl_->ui_entities) {
+        ui::Control* control = find_ui_control(entity);
+        if (control == nullptr) {
+            continue;
+        }
+        ui::Control* target = &impl_->interface.root();
+        EntityHandle ancestor = impl_->entities.at(entity).parent_;
+        while (ancestor.valid()) {
+            if (ui::Control* owner = find_ui_control(ancestor);
+                owner != nullptr) {
+                target = owner;
+                break;
+            }
+            ancestor = impl_->entities.at(ancestor).parent_;
+        }
+        if (control->parent() == target) {
+            continue;
+        }
+        if (ui::Control* parent = control->parent(); parent != nullptr) {
+            target->add_child(parent->take_child(*control));
+        }
+    }
 }
 
 AudioWorld& Scene::audio() noexcept {

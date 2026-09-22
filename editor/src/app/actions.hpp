@@ -11,6 +11,7 @@ enum class EditorAction : std::uint8_t {
     None,
     NewScene,
     NewPrefab,
+    NewUi,
     OpenDocument,
     SaveDocument,
     SaveDocumentAs,

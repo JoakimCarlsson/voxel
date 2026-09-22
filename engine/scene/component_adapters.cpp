@@ -1,3 +1,5 @@
+#include "scene/ui_component_adapters.hpp"
+
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -766,6 +768,7 @@ void register_builtin_component_types(ComponentRegistry& registry) {
     registry.add(audio_zone_type(), std::make_unique<AudioZoneAdapter>());
     registry.add(animation_player_type(),
                  std::make_unique<AnimationPlayerAdapter>());
+    register_ui_component_types(registry);
 }
 
 } // namespace voxel

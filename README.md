@@ -107,6 +107,7 @@ Guides:
 | [Animation](docs/animation.md) | Clips, tracks, players, blending and animation events |
 | [Audio](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
+| [User interface](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
 | [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 
 API reference:
@@ -121,7 +122,7 @@ API reference:
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Asset library](docs/api/asset-library.md) | `AssetLibrary` |
 | [Project](docs/api/project.md) | `ProjectSettings`, `ProjectResult`, `create_project`, `build_project`, `BehaviorRequest`, `add_project_behavior` |
-| [Project tree](docs/api/project-tree.md) | `ProjectTree`, `ProjectEntry`, `EntryKind`, `TreeChange`, `TreeChangeKind`, `create_document_asset`, `remove_project_entry` |
+| [Project tree](docs/api/project-tree.md) | `ProjectTree`, `ProjectEntry`, `EntryKind`, `DocumentAssetKind`, `TreeChange`, `TreeChangeKind`, `create_document_asset`, `remove_project_entry` |
 | [Scene](docs/api/scene/scene.md) | `Scene` |
 | [Entity](docs/api/scene/entity.md) | `Entity`, `EntityConfig`, `EntityHandle`, `SceneRayCastHit`, `TransformStats` |
 | [Scene change](docs/api/scene/scene-change.md) | `SceneChange`, `SceneChangeKind`, `SceneComponentKind`, `SceneComponentRef` |
@@ -146,9 +147,9 @@ API reference:
 | [Component types](docs/api/authoring/component-type.md) | `ComponentTypeDescriptor`, `PropertyDescriptor`, `PropertyEnumOption`, `ComponentRegistry`, `ComponentSource`, `BehaviorFactory`, `component_keys` |
 | [Component adapter](docs/api/authoring/component-adapter.md) | `ComponentAdapter`, `ComponentContext` |
 | [Entity document](docs/api/authoring/entity-document.md) | `EntityDocument`, `EntityRecord`, `ComponentRecord`, `PrefabInstanceRecord`, `PropertyOverride`, `NodeRef`, `NodeKind`, `DocumentDiagnostic` |
-| [Scene assets](docs/api/authoring/scene-asset.md) | `SceneAsset`, `PrefabAsset`, `SceneSettings`, `EnvironmentSettings` |
+| [Scene assets](docs/api/authoring/scene-asset.md) | `SceneAsset`, `PrefabAsset`, `UiAsset`, `SceneSettings`, `EnvironmentSettings` |
 | [Asset metadata](docs/api/authoring/asset-meta.md) | `AssetMeta`, `AssetIndex`, `AssetIndexEntry` |
-| [Document files](docs/api/authoring/document-file.md) | `load_scene`, `save_scene`, `load_prefab`, `save_prefab` and the text forms |
+| [Document files](docs/api/authoring/document-file.md) | `load_scene`, `save_scene`, `load_prefab`, `save_prefab`, `load_ui`, `save_ui` and the text forms |
 | [Game schema](docs/api/authoring/game-schema.md) | `GameSchema`, `export_game_schema`, `apply_game_schema`, `executable_identity` |
 | [Scene realisation](docs/api/scene/scene-realization.md) | `Realization`, `RealizeConfig`, `RealizeInput`, `RealizedEntity`, `RealizedBehavior`, `attach_voxel_body`, `detach_voxel_body` |
 | [Scene runtime](docs/api/scene/scene-runtime.md) | `SceneRuntime`, `SpawnRequest`, `SpawnToken`, `SpawnResult`, `SpawnState` |
@@ -160,7 +161,19 @@ API reference:
 | [Physics material](docs/api/physics/physics-material.md) | `PhysicsMaterial` |
 | [Physics world](docs/api/physics/physics-world.md) | `PhysicsWorld`, `PhysicsSettings`, `PhysicsStats`, `PhysicsContactEvent` |
 | [Ray cast](docs/api/physics/ray-cast.md) | `RayCastQuery`, `RayCastHit` |
-| [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Color`, `Mat4`, `Basis`, `Quat`, `Transform`, `Pose`, `Aabb`, `ClipRange` |
+| [Ui](docs/api/ui/ui.md) | `Ui`, `Event`, `EventKind` |
+| [Control](docs/api/ui/ui-control.md) | `Control`, `LayoutPreset`, `SizeFlags`, `GrowDirection`, `MouseFilter`, `FocusMode`, `Side` |
+| [Canvas](docs/api/ui/ui-canvas.md) | `Canvas`, `NullCanvas`, `Color4`, `TextureId`, `Stroke`, `Segment`, `FontMetrics` |
+| [Theme](docs/api/ui/ui-theme.md) | `Theme`, `ThemeKey`, `StyleBox`, `StyleBoxKind`, `Margins`, `flat_style`, `empty_style`, `default_theme` |
+| [Containers](docs/api/ui/ui-container.md) | `Container`, `BoxContainer`, `VBoxContainer`, `HBoxContainer`, `MarginContainer`, `CenterContainer`, `PanelContainer`, `GridContainer`, `GridMetrics` |
+| [Widgets](docs/api/ui/ui-widgets.md) | `Panel`, `Label`, `TextureRect`, `HorizontalAlignment`, `VerticalAlignment`, `StretchMode` |
+| [Ranges](docs/api/ui/ui-range.md) | `Range`, `ProgressBar`, `Slider`, `ScrollBar`, `FillMode` |
+| [Buttons](docs/api/ui/ui-button.md) | `BaseButton`, `Button`, `CheckBox`, `ButtonState` |
+| [Line edit](docs/api/ui/ui-line-edit.md) | `LineEdit` |
+| [Scroll container](docs/api/ui/ui-scroll-container.md) | `ScrollContainer` |
+| [Tab container](docs/api/ui/ui-tab-container.md) | `TabContainer` |
+| [Popups](docs/api/ui/ui-popup.md) | `Popup`, `PopupMenu`, `PopupItem` |
+| [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Rect2`, `Color`, `Mat4`, `Basis`, `Quat`, `Transform`, `Pose`, `Aabb`, `ClipRange` |
 | [Projection](docs/api/core/projection.md) | `Projection` |
 | [Handle](docs/api/core/handle.md) | `Handle` and the public handle aliases |
 

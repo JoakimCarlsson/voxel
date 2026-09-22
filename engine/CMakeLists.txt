@@ -203,6 +203,7 @@ add_library(voxel_engine STATIC
     physics/rigid_body.cpp
     physics/static_body.cpp
     platform/sdl/process_sdl.cpp
+    platform/sdl/ui_events_sdl.cpp
     platform/sdl/window_sdl.cpp
     renderer/debug_renderer_vulkan.cpp
     renderer/depth_correction.cpp
@@ -229,6 +230,20 @@ add_library(voxel_engine STATIC
     scene/scene.cpp
     scene/scene_animation.cpp
     scene/scene_audio.cpp
+    scene/ui_component_adapters.cpp
+    ui/button.cpp
+    ui/canvas.cpp
+    ui/container.cpp
+    ui/control.cpp
+    ui/line_edit.cpp
+    ui/popup.cpp
+    ui/range.cpp
+    ui/scroll_container.cpp
+    ui/tab_container.cpp
+    ui/theme.cpp
+    ui/ui.cpp
+    ui/widgets.cpp
+    ui/imgui/ui_canvas_imgui.cpp
     ui/imgui/ui_imgui.cpp
     voxel/voxel_grid.cpp
 )
@@ -452,6 +467,10 @@ if(VOXEL_BUILD_TESTS)
         tests/test_scene_debug.cpp
         tests/test_box_collision.cpp
         tests/test_physics_world.cpp
+        tests/test_ui_layout.cpp
+        tests/test_ui_theme.cpp
+        tests/test_ui_input.cpp
+        tests/test_ui_document.cpp
     )
     voxel_enable_clang_tidy(voxel_engine_tests)
     target_include_directories(voxel_engine_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

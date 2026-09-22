@@ -161,6 +161,14 @@ bool WindowSdl::set_mouse_mode(MouseMode mode) const noexcept {
     return relative_ok && grab_ok;
 }
 
+void WindowSdl::set_text_input(bool enabled) const noexcept {
+    if (enabled) {
+        static_cast<void>(SDL_StartTextInput(window_));
+    } else {
+        static_cast<void>(SDL_StopTextInput(window_));
+    }
+}
+
 bool WindowSdl::size(int& width, int& height) const noexcept {
     return SDL_GetWindowSize(window_, &width, &height);
 }

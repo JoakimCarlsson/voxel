@@ -16,6 +16,7 @@ enum class EntryKind : std::uint8_t {
     Vox,
     Scene,
     Prefab,
+    Ui,
     Audio,
     AudioResource,
     Animation,
@@ -46,6 +47,7 @@ struct TreeChange {
 enum class DocumentAssetKind : std::uint8_t {
     Scene,
     Prefab,
+    Ui,
     AudioResource,
     Animation,
 };

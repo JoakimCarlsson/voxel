@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <vector>
 #include <voxel/handle.hpp>
+#include <voxel/ui_control.hpp>
 
 namespace voxel {
 
@@ -53,6 +54,7 @@ struct EntityComponents {
     AudioListenerHandle audio_listener{};
     AudioZoneHandle audio_zone{};
     AnimationPlayerHandle animation_player{};
+    ui::Control* ui_control{};
 };
 
 class EntityComponentTable final {

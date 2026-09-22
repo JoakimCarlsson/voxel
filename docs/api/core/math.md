@@ -15,7 +15,7 @@ Everything is right-handed with +Y up and measured in metres. See
 
 | Type | Fields | Notes |
 | --- | --- | --- |
-| `Vec2` | `float x, y` | Used for normalized device coordinates and half-extents. |
+| `Vec2` | `float x, y` | Normalized device coordinates, half-extents and interface geometry. Comparable with `==`. |
 | `Vec3` | `float x, y, z` | Positions and directions. Comparable with `==`. |
 | `Color` | `float r, g, b` | Linear RGB, defaults to white. Equality is defaulted. |
 
@@ -27,6 +27,7 @@ All are `constexpr` unless noted.
 | --- | --- |
 | `operator+`, `operator-` | Component-wise, plus unary negation. |
 | `operator*(Vec3, float)`, `operator*(float, Vec3)`, `operator/(Vec3, float)` | Scaling. |
+| `Vec2 min(Vec2, Vec2)`, `Vec2 max(Vec2, Vec2)` | Component-wise. `Vec2` has the same arithmetic operators as `Vec3`. |
 | `float dot(Vec3, Vec3)` | |
 | `Vec3 cross(Vec3, Vec3)` | Right-handed. |
 | `float length(Vec3)` | Not `constexpr`. |
@@ -131,6 +132,21 @@ consumers the blended one reaches.
 | `float surface_area(const Aabb&)` | |
 | `Vec3 center(const Aabb&)` | |
 | `Vec3 min(Vec3, Vec3)`, `Vec3 max(Vec3, Vec3)`, `Vec3 abs(Vec3)` | Component-wise helpers. |
+
+## `Rect2`
+
+`Vec2 position, size`, an axis-aligned rectangle with its origin at the
+upper-left, used by the [user interface](../ui/ui-control.md). All members are
+`constexpr` and equality is defaulted.
+
+| Function | Notes |
+| --- | --- |
+| `float left()`, `top()`, `right()`, `bottom()` | Edge coordinates. |
+| `Vec2 end()` | `position + size`. |
+| `Vec2 center()` | |
+| `bool contains(Vec2)` | Half-open: the lower and right edges are outside. |
+| `Rect2 intersection(const Rect2&, const Rect2&)` | Empty when they do not overlap. |
+| `Rect2 grow(const Rect2&, float amount)` | Inflates every side; a negative amount shrinks. |
 
 ## `ClipRange`
 

@@ -175,10 +175,7 @@ Value SessionServer::handle(DocumentList& documents,
                 return refuse(relative + " does not exist");
             }
             try {
-                Document opened =
-                    path.extension() == ".prefab"
-                        ? Document::prefab(path, load_prefab(path))
-                        : Document::scene(path, load_scene(path));
+                Document opened = load_document(path);
                 opened.set_saved_at(
                     std::filesystem::last_write_time(path, problem));
                 index = documents.add(std::move(opened));
@@ -191,25 +188,15 @@ Value SessionServer::handle(DocumentList& documents,
         if (what == "document") {
             Value out = Value::object();
             out.set("path", relative);
-            out.set("kind", document.kind() == DocumentKind::Prefab ? "prefab"
-                                                                    : "scene");
-            out.set("text", document.kind() == DocumentKind::Prefab
-                                ? write_prefab_text(document.as_prefab())
-                                : write_scene_text(document.as_scene()));
+            out.set("kind",
+                    std::string{document_extension(document.kind())}.substr(1));
+            out.set("text", document.text());
             return accept(std::move(out));
         }
         const std::string label = text_of(request, "label");
         try {
-            DocumentState next;
-            if (document.kind() == DocumentKind::Prefab) {
-                PrefabAsset asset = read_prefab_text(text_of(request, "text"));
-                next.content = std::move(asset.content);
-                next.settings = document.settings();
-            } else {
-                SceneAsset asset = read_scene_text(text_of(request, "text"));
-                next.content = std::move(asset.content);
-                next.settings = asset.settings;
-            }
+            DocumentState next = read_document_text(
+                document.kind(), text_of(request, "text"), document.settings());
             document.apply(std::make_unique<ReplaceStateCommand>(
                 std::move(next), label.empty() ? std::string{"Edit"} : label));
         } catch (const std::exception& reason) {

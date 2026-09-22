@@ -40,7 +40,11 @@ OpResult project_init(Context& context, const Invocation& call) {
     return fields(std::move(out));
 }
 
-OpResult scene_new(Context& context, const Invocation& call) {
+namespace {
+
+[[nodiscard]] OpResult new_document(Context& context, const Invocation& call,
+                                    DocumentAssetKind kind,
+                                    const char* command) {
     const std::filesystem::path relative{call.argument(0)};
     const std::filesystem::path path = context.absolute(relative);
     std::error_code problem;
@@ -52,10 +56,9 @@ OpResult scene_new(Context& context, const Invocation& call) {
     Value out = Value::object();
     out.set("path", relative.generic_string());
     if (context.options().dry_run) {
-        return dry_run(std::move(out), "New Scene");
+        return dry_run(std::move(out), command);
     }
-    const ProjectResult made =
-        create_document_asset(path, DocumentAssetKind::Scene);
+    const ProjectResult made = create_document_asset(path, kind);
     if (!made.ok) {
         return failed(ExitCode::Operation, "create_failed", made.message,
                       relative.generic_string(), {});
@@ -63,8 +66,18 @@ OpResult scene_new(Context& context, const Invocation& call) {
     context.assets().index().scan();
     out.set("asset", to_string(context.assets().index().id_for(
                          relative.generic_string())));
-    out.set("command", "New Scene");
+    out.set("command", command);
     return fields(std::move(out));
+}
+
+} // namespace
+
+OpResult scene_new(Context& context, const Invocation& call) {
+    return new_document(context, call, DocumentAssetKind::Scene, "New Scene");
+}
+
+OpResult ui_new(Context& context, const Invocation& call) {
+    return new_document(context, call, DocumentAssetKind::Ui, "New Interface");
 }
 
 OpResult behavior_recipe_list(Context&, const Invocation&) {

@@ -9,6 +9,7 @@ namespace voxel::cli {
 [[nodiscard]] OpResult project_init(Context& context, const Invocation& call);
 
 [[nodiscard]] OpResult scene_new(Context& context, const Invocation& call);
+[[nodiscard]] OpResult ui_new(Context& context, const Invocation& call);
 [[nodiscard]] OpResult scene_tree(Context& context, const Invocation& call);
 [[nodiscard]] OpResult scene_show(Context& context, const Invocation& call);
 [[nodiscard]] OpResult scene_validate(Context& context, const Invocation& call);

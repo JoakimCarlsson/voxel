@@ -59,12 +59,15 @@ repaired explicitly, never guessed.
 ## Documents
 
 The editor's document is engine data on disk: a
-[scene or prefab asset](api/authoring/scene-asset.md) over the shared
+[scene, prefab or interface asset](api/authoring/scene-asset.md) over the
+shared
 [entity document](api/authoring/entity-document.md) record model. Entities have
 persistent identifiers, a transform and a list of component records; prefab
 instances place a reusable hierarchy with their own placement and property
 overrides. A scene document adds scene settings: the environment, the
-destruction settings and the starting camera.
+destruction settings and the starting camera. An interface document holds
+entities carrying `Interface` components and previews inside the Scene panel;
+[docs/ui.md](ui.md) describes it.
 
 The live `Scene` it displays is produced from that document by
 [`realize_document`](api/scene/scene-realization.md) - the same function the

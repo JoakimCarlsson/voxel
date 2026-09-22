@@ -33,7 +33,8 @@ namespace {
 }
 
 [[nodiscard]] bool is_document(std::string_view path) noexcept {
-    return path.ends_with(".scene") || path.ends_with(".prefab");
+    return path.ends_with(".scene") || path.ends_with(".prefab") ||
+           path.ends_with(".ui");
 }
 
 [[nodiscard]] Failure no_git() {
@@ -60,12 +61,13 @@ compare_revision(Context& context, const Comparison& what, Value& out) {
     const std::string prefix = git_prefix(context.root());
     const std::string relative_to_root =
         prefix + context.relative_of(context.absolute(what.relative));
-    const bool prefab = what.relative.ends_with(".prefab");
+    const authoring::DocumentKind kind =
+        authoring::document_kind_of(what.relative);
     SceneSettings before_settings;
     std::string error;
     const std::optional<EntityDocument> before =
         read_revision(context.root(), what.revision + ":" + relative_to_root,
-                      prefab, before_settings, error);
+                      kind, before_settings, error);
     if (!before.has_value()) {
         return Failure{ExitCode::Document,
                        "revision_unreadable",
@@ -80,7 +82,7 @@ compare_revision(Context& context, const Comparison& what, Value& out) {
     }
     append(out, document_diff(context.registry(), what.relative, *before,
                               open->document.content()));
-    if (!prefab) {
+    if (kind == authoring::DocumentKind::Scene) {
         append(out, settings_diff(what.relative, before_settings,
                                   open->document.settings()));
     }
@@ -216,14 +218,14 @@ OpResult merge_conflicts(Context& context, const Invocation&) {
         if (!is_document(path)) {
             continue;
         }
-        const bool prefab = path.ends_with(".prefab");
+        const authoring::DocumentKind kind = authoring::document_kind_of(path);
         SceneSettings base_settings;
         std::string error;
         std::string base_spec = ":1:";
         base_spec += prefix;
         base_spec += path;
         const std::optional<EntityDocument> base = read_revision(
-            context.root(), base_spec, prefab, base_settings, error);
+            context.root(), base_spec, kind, base_settings, error);
         if (!base.has_value()) {
             continue;
         }
@@ -235,7 +237,7 @@ OpResult merge_conflicts(Context& context, const Invocation&) {
             side_spec += prefix;
             side_spec += path;
             const std::optional<EntityDocument> other = read_revision(
-                context.root(), side_spec, prefab, side_settings, error);
+                context.root(), side_spec, kind, side_settings, error);
             if (!other.has_value()) {
                 continue;
             }

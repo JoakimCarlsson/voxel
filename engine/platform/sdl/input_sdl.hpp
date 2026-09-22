@@ -1,9 +1,14 @@
 #pragma once
 
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_scancode.h>
+#include <cstdint>
 #include <voxel/input.hpp>
 
 namespace voxel {
+
+[[nodiscard]] Key key_from_sdl(SDL_Scancode code);
+[[nodiscard]] MouseButton mouse_button_from_sdl(std::uint8_t button);
 
 class InputAccess {
   public:

@@ -226,9 +226,11 @@ Value settings_diff(const std::string& relative, const SceneSettings& before,
     return out;
 }
 
-std::optional<EntityDocument>
-read_revision(const std::filesystem::path& root, const std::string& spec,
-              bool prefab, SceneSettings& settings, std::string& error) {
+std::optional<EntityDocument> read_revision(const std::filesystem::path& root,
+                                            const std::string& spec,
+                                            authoring::DocumentKind kind,
+                                            SceneSettings& settings,
+                                            std::string& error) {
     const CommandOutput shown = run_git(root, {"show", spec});
     if (!shown.ok()) {
         error = shown.output.empty() ? "git show " + spec + " failed"
@@ -236,12 +238,10 @@ read_revision(const std::filesystem::path& root, const std::string& spec,
         return std::nullopt;
     }
     try {
-        if (prefab) {
-            return read_prefab_text(shown.output).content;
-        }
-        SceneAsset asset = read_scene_text(shown.output);
-        settings = asset.settings;
-        return std::move(asset.content);
+        authoring::DocumentState state =
+            authoring::read_document_text(kind, shown.output, settings);
+        settings = state.settings;
+        return std::move(state.content);
     } catch (const std::exception& reason) {
         error = reason.what();
         return std::nullopt;

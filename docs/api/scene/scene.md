@@ -254,6 +254,22 @@ restores them when the entity becomes active again. See
 `resolve_transforms`; `SceneRuntime::update` places it there. See
 [Animation](animation.md).
 
+## User interface
+
+The scene owns one [`Ui`](../ui/ui.md), reached through `ui()`, and the
+controls that authored entities carry.
+
+| Member | Meaning |
+| --- | --- |
+| `ui::Ui& ui()` | The interface the engine lays out, draws and routes input to. |
+| `void attach_ui_control(EntityHandle, std::unique_ptr<ui::Control>)` | Gives the entity a control, parked under the interface root. Throws when it already has one. |
+| `ui::Control* find_ui_control(EntityHandle) const` | Null when the entity has none. |
+| `void detach_ui_control(EntityHandle)` | Removes and destroys it. Entity destruction does this for you. |
+| `void resolve_ui_hierarchy()` | Re-parents every attached control under its nearest ancestor entity that has one, or the interface root. |
+
+`resolve_ui_hierarchy` runs once per frame, after `App::update` and before the
+interface is laid out, so a reparent or a spawn lands in the same frame.
+
 ## Environment
 
 | Method | Notes |

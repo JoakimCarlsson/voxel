@@ -22,6 +22,8 @@ namespace {
         return "scene";
     case EntryKind::Prefab:
         return "prefab";
+    case EntryKind::Ui:
+        return "ui";
     case EntryKind::Audio:
         return "audio";
     case EntryKind::AudioResource:

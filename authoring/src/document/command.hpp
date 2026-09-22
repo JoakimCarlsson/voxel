@@ -16,7 +16,7 @@ struct ComponentTarget {
     Guid component{};
 };
 
-enum class DocumentKind : std::uint8_t { Scene, Prefab };
+enum class DocumentKind : std::uint8_t { Scene, Prefab, Ui };
 enum class DocumentChange : std::uint8_t { None, Node, Structure };
 
 struct DocumentState {

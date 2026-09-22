@@ -41,6 +41,7 @@ enum class Modal : std::uint8_t {
     NewFolder,
     NewScene,
     NewPrefab,
+    NewUi,
     NewAudioResource,
     NewAnimation,
     NewBehavior,
@@ -124,6 +125,8 @@ void begin_modal(Modal modal, const ModalRequest& request) {
         return VOXEL_ICON_SCENE;
     case EntryKind::Prefab:
         return VOXEL_ICON_PREFAB;
+    case EntryKind::Ui:
+        return VOXEL_ICON_TEXT;
     case EntryKind::Audio:
         return VOXEL_ICON_AUDIO;
     case EntryKind::AudioResource:
@@ -144,6 +147,7 @@ void begin_modal(Modal modal, const ModalRequest& request) {
     switch (kind) {
     case EntryKind::Scene:
     case EntryKind::Prefab:
+    case EntryKind::Ui:
         return palette().accent;
     case EntryKind::Source:
         return palette().warning;
@@ -278,6 +282,8 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     std::string extension = ".prefab";
     if (kind == DocumentAssetKind::Scene) {
         extension = ".scene";
+    } else if (kind == DocumentAssetKind::Ui) {
+        extension = ".ui";
     } else if (kind == DocumentAssetKind::AudioResource) {
         extension = std::string{audio_resource_extension};
     } else if (kind == DocumentAssetKind::Animation) {
@@ -378,6 +384,9 @@ void draw_create_menu(EditorContext& context) {
     }
     if (ImGui::MenuItem("Prefab")) {
         begin_modal(Modal::NewPrefab, ModalRequest{{}, "New Prefab"});
+    }
+    if (ImGui::MenuItem("Interface")) {
+        begin_modal(Modal::NewUi, ModalRequest{{}, "New Interface"});
     }
     if (ImGui::MenuItem("Animation")) {
         begin_modal(Modal::NewAnimation, ModalRequest{{}, "New Animation"});
@@ -569,6 +578,8 @@ void draw_contents(EditorContext& context, std::string_view query) {
         return "New Scene";
     case Modal::NewPrefab:
         return "New Prefab";
+    case Modal::NewUi:
+        return "New Interface";
     case Modal::NewAudioResource:
         return "New Audio Resource";
     case Modal::NewAnimation:
@@ -596,6 +607,8 @@ void draw_contents(EditorContext& context, std::string_view query) {
     case Modal::NewPrefab:
         return commit_create_document(context, wanted,
                                       DocumentAssetKind::Prefab);
+    case Modal::NewUi:
+        return commit_create_document(context, wanted, DocumentAssetKind::Ui);
     case Modal::NewAudioResource:
         return commit_create_document(context, wanted,
                                       DocumentAssetKind::AudioResource);

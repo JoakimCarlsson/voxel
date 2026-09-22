@@ -41,7 +41,8 @@ std::filesystem::path asset_meta_path(const std::filesystem::path& asset) {
 bool is_asset_path(const std::filesystem::path& asset) {
     const std::string extension = lowered(asset.extension().string());
     return extension == ".vox" || extension == ".scene" ||
-           extension == ".prefab" || extension == audio_resource_extension ||
+           extension == ".prefab" || extension == ".ui" ||
+           extension == audio_resource_extension ||
            extension == animation_clip_extension || is_audio_extension(asset);
 }
 

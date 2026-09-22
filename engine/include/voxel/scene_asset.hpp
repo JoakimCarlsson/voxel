@@ -64,6 +64,13 @@ struct PrefabAsset {
     [[nodiscard]] bool operator==(const PrefabAsset&) const noexcept = default;
 };
 
+struct UiAsset {
+    Guid id{};
+    EntityDocument content;
+
+    [[nodiscard]] bool operator==(const UiAsset&) const noexcept = default;
+};
+
 void apply_environment(const EnvironmentSettings& settings,
                        Environment& environment);
 [[nodiscard]] EnvironmentSettings

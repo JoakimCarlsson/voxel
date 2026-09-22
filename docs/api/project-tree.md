@@ -22,13 +22,14 @@ calling `rescan()` itself.
 
 | Type | Notes |
 | --- | --- |
-| `EntryKind` | `Folder`, `Vox`, `Scene`, `Prefab`, `Audio`, `AudioResource`, `Animation`, `Source`, `Text`, `Other`. Decided by extension. |
+| `EntryKind` | `Folder`, `Vox`, `Scene`, `Prefab`, `Ui`, `Audio`, `AudioResource`, `Animation`, `Source`, `Text`, `Other`. Decided by extension. |
+| `DocumentAssetKind` | `Scene`, `Prefab`, `Ui`, `AudioResource`, `Animation`. What `create_document_asset` writes. |
 | `ProjectEntry` | `relative` (generic, `/`-separated, from the root), `absolute`, `kind`. |
 
 | Function | Notes |
 | --- | --- |
 | `EntryKind entry_kind_of(const std::filesystem::path& path)` | Case-insensitive on the extension. |
-| `bool is_document_entry(EntryKind) noexcept` | A `.scene` or `.prefab`: something the editor can open as a document. |
+| `bool is_document_entry(EntryKind) noexcept` | A `.scene`, `.prefab` or `.ui`: something the editor can open as a document. |
 | `bool is_placeable_entry(EntryKind) noexcept` | A `.vox` or `.prefab`: something that can be added to a document. |
 | `bool is_editable_entry(EntryKind) noexcept` | Source or text: something an external editor opens. |
 | `bool is_ignored_directory(std::string_view name) noexcept` | `build`, `out` and any name beginning with `.`, which is what keeps `.git` and `.voxel-editor` out. |
@@ -75,7 +76,7 @@ had no home.
 | Function | Notes |
 | --- | --- |
 | `ProjectResult create_project_folder(const std::filesystem::path& folder)` | Refuses an existing path rather than merging into it. |
-| `ProjectResult create_document_asset(const std::filesystem::path& path, DocumentAssetKind kind)` | An empty `.scene`, `.prefab`, `.audio` or `.anim` with its identity, the same call `create_project` uses. A new `.anim` is named after the file. |
+| `ProjectResult create_document_asset(const std::filesystem::path& path, DocumentAssetKind kind)` | An empty `.scene`, `.prefab`, `.ui`, `.audio` or `.anim` with its identity, the same call `create_project` uses. A new `.anim` is named after the file. |
 | `ProjectResult remove_project_entry(const std::filesystem::path& path)` | Removes a file and its sidecar, or a folder and its contents. Permanent; there is no trash. |
 
 ## Example

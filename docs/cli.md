@@ -50,6 +50,7 @@ carries both:
 
 ```text
 Levels/arena.scene#3f2a1c...          entity 3f2a1c in that scene
+Ui/hud.ui#3f2a1c...                   entity 3f2a1c in that interface
 8d41...#3f2a1c...                     the same, by the document's asset Guid
 Levels/arena.scene#3f2a1c...@9b02...  entity 9b02 inside prefab instance 3f2a1c
 ```
@@ -67,6 +68,7 @@ Every mutating command prints the address of what it created or changed.
 | `voxel scene new\|tree\|show\|validate` | Create a scene, print its hierarchy, print one node, or report diagnostics. |
 | `voxel scene settings` | Read and write environment, acoustics, destruction and starting camera. |
 | `voxel prefab new\|apply\|unpack` | Prefab authoring and instance reconciliation. |
+| `voxel ui new` | Create an interface document; the `entity` and `component` verbs edit it like any other. |
 | `voxel entity create\|delete\|rename\|reparent\|reorder\|show` | Entity structure, one undo entry each. |
 | `voxel entity transform` | Read and write local transforms. |
 | `voxel component add\|remove\|set\|reset\|list\|types` | Component edits and registry introspection. |

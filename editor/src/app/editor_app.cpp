@@ -250,11 +250,8 @@ void EditorApp::open_document(const std::filesystem::path& path) {
         documents_.set_current(existing);
         return;
     }
-    const std::string extension = lowered(path.extension().string());
     try {
-        Document document = extension == prefab_extension
-                                ? Document::prefab(path, load_prefab(path))
-                                : Document::scene(path, load_scene(path));
+        Document document = load_document(path);
         document.set_saved_at(std::filesystem::last_write_time(path, failure));
         static_cast<void>(documents_.add(std::move(document)));
         console_.info("Opened " + path.filename().string());
@@ -275,10 +272,7 @@ bool EditorApp::save_document(Document& document,
         return false;
     }
     try {
-        const Guid id =
-            document.kind() == DocumentKind::Prefab
-                ? save_prefab(document.as_prefab(), path, backup_directory())
-                : save_scene(document.as_scene(), path, backup_directory());
+        const Guid id = save_document_file(document, path, backup_directory());
         document.set_asset(id);
         document.set_path(path);
         document.mark_saved();
@@ -520,7 +514,7 @@ bool EditorApp::save_for_play() {
     for (std::size_t index = 0; index < documents_.size(); ++index) {
         Document& other = documents_.at(index);
         if (index == documents_.current_index() ||
-            other.kind() != DocumentKind::Prefab || !other.modified()) {
+            other.kind() == DocumentKind::Scene || !other.modified()) {
             continue;
         }
         if (other.path().empty()) {
@@ -584,12 +578,15 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
     case EditorAction::NewPrefab:
         static_cast<void>(documents_.create(DocumentKind::Prefab));
         break;
+    case EditorAction::NewUi:
+        static_cast<void>(documents_.create(DocumentKind::Ui));
+        break;
     case EditorAction::OpenDocument:
         if (!request.payload.empty()) {
             open_document(assets_->root() / request.payload);
         } else {
             FileDialog dialog;
-            dialog.title = "Open Scene or Prefab";
+            dialog.title = "Open Document";
             dialog.directory = assets_->root();
             dialog.filters.push_back(FileFilter{"Scene", "scene"});
             dialog.filters.push_back(FileFilter{"Prefab", "prefab"});
@@ -613,23 +610,23 @@ void EditorApp::perform(EditorContext& context, const ActionRequest& request) {
         break;
     case EditorAction::SaveDocumentAs:
         if (document != nullptr) {
-            const bool prefab = document->kind() == DocumentKind::Prefab;
+            const DocumentKind kind = document->kind();
+            const std::string label{document_label(kind)};
+            const std::string extension{document_extension(kind).substr(1)};
             FileDialog dialog;
-            dialog.title = prefab ? "Save Prefab As" : "Save Scene As";
+            dialog.title = "Save " + label + " As";
             dialog.directory = assets_->root();
-            dialog.filters.push_back(prefab ? FileFilter{"Prefab", "prefab"}
-                                            : FileFilter{"Scene", "scene"});
+            dialog.filters.push_back(FileFilter{label, extension});
             show_save_file_dialog(
                 dialog,
-                [this, prefab](std::span<const std::filesystem::path> paths) {
+                [this, kind](std::span<const std::filesystem::path> paths) {
                     Document* target = documents_.current();
                     if (target == nullptr || paths.empty()) {
                         return;
                     }
                     std::filesystem::path path = paths.front();
                     if (path.extension().empty()) {
-                        path.replace_extension(prefab ? prefab_extension
-                                                      : scene_extension);
+                        path.replace_extension(document_extension(kind));
                     }
                     target->set_asset(Guid{});
                     static_cast<void>(save_document(*target, path));
@@ -914,6 +911,7 @@ void EditorApp::draw_menu_bar(EditorContext& context) {
     if (ImGui::BeginMenu("File")) {
         item(EditorAction::NewScene);
         item(EditorAction::NewPrefab);
+        item(EditorAction::NewUi);
         item(EditorAction::OpenDocument);
         ImGui::Separator();
         item(EditorAction::SaveDocument, document != nullptr);

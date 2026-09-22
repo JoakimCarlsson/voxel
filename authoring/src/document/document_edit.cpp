@@ -308,9 +308,7 @@ ReloadOutcome reload_document(Document& document, std::string& message) {
         return ReloadOutcome::Conflict;
     }
     try {
-        Document fresh = document.kind() == DocumentKind::Prefab
-                             ? Document::prefab(path, load_prefab(path))
-                             : Document::scene(path, load_scene(path));
+        Document fresh = load_document(path);
         fresh.set_saved_at(std::filesystem::last_write_time(path, failure));
         const std::vector<Guid> selected{document.selection().nodes().begin(),
                                          document.selection().nodes().end()};

@@ -21,6 +21,7 @@ class WindowSdl final {
     [[nodiscard]] bool wait_event(SDL_Event& event,
                                   int timeout_ms) const noexcept;
     bool set_mouse_mode(MouseMode mode) const noexcept;
+    void set_text_input(bool enabled) const noexcept;
     [[nodiscard]] bool size(int& width, int& height) const noexcept;
     [[nodiscard]] bool drawable_size(int& width, int& height) const noexcept;
 

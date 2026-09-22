@@ -16,15 +16,17 @@ rules it sits inside are in [architecture.md](architecture.md).
 | `project.voxel` | Project name, asset root, game executable and arguments, startup scene | Editor and game |
 | `<name>.scene` | One level: entity records, prefab instance records, scene settings | Editor document, game |
 | `<name>.prefab` | One reusable hierarchy: entity records and prefab instance records | Instantiated into scenes and prefabs |
+| `<name>.ui` | One interface: entity records carrying `Interface` components | Realized into a scene's [`Ui`](ui.md) |
 | `<name>.vox` | Voxel cells, palette and named models | Referenced by a `voxel.model` component |
 | `<name>.anim` | One animation clip: duration, loop mode, tracks and their keys | Referenced by a `voxel.animation_player` component |
 | `<name>.audio` | One selection resource: weighted clip entries, selection mode, repeat avoidance, gain and pitch ranges | Referenced by a `voxel.audio_source` component |
 | `<name>.wav`, `.flac`, `.mp3` | Audio samples | Referenced directly, or through a `.audio` resource |
 | `<asset>.meta` | The asset's identity | Everything that resolves a reference |
 
-`.scene`, `.prefab` and `.audio` are UTF-8 JSON with stable field ordering and
-deterministic formatting, written by `engine/assets/json.cpp`. The first two
-share one record model, `EntityDocument`; a scene adds `SceneSettings`. Voxel
+`.scene`, `.prefab`, `.ui` and `.audio` are UTF-8 JSON with stable field
+ordering and deterministic formatting, written by `engine/assets/json.cpp`. The
+first three share one record model, `EntityDocument`; a scene adds
+`SceneSettings`. Voxel
 payloads stay in `.vox` and audio samples stay in their own files. This is the
 repository's own format, not Unity's.
 

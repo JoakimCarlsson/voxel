@@ -3,9 +3,11 @@
 #include "drivers/vulkan/renderer_vulkan.hpp"
 #include "platform/sdl/desktop_sdl.hpp"
 #include "platform/sdl/input_sdl.hpp"
+#include "platform/sdl/ui_events_sdl.hpp"
 #include "platform/sdl/window_sdl.hpp"
 #include "renderer/voxel_renderer_vulkan.hpp"
 #include "scene/render_frame.hpp"
+#include "ui/imgui/ui_canvas_imgui.hpp"
 #include "ui/imgui/ui_imgui.hpp"
 
 #include <SDL3/SDL.h>
@@ -162,6 +164,7 @@ int run(App& app, const RunOptions& options) {
         std::optional<WindowSdl> window;
         std::optional<RendererVulkan> renderer;
         std::optional<UiImgui> ui;
+        std::optional<UiCanvasImgui> ui_canvas;
         if (headless) {
             renderer.emplace(static_cast<std::uint32_t>(window_config.width),
                              static_cast<std::uint32_t>(window_config.height));
@@ -172,6 +175,7 @@ int run(App& app, const RunOptions& options) {
         VoxelRendererVulkan voxel_renderer{renderer->interop()};
         if (!headless) {
             ui.emplace(window->native_handle(), renderer->interop());
+            ui_canvas.emplace(renderer->interop());
             bind_desktop_window(window->native_handle());
             app.configure_ui();
         }
@@ -180,6 +184,10 @@ int run(App& app, const RunOptions& options) {
         app.configure_input(input_map);
         Input input{input_map};
         Scene scene;
+        ui::Ui& ui_system = scene.ui();
+        if (ui_canvas.has_value()) {
+            ui_system.set_canvas(&*ui_canvas);
+        }
         AssetLibrary assets{options.project_root.empty()
                                 ? std::filesystem::current_path()
                                 : options.project_root};
@@ -198,7 +206,7 @@ int run(App& app, const RunOptions& options) {
         }
         SceneRuntime runtime{scene, assets, component_registry()};
         runtime.set_animating(app.plays_animation());
-        const AppContext context{scene, runtime, assets};
+        const AppContext context{scene, runtime, assets, ui_system};
         if (!options.startup_scene.empty()) {
             runtime.load(load_scene(assets.root() / options.startup_scene));
             if (!runtime.error().empty()) {
@@ -216,12 +224,23 @@ int run(App& app, const RunOptions& options) {
         FrameStats stats;
         float physics_accumulator = 0.0F;
         MouseMode applied_mouse_mode = MouseMode::Visible;
+        bool text_input_enabled = false;
         auto handle_event = [&](const SDL_Event& event) {
             ui->process_event(event);
+            const bool debug_ui_owns_mouse = ui->wants_mouse();
+            const bool debug_ui_owns_keyboard = ui->wants_keyboard();
+            if (!debug_ui_owns_mouse && !debug_ui_owns_keyboard) {
+                if (ui::Event translated;
+                    translate_ui_event(event, translated)) {
+                    ui_system.push_event(std::move(translated));
+                }
+            }
             const bool ui_owns_mouse =
-                ui->wants_mouse() && input.mouse_mode() == MouseMode::Visible;
+                (debug_ui_owns_mouse || ui_system.wants_mouse()) &&
+                input.mouse_mode() == MouseMode::Visible;
             InputAccess::process_event(input, event, ui_owns_mouse,
-                                       ui->wants_keyboard());
+                                       debug_ui_owns_keyboard ||
+                                           ui_system.wants_keyboard());
             if (is_close_event(event)) {
                 running = false;
             } else if (is_resize_event(event)) {
@@ -283,6 +302,9 @@ int run(App& app, const RunOptions& options) {
                 InputAccess::set_viewport_size(
                     input, Vec2{static_cast<float>(window_width),
                                 static_cast<float>(window_height)});
+                ui_system.set_viewport_size(
+                    Vec2{static_cast<float>(window_width),
+                         static_cast<float>(window_height)});
 
                 if (input.mouse_mode() != applied_mouse_mode) {
                     applied_mouse_mode = input.mouse_mode();
@@ -293,6 +315,14 @@ int run(App& app, const RunOptions& options) {
                 InputAccess::set_viewport_size(
                     input, Vec2{static_cast<float>(pixel_width),
                                 static_cast<float>(pixel_height)});
+                ui_system.set_viewport_size(
+                    Vec2{static_cast<float>(pixel_width),
+                         static_cast<float>(pixel_height)});
+            }
+            ui_system.process_events();
+            if (!headless && ui_system.wants_keyboard() != text_input_enabled) {
+                text_input_enabled = ui_system.wants_keyboard();
+                window->set_text_input(text_input_enabled);
             }
 
             const Clock::time_point now = Clock::now();
@@ -368,6 +398,8 @@ int run(App& app, const RunOptions& options) {
                 VOXEL_PROFILE_ZONE("update");
                 app.update(context, info);
                 runtime.update(info);
+                scene.resolve_ui_hierarchy();
+                ui_system.update();
             }
             const Clock::time_point update_end = Clock::now();
 
@@ -379,6 +411,7 @@ int run(App& app, const RunOptions& options) {
                 if (app.has_engine_debug_panel()) {
                     ui->draw_debug(stats, scene, app);
                 }
+                ui_system.draw();
                 ui->end_frame();
             }
             const Clock::time_point ui_end = Clock::now();

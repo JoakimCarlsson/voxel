@@ -14,6 +14,7 @@ namespace {
 
 constexpr const char* scene_format = "voxel.scene";
 constexpr const char* prefab_format = "voxel.prefab";
+constexpr const char* ui_format = "voxel.ui";
 
 [[nodiscard]] json::Value write_component(const ComponentRecord& component) {
     json::Value properties = json::Value::array();
@@ -400,6 +401,24 @@ PrefabAsset read_prefab_text(std::string_view source) {
     return asset;
 }
 
+std::string write_ui_text(const UiAsset& asset) {
+    json::Value document = json::Value::object();
+    document.set("format", json::Value::text(ui_format));
+    document.set("format_version", json::Value::number(ui_format_version));
+    const json::Value content = write_document(asset.content);
+    document.set("entities", *content.find("entities"));
+    document.set("instances", *content.find("instances"));
+    return json::write(document);
+}
+
+UiAsset read_ui_text(std::string_view source) {
+    const json::Value document = json::parse(source);
+    expect_format(document, ui_format, ui_format_version);
+    UiAsset asset;
+    asset.content = read_document(document);
+    return asset;
+}
+
 SceneAsset load_scene(const std::filesystem::path& path) {
     SceneAsset asset = read_scene_text(read_text_file(path));
     asset.id = identity_of(path);
@@ -412,6 +431,12 @@ PrefabAsset load_prefab(const std::filesystem::path& path) {
     return asset;
 }
 
+UiAsset load_ui(const std::filesystem::path& path) {
+    UiAsset asset = read_ui_text(read_text_file(path));
+    asset.id = identity_of(path);
+    return asset;
+}
+
 Guid save_scene(const SceneAsset& asset, const std::filesystem::path& path,
                 const std::filesystem::path& backup_directory) {
     return persist(path, write_scene_text(asset), asset.id, backup_directory);
@@ -420,6 +445,11 @@ Guid save_scene(const SceneAsset& asset, const std::filesystem::path& path,
 Guid save_prefab(const PrefabAsset& asset, const std::filesystem::path& path,
                  const std::filesystem::path& backup_directory) {
     return persist(path, write_prefab_text(asset), asset.id, backup_directory);
+}
+
+Guid save_ui(const UiAsset& asset, const std::filesystem::path& path,
+             const std::filesystem::path& backup_directory) {
+    return persist(path, write_ui_text(asset), asset.id, backup_directory);
 }
 
 } // namespace voxel

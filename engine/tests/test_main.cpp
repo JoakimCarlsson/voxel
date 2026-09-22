@@ -4,6 +4,10 @@
 
 namespace voxel::test {
 void test_input();
+void test_ui_layout();
+void test_ui_theme();
+void test_ui_input();
+void test_ui_document();
 void test_math();
 void test_projection();
 void test_ray_cast();
@@ -103,6 +107,10 @@ int main() {
     voxel::test::test_scene_debug();
     voxel::test::test_box_collision();
     voxel::test::test_physics_world();
+    voxel::test::test_ui_layout();
+    voxel::test::test_ui_theme();
+    voxel::test::test_ui_input();
+    voxel::test::test_ui_document();
     const int failed = voxel::test::failures();
     if (failed == 0) {
         std::puts("All engine tests passed");

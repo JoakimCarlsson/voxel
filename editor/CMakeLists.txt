@@ -48,6 +48,7 @@ add_library(voxel_editor_lib STATIC
     src/subsystems/audio/audio_resource_editor.cpp
     src/subsystems/camera/camera_inspector.cpp
     src/subsystems/light/light_inspector.cpp
+    src/subsystems/ui/ui_preview.cpp
     src/subsystems/voxel/voxel_inspector.cpp
     src/viewport/game_view.cpp
     src/viewport/gizmo_draw.cpp

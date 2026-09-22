@@ -100,10 +100,13 @@ std::optional<Located> resolve_document(Context& context,
         located.kind = authoring::DocumentKind::Scene;
     } else if (extension == ".prefab") {
         located.kind = authoring::DocumentKind::Prefab;
+    } else if (extension == ".ui") {
+        located.kind = authoring::DocumentKind::Ui;
     } else {
         failure = Failure{ExitCode::Usage,
                           "not_a_document",
-                          relative + " is not a scene or a prefab",
+                          relative + " is not a scene, a prefab or an "
+                                     "interface",
                           relative,
                           {}};
         return std::nullopt;

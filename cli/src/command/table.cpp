@@ -108,13 +108,22 @@ namespace {
                     .run = scene_new});
 
     table.push_back(
-        CommandSpec{.noun = "scene",
-                    .verb = "tree",
-                    .summary = "Print a document's hierarchy",
-                    .arguments = {required(
-                        "document", ArgumentType::Address,
-                        "A scene or prefab, optionally with a root entity")},
-                    .run = scene_tree});
+        CommandSpec{.noun = "ui",
+                    .verb = "new",
+                    .summary = "Create an empty interface document",
+                    .mutating = true,
+                    .arguments = {required("path", ArgumentType::Path,
+                                           "Where to create it")},
+                    .run = ui_new});
+
+    table.push_back(CommandSpec{
+        .noun = "scene",
+        .verb = "tree",
+        .summary = "Print a document's hierarchy",
+        .arguments = {required(
+            "document", ArgumentType::Address,
+            "A scene, prefab or interface, optionally with a root entity")},
+        .run = scene_tree});
 
     table.push_back(CommandSpec{
         .noun = "scene",

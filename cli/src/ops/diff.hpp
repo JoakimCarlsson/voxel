@@ -1,6 +1,7 @@
 #pragma once
 
 #include "command/context.hpp"
+#include "document/document.hpp"
 #include "output/value.hpp"
 
 #include <filesystem>
@@ -22,6 +23,7 @@ namespace voxel::cli {
 
 [[nodiscard]] std::optional<EntityDocument>
 read_revision(const std::filesystem::path& root, const std::string& spec,
-              bool prefab, SceneSettings& settings, std::string& error);
+              authoring::DocumentKind kind, SceneSettings& settings,
+              std::string& error);
 
 } // namespace voxel::cli

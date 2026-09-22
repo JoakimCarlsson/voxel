@@ -23,11 +23,7 @@ load_document(Context& context, std::string_view spec, Failure& failure) {
     try {
         auto open = std::make_unique<OpenDocument>();
         open->located = *located;
-        open->document = located->kind == authoring::DocumentKind::Scene
-                             ? authoring::Document::scene(
-                                   located->path, load_scene(located->path))
-                             : authoring::Document::prefab(
-                                   located->path, load_prefab(located->path));
+        open->document = authoring::load_document(located->path);
         open->opened_at = stamp;
         open->document.set_saved_at(stamp);
         return open;
@@ -67,12 +63,10 @@ fetch_document(Context& context, const Located& located, Failure& failure) {
     try {
         auto open = std::make_unique<OpenDocument>();
         open->located = located;
-        open->document =
-            located.kind == authoring::DocumentKind::Scene
-                ? authoring::Document::scene(located.path,
-                                             read_scene_text(text->as_text()))
-                : authoring::Document::prefab(
-                      located.path, read_prefab_text(text->as_text()));
+        authoring::DocumentState state = authoring::read_document_text(
+            located.kind, text->as_text(), SceneSettings{});
+        open->document = authoring::Document{located.kind, located.path,
+                                             std::move(state), Guid{}};
         return open;
     } catch (const std::exception& reason) {
         failure = Failure{ExitCode::Document,
@@ -90,9 +84,7 @@ fetch_document(Context& context, const Located& located, Failure& failure) {
     request.set("request", "apply");
     request.set("path", open.located.relative);
     request.set("label", open.label.empty() ? std::string{"Edit"} : open.label);
-    request.set("text", open.document.kind() == authoring::DocumentKind::Scene
-                            ? write_scene_text(open.document.as_scene())
-                            : write_prefab_text(open.document.as_prefab()));
+    request.set("text", open.document.text());
     const Reply reply = ask_session(*context.session(), request);
     if (!reply.ok) {
         return Failure{ExitCode::NoSession,
@@ -120,12 +112,8 @@ std::optional<Failure> write_document(Context& context, OpenDocument& open) {
     ensure_project_state_directory(context.root());
     try {
         const std::filesystem::path backup = context.state_directory();
-        const Guid identity =
-            open.document.kind() == authoring::DocumentKind::Scene
-                ? save_scene(open.document.as_scene(), open.located.path,
-                             backup)
-                : save_prefab(open.document.as_prefab(), open.located.path,
-                              backup);
+        const Guid identity = authoring::save_document_file(
+            open.document, open.located.path, backup);
         open.document.set_asset(identity);
         open.document.mark_saved();
     } catch (const std::exception& reason) {

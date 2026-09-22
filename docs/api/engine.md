@@ -93,6 +93,7 @@ started from anywhere by hand.
 | `Scene& scene` | |
 | `SceneRuntime& runtime` | Spawning, scene transitions and behaviour lookup. |
 | `AssetLibrary& assets` | Rooted at `RunOptions::project_root`. |
+| `ui::Ui& ui` | The engine-owned control tree the game builds its interface in. See [Ui](ui/ui.md). |
 
 ## `App`
 
