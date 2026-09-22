@@ -5,9 +5,9 @@
 #include "platform/sdl/input_sdl.hpp"
 #include "platform/sdl/ui_events_sdl.hpp"
 #include "platform/sdl/window_sdl.hpp"
+#include "renderer/ui_renderer_vulkan.hpp"
 #include "renderer/voxel_renderer_vulkan.hpp"
 #include "scene/render_frame.hpp"
-#include "ui/imgui/ui_canvas_imgui.hpp"
 #include "ui/imgui/ui_imgui.hpp"
 
 #include <SDL3/SDL.h>
@@ -164,7 +164,13 @@ int run(App& app, const RunOptions& options) {
         std::optional<WindowSdl> window;
         std::optional<RendererVulkan> renderer;
         std::optional<UiImgui> ui;
-        std::optional<UiCanvasImgui> ui_canvas;
+        ui::FontAtlas ui_font;
+        if (const std::filesystem::path face = ui::find_system_font();
+            !face.empty()) {
+            static_cast<void>(ui_font.load(face));
+        }
+        std::optional<UiRendererVulkan> ui_renderer;
+        std::optional<UiCanvasVulkan> ui_canvas;
         if (headless) {
             renderer.emplace(static_cast<std::uint32_t>(window_config.width),
                              static_cast<std::uint32_t>(window_config.height));
@@ -175,7 +181,8 @@ int run(App& app, const RunOptions& options) {
         VoxelRendererVulkan voxel_renderer{renderer->interop()};
         if (!headless) {
             ui.emplace(window->native_handle(), renderer->interop());
-            ui_canvas.emplace(renderer->interop());
+            ui_renderer.emplace(renderer->interop());
+            ui_canvas.emplace(ui_font, *ui_renderer);
             bind_desktop_window(window->native_handle());
             app.configure_ui();
         }
@@ -405,13 +412,14 @@ int run(App& app, const RunOptions& options) {
 
             if (!headless) {
                 VOXEL_PROFILE_ZONE("ui");
+                ui_canvas->begin(ui_system.viewport_rect());
+                ui_system.draw();
                 if (app.has_engine_hud()) {
                     ui->draw_hud(stats);
                 }
                 if (app.has_engine_debug_panel()) {
                     ui->draw_debug(stats, scene, app);
                 }
-                ui_system.draw();
                 ui->end_frame();
             }
             const Clock::time_point ui_end = Clock::now();
@@ -466,8 +474,14 @@ int run(App& app, const RunOptions& options) {
                     voxel_renderer.record_composite(context);
                 };
             if (!headless) {
+                const vk::Extent2D overlay_extent{
+                    static_cast<std::uint32_t>(pixel_width),
+                    static_cast<std::uint32_t>(pixel_height)};
                 passes.record_overlay =
-                    [&ui](vk::CommandBuffer command_buffer) {
+                    [&ui, &ui_renderer, &ui_canvas, &ui_font,
+                     overlay_extent](vk::CommandBuffer command_buffer) {
+                        ui_renderer->record(command_buffer, overlay_extent,
+                                            ui_canvas->data(), ui_font);
                         ui->record(command_buffer);
                     };
             }

@@ -68,11 +68,25 @@ pushes each control's position onto the canvas offset stack as it descends.
 Nothing is retained between frames — the tree is the retained state, and the
 draw calls are rebuilt from it.
 
-The shipping backend emits into Dear ImGui's background draw list, which puts
-the interface above the scene and below the engine's own debug panels, and
-reuses the font atlas and the Vulkan recording the engine already has. The
-`Canvas` interface is what keeps that a detail: a native 2D pass can replace it
-without touching a widget.
+The shipping backend is the engine's own 2D pass. `DrawCanvas` turns those
+calls into one vertex and index buffer plus a list of draw commands, each with
+a clip rectangle and a texture, and `UiRendererVulkan` replays it through
+`ui.vert.hlsl` and `ui.frag.hlsl` in the overlay pass: one pipeline, alpha
+blended, scissor per command. No Dear ImGui is involved — that stays the
+editor's and the debug panel's surface, drawn after the interface so its panels
+sit on top.
+
+Rounded rectangles and their borders are not tessellated. The vertex carries
+the rectangle's centre, half extents, corner radius and stroke width, and the
+fragment shader evaluates a rounded-box signed distance field and antialiases
+it with `fwidth`. That is why corners stay clean at any size and why a border
+costs the same four vertices as a fill.
+
+Text is TrueType. `FontAtlas` rasterises glyphs with stb_truetype on demand,
+packs them into a growing RGBA atlas keyed by codepoint and size, and hands
+back UVs and metrics; `measure_text` and `metrics` read from the same cache, so
+layout and drawing never disagree. The engine loads a system font at startup
+and falls back to fixed metrics when it finds none.
 
 `NullCanvas` answers measurement with fixed metrics and discards draw calls, so
 a `Ui` works with no window and no device. That is what makes layout, theming

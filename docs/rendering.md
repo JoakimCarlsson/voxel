@@ -11,7 +11,8 @@ Everything here is internal. Games see only the
 ## Frame structure
 
 `VoxelRendererVulkan::record_offscreen` runs before the swapchain pass;
-`record_composite` runs inside it, ahead of Dear ImGui.
+`record_composite` runs inside it, ahead of the user interface and Dear
+ImGui.
 
 `build_render_frame` only collects grids, lights and a current camera whose
 owning entity is active in the hierarchy, so an inactive branch of the scene
@@ -29,6 +30,7 @@ reactivating the branch puts it back in the next frame unchanged. See
 | 5 | À-trous, three times | Compute | History, then filter images | Filtered irradiance and specular |
 | 6 | Composite | Fragment, swapchain pass | Filtered irradiance and specular, G-buffer, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
+| 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
 The à-trous iterations use step sizes 1, 2 and 4 and ping-pong
 `history -> filter A -> filter B -> filter A`. The diffuse and specular
@@ -49,6 +51,33 @@ of its own, which is why the frame set layout includes the vertex stage. The
 pipeline tests depth with `Greater`, matching the reversed-Z convention, and
 does not write it, so lines are occluded by voxels but never occlude each
 other. Line width is 1.0, which needs no device feature.
+
+## User interface pass
+
+`UiRendererVulkan` draws the [control tree](ui.md) after the composite, inside
+the swapchain pass and before Dear ImGui, so a game's interface sits over the
+scene and the editor's panels sit over both.
+
+`DrawCanvas` produces one vertex buffer, one 32-bit index buffer and a list of
+draw commands, each carrying a clip rectangle and a texture. The pass uploads
+both buffers into host-visible memory, grows them when a frame needs more, and
+issues one `drawIndexed` per command with the clip applied as a scissor. There
+is one pipeline: alpha blended with premultiplied output, no depth test or
+write, the screen transform in a push constant and a single combined image
+sampler in set 0.
+
+`ui.frag.hlsl` branches on a per-vertex mode. A textured quad samples the bound
+image; a glyph samples the atlas's alpha channel and tints it; a rounded fill or
+stroke ignores the texture and evaluates a rounded-box signed distance field
+from the rectangle's centre, half extents and radius, antialiased with
+`fwidth`. Rounded corners are therefore resolution-independent and cost no
+extra geometry, which is why the quad is grown by a pixel and a half before it
+is emitted.
+
+Glyphs are rasterised by `FontAtlas` with stb_truetype, cached per codepoint
+and size, and packed into an RGBA atlas that doubles when it fills; a white
+block in its corner is what untextured geometry samples. The atlas is
+re-uploaded only on the frames that baked something new.
 
 ## Render targets
 

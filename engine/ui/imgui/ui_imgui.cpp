@@ -640,7 +640,6 @@ void UiImgui::draw_debug(const FrameStats& stats, Scene& scene,
 namespace voxel {
 
 UiImgui::UiImgui(SDL_Window*, const RendererVulkanInterop&) {}
-UiImgui::~UiImgui() = default;
 void UiImgui::process_event(const SDL_Event&) const noexcept {}
 bool UiImgui::wants_mouse() const noexcept {
     return false;

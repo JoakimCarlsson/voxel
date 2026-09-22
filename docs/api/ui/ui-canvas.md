@@ -6,7 +6,7 @@
 
 `Canvas` is the drawing surface the interface renders through. It is an
 abstract interface so the control tree never names a graphics backend: the
-engine supplies a Dear ImGui implementation when a window exists, and
+engine supplies its own Vulkan implementation when a window exists, and
 `NullCanvas` otherwise.
 
 ```cpp
@@ -51,6 +51,24 @@ underlying resource until `destroy_texture`.
 Text measurement is part of the interface because layout needs it:
 `Label::get_minimum_size` measures before anything is drawn, and containers
 need that answer to place the label at all.
+
+## The Vulkan backend
+
+`DrawCanvas` builds a backend-agnostic `DrawData`: interleaved vertices, a
+32-bit index buffer, and draw commands carrying a clip rectangle and a texture.
+`UiRendererVulkan` uploads it into host-visible buffers and replays it in the
+overlay pass with one pipeline, alpha blending and a scissor per command.
+
+Each vertex carries its rectangle's centre, half extents, corner radius and
+stroke width alongside position, UV and colour. The fragment shader branches on
+a mode: a plain textured quad, a rounded-box signed distance field for fills
+and strokes, or a glyph sampled from the font atlas's alpha channel. Antialiasing
+comes from `fwidth` on the distance field rather than from extra geometry.
+
+Glyphs come from `FontAtlas`, which rasterises with stb_truetype on demand and
+packs into a growing RGBA atlas; the atlas is re-uploaded only when a new glyph
+has been baked. A white block reserved in its corner is what untextured
+geometry samples, so a frame with no images is a single texture binding.
 
 ## NullCanvas
 

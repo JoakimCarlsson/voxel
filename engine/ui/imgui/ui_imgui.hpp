@@ -15,7 +15,11 @@ class Scene;
 class UiImgui final {
   public:
     UiImgui(SDL_Window* window, const RendererVulkanInterop& renderer);
+#ifdef VOXEL_IMGUI
     ~UiImgui();
+#else
+    ~UiImgui() = default;
+#endif
 
     UiImgui(const UiImgui&) = delete;
     UiImgui& operator=(const UiImgui&) = delete;

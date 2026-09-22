@@ -4,6 +4,14 @@
 
 namespace voxel::shaders {
 
+inline constexpr std::uint32_t ui_vert[] =
+#include "voxel_shaders/ui.vert.inc"
+    ;
+
+inline constexpr std::uint32_t ui_frag[] =
+#include "voxel_shaders/ui.frag.inc"
+    ;
+
 inline constexpr std::uint32_t fullscreen_vert[] =
 #include "voxel_shaders/fullscreen.vert.inc"
     ;

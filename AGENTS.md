@@ -47,7 +47,9 @@ engine/
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
   ui/                     The game-facing control tree: layout, theme, widgets, input routing
-  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, and the canvas that draws the control tree
+  ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
+  ui/font/                stb_truetype glyph rasterisation and the packed atlas
+  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor and the engine debug panel
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -160,10 +162,12 @@ process, so no game code is ever loaded into the editor. A project without a
   directory; per-project editor state lives in `<project>/.voxel-editor/`,
   which is not committed.
 - A game's user interface is the `voxel::ui` control tree, owned by the
-  `Scene` and drawn through a `Canvas`. Dear ImGui stays the editor's and the
-  engine debug panel's surface, never a game's: a widget must never name a
-  graphics backend, and the control tree stays laid out, themed and routed
-  without a window or a device. It is built in code or authored as a `.ui`
+  `Scene` and drawn through a `Canvas`, whose shipping backend is the engine's
+  own 2D pass: `ui.vert.hlsl`, `ui.frag.hlsl`, one pipeline and a stb_truetype
+  glyph atlas. Dear ImGui stays the editor's and the engine debug panel's
+  surface, never a game's: a widget must never name a graphics backend, and the
+  control tree stays laid out, themed and routed without a window or a
+  device. It is built in code or authored as a `.ui`
   entity document, one `Interface` component per control; entity parentage is
   control parentage and `Scene::resolve_ui_hierarchy` is the one shared pass
   that applies it, so a new widget is one adapter and never a change to

@@ -76,6 +76,25 @@ set(VMA_BUILD_DOCUMENTATION OFF CACHE BOOL "" FORCE)
 set(VMA_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
 set(VMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
+    Stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG f0569113c93ad095470c54bf34a17b36646bbbb5
+    GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(Stb)
+
+add_library(voxel_stb STATIC ui/font/stb_impl.cpp)
+target_include_directories(voxel_stb SYSTEM PUBLIC ${stb_SOURCE_DIR})
+target_include_directories(voxel_stb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(voxel_stb PUBLIC cxx_std_23)
+set_target_properties(voxel_stb PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(voxel_stb PRIVATE /w)
+else()
+    target_compile_options(voxel_stb PRIVATE -w)
+endif()
+
+FetchContent_Declare(
     VMA
     GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
     GIT_TAG v3.4.0
@@ -210,6 +229,7 @@ add_library(voxel_engine STATIC
     renderer/frame_resources_vulkan.cpp
     renderer/grid_table.cpp
     renderer/render_targets_vulkan.cpp
+    renderer/ui_renderer_vulkan.cpp
     renderer/voxel_constants.cpp
     renderer/voxel_renderer_vulkan.cpp
     renderer/vulkan_buffers.cpp
@@ -233,6 +253,8 @@ add_library(voxel_engine STATIC
     scene/ui_component_adapters.cpp
     ui/button.cpp
     ui/canvas.cpp
+    ui/draw_list.cpp
+    ui/font/font_atlas.cpp
     ui/container.cpp
     ui/control.cpp
     ui/line_edit.cpp
@@ -243,7 +265,6 @@ add_library(voxel_engine STATIC
     ui/theme.cpp
     ui/ui.cpp
     ui/widgets.cpp
-    ui/imgui/ui_canvas_imgui.cpp
     ui/imgui/ui_imgui.cpp
     voxel/voxel_grid.cpp
 )
@@ -315,6 +336,8 @@ voxel_add_shader(voxel_engine composite.frag.hlsl)
 voxel_add_shader(voxel_engine light_cluster.comp.hlsl)
 voxel_add_shader(voxel_engine world_build.comp.hlsl)
 voxel_add_shader(voxel_engine world_downsample.comp.hlsl)
+voxel_add_shader(voxel_engine ui.vert.hlsl)
+voxel_add_shader(voxel_engine ui.frag.hlsl)
 voxel_add_shader(voxel_engine debug.vert.hlsl)
 voxel_add_shader(voxel_engine debug.frag.hlsl)
 
@@ -328,6 +351,7 @@ target_include_directories(voxel_engine
 
 target_compile_features(voxel_engine PUBLIC cxx_std_23)
 set_target_properties(voxel_engine PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(voxel_engine PRIVATE voxel_stb)
 target_link_libraries(voxel_engine
     PRIVATE
         SDL3::SDL3-static
