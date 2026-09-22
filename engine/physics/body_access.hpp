@@ -59,6 +59,10 @@ struct PhysicsWorldAccess {
     [[nodiscard]] static bool has_collision(const RigidBody& body) noexcept {
         return body.collidable_;
     }
+    static void advance_kinematic(StaticBody& body,
+                                  float inverse_step_seconds) noexcept {
+        body.advance_kinematic(inverse_step_seconds);
+    }
 };
 
 } // namespace voxel

@@ -22,11 +22,18 @@ struct SolverContext {
     float linear_slop{};
 };
 
+struct KinematicMotion {
+    Vec3 velocity{};
+    Vec3 angular_velocity{};
+    Vec3 center{};
+};
+
 struct ContactBodies {
     RigidBody* a{};
     RigidBody* b{};
     const BodyDelta* delta_a{};
     const BodyDelta* delta_b{};
+    const KinematicMotion* motion_b{};
 };
 
 void prepare_contact(Contact& contact, const ContactBodies& bodies,

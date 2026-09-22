@@ -7,7 +7,7 @@
 
 namespace voxel {
 
-enum class VoxelBodyKind : std::uint8_t { Static, Dynamic };
+enum class VoxelBodyKind : std::uint8_t { Static, Dynamic, Kinematic };
 
 struct VoxelBodyConfig {
     GridDims dims{};

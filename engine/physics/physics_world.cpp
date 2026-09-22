@@ -82,6 +82,8 @@ ContactBodies PhysicsWorld::Impl::bodies_of(Contact& contact) noexcept {
     if (!contact.shape_b.is_static()) {
         bodies.b = rigid_bodies.find(contact.shape_b.rigid);
         bodies.delta_b = &deltas[contact.shape_b.rigid.index];
+    } else if (contact.shape_b.fixed.index < static_motions.size()) {
+        bodies.motion_b = &static_motions[contact.shape_b.fixed.index];
     }
     return bodies;
 }
@@ -259,10 +261,62 @@ void PhysicsWorld::Impl::sync_static_proxies(StaticBodyHandle handle,
     }
 }
 
+void PhysicsWorld::Impl::move_static_proxies(StaticBodyHandle handle,
+                                             const StaticBody& body) {
+    const float speculative = speculative_distance();
+    BodyProxies& entry = static_proxies[handle.index];
+    for (ShapeIndex i = 0; i < entry.proxies.size(); ++i) {
+        const BoxShape& shape = body.box(i);
+        const Aabb tight =
+            grow(box_aabb(world_pose(body.transform(), shape)), speculative);
+        const BroadPhase::ProxyId proxy = entry.proxies[i];
+        if (!contains(broad_phase.fat_aabb(proxy), tight)) {
+            broad_phase.move_proxy(proxy, grow(tight, shape_margin(shape)));
+        }
+    }
+}
+
+void PhysicsWorld::Impl::advance_kinematic_bodies(StepTime time) {
+    static_motions.assign(static_proxies.size(), KinematicMotion{});
+    for (const StaticBodyHandle handle : static_bodies.handles()) {
+        StaticBody& body = static_bodies.at(handle);
+        if (!body.kinematic() || !body.simulated()) {
+            continue;
+        }
+        PhysicsWorldAccess::advance_kinematic(body, time.inv_dt);
+        if (static_motions.size() <= handle.index) {
+            static_motions.resize(handle.index + 1);
+        }
+        static_motions[handle.index] =
+            KinematicMotion{body.linear_velocity(), body.angular_velocity(),
+                            body.transform().origin};
+    }
+}
+
+void PhysicsWorld::Impl::wake_kinematic_contacts() noexcept {
+    for (const Contact& contact : contacts) {
+        if (!contact.shape_b.is_static()) {
+            continue;
+        }
+        const StaticBody* body = static_bodies.find(contact.shape_b.fixed);
+        if (body == nullptr || !body->kinematic() || !body->moving()) {
+            continue;
+        }
+        RigidBody* rigid = rigid_bodies.find(contact.shape_a.rigid);
+        if (rigid != nullptr && rigid->sleeping()) {
+            rigid->set_sleeping(false);
+        }
+    }
+}
+
 void PhysicsWorld::Impl::update_broad_phase() {
     VOXEL_PROFILE_ZONE("update broad phase");
     for (const StaticBodyHandle handle : static_bodies.handles()) {
-        sync_static_proxies(handle, static_bodies.at(handle));
+        StaticBody& body = static_bodies.at(handle);
+        sync_static_proxies(handle, body);
+        if (body.kinematic() && body.simulated()) {
+            move_static_proxies(handle, body);
+        }
     }
     const float speculative = speculative_distance();
     for (const RigidBodyHandle handle : rigid_bodies.handles()) {
@@ -738,9 +792,11 @@ void PhysicsWorld::step() {
         }
     }
 
+    impl.advance_kinematic_bodies(time);
     impl.update_broad_phase();
     impl.update_pairs();
     impl.prune_contacts();
+    impl.wake_kinematic_contacts();
     impl.collide(stats);
     stats.broad_phase_pairs = static_cast<std::uint32_t>(impl.contacts.size());
     for (const Contact& contact : impl.contacts) {

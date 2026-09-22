@@ -1,5 +1,6 @@
 #include "tests/check.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <voxel/scene.hpp>
 
@@ -176,12 +177,50 @@ void test_masonry_breaks_into_chunks() {
 
 } // namespace
 
+void test_kinematic_body_carries_a_load() {
+    Scene scene;
+    const VoxelBodyHandle platform = scene.create_voxel_body(
+        VoxelBodyConfig{GridDims{8, 1, 8}, {}, VoxelBodyKind::Kinematic, -1});
+    VoxelGrid& deck = scene.voxel_grid(scene.voxel_body_grid(platform));
+    deck.fill({{0, 0, 0}, {7, 0, 7}}, metal_id);
+    const StaticBodyHandle fixed = scene.voxel_body_static_body(platform);
+    VOXEL_CHECK(fixed.valid());
+    VOXEL_CHECK(scene.static_body(fixed).kinematic());
+
+    Transform crate_pose{};
+    crate_pose.origin = Vec3{0.2F, 0.2F, 0.2F};
+    const VoxelBodyHandle crate = scene.create_voxel_body(VoxelBodyConfig{
+        GridDims{2, 2, 2}, crate_pose, VoxelBodyKind::Dynamic, -1});
+    scene.voxel_grid(scene.voxel_body_grid(crate))
+        .fill({{0, 0, 0}, {1, 1, 1}}, brick_id);
+    for (int i = 0; i < 60; ++i) {
+        scene.step_physics();
+    }
+
+    const EntityHandle mover = scene.voxel_body_entity(platform);
+    const float dt = scene.physics().settings().fixed_step_seconds;
+    const float speed = 1.5F;
+    for (int i = 0; i < 90; ++i) {
+        Transform pose{};
+        pose.origin = Vec3{speed * dt * static_cast<float>(i + 1), 0.0F, 0.0F};
+        scene.set_entity_transform(mover, pose);
+        scene.step_physics();
+    }
+    VOXEL_CHECK(std::fabs(scene.static_body(fixed).linear_velocity().x -
+                          speed) < 1e-2F);
+    VOXEL_CHECK(scene.voxel_body_kind(platform) == VoxelBodyKind::Kinematic);
+    const RigidBodyHandle rigid = scene.voxel_body_rigid_body(crate);
+    VOXEL_CHECK(scene.rigid_body(rigid).position().x > 0.5F);
+    VOXEL_CHECK(scene.rigid_body(rigid).position().y > 0.05F);
+}
+
 void test_voxel_destruction() {
     test_body_ownership_and_colliders();
     test_unphysical_voxels_have_no_collider();
     test_impact_conserves_voxels(false);
     test_impact_conserves_voxels(true);
     test_masonry_breaks_into_chunks();
+    test_kinematic_body_carries_a_load();
 }
 
 } // namespace voxel::test
