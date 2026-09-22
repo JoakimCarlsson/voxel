@@ -34,6 +34,7 @@ constexpr float ruler_tick = 5.0F;
 constexpr float safe_fraction = 0.05F;
 constexpr float snap_pixels = 7.0F;
 constexpr float minimum_extent = 1.0F;
+constexpr float drag_threshold_pixels = 4.0F;
 constexpr float grid_minimum_pixels = 4.0F;
 constexpr float overlay_margin = 0.6F;
 constexpr float overlay_alpha = 0.85F;
@@ -296,6 +297,7 @@ class UiCanvas final : public OverlayContribution {
     Vec2 parent_size_{};
     Vec2 grab_{};
     bool consumed_{false};
+    bool moved_{false};
     bool snapped_x_{false};
     bool snapped_y_{false};
     float snap_line_x_{};
@@ -621,6 +623,7 @@ void UiCanvas::begin_drag(const Selected& selected, Handle handle, Vec2 pointer,
     parent_origin_ = selected.parent_origin;
     parent_size_ = selected.parent_size;
     grab_ = pointer;
+    moved_ = false;
 }
 
 void UiCanvas::drag(EditorContext& context, const Geometry& geometry,
@@ -637,6 +640,14 @@ void UiCanvas::drag(EditorContext& context, const Geometry& geometry,
     Document* document = context.document();
     if (document == nullptr || dragging_ == Handle::None) {
         return;
+    }
+    if (!moved_) {
+        const Vec2 travel = (pointer - grab_) * geometry.scale;
+        if (std::fabs(travel.x) < drag_threshold_pixels &&
+            std::fabs(travel.y) < drag_threshold_pixels) {
+            return;
+        }
+        moved_ = true;
     }
 
     ControlLayout next = start_;
@@ -721,39 +732,22 @@ void UiCanvas::drag(EditorContext& context, const Geometry& geometry,
         snap_line_x_ = snap_x.line;
         snap_line_y_ = snap_y.line;
 
-        Edges edges = start;
-        if (left) {
-            edges.at(side_left) += delta.x;
-        }
-        if (right) {
-            edges.at(side_right) += delta.x;
-        }
-        if (top) {
-            edges.at(side_top) += delta.y;
-        }
-        if (bottom) {
-            edges.at(side_bottom) += delta.y;
-        }
         if (!body) {
-            if (edges.at(side_right) - edges.at(side_left) < minimum_extent) {
-                if (moves_left(dragging_)) {
-                    edges.at(side_left) = edges.at(side_right) - minimum_extent;
-                } else {
-                    edges.at(side_right) = edges.at(side_left) + minimum_extent;
-                }
+            const float width = start.at(side_right) - start.at(side_left);
+            const float height = start.at(side_bottom) - start.at(side_top);
+            if (moves_left(dragging_)) {
+                delta.x = std::min(delta.x, width - minimum_extent);
+            } else if (moves_right(dragging_)) {
+                delta.x = std::max(delta.x, minimum_extent - width);
             }
-            if (edges.at(side_bottom) - edges.at(side_top) < minimum_extent) {
-                if (moves_top(dragging_)) {
-                    edges.at(side_top) = edges.at(side_bottom) - minimum_extent;
-                } else {
-                    edges.at(side_bottom) = edges.at(side_top) + minimum_extent;
-                }
+            if (moves_top(dragging_)) {
+                delta.y = std::min(delta.y, height - minimum_extent);
+            } else if (moves_bottom(dragging_)) {
+                delta.y = std::max(delta.y, minimum_extent - height);
             }
         }
-        const Rect2 global = rect_of_edges(edges);
         next =
-            placed(start_, Rect2{global.position - parent_origin_, global.size},
-                   parent_size_);
+            offset_dragged(start_, OffsetDrag{delta, left, top, right, bottom});
     }
 
     for (ComponentRecord& record : working_.components) {
@@ -776,7 +770,9 @@ void UiCanvas::finish(EditorContext& context, bool cancelled) {
         return;
     }
     const Handle handle = dragging_;
+    const bool moved = moved_;
     dragging_ = Handle::None;
+    moved_ = false;
     snapped_x_ = false;
     snapped_y_ = false;
 
@@ -784,7 +780,7 @@ void UiCanvas::finish(EditorContext& context, bool cancelled) {
     if (document == nullptr || !node_.valid()) {
         return;
     }
-    if (cancelled || working_ == before_) {
+    if (cancelled || !moved || working_ == before_) {
         document->preview_entity(node_, before_);
         return;
     }

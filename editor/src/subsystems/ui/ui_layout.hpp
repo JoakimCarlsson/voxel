@@ -37,9 +37,16 @@ void write_layout(ComponentRecord& record, const ControlLayout& layout,
 
 [[nodiscard]] Rect2 rect_of(const ControlLayout& layout,
                             Vec2 parent_size) noexcept;
-[[nodiscard]] ControlLayout placed(const ControlLayout& layout,
-                                   const Rect2& rect,
-                                   Vec2 parent_size) noexcept;
+struct OffsetDrag {
+    Vec2 amount{};
+    bool left{false};
+    bool top{false};
+    bool right{false};
+    bool bottom{false};
+};
+
+[[nodiscard]] ControlLayout offset_dragged(const ControlLayout& layout,
+                                           const OffsetDrag& drag) noexcept;
 [[nodiscard]] ControlLayout anchor_dragged(const ControlLayout& layout,
                                            ui::Side side, float value,
                                            Vec2 parent_size) noexcept;

@@ -239,6 +239,13 @@ is. Each gesture writes `offset_left`, `offset_top`, `offset_right` and
 undo entry for the whole drag, previewing the change on the live control as it
 is dragged. Escape cancels a drag and puts the control back.
 
+A gesture moves offsets by the pointer's travel rather than rewriting them
+from the rectangle on screen, so a drag never changes a size it was not
+dragging: a label grown to fit its text, or a child sized by its container,
+keeps the size it was authored with. A press that does not travel far enough
+to be a drag writes nothing at all, so clicking a control to select it leaves
+the document untouched.
+
 A control laid out by a [container](api/ui/ui-container.md) is not dragged:
 the container owns the rectangle, so moving it would be undone by the next
 layout. The canvas says so rather than pretending, and the control is still

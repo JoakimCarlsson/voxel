@@ -40,17 +40,29 @@ void test_ui_layout() {
     VOXEL_CHECK(approx(rect.size.x, 100.0F));
     VOXEL_CHECK(approx(rect.size.y, 40.0F));
 
-    const Rect2 moved{Vec2{60.0F, 90.0F}, rect.size};
-    const ControlLayout placed_layout = placed(layout, moved, parent);
-    VOXEL_CHECK(approx(placed_layout.offsets.at(side_left), 60.0F));
-    VOXEL_CHECK(approx(placed_layout.offsets.at(side_right), 160.0F));
-    VOXEL_CHECK(rect_of(placed_layout, parent) == moved);
+    const OffsetDrag still{Vec2{}, true, true, true, true};
+    VOXEL_CHECK(offset_dragged(layout, still) == layout);
+
+    const OffsetDrag move{Vec2{40.0F, 60.0F}, true, true, true, true};
+    const ControlLayout moved = offset_dragged(layout, move);
+    VOXEL_CHECK(rect_of(moved, parent).size == rect.size);
+    VOXEL_CHECK(approx(rect_of(moved, parent).left(), 60.0F));
+    VOXEL_CHECK(approx(rect_of(moved, parent).top(), 90.0F));
+
+    const OffsetDrag pull_right{Vec2{25.0F, 0.0F}, false, false, true, false};
+    const ControlLayout wider = offset_dragged(layout, pull_right);
+    VOXEL_CHECK(
+        approx(wider.offsets.at(side_left), layout.offsets.at(side_left)));
+    VOXEL_CHECK(
+        approx(wider.offsets.at(side_top), layout.offsets.at(side_top)));
+    VOXEL_CHECK(
+        approx(wider.offsets.at(side_bottom), layout.offsets.at(side_bottom)));
+    VOXEL_CHECK(approx(rect_of(wider, parent).size.x, rect.size.x + 25.0F));
 
     ControlLayout anchored = layout;
     anchored.anchors = {1.0F, 1.0F, 1.0F, 1.0F};
-    const ControlLayout back = placed(anchored, moved, parent);
-    VOXEL_CHECK(approx(back.offsets.at(side_left), 60.0F - parent.x));
-    VOXEL_CHECK(rect_of(back, parent) == moved);
+    VOXEL_CHECK(rect_of(offset_dragged(anchored, move), parent).size ==
+                rect_of(anchored, parent).size);
 
     const ControlLayout dragged =
         anchor_dragged(layout, ui::Side::Left, 0.5F, parent);

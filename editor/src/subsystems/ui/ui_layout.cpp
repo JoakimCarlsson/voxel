@@ -98,15 +98,20 @@ Rect2 rect_of(const ControlLayout& layout, Vec2 parent_size) noexcept {
                       edges.at(side_bottom) - edges.at(side_top)}};
 }
 
-ControlLayout placed(const ControlLayout& layout, const Rect2& rect,
-                     Vec2 parent_size) noexcept {
-    const std::array<float, side_count> edges{rect.left(), rect.top(),
-                                              rect.right(), rect.bottom()};
+ControlLayout offset_dragged(const ControlLayout& layout,
+                             const OffsetDrag& drag) noexcept {
     ControlLayout result = layout;
-    for (std::size_t side = 0; side < side_count; ++side) {
-        result.offsets.at(side) =
-            edges.at(side) -
-            (layout.anchors.at(side) * axis_size(parent_size, side));
+    if (drag.left) {
+        result.offsets.at(side_left) += drag.amount.x;
+    }
+    if (drag.right) {
+        result.offsets.at(side_right) += drag.amount.x;
+    }
+    if (drag.top) {
+        result.offsets.at(side_top) += drag.amount.y;
+    }
+    if (drag.bottom) {
+        result.offsets.at(side_bottom) += drag.amount.y;
     }
     return result;
 }
