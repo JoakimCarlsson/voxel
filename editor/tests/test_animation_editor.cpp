@@ -105,20 +105,33 @@ void test_animation_timeline() {
     clip.duration_seconds = 2.0F;
     clip.loop = AnimationLoopMode::None;
     bool playing = true;
-    VOXEL_CHECK(approx(advance_playhead(0.0F, 0.5F, clip, playing), 0.5F));
+    float direction = 1.0F;
+    VOXEL_CHECK(
+        approx(advance_playhead(0.0F, 0.5F, clip, playing, direction), 0.5F));
     VOXEL_CHECK(playing);
-    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playing), 2.0F));
+    VOXEL_CHECK(
+        approx(advance_playhead(1.9F, 0.5F, clip, playing, direction), 2.0F));
     VOXEL_CHECK(!playing);
-    VOXEL_CHECK(approx(advance_playhead(1.0F, 0.5F, clip, playing), 1.0F));
+    VOXEL_CHECK(
+        approx(advance_playhead(1.0F, 0.5F, clip, playing, direction), 1.0F));
 
     playing = true;
     clip.loop = AnimationLoopMode::Linear;
-    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playing), 0.4F));
+    VOXEL_CHECK(
+        approx(advance_playhead(1.9F, 0.5F, clip, playing, direction), 0.4F));
     VOXEL_CHECK(playing);
 
     clip.loop = AnimationLoopMode::PingPong;
-    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playing), 1.6F));
-    VOXEL_CHECK(approx(advance_playhead(0.1F, -0.5F, clip, playing), 0.4F));
+    VOXEL_CHECK(
+        approx(advance_playhead(1.9F, 0.5F, clip, playing, direction), 2.0F));
+    VOXEL_CHECK(direction < 0.0F);
+    VOXEL_CHECK(
+        approx(advance_playhead(2.0F, 0.5F, clip, playing, direction), 1.5F));
+    VOXEL_CHECK(
+        approx(advance_playhead(0.3F, 0.5F, clip, playing, direction), 0.0F));
+    VOXEL_CHECK(direction > 0.0F);
+    VOXEL_CHECK(
+        approx(advance_playhead(0.0F, 0.5F, clip, playing, direction), 0.5F));
     VOXEL_CHECK(playing);
 }
 

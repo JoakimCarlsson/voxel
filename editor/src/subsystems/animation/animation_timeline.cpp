@@ -1,5 +1,6 @@
 #include "subsystems/animation/animation_timeline.hpp"
 
+#include "app/actions.hpp"
 #include "app/console_log.hpp"
 #include "app/editor_context.hpp"
 #include "app/theme.hpp"
@@ -136,6 +137,7 @@ void AnimationPanel::load(EditorContext& context, const std::string& relative) {
     dirty_ = false;
     playing_ = false;
     playhead_ = 0.0F;
+    direction_ = 1.0F;
     scroll_seconds_ = 0.0F;
     selected_ = KeyRef{};
     dragging_ = KeyRef{};
@@ -168,6 +170,18 @@ void AnimationPanel::save(EditorContext& context) {
     }
 }
 
+void AnimationPanel::poll_save(EditorContext& context) {
+    if (relative_.empty() ||
+        !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) ||
+        !ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) {
+        return;
+    }
+    context.actions.withdraw(EditorAction::SaveDocument);
+    if (dirty_) {
+        save(context);
+    }
+}
+
 float snap_seconds(float seconds, SnapGrid grid) noexcept {
     const float clamped = std::clamp(seconds, 0.0F, grid.duration_seconds);
     if (!grid.snap) {
@@ -179,36 +193,40 @@ float snap_seconds(float seconds, SnapGrid grid) noexcept {
 }
 
 float advance_playhead(float position, float delta_seconds,
-                       const AnimationClipAsset& clip, bool& playing) noexcept {
-    if (!playing || clip.duration_seconds <= 0.0F) {
-        return std::clamp(position, 0.0F,
-                          std::max(clip.duration_seconds, 0.0F));
+                       const AnimationClipAsset& clip, bool& playing,
+                       float& direction) noexcept {
+    const float length = std::max(clip.duration_seconds, 0.0F);
+    if (!playing || length <= 0.0F) {
+        return std::clamp(position, 0.0F, length);
     }
-    float moved = position + delta_seconds;
+    if (clip.loop != AnimationLoopMode::PingPong) {
+        direction = 1.0F;
+    }
+    float moved = position + (delta_seconds * direction);
     switch (clip.loop) {
     case AnimationLoopMode::None:
-        if (moved >= clip.duration_seconds) {
-            moved = clip.duration_seconds;
+        if (moved >= length) {
+            moved = length;
             playing = false;
         }
         break;
     case AnimationLoopMode::Linear:
-        moved = std::fmod(moved, clip.duration_seconds);
+        moved = std::fmod(moved, length);
         if (moved < 0.0F) {
-            moved += clip.duration_seconds;
+            moved += length;
         }
         break;
-    case AnimationLoopMode::PingPong: {
-        const float span = clip.duration_seconds * 2.0F;
-        float folded = std::fmod(moved, span);
-        if (folded < 0.0F) {
-            folded += span;
+    case AnimationLoopMode::PingPong:
+        if (moved > length) {
+            moved = length;
+            direction = -direction;
+        } else if (moved < 0.0F) {
+            moved = 0.0F;
+            direction = -direction;
         }
-        moved = folded > clip.duration_seconds ? span - folded : folded;
         break;
     }
-    }
-    return std::clamp(moved, 0.0F, clip.duration_seconds);
+    return std::clamp(moved, 0.0F, length);
 }
 
 float AnimationPanel::snapped(float seconds) const noexcept {
@@ -217,7 +235,8 @@ float AnimationPanel::snapped(float seconds) const noexcept {
 }
 
 void AnimationPanel::advance(float delta_seconds) {
-    playhead_ = advance_playhead(playhead_, delta_seconds, clip_, playing_);
+    playhead_ =
+        advance_playhead(playhead_, delta_seconds, clip_, playing_, direction_);
 }
 
 void AnimationPanel::insert_key(EditorContext& context, KeySlot slot) {
@@ -379,6 +398,7 @@ void AnimationPanel::draw_toolbar(EditorContext& context) {
     if (ImGui::Button("Stop")) {
         playing_ = false;
         playhead_ = 0.0F;
+        direction_ = 1.0F;
         restore_preview(context);
     }
     ImGui::SameLine();
@@ -834,6 +854,7 @@ void AnimationPanel::draw(EditorContext& context) {
     }
 
     advance(ImGui::GetIO().DeltaTime);
+    poll_save(context);
     draw_toolbar(context);
     ImGui::Separator();
     draw_timeline(context);

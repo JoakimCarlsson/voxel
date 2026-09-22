@@ -34,7 +34,7 @@ struct KeySlot {
 [[nodiscard]] float snap_seconds(float seconds, SnapGrid grid) noexcept;
 [[nodiscard]] float advance_playhead(float position, float delta_seconds,
                                      const AnimationClipAsset& clip,
-                                     bool& playing) noexcept;
+                                     bool& playing, float& direction) noexcept;
 
 class AnimationPanel final : public PanelContribution {
   public:
@@ -52,6 +52,7 @@ class AnimationPanel final : public PanelContribution {
 
     void load(EditorContext& context, const std::string& relative);
     void save(EditorContext& context);
+    void poll_save(EditorContext& context);
 
     void draw_toolbar(EditorContext& context);
     void draw_timeline(EditorContext& context);
@@ -76,6 +77,7 @@ class AnimationPanel final : public PanelContribution {
     bool playing_{};
     bool snap_{true};
     float playhead_{};
+    float direction_{1.0F};
     float zoom_{1.0F};
     float scroll_seconds_{};
     KeyRef selected_{};

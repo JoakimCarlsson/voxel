@@ -81,6 +81,12 @@ void ActionQueue::request(EditorAction action, std::string payload) {
     }
 }
 
+void ActionQueue::withdraw(EditorAction action) {
+    std::erase_if(pending_, [action](const ActionRequest& request) {
+        return request.action == action;
+    });
+}
+
 std::vector<ActionRequest> ActionQueue::take() {
     std::vector<ActionRequest> taken;
     taken.swap(pending_);
