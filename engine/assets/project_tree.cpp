@@ -7,6 +7,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <voxel/animation_clip.hpp>
 #include <voxel/asset_meta.hpp>
 #include <voxel/audio_clip.hpp>
 #include <voxel/audio_resource.hpp>
@@ -63,6 +64,9 @@ EntryKind entry_kind_of(const std::filesystem::path& path) {
     }
     if (extension == ".prefab") {
         return EntryKind::Prefab;
+    }
+    if (extension == animation_clip_extension) {
+        return EntryKind::Animation;
     }
     if (extension == audio_resource_extension) {
         return EntryKind::AudioResource;
@@ -148,6 +152,10 @@ ProjectResult create_document_asset(const std::filesystem::path& path,
             static_cast<void>(save_scene(SceneAsset{}, path));
         } else if (kind == DocumentAssetKind::AudioResource) {
             static_cast<void>(save_audio_resource(AudioResourceAsset{}, path));
+        } else if (kind == DocumentAssetKind::Animation) {
+            AnimationClipAsset clip;
+            clip.name = path.stem().string();
+            static_cast<void>(save_animation_clip(clip, path));
         } else {
             static_cast<void>(save_prefab(PrefabAsset{}, path));
         }

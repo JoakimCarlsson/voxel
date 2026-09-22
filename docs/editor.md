@@ -256,9 +256,51 @@ document closes or the project changes. Preview playback is never serialised.
 The Project panel previews an audio file or a `.audio` resource on
 double-click, opens the selection-resource editor for the latter, creates new
 `.audio` files from Create, and drags either into a document as an entity with
-a `voxel.audio_source` already pointing at it. Audio Source, Audio Listener and
-Audio Zone reach the Create menu the same way cameras and lights do, from the
-registered component types.
+a `voxel.audio_source` already pointing at it. Audio Source, Audio Listener,
+Audio Zone and Animation Player reach the Create menu the same way cameras and
+lights do, from the registered component types.
+
+`subsystems/animation/` owns the Animation panel, which docks beside the Console
+and shows itself when a clip is opened. It is a timeline: a transport row, a
+time ruler with a draggable playhead, and one lane per track with its keys drawn
+as diamonds joined by a line. The Project panel opens a clip on double-click and
+creates new ones from Create, and the Animation Player inspector opens any clip
+in the component's library.
+
+| Inserting | Does |
+| --- | --- |
+| **+Key** on a track row | Key that track at the playhead |
+| **Key all tracks** in the toolbar | Key every track at the playhead |
+| Double-click an empty lane | Key that track where you clicked |
+
+A key takes its value from the selected entity's authored transform, so the pose
+is built with the gizmo in the viewport and captured here. With nothing
+selected, it samples the track's own curve instead.
+
+| In the lane | Does |
+| --- | --- |
+| Click a key | Select it and move the playhead to it |
+| Drag a key | Move it in time, snapped to the clip's step while Snap is on |
+| Right-click a key | Delete it, or key the playhead |
+| Right-click a track header | Target, interpolation, key at playhead, remove |
+| Ctrl+wheel, wheel | Zoom about the pointer, pan along the clip |
+| Delete | Remove the selected key |
+
+The selected key's value is edited below the lanes: a position, a rotation in
+degrees, a scale, an active flag or an event name. Every key but an event key
+also carries the easing of the segment leaving it, a transition curve and which
+end it eases, which is how a move is given weight without keying its middle.
+
+Markers are edited under the lanes: name one and **Mark playhead** puts it at
+the playhead, the list retimes and removes them, **Go** jumps to one, and each
+is drawn as a labelled line across the timeline. A marker is what
+`play_section_with_markers` addresses at runtime.
+
+Playing or scrubbing poses the clip's entities in the preview scene so the
+viewport shows the motion; the authored document is untouched and the poses are
+put back when playback stops or another clip is opened. Nothing simulates on its
+own: `App::plays_animation` is false for the editor, so an authored clip is
+inert until the game runs, exactly as authored bodies and audio sources are.
 
 ## Authoring is data; triggering stays in C++
 

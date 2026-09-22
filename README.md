@@ -104,6 +104,7 @@ Guides:
 | [Rendering](docs/rendering.md) | The six render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [Physics](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
+| [Animation](docs/animation.md) | Clips, tracks, players, blending and animation events |
 | [Audio](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
 | [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
@@ -127,6 +128,9 @@ API reference:
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
 | [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `AmbientSource`, `Tonemapper` |
+| [Animation](docs/api/scene/animation.md) | `AnimationPlayer`, `AnimationWorld`, `AnimationSample`, `AnimationTrigger`, `AnimationClipEntry` |
+| [Animation clips](docs/api/scene/animation-clip.md) | `AnimationClipAsset`, `AnimationTrack`, `AnimationKey`, `AnimationTrackKind`, `AnimationInterpolation`, `AnimationLoopMode`, `AnimationRange`, `validate_animation_clip` and the file forms |
+| [Scene animation](docs/api/scene/scene-animation.md) | `animation_clip_handle`, `validate_animation_document` |
 | [Audio values](docs/api/audio/audio.md) | `AudioFrames`, `AudioBusId`, `audio_buses`, `AudioRolloff`, `AudioStreamPolicy`, `AudioPlaybackState`, `AudioPlaybackStatus`, `AudioAttenuation`, `AudioCone`, `AudioOneShot`, `AudioBusSettings`, `AudioMixBus`, `AudioReverb`, `AudioStats` |
 | [Audio clips](docs/api/audio/audio-clip.md) | `AudioClip`, `AudioClipInfo`, `AudioFormat`, `decode_audio`, `load_audio_clip`, `read_audio_clip_info`, `resolved_stream_policy`, `make_audio_tone` |
 | [Audio resources](docs/api/audio/audio-resource.md) | `AudioResourceAsset`, `AudioResourceEntry`, `AudioRange`, `AudioSelectionMode`, `AudioSelector`, `AudioSelection`, `validate_audio_resource` and the file forms |

@@ -98,6 +98,7 @@ inline constexpr std::string_view spot_light = "voxel.spot_light";
 inline constexpr std::string_view audio_source = "voxel.audio_source";
 inline constexpr std::string_view audio_listener = "voxel.audio_listener";
 inline constexpr std::string_view audio_zone = "voxel.audio_zone";
+inline constexpr std::string_view animation_player = "voxel.animation_player";
 
 } // namespace component_keys
 

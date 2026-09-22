@@ -77,7 +77,12 @@ samples. `audio_clip` decodes and caches an audio file and `audio_resource` read
 The audio backend never opens a project path itself: it plays what the library
 hands it.
 
-`forget` drops one cached model, prefab, clip or audio resource by path, which is what a project
+`animation_clip` reads and caches an `.anim` clip by path or by asset
+reference, with `add_animation_clip` for data the caller already holds. The
+scene layer loads each clip once per asset id; see
+[scene animation](scene/scene-animation.md).
+
+`forget` drops one cached model, prefab, clip, audio resource or animation clip by path, which is what a project
 watcher needs when a single file changed; `clear` drops everything and is for
 the case where the tree was rescanned and nothing is known to be current.
 Neither touches the index.

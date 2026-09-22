@@ -17,6 +17,7 @@ rules it sits inside are in [architecture.md](architecture.md).
 | `<name>.scene` | One level: entity records, prefab instance records, scene settings | Editor document, game |
 | `<name>.prefab` | One reusable hierarchy: entity records and prefab instance records | Instantiated into scenes and prefabs |
 | `<name>.vox` | Voxel cells, palette and named models | Referenced by a `voxel.model` component |
+| `<name>.anim` | One animation clip: duration, loop mode, tracks and their keys | Referenced by a `voxel.animation_player` component |
 | `<name>.audio` | One selection resource: weighted clip entries, selection mode, repeat avoidance, gain and pitch ranges | Referenced by a `voxel.audio_source` component |
 | `<name>.wav`, `.flac`, `.mp3` | Audio samples | Referenced directly, or through a `.audio` resource |
 | `<asset>.meta` | The asset's identity | Everything that resolves a reference |
@@ -91,6 +92,7 @@ raw pointers and no arbitrary object graphs.
 | `voxel.audio_source` | Persistent spatial or non-spatial emitter | One per entity; references an audio asset |
 | `voxel.audio_listener` | Output listener pose | One per entity; only one active in a realised scene |
 | `voxel.audio_zone` | Box-shaped acoustic environment | One per entity |
+| `voxel.animation_player` | A library of animation clips, an autoplay clip, speed, blend, capture and a root motion target | One per entity; references `.anim` assets |
 
 Each type declares a stable namespaced key, a schema version, stable property
 keys, defaults, multiplicity and dependency rules in `ComponentRegistry`. The
@@ -118,7 +120,7 @@ runtime creation validate the same rules.
 
 ## Versions
 
-`.audio` carries its own `format_version`, currently 1, and follows the same
+`.anim` and `.audio` each carry their own `format_version`, currently 1, and follow the same
 rule as every other versioned file below.
 
 The container format version (`format_version`) and each component's

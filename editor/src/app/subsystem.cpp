@@ -1,5 +1,6 @@
 #include "app/subsystem.hpp"
 
+#include "subsystems/animation/animation_inspector.hpp"
 #include "subsystems/audio/audio_inspector.hpp"
 #include "subsystems/camera/camera_inspector.hpp"
 #include "subsystems/light/light_inspector.hpp"
@@ -100,6 +101,7 @@ void register_builtin_subsystems(SubsystemRegistry& registry) {
     register_light_subsystem(registry);
     register_voxel_subsystem(registry);
     register_audio_subsystem(registry);
+    register_animation_subsystem(registry);
 }
 
 } // namespace voxel::editor

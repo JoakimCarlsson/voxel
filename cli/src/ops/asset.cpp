@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <system_error>
 #include <utility>
+#include <voxel/animation_clip.hpp>
 #include <voxel/audio_clip.hpp>
 #include <voxel/audio_resource.hpp>
 #include <voxel/project_tree.hpp>
@@ -25,6 +26,8 @@ namespace {
         return "audio";
     case EntryKind::AudioResource:
         return "audio_resource";
+    case EntryKind::Animation:
+        return "animation";
     case EntryKind::Source:
         return "source";
     case EntryKind::Text:
@@ -59,6 +62,32 @@ void describe_audio_clip(Value& out, const std::filesystem::path& absolute) {
         out.set("streaming",
                 std::string{audio_stream_policy_key(resolved_stream_policy(
                     AudioStreamPolicy::Automatic, clip.info()))});
+    } catch (const std::exception& problem) {
+        out.set("error", std::string{problem.what()});
+    }
+}
+
+void describe_animation_clip(Value& out,
+                             const std::filesystem::path& absolute) {
+    try {
+        const AnimationClipAsset clip = load_animation_clip(absolute);
+        out.set("name", clip.name);
+        out.set("duration_seconds", static_cast<double>(clip.duration_seconds));
+        out.set("loop", std::string{animation_loop_mode_key(clip.loop)});
+        Value tracks = Value::array();
+        for (const AnimationTrack& track : clip.tracks) {
+            Value row = Value::object();
+            row.set("kind", std::string{animation_track_kind_key(track.kind)});
+            row.set("target", track.target);
+            row.set("keys", static_cast<std::int64_t>(track.keys.size()));
+            tracks.push(std::move(row));
+        }
+        out.set("tracks", std::move(tracks));
+        Value problems = Value::array();
+        for (const std::string& problem : validate_animation_clip(clip)) {
+            problems.push(Value::text(problem));
+        }
+        out.set("problems", std::move(problems));
     } catch (const std::exception& problem) {
         out.set("error", std::string{problem.what()});
     }
@@ -171,6 +200,8 @@ OpResult asset_show(Context& context, const Invocation& call) {
         describe_audio_clip(out, absolute);
     } else if (kind == EntryKind::AudioResource) {
         describe_audio_resource(out, context, absolute);
+    } else if (kind == EntryKind::Animation) {
+        describe_animation_clip(out, absolute);
     }
     return fields(std::move(out));
 }

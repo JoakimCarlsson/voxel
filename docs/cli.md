@@ -71,8 +71,12 @@ Every mutating command prints the address of what it created or changed.
 | `voxel entity transform` | Read and write local transforms. |
 | `voxel component add\|remove\|set\|reset\|list\|types` | Component edits and registry introspection. |
 | `voxel instance override\|revert` | Prefab instance property overrides. |
-| `voxel asset list\|find\|show\|reimport` | The asset library and `.meta` identity. Audio assets report format, channels, sample rate, duration and streaming policy, and a `.audio` resource reports its selection mode, ranges and entries. |
+| `voxel asset list\|find\|show\|reimport` | The asset library and `.meta` identity. Audio assets report format, channels, sample rate, duration and streaming policy, a `.audio` resource reports its selection mode, ranges and entries, and an `.anim` clip reports its name, duration, loop mode and tracks. |
 | `voxel asset move\|remove\|folder` | Move, delete and create, carrying the `.meta` and journalling the move. |
+| `voxel anim new\|show\|set` | Create an animation clip, print its tracks and keys, or change its name, duration, loop mode and step. |
+| `voxel anim track-add\|track-remove` | Add and remove tracks, naming the kind (`position`, `rotation`, `scale`, `active`, `event`), the target entity path and the interpolation (`linear`, `nearest`, `cubic`). |
+| `voxel anim key-set\|key-remove` | Write and remove keys: `x,y,z` for position and scale, `x,y,z,degrees` for rotation, `true`/`false` for active, a name for an event. `--transition` and `--ease` set the key's outgoing easing. |
+| `voxel anim marker-set\|marker-remove` | Name a time in the clip, or drop the name. |
 | `voxel apply <file>` | A file of commands, under one lock, as one undo entry. |
 | `voxel validate` | The whole project: identities, sidecars, references, overrides. |
 | `voxel behavior new` | Scaffold a C++ behaviour and list it in `CMakeLists.txt`. |

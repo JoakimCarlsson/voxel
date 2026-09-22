@@ -27,6 +27,10 @@ void Behavior::contact(const ContactEvent&) {}
 
 void Behavior::voxel_destruction(const VoxelDestructionEvent&) {}
 
+void Behavior::animation_event(const AnimationEvent&) {}
+
+void Behavior::animation_status(const AnimationStatusEvent&) {}
+
 void Behavior::destroy() {}
 
 Scene& Behavior::scene() const noexcept {

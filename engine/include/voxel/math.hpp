@@ -183,6 +183,10 @@ struct Quat {
 [[nodiscard]] Quat quat_from_axis_angle(Vec3 axis, float radians) noexcept;
 [[nodiscard]] Quat quat_from_basis(const Basis& basis) noexcept;
 [[nodiscard]] Basis basis_from_quat(Quat q) noexcept;
+[[nodiscard]] Vec3 basis_scale(const Basis& basis) noexcept;
+[[nodiscard]] Quat basis_rotation(const Basis& basis) noexcept;
+[[nodiscard]] Basis basis_from_rotation_scale(Quat rotation,
+                                              Vec3 scale) noexcept;
 [[nodiscard]] Quat integrate_rotation(Quat q, Vec3 angular_delta) noexcept;
 [[nodiscard]] Quat slerp(Quat a, Quat b, float t) noexcept;
 

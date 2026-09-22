@@ -6,10 +6,12 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#include <voxel/animation_clip.hpp>
 #include <voxel/asset_meta.hpp>
 #include <voxel/audio_clip.hpp>
 #include <voxel/audio_resource.hpp>
 #include <voxel/project_tree.hpp>
+#include <voxel/scene_animation.hpp>
 #include <voxel/scene_audio.hpp>
 
 namespace voxel::cli {
@@ -106,6 +108,10 @@ void check_document(Value& out, Context& context, const std::string& relative) {
          validate_audio_document(document, context.registry())) {
         problems.push_back(std::move(entry));
     }
+    for (DocumentDiagnostic& entry :
+         validate_animation_document(document, context.registry())) {
+        problems.push_back(std::move(entry));
+    }
     for (const DocumentDiagnostic& entry : problems) {
         add_problem(out, Problem{entry.severity == DiagnosticSeverity::Error
                                      ? "error"
@@ -125,6 +131,18 @@ void check_document(Value& out, Context& context, const std::string& relative) {
     }
     for (const PrefabInstanceRecord& instance : document.instances) {
         check_instance(out, context, relative, instance);
+    }
+}
+
+void check_animation_clip(Value& out, const ProjectEntry& entry) {
+    try {
+        const AnimationClipAsset clip = load_animation_clip(entry.absolute);
+        for (const std::string& problem : validate_animation_clip(clip)) {
+            add_problem(out, Problem{"error", problem, entry.relative});
+        }
+    } catch (const std::exception& problem) {
+        add_problem(
+            out, Problem{"error", std::string{problem.what()}, entry.relative});
     }
 }
 
@@ -219,6 +237,8 @@ OpResult validate_project(Context& context, const Invocation&) {
             check_audio_resource(out, context, entry);
         } else if (entry.kind == EntryKind::Audio) {
             check_audio_clip(out, entry);
+        } else if (entry.kind == EntryKind::Animation) {
+            check_animation_clip(out, entry);
         }
     }
 

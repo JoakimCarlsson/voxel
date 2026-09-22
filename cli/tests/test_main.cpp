@@ -12,6 +12,8 @@ void test_project_info();
 void test_scene_reads();
 void test_registry_reads();
 void test_asset_reads();
+void test_animation_clips();
+void test_animation_component();
 void test_audio_assets();
 void test_audio_scene_validation();
 void test_audio_asset_formats();
@@ -49,6 +51,8 @@ int main() {
     voxel::cli::test::test_registry_reads();
     voxel::cli::test::test_asset_reads();
     voxel::cli::test::test_project_validate();
+    voxel::cli::test::test_animation_clips();
+    voxel::cli::test::test_animation_component();
     voxel::cli::test::test_audio_assets();
     voxel::cli::test::test_audio_scene_validation();
     voxel::cli::test::test_audio_asset_formats();

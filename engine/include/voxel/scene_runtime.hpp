@@ -80,10 +80,18 @@ class SceneRuntime final {
 
     void subscribe_contacts(Behavior& behavior);
     void subscribe_voxel_destruction(Behavior& behavior);
+    void subscribe_animation_events(Behavior& behavior);
 
     [[nodiscard]] std::span<const ContactEvent> contacts() const noexcept;
     [[nodiscard]] std::span<const VoxelDestructionEvent>
     destructions() const noexcept;
+    [[nodiscard]] std::span<const AnimationEvent>
+    animation_events() const noexcept;
+    [[nodiscard]] std::span<const AnimationStatusEvent>
+    animation_status_events() const noexcept;
+
+    void set_animating(bool animating) noexcept;
+    [[nodiscard]] bool animating() const noexcept;
 
   private:
     struct Impl;

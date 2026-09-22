@@ -154,6 +154,7 @@ if(VOXEL_ENABLE_PROFILER)
 endif()
 
 add_library(voxel_engine STATIC
+    assets/animation_clip.cpp
     assets/asset_library.cpp
     assets/asset_meta.cpp
     assets/audio_resource.cpp
@@ -215,6 +216,7 @@ add_library(voxel_engine STATIC
     renderer/world_volume_vulkan.cpp
       scene/camera.cpp
       scene/entity.cpp
+    scene/animation.cpp
     scene/behavior.cpp
     scene/component_adapters.cpp
     scene/light.cpp
@@ -225,6 +227,7 @@ add_library(voxel_engine STATIC
     scene/world_volume.cpp
     scene/scene_debug.cpp
     scene/scene.cpp
+    scene/scene_animation.cpp
     scene/scene_audio.cpp
     ui/imgui/ui_imgui.cpp
     voxel/voxel_grid.cpp
@@ -429,6 +432,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_audio_authoring.cpp
         tests/test_audio_clip.cpp
         tests/test_audio_mixer.cpp
+        tests/test_animation.cpp
         tests/test_audio_resource.cpp
         tests/test_audio_stream.cpp
         tests/test_audio_spatial.cpp

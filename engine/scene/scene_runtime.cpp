@@ -43,8 +43,12 @@ struct SceneRuntime::Impl {
     std::vector<BehaviorSlot> behaviors;
     std::vector<Behavior*> contact_subscribers;
     std::vector<Behavior*> destruction_subscribers;
+    std::vector<Behavior*> animation_subscribers;
     std::vector<ContactEvent> contacts;
     std::vector<VoxelDestructionEvent> destructions;
+    std::vector<AnimationEvent> animation_events;
+    std::vector<AnimationStatusEvent> animation_status_events;
+    bool animating{true};
     std::vector<std::pair<std::uint64_t, SpawnRequest>> pending_spawns;
     std::vector<std::pair<std::uint64_t, SpawnResult>> spawn_results;
     std::vector<Realization> spawned;
@@ -69,6 +73,7 @@ struct SceneRuntime::Impl {
     void forget(Behavior* behavior) {
         std::erase(contact_subscribers, behavior);
         std::erase(destruction_subscribers, behavior);
+        std::erase(animation_subscribers, behavior);
     }
 
     void teardown(BehaviorSlot& slot) {
@@ -88,6 +93,7 @@ struct SceneRuntime::Impl {
         behaviors.clear();
         contact_subscribers.clear();
         destruction_subscribers.clear();
+        animation_subscribers.clear();
     }
 
     [[nodiscard]] std::size_t construct(const Realization& local,
@@ -237,6 +243,21 @@ struct SceneRuntime::Impl {
         }
     }
 
+    void dispatch_animation_events() {
+        const std::vector<Behavior*> targets = animation_subscribers;
+        for (Behavior* behavior : targets) {
+            if (!behavior->active_) {
+                continue;
+            }
+            for (const AnimationEvent& event : animation_events) {
+                behavior->animation_event(event);
+            }
+            for (const AnimationStatusEvent& event : animation_status_events) {
+                behavior->animation_status(event);
+            }
+        }
+    }
+
     void dispatch_events() {
         const std::vector<Behavior*> contact_targets = contact_subscribers;
         for (Behavior* behavior : contact_targets) {
@@ -370,6 +391,8 @@ void SceneRuntime::unload() {
     impl_->error.clear();
     impl_->contacts.clear();
     impl_->destructions.clear();
+    impl_->animation_events.clear();
+    impl_->animation_status_events.clear();
     impl_->pending_spawns.clear();
     impl_->spawn_results.clear();
 }
@@ -422,6 +445,18 @@ void SceneRuntime::after_physics_step() {
 
 void SceneRuntime::update(const FrameInfo& frame) {
     impl_->refresh_activation();
+    impl_->animation_events.clear();
+    impl_->animation_status_events.clear();
+    if (impl_->animating) {
+        impl_->scene.advance_animations(frame.delta_seconds);
+        const std::span<const AnimationEvent> fired =
+            impl_->scene.animation_events();
+        impl_->animation_events.assign(fired.begin(), fired.end());
+        const std::span<const AnimationStatusEvent> changes =
+            impl_->scene.animation_status_events();
+        impl_->animation_status_events.assign(changes.begin(), changes.end());
+        impl_->dispatch_animation_events();
+    }
     for (BehaviorSlot& slot : impl_->behaviors) {
         if (slot.initialized && slot.behavior->active_) {
             slot.behavior->update(frame);
@@ -550,6 +585,31 @@ void SceneRuntime::subscribe_voxel_destruction(Behavior& behavior) {
         impl_->destruction_subscribers.end()) {
         impl_->destruction_subscribers.push_back(&behavior);
     }
+}
+
+void SceneRuntime::subscribe_animation_events(Behavior& behavior) {
+    if (std::ranges::find(impl_->animation_subscribers, &behavior) ==
+        impl_->animation_subscribers.end()) {
+        impl_->animation_subscribers.push_back(&behavior);
+    }
+}
+
+void SceneRuntime::set_animating(bool animating) noexcept {
+    impl_->animating = animating;
+}
+
+bool SceneRuntime::animating() const noexcept {
+    return impl_->animating;
+}
+
+std::span<const AnimationEvent>
+SceneRuntime::animation_events() const noexcept {
+    return impl_->animation_events;
+}
+
+std::span<const AnimationStatusEvent>
+SceneRuntime::animation_status_events() const noexcept {
+    return impl_->animation_status_events;
 }
 
 std::span<const ContactEvent> SceneRuntime::contacts() const noexcept {

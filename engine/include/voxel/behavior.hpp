@@ -36,6 +36,8 @@ class Behavior {
     virtual void update(const FrameInfo& frame);
     virtual void contact(const ContactEvent& event);
     virtual void voxel_destruction(const VoxelDestructionEvent& event);
+    virtual void animation_event(const AnimationEvent& event);
+    virtual void animation_status(const AnimationStatusEvent& event);
     virtual void destroy();
 
     [[nodiscard]] Scene& scene() const noexcept;

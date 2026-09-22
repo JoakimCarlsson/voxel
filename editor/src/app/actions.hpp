@@ -70,6 +70,7 @@ struct ActionRequest {
 class ActionQueue final {
   public:
     void request(EditorAction action, std::string payload = {});
+    void withdraw(EditorAction action);
     [[nodiscard]] std::vector<ActionRequest> take();
     [[nodiscard]] bool empty() const noexcept;
 
