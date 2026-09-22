@@ -5,7 +5,7 @@
 - CMake 3.25 or newer
 - Ninja
 - A C++23 compiler
-- clang-format and clang-tidy
+- clang-format, clang-tidy and run-clang-tidy
 - GNU Make
 - A Vulkan 1.3 driver and `dxc`
 

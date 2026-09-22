@@ -142,9 +142,9 @@ void AnimationPanel::load(EditorContext& context, const std::string& relative) {
     restore_preview(context);
     error_.clear();
     dirty_ = false;
-    playing_ = false;
+    playback_.playing = false;
     playhead_ = 0.0F;
-    direction_ = 1.0F;
+    playback_.direction = 1.0F;
     scroll_seconds_ = 0.0F;
     selected_ = KeyRef{};
     dragging_ = KeyRef{};
@@ -200,21 +200,21 @@ float snap_seconds(float seconds, SnapGrid grid) noexcept {
 }
 
 float advance_playhead(float position, float delta_seconds,
-                       const AnimationClipAsset& clip, bool& playing,
-                       float& direction) noexcept {
+                       const AnimationClipAsset& clip,
+                       PlaybackState& playback) noexcept {
     const float length = std::max(clip.duration_seconds, 0.0F);
-    if (!playing || length <= 0.0F) {
+    if (!playback.playing || length <= 0.0F) {
         return std::clamp(position, 0.0F, length);
     }
     if (clip.loop != AnimationLoopMode::PingPong) {
-        direction = 1.0F;
+        playback.direction = 1.0F;
     }
-    float moved = position + (delta_seconds * direction);
+    float moved = position + (delta_seconds * playback.direction);
     switch (clip.loop) {
     case AnimationLoopMode::None:
         if (moved >= length) {
             moved = length;
-            playing = false;
+            playback.playing = false;
         }
         break;
     case AnimationLoopMode::Linear:
@@ -226,10 +226,10 @@ float advance_playhead(float position, float delta_seconds,
     case AnimationLoopMode::PingPong:
         if (moved > length) {
             moved = length;
-            direction = -direction;
+            playback.direction = -playback.direction;
         } else if (moved < 0.0F) {
             moved = 0.0F;
-            direction = -direction;
+            playback.direction = -playback.direction;
         }
         break;
     }
@@ -242,8 +242,7 @@ float AnimationPanel::snapped(float seconds) const noexcept {
 }
 
 void AnimationPanel::advance(float delta_seconds) {
-    playhead_ =
-        advance_playhead(playhead_, delta_seconds, clip_, playing_, direction_);
+    playhead_ = advance_playhead(playhead_, delta_seconds, clip_, playback_);
 }
 
 void AnimationPanel::insert_key(EditorContext& context, KeySlot slot) {
@@ -434,14 +433,14 @@ void AnimationPanel::draw_toolbar(EditorContext& context) {
         playhead_ = snapped(playhead_ - std::max(clip_.step_seconds, 0.001F));
     }
     ImGui::SameLine();
-    if (ImGui::Button(playing_ ? "Pause" : "Play")) {
-        playing_ = !playing_;
+    if (ImGui::Button(playback_.playing ? "Pause" : "Play")) {
+        playback_.playing = !playback_.playing;
     }
     ImGui::SameLine();
     if (ImGui::Button("Stop")) {
-        playing_ = false;
+        playback_.playing = false;
         playhead_ = 0.0F;
-        direction_ = 1.0F;
+        playback_.direction = 1.0F;
         restore_preview(context);
     }
     ImGui::SameLine();
@@ -459,7 +458,7 @@ void AnimationPanel::draw_toolbar(EditorContext& context) {
     if (ImGui::DragFloat("##time", &position, 0.01F, 0.0F,
                          clip_.duration_seconds, "%.3fs")) {
         playhead_ = std::clamp(position, 0.0F, clip_.duration_seconds);
-        playing_ = false;
+        playback_.playing = false;
     }
 
     ImGui::SameLine();
@@ -553,7 +552,7 @@ void AnimationPanel::draw_ruler(const TimelineLane& lane, float height) {
         "##ruler", ImVec2{std::max(lane.right - lane.left, 1.0F), height});
     if (ImGui::IsItemActive()) {
         playhead_ = snapped(lane.seconds_at(ImGui::GetIO().MousePos.x));
-        playing_ = false;
+        playback_.playing = false;
     }
 }
 
@@ -667,7 +666,7 @@ void AnimationPanel::draw_track(EditorContext& context, std::size_t index,
         selected_ = KeyRef{index, nearest, true};
         dragging_ = selected_;
         playhead_ = track.keys[nearest].time;
-        playing_ = false;
+        playback_.playing = false;
     }
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
         nearest < track.keys.size()) {
@@ -753,7 +752,7 @@ void AnimationPanel::draw_marker_list() {
         ImGui::PushID(static_cast<int>(index));
         if (ImGui::SmallButton("Go")) {
             playhead_ = marker.time;
-            playing_ = false;
+            playback_.playing = false;
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("X")) {
@@ -925,7 +924,7 @@ void AnimationPanel::draw_timeline(EditorContext& context) {
             scroll_seconds_ -= wheel * (visible_seconds * 0.15F);
         }
     }
-    if (playing_) {
+    if (playback_.playing) {
         const float shown =
             lane_width / std::max(lane.pixels_per_second, 0.01F);
         if (playhead_ > scroll_seconds_ + shown) {

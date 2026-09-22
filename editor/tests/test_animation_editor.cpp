@@ -104,35 +104,26 @@ void test_animation_timeline() {
     AnimationClipAsset clip;
     clip.duration_seconds = 2.0F;
     clip.loop = AnimationLoopMode::None;
-    bool playing = true;
-    float direction = 1.0F;
-    VOXEL_CHECK(
-        approx(advance_playhead(0.0F, 0.5F, clip, playing, direction), 0.5F));
-    VOXEL_CHECK(playing);
-    VOXEL_CHECK(
-        approx(advance_playhead(1.9F, 0.5F, clip, playing, direction), 2.0F));
-    VOXEL_CHECK(!playing);
-    VOXEL_CHECK(
-        approx(advance_playhead(1.0F, 0.5F, clip, playing, direction), 1.0F));
+    PlaybackState playback{true, 1.0F};
+    VOXEL_CHECK(approx(advance_playhead(0.0F, 0.5F, clip, playback), 0.5F));
+    VOXEL_CHECK(playback.playing);
+    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playback), 2.0F));
+    VOXEL_CHECK(!playback.playing);
+    VOXEL_CHECK(approx(advance_playhead(1.0F, 0.5F, clip, playback), 1.0F));
 
-    playing = true;
+    playback.playing = true;
     clip.loop = AnimationLoopMode::Linear;
-    VOXEL_CHECK(
-        approx(advance_playhead(1.9F, 0.5F, clip, playing, direction), 0.4F));
-    VOXEL_CHECK(playing);
+    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playback), 0.4F));
+    VOXEL_CHECK(playback.playing);
 
     clip.loop = AnimationLoopMode::PingPong;
-    VOXEL_CHECK(
-        approx(advance_playhead(1.9F, 0.5F, clip, playing, direction), 2.0F));
-    VOXEL_CHECK(direction < 0.0F);
-    VOXEL_CHECK(
-        approx(advance_playhead(2.0F, 0.5F, clip, playing, direction), 1.5F));
-    VOXEL_CHECK(
-        approx(advance_playhead(0.3F, 0.5F, clip, playing, direction), 0.0F));
-    VOXEL_CHECK(direction > 0.0F);
-    VOXEL_CHECK(
-        approx(advance_playhead(0.0F, 0.5F, clip, playing, direction), 0.5F));
-    VOXEL_CHECK(playing);
+    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playback), 2.0F));
+    VOXEL_CHECK(playback.direction < 0.0F);
+    VOXEL_CHECK(approx(advance_playhead(2.0F, 0.5F, clip, playback), 1.5F));
+    VOXEL_CHECK(approx(advance_playhead(0.3F, 0.5F, clip, playback), 0.0F));
+    VOXEL_CHECK(playback.direction > 0.0F);
+    VOXEL_CHECK(approx(advance_playhead(0.0F, 0.5F, clip, playback), 0.5F));
+    VOXEL_CHECK(playback.playing);
 }
 
 } // namespace voxel::editor::test

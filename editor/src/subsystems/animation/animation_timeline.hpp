@@ -26,6 +26,11 @@ struct SnapGrid {
     bool snap{true};
 };
 
+struct PlaybackState {
+    bool playing{};
+    float direction{1.0F};
+};
+
 struct KeySlot {
     std::size_t track{};
     float time{};
@@ -34,7 +39,7 @@ struct KeySlot {
 [[nodiscard]] float snap_seconds(float seconds, SnapGrid grid) noexcept;
 [[nodiscard]] float advance_playhead(float position, float delta_seconds,
                                      const AnimationClipAsset& clip,
-                                     bool& playing, float& direction) noexcept;
+                                     PlaybackState& playback) noexcept;
 
 class AnimationPanel final : public PanelContribution {
   public:
@@ -76,10 +81,9 @@ class AnimationPanel final : public PanelContribution {
 
     bool visible_{};
     bool dirty_{};
-    bool playing_{};
     bool snap_{true};
     float playhead_{};
-    float direction_{1.0F};
+    PlaybackState playback_{};
     float zoom_{1.0F};
     float scroll_seconds_{};
     KeyRef selected_{};
