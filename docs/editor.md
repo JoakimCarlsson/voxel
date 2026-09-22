@@ -260,19 +260,31 @@ a `voxel.audio_source` already pointing at it. Audio Source, Audio Listener,
 Audio Zone and Animation Player reach the Create menu the same way cameras and
 lights do, from the registered component types.
 
-`subsystems/animation/` owns the Animation panel. It edits one `.anim` clip:
-its duration, loop mode and authoring step, its track list, and the keys on each
-track. The Project panel opens it on double-click and creates new clips from
-Create, and the Animation Player inspector opens it for any clip in the
-component's library.
+`subsystems/animation/` owns the Animation panel, which docks beside the Console
+and shows itself when a clip is opened. It is a timeline: a transport row, a
+time ruler with a draggable playhead, and one lane per track with its keys drawn
+as diamonds joined by a line. The Project panel opens a clip on double-click and
+creates new ones from Create, and the Animation Player inspector opens any clip
+in the component's library.
 
-The panel does not simulate: `App::plays_animation` is false for the editor, so
-authored clips are inert the way authored bodies and audio sources are.
-Scrubbing the playhead moves nothing by itself. **Key from selection** writes
-the selected entity's authored transform as a key at the playhead, and **Pose
-selection** writes the sampled value back onto that entity as one undo entry, so
-a pose is built with the gizmo in the viewport and captured, then read back to
-check it.
+| In the lane | Does |
+| --- | --- |
+| Click a key | Select it and move the playhead to it |
+| Drag a key | Move it in time, snapped to the clip's step while Snap is on |
+| Double-click empty lane | Insert a key there, valued from the selected entity |
+| Right-click a key | Delete it, or key the playhead |
+| Right-click a track header | Target, interpolation, key at playhead, remove |
+| Ctrl+wheel, wheel | Zoom about the pointer, pan along the clip |
+| Delete | Remove the selected key |
+
+The selected key's value is edited below the lanes: a position, a rotation in
+degrees, an active flag or an event name.
+
+Playing or scrubbing poses the clip's entities in the preview scene so the
+viewport shows the motion; the authored document is untouched and the poses are
+put back when playback stops or another clip is opened. Nothing simulates on its
+own: `App::plays_animation` is false for the editor, so an authored clip is
+inert until the game runs, exactly as authored bodies and audio sources are.
 
 ## Authoring is data; triggering stays in C++
 

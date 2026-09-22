@@ -90,11 +90,11 @@ plays `autoplay` if the component is enabled.
 
 ## Authoring
 
-The Animation panel edits one `.anim`: clip settings, the track list, and the
-keys on each track. **Key from selection** writes the selected entity's authored
-transform as a key at the playhead, and **Pose selection** writes the sampled
-value back onto the selected entity as one undo entry, so a pose can be built in
-the viewport with the gizmo and captured.
+The Animation panel is a timeline: transport, a time ruler with a draggable
+playhead, and a lane per track whose keys are diamonds you click, drag, insert
+and delete. Playing or scrubbing poses the clip's entities in the preview scene,
+so the viewport shows the motion without the document changing. The interactions
+are listed in [editor.md](editor.md).
 
 The same edits are available headless through `voxel anim`, described in
 [cli.md](cli.md).

@@ -82,4 +82,44 @@ void test_animation_editor() {
     std::filesystem::remove_all(root, failed);
 }
 
+void test_animation_timeline() {
+    TimelineLane lane;
+    lane.left = 100.0F;
+    lane.right = 500.0F;
+    lane.seconds_at_left = 0.0F;
+    lane.pixels_per_second = 200.0F;
+    VOXEL_CHECK(approx(lane.x_of(0.0F), 100.0F));
+    VOXEL_CHECK(approx(lane.x_of(1.5F), 400.0F));
+    VOXEL_CHECK(approx(lane.seconds_at(400.0F), 1.5F));
+    lane.seconds_at_left = 0.5F;
+    VOXEL_CHECK(approx(lane.x_of(0.5F), 100.0F));
+    VOXEL_CHECK(approx(lane.seconds_at(100.0F), 0.5F));
+
+    VOXEL_CHECK(approx(snap_seconds(0.26F, SnapGrid{0.1F, 2.0F, true}), 0.3F));
+    VOXEL_CHECK(
+        approx(snap_seconds(0.26F, SnapGrid{0.1F, 2.0F, false}), 0.26F));
+    VOXEL_CHECK(approx(snap_seconds(-1.0F, SnapGrid{0.1F, 2.0F, true}), 0.0F));
+    VOXEL_CHECK(approx(snap_seconds(9.0F, SnapGrid{0.1F, 2.0F, true}), 2.0F));
+
+    AnimationClipAsset clip;
+    clip.duration_seconds = 2.0F;
+    clip.loop = AnimationLoopMode::None;
+    bool playing = true;
+    VOXEL_CHECK(approx(advance_playhead(0.0F, 0.5F, clip, playing), 0.5F));
+    VOXEL_CHECK(playing);
+    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playing), 2.0F));
+    VOXEL_CHECK(!playing);
+    VOXEL_CHECK(approx(advance_playhead(1.0F, 0.5F, clip, playing), 1.0F));
+
+    playing = true;
+    clip.loop = AnimationLoopMode::Linear;
+    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playing), 0.4F));
+    VOXEL_CHECK(playing);
+
+    clip.loop = AnimationLoopMode::PingPong;
+    VOXEL_CHECK(approx(advance_playhead(1.9F, 0.5F, clip, playing), 1.6F));
+    VOXEL_CHECK(approx(advance_playhead(0.1F, -0.5F, clip, playing), 0.4F));
+    VOXEL_CHECK(playing);
+}
+
 } // namespace voxel::editor::test

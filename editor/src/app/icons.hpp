@@ -52,6 +52,8 @@
 #define VOXEL_ICON_LISTENER "\xEE\x8E\x82"
 // list-music - an audio selection resource
 #define VOXEL_ICON_AUDIO_LIST "\xEE\x8B\xA0"
+// film - an animation clip
+#define VOXEL_ICON_ANIMATION "\xEE\x83\x90"
 // waves - an acoustic zone
 #define VOXEL_ICON_ZONE "\xEE\x8A\x83"
 // folder - a project folder

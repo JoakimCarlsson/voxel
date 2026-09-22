@@ -21,6 +21,7 @@ void test_game_view();
 void test_session_server();
 void test_reload_document();
 void test_animation_editor();
+void test_animation_timeline();
 void test_audio_editor();
 } // namespace voxel::editor::test
 
@@ -43,6 +44,7 @@ int main() {
     voxel::editor::test::test_session_server();
     voxel::editor::test::test_reload_document();
     voxel::editor::test::test_animation_editor();
+    voxel::editor::test::test_animation_timeline();
     voxel::editor::test::test_audio_editor();
     const int failed = voxel::editor::test::failures();
     if (failed == 0) {

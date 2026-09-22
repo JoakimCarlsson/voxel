@@ -128,6 +128,8 @@ void begin_modal(Modal modal, const ModalRequest& request) {
         return VOXEL_ICON_AUDIO;
     case EntryKind::AudioResource:
         return VOXEL_ICON_AUDIO_LIST;
+    case EntryKind::Animation:
+        return VOXEL_ICON_ANIMATION;
     case EntryKind::Source:
         return VOXEL_ICON_SCRIPT;
     case EntryKind::Text:
@@ -150,6 +152,8 @@ void begin_modal(Modal modal, const ModalRequest& request) {
     case EntryKind::Audio:
     case EntryKind::AudioResource:
         return palette().axis_z;
+    case EntryKind::Animation:
+        return palette().axis_y;
     case EntryKind::Folder:
     case EntryKind::Text:
     case EntryKind::Other:
