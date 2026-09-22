@@ -28,6 +28,7 @@ void test_ui_letterbox();
 void test_ui_snapping();
 void test_ui_layout_record();
 void test_ui_creation_parent();
+void test_ui_drag_rule();
 void test_ui_guides();
 } // namespace voxel::editor::test
 
@@ -57,6 +58,7 @@ int main() {
     voxel::editor::test::test_ui_snapping();
     voxel::editor::test::test_ui_layout_record();
     voxel::editor::test::test_ui_creation_parent();
+    voxel::editor::test::test_ui_drag_rule();
     voxel::editor::test::test_ui_guides();
     const int failed = voxel::editor::test::failures();
     if (failed == 0) {

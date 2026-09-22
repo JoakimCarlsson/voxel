@@ -189,6 +189,28 @@ void test_ui_creation_parent() {
     VOXEL_CHECK(!is_ui_container(component_keys::ui_label));
 }
 
+void test_ui_drag_rule() {
+    PointerTarget target;
+    target.movable = true;
+    target.on_handle = true;
+    VOXEL_CHECK(begins_drag(target));
+
+    target.over_descendant = true;
+    VOXEL_CHECK(!begins_drag(target));
+    target.on_edge = true;
+    VOXEL_CHECK(begins_drag(target));
+
+    target.on_edge = false;
+    target.over_descendant = false;
+    target.movable = false;
+    VOXEL_CHECK(!begins_drag(target));
+
+    target.movable = true;
+    target.on_handle = false;
+    target.on_edge = false;
+    VOXEL_CHECK(!begins_drag(target));
+}
+
 void test_ui_guides() {
     KeyValueFile file;
     ProjectState written;

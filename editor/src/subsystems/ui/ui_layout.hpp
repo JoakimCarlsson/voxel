@@ -78,4 +78,13 @@ struct SnapInput {
 void gather_edges(const Rect2& rect, std::vector<float>& horizontal,
                   std::vector<float>& vertical);
 
+struct PointerTarget {
+    bool movable{false};
+    bool on_handle{false};
+    bool on_edge{false};
+    bool over_descendant{false};
+};
+
+[[nodiscard]] bool begins_drag(const PointerTarget& target) noexcept;
+
 } // namespace voxel::editor

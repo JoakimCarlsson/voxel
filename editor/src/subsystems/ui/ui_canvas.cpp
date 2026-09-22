@@ -144,17 +144,26 @@ control_nodes(const Scene& scene, const authoring::Preview& preview) {
     return nodes;
 }
 
+struct Hit {
+    ui::Control* control{};
+    float area{};
+};
+
 void hit_test(ui::Control& control, Vec2 pointer,
               const std::unordered_map<const ui::Control*, Guid>& nodes,
-              ui::Control*& found) {
+              Hit& best) {
     if (!control.visible()) {
         return;
     }
-    if (control.global_rect().contains(pointer) && nodes.contains(&control)) {
-        found = &control;
+    const Rect2 rect = control.global_rect();
+    if (rect.contains(pointer) && nodes.contains(&control)) {
+        const float area = rect.size.x * rect.size.y;
+        if (best.control == nullptr || area <= best.area) {
+            best = Hit{&control, area};
+        }
     }
     for (const std::unique_ptr<ui::Control>& child : control.children()) {
-        hit_test(*child, pointer, nodes, found);
+        hit_test(*child, pointer, nodes, best);
     }
 }
 
@@ -989,21 +998,26 @@ bool UiCanvas::update(EditorContext& context, const OverlayInput& input) {
 
     const std::unordered_map<const ui::Control*, Guid> nodes =
         control_nodes(scene, context.preview);
-    ui::Control* under = nullptr;
+    Hit hit;
     if (input.hovered && geometry.area.contains(input.pointer)) {
-        hit_test(scene.ui().root(), input.pointer, nodes, under);
+        hit_test(scene.ui().root(), input.pointer, nodes, hit);
     }
+    ui::Control* under = hit.control;
 
     if (input.pressed) {
         if (begin_guide(context, geometry, input.pointer)) {
             consumed_ = true;
             return true;
         }
-        const bool over_child =
-            under != nullptr && nodes.at(under) != selected.node;
-        const bool edge = handle != Handle::None && handle != Handle::Body;
-        if (handle != Handle::None && selected.movable &&
-            (edge || !over_child)) {
+        PointerTarget target;
+        target.movable = selected.movable;
+        target.on_handle = handle != Handle::None;
+        target.on_edge = target.on_handle && handle != Handle::Body;
+        target.over_descendant = under != nullptr &&
+                                 selected.control != nullptr &&
+                                 under != selected.control &&
+                                 selected.control->is_ancestor_of(*under);
+        if (begins_drag(target)) {
             if (const EntityRecord* record =
                     find_entity(content, selected.node);
                 record != nullptr) {

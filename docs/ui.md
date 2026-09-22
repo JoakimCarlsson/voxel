@@ -219,9 +219,17 @@ interface subsystem's 2D overlay: a
 panel and takes the pointer before the 3D gizmo and the 3D pick do.
 
 Clicking a control selects its entity, and selecting an entity in the
-hierarchy outlines its control. The hit test walks the control tree back to
-front and takes the deepest control the document owns, which is why a label
-inside a container selects the label rather than the container.
+hierarchy outlines its control. Of the controls under the pointer the hit test
+takes the smallest, and the topmost of those when two are the same size, so a
+label inside a container selects the label, and a full-rect container spanning
+the whole interface never swallows a click meant for the widget drawn beneath
+it. Clicking where only that container lies still selects it.
+
+Once a control is selected, a press inside its rectangle starts a drag. The
+exception is a press over one of its own descendants, which selects the
+descendant instead — that is what makes a container and the widgets inside it
+both reachable. A control that merely overlaps the selection is not a
+descendant and does not interrupt the drag.
 
 The selected control carries eight resize handles and four anchor handles. A
 drag on the body moves it, a drag on an edge or corner resizes it, and a drag

@@ -190,4 +190,11 @@ void gather_edges(const Rect2& rect, std::vector<float>& horizontal,
     vertical.push_back(rect.bottom());
 }
 
+bool begins_drag(const PointerTarget& target) noexcept {
+    if (!target.movable || !target.on_handle) {
+        return false;
+    }
+    return target.on_edge || !target.over_descendant;
+}
+
 } // namespace voxel::editor
