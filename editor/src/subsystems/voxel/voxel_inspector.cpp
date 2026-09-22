@@ -71,10 +71,10 @@ class VoxelBodyGizmo final : public GizmoContribution {
                                              document->content(), entity);
         const Transform global =
             node_global_transform(document->content(), entity);
-        const bool dynamic =
-            property_string(component, "mode", "static") == "dynamic";
-        const ImU32 color =
-            dynamic ? palette().axis_y : palette().text_secondary;
+        const std::string mode = property_string(component, "mode", "static");
+        const ImU32 color = mode == "dynamic"     ? palette().axis_y
+                            : mode == "kinematic" ? palette().axis_z
+                                                  : palette().text_secondary;
         draw.box(global, local, GizmoStroke{color, 1.0F});
         const auto anchor = static_cast<std::int32_t>(
             property_int(component, "anchor_below", -1));

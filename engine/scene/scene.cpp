@@ -32,6 +32,10 @@ struct VoxelBodyState {
 
 inline constexpr std::uint64_t destruction_settle_steps = 8;
 
+[[nodiscard]] constexpr bool is_dynamic(VoxelBodyKind kind) noexcept {
+    return kind == VoxelBodyKind::Dynamic;
+}
+
 [[nodiscard]] std::size_t cell_index(GridDims dims, VoxelCoord coord) noexcept {
     return coord.x + static_cast<std::size_t>(dims.x) *
                          (coord.y + static_cast<std::size_t>(dims.y) * coord.z);
@@ -423,7 +427,7 @@ connected_components(const VoxelGrid& grid, const std::vector<bool>& selected,
 
 [[nodiscard]] Transform state_transform(const auto& impl,
                                         const VoxelBodyState& state) {
-    if (state.kind == VoxelBodyKind::Dynamic) {
+    if (is_dynamic(state.kind)) {
         return impl.physics.rigid_body(state.rigid).transform();
     }
     return impl.physics.static_body(state.fixed).transform();
@@ -453,7 +457,7 @@ void set_state_kind(auto& impl, VoxelBodyState& state, EntityHandle owner,
         state.fixed = {};
     }
     state.kind = kind;
-    if (kind == VoxelBodyKind::Dynamic) {
+    if (is_dynamic(kind)) {
         state.rigid = impl.physics.create_rigid_body();
         RigidBody& body = impl.physics.rigid_body(state.rigid);
         body.set_transform(transform);
@@ -462,7 +466,9 @@ void set_state_kind(auto& impl, VoxelBodyState& state, EntityHandle owner,
         body.set_voxel_grid(state.grid);
     } else {
         state.fixed = impl.physics.create_static_body();
-        impl.physics.static_body(state.fixed).set_transform(transform);
+        StaticBody& fixed = impl.physics.static_body(state.fixed);
+        fixed.set_transform(transform);
+        fixed.set_kinematic(kind == VoxelBodyKind::Kinematic);
     }
     if (state.rigid.valid()) {
         impl.rigid_body_owners.set(state.rigid, owner);
@@ -517,7 +523,7 @@ create_piece(auto& impl, EntityHandle source, GridDims source_dims,
     state.anchor_below =
         anchor_below - static_cast<std::int32_t>(component.min.y);
     state.created_step = impl.physics_step;
-    if (kind == VoxelBodyKind::Dynamic) {
+    if (is_dynamic(kind)) {
         state.rigid = impl.physics.create_rigid_body();
         RigidBody& body = impl.physics.rigid_body(state.rigid);
         body.set_transform(transform);
@@ -526,7 +532,9 @@ create_piece(auto& impl, EntityHandle source, GridDims source_dims,
         body.set_voxel_grid(grid);
     } else {
         state.fixed = impl.physics.create_static_body();
-        impl.physics.static_body(state.fixed).set_transform(transform);
+        StaticBody& fixed = impl.physics.static_body(state.fixed);
+        fixed.set_transform(transform);
+        fixed.set_kinematic(kind == VoxelBodyKind::Kinematic);
     }
     const EntityHandle entity = emplace_entity(
         impl, EntityConfig{"VoxelPiece" + std::to_string(++impl.generated_name),
@@ -900,7 +908,7 @@ void Scene::Impl::synchronize_voxel_colliders() {
         if (state.collider_version == grid.version()) {
             continue;
         }
-        if (state.kind == VoxelBodyKind::Dynamic) {
+        if (is_dynamic(state.kind)) {
             build_voxel_colliders(physics.rigid_body(state.rigid), grid);
         } else {
             build_voxel_colliders(physics.static_body(state.fixed), grid);
@@ -1119,8 +1127,12 @@ void Scene::Impl::process_destruction() {
         const VoxelBodyKind source_kind = state.kind;
         const std::int32_t anchor_below = state.anchor_below;
         MotionState motion{};
-        if (state.kind == VoxelBodyKind::Dynamic) {
+        if (is_dynamic(state.kind)) {
             const RigidBody& body = physics.rigid_body(state.rigid);
+            motion.linear = body.linear_velocity();
+            motion.angular = body.angular_velocity();
+        } else if (state.kind == VoxelBodyKind::Kinematic) {
+            const StaticBody& body = physics.static_body(state.fixed);
             motion.linear = body.linear_velocity();
             motion.angular = body.angular_velocity();
         }
@@ -1130,8 +1142,8 @@ void Scene::Impl::process_destruction() {
             connected_components(source, failed, -1);
         std::size_t retained = std::numeric_limits<std::size_t>::max();
         for (std::size_t i = 0; i < solid_components.size(); ++i) {
-            const bool eligible = source_kind == VoxelBodyKind::Dynamic ||
-                                  solid_components[i].anchored;
+            const bool eligible =
+                is_dynamic(source_kind) || solid_components[i].anchored;
             if (eligible &&
                 (retained == std::numeric_limits<std::size_t>::max() ||
                  solid_components[i].cells.size() >
@@ -1159,9 +1171,8 @@ void Scene::Impl::process_destruction() {
                 }
             }
             const VoxelBodyKind retained_kind =
-                source_kind == VoxelBodyKind::Static &&
-                        solid_components[retained].anchored
-                    ? VoxelBodyKind::Static
+                !is_dynamic(source_kind) && solid_components[retained].anchored
+                    ? source_kind
                     : VoxelBodyKind::Dynamic;
             set_state_kind(*this, state, source_entity, retained_kind,
                            transform, motion);
@@ -1192,10 +1203,10 @@ void Scene::Impl::process_destruction() {
             if (i == retained) {
                 continue;
             }
-            const VoxelBodyKind kind = source_kind == VoxelBodyKind::Static &&
-                                               solid_components[i].anchored
-                                           ? VoxelBodyKind::Static
-                                           : VoxelBodyKind::Dynamic;
+            const VoxelBodyKind kind =
+                !is_dynamic(source_kind) && solid_components[i].anchored
+                    ? source_kind
+                    : VoxelBodyKind::Dynamic;
             const VoxelBodyHandle piece = create_piece(
                 *this, source_entity, dims, palette, cells, solid_components[i],
                 kind, anchor_below, transform, motion);
@@ -1706,7 +1717,7 @@ VoxelBodyHandle Scene::create_voxel_body(EntityHandle entity,
     state.kind = config.kind;
     state.anchor_below = config.anchor_below;
     state.created_step = impl_->physics_step;
-    if (config.kind == VoxelBodyKind::Dynamic) {
+    if (is_dynamic(config.kind)) {
         state.rigid = impl_->physics.create_rigid_body();
         RigidBody& rigid = impl_->physics.rigid_body(state.rigid);
         rigid.set_transform(transform);
@@ -1716,7 +1727,9 @@ VoxelBodyHandle Scene::create_voxel_body(EntityHandle entity,
                                state.rigid);
     } else {
         state.fixed = impl_->physics.create_static_body();
-        impl_->physics.static_body(state.fixed).set_transform(transform);
+        StaticBody& fixed = impl_->physics.static_body(state.fixed);
+        fixed.set_transform(transform);
+        fixed.set_kinematic(config.kind == VoxelBodyKind::Kinematic);
         impl_->static_body_owners.set(state.fixed, entity);
         impl_->record_attached(entity, SceneComponentKind::StaticBody,
                                state.fixed);

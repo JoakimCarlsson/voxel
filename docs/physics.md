@@ -117,6 +117,15 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   and none has `can_sleep` off, and
   wakes as a whole otherwise.
 
+- **Kinematic static bodies** are advanced before the broadphase: the pose
+  their owner set becomes the current pose, and the difference over the step
+  becomes a linear and a fake angular velocity, exactly as an animated body is
+  handled. That velocity enters the contact as the surface velocity of an
+  infinite-mass body, so the body carries and pushes rigid bodies but is never
+  pushed back. Their proxies are moved rather than rebuilt, so contacts and
+  accumulated impulses survive, and rigid bodies touching a moving kinematic
+  body are woken before narrowphase.
+
 Contacts against static bodies are solved after contacts between two rigid
 bodies, so the ground gets the last word.
 

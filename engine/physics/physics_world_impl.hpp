@@ -67,6 +67,7 @@ struct PhysicsWorld::Impl {
     BroadPhase broad_phase;
     std::vector<BodyProxies> rigid_proxies;
     std::vector<BodyProxies> static_proxies;
+    std::vector<KinematicMotion> static_motions;
     std::vector<Contact> contacts;
     std::vector<ImpactSample> impacts;
     std::vector<PhysicsContactEvent> contact_events;
@@ -85,6 +86,9 @@ struct PhysicsWorld::Impl {
 
     void sync_rigid_proxies(RigidBodyHandle handle, RigidBody& body);
     void sync_static_proxies(StaticBodyHandle handle, StaticBody& body);
+    void move_static_proxies(StaticBodyHandle handle, const StaticBody& body);
+    void advance_kinematic_bodies(StepTime time);
+    void wake_kinematic_contacts() noexcept;
     void destroy_proxies(BodyProxies& entry);
     void remove_contacts_of(RigidBodyHandle handle);
     void remove_contacts_of(StaticBodyHandle handle);

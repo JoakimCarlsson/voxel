@@ -29,10 +29,16 @@ struct Anchors {
     return Anchors{point.anchor_a, point.anchor_b};
 }
 
-[[nodiscard]] BodyView view_of(RigidBody* body,
-                               const BodyDelta* delta) noexcept {
+[[nodiscard]] BodyView
+view_of(RigidBody* body, const BodyDelta* delta,
+        const KinematicMotion* motion = nullptr) noexcept {
     BodyView view{};
     if (body == nullptr) {
+        if (motion != nullptr) {
+            view.velocity = motion->velocity;
+            view.angular_velocity = motion->angular_velocity;
+            view.center = motion->center;
+        }
         return view;
     }
     view.velocity = body->linear_velocity();
@@ -217,7 +223,7 @@ SymmetricMatrix2 invert(const SymmetricMatrix2& m) noexcept {
 void prepare_contact(Contact& contact, const ContactBodies& bodies,
                      const SolverContext& context) noexcept {
     const BodyView a = view_of(bodies.a, nullptr);
-    const BodyView b = view_of(bodies.b, nullptr);
+    const BodyView b = view_of(bodies.b, nullptr, bodies.motion_b);
     Manifold& manifold = contact.manifold;
     const Vec3 n = manifold.normal;
     contact.tangents[0] = perpendicular(n);
@@ -244,7 +250,7 @@ void prepare_contact(Contact& contact, const ContactBodies& bodies,
 void warm_start_contact(Contact& contact,
                         const ContactBodies& bodies) noexcept {
     BodyView a = view_of(bodies.a, nullptr);
-    BodyView b = view_of(bodies.b, nullptr);
+    BodyView b = view_of(bodies.b, nullptr, bodies.motion_b);
     const Manifold& manifold = contact.manifold;
     for (std::uint32_t i = 0; i < manifold.point_count; ++i) {
         const ManifoldPoint& point = manifold.points[i];
@@ -270,7 +276,7 @@ template <bool use_bias>
 void solve_contact_pass(Contact& contact, const ContactBodies& bodies,
                         const SolverContext& context) noexcept {
     BodyView a = view_of(bodies.a, bodies.delta_a);
-    BodyView b = view_of(bodies.b, bodies.delta_b);
+    BodyView b = view_of(bodies.b, bodies.delta_b, bodies.motion_b);
     Manifold& manifold = contact.manifold;
     const Vec3 n = manifold.normal;
     const Vec3 dp = b.delta.position - a.delta.position;
@@ -338,7 +344,7 @@ void apply_restitution(Contact& contact, const ContactBodies& bodies,
         return;
     }
     BodyView a = view_of(bodies.a, nullptr);
-    BodyView b = view_of(bodies.b, nullptr);
+    BodyView b = view_of(bodies.b, nullptr, bodies.motion_b);
     Manifold& manifold = contact.manifold;
     const Vec3 n = manifold.normal;
     for (std::uint32_t i = 0; i < manifold.point_count; ++i) {

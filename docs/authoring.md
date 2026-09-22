@@ -86,7 +86,7 @@ raw pointers and no arbitrary object graphs.
 | Type key | Purpose | Rules |
 | --- | --- | --- |
 | `voxel.model` | `.vox` asset and submodel selection | One per entity |
-| `voxel.body` | Static or dynamic voxel physics, anchor, destructibility | One per entity, requires `voxel.model`, conflicts with nothing else today |
+| `voxel.body` | Static, dynamic or kinematic voxel physics, anchor, destructibility | One per entity, requires `voxel.model`, conflicts with nothing else today |
 | `voxel.camera` | Projection, clip range, offsets, current flag | One per entity |
 | `voxel.directional_light`, `voxel.point_light`, `voxel.spot_light` | Lights | One of each per entity, mutually exclusive |
 | `voxel.audio_source` | Persistent spatial or non-spatial emitter | One per entity; references an audio asset |

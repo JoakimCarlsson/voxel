@@ -133,10 +133,11 @@ class VoxelBodyAdapter final : public ComponentAdapter {
         }
         VoxelBodyConfig config{};
         config.dims = object.dims;
-        config.kind =
-            property_string(context.record, "mode", "static") == "dynamic"
-                ? VoxelBodyKind::Dynamic
-                : VoxelBodyKind::Static;
+        const std::string mode =
+            property_string(context.record, "mode", "static");
+        config.kind = mode == "dynamic"     ? VoxelBodyKind::Dynamic
+                      : mode == "kinematic" ? VoxelBodyKind::Kinematic
+                                            : VoxelBodyKind::Static;
         config.anchor_below = static_cast<std::int32_t>(
             property_int(context.record, "anchor_below", -1));
         const VoxelBodyHandle body =
@@ -303,10 +304,12 @@ class SpotLightAdapter final : public ComponentAdapter {
     type.label = "Voxel Body";
     type.category = "Voxel";
     type.required_types.emplace_back(component_keys::voxel_model);
-    type.properties.push_back(choice("mode", "Mode",
-                                     {PropertyEnumOption{"static", "Static"},
-                                      PropertyEnumOption{"dynamic", "Dynamic"}},
-                                     "static"));
+    type.properties.push_back(
+        choice("mode", "Mode",
+               {PropertyEnumOption{"static", "Static"},
+                PropertyEnumOption{"dynamic", "Dynamic"},
+                PropertyEnumOption{"kinematic", "Kinematic"}},
+               "static"));
     PropertyDescriptor anchor =
         scalar("anchor_below", "Anchor below", make_int(-1));
     anchor.minimum = -1.0F;

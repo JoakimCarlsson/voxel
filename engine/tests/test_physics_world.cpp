@@ -356,6 +356,72 @@ void test_static_move_wakes() {
     VOXEL_CHECK(world.rigid_body(cube).position().y < 0.4F);
 }
 
+void test_kinematic_platform_carries_body() {
+    PhysicsWorld world;
+    const StaticBodyHandle platform = make_floor(world);
+    world.static_body(platform).set_kinematic(true);
+    const RigidBodyHandle cube = make_cube(world, Vec3{0.0F, 2.0F, 0.0F});
+    step_seconds(world, 2.0F);
+    VOXEL_CHECK(world.rigid_body(cube).sleeping());
+    VOXEL_CHECK(!world.static_body(platform).moving());
+
+    const float dt = world.settings().fixed_step_seconds;
+    const float speed = 2.0F;
+    for (int i = 0; i < 60; ++i) {
+        StaticBody& body = world.static_body(platform);
+        body.set_position(body.position() + Vec3{speed * dt, 0.0F, 0.0F});
+        world.step();
+    }
+    const StaticBody& body = world.static_body(platform);
+    VOXEL_CHECK(std::fabs(body.linear_velocity().x - speed) < 1e-3F);
+    VOXEL_CHECK(approx(body.angular_velocity(), Vec3{}));
+    VOXEL_CHECK(!world.rigid_body(cube).sleeping());
+    VOXEL_CHECK(world.rigid_body(cube).position().x > 0.5F);
+    VOXEL_CHECK(std::fabs(world.rigid_body(cube).position().y - 0.5F) <
+                4.0F * world.settings().linear_slop);
+}
+
+void test_kinematic_rotation_reports_velocity() {
+    PhysicsWorld world;
+    const StaticBodyHandle handle = world.create_static_body();
+    StaticBody& body = world.static_body(handle);
+    BoxShape shape{};
+    shape.half_extents = Vec3{1.0F, 0.25F, 1.0F};
+    body.add_box(shape);
+    body.set_kinematic(true);
+    world.step();
+
+    const float dt = world.settings().fixed_step_seconds;
+    const float rate = 1.5F;
+    body.set_rotation(quat_from_axis_angle(Vec3{0.0F, 1.0F, 0.0F}, rate * dt));
+    world.step();
+    VOXEL_CHECK(std::fabs(body.angular_velocity().y - rate) < 1e-2F);
+    VOXEL_CHECK(approx(body.linear_velocity(), Vec3{}));
+
+    body.set_kinematic(false);
+    world.step();
+    VOXEL_CHECK(approx(body.angular_velocity(), Vec3{}));
+}
+
+void test_kinematic_pose_is_visible_without_a_step() {
+    PhysicsWorld world;
+    const StaticBodyHandle handle = world.create_static_body();
+    StaticBody& body = world.static_body(handle);
+    BoxShape shape{};
+    shape.half_extents = Vec3{0.5F, 0.5F, 0.5F};
+    body.add_box(shape);
+    body.set_kinematic(true);
+    body.set_position(Vec3{4.0F, 0.0F, 0.0F});
+
+    VOXEL_CHECK(approx(body.position(), Vec3{4.0F, 0.0F, 0.0F}));
+    RayCastQuery query{};
+    query.origin = Vec3{4.0F, 4.0F, 0.0F};
+    query.translation = Vec3{0.0F, -8.0F, 0.0F};
+    VOXEL_CHECK(world.ray_cast(query).has_value());
+    world.step();
+    VOXEL_CHECK(approx(body.linear_velocity(), Vec3{}));
+}
+
 void test_islands_and_sleep_velocity() {
     PhysicsWorld world;
     make_floor(world);
@@ -495,6 +561,9 @@ void test_physics_world() {
     test_leaning_body_settles_before_sleep();
     test_island_sleep_and_wake();
     test_static_move_wakes();
+    test_kinematic_platform_carries_body();
+    test_kinematic_rotation_reports_velocity();
+    test_kinematic_pose_is_visible_without_a_step();
     test_islands_and_sleep_velocity();
     test_active_contacts_survive_body_replacement();
     test_compound_body_does_not_collide_with_itself();

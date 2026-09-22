@@ -29,10 +29,18 @@ those slots cleared. See [Entity](../scene/entity.md).
 ## Creation
 
 `VoxelBodyConfig` contains grid dimensions, its world transform, whether it
-starts `Static` or `Dynamic`, and `anchor_below`. For a static body, each
-six-neighbor-connected component containing any cell whose local y coordinate
-is at or below `anchor_below` remains static after a split. Other components
-become dynamic. The default of -1 anchors nothing.
+starts `Static`, `Dynamic` or `Kinematic`, and `anchor_below`. For a body that
+is not dynamic, each six-neighbor-connected component containing any cell whose
+local y coordinate is at or below `anchor_below` keeps the source kind after a
+split. Other components become dynamic. The default of -1 anchors nothing.
+
+A `Kinematic` body is a [static body](../physics/static-body.md) in kinematic
+mode: it is posed from its entity transform every step, is never pushed, and
+carries and pushes what it touches at the velocity that pose change implies.
+Animate the entity, or drive its transform from a behaviour, and the body
+follows; that is what a moving platform, a door or a swung weapon is. Pieces
+that break off a kinematic body leave with its velocity at the moment of the
+impact.
 
 ```cpp
 const voxel::VoxelBodyHandle wall = scene.create_voxel_body({
