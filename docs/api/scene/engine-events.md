@@ -48,5 +48,17 @@ using a handle, because destruction is queued.
 Produced from `Scene::advance_animations` for every event key crossed during
 that advance. Seeking crosses nothing, so scrubbing fires no events.
 
+## `AnimationStatusEvent`
+
+| Member | Notes |
+| --- | --- |
+| `EntityHandle player` | The entity whose animation player changed state. |
+| `std::string clip` | The clip that started or finished. |
+| `AnimationStatusKind status` | `Started` or `Finished`. |
+
+Produced from `Scene::advance_animations` and read through
+`Scene::animation_status_events`. A clip that ends and chains into the next one
+reports the finish and the start in that order, in the same advance.
+
 See also: [Behavior](behavior.md), [Scene runtime](scene-runtime.md),
 [Physics world](../physics/physics-world.md).

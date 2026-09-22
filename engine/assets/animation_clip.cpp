@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -47,6 +48,59 @@ struct KeySpan {
     float blend{};
 };
 
+[[nodiscard]] float ease_in_curve(AnimationTransition transition,
+                                  float t) noexcept {
+    switch (transition) {
+    case AnimationTransition::Sine:
+        return 1.0F - std::cos(t * std::numbers::pi_v<float> * 0.5F);
+    case AnimationTransition::Quad:
+        return t * t;
+    case AnimationTransition::Cubic:
+        return t * t * t;
+    case AnimationTransition::Expo:
+        return t <= 0.0F ? 0.0F : std::pow(2.0F, 10.0F * (t - 1.0F));
+    case AnimationTransition::Circ:
+        return 1.0F - std::sqrt(std::max(1.0F - (t * t), 0.0F));
+    case AnimationTransition::Back: {
+        constexpr float overshoot = 1.70158F;
+        return t * t * (((overshoot + 1.0F) * t) - overshoot);
+    }
+    case AnimationTransition::Linear:
+        break;
+    }
+    return t;
+}
+
+[[nodiscard]] float ease_out_curve(AnimationTransition transition,
+                                   float t) noexcept {
+    return 1.0F - ease_in_curve(transition, 1.0F - t);
+}
+
+[[nodiscard]] Quat aligned(Quat reference, Quat value) noexcept {
+    if (dot(reference, value) < 0.0F) {
+        return Quat{-value.x, -value.y, -value.z, -value.w};
+    }
+    return value;
+}
+
+[[nodiscard]] float catmull_rom(float before, float start, float end,
+                                float after, float t) noexcept {
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    return 0.5F *
+           (((2.0F * start) + ((end - before) * t) +
+             (((2.0F * before) - (5.0F * start) + (4.0F * end) - after) * t2) +
+             ((-before + (3.0F * start) - (3.0F * end) + after) * t3)));
+}
+
+[[nodiscard]] std::size_t neighbour(const AnimationTrack& track,
+                                    std::size_t index, int step) noexcept {
+    const auto count = static_cast<std::ptrdiff_t>(track.keys.size());
+    const auto wanted = static_cast<std::ptrdiff_t>(index) + step;
+    return static_cast<std::size_t>(
+        std::clamp<std::ptrdiff_t>(wanted, 0, count > 0 ? count - 1 : 0));
+}
+
 [[nodiscard]] std::optional<KeySpan> span_at(const AnimationTrack& track,
                                              float time) noexcept {
     if (track.keys.empty()) {
@@ -64,7 +118,9 @@ struct KeySpan {
     const float end = track.keys[next].time;
     const float width = end - start;
     const float blend = width > 0.0F ? (time - start) / width : 0.0F;
-    return KeySpan{next - 1, next, std::clamp(blend, 0.0F, 1.0F)};
+    return KeySpan{next - 1, next,
+                   animation_ease_curve(std::clamp(blend, 0.0F, 1.0F),
+                                        track.keys[next - 1].easing)};
 }
 
 } // namespace
@@ -73,6 +129,8 @@ std::string_view animation_track_kind_key(AnimationTrackKind kind) noexcept {
     switch (kind) {
     case AnimationTrackKind::Rotation:
         return "rotation";
+    case AnimationTrackKind::Scale:
+        return "scale";
     case AnimationTrackKind::Active:
         return "active";
     case AnimationTrackKind::Event:
@@ -88,6 +146,9 @@ animation_track_kind_from_key(std::string_view key) noexcept {
     if (key == "rotation") {
         return AnimationTrackKind::Rotation;
     }
+    if (key == "scale") {
+        return AnimationTrackKind::Scale;
+    }
     if (key == "active") {
         return AnimationTrackKind::Active;
     }
@@ -102,6 +163,8 @@ animation_interpolation_key(AnimationInterpolation interpolation) noexcept {
     switch (interpolation) {
     case AnimationInterpolation::Nearest:
         return "nearest";
+    case AnimationInterpolation::Cubic:
+        return "cubic";
     case AnimationInterpolation::Linear:
         break;
     }
@@ -112,6 +175,9 @@ AnimationInterpolation
 animation_interpolation_from_key(std::string_view key) noexcept {
     if (key == "nearest") {
         return AnimationInterpolation::Nearest;
+    }
+    if (key == "cubic") {
+        return AnimationInterpolation::Cubic;
     }
     return AnimationInterpolation::Linear;
 }
@@ -136,6 +202,148 @@ AnimationLoopMode animation_loop_mode_from_key(std::string_view key) noexcept {
         return AnimationLoopMode::PingPong;
     }
     return AnimationLoopMode::None;
+}
+
+std::string_view
+animation_transition_key(AnimationTransition transition) noexcept {
+    switch (transition) {
+    case AnimationTransition::Sine:
+        return "sine";
+    case AnimationTransition::Quad:
+        return "quad";
+    case AnimationTransition::Cubic:
+        return "cubic";
+    case AnimationTransition::Expo:
+        return "expo";
+    case AnimationTransition::Circ:
+        return "circ";
+    case AnimationTransition::Back:
+        return "back";
+    case AnimationTransition::Linear:
+        break;
+    }
+    return "linear";
+}
+
+AnimationTransition
+animation_transition_from_key(std::string_view key) noexcept {
+    if (key == "sine") {
+        return AnimationTransition::Sine;
+    }
+    if (key == "quad") {
+        return AnimationTransition::Quad;
+    }
+    if (key == "cubic") {
+        return AnimationTransition::Cubic;
+    }
+    if (key == "expo") {
+        return AnimationTransition::Expo;
+    }
+    if (key == "circ") {
+        return AnimationTransition::Circ;
+    }
+    if (key == "back") {
+        return AnimationTransition::Back;
+    }
+    return AnimationTransition::Linear;
+}
+
+std::string_view animation_ease_key(AnimationEase ease) noexcept {
+    switch (ease) {
+    case AnimationEase::In:
+        return "in";
+    case AnimationEase::Out:
+        return "out";
+    case AnimationEase::OutIn:
+        return "out_in";
+    case AnimationEase::InOut:
+        break;
+    }
+    return "in_out";
+}
+
+AnimationEase animation_ease_from_key(std::string_view key) noexcept {
+    if (key == "in") {
+        return AnimationEase::In;
+    }
+    if (key == "out") {
+        return AnimationEase::Out;
+    }
+    if (key == "out_in") {
+        return AnimationEase::OutIn;
+    }
+    return AnimationEase::InOut;
+}
+
+bool animation_track_is_vector(AnimationTrackKind kind) noexcept {
+    return kind == AnimationTrackKind::Position ||
+           kind == AnimationTrackKind::Scale;
+}
+
+Vec3 animation_track_rest_vector(AnimationTrackKind kind) noexcept {
+    return kind == AnimationTrackKind::Scale ? animation_default_scale : Vec3{};
+}
+
+float animation_ease_curve(float blend, AnimationEasing easing) noexcept {
+    const float t = std::clamp(blend, 0.0F, 1.0F);
+    if (easing.transition == AnimationTransition::Linear) {
+        return t;
+    }
+    switch (easing.ease) {
+    case AnimationEase::In:
+        return ease_in_curve(easing.transition, t);
+    case AnimationEase::Out:
+        return ease_out_curve(easing.transition, t);
+    case AnimationEase::InOut:
+        return t < 0.5F
+                   ? ease_in_curve(easing.transition, t * 2.0F) * 0.5F
+                   : 0.5F +
+                         (ease_out_curve(easing.transition, (t * 2.0F) - 1.0F) *
+                          0.5F);
+    case AnimationEase::OutIn:
+        break;
+    }
+    return t < 0.5F
+               ? ease_out_curve(easing.transition, t * 2.0F) * 0.5F
+               : 0.5F + (ease_in_curve(easing.transition, (t * 2.0F) - 1.0F) *
+                         0.5F);
+}
+
+void sort_animation_markers(AnimationClipAsset& clip) {
+    std::ranges::stable_sort(clip.markers, [](const AnimationMarker& left,
+                                              const AnimationMarker& right) {
+        return left.time < right.time;
+    });
+}
+
+void set_animation_marker(AnimationClipAsset& clip, AnimationMarker marker) {
+    for (AnimationMarker& candidate : clip.markers) {
+        if (candidate.name == marker.name) {
+            candidate.time = marker.time;
+            sort_animation_markers(clip);
+            return;
+        }
+    }
+    clip.markers.push_back(std::move(marker));
+    sort_animation_markers(clip);
+}
+
+bool erase_animation_marker(AnimationClipAsset& clip, std::string_view name) {
+    const std::size_t before = clip.markers.size();
+    std::erase_if(clip.markers, [name](const AnimationMarker& candidate) {
+        return candidate.name == name;
+    });
+    return clip.markers.size() != before;
+}
+
+const AnimationMarker* find_animation_marker(const AnimationClipAsset& clip,
+                                             std::string_view name) noexcept {
+    for (const AnimationMarker& candidate : clip.markers) {
+        if (candidate.name == name) {
+            return &candidate;
+        }
+    }
+    return nullptr;
 }
 
 void sort_animation_keys(AnimationTrack& track) {
@@ -186,7 +394,17 @@ Vec3 sample_animation_vector(const AnimationTrack& track, float time,
         span->before == span->after) {
         return before;
     }
-    return lerp(before, track.keys[span->after].vector, span->blend);
+    const Vec3 after = track.keys[span->after].vector;
+    if (track.interpolation == AnimationInterpolation::Cubic) {
+        const Vec3 earlier =
+            track.keys[neighbour(track, span->before, -1)].vector;
+        const Vec3 later = track.keys[neighbour(track, span->after, 1)].vector;
+        return Vec3{
+            catmull_rom(earlier.x, before.x, after.x, later.x, span->blend),
+            catmull_rom(earlier.y, before.y, after.y, later.y, span->blend),
+            catmull_rom(earlier.z, before.z, after.z, later.z, span->blend)};
+    }
+    return lerp(before, after, span->blend);
 }
 
 Quat sample_animation_rotation(const AnimationTrack& track, float time,
@@ -200,7 +418,19 @@ Quat sample_animation_rotation(const AnimationTrack& track, float time,
         span->before == span->after) {
         return before;
     }
-    return slerp(before, track.keys[span->after].rotation, span->blend);
+    const Quat after = aligned(before, track.keys[span->after].rotation);
+    if (track.interpolation == AnimationInterpolation::Cubic) {
+        const Quat earlier = aligned(
+            before, track.keys[neighbour(track, span->before, -1)].rotation);
+        const Quat later = aligned(
+            after, track.keys[neighbour(track, span->after, 1)].rotation);
+        return normalize(Quat{
+            catmull_rom(earlier.x, before.x, after.x, later.x, span->blend),
+            catmull_rom(earlier.y, before.y, after.y, later.y, span->blend),
+            catmull_rom(earlier.z, before.z, after.z, later.z, span->blend),
+            catmull_rom(earlier.w, before.w, after.w, later.w, span->blend)});
+    }
+    return slerp(before, after, span->blend);
 }
 
 bool sample_animation_flag(const AnimationTrack& track, float time,
@@ -213,8 +443,7 @@ bool sample_animation_flag(const AnimationTrack& track, float time,
 }
 
 std::vector<std::size_t> animation_keys_in_range(const AnimationTrack& track,
-                                                 const AnimationRange& range,
-                                                 float duration_seconds) {
+                                                 const AnimationRange& range) {
     std::vector<std::size_t> found;
     const auto forward = [&](float from, float to) {
         for (std::size_t index = 0; index < track.keys.size(); ++index) {
@@ -241,12 +470,12 @@ std::vector<std::size_t> animation_keys_in_range(const AnimationTrack& track,
         return found;
     }
     if (range.to < range.from) {
-        forward(range.from, duration_seconds);
-        forward(-1.0F, range.to);
+        forward(range.from, range.high);
+        forward(range.low - 1.0F, range.to);
         return found;
     }
-    backward(range.from, 0.0F);
-    backward(duration_seconds + 1.0F, range.to);
+    backward(range.from, range.low);
+    backward(range.high + 1.0F, range.to);
     return found;
 }
 
@@ -259,6 +488,7 @@ std::string write_animation_clip_text(const AnimationClipAsset& clip) {
             row.set("time", json::Value::number(key.time));
             switch (track.kind) {
             case AnimationTrackKind::Position:
+            case AnimationTrackKind::Scale:
                 row.set("value", write_vec3(key.vector));
                 break;
             case AnimationTrackKind::Rotation:
@@ -270,6 +500,13 @@ std::string write_animation_clip_text(const AnimationClipAsset& clip) {
             case AnimationTrackKind::Event:
                 row.set("event", json::Value::text(key.event));
                 break;
+            }
+            if (key.easing != AnimationEasing{}) {
+                row.set("transition",
+                        json::Value::text(std::string{
+                            animation_transition_key(key.easing.transition)}));
+                row.set("ease", json::Value::text(std::string{
+                                    animation_ease_key(key.easing.ease)}));
             }
             keys.push(std::move(row));
         }
@@ -294,6 +531,14 @@ std::string write_animation_clip_text(const AnimationClipAsset& clip) {
     document.set("loop", json::Value::text(
                              std::string{animation_loop_mode_key(clip.loop)}));
     document.set("step_seconds", json::Value::number(clip.step_seconds));
+    json::Value markers = json::Value::array();
+    for (const AnimationMarker& marker : clip.markers) {
+        json::Value row = json::Value::object();
+        row.set("name", json::Value::text(marker.name));
+        row.set("time", json::Value::number(marker.time));
+        markers.push(std::move(row));
+    }
+    document.set("markers", std::move(markers));
     document.set("tracks", std::move(tracks));
     return json::write(document);
 }
@@ -309,6 +554,15 @@ AnimationClipAsset read_animation_clip_text(std::string_view source) {
         animation_loop_mode_from_key(document.string_or("loop", "none"));
     clip.step_seconds = static_cast<float>(document.number_or(
         "step_seconds", static_cast<double>(animation_default_step_seconds)));
+    const json::Value* markers = document.find("markers");
+    if (markers != nullptr && markers->is(json::Kind::Array)) {
+        for (const json::Value& row : markers->items()) {
+            clip.markers.push_back(AnimationMarker{
+                row.string_or("name", {}),
+                static_cast<float>(row.number_or("time", 0.0))});
+        }
+        sort_animation_markers(clip);
+    }
     const json::Value* tracks = document.find("tracks");
     if (tracks == nullptr || !tracks->is(json::Kind::Array)) {
         return clip;
@@ -328,6 +582,7 @@ AnimationClipAsset read_animation_clip_text(std::string_view source) {
                 key.time = static_cast<float>(entry.number_or("time", 0.0));
                 switch (track.kind) {
                 case AnimationTrackKind::Position:
+                case AnimationTrackKind::Scale:
                     key.vector = read_vec3(entry.find("value"));
                     break;
                 case AnimationTrackKind::Rotation:
@@ -340,6 +595,10 @@ AnimationClipAsset read_animation_clip_text(std::string_view source) {
                     key.event = entry.string_or("event", {});
                     break;
                 }
+                key.easing.transition = animation_transition_from_key(
+                    entry.string_or("transition", "linear"));
+                key.easing.ease =
+                    animation_ease_from_key(entry.string_or("ease", "in_out"));
                 track.keys.push_back(std::move(key));
             }
         }
@@ -385,6 +644,23 @@ validate_animation_clip(const AnimationClipAsset& clip) {
     if (clip.tracks.empty()) {
         problems.emplace_back("the clip has no tracks");
     }
+    for (std::size_t index = 0; index < clip.markers.size(); ++index) {
+        const AnimationMarker& marker = clip.markers[index];
+        if (marker.name.empty()) {
+            problems.emplace_back("a marker has no name");
+        }
+        if (marker.time < 0.0F || marker.time > clip.duration_seconds) {
+            problems.push_back("marker " + marker.name +
+                               " is outside the duration");
+        }
+        for (std::size_t other = index + 1; other < clip.markers.size();
+             ++other) {
+            if (clip.markers[other].name == marker.name) {
+                problems.push_back("marker " + marker.name + " is named twice");
+                break;
+            }
+        }
+    }
     for (std::size_t index = 0; index < clip.tracks.size(); ++index) {
         const AnimationTrack& track = clip.tracks[index];
         const std::string where = "track " + std::to_string(index);
@@ -395,6 +671,15 @@ validate_animation_clip(const AnimationClipAsset& clip) {
             if (key.time < 0.0F || key.time > clip.duration_seconds) {
                 problems.push_back(where + " has a key outside the duration");
                 break;
+            }
+        }
+        if (track.kind == AnimationTrackKind::Scale) {
+            for (const AnimationKey& key : track.keys) {
+                if (key.vector.x == 0.0F || key.vector.y == 0.0F ||
+                    key.vector.z == 0.0F) {
+                    problems.push_back(where + " has a zero scale key");
+                    break;
+                }
             }
         }
         if (track.kind == AnimationTrackKind::Event) {

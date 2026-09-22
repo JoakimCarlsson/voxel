@@ -117,11 +117,11 @@ struct alignas(16) GridRecord {
     std::array<std::uint32_t, 3> dims{};
     std::uint32_t palette_offset{};
     Vec3 basis_x{1.0F, 0.0F, 0.0F};
-    std::uint32_t pad_x{};
+    float inverse_x{1.0F};
     Vec3 basis_y{0.0F, 1.0F, 0.0F};
-    std::uint32_t pad_y{};
+    float inverse_y{1.0F};
     Vec3 basis_z{0.0F, 0.0F, 1.0F};
-    std::uint32_t pad_z{};
+    float inverse_z{1.0F};
 };
 
 static_assert(sizeof(GridRecord) == 80);

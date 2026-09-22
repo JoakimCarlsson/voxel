@@ -287,7 +287,14 @@ selected, it samples the track's own curve instead.
 | Delete | Remove the selected key |
 
 The selected key's value is edited below the lanes: a position, a rotation in
-degrees, an active flag or an event name.
+degrees, a scale, an active flag or an event name. Every key but an event key
+also carries the easing of the segment leaving it, a transition curve and which
+end it eases, which is how a move is given weight without keying its middle.
+
+Markers are edited under the lanes: name one and **Mark playhead** puts it at
+the playhead, the list retimes and removes them, **Go** jumps to one, and each
+is drawn as a labelled line across the timeline. A marker is what
+`play_section_with_markers` addresses at runtime.
 
 Playing or scrubbing poses the clip's entities in the preview scene so the
 viewport shows the motion; the authored document is untouched and the poses are

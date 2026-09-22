@@ -120,6 +120,24 @@ Quat quat_from_axis_angle(Vec3 axis, float radians) noexcept {
     return {n.x, n.y, n.z, std::cos(half)};
 }
 
+Vec3 basis_scale(const Basis& basis) noexcept {
+    const Vec3 scale{length(basis.x), length(basis.y), length(basis.z)};
+    return determinant(basis) < 0.0F ? Vec3{-scale.x, scale.y, scale.z} : scale;
+}
+
+Quat basis_rotation(const Basis& basis) noexcept {
+    const Vec3 scale = basis_scale(basis);
+    return quat_from_basis(
+        Basis{scale.x != 0.0F ? basis.x / scale.x : Vec3{1.0F, 0.0F, 0.0F},
+              scale.y != 0.0F ? basis.y / scale.y : Vec3{0.0F, 1.0F, 0.0F},
+              scale.z != 0.0F ? basis.z / scale.z : Vec3{0.0F, 0.0F, 1.0F}});
+}
+
+Basis basis_from_rotation_scale(Quat rotation, Vec3 scale) noexcept {
+    const Basis basis = basis_from_quat(rotation);
+    return Basis{basis.x * scale.x, basis.y * scale.y, basis.z * scale.z};
+}
+
 Quat quat_from_basis(const Basis& b) noexcept {
     const float trace = b.x.x + b.y.y + b.z.z;
     Quat q{};

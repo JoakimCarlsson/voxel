@@ -37,9 +37,14 @@ bool*& panel_visible() {
 }
 
 constexpr std::array<const char*, 3> loop_labels{"None", "Linear", "Ping-pong"};
-constexpr std::array<const char*, 4> kind_labels{"Position", "Rotation",
-                                                 "Active", "Event"};
-constexpr std::array<const char*, 2> interpolation_labels{"Nearest", "Linear"};
+constexpr std::array<const char*, 5> kind_labels{"Position", "Rotation",
+                                                 "Scale", "Active", "Event"};
+constexpr std::array<const char*, 3> interpolation_labels{"Nearest", "Linear",
+                                                          "Cubic"};
+constexpr std::array<const char*, 7> transition_labels{
+    "Linear", "Sine", "Quad", "Cubic", "Expo", "Circ", "Back"};
+constexpr std::array<const char*, 4> ease_labels{"In", "Out", "In-out",
+                                                 "Out-in"};
 constexpr std::array<float, 8> tick_choices{0.05F, 0.1F, 0.25F, 0.5F,
                                             1.0F,  2.0F, 5.0F,  10.0F};
 
@@ -75,6 +80,8 @@ void draw_diamond(ImDrawList* list, ImVec2 centre, float radius,
         return palette().axis_x;
     case AnimationTrackKind::Rotation:
         return palette().axis_y;
+    case AnimationTrackKind::Scale:
+        return palette().accent;
     case AnimationTrackKind::Active:
         return palette().axis_z;
     case AnimationTrackKind::Event:
@@ -259,8 +266,14 @@ void AnimationPanel::insert_key(EditorContext& context, KeySlot slot) {
         break;
     case AnimationTrackKind::Rotation:
         key.rotation = record != nullptr
-                           ? quat_from_basis(record->transform.basis)
+                           ? basis_rotation(record->transform.basis)
                            : sample_animation_rotation(lane, key.time, Quat{});
+        break;
+    case AnimationTrackKind::Scale:
+        key.vector = record != nullptr
+                         ? basis_scale(record->transform.basis)
+                         : sample_animation_vector(lane, key.time,
+                                                   animation_default_scale);
         break;
     case AnimationTrackKind::Active:
         key.flag = record != nullptr
@@ -334,6 +347,13 @@ void AnimationPanel::apply_preview(EditorContext& context) {
         return;
     }
     restore_preview(context);
+    struct PosedTarget {
+        EntityHandle entity{};
+        Vec3 position{};
+        Quat rotation{};
+        Vec3 scale{animation_default_scale};
+    };
+    std::vector<PosedTarget> targets;
     for (const AnimationTrack& track : clip_.tracks) {
         if (!track.enabled || track.kind == AnimationTrackKind::Event ||
             track.keys.empty()) {
@@ -345,29 +365,52 @@ void AnimationPanel::apply_preview(EditorContext& context) {
         if (!scene->has_entity(target)) {
             continue;
         }
-        Transform pose = scene->entity(target).transform();
-        switch (track.kind) {
-        case AnimationTrackKind::Position:
-            pose.origin =
-                sample_animation_vector(track, playhead_, pose.origin);
-            scene->set_entity_transform(target, pose);
-            break;
-        case AnimationTrackKind::Rotation:
-            pose.basis = basis_from_quat(sample_animation_rotation(
-                track, playhead_, quat_from_basis(pose.basis)));
-            scene->set_entity_transform(target, pose);
-            break;
-        case AnimationTrackKind::Active:
+        if (track.kind == AnimationTrackKind::Active) {
             scene->set_entity_active(
                 target, sample_animation_flag(track, playhead_, true));
-            break;
-        case AnimationTrackKind::Event:
-            break;
+        } else {
+            PosedTarget* found = nullptr;
+            for (PosedTarget& candidate : targets) {
+                if (candidate.entity == target) {
+                    found = &candidate;
+                    break;
+                }
+            }
+            if (found == nullptr) {
+                const Transform pose = scene->entity(target).transform();
+                targets.push_back(PosedTarget{target, pose.origin,
+                                              basis_rotation(pose.basis),
+                                              basis_scale(pose.basis)});
+                found = &targets.back();
+            }
+            switch (track.kind) {
+            case AnimationTrackKind::Position:
+                found->position =
+                    sample_animation_vector(track, playhead_, found->position);
+                break;
+            case AnimationTrackKind::Rotation:
+                found->rotation = sample_animation_rotation(track, playhead_,
+                                                            found->rotation);
+                break;
+            case AnimationTrackKind::Scale:
+                found->scale =
+                    sample_animation_vector(track, playhead_, found->scale);
+                break;
+            case AnimationTrackKind::Active:
+            case AnimationTrackKind::Event:
+                break;
+            }
         }
         const Guid posed = context.preview.node_for(target);
         if (posed.valid() && std::ranges::find(posed_, posed) == posed_.end()) {
             posed_.push_back(posed);
         }
+    }
+    for (const PosedTarget& target : targets) {
+        scene->set_entity_transform(
+            target.entity,
+            Transform{basis_from_rotation_scale(target.rotation, target.scale),
+                      target.position});
     }
 }
 
@@ -672,6 +715,68 @@ void AnimationPanel::draw_track(EditorContext& context, std::size_t index,
     ImGui::PopID();
 }
 
+void AnimationPanel::draw_markers(const TimelineLane& lane, float top,
+                                  float height) {
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    for (const AnimationMarker& marker : clip_.markers) {
+        const float x = lane.x_of(marker.time);
+        if (x < lane.left || x > lane.right) {
+            continue;
+        }
+        list->AddLine(ImVec2{x, top}, ImVec2{x, top + height}, palette().axis_y,
+                      1.0F);
+        list->AddText(ImVec2{x + 3.0F, top + height - 14.0F}, palette().axis_y,
+                      marker.name.c_str());
+    }
+}
+
+void AnimationPanel::draw_marker_list() {
+    ImGui::SeparatorText("Markers");
+    ImGui::SetNextItemWidth(160.0F);
+    std::array<char, 64> name{};
+    std::snprintf(name.data(), name.size(), "%s", marker_name_.c_str());
+    if (ImGui::InputTextWithHint("##marker_name", "marker name", name.data(),
+                                 name.size())) {
+        marker_name_ = name.data();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(marker_name_.empty());
+    if (ImGui::Button("Mark playhead")) {
+        set_animation_marker(clip_,
+                             AnimationMarker{marker_name_, snapped(playhead_)});
+        marker_name_.clear();
+        dirty_ = true;
+    }
+    ImGui::EndDisabled();
+    for (std::size_t index = 0; index < clip_.markers.size(); ++index) {
+        AnimationMarker& marker = clip_.markers[index];
+        ImGui::PushID(static_cast<int>(index));
+        if (ImGui::SmallButton("Go")) {
+            playhead_ = marker.time;
+            playing_ = false;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("X")) {
+            static_cast<void>(erase_animation_marker(clip_, marker.name));
+            dirty_ = true;
+            ImGui::PopID();
+            break;
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(72.0F);
+        float time = marker.time;
+        if (ImGui::DragFloat("##time", &time, 0.01F, 0.0F,
+                             clip_.duration_seconds, "%.2fs")) {
+            marker.time = snapped(time);
+            sort_animation_markers(clip_);
+            dirty_ = true;
+        }
+        ImGui::SameLine();
+        ImGui::TextUnformatted(marker.name.c_str());
+        ImGui::PopID();
+    }
+}
+
 void AnimationPanel::draw_playhead(const TimelineLane& lane, float top,
                                    float bottom) const {
     const float x = lane.x_of(playhead_);
@@ -725,6 +830,11 @@ void AnimationPanel::draw_selected_key(EditorContext& context) {
                 }
                 break;
             }
+            case AnimationTrackKind::Scale:
+                if (property_vector("Scale", key.vector, 0.01F)) {
+                    dirty_ = true;
+                }
+                break;
             case AnimationTrackKind::Active:
                 if (property_checkbox("Active", key.flag)) {
                     dirty_ = true;
@@ -735,6 +845,20 @@ void AnimationPanel::draw_selected_key(EditorContext& context) {
                     dirty_ = true;
                 }
                 break;
+            }
+            if (track.kind != AnimationTrackKind::Event) {
+                int transition = static_cast<int>(key.easing.transition);
+                if (property_combo("Transition", transition,
+                                   transition_labels)) {
+                    key.easing.transition =
+                        static_cast<AnimationTransition>(transition);
+                    dirty_ = true;
+                }
+                int ease = static_cast<int>(key.easing.ease);
+                if (property_combo("Ease", ease, ease_labels)) {
+                    key.easing.ease = static_cast<AnimationEase>(ease);
+                    dirty_ = true;
+                }
             }
         }
         end_property_table();
@@ -831,6 +955,7 @@ void AnimationPanel::draw_timeline(EditorContext& context) {
         }
     }
     const float bottom = ImGui::GetCursorScreenPos().y;
+    draw_markers(lane, ruler_top, std::max(bottom - ruler_top, ruler_height));
     draw_playhead(lane, ruler_top, std::max(bottom, ruler_top + ruler_height));
 
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
@@ -859,6 +984,7 @@ void AnimationPanel::draw(EditorContext& context) {
     ImGui::Separator();
     draw_timeline(context);
     draw_selected_key(context);
+    draw_marker_list();
     for (const std::string& problem : validate_animation_clip(clip_)) {
         ImGui::TextColored(to_vec4(palette().error), "%s", problem.c_str());
     }

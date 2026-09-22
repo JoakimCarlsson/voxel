@@ -87,6 +87,8 @@ class SceneRuntime final {
     destructions() const noexcept;
     [[nodiscard]] std::span<const AnimationEvent>
     animation_events() const noexcept;
+    [[nodiscard]] std::span<const AnimationStatusEvent>
+    animation_status_events() const noexcept;
 
     void set_animating(bool animating) noexcept;
     [[nodiscard]] bool animating() const noexcept;

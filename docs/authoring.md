@@ -92,7 +92,7 @@ raw pointers and no arbitrary object graphs.
 | `voxel.audio_source` | Persistent spatial or non-spatial emitter | One per entity; references an audio asset |
 | `voxel.audio_listener` | Output listener pose | One per entity; only one active in a realised scene |
 | `voxel.audio_zone` | Box-shaped acoustic environment | One per entity |
-| `voxel.animation_player` | A library of animation clips, an autoplay clip, speed and blend | One per entity; references `.anim` assets |
+| `voxel.animation_player` | A library of animation clips, an autoplay clip, speed, blend, capture and a root motion target | One per entity; references `.anim` assets |
 
 Each type declares a stable namespaced key, a schema version, stable property
 keys, defaults, multiplicity and dependency rules in `ComponentRegistry`. The

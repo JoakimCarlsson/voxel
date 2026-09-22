@@ -61,6 +61,8 @@ class AnimationPanel final : public PanelContribution {
                     const TimelineLane& lane, float height);
     void draw_track_header(EditorContext& context, std::size_t index);
     void draw_selected_key(EditorContext& context);
+    void draw_markers(const TimelineLane& lane, float top, float height);
+    void draw_marker_list();
     void draw_playhead(const TimelineLane& lane, float top, float bottom) const;
 
     void advance(float delta_seconds);
@@ -83,6 +85,7 @@ class AnimationPanel final : public PanelContribution {
     KeyRef selected_{};
     KeyRef dragging_{};
     std::string relative_;
+    std::string marker_name_;
     std::string error_;
     std::vector<Guid> posed_;
     AnimationClipAsset clip_;

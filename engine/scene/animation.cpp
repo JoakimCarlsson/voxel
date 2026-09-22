@@ -160,6 +160,11 @@ void AnimationPlayer::play(std::string_view name, AnimationPlay options) {
     if (found == nullptr) {
         return;
     }
+    if (auto_capture_ && !capture_pending_ && auto_capture_duration_ > 0.0F) {
+        capture_duration_ = auto_capture_duration_;
+        capture_easing_wanted_ = auto_capture_easing_;
+        capture_pending_ = true;
+    }
     const float blend = options.blend_seconds < 0.0F
                             ? blend_seconds(current_.name, found->name)
                             : options.blend_seconds;
@@ -188,6 +193,134 @@ void AnimationPlayer::play_backwards(std::string_view name,
     play(name, AnimationPlay{blend_seconds, -1.0F, true});
 }
 
+void AnimationPlayer::play_section(std::string_view name,
+                                   AnimationSectionRange range,
+                                   AnimationPlay options) {
+    set_section(range);
+    play(name, options);
+}
+
+void AnimationPlayer::play_section_with_markers(std::string_view name,
+                                                AnimationMarkerRange markers,
+                                                AnimationPlay options) {
+    set_section_with_markers(markers);
+    play(name, options);
+}
+
+void AnimationPlayer::play_section_backwards(std::string_view name,
+                                             AnimationSectionRange range,
+                                             float blend_seconds) {
+    play_section(name, range, AnimationPlay{blend_seconds, -1.0F, true});
+}
+
+void AnimationPlayer::play_section_with_markers_backwards(
+    std::string_view name, AnimationMarkerRange markers, float blend_seconds) {
+    play_section_with_markers(name, markers,
+                              AnimationPlay{blend_seconds, -1.0F, true});
+}
+
+void AnimationPlayer::play_with_capture(std::string_view name,
+                                        float duration_seconds,
+                                        AnimationPlay options,
+                                        AnimationEasing easing) {
+    capture_duration_ =
+        duration_seconds < 0.0F ? auto_capture_duration_ : duration_seconds;
+    capture_easing_wanted_ = easing;
+    capture_pending_ = capture_duration_ > 0.0F;
+    play(name, options);
+}
+
+void AnimationPlayer::set_section(AnimationSectionRange range) {
+    section_from_ = range.from;
+    section_to_ = range.to;
+    section_from_marker_.clear();
+    section_to_marker_.clear();
+    section_by_marker_ = false;
+    section_wanted_ = true;
+}
+
+void AnimationPlayer::set_section_with_markers(AnimationMarkerRange markers) {
+    section_from_marker_ = std::string{markers.from};
+    section_to_marker_ = std::string{markers.to};
+    section_from_ = -1.0F;
+    section_to_ = -1.0F;
+    section_by_marker_ = true;
+    section_wanted_ = true;
+}
+
+void AnimationPlayer::reset_section() {
+    section_wanted_ = false;
+    section_by_marker_ = false;
+    section_from_ = -1.0F;
+    section_to_ = -1.0F;
+    section_from_marker_.clear();
+    section_to_marker_.clear();
+    section_ = AnimationSection{};
+}
+
+bool AnimationPlayer::has_section() const noexcept {
+    return section_wanted_;
+}
+
+const AnimationSection& AnimationPlayer::section() const noexcept {
+    return section_;
+}
+
+void AnimationPlayer::set_auto_capture(bool capture) noexcept {
+    auto_capture_ = capture;
+}
+
+bool AnimationPlayer::auto_capture() const noexcept {
+    return auto_capture_;
+}
+
+void AnimationPlayer::set_auto_capture_duration(float seconds) noexcept {
+    auto_capture_duration_ = std::max(seconds, 0.0F);
+}
+
+float AnimationPlayer::auto_capture_duration() const noexcept {
+    return auto_capture_duration_;
+}
+
+void AnimationPlayer::set_auto_capture_easing(AnimationEasing easing) noexcept {
+    auto_capture_easing_ = easing;
+}
+
+AnimationEasing AnimationPlayer::auto_capture_easing() const noexcept {
+    return auto_capture_easing_;
+}
+
+bool AnimationPlayer::capture_pending() const noexcept {
+    return capture_pending_;
+}
+
+AnimationClipHandle AnimationPlayer::current_clip_handle() const noexcept {
+    return current_.clip;
+}
+
+void AnimationPlayer::set_root_motion_target(std::string target) {
+    root_motion_target_ = std::move(target);
+    reset_root_motion();
+}
+
+const std::string& AnimationPlayer::root_motion_target() const noexcept {
+    return root_motion_target_;
+}
+
+const AnimationRootMotion& AnimationPlayer::root_motion() const noexcept {
+    return root_motion_;
+}
+
+const AnimationRootMotion&
+AnimationPlayer::root_motion_accumulator() const noexcept {
+    return root_motion_total_;
+}
+
+void AnimationPlayer::reset_root_motion() noexcept {
+    root_motion_ = AnimationRootMotion{};
+    root_motion_total_ = AnimationRootMotion{};
+}
+
 void AnimationPlayer::queue(std::string name) {
     queue_.push_back(std::move(name));
 }
@@ -208,6 +341,8 @@ void AnimationPlayer::stop(bool keep_state) {
     playing_ = false;
     finished_ = false;
     blends_.clear();
+    capture_ = Capture{};
+    capture_pending_ = false;
     queue_.clear();
     if (!keep_state) {
         current_.position = current_.speed < 0.0F ? current_.length : 0.0F;
@@ -249,6 +384,12 @@ struct AnimationWorld::Impl {
         AnimationPlayer player;
         std::vector<AnimationSample> samples;
         std::vector<AnimationTrigger> triggers;
+        std::vector<AnimationStatusChange> status;
+    };
+
+    struct Contribution {
+        float time{};
+        float weight{};
     };
 
     struct Accumulator {
@@ -268,13 +409,71 @@ struct AnimationWorld::Impl {
     std::vector<Accumulator> accumulators;
 
     void advance_player(PlayerState& state, float delta);
+    [[nodiscard]] AnimationSection
+    resolve_section(AnimationPlayer& player,
+                    const AnimationClipAsset& asset) const;
+    Accumulator& accumulator(std::string_view target, AnimationTrackKind kind);
+    void accumulate_vector(const AnimationTrack& track, Contribution at);
+    void accumulate_rotation(const AnimationTrack& track, Contribution at);
+    void accumulate_flag(const AnimationTrack& track, Contribution at);
     void sample_playback(const AnimationPlayer::Playback& playback,
-                         float weight);
+                         std::string_view skip_target, float weight);
+    void sample_capture(const AnimationPlayer::Capture& capture, float weight);
+    void collect_root_motion(AnimationPlayer& player,
+                             const AnimationClipAsset& asset,
+                             const AnimationRange& range);
     void emit(PlayerState& state);
 };
 
+AnimationWorld::Impl::Accumulator&
+AnimationWorld::Impl::accumulator(std::string_view target,
+                                  AnimationTrackKind kind) {
+    for (Accumulator& candidate : accumulators) {
+        if (candidate.kind == kind && candidate.target == target) {
+            return candidate;
+        }
+    }
+    accumulators.push_back(Accumulator{std::string{target}, kind, Vec3{},
+                                       Quat{}, true, 0.0F, 0.0F});
+    return accumulators.back();
+}
+
+void AnimationWorld::Impl::accumulate_vector(const AnimationTrack& track,
+                                             Contribution at) {
+    Accumulator& found = accumulator(track.target, track.kind);
+    found.vector =
+        found.vector +
+        (sample_animation_vector(track, at.time,
+                                 animation_track_rest_vector(track.kind)) *
+         at.weight);
+    found.weight += at.weight;
+}
+
+void AnimationWorld::Impl::accumulate_rotation(const AnimationTrack& track,
+                                               Contribution at) {
+    Accumulator& found = accumulator(track.target, track.kind);
+    const Quat value = sample_animation_rotation(track, at.time, Quat{});
+    const float total = found.weight + at.weight;
+    found.rotation = found.weight <= 0.0F
+                         ? value
+                         : slerp(found.rotation, value,
+                                 total > 0.0F ? at.weight / total : 0.0F);
+    found.weight = total;
+}
+
+void AnimationWorld::Impl::accumulate_flag(const AnimationTrack& track,
+                                           Contribution at) {
+    Accumulator& found = accumulator(track.target, track.kind);
+    if (at.weight > found.best) {
+        found.flag = sample_animation_flag(track, at.time, true);
+        found.best = at.weight;
+    }
+    found.weight += at.weight;
+}
+
 void AnimationWorld::Impl::sample_playback(
-    const AnimationPlayer::Playback& playback, float weight) {
+    const AnimationPlayer::Playback& playback, std::string_view skip_target,
+    float weight) {
     const AnimationClipAsset* asset = clips.find(playback.clip);
     if (asset == nullptr || weight <= 0.0F) {
         return;
@@ -283,48 +482,103 @@ void AnimationWorld::Impl::sample_playback(
         if (!track.enabled || track.kind == AnimationTrackKind::Event) {
             continue;
         }
-        Accumulator* found = nullptr;
-        for (Accumulator& candidate : accumulators) {
-            if (candidate.kind == track.kind &&
-                candidate.target == track.target) {
-                found = &candidate;
-                break;
-            }
+        if (!skip_target.empty() && track.target == skip_target &&
+            track.kind != AnimationTrackKind::Active) {
+            continue;
         }
-        if (found == nullptr) {
-            accumulators.push_back(Accumulator{track.target, track.kind, Vec3{},
-                                               Quat{}, true, 0.0F, 0.0F});
-            found = &accumulators.back();
-        }
-        const float total = found->weight + weight;
         switch (track.kind) {
         case AnimationTrackKind::Position:
-            found->vector =
-                found->vector +
-                sample_animation_vector(track, playback.position, Vec3{}) *
-                    weight;
+        case AnimationTrackKind::Scale:
+            accumulate_vector(track, Contribution{playback.position, weight});
             break;
-        case AnimationTrackKind::Rotation: {
-            const Quat value =
-                sample_animation_rotation(track, playback.position, Quat{});
-            found->rotation = found->weight <= 0.0F
-                                  ? value
-                                  : slerp(found->rotation, value,
-                                          total > 0.0F ? weight / total : 0.0F);
+        case AnimationTrackKind::Rotation:
+            accumulate_rotation(track, Contribution{playback.position, weight});
+            break;
+        case AnimationTrackKind::Active:
+            accumulate_flag(track, Contribution{playback.position, weight});
+            break;
+        case AnimationTrackKind::Event:
             break;
         }
+    }
+}
+
+void AnimationWorld::Impl::sample_capture(
+    const AnimationPlayer::Capture& capture, float weight) {
+    if (weight <= 0.0F) {
+        return;
+    }
+    for (const AnimationSample& sample : capture.samples) {
+        Accumulator& found = accumulator(sample.target, sample.kind);
+        const float total = found.weight + weight;
+        switch (sample.kind) {
+        case AnimationTrackKind::Position:
+        case AnimationTrackKind::Scale:
+            found.vector = found.vector + (sample.vector * weight);
+            break;
+        case AnimationTrackKind::Rotation:
+            found.rotation = found.weight <= 0.0F
+                                 ? sample.rotation
+                                 : slerp(found.rotation, sample.rotation,
+                                         total > 0.0F ? weight / total : 0.0F);
+            break;
         case AnimationTrackKind::Active:
-            if (weight > found->best) {
-                found->flag =
-                    sample_animation_flag(track, playback.position, true);
-                found->best = weight;
+            if (weight > found.best) {
+                found.flag = sample.flag;
+                found.best = weight;
             }
             break;
         case AnimationTrackKind::Event:
             break;
         }
-        found->weight = total;
+        found.weight = total;
     }
+}
+
+void AnimationWorld::Impl::collect_root_motion(AnimationPlayer& player,
+                                               const AnimationClipAsset& asset,
+                                               const AnimationRange& range) {
+    player.root_motion_ = AnimationRootMotion{};
+    if (player.root_motion_target_.empty()) {
+        return;
+    }
+    for (const AnimationTrack& track : asset.tracks) {
+        if (!track.enabled || track.target != player.root_motion_target_) {
+            continue;
+        }
+        if (track.kind == AnimationTrackKind::Position) {
+            const Vec3 first =
+                sample_animation_vector(track, range.from, Vec3{});
+            const Vec3 last = sample_animation_vector(track, range.to, Vec3{});
+            const Vec3 delta =
+                range.wrapped
+                    ? (sample_animation_vector(track, range.high, Vec3{}) -
+                       first) +
+                          (last -
+                           sample_animation_vector(track, range.low, Vec3{}))
+                    : last - first;
+            player.root_motion_.position = player.root_motion_.position + delta;
+        } else if (track.kind == AnimationTrackKind::Rotation) {
+            const Quat first =
+                sample_animation_rotation(track, range.from, Quat{});
+            const Quat last =
+                sample_animation_rotation(track, range.to, Quat{});
+            Quat delta = conjugate(first) * last;
+            if (range.wrapped) {
+                const Quat high =
+                    sample_animation_rotation(track, range.high, Quat{});
+                const Quat low =
+                    sample_animation_rotation(track, range.low, Quat{});
+                delta = (conjugate(first) * high) * (conjugate(low) * last);
+            }
+            player.root_motion_.rotation =
+                normalize(player.root_motion_.rotation * delta);
+        }
+    }
+    player.root_motion_total_.position =
+        player.root_motion_total_.position + player.root_motion_.position;
+    player.root_motion_total_.rotation = normalize(
+        player.root_motion_total_.rotation * player.root_motion_.rotation);
 }
 
 void AnimationWorld::Impl::emit(PlayerState& state) {
@@ -342,10 +596,40 @@ void AnimationWorld::Impl::emit(PlayerState& state) {
     }
 }
 
+AnimationSection
+AnimationWorld::Impl::resolve_section(AnimationPlayer& player,
+                                      const AnimationClipAsset& asset) const {
+    const float length = std::max(asset.duration_seconds, 0.0F);
+    AnimationSection section{0.0F, length, false};
+    if (!player.section_wanted_) {
+        return section;
+    }
+    if (player.section_by_marker_) {
+        const AnimationMarker* from =
+            find_animation_marker(asset, player.section_from_marker_);
+        const AnimationMarker* to =
+            find_animation_marker(asset, player.section_to_marker_);
+        section.from = from != nullptr ? from->time : 0.0F;
+        section.to = to != nullptr ? to->time : length;
+    } else {
+        section.from =
+            player.section_from_ < 0.0F ? 0.0F : player.section_from_;
+        section.to = player.section_to_ < 0.0F ? length : player.section_to_;
+    }
+    section.from = std::clamp(section.from, 0.0F, length);
+    section.to = std::clamp(section.to, 0.0F, length);
+    if (section.to < section.from) {
+        std::swap(section.from, section.to);
+    }
+    section.active = true;
+    return section;
+}
+
 void AnimationWorld::Impl::advance_player(PlayerState& state, float delta) {
     AnimationPlayer& player = state.player;
     state.samples.clear();
     state.triggers.clear();
+    state.status.clear();
     player.finished_ = false;
     if (!player.enabled_) {
         return;
@@ -354,6 +638,13 @@ void AnimationWorld::Impl::advance_player(PlayerState& state, float delta) {
     if (asset == nullptr) {
         return;
     }
+    if (player.started_) {
+        player.started_ = false;
+        state.status.push_back(AnimationStatusChange{player.current_.name,
+                                                     AnimationStatus::Started});
+    }
+    const AnimationSection section = resolve_section(player, *asset);
+    player.section_ = section;
     player.current_.length = asset->duration_seconds;
     const bool seeked = player.seeked_;
     player.seeked_ = false;
@@ -362,39 +653,40 @@ void AnimationWorld::Impl::advance_player(PlayerState& state, float delta) {
     const float step = player.playing_ && !seeked
                            ? delta * player.speed_scale_ * player.current_.speed
                            : 0.0F;
-    const float from = player.current_.position;
+    const float from =
+        std::clamp(player.current_.position, section.from, section.to);
     float to = from + step;
     bool wrapped = false;
-    const float length = std::max(asset->duration_seconds, 0.0F);
     if (step != 0.0F) {
+        const float span = section.to - section.from;
         switch (asset->loop) {
         case AnimationLoopMode::None:
-            if (to >= length) {
-                to = length;
+            if (to >= section.to) {
+                to = section.to;
                 player.finished_ = true;
-            } else if (to <= 0.0F) {
-                to = 0.0F;
+            } else if (to <= section.from) {
+                to = section.from;
                 player.finished_ = true;
             }
             break;
         case AnimationLoopMode::Linear:
-            if (to > length || to < 0.0F) {
-                to = wrapped_position(to, length);
+            if (to > section.to || to < section.from) {
+                to = section.from + wrapped_position(to - section.from, span);
                 wrapped = true;
             }
             break;
         case AnimationLoopMode::PingPong:
-            if (to > length) {
-                to = length;
+            if (to > section.to) {
+                to = section.to;
                 player.current_.speed = -player.current_.speed;
-            } else if (to < 0.0F) {
-                to = 0.0F;
+            } else if (to < section.from) {
+                to = section.from;
                 player.current_.speed = -player.current_.speed;
             }
             break;
         }
     }
-    player.current_.position = std::clamp(to, 0.0F, length);
+    player.current_.position = std::clamp(to, section.from, section.to);
 
     float blended = 0.0F;
     for (AnimationPlayer::Blend& blend : player.blends_) {
@@ -408,25 +700,44 @@ void AnimationWorld::Impl::advance_player(PlayerState& state, float delta) {
     std::erase_if(player.blends_, [](const AnimationPlayer::Blend& blend) {
         return blend.left <= 0.0F;
     });
-    blended = std::clamp(blended, 0.0F, 1.0F);
+    float captured = 0.0F;
+    if (player.capture_.left > 0.0F && player.capture_.seconds > 0.0F) {
+        player.capture_.left =
+            std::max(player.capture_.left - std::abs(delta), 0.0F);
+        captured =
+            animation_ease_curve(player.capture_.left / player.capture_.seconds,
+                                 player.capture_.easing);
+        if (player.capture_.left <= 0.0F) {
+            player.capture_ = AnimationPlayer::Capture{};
+        }
+    }
+    blended = std::clamp(blended + captured, 0.0F, 1.0F);
 
     accumulators.clear();
-    sample_playback(player.current_, 1.0F - blended);
+    sample_playback(player.current_, player.root_motion_target_,
+                    1.0F - blended);
     for (const AnimationPlayer::Blend& blend : player.blends_) {
-        sample_playback(blend.playback, blend.seconds > 0.0F
-                                            ? blend.left / blend.seconds
-                                            : 0.0F);
+        sample_playback(blend.playback, player.root_motion_target_,
+                        blend.seconds > 0.0F ? blend.left / blend.seconds
+                                             : 0.0F);
     }
+    sample_capture(player.capture_, captured);
     emit(state);
 
+    const AnimationRange range{from, player.current_.position, section.from,
+                               section.to, wrapped};
+    collect_root_motion(player, *asset,
+                        step != 0.0F ? range
+                                     : AnimationRange{from, from, section.from,
+                                                      section.to, false});
+
     if (step != 0.0F && blended < 1.0F) {
-        const AnimationRange range{from, player.current_.position, wrapped};
         for (const AnimationTrack& track : asset->tracks) {
             if (!track.enabled || track.kind != AnimationTrackKind::Event) {
                 continue;
             }
             for (const std::size_t index :
-                 animation_keys_in_range(track, range, length)) {
+                 animation_keys_in_range(track, range)) {
                 state.triggers.push_back(AnimationTrigger{
                     player.current_.name, track.target, track.keys[index].event,
                     track.keys[index].time});
@@ -434,21 +745,28 @@ void AnimationWorld::Impl::advance_player(PlayerState& state, float delta) {
         }
     }
 
+    player.capture_pending_ = false;
     if (!player.finished_) {
         return;
     }
+    state.status.push_back(
+        AnimationStatusChange{player.current_.name, AnimationStatus::Finished});
     const std::string_view following = player.next(player.current_.name);
     if (!following.empty() && player.has_clip(following)) {
         player.play(following);
-        return;
-    }
-    if (!player.queue_.empty()) {
+    } else if (!player.queue_.empty()) {
         const std::string wanted = player.queue_.front();
         player.queue_.erase(player.queue_.begin());
         player.play(wanted);
+    } else {
+        player.playing_ = false;
         return;
     }
-    player.playing_ = false;
+    if (player.started_) {
+        player.started_ = false;
+        state.status.push_back(AnimationStatusChange{player.current_.name,
+                                                     AnimationStatus::Started});
+    }
 }
 
 AnimationWorld::AnimationWorld() : impl_{std::make_unique<Impl>()} {}
@@ -563,6 +881,29 @@ AnimationWorld::triggers(AnimationPlayerHandle handle) const noexcept {
     return state == nullptr
                ? std::span<const AnimationTrigger>{}
                : std::span<const AnimationTrigger>{state->triggers};
+}
+
+void AnimationWorld::apply_capture(AnimationPlayerHandle handle,
+                                   std::span<const AnimationSample> pose) {
+    Impl::PlayerState* state = impl_->players.find(handle);
+    if (state == nullptr || !state->player.capture_pending_) {
+        return;
+    }
+    AnimationPlayer& player = state->player;
+    player.capture_.samples.assign(pose.begin(), pose.end());
+    player.capture_.seconds = player.capture_duration_;
+    player.capture_.left = player.capture_duration_;
+    player.capture_.easing = player.capture_easing_wanted_;
+    player.capture_pending_ = false;
+    player.blends_.clear();
+}
+
+std::span<const AnimationStatusChange>
+AnimationWorld::status_changes(AnimationPlayerHandle handle) const noexcept {
+    const Impl::PlayerState* state = impl_->players.find(handle);
+    return state == nullptr
+               ? std::span<const AnimationStatusChange>{}
+               : std::span<const AnimationStatusChange>{state->status};
 }
 
 std::span<const AnimationPlayerHandle>

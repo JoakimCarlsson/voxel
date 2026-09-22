@@ -116,6 +116,7 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     row.set("time", static_cast<double>(key.time));
     switch (track.kind) {
     case AnimationTrackKind::Position:
+    case AnimationTrackKind::Scale:
         row.set("value", from_vec3(key.vector));
         break;
     case AnimationTrackKind::Rotation:
@@ -128,6 +129,9 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
         row.set("value", key.event);
         break;
     }
+    row.set("transition",
+            std::string{animation_transition_key(key.easing.transition)});
+    row.set("ease", std::string{animation_ease_key(key.easing.ease)});
     return row;
 }
 
@@ -154,6 +158,14 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     out.set("duration_seconds", static_cast<double>(clip.duration_seconds));
     out.set("loop", std::string{animation_loop_mode_key(clip.loop)});
     out.set("step_seconds", static_cast<double>(clip.step_seconds));
+    Value markers = Value::array();
+    for (const AnimationMarker& marker : clip.markers) {
+        Value row = Value::object();
+        row.set("name", marker.name);
+        row.set("time", static_cast<double>(marker.time));
+        markers.push(std::move(row));
+    }
+    out.set("markers", std::move(markers));
     Value tracks = Value::array();
     for (std::size_t index = 0; index < clip.tracks.size(); ++index) {
         tracks.push(track_row(clip.tracks[index], index));
@@ -166,6 +178,7 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
                                   std::string_view text, AnimationKey& key) {
     switch (track.kind) {
     case AnimationTrackKind::Position:
+    case AnimationTrackKind::Scale:
         return read_vector(text, key.vector);
     case AnimationTrackKind::Rotation: {
         Vec3 axis{};
@@ -374,6 +387,9 @@ OpResult animation_key_set(Context& context, const Invocation& call) {
                           std::string{call.argument(2)},
                       open.relative, "time");
     }
+    key.easing.transition =
+        animation_transition_from_key(call.option_or("transition", "linear"));
+    key.easing.ease = animation_ease_from_key(call.option_or("ease", "in_out"));
     const std::string value = call.option_or("value", std::string{});
     if (!read_key_value(track, value, key)) {
         return failed(ExitCode::Usage, "bad_value",
@@ -437,6 +453,68 @@ OpResult animation_key_remove(Context& context, const Invocation& call) {
         return OpResult{Shape::Fields, {}, {}, failure};
     }
     out.set("command", "Remove Key");
+    return fields(std::move(out));
+}
+
+OpResult animation_marker_set(Context& context, const Invocation& call) {
+    OpenClip open;
+    if (const std::optional<Failure> failure =
+            open_clip(context, call.argument(0), open);
+        failure.has_value()) {
+        return OpResult{Shape::Fields, {}, {}, failure};
+    }
+    const std::string name{call.argument(1)};
+    if (name.empty()) {
+        return failed(ExitCode::Usage, "bad_marker", "A marker needs a name",
+                      open.relative, "name");
+    }
+    float time = 0.0F;
+    if (!read_seconds(call.argument(2), time)) {
+        return failed(ExitCode::Usage, "bad_time",
+                      "Could not read the time " +
+                          std::string{call.argument(2)},
+                      open.relative, "time");
+    }
+    set_animation_marker(open.clip, AnimationMarker{name, time});
+    Value out = Value::object();
+    out.set("path", open.relative);
+    out.set("name", name);
+    out.set("time", static_cast<double>(time));
+    if (context.options().dry_run) {
+        return dry_run(std::move(out), "Set Marker");
+    }
+    if (const std::optional<Failure> failure = write_clip(context, open);
+        failure.has_value()) {
+        return OpResult{Shape::Fields, {}, {}, failure};
+    }
+    out.set("command", "Set Marker");
+    return fields(std::move(out));
+}
+
+OpResult animation_marker_remove(Context& context, const Invocation& call) {
+    OpenClip open;
+    if (const std::optional<Failure> failure =
+            open_clip(context, call.argument(0), open);
+        failure.has_value()) {
+        return OpResult{Shape::Fields, {}, {}, failure};
+    }
+    const std::string name{call.argument(1)};
+    if (!erase_animation_marker(open.clip, name)) {
+        return failed(ExitCode::Usage, "unknown_marker",
+                      open.relative + " has no marker " + name, open.relative,
+                      "name");
+    }
+    Value out = Value::object();
+    out.set("path", open.relative);
+    out.set("name", name);
+    if (context.options().dry_run) {
+        return dry_run(std::move(out), "Remove Marker");
+    }
+    if (const std::optional<Failure> failure = write_clip(context, open);
+        failure.has_value()) {
+        return OpResult{Shape::Fields, {}, {}, failure};
+    }
+    out.set("command", "Remove Marker");
     return fields(std::move(out));
 }
 

@@ -15,9 +15,10 @@ weights. A track drives an entity transform, never a bone.
 The file forms are in [animation clips](api/scene/animation-clip.md).
 
 ```text
-AnimationClipAsset   name, duration_seconds, loop, step_seconds, tracks[]
+AnimationClipAsset   name, duration_seconds, loop, step_seconds, tracks[], markers[]
 AnimationTrack       kind, target, interpolation, enabled, keys[]
-AnimationKey         time, vector | rotation | flag | event
+AnimationKey         time, vector | rotation | flag | event, easing
+AnimationMarker      name, time
 ```
 
 `target` is an entity path resolved with `Scene::find_entity` from the entity
@@ -26,13 +27,24 @@ is an authoring convenience: the snap the timeline uses, never a playback rate.
 
 | Track kind | Writes | Between keys |
 | --- | --- | --- |
-| `position` | The target's local translation | Linear or nearest |
-| `rotation` | The target's local rotation | Slerp or nearest |
+| `position` | The target's local translation | Linear, cubic or nearest |
+| `rotation` | The target's local rotation | Slerp, cubic or nearest |
+| `scale` | The target's local scale | Linear, cubic or nearest |
 | `active` | `Scene::set_entity_active` | Steps at the earlier key |
 | `event` | Nothing; it fires an `AnimationEvent` | Never interpolated |
 
 Before the first key and after the last, a track holds the nearest key's value.
-A track with no keys contributes nothing.
+A track with no keys contributes nothing. The three transform kinds are composed
+into one transform per target, so scaling an entity does not undo its rotation.
+
+`cubic` runs a Catmull-Rom spline through the neighbouring keys, which overshoots
+where linear would corner. Each key also carries an easing — a transition curve
+(`linear`, `sine`, `quad`, `cubic`, `expo`, `circ`, `back`) and which end it eases
+(`in`, `out`, `in_out`, `out_in`) — applied to the segment that leaves it. Easing
+shapes the time; interpolation shapes the path.
+
+A marker names a time in the clip. It changes no playback by itself; it is what
+a section is addressed by.
 
 | `AnimationLoopMode` | At the end |
 | --- | --- |
@@ -50,11 +62,29 @@ never migrated.
 name: `play`, `play_backwards`, `queue`, `pause`, `stop`, `seek`, `set_next`,
 `set_speed_scale`, `set_blend_seconds`. `play` takes a blend time; a blend keeps
 the outgoing clip alive with a falling weight, and both clips are sampled and
-mixed until it expires. Positions sum by weight, rotations blend by successive
-slerp, and an `active` track takes the heaviest contributor.
+mixed until it expires. Positions and scales sum by weight, rotations blend by
+successive slerp, and an `active` track takes the heaviest contributor.
 
 When a non-looping clip ends, the player follows `set_next`, then the queue, and
-stops if neither names a clip.
+stops if neither names a clip. A clip starting and a clip finishing are reported
+as `AnimationStatusEvent`s, delivered to `Behavior::animation_status` on the
+same subscription as event keys.
+
+`play_section(clip, {from, to})` and
+`play_section_with_markers(clip, {from, to})` play a slice of a clip: the position is clamped to it, a `linear` loop wraps to
+its start and a `pingpong` turns at its ends. The section stays in effect until
+`reset_section`, and marker names are resolved against whatever clip is playing.
+
+`play_with_capture(clip, seconds)` blends from the pose the entities are in
+rather than from another clip, which is what makes a reaction cut in from an
+arbitrary pose without a snap. `set_auto_capture(true)` does it for every
+`play`. The scene reads that pose before it advances the players.
+
+`set_root_motion_target(path)` takes one target's position and rotation out of
+the pose: instead of moving the entity, the motion of the last advance is
+readable as `root_motion()` and its total as `root_motion_accumulator()`, for
+the game to apply to a body or a controller. A looping clip measures across the
+wrap, so a walk cycle keeps travelling.
 
 ## The frame
 
@@ -84,15 +114,18 @@ Animation panel scrubs the clip instead.
 ## The component
 
 `voxel.animation_player` holds `clips` (an array of `.anim` references),
-`autoplay` (a clip name), `speed` and `blend`. Realisation loads each clip once
-into the scene's `AnimationWorld`, registers it under the clip's own name, and
-plays `autoplay` if the component is enabled.
+`autoplay` (a clip name), `speed`, `blend`, `capture` and `root_motion`.
+Realisation loads each clip once into the scene's `AnimationWorld`, registers it
+under the clip's own name, and plays `autoplay` if the component is enabled. A
+non-zero `capture` turns on automatic capture with that duration; `root_motion`
+is the entity path whose motion is extracted rather than applied.
 
 ## Authoring
 
 The Animation panel is a timeline: transport, a time ruler with a draggable
-playhead, and a lane per track whose keys are diamonds you click, drag, insert
-and delete. Playing or scrubbing poses the clip's entities in the preview scene,
+playhead, markers drawn across it, and a lane per track whose keys are diamonds
+you click, drag, insert and delete. The selected key's value, its easing and the
+clip's markers are edited below the lanes. Playing or scrubbing poses the clip's entities in the preview scene,
 so the viewport shows the motion without the document changing. The interactions
 are listed in [editor.md](editor.md).
 

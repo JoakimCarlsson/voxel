@@ -34,6 +34,49 @@ struct AnimationPlay {
     bool from_end{};
 };
 
+struct AnimationSection {
+    float from{};
+    float to{};
+    bool active{};
+
+    [[nodiscard]] bool
+    operator==(const AnimationSection&) const noexcept = default;
+};
+
+struct AnimationSectionRange {
+    float from{-1.0F};
+    float to{-1.0F};
+
+    [[nodiscard]] bool
+    operator==(const AnimationSectionRange&) const noexcept = default;
+};
+
+struct AnimationMarkerRange {
+    std::string_view from;
+    std::string_view to;
+
+    [[nodiscard]] bool
+    operator==(const AnimationMarkerRange&) const noexcept = default;
+};
+
+enum class AnimationStatus : std::uint8_t { Started, Finished };
+
+struct AnimationStatusChange {
+    std::string clip;
+    AnimationStatus status{AnimationStatus::Started};
+
+    [[nodiscard]] bool
+    operator==(const AnimationStatusChange&) const noexcept = default;
+};
+
+struct AnimationRootMotion {
+    Vec3 position{};
+    Quat rotation{};
+
+    [[nodiscard]] bool
+    operator==(const AnimationRootMotion&) const noexcept = default;
+};
+
 struct AnimationTrigger {
     std::string clip;
     std::string target;
@@ -76,6 +119,43 @@ class AnimationPlayer final {
     void play(std::string_view name = {}, AnimationPlay options = {});
     void play_backwards(std::string_view name = {},
                         float blend_seconds = animation_blend_from_default);
+    void play_section(std::string_view name, AnimationSectionRange range,
+                      AnimationPlay options = {});
+    void play_section_with_markers(std::string_view name,
+                                   AnimationMarkerRange markers,
+                                   AnimationPlay options = {});
+    void
+    play_section_backwards(std::string_view name, AnimationSectionRange range,
+                           float blend_seconds = animation_blend_from_default);
+    void play_section_with_markers_backwards(
+        std::string_view name, AnimationMarkerRange markers,
+        float blend_seconds = animation_blend_from_default);
+    void play_with_capture(std::string_view name = {},
+                           float duration_seconds = -1.0F,
+                           AnimationPlay options = {},
+                           AnimationEasing easing = {});
+
+    void set_section(AnimationSectionRange range);
+    void set_section_with_markers(AnimationMarkerRange markers);
+    void reset_section();
+    [[nodiscard]] bool has_section() const noexcept;
+    [[nodiscard]] const AnimationSection& section() const noexcept;
+
+    void set_auto_capture(bool capture) noexcept;
+    [[nodiscard]] bool auto_capture() const noexcept;
+    void set_auto_capture_duration(float seconds) noexcept;
+    [[nodiscard]] float auto_capture_duration() const noexcept;
+    void set_auto_capture_easing(AnimationEasing easing) noexcept;
+    [[nodiscard]] AnimationEasing auto_capture_easing() const noexcept;
+    [[nodiscard]] bool capture_pending() const noexcept;
+    [[nodiscard]] AnimationClipHandle current_clip_handle() const noexcept;
+
+    void set_root_motion_target(std::string target);
+    [[nodiscard]] const std::string& root_motion_target() const noexcept;
+    [[nodiscard]] const AnimationRootMotion& root_motion() const noexcept;
+    [[nodiscard]] const AnimationRootMotion&
+    root_motion_accumulator() const noexcept;
+    void reset_root_motion() noexcept;
     void queue(std::string name);
     void clear_queue();
     [[nodiscard]] std::span<const std::string> queued() const noexcept;
@@ -110,6 +190,13 @@ class AnimationPlayer final {
         float left{};
     };
 
+    struct Capture {
+        std::vector<AnimationSample> samples;
+        float seconds{};
+        float left{};
+        AnimationEasing easing{};
+    };
+
     struct BlendEntry {
         std::string from;
         std::string to;
@@ -129,11 +216,28 @@ class AnimationPlayer final {
     std::vector<NextEntry> next_;
     std::vector<std::string> queue_;
     std::vector<Blend> blends_;
+    Capture capture_;
     Playback current_;
+    AnimationSection section_{};
+    AnimationRootMotion root_motion_{};
+    AnimationRootMotion root_motion_total_{};
+    AnimationEasing auto_capture_easing_{};
+    AnimationEasing capture_easing_wanted_{};
     std::string assigned_;
     std::string autoplay_;
+    std::string section_from_marker_;
+    std::string section_to_marker_;
+    std::string root_motion_target_;
+    float section_from_{-1.0F};
+    float section_to_{-1.0F};
     float speed_scale_{1.0F};
     float default_blend_seconds_{};
+    float capture_duration_{};
+    float auto_capture_duration_{};
+    bool section_wanted_{};
+    bool section_by_marker_{};
+    bool auto_capture_{};
+    bool capture_pending_{};
     bool enabled_{true};
     bool playing_{};
     bool seeked_{};
@@ -173,11 +277,15 @@ class AnimationWorld final {
 
     void advance(AnimationPlayerHandle handle, float delta_seconds);
     void advance(float delta_seconds);
+    void apply_capture(AnimationPlayerHandle handle,
+                       std::span<const AnimationSample> pose);
 
     [[nodiscard]] std::span<const AnimationSample>
     samples(AnimationPlayerHandle handle) const noexcept;
     [[nodiscard]] std::span<const AnimationTrigger>
     triggers(AnimationPlayerHandle handle) const noexcept;
+    [[nodiscard]] std::span<const AnimationStatusChange>
+    status_changes(AnimationPlayerHandle handle) const noexcept;
     [[nodiscard]] std::span<const AnimationPlayerHandle>
     finished() const noexcept;
 

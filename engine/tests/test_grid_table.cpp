@@ -39,6 +39,28 @@ void test_grid_table() {
     VOXEL_CHECK(approx(turned_table.records[0].origin, Vec3{4.0F, 5.0F, 6.0F}));
     VOXEL_CHECK(approx(turned_table.records[0].basis_x, pose.basis.x));
     VOXEL_CHECK(approx(turned_table.records[0].basis_z, pose.basis.z));
+    VOXEL_CHECK(approx(turned_table.records[0].inverse_x, 1.0F));
+    VOXEL_CHECK(approx(turned_table.records[0].inverse_z, 1.0F));
+
+    VoxelGrid scaled{GridDims{2, 2, 2}};
+    Transform stretched{};
+    stretched.basis = basis_from_rotation_scale(
+        quat_from_axis_angle(Vec3{0.0F, 1.0F, 0.0F}, radians(90.0F)),
+        Vec3{2.0F, 4.0F, 0.5F});
+    scaled.set_transform(stretched);
+    const std::vector<RenderGrid> stretched_grids{
+        RenderGrid{VoxelGridHandle{3, 1}, &scaled}};
+    const GridRecord& record = build_grid_table(stretched_grids).records[0];
+    VOXEL_CHECK(approx(record.inverse_x, 0.25F));
+    VOXEL_CHECK(approx(record.inverse_y, 0.0625F));
+    VOXEL_CHECK(approx(record.inverse_z, 4.0F));
+    const Vec3 local{0.75F, -1.5F, 2.0F};
+    const Vec3 world = stretched.basis * local;
+    const Vec3 back{dot(record.basis_x, world) * record.inverse_x,
+                    dot(record.basis_y, world) * record.inverse_y,
+                    dot(record.basis_z, world) * record.inverse_z};
+    VOXEL_CHECK(approx(back, local, 1e-4F));
+
     VOXEL_CHECK(sizeof(GridRecord) == 80);
     VOXEL_CHECK(table.records[1].dims[0] == 5 &&
                 table.records[1].dims[1] == 1 && table.records[1].dims[2] == 1);

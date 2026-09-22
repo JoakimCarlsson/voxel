@@ -32,6 +32,17 @@ struct AnimationEvent {
     operator==(const AnimationEvent&) const noexcept = default;
 };
 
+enum class AnimationStatusKind : std::uint8_t { Started, Finished };
+
+struct AnimationStatusEvent {
+    EntityHandle player{};
+    std::string clip;
+    AnimationStatusKind status{AnimationStatusKind::Started};
+
+    [[nodiscard]] bool
+    operator==(const AnimationStatusEvent&) const noexcept = default;
+};
+
 struct VoxelDestructionEvent {
     EntityHandle source{};
     EntityHandle fragment{};

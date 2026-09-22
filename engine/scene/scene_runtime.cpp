@@ -47,6 +47,7 @@ struct SceneRuntime::Impl {
     std::vector<ContactEvent> contacts;
     std::vector<VoxelDestructionEvent> destructions;
     std::vector<AnimationEvent> animation_events;
+    std::vector<AnimationStatusEvent> animation_status_events;
     bool animating{true};
     std::vector<std::pair<std::uint64_t, SpawnRequest>> pending_spawns;
     std::vector<std::pair<std::uint64_t, SpawnResult>> spawn_results;
@@ -251,6 +252,9 @@ struct SceneRuntime::Impl {
             for (const AnimationEvent& event : animation_events) {
                 behavior->animation_event(event);
             }
+            for (const AnimationStatusEvent& event : animation_status_events) {
+                behavior->animation_status(event);
+            }
         }
     }
 
@@ -388,6 +392,7 @@ void SceneRuntime::unload() {
     impl_->contacts.clear();
     impl_->destructions.clear();
     impl_->animation_events.clear();
+    impl_->animation_status_events.clear();
     impl_->pending_spawns.clear();
     impl_->spawn_results.clear();
 }
@@ -441,11 +446,15 @@ void SceneRuntime::after_physics_step() {
 void SceneRuntime::update(const FrameInfo& frame) {
     impl_->refresh_activation();
     impl_->animation_events.clear();
+    impl_->animation_status_events.clear();
     if (impl_->animating) {
         impl_->scene.advance_animations(frame.delta_seconds);
         const std::span<const AnimationEvent> fired =
             impl_->scene.animation_events();
         impl_->animation_events.assign(fired.begin(), fired.end());
+        const std::span<const AnimationStatusEvent> changes =
+            impl_->scene.animation_status_events();
+        impl_->animation_status_events.assign(changes.begin(), changes.end());
         impl_->dispatch_animation_events();
     }
     for (BehaviorSlot& slot : impl_->behaviors) {
@@ -596,6 +605,11 @@ bool SceneRuntime::animating() const noexcept {
 std::span<const AnimationEvent>
 SceneRuntime::animation_events() const noexcept {
     return impl_->animation_events;
+}
+
+std::span<const AnimationStatusEvent>
+SceneRuntime::animation_status_events() const noexcept {
+    return impl_->animation_status_events;
 }
 
 std::span<const ContactEvent> SceneRuntime::contacts() const noexcept {

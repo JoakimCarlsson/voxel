@@ -143,7 +143,16 @@ struct Scene::Impl {
     PhysicsWorld physics;
     AudioWorld audio;
     AnimationWorld animations;
+    struct PosedEntity {
+        EntityHandle entity{};
+        Vec3 position{};
+        Quat rotation{};
+        Vec3 scale{1.0F, 1.0F, 1.0F};
+    };
+
     std::vector<AnimationEvent> animation_events;
+    std::vector<AnimationStatusEvent> animation_status_events;
+    std::vector<PosedEntity> posed;
     std::uint64_t physics_step{};
     DestructionSettings destruction_settings{};
     DestructionStats destruction_stats{};
@@ -2272,6 +2281,10 @@ const AnimationWorld& Scene::animations() const noexcept {
 void Scene::advance_animations(float delta_seconds) {
     VOXEL_PROFILE_ZONE("animations");
     impl_->animation_events.clear();
+    impl_->animation_status_events.clear();
+    for (const AnimationPlayerHandle handle : impl_->animations.players()) {
+        capture_animation_pose(handle);
+    }
     impl_->animations.advance(delta_seconds);
     for (const AnimationPlayerHandle handle : impl_->animations.players()) {
         const EntityHandle owner =
@@ -2279,6 +2292,7 @@ void Scene::advance_animations(float delta_seconds) {
         if (!owner.valid()) {
             continue;
         }
+        impl_->posed.clear();
         for (const AnimationSample& sample :
              impl_->animations.samples(handle)) {
             const EntityHandle target = sample.target.empty()
@@ -2287,22 +2301,44 @@ void Scene::advance_animations(float delta_seconds) {
             if (!has_entity(target)) {
                 continue;
             }
-            Transform pose = entity(target).transform();
+            if (sample.kind == AnimationTrackKind::Active) {
+                set_entity_active(target, sample.flag);
+                continue;
+            }
+            Impl::PosedEntity* found = nullptr;
+            for (Impl::PosedEntity& candidate : impl_->posed) {
+                if (candidate.entity == target) {
+                    found = &candidate;
+                    break;
+                }
+            }
+            if (found == nullptr) {
+                const Transform pose = entity(target).transform();
+                impl_->posed.push_back(Impl::PosedEntity{
+                    target, pose.origin, basis_rotation(pose.basis),
+                    basis_scale(pose.basis)});
+                found = &impl_->posed.back();
+            }
             switch (sample.kind) {
             case AnimationTrackKind::Position:
-                pose.origin = sample.vector;
-                set_entity_transform(target, pose);
+                found->position = sample.vector;
                 break;
             case AnimationTrackKind::Rotation:
-                pose.basis = basis_from_quat(sample.rotation);
-                set_entity_transform(target, pose);
+                found->rotation = sample.rotation;
+                break;
+            case AnimationTrackKind::Scale:
+                found->scale = sample.vector;
                 break;
             case AnimationTrackKind::Active:
-                set_entity_active(target, sample.flag);
-                break;
             case AnimationTrackKind::Event:
                 break;
             }
+        }
+        for (const Impl::PosedEntity& posed : impl_->posed) {
+            set_entity_transform(posed.entity,
+                                 Transform{basis_from_rotation_scale(
+                                               posed.rotation, posed.scale),
+                                           posed.position});
         }
         for (const AnimationTrigger& trigger :
              impl_->animations.triggers(handle)) {
@@ -2313,7 +2349,68 @@ void Scene::advance_animations(float delta_seconds) {
                 owner, has_entity(target) ? target : EntityHandle{},
                 trigger.clip, trigger.event, trigger.time});
         }
+        for (const AnimationStatusChange& change :
+             impl_->animations.status_changes(handle)) {
+            impl_->animation_status_events.push_back(
+                AnimationStatusEvent{owner, change.clip,
+                                     change.status == AnimationStatus::Started
+                                         ? AnimationStatusKind::Started
+                                         : AnimationStatusKind::Finished});
+        }
     }
+}
+
+void Scene::capture_animation_pose(AnimationPlayerHandle handle) {
+    const AnimationPlayer& player = impl_->animations.player(handle);
+    if (!player.capture_pending()) {
+        return;
+    }
+    const EntityHandle owner =
+        impl_->live_owner(impl_->animation_player_owners.owner(handle));
+    if (!owner.valid() ||
+        !impl_->animations.has_clip(player.current_clip_handle())) {
+        return;
+    }
+    const AnimationClipAsset& clip =
+        impl_->animations.clip(player.current_clip_handle());
+    std::vector<AnimationSample> pose;
+    for (const AnimationTrack& track : clip.tracks) {
+        if (track.kind == AnimationTrackKind::Event) {
+            continue;
+        }
+        const EntityHandle target =
+            track.target.empty() ? owner : find_entity(owner, track.target);
+        if (!has_entity(target)) {
+            continue;
+        }
+        const Transform current = entity(target).transform();
+        AnimationSample sample;
+        sample.target = track.target;
+        sample.kind = track.kind;
+        switch (track.kind) {
+        case AnimationTrackKind::Position:
+            sample.vector = current.origin;
+            break;
+        case AnimationTrackKind::Scale:
+            sample.vector = basis_scale(current.basis);
+            break;
+        case AnimationTrackKind::Rotation:
+            sample.rotation = basis_rotation(current.basis);
+            break;
+        case AnimationTrackKind::Active:
+            sample.flag = entity(target).active();
+            break;
+        case AnimationTrackKind::Event:
+            break;
+        }
+        pose.push_back(std::move(sample));
+    }
+    impl_->animations.apply_capture(handle, pose);
+}
+
+std::span<const AnimationStatusEvent>
+Scene::animation_status_events() const noexcept {
+    return impl_->animation_status_events;
 }
 
 std::span<const AnimationEvent> Scene::animation_events() const noexcept {

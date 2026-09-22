@@ -596,6 +596,11 @@ class AnimationPlayerAdapter final : public ComponentAdapter {
         player.set_speed_scale(property_float(context.record, "speed", 1.0F));
         player.set_default_blend_seconds(
             property_float(context.record, "blend", 0.0F));
+        const float capture = property_float(context.record, "capture", 0.0F);
+        player.set_auto_capture_duration(capture);
+        player.set_auto_capture(capture > 0.0F);
+        player.set_root_motion_target(
+            property_string(context.record, "root_motion"));
         player.set_autoplay(property_string(context.record, "autoplay"));
         const std::string& autoplay = player.autoplay();
         if (!autoplay.empty() && context.record.enabled &&
@@ -730,6 +735,10 @@ class AnimationPlayerAdapter final : public ComponentAdapter {
         number("speed", "Speed", 1.0F, Range{-8.0F, 8.0F, 0.01F}));
     type.properties.push_back(
         number("blend", "Blend", 0.0F, Range{0.0F, 4.0F, 0.01F}));
+    type.properties.push_back(
+        number("capture", "Capture", 0.0F, Range{0.0F, 4.0F, 0.01F}));
+    type.properties.push_back(
+        scalar("root_motion", "Root motion", make_string(std::string{})));
     return type;
 }
 

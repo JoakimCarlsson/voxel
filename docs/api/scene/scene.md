@@ -247,6 +247,8 @@ restores them when the entity becomes active again. See
 | `AnimationWorld& animations() noexcept` | The clip and player storage. Const overload available. |
 | `void advance_animations(float delta_seconds)` | Advances every player and writes the sampled poses. |
 | `std::span<const AnimationEvent> animation_events() const noexcept` | The last advance's event keys. |
+| `std::span<const AnimationStatusEvent> animation_status_events() const noexcept` | The last advance's started and finished clips. |
+| `void capture_animation_pose(AnimationPlayerHandle handle)` | Reads the current pose for a pending capture; `advance_animations` calls it for every player. |
 
 `advance_animations` writes entity transforms, so it belongs before
 `resolve_transforms`; `SceneRuntime::update` places it there. See

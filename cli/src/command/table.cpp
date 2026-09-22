@@ -442,11 +442,11 @@ namespace {
         .arguments = {required("clip", ArgumentType::String,
                                "A path or an asset Guid"),
                       required("kind", ArgumentType::Enum,
-                               "position, rotation, active or event")},
+                               "position, rotation, scale, active or event")},
         .options = {value_option("target", ArgumentType::String,
                                  "An entity path under the player"),
                     choice_option("interpolation", "How keys are read between",
-                                  {"linear", "nearest"})},
+                                  {"linear", "nearest", "cubic"})},
         .run = animation_track_add});
 
     table.push_back(
@@ -470,9 +470,14 @@ namespace {
              required("track", ArgumentType::Integer, "The track index"),
              required("time", ArgumentType::Number, "Seconds into the clip")},
         .options = {value_option(
-            "value", ArgumentType::String,
-            "x,y,z for position, x,y,z,degrees for rotation, "
-            "true or false for active, a name for event")},
+                        "value", ArgumentType::String,
+                        "x,y,z for position and scale, x,y,z,degrees for "
+                        "rotation, true or false for active, a name for event"),
+                    choice_option("transition", "The curve out of this key",
+                                  {"linear", "sine", "quad", "cubic", "expo",
+                                   "circ", "back"}),
+                    choice_option("ease", "Which end the curve eases",
+                                  {"in", "out", "in_out", "out_in"})},
         .run = animation_key_set});
 
     table.push_back(CommandSpec{
@@ -485,6 +490,29 @@ namespace {
              required("track", ArgumentType::Integer, "The track index"),
              required("time", ArgumentType::Number, "Seconds into the clip")},
         .run = animation_key_remove});
+
+    table.push_back(CommandSpec{
+        .noun = "anim",
+        .verb = "marker-set",
+        .summary = "Name a time in a clip",
+        .mutating = true,
+        .arguments = {required("clip", ArgumentType::String,
+                               "A path or an asset Guid"),
+                      required("name", ArgumentType::String, "The marker name"),
+                      required("time", ArgumentType::Number,
+                               "Seconds into the clip")},
+        .run = animation_marker_set});
+
+    table.push_back(
+        CommandSpec{.noun = "anim",
+                    .verb = "marker-remove",
+                    .summary = "Remove a named time from a clip",
+                    .mutating = true,
+                    .arguments = {required("clip", ArgumentType::String,
+                                           "A path or an asset Guid"),
+                                  required("name", ArgumentType::String,
+                                           "The marker name")},
+                    .run = animation_marker_remove});
 
     table.push_back(CommandSpec{
         .noun = "apply",

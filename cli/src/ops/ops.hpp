@@ -60,6 +60,10 @@ namespace voxel::cli {
                                               const Invocation& call);
 [[nodiscard]] OpResult animation_key_set(Context& context,
                                          const Invocation& call);
+[[nodiscard]] OpResult animation_marker_set(Context& context,
+                                            const Invocation& call);
+[[nodiscard]] OpResult animation_marker_remove(Context& context,
+                                               const Invocation& call);
 [[nodiscard]] OpResult animation_key_remove(Context& context,
                                             const Invocation& call);
 

@@ -60,11 +60,11 @@ struct GridRecord {
     uint3 dims;
     uint palette_offset;
     float3 basis_x;
-    uint pad_x;
+    float inverse_x;
     float3 basis_y;
-    uint pad_y;
+    float inverse_y;
     float3 basis_z;
-    uint pad_z;
+    float inverse_z;
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameUniforms> frame;
@@ -106,7 +106,15 @@ float3 grid_to_world(GridRecord rec, float3 v) {
 }
 
 float3 world_to_grid(GridRecord rec, float3 v) {
-    return float3(dot(rec.basis_x, v), dot(rec.basis_y, v), dot(rec.basis_z, v));
+    return float3(dot(rec.basis_x, v) * rec.inverse_x,
+                  dot(rec.basis_y, v) * rec.inverse_y,
+                  dot(rec.basis_z, v) * rec.inverse_z);
+}
+
+float3 grid_to_world_normal(GridRecord rec, float3 n) {
+    return normalize((rec.basis_x * rec.inverse_x * n.x) +
+                     (rec.basis_y * rec.inverse_y * n.y) +
+                     (rec.basis_z * rec.inverse_z * n.z));
 }
 
 float4 palette_color(uint palette_offset, uint material) {
@@ -130,8 +138,8 @@ uint surface_grid(uint surface) {
 }
 
 float3 surface_normal(uint surface) {
-    return grid_to_world(grids[surface_grid(surface)],
-                         face_normal(surface_face(surface)));
+    return grid_to_world_normal(grids[surface_grid(surface)],
+                                face_normal(surface_face(surface)));
 }
 
 void camera_ray(float2 ndc, out float3 origin, out float3 direction) {

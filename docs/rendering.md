@@ -82,7 +82,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | --- | --- | --- |
 | 0 | Uniform buffer | `FrameUniforms`, 320 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
-| 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets and the three basis columns |
+| 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
 | 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, _, _)` |
 
@@ -103,14 +103,19 @@ a moving rigid body does every step, just the 80-byte records are rewritten.
 
 A full-screen triangle generates a camera ray per pixel from the frame
 uniforms, then `trace_closest` walks every grid with an Amanatides-Woo DDA,
-each grid bounded by the closest hit so far. The ray is rotated into each
-grid's space with the transposed basis from its record before the DDA, so a
-grid attached to a rotating rigid body renders without any change to the
-traversal; the basis is orthonormal, so `t` needs no rescaling. On a hit the
+each grid bounded by the closest hit so far. The ray is carried into each
+grid's space by `world_to_grid` before the DDA, so a grid attached to a rotating
+rigid body renders without any change to the traversal. A record's basis columns
+may be scaled, so the transpose is not the inverse: each record also carries
+`1 / dot(column, column)` per column, and `world_to_grid` scales the transposed
+product by it, which inverts a rotation-and-scale basis exactly. Origin and
+direction take the same map, so `t` still needs no rescaling. On a hit the
 pass writes the world position, the view distance, the palette colour and
 emissive, the roughness and metallic pair, and the surface id
-`grid * 8 + face`, and sets `SV_Depth` from the view-projection. The face id stays in grid space; the lighting pass rotates
-`face_normal(face)` by the hit grid's basis to get the world normal. On a miss it writes zeroes and depth
+`grid * 8 + face`, and sets `SV_Depth` from the view-projection. The face id
+stays in grid space; the lighting pass turns `face_normal(face)` into a world
+normal with `grid_to_world_normal`, the inverse transpose, which is what keeps a
+non-uniform scale from tilting a face's shading. On a miss it writes zeroes and depth
 zero, so the G-buffer is always fully defined.
 
 ## Lighting pass

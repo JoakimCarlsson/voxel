@@ -1,6 +1,9 @@
 #include "tests/check.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
+#include <vector>
 #include <voxel/animation.hpp>
 #include <voxel/scene.hpp>
 
@@ -65,18 +68,18 @@ void test_sampling() {
     VOXEL_CHECK(approx(sample_animation_vector(stepped, 0.9F, Vec3{}).y, 0.0F));
 
     const AnimationTrack& events = clip.tracks.back();
-    VOXEL_CHECK(
-        animation_keys_in_range(events, AnimationRange{0.0F, 0.4F, false}, 1.0F)
-            .empty());
-    VOXEL_CHECK(
-        animation_keys_in_range(events, AnimationRange{0.4F, 0.6F, false}, 1.0F)
-            .size() == 1);
-    VOXEL_CHECK(
-        animation_keys_in_range(events, AnimationRange{0.6F, 0.4F, false}, 1.0F)
-            .size() == 1);
-    VOXEL_CHECK(
-        animation_keys_in_range(events, AnimationRange{0.9F, 0.6F, true}, 1.0F)
-            .size() == 1);
+    VOXEL_CHECK(animation_keys_in_range(
+                    events, AnimationRange{0.0F, 0.4F, 0.0F, 1.0F, false})
+                    .empty());
+    VOXEL_CHECK(animation_keys_in_range(
+                    events, AnimationRange{0.4F, 0.6F, 0.0F, 1.0F, false})
+                    .size() == 1);
+    VOXEL_CHECK(animation_keys_in_range(
+                    events, AnimationRange{0.6F, 0.4F, 0.0F, 1.0F, false})
+                    .size() == 1);
+    VOXEL_CHECK(animation_keys_in_range(
+                    events, AnimationRange{0.9F, 0.6F, 0.0F, 1.0F, true})
+                    .size() == 1);
 }
 
 void test_keys() {
@@ -174,6 +177,207 @@ void test_queue_and_next() {
     VOXEL_CHECK(player.current_clip() == "shut");
 }
 
+void test_easing_and_cubic() {
+    VOXEL_CHECK(approx(animation_ease_curve(0.5F, AnimationEasing{}), 0.5F));
+    const AnimationEasing quad_in{AnimationTransition::Quad, AnimationEase::In};
+    VOXEL_CHECK(approx(animation_ease_curve(0.5F, quad_in), 0.25F));
+    const AnimationEasing quad_out{AnimationTransition::Quad,
+                                   AnimationEase::Out};
+    VOXEL_CHECK(approx(animation_ease_curve(0.5F, quad_out), 0.75F));
+    VOXEL_CHECK(approx(animation_ease_curve(0.0F, quad_out), 0.0F));
+    VOXEL_CHECK(approx(animation_ease_curve(1.0F, quad_out), 1.0F));
+
+    AnimationTrack eased;
+    eased.kind = AnimationTrackKind::Position;
+    AnimationKey first{0.0F, Vec3{}};
+    first.easing = quad_in;
+    eased.keys.push_back(first);
+    eased.keys.push_back(AnimationKey{1.0F, Vec3{0.0F, 4.0F, 0.0F}});
+    VOXEL_CHECK(approx(sample_animation_vector(eased, 0.5F, Vec3{}).y, 1.0F));
+
+    AnimationTrack curved;
+    curved.kind = AnimationTrackKind::Position;
+    curved.interpolation = AnimationInterpolation::Cubic;
+    curved.keys.push_back(AnimationKey{0.0F, Vec3{}});
+    curved.keys.push_back(AnimationKey{1.0F, Vec3{}});
+    curved.keys.push_back(AnimationKey{2.0F, Vec3{0.0F, 1.0F, 0.0F}});
+    curved.keys.push_back(AnimationKey{3.0F, Vec3{0.0F, 3.0F, 0.0F}});
+    VOXEL_CHECK(approx(sample_animation_vector(curved, 2.0F, Vec3{}).y, 1.0F));
+    VOXEL_CHECK(sample_animation_vector(curved, 1.5F, Vec3{}).y < 0.5F);
+
+    const AnimationClipAsset parsed =
+        read_animation_clip_text(write_animation_clip_text([] {
+            AnimationClipAsset clip;
+            clip.name = "eased";
+            AnimationTrack track;
+            track.kind = AnimationTrackKind::Scale;
+            track.interpolation = AnimationInterpolation::Cubic;
+            AnimationKey key{0.0F, animation_default_scale};
+            key.easing = AnimationEasing{AnimationTransition::Back,
+                                         AnimationEase::OutIn};
+            track.keys.push_back(key);
+            clip.tracks.push_back(track);
+            clip.markers.push_back(AnimationMarker{"hit", 0.0F});
+            return clip;
+        }()));
+    VOXEL_CHECK(parsed.tracks.front().kind == AnimationTrackKind::Scale);
+    VOXEL_CHECK(parsed.tracks.front().interpolation ==
+                AnimationInterpolation::Cubic);
+    VOXEL_CHECK(parsed.tracks.front().keys.front().easing.transition ==
+                AnimationTransition::Back);
+    VOXEL_CHECK(parsed.tracks.front().keys.front().easing.ease ==
+                AnimationEase::OutIn);
+    VOXEL_CHECK(parsed.markers.size() == 1);
+    VOXEL_CHECK(parsed.markers.front().name == "hit");
+}
+
+void test_markers() {
+    AnimationClipAsset clip;
+    clip.name = "shot";
+    clip.duration_seconds = 2.0F;
+    set_animation_marker(clip, AnimationMarker{"end", 1.5F});
+    set_animation_marker(clip, AnimationMarker{"start", 0.5F});
+    VOXEL_CHECK(clip.markers.size() == 2);
+    VOXEL_CHECK(clip.markers.front().name == "start");
+    set_animation_marker(clip, AnimationMarker{"end", 1.0F});
+    VOXEL_CHECK(clip.markers.size() == 2);
+    VOXEL_CHECK(approx(find_animation_marker(clip, "end")->time, 1.0F));
+    VOXEL_CHECK(find_animation_marker(clip, "missing") == nullptr);
+    set_animation_marker(clip, AnimationMarker{"late", 9.0F});
+    const std::vector<std::string> problems = validate_animation_clip(clip);
+    VOXEL_CHECK(std::ranges::any_of(problems, [](const std::string& text) {
+        return text.find("late") != std::string::npos;
+    }));
+    VOXEL_CHECK(erase_animation_marker(clip, "late"));
+    VOXEL_CHECK(!erase_animation_marker(clip, "late"));
+}
+
+void test_scale_track() {
+    Scene scene;
+    const EntityHandle entity = scene.create_entity(EntityConfig{"Balloon"});
+    const AnimationPlayerHandle handle = scene.create_animation_player(entity);
+    AnimationClipAsset clip;
+    clip.name = "swell";
+    clip.duration_seconds = 1.0F;
+    AnimationTrack scale;
+    scale.kind = AnimationTrackKind::Scale;
+    scale.keys.push_back(AnimationKey{0.0F, animation_default_scale});
+    scale.keys.push_back(AnimationKey{1.0F, Vec3{3.0F, 3.0F, 3.0F}});
+    clip.tracks.push_back(scale);
+    AnimationTrack rotation;
+    rotation.kind = AnimationTrackKind::Rotation;
+    rotation.keys.push_back(AnimationKey{
+        0.0F, Vec3{}, quat_from_axis_angle(Vec3{0.0F, 1.0F, 0.0F}, 0.0F)});
+    rotation.keys.push_back(AnimationKey{
+        1.0F, Vec3{},
+        quat_from_axis_angle(Vec3{0.0F, 1.0F, 0.0F}, radians(90.0F))});
+    clip.tracks.push_back(rotation);
+    AnimationWorld& animations = scene.animations();
+    AnimationPlayer& player = animations.player(handle);
+    player.add_clip("swell", animations.add_clip(clip));
+    player.play("swell");
+    scene.advance_animations(0.5F);
+    const Transform pose = scene.entity(entity).transform();
+    VOXEL_CHECK(approx(basis_scale(pose.basis).x, 2.0F, 1e-3F));
+    VOXEL_CHECK(approx(basis_scale(pose.basis).z, 2.0F, 1e-3F));
+    VOXEL_CHECK(approx(basis_rotation(pose.basis).y,
+                       std::sin(radians(45.0F) * 0.5F), 1e-3F));
+}
+
+void test_sections() {
+    Scene scene;
+    const EntityHandle entity = scene.create_entity(EntityConfig{"Gate"});
+    const AnimationPlayerHandle handle = scene.create_animation_player(entity);
+    AnimationClipAsset clip = make_swing();
+    clip.duration_seconds = 4.0F;
+    clip.tracks.front().keys.back().time = 4.0F;
+    clip.markers.push_back(AnimationMarker{"open", 1.0F});
+    clip.markers.push_back(AnimationMarker{"shut", 2.0F});
+    AnimationWorld& animations = scene.animations();
+    AnimationPlayer& player = animations.player(handle);
+    player.add_clip("gate", animations.add_clip(clip));
+    player.play_section("gate", AnimationSectionRange{1.0F, 2.0F});
+    scene.advance_animations(0.0F);
+    VOXEL_CHECK(player.has_section());
+    VOXEL_CHECK(approx(player.section().from, 1.0F));
+    VOXEL_CHECK(approx(player.section().to, 2.0F));
+    scene.advance_animations(0.5F);
+    VOXEL_CHECK(approx(player.position(), 1.5F));
+    scene.advance_animations(1.0F);
+    VOXEL_CHECK(approx(player.position(), 2.0F));
+    VOXEL_CHECK(!player.playing());
+
+    player.play_section_with_markers("gate",
+                                     AnimationMarkerRange{"open", "shut"});
+    scene.advance_animations(0.0F);
+    VOXEL_CHECK(approx(player.section().from, 1.0F));
+    VOXEL_CHECK(approx(player.section().to, 2.0F));
+    player.stop();
+    player.reset_section();
+    player.play("gate");
+    scene.advance_animations(3.0F);
+    VOXEL_CHECK(approx(player.position(), 3.0F));
+}
+
+void test_capture_and_status() {
+    Scene scene;
+    const EntityHandle entity = scene.create_entity(EntityConfig{"Arm"});
+    const AnimationPlayerHandle handle = scene.create_animation_player(entity);
+    AnimationWorld& animations = scene.animations();
+    AnimationPlayer& player = animations.player(handle);
+    player.add_clip("swing", animations.add_clip(make_swing()));
+    scene.set_entity_transform(entity,
+                               Transform{Basis{}, Vec3{0.0F, 10.0F, 0.0F}});
+    player.play_with_capture("swing", 1.0F);
+    VOXEL_CHECK(player.capture_pending());
+    scene.advance_animations(0.5F);
+    VOXEL_CHECK(!player.capture_pending());
+    VOXEL_CHECK(scene.entity(entity).transform().origin.y > 4.0F);
+    VOXEL_CHECK(scene.animation_status_events().size() == 1);
+    VOXEL_CHECK(scene.animation_status_events().front().status ==
+                AnimationStatusKind::Started);
+    VOXEL_CHECK(scene.animation_status_events().front().clip == "swing");
+    scene.advance_animations(0.5F);
+    VOXEL_CHECK(approx(scene.entity(entity).transform().origin.y, 2.0F, 1e-3F));
+    VOXEL_CHECK(scene.animation_status_events().size() == 1);
+    VOXEL_CHECK(scene.animation_status_events().front().status ==
+                AnimationStatusKind::Finished);
+    VOXEL_CHECK(!player.playing());
+}
+
+void test_root_motion() {
+    Scene scene;
+    const EntityHandle entity = scene.create_entity(EntityConfig{"Walker"});
+    EntityConfig root_config;
+    root_config.name = "Root";
+    root_config.parent = entity;
+    const EntityHandle root = scene.create_entity(root_config);
+    const AnimationPlayerHandle handle = scene.create_animation_player(entity);
+    AnimationClipAsset clip;
+    clip.name = "walk";
+    clip.duration_seconds = 1.0F;
+    clip.loop = AnimationLoopMode::Linear;
+    AnimationTrack position;
+    position.kind = AnimationTrackKind::Position;
+    position.target = "Root";
+    position.keys.push_back(AnimationKey{0.0F, Vec3{}});
+    position.keys.push_back(AnimationKey{1.0F, Vec3{0.0F, 0.0F, 4.0F}});
+    clip.tracks.push_back(position);
+    AnimationWorld& animations = scene.animations();
+    AnimationPlayer& player = animations.player(handle);
+    player.add_clip("walk", animations.add_clip(clip));
+    player.set_root_motion_target("Root");
+    player.play("walk");
+    scene.advance_animations(0.5F);
+    VOXEL_CHECK(approx(player.root_motion().position.z, 2.0F, 1e-3F));
+    VOXEL_CHECK(approx(scene.entity(root).transform().origin.z, 0.0F));
+    scene.advance_animations(0.5F);
+    VOXEL_CHECK(
+        approx(player.root_motion_accumulator().position.z, 4.0F, 1e-3F));
+    player.reset_root_motion();
+    VOXEL_CHECK(approx(player.root_motion_accumulator().position.z, 0.0F));
+}
+
 } // namespace
 
 void test_animation() {
@@ -183,6 +387,12 @@ void test_animation() {
     test_player();
     test_looping();
     test_queue_and_next();
+    test_easing_and_cubic();
+    test_markers();
+    test_scale_track();
+    test_sections();
+    test_capture_and_status();
+    test_root_motion();
 }
 
 } // namespace voxel::test

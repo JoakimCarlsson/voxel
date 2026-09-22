@@ -28,6 +28,13 @@ struct AnimationPlay {
 void play(std::string_view name = {}, AnimationPlay options = {});
 void play_backwards(std::string_view name = {},
                     float blend_seconds = animation_blend_from_default);
+void play_section(std::string_view name, AnimationSectionRange range,
+                  AnimationPlay options = {});
+void play_section_with_markers(std::string_view name,
+                               AnimationMarkerRange markers,
+                               AnimationPlay options = {});
+void play_with_capture(std::string_view name = {}, float duration_seconds = -1.0F,
+                       AnimationPlay options = {}, AnimationEasing easing = {});
 void queue(std::string name);
 void clear_queue();
 void pause();
@@ -57,6 +64,57 @@ negative rate runs the clip backwards, which is all `play_backwards` sets up.
 
 `set_enabled(false)` freezes a player: it neither advances nor writes poses.
 
+### Sections
+
+```cpp
+void set_section(AnimationSectionRange range);
+void set_section_with_markers(AnimationMarkerRange markers);
+void reset_section();
+bool has_section() const noexcept;
+const AnimationSection& section() const noexcept;
+```
+
+A section is the slice of the clip the player loops, bounces and finishes
+within: the position is clamped to it, `Linear` wraps to its start and
+`PingPong` turns at both of its ends. `AnimationSectionRange{from, to}` is a pair of seconds and
+`AnimationMarkerRange{from, to}` a pair of marker names. A negative bound, or a
+marker no clip carries, means the clip's own bound. Marker names are resolved against whatever
+clip is playing, on every advance, so one section follows a clip change.
+`section()` reads the bounds as resolved by the last advance. A section stays in
+effect until `reset_section()`; `play` does not clear it.
+
+### Capture
+
+```cpp
+void set_auto_capture(bool capture) noexcept;
+void set_auto_capture_duration(float seconds) noexcept;
+void set_auto_capture_easing(AnimationEasing easing) noexcept;
+bool capture_pending() const noexcept;
+```
+
+A capture blends from the pose the targets are *in* — however they got there —
+into the clip, rather than from another clip. `play_with_capture` marks the
+player pending; the scene reads the pose of every track target before the next
+advance and hands it back through `AnimationWorld::apply_capture`, and the
+captured pose then fades out over the duration along the easing curve. With
+`set_auto_capture(true)` every `play` captures. A capture replaces the
+clip-to-clip blends in flight, and a player nobody captures for simply plays.
+
+### Root motion
+
+```cpp
+void set_root_motion_target(std::string target);
+const AnimationRootMotion& root_motion() const noexcept;
+const AnimationRootMotion& root_motion_accumulator() const noexcept;
+void reset_root_motion() noexcept;
+```
+
+Naming a target takes its position and rotation tracks out of the pose: they
+stop being written to the entity and become the motion of the last advance,
+`root_motion()`, and its running total, `root_motion_accumulator()`. A wrapped
+loop measures both sides of the boundary, so a cycle keeps moving. It is the
+game's business to apply it — to a body, a controller, or nothing.
+
 ## AnimationWorld
 
 ```cpp
@@ -72,8 +130,10 @@ void destroy_player(AnimationPlayerHandle handle);
 
 void advance(float delta_seconds);
 void advance(AnimationPlayerHandle handle, float delta_seconds);
+void apply_capture(AnimationPlayerHandle handle, std::span<const AnimationSample> pose);
 std::span<const AnimationSample> samples(AnimationPlayerHandle handle) const noexcept;
 std::span<const AnimationTrigger> triggers(AnimationPlayerHandle handle) const noexcept;
+std::span<const AnimationStatusChange> status_changes(AnimationPlayerHandle handle) const noexcept;
 std::span<const AnimationPlayerHandle> finished() const noexcept;
 ```
 
@@ -97,6 +157,9 @@ struct AnimationTrigger {
 };
 ```
 
+A status change is one `Started` or `Finished` for the advance that produced
+it; the scene turns it into an `AnimationStatusEvent`.
+
 A sample is the blended value for one target and track kind, already normalised
 by the contributing weight. A trigger is one event key crossed during the
 advance; seeking crosses nothing, so scrubbing never fires events.
@@ -116,13 +179,21 @@ std::span<const AnimationPlayerHandle> animation_players() const noexcept;
 AnimationWorld& animations() noexcept;
 void advance_animations(float delta_seconds);
 std::span<const AnimationEvent> animation_events() const noexcept;
+std::span<const AnimationStatusEvent> animation_status_events() const noexcept;
+void capture_animation_pose(AnimationPlayerHandle handle);
 ```
 
 One player per entity. `advance_animations` resolves every sample's `target`
-against the player's entity with `Scene::find_entity`, writes translations and
-rotations through `set_entity_transform` and flags through `set_entity_active`,
-and turns triggers into `AnimationEvent` records naming both the player's entity
-and the target. Destroying the entity destroys its player.
+against the player's entity with `Scene::find_entity`, composes that target's
+position, rotation and scale samples into one `set_entity_transform` — so a
+rotation track no longer discards a scale track's work — writes flags through
+`set_entity_active`, and turns triggers into `AnimationEvent` records naming
+both the player's entity and the target. A target with no track of a kind keeps
+what its transform already held. Destroying the entity destroys its player.
+
+Before advancing, it reads the current pose for every player waiting on a
+capture, which is why `play_with_capture` blends from where the entity actually
+is.
 
 The frame order and the behaviour hook are in
 [animation.md](../../animation.md).

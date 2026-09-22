@@ -230,8 +230,11 @@ class Scene final {
     [[nodiscard]] AnimationWorld& animations() noexcept;
     [[nodiscard]] const AnimationWorld& animations() const noexcept;
     void advance_animations(float delta_seconds);
+    void capture_animation_pose(AnimationPlayerHandle handle);
     [[nodiscard]] std::span<const AnimationEvent>
     animation_events() const noexcept;
+    [[nodiscard]] std::span<const AnimationStatusEvent>
+    animation_status_events() const noexcept;
 
     [[nodiscard]] AudioWorld& audio() noexcept;
     [[nodiscard]] const AudioWorld& audio() const noexcept;

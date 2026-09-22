@@ -38,6 +38,7 @@ result belongs in an update.
 | `void contact(const ContactEvent& event)` | Delivered only after `SceneRuntime::subscribe_contacts`. |
 | `void voxel_destruction(const VoxelDestructionEvent& event)` | Delivered only after `SceneRuntime::subscribe_voxel_destruction`. |
 | `void animation_event(const AnimationEvent& event)` | Delivered only after `SceneRuntime::subscribe_animation_events`, before that frame's `update`. |
+| `void animation_status(const AnimationStatusEvent& event)` | The same subscription; a clip started or finished. |
 | `void destroy()` | The behaviour's own components are still readable; references to other objects must be checked. |
 
 ## Accessors

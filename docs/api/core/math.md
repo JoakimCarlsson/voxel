@@ -84,6 +84,9 @@ rotation representation physics integrates; `Basis` is derived from it.
 | `Vec3 rotate(Quat, Vec3)` | |
 | `Quat quat_from_axis_angle(Vec3 axis, float radians)` | Normalizes the axis. |
 | `Quat quat_from_basis(const Basis&)`, `Basis basis_from_quat(Quat)` | Round trip up to sign. |
+| `Vec3 basis_scale(const Basis&)` | Column lengths, with `x` negated when the basis is mirrored. |
+| `Quat basis_rotation(const Basis&)` | The rotation left once the scale is divided out. |
+| `Basis basis_from_rotation_scale(Quat, Vec3)` | Rotation with each column scaled; the inverse of the two above. |
 | `Quat integrate_rotation(Quat q, Vec3 angular_delta)` | `normalize(q + ½ (ω q))`, the first-order step a physics substep takes with `angular_delta = ω h`. |
 | `Quat slerp(Quat a, Quat b, float t)` | Shortest-arc spherical blend. Negates `b` when the pair is more than a quarter turn apart so the result never takes the long way round, and falls back to a normalized linear blend once the two are within `0.9995` of each other. Always returns a unit quaternion. |
 
