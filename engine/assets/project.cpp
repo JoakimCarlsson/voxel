@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -432,6 +433,18 @@ bool is_project(const std::filesystem::path& root) {
     return std::filesystem::exists(project_settings_path(root), failure);
 }
 
+namespace {
+
+[[nodiscard]] int to_extent(std::string_view value, int fallback) {
+    int parsed = 0;
+    const char* first = value.data();
+    const char* last = first + value.size();
+    const std::from_chars_result read = std::from_chars(first, last, parsed);
+    return read.ec == std::errc{} && parsed > 0 ? parsed : fallback;
+}
+
+} // namespace
+
 ProjectSettings load_project(const std::filesystem::path& root) {
     ProjectSettings settings;
     settings.name = root.filename().string();
@@ -464,6 +477,10 @@ ProjectSettings load_project(const std::filesystem::path& root) {
             settings.asset_root = value.empty() ? "." : value;
         } else if (key == "startup_scene") {
             settings.startup_scene = value;
+        } else if (key == "viewport_width") {
+            settings.viewport_width = to_extent(value, 1280);
+        } else if (key == "viewport_height") {
+            settings.viewport_height = to_extent(value, 720);
         }
     }
     if (settings.name.empty()) {
@@ -481,6 +498,10 @@ bool save_project(const std::filesystem::path& root,
         "game_executable = " + settings.game_executable.generic_string() + "\n";
     text += "name = " + settings.name + "\n";
     text += "startup_scene = " + settings.startup_scene.generic_string() + "\n";
+    text +=
+        "viewport_height = " + std::to_string(settings.viewport_height) + "\n";
+    text +=
+        "viewport_width = " + std::to_string(settings.viewport_width) + "\n";
     return write_file(project_settings_path(root), text);
 }
 

@@ -737,7 +737,7 @@ Guid instantiate_asset(Document& document, const ComponentRegistry& registry,
     }
     const std::string name = std::filesystem::path{relative}.stem().string();
     Guid added{};
-    if (kind == EntryKind::Prefab) {
+    if (kind == EntryKind::Prefab || kind == EntryKind::Ui) {
         PrefabInstanceRecord instance =
             prefab_instance(unique_node_name(next.content, name), reference);
         instance.parent = parent;

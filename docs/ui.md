@@ -168,16 +168,41 @@ control under the interface root when its adapter creates it, and
 entity that has a control. That pass is shared and carries no per-component
 switches; a new widget is one adapter and nothing else.
 
-A game loads one the same way it loads any document:
+A `.ui` is placed into a scene the way a prefab is: as an instance.
 
-```cpp
-const voxel::UiAsset asset = voxel::load_ui(context.assets.root() / "hud.ui");
-const voxel::RealizeInput input{context.scene, context.assets,
-                                voxel::component_registry()};
-realize_document(input, asset.content, voxel::RealizeConfig{"Hud"});
+```sh
+voxel entity create scenes/main.scene --asset ui/hud.ui --name Hud
 ```
 
-Destroying the realization detaches the controls with the entities.
+It becomes a node in the scene's hierarchy, selectable and nameable like any
+other, and `realize_scene` brings it up with the level. So the interface is
+part of the scene: the game gets it from loading the scene and needs no loading
+code, and the editor previews it over the Scene panel, inside a rectangle the size of
+the project's `viewport_width` by `viewport_height`, letterboxed and outlined
+so an interface is authored against the resolution the game runs at rather
+than whatever shape the panel happens to be. Delete the node and the
+interface goes with it. An instance's transform is inert — controls are placed
+by anchors and containers, not by entity transforms.
+
+A game that wants an interface outside a scene — a main menu, a loading
+screen — realizes one by hand instead:
+
+```cpp
+const voxel::UiAsset asset = voxel::load_ui(context.assets.root() / "menu.ui");
+const voxel::RealizeInput input{context.scene, context.assets,
+                                voxel::component_registry()};
+realize_document(input, asset.content, voxel::RealizeConfig{"Menu"});
+```
+
+Either way the game binds to it by name and writes to it each frame:
+
+```cpp
+speed_ = dynamic_cast<voxel::ui::Label*>(context.ui.root().find("Speed"));
+```
+
+Adapters copy the entity's name onto its control, so the name in the hierarchy
+is the name game code looks up. Destroying the realization detaches the
+controls with the entities.
 
 In the editor, **Create, Interface** makes one and double-clicking it opens it.
 The interface subsystem confines the preview to the Scene panel with

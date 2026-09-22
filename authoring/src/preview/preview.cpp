@@ -32,6 +32,7 @@ Preview::Preview(AssetLibrary& assets, const ComponentRegistry& registry)
 void Preview::rebuild(Scene& scene, const Document& document) {
     clear(scene);
     error_.clear();
+    const RealizeInput input{scene, *assets_, *registry_};
     if (document.content().empty()) {
         built_ = true;
         return;
@@ -39,7 +40,6 @@ void Preview::rebuild(Scene& scene, const Document& document) {
     try {
         RealizeConfig config;
         config.name = document.title();
-        const RealizeInput input{scene, *assets_, *registry_};
         realization_ = realize_document(input, document.content(), config);
         built_ = true;
     } catch (const std::exception& failure) {

@@ -25,12 +25,13 @@ namespace {
 int main(int argc, char** argv) {
     try {
         voxel::editor::EditorApp app{project_argument(argc, argv)};
-        const voxel::WindowConfig window{.title = "Voxel Editor",
-                                         .width = 1600,
-                                         .height = 900,
-                                         .mode = voxel::WindowMode::Maximized,
-                                         .embed_host = true};
-        return voxel::run(app, window);
+        voxel::RunOptions options = voxel::parse_run_options(argc, argv);
+        options.window.title = "Voxel Editor";
+        options.window.width = 1600;
+        options.window.height = 900;
+        options.window.mode = voxel::WindowMode::Maximized;
+        options.window.embed_host = true;
+        return voxel::run(app, options);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

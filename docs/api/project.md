@@ -13,7 +13,7 @@ it, and scaffolds C++ into it. The editor opens projects; it never becomes one.
 
 | Type | Notes |
 | --- | --- |
-| `ProjectSettings` | `name`, `game_executable`, `game_arguments`, `asset_root` (default `.`), `startup_scene`. |
+| `ProjectSettings` | `name`, `game_executable`, `game_arguments`, `asset_root` (default `.`), `startup_scene`, `viewport_width` and `viewport_height` (default 1280 by 720, the resolution an interface is authored against). |
 | `ProjectResult` | `ok` and a `message` that is the reason on failure and the subject on success. |
 | `ProjectOutput` | `std::function<void(std::string_view)>`, called with build output as it arrives. |
 

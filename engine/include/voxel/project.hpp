@@ -15,6 +15,8 @@ struct ProjectSettings {
     std::string game_arguments;
     std::filesystem::path asset_root{"."};
     std::filesystem::path startup_scene;
+    int viewport_width{1280};
+    int viewport_height{720};
 };
 
 struct ProjectResult {

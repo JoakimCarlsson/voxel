@@ -1,6 +1,8 @@
 #include "tests/check.hpp"
 #include "tests/document_fixtures.hpp"
 
+#include <filesystem>
+#include <voxel/asset_library.hpp>
 #include <voxel/document_file.hpp>
 #include <voxel/scene.hpp>
 #include <voxel/scene_realization.hpp>
@@ -128,6 +130,38 @@ void test_ui_document() {
     destroy_realization(scene, realized);
     VOXEL_CHECK(scene.find_ui_control(root) == nullptr);
     VOXEL_CHECK(scene.ui().root().children().empty());
+
+    {
+        const std::filesystem::path root_path =
+            std::filesystem::temp_directory_path() /
+            ("voxel-ui-" + to_string(generate_guid()));
+        std::filesystem::create_directories(root_path / "ui");
+        static_cast<void>(save_ui(asset, root_path / "ui/hud.ui"));
+
+        AssetLibrary library{root_path};
+        library.index().scan();
+
+        SceneAsset level;
+        PrefabInstanceRecord placed;
+        placed.id = generate_guid();
+        placed.name = "Hud";
+        placed.prefab =
+            AssetReference{library.index().id_for("ui/hud.ui"), "ui/hud.ui"};
+        level.content.instances.push_back(std::move(placed));
+
+        Scene game;
+        game.ui().set_viewport_size({640.0F, 480.0F});
+        const Realization live =
+            realize_scene(RealizeInput{game, library, fixture.registry}, level);
+        VOXEL_CHECK(live.diagnostics.empty());
+        game.resolve_ui_hierarchy();
+        game.ui().update();
+        VOXEL_CHECK(game.ui().root().find("Ammo") != nullptr);
+        VOXEL_CHECK(game.ui().root().find("Root") != nullptr);
+
+        std::error_code failure;
+        std::filesystem::remove_all(root_path, failure);
+    }
 }
 
 } // namespace voxel::test

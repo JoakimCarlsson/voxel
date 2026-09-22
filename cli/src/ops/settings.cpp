@@ -9,7 +9,7 @@
 namespace voxel::cli {
 namespace {
 
-enum class SettingType : std::uint8_t { Bool, Float, Color, Enum, Guid };
+enum class SettingType : std::uint8_t { Bool, Float, Color, Enum, Guid, Path };
 
 struct SettingSpec {
     std::string_view key;

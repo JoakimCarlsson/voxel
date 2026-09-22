@@ -30,7 +30,7 @@ calling `rescan()` itself.
 | --- | --- |
 | `EntryKind entry_kind_of(const std::filesystem::path& path)` | Case-insensitive on the extension. |
 | `bool is_document_entry(EntryKind) noexcept` | A `.scene`, `.prefab` or `.ui`: something the editor can open as a document. |
-| `bool is_placeable_entry(EntryKind) noexcept` | A `.vox` or `.prefab`: something that can be added to a document. |
+| `bool is_placeable_entry(EntryKind) noexcept` | A `.vox`, `.prefab` or `.ui`: something that can be added to a document. |
 | `bool is_editable_entry(EntryKind) noexcept` | Source or text: something an external editor opens. |
 | `bool is_ignored_directory(std::string_view name) noexcept` | `build`, `out` and any name beginning with `.`, which is what keeps `.git` and `.voxel-editor` out. |
 | `bool is_ignored_relative(std::string_view relative) noexcept` | True when any segment is ignored. Applied to both the scan and the watcher, so a compile churning `build/` never reaches the queue. |

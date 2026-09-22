@@ -78,6 +78,11 @@ struct Badge {
                                const EntityDocument& document,
                                const NodeRef& node) {
     if (node.kind == NodeKind::Instance) {
+        const PrefabInstanceRecord* instance = find_instance(document, node.id);
+        if (instance != nullptr &&
+            instance->prefab.last_known_path.ends_with(".ui")) {
+            return Badge{VOXEL_ICON_TEXT, palette().text_secondary};
+        }
         return Badge{VOXEL_ICON_PREFAB, palette().accent};
     }
     const EntityRecord* record = find_entity(document, node.id);
@@ -375,8 +380,10 @@ void draw_row_label(EditorContext& context, const Document& document,
     }
     ImGui::SameLine(0.0F, ImGui::GetStyle().ItemInnerSpacing.x);
     const ImU32 color = !active ? palette().text_disabled
-                        : node.kind == NodeKind::Instance ? palette().accent
-                                                          : palette().text;
+                        : node_badge(context, document.content(), node).color ==
+                                palette().accent
+                            ? palette().accent
+                            : palette().text;
     ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(color));
     ImGui::TextUnformatted(shown.c_str());
     ImGui::PopStyleColor();

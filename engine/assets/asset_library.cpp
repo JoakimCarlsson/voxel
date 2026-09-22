@@ -132,7 +132,14 @@ const PrefabAsset& AssetLibrary::prefab(std::string_view path) {
         throw std::runtime_error{"prefab " + key + " instances itself"};
     }
     try {
-        auto loaded = std::make_unique<PrefabAsset>(load_prefab(root() / key));
+        auto loaded = std::make_unique<PrefabAsset>();
+        if (key.ends_with(".ui")) {
+            UiAsset document = load_ui(root() / key);
+            loaded->id = document.id;
+            loaded->content = std::move(document.content);
+        } else {
+            *loaded = load_prefab(root() / key);
+        }
         for (const PrefabInstanceRecord& instance : loaded->content.instances) {
             static_cast<void>(prefab(instance.prefab));
         }
