@@ -129,6 +129,14 @@ struct CreateEntry {
 [[nodiscard]] std::vector<CreateEntry>
 create_entries(const ComponentRegistry& registry);
 
+[[nodiscard]] Guid interface_parent(const EntityDocument& document,
+                                    const ComponentRegistry& registry,
+                                    Guid selected);
+[[nodiscard]] Guid creation_parent(const EntityDocument& document,
+                                   const ComponentRegistry& registry,
+                                   Guid selected, std::string_view type,
+                                   bool as_child);
+
 struct EntityRequest {
     Guid parent{};
     std::string type;

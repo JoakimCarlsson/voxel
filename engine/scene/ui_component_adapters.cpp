@@ -68,6 +68,8 @@ struct Span {
             {"top_wide", "Top wide"},
             {"right_wide", "Right wide"},
             {"bottom_wide", "Bottom wide"},
+            {"vcenter_wide", "Centre wide"},
+            {"hcenter_wide", "Middle wide"},
             {"full_rect", "Full rect"}};
 }
 
@@ -87,6 +89,8 @@ preset_from(std::string_view key) {
               {"top_wide", ui::LayoutPreset::TopWide},
               {"right_wide", ui::LayoutPreset::RightWide},
               {"bottom_wide", ui::LayoutPreset::BottomWide},
+              {"vcenter_wide", ui::LayoutPreset::VCenterWide},
+              {"hcenter_wide", ui::LayoutPreset::HCenterWide},
               {"full_rect", ui::LayoutPreset::FullRect}};
     const auto found = std::ranges::find_if(
         table, [key](const auto& entry) { return entry.first == key; });

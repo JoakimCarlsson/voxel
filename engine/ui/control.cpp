@@ -9,51 +9,6 @@ namespace {
 
 constexpr std::size_t max_type_depth = 8;
 
-struct PresetAnchors {
-    float left{};
-    float top{};
-    float right{};
-    float bottom{};
-};
-
-PresetAnchors preset_anchors(LayoutPreset preset) {
-    switch (preset) {
-    case LayoutPreset::TopLeft:
-        return {0.0F, 0.0F, 0.0F, 0.0F};
-    case LayoutPreset::TopRight:
-        return {1.0F, 0.0F, 1.0F, 0.0F};
-    case LayoutPreset::BottomLeft:
-        return {0.0F, 1.0F, 0.0F, 1.0F};
-    case LayoutPreset::BottomRight:
-        return {1.0F, 1.0F, 1.0F, 1.0F};
-    case LayoutPreset::CenterLeft:
-        return {0.0F, 0.5F, 0.0F, 0.5F};
-    case LayoutPreset::CenterTop:
-        return {0.5F, 0.0F, 0.5F, 0.0F};
-    case LayoutPreset::CenterRight:
-        return {1.0F, 0.5F, 1.0F, 0.5F};
-    case LayoutPreset::CenterBottom:
-        return {0.5F, 1.0F, 0.5F, 1.0F};
-    case LayoutPreset::Center:
-        return {0.5F, 0.5F, 0.5F, 0.5F};
-    case LayoutPreset::LeftWide:
-        return {0.0F, 0.0F, 0.0F, 1.0F};
-    case LayoutPreset::TopWide:
-        return {0.0F, 0.0F, 1.0F, 0.0F};
-    case LayoutPreset::RightWide:
-        return {1.0F, 0.0F, 1.0F, 1.0F};
-    case LayoutPreset::BottomWide:
-        return {0.0F, 1.0F, 1.0F, 1.0F};
-    case LayoutPreset::VCenterWide:
-        return {0.0F, 0.5F, 1.0F, 0.5F};
-    case LayoutPreset::HCenterWide:
-        return {0.5F, 0.0F, 0.5F, 1.0F};
-    case LayoutPreset::FullRect:
-        return {0.0F, 0.0F, 1.0F, 1.0F};
-    }
-    return {};
-}
-
 template <typename Value, typename Lookup>
 const Value* find_in_themes(const Control& control, std::string_view name,
                             Lookup lookup) {
@@ -109,6 +64,44 @@ const Value* find_in_themes(const Control& control, std::string_view name,
 }
 
 } // namespace
+
+PresetAnchors preset_anchors(LayoutPreset preset) noexcept {
+    switch (preset) {
+    case LayoutPreset::TopLeft:
+        return {0.0F, 0.0F, 0.0F, 0.0F};
+    case LayoutPreset::TopRight:
+        return {1.0F, 0.0F, 1.0F, 0.0F};
+    case LayoutPreset::BottomLeft:
+        return {0.0F, 1.0F, 0.0F, 1.0F};
+    case LayoutPreset::BottomRight:
+        return {1.0F, 1.0F, 1.0F, 1.0F};
+    case LayoutPreset::CenterLeft:
+        return {0.0F, 0.5F, 0.0F, 0.5F};
+    case LayoutPreset::CenterTop:
+        return {0.5F, 0.0F, 0.5F, 0.0F};
+    case LayoutPreset::CenterRight:
+        return {1.0F, 0.5F, 1.0F, 0.5F};
+    case LayoutPreset::CenterBottom:
+        return {0.5F, 1.0F, 0.5F, 1.0F};
+    case LayoutPreset::Center:
+        return {0.5F, 0.5F, 0.5F, 0.5F};
+    case LayoutPreset::LeftWide:
+        return {0.0F, 0.0F, 0.0F, 1.0F};
+    case LayoutPreset::TopWide:
+        return {0.0F, 0.0F, 1.0F, 0.0F};
+    case LayoutPreset::RightWide:
+        return {1.0F, 0.0F, 1.0F, 1.0F};
+    case LayoutPreset::BottomWide:
+        return {0.0F, 1.0F, 1.0F, 1.0F};
+    case LayoutPreset::VCenterWide:
+        return {0.0F, 0.5F, 1.0F, 0.5F};
+    case LayoutPreset::HCenterWide:
+        return {0.5F, 0.0F, 0.5F, 1.0F};
+    case LayoutPreset::FullRect:
+        return {0.0F, 0.0F, 1.0F, 1.0F};
+    }
+    return {};
+}
 
 Control::Control() = default;
 

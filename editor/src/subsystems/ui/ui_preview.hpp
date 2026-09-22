@@ -1,9 +1,11 @@
 #pragma once
 
+#include <memory>
+
 namespace voxel::editor {
 
-class SubsystemRegistry;
+class FrameContribution;
 
-void register_ui_subsystem(SubsystemRegistry& registry);
+[[nodiscard]] std::unique_ptr<FrameContribution> make_ui_preview();
 
 } // namespace voxel::editor

@@ -211,6 +211,53 @@ so an authored button is selected rather than pressed. From the command line,
 `voxel ui new hud.ui` creates one and the ordinary `entity` and `component`
 verbs edit it.
 
+## The canvas
+
+The preview is also the canvas the interface is authored on. It is the
+interface subsystem's 2D overlay: a
+[contribution](editor.md#contribution-interfaces) that draws over the Scene
+panel and takes the pointer before the 3D gizmo and the 3D pick do.
+
+Clicking a control selects its entity, and selecting an entity in the
+hierarchy outlines its control. The hit test walks the control tree back to
+front and takes the deepest control the document owns, which is why a label
+inside a container selects the label rather than the container.
+
+The selected control carries eight resize handles and four anchor handles. A
+drag on the body moves it, a drag on an edge or corner resizes it, and a drag
+on an anchor handle moves that one anchor while the rectangle stays where it
+is. Each gesture writes `offset_left`, `offset_top`, `offset_right` and
+`offset_bottom` — and the matching anchor — through the command system as one
+undo entry for the whole drag, previewing the change on the live control as it
+is dragged. Escape cancels a drag and puts the control back.
+
+A control laid out by a [container](api/ui/ui-container.md) is not dragged:
+the container owns the rectangle, so moving it would be undone by the next
+layout. The canvas says so rather than pretending, and the control is still
+selected, outlined and resizable through the container's own properties.
+
+The **Preset** menu applies any of the sixteen `LayoutPreset` values, writing
+the preset, the four anchors and the four offsets as one undo entry, so the
+preset the inspector shows and the rectangle the canvas draws never disagree.
+
+Drags snap to a configurable grid, to the other controls' edges and centres,
+and to the reference rectangle's edges, centre and safe margins, drawing the
+alignment line that caught. Rulers along the top and left read in the
+project's reference resolution, and a guide is pulled out of either ruler and
+dropped back onto it to delete. Guides are per-project editor state in
+`<project>/.voxel-editor/`, never part of the `.ui` document.
+
+**Add Widget** creates the entity and its interface component in one action
+and one undo entry, under the selected interface entity — select a container,
+add a Label — and under the document root when nothing interface-shaped is
+selected. The same rule governs the Create menu, so a widget never lands as a
+silent sibling of the thing that was selected.
+
+An interface instanced into a `.scene` is a reference, the way a prefab is: it
+is selected and named in the scene, but its contents are not edited there and
+a widget cannot be added to it. The canvas offers **Open Interface** on the
+instance instead, which opens the `.ui` document the instance points at.
+
 Nothing about the runtime changes: an authored tree and a tree built in code
 are the same controls in the same `Ui`, laid out, themed and routed the same
 way.

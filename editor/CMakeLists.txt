@@ -48,7 +48,10 @@ add_library(voxel_editor_lib STATIC
     src/subsystems/audio/audio_resource_editor.cpp
     src/subsystems/camera/camera_inspector.cpp
     src/subsystems/light/light_inspector.cpp
+    src/subsystems/ui/ui_canvas.cpp
+    src/subsystems/ui/ui_layout.cpp
     src/subsystems/ui/ui_preview.cpp
+    src/subsystems/ui/ui_subsystem.cpp
     src/subsystems/voxel/voxel_inspector.cpp
     src/viewport/game_view.cpp
     src/viewport/gizmo_draw.cpp
@@ -144,6 +147,7 @@ if(VOXEL_EDITOR_BUILD_TESTS)
         tests/test_animation_editor.cpp
         tests/test_audio_editor.cpp
         tests/test_reload.cpp
+        tests/test_ui_canvas.cpp
     )
     target_include_directories(voxel_editor_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -23,6 +23,12 @@ void test_reload_document();
 void test_animation_editor();
 void test_animation_timeline();
 void test_audio_editor();
+void test_ui_layout();
+void test_ui_letterbox();
+void test_ui_snapping();
+void test_ui_layout_record();
+void test_ui_creation_parent();
+void test_ui_guides();
 } // namespace voxel::editor::test
 
 int main() {
@@ -46,6 +52,12 @@ int main() {
     voxel::editor::test::test_animation_editor();
     voxel::editor::test::test_animation_timeline();
     voxel::editor::test::test_audio_editor();
+    voxel::editor::test::test_ui_layout();
+    voxel::editor::test::test_ui_letterbox();
+    voxel::editor::test::test_ui_snapping();
+    voxel::editor::test::test_ui_layout_record();
+    voxel::editor::test::test_ui_creation_parent();
+    voxel::editor::test::test_ui_guides();
     const int failed = voxel::editor::test::failures();
     if (failed == 0) {
         std::puts("All editor tests passed");

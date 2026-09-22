@@ -29,6 +29,10 @@ offset sets for the common cases — a corner, a centred box, a wide strip, the
 full rectangle. `set_anchors_and_offsets_preset` applies both and takes an
 optional margin.
 
+`preset_anchors` returns the four anchors a `LayoutPreset` stands for as a
+`PresetAnchors`, so a tool that writes anchors itself — the editor's canvas
+does — reads the same table the control does instead of keeping its own.
+
 A control is never smaller than `combined_minimum_size`, which is the larger of
 `custom_minimum_size` and the virtual `get_minimum_size`. When the anchors ask
 for less, `GrowDirection` decides which edge moves to make room.

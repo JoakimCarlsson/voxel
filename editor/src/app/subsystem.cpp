@@ -4,7 +4,7 @@
 #include "subsystems/audio/audio_inspector.hpp"
 #include "subsystems/camera/camera_inspector.hpp"
 #include "subsystems/light/light_inspector.hpp"
-#include "subsystems/ui/ui_preview.hpp"
+#include "subsystems/ui/ui_subsystem.hpp"
 #include "subsystems/voxel/voxel_inspector.hpp"
 
 #include <algorithm>
@@ -41,6 +41,13 @@ void SubsystemRegistry::add_frame(
     std::unique_ptr<FrameContribution> contribution) {
     if (contribution != nullptr) {
         frames_.push_back(std::move(contribution));
+    }
+}
+
+void SubsystemRegistry::add_overlay(
+    std::unique_ptr<OverlayContribution> contribution) {
+    if (contribution != nullptr) {
+        overlays_.push_back(std::move(contribution));
     }
 }
 
@@ -83,6 +90,15 @@ void SubsystemRegistry::update_frame(EditorContext& context,
     for (const std::unique_ptr<FrameContribution>& contribution : frames_) {
         contribution->update(context, frame);
     }
+}
+
+bool SubsystemRegistry::update_overlays(EditorContext& context,
+                                        const OverlayInput& input) const {
+    bool used = false;
+    for (const std::unique_ptr<OverlayContribution>& contribution : overlays_) {
+        used = contribution->update(context, input) || used;
+    }
+    return used;
 }
 
 void SubsystemRegistry::project_changed() const {

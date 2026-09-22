@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 #include <voxel/entity_document.hpp>
+#include <voxel/math.hpp>
 
 namespace voxel {
 struct FrameInfo;
@@ -59,6 +60,30 @@ class PanelContribution {
     virtual void draw(EditorContext& context) = 0;
 };
 
+struct OverlayInput {
+    Vec2 pointer{};
+    bool hovered{false};
+    bool pressed{false};
+    bool down{false};
+    bool released{false};
+    bool cancel{false};
+    bool control{false};
+    bool shift{false};
+    bool alt{false};
+};
+
+class OverlayContribution {
+  public:
+    OverlayContribution() = default;
+    virtual ~OverlayContribution() = default;
+
+    OverlayContribution(const OverlayContribution&) = delete;
+    OverlayContribution& operator=(const OverlayContribution&) = delete;
+
+    [[nodiscard]] virtual bool update(EditorContext& context,
+                                      const OverlayInput& input) = 0;
+};
+
 class FrameContribution {
   public:
     FrameContribution() = default;
@@ -78,6 +103,7 @@ class SubsystemRegistry final {
     void add_gizmo(std::unique_ptr<GizmoContribution> contribution);
     void add_panel(std::unique_ptr<PanelContribution> contribution);
     void add_frame(std::unique_ptr<FrameContribution> contribution);
+    void add_overlay(std::unique_ptr<OverlayContribution> contribution);
 
     [[nodiscard]] InspectorContribution*
     inspector(std::string_view type) const noexcept;
@@ -87,6 +113,8 @@ class SubsystemRegistry final {
     [[nodiscard]] std::span<const std::unique_ptr<PanelContribution>>
     panels() const noexcept;
     void update_frame(EditorContext& context, const FrameInfo& frame) const;
+    [[nodiscard]] bool update_overlays(EditorContext& context,
+                                       const OverlayInput& input) const;
     void project_changed() const;
     void document_closed() const;
 
@@ -95,6 +123,7 @@ class SubsystemRegistry final {
     std::vector<std::unique_ptr<GizmoContribution>> gizmos_;
     std::vector<std::unique_ptr<PanelContribution>> panels_;
     std::vector<std::unique_ptr<FrameContribution>> frames_;
+    std::vector<std::unique_ptr<OverlayContribution>> overlays_;
 };
 
 void register_builtin_subsystems(SubsystemRegistry& registry);

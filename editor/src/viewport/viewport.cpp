@@ -485,8 +485,24 @@ void Viewport::draw(EditorContext& context, Scene& scene,
         }
     }
 
+    OverlayInput overlay{};
+    overlay.pointer = Vec2{io.MousePos.x, io.MousePos.y};
+    overlay.hovered = hovered_ && !navigating_;
+    overlay.pressed =
+        overlay.hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    overlay.down = left_down;
+    overlay.released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+    overlay.cancel =
+        !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    overlay.control = ctrl;
+    overlay.shift = shift;
+    overlay.alt = alt;
+    const bool overlay_used =
+        context.subsystems.update_overlays(context, overlay);
+
     bool gizmo_used = false;
-    if (document != nullptr && context.settings.show_gizmos && !navigating_) {
+    if (document != nullptr && context.settings.show_gizmos && !navigating_ &&
+        !overlay_used) {
         ImDrawList* list = ImGui::GetWindowDrawList();
         list->PushClipRect(view_.input_min,
                            ImVec2{view_.input_min.x + view_.input_size.x,
@@ -501,7 +517,7 @@ void Viewport::draw(EditorContext& context, Scene& scene,
     }
 
     if (document != nullptr && hovered_ && !navigating_ && !gizmo_used &&
-        ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+        !overlay_used && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
         io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] <
             (io.MouseDragThreshold * io.MouseDragThreshold)) {
         const PickResult hit = pick_node(context.components, context.assets,

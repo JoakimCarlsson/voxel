@@ -415,6 +415,32 @@ std::vector<CreateEntry> create_entries(const ComponentRegistry& registry) {
     return entries;
 }
 
+Guid interface_parent(const EntityDocument& document,
+                      const ComponentRegistry& registry, Guid selected) {
+    Guid node = selected;
+    while (node.valid()) {
+        const EntityRecord* record = find_entity(document, node);
+        if (record != nullptr) {
+            for (const ComponentRecord& component : record->components) {
+                if (is_ui_component(registry, component.type)) {
+                    return node;
+                }
+            }
+        }
+        node = node_parent(document, node);
+    }
+    return Guid{};
+}
+
+Guid creation_parent(const EntityDocument& document,
+                     const ComponentRegistry& registry, Guid selected,
+                     std::string_view type, bool as_child) {
+    if (is_ui_component(registry, type)) {
+        return interface_parent(document, registry, selected);
+    }
+    return as_child ? selected : Guid{};
+}
+
 Guid create_entity(Document& document, const ComponentRegistry& registry,
                    const EntityRequest& request, std::string& error) {
     DocumentState next = document.state();

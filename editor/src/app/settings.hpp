@@ -49,6 +49,10 @@ struct UserSettings {
     bool show_gizmos{true};
     bool scene_lighting{true};
     bool allow_attach{true};
+    bool ui_rulers{true};
+    bool ui_grid{false};
+    bool ui_snap{true};
+    float ui_grid_step{8.0F};
     int game_resolution{};
     float game_zoom{1.0F};
     std::filesystem::path last_project;
@@ -58,13 +62,25 @@ struct UserSettings {
     void write(KeyValueFile& file) const;
 };
 
+struct GuideLine {
+    std::string document;
+    bool vertical{false};
+    float position{};
+
+    [[nodiscard]] bool operator==(const GuideLine&) const noexcept = default;
+};
+
 struct ProjectState {
     std::vector<std::string> open_documents;
     std::string current_document;
+    std::vector<GuideLine> guides;
 
     void read(const KeyValueFile& file);
     void write(KeyValueFile& file) const;
 };
+
+[[nodiscard]] std::string encode_guide(const GuideLine& guide);
+[[nodiscard]] bool decode_guide(std::string_view text, GuideLine& guide);
 
 [[nodiscard]] std::filesystem::path user_settings_directory();
 [[nodiscard]] std::filesystem::path user_settings_path();

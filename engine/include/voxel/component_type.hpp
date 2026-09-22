@@ -121,4 +121,14 @@ inline constexpr std::string_view ui_tab_container = "voxel.ui_tab_container";
 
 } // namespace component_keys
 
+namespace component_categories {
+
+inline constexpr std::string_view user_interface = "Interface";
+
+} // namespace component_categories
+
+[[nodiscard]] bool is_ui_component(const ComponentRegistry& registry,
+                                   std::string_view type) noexcept;
+[[nodiscard]] bool is_ui_container(std::string_view type) noexcept;
+
 } // namespace voxel

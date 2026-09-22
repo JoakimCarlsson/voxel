@@ -167,6 +167,23 @@ std::string ComponentRegistry::fingerprint() const {
     return text;
 }
 
+bool is_ui_component(const ComponentRegistry& registry,
+                     std::string_view type) noexcept {
+    const ComponentTypeDescriptor* descriptor = registry.find(type);
+    return descriptor != nullptr &&
+           descriptor->category == component_categories::user_interface;
+}
+
+bool is_ui_container(std::string_view type) noexcept {
+    return type == component_keys::ui_box_container ||
+           type == component_keys::ui_margin_container ||
+           type == component_keys::ui_center_container ||
+           type == component_keys::ui_grid_container ||
+           type == component_keys::ui_panel_container ||
+           type == component_keys::ui_scroll_container ||
+           type == component_keys::ui_tab_container;
+}
+
 ComponentRegistry& component_registry() {
     static ComponentRegistry registry = [] {
         ComponentRegistry created;

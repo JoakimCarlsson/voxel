@@ -39,6 +39,15 @@ enum class LayoutPreset : std::uint8_t {
     FullRect
 };
 
+struct PresetAnchors {
+    float left{};
+    float top{};
+    float right{};
+    float bottom{};
+};
+
+[[nodiscard]] PresetAnchors preset_anchors(LayoutPreset preset) noexcept;
+
 enum class GrowDirection : std::uint8_t { Begin, End, Both };
 
 enum class SizeFlags : std::uint8_t {

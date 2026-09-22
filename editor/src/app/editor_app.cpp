@@ -461,7 +461,17 @@ void EditorApp::add_entity(EditorContext& context, std::string_view type,
     if (document == nullptr) {
         return;
     }
-    const Guid parent = as_child ? document->selection().primary() : Guid{};
+    const Guid selected = document->selection().primary();
+    if (is_ui_component(context.components, type) &&
+        find_instance(document->content(), selected) != nullptr) {
+        console_.error("Open " +
+                       std::string{node_name(document->content(), selected)} +
+                       " to add widgets to it: an instanced interface is a "
+                       "reference and cannot be changed from here");
+        return;
+    }
+    const Guid parent = creation_parent(document->content(), context.components,
+                                        selected, type, as_child);
     std::string error;
     const Guid added =
         create_entity(*document, context.components,

@@ -203,7 +203,9 @@ Adding support for a new engine subsystem means adding one folder under
 means editing `viewport/` or `document/`. When it does, the interfaces those
 expose are wrong.
 
-Four interfaces carry that, all in `app/subsystem.hpp`. The first two claim a
+### Contribution interfaces
+
+Five interfaces carry that, all in `app/subsystem.hpp`. The first two claim a
 component type by its stable key, so nothing dispatches on an enumeration:
 
 | Interface | Responsibility |
@@ -212,6 +214,17 @@ component type by its stable key, so nothing dispatches on an enumeration:
 | `GizmoContribution` | Draw handles in the viewport for that component type. |
 | `PanelContribution` | Own a dockable panel. The app registers it with the panel registry without knowing what it is; the audio subsystem uses one for the `.audio` selection-resource editor. |
 | `FrameContribution` | Run once a frame, and hear that the project changed or a document closed. The audio subsystem uses one to advance its preview mixer, duck it while the game runs and stop it on those two events. |
+| `OverlayContribution` | Draw over the Scene view and take the pointer there. It is handed a pointer position in screen pixels with the press, drag, release and cancel state, and returns whether it used the pointer. |
+
+`OverlayContribution` exists because a subsystem can be two-dimensional.
+`GizmoContribution` draws through `GizmoDraw`, which projects world points
+through the camera, and picking in `viewport/` casts a ray against node bounds:
+both are 3D by construction, and an interface control has neither a world
+position nor a volume. Without a 2D interface, a canvas editor would have to
+live in `viewport/` and know what a control is — exactly the coupling the rule
+above forbids. So the viewport runs the overlays first and skips the transform
+gizmo and the 3D pick for that frame when one reports that it used the pointer,
+and it knows nothing about what any of them drew.
 
 ```cpp
 class ParticleInspector final : public InspectorContribution {
@@ -305,6 +318,22 @@ put back when playback stops or another clip is opened. Nothing simulates on its
 own: `App::plays_animation` is false for the editor, so an authored clip is
 inert until the game runs, exactly as authored bodies and audio sources are.
 
+### Interface canvas
+
+`subsystems/ui/` owns both the preview and the canvas it is authored on. The
+preview is a `FrameContribution` that points the scene's `Ui` at a letterboxed
+rectangle the size of the project's reference resolution inside the Scene
+panel and holds it inert with `Ui::set_interactive(false)`, so an authored
+button is selected rather than pressed. The canvas is the
+`OverlayContribution` beside it: it hit-tests controls to select them, draws
+the selection with its resize and anchor handles, snaps drags to a grid, to
+the other controls and to guides pulled out of its rulers, and writes every
+gesture as one undo entry through `SetEntityCommand`. `ui_layout.cpp` holds
+the arithmetic — anchors to offsets, presets, snapping — with no ImGui and no
+scene in it, which is what makes it testable in `editor/tests/`. Guides live
+in the per-project editor state, never in the `.ui` document. The whole
+surface is described in [ui.md](ui.md#the-canvas).
+
 ## Authoring is data; triggering stays in C++
 
 There is no scripting layer, so game logic stays compiled C++. The boundary is
@@ -371,7 +400,15 @@ The panel's **+ Create** button, the **Add** menu and a right-click all open
 the same Create menu; only the parent differs. From the button, the menu bar or
 the background the new node lands at the root, and from a right-click on a row
 it lands inside that row - which is the distinction Unity draws between its
-main menu and its hierarchy context menu. The menu itself is generated from the
+main menu and its hierarchy context menu. An interface component is the one
+exception, and it takes its parent from the selection wherever the menu was
+opened: `creation_parent` walks up from the selected node to the nearest
+entity that already carries an interface component and parents the new widget
+there, falling back to the document root when there is none. Building a HUD is
+therefore select the container, add a Label, and a widget never lands as a
+silent sibling of the container that was selected. Adding a widget while an
+instanced interface is selected is refused with a diagnostic naming it, because
+an instance's contents belong to the document it points at. The menu itself is generated from the
 registered component types and grouped by their category, so a camera, each
 light and a game's own components appear as one-click entries that create a
 named node with the component already on it, rather than an empty node to add

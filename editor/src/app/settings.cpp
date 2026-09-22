@@ -183,6 +183,10 @@ void UserSettings::read(const KeyValueFile& file) {
     show_gizmos = file.get_bool("show_gizmos", show_gizmos);
     scene_lighting = file.get_bool("scene_lighting", scene_lighting);
     allow_attach = file.get_bool("allow_attach", allow_attach);
+    ui_rulers = file.get_bool("ui_rulers", ui_rulers);
+    ui_grid = file.get_bool("ui_grid", ui_grid);
+    ui_snap = file.get_bool("ui_snap", ui_snap);
+    ui_grid_step = file.get_float("ui_grid_step", ui_grid_step);
     game_resolution = file.get_int("game_resolution", game_resolution);
     game_zoom = file.get_float("game_zoom", game_zoom);
     last_project = file.get("last_project");
@@ -200,6 +204,10 @@ void UserSettings::write(KeyValueFile& file) const {
     file.set_bool("show_grid", show_grid);
     file.set_bool("show_gizmos", show_gizmos);
     file.set_bool("allow_attach", allow_attach);
+    file.set_bool("ui_rulers", ui_rulers);
+    file.set_bool("ui_grid", ui_grid);
+    file.set_bool("ui_snap", ui_snap);
+    file.set_float("ui_grid_step", ui_grid_step);
     file.set_bool("scene_lighting", scene_lighting);
     file.set_int("game_resolution", game_resolution);
     file.set_float("game_zoom", game_zoom);
@@ -207,14 +215,51 @@ void UserSettings::write(KeyValueFile& file) const {
     file.set_list("recent_projects", recent_projects);
 }
 
+std::string encode_guide(const GuideLine& guide) {
+    return guide.document + ";" + (guide.vertical ? "v" : "h") + ";" +
+           std::to_string(guide.position);
+}
+
+bool decode_guide(std::string_view text, GuideLine& guide) {
+    const std::size_t axis = text.rfind(';');
+    if (axis == std::string_view::npos || axis == 0) {
+        return false;
+    }
+    const std::size_t document = text.rfind(';', axis - 1);
+    if (document == std::string_view::npos || axis - document != 2) {
+        return false;
+    }
+    guide.document = std::string{text.substr(0, document)};
+    guide.vertical = text[document + 1] == 'v';
+    try {
+        guide.position = std::stof(std::string{text.substr(axis + 1)});
+    } catch (const std::exception&) {
+        return false;
+    }
+    return !guide.document.empty();
+}
+
 void ProjectState::read(const KeyValueFile& file) {
     open_documents = file.get_list("open_documents");
     current_document = file.get("current_document");
+    guides.clear();
+    for (const std::string& entry : file.get_list("ui_guides")) {
+        GuideLine guide;
+        if (decode_guide(entry, guide)) {
+            guides.push_back(std::move(guide));
+        }
+    }
 }
 
 void ProjectState::write(KeyValueFile& file) const {
     file.set_list("open_documents", open_documents);
     file.set("current_document", current_document);
+    std::vector<std::string> encoded;
+    encoded.reserve(guides.size());
+    for (const GuideLine& guide : guides) {
+        encoded.push_back(encode_guide(guide));
+    }
+    file.set_list("ui_guides", encoded);
 }
 
 std::filesystem::path user_settings_directory() {
