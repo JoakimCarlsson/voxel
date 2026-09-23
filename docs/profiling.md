@@ -104,7 +104,13 @@ mean the zone's real cost per frame, the figure to hold against a 16.7 ms
 budget. `self` is the time not spent in child zones, which is where the work
 actually is. `p95` and `p99` are what a player feels as hitches.
 
-In the editor the Profiler panel shows the frame graph (CPU bars coloured
+Frames per second are shown as the mean and the 1% low, which is the
+frame rate at the p99 frame time. Frame time includes `draw/present wait`, so
+under vsync the mean reads the display's refresh rate; the GPU frame's rate is
+the ceiling the GPU allows. `voxel profile summary` puts both on its `frame`
+and `gpu frame` rows as `fps` and `fps_1pct_low`.
+
+In the editor the Profiler panel shows FPS above the frame graph, then the graph (CPU bars coloured
 against 60 and 30 frames a second, GPU as a line), the selected frame's CPU and
 GPU trees, a flame timeline of it, the summary across every buffered frame and
 the counters. While following a running game the selected-frame views move to

@@ -260,9 +260,17 @@ void draw_toolbar(EditorContext& context, ProfileFeed& feed,
     }
 }
 
+[[nodiscard]] double frames_per_second(double milliseconds) {
+    constexpr double milliseconds_per_second = 1000.0;
+    return milliseconds > 0.0 ? milliseconds_per_second / milliseconds : 0.0;
+}
+
 void draw_distribution_line(const ProfileSummary& summary) {
     const ProfileDistribution& cpu = summary.frame;
     const ProfileDistribution& gpu = summary.gpu;
+    ImGui::Text("FPS %.0f  1%% low %.0f", frames_per_second(cpu.mean_ms),
+                frames_per_second(cpu.p99_ms));
+    ImGui::SameLine(0.0F, ImGui::GetFontSize() * 2.0F);
     ImGui::Text("Frame  mean %.2f  p50 %.2f  p95 %.2f  p99 %.2f  max %.2f ms",
                 cpu.mean_ms, cpu.p50_ms, cpu.p95_ms, cpu.p99_ms, cpu.max_ms);
     ImGui::SameLine(0.0F, ImGui::GetFontSize() * 2.0F);

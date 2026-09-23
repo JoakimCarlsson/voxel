@@ -51,6 +51,11 @@ constexpr double percent = 100.0;
     }
 }
 
+[[nodiscard]] double frames_per_second(double milliseconds) {
+    constexpr double milliseconds_per_second = 1000.0;
+    return milliseconds > 0.0 ? milliseconds_per_second / milliseconds : 0.0;
+}
+
 [[nodiscard]] Value distribution_row(std::string_view path,
                                      const ProfileDistribution& values,
                                      std::size_t frames) {
@@ -65,6 +70,8 @@ constexpr double percent = 100.0;
     row.set("p99_ms", rounded(values.p99_ms));
     row.set("max_ms", rounded(values.max_ms));
     row.set("calls", static_cast<std::int64_t>(frames));
+    row.set("fps", rounded(frames_per_second(values.mean_ms)));
+    row.set("fps_1pct_low", rounded(frames_per_second(values.p99_ms)));
     return row;
 }
 
