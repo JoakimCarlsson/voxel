@@ -38,20 +38,6 @@ chains run the same shader over separate images, so each iteration dispatches
 twice and the denoiser costs roughly double what a diffuse-only pipeline would.
 That is the price of roughness and metallic meaning anything.
 
-## Debug line pass
-
-`DebugPassVulkan` draws the physics debug views described in
-[Physics](physics.md). `RenderFrame::debug_vertices` carries position and
-linear colour per vertex, two per line; the pass writes them into a
-host-visible vertex buffer capped at `max_debug_vertices` and issues one
-line-list draw after the composite, inside the swapchain pass.
-
-It reads `view_projection` straight out of set 0, so it needs no descriptors
-of its own, which is why the frame set layout includes the vertex stage. The
-pipeline tests depth with `Greater`, matching the reversed-Z convention, and
-does not write it, so lines are occluded by voxels but never occlude each
-other. Line width is 1.0, which needs no device feature.
-
 ## User interface pass
 
 `UiRendererVulkan` draws the [control tree](ui.md) after the composite, inside
@@ -237,7 +223,6 @@ images in the general layout, never sampled.
 | `composite.frag.hlsl` | Sky, albedo, exposure, tonemap |
 | `world_build.comp.hlsl` | Grid voxels into the world id volume |
 | `world_downsample.comp.hlsl` | One occupancy level from the one below |
-| `debug.vert.hlsl`, `debug.frag.hlsl` | Debug line list |
 | `frame.hlsli` | Set 0 declarations, camera ray, face id helpers |
 | `trace.hlsli` | `trace_grid` over one grid |
 | `world_trace.hlsli` | `world_trace_any` over the world volume |

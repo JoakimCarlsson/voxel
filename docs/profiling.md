@@ -39,7 +39,7 @@ thousand.
 
 The GPU tree is one `frame` zone around the whole command buffer, holding
 `world volume`, `prepare targets`, `primary`, `light clusters`, `lighting`,
-`temporal`, `atrous`, `composite`, `debug lines` and `overlay`. Shadows are
+`temporal`, `atrous`, `composite` and `overlay`. Shadows are
 traced inside the lighting shader, so their cost is part of `lighting`; a
 dispatch cannot be divided by timestamps.
 

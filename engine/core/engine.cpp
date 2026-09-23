@@ -106,8 +106,6 @@ void record_frame_counters(Scene& scene, const RenderFrame& frame,
     profile_counter("render/voxel cells", voxel_cells);
     profile_counter("render/pixels", static_cast<double>(frame.extent.width) *
                                          frame.extent.height);
-    profile_counter("render/debug vertices",
-                    static_cast<double>(frame.debug_vertices.size()));
     const PhysicsStats& physics = scene.physics().stats();
     profile_counter("physics/steps", counts.physics_steps);
     profile_counter("physics/awake bodies", physics.awake_bodies);

@@ -96,9 +96,8 @@ island building and sleeping. Applied forces are cleared at the end.
 
 ## `PhysicsDebug`
 
-The debug view and run controls, reached with `debug()` and mutated in place
-the way `Scene::environment()` is. Everything the built-in physics tab
-toggles lives here, so a game can drive the same views itself.
+The run controls, reached with `debug()` and mutated in place the way
+`Scene::environment()` is.
 
 | Method | Notes |
 | --- | --- |
@@ -106,14 +105,6 @@ toggles lives here, so a game can drive the same views itself.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `draw_colliders` | `false` | One wireframe box per shape, coloured by `color_mode`. |
-| `draw_bounds` | `false` | Each shape's broadphase fat bounds in gold, the box that actually drives pair finding. |
-| `draw_island_bounds` | `false` | One box per island in orange red, the union of its members' bounds. |
-| `draw_contacts` | `false` | A cross per manifold point: lime and larger when new this step, light blue when touching, blue when speculative, dark blue when beyond the speculative distance. |
-| `draw_contact_normals` | `false` | A short segment along each manifold normal. Needs `draw_contacts`. |
-| `draw_centers_of_mass` | `false` | A red, green and blue axis triad at each body's centre of mass. |
-| `draw_sleep` | `false` | A cross at the centre of mass, coloured blue through sky blue and orange to red as `sleep_velocity` rises past the threshold. This is the view that answers why something will not sleep. |
-| `color_mode` | `State` | `State` colours static dark grey, awake green and sleeping grey. `Island` gives each island its own hue, keeping sleeping and static bodies on their state colours. |
 | `paused` | `false` | Read by the frame loop, not by `step()`. |
 | `single_steps` | `0` | Steps the frame loop should run while paused, decremented as they run. |
 

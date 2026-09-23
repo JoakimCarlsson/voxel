@@ -32,17 +32,7 @@ struct PhysicsSettings {
     bool contact_recycling_enabled{true};
 };
 
-enum class DebugColorMode : std::uint8_t { State, Island };
-
 struct PhysicsDebug {
-    bool draw_colliders{};
-    bool draw_bounds{};
-    bool draw_contacts{};
-    bool draw_contact_normals{};
-    bool draw_centers_of_mass{};
-    bool draw_island_bounds{};
-    bool draw_sleep{};
-    DebugColorMode color_mode{DebugColorMode::State};
     bool paused{};
     std::uint32_t single_steps{};
 };

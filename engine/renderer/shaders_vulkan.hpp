@@ -36,14 +36,6 @@ inline constexpr std::uint32_t atrous_comp[] =
 #include "voxel_shaders/atrous.comp.inc"
     ;
 
-inline constexpr std::uint32_t debug_vert[] =
-#include "voxel_shaders/debug.vert.inc"
-    ;
-
-inline constexpr std::uint32_t debug_frag[] =
-#include "voxel_shaders/debug.frag.inc"
-    ;
-
 inline constexpr std::uint32_t light_cluster_comp[] =
 #include "voxel_shaders/light_cluster.comp.inc"
     ;

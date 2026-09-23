@@ -140,8 +140,8 @@ Inactivity suspends an entity's components; it never discards their state.
 | Voxel grid | Not drawn and not traced, so it casts no shadow and receives none. Every voxel, the palette and the transform are kept. |
 | Directional, point, spot light | Not sent to the GPU and does not count against the 64-light budget. Its own `enabled` flag, color, energy and transform are kept. |
 | Camera | If it is the current camera, `Scene::find_current_camera` returns `nullptr` and the frame draws the background only. It stays the current camera and comes back when the entity is reactivated. |
-| Rigid body | `RigidBody::simulated` is cleared: no broad-phase proxies, no contacts, no integration, no ray-cast hits, no debug lines, and no sleep accounting. Transform, velocities, mass, shapes and sleep state are kept, and the scene stops copying the body's transform onto its entity and stops interpolating its render pose. |
-| Static body | `StaticBody::simulated` is cleared, with the same loss of proxies, contacts, ray-cast hits and debug lines. Transform and shapes are kept. |
+| Rigid body | `RigidBody::simulated` is cleared: no broad-phase proxies, no contacts, no integration, no ray-cast hits, and no sleep accounting. Transform, velocities, mass, shapes and sleep state are kept, and the scene stops copying the body's transform onto its entity and stops interpolating its render pose. |
+| Static body | `StaticBody::simulated` is cleared, with the same loss of proxies, contacts and ray-cast hits. Transform and shapes are kept. |
 | Voxel body | Both of its parts follow the rules above, and its colliders are still rebuilt from grid edits so they are correct the moment it reactivates. |
 
 Reactivating restores every one of those in place: the same handles keep

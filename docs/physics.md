@@ -206,23 +206,9 @@ The public result keeps rigid and static handles distinct. This lets a game
 apply an impulse only to a rigid result while using either kind for selection,
 surface placement or effects. See [Ray cast](api/physics/ray-cast.md).
 
-## Debug views
+## Debug crates
 
-`PhysicsDebug` on the world holds a flag per view;
-`build_physics_debug_lines` walks the world into
-a `DebugLines` buffer of coloured line vertices; `build_render_frame` copies
-that into `RenderFrame::debug_vertices`; and `DebugPassVulkan` draws it as a
-line list after the composite, inside the swapchain pass. The lines depth-test
-against the voxel depth written by the primary pass, so a wireframe behind a
-wall is hidden by it, and they do not write depth.
-
-The walk draws colliders, broadphase bounds, island bounds, contact points and
-normals, centres of mass, and a four-bucket sleep heat readout. State colours
-use this priority: static first, then sleeping, then awake, with island hues
-replacing the awake colour in `Island` mode. Nothing is culled and sleeping
-bodies are drawn like any other, because the point is to see what is asleep.
-
-Crates spawned from the panel are ordinary voxel bodies, so they are part of
+Crates spawned with `spawn_debug_crates` are ordinary voxel bodies, so they are part of
 the scene rather than debug ghosts. The renderer's 64-grid limit bounds how
 many can be drawn, not how many can be simulated: past the limit a crate keeps
 colliding and sleeping but is no longer rendered. Lifting that limit is the

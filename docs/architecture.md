@@ -32,8 +32,6 @@ What the engine does:
 - Hosts a Dear ImGui context whose draw data is recorded after the composite,
   for the editor to draw into. The engine draws no Dear ImGui of its own, so a
   game shows no debug interface.
-- Draws physics debug wireframes for colliders, broadphase bounds, islands,
-  contacts, centres of mass and sleep state.
 - Records nested CPU zones, GPU timestamp zones and per-frame counters into a
   `.vprof` capture when run with `--profile`, and emits the same zones to
   Tracy in profiler builds. The recorder lives in `core/` and stays usable

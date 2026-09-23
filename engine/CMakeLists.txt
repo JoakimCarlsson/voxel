@@ -200,7 +200,6 @@ add_library(voxel_engine STATIC
     audio/spatial.cpp
     core/app.cpp
     core/engine.cpp
-    core/debug_lines.cpp
     core/profile_capture.cpp
     core/profiler.cpp
     core/math.cpp
@@ -217,7 +216,6 @@ add_library(voxel_engine STATIC
     platform/sdl/desktop_sdl.cpp
     platform/sdl/input_sdl.cpp
     physics/mass_properties.cpp
-    physics/physics_debug.cpp
     physics/physics_world.cpp
     physics/ray_cast.cpp
     physics/shape_cast.cpp
@@ -226,7 +224,6 @@ add_library(voxel_engine STATIC
     platform/sdl/process_sdl.cpp
     platform/sdl/ui_events_sdl.cpp
     platform/sdl/window_sdl.cpp
-    renderer/debug_renderer_vulkan.cpp
     renderer/depth_correction.cpp
     renderer/frame_resources_vulkan.cpp
     renderer/grid_table.cpp
@@ -340,8 +337,6 @@ voxel_add_shader(voxel_engine world_build.comp.hlsl)
 voxel_add_shader(voxel_engine world_downsample.comp.hlsl)
 voxel_add_shader(voxel_engine ui.vert.hlsl)
 voxel_add_shader(voxel_engine ui.frag.hlsl)
-voxel_add_shader(voxel_engine debug.vert.hlsl)
-voxel_add_shader(voxel_engine debug.frag.hlsl)
 
 target_include_directories(voxel_engine
     PUBLIC
@@ -487,8 +482,6 @@ if(VOXEL_BUILD_TESTS)
         tests/test_physics_math.cpp
         tests/test_mass_properties.cpp
         tests/test_broad_phase.cpp
-        tests/test_debug_lines.cpp
-        tests/test_physics_debug.cpp
         tests/test_scene_debug.cpp
         tests/test_box_collision.cpp
         tests/test_physics_world.cpp
