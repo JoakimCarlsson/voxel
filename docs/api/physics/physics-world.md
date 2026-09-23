@@ -133,9 +133,6 @@ toggles lives here, so a game can drive the same views itself.
 | `islands` | Connected groups of rigid bodies. |
 | `recycled_contacts` | Pairs that reused their manifold instead of running the narrowphase. |
 
-The debug panel's Stats tab shows the step count, awake, sleeping and inactive
-bodies, and touching contacts.
-
 ## Example
 
 ```cpp
@@ -145,20 +142,10 @@ settings.substeps = 6;
 scene.physics().set_settings(settings);
 ```
 
-## The physics tab
-
-Builds with Dear ImGui enabled draw a debug panel, on by default and toggled
-with F3. Its Physics tab shows the counts above, a checkbox for every
-`PhysicsDebug` flag, pause and single step, sliders over `PhysicsSettings`,
-the destruction settings and their counters, a list of the scene's entity
-groups with their member and active counts, and a table of every body with its
-island, whether it is simulated, its sleep state and its sleep velocity.
+## Debug bodies
 
 Spawning test bodies is the game's job, not the engine's: `spawn_debug_crates`
-and `spawn_debug_crate_pyramid` in `<voxel/scene_debug.hpp>` build them, and an
-app drives them from its own tab through `App::debug_ui`. The demo's Game tab
-spawns a crate, a column or a pyramid of the chosen material, and clears what
-it spawned.
+and `spawn_debug_crate_pyramid` in `<voxel/scene_debug.hpp>` build them.
 
 Spawned crates are real voxel bodies: each gets its own voxel grid sized from
 the half extent slider, a matching box collider and a colour of its own, so it

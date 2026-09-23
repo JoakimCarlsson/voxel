@@ -111,10 +111,6 @@ The interface a game implements. `run` calls into it; it never calls back into
 | `virtual bool simulates_physics() const` | Whether the engine runs fixed physics steps at all. Returns true by default. An editor returns false, which skips the whole fixed-step block: no `fixed_update`, no `Scene::step_physics`, and the accumulator stays at zero so nothing discharges in a burst when it is turned back on. |
 | `virtual bool plays_animation() const` | Whether authored animation runs. Returns true by default, which advances every animation player once per frame inside `SceneRuntime::update` and delivers its events. An editor returns false: clips stay inert authored data and the editor scrubs them itself. |
 | `virtual bool plays_audio() const` | Whether the scene's audio is heard. Returns true by default, which opens an output device and submits source, listener and zone state every frame. An editor returns false: no device is opened, the scene's audio world is suspended and `submit_scene_audio` is skipped, so authored sources sit inert the way authored physics bodies do and anything the editor auditions is its own. |
-| `virtual bool has_engine_hud() const` | Whether the engine draws its own heads-up display. Returns true by default. A tool that owns the whole surface returns false. |
-| `virtual bool has_engine_debug_panel() const` | Whether the engine draws its own debug panel, the one F3 toggles. Returns true by default, and returning false also removes the app's own `debug_ui` tab with it. |
-| `virtual bool has_debug_ui() const` | Whether the app draws a tab in the engine debug panel. Returns false by default, which keeps the tab out of the panel. |
-| `virtual void debug_ui(Scene& scene)` | Called inside a tab the engine opens in its debug panel, so the app draws Dear ImGui widgets without owning a window. Only called when `has_debug_ui` returns true. Guard the body with `VOXEL_IMGUI`; the default implementation does nothing. |
 | `virtual ~App()` | Defaulted. |
 
 `App` is not copyable. Neither method is called while the window is minimized

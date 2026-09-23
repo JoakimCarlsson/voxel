@@ -22,18 +22,4 @@ bool App::simulates_physics() const {
     return true;
 }
 
-bool App::has_engine_hud() const {
-    return true;
-}
-
-bool App::has_engine_debug_panel() const {
-    return true;
-}
-
-bool App::has_debug_ui() const {
-    return false;
-}
-
-void App::debug_ui(Scene&) {}
-
 } // namespace voxel

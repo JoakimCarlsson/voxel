@@ -67,14 +67,6 @@ bool EditorApp::simulates_physics() const {
     return false;
 }
 
-bool EditorApp::has_engine_hud() const {
-    return false;
-}
-
-bool EditorApp::has_engine_debug_panel() const {
-    return false;
-}
-
 void EditorApp::configure_input(InputMap&) {}
 
 void EditorApp::configure_ui() {

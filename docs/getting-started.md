@@ -142,13 +142,11 @@ device, though configuring the engine still requires its normal dependencies.
 | X | Queue the entity under the pointer for destruction |
 | R | Reset the target cubes |
 | T | Toggle the `Targets` branch active |
-| F3 | Toggle the debug panel |
 
 Space, F and G exist to compare interpolated and uninterpolated motion on the
 same frame budget: a thrown cube crossing the view, a row of cubes falling from
 different heights, and a stack settling. Hold I down for a moment on either
-side of the toggle, or use the Physics tab's `interpolate render poses`
-checkbox, and watch the Stats tab's `interp` line. With interpolation off,
+side of the toggle. With interpolation off,
 motion steps once per fixed step and reads as a stutter whenever the render
 rate is not a multiple of the physics rate; with it on, the same bodies move
 smoothly while the solver, the collider wireframes and every ray cast stay
@@ -157,25 +155,13 @@ exactly where the last step left them.
 The three starting cubes are children of a `Targets` entity and are members of
 the `targets` group. T flips that one parent's `active` flag, so the whole
 branch stops rendering and simulating in place and comes back exactly as it
-was; the Stats tab's Scene section reports the inactive entity and group
-counts, and the Physics tab lists the groups and marks each body simulated or
-not.
+was.
 [Entity](api/scene/entity.md) has the rules this demonstrates.
 
-## Frame statistics and profiling
+## Profiling
 
-Every build with `VOXEL_ENABLE_IMGUI` draws a debug panel down the right edge.
-F3 toggles it. Its Stats tab reports frames per second, a frame time plot, the
-per-phase CPU breakdown, the scene counts, and how the binary was built; the
-Physics tab holds the debug draw views, the solver sliders and the body table;
-the demo's own Game tab holds the crate spawners.
-
-`present wait` is the time blocked on the frame fence and image acquisition,
-which is idle time under vsync rather than work; `busy` is the rest of the
-frame and is the number to watch. The Stats tab also names the build type and
-whether sanitizers and validation layers are on, because a `make run` binary
-carries enough debug overhead that its timings say nothing about release
-performance.
+A `make run` binary carries enough debug overhead, sanitizers and validation
+layers that its timings say nothing about release performance.
 
 Tracy instrumentation is compiled out by default, so a normal `make run` build
 emits no traces. Build and run an instrumented binary with:

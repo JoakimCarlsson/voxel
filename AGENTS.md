@@ -49,7 +49,7 @@ engine/
   ui/                     The game-facing control tree: layout, theme, widgets, input routing
   ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
-  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor and the engine debug panel
+  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -135,9 +135,8 @@ process, so no game code is ever loaded into the editor. A project without a
   `authoring/`, and through it the engine, in as a subdirectory.
 - There is exactly one Dear ImGui context and one window, and the engine
   creates both. An application never creates a context or vendors its own copy
-  of Dear ImGui; it configures the engine's through `App::configure_ui` and
-  opts the engine's own heads-up display and debug panel out through
-  `App::has_engine_hud` and `App::has_engine_debug_panel`.
+  of Dear ImGui; it configures the engine's through `App::configure_ui`. The
+  engine draws no Dear ImGui of its own, so a game shows no debug interface.
 - Editor layers depend downwards only: panels -> viewport -> preview ->
   commands -> document. Panels read state and issue commands; they never mutate
   the document directly. `document/` and `preview/` stay headless and tested,
@@ -164,8 +163,8 @@ process, so no game code is ever loaded into the editor. A project without a
 - A game's user interface is the `voxel::ui` control tree, owned by the
   `Scene` and drawn through a `Canvas`, whose shipping backend is the engine's
   own 2D pass: `ui.vert.hlsl`, `ui.frag.hlsl`, one pipeline and a stb_truetype
-  glyph atlas. Dear ImGui stays the editor's and the engine debug panel's
-  surface, never a game's: a widget must never name a graphics backend, and the
+  glyph atlas. Dear ImGui stays the editor's surface, never a
+  game's: a widget must never name a graphics backend, and the
   control tree stays laid out, themed and routed without a window or a
   device. It is built in code or authored as a `.ui`
   entity document, one `Interface` component per control; entity parentage is
@@ -276,7 +275,6 @@ Run `ctest --test-dir build/editor --output-on-failure` and
 systems, keep them runnable without a window or graphics device, and still do a
 validation-enabled run for rendering changes.
 
-The engine's heads-up display and debug panel are opt-out through
-`App::has_engine_hud` and `App::has_engine_debug_panel`; the editor turns both
-off and owns the whole surface. `make profile` builds with Tracy
+The editor owns the whole Dear ImGui surface; the engine draws none of its own.
+`make profile` builds with Tracy
 instrumentation.

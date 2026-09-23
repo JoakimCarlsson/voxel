@@ -53,11 +53,6 @@ class App {
     [[nodiscard]] virtual bool simulates_physics() const;
     [[nodiscard]] virtual bool plays_audio() const;
     [[nodiscard]] virtual bool plays_animation() const;
-
-    [[nodiscard]] virtual bool has_engine_hud() const;
-    [[nodiscard]] virtual bool has_engine_debug_panel() const;
-    [[nodiscard]] virtual bool has_debug_ui() const;
-    virtual void debug_ui(Scene& scene);
 };
 
 } // namespace voxel

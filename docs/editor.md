@@ -467,9 +467,8 @@ drag and drop, scroll containers and modal dialogs first, blocking the editor
 behind a UI system whose requirements are not yet known. This decides nothing
 about game UI: the engine can grow a runtime UI for players independently.
 
-The editor owns the whole surface, so it turns the engine's own heads-up
-display and debug panel off through `has_engine_hud` and
-`has_engine_debug_panel`, and configures the engine's single Dear ImGui context
+The editor owns the whole surface: the engine draws no Dear ImGui of its own,
+and the editor configures the engine's single Dear ImGui context
 in `configure_ui` — docking, a settings path for the layout, a system interface
 font and its own palette. Sizes are multiplied by the display scale, which is
 read from the system once at startup and can be overridden in the editor's own

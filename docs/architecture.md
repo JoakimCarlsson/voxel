@@ -30,16 +30,12 @@ What the engine does:
   The physics layer is described in [Physics](physics.md).
 - Renders through six passes, described in [Rendering](rendering.md).
 - Hosts a Dear ImGui context whose draw data is recorded after the composite,
-  and draws one debug panel, anchored to the right edge and toggled with F3.
-  Its Stats tab reports the frame statistics; its Physics tab toggles the debug
-  wireframes, edits the solver settings, and pauses and single-steps. A game
-  adds a third tab by overriding `App::has_debug_ui` and `App::debug_ui`, which
-  the engine calls inside a tab it opens, so the game draws its own controls
-  without owning a window.
+  for the editor to draw into. The engine draws no Dear ImGui of its own, so a
+  game shows no debug interface.
 - Draws physics debug wireframes for colliders, broadphase bounds, islands,
   contacts, centres of mass and sleep state.
-- Times each phase of the frame into `FrameStats`, which the panel reads and
-  which stays usable without a window or graphics device.
+- Times each phase of the frame into `FrameStats`, which stays usable without
+  a window or graphics device.
 - Compiles out, or emits, Tracy CPU and GPU instrumentation. The GPU context
   is created by `RendererVulkan` and reaches the passes through
   `OffscreenContext::gpu_profiler` and `RecordContext::gpu_profiler`, so each

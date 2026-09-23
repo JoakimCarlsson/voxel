@@ -8,10 +8,6 @@ struct SDL_Window;
 
 namespace voxel {
 
-class App;
-class FrameStats;
-class Scene;
-
 class UiImgui final {
   public:
     UiImgui(SDL_Window* window, const RendererVulkanInterop& renderer);
@@ -31,18 +27,10 @@ class UiImgui final {
     void end_frame() const;
     void record(vk::CommandBuffer command_buffer) const;
 
-    void draw_hud(const FrameStats& stats) const;
-
-    void toggle_debug() noexcept;
-    [[nodiscard]] bool debug_visible() const noexcept;
-    void draw_debug(const FrameStats& stats, Scene& scene, App& app) const;
-
   private:
     vk::Device device_{};
-    VmaAllocator_T* allocator_{};
     bool sdl_initialized_{};
     bool vulkan_initialized_{};
-    bool debug_visible_{true};
 };
 
 } // namespace voxel

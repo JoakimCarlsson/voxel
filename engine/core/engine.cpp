@@ -56,11 +56,6 @@ bool is_suspend_event(const SDL_Event& event) {
            event.type == SDL_EVENT_WINDOW_OCCLUDED;
 }
 
-bool is_debug_toggle_event(const SDL_Event& event) {
-    return event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
-           event.key.scancode == SDL_SCANCODE_F3;
-}
-
 bool is_resume_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_WINDOW_RESTORED ||
            event.type == SDL_EVENT_WINDOW_SHOWN ||
@@ -234,19 +229,19 @@ int run(App& app, const RunOptions& options) {
         bool text_input_enabled = false;
         auto handle_event = [&](const SDL_Event& event) {
             ui->process_event(event);
-            const bool debug_ui_owns_mouse = ui->wants_mouse();
-            const bool debug_ui_owns_keyboard = ui->wants_keyboard();
-            if (!debug_ui_owns_mouse && !debug_ui_owns_keyboard) {
+            const bool imgui_owns_mouse = ui->wants_mouse();
+            const bool imgui_owns_keyboard = ui->wants_keyboard();
+            if (!imgui_owns_mouse && !imgui_owns_keyboard) {
                 if (ui::Event translated;
                     translate_ui_event(event, translated)) {
                     ui_system.push_event(std::move(translated));
                 }
             }
             const bool ui_owns_mouse =
-                (debug_ui_owns_mouse || ui_system.wants_mouse()) &&
+                (imgui_owns_mouse || ui_system.wants_mouse()) &&
                 input.mouse_mode() == MouseMode::Visible;
             InputAccess::process_event(input, event, ui_owns_mouse,
-                                       debug_ui_owns_keyboard ||
+                                       imgui_owns_keyboard ||
                                            ui_system.wants_keyboard());
             if (is_close_event(event)) {
                 running = false;
@@ -257,9 +252,6 @@ int run(App& app, const RunOptions& options) {
                 suspended = true;
             } else if (is_resume_event(event)) {
                 suspended = false;
-            }
-            if (is_debug_toggle_event(event)) {
-                ui->toggle_debug();
             }
             if (event.type == SDL_EVENT_DROP_FILE &&
                 event.drop.data != nullptr) {
@@ -414,12 +406,6 @@ int run(App& app, const RunOptions& options) {
                 VOXEL_PROFILE_ZONE("ui");
                 ui_canvas->begin(ui_system.viewport_rect());
                 ui_system.draw();
-                if (app.has_engine_hud()) {
-                    ui->draw_hud(stats);
-                }
-                if (app.has_engine_debug_panel()) {
-                    ui->draw_debug(stats, scene, app);
-                }
                 ui->end_frame();
             }
             const Clock::time_point ui_end = Clock::now();
