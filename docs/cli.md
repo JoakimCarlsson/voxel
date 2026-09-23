@@ -91,8 +91,8 @@ Every mutating command prints the address of what it created or changed.
 | `voxel run --frames <n>` | Run for `n` frames and quit, for a repeatable run that ends by itself. |
 | `voxel render <path>` | Render one frame offscreen, with no window and no overlay. |
 | `voxel profile capture <path>` | Run the game headless for `--frames` after `--warmup` and write a `.vprof` capture of every CPU zone, GPU zone and counter. |
-| `voxel profile summary\|counters <capture>` | Per-zone mean, self time and percentiles, or the counters, of a capture. Needs no project. |
-| `voxel profile compare <base> <other>` | What got slower or faster, largest change first; `--fail-on-regression` exits nonzero when the frame did. |
+| `voxel profile summary\|counters <capture>` | Per-zone mean, self time, deviation and percentiles, or the counters, of a capture; `--sort self --top 10` lists the heaviest zones. Needs no project. |
+| `voxel profile compare <base> <other>` | What got slower or faster beyond a threshold and a noise band, largest change first; `--fail-on-regression` exits nonzero when the frame did. |
 | `voxel profile trace <capture> <path>` | Convert a capture to a Chrome trace for Perfetto. |
 | `voxel test` | Run the project's tests, filtered by `--filter`, `--category`, `--suite`. |
 | `voxel diff\|status\|conflicts` | Document-aware comparison against a revision, the working tree, or a merge. |

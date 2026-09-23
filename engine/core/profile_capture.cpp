@@ -82,6 +82,14 @@ read_counters(const json::Value* array) {
         total += value;
     }
     result.mean_ms = total / static_cast<double>(values.size());
+    if (values.size() > 1) {
+        double squares = 0.0;
+        for (const double value : values) {
+            squares += (value - result.mean_ms) * (value - result.mean_ms);
+        }
+        result.stddev_ms =
+            std::sqrt(squares / static_cast<double>(values.size() - 1));
+    }
     result.p50_ms = nearest_rank(values, 0.50);
     result.p95_ms = nearest_rank(values, 0.95);
     result.p99_ms = nearest_rank(values, 0.99);
@@ -179,6 +187,7 @@ class PathTable final {
                 frames_ == 0 ? 0.0 : entry.calls / static_cast<double>(frames_);
             statistic.mean_ms = totals.mean_ms;
             statistic.self_ms = selves.mean_ms;
+            statistic.stddev_ms = totals.stddev_ms;
             statistic.p50_ms = totals.p50_ms;
             statistic.p95_ms = totals.p95_ms;
             statistic.p99_ms = totals.p99_ms;

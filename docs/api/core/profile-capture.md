@@ -59,12 +59,12 @@ Summarises `count` frames from `first`; zero counts every remaining frame.
 | Field | Meaning |
 | --- | --- |
 | `frames` | Frames summarised. |
-| `frame`, `gpu` | `ProfileDistribution` of CPU frame time and of `gpu_ms()` over frames that have GPU zones: `mean_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`. |
+| `frame`, `gpu` | `ProfileDistribution` of CPU frame time and of `gpu_ms()` over frames that have GPU zones: `mean_ms`, `stddev_ms` (sample standard deviation), `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`. |
 | `zones` | One `ProfileStatistic` per zone path and track, depth first, heaviest child first, CPU before GPU. |
 | `counters` | One `ProfileCounterStatistic` per counter, by name: `mean`, `min`, `max`, `last`. |
 
 A `ProfileStatistic` has the `path` (names joined by `/`), the last `name`,
-`track`, `depth`, `calls` per frame, and `mean_ms`, `self_ms`, `p50_ms`,
+`track`, `depth`, `calls` per frame, and `mean_ms`, `self_ms`, `stddev_ms`, `p50_ms`,
 `p95_ms`, `p99_ms` and `max_ms`. Each is taken over per-frame totals: a zone
 that runs twice in a frame counts once at the sum of both, and a frame where
 it does not run counts at zero. Percentiles are nearest-rank.

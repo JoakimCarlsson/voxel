@@ -119,16 +119,30 @@ From the command line:
 ```sh
 voxel profile capture base.vprof --frames 600
 voxel profile summary base.vprof --track gpu
+voxel profile summary base.vprof --sort self --top 10
 voxel profile counters base.vprof
 voxel profile compare base.vprof after.vprof --fail-on-regression
 voxel profile trace base.vprof trace.json   # open in ui.perfetto.dev
 ```
 
+`summary` lists zones in tree order; `--sort mean|self|p95|p99|max` lists
+them heaviest first instead, and `--top <n>` keeps only the first `n`, so
+`--sort self --top 10` is the ten places the frame actually spends its time.
+
 `compare` lists every zone with its change in mean and p95, largest change
-first, marking each `slower`, `faster`, `same`, `new` or `gone` against a
-percentage threshold and a millisecond floor below which a change is noise.
-With `--fail-on-regression` it exits nonzero when the whole frame got slower,
-which is what a CI job checks.
+first, marking each `slower`, `faster`, `same`, `new` or `gone`. A change
+counts only when it clears all three of a percentage threshold
+(`--threshold`, 5), a millisecond floor (`--floor`, 0.05) and a noise band of
+`--sigma` (3) standard errors of the two means, printed as `noise_ms`. Frame
+times are correlated from one frame to the next, so the band is narrower than
+a strict test would give; a longer `--frames` narrows it honestly. With
+`--fail-on-regression` it exits nonzero when the whole frame got slower,
+which is what a CI job or an agent checks.
+
+An optimisation loop needs nothing but the shell: capture a baseline, change
+the code, rebuild, capture again with the same `--frames`, `--width` and
+`--height`, and compare. Two captures of unchanged code compare as `same`
+throughout.
 
 Headless captures step at a fixed sixtieth of a second, so two captures of the
 same scene simulate the same thing and a comparison measures the code, not the

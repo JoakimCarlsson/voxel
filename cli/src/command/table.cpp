@@ -672,7 +672,12 @@ namespace {
         .options = {value_option("skip", ArgumentType::Integer,
                                  "Frames to leave out at the start"),
                     choice_option("track", "Which zones to list",
-                                  {"all", "cpu", "gpu"})},
+                                  {"all", "cpu", "gpu"}),
+                    choice_option(
+                        "sort", "Tree order, or heaviest first by a figure",
+                        {"tree", "mean", "self", "p95", "p99", "max"}),
+                    value_option("top", ArgumentType::Integer,
+                                 "List only this many zones")},
         .run = profile_summary,
         .schema = SchemaPolicy::Report});
 
@@ -704,6 +709,9 @@ namespace {
                     value_option("floor", ArgumentType::Number,
                                  "Milliseconds below which a change is "
                                  "noise, 0.05 by default"),
+                    value_option("sigma", ArgumentType::Number,
+                                 "Standard errors a change must exceed, 3 "
+                                 "by default"),
                     flag_option("fail-on-regression",
                                 "Exit nonzero when the frame got slower")},
         .run = profile_compare,

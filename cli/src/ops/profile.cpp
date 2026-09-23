@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 #include <voxel/profile_capture.hpp>
 
 namespace voxel::cli {
@@ -58,6 +59,7 @@ constexpr double percent = 100.0;
     row.set("track", "frame");
     row.set("mean_ms", rounded(values.mean_ms));
     row.set("self_ms", rounded(values.mean_ms));
+    row.set("stddev_ms", rounded(values.stddev_ms));
     row.set("p50_ms", rounded(values.p50_ms));
     row.set("p95_ms", rounded(values.p95_ms));
     row.set("p99_ms", rounded(values.p99_ms));
@@ -71,20 +73,64 @@ constexpr double percent = 100.0;
     return wanted == "all" || wanted == track_name(track);
 }
 
+[[nodiscard]] double sort_key(const ProfileStatistic& statistic,
+                              std::string_view key) {
+    if (key == "self") {
+        return statistic.self_ms;
+    }
+    if (key == "p95") {
+        return statistic.p95_ms;
+    }
+    if (key == "p99") {
+        return statistic.p99_ms;
+    }
+    if (key == "max") {
+        return statistic.max_ms;
+    }
+    return statistic.mean_ms;
+}
+
+[[nodiscard]] std::vector<const ProfileStatistic*>
+ranked_zones(const ProfileSummary& summary, const Invocation& call) {
+    std::vector<const ProfileStatistic*> zones;
+    for (const ProfileStatistic& statistic : summary.zones) {
+        if (track_selected(call, statistic.track)) {
+            zones.push_back(&statistic);
+        }
+    }
+    const std::string key = call.option_or("sort", "tree");
+    if (key != "tree") {
+        std::ranges::stable_sort(zones, [&key](const ProfileStatistic* a,
+                                               const ProfileStatistic* b) {
+            return sort_key(*a, key) > sort_key(*b, key);
+        });
+    }
+    const auto top =
+        static_cast<std::size_t>(std::stoull(call.option_or("top", "0")));
+    if (top != 0 && zones.size() > top) {
+        zones.resize(top);
+    }
+    return zones;
+}
+
 struct Timing {
     double mean_ms{};
     double p95_ms{};
+    double stddev_ms{};
+    double frames{};
 };
 
 [[nodiscard]] std::map<std::string, Timing>
 timings_of(const ProfileSummary& summary) {
     std::map<std::string, Timing> timings;
-    timings.emplace("frame",
-                    Timing{summary.frame.mean_ms, summary.frame.p95_ms});
+    const auto frames = static_cast<double>(summary.frames);
+    timings.emplace("frame", Timing{summary.frame.mean_ms, summary.frame.p95_ms,
+                                    summary.frame.stddev_ms, frames});
     for (const ProfileStatistic& statistic : summary.zones) {
         timings.emplace(std::string{track_name(statistic.track)} + ":" +
                             statistic.path,
-                        Timing{statistic.mean_ms, statistic.p95_ms});
+                        Timing{statistic.mean_ms, statistic.p95_ms,
+                               statistic.stddev_ms, frames});
     }
     return timings;
 }
@@ -92,7 +138,19 @@ timings_of(const ProfileSummary& summary) {
 struct ChangeRule {
     double threshold_percent{};
     double floor_ms{};
+    double sigma{};
 };
+
+[[nodiscard]] double standard_error(const Timing& timing) {
+    return timing.frames > 0.0
+               ? timing.stddev_ms * timing.stddev_ms / timing.frames
+               : 0.0;
+}
+
+[[nodiscard]] double noise_band(const Timing& base, const Timing& other,
+                                const ChangeRule& rule) {
+    return rule.sigma * std::sqrt(standard_error(base) + standard_error(other));
+}
 
 [[nodiscard]] std::string verdict(const std::optional<Timing>& base,
                                   const std::optional<Timing>& other,
@@ -104,7 +162,8 @@ struct ChangeRule {
         return "gone";
     }
     const double delta = other->mean_ms - base->mean_ms;
-    if (std::abs(delta) < rule.floor_ms || base->mean_ms <= 0.0) {
+    if (std::abs(delta) < rule.floor_ms || base->mean_ms <= 0.0 ||
+        std::abs(delta) <= noise_band(*base, *other, rule)) {
         return "same";
     }
     const double change = delta / base->mean_ms * percent;
@@ -130,15 +189,14 @@ OpResult profile_summary(Context& context, const Invocation& call) {
     if (summary.gpu.mean_ms > 0.0) {
         out.push(distribution_row("gpu frame", summary.gpu, summary.frames));
     }
-    for (const ProfileStatistic& statistic : summary.zones) {
-        if (!track_selected(call, statistic.track)) {
-            continue;
-        }
+    for (const ProfileStatistic* entry : ranked_zones(summary, call)) {
+        const ProfileStatistic& statistic = *entry;
         Value row = Value::object();
         row.set("path", statistic.path);
         row.set("track", std::string{track_name(statistic.track)});
         row.set("mean_ms", rounded(statistic.mean_ms));
         row.set("self_ms", rounded(statistic.self_ms));
+        row.set("stddev_ms", rounded(statistic.stddev_ms));
         row.set("p50_ms", rounded(statistic.p50_ms));
         row.set("p95_ms", rounded(statistic.p95_ms));
         row.set("p99_ms", rounded(statistic.p99_ms));
@@ -180,7 +238,8 @@ OpResult profile_compare(Context& context, const Invocation& call) {
         return std::move(*failure);
     }
     const ChangeRule rule{std::stod(call.option_or("threshold", "5")),
-                          std::stod(call.option_or("floor", "0.05"))};
+                          std::stod(call.option_or("floor", "0.05")),
+                          std::stod(call.option_or("sigma", "3"))};
     const std::map<std::string, Timing> before = timings_of(base);
     const std::map<std::string, Timing> after = timings_of(other);
     std::map<std::string,
@@ -210,6 +269,8 @@ OpResult profile_compare(Context& context, const Invocation& call) {
                 base_timing.mean_ms > 0.0
                     ? rounded(delta / base_timing.mean_ms * percent)
                     : 0.0);
+        row.set("noise_ms",
+                rounded(noise_band(base_timing, other_timing, rule)));
         row.set("base_p95_ms", rounded(base_timing.p95_ms));
         row.set("other_p95_ms", rounded(other_timing.p95_ms));
         ordered.emplace_back(std::abs(delta), std::move(row));

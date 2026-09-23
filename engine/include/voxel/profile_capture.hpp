@@ -82,6 +82,7 @@ struct ProfileStatistic {
     double calls{};
     double mean_ms{};
     double self_ms{};
+    double stddev_ms{};
     double p50_ms{};
     double p95_ms{};
     double p99_ms{};
@@ -98,6 +99,7 @@ struct ProfileCounterStatistic {
 
 struct ProfileDistribution {
     double mean_ms{};
+    double stddev_ms{};
     double p50_ms{};
     double p95_ms{};
     double p99_ms{};
