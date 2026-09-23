@@ -644,6 +644,84 @@ namespace {
         .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
+        .noun = "profile",
+        .verb = "capture",
+        .summary = "Run the game and record a frame profile of every zone",
+        .streams = true,
+        .arguments = {required("output", ArgumentType::Path,
+                               "Where to write the .vprof capture")},
+        .options =
+            {value_option("scene", ArgumentType::Path, "The scene to profile"),
+             value_option("frames", ArgumentType::Integer,
+                          "Frames to record, 600 by default"),
+             value_option("warmup", ArgumentType::Integer,
+                          "Frames to run before recording, 60 by default"),
+             value_option("width", ArgumentType::Integer, "Pixels across"),
+             value_option("height", ArgumentType::Integer, "Pixels down"),
+             flag_option("window", "Run in a window instead of headless")},
+        .run = profile_capture,
+        .schema = SchemaPolicy::Report});
+
+    table.push_back(CommandSpec{
+        .noun = "profile",
+        .verb = "summary",
+        .summary = "Per-zone cost of a capture: mean, self and percentiles",
+        .needs_project = false,
+        .arguments = {required("capture", ArgumentType::Path,
+                               "A .vprof capture")},
+        .options = {value_option("skip", ArgumentType::Integer,
+                                 "Frames to leave out at the start"),
+                    choice_option("track", "Which zones to list",
+                                  {"all", "cpu", "gpu"})},
+        .run = profile_summary,
+        .schema = SchemaPolicy::Report});
+
+    table.push_back(CommandSpec{
+        .noun = "profile",
+        .verb = "counters",
+        .summary = "The counters a capture recorded, with mean, min and max",
+        .needs_project = false,
+        .arguments = {required("capture", ArgumentType::Path,
+                               "A .vprof capture")},
+        .options = {value_option("skip", ArgumentType::Integer,
+                                 "Frames to leave out at the start")},
+        .run = profile_counters,
+        .schema = SchemaPolicy::Report});
+
+    table.push_back(CommandSpec{
+        .noun = "profile",
+        .verb = "compare",
+        .summary = "What got slower or faster between two captures",
+        .needs_project = false,
+        .arguments = {required("base", ArgumentType::Path,
+                               "The capture to compare against"),
+                      required("other", ArgumentType::Path,
+                               "The capture being judged")},
+        .options = {value_option("skip", ArgumentType::Integer,
+                                 "Frames to leave out at the start of each"),
+                    value_option("threshold", ArgumentType::Number,
+                                 "Percent change that counts, 5 by default"),
+                    value_option("floor", ArgumentType::Number,
+                                 "Milliseconds below which a change is "
+                                 "noise, 0.05 by default"),
+                    flag_option("fail-on-regression",
+                                "Exit nonzero when the frame got slower")},
+        .run = profile_compare,
+        .schema = SchemaPolicy::Report});
+
+    table.push_back(CommandSpec{
+        .noun = "profile",
+        .verb = "trace",
+        .summary = "Convert a capture to a Chrome trace for Perfetto",
+        .needs_project = false,
+        .arguments = {required("capture", ArgumentType::Path,
+                               "A .vprof capture"),
+                      required("output", ArgumentType::Path,
+                               "Where to write the trace JSON")},
+        .run = profile_trace,
+        .schema = SchemaPolicy::Report});
+
+    table.push_back(CommandSpec{
         .noun = "test",
         .summary = "Run the project's tests",
         .streams = true,

@@ -90,6 +90,10 @@ Every mutating command prints the address of what it created or changed.
 | `voxel run --screenshot <path>` | Write one rendered frame and leave, for checking what a scene looks like without a human at the window. |
 | `voxel run --frames <n>` | Run for `n` frames and quit, for a repeatable run that ends by itself. |
 | `voxel render <path>` | Render one frame offscreen, with no window and no overlay. |
+| `voxel profile capture <path>` | Run the game headless for `--frames` after `--warmup` and write a `.vprof` capture of every CPU zone, GPU zone and counter. |
+| `voxel profile summary\|counters <capture>` | Per-zone mean, self time and percentiles, or the counters, of a capture. Needs no project. |
+| `voxel profile compare <base> <other>` | What got slower or faster, largest change first; `--fail-on-regression` exits nonzero when the frame did. |
+| `voxel profile trace <capture> <path>` | Convert a capture to a Chrome trace for Perfetto. |
 | `voxel test` | Run the project's tests, filtered by `--filter`, `--category`, `--suite`. |
 | `voxel diff\|status\|conflicts` | Document-aware comparison against a revision, the working tree, or a merge. |
 | `voxel session list\|attach\|status` | Find and talk to a running editor. |
@@ -232,6 +236,11 @@ and `--height` size the frame.
 
 `voxel run --frames <n>` is the windowed counterpart for a run that has to end
 by itself: it plays for `n` frames and quits, without writing anything.
+
+`voxel profile capture base.vprof --frames 600` runs the same headless loop
+with `--profile`, recording after 60 warm-up frames, and `voxel profile
+summary`, `compare` and `trace` read the result. See
+[Profiling](profiling.md).
 
 The game reads these itself and fills [`RunOptions`](api/engine.md) from them
 through `voxel::parse_run_options`; `voxel project init` writes a `main` that

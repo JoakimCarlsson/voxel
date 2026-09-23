@@ -213,6 +213,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
 | [docs/ui.md](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
 | [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
+| [docs/profiling.md](docs/profiling.md) | CPU and GPU zones, counters, `.vprof` captures, the Profiler panel, `voxel profile` |
 | [docs/api/](docs/api/) | Reference for every public type |
 
 ## Verification

@@ -201,10 +201,12 @@ add_library(voxel_engine STATIC
     core/app.cpp
     core/engine.cpp
     core/debug_lines.cpp
-    core/frame_stats.cpp
+    core/profile_capture.cpp
+    core/profiler.cpp
     core/math.cpp
     core/input.cpp
     core/projection.cpp
+    drivers/vulkan/gpu_profiler_vulkan.cpp
     drivers/vulkan/renderer_vulkan.cpp
     physics/aabb_tree.cpp
     physics/box_collision.cpp
@@ -445,7 +447,6 @@ if(VOXEL_BUILD_TESTS)
     add_executable(voxel_engine_tests
         tests/test_main.cpp
         tests/test_camera.cpp
-        tests/test_frame_stats.cpp
         tests/test_grid_table.cpp
         tests/test_image.cpp
         tests/test_input.cpp

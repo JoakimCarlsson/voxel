@@ -39,7 +39,6 @@ void test_project();
 void test_project_tree();
 void test_voxel_destruction();
 void test_camera();
-void test_frame_stats();
 void test_scene();
 void test_scene_changes();
 void test_entity_components();
@@ -90,7 +89,6 @@ int main() {
     voxel::test::test_project();
     voxel::test::test_voxel_destruction();
     voxel::test::test_camera();
-    voxel::test::test_frame_stats();
     voxel::test::test_scene();
     voxel::test::test_scene_changes();
     voxel::test::test_entity_components();

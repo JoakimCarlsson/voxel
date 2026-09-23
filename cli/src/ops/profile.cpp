@@ -1,0 +1,261 @@
+#include "ops/ops.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <voxel/profile_capture.hpp>
+
+namespace voxel::cli {
+namespace {
+
+constexpr double display_scale = 1000.0;
+constexpr double percent = 100.0;
+
+[[nodiscard]] double rounded(double value) {
+    return std::round(value * display_scale) / display_scale;
+}
+
+[[nodiscard]] std::filesystem::path resolve(const Context& context,
+                                            std::string_view text) {
+    const std::filesystem::path path{std::string{text}};
+    return path.is_absolute()
+               ? path.lexically_normal()
+               : (context.working_directory() / path).lexically_normal();
+}
+
+[[nodiscard]] std::string_view track_name(ProfileTrack track) {
+    return track == ProfileTrack::Cpu ? "cpu" : "gpu";
+}
+
+[[nodiscard]] std::optional<OpResult> load_summary(const Context& context,
+                                                   std::string_view text,
+                                                   const Invocation& call,
+                                                   ProfileSummary& summary) {
+    const std::filesystem::path path = resolve(context, text);
+    try {
+        const ProfileCapture capture = load_profile_capture(path);
+        const auto skip =
+            static_cast<std::size_t>(std::stoull(call.option_or("skip", "0")));
+        summary = summarize_profile(capture, skip);
+        return std::nullopt;
+    } catch (const std::exception& problem) {
+        return failed(ExitCode::Document, "profile_unreadable", problem.what(),
+                      path.generic_string(), {});
+    }
+}
+
+[[nodiscard]] Value distribution_row(std::string_view path,
+                                     const ProfileDistribution& values,
+                                     std::size_t frames) {
+    Value row = Value::object();
+    row.set("path", std::string{path});
+    row.set("track", "frame");
+    row.set("mean_ms", rounded(values.mean_ms));
+    row.set("self_ms", rounded(values.mean_ms));
+    row.set("p50_ms", rounded(values.p50_ms));
+    row.set("p95_ms", rounded(values.p95_ms));
+    row.set("p99_ms", rounded(values.p99_ms));
+    row.set("max_ms", rounded(values.max_ms));
+    row.set("calls", static_cast<std::int64_t>(frames));
+    return row;
+}
+
+[[nodiscard]] bool track_selected(const Invocation& call, ProfileTrack track) {
+    const std::string wanted = call.option_or("track", "all");
+    return wanted == "all" || wanted == track_name(track);
+}
+
+struct Timing {
+    double mean_ms{};
+    double p95_ms{};
+};
+
+[[nodiscard]] std::map<std::string, Timing>
+timings_of(const ProfileSummary& summary) {
+    std::map<std::string, Timing> timings;
+    timings.emplace("frame",
+                    Timing{summary.frame.mean_ms, summary.frame.p95_ms});
+    for (const ProfileStatistic& statistic : summary.zones) {
+        timings.emplace(std::string{track_name(statistic.track)} + ":" +
+                            statistic.path,
+                        Timing{statistic.mean_ms, statistic.p95_ms});
+    }
+    return timings;
+}
+
+struct ChangeRule {
+    double threshold_percent{};
+    double floor_ms{};
+};
+
+[[nodiscard]] std::string verdict(const std::optional<Timing>& base,
+                                  const std::optional<Timing>& other,
+                                  const ChangeRule& rule) {
+    if (!base.has_value()) {
+        return "new";
+    }
+    if (!other.has_value()) {
+        return "gone";
+    }
+    const double delta = other->mean_ms - base->mean_ms;
+    if (std::abs(delta) < rule.floor_ms || base->mean_ms <= 0.0) {
+        return "same";
+    }
+    const double change = delta / base->mean_ms * percent;
+    if (change > rule.threshold_percent) {
+        return "slower";
+    }
+    if (change < -rule.threshold_percent) {
+        return "faster";
+    }
+    return "same";
+}
+
+} // namespace
+
+OpResult profile_summary(Context& context, const Invocation& call) {
+    ProfileSummary summary;
+    if (std::optional<OpResult> failure =
+            load_summary(context, call.argument(0), call, summary)) {
+        return std::move(*failure);
+    }
+    Value out = Value::array();
+    out.push(distribution_row("frame", summary.frame, summary.frames));
+    if (summary.gpu.mean_ms > 0.0) {
+        out.push(distribution_row("gpu frame", summary.gpu, summary.frames));
+    }
+    for (const ProfileStatistic& statistic : summary.zones) {
+        if (!track_selected(call, statistic.track)) {
+            continue;
+        }
+        Value row = Value::object();
+        row.set("path", statistic.path);
+        row.set("track", std::string{track_name(statistic.track)});
+        row.set("mean_ms", rounded(statistic.mean_ms));
+        row.set("self_ms", rounded(statistic.self_ms));
+        row.set("p50_ms", rounded(statistic.p50_ms));
+        row.set("p95_ms", rounded(statistic.p95_ms));
+        row.set("p99_ms", rounded(statistic.p99_ms));
+        row.set("max_ms", rounded(statistic.max_ms));
+        row.set("calls", rounded(statistic.calls));
+        out.push(std::move(row));
+    }
+    return rows(std::move(out));
+}
+
+OpResult profile_counters(Context& context, const Invocation& call) {
+    ProfileSummary summary;
+    if (std::optional<OpResult> failure =
+            load_summary(context, call.argument(0), call, summary)) {
+        return std::move(*failure);
+    }
+    Value out = Value::array();
+    for (const ProfileCounterStatistic& counter : summary.counters) {
+        Value row = Value::object();
+        row.set("counter", counter.name);
+        row.set("mean", rounded(counter.mean));
+        row.set("min", rounded(counter.min));
+        row.set("max", rounded(counter.max));
+        row.set("last", rounded(counter.last));
+        out.push(std::move(row));
+    }
+    return rows(std::move(out));
+}
+
+OpResult profile_compare(Context& context, const Invocation& call) {
+    ProfileSummary base;
+    if (std::optional<OpResult> failure =
+            load_summary(context, call.argument(0), call, base)) {
+        return std::move(*failure);
+    }
+    ProfileSummary other;
+    if (std::optional<OpResult> failure =
+            load_summary(context, call.argument(1), call, other)) {
+        return std::move(*failure);
+    }
+    const ChangeRule rule{std::stod(call.option_or("threshold", "5")),
+                          std::stod(call.option_or("floor", "0.05"))};
+    const std::map<std::string, Timing> before = timings_of(base);
+    const std::map<std::string, Timing> after = timings_of(other);
+    std::map<std::string,
+             std::pair<std::optional<Timing>, std::optional<Timing>>>
+        joined;
+    for (const auto& [key, timing] : before) {
+        joined[key].first = timing;
+    }
+    for (const auto& [key, timing] : after) {
+        joined[key].second = timing;
+    }
+    std::vector<std::pair<double, Value>> ordered;
+    bool regressed = false;
+    for (const auto& [key, pair] : joined) {
+        const Timing base_timing = pair.first.value_or(Timing{});
+        const Timing other_timing = pair.second.value_or(Timing{});
+        const double delta = other_timing.mean_ms - base_timing.mean_ms;
+        const std::string status = verdict(pair.first, pair.second, rule);
+        regressed = regressed || (status == "slower" && key == "frame");
+        Value row = Value::object();
+        row.set("path", key);
+        row.set("status", status);
+        row.set("base_mean_ms", rounded(base_timing.mean_ms));
+        row.set("other_mean_ms", rounded(other_timing.mean_ms));
+        row.set("delta_ms", rounded(delta));
+        row.set("delta_percent",
+                base_timing.mean_ms > 0.0
+                    ? rounded(delta / base_timing.mean_ms * percent)
+                    : 0.0);
+        row.set("base_p95_ms", rounded(base_timing.p95_ms));
+        row.set("other_p95_ms", rounded(other_timing.p95_ms));
+        ordered.emplace_back(std::abs(delta), std::move(row));
+    }
+    std::ranges::stable_sort(ordered, [](const auto& a, const auto& b) {
+        return a.first > b.first;
+    });
+    Value out = Value::array();
+    for (auto& entry : ordered) {
+        out.push(std::move(entry.second));
+    }
+    OpResult result = rows(std::move(out));
+    if (regressed && call.flag("fail-on-regression")) {
+        result.failure = Failure{ExitCode::Validation,
+                                 "profile_regressed",
+                                 "The frame is slower than the base capture",
+                                 {},
+                                 {}};
+    }
+    return result;
+}
+
+OpResult profile_trace(Context& context, const Invocation& call) {
+    const std::filesystem::path source = resolve(context, call.argument(0));
+    const std::filesystem::path target = resolve(context, call.argument(1));
+    Value out = Value::object();
+    out.set("capture", source.generic_string());
+    out.set("output", target.generic_string());
+    if (context.options().dry_run) {
+        return dry_run(std::move(out), "Trace");
+    }
+    std::string trace;
+    try {
+        trace = profile_trace_json(load_profile_capture(source));
+    } catch (const std::exception& problem) {
+        return failed(ExitCode::Document, "profile_unreadable", problem.what(),
+                      source.generic_string(), {});
+    }
+    std::ofstream file{target, std::ios::binary};
+    file << trace;
+    if (!file) {
+        return failed(ExitCode::Operation, "write_failed",
+                      "Could not write " + target.generic_string());
+    }
+    out.set("command", "Trace");
+    return fields(std::move(out));
+}
+
+} // namespace voxel::cli

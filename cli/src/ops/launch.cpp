@@ -5,6 +5,8 @@
 
 #include <array>
 #include <exception>
+#include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -41,6 +43,22 @@ void stream(Context& context, const std::string& stage,
     event.set("event", stage);
     event.set("message", std::string{chunk});
     context.emit(event);
+}
+
+[[nodiscard]] std::optional<OpResult>
+unbuilt_game(const std::filesystem::path& binary) {
+    if (binary.empty()) {
+        return failed(ExitCode::Operation, "no_game_executable",
+                      "This project names no game_executable");
+    }
+    std::error_code problem;
+    if (!std::filesystem::exists(binary, problem)) {
+        return failed(ExitCode::Operation, "not_built",
+                      binary.generic_string() +
+                          " does not exist; run voxel project build",
+                      binary.generic_string(), {});
+    }
+    return std::nullopt;
 }
 
 [[nodiscard]] ExitCode code_for(int exit_code) {
@@ -251,16 +269,8 @@ OpResult open_editor(Context& context, const Invocation&) {
 OpResult render_game(Context& context, const Invocation& call) {
     const std::filesystem::path binary =
         project_binary(context.root(), context.settings());
-    if (binary.empty()) {
-        return failed(ExitCode::Operation, "no_game_executable",
-                      "This project names no game_executable");
-    }
-    std::error_code problem;
-    if (!std::filesystem::exists(binary, problem)) {
-        return failed(ExitCode::Operation, "not_built",
-                      binary.generic_string() +
-                          " does not exist; run voxel project build",
-                      binary.generic_string(), {});
+    if (std::optional<OpResult> missing = unbuilt_game(binary)) {
+        return std::move(*missing);
     }
     const std::filesystem::path output =
         context.absolute(std::string{call.argument(0)});
@@ -290,19 +300,55 @@ OpResult render_game(Context& context, const Invocation& call) {
     return game_process(context, config, std::move(out), "Render");
 }
 
+OpResult profile_capture(Context& context, const Invocation& call) {
+    const std::filesystem::path binary =
+        project_binary(context.root(), context.settings());
+    if (std::optional<OpResult> missing = unbuilt_game(binary)) {
+        return std::move(*missing);
+    }
+    const std::filesystem::path output =
+        std::filesystem::absolute(context.working_directory() /
+                                  std::string{call.argument(0)})
+            .lexically_normal();
+    const std::string scene = call.option_or(
+        "scene", context.settings().startup_scene.generic_string());
+    const std::uint64_t warmup = std::stoull(call.option_or("warmup", "60"));
+    const std::uint64_t frames = std::stoull(call.option_or("frames", "600"));
+    ProcessConfig config;
+    config.executable = binary;
+    if (!call.flag("window")) {
+        config.arguments.emplace_back("--headless");
+    }
+    if (!scene.empty()) {
+        config.arguments.emplace_back("--scene");
+        config.arguments.push_back(scene);
+    }
+    config.arguments.emplace_back("--frames");
+    config.arguments.push_back(std::to_string(warmup + frames));
+    config.arguments.emplace_back("--profile");
+    config.arguments.push_back(output.generic_string());
+    config.arguments.emplace_back("--profile-after");
+    config.arguments.push_back(std::to_string(warmup));
+    config.arguments.emplace_back("--width");
+    config.arguments.push_back(call.option_or("width", "1280"));
+    config.arguments.emplace_back("--height");
+    config.arguments.push_back(call.option_or("height", "720"));
+    config.working_directory = context.asset_root();
+
+    Value out = Value::object();
+    out.set("executable", binary.generic_string());
+    out.set("scene", scene);
+    out.set("output", output.generic_string());
+    out.set("warmup", static_cast<std::int64_t>(warmup));
+    out.set("frames", static_cast<std::int64_t>(frames));
+    return game_process(context, config, std::move(out), "Profile");
+}
+
 OpResult run_game(Context& context, const Invocation& call) {
     const std::filesystem::path binary =
         project_binary(context.root(), context.settings());
-    if (binary.empty()) {
-        return failed(ExitCode::Operation, "no_game_executable",
-                      "This project names no game_executable");
-    }
-    std::error_code problem;
-    if (!std::filesystem::exists(binary, problem)) {
-        return failed(ExitCode::Operation, "not_built",
-                      binary.generic_string() +
-                          " does not exist; run voxel project build",
-                      binary.generic_string(), {});
+    if (std::optional<OpResult> missing = unbuilt_game(binary)) {
+        return std::move(*missing);
     }
     const std::string scene = call.option_or(
         "scene", context.settings().startup_scene.generic_string());

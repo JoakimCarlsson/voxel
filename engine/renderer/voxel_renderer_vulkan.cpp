@@ -413,14 +413,21 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     }
     {
         VOXEL_PROFILE_ZONE("world volume");
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "world volume");
         frame_resources_.upload_world(command_buffer, frame);
     }
 
     targets_.ensure(context.extent);
     if (bound_generation_ != targets_.generation()) {
+        VOXEL_PROFILE_ZONE("bind targets");
         bind_targets();
     }
-    targets_.prepare_frame(command_buffer);
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "prepare targets");
+        targets_.prepare_frame(command_buffer);
+    }
     parity_ = history_.frame_index & 1U;
     const vk::DescriptorSet frame_set = frame_resources_.set();
 

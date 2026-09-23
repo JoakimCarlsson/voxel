@@ -1,4 +1,4 @@
-#include "core/frame_stats.hpp"
+#include "core/profiler.hpp"
 #include "core/profiling.hpp"
 #include "drivers/vulkan/renderer_vulkan.hpp"
 #include "platform/sdl/desktop_sdl.hpp"
@@ -69,27 +69,104 @@ using Clock = std::chrono::steady_clock;
     return std::chrono::duration<double>(to - from).count();
 }
 
-[[nodiscard]] float milliseconds_between(Clock::time_point from,
-                                         Clock::time_point to) noexcept {
-    return std::chrono::duration<float, std::milli>(to - from).count();
-}
+struct FrameCounts {
+    std::size_t queued_entities{};
+    std::size_t recent_changes{};
+    std::uint32_t physics_steps{};
+};
 
-[[nodiscard]] SceneCounts count_scene(const RenderFrame& frame) noexcept {
-    SceneCounts counts{};
-    counts.grids = frame.grids.size();
-    counts.lights = frame.lights.size();
-    counts.width = frame.extent.width;
-    counts.height = frame.extent.height;
-    counts.has_camera = frame.camera.has_value();
+void record_frame_counters(Scene& scene, const RenderFrame& frame,
+                           const FrameCounts& counts) {
+    if (!profiling()) {
+        return;
+    }
+    VOXEL_PROFILE_ZONE("counters");
+    double voxel_cells = 0.0;
     for (const RenderGrid& entry : frame.grids) {
         if (entry.grid != nullptr) {
             const GridDims dims = entry.grid->dims();
-            counts.voxel_cells +=
-                static_cast<std::uint64_t>(dims.x) * dims.y * dims.z;
+            voxel_cells += static_cast<double>(dims.x) * dims.y * dims.z;
         }
     }
-    return counts;
+    const auto inactive =
+        std::ranges::count_if(scene.entities(), [&scene](EntityHandle entity) {
+            return !scene.is_entity_active_in_hierarchy(entity);
+        });
+    profile_counter("scene/entities",
+                    static_cast<double>(scene.entities().size()));
+    profile_counter("scene/inactive entities", static_cast<double>(inactive));
+    profile_counter("scene/groups",
+                    static_cast<double>(scene.group_names().size()));
+    profile_counter("scene/queued destroys",
+                    static_cast<double>(counts.queued_entities));
+    profile_counter("scene/changes",
+                    static_cast<double>(counts.recent_changes));
+    profile_counter("render/grids", static_cast<double>(frame.grids.size()));
+    profile_counter("render/lights", static_cast<double>(frame.lights.size()));
+    profile_counter("render/voxel cells", voxel_cells);
+    profile_counter("render/pixels", static_cast<double>(frame.extent.width) *
+                                         frame.extent.height);
+    profile_counter("render/debug vertices",
+                    static_cast<double>(frame.debug_vertices.size()));
+    const PhysicsStats& physics = scene.physics().stats();
+    profile_counter("physics/steps", counts.physics_steps);
+    profile_counter("physics/awake bodies", physics.awake_bodies);
+    profile_counter("physics/sleeping bodies", physics.sleeping_bodies);
+    profile_counter("physics/inactive bodies", physics.inactive_bodies);
+    profile_counter("physics/static bodies", physics.static_bodies);
+    profile_counter("physics/broad phase pairs", physics.broad_phase_pairs);
+    profile_counter("physics/contacts", physics.touching_contacts);
+    profile_counter("physics/contact points", physics.contact_points);
+    profile_counter("physics/islands", physics.islands);
+    const TransformStats& transforms = scene.transform_stats();
+    profile_counter("transforms/dirty", static_cast<double>(transforms.dirty));
+    profile_counter("transforms/invalidated",
+                    static_cast<double>(transforms.invalidated));
+    profile_counter("transforms/resolved",
+                    static_cast<double>(transforms.resolved));
+    profile_counter("transforms/synchronized",
+                    static_cast<double>(transforms.synchronized));
+    profile_counter("transforms/interpolated",
+                    static_cast<double>(transforms.interpolated));
 }
+
+class ProfilerSession final {
+  public:
+    explicit ProfilerSession(const std::filesystem::path& output) {
+        if (!output.empty()) {
+            profiler_.emplace(output);
+            set_active_profiler(&*profiler_);
+        }
+    }
+    ~ProfilerSession() {
+        set_active_profiler(nullptr);
+    }
+
+    ProfilerSession(const ProfilerSession&) = delete;
+    ProfilerSession& operator=(const ProfilerSession&) = delete;
+    ProfilerSession(ProfilerSession&&) = delete;
+    ProfilerSession& operator=(ProfilerSession&&) = delete;
+
+    void begin_frame(std::uint64_t index, std::uint64_t first) {
+        if (profiler_.has_value() && index >= first) {
+            profiler_->begin_frame(index);
+        }
+    }
+    void end_frame() {
+        if (profiler_.has_value()) {
+            profiler_->end_frame();
+        }
+    }
+    void finish(RendererVulkan& renderer) {
+        if (profiler_.has_value()) {
+            renderer.finish_profile();
+            profiler_->finish();
+        }
+    }
+
+  private:
+    std::optional<FrameProfiler> profiler_;
+};
 
 } // namespace
 
@@ -136,6 +213,8 @@ RunOptions parse_run_options(int argc, char** argv) {
     options.screenshot = argument(arguments, "--screenshot");
     options.screenshot_frame = number(arguments, "--after", 0);
     options.max_frames = number(arguments, "--frames", 0);
+    options.profile = argument(arguments, "--profile");
+    options.profile_after = number(arguments, "--profile-after", 0);
     options.headless = has_argument(arguments, "--headless");
     options.window.embed_handle =
         static_cast<std::uintptr_t>(number(arguments, "--wid", 0));
@@ -155,6 +234,7 @@ int run(App& app, const RunOptions& options) {
     const WindowConfig& window_config = options.window;
     try {
         VOXEL_PROFILE_THREAD_NAME("main");
+        ProfilerSession profiler{options.profile};
         const bool headless = options.headless;
         std::optional<WindowSdl> window;
         std::optional<RendererVulkan> renderer;
@@ -223,7 +303,6 @@ int run(App& app, const RunOptions& options) {
         bool running = true;
         bool suspended = false;
 
-        FrameStats stats;
         float physics_accumulator = 0.0F;
         MouseMode applied_mouse_mode = MouseMode::Visible;
         bool text_input_enabled = false;
@@ -262,8 +341,7 @@ int run(App& app, const RunOptions& options) {
         };
 
         while (running) {
-            VOXEL_PROFILE_ZONE("frame");
-            const Clock::time_point frame_begin = Clock::now();
+            profiler.begin_frame(frame_index, options.profile_after);
             InputAccess::begin_frame(input);
             SDL_Event event{};
             if (!headless) {
@@ -273,7 +351,6 @@ int run(App& app, const RunOptions& options) {
                 }
                 pump_file_dialogs();
             }
-            const Clock::time_point events_end = Clock::now();
 
             if (!running) {
                 break;
@@ -367,16 +444,26 @@ int run(App& app, const RunOptions& options) {
                         step);
                 }
                 for (std::uint32_t i = 0; i < steps; ++i) {
+                    VOXEL_PROFILE_ZONE("fixed step");
                     FixedFrameInfo fixed{};
                     fixed.elapsed_seconds = info.elapsed_seconds;
                     fixed.step_seconds = step;
                     fixed.step_index = physics.step_index();
                     InputAccess::begin_step(input);
-                    app.fixed_update(context, fixed);
+                    {
+                        VOXEL_PROFILE_ZONE("game fixed update");
+                        app.fixed_update(context, fixed);
+                    }
                     runtime.fixed_update(fixed);
                     InputAccess::end_step(input);
-                    scene.step_physics();
-                    runtime.after_physics_step();
+                    {
+                        VOXEL_PROFILE_ZONE("physics step");
+                        scene.step_physics();
+                    }
+                    {
+                        VOXEL_PROFILE_ZONE("physics events");
+                        runtime.after_physics_step();
+                    }
                 }
                 info.physics_steps = steps;
                 physics_alpha =
@@ -384,23 +471,26 @@ int run(App& app, const RunOptions& options) {
                         ? 1.0F
                         : std::clamp(physics_accumulator / step, 0.0F, 1.0F);
             }
-            const Clock::time_point physics_end = Clock::now();
 
             if (!headless) {
                 VOXEL_PROFILE_ZONE("ui begin");
                 ui->begin_frame();
             }
-            const Clock::time_point ui_begin_end = Clock::now();
 
             info.physics_alpha = physics_alpha;
             {
                 VOXEL_PROFILE_ZONE("update");
-                app.update(context, info);
+                {
+                    VOXEL_PROFILE_ZONE("game update");
+                    app.update(context, info);
+                }
                 runtime.update(info);
-                scene.resolve_ui_hierarchy();
-                ui_system.update();
+                {
+                    VOXEL_PROFILE_ZONE("ui layout");
+                    scene.resolve_ui_hierarchy();
+                    ui_system.update();
+                }
             }
-            const Clock::time_point update_end = Clock::now();
 
             if (!headless) {
                 VOXEL_PROFILE_ZONE("ui");
@@ -408,12 +498,15 @@ int run(App& app, const RunOptions& options) {
                 ui_system.draw();
                 ui->end_frame();
             }
-            const Clock::time_point ui_end = Clock::now();
 
-            const std::size_t queued_entities =
-                scene.queued_destroy_entities().size();
-            const std::size_t recent_changes = scene.changes().size();
-            runtime.structural_boundary();
+            FrameCounts counts{};
+            counts.queued_entities = scene.queued_destroy_entities().size();
+            counts.recent_changes = scene.changes().size();
+            counts.physics_steps = info.physics_steps;
+            {
+                VOXEL_PROFILE_ZONE("structural boundary");
+                runtime.structural_boundary();
+            }
             scene.resolve_transforms();
             scene.apply_transform_interpolation(physics_alpha);
             if (audible) {
@@ -421,34 +514,14 @@ int run(App& app, const RunOptions& options) {
                 submit_scene_audio(scene, info.delta_seconds);
             }
 
-            const RenderFrame frame = build_render_frame(
-                scene, Extent{static_cast<std::uint32_t>(pixel_width),
-                              static_cast<std::uint32_t>(pixel_height)});
+            const RenderFrame frame = [&scene, pixel_width, pixel_height] {
+                VOXEL_PROFILE_ZONE("build render frame");
+                return build_render_frame(
+                    scene, Extent{static_cast<std::uint32_t>(pixel_width),
+                                  static_cast<std::uint32_t>(pixel_height)});
+            }();
             const Color background = frame.environment.background;
-            SceneCounts counts = count_scene(frame);
-            counts.entities = scene.entities().size();
-            counts.inactive_entities =
-                static_cast<std::size_t>(std::ranges::count_if(
-                    scene.entities(), [&scene](EntityHandle entity) {
-                        return !scene.is_entity_active_in_hierarchy(entity);
-                    }));
-            counts.groups = scene.group_names().size();
-            counts.queued_entities = queued_entities;
-            counts.recent_changes = recent_changes;
-            counts.physics_steps = info.physics_steps;
-            counts.awake_bodies = scene.physics().stats().awake_bodies;
-            counts.sleeping_bodies = scene.physics().stats().sleeping_bodies;
-            counts.inactive_bodies = scene.physics().stats().inactive_bodies;
-            counts.contacts = scene.physics().stats().touching_contacts;
-            const TransformStats& transforms = scene.transform_stats();
-            counts.dirty_transforms = transforms.dirty;
-            counts.invalidated_transforms = transforms.invalidated;
-            counts.resolved_transforms = transforms.resolved;
-            counts.synchronized_transforms = transforms.synchronized;
-            counts.interpolated_bodies = transforms.interpolated;
-            counts.interpolation = scene.transform_interpolation();
-            stats.set_scene_counts(counts);
-            const Clock::time_point build_end = Clock::now();
+            record_frame_counters(scene, frame, counts);
 
             FramePasses passes{};
             passes.record_offscreen =
@@ -476,11 +549,12 @@ int run(App& app, const RunOptions& options) {
             if (wants_capture && !renderer->capture_pending()) {
                 renderer->request_capture();
             }
-            const DrawTimings draw_timings = renderer->draw(
+            renderer->draw(
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},
                 passes);
             if (Image captured; renderer->take_capture(captured)) {
+                VOXEL_PROFILE_ZONE("save screenshot");
                 try {
                     save_png(captured, options.screenshot);
                     std::fprintf(stdout, "wrote %s (%ux%u)\n",
@@ -495,30 +569,14 @@ int run(App& app, const RunOptions& options) {
                 }
             }
 
-            const Clock::time_point frame_end = Clock::now();
-            FrameSample sample{};
-            sample.frame_ms = milliseconds_between(frame_begin, frame_end);
-            sample.events_ms = milliseconds_between(frame_begin, events_end);
-            sample.physics_ms = milliseconds_between(events_end, physics_end);
-            sample.update_ms = milliseconds_between(ui_begin_end, update_end);
-            sample.ui_ms = milliseconds_between(physics_end, ui_begin_end) +
-                           milliseconds_between(update_end, ui_end);
-            sample.build_ms = milliseconds_between(ui_end, build_end);
-            sample.wait_ms = draw_timings.wait_ms;
-            sample.record_ms = draw_timings.record_ms;
-            sample.submit_ms = draw_timings.submit_ms;
-            stats.push(sample);
-            VOXEL_PROFILE_PLOT("frame ms", sample.frame_ms);
-            VOXEL_PROFILE_PLOT("physics ms", sample.physics_ms);
-            VOXEL_PROFILE_PLOT("update ms", sample.update_ms);
-            VOXEL_PROFILE_PLOT("record ms", sample.record_ms);
-            VOXEL_PROFILE_PLOT("present wait ms", sample.wait_ms);
+            profiler.end_frame();
             VOXEL_PROFILE_FRAME_MARK;
             if (options.max_frames != 0 && frame_index >= options.max_frames) {
                 running = false;
             }
         }
 
+        profiler.finish(*renderer);
         release_desktop_resources();
         return 0;
     } catch (const std::exception& error) {

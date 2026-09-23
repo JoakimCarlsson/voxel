@@ -40,6 +40,7 @@ add_library(voxel_cli_lib STATIC
     src/ops/lock.cpp
     src/ops/prefab.cpp
     src/ops/process.cpp
+    src/ops/profile.cpp
     src/ops/project.cpp
     src/ops/project_edit.cpp
     src/ops/revision.cpp

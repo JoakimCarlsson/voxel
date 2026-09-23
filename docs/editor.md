@@ -136,6 +136,14 @@ because on Windows a spawned windowed process writes its standard output
 nowhere visible, so without it a game that fails to start shows a window that
 vanishes and explains nothing. See [`voxel::Process`](api/process.md).
 
+While **Profile on Play** is ticked in the Profiler panel, Play also passes
+`--profile <project>/.voxel-editor/profile/play.vprof`, and the panel follows
+that file as the game writes it, keeping the newest 3600 frames. It shows the
+frame graph, the selected frame's CPU and GPU zone trees and flame timeline, a
+summary with mean, self and percentiles per zone, and the counters. **Save
+As** keeps a capture and **Open** loads one, including those written by
+`voxel profile capture`. What the zones mean is in [Profiling](profiling.md).
+
 ## Layers
 
 Dependencies point down. Nothing below knows about anything above it.
