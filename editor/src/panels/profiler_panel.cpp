@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 #include <voxel/desktop.hpp>
 #include <voxel/profile_capture.hpp>
@@ -29,10 +30,64 @@ constexpr float timeline_row_height = 18.0F;
 constexpr double frame_budget_ms = 1000.0 / 60.0;
 constexpr double slow_frame_ms = 1000.0 / 30.0;
 constexpr double summary_interval_seconds = 0.5;
-constexpr int default_open_depth = 2;
+constexpr double live_frame_interval_seconds = 0.5;
+
+struct LayoutNode {
+    std::uint32_t name{};
+    std::vector<std::size_t> children;
+};
+
+class ZoneLayout final {
+  public:
+    ZoneLayout() : nodes_(1) {}
+
+    [[nodiscard]] std::size_t child(std::size_t parent,
+                                    const ProfileZone& zone) {
+        for (const std::size_t existing : nodes_[parent].children) {
+            if (nodes_[existing].name == zone.name) {
+                return existing;
+            }
+        }
+        const std::size_t created = nodes_.size();
+        nodes_.push_back(LayoutNode{zone.name, {}});
+        nodes_[parent].children.push_back(created);
+        return created;
+    }
+
+    [[nodiscard]] std::vector<std::size_t>
+    place(std::span<const ProfileZone> zones) {
+        std::vector<std::size_t> placed(zones.size(), 0);
+        for (std::size_t index = 0; index < zones.size(); ++index) {
+            const std::int32_t parent = zones[index].parent;
+            const std::size_t parent_node =
+                parent >= 0 && static_cast<std::size_t>(parent) < index
+                    ? placed[static_cast<std::size_t>(parent)]
+                    : 0;
+            placed[index] = child(parent_node, zones[index]);
+        }
+        return placed;
+    }
+
+    [[nodiscard]] const LayoutNode& node(std::size_t index) const {
+        return nodes_[index];
+    }
+    [[nodiscard]] std::size_t size() const noexcept {
+        return nodes_.size();
+    }
+    void clear() {
+        nodes_.assign(1, LayoutNode{});
+    }
+
+  private:
+    std::vector<LayoutNode> nodes_;
+};
 
 struct ProfilerView {
     std::optional<std::uint64_t> selected;
+    std::optional<std::uint64_t> live;
+    double live_time{};
+    ZoneLayout cpu_layout;
+    ZoneLayout gpu_layout;
     bool paused{false};
     std::uint64_t summary_revision{~std::uint64_t{0}};
     double summary_time{};
@@ -88,7 +143,16 @@ void secondary_text(const char* text) {
         }
         state.selected.reset();
     }
-    return &capture.frames.back();
+    const double now = ImGui::GetTime();
+    const ProfileFrame* live =
+        state.live.has_value() ? find_frame(capture, *state.live) : nullptr;
+    if (live == nullptr ||
+        now - state.live_time >= live_frame_interval_seconds) {
+        live = &capture.frames.back();
+        state.live = live->index;
+        state.live_time = now;
+    }
+    return live;
 }
 
 void refresh_summary(const ProfileFeed& feed, ProfilerView& state) {
@@ -114,6 +178,8 @@ void open_capture(ProfileFeed& feed, const std::filesystem::path& directory) {
             if (!paths.empty()) {
                 feed.load(paths.front());
                 view().selected.reset();
+                view().cpu_layout.clear();
+                view().gpu_layout.clear();
             }
         });
 }
@@ -170,6 +236,8 @@ void draw_toolbar(EditorContext& context, ProfileFeed& feed,
     if (ImGui::Button("Clear")) {
         feed.clear();
         state.selected.reset();
+        state.cpu_layout.clear();
+        state.gpu_layout.clear();
     }
     ImGui::SameLine();
     ImGui::Checkbox("Profile on Play", &context.settings.profile_game);
@@ -273,56 +341,46 @@ void draw_frame_graph(const ProfileCapture& capture, ProfilerView& state,
     return depths;
 }
 
-struct ZoneTree {
-    const ProfileCapture& capture;
-    std::span<const ProfileZone> zones;
-    std::vector<std::vector<std::size_t>> children;
-    std::vector<int> depths;
+struct NodeTiming {
     double total_ms{};
+    double child_ms{};
+    int calls{};
 };
 
-[[nodiscard]] std::vector<std::vector<std::size_t>>
-child_lists(std::span<const ProfileZone> zones) {
-    std::vector<std::vector<std::size_t>> children(zones.size() + 1);
-    for (std::size_t index = 0; index < zones.size(); ++index) {
-        const std::int32_t parent = zones[index].parent;
-        const std::size_t slot =
-            parent >= 0 && static_cast<std::size_t>(parent) < index
-                ? static_cast<std::size_t>(parent)
-                : zones.size();
-        children[slot].push_back(index);
-    }
-    return children;
-}
+struct ZoneTree {
+    const ProfileCapture& capture;
+    const ZoneLayout& layout;
+    std::vector<NodeTiming> timings;
+    double frame_ms{};
+};
 
-void draw_zone_rows(const ZoneTree& tree, std::size_t slot) {
-    for (const std::size_t index : tree.children[slot]) {
-        const ProfileZone& zone = tree.zones[index];
-        double child_ms = 0.0;
-        for (const std::size_t child : tree.children[index]) {
-            child_ms += tree.zones[child].duration_ms;
-        }
+void draw_zone_rows(const ZoneTree& tree, std::size_t node) {
+    for (const std::size_t index : tree.layout.node(node).children) {
+        const LayoutNode& entry = tree.layout.node(index);
+        const NodeTiming& timing = tree.timings[index];
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::PushID(static_cast<int>(index));
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAllColumns;
-        if (tree.children[index].empty()) {
+        if (entry.children.empty()) {
             flags |=
                 ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-        } else if (tree.depths[index] < default_open_depth) {
+        } else if (node == 0) {
             flags |= ImGuiTreeNodeFlags_DefaultOpen;
         }
-        const std::string label{tree.capture.name(zone.name)};
+        const std::string label{tree.capture.name(entry.name)};
         const bool open = ImGui::TreeNodeEx(label.c_str(), flags);
         ImGui::TableNextColumn();
-        ImGui::Text("%.3f", zone.duration_ms);
+        ImGui::Text("%.3f", timing.total_ms);
         ImGui::TableNextColumn();
-        ImGui::Text("%.3f", std::max(0.0, zone.duration_ms - child_ms));
+        ImGui::Text("%.3f", std::max(0.0, timing.total_ms - timing.child_ms));
         ImGui::TableNextColumn();
-        ImGui::Text("%.1f%%", tree.total_ms > 0.0
-                                  ? zone.duration_ms / tree.total_ms * 100.0
+        ImGui::Text("%.1f%%", tree.frame_ms > 0.0
+                                  ? timing.total_ms / tree.frame_ms * 100.0
                                   : 0.0);
-        if (open && !tree.children[index].empty()) {
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", timing.calls);
+        if (open && !entry.children.empty()) {
             draw_zone_rows(tree, index);
             ImGui::TreePop();
         }
@@ -331,30 +389,43 @@ void draw_zone_rows(const ZoneTree& tree, std::size_t slot) {
 }
 
 void draw_zone_table(const char* id, const ProfileCapture& capture,
-                     std::span<const ProfileZone> zones, double total_ms) {
-    if (zones.empty()) {
+                     ZoneLayout& layout, std::span<const ProfileZone> zones,
+                     double frame_ms) {
+    const std::vector<std::size_t> placed = layout.place(zones);
+    if (layout.size() <= 1) {
         secondary_text("No zones recorded.");
         return;
+    }
+    ZoneTree tree{capture, layout, std::vector<NodeTiming>(layout.size()),
+                  frame_ms};
+    for (std::size_t index = 0; index < zones.size(); ++index) {
+        NodeTiming& timing = tree.timings[placed[index]];
+        timing.total_ms += zones[index].duration_ms;
+        ++timing.calls;
+        const std::int32_t parent = zones[index].parent;
+        if (parent >= 0 && static_cast<std::size_t>(parent) < index) {
+            tree.timings[placed[static_cast<std::size_t>(parent)]].child_ms +=
+                zones[index].duration_ms;
+        }
     }
     constexpr ImGuiTableFlags flags =
         ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
         ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
-    if (!ImGui::BeginTable(id, 4, flags)) {
+    if (!ImGui::BeginTable(id, 5, flags)) {
         return;
     }
     ImGui::TableSetupColumn("Zone", ImGuiTableColumnFlags_WidthStretch, 4.0F);
-    ImGui::TableSetupColumn("ms", ImGuiTableColumnFlags_WidthStretch, 1.0F);
-    ImGui::TableSetupColumn("Self ms", ImGuiTableColumnFlags_WidthStretch,
-                            1.0F);
-    ImGui::TableSetupColumn("Share", ImGuiTableColumnFlags_WidthStretch, 1.0F);
+    for (const char* column : {"ms", "Self ms", "Share", "Calls"}) {
+        ImGui::TableSetupColumn(column, ImGuiTableColumnFlags_WidthStretch,
+                                1.0F);
+    }
     ImGui::TableHeadersRow();
-    const ZoneTree tree{capture, zones, child_lists(zones), zone_depths(zones),
-                        total_ms};
-    draw_zone_rows(tree, zones.size());
+    draw_zone_rows(tree, 0);
     ImGui::EndTable();
 }
 
-void draw_frame_tab(const ProfileCapture& capture, const ProfileFrame& frame) {
+void draw_frame_tab(const ProfileCapture& capture, const ProfileFrame& frame,
+                    ProfilerView& state) {
     ImGui::Text("Frame %llu: CPU %.3f ms, GPU %.3f ms",
                 static_cast<unsigned long long>(frame.index), frame.duration_ms,
                 frame.gpu_ms());
@@ -363,9 +434,11 @@ void draw_frame_tab(const ProfileCapture& capture, const ProfileFrame& frame) {
         return;
     }
     ImGui::SeparatorText("CPU");
-    draw_zone_table("cpu zones", capture, frame.cpu, frame.duration_ms);
+    draw_zone_table("cpu zones", capture, state.cpu_layout, frame.cpu,
+                    frame.duration_ms);
     ImGui::SeparatorText("GPU");
-    draw_zone_table("gpu zones", capture, frame.gpu, frame.gpu_ms());
+    draw_zone_table("gpu zones", capture, state.gpu_layout, frame.gpu,
+                    frame.gpu_ms());
     ImGui::EndChild();
 }
 
@@ -483,6 +556,39 @@ void draw_summary_tab(ProfilerView& state) {
     ImGui::EndTable();
 }
 
+[[nodiscard]] std::string_view counter_group(std::string_view name) {
+    const std::size_t slash = name.find('/');
+    return slash == std::string_view::npos ? std::string_view{"other"}
+                                           : name.substr(0, slash);
+}
+
+[[nodiscard]] std::string_view counter_label(std::string_view name) {
+    const std::size_t slash = name.find('/');
+    return slash == std::string_view::npos ? name : name.substr(slash + 1);
+}
+
+void draw_counter_row(const ProfileCapture& capture, const ProfileFrame& frame,
+                      const ProfileCounterStatistic& counter) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    const std::string label{counter_label(counter.name)};
+    ImGui::Indent();
+    ImGui::TextUnformatted(label.c_str());
+    ImGui::Unindent();
+    ImGui::TableNextColumn();
+    const auto found =
+        std::ranges::find_if(frame.counters, [&](const ProfileCounter& entry) {
+            return capture.name(entry.name) == counter.name;
+        });
+    if (found != frame.counters.end()) {
+        ImGui::Text("%.2f", found->value);
+    }
+    for (const double value : {counter.mean, counter.min, counter.max}) {
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", value);
+    }
+}
+
 void draw_counters_tab(const ProfileCapture& capture, const ProfileFrame& frame,
                        const ProfilerView& state) {
     constexpr ImGuiTableFlags flags =
@@ -500,21 +606,23 @@ void draw_counters_tab(const ProfileCapture& capture, const ProfileFrame& frame,
                                 1.0F);
     }
     ImGui::TableHeadersRow();
-    for (const ProfileCounterStatistic& counter : state.summary.counters) {
+    const std::vector<ProfileCounterStatistic>& counters =
+        state.summary.counters;
+    std::size_t index = 0;
+    while (index < counters.size()) {
+        const std::string group{counter_group(counters[index].name)};
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(counter.name.c_str());
-        ImGui::TableNextColumn();
-        const auto found = std::ranges::find_if(
-            frame.counters, [&](const ProfileCounter& entry) {
-                return capture.name(entry.name) == counter.name;
-            });
-        if (found != frame.counters.end()) {
-            ImGui::Text("%.2f", found->value);
-        }
-        for (const double value : {counter.mean, counter.min, counter.max}) {
-            ImGui::TableNextColumn();
-            ImGui::Text("%.2f", value);
+        const bool open = ImGui::TreeNodeEx(
+            group.c_str(), ImGuiTreeNodeFlags_SpanAllColumns |
+                               ImGuiTreeNodeFlags_DefaultOpen |
+                               ImGuiTreeNodeFlags_NoTreePushOnOpen);
+        for (; index < counters.size() &&
+               counter_group(counters[index].name) == group;
+             ++index) {
+            if (open) {
+                draw_counter_row(capture, frame, counters[index]);
+            }
         }
     }
     ImGui::EndTable();
@@ -542,7 +650,7 @@ void draw_profiler_panel(EditorContext& context) {
         return;
     }
     if (ImGui::BeginTabItem("Frame")) {
-        draw_frame_tab(capture, *frame);
+        draw_frame_tab(capture, *frame, state);
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Timeline")) {

@@ -107,8 +107,12 @@ actually is. `p95` and `p99` are what a player feels as hitches.
 In the editor the Profiler panel shows the frame graph (CPU bars coloured
 against 60 and 30 frames a second, GPU as a line), the selected frame's CPU and
 GPU trees, a flame timeline of it, the summary across every buffered frame and
-the counters. Click a spike to inspect it; **Latest** follows the newest frame
-again.
+the counters. While following a running game the selected-frame views move to
+the newest frame twice a second; click a spike to pin it, **Latest** to follow
+again, and **Save As** to keep the whole capture. The frame tree keeps every zone path it has seen, so a zone that did
+not run this frame, such as a physics step on a frame with none, stays in
+place at zero, and repeated zones are summed into one row with a call
+count.
 
 From the command line:
 
