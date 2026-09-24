@@ -13,6 +13,25 @@ RWTexture2D<float4> gbuffer_material;
 RWTexture2D<float4> irradiance_out;
 [[vk::binding(4, 1)]] VOXEL_WRITEONLY [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> specular_out;
+[[vk::binding(9, 0)]] RWStructuredBuffer<uint> ray_stats;
+
+void add_wide(uint low, uint value) {
+    uint previous;
+    InterlockedAdd(ray_stats[low], value, previous);
+    if (previous + value < previous) {
+        InterlockedAdd(ray_stats[low + 1u], 1u);
+    }
+}
+
+void record_ray_stats(uint4 counts) {
+    const uint4 sums = WaveActiveSum(counts);
+    if (WaveIsFirstLane()) {
+        InterlockedAdd(ray_stats[0], sums.x);
+        add_wide(1u, sums.y);
+        InterlockedAdd(ray_stats[3], sums.z);
+        add_wide(4u, sums.w);
+    }
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 thread_id : SV_DispatchThreadID) {
@@ -44,6 +63,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
 
     float3 irradiance = float3(0.0, 0.0, 0.0);
     float3 specular = float3(0.0, 0.0, 0.0);
+    uint4 ray_counts = uint4(0u, 0u, 0u, 0u);
     for (uint word = 0u; word < frame.light_words; ++word) {
         uint bits = clusters[cluster_base + word];
         while (bits != 0u) {
@@ -94,9 +114,15 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
                 continue;
             }
             float visibility = 1.0;
-            if ((light.flags & flag_shadow) != 0u &&
-                world_trace_any(p, self_p, to_light, t_max, self_grid)) {
-                visibility = 0.0;
+            if ((light.flags & flag_shadow) != 0u) {
+                const uint steps_before = trace_steps;
+                const bool blocked =
+                    world_trace_any(p, self_p, to_light, t_max, self_grid);
+                ray_counts.x += 1u;
+                ray_counts.y += trace_steps - steps_before;
+                if (blocked) {
+                    visibility = 0.0;
+                }
             }
             const float energy = attenuation * n_dot_l * visibility;
             irradiance += light.radiance * energy;
@@ -115,8 +141,12 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
         for (uint r = 0u; r < frame.ao_rays; ++r) {
             const float3 direction =
                 cosine_hemisphere(rand2(uint2(px), 101u + r * 7u), normal);
-            if (world_trace_any(p, self_p, direction, frame.ao_distance,
-                                self_grid)) {
+            const uint steps_before = trace_steps;
+            const bool blocked = world_trace_any(p, self_p, direction,
+                                                 frame.ao_distance, self_grid);
+            ray_counts.z += 1u;
+            ray_counts.w += trace_steps - steps_before;
+            if (blocked) {
                 ++occluded;
             }
         }
@@ -125,4 +155,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     }
     irradiance_out[px] = float4(irradiance, ambient_occlusion);
     specular_out[px] = float4(specular, 0.0);
+    if (frame.profile_rays != 0u) {
+        record_ray_stats(ray_counts);
+    }
 }

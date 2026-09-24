@@ -501,6 +501,10 @@ void SceneRuntime::update(const FrameInfo& frame) {
         impl_->dispatch_animation_events();
     }
     VOXEL_PROFILE_ZONE("behaviour update");
+    if (profiling()) {
+        profile_counter("scene/behaviours",
+                        static_cast<double>(impl_->behaviors.size()));
+    }
     run_behaviors(
         impl_->behaviors, impl_->behavior_zones,
         [](const Behavior& behavior) { return behavior.active_; },
@@ -512,6 +516,9 @@ void SceneRuntime::structural_boundary() {
     requests.swap(impl_->pending_spawns);
     std::optional<SceneAsset> replacement;
     replacement.swap(impl_->pending_scene);
+    if (profiling()) {
+        profile_counter("scene/spawns", static_cast<double>(requests.size()));
+    }
 
     impl_->drop_destroyed();
     impl_->scene.flush_destroy_queue();

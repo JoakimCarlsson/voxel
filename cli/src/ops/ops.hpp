@@ -94,6 +94,8 @@ namespace voxel::cli {
                                        const Invocation& call);
 [[nodiscard]] OpResult profile_summary(Context& context,
                                        const Invocation& call);
+[[nodiscard]] OpResult profile_startup(Context& context,
+                                       const Invocation& call);
 [[nodiscard]] OpResult profile_counters(Context& context,
                                         const Invocation& call);
 [[nodiscard]] OpResult profile_compare(Context& context,

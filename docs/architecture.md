@@ -32,8 +32,11 @@ What the engine does:
 - Hosts a Dear ImGui context whose draw data is recorded after the composite,
   for the editor to draw into. The engine draws no Dear ImGui of its own, so a
   game shows no debug interface.
-- Records nested CPU zones, GPU timestamp zones and per-frame counters into a
-  `.vprof` capture when run with `--profile`, and emits the same zones to
+- Replaces the global `operator new` and `operator delete` with counting
+  wrappers over `malloc`, except under AddressSanitizer, so a profile can show
+  allocations per frame.
+- Records nested CPU zones, GPU timestamp zones, zones from other threads and
+  per-frame counters into a `.vprof` capture when run with `--profile`, and emits the same zones to
   Tracy in profiler builds. The recorder lives in `core/` and stays usable
   without a window or graphics device; the GPU half, `GpuProfilerVulkan`, is
   owned by `RendererVulkan` and reaches the passes through

@@ -117,7 +117,7 @@ API reference:
 | [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit`, `raise_window`, `open_path`, `reveal_path` |
 | [Process](docs/api/process.md) | `Process`, `ProcessConfig` |
 | [Image](docs/api/image.md) | `Image`, `write_png`, `save_png` |
-| [Profiler](docs/api/core/profiler.md) | `ProfileName`, `ProfileScope`, `profiling`, `profile_counter` |
+| [Profiler](docs/api/core/profiler.md) | `ProfileName`, `ProfileScope`, `profiling`, `profile_counter`, `profile_thread_name` |
 | [Profile capture](docs/api/core/profile-capture.md) | `ProfileCapture`, `ProfileFrame`, `ProfileZone`, `ProfileCounter`, `ProfileTrack`, `ProfileCaptureReader`, `load_profile_capture`, `ProfileSummary`, `ProfileStatistic`, `ProfileCounterStatistic`, `ProfileDistribution`, `summarize_profile`, `profile_trace_json` |
 | [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |

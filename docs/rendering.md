@@ -211,6 +211,13 @@ matches the layouts `FrameResourcesVulkan` and each pass create. Read-only
 storage images are still declared `RWTexture2D`: they are bound as storage
 images in the general layout, never sampled.
 
+Binding 9 of set 0 is the ray statistics buffer the lighting shader adds its
+shadow and occlusion ray and step counts to while `FrameUniforms::profile_rays`
+is set, which it is only for frames being [profiled](profiling.md). The
+renderer reads and clears it after the next fence wait. `trace_steps`, a
+static in `trace.hlsli`, counts traversal steps for it and is dead code in
+every shader that does not read it.
+
 | File | Role |
 | --- | --- |
 | `fullscreen.vert.hlsl` | Three-vertex triangle, outputs clip-space xy |

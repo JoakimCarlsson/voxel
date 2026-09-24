@@ -12,13 +12,37 @@ disagree about names.
 
 ## What is recorded
 
-A capture is a sequence of frames. Each frame holds:
+A capture is a startup record followed by a sequence of frames. Each frame
+holds:
 
 | Part | Meaning |
 | --- | --- |
-| CPU zones | A tree of named, nested scopes timed with `steady_clock`, in milliseconds from the start of the frame. |
+| CPU zones | A tree of named, nested scopes on the thread running the frame loop, timed with `steady_clock`, in milliseconds from the start of the frame. |
 | GPU zones | A tree of named scopes timed with Vulkan timestamp queries, in milliseconds from the first GPU timestamp of that frame. |
-| Counters | Named values sampled once per frame: entities, grids, lights, voxel cells, bodies, contacts, islands, transforms, GPU memory. |
+| Worker zones | Zones recorded on any other thread since the previous frame, one root per thread named after it, in milliseconds from the start of the frame; a zone that began before the frame starts at a negative time. |
+| Counters | Named values sampled once per frame, grouped by the part before the `/`. |
+
+The counters are:
+
+| Group | Counters |
+| --- | --- |
+| `scene` | entities, inactive entities, groups, queued destroys, changes, behaviours, spawns |
+| `physics` | steps, awake, sleeping, inactive and static bodies, broad phase pairs, contacts, contact points, islands |
+| `transforms` | dirty, invalidated, resolved, synchronized, interpolated |
+| `render` | grids, lights, voxel cells, pixels |
+| `animation` | players, playing |
+| `audio` | sources, voices, audible, virtual and stolen voices, obstruction queries |
+| `ui` | controls, draw commands, vertices |
+| `memory` | resident MB, allocations and allocated MB in the frame |
+| `gpu` | device memory used and budget, allocated MB; fragment and compute shader invocations per pass; shadow rays and shadow steps; ambient occlusion rays and steps |
+
+The startup record times what happens before the first frame: `font`,
+`window`, `renderer`, `voxel pipelines`, `user interface`, `asset library`,
+`audio device`, `startup scene` (`read scene`, `realize scene`) and `game
+start`. The first frames still pay for pipeline warm-up and the first world
+build, so a game started with `--profile-warmup <n>` marks its first `n`
+frames as warm-up: they are recorded, and shown by `voxel profile startup`,
+but left out of every summary.
 
 The CPU tree follows the frame loop described in
 [architecture](architecture.md): `physics` with one `fixed step` per step
@@ -39,9 +63,15 @@ thousand.
 
 The GPU tree is one `frame` zone around the whole command buffer, holding
 `world volume`, `prepare targets`, `primary`, `light clusters`, `lighting`,
-`temporal`, `atrous`, `composite` and `overlay`. Shadows are
-traced inside the lighting shader, so their cost is part of `lighting`; a
-dispatch cannot be divided by timestamps.
+`temporal`, `atrous`, `composite` and `overlay`. Shadows and ambient
+occlusion are traced inside the lighting shader, so their time is part of
+`lighting`: a dispatch cannot be divided by timestamps. While a frame is
+recorded the shader counts its shadow and occlusion rays and the traversal
+steps each takes, summed per wave and added to a small buffer, so `gpu/shadow
+steps` against `gpu/ao steps` is how the lighting time divides between them.
+Where the device supports pipeline statistics, each pass directly under
+`frame` also reports its fragment and compute shader invocations, which is the
+work behind its time.
 
 GPU results come back a frame late, because the renderer keeps one frame in
 flight. The recorder holds a finished frame until its timestamps are read
@@ -52,21 +82,28 @@ a capture carries its own GPU zones.
 
 A game records when it is started with `--profile <path>`, which
 [`parse_run_options`](api/engine.md) reads into `RunOptions::profile`.
-`--profile-after <n>` skips the first `n` frames, which is where pipelines are
-created and the world volume is first built. Nothing else changes: the same
-binary, the same frame loop.
+`--profile-warmup <n>` marks the first `n` frames as warm-up. Nothing else
+changes: the same binary, the same frame loop.
 
 ```sh
 ./build/game --headless --scene scenes/main.scene --frames 660 \
-    --profile capture.vprof --profile-after 60
+    --profile capture.vprof --profile-warmup 60
 ```
 
 The editor passes `--profile` on every Play while **Profile on Play** is ticked
 in the Profiler panel, writing to `<project>/.voxel-editor/profile/play.vprof`,
 and [`voxel profile capture`](cli.md) wraps the headless form.
 
+Memory is counted two ways. `memory/resident MB` is the process's resident
+set, read from the operating system. `memory/allocations` and `memory/allocated
+MB` count every `operator new` in the frame, from any thread, which is what
+finds allocation churn. They come from the engine replacing the global
+`operator new` and `operator delete` with thin wrappers over `malloc` that bump
+two relaxed atomic counters; builds with AddressSanitizer keep the standard
+operators, so ASan still checks them, and report no allocation counters.
+
 A game adds its own zones and counters through
-[`voxel/profiler.hpp`](api/core/profiler.md):
+[`voxel/profiler.hpp`](api/core/profiler.md), on any thread:
 
 ```cpp
 void Pathfinder::update(const voxel::FrameInfo&) {
@@ -75,7 +112,15 @@ void Pathfinder::update(const voxel::FrameInfo&) {
     rebuild_paths();
     voxel::profile_counter("ai/open nodes", static_cast<double>(open_.size()));
 }
+
+void JobPool::worker() {
+    voxel::profile_thread_name("jobs");
+    ...
+}
 ```
+
+The engine names its own audio thread `audio`, so the mixer's `audio callback`
+and `mix` zones appear under it.
 
 ## The capture file
 
@@ -84,9 +129,11 @@ time so it can be read while it grows. The first line is the header; a name
 record appears before the first frame that uses it; each frame is one line.
 
 ```text
-{"format":"voxel-profile","version":1}
+{"format":"voxel-profile","version":2}
 {"name":4,"text":"physics"}
-{"frame":61,"begin":1016.5,"ms":2.41,"cpu":[[4,-1,0.01,0.04],...],"gpu":[...],"counters":[[31,188.0],...]}
+{"startup":0,"begin":0.0,"ms":608.2,"cpu":[...],"gpu":[],"workers":[],"counters":[]}
+{"frame":0,"warmup":true,"begin":608.3,"ms":29.2,"cpu":[...],"gpu":[...],"workers":[...],"counters":[...]}
+{"frame":61,"begin":1016.5,"ms":2.41,"cpu":[[4,-1,0.01,0.04],...],"gpu":[...],"workers":[...],"counters":[[31,188.0],...]}
 ```
 
 A zone is `[name, parent, begin_ms, duration_ms]`, with `parent` the index of
@@ -127,6 +174,7 @@ voxel profile capture base.vprof --frames 600
 voxel profile summary base.vprof --track gpu
 voxel profile summary base.vprof --sort self --top 10
 voxel profile counters base.vprof
+voxel profile startup base.vprof
 voxel profile compare base.vprof after.vprof --fail-on-regression
 voxel profile trace base.vprof trace.json   # open in ui.perfetto.dev
 ```

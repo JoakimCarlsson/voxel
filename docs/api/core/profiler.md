@@ -10,8 +10,9 @@ recorded only while the game runs with `--profile` (see
 otherwise. What is recorded, and how to read it, is in
 [Profiling](../../profiling.md).
 
-Only the thread that runs the frame loop records; zones opened on any other
-thread are ignored.
+Zones on the thread that runs the frame loop form the frame's CPU tree. Zones
+on any other thread are collected into that thread's own tree and attached to
+the next frame, so a thread pool shows up without any frame of its own.
 
 ## `ProfileName`
 
@@ -49,10 +50,20 @@ void profile_counter(const ProfileName& name, double value);
 void profile_counter(std::string_view name, double value);
 ```
 
-`profiling` is true while a frame is being recorded; check it before computing
-a counter that costs anything. `profile_counter` records one value for the
+`profiling` is true while a frame is being recorded, on the frame loop's
+thread; check it before computing a counter that costs anything. Counters are
+recorded from that thread only. `profile_counter` records one value for the
 current frame. The `string_view` overload interns the name on every call, so
 prefer a static `ProfileName` in hot code. A `/` in a name groups counters, as
 the engine's own `physics/contacts` and `render/grids` do.
+
+## `profile_thread_name`
+
+```cpp
+void profile_thread_name(std::string_view name);
+```
+
+Names the calling thread's tree in captures. Call it once when the thread
+starts; an unnamed thread appears as `worker`.
 
 See also: [Profile capture](profile-capture.md), [Engine](../engine.md).

@@ -311,6 +311,10 @@ void RendererVulkan::initialize(SDL_Window* window) {
     features13.synchronization2 = vk::True;
     features13.shaderDemoteToHelperInvocation =
         supported_features13(physical_device_).shaderDemoteToHelperInvocation;
+    vk::PhysicalDeviceFeatures features{};
+    features.pipelineStatisticsQuery =
+        physical_device_.getFeatures().pipelineStatisticsQuery;
+    pipeline_statistics_ = features.pipelineStatisticsQuery == vk::True;
     const vk::DeviceCreateInfo device_info{
         {},
         1,
@@ -319,7 +323,7 @@ void RendererVulkan::initialize(SDL_Window* window) {
         nullptr,
         static_cast<std::uint32_t>(device_extensions.size()),
         device_extensions.data(),
-        nullptr,
+        &features,
         &features13};
     device_ = physical_device_.createDevice(device_info);
     graphics_queue_ = device_.getQueue(graphics_queue_family_, 0);
@@ -359,9 +363,9 @@ void RendererVulkan::initialize(SDL_Window* window) {
         create_swapchain(pixel_width, pixel_height);
     }
 
-    gpu_profiler_ = std::make_unique<GpuProfilerVulkan>(
-        GpuProfilerDevice{physical_device_, device_, graphics_queue_,
-                          graphics_queue_family_, command_buffer_});
+    gpu_profiler_ = std::make_unique<GpuProfilerVulkan>(GpuProfilerDevice{
+        physical_device_, device_, graphics_queue_, graphics_queue_family_,
+        command_buffer_, pipeline_statistics_});
 }
 
 RendererVulkanInterop RendererVulkan::interop() const noexcept {

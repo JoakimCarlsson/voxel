@@ -34,5 +34,6 @@ class ProfileScope final {
 [[nodiscard]] bool profiling() noexcept;
 void profile_counter(const ProfileName& name, double value);
 void profile_counter(std::string_view name, double value);
+void profile_thread_name(std::string_view name);
 
 } // namespace voxel

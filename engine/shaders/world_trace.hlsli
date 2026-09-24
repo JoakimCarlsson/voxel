@@ -65,6 +65,7 @@ bool world_trace_any(float3 origin, float3 self_origin, float3 direction,
     const uint max_steps =
         frame.world_dims.x + frame.world_dims.y + frame.world_dims.z;
     for (uint i = 0u; i < max_steps; ++i) {
+        ++trace_steps;
         if (t >= t_exit) {
             return false;
         }

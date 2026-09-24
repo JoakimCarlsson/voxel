@@ -123,6 +123,7 @@ class RendererVulkan final {
     bool capture_requested_{false};
     bool capture_ready_{false};
     bool resize_requested_{true};
+    bool pipeline_statistics_{false};
 };
 
 } // namespace voxel

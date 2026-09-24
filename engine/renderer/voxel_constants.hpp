@@ -44,7 +44,7 @@ struct alignas(16) FrameUniforms {
     std::array<std::uint32_t, 3> world_dims{};
     std::uint32_t light_words{};
     std::uint32_t tile_count_x{};
-    std::uint32_t pad0{};
+    std::uint32_t profile_rays{};
     std::uint32_t pad1{};
     std::uint32_t pad2{};
 };

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,7 +32,15 @@ constexpr double percent = 100.0;
 }
 
 [[nodiscard]] std::string_view track_name(ProfileTrack track) {
-    return track == ProfileTrack::Cpu ? "cpu" : "gpu";
+    switch (track) {
+    case ProfileTrack::Cpu:
+        return "cpu";
+    case ProfileTrack::Gpu:
+        return "gpu";
+    case ProfileTrack::Worker:
+        break;
+    }
+    return "worker";
 }
 
 [[nodiscard]] std::optional<OpResult> load_summary(const Context& context,
@@ -183,6 +192,45 @@ struct ChangeRule {
     return "same";
 }
 
+[[nodiscard]] std::vector<std::string>
+zone_paths(const ProfileCapture& capture, std::span<const ProfileZone> zones) {
+    std::vector<std::string> paths(zones.size());
+    for (std::size_t index = 0; index < zones.size(); ++index) {
+        const std::int32_t parent = zones[index].parent;
+        const std::string name{capture.name(zones[index].name)};
+        paths[index] =
+            parent >= 0 && static_cast<std::size_t>(parent) < index
+                ? paths[static_cast<std::size_t>(parent)] + "/" + name
+                : name;
+    }
+    return paths;
+}
+
+void push_zone_rows(Value& out, const ProfileCapture& capture,
+                    std::string_view section,
+                    std::span<const ProfileZone> zones) {
+    const std::vector<std::string> paths = zone_paths(capture, zones);
+    std::vector<std::string> order;
+    std::map<std::string, std::pair<double, std::int64_t>> totals;
+    for (std::size_t index = 0; index < zones.size(); ++index) {
+        auto [entry, inserted] = totals.try_emplace(paths[index], 0.0, 0);
+        if (inserted) {
+            order.push_back(paths[index]);
+        }
+        entry->second.first += zones[index].duration_ms;
+        ++entry->second.second;
+    }
+    for (const std::string& path : order) {
+        const auto& [ms, calls] = totals.at(path);
+        Value row = Value::object();
+        row.set("section", std::string{section});
+        row.set("path", path);
+        row.set("ms", rounded(ms));
+        row.set("calls", calls);
+        out.push(std::move(row));
+    }
+}
+
 } // namespace
 
 OpResult profile_summary(Context& context, const Invocation& call) {
@@ -210,6 +258,58 @@ OpResult profile_summary(Context& context, const Invocation& call) {
         row.set("max_ms", rounded(statistic.max_ms));
         row.set("calls", rounded(statistic.calls));
         out.push(std::move(row));
+    }
+    return rows(std::move(out));
+}
+
+OpResult profile_startup(Context& context, const Invocation& call) {
+    const std::filesystem::path path = resolve(context, call.argument(0));
+    ProfileCapture capture;
+    try {
+        capture = load_profile_capture(path);
+    } catch (const std::exception& problem) {
+        return failed(ExitCode::Document, "profile_unreadable", problem.what(),
+                      path.generic_string(), {});
+    }
+    Value out = Value::array();
+    if (capture.startup.has_value()) {
+        Value total = Value::object();
+        total.set("section", "startup");
+        total.set("path", "startup");
+        total.set("ms", rounded(capture.startup->duration_ms));
+        out.push(std::move(total));
+        push_zone_rows(out, capture, "startup", capture.startup->cpu);
+        push_zone_rows(out, capture, "startup workers",
+                       capture.startup->workers);
+    }
+    if (!capture.frames.empty()) {
+        const ProfileFrame& first = capture.frames.front();
+        Value total = Value::object();
+        total.set("section", "first frame");
+        total.set("path", "frame");
+        total.set("ms", rounded(first.duration_ms));
+        out.push(std::move(total));
+        push_zone_rows(out, capture, "first frame", first.cpu);
+        push_zone_rows(out, capture, "first frame gpu", first.gpu);
+    }
+    std::vector<double> warmup;
+    for (const ProfileFrame& frame : capture.frames) {
+        if (frame.warmup) {
+            warmup.push_back(frame.duration_ms);
+        }
+    }
+    if (!warmup.empty()) {
+        const auto slowest = std::ranges::max_element(warmup);
+        Value row = Value::object();
+        row.set("section", "warmup");
+        row.set("path", "slowest warm-up frame");
+        row.set("ms", rounded(*slowest));
+        out.push(std::move(row));
+        Value count = Value::object();
+        count.set("section", "warmup");
+        count.set("path", "warm-up frames");
+        count.set("ms", static_cast<std::int64_t>(warmup.size()));
+        out.push(std::move(count));
     }
     return rows(std::move(out));
 }

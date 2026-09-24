@@ -1,6 +1,8 @@
+#include "core/allocation_counter.hpp"
 #include "core/profiler.hpp"
 #include "core/profiling.hpp"
 #include "drivers/vulkan/renderer_vulkan.hpp"
+#include "platform/process_memory.hpp"
 #include "platform/sdl/desktop_sdl.hpp"
 #include "platform/sdl/input_sdl.hpp"
 #include "platform/sdl/ui_events_sdl.hpp"
@@ -69,18 +71,90 @@ using Clock = std::chrono::steady_clock;
     return std::chrono::duration<double>(to - from).count();
 }
 
+constexpr double bytes_per_megabyte = 1024.0 * 1024.0;
+
 struct FrameCounts {
     std::size_t queued_entities{};
     std::size_t recent_changes{};
     std::uint32_t physics_steps{};
+    const ui::DrawData* ui_draw{};
 };
 
+[[nodiscard]] std::size_t count_controls(const ui::Control& control) {
+    std::size_t count = 1;
+    for (const std::unique_ptr<ui::Control>& child : control.children()) {
+        count += count_controls(*child);
+    }
+    return count;
+}
+
+void record_audio_counters(Scene& scene) {
+    const AudioStats& audio = scene.audio().stats();
+    profile_counter("audio/sources", static_cast<double>(audio.sources));
+    profile_counter("audio/voices", static_cast<double>(audio.voices));
+    profile_counter("audio/audible voices",
+                    static_cast<double>(audio.audible_voices));
+    profile_counter("audio/virtual voices",
+                    static_cast<double>(audio.virtual_voices));
+    profile_counter("audio/stolen voices",
+                    static_cast<double>(audio.stolen_voices));
+    profile_counter("audio/obstruction queries",
+                    static_cast<double>(audio.obstruction_queries));
+}
+
+void record_animation_counters(Scene& scene) {
+    AnimationWorld& animations = scene.animations();
+    const std::span<const AnimationPlayerHandle> players = animations.players();
+    const auto playing = std::ranges::count_if(
+        players, [&animations](AnimationPlayerHandle handle) {
+            return animations.player(handle).playing();
+        });
+    profile_counter("animation/players", static_cast<double>(players.size()));
+    profile_counter("animation/playing", static_cast<double>(playing));
+}
+
+void record_ui_counters(Scene& scene, const ui::DrawData* draw) {
+    profile_counter("ui/controls",
+                    static_cast<double>(count_controls(scene.ui().root())));
+    if (draw != nullptr) {
+        profile_counter("ui/draw commands",
+                        static_cast<double>(draw->commands.size()));
+        profile_counter("ui/vertices",
+                        static_cast<double>(draw->vertices.size()));
+    }
+}
+
+void record_memory_counters(AllocationTotals& previous) {
+    const std::uint64_t resident = resident_memory_bytes();
+    if (resident != 0) {
+        profile_counter("memory/resident MB",
+                        static_cast<double>(resident) / bytes_per_megabyte);
+    }
+    if (!counting_allocations()) {
+        return;
+    }
+    const AllocationTotals totals = allocation_totals();
+    profile_counter(
+        "memory/allocations",
+        static_cast<double>(totals.allocations - previous.allocations));
+    profile_counter("memory/allocated MB",
+                    static_cast<double>(totals.bytes - previous.bytes) /
+                        bytes_per_megabyte);
+    previous = totals;
+}
+
 void record_frame_counters(Scene& scene, const RenderFrame& frame,
-                           const FrameCounts& counts) {
+                           const FrameCounts& counts,
+                           AllocationTotals& allocations) {
     if (!profiling()) {
+        allocations = allocation_totals();
         return;
     }
     VOXEL_PROFILE_ZONE("counters");
+    record_audio_counters(scene);
+    record_animation_counters(scene);
+    record_ui_counters(scene, counts.ui_draw);
+    record_memory_counters(allocations);
     double voxel_cells = 0.0;
     for (const RenderGrid& entry : frame.grids) {
         if (entry.grid != nullptr) {
@@ -145,9 +219,14 @@ class ProfilerSession final {
     ProfilerSession(ProfilerSession&&) = delete;
     ProfilerSession& operator=(ProfilerSession&&) = delete;
 
-    void begin_frame(std::uint64_t index, std::uint64_t first) {
-        if (profiler_.has_value() && index >= first) {
-            profiler_->begin_frame(index);
+    void begin_startup() {
+        if (profiler_.has_value()) {
+            profiler_->begin_startup();
+        }
+    }
+    void begin_frame(std::uint64_t index, std::uint64_t warmup_frames) {
+        if (profiler_.has_value()) {
+            profiler_->begin_frame(index, index < warmup_frames);
         }
     }
     void end_frame() {
@@ -212,7 +291,7 @@ RunOptions parse_run_options(int argc, char** argv) {
     options.screenshot_frame = number(arguments, "--after", 0);
     options.max_frames = number(arguments, "--frames", 0);
     options.profile = argument(arguments, "--profile");
-    options.profile_after = number(arguments, "--profile-after", 0);
+    options.profile_warmup = number(arguments, "--profile-warmup", 0);
     options.headless = has_argument(arguments, "--headless");
     options.window.embed_handle =
         static_cast<std::uintptr_t>(number(arguments, "--wid", 0));
@@ -233,26 +312,41 @@ int run(App& app, const RunOptions& options) {
     try {
         VOXEL_PROFILE_THREAD_NAME("main");
         ProfilerSession profiler{options.profile};
+        profiler.begin_startup();
         const bool headless = options.headless;
         std::optional<WindowSdl> window;
         std::optional<RendererVulkan> renderer;
         std::optional<UiImgui> ui;
         ui::FontAtlas ui_font;
-        if (const std::filesystem::path face = ui::find_system_font();
-            !face.empty()) {
-            static_cast<void>(ui_font.load(face));
+        {
+            VOXEL_PROFILE_ZONE("font");
+            if (const std::filesystem::path face = ui::find_system_font();
+                !face.empty()) {
+                static_cast<void>(ui_font.load(face));
+            }
         }
         std::optional<UiRendererVulkan> ui_renderer;
         std::optional<UiCanvasVulkan> ui_canvas;
         if (headless) {
+            VOXEL_PROFILE_ZONE("renderer");
             renderer.emplace(static_cast<std::uint32_t>(window_config.width),
                              static_cast<std::uint32_t>(window_config.height));
         } else {
-            window.emplace(window_config);
+            {
+                VOXEL_PROFILE_ZONE("window");
+                window.emplace(window_config);
+            }
+            VOXEL_PROFILE_ZONE("renderer");
             renderer.emplace(window->native_handle());
         }
-        VoxelRendererVulkan voxel_renderer{renderer->interop()};
+        std::optional<VoxelRendererVulkan> voxel_renderer_storage;
+        {
+            VOXEL_PROFILE_ZONE("voxel pipelines");
+            voxel_renderer_storage.emplace(renderer->interop());
+        }
+        VoxelRendererVulkan& voxel_renderer = *voxel_renderer_storage;
         if (!headless) {
+            VOXEL_PROFILE_ZONE("user interface");
             ui.emplace(window->native_handle(), renderer->interop());
             ui_renderer.emplace(renderer->interop());
             ui_canvas.emplace(ui_font, *ui_renderer);
@@ -268,11 +362,15 @@ int run(App& app, const RunOptions& options) {
         if (ui_canvas.has_value()) {
             ui_system.set_canvas(&*ui_canvas);
         }
-        AssetLibrary assets{options.project_root.empty()
-                                ? std::filesystem::current_path()
-                                : options.project_root};
+        AssetLibrary assets = [&options] {
+            VOXEL_PROFILE_ZONE("asset library");
+            return AssetLibrary{options.project_root.empty()
+                                    ? std::filesystem::current_path()
+                                    : options.project_root};
+        }();
         const bool audible = app.plays_audio();
         if (!headless && audible) {
+            VOXEL_PROFILE_ZONE("audio device");
             AudioWorldConfig audio_config;
             audio_config.backend = AudioBackendKind::Device;
             scene.configure_audio(audio_config);
@@ -288,12 +386,24 @@ int run(App& app, const RunOptions& options) {
         runtime.set_animating(app.plays_animation());
         const AppContext context{scene, runtime, assets, ui_system};
         if (!options.startup_scene.empty()) {
-            runtime.load(load_scene(assets.root() / options.startup_scene));
+            VOXEL_PROFILE_ZONE("startup scene");
+            SceneAsset startup = [&assets, &options] {
+                VOXEL_PROFILE_ZONE("read scene");
+                return load_scene(assets.root() / options.startup_scene);
+            }();
+            {
+                VOXEL_PROFILE_ZONE("realize scene");
+                runtime.load(startup);
+            }
             if (!runtime.error().empty()) {
                 throw std::runtime_error{runtime.error()};
             }
         }
-        app.start(context);
+        {
+            VOXEL_PROFILE_ZONE("game start");
+            app.start(context);
+        }
+        profiler.end_frame();
 
         const Clock::time_point start = Clock::now();
         Clock::time_point previous = start;
@@ -302,6 +412,7 @@ int run(App& app, const RunOptions& options) {
         bool suspended = false;
 
         float physics_accumulator = 0.0F;
+        AllocationTotals allocations = allocation_totals();
         MouseMode applied_mouse_mode = MouseMode::Visible;
         bool text_input_enabled = false;
         auto handle_event = [&](const SDL_Event& event) {
@@ -339,7 +450,7 @@ int run(App& app, const RunOptions& options) {
         };
 
         while (running) {
-            profiler.begin_frame(frame_index, options.profile_after);
+            profiler.begin_frame(frame_index, options.profile_warmup);
             InputAccess::begin_frame(input);
             SDL_Event event{};
             if (!headless) {
@@ -519,7 +630,9 @@ int run(App& app, const RunOptions& options) {
                                   static_cast<std::uint32_t>(pixel_height)});
             }();
             const Color background = frame.environment.background;
-            record_frame_counters(scene, frame, counts);
+            counts.ui_draw =
+                ui_canvas.has_value() ? &ui_canvas->data() : nullptr;
+            record_frame_counters(scene, frame, counts, allocations);
 
             FramePasses passes{};
             passes.record_offscreen =

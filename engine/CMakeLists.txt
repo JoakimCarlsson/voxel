@@ -200,7 +200,9 @@ add_library(voxel_engine STATIC
     audio/spatial.cpp
     core/app.cpp
     core/engine.cpp
+    core/allocation_counter.cpp
     core/profile_capture.cpp
+    core/profile_workers.cpp
     core/profiler.cpp
     core/math.cpp
     core/input.cpp
@@ -268,9 +270,15 @@ add_library(voxel_engine STATIC
     voxel/voxel_grid.cpp
 )
 if(WIN32)
-    target_sources(voxel_engine PRIVATE platform/win32/dir_watch_win32.cpp)
+    target_sources(voxel_engine PRIVATE platform/win32/dir_watch_win32.cpp
+        platform/win32/process_memory_win32.cpp)
 else()
     target_sources(voxel_engine PRIVATE platform/null/dir_watch_null.cpp)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(voxel_engine PRIVATE platform/linux/process_memory_linux.cpp)
+elseif(NOT WIN32)
+    target_sources(voxel_engine PRIVATE platform/null/process_memory_null.cpp)
 endif()
 if(VOXEL_ENABLE_AUDIO)
     target_sources(voxel_engine PRIVATE

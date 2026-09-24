@@ -88,6 +88,8 @@ struct ProfilerView {
     double live_time{};
     ZoneLayout cpu_layout;
     ZoneLayout gpu_layout;
+    ZoneLayout worker_layout;
+    ZoneLayout startup_layout;
     bool paused{false};
     std::uint64_t summary_revision{~std::uint64_t{0}};
     double summary_time{};
@@ -180,6 +182,8 @@ void open_capture(ProfileFeed& feed, const std::filesystem::path& directory) {
                 view().selected.reset();
                 view().cpu_layout.clear();
                 view().gpu_layout.clear();
+                view().worker_layout.clear();
+                view().startup_layout.clear();
             }
         });
 }
@@ -238,6 +242,8 @@ void draw_toolbar(EditorContext& context, ProfileFeed& feed,
         state.selected.reset();
         state.cpu_layout.clear();
         state.gpu_layout.clear();
+        state.worker_layout.clear();
+        state.startup_layout.clear();
     }
     ImGui::SameLine();
     ImGui::Checkbox("Profile on Play", &context.settings.profile_game);
@@ -447,6 +453,31 @@ void draw_frame_tab(const ProfileCapture& capture, const ProfileFrame& frame,
     ImGui::SeparatorText("GPU");
     draw_zone_table("gpu zones", capture, state.gpu_layout, frame.gpu,
                     frame.gpu_ms());
+    ImGui::SeparatorText("Other threads");
+    draw_zone_table("worker zones", capture, state.worker_layout, frame.workers,
+                    frame.duration_ms);
+    ImGui::EndChild();
+}
+
+void draw_startup_tab(const ProfileCapture& capture, ProfilerView& state) {
+    if (!capture.startup.has_value()) {
+        secondary_text("This capture has no startup record.");
+        return;
+    }
+    const ProfileFrame& startup = *capture.startup;
+    ImGui::Text("Startup %.1f ms", startup.duration_ms);
+    if (!capture.frames.empty()) {
+        const ProfileFrame& first = capture.frames.front();
+        ImGui::SameLine(0.0F, ImGui::GetFontSize() * 2.0F);
+        ImGui::Text("First frame %.1f ms, GPU %.1f ms", first.duration_ms,
+                    first.gpu_ms());
+    }
+    if (!ImGui::BeginChild("startup zones")) {
+        ImGui::EndChild();
+        return;
+    }
+    draw_zone_table("startup table", capture, state.startup_layout, startup.cpu,
+                    startup.duration_ms);
     ImGui::EndChild();
 }
 
@@ -514,6 +545,18 @@ void draw_timeline_tab(const ProfileCapture& capture,
     ImGui::EndChild();
 }
 
+[[nodiscard]] const char* track_label(ProfileTrack track) {
+    switch (track) {
+    case ProfileTrack::Cpu:
+        return "CPU";
+    case ProfileTrack::Gpu:
+        return "GPU";
+    case ProfileTrack::Worker:
+        break;
+    }
+    return "Other threads";
+}
+
 void draw_summary_tab(ProfilerView& state) {
     state.filter.Draw("Filter", ImGui::GetFontSize() * 16.0F);
     constexpr ImGuiTableFlags flags =
@@ -541,8 +584,7 @@ void draw_summary_tab(ProfilerView& state) {
             track = statistic.track;
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::SeparatorText(statistic.track == ProfileTrack::Cpu ? "CPU"
-                                                                      : "GPU");
+            ImGui::SeparatorText(track_label(statistic.track));
         }
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -667,6 +709,10 @@ void draw_profiler_panel(EditorContext& context) {
     }
     if (ImGui::BeginTabItem("Summary")) {
         draw_summary_tab(state);
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Startup")) {
+        draw_startup_tab(capture, state);
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Counters")) {

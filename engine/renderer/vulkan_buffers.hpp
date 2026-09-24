@@ -20,6 +20,8 @@ struct HostBuffer {
                                             vk::BufferUsageFlagBits usage);
 void write_host_buffer(VmaAllocator_T* allocator, const HostBuffer& buffer,
                        const void* data, VkDeviceSize size);
+void read_host_buffer(VmaAllocator_T* allocator, const HostBuffer& buffer,
+                      void* data, VkDeviceSize size);
 void destroy_host_buffer(VmaAllocator_T* allocator,
                          HostBuffer& buffer) noexcept;
 

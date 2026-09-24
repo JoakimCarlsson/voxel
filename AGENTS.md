@@ -42,8 +42,9 @@ engine/
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                HLSL sources and includes compiled to SPIR-V by dxc
   platform/sdl/           Window creation and native event handling through SDL3
-  platform/win32/         Native directory watching
-  platform/null/          Directory watching where a platform has no backend
+  platform/win32/         Native directory watching and process memory
+  platform/linux/         Process memory
+  platform/null/          Directory watching and process memory where a platform has no backend
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
   ui/                     The game-facing control tree: layout, theme, widgets, input routing

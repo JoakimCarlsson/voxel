@@ -327,7 +327,7 @@ OpResult profile_capture(Context& context, const Invocation& call) {
     config.arguments.push_back(std::to_string(warmup + frames));
     config.arguments.emplace_back("--profile");
     config.arguments.push_back(output.generic_string());
-    config.arguments.emplace_back("--profile-after");
+    config.arguments.emplace_back("--profile-warmup");
     config.arguments.push_back(std::to_string(warmup));
     config.arguments.emplace_back("--width");
     config.arguments.push_back(call.option_or("width", "1280"));

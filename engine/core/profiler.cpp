@@ -3,6 +3,7 @@
 #include "assets/json.hpp"
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <mutex>
 #include <stdexcept>
@@ -27,6 +28,8 @@ struct NameRegistry {
 }
 
 thread_local FrameProfiler* active = nullptr;
+std::atomic<FrameProfiler*> shared{nullptr};
+constexpr std::int32_t worker_zone = -2;
 
 void append_number(std::string& out, double value) {
     append_fixed(out, value, number_precision);
@@ -121,6 +124,12 @@ std::vector<std::string> profile_names_from(std::size_t first) {
             names.names.end()};
 }
 
+std::string profile_name_text(std::uint32_t id) {
+    NameRegistry& names = registry();
+    const std::scoped_lock lock{names.mutex};
+    return id < names.names.size() ? names.names[id] : std::string{};
+}
+
 FrameProfiler* active_profiler() noexcept {
     return active;
 }
@@ -131,10 +140,11 @@ FrameProfiler* recording_profiler() noexcept {
 
 void set_active_profiler(FrameProfiler* profiler) noexcept {
     active = profiler;
+    shared.store(profiler, std::memory_order_release);
 }
 
 FrameProfiler::FrameProfiler(const std::filesystem::path& output)
-    : start_{Clock::now()} {
+    : start_{Clock::now()}, workers_{start_} {
     std::error_code failure;
     if (output.has_parent_path()) {
         std::filesystem::create_directories(output.parent_path(), failure);
@@ -166,8 +176,11 @@ void FrameProfiler::finish() {
         return;
     }
     in_frame_ = false;
+    if (shared.load(std::memory_order_acquire) == this) {
+        shared.store(nullptr, std::memory_order_release);
+    }
     if (awaiting_gpu_.has_value()) {
-        write(*awaiting_gpu_);
+        write(*awaiting_gpu_, "frame");
         awaiting_gpu_.reset();
     }
     std::fclose(file_);
@@ -180,7 +193,17 @@ double FrameProfiler::now_ms() const noexcept {
         .count();
 }
 
-void FrameProfiler::begin_frame(std::uint64_t index) {
+void FrameProfiler::begin_startup() {
+    open_frame(0);
+    startup_ = in_frame_;
+}
+
+void FrameProfiler::begin_frame(std::uint64_t index, bool warmup) {
+    open_frame(index);
+    frame_.warmup = warmup;
+}
+
+void FrameProfiler::open_frame(std::uint64_t index) {
     frame_start_ = Clock::now();
     frame_.index = index;
     frame_.begin_ms =
@@ -190,8 +213,11 @@ void FrameProfiler::begin_frame(std::uint64_t index) {
     frame_.cpu.clear();
     frame_.gpu.clear();
     frame_.counters.clear();
+    frame_.workers.clear();
+    frame_.warmup = false;
     stack_.clear();
     expects_gpu_ = false;
+    startup_ = false;
     in_frame_ = file_ != nullptr;
 }
 
@@ -201,14 +227,20 @@ void FrameProfiler::end_frame() {
     }
     in_frame_ = false;
     frame_.duration_ms = now_ms();
+    frame_.workers = workers_.collect(frame_.begin_ms);
+    if (startup_) {
+        startup_ = false;
+        write(frame_, "startup");
+        return;
+    }
     if (awaiting_gpu_.has_value()) {
-        write(*awaiting_gpu_);
+        write(*awaiting_gpu_, "frame");
         awaiting_gpu_.reset();
     }
     if (expects_gpu_) {
         awaiting_gpu_ = frame_;
     } else {
-        write(frame_);
+        write(frame_, "frame");
     }
 }
 
@@ -254,17 +286,40 @@ void FrameProfiler::counter(std::uint32_t name, double value) {
     }
 }
 
+bool FrameProfiler::begin_worker_zone(std::uint32_t name) noexcept {
+    if (file_ == nullptr) {
+        return false;
+    }
+    try {
+        workers_.begin(name);
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+void FrameProfiler::end_worker_zone() noexcept {
+    workers_.end();
+}
+
+void FrameProfiler::name_worker_thread(std::uint32_t name) {
+    workers_.name_current_thread(name);
+}
+
 void FrameProfiler::expect_gpu() noexcept {
     expects_gpu_ = in_frame_;
 }
 
 void FrameProfiler::submit_gpu(std::uint64_t frame,
-                               std::vector<ProfileZone> zones) {
+                               std::vector<ProfileZone> zones,
+                               std::span<const ProfileCounter> counters) {
     if (!awaiting_gpu_.has_value() || awaiting_gpu_->index != frame) {
         return;
     }
     awaiting_gpu_->gpu = std::move(zones);
-    write(*awaiting_gpu_);
+    awaiting_gpu_->counters.insert(awaiting_gpu_->counters.end(),
+                                   counters.begin(), counters.end());
+    write(*awaiting_gpu_, "frame");
     awaiting_gpu_.reset();
 }
 
@@ -280,14 +335,19 @@ void FrameProfiler::write_new_names() {
     }
 }
 
-void FrameProfiler::write(const ProfileFrame& frame) {
+void FrameProfiler::write(const ProfileFrame& frame, std::string_view kind) {
     if (file_ == nullptr) {
         return;
     }
     line_.clear();
     write_new_names();
-    line_ += "{\"frame\":";
+    line_ += "{\"";
+    line_ += kind;
+    line_ += "\":";
     append_integer(line_, static_cast<std::int64_t>(frame.index));
+    if (frame.warmup) {
+        line_ += ",\"warmup\":true";
+    }
     line_ += ",\"begin\":";
     append_number(line_, frame.begin_ms);
     line_ += ",\"ms\":";
@@ -296,6 +356,8 @@ void FrameProfiler::write(const ProfileFrame& frame) {
     append_zones(line_, frame.cpu);
     line_ += ",\"gpu\":";
     append_zones(line_, frame.gpu);
+    line_ += ",\"workers\":";
+    append_zones(line_, frame.workers);
     line_ += ",\"counters\":";
     append_counters(line_, frame.counters);
     line_ += "}\n";
@@ -309,12 +371,35 @@ ProfileName::ProfileName(std::string_view text)
 ProfileScope::ProfileScope(const ProfileName& name) noexcept {
     if (FrameProfiler* profiler = active; profiler != nullptr) {
         zone_ = profiler->begin_zone(name.id());
+        return;
+    }
+    if (FrameProfiler* profiler = shared.load(std::memory_order_acquire);
+        profiler != nullptr && profiler->begin_worker_zone(name.id())) {
+        zone_ = worker_zone;
     }
 }
 
 ProfileScope::~ProfileScope() {
+    if (zone_ == worker_zone) {
+        if (FrameProfiler* profiler = shared.load(std::memory_order_acquire);
+            profiler != nullptr) {
+            profiler->end_worker_zone();
+        }
+        return;
+    }
     if (zone_ >= 0 && active != nullptr) {
         active->end_zone(zone_);
+    }
+}
+
+void profile_thread_name(std::string_view name) {
+    const std::uint32_t id = intern_profile_name(name);
+    remember_worker_thread_name(id);
+    if (active == nullptr) {
+        if (FrameProfiler* profiler = shared.load(std::memory_order_acquire);
+            profiler != nullptr) {
+            profiler->name_worker_thread(id);
+        }
     }
 }
 

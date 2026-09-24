@@ -19,6 +19,7 @@ constexpr int trace_precision = 3;
 constexpr double microseconds_per_millisecond = 1000.0;
 constexpr int cpu_thread = 1;
 constexpr int gpu_thread = 2;
+constexpr int worker_thread = 3;
 
 [[nodiscard]] std::uint32_t as_index(const json::Value& value) {
     return static_cast<std::uint32_t>(value.as_number());
@@ -59,6 +60,20 @@ read_counters(const json::Value* array) {
             ProfileCounter{as_index(fields[0]), fields[1].as_number()});
     }
     return counters;
+}
+
+[[nodiscard]] ProfileFrame read_frame(const json::Value& value,
+                                      std::uint64_t index) {
+    ProfileFrame entry;
+    entry.index = index;
+    entry.warmup = value.bool_or("warmup", false);
+    entry.begin_ms = value.number_or("begin", 0.0);
+    entry.duration_ms = value.number_or("ms", 0.0);
+    entry.cpu = read_zones(value.find("cpu"));
+    entry.gpu = read_zones(value.find("gpu"));
+    entry.workers = read_zones(value.find("workers"));
+    entry.counters = read_counters(value.find("counters"));
+    return entry;
 }
 
 [[nodiscard]] double nearest_rank(const std::vector<double>& sorted,
@@ -235,8 +250,8 @@ class PathTable final {
 };
 
 [[nodiscard]] std::vector<ProfileCounterStatistic>
-counter_statistics(const ProfileCapture& capture, std::size_t first,
-                   std::size_t last) {
+counter_statistics(const ProfileCapture& capture,
+                   std::span<const std::size_t> selected) {
     struct Accumulator {
         double sum{};
         double min{std::numeric_limits<double>::max()};
@@ -246,7 +261,7 @@ counter_statistics(const ProfileCapture& capture, std::size_t first,
     };
     std::vector<std::uint32_t> order;
     std::unordered_map<std::uint32_t, Accumulator> accumulators;
-    for (std::size_t index = first; index < last; ++index) {
+    for (const std::size_t index : selected) {
         for (const ProfileCounter& counter : capture.frames[index].counters) {
             auto [found, inserted] = accumulators.try_emplace(counter.name);
             if (inserted) {
@@ -369,15 +384,13 @@ void ProfileCaptureReader::read_line(std::string_view line) {
         header_ = true;
         return;
     }
+    if (value.find("startup") != nullptr) {
+        capture_.startup = read_frame(value, 0);
+        return;
+    }
     if (const json::Value* frame = value.find("frame"); frame != nullptr) {
-        ProfileFrame entry;
-        entry.index = static_cast<std::uint64_t>(frame->as_number());
-        entry.begin_ms = value.number_or("begin", 0.0);
-        entry.duration_ms = value.number_or("ms", 0.0);
-        entry.cpu = read_zones(value.find("cpu"));
-        entry.gpu = read_zones(value.find("gpu"));
-        entry.counters = read_counters(value.find("counters"));
-        capture_.frames.push_back(std::move(entry));
+        capture_.frames.push_back(
+            read_frame(value, static_cast<std::uint64_t>(frame->as_number())));
         if (frame_limit_ != 0 && capture_.frames.size() > frame_limit_) {
             capture_.frames.pop_front();
         }
@@ -412,24 +425,31 @@ ProfileSummary summarize_profile(const ProfileCapture& capture,
     const std::size_t end =
         count == 0 ? capture.frames.size()
                    : std::min(capture.frames.size(), begin + count);
-    summary.frames = end - begin;
+    std::vector<std::size_t> selected;
+    for (std::size_t index = begin; index < end; ++index) {
+        if (!capture.frames[index].warmup) {
+            selected.push_back(index);
+        }
+    }
+    summary.frames = selected.size();
     PathTable table{summary.frames};
     std::vector<double> frame_ms;
     std::vector<double> gpu_ms;
     frame_ms.reserve(summary.frames);
-    for (std::size_t index = begin; index < end; ++index) {
-        const ProfileFrame& frame = capture.frames[index];
+    for (std::size_t slot = 0; slot < selected.size(); ++slot) {
+        const ProfileFrame& frame = capture.frames[selected[slot]];
         frame_ms.push_back(frame.duration_ms);
         if (!frame.gpu.empty()) {
             gpu_ms.push_back(frame.gpu_ms());
         }
-        table.accumulate(ProfileTrack::Cpu, frame.cpu, index - begin);
-        table.accumulate(ProfileTrack::Gpu, frame.gpu, index - begin);
+        table.accumulate(ProfileTrack::Cpu, frame.cpu, slot);
+        table.accumulate(ProfileTrack::Gpu, frame.gpu, slot);
+        table.accumulate(ProfileTrack::Worker, frame.workers, slot);
     }
     summary.frame = distribution(std::move(frame_ms));
     summary.gpu = distribution(std::move(gpu_ms));
     summary.zones = table.statistics(capture);
-    summary.counters = counter_statistics(capture, begin, end);
+    summary.counters = counter_statistics(capture, selected);
     return summary;
 }
 
@@ -442,7 +462,8 @@ std::string profile_trace_json(const ProfileCapture& capture) {
     std::string out = "{\"displayTimeUnit\":\"ms\",\"traceEvents\":[";
     bool first = true;
     for (const auto& [thread, label] :
-         {std::pair{cpu_thread, "CPU"}, std::pair{gpu_thread, "GPU"}}) {
+         {std::pair{cpu_thread, "CPU"}, std::pair{gpu_thread, "GPU"},
+          std::pair{worker_thread, "Workers"}}) {
         out += first ? "\n" : ",\n";
         first = false;
         out += "{\"ph\":\"M\",\"pid\":1,\"tid\":";
@@ -451,7 +472,15 @@ std::string profile_trace_json(const ProfileCapture& capture) {
         out += label;
         out += "\"}}";
     }
+    if (capture.startup.has_value()) {
+        append_trace_zones(out, capture.startup->cpu, cpu_thread, quoted,
+                           capture.startup->begin_ms, first);
+        append_trace_zones(out, capture.startup->workers, worker_thread, quoted,
+                           capture.startup->begin_ms, first);
+    }
     for (const ProfileFrame& frame : capture.frames) {
+        append_trace_zones(out, frame.workers, worker_thread, quoted,
+                           frame.begin_ms, first);
         append_trace_zones(out, frame.cpu, cpu_thread, quoted, frame.begin_ms,
                            first);
         append_trace_zones(out, frame.gpu, gpu_thread, quoted, frame.begin_ms,

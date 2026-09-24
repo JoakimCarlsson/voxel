@@ -48,8 +48,8 @@ scene objects past the end of `run`.
 | `std::uint64_t screenshot_frame` | The frame to capture after, which gives the scene time to load and settle. |
 | `bool quit_after_screenshot` | Leaves the frame loop once the file is written, which is what makes the capture usable from a script. |
 | `std::uint64_t max_frames` | Zero runs until the window closes. Otherwise the loop ends after that many frames, whether or not anything was captured. |
-| `std::filesystem::path profile` | Empty records nothing. Otherwise every frame's CPU zones, GPU zones and counters are written there as a `.vprof` capture, flushed a frame at a time. A path that cannot be opened is a startup failure. See [Profiling](../profiling.md). |
-| `std::uint64_t profile_after` | Frames to run before recording starts, which leaves pipeline creation and the first world build out of the capture. |
+| `std::filesystem::path profile` | Empty records nothing. Otherwise the startup record and every frame's CPU, GPU and worker zones and counters are written there as a `.vprof` capture, flushed a frame at a time. A path that cannot be opened is a startup failure. See [Profiling](../profiling.md). |
+| `std::uint64_t profile_warmup` | Frames at the start to mark as warm-up: recorded, but left out of summaries, because they pay for pipeline creation and the first world build. |
 | `bool headless` | Renders with no window, no surface and no user interface. |
 
 The captured frame is the renderer's own output, not a picture of the window,
@@ -79,7 +79,7 @@ A headless run polls no events, so nothing closes it: give it either a
 Fills `RunOptions` from the arguments the editor and [the CLI](../cli.md) pass
 when they launch a game: `--project`, `--scene`, `--screenshot`, `--after`,
 `--frames`, `--headless`, `--width`, `--height`, `--wid`, `--profile` and
-`--profile-after`. Unknown arguments
+`--profile-warmup`. Unknown arguments
 are ignored, so a game is free to read its own alongside these. The project
 template's `main` calls it and then overrides what it cares about, such as the
 window title.

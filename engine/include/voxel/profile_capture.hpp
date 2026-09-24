@@ -4,15 +4,16 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace voxel {
 
-inline constexpr std::uint32_t profile_capture_version = 1;
+inline constexpr std::uint32_t profile_capture_version = 2;
 
-enum class ProfileTrack : std::uint8_t { Cpu, Gpu };
+enum class ProfileTrack : std::uint8_t { Cpu, Gpu, Worker };
 
 struct ProfileZone {
     std::uint32_t name{};
@@ -32,13 +33,16 @@ struct ProfileFrame {
     double duration_ms{};
     std::vector<ProfileZone> cpu;
     std::vector<ProfileZone> gpu;
+    std::vector<ProfileZone> workers;
     std::vector<ProfileCounter> counters;
+    bool warmup{};
 
     [[nodiscard]] double gpu_ms() const noexcept;
 };
 
 struct ProfileCapture {
     std::vector<std::string> names;
+    std::optional<ProfileFrame> startup;
     std::deque<ProfileFrame> frames;
 
     [[nodiscard]] std::string_view name(std::uint32_t id) const noexcept;

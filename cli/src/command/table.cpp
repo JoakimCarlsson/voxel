@@ -672,7 +672,7 @@ namespace {
         .options = {value_option("skip", ArgumentType::Integer,
                                  "Frames to leave out at the start"),
                     choice_option("track", "Which zones to list",
-                                  {"all", "cpu", "gpu"}),
+                                  {"all", "cpu", "gpu", "worker"}),
                     choice_option(
                         "sort", "Tree order, or heaviest first by a figure",
                         {"tree", "mean", "self", "p95", "p99", "max"}),
@@ -680,6 +680,16 @@ namespace {
                                  "List only this many zones")},
         .run = profile_summary,
         .schema = SchemaPolicy::Report});
+
+    table.push_back(
+        CommandSpec{.noun = "profile",
+                    .verb = "startup",
+                    .summary = "What startup, the first frame and warm-up cost",
+                    .needs_project = false,
+                    .arguments = {required("capture", ArgumentType::Path,
+                                           "A .vprof capture")},
+                    .run = profile_startup,
+                    .schema = SchemaPolicy::Report});
 
     table.push_back(CommandSpec{
         .noun = "profile",

@@ -52,6 +52,16 @@ void write_host_buffer(VmaAllocator_T* allocator, const HostBuffer& buffer,
         "Could not upload to a renderer buffer");
 }
 
+void read_host_buffer(VmaAllocator_T* allocator, const HostBuffer& buffer,
+                      void* data, VkDeviceSize size) {
+    if (size == 0) {
+        return;
+    }
+    require_vk(
+        vmaCopyAllocationToMemory(allocator, buffer.allocation, 0, data, size),
+        "Could not read back a renderer buffer");
+}
+
 void destroy_host_buffer(VmaAllocator_T* allocator,
                          HostBuffer& buffer) noexcept {
     if (allocator != nullptr && buffer.buffer != nullptr) {
