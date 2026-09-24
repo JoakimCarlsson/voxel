@@ -187,9 +187,9 @@ where `ambient` is `frame.ambient * occlusion`, `tint` is
 The ambient term is reflected by the specular tint as well as the diffuse
 colour, which is what stops metals from reading as black without an
 environment probe.
-The result is multiplied by exposure and tonemapped with the ACES fit or left
-linear, then written to the sRGB swapchain, which applies the transfer
-function.
+The result is multiplied by exposure and tonemapped with the ACES fit, which
+scales its input by 0.6 as the Narkowicz fit expects, or left linear, then
+written to the sRGB swapchain, which applies the transfer function.
 
 The gradient sky blends horizon to top above the horizon and horizon to ground
 below it, scaled by sky energy, and adds a disc for every directional light

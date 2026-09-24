@@ -5,7 +5,6 @@
 #include "tests/check.hpp"
 
 #include <cmath>
-#include <numbers>
 #include <voxel/scene.hpp>
 
 namespace voxel::test {
@@ -109,9 +108,7 @@ void test_voxel_constants() {
 
     const GpuLight sun = make_gpu_light(frame.lights[0]);
     VOXEL_CHECK(sun.kind == static_cast<std::uint32_t>(LightKind::Directional));
-    VOXEL_CHECK(approx(sun.radiance,
-                       Vec3{2.0F, 1.0F, 0.5F} * std::numbers::pi_v<float>,
-                       1e-3F));
+    VOXEL_CHECK(approx(sun.radiance, Vec3{2.0F, 1.0F, 0.5F}, 1e-3F));
     VOXEL_CHECK(approx(sun.source_radius, std::tan(radians(1.0F) * 0.5F)));
     VOXEL_CHECK((sun.flags & light_flag_shadow) != 0);
     VOXEL_CHECK((sun.flags & light_flag_in_sky) != 0);

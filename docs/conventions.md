@@ -85,8 +85,9 @@ equivalent here.
   `set_direction`, `look_at` and `look_at_from` rebuild the basis and leave the
   origin alone, except `look_at_from` which sets both.
 - Light units are artistic rather than physical. GPU
-  radiance is `color * energy * pi`, so a directional light at energy 1
-  dominates the sky ambient. Expect useful energies below 1 for a bright scene
+  radiance is `color * energy`, so a directional light at energy 1 lights a
+  surface facing it at its full albedo before exposure and tonemapping. Expect
+  useful sun energies around 1 and point light energies in the single digits
   rather than the tens you would use in a physical-units renderer.
 - Point and spot lights use the windowed inverse-square falloff
   `(1 - (d² / r²)²)² / max(d², 1e-4)`.

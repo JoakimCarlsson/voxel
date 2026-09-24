@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <numbers>
 
 namespace voxel {
 
@@ -92,8 +91,7 @@ GpuLight make_gpu_light(const RenderLight& light) noexcept {
     gpu.kind = static_cast<std::uint32_t>(light.kind);
     gpu.direction = light.direction;
     gpu.range = light.range;
-    gpu.radiance =
-        to_vec3(light.color) * (light.energy * std::numbers::pi_v<float>);
+    gpu.radiance = to_vec3(light.color) * light.energy;
     gpu.inv_range_sq =
         light.range > 0.0F ? 1.0F / (light.range * light.range) : 0.0F;
     gpu.spot_scale = 0.0F;

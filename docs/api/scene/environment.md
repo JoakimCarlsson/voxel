@@ -71,7 +71,7 @@ rather than flooding the scene flatly.
 | `Tonemapper` | Effect |
 | --- | --- |
 | `Linear` | No curve. Values above 1 clip. |
-| `Aces` | Narkowicz ACES fit. Default. |
+| `Aces` | Narkowicz ACES fit, with its input scaled by 0.6. Default. |
 
 Because light energy is artistic rather than physical, exposure is the knob to
 reach for when a scene is too bright or too dark overall, and light energy is
