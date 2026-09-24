@@ -200,11 +200,14 @@ add_library(voxel_engine STATIC
     audio/spatial.cpp
     core/app.cpp
     core/engine.cpp
-    core/debug_lines.cpp
-    core/frame_stats.cpp
+    core/allocation_counter.cpp
+    core/profile_capture.cpp
+    core/profile_workers.cpp
+    core/profiler.cpp
     core/math.cpp
     core/input.cpp
     core/projection.cpp
+    drivers/vulkan/gpu_profiler_vulkan.cpp
     drivers/vulkan/renderer_vulkan.cpp
     physics/aabb_tree.cpp
     physics/box_collision.cpp
@@ -215,7 +218,6 @@ add_library(voxel_engine STATIC
     platform/sdl/desktop_sdl.cpp
     platform/sdl/input_sdl.cpp
     physics/mass_properties.cpp
-    physics/physics_debug.cpp
     physics/physics_world.cpp
     physics/ray_cast.cpp
     physics/shape_cast.cpp
@@ -224,7 +226,6 @@ add_library(voxel_engine STATIC
     platform/sdl/process_sdl.cpp
     platform/sdl/ui_events_sdl.cpp
     platform/sdl/window_sdl.cpp
-    renderer/debug_renderer_vulkan.cpp
     renderer/depth_correction.cpp
     renderer/frame_resources_vulkan.cpp
     renderer/grid_table.cpp
@@ -269,9 +270,15 @@ add_library(voxel_engine STATIC
     voxel/voxel_grid.cpp
 )
 if(WIN32)
-    target_sources(voxel_engine PRIVATE platform/win32/dir_watch_win32.cpp)
+    target_sources(voxel_engine PRIVATE platform/win32/dir_watch_win32.cpp
+        platform/win32/process_memory_win32.cpp)
 else()
     target_sources(voxel_engine PRIVATE platform/null/dir_watch_null.cpp)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(voxel_engine PRIVATE platform/linux/process_memory_linux.cpp)
+elseif(NOT WIN32)
+    target_sources(voxel_engine PRIVATE platform/null/process_memory_null.cpp)
 endif()
 if(VOXEL_ENABLE_AUDIO)
     target_sources(voxel_engine PRIVATE
@@ -338,8 +345,6 @@ voxel_add_shader(voxel_engine world_build.comp.hlsl)
 voxel_add_shader(voxel_engine world_downsample.comp.hlsl)
 voxel_add_shader(voxel_engine ui.vert.hlsl)
 voxel_add_shader(voxel_engine ui.frag.hlsl)
-voxel_add_shader(voxel_engine debug.vert.hlsl)
-voxel_add_shader(voxel_engine debug.frag.hlsl)
 
 target_include_directories(voxel_engine
     PUBLIC
@@ -445,7 +450,6 @@ if(VOXEL_BUILD_TESTS)
     add_executable(voxel_engine_tests
         tests/test_main.cpp
         tests/test_camera.cpp
-        tests/test_frame_stats.cpp
         tests/test_grid_table.cpp
         tests/test_image.cpp
         tests/test_input.cpp
@@ -486,8 +490,6 @@ if(VOXEL_BUILD_TESTS)
         tests/test_physics_math.cpp
         tests/test_mass_properties.cpp
         tests/test_broad_phase.cpp
-        tests/test_debug_lines.cpp
-        tests/test_physics_debug.cpp
         tests/test_scene_debug.cpp
         tests/test_box_collision.cpp
         tests/test_physics_world.cpp

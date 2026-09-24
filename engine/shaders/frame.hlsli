@@ -36,7 +36,7 @@ struct FrameUniforms {
     uint3 world_dims;
     uint light_words;
     uint tile_count_x;
-    uint pad0;
+    uint profile_rays;
     uint pad1;
     uint pad2;
 };

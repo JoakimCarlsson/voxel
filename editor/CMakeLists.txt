@@ -35,11 +35,13 @@ add_library(voxel_editor_lib STATIC
     src/app/theme.cpp
     src/panels/project_panel.cpp
     src/panels/console_panel.cpp
+    src/panels/profiler_panel.cpp
     src/panels/hierarchy_panel.cpp
     src/panels/inspector_panel.cpp
     src/panels/property_table.cpp
     src/panels/search.cpp
     src/run/game_launcher.cpp
+    src/run/profile_feed.cpp
     src/run/project_builder.cpp
     src/subsystems/animation/animation_inspector.cpp
     src/subsystems/animation/animation_timeline.cpp

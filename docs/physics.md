@@ -37,8 +37,7 @@ builds the render frame, so the renderer draws a smooth path between stepped
 poses rather than the last stepped transform. The blend is a render pose only:
 it never reaches a body, a collider, an entity transform or a ray cast, so
 nothing in this page's description of a step depends on it. It is on by default,
-`Scene::set_transform_interpolation` turns it off, and the debug panel's
-Physics tab has a checkbox for it. [Entity](api/scene/entity.md) has the contract.
+`Scene::set_transform_interpolation` turns it off. [Entity](api/scene/entity.md) has the contract.
 
 That blend covers rigid bodies and nothing else. A character controller or any
 other state a game advances itself in `App::fixed_update` changes only at the
@@ -207,23 +206,9 @@ The public result keeps rigid and static handles distinct. This lets a game
 apply an impulse only to a rigid result while using either kind for selection,
 surface placement or effects. See [Ray cast](api/physics/ray-cast.md).
 
-## Debug views
+## Debug crates
 
-`PhysicsDebug` on the world holds a flag per view;
-`build_physics_debug_lines` walks the world into
-a `DebugLines` buffer of coloured line vertices; `build_render_frame` copies
-that into `RenderFrame::debug_vertices`; and `DebugPassVulkan` draws it as a
-line list after the composite, inside the swapchain pass. The lines depth-test
-against the voxel depth written by the primary pass, so a wireframe behind a
-wall is hidden by it, and they do not write depth.
-
-The walk draws colliders, broadphase bounds, island bounds, contact points and
-normals, centres of mass, and a four-bucket sleep heat readout. State colours
-use this priority: static first, then sleeping, then awake, with island hues
-replacing the awake colour in `Island` mode. Nothing is culled and sleeping
-bodies are drawn like any other, because the point is to see what is asleep.
-
-Crates spawned from the panel are ordinary voxel bodies, so they are part of
+Crates spawned with `spawn_debug_crates` are ordinary voxel bodies, so they are part of
 the scene rather than debug ghosts. The renderer's 64-grid limit bounds how
 many can be drawn, not how many can be simulated: past the limit a crate keeps
 colliding and sleeping but is no longer rendered. Lifting that limit is the
@@ -250,13 +235,6 @@ a floor and check it rests within the linear slop, hold a five-cube stack for
 five seconds, bounce a cube with restitution 1 back above 90 % of its drop
 height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and
 check that islands sleep together and wake when something lands on them.
-`make run` shows a 12.8 m demo floor with one static block per material band.
-F3 opens the debug panel. The demo's Game tab has spawn buttons that drop
-voxel crates of the material chosen in its picker; with the Physics tab's
-collider wireframes on they should tumble, settle without jitter, turn from
-green to grey as they sleep, and the awake count should fall to zero. Crates
-of a weak band break on impacts that leave a hard-metal crate intact, which
-the destruction counters on the Physics tab report.
 
 See also: [Architecture](architecture.md), [Conventions](conventions.md),
 [Rendering](rendering.md).

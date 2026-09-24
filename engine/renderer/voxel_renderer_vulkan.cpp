@@ -28,6 +28,22 @@ void set_viewport(vk::CommandBuffer command_buffer, vk::Extent2D extent) {
     command_buffer.setScissor(0, vk::Rect2D{{0, 0}, extent});
 }
 
+void record_ray_counters(const RayStats& stats,
+                         std::vector<ProfileCounter>& counters) {
+    static const ProfileName shadow_rays{"gpu/shadow rays"};
+    static const ProfileName shadow_steps{"gpu/shadow steps"};
+    static const ProfileName ao_rays{"gpu/ao rays"};
+    static const ProfileName ao_steps{"gpu/ao steps"};
+    counters.push_back(ProfileCounter{shadow_rays.id(),
+                                      static_cast<double>(stats.shadow_rays)});
+    counters.push_back(ProfileCounter{shadow_steps.id(),
+                                      static_cast<double>(stats.shadow_steps)});
+    counters.push_back(
+        ProfileCounter{ao_rays.id(), static_cast<double>(stats.ao_rays)});
+    counters.push_back(
+        ProfileCounter{ao_steps.id(), static_cast<double>(stats.ao_steps)});
+}
+
 } // namespace
 
 PrimaryPassVulkan::PrimaryPassVulkan(vk::Device device,
@@ -332,8 +348,7 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       atrous_{renderer.device,      frame_resources_.layout(),
               atrous_images,        atrous_set_count,
               shaders::atrous_comp, sizeof(std::int32_t)},
-      composite_{renderer.device, frame_resources_.layout()},
-      debug_{renderer, frame_resources_.layout()} {}
+      composite_{renderer.device, frame_resources_.layout()} {}
 
 void VoxelRendererVulkan::bind_targets() {
     const vk::ImageView position = targets_.position().view;
@@ -404,23 +419,39 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     const vk::CommandBuffer command_buffer = context.command_buffer;
     [[maybe_unused]] const auto raw_command_buffer =
         static_cast<VkCommandBuffer>(command_buffer);
+    const bool profile_rays =
+        context.gpu_profiler != nullptr && context.gpu_profiler->recording();
+    frame_resources_.set_profile_rays(profile_rays);
+    if (profile_rays) {
+        context.gpu_profiler->read_after_frame(
+            [this](std::vector<ProfileCounter>& counters) {
+                record_ray_counters(frame_resources_.take_ray_stats(),
+                                    counters);
+            });
+    }
     {
         VOXEL_PROFILE_ZONE("upload");
         const FrameUploadResult upload =
             frame_resources_.upload(frame, history_);
         grid_count_ = upload.grid_count;
-        debug_.upload(frame.debug_vertices);
     }
     {
         VOXEL_PROFILE_ZONE("world volume");
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "world volume");
         frame_resources_.upload_world(command_buffer, frame);
     }
 
     targets_.ensure(context.extent);
     if (bound_generation_ != targets_.generation()) {
+        VOXEL_PROFILE_ZONE("bind targets");
         bind_targets();
     }
-    targets_.prepare_frame(command_buffer);
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "prepare targets");
+        targets_.prepare_frame(command_buffer);
+    }
     parity_ = history_.frame_index & 1U;
     const vk::DescriptorSet frame_set = frame_resources_.set();
 
@@ -505,7 +536,6 @@ void VoxelRendererVulkan::record_composite(const RecordContext& context) {
                            static_cast<VkCommandBuffer>(context.command_buffer),
                            "composite");
     composite_.record(context, frame_resources_.set());
-    debug_.record(context, frame_resources_.set());
 }
 
 } // namespace voxel

@@ -14,6 +14,13 @@ struct VmaAllocator_T;
 
 namespace voxel {
 
+struct RayStats {
+    std::uint64_t shadow_rays{};
+    std::uint64_t shadow_steps{};
+    std::uint64_t ao_rays{};
+    std::uint64_t ao_steps{};
+};
+
 struct FrameUploadResult {
     std::uint32_t grid_count{};
     bool lighting_changed{};
@@ -39,6 +46,11 @@ class FrameResourcesVulkan final {
 
     void upload_world(vk::CommandBuffer command_buffer,
                       const RenderFrame& frame);
+
+    void set_profile_rays(bool enabled) noexcept {
+        profile_rays_ = enabled;
+    }
+    [[nodiscard]] RayStats take_ray_stats();
 
   private:
     struct GridSignature {
@@ -69,11 +81,13 @@ class FrameResourcesVulkan final {
     HostBuffer voxels_buffer_{};
     HostBuffer palettes_buffer_{};
     HostBuffer clusters_buffer_{};
+    HostBuffer ray_stats_buffer_{};
     WorldVolumeVulkan world_volume_;
     std::vector<GridSignature> signature_;
     std::vector<GpuLight> previous_lights_;
     FrameUniforms previous_uniforms_{};
     bool has_previous_{};
+    bool profile_rays_{};
 };
 
 } // namespace voxel

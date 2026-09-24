@@ -73,8 +73,7 @@ calls into one vertex and index buffer plus a list of draw commands, each with
 a clip rectangle and a texture, and `UiRendererVulkan` replays it through
 `ui.vert.hlsl` and `ui.frag.hlsl` in the overlay pass: one pipeline, alpha
 blended, scissor per command. No Dear ImGui is involved — that stays the
-editor's and the debug panel's surface, drawn after the interface so its panels
-sit on top.
+editor's surface, drawn after the interface so its panels sit on top.
 
 Rounded rectangles and their borders are not tessellated. The vertex carries
 the rectangle's centre, half extents, corner radius and stroke width, and the

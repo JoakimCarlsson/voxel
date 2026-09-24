@@ -498,15 +498,8 @@ void test_compound_body_does_not_collide_with_itself() {
 
 void test_debug_settings() {
     PhysicsWorld world;
-    VOXEL_CHECK(!world.debug().draw_colliders);
     VOXEL_CHECK(!world.debug().paused);
     VOXEL_CHECK(world.debug().single_steps == 0);
-    VOXEL_CHECK(world.debug().color_mode == DebugColorMode::State);
-    world.debug().draw_colliders = true;
-    world.debug().color_mode = DebugColorMode::Island;
-    const PhysicsWorld& readable = world;
-    VOXEL_CHECK(readable.debug().draw_colliders);
-    VOXEL_CHECK(readable.debug().color_mode == DebugColorMode::Island);
 
     world.debug().paused = true;
     world.rigid_body(make_cube(world, Vec3{0.0F, 5.0F, 0.0F}));

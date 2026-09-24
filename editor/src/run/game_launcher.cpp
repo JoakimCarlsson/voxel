@@ -78,6 +78,11 @@ bool GameLauncher::launch(const LaunchRequest& request, ConsoleLog& console) {
         config.arguments.push_back(std::to_string(request.embed_handle));
         embedded_ = true;
     }
+    if (!request.profile.empty()) {
+        config.arguments.emplace_back("--profile");
+        config.arguments.push_back(request.profile.string());
+        profile_.follow(request.profile);
+    }
     config.working_directory = request.working_directory;
     process_ = std::make_unique<Process>(config);
     if (!process_->started()) {
@@ -105,6 +110,7 @@ void GameLauncher::poll(ConsoleLog& console) {
         return;
     }
     console.append_stream(LogLevel::Game, process_->take_output());
+    profile_.poll();
     if (!running_) {
         return;
     }
@@ -115,6 +121,8 @@ void GameLauncher::poll(ConsoleLog& console) {
     running_ = false;
     release();
     console.append_stream(LogLevel::Game, process_->take_output());
+    profile_.poll();
+    profile_.stop_following();
     if (*code == 0) {
         console.success("The game exited cleanly");
     } else {

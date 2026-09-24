@@ -24,7 +24,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -312,6 +311,10 @@ void RendererVulkan::initialize(SDL_Window* window) {
     features13.synchronization2 = vk::True;
     features13.shaderDemoteToHelperInvocation =
         supported_features13(physical_device_).shaderDemoteToHelperInvocation;
+    vk::PhysicalDeviceFeatures features{};
+    features.pipelineStatisticsQuery =
+        physical_device_.getFeatures().pipelineStatisticsQuery;
+    pipeline_statistics_ = features.pipelineStatisticsQuery == vk::True;
     const vk::DeviceCreateInfo device_info{
         {},
         1,
@@ -320,7 +323,7 @@ void RendererVulkan::initialize(SDL_Window* window) {
         nullptr,
         static_cast<std::uint32_t>(device_extensions.size()),
         device_extensions.data(),
-        nullptr,
+        &features,
         &features13};
     device_ = physical_device_.createDevice(device_info);
     graphics_queue_ = device_.getQueue(graphics_queue_family_, 0);
@@ -360,11 +363,9 @@ void RendererVulkan::initialize(SDL_Window* window) {
         create_swapchain(pixel_width, pixel_height);
     }
 
-    gpu_profiler_ = VOXEL_PROFILE_GPU_CONTEXT(
-        static_cast<VkPhysicalDevice>(physical_device_),
-        static_cast<VkDevice>(device_), static_cast<VkQueue>(graphics_queue_),
-        static_cast<VkCommandBuffer>(command_buffer_));
-    VOXEL_PROFILE_GPU_CONTEXT_NAME(gpu_profiler_, "graphics", 8);
+    gpu_profiler_ = std::make_unique<GpuProfilerVulkan>(GpuProfilerDevice{
+        physical_device_, device_, graphics_queue_, graphics_queue_family_,
+        command_buffer_, pipeline_statistics_});
 }
 
 RendererVulkanInterop RendererVulkan::interop() const noexcept {
@@ -582,23 +583,56 @@ void RendererVulkan::recreate_swapchain(int pixel_width, int pixel_height) {
     create_swapchain(pixel_width, pixel_height);
 }
 
-DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
-                                 std::array<float, 4> clear_color,
-                                 const FramePasses& passes) {
-    VOXEL_PROFILE_FUNCTION;
-    using Clock = std::chrono::steady_clock;
-    const auto elapsed_ms = [](Clock::time_point from,
-                               Clock::time_point to) noexcept {
-        return std::chrono::duration<float, std::milli>(to - from).count();
-    };
+void RendererVulkan::finish_profile() {
+    if (!device_ || !frame_fence_ || gpu_profiler_ == nullptr) {
+        return;
+    }
+    const VkFence raw_fence = static_cast<VkFence>(frame_fence_);
+    require(vkWaitForFences(static_cast<VkDevice>(device_), 1, &raw_fence,
+                            VK_TRUE, UINT64_MAX),
+            "Could not wait for the Vulkan frame fence");
+    gpu_profiler_->collect();
+}
 
-    DrawTimings timings{};
-    const Clock::time_point draw_begin = Clock::now();
+void RendererVulkan::record_memory_counters() const {
+    if (allocator_ == nullptr || !profiling()) {
+        return;
+    }
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(allocator_, &properties);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+    vmaGetHeapBudgets(allocator_, budgets.data());
+    double device_usage = 0.0;
+    double device_budget = 0.0;
+    double allocated = 0.0;
+    for (std::uint32_t heap = 0; heap < properties->memoryHeapCount; ++heap) {
+        allocated +=
+            static_cast<double>(budgets[heap].statistics.allocationBytes);
+        if ((properties->memoryHeaps[heap].flags &
+             VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+            device_usage += static_cast<double>(budgets[heap].usage);
+            device_budget += static_cast<double>(budgets[heap].budget);
+        }
+    }
+    constexpr double bytes_per_megabyte = 1024.0 * 1024.0;
+    static const ProfileName usage_name{"gpu/device memory used MB"};
+    static const ProfileName budget_name{"gpu/device memory budget MB"};
+    static const ProfileName allocated_name{"gpu/allocated MB"};
+    profile_counter(usage_name, device_usage / bytes_per_megabyte);
+    profile_counter(budget_name, device_budget / bytes_per_megabyte);
+    profile_counter(allocated_name, allocated / bytes_per_megabyte);
+}
+
+void RendererVulkan::draw(int pixel_width, int pixel_height,
+                          std::array<float, 4> clear_color,
+                          const FramePasses& passes) {
+    VOXEL_PROFILE_FUNCTION;
     if (!headless_ && (!swapchain_ || resize_requested_)) {
+        VOXEL_PROFILE_ZONE("recreate swapchain");
         recreate_swapchain(pixel_width, pixel_height);
     }
     if (!headless_ && !swapchain_) {
-        return timings;
+        return;
     }
 
     const VkFence raw_fence = static_cast<VkFence>(frame_fence_);
@@ -608,6 +642,8 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
                                 VK_TRUE, UINT64_MAX),
                 "Could not wait for the Vulkan frame fence");
     }
+    gpu_profiler_->collect();
+    record_memory_counters();
 
     std::uint32_t image_index{};
     if (!headless_) {
@@ -622,8 +658,7 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
         }
         if (acquire == VK_ERROR_OUT_OF_DATE_KHR) {
             resize_requested_ = true;
-            timings.wait_ms = elapsed_ms(draw_begin, Clock::now());
-            return timings;
+            return;
         }
         if (acquire != VK_SUCCESS && acquire != VK_SUBOPTIMAL_KHR) {
             require(acquire, "Could not acquire a Vulkan swapchain image");
@@ -632,9 +667,6 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
             resize_requested_ = true;
         }
     }
-    const Clock::time_point wait_end = Clock::now();
-    timings.wait_ms = elapsed_ms(draw_begin, wait_end);
-
     require(vkResetFences(static_cast<VkDevice>(device_), 1, &raw_fence),
             "Could not reset the Vulkan frame fence");
     require(
@@ -644,10 +676,11 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
     const vk::CommandBufferBeginInfo begin_info{
         vk::CommandBufferUsageFlagBits::eOneTimeSubmit};
     command_buffer_.begin(begin_info);
+    gpu_profiler_->begin_frame(command_buffer_);
 
     {
         VOXEL_PROFILE_ZONE("record");
-        VOXEL_PROFILE_GPU_ZONE(gpu_profiler_,
+        VOXEL_PROFILE_GPU_ZONE(gpu_profiler_.get(),
                                static_cast<VkCommandBuffer>(command_buffer_),
                                "frame");
 
@@ -689,9 +722,9 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
 
         const bool has_offscreen = static_cast<bool>(passes.record_offscreen);
         if (has_offscreen) {
-            passes.record_offscreen(
-                OffscreenContext{command_buffer_, swapchain_extent_,
-                                 depth_view_, depth_format, gpu_profiler_});
+            passes.record_offscreen(OffscreenContext{
+                command_buffer_, swapchain_extent_, depth_view_, depth_format,
+                gpu_profiler_.get()});
             const vk::ImageMemoryBarrier depth_reuse{
                 vk::AccessFlagBits::eDepthStencilAttachmentWrite,
                 vk::AccessFlagBits::eDepthStencilAttachmentRead |
@@ -742,11 +775,14 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
 
         command_buffer_.beginRendering(rendering_info);
         if (passes.record_scene) {
-            passes.record_scene(
-                RecordContext{command_buffer_, swapchain_extent_,
-                              swapchain_format_, depth_format, gpu_profiler_});
+            passes.record_scene(RecordContext{
+                command_buffer_, swapchain_extent_, swapchain_format_,
+                depth_format, gpu_profiler_.get()});
         }
         if (passes.record_overlay) {
+            VOXEL_PROFILE_GPU_ZONE(
+                gpu_profiler_.get(),
+                static_cast<VkCommandBuffer>(command_buffer_), "overlay");
             passes.record_overlay(command_buffer_);
         }
         command_buffer_.endRendering();
@@ -772,12 +808,9 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
         }
     }
 
-    VOXEL_PROFILE_GPU_COLLECT(gpu_profiler_,
-                              static_cast<VkCommandBuffer>(command_buffer_));
+    gpu_profiler_->end_frame(command_buffer_);
     command_buffer_.end();
     image_initialized_[image_index] = true;
-    const Clock::time_point record_end = Clock::now();
-    timings.record_ms = elapsed_ms(wait_end, record_end);
 
     {
         VOXEL_PROFILE_ZONE("submit");
@@ -841,11 +874,9 @@ DrawTimings RendererVulkan::draw(int pixel_width, int pixel_height,
     }
 
     if (capture_requested_) {
+        VOXEL_PROFILE_ZONE("read capture");
         read_capture(swapchain_extent_);
     }
-
-    timings.submit_ms = elapsed_ms(record_end, Clock::now());
-    return timings;
 }
 
 void RendererVulkan::request_capture() noexcept {
@@ -982,10 +1013,7 @@ void RendererVulkan::cleanup() noexcept {
     capture_allocation_ = nullptr;
     capture_bytes_ = 0;
     destroy_swapchain();
-    if (gpu_profiler_ != nullptr) {
-        VOXEL_PROFILE_GPU_DESTROY(gpu_profiler_);
-    }
-    gpu_profiler_ = nullptr;
+    gpu_profiler_.reset();
     if (device_ && frame_fence_)
         device_.destroyFence(frame_fence_);
     if (device_ && image_available_)

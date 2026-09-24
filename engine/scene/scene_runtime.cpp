@@ -1,3 +1,6 @@
+#include "core/profiler.hpp"
+#include "core/profiling.hpp"
+
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
@@ -17,7 +20,45 @@ struct BehaviorSlot {
     EntityHandle entity{};
     std::string type;
     bool initialized{false};
+    std::uint32_t profile_name{};
 };
+
+using BehaviorZone = std::pair<std::uint32_t, std::int32_t>;
+
+template <typename Active, typename Call>
+void run_behaviors(std::vector<BehaviorSlot>& slots,
+                   std::vector<BehaviorZone>& zones, Active&& active,
+                   Call&& call) {
+    FrameProfiler* profiler = recording_profiler();
+    if (profiler == nullptr) {
+        for (BehaviorSlot& slot : slots) {
+            if (slot.initialized && active(*slot.behavior)) {
+                call(*slot.behavior);
+            }
+        }
+        return;
+    }
+    zones.clear();
+    for (BehaviorSlot& slot : slots) {
+        if (!slot.initialized || !active(*slot.behavior)) {
+            continue;
+        }
+        const auto found =
+            std::ranges::find(zones, slot.profile_name, &BehaviorZone::first);
+        std::int32_t zone = -1;
+        if (found == zones.end()) {
+            zone = profiler->begin_zone(slot.profile_name);
+            profiler->end_zone(zone);
+            zones.emplace_back(slot.profile_name, zone);
+        } else {
+            zone = found->second;
+        }
+        profiler->resume_zone(zone);
+        const double begin = profiler->now_ms();
+        call(*slot.behavior);
+        profiler->suspend_zone(zone, profiler->now_ms() - begin);
+    }
+}
 
 [[nodiscard]] bool before(const BehaviorSlot& a, const BehaviorSlot& b) {
     if (a.entity.index != b.entity.index) {
@@ -54,6 +95,7 @@ struct SceneRuntime::Impl {
     std::vector<Realization> spawned;
     std::optional<SceneAsset> pending_scene;
     std::uint64_t next_token{1};
+    std::vector<BehaviorZone> behavior_zones;
 
     Impl(Scene& scene_in, AssetLibrary& assets_in,
          const ComponentRegistry& registry_in)
@@ -118,9 +160,10 @@ struct SceneRuntime::Impl {
             behavior->entity_ = created.handle;
             behavior->component_ = created.record.id;
             behavior->enabled_ = created.record.enabled;
-            behaviors.push_back(BehaviorSlot{std::move(behavior),
-                                             created.record.id, created.handle,
-                                             created.record.type, false});
+            behaviors.push_back(
+                BehaviorSlot{std::move(behavior), created.record.id,
+                             created.handle, created.record.type, false,
+                             intern_profile_name(created.record.type)});
         }
         std::sort(behaviors.begin() + static_cast<std::ptrdiff_t>(first),
                   behaviors.end(), before);
@@ -431,11 +474,11 @@ void SceneRuntime::queue_destroy(EntityHandle entity) {
 }
 
 void SceneRuntime::fixed_update(const FixedFrameInfo& frame) {
-    for (BehaviorSlot& slot : impl_->behaviors) {
-        if (slot.initialized && slot.behavior->active_) {
-            slot.behavior->fixed_update(frame);
-        }
-    }
+    VOXEL_PROFILE_ZONE("behaviour fixed update");
+    run_behaviors(
+        impl_->behaviors, impl_->behavior_zones,
+        [](const Behavior& behavior) { return behavior.active_; },
+        [&frame](Behavior& behavior) { behavior.fixed_update(frame); });
 }
 
 void SceneRuntime::after_physics_step() {
@@ -457,11 +500,15 @@ void SceneRuntime::update(const FrameInfo& frame) {
         impl_->animation_status_events.assign(changes.begin(), changes.end());
         impl_->dispatch_animation_events();
     }
-    for (BehaviorSlot& slot : impl_->behaviors) {
-        if (slot.initialized && slot.behavior->active_) {
-            slot.behavior->update(frame);
-        }
+    VOXEL_PROFILE_ZONE("behaviour update");
+    if (profiling()) {
+        profile_counter("scene/behaviours",
+                        static_cast<double>(impl_->behaviors.size()));
     }
+    run_behaviors(
+        impl_->behaviors, impl_->behavior_zones,
+        [](const Behavior& behavior) { return behavior.active_; },
+        [&frame](Behavior& behavior) { behavior.update(frame); });
 }
 
 void SceneRuntime::structural_boundary() {
@@ -469,6 +516,9 @@ void SceneRuntime::structural_boundary() {
     requests.swap(impl_->pending_spawns);
     std::optional<SceneAsset> replacement;
     replacement.swap(impl_->pending_scene);
+    if (profiling()) {
+        profile_counter("scene/spawns", static_cast<double>(requests.size()));
+    }
 
     impl_->drop_destroyed();
     impl_->scene.flush_destroy_queue();

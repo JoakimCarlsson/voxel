@@ -179,6 +179,8 @@ void UserSettings::read(const KeyValueFile& file) {
     show_inspector = file.get_bool("show_inspector", show_inspector);
     show_assets = file.get_bool("show_assets", show_assets);
     show_console = file.get_bool("show_console", show_console);
+    show_profiler = file.get_bool("show_profiler", show_profiler);
+    profile_game = file.get_bool("profile_game", profile_game);
     show_grid = file.get_bool("show_grid", show_grid);
     show_gizmos = file.get_bool("show_gizmos", show_gizmos);
     scene_lighting = file.get_bool("scene_lighting", scene_lighting);
@@ -201,6 +203,8 @@ void UserSettings::write(KeyValueFile& file) const {
     file.set_bool("show_inspector", show_inspector);
     file.set_bool("show_assets", show_assets);
     file.set_bool("show_console", show_console);
+    file.set_bool("show_profiler", show_profiler);
+    file.set_bool("profile_game", profile_game);
     file.set_bool("show_grid", show_grid);
     file.set_bool("show_gizmos", show_gizmos);
     file.set_bool("allow_attach", allow_attach);

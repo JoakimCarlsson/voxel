@@ -45,6 +45,8 @@ struct UserSettings {
     bool show_inspector{true};
     bool show_assets{true};
     bool show_console{true};
+    bool show_profiler{true};
+    bool profile_game{true};
     bool show_grid{true};
     bool show_gizmos{true};
     bool scene_lighting{true};

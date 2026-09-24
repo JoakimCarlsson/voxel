@@ -54,10 +54,8 @@ make lint   # Check formatting and run clang-tidy
 
 `make build` accepts `TARGET=editor` (the default) and `TARGET=engine`.
 
-The window hosts a Dear ImGui context that draws one debug panel, toggled with
-F3, holding the frame statistics, the physics controls, and whatever tab the
-game adds through `App::debug_ui`. The engine is also instrumented for the
-Tracy profiler, but that instrumentation is compiled out unless configured on,
+The window hosts a Dear ImGui context for the editor; a game draws no Dear
+ImGui of its own. The engine is instrumented for the Tracy profiler, but that instrumentation is compiled out unless configured on,
 which `make profile` does. See
 [docs/getting-started.md](docs/getting-started.md).
 
@@ -109,6 +107,7 @@ Guides:
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
 | [User interface](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
 | [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
+| [Profiling](docs/profiling.md) | CPU and GPU zones, counters, captures, the Profiler panel and `voxel profile` |
 
 API reference:
 
@@ -118,6 +117,8 @@ API reference:
 | [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit`, `raise_window`, `open_path`, `reveal_path` |
 | [Process](docs/api/process.md) | `Process`, `ProcessConfig` |
 | [Image](docs/api/image.md) | `Image`, `write_png`, `save_png` |
+| [Profiler](docs/api/core/profiler.md) | `ProfileName`, `ProfileScope`, `profiling`, `profile_counter`, `profile_thread_name` |
+| [Profile capture](docs/api/core/profile-capture.md) | `ProfileCapture`, `ProfileFrame`, `ProfileZone`, `ProfileCounter`, `ProfileTrack`, `ProfileCaptureReader`, `load_profile_capture`, `ProfileSummary`, `ProfileStatistic`, `ProfileCounterStatistic`, `ProfileDistribution`, `summarize_profile`, `profile_trace_json` |
 | [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
 | [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
 | [Asset library](docs/api/asset-library.md) | `AssetLibrary` |

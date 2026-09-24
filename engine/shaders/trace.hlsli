@@ -3,6 +3,8 @@
 
 #include "frame.hlsli"
 
+static uint trace_steps = 0u;
+
 struct Hit {
     float t;
     uint grid;
@@ -61,6 +63,7 @@ bool trace_grid(uint g, float3 origin, float3 direction, float t_max,
     float t = t_entry;
     const uint max_steps = rec.dims.x + rec.dims.y + rec.dims.z;
     for (uint i = 0u; i <= max_steps; ++i) {
+        ++trace_steps;
         if (t >= t_limit) {
             return false;
         }

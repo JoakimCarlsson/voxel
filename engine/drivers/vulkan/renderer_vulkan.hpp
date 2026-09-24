@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 #include <voxel/image.hpp>
 #include <vulkan/vulkan.hpp>
@@ -11,11 +12,9 @@ struct SDL_Window;
 struct VmaAllocator_T;
 struct VmaAllocation_T;
 
-namespace tracy {
-class VkCtx;
-} // namespace tracy
-
 namespace voxel {
+
+class GpuProfilerVulkan;
 
 struct RendererVulkanInterop {
     vk::Instance instance;
@@ -35,7 +34,7 @@ struct RecordContext {
     vk::Extent2D extent;
     vk::Format color_format;
     vk::Format depth_format;
-    tracy::VkCtx* gpu_profiler;
+    GpuProfilerVulkan* gpu_profiler;
 };
 
 struct OffscreenContext {
@@ -43,13 +42,7 @@ struct OffscreenContext {
     vk::Extent2D extent;
     vk::ImageView depth_view;
     vk::Format depth_format;
-    tracy::VkCtx* gpu_profiler;
-};
-
-struct DrawTimings {
-    float wait_ms{};
-    float record_ms{};
-    float submit_ms{};
+    GpuProfilerVulkan* gpu_profiler;
 };
 
 using OffscreenRecorder = std::function<void(const OffscreenContext&)>;
@@ -78,9 +71,9 @@ class RendererVulkan final {
     [[nodiscard]] bool capture_pending() const noexcept;
     [[nodiscard]] bool take_capture(Image& out);
     [[nodiscard]] RendererVulkanInterop interop() const noexcept;
-    DrawTimings draw(int pixel_width, int pixel_height,
-                     std::array<float, 4> clear_color,
-                     const FramePasses& passes);
+    void draw(int pixel_width, int pixel_height,
+              std::array<float, 4> clear_color, const FramePasses& passes);
+    void finish_profile();
 
   private:
     void initialize(SDL_Window* window);
@@ -92,6 +85,7 @@ class RendererVulkan final {
     void read_capture(vk::Extent2D extent);
     void destroy_swapchain() noexcept;
     void recreate_swapchain(int pixel_width, int pixel_height);
+    void record_memory_counters() const;
 
     SDL_Window* window_{};
     bool headless_{};
@@ -121,7 +115,7 @@ class RendererVulkan final {
     vk::Semaphore image_available_{};
     std::vector<vk::Semaphore> render_finished_;
     vk::Fence frame_fence_{};
-    tracy::VkCtx* gpu_profiler_{};
+    std::unique_ptr<GpuProfilerVulkan> gpu_profiler_;
     VkBuffer capture_buffer_{};
     VmaAllocation_T* capture_allocation_{};
     std::size_t capture_bytes_{};
@@ -129,6 +123,7 @@ class RendererVulkan final {
     bool capture_requested_{false};
     bool capture_ready_{false};
     bool resize_requested_{true};
+    bool pipeline_statistics_{false};
 };
 
 } // namespace voxel

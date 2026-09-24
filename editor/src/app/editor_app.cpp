@@ -67,14 +67,6 @@ bool EditorApp::simulates_physics() const {
     return false;
 }
 
-bool EditorApp::has_engine_hud() const {
-    return false;
-}
-
-bool EditorApp::has_engine_debug_panel() const {
-    return false;
-}
-
 void EditorApp::configure_input(InputMap&) {}
 
 void EditorApp::configure_ui() {
@@ -133,6 +125,8 @@ void EditorApp::start(const AppContext& context) {
                 draw_project_panel);
     panels_.add("console", "Console", &settings_.show_console,
                 draw_console_panel);
+    panels_.add("profiler", "Profiler", &settings_.show_profiler,
+                draw_profiler_panel);
 
     const std::filesystem::path root =
         project_root_.empty() ? settings_.last_project : project_root_;
@@ -569,6 +563,10 @@ void EditorApp::start_game() {
     launch.arguments = split_arguments(project_.game_arguments);
     launch.arguments.emplace_back("--scene");
     launch.arguments.push_back(relative);
+    if (settings_.profile_game) {
+        launch.profile =
+            project_state_directory(project_root_) / "profile" / "play.vprof";
+    }
     if (schema_.has_value()) {
         console_.info("Playing build " + schema_->build_id);
     }

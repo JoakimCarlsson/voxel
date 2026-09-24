@@ -15,6 +15,8 @@ struct RunOptions {
     std::filesystem::path screenshot;
     std::uint64_t screenshot_frame{};
     std::uint64_t max_frames{};
+    std::filesystem::path profile;
+    std::uint64_t profile_warmup{};
     bool quit_after_screenshot{true};
     bool headless{};
 };

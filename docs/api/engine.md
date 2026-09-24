@@ -48,6 +48,8 @@ scene objects past the end of `run`.
 | `std::uint64_t screenshot_frame` | The frame to capture after, which gives the scene time to load and settle. |
 | `bool quit_after_screenshot` | Leaves the frame loop once the file is written, which is what makes the capture usable from a script. |
 | `std::uint64_t max_frames` | Zero runs until the window closes. Otherwise the loop ends after that many frames, whether or not anything was captured. |
+| `std::filesystem::path profile` | Empty records nothing. Otherwise the startup record and every frame's CPU, GPU and worker zones and counters are written there as a `.vprof` capture, flushed a frame at a time. A path that cannot be opened is a startup failure. See [Profiling](../profiling.md). |
+| `std::uint64_t profile_warmup` | Frames at the start to mark as warm-up: recorded, but left out of summaries, because they pay for pipeline creation and the first world build. |
 | `bool headless` | Renders with no window, no surface and no user interface. |
 
 The captured frame is the renderer's own output, not a picture of the window,
@@ -76,7 +78,8 @@ A headless run polls no events, so nothing closes it: give it either a
 
 Fills `RunOptions` from the arguments the editor and [the CLI](../cli.md) pass
 when they launch a game: `--project`, `--scene`, `--screenshot`, `--after`,
-`--frames`, `--headless`, `--width`, `--height` and `--wid`. Unknown arguments
+`--frames`, `--headless`, `--width`, `--height`, `--wid`, `--profile` and
+`--profile-warmup`. Unknown arguments
 are ignored, so a game is free to read its own alongside these. The project
 template's `main` calls it and then overrides what it cares about, such as the
 window title.
@@ -111,10 +114,6 @@ The interface a game implements. `run` calls into it; it never calls back into
 | `virtual bool simulates_physics() const` | Whether the engine runs fixed physics steps at all. Returns true by default. An editor returns false, which skips the whole fixed-step block: no `fixed_update`, no `Scene::step_physics`, and the accumulator stays at zero so nothing discharges in a burst when it is turned back on. |
 | `virtual bool plays_animation() const` | Whether authored animation runs. Returns true by default, which advances every animation player once per frame inside `SceneRuntime::update` and delivers its events. An editor returns false: clips stay inert authored data and the editor scrubs them itself. |
 | `virtual bool plays_audio() const` | Whether the scene's audio is heard. Returns true by default, which opens an output device and submits source, listener and zone state every frame. An editor returns false: no device is opened, the scene's audio world is suspended and `submit_scene_audio` is skipped, so authored sources sit inert the way authored physics bodies do and anything the editor auditions is its own. |
-| `virtual bool has_engine_hud() const` | Whether the engine draws its own heads-up display. Returns true by default. A tool that owns the whole surface returns false. |
-| `virtual bool has_engine_debug_panel() const` | Whether the engine draws its own debug panel, the one F3 toggles. Returns true by default, and returning false also removes the app's own `debug_ui` tab with it. |
-| `virtual bool has_debug_ui() const` | Whether the app draws a tab in the engine debug panel. Returns false by default, which keeps the tab out of the panel. |
-| `virtual void debug_ui(Scene& scene)` | Called inside a tab the engine opens in its debug panel, so the app draws Dear ImGui widgets without owning a window. Only called when `has_debug_ui` returns true. Guard the body with `VOXEL_IMGUI`; the default implementation does nothing. |
 | `virtual ~App()` | Defaulted. |
 
 `App` is not copyable. Neither method is called while the window is minimized
@@ -178,4 +177,5 @@ int main() {
 See also: [Window](window.md), [Scene](scene/scene.md),
 [Scene runtime](scene/scene-runtime.md), [Behavior](scene/behavior.md),
 [Camera](scene/camera.md), [Input](input.md), [Desktop](desktop.md),
-[Process](process.md), [Getting started](../getting-started.md).
+[Process](process.md), [Profiler](core/profiler.md),
+[Getting started](../getting-started.md).

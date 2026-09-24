@@ -39,8 +39,6 @@ class EditorApp final : public App {
     [[nodiscard]] bool simulates_physics() const override;
     [[nodiscard]] bool plays_audio() const override;
     [[nodiscard]] bool plays_animation() const override;
-    [[nodiscard]] bool has_engine_hud() const override;
-    [[nodiscard]] bool has_engine_debug_panel() const override;
 
   private:
     [[nodiscard]] EditorContext make_context(Scene& scene);

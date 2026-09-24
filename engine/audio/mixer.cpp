@@ -1,5 +1,7 @@
 #include "audio/mixer.hpp"
 
+#include "core/profiling.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -273,6 +275,7 @@ void Mixer::drain_commands() noexcept {
 }
 
 void Mixer::render_block(std::span<float> block) noexcept {
+    VOXEL_PROFILE_ZONE("mix");
     const std::size_t frames = block.size() / audio_channel_count;
     std::ranges::fill(block, 0.0F);
     const std::size_t bus_count = buses_.size();

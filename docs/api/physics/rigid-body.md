@@ -98,8 +98,7 @@ Positions are **world** positions. Every call wakes the body.
 | `std::uint32_t island() const noexcept` | Which island the body was in after the last step. Bodies sharing a value are connected through touching contacts; static bodies never join an island. The value is an internal index, stable only within a step, so compare it, do not store it. |
 | `float sleep_velocity() const noexcept` | The measure the sleep test compares against `PhysicsSettings::sleep_velocity_threshold`: linear speed plus angular speed times the body's reach, or its drift across the step, whichever is larger. Zero while asleep. |
 
-Both are written by the world during a step and are what the debug views
-colour by. See [Physics world](physics-world.md) for the flags that draw them.
+Both are written by the world during a step.
 
 ## Sleeping
 
@@ -122,7 +121,7 @@ it touched is destroyed.
 | `void set_simulated(bool)` | `true` | `false` takes the body out of the step entirely. |
 
 A body that is not simulated has no broad-phase proxies, so it forms no
-contacts, is never hit by a ray cast, and draws no debug lines. It is not
+contacts and is never hit by a ray cast. It is not
 integrated, not solved, and not counted by `awake_bodies` or `sleeping_bodies`
 but by `inactive_bodies` instead, and its sleep timer does not advance. Nothing
 about it is discarded: transform, velocities, mass properties, shapes, island

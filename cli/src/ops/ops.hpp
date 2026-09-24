@@ -90,6 +90,18 @@ namespace voxel::cli {
 [[nodiscard]] OpResult render_game(Context& context, const Invocation& call);
 [[nodiscard]] OpResult run_tests(Context& context, const Invocation& call);
 
+[[nodiscard]] OpResult profile_capture(Context& context,
+                                       const Invocation& call);
+[[nodiscard]] OpResult profile_summary(Context& context,
+                                       const Invocation& call);
+[[nodiscard]] OpResult profile_startup(Context& context,
+                                       const Invocation& call);
+[[nodiscard]] OpResult profile_counters(Context& context,
+                                        const Invocation& call);
+[[nodiscard]] OpResult profile_compare(Context& context,
+                                       const Invocation& call);
+[[nodiscard]] OpResult profile_trace(Context& context, const Invocation& call);
+
 [[nodiscard]] OpResult session_list(Context& context, const Invocation& call);
 [[nodiscard]] OpResult session_attach(Context& context, const Invocation& call);
 [[nodiscard]] OpResult session_status(Context& context, const Invocation& call);

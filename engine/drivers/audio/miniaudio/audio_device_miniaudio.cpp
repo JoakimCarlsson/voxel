@@ -1,4 +1,5 @@
 #include "audio/audio_device.hpp"
+#include "core/profiling.hpp"
 #include "drivers/audio/miniaudio/miniaudio_include.hpp"
 
 #include <cstring>
@@ -56,6 +57,12 @@ class MiniaudioDevice final : public Device {
         if (self == nullptr || self->callback_ == nullptr) {
             return;
         }
+        thread_local const bool named = [] {
+            profile_thread_name("audio");
+            return true;
+        }();
+        static_cast<void>(named);
+        VOXEL_PROFILE_ZONE("audio callback");
         self->callback_(self->user_, static_cast<float*>(output), frames);
     }
 
