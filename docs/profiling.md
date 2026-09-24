@@ -129,7 +129,7 @@ time so it can be read while it grows. The first line is the header; a name
 record appears before the first frame that uses it; each frame is one line.
 
 ```text
-{"format":"voxel-profile","version":2}
+{"format":"voxel-profile","version":1}
 {"name":4,"text":"physics"}
 {"startup":0,"begin":0.0,"ms":608.2,"cpu":[...],"gpu":[],"workers":[],"counters":[]}
 {"frame":0,"warmup":true,"begin":608.3,"ms":29.2,"cpu":[...],"gpu":[...],"workers":[...],"counters":[...]}

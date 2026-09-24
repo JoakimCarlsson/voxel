@@ -11,7 +11,7 @@
 
 namespace voxel {
 
-inline constexpr std::uint32_t profile_capture_version = 2;
+inline constexpr std::uint32_t profile_capture_version = 1;
 
 enum class ProfileTrack : std::uint8_t { Cpu, Gpu, Worker };
 
