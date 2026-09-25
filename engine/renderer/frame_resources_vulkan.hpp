@@ -3,6 +3,7 @@
 #include "renderer/render_frame.hpp"
 #include "renderer/voxel_constants.hpp"
 #include "renderer/vulkan_buffers.hpp"
+#include "renderer/world_volume_regions.hpp"
 #include "renderer/world_volume_vulkan.hpp"
 
 #include <cstdint>
@@ -59,6 +60,7 @@ class FrameResourcesVulkan final {
                          std::uint32_t palette_entries,
                          std::uint32_t grid_count, std::uint32_t light_count);
     void ensure_cluster_capacity(Extent extent, std::uint32_t light_count);
+    void write_world_candidates(std::span<const std::uint32_t> candidates);
     void write_descriptor_set();
     void repack_grids(const RenderFrame& frame);
     void update_grid_table(const RenderFrame& frame);
@@ -80,7 +82,9 @@ class FrameResourcesVulkan final {
     HostBuffer palettes_buffer_{};
     HostBuffer clusters_buffer_{};
     HostBuffer ray_stats_buffer_{};
+    HostBuffer world_candidates_buffer_{};
     WorldVolumeVulkan world_volume_;
+    WorldVolumeTracker world_tracker_;
     std::vector<GridSignature> signature_;
     std::vector<GridRecord> records_;
     bool profile_rays_{};

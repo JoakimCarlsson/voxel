@@ -5,6 +5,7 @@
 #include "renderer/vulkan_pipelines.hpp"
 
 #include <algorithm>
+#include <vector>
 
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -22,11 +23,34 @@ namespace voxel {
 
 namespace {
 
-constexpr std::uint32_t downsample_group_size = 4;
+constexpr std::uint32_t volume_group_size = 4;
 
 [[nodiscard]] std::uint32_t groups(std::uint32_t total,
                                    std::uint32_t size) noexcept {
     return (total + size - 1) / size;
+}
+
+[[nodiscard]] CellBox coarser(const CellBox& box) noexcept {
+    CellBox result{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        result.min[axis] = box.min[axis] / 2;
+        result.max[axis] = (box.max[axis] + 1) / 2;
+    }
+    return result;
+}
+
+[[nodiscard]] CellBox whole(vk::Extent3D extent) noexcept {
+    return CellBox{{0, 0, 0},
+                   {static_cast<std::int32_t>(extent.width),
+                    static_cast<std::int32_t>(extent.height),
+                    static_cast<std::int32_t>(extent.depth)}};
+}
+
+[[nodiscard]] std::array<std::uint32_t, 3>
+box_size(const CellBox& box) noexcept {
+    return {static_cast<std::uint32_t>(box.max[0] - box.min[0]),
+            static_cast<std::uint32_t>(box.max[1] - box.min[1]),
+            static_cast<std::uint32_t>(box.max[2] - box.min[2])};
 }
 
 [[nodiscard]] vk::Extent3D half(vk::Extent3D extent) noexcept {
@@ -47,13 +71,15 @@ WorldVolumeVulkan::~WorldVolumeVulkan() {
 
 void WorldVolumeVulkan::create_pipelines(vk::DescriptorSetLayout frame_layout) {
     const vk::PushConstantRange push_range{vk::ShaderStageFlagBits::eCompute, 0,
-                                           sizeof(std::uint32_t)};
+                                           sizeof(PassConstants)};
     layout_ = device_.createPipelineLayout(
         vk::PipelineLayoutCreateInfo{{}, 1, &frame_layout, 1, &push_range});
     build_pipeline_ =
         create_compute_pipeline(device_, layout_, shaders::world_build_comp);
     downsample_pipeline_ = create_compute_pipeline(
         device_, layout_, shaders::world_downsample_comp);
+    gather_pipeline_ =
+        create_compute_pipeline(device_, layout_, shaders::world_gather_comp);
 }
 
 VolumeImage WorldVolumeVulkan::create_level(vk::Extent3D extent) const {
@@ -159,25 +185,85 @@ void WorldVolumeVulkan::clear(vk::CommandBuffer command_buffer,
     level.initialized = true;
 }
 
+void WorldVolumeVulkan::push(vk::CommandBuffer command_buffer,
+                             const PassConstants& constants) const {
+    command_buffer.pushConstants(layout_, vk::ShaderStageFlagBits::eCompute, 0,
+                                 sizeof(constants), &constants);
+}
+
 void WorldVolumeVulkan::record(vk::CommandBuffer command_buffer,
                                vk::DescriptorSet frame_set,
-                               std::uint32_t grid_count) {
+                               std::uint32_t grid_count,
+                               const WorldVolumeUpdate& update) {
+    if (!update.rebuild && update.regions.empty()) {
+        return;
+    }
+    command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, layout_,
+                                      0, frame_set, {});
+    if (update.rebuild) {
+        rebuild(command_buffer, grid_count);
+    } else {
+        update_regions(command_buffer, update.regions);
+    }
+    barrier(command_buffer, occupancy_[occupancy_levels - 1],
+            vk::ImageLayout::eGeneral, vk::ImageLayout::eGeneral,
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::AccessFlagBits::eShaderWrite,
+            vk::PipelineStageFlagBits::eComputeShader |
+                vk::PipelineStageFlagBits::eFragmentShader,
+            vk::AccessFlagBits::eShaderRead);
+}
+
+void WorldVolumeVulkan::rebuild(vk::CommandBuffer command_buffer,
+                                std::uint32_t grid_count) {
     clear(command_buffer, ids_);
     for (VolumeImage& level : occupancy_) {
         clear(command_buffer, level);
     }
-
-    command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, layout_,
-                                      0, frame_set, {});
-
     if (grid_count > 0) {
         command_buffer.bindPipeline(vk::PipelineBindPoint::eCompute,
                                     build_pipeline_);
         command_buffer.dispatch(grid_count, 1, 1);
     }
+    const std::array boxes{whole(ids_.extent)};
+    downsample(command_buffer, boxes);
+}
 
+void WorldVolumeVulkan::update_regions(
+    vk::CommandBuffer command_buffer,
+    std::span<const WorldVolumeRegion> regions) {
+    for (const VolumeImage* level : {&ids_, &occupancy_[0], &occupancy_[1],
+                                     &occupancy_[2], &occupancy_[3]}) {
+        barrier(command_buffer, *level, vk::ImageLayout::eGeneral,
+                vk::ImageLayout::eGeneral,
+                vk::PipelineStageFlagBits::eComputeShader |
+                    vk::PipelineStageFlagBits::eFragmentShader,
+                vk::AccessFlagBits::eShaderRead,
+                vk::PipelineStageFlagBits::eComputeShader,
+                vk::AccessFlagBits::eShaderWrite);
+    }
+    command_buffer.bindPipeline(vk::PipelineBindPoint::eCompute,
+                                gather_pipeline_);
+    std::vector<CellBox> boxes;
+    boxes.reserve(regions.size());
+    for (const WorldVolumeRegion& region : regions) {
+        const std::array<std::uint32_t, 3> size = box_size(region.box);
+        push(command_buffer,
+             PassConstants{region.box.min, region.candidate_offset, size,
+                           region.candidate_count});
+        command_buffer.dispatch(groups(size[0], volume_group_size),
+                                groups(size[1], volume_group_size),
+                                groups(size[2], volume_group_size));
+        boxes.push_back(region.box);
+    }
+    downsample(command_buffer, boxes);
+}
+
+void WorldVolumeVulkan::downsample(vk::CommandBuffer command_buffer,
+                                   std::span<const CellBox> boxes) {
     command_buffer.bindPipeline(vk::PipelineBindPoint::eCompute,
                                 downsample_pipeline_);
+    std::vector<CellBox> sources(boxes.begin(), boxes.end());
     for (std::uint32_t level = 0; level < occupancy_levels; ++level) {
         const VolumeImage& source = level == 0 ? ids_ : occupancy_[level - 1];
         barrier(command_buffer, source, vk::ImageLayout::eGeneral,
@@ -186,21 +272,15 @@ void WorldVolumeVulkan::record(vk::CommandBuffer command_buffer,
                 vk::AccessFlagBits::eShaderWrite,
                 vk::PipelineStageFlagBits::eComputeShader,
                 vk::AccessFlagBits::eShaderRead);
-        command_buffer.pushConstants(layout_, vk::ShaderStageFlagBits::eCompute,
-                                     0, sizeof(level), &level);
-        const vk::Extent3D target = occupancy_[level].extent;
-        command_buffer.dispatch(groups(target.width, downsample_group_size),
-                                groups(target.height, downsample_group_size),
-                                groups(target.depth, downsample_group_size));
+        for (CellBox& box : sources) {
+            box = coarser(box);
+            const std::array<std::uint32_t, 3> size = box_size(box);
+            push(command_buffer, PassConstants{box.min, level, size, 0});
+            command_buffer.dispatch(groups(size[0], volume_group_size),
+                                    groups(size[1], volume_group_size),
+                                    groups(size[2], volume_group_size));
+        }
     }
-
-    barrier(command_buffer, occupancy_[occupancy_levels - 1],
-            vk::ImageLayout::eGeneral, vk::ImageLayout::eGeneral,
-            vk::PipelineStageFlagBits::eComputeShader,
-            vk::AccessFlagBits::eShaderWrite,
-            vk::PipelineStageFlagBits::eComputeShader |
-                vk::PipelineStageFlagBits::eFragmentShader,
-            vk::AccessFlagBits::eShaderRead);
 }
 
 void WorldVolumeVulkan::destroy() noexcept {
@@ -216,6 +296,10 @@ void WorldVolumeVulkan::destroy() noexcept {
         device_.destroyPipeline(downsample_pipeline_);
     }
     downsample_pipeline_ = nullptr;
+    if (device_ && gather_pipeline_) {
+        device_.destroyPipeline(gather_pipeline_);
+    }
+    gather_pipeline_ = nullptr;
     if (device_ && layout_) {
         device_.destroyPipelineLayout(layout_);
     }

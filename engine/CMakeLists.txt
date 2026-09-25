@@ -235,6 +235,7 @@ add_library(voxel_engine STATIC
     renderer/voxel_renderer_vulkan.cpp
     renderer/vulkan_buffers.cpp
     renderer/vulkan_pipelines.cpp
+    renderer/world_volume_regions.cpp
     renderer/world_volume_vulkan.cpp
       scene/camera.cpp
       scene/entity.cpp
@@ -337,12 +338,14 @@ voxel_add_shader(voxel_engine fullscreen.vert.hlsl)
 voxel_add_shader(voxel_engine grid_box.vert.hlsl)
 voxel_add_shader(voxel_engine primary.frag.hlsl)
 voxel_add_shader(voxel_engine lighting.comp.hlsl)
+voxel_add_shader(voxel_engine visibility.comp.hlsl)
 voxel_add_shader(voxel_engine temporal.comp.hlsl)
 voxel_add_shader(voxel_engine atrous.comp.hlsl)
 voxel_add_shader(voxel_engine composite.frag.hlsl)
 voxel_add_shader(voxel_engine light_cluster.comp.hlsl)
 voxel_add_shader(voxel_engine world_build.comp.hlsl)
 voxel_add_shader(voxel_engine world_downsample.comp.hlsl)
+voxel_add_shader(voxel_engine world_gather.comp.hlsl)
 voxel_add_shader(voxel_engine ui.vert.hlsl)
 voxel_add_shader(voxel_engine ui.frag.hlsl)
 

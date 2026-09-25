@@ -1,9 +1,11 @@
 #pragma once
 
 #include "renderer/render_frame.hpp"
+#include "renderer/world_volume_regions.hpp"
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vulkan/vulkan.hpp>
 
 struct VmaAllocator_T;
@@ -34,7 +36,7 @@ class WorldVolumeVulkan final {
 
     bool ensure(WorldVolumeDims dims);
     void record(vk::CommandBuffer command_buffer, vk::DescriptorSet frame_set,
-                std::uint32_t grid_count);
+                std::uint32_t grid_count, const WorldVolumeUpdate& update);
 
     [[nodiscard]] vk::ImageView ids_view() const noexcept {
         return ids_.view;
@@ -48,6 +50,20 @@ class WorldVolumeVulkan final {
     }
 
   private:
+    struct PassConstants {
+        std::array<std::int32_t, 3> min{};
+        std::uint32_t value{};
+        std::array<std::uint32_t, 3> size{};
+        std::uint32_t count{};
+    };
+
+    void rebuild(vk::CommandBuffer command_buffer, std::uint32_t grid_count);
+    void update_regions(vk::CommandBuffer command_buffer,
+                        std::span<const WorldVolumeRegion> regions);
+    void downsample(vk::CommandBuffer command_buffer,
+                    std::span<const CellBox> boxes);
+    void push(vk::CommandBuffer command_buffer,
+              const PassConstants& constants) const;
     void destroy() noexcept;
     void destroy_level(VolumeImage& level) noexcept;
     [[nodiscard]] VolumeImage create_level(vk::Extent3D extent) const;
@@ -64,6 +80,7 @@ class WorldVolumeVulkan final {
     vk::PipelineLayout layout_{};
     vk::Pipeline build_pipeline_{};
     vk::Pipeline downsample_pipeline_{};
+    vk::Pipeline gather_pipeline_{};
     VolumeImage ids_{};
     std::array<VolumeImage, occupancy_levels> occupancy_{};
 };

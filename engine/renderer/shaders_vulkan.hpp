@@ -28,6 +28,10 @@ inline constexpr std::uint32_t lighting_comp[] =
 #include "voxel_shaders/lighting.comp.inc"
     ;
 
+inline constexpr std::uint32_t visibility_comp[] =
+#include "voxel_shaders/visibility.comp.inc"
+    ;
+
 inline constexpr std::uint32_t temporal_comp[] =
 #include "voxel_shaders/temporal.comp.inc"
     ;
@@ -46,6 +50,10 @@ inline constexpr std::uint32_t world_build_comp[] =
 
 inline constexpr std::uint32_t world_downsample_comp[] =
 #include "voxel_shaders/world_downsample.comp.inc"
+    ;
+
+inline constexpr std::uint32_t world_gather_comp[] =
+#include "voxel_shaders/world_gather.comp.inc"
     ;
 
 inline constexpr std::uint32_t composite_frag[] =

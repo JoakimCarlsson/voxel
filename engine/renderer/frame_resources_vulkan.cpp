@@ -80,13 +80,15 @@ void FrameResourcesVulkan::initialize() {
                                        stages},
         vk::DescriptorSetLayoutBinding{9, vk::DescriptorType::eStorageBuffer, 1,
                                        stages},
+        vk::DescriptorSetLayoutBinding{10, vk::DescriptorType::eStorageBuffer,
+                                       1, stages},
     };
     layout_ = device_.createDescriptorSetLayout(
         vk::DescriptorSetLayoutCreateInfo{{}, bindings});
 
     const std::array pool_sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 7},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 8},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
                                1 + WorldVolumeVulkan::occupancy_levels},
     };
@@ -104,6 +106,9 @@ void FrameResourcesVulkan::initialize() {
                            vk::BufferUsageFlagBits::eStorageBuffer);
     write_host_buffer(allocator_, ray_stats_buffer_, ray_stat_words.data(),
                       sizeof(ray_stat_words));
+    world_candidates_buffer_ =
+        create_host_buffer(allocator_, sizeof(std::uint32_t) * minimum_grids,
+                           vk::BufferUsageFlagBits::eStorageBuffer);
     world_volume_.create_pipelines(layout_);
     ensure_capacity(minimum_voxel_words, minimum_palette_entries, minimum_grids,
                     minimum_lights);
@@ -190,6 +195,14 @@ void FrameResourcesVulkan::write_descriptor_set() {
                                &previous_table_info},
         {});
 
+    const vk::DescriptorBufferInfo world_candidates_info{
+        vk::Buffer{world_candidates_buffer_.buffer}, 0, VK_WHOLE_SIZE};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 10, 0, 1,
+                               vk::DescriptorType::eStorageBuffer, nullptr,
+                               &world_candidates_info},
+        {});
+
     const vk::DescriptorBufferInfo ray_stats_info{
         vk::Buffer{ray_stats_buffer_.buffer}, 0, VK_WHOLE_SIZE};
     device_.updateDescriptorSets(
@@ -239,16 +252,35 @@ RayStats FrameResourcesVulkan::take_ray_stats() {
                     wide(words[4], words[5])};
 }
 
+void FrameResourcesVulkan::write_world_candidates(
+    std::span<const std::uint32_t> candidates) {
+    if (candidates.empty()) {
+        return;
+    }
+    const VkDeviceSize bytes = candidates.size_bytes();
+    if (grow_host_buffer(allocator_, world_candidates_buffer_, bytes)) {
+        write_descriptor_set();
+    }
+    write_host_buffer(allocator_, world_candidates_buffer_, candidates.data(),
+                      bytes);
+}
+
 void FrameResourcesVulkan::upload_world(vk::CommandBuffer command_buffer,
                                         const RenderFrame& frame) {
     if (!frame.world_volume.enabled) {
+        world_tracker_ = WorldVolumeTracker{};
         return;
     }
+    WorldVolumeUpdate update =
+        world_tracker_.update(frame.world_volume, frame.grids, records_);
     if (world_volume_.ensure(frame.world_volume.dims)) {
         write_descriptor_set();
+        update.rebuild = true;
     }
+    write_world_candidates(update.candidates);
     world_volume_.record(command_buffer, set_,
-                         static_cast<std::uint32_t>(frame.grids.size()));
+                         static_cast<std::uint32_t>(frame.grids.size()),
+                         update);
 }
 
 void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
@@ -368,6 +400,7 @@ std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
 }
 
 void FrameResourcesVulkan::cleanup() noexcept {
+    destroy_host_buffer(allocator_, world_candidates_buffer_);
     destroy_host_buffer(allocator_, ray_stats_buffer_);
     destroy_host_buffer(allocator_, clusters_buffer_);
     destroy_host_buffer(allocator_, palettes_buffer_);

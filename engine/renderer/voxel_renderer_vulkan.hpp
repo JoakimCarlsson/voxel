@@ -107,6 +107,7 @@ class VoxelRendererVulkan final {
     PrimaryPassVulkan primary_;
     ComputePassVulkan light_cluster_;
     ComputePassVulkan lighting_;
+    ComputePassVulkan visibility_;
     ComputePassVulkan temporal_;
     ComputePassVulkan atrous_;
     CompositePassVulkan composite_;

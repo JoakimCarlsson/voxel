@@ -132,15 +132,17 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
     material_ = create_image(material_format, attachment_usage, extent);
     irradiance_ = create_image(irradiance_format, storage_usage, extent);
     specular_ = create_image(irradiance_format, storage_usage, extent);
-    visibility_noisy_ = create_image(irradiance_format, storage_usage, extent);
+    const vk::Extent2D visibility = visibility_extent_of(extent);
+    visibility_noisy_ =
+        create_image(irradiance_format, storage_usage, visibility);
     for (TargetImage& image : history_visibility_) {
-        image = create_image(irradiance_format, storage_usage, extent);
+        image = create_image(irradiance_format, storage_usage, visibility);
     }
     for (TargetImage& image : history_meta_) {
-        image = create_image(meta_format, meta_usage, extent);
+        image = create_image(meta_format, meta_usage, visibility);
     }
-    filter_a_ = create_image(irradiance_format, storage_usage, extent);
-    filter_b_ = create_image(irradiance_format, storage_usage, extent);
+    filter_a_ = create_image(irradiance_format, storage_usage, visibility);
+    filter_b_ = create_image(irradiance_format, storage_usage, visibility);
     clear_history_ = true;
 }
 

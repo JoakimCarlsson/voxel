@@ -14,12 +14,13 @@ namespace {
 
 constexpr std::uint32_t local_size = 8;
 constexpr std::uint32_t cluster_images = 1;
-constexpr std::uint32_t lighting_images = 6;
+constexpr std::uint32_t lighting_images = 5;
+constexpr std::uint32_t visibility_images = 4;
 constexpr std::uint32_t temporal_images = 8;
 constexpr std::uint32_t atrous_images = 4;
 constexpr std::uint32_t atrous_set_count = 2;
-constexpr std::uint32_t composite_images = 6;
-constexpr std::array<std::int32_t, 4> atrous_steps{1, 2, 4, 8};
+constexpr std::uint32_t composite_images = 7;
+constexpr std::array<std::int32_t, 2> atrous_steps{1, 2};
 
 void set_viewport(vk::CommandBuffer command_buffer, vk::Extent2D extent) {
     command_buffer.setViewport(
@@ -342,6 +343,9 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       lighting_{renderer.device,        frame_resources_.layout(),
                 lighting_images,        1,
                 shaders::lighting_comp, 0},
+      visibility_{renderer.device,          frame_resources_.layout(),
+                  visibility_images,        1,
+                  shaders::visibility_comp, 0},
       temporal_{renderer.device,        frame_resources_.layout(),
                 temporal_images,        2,
                 shaders::temporal_comp, 0},
@@ -362,8 +366,10 @@ void VoxelRendererVulkan::bind_targets() {
     const vk::ImageView filter_b = targets_.filter_b().view;
 
     light_cluster_.bind_images(0, std::array{position});
-    lighting_.bind_images(0, std::array{position, surface, material, irradiance,
-                                        specular, visibility});
+    lighting_.bind_images(
+        0, std::array{position, surface, material, irradiance, specular});
+    visibility_.bind_images(
+        0, std::array{position, surface, material, visibility});
     for (std::uint32_t parity = 0; parity < 2; ++parity) {
         const std::uint32_t previous = parity ^ 1U;
         temporal_.bind_images(
@@ -377,8 +383,8 @@ void VoxelRendererVulkan::bind_targets() {
     atrous_.bind_images(1, std::array{filter_a, filter_b, position, surface});
     const vk::ImageView filtered =
         atrous_steps.size() % 2 == 1 ? filter_a : filter_b;
-    composite_.bind_images(
-        std::array{position, albedo, material, irradiance, specular, filtered});
+    composite_.bind_images(std::array{position, albedo, material, irradiance,
+                                      specular, filtered, surface});
     bound_generation_ = targets_.generation();
 }
 
@@ -472,14 +478,22 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                            nullptr);
         barrier_compute_to_compute(command_buffer, targets_.irradiance());
         barrier_compute_to_compute(command_buffer, targets_.specular());
+    }
+
+    const vk::Extent2D visibility_extent = targets_.visibility_extent();
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "visibility");
+        visibility_.dispatch(command_buffer, visibility_extent, frame_set, 0,
+                             nullptr);
         barrier_compute_to_compute(command_buffer, targets_.visibility_noisy());
     }
 
     {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
                                "temporal");
-        temporal_.dispatch(command_buffer, context.extent, frame_set, parity_,
-                           nullptr);
+        temporal_.dispatch(command_buffer, visibility_extent, frame_set,
+                           parity_, nullptr);
         barrier_compute_to_compute(command_buffer,
                                    targets_.history_visibility(parity_));
         barrier_compute_to_compute(command_buffer,
@@ -493,7 +507,7 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         for (std::size_t iteration = 0; iteration < atrous_steps.size();
              ++iteration) {
             const auto set = static_cast<std::uint32_t>(iteration & 1U);
-            atrous_.dispatch(command_buffer, context.extent, frame_set, set,
+            atrous_.dispatch(command_buffer, visibility_extent, frame_set, set,
                              &atrous_steps[iteration]);
             barrier_compute_to_compute(command_buffer,
                                        set == 0 ? targets_.filter_a()

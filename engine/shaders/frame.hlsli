@@ -143,6 +143,14 @@ float3 surface_normal(uint surface) {
                                 face_normal(surface_face(surface)));
 }
 
+uint2 visibility_extent() {
+    return (frame.extent + 1u) / 2u;
+}
+
+int2 representative_pixel(int2 visibility_pixel) {
+    return visibility_pixel * 2;
+}
+
 void camera_ray(float2 ndc, out float3 origin, out float3 direction) {
     const float3 offset = frame.camera_right * (ndc.x * frame.near_half_width) +
                           frame.camera_up * (ndc.y * frame.near_half_height);

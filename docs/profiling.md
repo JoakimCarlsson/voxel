@@ -63,12 +63,12 @@ thousand.
 
 The GPU tree is one `frame` zone around the whole command buffer, holding
 `world volume`, `prepare targets`, `primary`, `light clusters`, `lighting`,
-`temporal`, `atrous`, `composite` and `overlay`. Shadows and ambient
-occlusion are traced inside the lighting shader, so their time is part of
-`lighting`: a dispatch cannot be divided by timestamps. While a frame is
+`visibility`, `temporal`, `atrous`, `composite` and `overlay`. Shadows and
+ambient occlusion are traced inside the visibility shader, so their time is
+part of `visibility`: a dispatch cannot be divided by timestamps. While a frame is
 recorded the shader counts its shadow and occlusion rays and the traversal
 steps each takes, summed per wave and added to a small buffer, so `gpu/shadow
-steps` against `gpu/ao steps` is how the lighting time divides between them.
+steps` against `gpu/ao steps` is how the visibility time divides between them.
 Where the device supports pipeline statistics, each pass directly under
 `frame` also reports its fragment and compute shader invocations, which is the
 work behind its time.

@@ -41,6 +41,13 @@ class RenderTargetsVulkan final {
     [[nodiscard]] vk::Extent2D extent() const noexcept {
         return extent_;
     }
+    [[nodiscard]] vk::Extent2D visibility_extent() const noexcept {
+        return visibility_extent_of(extent_);
+    }
+    [[nodiscard]] static vk::Extent2D
+    visibility_extent_of(vk::Extent2D extent) noexcept {
+        return vk::Extent2D{(extent.width + 1) / 2, (extent.height + 1) / 2};
+    }
     [[nodiscard]] std::uint32_t generation() const noexcept {
         return generation_;
     }

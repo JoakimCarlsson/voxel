@@ -30,7 +30,7 @@ struct History {
 };
 
 bool tap_valid(int2 tap, uint surface, float expected_distance) {
-    if (any(tap < 0) || any(uint2(tap) >= frame.extent)) {
+    if (any(tap < 0) || any(uint2(tap) >= visibility_extent())) {
         return false;
     }
     const uint4 meta = history_meta_in[tap];
@@ -68,7 +68,7 @@ History reproject(float3 position, uint surface) {
     const float expected_distance =
         length(previous - frame.prev_camera_position);
     const float2 uv = clip.xy / clip.w * 0.5 + 0.5;
-    const float2 prev_px = uv * float2(frame.extent) - 0.5;
+    const float2 prev_px = (uv * float2(frame.extent) - 0.5) * 0.5;
     const int2 base = int2(floor(prev_px));
     const float2 f = frac(prev_px);
     const float weights[4] = {
@@ -103,10 +103,11 @@ History reproject(float3 position, uint surface) {
 [numthreads(8, 8, 1)]
 void main(uint3 thread_id : SV_DispatchThreadID) {
     const int2 px = int2(thread_id.xy);
-    if (any(uint2(px) >= frame.extent)) {
+    if (any(uint2(px) >= visibility_extent())) {
         return;
     }
-    const float4 position = gbuffer_position[px];
+    const int2 gpx = representative_pixel(px);
+    const float4 position = gbuffer_position[gpx];
     const float3 noisy = visibility_noisy[px].xyz;
     if (position.w <= 0.0) {
         history_visibility_out[px] = float4(noisy, 0.0);
@@ -114,7 +115,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
         filter_out[px] = float4(noisy, 1.0);
         return;
     }
-    const uint surface = gbuffer_surface[px];
+    const uint surface = gbuffer_surface[gpx];
     History history = reproject(position.xyz, surface);
 
     float3 mean = noisy;
@@ -127,8 +128,8 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
         for (int y = -moment_radius; y <= moment_radius; ++y) {
             for (int x = -moment_radius; x <= moment_radius; ++x) {
                 const int2 tap = px + int2(x, y);
-                if (any(tap < 0) || any(uint2(tap) >= frame.extent) ||
-                    gbuffer_position[tap].w <= 0.0) {
+                if (any(tap < 0) || any(uint2(tap) >= visibility_extent()) ||
+                    gbuffer_position[representative_pixel(tap)].w <= 0.0) {
                     continue;
                 }
                 const float3 value = visibility_noisy[tap].xyz;

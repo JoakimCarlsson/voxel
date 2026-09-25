@@ -22,17 +22,17 @@ static const float fresh_sigma = 1.5;
 [numthreads(8, 8, 1)]
 void main(uint3 thread_id : SV_DispatchThreadID) {
     const int2 px = int2(thread_id.xy);
-    if (any(uint2(px) >= frame.extent)) {
+    if (any(uint2(px) >= visibility_extent())) {
         return;
     }
     const float4 centre = filter_in[px];
-    const float4 position = gbuffer_position[px];
+    const float4 position = gbuffer_position[representative_pixel(px)];
     if (position.w <= 0.0) {
         filter_out[px] = centre;
         return;
     }
-    const uint face = gbuffer_surface[px];
-    const float position_scale = 1.0 / (2.0 * frame.voxel_size * float(pc.step));
+    const uint face = gbuffer_surface[representative_pixel(px)];
+    const float position_scale = 1.0 / (4.0 * frame.voxel_size * float(pc.step));
     const float inverse_sigma =
         1.0 / lerp(converged_sigma, fresh_sigma, centre.w);
 
@@ -41,11 +41,12 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             const int2 tap = px + int2(x, y) * pc.step;
-            if (any(tap < 0) || any(uint2(tap) >= frame.extent)) {
+            if (any(tap < 0) || any(uint2(tap) >= visibility_extent())) {
                 continue;
             }
-            const float4 tap_position = gbuffer_position[tap];
-            if (tap_position.w <= 0.0 || gbuffer_surface[tap] != face) {
+            const int2 tap_pixel = representative_pixel(tap);
+            const float4 tap_position = gbuffer_position[tap_pixel];
+            if (tap_position.w <= 0.0 || gbuffer_surface[tap_pixel] != face) {
                 continue;
             }
             const float3 value = filter_in[tap].xyz;
