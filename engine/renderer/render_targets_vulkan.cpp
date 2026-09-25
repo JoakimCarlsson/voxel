@@ -130,40 +130,34 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
     albedo_ = create_image(albedo_format, attachment_usage, extent);
     surface_ = create_image(surface_format, attachment_usage, extent);
     material_ = create_image(material_format, attachment_usage, extent);
-    irradiance_noisy_ = create_image(irradiance_format, storage_usage, extent);
-    specular_noisy_ = create_image(irradiance_format, storage_usage, extent);
-    for (TargetImage& image : history_irradiance_) {
-        image = create_image(irradiance_format, storage_usage, extent);
-    }
-    for (TargetImage& image : history_specular_) {
-        image = create_image(irradiance_format, storage_usage, extent);
+    irradiance_ = create_image(irradiance_format, storage_usage, extent);
+    specular_ = create_image(irradiance_format, storage_usage, extent);
+    const vk::Extent2D visibility = visibility_extent_of(extent);
+    visibility_noisy_ =
+        create_image(irradiance_format, storage_usage, visibility);
+    for (TargetImage& image : history_visibility_) {
+        image = create_image(irradiance_format, storage_usage, visibility);
     }
     for (TargetImage& image : history_meta_) {
-        image = create_image(meta_format, meta_usage, extent);
+        image = create_image(meta_format, meta_usage, visibility);
     }
-    filter_a_ = create_image(irradiance_format, storage_usage, extent);
-    filter_b_ = create_image(irradiance_format, storage_usage, extent);
-    specular_filter_a_ = create_image(irradiance_format, storage_usage, extent);
-    specular_filter_b_ = create_image(irradiance_format, storage_usage, extent);
+    filter_a_ = create_image(irradiance_format, storage_usage, visibility);
+    filter_b_ = create_image(irradiance_format, storage_usage, visibility);
     clear_history_ = true;
 }
 
 void RenderTargetsVulkan::destroy() noexcept {
-    destroy_image(specular_filter_b_);
-    destroy_image(specular_filter_a_);
     destroy_image(filter_b_);
     destroy_image(filter_a_);
     for (TargetImage& image : history_meta_) {
         destroy_image(image);
     }
-    for (TargetImage& image : history_specular_) {
+    for (TargetImage& image : history_visibility_) {
         destroy_image(image);
     }
-    for (TargetImage& image : history_irradiance_) {
-        destroy_image(image);
-    }
-    destroy_image(specular_noisy_);
-    destroy_image(irradiance_noisy_);
+    destroy_image(visibility_noisy_);
+    destroy_image(specular_);
+    destroy_image(irradiance_);
     destroy_image(material_);
     destroy_image(surface_);
     destroy_image(albedo_);
@@ -181,10 +175,9 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
         vk::AccessFlagBits::eColorAttachmentWrite;
 
     for (TargetImage* image :
-         {&position_, &albedo_, &surface_, &material_, &irradiance_noisy_,
-          &specular_noisy_, &history_irradiance_[0], &history_irradiance_[1],
-          &history_specular_[0], &history_specular_[1], &filter_a_, &filter_b_,
-          &specular_filter_a_, &specular_filter_b_}) {
+         {&position_, &albedo_, &surface_, &material_, &irradiance_, &specular_,
+          &visibility_noisy_, &history_visibility_[0], &history_visibility_[1],
+          &filter_a_, &filter_b_}) {
         if (!image->initialized) {
             image_barrier(command_buffer,
                           ImageBarrier{vk::Image{image->image},

@@ -41,6 +41,13 @@ class RenderTargetsVulkan final {
     [[nodiscard]] vk::Extent2D extent() const noexcept {
         return extent_;
     }
+    [[nodiscard]] vk::Extent2D visibility_extent() const noexcept {
+        return visibility_extent_of(extent_);
+    }
+    [[nodiscard]] static vk::Extent2D
+    visibility_extent_of(vk::Extent2D extent) noexcept {
+        return vk::Extent2D{(extent.width + 1) / 2, (extent.height + 1) / 2};
+    }
     [[nodiscard]] std::uint32_t generation() const noexcept {
         return generation_;
     }
@@ -56,19 +63,18 @@ class RenderTargetsVulkan final {
     [[nodiscard]] const TargetImage& material() const noexcept {
         return material_;
     }
-    [[nodiscard]] const TargetImage& irradiance_noisy() const noexcept {
-        return irradiance_noisy_;
+    [[nodiscard]] const TargetImage& irradiance() const noexcept {
+        return irradiance_;
     }
-    [[nodiscard]] const TargetImage& specular_noisy() const noexcept {
-        return specular_noisy_;
+    [[nodiscard]] const TargetImage& specular() const noexcept {
+        return specular_;
+    }
+    [[nodiscard]] const TargetImage& visibility_noisy() const noexcept {
+        return visibility_noisy_;
     }
     [[nodiscard]] const TargetImage&
-    history_irradiance(std::uint32_t parity) const noexcept {
-        return history_irradiance_[parity & 1U];
-    }
-    [[nodiscard]] const TargetImage&
-    history_specular(std::uint32_t parity) const noexcept {
-        return history_specular_[parity & 1U];
+    history_visibility(std::uint32_t parity) const noexcept {
+        return history_visibility_[parity & 1U];
     }
     [[nodiscard]] const TargetImage&
     history_meta(std::uint32_t parity) const noexcept {
@@ -79,12 +85,6 @@ class RenderTargetsVulkan final {
     }
     [[nodiscard]] const TargetImage& filter_b() const noexcept {
         return filter_b_;
-    }
-    [[nodiscard]] const TargetImage& specular_filter_a() const noexcept {
-        return specular_filter_a_;
-    }
-    [[nodiscard]] const TargetImage& specular_filter_b() const noexcept {
-        return specular_filter_b_;
     }
 
   private:
@@ -107,15 +107,13 @@ class RenderTargetsVulkan final {
     TargetImage albedo_{};
     TargetImage surface_{};
     TargetImage material_{};
-    TargetImage irradiance_noisy_{};
-    TargetImage specular_noisy_{};
-    std::array<TargetImage, 2> history_irradiance_{};
-    std::array<TargetImage, 2> history_specular_{};
+    TargetImage irradiance_{};
+    TargetImage specular_{};
+    TargetImage visibility_noisy_{};
+    std::array<TargetImage, 2> history_visibility_{};
     std::array<TargetImage, 2> history_meta_{};
     TargetImage filter_a_{};
     TargetImage filter_b_{};
-    TargetImage specular_filter_a_{};
-    TargetImage specular_filter_b_{};
 };
 
 } // namespace voxel

@@ -154,16 +154,16 @@ static_assert(palette_entry_vec4s == 2);
 [[nodiscard]] GpuPaletteEntry
 make_gpu_palette_entry(const Material& material) noexcept;
 
+inline constexpr std::uint32_t default_history_limit = 32;
+
 struct FrameHistory {
     Mat4 view_projection{identity()};
     Vec3 camera_position{};
     std::uint32_t frame_index{};
-    std::uint32_t history_limit{16};
+    std::uint32_t history_limit{default_history_limit};
 };
 
 inline constexpr std::uint32_t light_tile_size = 8;
-inline constexpr std::uint32_t default_history_limit = 16;
-inline constexpr std::uint32_t changed_history_limit = 4;
 inline constexpr std::uint32_t ambient_occlusion_rays = 2;
 
 [[nodiscard]] Vec3 sky_ambient(const RenderEnvironment& environment) noexcept;

@@ -1,9 +1,11 @@
 # Rendering
 
 The renderer raymarches voxels rather than meshing them. Every frame traces
-primary rays into a G-buffer, then traces one jittered shadow ray per light and
-two ambient-occlusion rays per pixel, then denoises the result across time and
-space before compositing.
+primary rays into a G-buffer, evaluates lighting analytically and without noise
+at full resolution, then traces one jittered shadow ray per light and two
+ambient-occlusion rays at every other pixel on each axis. Only the visibility
+those rays measure is noisy, so only that is denoised, at the same half
+resolution, before the composite upsamples it and multiplies it back in.
 
 Everything here is internal. Games see only the
 [Scene](api/scene/scene.md) and [Environment](api/scene/environment.md).
@@ -24,19 +26,20 @@ reactivating the branch puts it back in the next frame unchanged. See
 | # | Pass | Kind | Reads | Writes |
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |
+| 1b | World volume | Compute | Grid table, voxels | World ids and occupancy, only where a grid changed |
 | 2 | Primary | Fragment, own rendering scope | Set 0 | G-buffer position, albedo, surface and material, depth |
-| 3 | Lighting | Compute, 8x8 groups | G-buffer, set 0 | Noisy irradiance, occlusion and specular |
-| 4 | Temporal | Compute | Noisy, previous history, G-buffer | Current history irradiance, specular and metadata |
-| 5 | À-trous, three times | Compute | History, then filter images | Filtered irradiance and specular |
-| 6 | Composite | Fragment, swapchain pass | Filtered irradiance and specular, G-buffer, set 0 | Swapchain colour |
+| 3 | Lighting | Compute, 8x8 groups, full resolution | G-buffer, set 0 | Unshadowed irradiance and specular |
+| 3b | Visibility | Compute, 8x8 groups, half resolution | G-buffer, set 0 | Noisy visibility |
+| 4 | Temporal | Compute, half resolution | Noisy visibility, previous history, G-buffer, set 0 | Current visibility history and metadata, filter input |
+| 5 | À-trous, twice | Compute, half resolution | Filter images, G-buffer | Filtered visibility |
+| 6 | Composite | Fragment, swapchain pass | Unshadowed lighting, filtered visibility, G-buffer, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
-The à-trous iterations use step sizes 1, 2 and 4 and ping-pong
-`history -> filter A -> filter B -> filter A`. The diffuse and specular
-chains run the same shader over separate images, so each iteration dispatches
-twice and the denoiser costs roughly double what a diffuse-only pipeline would.
-That is the price of roughness and metallic meaning anything.
+The temporal pass writes the filter input into filter B, and the à-trous
+iterations use step sizes 1 and 2 and ping-pong
+`filter B -> filter A -> filter B`, so the composite reads filter B. Diffuse visibility, specular visibility and occlusion travel
+together in one image, so the denoiser is one chain whatever the material.
 
 ## User interface pass
 
@@ -77,13 +80,12 @@ throws with the format name.
 | `gbuffer_position` | `R32G32B32A32_SFLOAT` | World hit position, view distance in `w`, 0 means miss |
 | `gbuffer_albedo` | `R16G16B16A16_SFLOAT` | Linear albedo, emissive in `a` |
 | `gbuffer_material` | `R8G8_UNORM` | Roughness in `r`, metallic in `g` |
-| `irradiance_noisy` | `R16G16B16A16_SFLOAT` | Direct diffuse irradiance, ambient occlusion in `a` |
-| `specular_noisy` | `R16G16B16A16_SFLOAT` | Direct specular, demodulated by the specular tint |
-| `history_irradiance[2]` | `R16G16B16A16_SFLOAT` | Accumulated irradiance, ping-pong by frame parity |
-| `history_specular[2]` | `R16G16B16A16_SFLOAT` | Accumulated specular, ping-pong by frame parity |
-| `history_meta[2]` | `R32G32_UINT` | View distance bits, face id and sample count |
-| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT` | À-trous ping-pong for diffuse |
-| `specular_filter_a`, `specular_filter_b` | `R16G16B16A16_SFLOAT` | À-trous ping-pong for specular |
+| `irradiance` | `R16G16B16A16_SFLOAT` | Unshadowed direct diffuse irradiance, noise-free |
+| `specular` | `R16G16B16A16_SFLOAT` | Unshadowed direct specular, demodulated by the specular tint, noise-free |
+| `visibility_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's diffuse visibility, specular visibility and ambient occlusion |
+| `history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
+| `history_meta[2]` | `R32G32B32A32_UINT`, half resolution | View distance bits, sample count as float bits, surface id, fast specular visibility and occlusion as two halves |
+| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, half resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
 
 Non-attachment images stay in the general layout and are read by subscript on
 an `RWTexture2D`, so the renderer uses no samplers. The G-buffer flips between
@@ -100,6 +102,8 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
 | 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, _, _)` |
+| 7 | Storage buffer | `GridRecord[]` as each grid stood in the previous frame, in this frame's order |
+| 10 | Storage buffer | Grid indices the world volume gathers from, one list per dirty region |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in
@@ -113,6 +117,9 @@ through the grid table, so a shadow or occlusion ray started in one grid can
 hit any other. The pack is redone only when the list of grid handles or their
 `version()` changes. When only a `transform_version()` changes, which is what
 a moving rigid body does every step, just the 80-byte records are rewritten.
+Every frame the previous frame's records are written to binding 7, matched to
+this frame's grids by handle, and a grid that did not exist last frame gets its
+current record, so it reads as not having moved.
 
 ## Primary pass
 
@@ -135,9 +142,27 @@ zero, so the G-buffer is always fully defined.
 
 ## Lighting pass
 
+Per pixel and per light the lighting pass culls on range, cone angle and
+`N·L`, then adds the light's unshadowed contribution to `irradiance` and
+`specular` analytically, towards the light's centre, so neither image carries
+any noise. The GGX lobe is widened by the light's angular radius,
+`alpha' = saturate(alpha + angular_radius / 2)`, which stands in for the
+highlight an area light spreads and keeps a smooth surface from showing a
+point-sized spike. It traces nothing.
+
+## Visibility pass
+
+The visibility pass runs at half resolution, `ceil(width / 2)` by
+`ceil(height / 2)`. Each of its pixels stands for the full-resolution pixel at
+twice its coordinate, whose G-buffer entry it reads, so every half-resolution
+sample is one real surface point rather than an average of four, and the
+denoiser can keep comparing surface ids and planes. Tracing a quarter of the
+rays is most of the frame's saving. Both passes find their lights through
+`light_sample.hlsli`, so the unshadowed lighting and the visibility weights
+agree on range, cone and attenuation.
+
 Ray origins are offset half a voxel along the face normal to avoid
-self-intersection. Per light the pass culls first, on range, cone angle and
-`N·L`, then traces at most one shadow ray:
+self-intersection. Per light the pass traces at most one shadow ray:
 
 - A directional light jitters its direction inside a disc of radius
   `tan(angular_size / 2)`, which is what makes the penumbra widen with angular
@@ -146,50 +171,120 @@ self-intersection. Per light the pass culls first, on range, cone angle and
   shaded point and traces a segment to it.
 - `trace_any` exits on the first solid voxel.
 
-Ambient occlusion traces two cosine-weighted hemisphere rays, limited to
-`ambient_occlusion_distance` metres, and writes the unoccluded fraction into
-alpha.
+The ray's result goes into two ratio estimates: diffuse visibility, each
+light weighted by its luminance, attenuation and `N·L`, and specular
+visibility, weighted by the same times its GGX lobe. Both are the weighted
+fraction of light that got through, in `[0, 1]` whatever the light units, and
+a pixel no light reaches reads as fully visible. Denoising a bounded
+visibility rather than HDR radiance is what lets the filters use fixed,
+scale-free thresholds, and keeps a noisy light from disturbing the history of
+every other light on the same pixel. Where several lights overlap, the ratio
+is an approximation: it spreads the shadow of one light over all of them in
+proportion to their weight.
 
-Random numbers come from interleaved gradient noise over the pixel
-coordinate, offset per frame by the R2 sequence and salted per light and per
-occlusion ray. There is no noise texture to load.
+Ambient occlusion traces two cosine-weighted hemisphere rays, limited to
+`ambient_occlusion_distance` metres, and writes the unoccluded fraction as the
+third visibility channel.
+
+Random numbers come from a rank-1 R2 lattice over the pixel coordinate,
+advanced per frame along the R2 sequence, so every pixel walks a
+low-discrepancy sequence of its own over time while each frame stays blue
+across the screen. Each light and each occlusion ray offsets both the lattice
+and the frame by a salt. There is no noise texture to load.
+
+## World volume
+
+Shadow and occlusion rays are traced through a world volume rather than grid
+by grid: one 32-bit grid id per voxel-sized cell and four occupancy levels,
+each a 2x2x2 reduction of the one below, which let a ray skip 2, 4, 8 or 16
+empty cells at a time.
+
+`WorldVolumeTracker` compares each frame's grids with the last frame's by
+handle, `version()` and `transform_version()`, and rebuilds only what changed.
+A grid that moved or was edited marks the cell box it covered last frame and
+the one it covers now, each grown by a cell; overlapping boxes are merged. For
+each box the gather shader, `world_gather.comp.hlsl`, clears every cell and
+writes the highest id among the grids whose own box overlaps it and which hold
+a solid voxel at the cell's centre, and the downsample then rebuilds only the
+matching boxes of each occupancy level. A frame in which nothing moved touches
+the volume not at all.
+
+The whole volume is rebuilt instead, by clearing it and splatting every grid's
+voxels with `world_build.comp.hlsl`, on the first frame, when the volume is
+created or resized, when its origin, size or enablement changes, when the list
+of grid handles differs in any way, since ids are grid indices and shift with
+it, and when the dirty boxes exceed 16 or an eighth of the volume.
 
 ## Temporal pass
 
-The world position is reprojected through the previous frame's
+The temporal, à-trous and visibility passes share one half-resolution grid,
+and each reads the G-buffer at the full-resolution pixel its sample stands
+for. The world position is first carried back to where its grid stood in the
+previous frame, through the grid's current and previous records, so a surface
+on a moving grid finds its own history rather than whatever the camera saw
+there before. That position is then reprojected through the previous frame's
 view-projection. A history tap is rejected when the reprojected `w` is
 non-positive, when the tap falls off screen, when the surface id differs, or
 when the stored view distance differs by more than
-`0.02 * expected + half a voxel`. The metadata image packs the surface id in
-the low 16 bits and the sample count above it.
-Surviving taps are combined with 2x2 bilinear weights.
+`0.02 * expected + half a voxel`. Surviving taps are combined with 2x2
+bilinear weights, each raised by a small floor so that a thin face whose only
+matching tap lands at a bilinear weight near zero keeps its history.
 
-The sample count rises to `history_limit` and the blend is `1 / count`, so a
-still camera converges quickly. `history_limit` is 32 normally and drops to 4
-on any frame where the light list or the environment changed, which is what
-keeps a scripted sun from ghosting. Resizing recreates the history images and
-clears the metadata to zero, so every pixel starts fresh.
+Moving shadows have no motion vectors, so a shadow that moved is caught by
+clamping the long history against a second, fast one. The fast history blends
+the 3x3 same-surface mean of this frame's samples in at `1/2`, so it follows a
+moving shadow within a frame or two while averaging far less noise than a
+single sample. The long history is clamped to the fast one plus or minus
+`2.5` times the fast history's expected noise, `sqrt(m (1 - m) / (3 taps))`
+for a mean `m` of bounded visibility, plus `0.02`. That box is tight where the
+surface is fully lit or fully shadowed, which is where a moving shadow's edge
+would otherwise trail, and wide only in a penumbra, where the noise is. When the
+3x3 samples all agree and the clamped history disagrees with them by more than
+`0.75`, both histories take the samples outright, so a hard shadow sweeping
+over a lit surface is replaced at once. The history is never reset by the
+clamp: the sample count is scaled by `exp(-2 d^2)`, where `d` is how far
+outside the box the history lay in deviations, so a small disagreement
+shortens the history a little and a large one almost entirely.
+
+The count then rises by one to at most `history_limit`, 32, and the blend is
+`1 / count`. There is no global reset when lights change: their colour and
+intensity live in the unshadowed images, not the history, and a light that
+moves is handled by the clamp where its shadows are. Resizing recreates the
+history images and clears the metadata to zero, so every pixel starts fresh.
 
 ## À-trous pass
 
-Each iteration is a five-tap cross on each axis with B3-spline weights, spaced
-by the step size. A tap contributes only when its face id matches, and is
-weighted by world-space distance to the centre and by luminance difference.
-This keeps edges between faces sharp while smoothing the stochastic noise.
+Each iteration is a 3x3 kernel with B-spline weights `1/2` and `1/4`, spaced
+by the step size. A tap contributes only when its surface id matches, and is
+weighted by world-space distance to the centre and, per channel, by
+`exp(-|v_tap - v_centre| / sigma)`. `sigma` runs from `0.15` for a converged
+pixel to `1.5` for one with a single sample, from the `1 / count` the temporal
+pass stores, so a pixel that has just lost its history is blurred harder and a
+converged one keeps its contact shadows sharp. Because visibility is bounded,
+the same thresholds hold in any scene.
 
 ## Composite
 
+Visibility is upsampled per pixel from the 3x3 half-resolution samples around
+it. A sample counts only when its surface id matches the pixel's, and is
+weighted by its distance in the half-resolution grid and by how far its
+surface point lies off the pixel's plane, so a shadow never bleeds across a
+face edge or between two parallel faces at different depths. A pixel with no
+matching sample, such as a face one pixel wide that no sample landed on, takes
+the nearest sample.
+
 Misses take the sky or the flat background colour depending on
 `BackgroundMode`. Hits compute
-`diffuse * (irradiance + ambient) + tint * (specular + ambient) + albedo * emissive`,
-where `ambient` is `frame.ambient * occlusion`, `tint` is
+`diffuse * (irradiance * V_d + ambient) + tint * (specular * V_s + ambient) + albedo * emissive`,
+where `V_d` and `V_s` are the filtered diffuse and specular visibility,
+`ambient` is `frame.ambient * occlusion`, `tint` is
 `mix(0.04, albedo, metallic)` and `diffuse` is `albedo * (1 - metallic)`.
 The ambient term is reflected by the specular tint as well as the diffuse
 colour, which is what stops metals from reading as black without an
 environment probe.
-The result is multiplied by exposure and tonemapped with the ACES fit or left
-linear, then written to the sRGB swapchain, which applies the transfer
-function.
+The result is multiplied by exposure and tonemapped with the ACES fit, which
+scales its input by 0.6 as the Narkowicz fit expects, or left linear, then
+written to the sRGB swapchain, which applies the transfer function.
 
 The gradient sky blends horizon to top above the horizon and horizon to ground
 below it, scaled by sky energy, and adds a disc for every directional light
@@ -211,7 +306,7 @@ matches the layouts `FrameResourcesVulkan` and each pass create. Read-only
 storage images are still declared `RWTexture2D`: they are bound as storage
 images in the general layout, never sampled.
 
-Binding 9 of set 0 is the ray statistics buffer the lighting shader adds its
+Binding 9 of set 0 is the ray statistics buffer the visibility shader adds its
 shadow and occlusion ray and step counts to while `FrameUniforms::profile_rays`
 is set, which it is only for frames being [profiled](profiling.md). The
 renderer reads and clears it after the next fence wait. `trace_steps`, a
@@ -223,18 +318,22 @@ every shader that does not read it.
 | `fullscreen.vert.hlsl` | Three-vertex triangle, outputs clip-space xy |
 | `grid_box.vert.hlsl` | One box per grid, bounding the primary pass |
 | `primary.frag.hlsl` | Camera rays into the G-buffer |
-| `lighting.comp.hlsl` | Shadow rays, light falloff, GGX specular, ambient occlusion |
+| `lighting.comp.hlsl` | Unshadowed light falloff and GGX specular, full resolution |
+| `visibility.comp.hlsl` | Shadow and occlusion rays into diffuse, specular and ambient visibility, half resolution |
+| `light_sample.hlsli` | Light culling, attenuation and jittered sample direction shared by both |
 | `light_cluster.comp.hlsl` | Per-tile bounds and the light bitmask |
-| `temporal.comp.hlsl` | Reprojection and accumulation |
-| `atrous.comp.hlsl` | Edge-aware spatial filter, step in a push constant |
+| `temporal.comp.hlsl` | Grid-motion reprojection, moment clamping and accumulation of visibility |
+| `atrous.comp.hlsl` | Edge-aware visibility filter, step in a push constant |
 | `composite.frag.hlsl` | Sky, albedo, exposure, tonemap |
 | `world_build.comp.hlsl` | Grid voxels into the world id volume |
-| `world_downsample.comp.hlsl` | One occupancy level from the one below |
+| `world_downsample.comp.hlsl` | One occupancy level, or a box of it, from the one below |
+| `world_gather.comp.hlsl` | A box of world ids from the grids overlapping it |
+| `world_pass.hlsli` | Push constants the world volume passes share |
 | `frame.hlsli` | Set 0 declarations, camera ray, face id helpers |
 | `trace.hlsli` | `trace_grid` over one grid |
 | `world_trace.hlsli` | `world_trace_any` over the world volume |
-| `noise.hlsli` | Interleaved gradient noise, disc and hemisphere sampling |
-| `lighting.hlsli` | Windowed inverse square, spot cone, luminance, GGX |
+| `noise.hlsli` | R2 lattice sampler, disc and hemisphere sampling |
+| `lighting.hlsli` | Windowed inverse square, spot cone, luminance, GGX and lobe widening |
 | `sky.hlsli` | Gradient sky and sun discs |
 | `tonemap.hlsli` | ACES fit |
 

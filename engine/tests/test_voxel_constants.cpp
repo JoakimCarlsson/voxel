@@ -5,7 +5,6 @@
 #include "tests/check.hpp"
 
 #include <cmath>
-#include <numbers>
 #include <voxel/scene.hpp>
 
 namespace voxel::test {
@@ -90,14 +89,14 @@ void test_voxel_constants() {
     history.view_projection = render_camera.view_projection;
     history.camera_position = render_camera.position;
     history.frame_index = 7;
-    history.history_limit = changed_history_limit;
+    history.history_limit = 5;
     const FrameUniforms uniforms = make_frame_uniforms(frame, history, 1);
     VOXEL_CHECK(approx(uniforms.camera_position, Vec3{0.0F, 0.0F, 5.0F}));
     VOXEL_CHECK(approx(uniforms.prev_camera_position, Vec3{0.0F, 0.0F, 5.0F}));
     VOXEL_CHECK(approx(uniforms.prev_view_projection.m[5],
                        render_camera.view_projection.m[5]));
     VOXEL_CHECK(uniforms.frame_index == 7);
-    VOXEL_CHECK(uniforms.history_limit == changed_history_limit);
+    VOXEL_CHECK(uniforms.history_limit == 5);
     VOXEL_CHECK(uniforms.light_count == 2);
     VOXEL_CHECK(uniforms.grid_count == 1);
     VOXEL_CHECK(uniforms.extent[0] == 1600 && uniforms.extent[1] == 800);
@@ -109,9 +108,7 @@ void test_voxel_constants() {
 
     const GpuLight sun = make_gpu_light(frame.lights[0]);
     VOXEL_CHECK(sun.kind == static_cast<std::uint32_t>(LightKind::Directional));
-    VOXEL_CHECK(approx(sun.radiance,
-                       Vec3{2.0F, 1.0F, 0.5F} * std::numbers::pi_v<float>,
-                       1e-3F));
+    VOXEL_CHECK(approx(sun.radiance, Vec3{2.0F, 1.0F, 0.5F}, 1e-3F));
     VOXEL_CHECK(approx(sun.source_radius, std::tan(radians(1.0F) * 0.5F)));
     VOXEL_CHECK((sun.flags & light_flag_shadow) != 0);
     VOXEL_CHECK((sun.flags & light_flag_in_sky) != 0);

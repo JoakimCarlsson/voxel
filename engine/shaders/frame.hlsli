@@ -72,6 +72,7 @@ struct GridRecord {
 [[vk::binding(2, 0)]] StructuredBuffer<GridRecord> grids;
 [[vk::binding(3, 0)]] StructuredBuffer<uint> voxels;
 [[vk::binding(4, 0)]] StructuredBuffer<float4> palettes;
+[[vk::binding(7, 0)]] StructuredBuffer<GridRecord> previous_grids;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> clusters;
 
 #define VOXEL_READONLY [[vk::ext_decorate(24)]]
@@ -140,6 +141,14 @@ uint surface_grid(uint surface) {
 float3 surface_normal(uint surface) {
     return grid_to_world_normal(grids[surface_grid(surface)],
                                 face_normal(surface_face(surface)));
+}
+
+uint2 visibility_extent() {
+    return (frame.extent + 1u) / 2u;
+}
+
+int2 representative_pixel(int2 visibility_pixel) {
+    return visibility_pixel * 2;
 }
 
 void camera_ray(float2 ndc, out float3 origin, out float3 direction) {
