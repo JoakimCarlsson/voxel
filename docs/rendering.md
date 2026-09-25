@@ -83,8 +83,8 @@ throws with the format name.
 | `irradiance` | `R16G16B16A16_SFLOAT` | Unshadowed direct diffuse irradiance, noise-free |
 | `specular` | `R16G16B16A16_SFLOAT` | Unshadowed direct specular, demodulated by the specular tint, noise-free |
 | `visibility_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's diffuse visibility, specular visibility and ambient occlusion |
-| `history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated visibility, second moment of diffuse visibility in `a`, ping-pong by frame parity |
-| `history_meta[2]` | `R32G32B32A32_UINT`, half resolution | View distance bits, sample count as float bits, surface id, second moments of specular visibility and occlusion as two halves |
+| `history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
+| `history_meta[2]` | `R32G32B32A32_UINT`, half resolution | View distance bits, sample count as float bits, surface id, fast specular visibility and occlusion as two halves |
 | `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, half resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
 
 Non-attachment images stay in the general layout and are read by subscript on
@@ -231,17 +231,20 @@ bilinear weights, each raised by a small floor so that a thin face whose only
 matching tap lands at a bilinear weight near zero keeps its history.
 
 Moving shadows have no motion vectors, so a shadow that moved is caught by
-clamping instead. The clamp box is centred on the mean of the 3x3 noisy
-neighbourhood and spans `1.5` times the larger of the neighbourhood's
-deviation and the pixel's own temporal deviation, from the running first and
-second moments. The temporal deviation is what keeps a converged penumbra from
-being clamped by a neighbourhood whose few samples happened to agree, which is
-what made shadows shimmer; a fully lit or fully shadowed pixel has none, so
-when a shadow sweeps over it the box collapses and history is replaced at
-once. The history is never reset by the clamp: the sample count is scaled by
-`exp(-2 d^2)`, where `d` is how far outside the box the history lay in
-deviations, so a small disagreement shortens the history a little and a large
-one almost entirely.
+clamping the long history against a second, fast one. The fast history blends
+the 3x3 same-surface mean of this frame's samples in at `1/2`, so it follows a
+moving shadow within a frame or two while averaging far less noise than a
+single sample. The long history is clamped to the fast one plus or minus
+`2.5` times the fast history's expected noise, `sqrt(m (1 - m) / (3 taps))`
+for a mean `m` of bounded visibility, plus `0.02`. That box is tight where the
+surface is fully lit or fully shadowed, which is where a moving shadow's edge
+would otherwise trail, and wide only in a penumbra, where the noise is. When the
+3x3 samples all agree and the clamped history disagrees with them by more than
+`0.75`, both histories take the samples outright, so a hard shadow sweeping
+over a lit surface is replaced at once. The history is never reset by the
+clamp: the sample count is scaled by `exp(-2 d^2)`, where `d` is how far
+outside the box the history lay in deviations, so a small disagreement
+shortens the history a little and a large one almost entirely.
 
 The count then rises by one to at most `history_limit`, 32, and the blend is
 `1 / count`. There is no global reset when lights change: their colour and

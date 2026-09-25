@@ -17,15 +17,20 @@ RWTexture2D<uint4> history_meta_out;
 [[vk::binding(7, 1)]] VOXEL_WRITEONLY [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> filter_out;
 
-static const float clamp_sigma = 1.5;
+static const float clamp_sigma = 2.5;
 static const float clamp_floor = 0.02;
 static const float anti_lag_strength = 2.0;
+static const float fast_history_limit = 2.0;
+static const float fast_blend_noise =
+    1.0 / (2.0 * fast_history_limit - 1.0);
+static const float uniform_range = 0.01;
+static const float disagreement = 0.75;
 static const int moment_radius = 1;
 static const float tap_weight_floor = 1e-2;
 
 struct History {
     float3 mean;
-    float3 second_moment;
+    float3 fast;
     float count;
 };
 
@@ -42,7 +47,7 @@ bool tap_valid(int2 tap, uint surface, float expected_distance) {
     return abs(previous_distance - expected_distance) < tolerance;
 }
 
-float3 second_moment_of(float4 visibility, uint packed) {
+float3 fast_of(float4 visibility, uint packed) {
     return float3(visibility.w, f16tof32(packed), f16tof32(packed >> 16u));
 }
 
@@ -57,7 +62,7 @@ float3 previous_position(float3 position, uint surface) {
 History reproject(float3 position, uint surface) {
     History history;
     history.mean = float3(0.0, 0.0, 0.0);
-    history.second_moment = float3(0.0, 0.0, 0.0);
+    history.fast = float3(0.0, 0.0, 0.0);
     history.count = 0.0;
     const float3 previous = previous_position(position, surface);
     const float4 clip =
@@ -86,8 +91,7 @@ History reproject(float3 position, uint surface) {
         const float4 visibility = history_visibility_in[tap];
         const uint4 meta = history_meta_in[tap];
         history.mean += visibility.xyz * weights[i];
-        history.second_moment +=
-            second_moment_of(visibility, meta.w) * weights[i];
+        history.fast += fast_of(visibility, meta.w) * weights[i];
         weight_sum += weights[i];
         count = min(count, asfloat(meta.y));
     }
@@ -95,7 +99,7 @@ History reproject(float3 position, uint surface) {
         return history;
     }
     history.mean /= weight_sum;
-    history.second_moment /= weight_sum;
+    history.fast /= weight_sum;
     history.count = count;
     return history;
 }
@@ -119,48 +123,52 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     History history = reproject(position.xyz, surface);
 
     float3 mean = noisy;
-    float3 second_moment = noisy * noisy;
+    float3 fast = noisy;
+    float taps = 1.0;
     float count = 1.0;
     if (history.count > 0.0) {
+        float3 low = float3(1.0, 1.0, 1.0);
+        float3 high = float3(0.0, 0.0, 0.0);
         float3 sum = float3(0.0, 0.0, 0.0);
-        float3 sum_squares = float3(0.0, 0.0, 0.0);
-        float taps = 0.0;
+        taps = 0.0;
         for (int y = -moment_radius; y <= moment_radius; ++y) {
             for (int x = -moment_radius; x <= moment_radius; ++x) {
                 const int2 tap = px + int2(x, y);
                 if (any(tap < 0) || any(uint2(tap) >= visibility_extent()) ||
+                    gbuffer_surface[representative_pixel(tap)] != surface ||
                     gbuffer_position[representative_pixel(tap)].w <= 0.0) {
                     continue;
                 }
                 const float3 value = visibility_noisy[tap].xyz;
+                low = min(low, value);
+                high = max(high, value);
                 sum += value;
-                sum_squares += value * value;
                 taps += 1.0;
             }
         }
         const float3 spatial_mean = sum / taps;
-        const float3 spatial_variance =
-            max(sum_squares / taps - spatial_mean * spatial_mean, 0.0);
-        const float3 temporal_variance = max(
-            history.second_moment - history.mean * history.mean, 0.0);
+
+        fast = lerp(history.fast, spatial_mean,
+                    1.0 / min(history.count + 1.0, fast_history_limit));
         const float3 deviation =
-            sqrt(max(spatial_variance, temporal_variance)) + clamp_floor;
-        const float3 lo = spatial_mean - clamp_sigma * deviation;
-        const float3 hi = spatial_mean + clamp_sigma * deviation;
-        const float3 clamped = clamp(history.mean, lo, hi);
+            sqrt(saturate(fast * (1.0 - fast)) * fast_blend_noise / taps) +
+            clamp_floor;
+        float3 clamped = clamp(history.mean, fast - clamp_sigma * deviation,
+                               fast + clamp_sigma * deviation);
+        const bool3 overturned = and((high - low) < uniform_range,
+                                     abs(clamped - spatial_mean) > disagreement);
+        clamped = select(overturned, spatial_mean, clamped);
+        fast = select(overturned, spatial_mean, fast);
         const float3 excess = abs(history.mean - clamped) / deviation;
         const float lag = max(max(excess.x, excess.y), excess.z);
 
         count = min(history.count * exp(-anti_lag_strength * lag * lag) + 1.0,
                     float(max(frame.history_limit, 1u)));
-        const float blend = 1.0 / count;
-        mean = lerp(clamped, noisy, blend);
-        second_moment = lerp(max(history.second_moment, clamped * clamped),
-                             noisy * noisy, blend);
+        mean = lerp(clamped, noisy, 1.0 / count);
     }
-    history_visibility_out[px] = float4(mean, second_moment.x);
+    history_visibility_out[px] = float4(mean, fast.x);
     history_meta_out[px] =
         uint4(asuint(position.w), asuint(count), surface,
-              f32tof16(second_moment.y) | (f32tof16(second_moment.z) << 16u));
+              f32tof16(fast.y) | (f32tof16(fast.z) << 16u));
     filter_out[px] = float4(mean, 1.0 / count);
 }
