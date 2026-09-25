@@ -72,6 +72,7 @@ struct GridRecord {
 [[vk::binding(2, 0)]] StructuredBuffer<GridRecord> grids;
 [[vk::binding(3, 0)]] StructuredBuffer<uint> voxels;
 [[vk::binding(4, 0)]] StructuredBuffer<float4> palettes;
+[[vk::binding(7, 0)]] StructuredBuffer<GridRecord> previous_grids;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> clusters;
 
 #define VOXEL_READONLY [[vk::ext_decorate(24)]]

@@ -13,6 +13,8 @@ RWTexture2D<float4> gbuffer_material;
 RWTexture2D<float4> irradiance_out;
 [[vk::binding(4, 1)]] VOXEL_WRITEONLY [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> specular_out;
+[[vk::binding(5, 1)]] VOXEL_WRITEONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> visibility_out;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> ray_stats;
 
 void add_wide(uint low, uint value) {
@@ -43,6 +45,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     if (position.w <= 0.0) {
         irradiance_out[px] = float4(0.0, 0.0, 0.0, 0.0);
         specular_out[px] = float4(0.0, 0.0, 0.0, 0.0);
+        visibility_out[px] = float4(1.0, 1.0, 1.0, 0.0);
         return;
     }
     const uint surface = gbuffer_surface[px];
@@ -63,6 +66,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
 
     float3 irradiance = float3(0.0, 0.0, 0.0);
     float3 specular = float3(0.0, 0.0, 0.0);
+    float4 visibility_weights = float4(0.0, 0.0, 0.0, 0.0);
     uint4 ray_counts = uint4(0u, 0u, 0u, 0u);
     for (uint word = 0u; word < frame.light_words; ++word) {
         uint bits = clusters[cluster_base + word];
@@ -75,13 +79,15 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
                 continue;
             }
             const float2 d = disc_sample(rand2(uint2(px), i + 1u));
+            float3 l;
             float3 to_light;
             float attenuation = 1.0;
+            float angular_radius = light.source_radius;
             float t_max = 1e6;
             float3 tangent;
             float3 bitangent;
             if (light.kind == kind_directional) {
-                const float3 l = -light.direction;
+                l = -light.direction;
                 tangent_frame(l, tangent, bitangent);
                 to_light = normalize(
                     l + (tangent * d.x + bitangent * d.y) * light.source_radius);
@@ -91,7 +97,9 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
                 if (d2 > light.range * light.range) {
                     continue;
                 }
-                const float3 l = delta * rsqrt(max(d2, 1e-8));
+                const float inverse_distance = rsqrt(max(d2, 1e-8));
+                l = delta * inverse_distance;
+                angular_radius = light.source_radius * inverse_distance;
                 attenuation = windowed_inverse_square(d2, light.inv_range_sq);
                 if (light.kind == kind_spot) {
                     attenuation *= spot_cone(dot(-l, light.direction),
@@ -109,11 +117,25 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
                 to_light = segment / segment_length;
                 t_max = segment_length - 1e-3;
             }
-            const float n_dot_l = dot(normal, to_light);
-            if (n_dot_l <= 0.0) {
+            const float n_dot_l = dot(normal, l);
+            const float sampled_n_dot_l = dot(normal, to_light);
+            if (n_dot_l <= 0.0 && sampled_n_dot_l <= 0.0) {
                 continue;
             }
-            float visibility = 1.0;
+            const float lobe_roughness =
+                widened_roughness(roughness, angular_radius);
+            if (n_dot_l > 0.0) {
+                const float energy = attenuation * n_dot_l;
+                irradiance += light.radiance * energy;
+                specular += light.radiance *
+                            (energy * specular_lobe(normal, view, l, n_dot_v,
+                                                    n_dot_l, roughness,
+                                                    lobe_roughness));
+            }
+            if (sampled_n_dot_l <= 0.0) {
+                continue;
+            }
+            float visible = 1.0;
             if ((light.flags & flag_shadow) != 0u) {
                 const uint steps_before = trace_steps;
                 const bool blocked =
@@ -121,19 +143,28 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
                 ray_counts.x += 1u;
                 ray_counts.y += trace_steps - steps_before;
                 if (blocked) {
-                    visibility = 0.0;
+                    visible = 0.0;
                 }
             }
-            const float energy = attenuation * n_dot_l * visibility;
-            irradiance += light.radiance * energy;
-            const float3 half_vector = normalize(to_light + view);
-            const float n_dot_h = max(dot(normal, half_vector), 0.0);
-            const float lobe = d_ggx(n_dot_h, roughness) *
-                               g_smith(n_dot_v, n_dot_l, roughness) /
-                               (4.0 * n_dot_v * n_dot_l);
-            specular += light.radiance * (energy * lobe);
+            const float diffuse_weight =
+                luminance(light.radiance) * attenuation * sampled_n_dot_l;
+            const float specular_weight =
+                diffuse_weight * specular_lobe(normal, view, to_light, n_dot_v,
+                                               sampled_n_dot_l, roughness,
+                                               lobe_roughness);
+            visibility_weights +=
+                float4(diffuse_weight * visible, diffuse_weight,
+                       specular_weight * visible, specular_weight);
         }
     }
+    const float diffuse_visibility =
+        visibility_weights.y > 0.0
+            ? visibility_weights.x / visibility_weights.y
+            : 1.0;
+    const float specular_visibility =
+        visibility_weights.w > 0.0
+            ? visibility_weights.z / visibility_weights.w
+            : diffuse_visibility;
 
     float ambient_occlusion = 1.0;
     if (frame.ao_rays > 0u) {
@@ -153,8 +184,10 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
         ambient_occlusion =
             1.0 - frame.ao_intensity * float(occluded) / float(frame.ao_rays);
     }
-    irradiance_out[px] = float4(irradiance, ambient_occlusion);
+    irradiance_out[px] = float4(irradiance, 0.0);
     specular_out[px] = float4(specular, 0.0);
+    visibility_out[px] = float4(diffuse_visibility, specular_visibility,
+                                ambient_occlusion, 0.0);
     if (frame.profile_rays != 0u) {
         record_ray_stats(ray_counts);
     }

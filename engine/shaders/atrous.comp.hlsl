@@ -1,5 +1,4 @@
 #include "frame.hlsli"
-#include "lighting.hlsli"
 
 [[vk::binding(0, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> filter_in;
@@ -16,8 +15,9 @@ struct Step {
 
 [[vk::push_constant]] Step pc;
 
-static const float kernel[5] = {1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0,
-                                1.0 / 16.0};
+static const float kernel[2] = {1.0 / 2.0, 1.0 / 4.0};
+static const float converged_sigma = 0.15;
+static const float fresh_sigma = 1.5;
 
 [numthreads(8, 8, 1)]
 void main(uint3 thread_id : SV_DispatchThreadID) {
@@ -32,38 +32,32 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
         return;
     }
     const uint face = gbuffer_surface[px];
-    const float centre_luminance = luminance(centre.rgb);
     const float position_scale = 1.0 / (2.0 * frame.voxel_size * float(pc.step));
+    const float inverse_sigma =
+        1.0 / lerp(converged_sigma, fresh_sigma, centre.w);
 
-    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
-    float weight_sum = 0.0;
-    for (int axis = 0; axis < 2; ++axis) {
-        for (int k = 0; k < 5; ++k) {
-            if (axis == 1 && k == 2) {
-                continue;
-            }
-            int2 offset = int2(0, 0);
-            offset[axis] = (k - 2) * pc.step;
-            const int2 tap = px + offset;
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float3 weight_sum = float3(0.0, 0.0, 0.0);
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const int2 tap = px + int2(x, y) * pc.step;
             if (any(tap < 0) || any(uint2(tap) >= frame.extent)) {
                 continue;
             }
             const float4 tap_position = gbuffer_position[tap];
-            if (tap_position.w <= 0.0) {
+            if (tap_position.w <= 0.0 || gbuffer_surface[tap] != face) {
                 continue;
             }
-            if (gbuffer_surface[tap] != face) {
-                continue;
-            }
-            const float4 value = filter_in[tap];
+            const float3 value = filter_in[tap].xyz;
             const float plane_weight =
                 exp(-length(tap_position.xyz - position.xyz) * position_scale);
-            const float luminance_weight =
-                exp(-abs(luminance(value.rgb) - centre_luminance) / 0.4);
-            const float weight = kernel[k] * plane_weight * luminance_weight;
+            const float3 value_weight =
+                exp(-abs(value - centre.xyz) * inverse_sigma);
+            const float3 weight = kernel[abs(x)] * kernel[abs(y)] *
+                                  plane_weight * value_weight;
             sum += value * weight;
             weight_sum += weight;
         }
     }
-    filter_out[px] = weight_sum > 0.0 ? sum / weight_sum : centre;
+    filter_out[px] = float4(sum / max(weight_sum, 1e-6), centre.w);
 }

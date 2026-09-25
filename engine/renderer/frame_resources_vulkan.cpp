@@ -37,17 +37,6 @@ constexpr std::array<std::uint32_t, 6> ray_stat_words{};
     return true;
 }
 
-[[nodiscard]] bool same_lighting(const FrameUniforms& a,
-                                 const FrameUniforms& b) noexcept {
-    return a.ambient == b.ambient && a.sky_top == b.sky_top &&
-           a.sky_energy == b.sky_energy && a.sky_horizon == b.sky_horizon &&
-           a.exposure == b.exposure && a.sky_ground == b.sky_ground &&
-           a.tonemapper == b.tonemapper && a.ao_distance == b.ao_distance &&
-           a.ao_rays == b.ao_rays && a.background_mode == b.background_mode &&
-           a.background_color == b.background_color &&
-           a.ao_intensity == b.ao_intensity;
-}
-
 } // namespace
 
 FrameResourcesVulkan::FrameResourcesVulkan(vk::Device device,
@@ -85,6 +74,8 @@ void FrameResourcesVulkan::initialize() {
         vk::DescriptorSetLayoutBinding{6, vk::DescriptorType::eStorageImage,
                                        WorldVolumeVulkan::occupancy_levels,
                                        stages},
+        vk::DescriptorSetLayoutBinding{7, vk::DescriptorType::eStorageBuffer, 1,
+                                       stages},
         vk::DescriptorSetLayoutBinding{8, vk::DescriptorType::eStorageBuffer, 1,
                                        stages},
         vk::DescriptorSetLayoutBinding{9, vk::DescriptorType::eStorageBuffer, 1,
@@ -95,7 +86,7 @@ void FrameResourcesVulkan::initialize() {
 
     const std::array pool_sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 6},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 7},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
                                1 + WorldVolumeVulkan::occupancy_levels},
     };
@@ -138,6 +129,9 @@ void FrameResourcesVulkan::ensure_capacity(std::uint32_t voxel_words,
               changed;
     changed =
         grow_host_buffer(allocator_, table_buffer_, table_bytes) || changed;
+    changed =
+        grow_host_buffer(allocator_, previous_table_buffer_, table_bytes) ||
+        changed;
     changed =
         grow_host_buffer(allocator_, lights_buffer_, light_bytes) || changed;
     if (changed) {
@@ -187,6 +181,14 @@ void FrameResourcesVulkan::write_descriptor_set() {
             &infos[binding]};
     }
     device_.updateDescriptorSets(writes, {});
+
+    const vk::DescriptorBufferInfo previous_table_info{
+        vk::Buffer{previous_table_buffer_.buffer}, 0, VK_WHOLE_SIZE};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 7, 0, 1,
+                               vk::DescriptorType::eStorageBuffer, nullptr,
+                               &previous_table_info},
+        {});
 
     const vk::DescriptorBufferInfo ray_stats_info{
         vk::Buffer{ray_stats_buffer_.buffer}, 0, VK_WHOLE_SIZE};
@@ -278,6 +280,7 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
                       palettes.size() * palette_entry_bytes);
     write_host_buffer(allocator_, table_buffer_, table.records.data(),
                       table.records.size() * sizeof(GridRecord));
+    records_ = table.records;
     record_signature(frame);
 }
 
@@ -285,7 +288,32 @@ void FrameResourcesVulkan::update_grid_table(const RenderFrame& frame) {
     const GridTable table = build_grid_table(frame.grids);
     write_host_buffer(allocator_, table_buffer_, table.records.data(),
                       table.records.size() * sizeof(GridRecord));
+    records_ = table.records;
     record_signature(frame);
+}
+
+void FrameResourcesVulkan::write_previous_grid_table(
+    std::span<const GridSignature> previous_signature,
+    std::span<const GridRecord> previous_records) {
+    std::vector<GridRecord> records = records_;
+    for (std::size_t index = 0; index < records.size(); ++index) {
+        const VoxelGridHandle handle = signature_[index].handle;
+        const bool same_slot = index < previous_signature.size() &&
+                               previous_signature[index].handle == handle;
+        const auto found = same_slot
+                               ? previous_signature.begin() +
+                                     static_cast<std::ptrdiff_t>(index)
+                               : std::ranges::find(previous_signature, handle,
+                                                   &GridSignature::handle);
+        if (found != previous_signature.end()) {
+            records[index] = previous_records[static_cast<std::size_t>(
+                found - previous_signature.begin())];
+        }
+    }
+    if (!records.empty()) {
+        write_host_buffer(allocator_, previous_table_buffer_, records.data(),
+                          records.size() * sizeof(GridRecord));
+    }
 }
 
 void FrameResourcesVulkan::record_signature(const RenderFrame& frame) {
@@ -296,13 +324,15 @@ void FrameResourcesVulkan::record_signature(const RenderFrame& frame) {
     }
 }
 
-FrameUploadResult FrameResourcesVulkan::upload(const RenderFrame& frame,
-                                               const FrameHistory& history) {
+std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
+                                           const FrameHistory& history) {
     ensure_capacity(0, 0, static_cast<std::uint32_t>(frame.grids.size()),
                     static_cast<std::uint32_t>(frame.lights.size()));
     ensure_cluster_capacity(frame.extent,
                             static_cast<std::uint32_t>(frame.lights.size()));
 
+    const std::vector<GridSignature> previous_signature = signature_;
+    const std::vector<GridRecord> previous_records = records_;
     bool grids_changed = frame.grids.size() != signature_.size();
     bool transforms_changed = false;
     for (std::size_t index = 0; !grids_changed && index < frame.grids.size();
@@ -320,6 +350,7 @@ FrameUploadResult FrameResourcesVulkan::upload(const RenderFrame& frame,
     } else if (transforms_changed) {
         update_grid_table(frame);
     }
+    write_previous_grid_table(previous_signature, previous_records);
 
     std::vector<GpuLight> lights;
     lights.reserve(frame.lights.size());
@@ -331,18 +362,9 @@ FrameUploadResult FrameResourcesVulkan::upload(const RenderFrame& frame,
 
     const auto grid_count = static_cast<std::uint32_t>(frame.grids.size());
     FrameUniforms uniforms = make_frame_uniforms(frame, history, grid_count);
-    const bool lighting_changed =
-        has_previous_ && (lights != previous_lights_ ||
-                          !same_lighting(uniforms, previous_uniforms_));
-    uniforms.history_limit =
-        lighting_changed ? changed_history_limit : default_history_limit;
     uniforms.profile_rays = profile_rays_ ? 1U : 0U;
     write_host_buffer(allocator_, frame_buffer_, &uniforms, sizeof(uniforms));
-
-    previous_lights_ = std::move(lights);
-    previous_uniforms_ = uniforms;
-    has_previous_ = true;
-    return FrameUploadResult{grid_count, lighting_changed};
+    return grid_count;
 }
 
 void FrameResourcesVulkan::cleanup() noexcept {
@@ -350,6 +372,7 @@ void FrameResourcesVulkan::cleanup() noexcept {
     destroy_host_buffer(allocator_, clusters_buffer_);
     destroy_host_buffer(allocator_, palettes_buffer_);
     destroy_host_buffer(allocator_, voxels_buffer_);
+    destroy_host_buffer(allocator_, previous_table_buffer_);
     destroy_host_buffer(allocator_, table_buffer_);
     destroy_host_buffer(allocator_, lights_buffer_);
     destroy_host_buffer(allocator_, frame_buffer_);

@@ -6,7 +6,7 @@
 #include "renderer/world_volume_vulkan.hpp"
 
 #include <cstdint>
-#include <utility>
+#include <span>
 #include <vector>
 #include <vulkan/vulkan.hpp>
 
@@ -19,11 +19,6 @@ struct RayStats {
     std::uint64_t shadow_steps{};
     std::uint64_t ao_rays{};
     std::uint64_t ao_steps{};
-};
-
-struct FrameUploadResult {
-    std::uint32_t grid_count{};
-    bool lighting_changed{};
 };
 
 class FrameResourcesVulkan final {
@@ -41,8 +36,7 @@ class FrameResourcesVulkan final {
         return set_;
     }
 
-    FrameUploadResult upload(const RenderFrame& frame,
-                             const FrameHistory& history);
+    std::uint32_t upload(const RenderFrame& frame, const FrameHistory& history);
 
     void upload_world(vk::CommandBuffer command_buffer,
                       const RenderFrame& frame);
@@ -69,6 +63,9 @@ class FrameResourcesVulkan final {
     void repack_grids(const RenderFrame& frame);
     void update_grid_table(const RenderFrame& frame);
     void record_signature(const RenderFrame& frame);
+    void
+    write_previous_grid_table(std::span<const GridSignature> previous_signature,
+                              std::span<const GridRecord> previous_records);
 
     vk::Device device_{};
     VmaAllocator_T* allocator_{};
@@ -78,15 +75,14 @@ class FrameResourcesVulkan final {
     HostBuffer frame_buffer_{};
     HostBuffer lights_buffer_{};
     HostBuffer table_buffer_{};
+    HostBuffer previous_table_buffer_{};
     HostBuffer voxels_buffer_{};
     HostBuffer palettes_buffer_{};
     HostBuffer clusters_buffer_{};
     HostBuffer ray_stats_buffer_{};
     WorldVolumeVulkan world_volume_;
     std::vector<GridSignature> signature_;
-    std::vector<GpuLight> previous_lights_;
-    FrameUniforms previous_uniforms_{};
-    bool has_previous_{};
+    std::vector<GridRecord> records_;
     bool profile_rays_{};
 };
 

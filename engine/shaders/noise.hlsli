@@ -6,17 +6,25 @@
 static const float noise_pi = 3.14159265358979;
 static const float2 r2_step = float2(0.7548776662, 0.5698402910);
 
-float interleaved_gradient_noise(uint2 pixel) {
-    const float2 p = float2(pixel);
-    return frac(52.9829189 * frac(0.06711056 * p.x + 0.00583715 * p.y));
+static const uint roberts_a = 3518319155u;
+static const uint roberts_b = 2882110345u;
+static const uint roberts_c = 2360945575u;
+static const uint2 salt_lattice_step = uint2(107u, 239u);
+static const uint salt_frame_step = 1237u;
+static const uint frame_period_mask = 4095u;
+
+float2 r2_lattice(uint2 pixel) {
+    const uint2 lattice =
+        uint2(pixel.x * roberts_a + pixel.y * roberts_b,
+              pixel.x * roberts_b + pixel.y * roberts_c);
+    return float2(lattice >> 8u) / 16777216.0;
 }
 
 float2 rand2(uint2 pixel, uint salt) {
-    const uint2 shift = uint2(salt * 17u + 3u, salt * 29u + 11u);
-    const float2 base =
-        float2(interleaved_gradient_noise(pixel + shift),
-               interleaved_gradient_noise(pixel + shift.yx + uint2(7u, 5u)));
-    return frac(base + float(frame.frame_index & 1023u) * r2_step);
+    const uint frame_step = (frame.frame_index + salt * salt_frame_step) &
+                            frame_period_mask;
+    return frac(r2_lattice(pixel + salt * salt_lattice_step) +
+                float(frame_step) * r2_step);
 }
 
 float2 disc_sample(float2 u) {

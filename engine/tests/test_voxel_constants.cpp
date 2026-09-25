@@ -89,14 +89,14 @@ void test_voxel_constants() {
     history.view_projection = render_camera.view_projection;
     history.camera_position = render_camera.position;
     history.frame_index = 7;
-    history.history_limit = changed_history_limit;
+    history.history_limit = 5;
     const FrameUniforms uniforms = make_frame_uniforms(frame, history, 1);
     VOXEL_CHECK(approx(uniforms.camera_position, Vec3{0.0F, 0.0F, 5.0F}));
     VOXEL_CHECK(approx(uniforms.prev_camera_position, Vec3{0.0F, 0.0F, 5.0F}));
     VOXEL_CHECK(approx(uniforms.prev_view_projection.m[5],
                        render_camera.view_projection.m[5]));
     VOXEL_CHECK(uniforms.frame_index == 7);
-    VOXEL_CHECK(uniforms.history_limit == changed_history_limit);
+    VOXEL_CHECK(uniforms.history_limit == 5);
     VOXEL_CHECK(uniforms.light_count == 2);
     VOXEL_CHECK(uniforms.grid_count == 1);
     VOXEL_CHECK(uniforms.extent[0] == 1600 && uniforms.extent[1] == 800);
