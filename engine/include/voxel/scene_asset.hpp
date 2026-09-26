@@ -24,6 +24,7 @@ struct EnvironmentSettings {
     float ambient_occlusion_intensity{1.0F};
     float exposure{1.0F};
     Tonemapper tonemapper{Tonemapper::Aces};
+    Fog fog{};
 
     [[nodiscard]] bool
     operator==(const EnvironmentSettings&) const noexcept = default;

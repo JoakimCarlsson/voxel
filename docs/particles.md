@@ -119,8 +119,15 @@ their velocities by `viscosity`, which keeps the cloud from jittering. With
 buoyancy from an upward `gravity`, some damping and `Rigid` collision, smoke
 released in a closed voxel room rises, spreads under the ceiling and fills the
 room downwards; break a hole in the roof and the pressure pushes it out, since
-collision is against the grids as they are that step. A pool of particles only
-pushes itself, so smoke from two emitters passes through each other.
+collision is against the grids as they are that step. Every emitter steps in
+the same sub-steps and one hash holds the gas of all of them, in world space, so
+smoke from two emitters crowds the same room rather than passing through itself.
+
+Moving voxel bodies stir gas. `Scene::advance_particles` hands each active body
+moving faster than 0.05 m/s to the simulation as a `ParticleMover`, an oriented
+box with its linear and angular velocity. Gas near the box is dragged towards
+the velocity of its surface, scaled by the effect's `stir`, and gas inside it is
+pushed out, so a crate thrown through smoke parts it and leaves a swirling wake.
 
 ## Sub emitters
 
@@ -161,8 +168,8 @@ effect. The renderer then:
 
 1. **Sorts** all particles back to front by distance to the camera, keeping the
    nearest `particle_render_limit`, and packs them with their styles.
-2. **Builds the density volume** on the CPU. Every particle of a volumetric,
-   self-shadowing effect splats `alpha * density` into a grid of at most
+2. **Builds the density volume** on the CPU. Every particle of a volumetric
+   effect that self-shadows or casts shadows splats `alpha * density` into a grid of at most
    `particle_volume_max_dim` cells per axis fitted around them all.
 3. **Lights each particle once**, in `particle_light.comp.hlsl`: the ambient
    term plus every light, each shadowed by one ray through the world volume
@@ -199,8 +206,12 @@ lights the rim of a plume against the sun. Soft particles fade within
 | `velocity` | Stretched along the screen-space velocity by `velocity_stretch`, for sparks and rain |
 | `horizontal` | Lies flat in the XZ plane, for ripples and ground decals |
 
-Particles do not cast shadows on the world and are not reflected; the smoke in
-Teardown does not either. There is no texture or flipbook support: the sprites
+Volumetric effects with `cast_shadows` set shadow the world through the same
+density volume: shadow rays from every surface are multiplied by the smoke's
+transmittance towards the light, ambient occlusion rays count it as partial
+occlusion, and [fog](rendering.md#fog-passes) light shafts are cut off where
+the smoke is thick. Other particles cast no shadows, and no particle is
+reflected. There is no texture or flipbook support: the sprites
 are procedural, which is what keeps the pass to one pipeline with no samplers.
 
 ## Authoring

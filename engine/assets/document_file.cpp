@@ -195,6 +195,40 @@ constexpr const char* ui_format = "voxel.ui";
     return value == Tonemapper::Aces ? "aces" : "linear";
 }
 
+[[nodiscard]] json::Value write_fog(const Fog& fog) {
+    json::Value result = json::Value::object();
+    result.set("enabled", json::Value::boolean(fog.enabled));
+    result.set("color", write_color(fog.color));
+    result.set("density", json::Value::number(fog.density));
+    result.set("height", json::Value::number(fog.height));
+    result.set("falloff", json::Value::number(fog.falloff));
+    result.set("anisotropy", json::Value::number(fog.anisotropy));
+    result.set("distance", json::Value::number(fog.distance));
+    result.set("ambient", json::Value::number(fog.ambient));
+    return result;
+}
+
+[[nodiscard]] Fog read_fog(const json::Value* source) {
+    Fog fog{};
+    if (source == nullptr) {
+        return fog;
+    }
+    const auto number = [source](std::string_view key, float fallback) {
+        return static_cast<float>(source->number_or(key, fallback));
+    };
+    fog.enabled = source->bool_or("enabled", false);
+    if (const json::Value* color = source->find("color"); color != nullptr) {
+        fog.color = read_color(color);
+    }
+    fog.density = number("density", fog.density);
+    fog.height = number("height", fog.height);
+    fog.falloff = number("falloff", fog.falloff);
+    fog.anisotropy = number("anisotropy", fog.anisotropy);
+    fog.distance = number("distance", fog.distance);
+    fog.ambient = number("ambient", fog.ambient);
+    return fog;
+}
+
 [[nodiscard]] json::Value
 write_environment(const EnvironmentSettings& settings) {
     json::Value result = json::Value::object();
@@ -218,6 +252,7 @@ write_environment(const EnvironmentSettings& settings) {
     result.set("exposure", json::Value::number(settings.exposure));
     result.set("tonemapper",
                json::Value::text(tonemapper_key(settings.tonemapper)));
+    result.set("fog", write_fog(settings.fog));
     return result;
 }
 
@@ -252,6 +287,7 @@ write_environment(const EnvironmentSettings& settings) {
     settings.tonemapper = source->string_or("tonemapper", "aces") == "linear"
                               ? Tonemapper::Linear
                               : Tonemapper::Aces;
+    settings.fog = read_fog(source->find("fog"));
     return settings;
 }
 

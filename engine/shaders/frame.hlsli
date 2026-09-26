@@ -39,6 +39,20 @@ struct FrameUniforms {
     uint profile_rays;
     uint pad1;
     uint pad2;
+    float3 volume_origin;
+    float volume_cell;
+    uint3 volume_dims;
+    uint volume_shadows;
+    float3 fog_color;
+    float fog_density;
+    float fog_height;
+    float fog_falloff;
+    float fog_anisotropy;
+    float fog_distance;
+    float fog_ambient;
+    uint fog_enabled;
+    uint fog_pad0;
+    uint fog_pad1;
 };
 
 struct Light {
@@ -74,6 +88,7 @@ struct GridRecord {
 [[vk::binding(4, 0)]] StructuredBuffer<float4> palettes;
 [[vk::binding(7, 0)]] StructuredBuffer<GridRecord> previous_grids;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> clusters;
+[[vk::binding(11, 0)]] StructuredBuffer<float> particle_density;
 
 #define VOXEL_READONLY [[vk::ext_decorate(24)]]
 #define VOXEL_WRITEONLY [[vk::ext_decorate(25)]]

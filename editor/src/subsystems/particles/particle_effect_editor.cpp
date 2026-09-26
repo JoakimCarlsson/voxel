@@ -458,6 +458,7 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         property_float("Spacing", gas.spacing, 0.01F, 0.05F, 4.0F);
         property_float("Pressure", gas.pressure, 0.05F, 0.0F, 100.0F);
         property_float("Viscosity", gas.viscosity, 0.01F, 0.0F, 1.0F);
+        property_float("Stir", gas.stir, 0.01F, 0.0F, 1.0F);
         end_property_table();
     }
 
@@ -490,6 +491,7 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         if (draw.shading == ParticleShading::Volumetric) {
             property_float("Density", draw.density, 0.05F, 0.0F, 100.0F);
             property_checkbox("Self shadow", draw.self_shadow);
+            property_checkbox("Cast shadows", draw.cast_shadows);
         }
         if (draw.shading != ParticleShading::Unlit) {
             property_checkbox("Receive shadows", draw.receive_shadows);

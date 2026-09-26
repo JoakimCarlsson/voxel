@@ -6,7 +6,8 @@
 
 Per-scene settings that are not attached to any object: what the camera sees
 where nothing is hit, where ambient light comes from, how strong ambient
-occlusion is, and how the final image is exposed and tonemapped.
+occlusion is, how thick the fog is, and how the final image is exposed and
+tonemapped.
 
 Exactly one exists per [Scene](scene.md), reached with `scene.environment()`.
 It is always present and cannot be created or destroyed.
@@ -77,6 +78,43 @@ Because light energy is artistic rather than physical, exposure is the knob to
 reach for when a scene is too bright or too dark overall, and light energy is
 the knob for the balance between lights.
 
+## Fog
+
+```cpp
+struct Fog {
+    bool enabled{};
+    Color color{0.82F, 0.86F, 0.92F};
+    float density{0.03F};
+    float height{0.0F};
+    float falloff{0.2F};
+    float anisotropy{0.6F};
+    float distance{60.0F};
+    float ambient{1.0F};
+};
+```
+
+| Method | Notes |
+| --- | --- |
+| `void set_fog(const Fog&)` | Clamps `density`, `falloff` and `ambient` to at least 0, `anisotropy` to [-0.95, 0.95] and `distance` to [1, 500]. |
+| `const Fog& fog() const` | |
+
+Fog is volumetric: light scatters in it, so a sunbeam through a hole in a roof
+shows as a shaft and a fire glows through the haze around it, and voxel grids
+and [smoke](../../particles.md) cast shadows into it.
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Disabled fog costs no marching. |
+| `color` | Scattering albedo: the colour lit fog takes. |
+| `density` | Extinction per metre at and below `height`. |
+| `height` | World height, in metres, below which the fog is at full density. |
+| `falloff` | Per metre above `height`, the exponent by which the density thins. 0 is uniform fog. |
+| `anisotropy` | Henyey-Greenstein `g`: positive scatters forward, so shafts glow when looking towards the light. |
+| `distance` | Metres the fog is marched from the camera; beyond it nothing is fogged. |
+| `ambient` | Scales the ambient light the fog scatters, so shadowed fog is not black. |
+
+How it is rendered is in [Rendering](../../rendering.md#fog-passes).
+
 ## Example
 
 ```cpp
@@ -87,6 +125,7 @@ environment.set_ambient_source(voxel::AmbientSource::Sky);
 environment.set_ambient_occlusion_enabled(true);
 environment.set_exposure(0.8F);
 environment.set_tonemapper(voxel::Tonemapper::Aces);
+environment.set_fog(voxel::Fog{.enabled = true, .density = 0.05F, .height = 2.0F});
 ```
 
 Changing any environment setting drops the denoiser's history limit for that

@@ -196,6 +196,7 @@ struct ParticleDraw {
     float density{4.0F};
     bool self_shadow{true};
     bool receive_shadows{true};
+    bool cast_shadows{true};
 };
 ```
 
@@ -213,6 +214,7 @@ struct ParticleDraw {
 | `density` | Optical density per unit alpha, for volumetric self-shadowing |
 | `self_shadow` | Volumetric particles shadow one another through the density volume |
 | `receive_shadows` | Lit and volumetric particles are shadowed by voxel grids |
+| `cast_shadows` | Volumetric particles shadow and occlude the world, and cut off light through fog |
 
 ## Gas
 
@@ -222,6 +224,7 @@ struct ParticleGas {
     float spacing{0.8F};
     float pressure{1.5F};
     float viscosity{0.5F};
+    float stir{1.0F};
 };
 ```
 
@@ -229,8 +232,10 @@ A gas effect's particles push apart when they come closer than `spacing` times
 their mean size, with an acceleration of up to `pressure` m/s², and blend their
 velocities towards their neighbours' by `viscosity`. Together with an upward
 `gravity` and `Rigid` collision this is what makes smoke fill a room from the
-ceiling down and leave through any opening. Only particles of the same emitter
-push each other.
+ceiling down and leave through any opening. Gas from different emitters pushes
+together, so two plumes crowd one room rather than passing through each other.
+`stir`, 0 to 1, is how strongly a moving body drags the gas along with it;
+see `ParticleMover` in [ParticleWorld](particles.md).
 
 ## Light
 

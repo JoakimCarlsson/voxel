@@ -12,8 +12,7 @@ namespace {
 constexpr std::uint32_t light_group_size = 64;
 constexpr std::uint32_t minimum_particles = 256;
 constexpr std::uint32_t minimum_styles = 16;
-constexpr std::uint32_t minimum_density = 64;
-constexpr std::uint32_t buffer_bindings = 4;
+constexpr std::uint32_t buffer_bindings = 3;
 
 } // namespace
 
@@ -33,8 +32,6 @@ ParticlePassVulkan::ParticlePassVulkan(vk::Device device,
                 1, vk::DescriptorType::eStorageBuffer, 1, stages},
             vk::DescriptorSetLayoutBinding{
                 2, vk::DescriptorType::eStorageBuffer, 1, stages},
-            vk::DescriptorSetLayoutBinding{
-                3, vk::DescriptorType::eStorageBuffer, 1, stages},
             vk::DescriptorSetLayoutBinding{4, vk::DescriptorType::eStorageImage,
                                            1, stages},
         };
@@ -80,9 +77,6 @@ ParticlePassVulkan::ParticlePassVulkan(vk::Device device,
         lighting_buffer_ = create_host_buffer(
             allocator_, sizeof(GpuParticleLighting) * minimum_particles,
             vk::BufferUsageFlagBits::eStorageBuffer);
-        density_buffer_ =
-            create_host_buffer(allocator_, sizeof(float) * minimum_density,
-                               vk::BufferUsageFlagBits::eStorageBuffer);
         write_buffers();
     } catch (...) {
         cleanup();
@@ -95,7 +89,6 @@ ParticlePassVulkan::~ParticlePassVulkan() {
 }
 
 void ParticlePassVulkan::cleanup() noexcept {
-    destroy_host_buffer(allocator_, density_buffer_);
     destroy_host_buffer(allocator_, lighting_buffer_);
     destroy_host_buffer(allocator_, styles_buffer_);
     destroy_host_buffer(allocator_, particles_buffer_);
@@ -144,8 +137,6 @@ void ParticlePassVulkan::write_buffers() {
                                  VK_WHOLE_SIZE},
         vk::DescriptorBufferInfo{vk::Buffer{lighting_buffer_.buffer}, 0,
                                  VK_WHOLE_SIZE},
-        vk::DescriptorBufferInfo{vk::Buffer{density_buffer_.buffer}, 0,
-                                 VK_WHOLE_SIZE},
     };
     std::array<vk::WriteDescriptorSet, buffer_bindings> writes{};
     for (std::uint32_t binding = 0; binding < buffer_bindings; ++binding) {
@@ -165,10 +156,13 @@ void ParticlePassVulkan::bind_targets(const RenderTargetsVulkan& targets) {
         {});
 }
 
-void ParticlePassVulkan::upload(const RenderFrame& frame) {
+void ParticlePassVulkan::prepare(const RenderFrame& frame) {
     build_particle_batch(frame, batch_);
     count_ = static_cast<std::uint32_t>(batch_.particles.size());
     push_ = make_particle_push(batch_);
+}
+
+void ParticlePassVulkan::upload() {
     if (count_ == 0) {
         return;
     }
@@ -178,9 +172,6 @@ void ParticlePassVulkan::upload(const RenderFrame& frame) {
     changed =
         grow(styles_buffer_, sizeof(GpuParticleStyle) * batch_.styles.size()) ||
         changed;
-    changed =
-        grow(density_buffer_, sizeof(float) * batch_.volume.density.size()) ||
-        changed;
     if (changed) {
         write_buffers();
     }
@@ -188,8 +179,6 @@ void ParticlePassVulkan::upload(const RenderFrame& frame) {
                       sizeof(GpuParticle) * count_);
     write_host_buffer(allocator_, styles_buffer_, batch_.styles.data(),
                       sizeof(GpuParticleStyle) * batch_.styles.size());
-    write_host_buffer(allocator_, density_buffer_, batch_.volume.density.data(),
-                      sizeof(float) * batch_.volume.density.size());
 }
 
 void ParticlePassVulkan::record(const OffscreenContext& context,

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -566,6 +567,74 @@ void test_gas_fills_a_room() {
     VOXEL_CHECK(escaped_smoke(true, true) > 20);
 }
 
+[[nodiscard]] ParticleEffectAsset make_still_gas(std::uint32_t amount) {
+    ParticleEffectAsset gas;
+    gas.amount = amount;
+    gas.lifetime = 60.0F;
+    gas.explosiveness = 1.0F;
+    gas.gravity = Vec3{};
+    gas.parameter(ParticleParameterId::InitialVelocity) = ParticleParameter{};
+    gas.parameter(ParticleParameterId::Damping) =
+        ParticleParameter{0.5F, 0.5F, {}};
+    gas.emission.shape = ParticleEmissionShape::Box;
+    gas.emission.box_extents = Vec3{1.0F, 0.2F, 1.0F};
+    gas.draw.size = 0.3F;
+    gas.gas.enabled = true;
+    gas.gas.pressure = 0.0F;
+    gas.gas.viscosity = 0.0F;
+    return gas;
+}
+
+void test_gas_between_emitters() {
+    ParticleEffectAsset single = make_still_gas(1);
+    single.emission.shape = ParticleEmissionShape::Point;
+    single.gas.pressure = 2.0F;
+    ParticleWorld world;
+    const ParticleEffectHandle effect = world.add_effect(single);
+    const ParticleEmitterHandle first = world.create_emitter();
+    const ParticleEmitterHandle second = world.create_emitter();
+    world.emitter(first).set_effect(effect);
+    world.emitter(second).set_effect(effect);
+    world.emitter(first).set_seed(1);
+    world.emitter(second).set_seed(2);
+    static_cast<void>(advance_for(world, 2.0F));
+    const Vec3 a = world.emitter(first).particles().front().position;
+    const Vec3 b = world.emitter(second).particles().front().position;
+    VOXEL_CHECK(length(a - b) > 0.1F);
+}
+
+void test_movers_stir_gas() {
+    ParticleWorld world;
+    const ParticleEmitterHandle handle = world.create_emitter();
+    world.emitter(handle).set_effect(world.add_effect(make_still_gas(200)));
+    world.emitter(handle).set_seed(3);
+    world.advance(1.0F / 60.0F);
+    const Vec3 extent{0.25F, 0.25F, 0.25F};
+    ParticleMover mover{Transform{Basis{}, Vec3{-2.0F, 0.0F, 0.0F}}, extent,
+                        Vec3{6.0F, 0.0F, 0.0F}, Vec3{}};
+    for (int frame = 0; frame < 40; ++frame) {
+        mover.transform.origin =
+            mover.transform.origin + (mover.velocity * (1.0F / 60.0F));
+        world.advance(1.0F / 60.0F, nullptr,
+                      std::span<const ParticleMover>{&mover, 1});
+        for (const Particle& particle : world.emitter(handle).particles()) {
+            if (!particle.active) {
+                continue;
+            }
+            const Vec3 local = particle.position - mover.transform.origin;
+            const bool outside = std::abs(local.x) >= extent.x - 1e-3F ||
+                                 std::abs(local.y) >= extent.y - 1e-3F ||
+                                 std::abs(local.z) >= extent.z - 1e-3F;
+            VOXEL_CHECK(outside);
+        }
+    }
+    float pushed = 0.0F;
+    for (const Particle& particle : world.emitter(handle).particles()) {
+        pushed = std::max(pushed, particle.velocity.x);
+    }
+    VOXEL_CHECK(pushed > 1.0F);
+}
+
 } // namespace
 
 void test_particles() {
@@ -582,6 +651,8 @@ void test_particles() {
     test_emit_and_light();
     test_destruction_debris();
     test_gas_fills_a_room();
+    test_gas_between_emitters();
+    test_movers_stir_gas();
 }
 
 } // namespace voxel::test

@@ -22,7 +22,11 @@ class ParticlePassVulkan final {
     ParticlePassVulkan(const ParticlePassVulkan&) = delete;
     ParticlePassVulkan& operator=(const ParticlePassVulkan&) = delete;
 
-    void upload(const RenderFrame& frame);
+    void prepare(const RenderFrame& frame);
+    void upload();
+    [[nodiscard]] const ParticleVolume& volume() const noexcept {
+        return batch_.volume;
+    }
     void bind_targets(const RenderTargetsVulkan& targets);
     void record(const OffscreenContext& context,
                 const RenderTargetsVulkan& targets,
@@ -48,7 +52,6 @@ class ParticlePassVulkan final {
     HostBuffer particles_buffer_{};
     HostBuffer styles_buffer_{};
     HostBuffer lighting_buffer_{};
-    HostBuffer density_buffer_{};
     ParticleBatch batch_;
     ParticlePush push_{};
     std::uint32_t count_{};

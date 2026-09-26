@@ -222,6 +222,7 @@ struct ParticleDraw {
     float density{4.0F};
     bool self_shadow{true};
     bool receive_shadows{true};
+    bool cast_shadows{true};
 
     [[nodiscard]] bool operator==(const ParticleDraw&) const noexcept = default;
 };
@@ -231,6 +232,7 @@ struct ParticleGas {
     float spacing{0.8F};
     float pressure{1.5F};
     float viscosity{0.5F};
+    float stir{1.0F};
 
     [[nodiscard]] bool operator==(const ParticleGas&) const noexcept = default;
 };

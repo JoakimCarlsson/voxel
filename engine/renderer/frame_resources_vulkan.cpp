@@ -15,6 +15,7 @@ constexpr std::uint32_t minimum_voxel_words = 1;
 constexpr std::uint32_t minimum_palette_entries = VoxelGrid::palette_size;
 constexpr std::uint32_t minimum_grids = 16;
 constexpr std::uint32_t minimum_lights = 16;
+constexpr std::uint32_t minimum_density_cells = 64;
 constexpr std::array<std::uint32_t, 6> ray_stat_words{};
 
 [[nodiscard]] std::uint64_t wide(std::uint32_t low, std::uint32_t high) {
@@ -82,13 +83,15 @@ void FrameResourcesVulkan::initialize() {
                                        stages},
         vk::DescriptorSetLayoutBinding{10, vk::DescriptorType::eStorageBuffer,
                                        1, stages},
+        vk::DescriptorSetLayoutBinding{11, vk::DescriptorType::eStorageBuffer,
+                                       1, stages},
     };
     layout_ = device_.createDescriptorSetLayout(
         vk::DescriptorSetLayoutCreateInfo{{}, bindings});
 
     const std::array pool_sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 8},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 9},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
                                1 + WorldVolumeVulkan::occupancy_levels},
     };
@@ -108,6 +111,9 @@ void FrameResourcesVulkan::initialize() {
                       sizeof(ray_stat_words));
     world_candidates_buffer_ =
         create_host_buffer(allocator_, sizeof(std::uint32_t) * minimum_grids,
+                           vk::BufferUsageFlagBits::eStorageBuffer);
+    density_buffer_ =
+        create_host_buffer(allocator_, sizeof(float) * minimum_density_cells,
                            vk::BufferUsageFlagBits::eStorageBuffer);
     world_volume_.create_pipelines(layout_);
     ensure_capacity(minimum_voxel_words, minimum_palette_entries, minimum_grids,
@@ -201,6 +207,14 @@ void FrameResourcesVulkan::write_descriptor_set() {
         vk::WriteDescriptorSet{set_, 10, 0, 1,
                                vk::DescriptorType::eStorageBuffer, nullptr,
                                &world_candidates_info},
+        {});
+
+    const vk::DescriptorBufferInfo density_info{
+        vk::Buffer{density_buffer_.buffer}, 0, VK_WHOLE_SIZE};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 11, 0, 1,
+                               vk::DescriptorType::eStorageBuffer, nullptr,
+                               &density_info},
         {});
 
     const vk::DescriptorBufferInfo ray_stats_info{
@@ -357,7 +371,16 @@ void FrameResourcesVulkan::record_signature(const RenderFrame& frame) {
 }
 
 std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
-                                           const FrameHistory& history) {
+                                           const FrameHistory& history,
+                                           const ParticleVolume& volume) {
+    if (!volume.empty()) {
+        const VkDeviceSize bytes = sizeof(float) * volume.density.size();
+        if (grow_host_buffer(allocator_, density_buffer_, bytes)) {
+            write_descriptor_set();
+        }
+        write_host_buffer(allocator_, density_buffer_, volume.density.data(),
+                          bytes);
+    }
     ensure_capacity(0, 0, static_cast<std::uint32_t>(frame.grids.size()),
                     static_cast<std::uint32_t>(frame.lights.size()));
     ensure_cluster_capacity(frame.extent,
@@ -395,11 +418,17 @@ std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
     const auto grid_count = static_cast<std::uint32_t>(frame.grids.size());
     FrameUniforms uniforms = make_frame_uniforms(frame, history, grid_count);
     uniforms.profile_rays = profile_rays_ ? 1U : 0U;
+    uniforms.volume_origin = volume.origin;
+    uniforms.volume_cell = volume.cell_size;
+    uniforms.volume_dims =
+        volume.empty() ? std::array<std::uint32_t, 3>{} : volume.dims;
+    uniforms.volume_shadows = volume.casts_shadows ? 1U : 0U;
     write_host_buffer(allocator_, frame_buffer_, &uniforms, sizeof(uniforms));
     return grid_count;
 }
 
 void FrameResourcesVulkan::cleanup() noexcept {
+    destroy_host_buffer(allocator_, density_buffer_);
     destroy_host_buffer(allocator_, world_candidates_buffer_);
     destroy_host_buffer(allocator_, ray_stats_buffer_);
     destroy_host_buffer(allocator_, clusters_buffer_);

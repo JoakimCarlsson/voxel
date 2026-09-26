@@ -32,6 +32,7 @@ struct VoxelBodyState {
 };
 
 inline constexpr std::uint64_t destruction_settle_steps = 8;
+inline constexpr float particle_mover_rest_speed_squared = 0.05F * 0.05F;
 
 [[nodiscard]] constexpr bool is_dynamic(VoxelBodyKind kind) noexcept {
     return kind == VoxelBodyKind::Dynamic;
@@ -152,6 +153,7 @@ struct Scene::Impl {
     AnimationWorld animations;
     ParticleWorld particles;
     GridParticleCollider particle_collider;
+    std::vector<ParticleMover> particle_movers;
     struct PosedEntity {
         EntityHandle entity{};
         Vec3 position{};
@@ -2536,7 +2538,43 @@ void Scene::advance_particles(float delta_seconds) {
         }
         collider.add(impl_->grids.at(handle));
     }
-    impl_->particles.advance(delta_seconds, &collider);
+    std::vector<ParticleMover>& movers = impl_->particle_movers;
+    movers.clear();
+    for (const VoxelBodyHandle handle : impl_->voxel_bodies.handles()) {
+        const VoxelBodyState& state = impl_->voxel_bodies.at(handle);
+        Vec3 linear{};
+        Vec3 angular{};
+        if (impl_->physics.has_rigid_body(state.rigid)) {
+            const RigidBody& body = impl_->physics.rigid_body(state.rigid);
+            if (!body.simulated()) {
+                continue;
+            }
+            linear = body.linear_velocity();
+            angular = body.angular_velocity();
+        } else if (state.kind == VoxelBodyKind::Kinematic &&
+                   impl_->physics.has_static_body(state.fixed)) {
+            const StaticBody& body = impl_->physics.static_body(state.fixed);
+            linear = body.linear_velocity();
+            angular = body.angular_velocity();
+        }
+        if (dot(linear, linear) < particle_mover_rest_speed_squared &&
+            dot(angular, angular) < particle_mover_rest_speed_squared) {
+            continue;
+        }
+        const VoxelGrid& grid = impl_->grids.at(state.grid);
+        const GridDims dims = grid.dims();
+        const float size = VoxelGrid::voxel_size_meters;
+        const Vec3 extent{static_cast<float>(dims.x) * size * 0.5F,
+                          static_cast<float>(dims.y) * size * 0.5F,
+                          static_cast<float>(dims.z) * size * 0.5F};
+        const Transform& transform = grid.transform();
+        const Vec3 scale = basis_scale(transform.basis);
+        movers.push_back(ParticleMover{
+            Transform{transform.basis, transform_point(transform, extent)},
+            Vec3{extent.x * scale.x, extent.y * scale.y, extent.z * scale.z},
+            linear, angular});
+    }
+    impl_->particles.advance(delta_seconds, &collider, movers);
 }
 
 ui::Ui& Scene::ui() noexcept {

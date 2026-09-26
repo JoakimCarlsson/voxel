@@ -60,6 +60,7 @@ struct RenderEnvironment {
     float ao_intensity{};
     float exposure{};
     Tonemapper tonemapper{};
+    Fog fog{};
 };
 
 struct RenderGrid {
@@ -85,6 +86,7 @@ struct RenderParticleStyle {
     float density{};
     bool self_shadow{};
     bool receive_shadows{};
+    bool cast_shadows{};
 };
 
 struct RenderParticle {

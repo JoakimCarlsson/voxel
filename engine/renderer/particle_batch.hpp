@@ -68,21 +68,18 @@ struct alignas(16) GpuParticleLighting {
 static_assert(sizeof(GpuParticleLighting) == 48);
 
 struct ParticlePush {
-    Vec3 volume_origin{};
-    float volume_cell{};
-    std::array<std::uint32_t, 3> volume_dims{};
     std::uint32_t count{};
+    std::array<std::uint32_t, 3> pad{};
 };
 
-static_assert(sizeof(ParticlePush) == 32);
-static_assert(offsetof(ParticlePush, volume_dims) == 16);
-static_assert(offsetof(ParticlePush, count) == 28);
+static_assert(sizeof(ParticlePush) == 16);
 
 struct ParticleVolume {
     Vec3 origin{};
     float cell_size{};
     std::array<std::uint32_t, 3> dims{};
     std::vector<float> density;
+    bool casts_shadows{};
 
     [[nodiscard]] bool empty() const noexcept {
         return density.empty();

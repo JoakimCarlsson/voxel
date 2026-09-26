@@ -38,6 +38,13 @@ struct ParticleSpawn {
     Color tint{};
 };
 
+struct ParticleMover {
+    Transform transform{};
+    Vec3 half_extents{};
+    Vec3 velocity{};
+    Vec3 angular_velocity{};
+};
+
 struct ParticleContact {
     Vec3 position{};
     Vec3 normal{};
@@ -175,9 +182,11 @@ class ParticleWorld final {
     emitters() const noexcept;
 
     void advance(float delta_seconds,
-                 const ParticleCollider* collider = nullptr);
+                 const ParticleCollider* collider = nullptr,
+                 std::span<const ParticleMover> movers = {});
     void advance(ParticleEmitterHandle handle, float delta_seconds,
-                 const ParticleCollider* collider = nullptr);
+                 const ParticleCollider* collider = nullptr,
+                 std::span<const ParticleMover> movers = {});
 
     [[nodiscard]] const ParticleStats& stats() const noexcept;
 

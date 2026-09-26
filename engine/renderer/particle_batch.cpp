@@ -8,8 +8,8 @@ namespace voxel {
 namespace {
 
 [[nodiscard]] bool casts_volume(const RenderParticleStyle& style) noexcept {
-    return style.shading == ParticleShading::Volumetric && style.self_shadow &&
-           style.density > 0.0F;
+    return style.shading == ParticleShading::Volumetric &&
+           (style.self_shadow || style.cast_shadows) && style.density > 0.0F;
 }
 
 [[nodiscard]] std::uint32_t cells_along(float extent, float cell) noexcept {
@@ -87,6 +87,7 @@ void build_particle_volume(const RenderFrame& frame, ParticleVolume& volume) {
     volume.density.clear();
     volume.dims = {};
     volume.cell_size = 0.0F;
+    volume.casts_shadows = false;
     bool found = false;
     Aabb bounds{};
     for (const RenderParticle& particle : frame.particles) {
@@ -123,6 +124,7 @@ void build_particle_volume(const RenderFrame& frame, ParticleVolume& volume) {
             frame.particle_styles[particle.style];
         if (casts_volume(style)) {
             splat(volume, particle, particle.alpha * style.density);
+            volume.casts_shadows = volume.casts_shadows || style.cast_shadows;
         }
     }
 }
@@ -133,6 +135,7 @@ void build_particle_batch(const RenderFrame& frame, ParticleBatch& batch) {
     if (!frame.camera.has_value() || frame.particles.empty()) {
         batch.volume.density.clear();
         batch.volume.dims = {};
+        batch.volume.casts_shadows = false;
         return;
     }
     batch.styles.reserve(frame.particle_styles.size());
@@ -173,9 +176,6 @@ void build_particle_batch(const RenderFrame& frame, ParticleBatch& batch) {
 
 ParticlePush make_particle_push(const ParticleBatch& batch) noexcept {
     ParticlePush push{};
-    push.volume_origin = batch.volume.origin;
-    push.volume_cell = batch.volume.cell_size;
-    push.volume_dims = batch.volume.dims;
     push.count = static_cast<std::uint32_t>(batch.particles.size());
     return push;
 }

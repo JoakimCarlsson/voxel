@@ -28,8 +28,8 @@ one and reaches it through `Scene::particles()`. How a step runs is in
 | `ParticleEmitter& emitter(ParticleEmitterHandle)` | Const overload available. |
 | `void destroy_emitter(ParticleEmitterHandle)` | |
 | `std::span<const ParticleEmitterHandle> emitters() const noexcept` | |
-| `void advance(float delta_seconds, const ParticleCollider* collider = nullptr)` | Advances every emitter in handle order and refreshes `stats()`. |
-| `void advance(ParticleEmitterHandle, float delta_seconds, const ParticleCollider* collider = nullptr)` | One emitter; leaves `stats()` alone. |
+| `void advance(float delta_seconds, const ParticleCollider* collider = nullptr, std::span<const ParticleMover> movers = {})` | Advances every emitter in lockstep sub-steps, in handle order, and refreshes `stats()`. Gas from every emitter pushes against gas from every other. |
+| `void advance(ParticleEmitterHandle, float delta_seconds, const ParticleCollider* collider = nullptr, std::span<const ParticleMover> movers = {})` | One emitter, whose gas pushes only itself; leaves `stats()` alone. |
 | `const ParticleStats& stats() const noexcept` | Emitters, those still active, live particles and collisions in the last whole advance. |
 
 ## ParticleEmitter
@@ -106,6 +106,24 @@ class ParticleCollider {
 A collider reports the first surface a particle's movement segment crosses, in
 world space. `Scene::advance_particles` supplies one over the scene's active
 voxel grids; a test or a game can supply its own.
+
+```cpp
+struct ParticleMover {
+    Transform transform{};
+    Vec3 half_extents{};
+    Vec3 velocity{};
+    Vec3 angular_velocity{};
+};
+```
+
+A mover is an oriented box moving through gas: `transform` places its centre
+and orientation, `half_extents` are in metres along its axes, and the two
+velocities are in m/s and rad/s. Gas within one and a half times its largest
+half extent is dragged towards the velocity of the box's nearest surface point,
+by `gas.stir` of the effect and more strongly the nearer it is, and gas inside
+the box is pushed out through its nearest face. That is what leaves a wake
+behind a crate thrown through smoke. `Scene::advance_particles` passes every
+active voxel body moving faster than 0.05 m/s, sized from its grid.
 
 ```cpp
 inline constexpr float particle_max_step_seconds = 1.0F / 60.0F;

@@ -19,7 +19,9 @@ constexpr std::uint32_t visibility_images = 4;
 constexpr std::uint32_t temporal_images = 8;
 constexpr std::uint32_t atrous_images = 4;
 constexpr std::uint32_t atrous_set_count = 2;
-constexpr std::uint32_t composite_images = 8;
+constexpr std::uint32_t composite_images = 9;
+constexpr std::uint32_t fog_march_images = 3;
+constexpr std::uint32_t fog_resolve_images = 5;
 constexpr std::array<std::int32_t, 2> atrous_steps{1, 2};
 
 void set_viewport(vk::CommandBuffer command_buffer, vk::Extent2D extent) {
@@ -352,6 +354,14 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       atrous_{renderer.device,      frame_resources_.layout(),
               atrous_images,        atrous_set_count,
               shaders::atrous_comp, sizeof(std::int32_t)},
+      fog_volume_{renderer.device, renderer.allocator,
+                  frame_resources_.layout()},
+      fog_march_{renderer.device,         frame_resources_.layout(),
+                 fog_march_images,        1,
+                 shaders::fog_march_comp, sizeof(FogShadowConstants)},
+      fog_resolve_{renderer.device,           frame_resources_.layout(),
+                   fog_resolve_images,        2,
+                   shaders::fog_resolve_comp, 0},
       particles_{renderer.device, renderer.allocator, frame_resources_.layout(),
                  renderer.depth_format},
       composite_{renderer.device, frame_resources_.layout()} {}
@@ -385,11 +395,21 @@ void VoxelRendererVulkan::bind_targets() {
     atrous_.bind_images(1, std::array{filter_a, filter_b, position, surface});
     const vk::ImageView filtered =
         atrous_steps.size() % 2 == 1 ? filter_a : filter_b;
-    composite_.bind_images(std::array{position, albedo, material, irradiance,
-                                      specular, filtered, surface,
-                                      targets_.particles().view});
+    composite_.bind_images(std::array{
+        position, albedo, material, irradiance, specular, filtered, surface,
+        targets_.particles().view, targets_.fog_resolved().view});
+    fog_march_.bind_images(
+        0, std::array{position, targets_.fog_noisy().view, fog_volume_.view()});
+    for (std::uint32_t parity = 0; parity < 2; ++parity) {
+        fog_resolve_.bind_images(
+            parity, std::array{position, targets_.fog_noisy().view,
+                               targets_.fog_history(parity ^ 1U).view,
+                               targets_.fog_history(parity).view,
+                               targets_.fog_resolved().view});
+    }
     particles_.bind_targets(targets_);
     bound_generation_ = targets_.generation();
+    bound_fog_volume_ = fog_volume_.generation();
 }
 
 void VoxelRendererVulkan::barrier_compute_to_compute(
@@ -429,7 +449,9 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     }
     {
         VOXEL_PROFILE_ZONE("upload");
-        grid_count_ = frame_resources_.upload(frame, history_);
+        particles_.prepare(frame);
+        grid_count_ =
+            frame_resources_.upload(frame, history_, particles_.volume());
     }
     {
         VOXEL_PROFILE_ZONE("world volume");
@@ -439,7 +461,10 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     }
 
     targets_.ensure(context.extent);
-    if (bound_generation_ != targets_.generation()) {
+    const FogShadowConstants fog_shadow = make_fog_shadow_constants(frame);
+    fog_volume_.ensure(fog_shadow);
+    if (bound_generation_ != targets_.generation() ||
+        bound_fog_volume_ != fog_volume_.generation()) {
         VOXEL_PROFILE_ZONE("bind targets");
         bind_targets();
     }
@@ -520,10 +545,25 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     }
 
     {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer, "fog");
+        fog_volume_.record(command_buffer, frame_set, fog_shadow);
+        fog_march_.dispatch(command_buffer, visibility_extent, frame_set, 0,
+                            &fog_shadow);
+        barrier_compute_to_compute(command_buffer, targets_.fog_noisy());
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.fog_history(parity_ ^ 1U));
+        fog_resolve_.dispatch(command_buffer, visibility_extent, frame_set,
+                              parity_, nullptr);
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.fog_history(parity_));
+        barrier_compute_to_compute(command_buffer, targets_.fog_resolved());
+    }
+
+    {
         VOXEL_PROFILE_ZONE("particles");
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
                                "particles");
-        particles_.upload(frame);
+        particles_.upload();
         particles_.record(context, targets_, frame_set);
     }
 

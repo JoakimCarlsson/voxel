@@ -38,16 +38,13 @@ struct ParticleLighting {
 };
 
 struct ParticlePush {
-    float3 volume_origin;
-    float volume_cell;
-    uint3 volume_dims;
     uint count;
+    uint3 pad;
 };
 
 [[vk::push_constant]] ParticlePush particle_push;
 [[vk::binding(0, 1)]] StructuredBuffer<Particle> particles;
 [[vk::binding(1, 1)]] StructuredBuffer<ParticleStyle> particle_styles;
-[[vk::binding(3, 1)]] StructuredBuffer<float> particle_density;
 
 static const uint sprite_soft = 0u;
 static const uint sprite_disc = 1u;

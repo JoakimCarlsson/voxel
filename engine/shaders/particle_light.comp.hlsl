@@ -2,59 +2,11 @@
 #include "world_trace.hlsli"
 #include "light_sample.hlsli"
 #include "particle.hlsli"
+#include "particle_volume.hlsli"
 
 [[vk::binding(2, 1)]] RWStructuredBuffer<ParticleLighting> particle_lighting;
 
-static const uint volume_steps = 48u;
 static const float ambient_floor = 0.25;
-
-float density_cell(int3 cell) {
-    if (any(cell < 0) || any(cell >= int3(particle_push.volume_dims))) {
-        return 0.0;
-    }
-    const uint3 dims = particle_push.volume_dims;
-    return particle_density[uint(cell.x) + dims.x * (uint(cell.y) + dims.y * uint(cell.z))];
-}
-
-float density_at(float3 p) {
-    const float3 g = (p - particle_push.volume_origin) / particle_push.volume_cell;
-    const int3 base = int3(floor(g));
-    const float3 f = g - float3(base);
-    float sum = 0.0;
-    for (uint corner = 0u; corner < 8u; ++corner) {
-        const int3 offset = int3(corner & 1u, (corner >> 1u) & 1u, (corner >> 2u) & 1u);
-        const float3 w = lerp(1.0 - f, f, float3(offset));
-        sum += density_cell(base + offset) * w.x * w.y * w.z;
-    }
-    return sum;
-}
-
-float volume_transmittance(float3 p, float3 direction, float t_max, float start) {
-    if (particle_push.volume_dims.x == 0u) {
-        return 1.0;
-    }
-    const float cell = particle_push.volume_cell;
-    const float3 low = particle_push.volume_origin;
-    const float3 high = low + float3(particle_push.volume_dims - 1u) * cell;
-    const float3 dir = direction + float3(direction == 0.0) * 1e-6;
-    const float3 inv = 1.0 / dir;
-    const float3 t0 = (low - p) * inv;
-    const float3 t1 = (high - p) * inv;
-    const float3 near_t = min(t0, t1);
-    const float3 far_t = max(t0, t1);
-    const float t_enter = max(max(max(near_t.x, near_t.y), near_t.z), start);
-    const float t_exit = min(min(min(far_t.x, far_t.y), far_t.z), t_max);
-    if (t_enter >= t_exit) {
-        return 1.0;
-    }
-    float optical = 0.0;
-    float t = t_enter + cell * 0.5;
-    for (uint i = 0u; i < volume_steps && t < t_exit; ++i) {
-        optical += density_at(p + direction * t);
-        t += cell;
-    }
-    return exp(-optical * cell);
-}
 
 void add_light(inout float4 red, inout float4 green, inout float4 blue,
                float3 radiance, float3 direction) {
@@ -89,7 +41,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     float occlusion = 1.0;
     if (self_shadow) {
         occlusion = lerp(ambient_floor, 1.0,
-                         volume_transmittance(p, float3(0.0, 1.0, 0.0), 1e4, start));
+                         particle_transmittance(p, float3(0.0, 1.0, 0.0), 1e4, start));
     }
     const float3 ambient = frame.ambient * (occlusion / (sh_irradiance0 * sh_band0));
     lighting.red.x += ambient.r * sh_band0;
@@ -112,7 +64,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
             visibility = 0.0;
         }
         if (visibility > 0.0 && self_shadow) {
-            visibility *= volume_transmittance(p, s.sampled, s.t_max, start);
+            visibility *= particle_transmittance(p, s.sampled, s.t_max, start);
         }
         if (visibility <= 0.0) {
             continue;

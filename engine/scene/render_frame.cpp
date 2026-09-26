@@ -88,6 +88,7 @@ make_particle_style(const ParticleDraw& draw) noexcept {
     style.density = draw.density;
     style.self_shadow = draw.self_shadow;
     style.receive_shadows = draw.receive_shadows;
+    style.cast_shadows = draw.cast_shadows;
     return style;
 }
 
@@ -211,6 +212,7 @@ make_render_environment(const Environment& environment) noexcept {
     result.ao_intensity = environment.ambient_occlusion_intensity();
     result.exposure = environment.exposure();
     result.tonemapper = environment.tonemapper();
+    result.fog = environment.fog();
     return result;
 }
 

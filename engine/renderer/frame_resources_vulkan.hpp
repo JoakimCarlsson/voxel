@@ -1,5 +1,6 @@
 #pragma once
 
+#include "renderer/particle_batch.hpp"
 #include "renderer/render_frame.hpp"
 #include "renderer/voxel_constants.hpp"
 #include "renderer/vulkan_buffers.hpp"
@@ -37,7 +38,8 @@ class FrameResourcesVulkan final {
         return set_;
     }
 
-    std::uint32_t upload(const RenderFrame& frame, const FrameHistory& history);
+    std::uint32_t upload(const RenderFrame& frame, const FrameHistory& history,
+                         const ParticleVolume& volume);
 
     void upload_world(vk::CommandBuffer command_buffer,
                       const RenderFrame& frame);
@@ -83,6 +85,7 @@ class FrameResourcesVulkan final {
     HostBuffer clusters_buffer_{};
     HostBuffer ray_stats_buffer_{};
     HostBuffer world_candidates_buffer_{};
+    HostBuffer density_buffer_{};
     WorldVolumeVulkan world_volume_;
     WorldVolumeTracker world_tracker_;
     std::vector<GridSignature> signature_;

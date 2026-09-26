@@ -410,6 +410,7 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     result.set("density", json::Value::number(draw.density));
     result.set("self_shadow", json::Value::boolean(draw.self_shadow));
     result.set("receive_shadows", json::Value::boolean(draw.receive_shadows));
+    result.set("cast_shadows", json::Value::boolean(draw.cast_shadows));
     return result;
 }
 
@@ -436,6 +437,7 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     draw.self_shadow = source->bool_or("self_shadow", draw.self_shadow);
     draw.receive_shadows =
         source->bool_or("receive_shadows", draw.receive_shadows);
+    draw.cast_shadows = source->bool_or("cast_shadows", draw.cast_shadows);
     return draw;
 }
 
@@ -445,6 +447,7 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     result.set("spacing", json::Value::number(gas.spacing));
     result.set("pressure", json::Value::number(gas.pressure));
     result.set("viscosity", json::Value::number(gas.viscosity));
+    result.set("stir", json::Value::number(gas.stir));
     return result;
 }
 
@@ -457,6 +460,7 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     gas.spacing = number_of(*source, "spacing", gas.spacing);
     gas.pressure = number_of(*source, "pressure", gas.pressure);
     gas.viscosity = number_of(*source, "viscosity", gas.viscosity);
+    gas.stir = number_of(*source, "stir", gas.stir);
     return gas;
 }
 
@@ -916,8 +920,8 @@ validate_particle_effect(const ParticleEffectAsset& effect) {
             problems.emplace_back(
                 "gas needs a positive spacing and a non-negative pressure");
         }
-        if (!fraction(gas.viscosity)) {
-            problems.emplace_back("gas viscosity must lie in [0, 1]");
+        if (!fraction(gas.viscosity) || !fraction(gas.stir)) {
+            problems.emplace_back("gas viscosity and stir must lie in [0, 1]");
         }
     }
     const ParticleLight& light = effect.light;

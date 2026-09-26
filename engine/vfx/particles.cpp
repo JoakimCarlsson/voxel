@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 #include <voxel/particles.hpp>
@@ -463,7 +464,18 @@ struct GasEntry {
     std::uint32_t index{};
 };
 
+struct GasBody {
+    Particle* particle{};
+    const ParticleGas* gas{};
+    const Transform* to_world{};
+    Vec3 position{};
+    Vec3 velocity{};
+    float size{};
+    float step{};
+};
+
 struct GasScratch {
+    std::vector<GasBody> bodies;
     std::vector<GasEntry> entries;
     std::vector<Vec3> push;
     std::vector<Vec3> blend;
@@ -472,6 +484,8 @@ struct GasScratch {
 
 constexpr std::int64_t gas_key_offset = std::int64_t{1} << 20;
 constexpr std::uint64_t gas_key_mask = (std::uint64_t{1} << 21U) - 1U;
+constexpr float mover_reach = 1.5F;
+constexpr float mover_wake_rate = 6.0F;
 
 [[nodiscard]] std::uint64_t gas_key(std::int64_t x, std::int64_t y,
                                     std::int64_t z) noexcept {
@@ -489,44 +503,37 @@ constexpr std::uint64_t gas_key_mask = (std::uint64_t{1} << 21U) - 1U;
             static_cast<std::int64_t>(std::floor(position.z / reach))};
 }
 
-[[nodiscard]] Vec3 separation(const Particle& self, const Particle& other,
+[[nodiscard]] Vec3 separation(const GasBody& self, const GasBody& other,
                               Vec3 offset) noexcept {
     const float size = length(offset);
     if (size > 1e-6F) {
         return offset / size;
     }
-    const std::uint32_t mixed = mix_bits(self.seed ^ mix_bits(other.seed));
+    const std::uint32_t mixed =
+        mix_bits(self.particle->seed ^ mix_bits(other.particle->seed));
     return safe_normalize(Vec3{unit_random(mixed, 1U) - 0.5F,
                                unit_random(mixed, 2U) - 0.5F,
                                unit_random(mixed, 3U) - 0.5F},
                           world_up);
 }
 
-void apply_gas(std::vector<Particle>& particles, const ParticleGas& gas,
-               float step, GasScratch& scratch) {
+void accumulate_pressure(GasScratch& scratch) {
     float reach = 0.0F;
-    for (const Particle& particle : particles) {
-        if (particle.active) {
-            reach = std::max(reach, particle.size * gas.spacing);
-        }
+    for (const GasBody& body : scratch.bodies) {
+        reach = std::max(reach, body.size * body.gas->spacing);
     }
     if (reach <= 0.0F) {
         return;
     }
     scratch.entries.clear();
-    for (std::uint32_t index = 0; index < particles.size(); ++index) {
-        if (particles[index].active) {
-            const auto cell = gas_cell(particles[index].position, reach);
-            scratch.entries.push_back(
-                GasEntry{gas_key(cell[0], cell[1], cell[2]), index});
-        }
+    for (std::uint32_t index = 0; index < scratch.bodies.size(); ++index) {
+        const auto cell = gas_cell(scratch.bodies[index].position, reach);
+        scratch.entries.push_back(
+            GasEntry{gas_key(cell[0], cell[1], cell[2]), index});
     }
     std::ranges::sort(scratch.entries, {}, &GasEntry::key);
-    scratch.push.assign(particles.size(), Vec3{});
-    scratch.blend.assign(particles.size(), Vec3{});
-    scratch.weight.assign(particles.size(), 0.0F);
     for (const GasEntry& entry : scratch.entries) {
-        const Particle& self = particles[entry.index];
+        const GasBody& self = scratch.bodies[entry.index];
         const auto cell = gas_cell(self.position, reach);
         for (std::int64_t dz = -1; dz <= 1; ++dz) {
             for (std::int64_t dy = -1; dy <= 1; ++dy) {
@@ -540,10 +547,10 @@ void apply_gas(std::vector<Particle>& particles, const ParticleGas& gas,
                         if (next->index == entry.index) {
                             continue;
                         }
-                        const Particle& other = particles[next->index];
+                        const GasBody& other = scratch.bodies[next->index];
                         const Vec3 offset = self.position - other.position;
                         const float range =
-                            0.5F * (self.size + other.size) * gas.spacing;
+                            0.5F * (self.size + other.size) * self.gas->spacing;
                         const float distance = length(offset);
                         if (range <= 0.0F || distance >= range) {
                             continue;
@@ -561,15 +568,95 @@ void apply_gas(std::vector<Particle>& particles, const ParticleGas& gas,
             }
         }
     }
-    const float blend = std::clamp(gas.viscosity * step * 10.0F, 0.0F, 1.0F);
-    for (const GasEntry& entry : scratch.entries) {
-        Particle& particle = particles[entry.index];
-        particle.velocity = particle.velocity +
-                            (scratch.push[entry.index] * (gas.pressure * step));
-        if (scratch.weight[entry.index] > 0.0F) {
-            particle.velocity =
-                particle.velocity + (scratch.blend[entry.index] *
-                                     (blend / scratch.weight[entry.index]));
+}
+
+void stir(GasBody& body, const ParticleMover& mover) {
+    const Basis rotation =
+        Basis{safe_normalize(mover.transform.basis.x, Vec3{1.0F, 0.0F, 0.0F}),
+              safe_normalize(mover.transform.basis.y, Vec3{0.0F, 1.0F, 0.0F}),
+              safe_normalize(mover.transform.basis.z, Vec3{0.0F, 0.0F, 1.0F})};
+    const Vec3 local =
+        transposed(rotation) * (body.position - mover.transform.origin);
+    const Vec3 extent = mover.half_extents;
+    const Vec3 closest{std::clamp(local.x, -extent.x, extent.x),
+                       std::clamp(local.y, -extent.y, extent.y),
+                       std::clamp(local.z, -extent.z, extent.z)};
+    const float radius = body.size * 0.5F;
+    const float reach =
+        std::max({extent.x, extent.y, extent.z}) * mover_reach + radius;
+    const Vec3 outside = local - closest;
+    const float distance = length(outside);
+    if (distance > reach) {
+        return;
+    }
+    const Vec3 arm = rotation * closest;
+    const Vec3 surface_velocity =
+        mover.velocity + cross(mover.angular_velocity, arm);
+    const float strength = body.gas->stir;
+    const float weight = 1.0F - (distance / reach);
+    const float wake =
+        std::clamp(strength * weight * body.step * mover_wake_rate, 0.0F, 1.0F);
+    body.velocity = lerp(body.velocity, surface_velocity, wake);
+    if (distance >= radius) {
+        return;
+    }
+    Vec3 normal{};
+    if (distance > 1e-6F) {
+        normal = outside / distance;
+    } else {
+        const Vec3 depth = extent - abs(local);
+        if (depth.x <= depth.y && depth.x <= depth.z) {
+            normal = Vec3{local.x < 0.0F ? -1.0F : 1.0F, 0.0F, 0.0F};
+        } else if (depth.y <= depth.z) {
+            normal = Vec3{0.0F, local.y < 0.0F ? -1.0F : 1.0F, 0.0F};
+        } else {
+            normal = Vec3{0.0F, 0.0F, local.z < 0.0F ? -1.0F : 1.0F};
+        }
+    }
+    const Vec3 face =
+        distance > 1e-6F
+            ? closest
+            : Vec3{normal.x != 0.0F ? normal.x * extent.x : local.x,
+                   normal.y != 0.0F ? normal.y * extent.y : local.y,
+                   normal.z != 0.0F ? normal.z * extent.z : local.z};
+    const Vec3 world_normal = rotation * normal;
+    body.position =
+        mover.transform.origin + (rotation * face) + (world_normal * radius);
+    const float into = dot(body.velocity - surface_velocity, world_normal);
+    if (into < 0.0F) {
+        body.velocity = body.velocity - (world_normal * (into * strength));
+    }
+}
+
+void resolve_gas(GasScratch& scratch, std::span<const ParticleMover> movers) {
+    const std::size_t count = scratch.bodies.size();
+    scratch.push.assign(count, Vec3{});
+    scratch.blend.assign(count, Vec3{});
+    scratch.weight.assign(count, 0.0F);
+    accumulate_pressure(scratch);
+    for (std::size_t index = 0; index < count; ++index) {
+        GasBody& body = scratch.bodies[index];
+        const ParticleGas& gas = *body.gas;
+        body.velocity =
+            body.velocity + (scratch.push[index] * (gas.pressure * body.step));
+        if (scratch.weight[index] > 0.0F) {
+            const float blend =
+                std::clamp(gas.viscosity * body.step * 10.0F, 0.0F, 1.0F);
+            body.velocity = body.velocity + (scratch.blend[index] *
+                                             (blend / scratch.weight[index]));
+        }
+        for (const ParticleMover& mover : movers) {
+            stir(body, mover);
+        }
+        Particle& particle = *body.particle;
+        if (body.to_world != nullptr) {
+            const Basis to_local = inverse(body.to_world->basis);
+            particle.velocity = to_local * body.velocity;
+            particle.position =
+                to_local * (body.position - body.to_world->origin);
+        } else {
+            particle.velocity = body.velocity;
+            particle.position = body.position;
         }
     }
 }
@@ -587,8 +674,25 @@ struct ParticleWorld::Impl {
     ParticleStats stats{};
     std::uint64_t next_version{};
 
-    void advance_emitter(ParticleEmitterHandle handle, ParticleEmitter& emitter,
-                         float delta_seconds, const ParticleCollider* collider);
+    struct Plan {
+        ParticleEmitter* emitter{};
+        EffectSlot* slot{};
+        const EffectSlot* sub{};
+        float scaled{};
+        Vec3 start{};
+        Vec3 end{};
+    };
+
+    std::vector<Plan> plans;
+
+    [[nodiscard]] bool prepare(ParticleEmitterHandle handle,
+                               ParticleEmitter& emitter, float delta_seconds,
+                               Plan& plan);
+    static void finish(ParticleEmitter& emitter, float delta_seconds) noexcept;
+    void gather_gas(std::uint32_t steps);
+    void advance_group(std::span<const ParticleEmitterHandle> handles,
+                       float delta_seconds, const ParticleCollider* collider,
+                       std::span<const ParticleMover> movers);
     void restart(ParticleEmitterHandle handle, ParticleEmitter& emitter,
                  const EffectSlot& slot, const EffectSlot* sub);
     void step(ParticleEmitter& emitter, const EffectSlot& slot,
@@ -750,9 +854,6 @@ void ParticleWorld::Impl::step(ParticleEmitter& emitter, const EffectSlot& slot,
                               local,
                               local ? uniform_scale(emitter.transform_.basis)
                                     : 1.0F};
-    if (effect.gas.enabled) {
-        apply_gas(emitter.particles_, effect.gas, step_seconds, gas_scratch);
-    }
     for (Particle& particle : emitter.particles_) {
         if (!particle.active) {
             continue;
@@ -880,17 +981,16 @@ void ParticleWorld::Impl::step(ParticleEmitter& emitter, const EffectSlot& slot,
     emitter.elapsed_ += step_seconds;
 }
 
-void ParticleWorld::Impl::advance_emitter(ParticleEmitterHandle handle,
-                                          ParticleEmitter& emitter,
-                                          float delta_seconds,
-                                          const ParticleCollider* collider) {
+bool ParticleWorld::Impl::prepare(ParticleEmitterHandle handle,
+                                  ParticleEmitter& emitter, float delta_seconds,
+                                  Plan& plan) {
     EffectSlot* slot = effects.find(emitter.effect_);
     if (slot == nullptr) {
         emitter.particles_.clear();
         emitter.sub_particles_.clear();
         emitter.alive_ = 0;
         emitter.previous_transform_ = emitter.transform_;
-        return;
+        return false;
     }
     const ParticleEffectAsset& effect = slot->asset;
     const EffectSlot* sub =
@@ -922,9 +1022,8 @@ void ParticleWorld::Impl::advance_emitter(ParticleEmitterHandle handle,
     }
     if (!emitter.enabled_ || emitter.suspended_) {
         emitter.previous_transform_ = emitter.transform_;
-        return;
+        return false;
     }
-    const float scaled = delta_seconds * std::max(emitter.speed_scale_, 0.0F);
     if (delta_seconds > 0.0F && emitter.moved_) {
         emitter.velocity_ =
             (emitter.transform_.origin - emitter.previous_transform_.origin) /
@@ -933,19 +1032,17 @@ void ParticleWorld::Impl::advance_emitter(ParticleEmitterHandle handle,
         emitter.velocity_ = Vec3{};
     }
     emitter.moved_ = false;
-    if (scaled > 0.0F) {
-        const auto steps = static_cast<std::uint32_t>(
-            std::max(std::ceil(scaled / particle_max_step_seconds), 1.0F));
-        const float step_seconds = scaled / static_cast<float>(steps);
-        const Vec3 start = emitter.previous_transform_.origin;
-        const Vec3 end = emitter.transform_.origin;
-        for (std::uint32_t index = 0; index < steps; ++index) {
-            const float fraction =
-                static_cast<float>(index + 1) / static_cast<float>(steps);
-            step(emitter, *slot, sub, step_seconds, lerp(start, end, fraction),
-                 collider);
-        }
-    }
+    plan = Plan{&emitter,
+                slot,
+                sub,
+                delta_seconds * std::max(emitter.speed_scale_, 0.0F),
+                emitter.previous_transform_.origin,
+                emitter.transform_.origin};
+    return true;
+}
+
+void ParticleWorld::Impl::finish(ParticleEmitter& emitter,
+                                 float delta_seconds) noexcept {
     emitter.previous_transform_ = emitter.transform_;
     std::uint32_t alive = 0;
     for (const Particle& particle : emitter.particles_) {
@@ -958,6 +1055,71 @@ void ParticleWorld::Impl::advance_emitter(ParticleEmitterHandle handle,
     emitter.idle_ = (!emitter.emitting_ && alive == 0)
                         ? emitter.idle_ + delta_seconds
                         : 0.0F;
+}
+
+void ParticleWorld::Impl::gather_gas(std::uint32_t steps) {
+    gas_scratch.bodies.clear();
+    for (const Plan& plan : plans) {
+        const ParticleEffectAsset& effect = plan.slot->asset;
+        if (!effect.gas.enabled || plan.scaled <= 0.0F) {
+            continue;
+        }
+        ParticleEmitter& emitter = *plan.emitter;
+        const bool local = effect.local_coords;
+        const float scale =
+            local ? uniform_scale(emitter.transform_.basis) : 1.0F;
+        for (Particle& particle : emitter.particles_) {
+            if (!particle.active) {
+                continue;
+            }
+            gas_scratch.bodies.push_back(GasBody{
+                &particle, &effect.gas, local ? &emitter.transform_ : nullptr,
+                local ? transform_point(emitter.transform_, particle.position)
+                      : particle.position,
+                local ? emitter.transform_.basis * particle.velocity
+                      : particle.velocity,
+                particle.size * scale,
+                plan.scaled / static_cast<float>(steps)});
+        }
+    }
+}
+
+void ParticleWorld::Impl::advance_group(
+    std::span<const ParticleEmitterHandle> handles, float delta_seconds,
+    const ParticleCollider* collider, std::span<const ParticleMover> movers) {
+    plans.clear();
+    float longest = 0.0F;
+    for (const ParticleEmitterHandle handle : handles) {
+        ParticleEmitter& emitter = emitters.at(handle);
+        Plan plan{};
+        if (!prepare(handle, emitter, delta_seconds, plan)) {
+            continue;
+        }
+        longest = std::max(longest, plan.scaled);
+        plans.push_back(plan);
+    }
+    const auto steps = static_cast<std::uint32_t>(
+        std::max(std::ceil(longest / particle_max_step_seconds), 1.0F));
+    if (longest > 0.0F) {
+        for (std::uint32_t index = 0; index < steps; ++index) {
+            gather_gas(steps);
+            if (!gas_scratch.bodies.empty()) {
+                resolve_gas(gas_scratch, movers);
+            }
+            const float fraction =
+                static_cast<float>(index + 1) / static_cast<float>(steps);
+            for (const Plan& plan : plans) {
+                if (plan.scaled > 0.0F) {
+                    step(*plan.emitter, *plan.slot, plan.sub,
+                         plan.scaled / static_cast<float>(steps),
+                         lerp(plan.start, plan.end, fraction), collider);
+                }
+            }
+        }
+    }
+    for (const Plan& plan : plans) {
+        finish(*plan.emitter, delta_seconds);
+    }
 }
 
 void ParticleEmitter::set_effect(ParticleEffectHandle effect) noexcept {
@@ -1206,15 +1368,16 @@ ParticleWorld::emitters() const noexcept {
 }
 
 void ParticleWorld::advance(float delta_seconds,
-                            const ParticleCollider* collider) {
+                            const ParticleCollider* collider,
+                            std::span<const ParticleMover> movers) {
     VOXEL_PROFILE_ZONE("simulate");
     impl_->stats = ParticleStats{};
     std::vector<ParticleEmitterHandle> ordered{
         impl_->emitters.handles().begin(), impl_->emitters.handles().end()};
     std::ranges::sort(ordered, {}, &ParticleEmitterHandle::index);
+    impl_->advance_group(ordered, delta_seconds, collider, movers);
     for (const ParticleEmitterHandle handle : ordered) {
-        ParticleEmitter& emitter = impl_->emitters.at(handle);
-        impl_->advance_emitter(handle, emitter, delta_seconds, collider);
+        const ParticleEmitter& emitter = impl_->emitters.at(handle);
         ++impl_->stats.emitters;
         impl_->stats.alive += emitter.alive_;
         if (emitter.enabled_ && !emitter.suspended_ && emitter.active()) {
@@ -1224,9 +1387,11 @@ void ParticleWorld::advance(float delta_seconds,
 }
 
 void ParticleWorld::advance(ParticleEmitterHandle handle, float delta_seconds,
-                            const ParticleCollider* collider) {
-    impl_->advance_emitter(handle, impl_->emitters.at(handle), delta_seconds,
-                           collider);
+                            const ParticleCollider* collider,
+                            std::span<const ParticleMover> movers) {
+    static_cast<void>(impl_->emitters.at(handle));
+    impl_->advance_group(std::span<const ParticleEmitterHandle>{&handle, 1},
+                         delta_seconds, collider, movers);
 }
 
 const ParticleStats& ParticleWorld::stats() const noexcept {

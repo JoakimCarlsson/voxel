@@ -23,6 +23,20 @@ RWTexture2D<float4> visibility_filtered;
 RWTexture2D<uint> gbuffer_surface;
 [[vk::binding(7, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> particle_light;
+[[vk::binding(8, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> fog_light;
+
+float4 upsampled_fog(int2 px) {
+    const int2 last = int2(visibility_extent()) - 1;
+    const float2 coord = (float2(px) + 0.5) * 0.5 - 0.5;
+    const int2 base = int2(floor(coord));
+    const float2 f = coord - float2(base);
+    const float4 a = fog_light[clamp(base, int2(0, 0), last)];
+    const float4 b = fog_light[clamp(base + int2(1, 0), int2(0, 0), last)];
+    const float4 c = fog_light[clamp(base + int2(0, 1), int2(0, 0), last)];
+    const float4 d = fog_light[clamp(base + int2(1, 1), int2(0, 0), last)];
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
 
 static const float upsample_plane_tolerance = 0.25;
 
@@ -81,6 +95,10 @@ float4 main(PixelIn input) : SV_Target0 {
         const float3 ambient = frame.ambient * visibility.z;
         color = diffuse_color * (irradiance + ambient) +
                 specular_color * (specular + ambient) + albedo.rgb * albedo.a;
+    }
+    if (frame.fog_enabled != 0u) {
+        const float4 fog = upsampled_fog(px);
+        color = color * fog.a + fog.rgb;
     }
     const float4 particle = particle_light[px];
     color = color * particle.a + particle.rgb;

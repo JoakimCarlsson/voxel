@@ -1,6 +1,7 @@
 #include "frame.hlsli"
 #include "world_trace.hlsli"
 #include "light_sample.hlsli"
+#include "particle_volume.hlsli"
 
 [[vk::binding(0, 1)]] VOXEL_READONLY [[vk::image_format("rgba32f")]]
 RWTexture2D<float4> gbuffer_position;
@@ -80,6 +81,8 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
                 const uint steps_before = trace_steps;
                 if (world_trace_any(p, self_p, s.sampled, s.t_max, self_grid)) {
                     visible = 0.0;
+                } else if (frame.volume_shadows != 0u) {
+                    visible = particle_transmittance(p, s.sampled, s.t_max, 0.0);
                 }
                 ray_counts.x += 1u;
                 ray_counts.y += trace_steps - steps_before;
@@ -102,20 +105,23 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
 
     float ambient_occlusion = 1.0;
     if (frame.ao_rays > 0u) {
-        uint occluded = 0u;
+        float occluded = 0.0;
         for (uint r = 0u; r < frame.ao_rays; ++r) {
             const float3 direction =
                 cosine_hemisphere(rand2(uint2(vpx), 101u + r * 7u), normal);
             const uint steps_before = trace_steps;
             if (world_trace_any(p, self_p, direction, frame.ao_distance,
                                 self_grid)) {
-                ++occluded;
+                occluded += 1.0;
+            } else if (frame.volume_shadows != 0u) {
+                occluded += 1.0 - particle_transmittance(p, direction,
+                                                         frame.ao_distance, 0.0);
             }
             ray_counts.z += 1u;
             ray_counts.w += trace_steps - steps_before;
         }
         ambient_occlusion =
-            1.0 - frame.ao_intensity * float(occluded) / float(frame.ao_rays);
+            1.0 - frame.ao_intensity * occluded / float(frame.ao_rays);
     }
     visibility_out[vpx] =
         float4(diffuse_visibility, specular_visibility, ambient_occlusion, 0.0);

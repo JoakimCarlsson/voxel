@@ -232,6 +232,7 @@ add_library(voxel_engine STATIC
     renderer/grid_table.cpp
     renderer/particle_batch.cpp
     renderer/particle_pass_vulkan.cpp
+    renderer/fog_volume_vulkan.cpp
     renderer/render_targets_vulkan.cpp
     renderer/ui_renderer_vulkan.cpp
     renderer/voxel_constants.cpp
@@ -349,6 +350,9 @@ voxel_add_shader(voxel_engine temporal.comp.hlsl)
 voxel_add_shader(voxel_engine atrous.comp.hlsl)
 voxel_add_shader(voxel_engine composite.frag.hlsl)
 voxel_add_shader(voxel_engine particle_light.comp.hlsl)
+voxel_add_shader(voxel_engine fog_shadow.comp.hlsl)
+voxel_add_shader(voxel_engine fog_march.comp.hlsl)
+voxel_add_shader(voxel_engine fog_resolve.comp.hlsl)
 voxel_add_shader(voxel_engine particle.vert.hlsl)
 voxel_add_shader(voxel_engine particle.frag.hlsl)
 voxel_add_shader(voxel_engine light_cluster.comp.hlsl)
