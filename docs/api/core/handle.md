@@ -45,6 +45,8 @@ are declared, never defined.
 | `AudioListenerHandle` | [`AudioListener`](../audio/audio-world.md) |
 | `AudioPlaybackHandle` | One playback voice |
 | `AudioZoneHandle` | [`AudioZone`](../audio/audio-zone.md) |
+| `ParticleEffectHandle` | [A particle effect](../scene/particle-effect.md) loaded into a `ParticleWorld` |
+| `ParticleEmitterHandle` | [`ParticleEmitter`](../scene/particles.md) |
 
 ## Checking validity
 

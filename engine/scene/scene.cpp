@@ -3,6 +3,7 @@
 #include "physics/physics_world_impl.hpp"
 #include "scene/entity_components.hpp"
 #include "scene/entity_transforms.hpp"
+#include "scene/particle_collider.hpp"
 
 #include <algorithm>
 #include <array>
@@ -149,6 +150,8 @@ struct Scene::Impl {
     PhysicsWorld physics;
     AudioWorld audio;
     AnimationWorld animations;
+    ParticleWorld particles;
+    GridParticleCollider particle_collider;
     struct PosedEntity {
         EntityHandle entity{};
         Vec3 position{};
@@ -189,6 +192,7 @@ struct Scene::Impl {
     ComponentOwners<StaticBodyTag> static_body_owners;
     ComponentOwners<AudioSourceTag> audio_source_owners;
     ComponentOwners<AnimationPlayerTag> animation_player_owners;
+    ComponentOwners<ParticleEmitterTag> particle_emitter_owners;
     ComponentOwners<AudioListenerTag> audio_listener_owners;
     ComponentOwners<AudioZoneTag> audio_zone_owners;
     std::vector<EntityHandle> destroy_queue;
@@ -579,6 +583,10 @@ void Scene::Impl::apply_active(EntityHandle entity, bool active_in_hierarchy) {
         physics.static_body(components->static_body)
             .set_simulated(active_in_hierarchy);
     }
+    if (particles.has_emitter(components->particle_emitter)) {
+        particles.emitter(components->particle_emitter)
+            .set_suspended(!active_in_hierarchy);
+    }
 }
 
 void Scene::Impl::refresh_active(EntityHandle entity, bool parent_active) {
@@ -747,6 +755,9 @@ void Scene::Impl::synchronize_consumers(EntityHandle entity,
     }
     if (audio.has_zone(components->audio_zone)) {
         audio.zone(components->audio_zone).set_transform(global);
+    }
+    if (particles.has_emitter(components->particle_emitter)) {
+        particles.emitter(components->particle_emitter).set_transform(global);
     }
     if (!physics_bodies) {
         return;
@@ -1505,6 +1516,9 @@ void Scene::destroy_entity(EntityHandle handle) {
     }
     if (components.animation_player.valid()) {
         destroy_animation_player(components.animation_player);
+    }
+    if (components.particle_emitter.valid()) {
+        destroy_particle_emitter(components.particle_emitter);
     }
     if (components.ui_control != nullptr) {
         detach_ui_control(handle);
@@ -2433,6 +2447,74 @@ Scene::animation_status_events() const noexcept {
 
 std::span<const AnimationEvent> Scene::animation_events() const noexcept {
     return impl_->animation_events;
+}
+
+ParticleEmitterHandle Scene::create_particle_emitter(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    require_unattached(
+        impl_->entity_components.at(entity).particle_emitter.valid(),
+        "Entity already has a particle emitter");
+    const ParticleEmitterHandle handle = impl_->particles.create_emitter();
+    impl_->particle_emitter_owners.set(handle, entity);
+    impl_->entity_components.at(entity).particle_emitter = handle;
+    ParticleEmitter& emitter = impl_->particles.emitter(handle);
+    emitter.teleport(entity_global_transform(entity));
+    emitter.set_suspended(!impl_->entities.at(entity).active_in_hierarchy_);
+    impl_->record_attached(entity, SceneComponentKind::ParticleEmitter, handle);
+    return handle;
+}
+
+EntityHandle
+Scene::particle_emitter_entity(ParticleEmitterHandle handle) const {
+    static_cast<void>(impl_->particles.emitter(handle));
+    return impl_->live_owner(impl_->particle_emitter_owners.owner(handle));
+}
+
+ParticleEmitterHandle
+Scene::find_particle_emitter(EntityHandle entity) const noexcept {
+    const EntityComponents* components = impl_->entity_components.find(entity);
+    return components != nullptr ? components->particle_emitter
+                                 : ParticleEmitterHandle{};
+}
+
+void Scene::destroy_particle_emitter(ParticleEmitterHandle handle) {
+    const EntityHandle owner = impl_->particle_emitter_owners.owner(handle);
+    impl_->particles.destroy_emitter(handle);
+    impl_->particle_emitter_owners.clear(handle);
+    if (EntityComponents* components = impl_->entity_components.find(owner);
+        components != nullptr && components->particle_emitter == handle) {
+        components->particle_emitter = {};
+    }
+    impl_->record_removed(owner, SceneComponentKind::ParticleEmitter, handle);
+}
+
+std::span<const ParticleEmitterHandle>
+Scene::particle_emitters() const noexcept {
+    return impl_->particles.emitters();
+}
+
+ParticleWorld& Scene::particles() noexcept {
+    return impl_->particles;
+}
+
+const ParticleWorld& Scene::particles() const noexcept {
+    return impl_->particles;
+}
+
+void Scene::advance_particles(float delta_seconds) {
+    VOXEL_PROFILE_ZONE("particles");
+    impl_->resolve_transforms();
+    GridParticleCollider& collider = impl_->particle_collider;
+    collider.clear();
+    for (const VoxelGridHandle handle : impl_->grids.handles()) {
+        const EntityHandle owner = impl_->grid_owners.owner(handle);
+        if (owner.valid() && impl_->entities.contains(owner) &&
+            !impl_->entities.at(owner).active_in_hierarchy_) {
+            continue;
+        }
+        collider.add(impl_->grids.at(handle));
+    }
+    impl_->particles.advance(delta_seconds, &collider);
 }
 
 ui::Ui& Scene::ui() noexcept {

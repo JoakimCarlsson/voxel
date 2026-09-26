@@ -39,6 +39,7 @@ engine/
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
+  vfx/                    Particle emitters, their headless simulation and ParticleWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                HLSL sources and includes compiled to SPIR-V by dxc
   platform/sdl/           Window creation and native event handling through SDL3
@@ -101,7 +102,7 @@ process, so no game code is ever loaded into the editor. A project without a
   subsystem. SDL, Vulkan and miniaudio types must never appear in the public API.
 - `RendererVulkanInterop`, `FramePasses` and the recorder callbacks are an
   internal interop boundary. They must not reach the public API.
-- `voxel`, `physics`, `audio` and `core` stay usable without a window or
+- `voxel`, `physics`, `audio`, `vfx` and `core` stay usable without a window or
   graphics device, which is what keeps the tests headless. Audio opens no
   device unless asked: its null and offline backends mix into memory. `physics` is
   single-threaded and deterministic: iterate in handle order, never in hash
@@ -211,6 +212,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 | [docs/animation.md](docs/animation.md) | Clips, tracks, players, blending and animation events |
 | [docs/audio.md](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
+| [docs/particles.md](docs/particles.md) | Particle effects and emitters, emission timing, collision, sub emitters, lighting and volumetric smoke |
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
 | [docs/ui.md](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
 | [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
@@ -243,7 +245,10 @@ the editor and the fixed-step block is skipped entirely. Nothing sounds either:
 and an authored audio source is inert until the game runs. Preview playback in
 the inspector and the Project panel is the editor's own mixer. Nothing animates
 either: `App::plays_animation` is false, so authored clips stay data and the
-Animation panel scrubs them by hand. Game behaviours are
+Animation panel scrubs them by hand. Particles are the exception: they write
+nothing back to the scene, so `App::plays_particles` stays true and a
+`voxel.particle_emitter` previews live in the viewport, updating as its
+`.particles` effect is edited in the Particle Effect panel. Game behaviours are
 inert authored data in the editor; no game code runs in its process.
 
 Play is Save and Play: it saves the selected scene and any dirty prefab

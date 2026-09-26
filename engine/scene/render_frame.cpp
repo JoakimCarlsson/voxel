@@ -73,6 +73,78 @@ void append_spot(std::vector<RenderLight>& lights, const SpotLight& light) {
     lights.push_back(result);
 }
 
+[[nodiscard]] RenderParticleStyle
+make_particle_style(const ParticleDraw& draw) noexcept {
+    RenderParticleStyle style{};
+    style.sprite = draw.sprite;
+    style.billboard = draw.billboard;
+    style.shading = draw.shading;
+    style.blend = draw.blend;
+    style.energy = draw.energy;
+    style.emission = draw.emission;
+    style.velocity_stretch = draw.velocity_stretch;
+    style.soft_distance = draw.soft_distance;
+    style.density = draw.density;
+    style.self_shadow = draw.self_shadow;
+    style.receive_shadows = draw.receive_shadows;
+    return style;
+}
+
+struct ParticleSpace {
+    Transform transform{};
+    float size_scale{1.0F};
+    bool local{};
+};
+
+void append_particles(RenderFrame& frame, std::span<const Particle> particles,
+                      std::uint32_t style, const ParticleSpace& space) {
+    for (const Particle& particle : particles) {
+        if (!particle.active || particle.color.alpha <= 0.0F ||
+            particle.size <= 0.0F) {
+            continue;
+        }
+        RenderParticle out{};
+        out.position = space.local
+                           ? transform_point(space.transform, particle.position)
+                           : particle.position;
+        out.velocity = space.local ? space.transform.basis * particle.velocity
+                                   : particle.velocity;
+        out.size = particle.size * space.size_scale;
+        out.angle = particle.angle;
+        out.color = particle.color.color;
+        out.alpha = particle.color.alpha;
+        out.style = style;
+        out.seed = particle.seed;
+        out.age =
+            particle.lifetime > 0.0F ? particle.age / particle.lifetime : 0.0F;
+        frame.particles.push_back(out);
+    }
+}
+
+void append_emitter(RenderFrame& frame, const ParticleWorld& world,
+                    const ParticleEmitter& emitter) {
+    if (!world.has_effect(emitter.effect()) || emitter.alive() == 0) {
+        return;
+    }
+    const ParticleEffectAsset& effect = world.effect(emitter.effect());
+    const Transform& transform = emitter.transform();
+    const Vec3 scale = basis_scale(transform.basis);
+    ParticleSpace space{transform, (scale.x + scale.y + scale.z) / 3.0F,
+                        effect.local_coords};
+    const auto style = static_cast<std::uint32_t>(frame.particle_styles.size());
+    frame.particle_styles.push_back(make_particle_style(effect.draw));
+    append_particles(frame, emitter.particles(), style, space);
+    const ParticleEffectHandle sub = world.sub_effect(emitter.effect());
+    if (!emitter.sub_particles().empty() && world.has_effect(sub)) {
+        const auto sub_style =
+            static_cast<std::uint32_t>(frame.particle_styles.size());
+        frame.particle_styles.push_back(
+            make_particle_style(world.effect(sub).draw));
+        append_particles(frame, emitter.sub_particles(), sub_style,
+                         ParticleSpace{});
+    }
+}
+
 [[nodiscard]] RenderEnvironment
 make_render_environment(const Environment& environment) noexcept {
     RenderEnvironment result{};
@@ -138,6 +210,17 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
             continue;
         }
         frame.grids.push_back(RenderGrid{handle, &scene.voxel_grid(handle)});
+    }
+
+    const ParticleWorld& particles = scene.particles();
+    for (const ParticleEmitterHandle handle : scene.particle_emitters()) {
+        const ParticleEmitter& emitter = particles.emitter(handle);
+        if (!emitter.enabled() || emitter.suspended() ||
+            !scene.is_entity_active_in_hierarchy(
+                scene.particle_emitter_entity(handle))) {
+            continue;
+        }
+        append_emitter(frame, particles, emitter);
     }
     return frame;
 }

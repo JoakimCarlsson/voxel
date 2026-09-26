@@ -56,6 +56,8 @@
 #define VOXEL_ICON_ANIMATION "\xEE\x83\x90"
 // waves - an acoustic zone
 #define VOXEL_ICON_ZONE "\xEE\x8A\x83"
+// flame - a particle effect or emitter
+#define VOXEL_ICON_PARTICLES "\xEE\x83\x92"
 // folder - a project folder
 #define VOXEL_ICON_FOLDER "\xEE\x83\x97"
 // file - a file with no icon of its own

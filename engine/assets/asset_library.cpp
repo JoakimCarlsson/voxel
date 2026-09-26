@@ -40,6 +40,8 @@ struct AssetLibrary::Impl {
         audio_resources;
     std::unordered_map<std::string, std::unique_ptr<AnimationClipAsset>>
         animation_clips;
+    std::unordered_map<std::string, std::unique_ptr<ParticleEffectAsset>>
+        particle_effects;
     std::unordered_map<std::string, AudioClipInfo> audio_infos;
     std::unordered_set<std::string> loading;
 };
@@ -84,6 +86,7 @@ void AssetLibrary::forget(std::string_view path) {
     impl_->audio_clips.erase(key);
     impl_->audio_resources.erase(key);
     impl_->animation_clips.erase(key);
+    impl_->particle_effects.erase(key);
     impl_->audio_infos.erase(key);
 }
 
@@ -227,6 +230,25 @@ AssetLibrary::animation_clip(const AssetReference& reference) {
     return animation_clip(resolve(reference));
 }
 
+const ParticleEffectAsset&
+AssetLibrary::particle_effect(std::string_view path) {
+    const std::string key = normalized(path);
+    const auto known = impl_->particle_effects.find(key);
+    if (known != impl_->particle_effects.end()) {
+        return *known->second;
+    }
+    auto loaded = std::make_unique<ParticleEffectAsset>(
+        load_particle_effect(root() / key));
+    const ParticleEffectAsset& result = *loaded;
+    impl_->particle_effects.emplace(key, std::move(loaded));
+    return result;
+}
+
+const ParticleEffectAsset&
+AssetLibrary::particle_effect(const AssetReference& reference) {
+    return particle_effect(resolve(reference));
+}
+
 void AssetLibrary::add_vox_model(std::string_view path, VoxModel model) {
     const std::string key = normalized(path);
     impl_->vox_models.insert_or_assign(
@@ -269,12 +291,23 @@ void AssetLibrary::add_animation_clip(std::string_view path,
         key, std::make_unique<AnimationClipAsset>(std::move(value)));
 }
 
+void AssetLibrary::add_particle_effect(std::string_view path,
+                                       ParticleEffectAsset value) {
+    const std::string key = normalized(path);
+    if (value.id.valid()) {
+        impl_->index.add(value.id, key);
+    }
+    impl_->particle_effects.insert_or_assign(
+        key, std::make_unique<ParticleEffectAsset>(std::move(value)));
+}
+
 void AssetLibrary::clear() noexcept {
     impl_->vox_models.clear();
     impl_->prefabs.clear();
     impl_->audio_clips.clear();
     impl_->audio_resources.clear();
     impl_->animation_clips.clear();
+    impl_->particle_effects.clear();
     impl_->audio_infos.clear();
     impl_->loading.clear();
 }

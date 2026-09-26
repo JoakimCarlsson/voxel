@@ -56,6 +56,7 @@ engine/
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
+  vfx/                    Particle emitters, their headless simulation, ParticleWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                HLSL sources and includes compiled to SPIR-V by dxc
   platform/sdl/           Window creation and native event handling through SDL3
@@ -157,6 +158,14 @@ core
   into memory, so tests never open a device. It deliberately knows nothing
   about `Scene`, the editor, authored component records or gameplay rules, in
   the same way `physics` does not.
+- **vfx** owns `ParticleEmitter` and the `ParticleWorld` that simulates
+  them from `.particles` effects, which `assets` reads. It depends on `core`
+  and `assets` and is headless and deterministic: collision reaches it only
+  through the narrow `ParticleCollider` interface, which `scene` implements
+  over its voxel grids in `scene/particle_collider.cpp`. It knows nothing
+  about `Scene` or the renderer. `scene` copies live particles into the
+  `RenderFrame` and `renderer` sorts, lights and draws them. See
+  [Particles](particles.md).
 - **drivers/audio** owns miniaudio. It decodes FLAC and MP3 and opens the
   output device behind the narrow `audio_driver` interface in
   `audio/audio_device.hpp` and `audio/audio_decode.hpp`. `VOXEL_ENABLE_AUDIO`
@@ -211,7 +220,7 @@ pointers and the renderer would upload freed memory.
 The order in `core/engine.cpp` is therefore, per fixed step:
 `App::fixed_update`, `SceneRuntime::fixed_update`, `Scene::step_physics`,
 `SceneRuntime::after_physics_step`. Then, per rendered frame: `App::update`,
-`SceneRuntime::update`, user interface, `SceneRuntime::structural_boundary`,
+`SceneRuntime::update` (animation, behaviours, then particles), user interface, `SceneRuntime::structural_boundary`,
 `Scene::resolve_transforms`, `Scene::apply_transform_interpolation`,
 `submit_scene_audio`, `build_render_frame`, draw. Nothing between
 `build_render_frame` and `RendererVulkan::draw` may touch the scene.

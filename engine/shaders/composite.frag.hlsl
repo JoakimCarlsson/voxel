@@ -21,6 +21,8 @@ RWTexture2D<float4> specular_unshadowed;
 RWTexture2D<float4> visibility_filtered;
 [[vk::binding(6, 1)]] VOXEL_READONLY [[vk::image_format("r32ui")]]
 RWTexture2D<uint> gbuffer_surface;
+[[vk::binding(7, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> particle_light;
 
 static const float upsample_plane_tolerance = 0.25;
 
@@ -80,6 +82,8 @@ float4 main(PixelIn input) : SV_Target0 {
         color = diffuse_color * (irradiance + ambient) +
                 specular_color * (specular + ambient) + albedo.rgb * albedo.a;
     }
+    const float4 particle = particle_light[px];
+    color = color * particle.a + particle.rgb;
     color *= frame.exposure;
     if (frame.tonemapper == tonemapper_aces) {
         color = aces(color);

@@ -22,8 +22,8 @@ calling `rescan()` itself.
 
 | Type | Notes |
 | --- | --- |
-| `EntryKind` | `Folder`, `Vox`, `Scene`, `Prefab`, `Ui`, `Audio`, `AudioResource`, `Animation`, `Source`, `Text`, `Other`. Decided by extension. |
-| `DocumentAssetKind` | `Scene`, `Prefab`, `Ui`, `AudioResource`, `Animation`. What `create_document_asset` writes. |
+| `EntryKind` | `Folder`, `Vox`, `Scene`, `Prefab`, `Ui`, `Audio`, `AudioResource`, `Animation`, `Particles`, `Source`, `Text`, `Other`. Decided by extension. `Particles` is placeable: placing one adds an entity with a particle emitter. |
+| `DocumentAssetKind` | `Scene`, `Prefab`, `Ui`, `AudioResource`, `Animation`, `Particles`. What `create_document_asset` writes. |
 | `ProjectEntry` | `relative` (generic, `/`-separated, from the root), `absolute`, `kind`. |
 
 | Function | Notes |

@@ -20,6 +20,7 @@ enum class EntryKind : std::uint8_t {
     Audio,
     AudioResource,
     Animation,
+    Particles,
     Source,
     Text,
     Other,
@@ -50,6 +51,7 @@ enum class DocumentAssetKind : std::uint8_t {
     Ui,
     AudioResource,
     Animation,
+    Particles,
 };
 
 [[nodiscard]] EntryKind entry_kind_of(const std::filesystem::path& path);

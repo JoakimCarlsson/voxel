@@ -26,35 +26,17 @@ struct OpenClip {
 
 [[nodiscard]] std::optional<Failure>
 open_clip(Context& context, std::string_view wanted, OpenClip& open) {
-    AssetIndex& index = context.assets().index();
-    std::string relative{wanted};
-    const std::optional<Guid> identity = guid_from_string(wanted);
-    if (identity.has_value()) {
-        relative = index.path_for(*identity);
+    AssetFile file;
+    if (std::optional<Failure> failure = locate_asset_file(
+            context, wanted,
+            AssetKindCheck{EntryKind::Animation, "not_an_animation",
+                           "an animation clip"},
+            file);
+        failure.has_value()) {
+        return failure;
     }
-    if (relative.empty()) {
-        return Failure{ExitCode::Usage,
-                       "unknown_asset",
-                       "No asset in this project is " + std::string{wanted},
-                       std::string{wanted},
-                       {}};
-    }
-    const std::filesystem::path absolute = context.absolute(relative);
-    std::error_code problem;
-    if (!std::filesystem::exists(absolute, problem)) {
-        return Failure{ExitCode::Usage,
-                       "no_such_asset",
-                       relative + " does not exist",
-                       relative,
-                       {}};
-    }
-    if (entry_kind_of(absolute) != EntryKind::Animation) {
-        return Failure{ExitCode::Usage,
-                       "not_an_animation",
-                       relative + " is not an animation clip",
-                       relative,
-                       {}};
-    }
+    const std::string& relative = file.relative;
+    const std::filesystem::path& absolute = file.absolute;
     try {
         open.clip = load_animation_clip(absolute);
     } catch (const std::exception& failure) {

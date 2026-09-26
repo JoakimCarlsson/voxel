@@ -27,6 +27,8 @@ class RenderTargetsVulkan final {
     static constexpr vk::Format surface_format = vk::Format::eR32Uint;
     static constexpr vk::Format material_format = vk::Format::eR8G8Unorm;
     static constexpr vk::Format meta_format = vk::Format::eR32G32B32A32Uint;
+    static constexpr vk::Format particle_format =
+        vk::Format::eR16G16B16A16Sfloat;
 
     RenderTargetsVulkan(vk::PhysicalDevice physical_device, vk::Device device,
                         VmaAllocator_T* allocator);
@@ -86,6 +88,9 @@ class RenderTargetsVulkan final {
     [[nodiscard]] const TargetImage& filter_b() const noexcept {
         return filter_b_;
     }
+    [[nodiscard]] const TargetImage& particles() const noexcept {
+        return particles_;
+    }
 
   private:
     void create(vk::Extent2D extent);
@@ -114,6 +119,7 @@ class RenderTargetsVulkan final {
     std::array<TargetImage, 2> history_meta_{};
     TargetImage filter_a_{};
     TargetImage filter_b_{};
+    TargetImage particles_{};
 };
 
 } // namespace voxel

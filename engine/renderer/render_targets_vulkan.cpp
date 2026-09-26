@@ -49,6 +49,10 @@ RenderTargetsVulkan::RenderTargetsVulkan(vk::PhysicalDevice physical_device,
     require_format(irradiance_format, vk::FormatFeatureFlagBits::eStorageImage);
     require_format(meta_format, vk::FormatFeatureFlagBits::eStorageImage |
                                     vk::FormatFeatureFlagBits::eTransferDst);
+    require_format(particle_format,
+                   vk::FormatFeatureFlagBits::eColorAttachment |
+                       vk::FormatFeatureFlagBits::eColorAttachmentBlend |
+                       vk::FormatFeatureFlagBits::eStorageImage);
 }
 
 RenderTargetsVulkan::~RenderTargetsVulkan() {
@@ -143,10 +147,12 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
     }
     filter_a_ = create_image(irradiance_format, storage_usage, visibility);
     filter_b_ = create_image(irradiance_format, storage_usage, visibility);
+    particles_ = create_image(particle_format, attachment_usage, extent);
     clear_history_ = true;
 }
 
 void RenderTargetsVulkan::destroy() noexcept {
+    destroy_image(particles_);
     destroy_image(filter_b_);
     destroy_image(filter_a_);
     for (TargetImage& image : history_meta_) {
@@ -177,7 +183,7 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
     for (TargetImage* image :
          {&position_, &albedo_, &surface_, &material_, &irradiance_, &specular_,
           &visibility_noisy_, &history_visibility_[0], &history_visibility_[1],
-          &filter_a_, &filter_b_}) {
+          &filter_a_, &filter_b_, &particles_}) {
         if (!image->initialized) {
             image_barrier(command_buffer,
                           ImageBarrier{vk::Image{image->image},

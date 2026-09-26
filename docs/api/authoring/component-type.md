@@ -69,8 +69,8 @@ keeps the existing adapter or factory unless a new one is supplied.
 ## Built-in keys
 
 `component_keys::voxel_model`, `voxel_body`, `camera`, `directional_light`,
-`point_light`, `spot_light`. `voxel_body` requires `voxel_model`; the three
-light types exclude each other.
+`point_light`, `spot_light`, `particle_emitter`. `voxel_body` requires
+`voxel_model`; the three light types exclude each other.
 
 ## Example
 

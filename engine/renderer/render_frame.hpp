@@ -6,6 +6,7 @@
 #include <voxel/environment.hpp>
 #include <voxel/handle.hpp>
 #include <voxel/math.hpp>
+#include <voxel/particle_effect.hpp>
 #include <voxel/voxel_grid.hpp>
 #include <voxel/world_volume.hpp>
 
@@ -72,12 +73,40 @@ struct RenderWorldVolume {
     WorldVolumeDims dims{};
 };
 
+struct RenderParticleStyle {
+    ParticleSprite sprite{};
+    ParticleBillboard billboard{};
+    ParticleShading shading{};
+    ParticleBlend blend{};
+    float energy{1.0F};
+    float emission{};
+    float velocity_stretch{};
+    float soft_distance{};
+    float density{};
+    bool self_shadow{};
+    bool receive_shadows{};
+};
+
+struct RenderParticle {
+    Vec3 position{};
+    float size{};
+    Vec3 velocity{};
+    float angle{};
+    Color color{};
+    float alpha{1.0F};
+    std::uint32_t style{};
+    std::uint32_t seed{};
+    float age{};
+};
+
 struct RenderFrame {
     std::optional<RenderCamera> camera;
     RenderWorldVolume world_volume{};
     std::vector<RenderLight> lights;
     RenderEnvironment environment{};
     std::vector<RenderGrid> grids;
+    std::vector<RenderParticleStyle> particle_styles;
+    std::vector<RenderParticle> particles;
     Extent extent{};
 };
 

@@ -44,7 +44,8 @@ retained the source, which is the same distinction `VoxelBodySplit`'s
 
 Component handles are typed, so a change carries an untyped
 `SceneComponentRef` instead: a `SceneComponentKind` plus the handle's index and
-generation. Compare one against a typed handle with `refers_to`, and build one
+generation. Attaching or removing a particle emitter records
+`SceneComponentKind::ParticleEmitter`. Compare one against a typed handle with `refers_to`, and build one
 with `component_ref`.
 
 ```cpp

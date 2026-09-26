@@ -6,6 +6,7 @@
 #include <vector>
 #include <voxel/scene_animation.hpp>
 #include <voxel/scene_audio.hpp>
+#include <voxel/scene_particles.hpp>
 
 namespace voxel::cli {
 namespace {
@@ -55,6 +56,10 @@ namespace {
     }
     for (DocumentDiagnostic& entry :
          validate_animation_document(document, registry)) {
+        problems.push_back(std::move(entry));
+    }
+    for (DocumentDiagnostic& entry :
+         validate_particles_document(document, registry)) {
         problems.push_back(std::move(entry));
     }
     for (const DocumentDiagnostic& entry : problems) {

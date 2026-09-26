@@ -1,0 +1,96 @@
+#include "output/writer.hpp"
+#include "tests/check.hpp"
+#include "tests/project_fixture.hpp"
+
+#include <string>
+#include <voxel/particle_effect.hpp>
+
+namespace voxel::cli::test {
+
+void test_particle_effects() {
+    const TempProject project{"particles"};
+
+    const Execution made =
+        project.run({"particles", "new", "fx/smoke.particles"});
+    VOXEL_CHECK(made.result.ok());
+    VOXEL_CHECK(count_at(made.result.value, "problems") == 0);
+    VOXEL_CHECK(
+        !project.run({"particles", "new", "fx/smoke.particles"}).result.ok());
+    const Execution misnamed =
+        project.run({"particles", "new", "fx/smoke.txt"});
+    VOXEL_CHECK(misnamed.result.error_key() == "bad_extension");
+
+    VOXEL_CHECK(
+        project
+            .run({"particles", "set", "fx/smoke.particles", "amount=120",
+                  "draw.sprite=smoke", "draw.shading=volumetric",
+                  "one_shot=true", "emission.box_extents=1,2,3",
+                  "parameters.scale.maximum=2.5"})
+            .result.ok());
+    const ParticleEffectAsset written =
+        load_particle_effect(project.root() / "fx" / "smoke.particles");
+    VOXEL_CHECK(written.amount == 120);
+    VOXEL_CHECK(written.draw.sprite == ParticleSprite::Smoke);
+    VOXEL_CHECK(written.draw.shading == ParticleShading::Volumetric);
+    VOXEL_CHECK(written.one_shot);
+    VOXEL_CHECK(written.emission.box_extents == (Vec3{1.0F, 2.0F, 3.0F}));
+    VOXEL_CHECK(written.parameter(ParticleParameterId::Scale).maximum == 2.5F);
+    VOXEL_CHECK(written.id.valid());
+
+    VOXEL_CHECK(
+        project
+            .run(
+                {"particles", "set", "fx/smoke.particles",
+                 R"(alpha_curve={"interpolation":"smooth","points":[[0,0],[0.5,1],[1,0]]})"})
+            .result.ok());
+    VOXEL_CHECK(load_particle_effect(project.root() / "fx" / "smoke.particles")
+                    .alpha_curve.points.size() == 3);
+    VOXEL_CHECK(
+        project
+            .run({"particles", "set", "fx/smoke.particles",
+                  R"(parameters.scale.curve={"points":[[0,0.5],[1,2]]})"})
+            .result.ok());
+    VOXEL_CHECK(load_particle_effect(project.root() / "fx" / "smoke.particles")
+                    .parameter(ParticleParameterId::Scale)
+                    .curve.points.size() == 2);
+
+    const Execution unknown = project.run(
+        {"particles", "set", "fx/smoke.particles", "draw.wobble=3"});
+    VOXEL_CHECK(unknown.result.error_key() == "unknown_key");
+    const Execution bad = project.run(
+        {"particles", "set", "fx/smoke.particles", "lifetime=long"});
+    VOXEL_CHECK(bad.result.error_key() == "bad_value");
+    const Execution misspelt = project.run(
+        {"particles", "set", "fx/smoke.particles", "draw.sprite=smok"});
+    VOXEL_CHECK(misspelt.result.error_key() == "bad_value");
+    const Execution invalid =
+        project.run({"particles", "set", "fx/smoke.particles", "amount=0"});
+    VOXEL_CHECK(invalid.result.error_key() == "invalid_effect");
+    VOXEL_CHECK(load_particle_effect(project.root() / "fx" / "smoke.particles")
+                    .amount == 120);
+
+    const Execution dry = project.run(
+        {"particles", "set", "fx/smoke.particles", "amount=5", "--dry-run"});
+    VOXEL_CHECK(dry.result.ok());
+    VOXEL_CHECK(load_particle_effect(project.root() / "fx" / "smoke.particles")
+                    .amount == 120);
+
+    const Execution shown =
+        project.run({"particles", "show", "fx/smoke.particles"});
+    VOXEL_CHECK(shown.result.ok());
+    VOXEL_CHECK(number_at(at(shown.result.value, "effect"), "amount") == 120);
+
+    const Execution listed =
+        project.run({"asset", "show", "fx/smoke.particles"});
+    VOXEL_CHECK(text_at(listed.result.value, "kind") == "particles");
+
+    const Execution placed =
+        project.run({"entity", "create", "scenes/main.scene", "--asset",
+                     "fx/smoke.particles", "--name", "Smoke"});
+    VOXEL_CHECK(placed.result.ok());
+    const Execution rejected =
+        project.run({"particles", "show", "scenes/main.scene"});
+    VOXEL_CHECK(rejected.result.error_key() == "not_a_particle_effect");
+}
+
+} // namespace voxel::cli::test

@@ -32,7 +32,9 @@ reactivating the branch puts it back in the next frame unchanged. See
 | 3b | Visibility | Compute, 8x8 groups, half resolution | G-buffer, set 0 | Noisy visibility |
 | 4 | Temporal | Compute, half resolution | Noisy visibility, previous history, G-buffer, set 0 | Current visibility history and metadata, filter input |
 | 5 | À-trous, twice | Compute, half resolution | Filter images, G-buffer | Filtered visibility |
-| 6 | Composite | Fragment, swapchain pass | Unshadowed lighting, filtered visibility, G-buffer, set 0 | Swapchain colour |
+| 5b | Particle lighting | Compute, 64 particles per group | Sorted particles, density volume, set 0 | One SH lighting record per particle |
+| 5c | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
+| 6 | Composite | Fragment, swapchain pass | Unshadowed lighting, filtered visibility, particles, G-buffer, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
@@ -40,6 +42,38 @@ The temporal pass writes the filter input into filter B, and the à-trous
 iterations use step sizes 1 and 2 and ping-pong
 `filter B -> filter A -> filter B`, so the composite reads filter B. Diffuse visibility, specular visibility and occlusion travel
 together in one image, so the denoiser is one chain whatever the material.
+
+## Particle passes
+
+`ParticlePassVulkan` draws [particles](particles.md) in two steps, after the
+denoiser and before the composite. The upload, on the host, sorts the frame's
+particles back to front by camera distance, keeps the nearest
+`particle_render_limit` (131072), packs them into 64-byte records beside one
+48-byte record per effect style, and splats every self-shadowing volumetric
+particle into a density grid of at most 32 cells per axis fitted around them.
+
+`particle_light.comp.hlsl` then lights each particle once: the ambient term,
+attenuated by the density above it, plus every light's unshadowed contribution
+towards its centre, times one `world_trace_any` shadow ray and, for volumetric
+effects, the density volume's transmittance along the same direction, marched a
+cell at a time for up to 48 cells. It stores the result as an order-1 spherical
+harmonic per channel, so the fragment shader can light any normal from it with
+four multiply-adds.
+
+The draw expands each particle into a quad in `particle.vert.hlsl` from
+`SV_VertexID`, with no vertex buffer, and shades it in `particle.frag.hlsl`.
+It renders into `particles`, cleared to `(0, 0, 0, 1)`, with the primary pass's
+depth attached for testing (`GreaterOrEqual`, reversed Z) but not writing. The
+one pipeline blends colour as `src + dst * (1 - src.a)` and alpha as
+`dst * (1 - src.a)`, so the image holds premultiplied radiance and the
+transmittance of everything drawn. An additive particle writes an alpha of zero,
+which is why alpha and additive particles share one sorted stream. Soft
+particles read `gbuffer_position.w` and fade within their soft distance of it.
+
+Set 1 of both particle pipelines holds the particle, style, lighting and density
+buffers at bindings 0 to 3 and `gbuffer_position` at binding 4; a 32-byte push
+constant carries the density volume's origin, cell size and dimensions and the
+particle count.
 
 ## User interface pass
 
@@ -86,6 +120,7 @@ throws with the format name.
 | `history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
 | `history_meta[2]` | `R32G32B32A32_UINT`, half resolution | View distance bits, sample count as float bits, surface id, fast specular visibility and occlusion as two halves |
 | `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, half resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
+| `particles` | `R16G16B16A16_SFLOAT` | Premultiplied particle radiance, transmittance of the particles in `a` |
 
 Non-attachment images stay in the general layout and are read by subscript on
 an `RWTexture2D`, so the renderer uses no samplers. The G-buffer flips between
@@ -282,6 +317,9 @@ where `V_d` and `V_s` are the filtered diffuse and specular visibility,
 The ambient term is reflected by the specular tint as well as the diffuse
 colour, which is what stops metals from reading as black without an
 environment probe.
+Particles are laid over the result before exposure, as
+`color * particles.a + particles.rgb`, so they are HDR and share the world's
+exposure and tone curve.
 The result is multiplied by exposure and tonemapped with the ACES fit, which
 scales its input by 0.6 as the Narkowicz fit expects, or left linear, then
 written to the sRGB swapchain, which applies the transfer function.
@@ -324,7 +362,11 @@ every shader that does not read it.
 | `light_cluster.comp.hlsl` | Per-tile bounds and the light bitmask |
 | `temporal.comp.hlsl` | Grid-motion reprojection, moment clamping and accumulation of visibility |
 | `atrous.comp.hlsl` | Edge-aware visibility filter, step in a push constant |
-| `composite.frag.hlsl` | Sky, albedo, exposure, tonemap |
+| `composite.frag.hlsl` | Sky, albedo, particles, exposure, tonemap |
+| `particle_light.comp.hlsl` | Per-particle SH lighting, world shadows and volumetric self-shadowing |
+| `particle.vert.hlsl` | One billboard quad per sorted particle |
+| `particle.frag.hlsl` | Procedural sprites, the cube sprite's ray test, soft fade and shading |
+| `particle.hlsli` | Particle records, style constants and the harmonic evaluation |
 | `world_build.comp.hlsl` | Grid voxels into the world id volume |
 | `world_downsample.comp.hlsl` | One occupancy level, or a box of it, from the one below |
 | `world_gather.comp.hlsl` | A box of world ids from the grids overlapping it |

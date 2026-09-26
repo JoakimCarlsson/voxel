@@ -90,6 +90,7 @@ struct SceneRuntime::Impl {
     std::vector<AnimationEvent> animation_events;
     std::vector<AnimationStatusEvent> animation_status_events;
     bool animating{true};
+    bool playing_particles{true};
     std::vector<std::pair<std::uint64_t, SpawnRequest>> pending_spawns;
     std::vector<std::pair<std::uint64_t, SpawnResult>> spawn_results;
     std::vector<Realization> spawned;
@@ -500,15 +501,20 @@ void SceneRuntime::update(const FrameInfo& frame) {
         impl_->animation_status_events.assign(changes.begin(), changes.end());
         impl_->dispatch_animation_events();
     }
-    VOXEL_PROFILE_ZONE("behaviour update");
-    if (profiling()) {
-        profile_counter("scene/behaviours",
-                        static_cast<double>(impl_->behaviors.size()));
+    {
+        VOXEL_PROFILE_ZONE("behaviour update");
+        if (profiling()) {
+            profile_counter("scene/behaviours",
+                            static_cast<double>(impl_->behaviors.size()));
+        }
+        run_behaviors(
+            impl_->behaviors, impl_->behavior_zones,
+            [](const Behavior& behavior) { return behavior.active_; },
+            [&frame](Behavior& behavior) { behavior.update(frame); });
     }
-    run_behaviors(
-        impl_->behaviors, impl_->behavior_zones,
-        [](const Behavior& behavior) { return behavior.active_; },
-        [&frame](Behavior& behavior) { behavior.update(frame); });
+    if (impl_->playing_particles) {
+        impl_->scene.advance_particles(frame.delta_seconds);
+    }
 }
 
 void SceneRuntime::structural_boundary() {
@@ -650,6 +656,14 @@ void SceneRuntime::set_animating(bool animating) noexcept {
 
 bool SceneRuntime::animating() const noexcept {
     return impl_->animating;
+}
+
+void SceneRuntime::set_playing_particles(bool playing) noexcept {
+    impl_->playing_particles = playing;
+}
+
+bool SceneRuntime::playing_particles() const noexcept {
+    return impl_->playing_particles;
 }
 
 std::span<const AnimationEvent>

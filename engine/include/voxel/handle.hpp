@@ -33,6 +33,8 @@ struct AudioPlaybackTag;
 struct AudioZoneTag;
 struct AnimationClipTag;
 struct AnimationPlayerTag;
+struct ParticleEffectTag;
+struct ParticleEmitterTag;
 
 using CameraHandle = Handle<CameraTag>;
 using EntityHandle = Handle<EntityTag>;
@@ -51,5 +53,7 @@ using AudioPlaybackHandle = Handle<AudioPlaybackTag>;
 using AudioZoneHandle = Handle<AudioZoneTag>;
 using AnimationClipHandle = Handle<AnimationClipTag>;
 using AnimationPlayerHandle = Handle<AnimationPlayerTag>;
+using ParticleEffectHandle = Handle<ParticleEffectTag>;
+using ParticleEmitterHandle = Handle<ParticleEmitterTag>;
 
 } // namespace voxel

@@ -9,6 +9,7 @@
 #include <voxel/asset_meta.hpp>
 #include <voxel/audio_clip.hpp>
 #include <voxel/audio_resource.hpp>
+#include <voxel/particle_effect.hpp>
 
 namespace voxel {
 namespace {
@@ -43,7 +44,8 @@ bool is_asset_path(const std::filesystem::path& asset) {
     return extension == ".vox" || extension == ".scene" ||
            extension == ".prefab" || extension == ".ui" ||
            extension == audio_resource_extension ||
-           extension == animation_clip_extension || is_audio_extension(asset);
+           extension == animation_clip_extension ||
+           extension == particle_effect_extension || is_audio_extension(asset);
 }
 
 std::optional<AssetMeta> load_asset_meta(const std::filesystem::path& asset) {

@@ -642,6 +642,9 @@ const char* component_glyph(const ComponentTypeDescriptor* type) {
     if (type->key == component_keys::audio_zone) {
         return VOXEL_ICON_ZONE;
     }
+    if (type->key == component_keys::particle_emitter) {
+        return VOXEL_ICON_PARTICLES;
+    }
     if (type->key == component_keys::voxel_model ||
         type->key == component_keys::voxel_body) {
         return VOXEL_ICON_VOXEL;

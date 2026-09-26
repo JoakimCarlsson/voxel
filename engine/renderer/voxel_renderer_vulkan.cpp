@@ -19,7 +19,7 @@ constexpr std::uint32_t visibility_images = 4;
 constexpr std::uint32_t temporal_images = 8;
 constexpr std::uint32_t atrous_images = 4;
 constexpr std::uint32_t atrous_set_count = 2;
-constexpr std::uint32_t composite_images = 7;
+constexpr std::uint32_t composite_images = 8;
 constexpr std::array<std::int32_t, 2> atrous_steps{1, 2};
 
 void set_viewport(vk::CommandBuffer command_buffer, vk::Extent2D extent) {
@@ -352,6 +352,8 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       atrous_{renderer.device,      frame_resources_.layout(),
               atrous_images,        atrous_set_count,
               shaders::atrous_comp, sizeof(std::int32_t)},
+      particles_{renderer.device, renderer.allocator, frame_resources_.layout(),
+                 renderer.depth_format},
       composite_{renderer.device, frame_resources_.layout()} {}
 
 void VoxelRendererVulkan::bind_targets() {
@@ -384,7 +386,9 @@ void VoxelRendererVulkan::bind_targets() {
     const vk::ImageView filtered =
         atrous_steps.size() % 2 == 1 ? filter_a : filter_b;
     composite_.bind_images(std::array{position, albedo, material, irradiance,
-                                      specular, filtered, surface});
+                                      specular, filtered, surface,
+                                      targets_.particles().view});
+    particles_.bind_targets(targets_);
     bound_generation_ = targets_.generation();
 }
 
@@ -513,6 +517,14 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                        set == 0 ? targets_.filter_a()
                                                 : targets_.filter_b());
         }
+    }
+
+    {
+        VOXEL_PROFILE_ZONE("particles");
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "particles");
+        particles_.upload(frame);
+        particles_.record(context, targets_, frame_set);
     }
 
     history_.view_projection =

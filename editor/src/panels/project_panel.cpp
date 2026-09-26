@@ -8,6 +8,7 @@
 #include "subsystems/animation/animation_timeline.hpp"
 #include "subsystems/audio/audio_preview.hpp"
 #include "subsystems/audio/audio_resource_editor.hpp"
+#include "subsystems/particles/particle_effect_editor.hpp"
 
 #include <algorithm>
 #include <array>
@@ -44,6 +45,7 @@ enum class Modal : std::uint8_t {
     NewUi,
     NewAudioResource,
     NewAnimation,
+    NewParticles,
     NewBehavior,
     Rename,
     Delete,
@@ -133,6 +135,8 @@ void begin_modal(Modal modal, const ModalRequest& request) {
         return VOXEL_ICON_AUDIO_LIST;
     case EntryKind::Animation:
         return VOXEL_ICON_ANIMATION;
+    case EntryKind::Particles:
+        return VOXEL_ICON_PARTICLES;
     case EntryKind::Source:
         return VOXEL_ICON_SCRIPT;
     case EntryKind::Text:
@@ -158,6 +162,8 @@ void begin_modal(Modal modal, const ModalRequest& request) {
         return palette().axis_z;
     case EntryKind::Animation:
         return palette().axis_y;
+    case EntryKind::Particles:
+        return palette().axis_x;
     case EntryKind::Folder:
     case EntryKind::Text:
     case EntryKind::Other:
@@ -193,6 +199,10 @@ void open_entry(EditorContext& context, const ProjectEntry& entry) {
     }
     if (entry.kind == EntryKind::Animation) {
         open_animation_clip(entry.relative);
+        return;
+    }
+    if (entry.kind == EntryKind::Particles) {
+        open_particle_effect(entry.relative);
         return;
     }
     if (is_audio_entry(entry.kind)) {
@@ -288,6 +298,8 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
         extension = std::string{audio_resource_extension};
     } else if (kind == DocumentAssetKind::Animation) {
         extension = std::string{animation_clip_extension};
+    } else if (kind == DocumentAssetKind::Particles) {
+        extension = std::string{particle_effect_extension};
     }
     std::string name{wanted};
     if (!name.ends_with(extension)) {
@@ -307,6 +319,8 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
         open_audio_resource(relative);
     } else if (kind == DocumentAssetKind::Animation) {
         open_animation_clip(relative);
+    } else if (kind == DocumentAssetKind::Particles) {
+        open_particle_effect(relative);
     } else {
         context.actions.request(EditorAction::OpenDocument, relative);
     }
@@ -390,6 +404,9 @@ void draw_create_menu(EditorContext& context) {
     }
     if (ImGui::MenuItem("Animation")) {
         begin_modal(Modal::NewAnimation, ModalRequest{{}, "New Animation"});
+    }
+    if (ImGui::MenuItem("Particle Effect")) {
+        begin_modal(Modal::NewParticles, ModalRequest{{}, "New Particles"});
     }
     if (ImGui::MenuItem("Audio Resource")) {
         begin_modal(Modal::NewAudioResource,
@@ -584,6 +601,8 @@ void draw_contents(EditorContext& context, std::string_view query) {
         return "New Audio Resource";
     case Modal::NewAnimation:
         return "New Animation";
+    case Modal::NewParticles:
+        return "New Particle Effect";
     case Modal::NewBehavior:
         return "New Behaviour";
     case Modal::Rename:
@@ -615,6 +634,9 @@ void draw_contents(EditorContext& context, std::string_view query) {
     case Modal::NewAnimation:
         return commit_create_document(context, wanted,
                                       DocumentAssetKind::Animation);
+    case Modal::NewParticles:
+        return commit_create_document(context, wanted,
+                                      DocumentAssetKind::Particles);
     case Modal::NewBehavior:
         return commit_create_behavior(context, wanted);
     case Modal::Rename:

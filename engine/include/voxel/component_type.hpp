@@ -99,6 +99,7 @@ inline constexpr std::string_view audio_source = "voxel.audio_source";
 inline constexpr std::string_view audio_listener = "voxel.audio_listener";
 inline constexpr std::string_view audio_zone = "voxel.audio_zone";
 inline constexpr std::string_view animation_player = "voxel.animation_player";
+inline constexpr std::string_view particle_emitter = "voxel.particle_emitter";
 inline constexpr std::string_view ui_panel = "voxel.ui_panel";
 inline constexpr std::string_view ui_label = "voxel.ui_label";
 inline constexpr std::string_view ui_texture_rect = "voxel.ui_texture_rect";

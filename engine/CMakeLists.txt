@@ -182,6 +182,7 @@ add_library(voxel_engine STATIC
     assets/entity_document.cpp
     assets/file_io.cpp
     assets/game_schema.cpp
+    assets/particle_effect.cpp
     assets/guid.cpp
     assets/image_png.cpp
     assets/json.cpp
@@ -229,6 +230,8 @@ add_library(voxel_engine STATIC
     renderer/depth_correction.cpp
     renderer/frame_resources_vulkan.cpp
     renderer/grid_table.cpp
+    renderer/particle_batch.cpp
+    renderer/particle_pass_vulkan.cpp
     renderer/render_targets_vulkan.cpp
     renderer/ui_renderer_vulkan.cpp
     renderer/voxel_constants.cpp
@@ -243,6 +246,7 @@ add_library(voxel_engine STATIC
     scene/behavior.cpp
     scene/component_adapters.cpp
     scene/light.cpp
+    scene/particle_collider.cpp
     scene/render_frame.cpp
     scene/scene_asset.cpp
     scene/scene_realization.cpp
@@ -252,6 +256,7 @@ add_library(voxel_engine STATIC
     scene/scene.cpp
     scene/scene_animation.cpp
     scene/scene_audio.cpp
+    scene/scene_particles.cpp
     scene/ui_component_adapters.cpp
     ui/button.cpp
     ui/canvas.cpp
@@ -268,6 +273,7 @@ add_library(voxel_engine STATIC
     ui/ui.cpp
     ui/widgets.cpp
     ui/imgui/ui_imgui.cpp
+    vfx/particles.cpp
     voxel/voxel_grid.cpp
 )
 if(WIN32)
@@ -342,6 +348,9 @@ voxel_add_shader(voxel_engine visibility.comp.hlsl)
 voxel_add_shader(voxel_engine temporal.comp.hlsl)
 voxel_add_shader(voxel_engine atrous.comp.hlsl)
 voxel_add_shader(voxel_engine composite.frag.hlsl)
+voxel_add_shader(voxel_engine particle_light.comp.hlsl)
+voxel_add_shader(voxel_engine particle.vert.hlsl)
+voxel_add_shader(voxel_engine particle.frag.hlsl)
 voxel_add_shader(voxel_engine light_cluster.comp.hlsl)
 voxel_add_shader(voxel_engine world_build.comp.hlsl)
 voxel_add_shader(voxel_engine world_downsample.comp.hlsl)
@@ -479,6 +488,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_audio_clip.cpp
         tests/test_audio_mixer.cpp
         tests/test_animation.cpp
+        tests/test_particles.cpp
         tests/test_audio_resource.cpp
         tests/test_audio_stream.cpp
         tests/test_audio_spatial.cpp

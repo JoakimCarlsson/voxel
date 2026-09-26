@@ -12,6 +12,7 @@
 #include <voxel/audio_clip.hpp>
 #include <voxel/audio_resource.hpp>
 #include <voxel/document_file.hpp>
+#include <voxel/particle_effect.hpp>
 #include <voxel/project_tree.hpp>
 
 namespace voxel {
@@ -74,6 +75,9 @@ EntryKind entry_kind_of(const std::filesystem::path& path) {
     if (extension == audio_resource_extension) {
         return EntryKind::AudioResource;
     }
+    if (extension == particle_effect_extension) {
+        return EntryKind::Particles;
+    }
     if (is_audio_extension(path)) {
         return EntryKind::Audio;
     }
@@ -97,7 +101,7 @@ bool is_document_entry(EntryKind kind) noexcept {
 bool is_placeable_entry(EntryKind kind) noexcept {
     return kind == EntryKind::Vox || kind == EntryKind::Prefab ||
            kind == EntryKind::Ui || kind == EntryKind::Audio ||
-           kind == EntryKind::AudioResource;
+           kind == EntryKind::AudioResource || kind == EntryKind::Particles;
 }
 
 bool is_editable_entry(EntryKind kind) noexcept {
@@ -163,6 +167,9 @@ ProjectResult create_document_asset(const std::filesystem::path& path,
             AnimationClipAsset clip;
             clip.name = path.stem().string();
             static_cast<void>(save_animation_clip(clip, path));
+        } else if (kind == DocumentAssetKind::Particles) {
+            static_cast<void>(
+                save_particle_effect(ParticleEffectAsset{}, path));
         } else {
             static_cast<void>(save_prefab(PrefabAsset{}, path));
         }
