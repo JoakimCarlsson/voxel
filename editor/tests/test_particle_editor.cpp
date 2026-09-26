@@ -1,4 +1,5 @@
 #include "app/subsystem.hpp"
+#include "subsystems/particles/particle_effect_editor.hpp"
 #include "subsystems/particles/particle_widgets.hpp"
 #include "tests/check.hpp"
 
@@ -64,6 +65,16 @@ void test_particle_editor() {
                 nullptr);
     VOXEL_CHECK(subsystems.has_gizmo(component_keys::particle_emitter));
     VOXEL_CHECK(has_panel(subsystems, "particle_effect"));
+    for (const std::unique_ptr<PanelContribution>& panel :
+         subsystems.panels()) {
+        if (panel->id() == "particle_effect") {
+            bool* shown = panel->visible();
+            *shown = false;
+            open_particle_effect("fx/sparks.particles");
+            VOXEL_CHECK(*shown);
+            open_particle_effect({});
+        }
+    }
     VOXEL_CHECK(entry_kind_of("fx/smoke.particles") == EntryKind::Particles);
     VOXEL_CHECK(is_placeable_entry(EntryKind::Particles));
 

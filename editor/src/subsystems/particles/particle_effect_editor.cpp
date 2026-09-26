@@ -40,6 +40,13 @@ std::string& requested() {
     return wanted;
 }
 
+constexpr const char* panel_title = "Particle Effect";
+
+bool*& panel_visible() {
+    static bool* visible = nullptr;
+    return visible;
+}
+
 template <class Enum, std::size_t Count>
 bool enum_combo(const char* label, Enum& value,
                 const std::array<const char*, Count>& labels) {
@@ -178,6 +185,15 @@ bool effect_reference_row(EditorContext& context, const char* label,
 
 void open_particle_effect(const std::string& relative) {
     requested() = relative;
+    if (relative.empty()) {
+        return;
+    }
+    if (panel_visible() != nullptr) {
+        *panel_visible() = true;
+    }
+    if (ImGui::GetCurrentContext() != nullptr) {
+        ImGui::SetWindowFocus(panel_title);
+    }
 }
 
 void restart_particle_previews(EditorContext& context, Guid effect) {
@@ -201,10 +217,11 @@ std::string ParticleEffectPanel::id() const {
 }
 
 std::string ParticleEffectPanel::title() const {
-    return "Particle Effect";
+    return panel_title;
 }
 
 bool* ParticleEffectPanel::visible() noexcept {
+    panel_visible() = &visible_;
     return &visible_;
 }
 
