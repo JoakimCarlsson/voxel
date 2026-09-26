@@ -350,7 +350,8 @@ back to the scene, so `App::plays_particles` stays true, the way Godot previews
 particles in its viewport. The inspector's Restart replays an emitter and Burst
 fires a whole amount at once, which is how a one-shot effect is looked at again.
 The gizmo draws the emission shape, the emission direction and spread cone, and
-a box around the live particles.
+a box around the live particles. The Light section turns an effect into a light
+source, so a fire placed in a room lights it in the viewport too.
 
 ### Interface canvas
 

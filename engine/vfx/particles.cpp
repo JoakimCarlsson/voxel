@@ -282,6 +282,9 @@ void apply_display(Particle& particle, const StepContext& context) noexcept {
     color.color = rotate_hue(
         color.color, parameter_value(effect, ParticleParameterId::HueVariation,
                                      seed, offset));
+    color.color =
+        Color{color.color.r * particle.tint.r, color.color.g * particle.tint.g,
+              color.color.b * particle.tint.b};
     particle.color = color;
     particle.size = effect.draw.size *
                     std::max(parameter_value(effect, ParticleParameterId::Scale,
@@ -458,6 +461,9 @@ struct Outcome {
 } // namespace
 
 struct ParticleWorld::Impl {
+    [[nodiscard]] static Particle*
+    free_particle(ParticleEmitter& emitter) noexcept;
+
     SlotMap<EffectSlot, ParticleEffectTag> effects;
     SlotMap<ParticleEmitter, ParticleEmitterTag> emitters;
     std::vector<std::pair<Guid, ParticleEffectHandle>> asset_effects;
@@ -479,6 +485,19 @@ struct ParticleWorld::Impl {
                const Outcome& outcome, float step_seconds,
                const StepContext& context, const ParticleCollider* collider);
 };
+
+Particle*
+ParticleWorld::Impl::free_particle(ParticleEmitter& emitter) noexcept {
+    const auto pool = static_cast<std::uint32_t>(emitter.particles_.size());
+    for (std::uint32_t probe = 0; probe < pool; ++probe) {
+        const std::uint32_t index = (emitter.emit_cursor_ + probe) % pool;
+        if (!emitter.particles_[index].active) {
+            emitter.emit_cursor_ = (index + 1) % pool;
+            return &emitter.particles_[index];
+        }
+    }
+    return nullptr;
+}
 
 void ParticleWorld::Impl::restart(ParticleEmitterHandle handle,
                                   ParticleEmitter& emitter,
@@ -707,21 +726,37 @@ void ParticleWorld::Impl::step(ParticleEmitter& emitter, const EffectSlot& slot,
         }
     }
 
+    StepContext burst_context = context;
+    burst_context.amount_ratio = 1.0F;
     while (emitter.burst_pending_ > 0 && amount > 0) {
         --emitter.burst_pending_;
-        const auto free_slot = std::ranges::find_if(
-            emitter.particles_,
-            [](const Particle& particle) { return !particle.active; });
-        if (free_slot == emitter.particles_.end()) {
+        Particle* free_slot = free_particle(emitter);
+        if (free_slot == nullptr) {
             emitter.burst_pending_ = 0;
             break;
         }
         const std::uint32_t seed = mix_bits(
             emitter.current_seed_ ^ mix_bits(0x68E31DA4U + emitter.bursts_++));
-        StepContext burst_context = context;
-        burst_context.amount_ratio = 1.0F;
         static_cast<void>(spawn(*free_slot, seed, burst_context));
     }
+    for (const ParticleSpawn& request : emitter.pending_spawns_) {
+        Particle* free_slot = free_particle(emitter);
+        if (free_slot == nullptr) {
+            break;
+        }
+        const std::uint32_t seed = mix_bits(
+            emitter.current_seed_ ^ mix_bits(0x3C6EF372U + emitter.bursts_++));
+        if (!spawn(*free_slot, seed, burst_context)) {
+            continue;
+        }
+        const Vec3 base = local ? Vec3{} : burst_context.emission.origin;
+        free_slot->position = request.position + (free_slot->position - base);
+        free_slot->origin = request.position;
+        free_slot->velocity = free_slot->velocity + request.velocity;
+        free_slot->tint = request.tint;
+        apply_display(*free_slot, burst_context);
+    }
+    emitter.pending_spawns_.clear();
     emitter.elapsed_ += step_seconds;
 }
 
@@ -878,6 +913,12 @@ void ParticleEmitter::restart() noexcept {
 
 void ParticleEmitter::burst(std::uint32_t count) noexcept {
     burst_pending_ += count;
+}
+
+void ParticleEmitter::emit(const ParticleSpawn& spawn) {
+    if (pending_spawns_.size() < particle_effect_max_amount) {
+        pending_spawns_.push_back(spawn);
+    }
 }
 
 void ParticleEmitter::clear() noexcept {

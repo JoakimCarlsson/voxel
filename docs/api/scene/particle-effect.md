@@ -37,6 +37,7 @@ struct ParticleEffectAsset {
     ParticleCollision collision{};
     ParticleSubEmitter sub_emitter{};
     ParticleDraw draw{};
+    ParticleLight light{};
 
     ParticleParameter& parameter(ParticleParameterId id) noexcept;
     const ParticleParameter& parameter(ParticleParameterId id) const noexcept;
@@ -211,6 +212,29 @@ struct ParticleDraw {
 | `density` | Optical density per unit alpha, for volumetric self-shadowing |
 | `self_shadow` | Volumetric particles shadow one another through the density volume |
 | `receive_shadows` | Lit and volumetric particles are shadowed by voxel grids |
+
+## Light
+
+```cpp
+struct ParticleLight {
+    bool enabled{};
+    Color color{1.0F, 0.6F, 0.3F};
+    float energy{2.0F};
+    float range{4.0F};
+    float size{0.1F};
+    float flicker{};
+    bool shadow{true};
+};
+```
+
+An enabled light makes each emitter of the effect one point light, placed at
+the alpha-weighted centre of its live particles, so it follows a fire as it
+leans and gutters. `energy` is reached once the live particles' alpha adds up to
+half of `amount`, and scales down below that, so a light fades in and out with
+its effect. `flicker`, 0 to 1, modulates the energy with a few summed sines of
+the emitter's time. `size` is the light's source radius and `shadow` whether it
+casts shadows, as on a [point light](light.md). Particle lights count against
+the scene's lights like any other.
 
 ## Files
 

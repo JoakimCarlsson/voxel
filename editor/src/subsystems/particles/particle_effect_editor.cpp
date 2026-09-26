@@ -487,6 +487,18 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         }
         end_property_table();
     }
+
+    if (ImGui::CollapsingHeader("Light") && begin_property_table("light")) {
+        ParticleLight& light = fx.light;
+        property_checkbox("Enabled", light.enabled);
+        property_color("Colour", light.color);
+        property_float("Energy", light.energy, 0.05F, 0.0F, 1000.0F);
+        property_float("Range", light.range, 0.05F, 0.01F, 500.0F, "%.2f m");
+        property_float("Size", light.size, 0.01F, 0.0F, 10.0F, "%.2f m");
+        property_float("Flicker", light.flicker, 0.01F, 0.0F, 1.0F);
+        property_checkbox("Shadow", light.shadow);
+        end_property_table();
+    }
 }
 
 } // namespace voxel::editor

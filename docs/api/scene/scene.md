@@ -263,7 +263,7 @@ restores them when the entity becomes active again. See
 | `EntityHandle particle_emitter_entity(ParticleEmitterHandle handle) const` | |
 | `void destroy_particle_emitter(ParticleEmitterHandle handle)` | Also happens when the entity is destroyed; its particles go with it. |
 | `std::span<const ParticleEmitterHandle> particle_emitters() const noexcept` | |
-| `ParticleWorld& particles() noexcept` | The effect and emitter storage. Const overload available. |
+| `ParticleWorld& particles() noexcept` | The effect and emitter storage. Const overload available. An emitter created there directly, with no entity, simulates and draws too. |
 | `void advance_particles(float delta_seconds)` | Resolves transforms, then advances every emitter with collision against the active voxel grids. |
 
 An emitter is a render consumer: resolving an entity's transform, a physics

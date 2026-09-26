@@ -127,6 +127,7 @@ class Scene final {
     [[nodiscard]] const DestructionStats& destruction_stats() const noexcept;
     [[nodiscard]] std::span<const VoxelBodySplit>
     voxel_body_splits() const noexcept;
+    [[nodiscard]] std::span<const VoxelBreak> voxel_breaks() const noexcept;
 
     [[nodiscard]] DirectionalLightHandle create_directional_light();
     [[nodiscard]] DirectionalLightHandle

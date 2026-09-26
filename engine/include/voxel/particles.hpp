@@ -21,6 +21,7 @@ struct Particle {
     Vec3 origin{};
     Vec3 axis{0.0F, 1.0F, 0.0F};
     ParticleColor color{};
+    Color tint{};
     float angle{};
     float spin{};
     float size{};
@@ -29,6 +30,12 @@ struct Particle {
     float sub_timer{};
     std::uint32_t seed{};
     bool active{};
+};
+
+struct ParticleSpawn {
+    Vec3 position{};
+    Vec3 velocity{};
+    Color tint{};
 };
 
 struct ParticleContact {
@@ -82,6 +89,7 @@ class ParticleEmitter final {
 
     void restart() noexcept;
     void burst(std::uint32_t count) noexcept;
+    void emit(const ParticleSpawn& spawn);
     void clear() noexcept;
 
     void set_transform(const Transform& transform) noexcept;
@@ -101,6 +109,7 @@ class ParticleEmitter final {
 
     std::vector<Particle> particles_;
     std::vector<Particle> sub_particles_;
+    std::vector<ParticleSpawn> pending_spawns_;
     Transform transform_{};
     Transform previous_transform_{};
     Vec3 velocity_{};
@@ -114,6 +123,7 @@ class ParticleEmitter final {
     std::uint32_t burst_pending_{};
     std::uint32_t bursts_{};
     std::uint32_t sub_cursor_{};
+    std::uint32_t emit_cursor_{};
     std::uint32_t alive_{};
     float phase_{};
     float elapsed_{};

@@ -374,6 +374,140 @@ void test_render_batch() {
     VOXEL_CHECK(batch.particles.empty());
 }
 
+void test_emit_and_light() {
+    ParticleEffectAsset effect = make_sparks();
+    effect.amount = 8;
+    effect.lifetime = 2.0F;
+    effect.parameter(ParticleParameterId::InitialVelocity) =
+        ParticleParameter{};
+    effect.color = Color{0.5F, 1.0F, 1.0F};
+    ParticleWorld world;
+    const ParticleEmitterHandle handle = world.create_emitter();
+    ParticleEmitter& emitter = world.emitter(handle);
+    emitter.set_effect(world.add_effect(effect));
+    emitter.set_emitting(false);
+    emitter.emit(ParticleSpawn{Vec3{3.0F, 0.0F, 0.0F}, Vec3{0.0F, 1.0F, 0.0F},
+                               Color{1.0F, 0.0F, 0.5F}});
+    world.advance(1.0F / 60.0F);
+    VOXEL_CHECK(world.emitter(handle).alive() == 1);
+    for (const Particle& particle : world.emitter(handle).particles()) {
+        if (particle.active) {
+            VOXEL_CHECK(approx(particle.position.x, 3.0F, 1e-3F));
+            VOXEL_CHECK(particle.velocity.y > 0.5F);
+            VOXEL_CHECK(approx(particle.color.color.r, 0.5F));
+            VOXEL_CHECK(approx(particle.color.color.g, 0.0F));
+            VOXEL_CHECK(approx(particle.color.color.b, 0.5F));
+        }
+    }
+
+    Fixture fixture;
+    const Guid effect_id = generate_guid();
+    ParticleEffectAsset fire = make_sparks();
+    fire.id = effect_id;
+    fire.explosiveness = 1.0F;
+    fire.light.enabled = true;
+    fire.light.energy = 3.0F;
+    fire.light.range = 6.0F;
+    fixture.assets.add_particle_effect("fx/fire.particles", fire);
+    EntityDocument document;
+    EntityRecord torch = make_entity("Torch");
+    torch.transform.origin = Vec3{0.0F, 1.0F, 0.0F};
+    ComponentRecord record = make_component(
+        *fixture.registry.find(component_keys::particle_emitter));
+    record.set("effect",
+               make_asset_ref(AssetReference{effect_id, "fx/fire.particles"}));
+    torch.components.push_back(record);
+    document.entities.push_back(torch);
+    Scene scene;
+    static_cast<void>(realize_document(
+        RealizeInput{scene, fixture.assets, fixture.registry}, document, {}));
+    const RenderFrame before = build_render_frame(scene, Extent{64, 64});
+    VOXEL_CHECK(before.lights.empty());
+    scene.advance_particles(1.0F / 60.0F);
+    const RenderFrame lit = build_render_frame(scene, Extent{64, 64});
+    VOXEL_CHECK(lit.lights.size() == 1);
+    if (!lit.lights.empty()) {
+        VOXEL_CHECK(lit.lights.front().kind == LightKind::Point);
+        VOXEL_CHECK(approx(lit.lights.front().position.y, 1.0F, 0.1F));
+        VOXEL_CHECK(approx(lit.lights.front().energy, 3.0F, 1e-3F));
+        VOXEL_CHECK(approx(lit.lights.front().range, 6.0F));
+    }
+}
+
+void test_destruction_debris() {
+    constexpr MaterialId glass_id = material_band_first(MaterialType::Glass);
+    constexpr MaterialId metal_id =
+        material_band_first(MaterialType::HardMetal);
+    constexpr MaterialId unbreakable_id =
+        material_band_first(MaterialType::Unbreakable);
+    Scene scene;
+    scene.destruction_settings().minimum_impact_speed = 0.5F;
+    scene.destruction_settings().maximum_damage_radius = 0.09F;
+    ParticleEffectAsset dust = make_sparks();
+    dust.amount = 32;
+    dust.lifetime = 5.0F;
+    const EntityHandle debris_entity =
+        scene.create_entity(EntityConfig{.name = "Debris"});
+    const ParticleEmitterHandle debris =
+        scene.create_particle_emitter(debris_entity);
+    scene.particles().emitter(debris).set_effect(
+        scene.particles().add_effect(dust));
+    scene.particles().emitter(debris).set_emitting(false);
+
+    const VoxelBodyHandle target = scene.create_voxel_body(
+        VoxelBodyConfig{GridDims{3, 1, 1}, {}, VoxelBodyKind::Static, 0});
+    VoxelGrid& target_grid = scene.voxel_grid(scene.voxel_body_grid(target));
+    Material weak = default_material(glass_id);
+    weak.density = 500.0F;
+    weak.strength = 1.0F;
+    weak.color = Color{0.2F, 0.9F, 0.4F};
+    target_grid.set_material(glass_id, weak);
+    Material strong = default_material(unbreakable_id);
+    strong.density = 500.0F;
+    target_grid.set_material(unbreakable_id, strong);
+    target_grid.fill({{0, 0, 0}, {2, 0, 0}}, unbreakable_id);
+    target_grid.set({1, 0, 0}, glass_id);
+
+    Transform falling_transform{};
+    falling_transform.origin = {0.1F, 0.8F, 0.0F};
+    const VoxelBodyHandle falling = scene.create_voxel_body(VoxelBodyConfig{
+        GridDims{1, 1, 1}, falling_transform, VoxelBodyKind::Dynamic, -1});
+    VoxelGrid& falling_grid = scene.voxel_grid(scene.voxel_body_grid(falling));
+    Material impactor = default_material(metal_id);
+    impactor.density = 20000.0F;
+    falling_grid.set_material(metal_id, impactor);
+    falling_grid.set({0, 0, 0}, metal_id);
+
+    std::size_t breaks{};
+    Color broken{};
+    for (std::size_t step = 0; step < 180 && breaks == 0; ++step) {
+        scene.step_physics();
+        breaks = scene.voxel_breaks().size();
+        for (const VoxelBreak& piece : scene.voxel_breaks()) {
+            scene.particles().emitter(debris).emit(
+                ParticleSpawn{piece.position, piece.velocity, piece.color});
+        }
+        if (breaks > 0) {
+            broken = scene.voxel_breaks().front().color;
+            VOXEL_CHECK(scene.voxel_breaks().front().material == glass_id);
+            VOXEL_CHECK(
+                approx(scene.voxel_breaks().front().position.x, 0.15F, 1e-3F));
+        }
+    }
+    VOXEL_CHECK(breaks == 1);
+    VOXEL_CHECK(broken == (Color{0.2F, 0.9F, 0.4F}));
+    scene.advance_particles(1.0F / 60.0F);
+    const ParticleEmitter& emitter = scene.particles().emitter(debris);
+    VOXEL_CHECK(emitter.alive() == 1);
+    for (const Particle& particle : emitter.particles()) {
+        if (particle.active) {
+            VOXEL_CHECK(approx(particle.color.color.g, 0.9F, 1e-3F));
+        }
+    }
+    const RenderFrame frame = build_render_frame(scene, Extent{64, 64});
+    VOXEL_CHECK(frame.particles.size() == 1);
+}
+
 } // namespace
 
 void test_particles() {
@@ -387,6 +521,8 @@ void test_particles() {
     test_sub_emitter();
     test_scene_emitters();
     test_render_batch();
+    test_emit_and_light();
+    test_destruction_debris();
 }
 
 } // namespace voxel::test

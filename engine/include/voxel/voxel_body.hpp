@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <voxel/handle.hpp>
 #include <voxel/math.hpp>
@@ -27,6 +28,17 @@ struct DestructionStats {
     std::uint32_t impacts{};
     std::uint32_t failed_voxels{};
     std::uint32_t bodies_created{};
+};
+
+inline constexpr std::size_t voxel_break_limit = 4096;
+
+struct VoxelBreak {
+    EntityHandle entity{};
+    VoxelBodyHandle body{};
+    Vec3 position{};
+    Vec3 velocity{};
+    MaterialId material{};
+    Color color{};
 };
 
 struct VoxelBodySplit {

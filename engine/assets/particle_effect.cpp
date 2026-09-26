@@ -439,6 +439,35 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return draw;
 }
 
+[[nodiscard]] json::Value write_light(const ParticleLight& light) {
+    json::Value result = json::Value::object();
+    result.set("enabled", json::Value::boolean(light.enabled));
+    result.set("color", write_color(light.color));
+    result.set("energy", json::Value::number(light.energy));
+    result.set("range", json::Value::number(light.range));
+    result.set("size", json::Value::number(light.size));
+    result.set("flicker", json::Value::number(light.flicker));
+    result.set("shadow", json::Value::boolean(light.shadow));
+    return result;
+}
+
+[[nodiscard]] ParticleLight read_light(const json::Value* source) {
+    ParticleLight light;
+    if (source == nullptr) {
+        return light;
+    }
+    light.enabled = source->bool_or("enabled", false);
+    if (const json::Value* color = source->find("color"); color != nullptr) {
+        light.color = read_color(color);
+    }
+    light.energy = number_of(*source, "energy", light.energy);
+    light.range = number_of(*source, "range", light.range);
+    light.size = number_of(*source, "size", light.size);
+    light.flicker = number_of(*source, "flicker", light.flicker);
+    light.shadow = source->bool_or("shadow", light.shadow);
+    return light;
+}
+
 [[nodiscard]] float smooth_blend(float blend) noexcept {
     return blend * blend * (3.0F - (2.0F * blend));
 }
@@ -694,6 +723,7 @@ std::string write_particle_effect_text(const ParticleEffectAsset& effect) {
     document.set("collision", write_collision(effect.collision));
     document.set("sub_emitter", write_sub_emitter(effect.sub_emitter));
     document.set("draw", write_draw(effect.draw));
+    document.set("light", write_light(effect.light));
     return json::write(document);
 }
 
@@ -739,6 +769,7 @@ ParticleEffectAsset read_particle_effect_text(std::string_view source) {
     effect.collision = read_collision(document.find("collision"));
     effect.sub_emitter = read_sub_emitter(document.find("sub_emitter"));
     effect.draw = read_draw(document.find("draw"));
+    effect.light = read_light(document.find("light"));
     return effect;
 }
 
@@ -855,6 +886,18 @@ validate_particle_effect(const ParticleEffectAsset& effect) {
         effect.draw.density < 0.0F || effect.draw.soft_distance < 0.0F ||
         effect.draw.velocity_stretch < 0.0F) {
         problems.emplace_back("draw values must not be negative");
+    }
+    const ParticleLight& light = effect.light;
+    if (light.enabled) {
+        if (!(light.energy >= 0.0F) || !(light.range > 0.0F) ||
+            !(light.size >= 0.0F)) {
+            problems.emplace_back(
+                "the light needs a positive range and non-negative energy "
+                "and size");
+        }
+        if (!fraction(light.flicker)) {
+            problems.emplace_back("light flicker must lie in [0, 1]");
+        }
     }
     return problems;
 }

@@ -161,8 +161,34 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return std::nullopt;
 }
 
-[[nodiscard]] std::optional<Failure>
-assign(Value& root, std::string_view assignment, const std::string& relative) {
+[[nodiscard]] bool is_asset_reference(const Value& value) {
+    return value.kind() == ValueKind::Object &&
+           value.find("asset") != nullptr && value.find("path") != nullptr &&
+           value.size() == 2;
+}
+
+[[nodiscard]] std::optional<Value> read_reference(const AssetIndex& index,
+                                                  std::string_view text) {
+    if (text.empty() || text == "none") {
+        Value empty = Value::object();
+        empty.set("asset", Value::text(to_string(Guid{})));
+        empty.set("path", Value::text(std::string{}));
+        return empty;
+    }
+    const Guid asset = index.id_for(text);
+    if (!asset.valid()) {
+        return std::nullopt;
+    }
+    Value reference = Value::object();
+    reference.set("asset", Value::text(to_string(asset)));
+    reference.set("path", Value::text(std::string{text}));
+    return reference;
+}
+
+[[nodiscard]] std::optional<Failure> assign(Value& root,
+                                            std::string_view assignment,
+                                            const std::string& relative,
+                                            const AssetIndex& index) {
     const std::size_t equals = assignment.find('=');
     if (equals == std::string_view::npos || equals == 0) {
         return Failure{ExitCode::Usage, "bad_assignment",
@@ -190,7 +216,11 @@ assign(Value& root, std::string_view assignment, const std::string& relative) {
                        "A particle effect has no settable " + std::string{key},
                        relative, std::string{key}};
     }
-    std::optional<Value> value = read_like(*current, text);
+    const bool literal =
+        !text.empty() && (text.front() == '[' || text.front() == '{');
+    std::optional<Value> value = is_asset_reference(*current) && !literal
+                                     ? read_reference(index, text)
+                                     : read_like(*current, text);
     if (!value.has_value()) {
         return Failure{ExitCode::Validation, "bad_value",
                        "Could not read " + std::string{text} + " for " +
@@ -255,7 +285,8 @@ OpResult particles_set(Context& context, const Invocation& call) {
     Value root = effect_value(open.effect);
     for (std::size_t index = 1; index < call.count(); ++index) {
         if (const std::optional<Failure> failure =
-                assign(root, call.argument(index), open.file.relative);
+                assign(root, call.argument(index), open.file.relative,
+                       context.assets().index());
             failure.has_value()) {
             return OpResult{Shape::Fields, {}, {}, failure};
         }

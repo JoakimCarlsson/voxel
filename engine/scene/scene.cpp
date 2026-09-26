@@ -166,6 +166,7 @@ struct Scene::Impl {
     DestructionSettings destruction_settings{};
     DestructionStats destruction_stats{};
     std::vector<VoxelBodySplit> voxel_body_splits;
+    std::vector<VoxelBreak> voxel_breaks;
     std::vector<VoxelBodyHandle> rigid_owners;
     std::vector<VoxelBodyHandle> static_owners;
     std::vector<std::size_t> damage_indices;
@@ -954,6 +955,7 @@ void Scene::Impl::process_destruction() {
     ++physics_step;
     destruction_stats = {};
     voxel_body_splits.clear();
+    voxel_breaks.clear();
     if (!destruction_settings.enabled) {
         return;
     }
@@ -1148,6 +1150,22 @@ void Scene::Impl::process_destruction() {
             const StaticBody& body = physics.static_body(state.fixed);
             motion.linear = body.linear_velocity();
             motion.angular = body.angular_velocity();
+        }
+        const float size = VoxelGrid::voxel_size_meters;
+        for (std::size_t i = 0;
+             i < cells.size() && voxel_breaks.size() < voxel_break_limit; ++i) {
+            if (!failed[i]) {
+                continue;
+            }
+            const VoxelCoord coord = cell_coord(dims, i);
+            const Vec3 local{(static_cast<float>(coord.x) + 0.5F) * size,
+                             (static_cast<float>(coord.y) + 0.5F) * size,
+                             (static_cast<float>(coord.z) + 0.5F) * size};
+            const Vec3 world = transform_point(transform, local);
+            voxel_breaks.push_back(VoxelBreak{
+                source_entity, buffer.body, world,
+                motion.linear + cross(motion.angular, world - transform.origin),
+                cells[i], palette[cells[i]].color});
         }
         std::vector<Component> solid_components =
             connected_components(source, remaining, anchor_below);
@@ -1836,6 +1854,10 @@ const DestructionStats& Scene::destruction_stats() const noexcept {
 
 std::span<const VoxelBodySplit> Scene::voxel_body_splits() const noexcept {
     return impl_->voxel_body_splits;
+}
+
+std::span<const VoxelBreak> Scene::voxel_breaks() const noexcept {
+    return impl_->voxel_breaks;
 }
 
 DirectionalLightHandle Scene::create_directional_light() {

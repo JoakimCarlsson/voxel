@@ -54,6 +54,24 @@ void test_particle_effects() {
                     .parameter(ParticleParameterId::Scale)
                     .curve.points.size() == 2);
 
+    VOXEL_CHECK(
+        project.run({"particles", "new", "fx/puff.particles"}).result.ok());
+    VOXEL_CHECK(project
+                    .run({"particles", "set", "fx/smoke.particles",
+                          "sub_emitter.mode=at_end",
+                          "sub_emitter.effect=fx/puff.particles"})
+                    .result.ok());
+    VOXEL_CHECK(load_particle_effect(project.root() / "fx" / "smoke.particles")
+                    .sub_emitter.effect.last_known_path == "fx/puff.particles");
+    VOXEL_CHECK(project
+                    .run({"particles", "set", "fx/smoke.particles",
+                          "sub_emitter.effect=fx/missing.particles"})
+                    .result.error_key() == "bad_value");
+    VOXEL_CHECK(
+        project
+            .run({"particles", "set", "fx/smoke.particles",
+                  "sub_emitter.mode=disabled", "sub_emitter.effect=none"})
+            .result.ok());
     const Execution unknown = project.run(
         {"particles", "set", "fx/smoke.particles", "draw.wobble=3"});
     VOXEL_CHECK(unknown.result.error_key() == "unknown_key");

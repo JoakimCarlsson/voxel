@@ -226,6 +226,19 @@ struct ParticleDraw {
     [[nodiscard]] bool operator==(const ParticleDraw&) const noexcept = default;
 };
 
+struct ParticleLight {
+    bool enabled{};
+    Color color{1.0F, 0.6F, 0.3F};
+    float energy{2.0F};
+    float range{4.0F};
+    float size{0.1F};
+    float flicker{};
+    bool shadow{true};
+
+    [[nodiscard]] bool
+    operator==(const ParticleLight&) const noexcept = default;
+};
+
 struct ParticleEffectAsset {
     Guid id{};
     std::uint32_t amount{16};
@@ -251,6 +264,7 @@ struct ParticleEffectAsset {
     ParticleCollision collision{};
     ParticleSubEmitter sub_emitter{};
     ParticleDraw draw{};
+    ParticleLight light{};
 
     ParticleEffectAsset();
 

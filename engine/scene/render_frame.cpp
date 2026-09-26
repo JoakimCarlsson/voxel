@@ -2,6 +2,7 @@
 
 #include "renderer/depth_correction.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <span>
 
@@ -121,6 +122,51 @@ void append_particles(RenderFrame& frame, std::span<const Particle> particles,
     }
 }
 
+[[nodiscard]] float flicker_of(const ParticleLight& light,
+                               float seconds) noexcept {
+    const float amount = light.flicker;
+    if (amount <= 0.0F) {
+        return 1.0F;
+    }
+    const float wave = (std::sin(seconds * 17.3F) * 0.5F) +
+                       (std::sin((seconds * 7.1F) + 1.3F) * 0.3F) +
+                       (std::sin((seconds * 29.7F) + 2.1F) * 0.2F);
+    return 1.0F - (amount * (0.5F + (0.5F * wave)));
+}
+
+void append_particle_light(RenderFrame& frame,
+                           const ParticleEffectAsset& effect,
+                           const ParticleEmitter& emitter,
+                           const ParticleSpace& space) {
+    const ParticleLight& light = effect.light;
+    float weight = 0.0F;
+    Vec3 centre{};
+    for (const Particle& particle : emitter.particles()) {
+        if (particle.active && particle.color.alpha > 0.0F) {
+            weight += particle.color.alpha;
+            centre = centre + (particle.position * particle.color.alpha);
+        }
+    }
+    if (weight <= 0.0F) {
+        return;
+    }
+    centre = centre / weight;
+    const float strength = std::min(
+        2.0F * weight / static_cast<float>(std::max(effect.amount, 1U)), 1.0F);
+    RenderLight out{};
+    out.kind = LightKind::Point;
+    out.position =
+        space.local ? transform_point(space.transform, centre) : centre;
+    out.color = light.color;
+    out.energy = light.energy * strength * flicker_of(light, emitter.elapsed());
+    out.range = light.range;
+    out.source_radius = light.size;
+    out.shadow = light.shadow;
+    out.lights_scene = true;
+    out.in_sky = false;
+    frame.lights.push_back(out);
+}
+
 void append_emitter(RenderFrame& frame, const ParticleWorld& world,
                     const ParticleEmitter& emitter) {
     if (!world.has_effect(emitter.effect()) || emitter.alive() == 0) {
@@ -134,6 +180,9 @@ void append_emitter(RenderFrame& frame, const ParticleWorld& world,
     const auto style = static_cast<std::uint32_t>(frame.particle_styles.size());
     frame.particle_styles.push_back(make_particle_style(effect.draw));
     append_particles(frame, emitter.particles(), style, space);
+    if (effect.light.enabled) {
+        append_particle_light(frame, effect, emitter, space);
+    }
     const ParticleEffectHandle sub = world.sub_effect(emitter.effect());
     if (!emitter.sub_particles().empty() && world.has_effect(sub)) {
         const auto sub_style =
@@ -215,9 +264,9 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
     const ParticleWorld& particles = scene.particles();
     for (const ParticleEmitterHandle handle : scene.particle_emitters()) {
         const ParticleEmitter& emitter = particles.emitter(handle);
+        const EntityHandle owner = scene.particle_emitter_entity(handle);
         if (!emitter.enabled() || emitter.suspended() ||
-            !scene.is_entity_active_in_hierarchy(
-                scene.particle_emitter_entity(handle))) {
+            (owner.valid() && !scene.is_entity_active_in_hierarchy(owner))) {
             continue;
         }
         append_emitter(frame, particles, emitter);

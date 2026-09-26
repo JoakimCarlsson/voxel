@@ -118,6 +118,18 @@ voxel, and `Constant` every `1 / frequency` seconds along its path.
 in world space, and a sub effect's own sub emitter is not followed, so an effect
 cannot recurse into itself.
 
+## Lights and debris
+
+An effect with its `light` enabled lights the scene: each emitter becomes one
+point light at the weighted centre of its live particles, fading with them and
+flickering if asked, which is what makes a fire light the room around it.
+
+Debris is the game's to decide. `Scene::voxel_breaks()` reports every voxel
+destruction broke in a step, with its position, velocity, material and colour,
+and `ParticleEmitter::emit` spawns one particle at a point in a given colour, so
+a behaviour can turn broken wood into splinters and broken concrete into dust.
+The engine emits nothing on its own.
+
 ## Where it runs in the frame
 
 `SceneRuntime::update` advances particles after the behaviours' `update`, so a
