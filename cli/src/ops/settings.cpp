@@ -33,6 +33,14 @@ struct SettingSpec {
         {"environment.ambient_occlusion_intensity", SettingType::Float, {}},
         {"environment.exposure", SettingType::Float, {}},
         {"environment.tonemapper", SettingType::Enum, {"linear", "aces"}},
+        {"environment.fog_enabled", SettingType::Bool, {}},
+        {"environment.fog_color", SettingType::Color, {}},
+        {"environment.fog_density", SettingType::Float, {}},
+        {"environment.fog_height", SettingType::Float, {}},
+        {"environment.fog_falloff", SettingType::Float, {}},
+        {"environment.fog_anisotropy", SettingType::Float, {}},
+        {"environment.fog_distance", SettingType::Float, {}},
+        {"environment.fog_ambient", SettingType::Float, {}},
         {"acoustics.reverb_send", SettingType::Float, {}},
         {"acoustics.reverb_decay", SettingType::Float, {}},
         {"acoustics.reverb_damping", SettingType::Float, {}},
@@ -73,6 +81,24 @@ struct SettingSpec {
     if (key == "environment.exposure") {
         return &environment.exposure;
     }
+    if (key == "environment.fog_density") {
+        return &environment.fog.density;
+    }
+    if (key == "environment.fog_height") {
+        return &environment.fog.height;
+    }
+    if (key == "environment.fog_falloff") {
+        return &environment.fog.falloff;
+    }
+    if (key == "environment.fog_anisotropy") {
+        return &environment.fog.anisotropy;
+    }
+    if (key == "environment.fog_distance") {
+        return &environment.fog.distance;
+    }
+    if (key == "environment.fog_ambient") {
+        return &environment.fog.ambient;
+    }
     if (key == "acoustics.reverb_send") {
         return &settings.acoustics.reverb.send;
     }
@@ -104,6 +130,9 @@ struct SettingSpec {
     if (key == "environment.ambient_occlusion") {
         return &settings.environment.ambient_occlusion;
     }
+    if (key == "environment.fog_enabled") {
+        return &settings.environment.fog.enabled;
+    }
     if (key == "destruction.enabled") {
         return &settings.destruction.enabled;
     }
@@ -126,6 +155,9 @@ struct SettingSpec {
     }
     if (key == "environment.ambient") {
         return &environment.ambient;
+    }
+    if (key == "environment.fog_color") {
+        return &environment.fog.color;
     }
     return nullptr;
 }

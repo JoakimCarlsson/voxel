@@ -54,6 +54,7 @@ struct EntityComponents {
     AudioListenerHandle audio_listener{};
     AudioZoneHandle audio_zone{};
     AnimationPlayerHandle animation_player{};
+    ParticleEmitterHandle particle_emitter{};
     ui::Control* ui_control{};
 };
 

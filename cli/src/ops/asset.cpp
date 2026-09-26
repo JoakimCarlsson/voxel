@@ -30,6 +30,8 @@ namespace {
         return "audio_resource";
     case EntryKind::Animation:
         return "animation";
+    case EntryKind::Particles:
+        return "particles";
     case EntryKind::Source:
         return "source";
     case EntryKind::Text:

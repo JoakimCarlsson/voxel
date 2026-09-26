@@ -398,6 +398,20 @@ EntityRecord audio_entity(const ComponentRegistry& registry, std::string name,
     return entity;
 }
 
+EntityRecord particles_entity(const ComponentRegistry& registry,
+                              std::string name, const AssetReference& effect) {
+    EntityRecord entity = make_entity(std::move(name));
+    const ComponentTypeDescriptor* type =
+        registry.find(component_keys::particle_emitter);
+    if (type == nullptr) {
+        return entity;
+    }
+    ComponentRecord component = make_component(*type);
+    component.set("effect", make_asset_ref(effect));
+    entity.components.push_back(std::move(component));
+    return entity;
+}
+
 PrefabInstanceRecord prefab_instance(std::string name,
                                      const AssetReference& prefab) {
     PrefabInstanceRecord instance{};
@@ -771,12 +785,13 @@ Guid instantiate_asset(Document& document, const ComponentRegistry& registry,
         added = instance.id;
         next.content.instances.push_back(std::move(instance));
     } else {
+        const std::string unique = unique_node_name(next.content, name);
         EntityRecord created =
             (kind == EntryKind::Audio || kind == EntryKind::AudioResource)
-                ? audio_entity(registry, unique_node_name(next.content, name),
-                               reference)
-                : vox_entity(registry, unique_node_name(next.content, name),
-                             reference);
+                ? audio_entity(registry, unique, reference)
+            : kind == EntryKind::Particles
+                ? particles_entity(registry, unique, reference)
+                : vox_entity(registry, unique, reference);
         created.parent = parent;
         created.order = next_sibling_order(next.content, parent);
         added = created.id;

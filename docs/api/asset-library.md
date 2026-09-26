@@ -82,7 +82,12 @@ reference, with `add_animation_clip` for data the caller already holds. The
 scene layer loads each clip once per asset id; see
 [scene animation](scene/scene-animation.md).
 
-`forget` drops one cached model, prefab, clip, audio resource or animation clip by path, which is what a project
+`particle_effect` reads and caches a `.particles` effect by path or by asset
+reference, with `add_particle_effect` for data the caller already holds, which
+is also how the editor shows an unsaved edit to anything that realises the
+effect again; see [scene particles](scene/scene-particles.md).
+
+`forget` drops one cached model, prefab, clip, audio resource, animation clip or particle effect by path, which is what a project
 watcher needs when a single file changed; `clear` drops everything and is for
 the case where the tree was rescanned and nothing is known to be current.
 Neither touches the index.

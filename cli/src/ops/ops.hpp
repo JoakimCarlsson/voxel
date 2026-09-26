@@ -68,6 +68,10 @@ namespace voxel::cli {
 [[nodiscard]] OpResult animation_key_remove(Context& context,
                                             const Invocation& call);
 
+[[nodiscard]] OpResult particles_new(Context& context, const Invocation& call);
+[[nodiscard]] OpResult particles_show(Context& context, const Invocation& call);
+[[nodiscard]] OpResult particles_set(Context& context, const Invocation& call);
+
 [[nodiscard]] OpResult apply_batch(Context& context, const Invocation& call);
 [[nodiscard]] OpResult behavior_new(Context& context, const Invocation& call);
 [[nodiscard]] OpResult behavior_recipe_list(Context& context,

@@ -56,6 +56,30 @@ inline constexpr std::uint32_t world_gather_comp[] =
 #include "voxel_shaders/world_gather.comp.inc"
     ;
 
+inline constexpr std::uint32_t particle_light_comp[] =
+#include "voxel_shaders/particle_light.comp.inc"
+    ;
+
+inline constexpr std::uint32_t particle_vert[] =
+#include "voxel_shaders/particle.vert.inc"
+    ;
+
+inline constexpr std::uint32_t particle_frag[] =
+#include "voxel_shaders/particle.frag.inc"
+    ;
+
+inline constexpr std::uint32_t fog_shadow_comp[] =
+#include "voxel_shaders/fog_shadow.comp.inc"
+    ;
+
+inline constexpr std::uint32_t fog_march_comp[] =
+#include "voxel_shaders/fog_march.comp.inc"
+    ;
+
+inline constexpr std::uint32_t fog_resolve_comp[] =
+#include "voxel_shaders/fog_resolve.comp.inc"
+    ;
+
 inline constexpr std::uint32_t composite_frag[] =
 #include "voxel_shaders/composite.frag.inc"
     ;

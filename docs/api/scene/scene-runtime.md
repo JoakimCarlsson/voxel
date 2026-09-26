@@ -80,5 +80,13 @@ and their started and finished notifications before any behaviour's `update`, so
 pose that fired it. `set_animating(bool)` gates that pass; the engine sets it
 from `App::plays_animation`, and the editor turns it off.
 
+## Particles
+
+`update` advances the scene's particle emitters after every behaviour's
+`update`, so a `restart()` or `burst()` requested there shows in the same
+frame. `set_playing_particles(bool)` gates that pass and `playing_particles()`
+reads it; the engine sets it from `App::plays_particles`. See
+[Particles](../../particles.md).
+
 See also: [Behavior](behavior.md), [Scene realisation](scene-realization.md),
 [Engine](../engine.md).

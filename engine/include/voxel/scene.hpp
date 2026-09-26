@@ -14,6 +14,7 @@
 #include <voxel/environment.hpp>
 #include <voxel/handle.hpp>
 #include <voxel/light.hpp>
+#include <voxel/particles.hpp>
 #include <voxel/physics_world.hpp>
 #include <voxel/ray_cast.hpp>
 #include <voxel/scene_change.hpp>
@@ -126,6 +127,7 @@ class Scene final {
     [[nodiscard]] const DestructionStats& destruction_stats() const noexcept;
     [[nodiscard]] std::span<const VoxelBodySplit>
     voxel_body_splits() const noexcept;
+    [[nodiscard]] std::span<const VoxelBreak> voxel_breaks() const noexcept;
 
     [[nodiscard]] DirectionalLightHandle create_directional_light();
     [[nodiscard]] DirectionalLightHandle
@@ -236,6 +238,19 @@ class Scene final {
     animation_events() const noexcept;
     [[nodiscard]] std::span<const AnimationStatusEvent>
     animation_status_events() const noexcept;
+
+    [[nodiscard]] ParticleEmitterHandle
+    create_particle_emitter(EntityHandle entity);
+    [[nodiscard]] EntityHandle
+    particle_emitter_entity(ParticleEmitterHandle handle) const;
+    [[nodiscard]] ParticleEmitterHandle
+    find_particle_emitter(EntityHandle entity) const noexcept;
+    void destroy_particle_emitter(ParticleEmitterHandle handle);
+    [[nodiscard]] std::span<const ParticleEmitterHandle>
+    particle_emitters() const noexcept;
+    [[nodiscard]] ParticleWorld& particles() noexcept;
+    [[nodiscard]] const ParticleWorld& particles() const noexcept;
+    void advance_particles(float delta_seconds);
 
     [[nodiscard]] ui::Ui& ui() noexcept;
     [[nodiscard]] const ui::Ui& ui() const noexcept;

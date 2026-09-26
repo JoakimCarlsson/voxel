@@ -164,6 +164,83 @@ vk::Pipeline create_grid_pipeline(vk::Device device,
     return result.value;
 }
 
+vk::Pipeline create_particle_pipeline(vk::Device device,
+                                      const ParticlePipelineDesc& desc) {
+    const vk::ShaderModule vertex_module =
+        create_module(device, desc.vertex_spirv);
+    const vk::ShaderModule fragment_module =
+        create_module(device, desc.fragment_spirv);
+
+    const std::array stages{
+        vk::PipelineShaderStageCreateInfo{
+            {}, vk::ShaderStageFlagBits::eVertex, vertex_module, "main"},
+        vk::PipelineShaderStageCreateInfo{
+            {}, vk::ShaderStageFlagBits::eFragment, fragment_module, "main"},
+    };
+    const vk::PipelineVertexInputStateCreateInfo vertex_input{};
+    const vk::PipelineInputAssemblyStateCreateInfo input_assembly{
+        {}, vk::PrimitiveTopology::eTriangleList};
+    const vk::PipelineViewportStateCreateInfo viewport{
+        {}, 1, nullptr, 1, nullptr};
+    vk::PipelineRasterizationStateCreateInfo rasterization{};
+    rasterization.polygonMode = vk::PolygonMode::eFill;
+    rasterization.cullMode = vk::CullModeFlagBits::eNone;
+    rasterization.frontFace = vk::FrontFace::eCounterClockwise;
+    rasterization.lineWidth = 1.0F;
+    const vk::PipelineMultisampleStateCreateInfo multisample{
+        {}, vk::SampleCountFlagBits::e1};
+    vk::PipelineDepthStencilStateCreateInfo depth_stencil{};
+    depth_stencil.depthTestEnable = VK_TRUE;
+    depth_stencil.depthWriteEnable = VK_FALSE;
+    depth_stencil.depthCompareOp = vk::CompareOp::eGreaterOrEqual;
+
+    vk::PipelineColorBlendAttachmentState attachment{};
+    attachment.blendEnable = VK_TRUE;
+    attachment.srcColorBlendFactor = vk::BlendFactor::eOne;
+    attachment.dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+    attachment.colorBlendOp = vk::BlendOp::eAdd;
+    attachment.srcAlphaBlendFactor = vk::BlendFactor::eZero;
+    attachment.dstAlphaBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+    attachment.alphaBlendOp = vk::BlendOp::eAdd;
+    attachment.colorWriteMask =
+        vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+        vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+    const vk::PipelineColorBlendStateCreateInfo blend{
+        {}, VK_FALSE, vk::LogicOp::eCopy, 1, &attachment};
+    const std::array dynamic_states{vk::DynamicState::eViewport,
+                                    vk::DynamicState::eScissor};
+    const vk::PipelineDynamicStateCreateInfo dynamic{{}, dynamic_states};
+    const vk::PipelineRenderingCreateInfo rendering{0, 1, &desc.color_format,
+                                                    desc.depth_format};
+
+    const vk::GraphicsPipelineCreateInfo pipeline_info{{},
+                                                       stages,
+                                                       &vertex_input,
+                                                       &input_assembly,
+                                                       nullptr,
+                                                       &viewport,
+                                                       &rasterization,
+                                                       &multisample,
+                                                       &depth_stencil,
+                                                       &blend,
+                                                       &dynamic,
+                                                       desc.layout,
+                                                       nullptr,
+                                                       0,
+                                                       nullptr,
+                                                       -1,
+                                                       &rendering};
+
+    const vk::ResultValue<vk::Pipeline> result =
+        device.createGraphicsPipeline(nullptr, pipeline_info);
+    device.destroyShaderModule(fragment_module);
+    device.destroyShaderModule(vertex_module);
+    if (result.result != vk::Result::eSuccess) {
+        throw std::runtime_error{"Could not create the particle pipeline"};
+    }
+    return result.value;
+}
+
 vk::Pipeline create_compute_pipeline(vk::Device device,
                                      vk::PipelineLayout layout,
                                      std::span<const std::uint32_t> spirv) {

@@ -50,6 +50,9 @@ add_library(voxel_editor_lib STATIC
     src/subsystems/audio/audio_resource_editor.cpp
     src/subsystems/camera/camera_inspector.cpp
     src/subsystems/light/light_inspector.cpp
+    src/subsystems/particles/particle_effect_editor.cpp
+    src/subsystems/particles/particle_widgets.cpp
+    src/subsystems/particles/particles_subsystem.cpp
     src/subsystems/ui/ui_canvas.cpp
     src/subsystems/ui/ui_layout.cpp
     src/subsystems/ui/ui_preview.cpp
@@ -148,6 +151,7 @@ if(VOXEL_EDITOR_BUILD_TESTS)
         tests/test_session_server.cpp
         tests/test_animation_editor.cpp
         tests/test_audio_editor.cpp
+        tests/test_particle_editor.cpp
         tests/test_reload.cpp
         tests/test_ui_canvas.cpp
     )

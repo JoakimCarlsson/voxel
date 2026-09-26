@@ -73,6 +73,15 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
         std::max<std::uint32_t>((frame.lights.size() + 31) / 32, 1);
     uniforms.tile_count_x =
         (frame.extent.width + light_tile_size - 1) / light_tile_size;
+    const Fog& fog = environment.fog;
+    uniforms.fog_color = to_vec3(fog.color);
+    uniforms.fog_density = fog.density;
+    uniforms.fog_height = fog.height;
+    uniforms.fog_falloff = fog.falloff;
+    uniforms.fog_anisotropy = fog.anisotropy;
+    uniforms.fog_distance = fog.distance;
+    uniforms.fog_ambient = fog.ambient;
+    uniforms.fog_enabled = fog.enabled && fog.density > 0.0F ? 1U : 0U;
     return uniforms;
 }
 

@@ -6,7 +6,9 @@
 #include <exception>
 #include <system_error>
 #include <utility>
+#include <voxel/asset_library.hpp>
 #include <voxel/document_file.hpp>
+#include <voxel/guid.hpp>
 
 namespace voxel::cli {
 
@@ -163,6 +165,43 @@ Guid node_or_default(const OpenDocument& open, const Address& address) {
 OpenDocument* open_document(Context& context, std::string_view spec,
                             Failure& failure) {
     return context.document(spec, failure);
+}
+
+std::optional<Failure> locate_asset_file(Context& context,
+                                         std::string_view wanted,
+                                         const AssetKindCheck& check,
+                                         AssetFile& file) {
+    AssetIndex& index = context.assets().index();
+    std::string relative{wanted};
+    if (const std::optional<Guid> identity = guid_from_string(wanted);
+        identity.has_value()) {
+        relative = index.path_for(*identity);
+    }
+    if (relative.empty()) {
+        return Failure{ExitCode::Usage,
+                       "unknown_asset",
+                       "No asset in this project is " + std::string{wanted},
+                       std::string{wanted},
+                       {}};
+    }
+    const std::filesystem::path absolute = context.absolute(relative);
+    std::error_code problem;
+    if (!std::filesystem::exists(absolute, problem)) {
+        return Failure{ExitCode::Usage,
+                       "no_such_asset",
+                       relative + " does not exist",
+                       relative,
+                       {}};
+    }
+    if (entry_kind_of(absolute) != check.kind) {
+        return Failure{ExitCode::Usage,
+                       std::string{check.error},
+                       relative + " is not " + std::string{check.noun},
+                       relative,
+                       {}};
+    }
+    file = AssetFile{relative, absolute};
+    return std::nullopt;
 }
 
 OpResult dry_run(Value result, std::string command) {

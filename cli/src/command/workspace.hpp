@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <voxel/project_tree.hpp>
 
 namespace voxel::cli {
 
@@ -37,6 +38,21 @@ resolve_node(const OpenDocument& open, const Address& address, Guid& node);
 
 [[nodiscard]] OpenDocument*
 open_document(Context& context, std::string_view spec, Failure& failure);
+
+struct AssetFile {
+    std::string relative;
+    std::filesystem::path absolute;
+};
+
+struct AssetKindCheck {
+    EntryKind kind{EntryKind::Other};
+    std::string_view error;
+    std::string_view noun;
+};
+
+[[nodiscard]] std::optional<Failure>
+locate_asset_file(Context& context, std::string_view wanted,
+                  const AssetKindCheck& check, AssetFile& file);
 
 [[nodiscard]] OpResult dry_run(Value result, std::string command);
 [[nodiscard]] OpResult saved(Context& context, OpenDocument& open, Value result,

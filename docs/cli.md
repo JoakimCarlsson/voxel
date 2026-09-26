@@ -73,12 +73,14 @@ Every mutating command prints the address of what it created or changed.
 | `voxel entity transform` | Read and write local transforms. |
 | `voxel component add\|remove\|set\|reset\|list\|types` | Component edits and registry introspection. |
 | `voxel instance override\|revert` | Prefab instance property overrides. |
-| `voxel asset list\|find\|show\|reimport` | The asset library and `.meta` identity. Audio assets report format, channels, sample rate, duration and streaming policy, a `.audio` resource reports its selection mode, ranges and entries, and an `.anim` clip reports its name, duration, loop mode and tracks. |
+| `voxel asset list\|find\|show\|reimport` | The asset library and `.meta` identity. Audio assets report format, channels, sample rate, duration and streaming policy, a `.audio` resource reports its selection mode, ranges and entries, and an `.anim` clip reports its name, duration, loop mode and tracks. A `.particles` effect lists as `particles`. |
 | `voxel asset move\|remove\|folder` | Move, delete and create, carrying the `.meta` and journalling the move. |
 | `voxel anim new\|show\|set` | Create an animation clip, print its tracks and keys, or change its name, duration, loop mode and step. |
 | `voxel anim track-add\|track-remove` | Add and remove tracks, naming the kind (`position`, `rotation`, `scale`, `active`, `event`), the target entity path and the interpolation (`linear`, `nearest`, `cubic`). |
 | `voxel anim key-set\|key-remove` | Write and remove keys: `x,y,z` for position and scale, `x,y,z,degrees` for rotation, `true`/`false` for active, a name for an event. `--transition` and `--ease` set the key's outgoing easing. |
 | `voxel anim marker-set\|marker-remove` | Name a time in the clip, or drop the name. |
+| `voxel particles new\|show` | Create a particle effect, or print it as its JSON form with its validation problems. |
+| `voxel particles set <effect> <key>=<value>...` | Write effect settings by dotted key path, as the file names them: `amount=200`, `draw.sprite=smoke`, `emission.box_extents=1,2,1`, `parameters.scale.maximum=2`. A value is read as the kind the key already holds; a value starting with `[` or `{` is JSON, which is how curves and ramps are written, and an asset reference such as `sub_emitter.effect` takes a project path or `none`. An unknown key, a value the key cannot hold, an unknown enumeration name and a change that would leave the effect invalid are all refused, and nothing is written. |
 | `voxel apply <file>` | A file of commands, under one lock, as one undo entry. |
 | `voxel validate` | The whole project: identities, sidecars, references, overrides. |
 | `voxel behavior new` | Scaffold a C++ behaviour and list it in `CMakeLists.txt`. |

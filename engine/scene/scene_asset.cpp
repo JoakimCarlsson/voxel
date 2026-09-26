@@ -20,6 +20,7 @@ void apply_environment(const EnvironmentSettings& settings,
         settings.ambient_occlusion_intensity);
     environment.set_exposure(settings.exposure);
     environment.set_tonemapper(settings.tonemapper);
+    environment.set_fog(settings.fog);
 }
 
 EnvironmentSettings environment_settings(const Environment& environment) {
@@ -40,6 +41,7 @@ EnvironmentSettings environment_settings(const Environment& environment) {
         environment.ambient_occlusion_intensity();
     settings.exposure = environment.exposure();
     settings.tonemapper = environment.tonemapper();
+    settings.fog = environment.fog();
     return settings;
 }
 

@@ -1,0 +1,308 @@
+# Particle effects
+
+```cpp
+#include <voxel/particle_effect.hpp>
+```
+
+A particle effect is a `.particles` asset: UTF-8 JSON with a `.meta` sidecar,
+written by the same writer as `.anim` and `.audio`. It is the counterpart of
+Godot's `ParticleProcessMaterial` together with the node settings that shape an
+emission cycle and the draw settings. `particle_effect_format_version` is 1,
+and a file naming another version, or another `format`, is rejected rather
+than migrated. The behaviour it describes is in [Particles](../../particles.md).
+
+```cpp
+struct ParticleEffectAsset {
+    Guid id{};
+    std::uint32_t amount{16};
+    float lifetime{1.0F};
+    bool one_shot{};
+    float preprocess{};
+    float explosiveness{};
+    float randomness{};
+    float lifetime_randomness{};
+    bool local_coords{};
+    ParticleEmission emission{};
+    Vec3 direction{0.0F, 1.0F, 0.0F};
+    float spread_degrees{45.0F};
+    float flatness{};
+    float inherit_velocity{};
+    Vec3 gravity{0.0F, -9.8F, 0.0F};
+    std::array<ParticleParameter, particle_parameter_count> parameters{};
+    Color color{};
+    ParticleGradient color_ramp;
+    ParticleGradient color_initial_ramp;
+    ParticleCurve alpha_curve;
+    ParticleTurbulence turbulence{};
+    ParticleCollision collision{};
+    ParticleGas gas{};
+    ParticleSubEmitter sub_emitter{};
+    ParticleDraw draw{};
+    ParticleLight light{};
+
+    ParticleParameter& parameter(ParticleParameterId id) noexcept;
+    const ParticleParameter& parameter(ParticleParameterId id) const noexcept;
+};
+```
+
+`id` comes from the sidecar, not the file. The constructor sets the defaults of
+the two parameters that are not zero: `Scale` and `InitialVelocity` are both 1.
+
+## Time
+
+| Field | Meaning |
+| --- | --- |
+| `amount` | The pool size, 1 to `particle_effect_max_amount` (65536) |
+| `lifetime` | Seconds per emission cycle, and the longest a particle lives |
+| `one_shot` | Emit one cycle, then stop |
+| `preprocess` | Seconds simulated when the emitter restarts |
+| `explosiveness` | 0 spreads spawns over the cycle, 1 emits them all at once |
+| `randomness` | Jitter of each slot's spawn time, 0 to 1 |
+| `lifetime_randomness` | Shortens each particle's life by up to this fraction |
+| `local_coords` | Simulate in the emitter's space, so particles move with it |
+
+## Emission and direction
+
+```cpp
+struct ParticleEmission {
+    ParticleEmissionShape shape{ParticleEmissionShape::Point};
+    Vec3 offset{};
+    float sphere_radius{1.0F};
+    Vec3 box_extents{1.0F, 1.0F, 1.0F};
+    Vec3 ring_axis{0.0F, 1.0F, 0.0F};
+    float ring_radius{1.0F};
+    float ring_inner_radius{};
+    float ring_height{};
+};
+```
+
+`ParticleEmissionShape` is `Point`, `Sphere` (a uniform volume),
+`SphereSurface`, `Box` (half extents) or `Ring` (an annulus about `ring_axis`,
+area-uniform between the two radii, `ring_height` thick). Positions are in the
+emitter's space and take its scale.
+
+A particle leaves along `direction`, rotated by up to `spread_degrees` (a half
+angle, 0 to 180) and flattened into a fan by `flatness`, as Godot's
+`get_random_direction_from_spread` does. `inherit_velocity` adds that fraction
+of the emitter's own velocity.
+
+## Parameters
+
+```cpp
+struct ParticleParameter {
+    float minimum{};
+    float maximum{};
+    ParticleCurve curve;
+};
+```
+
+Each particle picks one value in `[minimum, maximum]` from its seed and
+multiplies it by `curve` at its life fraction.
+
+| `ParticleParameterId` | Key | Unit |
+| --- | --- | --- |
+| `InitialVelocity` | `initial_velocity` | m/s along the spread direction. The curve is not used. |
+| `AngularVelocity` | `angular_velocity` | Degrees per second of billboard spin |
+| `OrbitVelocity` | `orbit_velocity` | Turns per second about the emitter's Y axis |
+| `RadialVelocity` | `radial_velocity` | m/s away from the emission origin |
+| `LinearAcceleration` | `linear_acceleration` | m/s² along the velocity |
+| `RadialAcceleration` | `radial_acceleration` | m/s² away from the emission origin |
+| `TangentialAcceleration` | `tangential_acceleration` | m/s² around the emitter's Y axis |
+| `Damping` | `damping` | m/s² of speed removed |
+| `Angle` | `angle` | Degrees of initial billboard rotation |
+| `Scale` | `scale` | Multiplier of `draw.size` |
+| `HueVariation` | `hue_variation` | Turns of hue rotation, -1 to 1 |
+| `TurbulenceInfluence` | `turbulence_influence` | 0 to 1, how hard turbulence steers |
+
+`particle_parameter_key`, `particle_parameter_label` and
+`particle_parameter_from_key` map between the enum, the file key and the label
+the editor shows.
+
+## Curves and gradients
+
+```cpp
+struct ParticleCurvePoint { float offset{}; float value{1.0F}; };
+struct ParticleCurve {
+    ParticleCurveInterpolation interpolation{ParticleCurveInterpolation::Linear};
+    std::vector<ParticleCurvePoint> points;
+};
+
+struct ParticleColor { Color color{}; float alpha{1.0F}; };
+struct ParticleGradientStop { float offset{}; ParticleColor value{}; };
+struct ParticleGradient { std::vector<ParticleGradientStop> stops; };
+
+float sample_particle_curve(const ParticleCurve& curve, float offset) noexcept;
+ParticleColor sample_particle_gradient(const ParticleGradient& gradient,
+                                       float offset) noexcept;
+void sort_particle_curve(ParticleCurve& curve);
+void sort_particle_gradient(ParticleGradient& gradient);
+```
+
+Offsets run over a particle's life, 0 to 1. An empty curve samples as 1 and an
+empty gradient as opaque white, so neither changes anything until it has a
+point. Outside the first and last point the end value holds. `Smooth`
+interpolation eases each segment with a smoothstep, which never overshoots the
+points. A curve holds at most `particle_curve_max_points` points and a gradient
+`particle_gradient_max_stops` stops; the reader sorts both.
+
+`color` multiplies the stop picked from `color_initial_ramp` once per particle
+and the stop of `color_ramp` at its age, and `alpha_curve` multiplies the alpha.
+
+## Turbulence, collision and sub emitters
+
+```cpp
+struct ParticleTurbulence {
+    bool enabled{};
+    float strength{1.0F};
+    float scale{4.0F};
+    Vec3 speed{0.0F, 0.5F, 0.0F};
+    float speed_random{0.2F};
+};
+
+struct ParticleCollision {
+    ParticleCollisionMode mode{ParticleCollisionMode::Disabled};
+    float friction{};
+    float bounce{};
+    bool use_scale{};
+};
+
+struct ParticleSubEmitter {
+    ParticleSubEmitterMode mode{ParticleSubEmitterMode::Disabled};
+    AssetReference effect{};
+    float frequency{4.0F};
+    std::uint32_t amount{1};
+    bool keep_velocity{};
+};
+```
+
+Turbulence samples curl noise whose features are `scale` metres across,
+scrolled at `speed` metres per second, varied per particle by `speed_random`.
+`ParticleCollisionMode` is `Disabled`, `Rigid` or `HideOnContact`, and
+`ParticleSubEmitterMode` is `Disabled`, `Constant`, `AtEnd` or `AtCollision`.
+
+## Draw
+
+```cpp
+struct ParticleDraw {
+    ParticleSprite sprite{ParticleSprite::Soft};
+    ParticleBillboard billboard{ParticleBillboard::Camera};
+    ParticleShading shading{ParticleShading::Unlit};
+    ParticleBlend blend{ParticleBlend::Alpha};
+    float size{0.25F};
+    float energy{1.0F};
+    float emission{};
+    float velocity_stretch{};
+    float soft_distance{0.25F};
+    float density{4.0F};
+    bool self_shadow{true};
+    bool receive_shadows{true};
+    bool cast_shadows{true};
+};
+```
+
+| Field | Meaning |
+| --- | --- |
+| `sprite` | `Soft`, `Disc`, `Smoke` or `Cube` |
+| `billboard` | `Camera`, `Velocity` or `Horizontal` |
+| `shading` | `Unlit` draws the colour as radiance; `Lit` lights it; `Volumetric` lights it as a scattering puff |
+| `blend` | `Alpha` covers what is behind; `Additive` only adds light |
+| `size` | Metres across at a scale of 1 |
+| `energy` | Multiplies the final radiance, which is how an unlit spark glows past white |
+| `emission` | Self-lit colour added to lit and volumetric shading |
+| `velocity_stretch` | Seconds of motion a `Velocity` billboard is stretched over |
+| `soft_distance` | Metres over which a particle fades into the surface behind it |
+| `density` | Optical density per unit alpha, for volumetric self-shadowing |
+| `self_shadow` | Volumetric particles shadow one another through the density volume |
+| `receive_shadows` | Lit and volumetric particles are shadowed by voxel grids |
+| `cast_shadows` | Volumetric particles shadow and occlude the world, and cut off light through fog |
+
+## Gas
+
+```cpp
+struct ParticleGas {
+    bool enabled{};
+    float spacing{0.8F};
+    float pressure{1.5F};
+    float viscosity{0.5F};
+    float stir{1.0F};
+};
+```
+
+A gas effect's particles push apart when they come closer than `spacing` times
+their mean size, with an acceleration of up to `pressure` m/s², and blend their
+velocities towards their neighbours' by `viscosity`. Together with an upward
+`gravity` and `Rigid` collision this is what makes smoke fill a room from the
+ceiling down and leave through any opening. Gas from different emitters pushes
+together, so two plumes crowd one room rather than passing through each other.
+`stir`, 0 to 1, is how strongly a moving body drags the gas along with it;
+see `ParticleMover` in [ParticleWorld](particles.md).
+
+## Light
+
+```cpp
+struct ParticleLight {
+    bool enabled{};
+    Color color{1.0F, 0.6F, 0.3F};
+    float energy{2.0F};
+    float range{4.0F};
+    float size{0.1F};
+    float flicker{};
+    bool shadow{true};
+};
+```
+
+An enabled light makes each emitter of the effect one point light, placed at
+the alpha-weighted centre of its live particles, so it follows a fire as it
+leans and gutters. `energy` is reached once the live particles' alpha adds up to
+half of `amount`, and scales down below that, so a light fades in and out with
+its effect. `flicker`, 0 to 1, modulates the energy with a few summed sines of
+the emitter's time. `size` is the light's source radius and `shadow` whether it
+casts shadows, as on a [point light](light.md). Particle lights count against
+the scene's lights like any other.
+
+## Files
+
+```cpp
+std::string write_particle_effect_text(const ParticleEffectAsset& effect);
+ParticleEffectAsset read_particle_effect_text(std::string_view source);
+ParticleEffectAsset load_particle_effect(const std::filesystem::path& path);
+Guid save_particle_effect(const ParticleEffectAsset& effect,
+                          const std::filesystem::path& path,
+                          const std::filesystem::path& backup_directory = {});
+std::vector<std::string> validate_particle_effect(const ParticleEffectAsset& effect);
+```
+
+The file writes every field, empty curves included, so every key can be set
+by path. A field missing from a file takes its default, so
+a hand-written effect may name only what it changes. Enumerations are written as
+their lower-case keys, `sphere_surface` or `hide_on_contact`, and an unknown key
+is rejected with a message naming it rather than read as a default. The
+`*_from_key` functions return an empty optional for the same case. A curve point
+is a `[offset, value]` pair, and a negative or oversized amount is clamped to
+zero or one past its limit so that validation reports it.
+
+```json
+{
+  "format": "voxel.particles",
+  "format_version": 1,
+  "amount": 90,
+  "lifetime": 7.0,
+  "emission": {"shape": "sphere", "sphere_radius": 0.35},
+  "gravity": [0, 0.25, 0],
+  "parameters": {
+    "scale": {"minimum": 0.8, "maximum": 1.2,
+              "curve": {"interpolation": "smooth", "points": [[0, 0.35], [1, 2.2]]}}
+  },
+  "alpha_curve": {"points": [[0, 0], [0.12, 0.85], [1, 0]]},
+  "draw": {"sprite": "smoke", "shading": "volumetric", "size": 1.4}
+}
+```
+
+`save_particle_effect` replaces the file through the backup directory, keeps
+`id` in the sidecar, and creates a sidecar when `id` is invalid.
+`validate_particle_effect` reports an empty or oversized pool, a non-positive
+lifetime, fractions outside `[0, 1]`, a parameter whose maximum is below its
+minimum, curve points and gradient stops outside the lifetime, negative sizes,
+a sub emitter amount outside `[1, sub_emitter_max_amount]`, a sub emitter with
+no effect, one naming the effect itself, and one that fires on
+collision while collision is disabled.

@@ -10,6 +10,7 @@
 #include <voxel/scene.hpp>
 #include <voxel/scene_animation.hpp>
 #include <voxel/scene_audio.hpp>
+#include <voxel/scene_particles.hpp>
 
 namespace voxel {
 namespace {
@@ -623,6 +624,51 @@ class AnimationPlayerAdapter final : public ComponentAdapter {
     }
 };
 
+class ParticleEmitterAdapter final : public ComponentAdapter {
+  public:
+    void create(const ComponentContext& context) const override {
+        static_cast<void>(
+            context.scene.create_particle_emitter(context.entity));
+        apply(context);
+    }
+
+    void apply(const ComponentContext& context) const override {
+        const ParticleEmitterHandle handle =
+            context.scene.find_particle_emitter(context.entity);
+        if (!handle.valid()) {
+            return;
+        }
+        ParticleWorld& particles = context.scene.particles();
+        ParticleEmitter& emitter = particles.emitter(handle);
+        const AssetReference reference =
+            property_asset(context.record, "effect");
+        emitter.set_effect(
+            reference.asset.valid()
+                ? particle_effect_handle(particles, context.assets, reference)
+                : ParticleEffectHandle{});
+        emitter.set_enabled(context.record.enabled);
+        emitter.set_speed_scale(
+            property_float(context.record, "speed_scale", 1.0F));
+        emitter.set_amount_ratio(
+            property_float(context.record, "amount_ratio", 1.0F));
+        const auto seed =
+            static_cast<std::uint32_t>(property_int(context.record, "seed", 0));
+        if (seed != emitter.seed()) {
+            emitter.set_seed(seed);
+            emitter.restart();
+        }
+        emitter.set_emitting(property_bool(context.record, "emitting", true));
+    }
+
+    void remove(Scene& scene, EntityHandle entity) const override {
+        const ParticleEmitterHandle handle =
+            scene.find_particle_emitter(entity);
+        if (handle.valid()) {
+            scene.destroy_particle_emitter(handle);
+        }
+    }
+};
+
 [[nodiscard]] std::vector<PropertyEnumOption> bus_options() {
     return {PropertyEnumOption{std::string{audio_buses::master}, "Master"},
             PropertyEnumOption{std::string{audio_buses::music}, "Music"},
@@ -747,6 +793,26 @@ class AnimationPlayerAdapter final : public ComponentAdapter {
     return type;
 }
 
+[[nodiscard]] ComponentTypeDescriptor particle_emitter_type() {
+    ComponentTypeDescriptor type;
+    type.key = std::string{component_keys::particle_emitter};
+    type.label = "Particle Emitter";
+    type.category = "Effects";
+    type.properties.push_back(
+        scalar("effect", "Effect", make_asset_ref(AssetReference{})));
+    type.properties.push_back(scalar("emitting", "Emitting", make_bool(true)));
+    type.properties.push_back(
+        number("speed_scale", "Speed scale", 1.0F, Range{0.0F, 64.0F, 0.01F}));
+    type.properties.push_back(
+        number("amount_ratio", "Amount ratio", 1.0F, Range{0.0F, 1.0F, 0.01F}));
+    PropertyDescriptor seed = scalar("seed", "Seed", make_int(0));
+    seed.minimum = 0.0F;
+    seed.maximum = 2147483647.0F;
+    seed.step = 1.0F;
+    type.properties.push_back(std::move(seed));
+    return type;
+}
+
 } // namespace
 
 std::optional<Aabb>
@@ -768,6 +834,8 @@ void register_builtin_component_types(ComponentRegistry& registry) {
     registry.add(audio_zone_type(), std::make_unique<AudioZoneAdapter>());
     registry.add(animation_player_type(),
                  std::make_unique<AnimationPlayerAdapter>());
+    registry.add(particle_emitter_type(),
+                 std::make_unique<ParticleEmitterAdapter>());
     register_ui_component_types(registry);
 }
 

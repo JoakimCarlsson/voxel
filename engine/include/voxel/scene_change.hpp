@@ -29,6 +29,7 @@ enum class SceneComponentKind : std::uint8_t {
     AudioListener,
     AudioZone,
     AnimationPlayer,
+    ParticleEmitter,
 };
 
 struct SceneComponentRef {

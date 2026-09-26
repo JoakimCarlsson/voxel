@@ -29,6 +29,17 @@ struct GridPipelineDesc {
 [[nodiscard]] vk::Pipeline create_grid_pipeline(vk::Device device,
                                                 const GridPipelineDesc& desc);
 
+struct ParticlePipelineDesc {
+    vk::PipelineLayout layout;
+    std::span<const std::uint32_t> vertex_spirv;
+    std::span<const std::uint32_t> fragment_spirv;
+    vk::Format color_format{vk::Format::eUndefined};
+    vk::Format depth_format{vk::Format::eUndefined};
+};
+
+[[nodiscard]] vk::Pipeline
+create_particle_pipeline(vk::Device device, const ParticlePipelineDesc& desc);
+
 [[nodiscard]] vk::Pipeline
 create_compute_pipeline(vk::Device device, vk::PipelineLayout layout,
                         std::span<const std::uint32_t> spirv);

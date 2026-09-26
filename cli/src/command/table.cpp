@@ -404,6 +404,34 @@ namespace {
                     .run = asset_folder});
 
     table.push_back(CommandSpec{
+        .noun = "particles",
+        .verb = "new",
+        .summary = "Create a particle effect",
+        .mutating = true,
+        .arguments = {required("path", ArgumentType::Path,
+                               "Where to create it, ending in .particles")},
+        .run = particles_new});
+
+    table.push_back(
+        CommandSpec{.noun = "particles",
+                    .verb = "show",
+                    .summary = "A particle effect and its problems",
+                    .arguments = {required("effect", ArgumentType::String,
+                                           "A path or an asset Guid")},
+                    .run = particles_show});
+
+    table.push_back(CommandSpec{
+        .noun = "particles",
+        .verb = "set",
+        .summary = "Write particle effect settings by key path",
+        .mutating = true,
+        .arguments = {required("effect", ArgumentType::String,
+                               "A path or an asset Guid"),
+                      many("assignment", ArgumentType::String,
+                           "<key>=<value>, such as draw.sprite=smoke")},
+        .run = particles_set});
+
+    table.push_back(CommandSpec{
         .noun = "anim",
         .verb = "new",
         .summary = "Create an animation clip",

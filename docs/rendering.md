@@ -32,7 +32,12 @@ reactivating the branch puts it back in the next frame unchanged. See
 | 3b | Visibility | Compute, 8x8 groups, half resolution | G-buffer, set 0 | Noisy visibility |
 | 4 | Temporal | Compute, half resolution | Noisy visibility, previous history, G-buffer, set 0 | Current visibility history and metadata, filter input |
 | 5 | À-trous, twice | Compute, half resolution | Filter images, G-buffer | Filtered visibility |
-| 6 | Composite | Fragment, swapchain pass | Unshadowed lighting, filtered visibility, G-buffer, set 0 | Swapchain colour |
+| 5a | Fog shadow | Compute, 4x4x4 groups, one thread per 0.5 m cell | Set 0 | Sun visibility volume |
+| 5b | Fog march | Compute, 8x8 groups, half resolution | G-buffer position, sun visibility volume, set 0 | Noisy in-scattering and transmittance |
+| 5c | Fog resolve | Compute, half resolution | Noisy fog, previous fog history, G-buffer position, set 0 | Current fog history, resolved fog |
+| 5d | Particle lighting | Compute, 64 particles per group | Sorted particles, density volume, set 0 | One SH lighting record per particle |
+| 5e | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
+| 6 | Composite | Fragment, swapchain pass | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
@@ -40,6 +45,89 @@ The temporal pass writes the filter input into filter B, and the à-trous
 iterations use step sizes 1 and 2 and ping-pong
 `filter B -> filter A -> filter B`, so the composite reads filter B. Diffuse visibility, specular visibility and occlusion travel
 together in one image, so the denoiser is one chain whatever the material.
+
+## Particle passes
+
+`ParticlePassVulkan` draws [particles](particles.md) in two steps, after the
+denoiser and before the composite. The upload, on the host, sorts the frame's
+particles back to front by camera distance, keeps the nearest
+`particle_render_limit` (131072), packs them into 64-byte records beside one
+48-byte record per effect style, and splats every self-shadowing volumetric
+particle into a density grid of at most 32 cells per axis fitted around them.
+
+`particle_light.comp.hlsl` then lights each particle once: the ambient term,
+attenuated by the density above it, plus every light's unshadowed contribution
+towards its centre, times one `world_trace_any` shadow ray and, for volumetric
+effects, the density volume's transmittance along the same direction, marched a
+cell at a time for up to 48 cells. It stores the result as an order-1 spherical
+harmonic per channel, so the fragment shader can light any normal from it with
+four multiply-adds.
+
+The draw expands each particle into a quad in `particle.vert.hlsl` from
+`SV_VertexID`, with no vertex buffer, and shades it in `particle.frag.hlsl`.
+It renders into `particles`, cleared to `(0, 0, 0, 1)`, with the primary pass's
+depth attached for testing (`GreaterOrEqual`, reversed Z) but not writing. The
+one pipeline blends colour as `src + dst * (1 - src.a)` and alpha as
+`dst * (1 - src.a)`, so the image holds premultiplied radiance and the
+transmittance of everything drawn. An additive particle writes an alpha of zero,
+which is why alpha and additive particles share one sorted stream. Soft
+particles read `gbuffer_position.w` and fade within their soft distance of it.
+
+Set 1 of both particle pipelines holds the particle, style and lighting
+buffers at bindings 0 to 2 and `gbuffer_position` at binding 4; a 16-byte push
+constant carries the particle count. The density volume is not theirs: it is
+binding 11 of set 0, with its origin, cell size, dimensions and
+`volume_shadows` in `FrameUniforms`, because the world passes read it too.
+
+## Smoke shadows
+
+When at least one volumetric effect has `draw.cast_shadows` set and a positive
+density, `volume_shadows` is set and the density volume darkens the world. The
+visibility pass multiplies every shadow ray's result by
+`particle_transmittance` along the same direction, so smoke between a surface
+and the sun shades the surface, and adds `1 - T` of a short march along each
+ambient-occlusion ray to its occlusion, so the ground under a thick cloud goes
+dark even in shade. The denoiser treats that like any other visibility, which is
+what keeps a moving cloud's shadow smooth. The fog march reads the same volume
+through `particle_transmittance_coarse`, twelve nearest-cell steps two cells
+apart, so a shaft of light is cut off by smoke in front of it.
+
+## Fog passes
+
+Volumetric height fog is described by `Environment::fog`. Its extinction at a
+point is `density * exp(-max(y - height, 0) * falloff)`, it scatters with a
+Henyey-Greenstein phase of `anisotropy`, and it is marched only up to
+`distance` metres or the surface, whichever is nearer. The three passes run
+after the denoiser and before the particles, and cost nothing when fog is
+disabled beyond a clear.
+
+The fog shadow pass bakes the visibility of the first shadowed, scene-lighting
+directional light into a 3D `R32_SFLOAT` image over the world volume, at
+`fog_shadow_cell_meters` (0.5 m) per cell and at most 256 cells per axis: one
+`world_trace_any` ray and one coarse smoke transmittance per cell, redone every
+frame, so a breaking wall opens a shaft the frame it breaks. `FogVolumeVulkan`
+recreates the image when the world volume's size changes, and the fog march's
+set 1 is rebuilt with it.
+
+`fog_march.comp.hlsl` runs at half resolution, one ray per visibility pixel
+through the same representative full-resolution pixel the visibility pass
+uses, in six jittered steps. At each step it picks one light among those whose
+range the view ray passes through, with probability proportional to the
+luminance of its unshadowed, phase-weighted contribution, and divides by that
+probability, so the sun, a lamp and a fire each get samples where they matter.
+The sun's visibility comes from the baked volume when its eight surrounding
+cells agree to within 0.1, which is everywhere except the edge of a shadow; on
+an edge, and for every other light, the step traces its own shadow ray, reused
+on alternate steps in a checkerboard that flips every frame. The ambient term
+is `frame.ambient * ambient / pi`. The pass writes in-scattered radiance and
+transmittance.
+
+`fog_resolve.comp.hlsl` clamps the history, reprojected through the previous
+view-projection at the midpoint of the fog ray, to the minimum and maximum of
+the 3x3 neighbourhood of this frame's result, and blends 12% of the new result
+into it. The composite upsamples the resolved image bilinearly and applies it
+as `color * fog.a + fog.rgb` before the particles, so particles in front of fog
+are not fogged twice and fog stays HDR like the rest of the image.
 
 ## User interface pass
 
@@ -86,6 +174,11 @@ throws with the format name.
 | `history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
 | `history_meta[2]` | `R32G32B32A32_UINT`, half resolution | View distance bits, sample count as float bits, surface id, fast specular visibility and occlusion as two halves |
 | `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, half resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
+| `particles` | `R16G16B16A16_SFLOAT` | Premultiplied particle radiance, transmittance of the particles in `a` |
+| `fog_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's fog in-scattering, transmittance in `a` |
+| `fog_history[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated fog, ping-pong by frame parity |
+| `fog_resolved` | `R16G16B16A16_SFLOAT`, half resolution | The fog the composite upsamples |
+| Sun visibility | `R32_SFLOAT`, 3D, owned by `FogVolumeVulkan` | Baked sun visibility for the fog march |
 
 Non-attachment images stay in the general layout and are read by subscript on
 an `RWTexture2D`, so the renderer uses no samplers. The G-buffer flips between
@@ -97,13 +190,14 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 320 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 448 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
 | 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, _, _)` |
 | 7 | Storage buffer | `GridRecord[]` as each grid stood in the previous frame, in this frame's order |
 | 10 | Storage buffer | Grid indices the world volume gathers from, one list per dirty region |
+| 11 | Storage buffer | The particle density volume, one float per cell |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in
@@ -282,6 +376,10 @@ where `V_d` and `V_s` are the filtered diffuse and specular visibility,
 The ambient term is reflected by the specular tint as well as the diffuse
 colour, which is what stops metals from reading as black without an
 environment probe.
+Fog is laid over the result first, as `color * fog.a + fog.rgb`, then
+particles, as
+`color * particles.a + particles.rgb`, so they are HDR and share the world's
+exposure and tone curve.
 The result is multiplied by exposure and tonemapped with the ACES fit, which
 scales its input by 0.6 as the Narkowicz fit expects, or left linear, then
 written to the sRGB swapchain, which applies the transfer function.
@@ -324,7 +422,17 @@ every shader that does not read it.
 | `light_cluster.comp.hlsl` | Per-tile bounds and the light bitmask |
 | `temporal.comp.hlsl` | Grid-motion reprojection, moment clamping and accumulation of visibility |
 | `atrous.comp.hlsl` | Edge-aware visibility filter, step in a push constant |
-| `composite.frag.hlsl` | Sky, albedo, exposure, tonemap |
+| `composite.frag.hlsl` | Sky, albedo, fog, particles, exposure, tonemap |
+| `particle_light.comp.hlsl` | Per-particle SH lighting, world shadows and volumetric self-shadowing |
+| `particle.vert.hlsl` | One billboard quad per sorted particle |
+| `particle.frag.hlsl` | Procedural sprites, the cube sprite's ray test, soft fade and shading |
+| `particle.hlsli` | Particle records, style constants and the harmonic evaluation |
+| `particle_volume.hlsli` | Density volume lookups and smoke transmittance, fine and coarse |
+| `fog.hlsli` | Fog extinction, phase function and view ray |
+| `fog_shadow.hlsli` | Fog shadow push constants, the baked light's choice and shadow visibility |
+| `fog_shadow.comp.hlsl` | Sun visibility baked per cell |
+| `fog_march.comp.hlsl` | Half-resolution fog in-scattering |
+| `fog_resolve.comp.hlsl` | Temporal accumulation of the fog |
 | `world_build.comp.hlsl` | Grid voxels into the world id volume |
 | `world_downsample.comp.hlsl` | One occupancy level, or a box of it, from the one below |
 | `world_gather.comp.hlsl` | A box of world ids from the grids overlapping it |

@@ -113,6 +113,15 @@ void record_animation_counters(Scene& scene) {
     profile_counter("animation/playing", static_cast<double>(playing));
 }
 
+void record_particle_counters(Scene& scene) {
+    const ParticleStats& particles = scene.particles().stats();
+    profile_counter("particles/emitters",
+                    static_cast<double>(particles.emitters));
+    profile_counter("particles/alive", static_cast<double>(particles.alive));
+    profile_counter("particles/collisions",
+                    static_cast<double>(particles.collisions));
+}
+
 void record_ui_counters(Scene& scene, const ui::DrawData* draw) {
     profile_counter("ui/controls",
                     static_cast<double>(count_controls(scene.ui().root())));
@@ -153,6 +162,7 @@ void record_frame_counters(Scene& scene, const RenderFrame& frame,
     VOXEL_PROFILE_ZONE("counters");
     record_audio_counters(scene);
     record_animation_counters(scene);
+    record_particle_counters(scene);
     record_ui_counters(scene, counts.ui_draw);
     record_memory_counters(allocations);
     double voxel_cells = 0.0;
@@ -384,6 +394,7 @@ int run(App& app, const RunOptions& options) {
         }
         SceneRuntime runtime{scene, assets, component_registry()};
         runtime.set_animating(app.plays_animation());
+        runtime.set_playing_particles(app.plays_particles());
         const AppContext context{scene, runtime, assets, ui_system};
         if (!options.startup_scene.empty()) {
             VOXEL_PROFILE_ZONE("startup scene");

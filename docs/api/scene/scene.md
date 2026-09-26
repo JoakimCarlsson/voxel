@@ -254,6 +254,25 @@ restores them when the entity becomes active again. See
 `resolve_transforms`; `SceneRuntime::update` places it there. See
 [Animation](animation.md).
 
+## Particle emitters
+
+| Method | Notes |
+| --- | --- |
+| `ParticleEmitterHandle create_particle_emitter(EntityHandle entity)` | One per entity; throws when the entity already has one. Starts at the entity's global transform, suspended when the entity is inactive. |
+| `ParticleEmitterHandle find_particle_emitter(EntityHandle entity) const noexcept` | |
+| `EntityHandle particle_emitter_entity(ParticleEmitterHandle handle) const` | |
+| `void destroy_particle_emitter(ParticleEmitterHandle handle)` | Also happens when the entity is destroyed; its particles go with it. |
+| `std::span<const ParticleEmitterHandle> particle_emitters() const noexcept` | |
+| `ParticleWorld& particles() noexcept` | The effect and emitter storage. Const overload available. An emitter created there directly, with no entity, simulates and draws too. |
+| `void advance_particles(float delta_seconds)` | Resolves transforms, then advances every emitter with collision against the active voxel grids. |
+
+An emitter is a render consumer: resolving an entity's transform, a physics
+writeback and transform interpolation all write its pose, and an entity that is
+inactive in the hierarchy suspends it. `advance_particles` writes no entity or
+body, so it can run anywhere before `build_render_frame`;
+`SceneRuntime::update` places it after the behaviours. See
+[Particles](particles.md).
+
 ## User interface
 
 The scene owns one [`Ui`](../ui/ui.md), reached through `ui()`, and the

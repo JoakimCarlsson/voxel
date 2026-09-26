@@ -10,9 +10,11 @@
 #include <voxel/asset_meta.hpp>
 #include <voxel/audio_clip.hpp>
 #include <voxel/audio_resource.hpp>
+#include <voxel/particle_effect.hpp>
 #include <voxel/project_tree.hpp>
 #include <voxel/scene_animation.hpp>
 #include <voxel/scene_audio.hpp>
+#include <voxel/scene_particles.hpp>
 
 namespace voxel::cli {
 namespace {
@@ -112,6 +114,10 @@ void check_document(Value& out, Context& context, const std::string& relative) {
          validate_animation_document(document, context.registry())) {
         problems.push_back(std::move(entry));
     }
+    for (DocumentDiagnostic& entry :
+         validate_particles_document(document, context.registry())) {
+        problems.push_back(std::move(entry));
+    }
     for (const DocumentDiagnostic& entry : problems) {
         add_problem(out, Problem{entry.severity == DiagnosticSeverity::Error
                                      ? "error"
@@ -143,6 +149,28 @@ void check_animation_clip(Value& out, const ProjectEntry& entry) {
     } catch (const std::exception& problem) {
         add_problem(
             out, Problem{"error", std::string{problem.what()}, entry.relative});
+    }
+}
+
+void check_particle_effect(Value& out, Context& context,
+                           const ProjectEntry& entry) {
+    try {
+        const ParticleEffectAsset effect = load_particle_effect(entry.absolute);
+        for (const std::string& problem : validate_particle_effect(effect)) {
+            add_problem(out, Problem{"error", problem, entry.relative});
+        }
+        const AssetReference& sub = effect.sub_emitter.effect;
+        if (effect.sub_emitter.mode != ParticleSubEmitterMode::Disabled &&
+            sub.asset.valid() &&
+            context.assets().index().path_for(sub.asset).empty()) {
+            add_problem(out, Problem{"error",
+                                     "The sub emitter points at a missing "
+                                     "effect " +
+                                         sub.last_known_path,
+                                     entry.relative});
+        }
+    } catch (const std::exception& problem) {
+        add_problem(out, Problem{"error", problem.what(), entry.relative});
     }
 }
 
@@ -239,6 +267,8 @@ OpResult validate_project(Context& context, const Invocation&) {
             check_audio_clip(out, entry);
         } else if (entry.kind == EntryKind::Animation) {
             check_animation_clip(out, entry);
+        } else if (entry.kind == EntryKind::Particles) {
+            check_particle_effect(out, context, entry);
         }
     }
 

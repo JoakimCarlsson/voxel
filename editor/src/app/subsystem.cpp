@@ -4,6 +4,7 @@
 #include "subsystems/audio/audio_inspector.hpp"
 #include "subsystems/camera/camera_inspector.hpp"
 #include "subsystems/light/light_inspector.hpp"
+#include "subsystems/particles/particles_subsystem.hpp"
 #include "subsystems/ui/ui_subsystem.hpp"
 #include "subsystems/voxel/voxel_inspector.hpp"
 
@@ -119,6 +120,7 @@ void register_builtin_subsystems(SubsystemRegistry& registry) {
     register_voxel_subsystem(registry);
     register_audio_subsystem(registry);
     register_animation_subsystem(registry);
+    register_particles_subsystem(registry);
     register_ui_subsystem(registry);
 }
 

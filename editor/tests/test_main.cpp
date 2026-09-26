@@ -23,6 +23,7 @@ void test_reload_document();
 void test_animation_editor();
 void test_animation_timeline();
 void test_audio_editor();
+void test_particle_editor();
 void test_ui_layout();
 void test_ui_letterbox();
 void test_ui_snapping();
@@ -53,6 +54,7 @@ int main() {
     voxel::editor::test::test_animation_editor();
     voxel::editor::test::test_animation_timeline();
     voxel::editor::test::test_audio_editor();
+    voxel::editor::test::test_particle_editor();
     voxel::editor::test::test_ui_layout();
     voxel::editor::test::test_ui_letterbox();
     voxel::editor::test::test_ui_snapping();

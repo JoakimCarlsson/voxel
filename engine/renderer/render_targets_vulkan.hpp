@@ -27,6 +27,8 @@ class RenderTargetsVulkan final {
     static constexpr vk::Format surface_format = vk::Format::eR32Uint;
     static constexpr vk::Format material_format = vk::Format::eR8G8Unorm;
     static constexpr vk::Format meta_format = vk::Format::eR32G32B32A32Uint;
+    static constexpr vk::Format particle_format =
+        vk::Format::eR16G16B16A16Sfloat;
 
     RenderTargetsVulkan(vk::PhysicalDevice physical_device, vk::Device device,
                         VmaAllocator_T* allocator);
@@ -86,6 +88,19 @@ class RenderTargetsVulkan final {
     [[nodiscard]] const TargetImage& filter_b() const noexcept {
         return filter_b_;
     }
+    [[nodiscard]] const TargetImage& particles() const noexcept {
+        return particles_;
+    }
+    [[nodiscard]] const TargetImage& fog_noisy() const noexcept {
+        return fog_noisy_;
+    }
+    [[nodiscard]] const TargetImage&
+    fog_history(std::uint32_t parity) const noexcept {
+        return fog_history_[parity & 1U];
+    }
+    [[nodiscard]] const TargetImage& fog_resolved() const noexcept {
+        return fog_resolved_;
+    }
 
   private:
     void create(vk::Extent2D extent);
@@ -114,6 +129,10 @@ class RenderTargetsVulkan final {
     std::array<TargetImage, 2> history_meta_{};
     TargetImage filter_a_{};
     TargetImage filter_b_{};
+    TargetImage particles_{};
+    TargetImage fog_noisy_{};
+    std::array<TargetImage, 2> fog_history_{};
+    TargetImage fog_resolved_{};
 };
 
 } // namespace voxel

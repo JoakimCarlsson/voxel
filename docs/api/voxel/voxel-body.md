@@ -79,6 +79,25 @@ geometry receive the impact impulse.
 radius, and maximum damage radius. `DestructionStats` reports accepted impacts,
 failed voxels, and bodies created by the latest step.
 
+```cpp
+struct VoxelBreak {
+    EntityHandle entity{};
+    VoxelBodyHandle body{};
+    Vec3 position{};
+    Vec3 velocity{};
+    MaterialId material{};
+    Color color{};
+};
+```
+
+`Scene::voxel_breaks()` lists every voxel that failed in the latest step: the
+body and entity it broke from, its centre in world space, the velocity of the
+body at that point, its material id and palette colour. It is cleared at the
+start of each step and holds at most `voxel_break_limit` (4096) entries. The
+engine does nothing with it; it is there for a game to react to, such as
+emitting debris with `ParticleEmitter::emit` in the voxel's colour, with the
+material's type deciding what kind.
+
 Destruction never destroys an entity, only its components, so an entity queued
 for destruction keeps splitting and simulating until the flush.
 

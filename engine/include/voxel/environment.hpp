@@ -10,6 +10,19 @@ enum class BackgroundMode : std::uint8_t { Color, Sky };
 enum class AmbientSource : std::uint8_t { Color, Sky };
 enum class Tonemapper : std::uint8_t { Linear, Aces };
 
+struct Fog {
+    bool enabled{};
+    Color color{0.82F, 0.86F, 0.92F};
+    float density{0.03F};
+    float height{0.0F};
+    float falloff{0.2F};
+    float anisotropy{0.6F};
+    float distance{60.0F};
+    float ambient{1.0F};
+
+    [[nodiscard]] bool operator==(const Fog&) const noexcept = default;
+};
+
 class Environment final {
   public:
     void set_background_mode(BackgroundMode mode) noexcept {
@@ -103,7 +116,20 @@ class Environment final {
         return tonemapper_;
     }
 
+    void set_fog(const Fog& fog) noexcept {
+        fog_ = fog;
+        fog_.density = std::max(fog.density, 0.0F);
+        fog_.falloff = std::max(fog.falloff, 0.0F);
+        fog_.anisotropy = std::clamp(fog.anisotropy, -0.95F, 0.95F);
+        fog_.distance = std::clamp(fog.distance, 1.0F, max_fog_distance);
+        fog_.ambient = std::max(fog.ambient, 0.0F);
+    }
+    [[nodiscard]] const Fog& fog() const noexcept {
+        return fog_;
+    }
+
   private:
+    static constexpr float max_fog_distance = 500.0F;
     static constexpr float min_ao_distance = 0.1F;
     static constexpr float max_ao_distance = 50.0F;
     static constexpr float min_exposure = 1e-4F;
@@ -122,6 +148,7 @@ class Environment final {
     float ao_intensity_{1.0F};
     float exposure_{1.0F};
     Tonemapper tonemapper_{Tonemapper::Aces};
+    Fog fog_{};
 };
 
 } // namespace voxel

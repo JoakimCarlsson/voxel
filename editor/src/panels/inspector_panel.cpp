@@ -637,6 +637,23 @@ void draw_instance(EditorContext& context, Guid node) {
             tonemapper == 1 ? Tonemapper::Aces : Tonemapper::Linear;
         changed = true;
     }
+    Fog& fog = environment.fog;
+    changed |= property_checkbox("Fog", fog.enabled);
+    if (fog.enabled) {
+        changed |= property_color("Fog colour", fog.color);
+        changed |= property_float("Fog density", fog.density, 0.001F, 0.0F,
+                                  2.0F, "%.4f");
+        changed |= property_float("Fog height", fog.height, 0.05F, -1000.0F,
+                                  1000.0F, "%.2f m");
+        changed |=
+            property_float("Fog falloff", fog.falloff, 0.005F, 0.0F, 10.0F);
+        changed |= property_float("Fog forward scatter", fog.anisotropy, 0.01F,
+                                  -0.95F, 0.95F);
+        changed |= property_float("Fog distance", fog.distance, 0.5F, 1.0F,
+                                  500.0F, "%.1f m");
+        changed |=
+            property_float("Fog ambient", fog.ambient, 0.01F, 0.0F, 10.0F);
+    }
     return changed;
 }
 

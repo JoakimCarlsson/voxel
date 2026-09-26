@@ -103,6 +103,7 @@ Guides:
 | [Conventions](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [Physics](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 | [Animation](docs/animation.md) | Clips, tracks, players, blending and animation events |
+| [Particles](docs/particles.md) | Effects, emitters, emission timing, collision, sub emitters, lighting and volumetric smoke |
 | [Audio](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
 | [User interface](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
@@ -133,6 +134,9 @@ API reference:
 | [Animation](docs/api/scene/animation.md) | `AnimationPlayer`, `AnimationWorld`, `AnimationSample`, `AnimationTrigger`, `AnimationClipEntry` |
 | [Animation clips](docs/api/scene/animation-clip.md) | `AnimationClipAsset`, `AnimationTrack`, `AnimationKey`, `AnimationTrackKind`, `AnimationInterpolation`, `AnimationLoopMode`, `AnimationRange`, `validate_animation_clip` and the file forms |
 | [Scene animation](docs/api/scene/scene-animation.md) | `animation_clip_handle`, `validate_animation_document` |
+| [Particles](docs/api/scene/particles.md) | `ParticleWorld`, `ParticleEmitter`, `Particle`, `ParticleCollider`, `ParticleContact`, `ParticleStats` |
+| [Particle effects](docs/api/scene/particle-effect.md) | `ParticleEffectAsset`, `ParticleEmission`, `ParticleParameter`, `ParticleParameterId`, `ParticleCurve`, `ParticleGradient`, `ParticleColor`, `ParticleTurbulence`, `ParticleCollision`, `ParticleSubEmitter`, `ParticleDraw`, `validate_particle_effect` and the file forms |
+| [Scene particles](docs/api/scene/scene-particles.md) | `particle_effect_handle`, `reload_particle_effect`, `validate_particles_document` |
 | [Audio values](docs/api/audio/audio.md) | `AudioFrames`, `AudioBusId`, `audio_buses`, `AudioRolloff`, `AudioStreamPolicy`, `AudioPlaybackState`, `AudioPlaybackStatus`, `AudioAttenuation`, `AudioCone`, `AudioOneShot`, `AudioBusSettings`, `AudioMixBus`, `AudioReverb`, `AudioStats` |
 | [Audio clips](docs/api/audio/audio-clip.md) | `AudioClip`, `AudioClipInfo`, `AudioFormat`, `decode_audio`, `load_audio_clip`, `read_audio_clip_info`, `resolved_stream_policy`, `make_audio_tone` |
 | [Audio resources](docs/api/audio/audio-resource.md) | `AudioResourceAsset`, `AudioResourceEntry`, `AudioRange`, `AudioSelectionMode`, `AudioSelector`, `AudioSelection`, `validate_audio_resource` and the file forms |

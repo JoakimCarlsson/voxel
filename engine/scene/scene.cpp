@@ -3,6 +3,7 @@
 #include "physics/physics_world_impl.hpp"
 #include "scene/entity_components.hpp"
 #include "scene/entity_transforms.hpp"
+#include "scene/particle_collider.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,6 +32,7 @@ struct VoxelBodyState {
 };
 
 inline constexpr std::uint64_t destruction_settle_steps = 8;
+inline constexpr float particle_mover_rest_speed_squared = 0.05F * 0.05F;
 
 [[nodiscard]] constexpr bool is_dynamic(VoxelBodyKind kind) noexcept {
     return kind == VoxelBodyKind::Dynamic;
@@ -149,6 +151,9 @@ struct Scene::Impl {
     PhysicsWorld physics;
     AudioWorld audio;
     AnimationWorld animations;
+    ParticleWorld particles;
+    GridParticleCollider particle_collider;
+    std::vector<ParticleMover> particle_movers;
     struct PosedEntity {
         EntityHandle entity{};
         Vec3 position{};
@@ -163,6 +168,7 @@ struct Scene::Impl {
     DestructionSettings destruction_settings{};
     DestructionStats destruction_stats{};
     std::vector<VoxelBodySplit> voxel_body_splits;
+    std::vector<VoxelBreak> voxel_breaks;
     std::vector<VoxelBodyHandle> rigid_owners;
     std::vector<VoxelBodyHandle> static_owners;
     std::vector<std::size_t> damage_indices;
@@ -189,6 +195,7 @@ struct Scene::Impl {
     ComponentOwners<StaticBodyTag> static_body_owners;
     ComponentOwners<AudioSourceTag> audio_source_owners;
     ComponentOwners<AnimationPlayerTag> animation_player_owners;
+    ComponentOwners<ParticleEmitterTag> particle_emitter_owners;
     ComponentOwners<AudioListenerTag> audio_listener_owners;
     ComponentOwners<AudioZoneTag> audio_zone_owners;
     std::vector<EntityHandle> destroy_queue;
@@ -579,6 +586,10 @@ void Scene::Impl::apply_active(EntityHandle entity, bool active_in_hierarchy) {
         physics.static_body(components->static_body)
             .set_simulated(active_in_hierarchy);
     }
+    if (particles.has_emitter(components->particle_emitter)) {
+        particles.emitter(components->particle_emitter)
+            .set_suspended(!active_in_hierarchy);
+    }
 }
 
 void Scene::Impl::refresh_active(EntityHandle entity, bool parent_active) {
@@ -747,6 +758,9 @@ void Scene::Impl::synchronize_consumers(EntityHandle entity,
     }
     if (audio.has_zone(components->audio_zone)) {
         audio.zone(components->audio_zone).set_transform(global);
+    }
+    if (particles.has_emitter(components->particle_emitter)) {
+        particles.emitter(components->particle_emitter).set_transform(global);
     }
     if (!physics_bodies) {
         return;
@@ -943,6 +957,7 @@ void Scene::Impl::process_destruction() {
     ++physics_step;
     destruction_stats = {};
     voxel_body_splits.clear();
+    voxel_breaks.clear();
     if (!destruction_settings.enabled) {
         return;
     }
@@ -1137,6 +1152,22 @@ void Scene::Impl::process_destruction() {
             const StaticBody& body = physics.static_body(state.fixed);
             motion.linear = body.linear_velocity();
             motion.angular = body.angular_velocity();
+        }
+        const float size = VoxelGrid::voxel_size_meters;
+        for (std::size_t i = 0;
+             i < cells.size() && voxel_breaks.size() < voxel_break_limit; ++i) {
+            if (!failed[i]) {
+                continue;
+            }
+            const VoxelCoord coord = cell_coord(dims, i);
+            const Vec3 local{(static_cast<float>(coord.x) + 0.5F) * size,
+                             (static_cast<float>(coord.y) + 0.5F) * size,
+                             (static_cast<float>(coord.z) + 0.5F) * size};
+            const Vec3 world = transform_point(transform, local);
+            voxel_breaks.push_back(VoxelBreak{
+                source_entity, buffer.body, world,
+                motion.linear + cross(motion.angular, world - transform.origin),
+                cells[i], palette[cells[i]].color});
         }
         std::vector<Component> solid_components =
             connected_components(source, remaining, anchor_below);
@@ -1506,6 +1537,9 @@ void Scene::destroy_entity(EntityHandle handle) {
     if (components.animation_player.valid()) {
         destroy_animation_player(components.animation_player);
     }
+    if (components.particle_emitter.valid()) {
+        destroy_particle_emitter(components.particle_emitter);
+    }
     if (components.ui_control != nullptr) {
         detach_ui_control(handle);
     }
@@ -1822,6 +1856,10 @@ const DestructionStats& Scene::destruction_stats() const noexcept {
 
 std::span<const VoxelBodySplit> Scene::voxel_body_splits() const noexcept {
     return impl_->voxel_body_splits;
+}
+
+std::span<const VoxelBreak> Scene::voxel_breaks() const noexcept {
+    return impl_->voxel_breaks;
 }
 
 DirectionalLightHandle Scene::create_directional_light() {
@@ -2433,6 +2471,110 @@ Scene::animation_status_events() const noexcept {
 
 std::span<const AnimationEvent> Scene::animation_events() const noexcept {
     return impl_->animation_events;
+}
+
+ParticleEmitterHandle Scene::create_particle_emitter(EntityHandle entity) {
+    static_cast<void>(impl_->entities.at(entity));
+    require_unattached(
+        impl_->entity_components.at(entity).particle_emitter.valid(),
+        "Entity already has a particle emitter");
+    const ParticleEmitterHandle handle = impl_->particles.create_emitter();
+    impl_->particle_emitter_owners.set(handle, entity);
+    impl_->entity_components.at(entity).particle_emitter = handle;
+    ParticleEmitter& emitter = impl_->particles.emitter(handle);
+    emitter.teleport(entity_global_transform(entity));
+    emitter.set_suspended(!impl_->entities.at(entity).active_in_hierarchy_);
+    impl_->record_attached(entity, SceneComponentKind::ParticleEmitter, handle);
+    return handle;
+}
+
+EntityHandle
+Scene::particle_emitter_entity(ParticleEmitterHandle handle) const {
+    static_cast<void>(impl_->particles.emitter(handle));
+    return impl_->live_owner(impl_->particle_emitter_owners.owner(handle));
+}
+
+ParticleEmitterHandle
+Scene::find_particle_emitter(EntityHandle entity) const noexcept {
+    const EntityComponents* components = impl_->entity_components.find(entity);
+    return components != nullptr ? components->particle_emitter
+                                 : ParticleEmitterHandle{};
+}
+
+void Scene::destroy_particle_emitter(ParticleEmitterHandle handle) {
+    const EntityHandle owner = impl_->particle_emitter_owners.owner(handle);
+    impl_->particles.destroy_emitter(handle);
+    impl_->particle_emitter_owners.clear(handle);
+    if (EntityComponents* components = impl_->entity_components.find(owner);
+        components != nullptr && components->particle_emitter == handle) {
+        components->particle_emitter = {};
+    }
+    impl_->record_removed(owner, SceneComponentKind::ParticleEmitter, handle);
+}
+
+std::span<const ParticleEmitterHandle>
+Scene::particle_emitters() const noexcept {
+    return impl_->particles.emitters();
+}
+
+ParticleWorld& Scene::particles() noexcept {
+    return impl_->particles;
+}
+
+const ParticleWorld& Scene::particles() const noexcept {
+    return impl_->particles;
+}
+
+void Scene::advance_particles(float delta_seconds) {
+    VOXEL_PROFILE_ZONE("particles");
+    impl_->resolve_transforms();
+    GridParticleCollider& collider = impl_->particle_collider;
+    collider.clear();
+    for (const VoxelGridHandle handle : impl_->grids.handles()) {
+        const EntityHandle owner = impl_->grid_owners.owner(handle);
+        if (owner.valid() && impl_->entities.contains(owner) &&
+            !impl_->entities.at(owner).active_in_hierarchy_) {
+            continue;
+        }
+        collider.add(impl_->grids.at(handle));
+    }
+    std::vector<ParticleMover>& movers = impl_->particle_movers;
+    movers.clear();
+    for (const VoxelBodyHandle handle : impl_->voxel_bodies.handles()) {
+        const VoxelBodyState& state = impl_->voxel_bodies.at(handle);
+        Vec3 linear{};
+        Vec3 angular{};
+        if (impl_->physics.has_rigid_body(state.rigid)) {
+            const RigidBody& body = impl_->physics.rigid_body(state.rigid);
+            if (!body.simulated()) {
+                continue;
+            }
+            linear = body.linear_velocity();
+            angular = body.angular_velocity();
+        } else if (state.kind == VoxelBodyKind::Kinematic &&
+                   impl_->physics.has_static_body(state.fixed)) {
+            const StaticBody& body = impl_->physics.static_body(state.fixed);
+            linear = body.linear_velocity();
+            angular = body.angular_velocity();
+        }
+        if (dot(linear, linear) < particle_mover_rest_speed_squared &&
+            dot(angular, angular) < particle_mover_rest_speed_squared) {
+            continue;
+        }
+        const VoxelGrid& grid = impl_->grids.at(state.grid);
+        const GridDims dims = grid.dims();
+        const float size = VoxelGrid::voxel_size_meters;
+        const Vec3 extent{static_cast<float>(dims.x) * size * 0.5F,
+                          static_cast<float>(dims.y) * size * 0.5F,
+                          static_cast<float>(dims.z) * size * 0.5F};
+        const Transform& transform = grid.transform();
+        const Vec3 scale = basis_scale(transform.basis);
+        movers.push_back(ParticleMover{
+            Transform{transform.basis, transform_point(transform, extent)},
+            Vec3{extent.x * scale.x, extent.y * scale.y, extent.z * scale.z},
+            linear, angular});
+    }
+    impl_->particles.advance(delta_seconds, &collider, movers);
 }
 
 ui::Ui& Scene::ui() noexcept {

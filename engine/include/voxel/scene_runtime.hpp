@@ -92,6 +92,8 @@ class SceneRuntime final {
 
     void set_animating(bool animating) noexcept;
     [[nodiscard]] bool animating() const noexcept;
+    void set_playing_particles(bool playing) noexcept;
+    [[nodiscard]] bool playing_particles() const noexcept;
 
   private:
     struct Impl;
