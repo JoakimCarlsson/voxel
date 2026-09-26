@@ -439,6 +439,27 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return draw;
 }
 
+[[nodiscard]] json::Value write_gas(const ParticleGas& gas) {
+    json::Value result = json::Value::object();
+    result.set("enabled", json::Value::boolean(gas.enabled));
+    result.set("spacing", json::Value::number(gas.spacing));
+    result.set("pressure", json::Value::number(gas.pressure));
+    result.set("viscosity", json::Value::number(gas.viscosity));
+    return result;
+}
+
+[[nodiscard]] ParticleGas read_gas(const json::Value* source) {
+    ParticleGas gas;
+    if (source == nullptr) {
+        return gas;
+    }
+    gas.enabled = source->bool_or("enabled", false);
+    gas.spacing = number_of(*source, "spacing", gas.spacing);
+    gas.pressure = number_of(*source, "pressure", gas.pressure);
+    gas.viscosity = number_of(*source, "viscosity", gas.viscosity);
+    return gas;
+}
+
 [[nodiscard]] json::Value write_light(const ParticleLight& light) {
     json::Value result = json::Value::object();
     result.set("enabled", json::Value::boolean(light.enabled));
@@ -721,6 +742,7 @@ std::string write_particle_effect_text(const ParticleEffectAsset& effect) {
     document.set("alpha_curve", write_curve(effect.alpha_curve));
     document.set("turbulence", write_turbulence(effect.turbulence));
     document.set("collision", write_collision(effect.collision));
+    document.set("gas", write_gas(effect.gas));
     document.set("sub_emitter", write_sub_emitter(effect.sub_emitter));
     document.set("draw", write_draw(effect.draw));
     document.set("light", write_light(effect.light));
@@ -767,6 +789,7 @@ ParticleEffectAsset read_particle_effect_text(std::string_view source) {
     effect.alpha_curve = read_curve(document.find("alpha_curve"));
     effect.turbulence = read_turbulence(document.find("turbulence"));
     effect.collision = read_collision(document.find("collision"));
+    effect.gas = read_gas(document.find("gas"));
     effect.sub_emitter = read_sub_emitter(document.find("sub_emitter"));
     effect.draw = read_draw(document.find("draw"));
     effect.light = read_light(document.find("light"));
@@ -886,6 +909,16 @@ validate_particle_effect(const ParticleEffectAsset& effect) {
         effect.draw.density < 0.0F || effect.draw.soft_distance < 0.0F ||
         effect.draw.velocity_stretch < 0.0F) {
         problems.emplace_back("draw values must not be negative");
+    }
+    const ParticleGas& gas = effect.gas;
+    if (gas.enabled) {
+        if (!(gas.spacing > 0.0F) || !(gas.pressure >= 0.0F)) {
+            problems.emplace_back(
+                "gas needs a positive spacing and a non-negative pressure");
+        }
+        if (!fraction(gas.viscosity)) {
+            problems.emplace_back("gas viscosity must lie in [0, 1]");
+        }
     }
     const ParticleLight& light = effect.light;
     if (light.enabled) {

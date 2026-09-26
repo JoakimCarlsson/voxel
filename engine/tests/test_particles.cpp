@@ -508,6 +508,64 @@ void test_destruction_debris() {
     VOXEL_CHECK(frame.particles.size() == 1);
 }
 
+[[nodiscard]] VoxelGrid make_room(bool hole) {
+    constexpr MaterialId wall = material_band_first(MaterialType::Concrete);
+    VoxelGrid room{GridDims{30, 20, 30}, Vec3{-1.5F, 0.0F, -1.5F}};
+    room.fill(VoxelBox{VoxelCoord{0, 0, 0}, VoxelCoord{29, 19, 29}}, wall);
+    room.fill(VoxelBox{VoxelCoord{1, 1, 1}, VoxelCoord{28, 18, 28}}, 0);
+    if (hole) {
+        room.fill(VoxelBox{VoxelCoord{22, 19, 22}, VoxelCoord{27, 19, 27}}, 0);
+    }
+    return room;
+}
+
+[[nodiscard]] ParticleEffectAsset make_room_smoke(bool gas) {
+    ParticleEffectAsset smoke;
+    smoke.amount = 240;
+    smoke.lifetime = 60.0F;
+    smoke.explosiveness = 1.0F;
+    smoke.spread_degrees = 60.0F;
+    smoke.gravity = Vec3{0.0F, 1.5F, 0.0F};
+    smoke.parameter(ParticleParameterId::InitialVelocity) =
+        ParticleParameter{0.2F, 0.6F, {}};
+    smoke.parameter(ParticleParameterId::Damping) =
+        ParticleParameter{0.4F, 0.4F, {}};
+    smoke.draw.size = 0.35F;
+    smoke.collision.mode = ParticleCollisionMode::Rigid;
+    smoke.collision.use_scale = true;
+    smoke.gas.enabled = gas;
+    return smoke;
+}
+
+[[nodiscard]] std::size_t escaped_smoke(bool gas, bool hole) {
+    const VoxelGrid room = make_room(hole);
+    GridParticleCollider collider;
+    collider.add(room);
+    ParticleWorld world;
+    const ParticleEmitterHandle handle = world.create_emitter();
+    world.emitter(handle).set_effect(world.add_effect(make_room_smoke(gas)));
+    world.emitter(handle).set_seed(7);
+    world.emitter(handle).teleport(
+        Transform{Basis{}, Vec3{-0.5F, 0.3F, -0.5F}});
+    static_cast<void>(advance_for(world, 12.0F, &collider));
+    std::size_t escaped{};
+    for (const Particle& particle : world.emitter(handle).particles()) {
+        if (particle.active && particle.position.y > 2.0F) {
+            ++escaped;
+        }
+    }
+    return escaped;
+}
+
+void test_gas_fills_a_room() {
+    const ParticleEffectAsset smoke = make_room_smoke(true);
+    VOXEL_CHECK(read_particle_effect_text(write_particle_effect_text(smoke)) ==
+                smoke);
+    VOXEL_CHECK(escaped_smoke(true, false) == 0);
+    VOXEL_CHECK(escaped_smoke(false, true) == 0);
+    VOXEL_CHECK(escaped_smoke(true, true) > 20);
+}
+
 } // namespace
 
 void test_particles() {
@@ -523,6 +581,7 @@ void test_particles() {
     test_render_batch();
     test_emit_and_light();
     test_destruction_debris();
+    test_gas_fills_a_room();
 }
 
 } // namespace voxel::test

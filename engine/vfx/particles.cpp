@@ -458,6 +458,122 @@ struct Outcome {
     return outcome;
 }
 
+struct GasEntry {
+    std::uint64_t key{};
+    std::uint32_t index{};
+};
+
+struct GasScratch {
+    std::vector<GasEntry> entries;
+    std::vector<Vec3> push;
+    std::vector<Vec3> blend;
+    std::vector<float> weight;
+};
+
+constexpr std::int64_t gas_key_offset = std::int64_t{1} << 20;
+constexpr std::uint64_t gas_key_mask = (std::uint64_t{1} << 21U) - 1U;
+
+[[nodiscard]] std::uint64_t gas_key(std::int64_t x, std::int64_t y,
+                                    std::int64_t z) noexcept {
+    const auto pack = [](std::int64_t value) {
+        return static_cast<std::uint64_t>(value + gas_key_offset) &
+               gas_key_mask;
+    };
+    return pack(x) | (pack(y) << 21U) | (pack(z) << 42U);
+}
+
+[[nodiscard]] std::array<std::int64_t, 3> gas_cell(Vec3 position,
+                                                   float reach) noexcept {
+    return {static_cast<std::int64_t>(std::floor(position.x / reach)),
+            static_cast<std::int64_t>(std::floor(position.y / reach)),
+            static_cast<std::int64_t>(std::floor(position.z / reach))};
+}
+
+[[nodiscard]] Vec3 separation(const Particle& self, const Particle& other,
+                              Vec3 offset) noexcept {
+    const float size = length(offset);
+    if (size > 1e-6F) {
+        return offset / size;
+    }
+    const std::uint32_t mixed = mix_bits(self.seed ^ mix_bits(other.seed));
+    return safe_normalize(Vec3{unit_random(mixed, 1U) - 0.5F,
+                               unit_random(mixed, 2U) - 0.5F,
+                               unit_random(mixed, 3U) - 0.5F},
+                          world_up);
+}
+
+void apply_gas(std::vector<Particle>& particles, const ParticleGas& gas,
+               float step, GasScratch& scratch) {
+    float reach = 0.0F;
+    for (const Particle& particle : particles) {
+        if (particle.active) {
+            reach = std::max(reach, particle.size * gas.spacing);
+        }
+    }
+    if (reach <= 0.0F) {
+        return;
+    }
+    scratch.entries.clear();
+    for (std::uint32_t index = 0; index < particles.size(); ++index) {
+        if (particles[index].active) {
+            const auto cell = gas_cell(particles[index].position, reach);
+            scratch.entries.push_back(
+                GasEntry{gas_key(cell[0], cell[1], cell[2]), index});
+        }
+    }
+    std::ranges::sort(scratch.entries, {}, &GasEntry::key);
+    scratch.push.assign(particles.size(), Vec3{});
+    scratch.blend.assign(particles.size(), Vec3{});
+    scratch.weight.assign(particles.size(), 0.0F);
+    for (const GasEntry& entry : scratch.entries) {
+        const Particle& self = particles[entry.index];
+        const auto cell = gas_cell(self.position, reach);
+        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+            for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    const std::uint64_t key =
+                        gas_key(cell[0] + dx, cell[1] + dy, cell[2] + dz);
+                    auto next = std::ranges::lower_bound(scratch.entries, key,
+                                                         {}, &GasEntry::key);
+                    for (; next != scratch.entries.end() && next->key == key;
+                         ++next) {
+                        if (next->index == entry.index) {
+                            continue;
+                        }
+                        const Particle& other = particles[next->index];
+                        const Vec3 offset = self.position - other.position;
+                        const float range =
+                            0.5F * (self.size + other.size) * gas.spacing;
+                        const float distance = length(offset);
+                        if (range <= 0.0F || distance >= range) {
+                            continue;
+                        }
+                        const float overlap = 1.0F - (distance / range);
+                        scratch.push[entry.index] =
+                            scratch.push[entry.index] +
+                            (separation(self, other, offset) * overlap);
+                        scratch.blend[entry.index] =
+                            scratch.blend[entry.index] +
+                            ((other.velocity - self.velocity) * overlap);
+                        scratch.weight[entry.index] += overlap;
+                    }
+                }
+            }
+        }
+    }
+    const float blend = std::clamp(gas.viscosity * step * 10.0F, 0.0F, 1.0F);
+    for (const GasEntry& entry : scratch.entries) {
+        Particle& particle = particles[entry.index];
+        particle.velocity = particle.velocity +
+                            (scratch.push[entry.index] * (gas.pressure * step));
+        if (scratch.weight[entry.index] > 0.0F) {
+            particle.velocity =
+                particle.velocity + (scratch.blend[entry.index] *
+                                     (blend / scratch.weight[entry.index]));
+        }
+    }
+}
+
 } // namespace
 
 struct ParticleWorld::Impl {
@@ -467,6 +583,7 @@ struct ParticleWorld::Impl {
     SlotMap<EffectSlot, ParticleEffectTag> effects;
     SlotMap<ParticleEmitter, ParticleEmitterTag> emitters;
     std::vector<std::pair<Guid, ParticleEffectHandle>> asset_effects;
+    GasScratch gas_scratch;
     ParticleStats stats{};
     std::uint64_t next_version{};
 
@@ -633,6 +750,9 @@ void ParticleWorld::Impl::step(ParticleEmitter& emitter, const EffectSlot& slot,
                               local,
                               local ? uniform_scale(emitter.transform_.basis)
                                     : 1.0F};
+    if (effect.gas.enabled) {
+        apply_gas(emitter.particles_, effect.gas, step_seconds, gas_scratch);
+    }
     for (Particle& particle : emitter.particles_) {
         if (!particle.active) {
             continue;

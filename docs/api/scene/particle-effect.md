@@ -35,6 +35,7 @@ struct ParticleEffectAsset {
     ParticleCurve alpha_curve;
     ParticleTurbulence turbulence{};
     ParticleCollision collision{};
+    ParticleGas gas{};
     ParticleSubEmitter sub_emitter{};
     ParticleDraw draw{};
     ParticleLight light{};
@@ -212,6 +213,24 @@ struct ParticleDraw {
 | `density` | Optical density per unit alpha, for volumetric self-shadowing |
 | `self_shadow` | Volumetric particles shadow one another through the density volume |
 | `receive_shadows` | Lit and volumetric particles are shadowed by voxel grids |
+
+## Gas
+
+```cpp
+struct ParticleGas {
+    bool enabled{};
+    float spacing{0.8F};
+    float pressure{1.5F};
+    float viscosity{0.5F};
+};
+```
+
+A gas effect's particles push apart when they come closer than `spacing` times
+their mean size, with an acceleration of up to `pressure` m/s², and blend their
+velocities towards their neighbours' by `viscosity`. Together with an upward
+`gravity` and `Rigid` collision this is what makes smoke fill a room from the
+ceiling down and leave through any opening. Only particles of the same emitter
+push each other.
 
 ## Light
 

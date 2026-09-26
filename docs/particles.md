@@ -109,6 +109,19 @@ so settled debris does not spray every step. `HideOnContact` kills the
 particle. A particle that starts inside a solid voxel is pushed back the way
 it came.
 
+## Gas
+
+An effect with `gas` enabled behaves like a gas rather than a spray. Each step,
+before the particles move, a spatial hash of the emitter's live particles finds
+every pair closer than `spacing` times their mean size; each pushes the other
+away in proportion to the overlap, up to `pressure` m/s², and the two blend
+their velocities by `viscosity`, which keeps the cloud from jittering. With
+buoyancy from an upward `gravity`, some damping and `Rigid` collision, smoke
+released in a closed voxel room rises, spreads under the ceiling and fills the
+room downwards; break a hole in the roof and the pressure pushes it out, since
+collision is against the grids as they are that step. A pool of particles only
+pushes itself, so smoke from two emitters passes through each other.
+
 ## Sub emitters
 
 A sub emitter names another `.particles` effect. `AtEnd` emits `amount`

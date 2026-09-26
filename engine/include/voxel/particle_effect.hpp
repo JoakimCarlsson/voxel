@@ -226,6 +226,15 @@ struct ParticleDraw {
     [[nodiscard]] bool operator==(const ParticleDraw&) const noexcept = default;
 };
 
+struct ParticleGas {
+    bool enabled{};
+    float spacing{0.8F};
+    float pressure{1.5F};
+    float viscosity{0.5F};
+
+    [[nodiscard]] bool operator==(const ParticleGas&) const noexcept = default;
+};
+
 struct ParticleLight {
     bool enabled{};
     Color color{1.0F, 0.6F, 0.3F};
@@ -262,6 +271,7 @@ struct ParticleEffectAsset {
     ParticleCurve alpha_curve;
     ParticleTurbulence turbulence{};
     ParticleCollision collision{};
+    ParticleGas gas{};
     ParticleSubEmitter sub_emitter{};
     ParticleDraw draw{};
     ParticleLight light{};

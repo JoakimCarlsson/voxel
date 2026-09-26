@@ -452,6 +452,15 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         end_property_table();
     }
 
+    if (ImGui::CollapsingHeader("Gas") && begin_property_table("gas")) {
+        ParticleGas& gas = fx.gas;
+        property_checkbox("Enabled", gas.enabled);
+        property_float("Spacing", gas.spacing, 0.01F, 0.05F, 4.0F);
+        property_float("Pressure", gas.pressure, 0.05F, 0.0F, 100.0F);
+        property_float("Viscosity", gas.viscosity, 0.01F, 0.0F, 1.0F);
+        end_property_table();
+    }
+
     if (ImGui::CollapsingHeader("Sub emitter") &&
         begin_property_table("sub_emitter")) {
         ParticleSubEmitter& sub = fx.sub_emitter;
