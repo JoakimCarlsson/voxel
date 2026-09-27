@@ -87,6 +87,7 @@ class FrameResourcesVulkan final {
     HostBuffer world_candidates_buffer_{};
     HostBuffer density_buffer_{};
     HostBuffer transmissive_grids_buffer_{};
+    HostBuffer fallback_grids_buffer_{};
     std::vector<std::uint32_t> transmissive_grids_;
     WorldVolumeVulkan world_volume_;
     WorldVolumeTracker world_tracker_;

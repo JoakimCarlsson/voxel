@@ -46,7 +46,7 @@ struct alignas(16) FrameUniforms {
     std::uint32_t tile_count_x{};
     std::uint32_t profile_rays{};
     std::uint32_t transmissive_grid_count{};
-    std::uint32_t pad1{};
+    std::uint32_t fallback_grid_count{};
     Vec3 volume_origin{};
     float volume_cell{};
     std::array<std::uint32_t, 3> volume_dims{};
@@ -103,6 +103,7 @@ static_assert(offsetof(FrameUniforms, world_dims) == 336);
 static_assert(offsetof(FrameUniforms, light_words) == 348);
 static_assert(offsetof(FrameUniforms, tile_count_x) == 352);
 static_assert(offsetof(FrameUniforms, transmissive_grid_count) == 360);
+static_assert(offsetof(FrameUniforms, fallback_grid_count) == 364);
 
 struct alignas(16) GpuLight {
     Vec3 position{};

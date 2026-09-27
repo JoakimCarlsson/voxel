@@ -87,13 +87,15 @@ void FrameResourcesVulkan::initialize() {
                                        1, stages},
         vk::DescriptorSetLayoutBinding{12, vk::DescriptorType::eStorageBuffer,
                                        1, stages},
+        vk::DescriptorSetLayoutBinding{13, vk::DescriptorType::eStorageBuffer,
+                                       1, stages},
     };
     layout_ = device_.createDescriptorSetLayout(
         vk::DescriptorSetLayoutCreateInfo{{}, bindings});
 
     const std::array pool_sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 10},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 11},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
                                1 + WorldVolumeVulkan::occupancy_levels},
     };
@@ -118,6 +120,9 @@ void FrameResourcesVulkan::initialize() {
         create_host_buffer(allocator_, sizeof(float) * minimum_density_cells,
                            vk::BufferUsageFlagBits::eStorageBuffer);
     transmissive_grids_buffer_ =
+        create_host_buffer(allocator_, sizeof(std::uint32_t) * minimum_grids,
+                           vk::BufferUsageFlagBits::eStorageBuffer);
+    fallback_grids_buffer_ =
         create_host_buffer(allocator_, sizeof(std::uint32_t) * minimum_grids,
                            vk::BufferUsageFlagBits::eStorageBuffer);
     world_volume_.create_pipelines(layout_);
@@ -152,6 +157,11 @@ void FrameResourcesVulkan::ensure_capacity(std::uint32_t voxel_words,
         grow_host_buffer(allocator_, lights_buffer_, light_bytes) || changed;
     changed =
         grow_host_buffer(allocator_, transmissive_grids_buffer_,
+                         VkDeviceSize{std::max(grid_count, minimum_grids)} *
+                             sizeof(std::uint32_t)) ||
+        changed;
+    changed =
+        grow_host_buffer(allocator_, fallback_grids_buffer_,
                          VkDeviceSize{std::max(grid_count, minimum_grids)} *
                              sizeof(std::uint32_t)) ||
         changed;
@@ -241,6 +251,14 @@ void FrameResourcesVulkan::write_descriptor_set() {
         vk::WriteDescriptorSet{set_, 9, 0, 1,
                                vk::DescriptorType::eStorageBuffer, nullptr,
                                &ray_stats_info},
+        {});
+
+    const vk::DescriptorBufferInfo fallback_grids_info{
+        vk::Buffer{fallback_grids_buffer_.buffer}, 0, VK_WHOLE_SIZE};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 13, 0, 1,
+                               vk::DescriptorType::eStorageBuffer, nullptr,
+                               &fallback_grids_info},
         {});
 
     if (clusters_buffer_.buffer != nullptr) {
@@ -448,6 +466,21 @@ std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
 
     const auto grid_count = static_cast<std::uint32_t>(frame.grids.size());
     FrameUniforms uniforms = make_frame_uniforms(frame, history, grid_count);
+    std::vector<std::uint32_t> fallback_grids;
+    if (frame.world_volume.enabled) {
+        for (std::uint32_t index = 0; index < grid_count; ++index) {
+            if (!grid_fits_world_volume(records_[index], frame.world_volume)) {
+                fallback_grids.push_back(index);
+            }
+        }
+    }
+    if (!fallback_grids.empty()) {
+        write_host_buffer(allocator_, fallback_grids_buffer_,
+                          fallback_grids.data(),
+                          fallback_grids.size() * sizeof(std::uint32_t));
+    }
+    uniforms.fallback_grid_count =
+        static_cast<std::uint32_t>(fallback_grids.size());
     uniforms.transmissive_grid_count =
         static_cast<std::uint32_t>(transmissive_grids_.size());
     uniforms.profile_rays = profile_rays_ ? 1U : 0U;
@@ -461,6 +494,7 @@ std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
 }
 
 void FrameResourcesVulkan::cleanup() noexcept {
+    destroy_host_buffer(allocator_, fallback_grids_buffer_);
     destroy_host_buffer(allocator_, transmissive_grids_buffer_);
     destroy_host_buffer(allocator_, density_buffer_);
     destroy_host_buffer(allocator_, world_candidates_buffer_);

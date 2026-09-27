@@ -58,6 +58,9 @@ class WorldVolumeTracker final {
 
 [[nodiscard]] CellBox grid_cell_box(const GridRecord& record,
                                     const RenderWorldVolume& volume) noexcept;
+[[nodiscard]] bool
+grid_fits_world_volume(const GridRecord& record,
+                       const RenderWorldVolume& volume) noexcept;
 [[nodiscard]] std::vector<CellBox> merge_boxes(std::vector<CellBox> boxes);
 
 } // namespace voxel

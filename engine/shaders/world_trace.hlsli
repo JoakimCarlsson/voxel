@@ -31,11 +31,8 @@ bool grid_trace_any(uint g, float3 origin, float3 direction, float t_max) {
     return trace_grid(g, origin, direction, t_max, 0.0, hit);
 }
 
-bool world_trace_any(float3 origin, float3 self_origin, float3 direction,
-                     float t_max, uint self_grid) {
-    if (frame.world_enabled == 0u) {
-        return false;
-    }
+bool world_trace_volume_any(float3 origin, float3 self_origin,
+                            float3 direction, float t_max, uint self_grid) {
     const float3 bounds = float3(frame.world_dims);
     const float3 dir = direction + float3(direction == 0.0) * 1e-6;
     const float3 o = (origin - frame.world_origin) / frame.voxel_size;
@@ -118,6 +115,25 @@ bool world_trace_any(float3 origin, float3 self_origin, float3 direction,
         t_next[axis] += t_delta[axis];
         if (cell[axis] < 0 || cell[axis] >= int(bounds[axis])) {
             return false;
+        }
+    }
+    return false;
+}
+
+bool world_trace_any(float3 origin, float3 self_origin, float3 direction,
+                     float t_max, uint self_grid) {
+    if (frame.world_enabled == 0u) {
+        return false;
+    }
+    if (world_trace_volume_any(origin, self_origin, direction, t_max,
+                               self_grid)) {
+        return true;
+    }
+    for (uint i = 0u; i < frame.fallback_grid_count; ++i) {
+        const uint g = fallback_grids[i];
+        const float3 from = g == self_grid ? self_origin : origin;
+        if (grid_trace_any(g, from, direction, t_max)) {
+            return true;
         }
     }
     return false;

@@ -298,6 +298,13 @@ by grid: one 32-bit grid id per voxel-sized cell and four occupancy levels,
 each a 2x2x2 reduction of the one below, which let a ray skip 2, 4, 8 or 16
 empty cells at a time.
 
+Grids whose bounds extend outside the volume are kept in a separate per-frame
+list. After tracing the volume, a shadow or occlusion ray tests these grids
+directly. This preserves shadows across the whole scene while keeping the dense
+volume small. Primary rendering already draws each grid's bounding box, so
+boxes outside the view produce no fragments; shadow casters remain available
+even when they are behind the camera.
+
 `WorldVolumeTracker` compares each frame's grids with the last frame's by
 handle, `version()` and `transform_version()`, and rebuilds only what changed.
 A grid that moved or was edited marks the cell box it covered last frame and
