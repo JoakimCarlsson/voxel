@@ -273,6 +273,18 @@ void apply_material(std::array<Material, VoxelGrid::palette_size>& palette,
         }
         return;
     }
+    if (*type == "_glass") {
+        material.metallic = 0.0F;
+        material.transmission = 0.85F;
+        if (const std::string* rough = lookup(properties, "_rough")) {
+            material.roughness = std::clamp(std::stof(*rough), 0.0F, 1.0F);
+        }
+        if (const std::string* transparent = lookup(properties, "_trans")) {
+            material.transmission =
+                1.0F - std::clamp(std::stof(*transparent), 0.0F, 1.0F);
+        }
+        return;
+    }
     if (*type == "_emit") {
         const std::string* flux = lookup(properties, "_flux");
         material.emissive =

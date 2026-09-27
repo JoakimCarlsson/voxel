@@ -38,7 +38,7 @@ resolves each one. The details and their rationale are in
 | A model's `nTRN` translation positions its centre | Converted to the min corner the grid transform expects. |
 | A node may be mirrored, not just rotated | The mirror is baked into the cells so every basis stays a rotation. |
 | Palette colours are sRGB | Converted to the linear RGB the API requires. |
-| `MATL` is written for all 256 slots, almost always at defaults | Only a non-`_diffuse` `_type` is honoured, so band roughness and metallic survive. |
+| `MATL` is written for all 256 slots, almost always at defaults | Only a non-`_diffuse` `_type` is honoured, so band shading defaults survive. `_metal` sets metallic and roughness; `_glass` sets transmission and roughness, with `_trans` interpreted as opacity (`1 - _trans` becomes transmission). |
 | `IMAP` looks like an index remap | Ignored. It is MagicaVoxel's palette editor ordering, not a remap of cell indices. |
 
 ## Types

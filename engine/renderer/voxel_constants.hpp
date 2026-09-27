@@ -45,8 +45,7 @@ struct alignas(16) FrameUniforms {
     std::uint32_t light_words{};
     std::uint32_t tile_count_x{};
     std::uint32_t profile_rays{};
-    std::uint32_t pad1{};
-    std::uint32_t pad2{};
+    std::array<std::uint32_t, 2> transmissive_grid_mask{};
     Vec3 volume_origin{};
     float volume_cell{};
     std::array<std::uint32_t, 3> volume_dims{};
@@ -102,6 +101,7 @@ static_assert(offsetof(FrameUniforms, world_enabled) == 332);
 static_assert(offsetof(FrameUniforms, world_dims) == 336);
 static_assert(offsetof(FrameUniforms, light_words) == 348);
 static_assert(offsetof(FrameUniforms, tile_count_x) == 352);
+static_assert(offsetof(FrameUniforms, transmissive_grid_mask) == 360);
 
 struct alignas(16) GpuLight {
     Vec3 position{};
@@ -160,7 +160,7 @@ struct alignas(16) GpuPaletteEntry {
     float emissive{};
     float roughness{1.0F};
     float metallic{};
-    float pad0{};
+    float transmission{};
     float pad1{};
 };
 
@@ -168,6 +168,7 @@ static_assert(sizeof(GpuPaletteEntry) == 32);
 static_assert(offsetof(GpuPaletteEntry, emissive) == 12);
 static_assert(offsetof(GpuPaletteEntry, roughness) == 16);
 static_assert(offsetof(GpuPaletteEntry, metallic) == 20);
+static_assert(offsetof(GpuPaletteEntry, transmission) == 24);
 
 inline constexpr std::uint32_t palette_entry_vec4s =
     sizeof(GpuPaletteEntry) / sizeof(std::array<float, 4>);

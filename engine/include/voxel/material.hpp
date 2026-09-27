@@ -41,6 +41,7 @@ struct Material {
     float emissive{};
     float roughness{1.0F};
     float metallic{};
+    float transmission{};
 };
 
 struct MaterialBand {
@@ -117,7 +118,8 @@ inline constexpr std::array<MaterialBand, 15> material_bands{{
                         .rolling_resistance = 0.0F,
                         .emissive = 0.0F,
                         .roughness = 0.05F,
-                        .metallic = 0.0F};
+                        .metallic = 0.0F,
+                        .transmission = 0.85F};
     case MaterialType::Ice:
         return Material{.color = Color{0.72F, 0.85F, 0.92F},
                         .density = 900.0F,

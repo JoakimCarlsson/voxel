@@ -24,7 +24,7 @@ uint face_of(int axis, int step_sign) {
 }
 
 bool trace_grid(uint g, float3 origin, float3 direction, float t_max,
-                inout Hit hit) {
+                float transmission_threshold, inout Hit hit) {
     const GridRecord rec = grids[g];
     const float3 local_direction = world_to_grid(rec, direction);
     const float3 dir = local_direction + float3(local_direction == 0.0) * 1e-6;
@@ -68,7 +68,9 @@ bool trace_grid(uint g, float3 origin, float3 direction, float t_max,
             return false;
         }
         const uint material = material_at(rec, cell);
-        if (material != 0u) {
+        if (material != 0u &&
+            palette_surface(rec.palette_offset, material).b <=
+                transmission_threshold) {
             hit.t = t * frame.voxel_size;
             hit.grid = g;
             hit.material = material;

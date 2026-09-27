@@ -28,7 +28,7 @@ bool grid_trace_any(uint g, float3 origin, float3 direction, float t_max) {
     hit.grid = g;
     hit.material = 0u;
     hit.face = 0u;
-    return trace_grid(g, origin, direction, t_max, hit);
+    return trace_grid(g, origin, direction, t_max, 0.0, hit);
 }
 
 bool world_trace_any(float3 origin, float3 self_origin, float3 direction,

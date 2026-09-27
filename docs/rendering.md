@@ -194,7 +194,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
-| 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, _, _)` |
+| 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, transmission, _)` |
 | 7 | Storage buffer | `GridRecord[]` as each grid stood in the previous frame, in this frame's order |
 | 10 | Storage buffer | Grid indices the world volume gathers from, one list per dirty region |
 | 11 | Storage buffer | The particle density volume, one float per cell |
@@ -230,9 +230,13 @@ pass writes the world position, the view distance, the palette colour and
 emissive, the roughness and metallic pair, and the surface id
 `grid * 8 + face`, and sets `SV_Depth` from the view-projection. The face id
 stays in grid space; the lighting pass turns `face_normal(face)` into a world
-normal with `grid_to_world_normal`, the inverse transpose, which is what keeps a
-non-uniform scale from tilting a face's shading. On a miss it writes zeroes and depth
-zero, so the G-buffer is always fully defined.
+normal with `grid_to_world_normal`, the inverse transpose, which keeps a
+non-uniform scale from tilting a face's shading. On a miss it writes zeroes and
+depth zero, so the G-buffer is fully defined.
+
+Transmission comes from the palette's second vector. Primary rays skip
+transmissive voxels, including glass, so the nearest opaque surface behind them
+reaches the G-buffer. Shadow and ambient-occlusion rays skip them as well.
 
 ## Lighting pass
 
@@ -369,13 +373,20 @@ the nearest sample.
 
 Misses take the sky or the flat background colour depending on
 `BackgroundMode`. Hits compute
-`diffuse * (irradiance * V_d + ambient) + tint * (specular * V_s + ambient) + albedo * emissive`,
+`diffuse * (irradiance * V_d / pi + ambient) + tint * (specular * V_s + ambient) + albedo * emissive`,
 where `V_d` and `V_s` are the filtered diffuse and specular visibility,
-`ambient` is `frame.ambient * occlusion`, `tint` is
-`mix(0.04, albedo, metallic)` and `diffuse` is `albedo * (1 - metallic)`.
+`ambient` is `frame.ambient * occlusion`, `tint` is roughness-aware Schlick
+Fresnel from `mix(0.04, albedo, metallic)` and the view-normal angle, and
+`diffuse` is `albedo * (1 - metallic) * (1 - tint)`. Direct diffuse irradiance
+is divided by `pi`; the authored ambient setting is used as given.
 The ambient term is reflected by the specular tint as well as the diffuse
 colour, which is what stops metals from reading as black without an
 environment probe.
+When any grid contains transmissive voxels, the composite traces those grids
+for the nearest glass surface in front of the opaque G-buffer hit. It blends
+the background with a light colour tint and adds sky and direct-light
+reflections weighted by Schlick Fresnel. This handles one visible glass layer
+per pixel; it does not refract the view or model thickness-dependent absorption.
 Fog is laid over the result first, as `color * fog.a + fog.rgb`, then
 particles, as
 `color * particles.a + particles.rgb`, so they are HDR and share the world's

@@ -308,6 +308,7 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
     std::vector<GpuPaletteEntry> palettes(
         std::max<std::size_t>(table.palette_entries, minimum_palette_entries),
         GpuPaletteEntry{});
+    transmissive_grid_mask_ = {};
     for (std::size_t index = 0; index < frame.grids.size(); ++index) {
         const VoxelGrid& grid = *frame.grids[index].grid;
         const GridRecord& record = table.records[index];
@@ -316,6 +317,14 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
                         static_cast<std::size_t>(record.voxel_word_offset) * 4,
                     materials.data(), materials.size());
         const std::span<const Material> palette = grid.palette();
+        if (index < 64 && std::any_of(
+                              materials.begin(), materials.end(),
+                              [&palette](MaterialId material) {
+                                  return material != 0 &&
+                                         palette[material].transmission > 0.0F;
+                              })) {
+            transmissive_grid_mask_[index / 32] |= 1U << (index % 32);
+        }
         for (std::size_t entry = 0; entry < palette.size(); ++entry) {
             palettes[record.palette_offset + entry] =
                 make_gpu_palette_entry(palette[entry]);
@@ -417,6 +426,7 @@ std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
 
     const auto grid_count = static_cast<std::uint32_t>(frame.grids.size());
     FrameUniforms uniforms = make_frame_uniforms(frame, history, grid_count);
+    uniforms.transmissive_grid_mask = transmissive_grid_mask_;
     uniforms.profile_rays = profile_rays_ ? 1U : 0U;
     uniforms.volume_origin = volume.origin;
     uniforms.volume_cell = volume.cell_size;

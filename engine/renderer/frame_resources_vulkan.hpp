@@ -7,6 +7,7 @@
 #include "renderer/world_volume_regions.hpp"
 #include "renderer/world_volume_vulkan.hpp"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -86,6 +87,7 @@ class FrameResourcesVulkan final {
     HostBuffer ray_stats_buffer_{};
     HostBuffer world_candidates_buffer_{};
     HostBuffer density_buffer_{};
+    std::array<std::uint32_t, 2> transmissive_grid_mask_{};
     WorldVolumeVulkan world_volume_;
     WorldVolumeTracker world_tracker_;
     std::vector<GridSignature> signature_;

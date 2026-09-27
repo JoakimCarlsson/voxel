@@ -37,8 +37,7 @@ struct FrameUniforms {
     uint light_words;
     uint tile_count_x;
     uint profile_rays;
-    uint pad1;
-    uint pad2;
+    uint2 transmissive_grid_mask;
     float3 volume_origin;
     float volume_cell;
     uint3 volume_dims;

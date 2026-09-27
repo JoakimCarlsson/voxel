@@ -26,7 +26,7 @@ PixelOut main(PixelIn input) {
     hit.grid = input.grid_index;
     hit.material = 0u;
     hit.face = 0u;
-    if (!trace_grid(input.grid_index, origin, direction, 1e6, hit)) {
+    if (!trace_grid(input.grid_index, origin, direction, 1e6, 0.0, hit)) {
         discard;
     }
 

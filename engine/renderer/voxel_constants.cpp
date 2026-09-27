@@ -91,6 +91,7 @@ GpuPaletteEntry make_gpu_palette_entry(const Material& material) noexcept {
     entry.emissive = std::max(material.emissive, 0.0F);
     entry.roughness = std::clamp(material.roughness, 0.02F, 1.0F);
     entry.metallic = std::clamp(material.metallic, 0.0F, 1.0F);
+    entry.transmission = std::clamp(material.transmission, 0.0F, 1.0F);
     return entry;
 }
 
