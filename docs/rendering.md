@@ -23,6 +23,12 @@ and it casts and receives nothing. Nothing about it is discarded, so
 reactivating the branch puts it back in the next frame unchanged. See
 [Entity](api/scene/entity.md).
 
+The primary pass draws only grids whose transformed bounds intersect the camera
+frustum. Its visible-grid index buffer preserves the full grid table indices
+stored in the G-buffer. Off-screen grids remain in the world volume and grid
+table so they can cast shadows into the view; visibility rays run from visible
+surfaces rather than from every grid.
+
 | # | Pass | Kind | Reads | Writes |
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |

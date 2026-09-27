@@ -91,6 +91,7 @@ struct GridRecord {
 [[vk::binding(11, 0)]] StructuredBuffer<float> particle_density;
 [[vk::binding(12, 0)]] StructuredBuffer<uint> transmissive_grids;
 [[vk::binding(13, 0)]] StructuredBuffer<uint> fallback_grids;
+[[vk::binding(14, 0)]] StructuredBuffer<uint> visible_grids;
 
 #define VOXEL_READONLY [[vk::ext_decorate(24)]]
 #define VOXEL_WRITEONLY [[vk::ext_decorate(25)]]

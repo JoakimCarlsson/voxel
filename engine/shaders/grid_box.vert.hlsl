@@ -15,7 +15,7 @@ static const uint box_indices[36] = {
 
 VertexOut main(uint vertex_index : SV_VertexID, uint instance_index : SV_InstanceID) {
     VertexOut output;
-    output.grid_index = instance_index;
+    output.grid_index = visible_grids[instance_index];
     const GridRecord rec = grids[output.grid_index];
     const uint corner = box_indices[vertex_index];
     const float3 unit = float3(float(corner & 1u), float((corner >> 1u) & 1u),
