@@ -192,12 +192,13 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | --- | --- | --- |
 | 0 | Uniform buffer | `FrameUniforms`, 448 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
-| 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
+| 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
 | 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, transmission, _)` |
 | 7 | Storage buffer | `GridRecord[]` as each grid stood in the previous frame, in this frame's order |
 | 10 | Storage buffer | Grid indices the world volume gathers from, one list per dirty region |
 | 11 | Storage buffer | The particle density volume, one float per cell |
+| 12 | Storage buffer | Indices of grids that contain transmissive voxels, rebuilt when grid content changes |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in

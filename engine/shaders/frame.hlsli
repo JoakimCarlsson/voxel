@@ -37,7 +37,8 @@ struct FrameUniforms {
     uint light_words;
     uint tile_count_x;
     uint profile_rays;
-    uint2 transmissive_grid_mask;
+    uint transmissive_grid_count;
+    uint pad1;
     float3 volume_origin;
     float volume_cell;
     uint3 volume_dims;
@@ -88,6 +89,7 @@ struct GridRecord {
 [[vk::binding(7, 0)]] StructuredBuffer<GridRecord> previous_grids;
 [[vk::binding(8, 0)]] RWStructuredBuffer<uint> clusters;
 [[vk::binding(11, 0)]] StructuredBuffer<float> particle_density;
+[[vk::binding(12, 0)]] StructuredBuffer<uint> transmissive_grids;
 
 #define VOXEL_READONLY [[vk::ext_decorate(24)]]
 #define VOXEL_WRITEONLY [[vk::ext_decorate(25)]]

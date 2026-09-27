@@ -275,7 +275,7 @@ void apply_material(std::array<Material, VoxelGrid::palette_size>& palette,
     }
     if (*type == "_glass") {
         material.metallic = 0.0F;
-        material.transmission = 0.85F;
+        material.transmission = 0.75F;
         if (const std::string* rough = lookup(properties, "_rough")) {
             material.roughness = std::clamp(std::stof(*rough), 0.0F, 1.0F);
         }

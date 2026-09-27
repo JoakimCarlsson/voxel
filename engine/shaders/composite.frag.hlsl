@@ -81,11 +81,8 @@ bool trace_front_glass(float3 origin, float3 direction, float t_max,
     glass.material = 0u;
     glass.face = 0u;
     bool found = false;
-    for (uint grid = 0u; grid < frame.grid_count && grid < 64u; ++grid) {
-        if ((frame.transmissive_grid_mask[grid >> 5u] &
-             (1u << (grid & 31u))) == 0u) {
-            continue;
-        }
+    for (uint index = 0u; index < frame.transmissive_grid_count; ++index) {
+        const uint grid = transmissive_grids[index];
         Hit candidate;
         candidate.t = glass.t;
         candidate.grid = grid;
@@ -139,7 +136,7 @@ float3 shade_glass(Hit glass, float3 origin, float3 direction,
                                      n_dot_l, roughness, roughness));
     }
     const float transmission = saturate(surface.b);
-    const float3 tint = lerp(float3(1.0, 1.0, 1.0), base.rgb, 0.25);
+    const float3 tint = lerp(float3(1.0, 1.0, 1.0), base.rgb, 0.5);
     return background * tint * (transmission * (1.0 - fresnel)) +
            reflection * fresnel +
            base.rgb * frame.ambient *
@@ -181,7 +178,7 @@ float4 main(PixelIn input) : SV_Target0 {
         color = diffuse_color * (irradiance * (1.0 / 3.14159265) + ambient) +
                 fresnel * (specular + ambient) + albedo.rgb * albedo.a;
     }
-    if (any(frame.transmissive_grid_mask != uint2(0u, 0u))) {
+    if (frame.transmissive_grid_count > 0u) {
         float3 origin;
         float3 direction;
         camera_ray(float2(input.clip_xy.x, -input.clip_xy.y), origin, direction);

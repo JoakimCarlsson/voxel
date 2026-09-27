@@ -119,7 +119,7 @@ inline constexpr std::array<MaterialBand, 15> material_bands{{
                         .emissive = 0.0F,
                         .roughness = 0.05F,
                         .metallic = 0.0F,
-                        .transmission = 0.85F};
+                        .transmission = 0.75F};
     case MaterialType::Ice:
         return Material{.color = Color{0.72F, 0.85F, 0.92F},
                         .density = 900.0F,

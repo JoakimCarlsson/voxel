@@ -103,7 +103,7 @@ Schlick Fresnel term raises reflectance at grazing angles without making rough
 surfaces look polished, and reduces dielectric diffuse energy.
 
 `transmission` is the fraction of light carried through a surface, from 0
-(opaque) to 1 (fully transmissive). Glass defaults to 0.85. The primary pass
+(opaque) to 1 (fully transmissive). Glass defaults to 0.75. The primary pass
 sees through transmissive voxels to shade the opaque scene behind them. The
 composite then blends the nearest glass surface over that scene with its colour
 and Fresnel reflection. Shadow and ambient-occlusion rays ignore transmissive
