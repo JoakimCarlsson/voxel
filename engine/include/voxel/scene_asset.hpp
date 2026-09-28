@@ -26,6 +26,9 @@ struct EnvironmentSettings {
     float shadow_softness{1.0F};
     bool taa_enabled{true};
     float taa_history_weight{0.92F};
+    bool bloom_enabled{true};
+    float bloom_threshold{1.0F};
+    float bloom_intensity{0.08F};
     float exposure{1.0F};
     Tonemapper tonemapper{Tonemapper::Aces};
     Fog fog{};

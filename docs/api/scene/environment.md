@@ -69,6 +69,15 @@ rather than flooding the scene flatly.
 | `void set_exposure(float)` | `1` | Multiplies the composited colour before tonemapping. Clamped to at least 0.0001. |
 | `void set_tonemapper(Tonemapper)` | `Aces` | |
 
+Bloom is applied to temporally resolved HDR colour before exposure and tone
+mapping. A five-level half-resolution pyramid uses a soft brightness threshold.
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_bloom_enabled(bool)` | `true` | Enables HDR bloom. |
+| `void set_bloom_threshold(float)` | `1` | Threshold in linear HDR units, clamped to at least 0. |
+| `void set_bloom_intensity(float)` | `0.08` | Contribution before exposure, clamped to [0, 1]. |
+
 | `Tonemapper` | Effect |
 | --- | --- |
 | `Linear` | No curve. Values above 1 clip. |

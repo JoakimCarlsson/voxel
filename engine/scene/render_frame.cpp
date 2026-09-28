@@ -214,6 +214,9 @@ make_render_environment(const Environment& environment) noexcept {
     result.shadow_softness = environment.shadow_softness();
     result.taa_enabled = environment.taa_enabled();
     result.taa_history_weight = environment.taa_history_weight();
+    result.bloom_enabled = environment.bloom_enabled();
+    result.bloom_threshold = environment.bloom_threshold();
+    result.bloom_intensity = environment.bloom_intensity();
     result.exposure = environment.exposure();
     result.tonemapper = environment.tonemapper();
     result.fog = environment.fog();

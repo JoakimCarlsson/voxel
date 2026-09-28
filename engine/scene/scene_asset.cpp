@@ -22,6 +22,9 @@ void apply_environment(const EnvironmentSettings& settings,
     environment.set_shadow_softness(settings.shadow_softness);
     environment.set_taa_enabled(settings.taa_enabled);
     environment.set_taa_history_weight(settings.taa_history_weight);
+    environment.set_bloom_enabled(settings.bloom_enabled);
+    environment.set_bloom_threshold(settings.bloom_threshold);
+    environment.set_bloom_intensity(settings.bloom_intensity);
     environment.set_exposure(settings.exposure);
     environment.set_tonemapper(settings.tonemapper);
     environment.set_fog(settings.fog);
@@ -47,6 +50,9 @@ EnvironmentSettings environment_settings(const Environment& environment) {
     settings.shadow_softness = environment.shadow_softness();
     settings.taa_enabled = environment.taa_enabled();
     settings.taa_history_weight = environment.taa_history_weight();
+    settings.bloom_enabled = environment.bloom_enabled();
+    settings.bloom_threshold = environment.bloom_threshold();
+    settings.bloom_intensity = environment.bloom_intensity();
     settings.exposure = environment.exposure();
     settings.tonemapper = environment.tonemapper();
     settings.fog = environment.fog();

@@ -103,6 +103,9 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
         environment.soft_shadows_enabled ? environment.shadow_softness : 0.0F;
     uniforms.taa_enabled = environment.taa_enabled ? 1U : 0U;
     uniforms.taa_history_weight = environment.taa_history_weight;
+    uniforms.bloom_enabled = environment.bloom_enabled ? 1U : 0U;
+    uniforms.bloom_threshold = environment.bloom_threshold;
+    uniforms.bloom_intensity = environment.bloom_intensity;
     uniforms.world_origin = frame.world_volume.origin;
     uniforms.world_enabled = frame.world_volume.enabled ? 1U : 0U;
     uniforms.world_dims = {frame.world_volume.dims.x, frame.world_volume.dims.y,

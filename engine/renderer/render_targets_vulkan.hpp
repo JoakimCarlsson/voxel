@@ -19,6 +19,7 @@ struct TargetImage {
 
 class RenderTargetsVulkan final {
   public:
+    static constexpr std::uint32_t bloom_levels = 5;
     static constexpr vk::Format position_format =
         vk::Format::eR32G32B32A32Sfloat;
     static constexpr vk::Format albedo_format = vk::Format::eR16G16B16A16Sfloat;
@@ -105,6 +106,23 @@ class RenderTargetsVulkan final {
     [[nodiscard]] const TargetImage& color_current() const noexcept {
         return color_current_;
     }
+    [[nodiscard]] vk::Extent2D
+    bloom_extent(std::uint32_t level) const noexcept {
+        vk::Extent2D result = extent_;
+        for (std::uint32_t i = 0; i <= level; ++i) {
+            result.width = (result.width + 1) / 2;
+            result.height = (result.height + 1) / 2;
+        }
+        return result;
+    }
+    [[nodiscard]] const TargetImage&
+    bloom_down(std::uint32_t level) const noexcept {
+        return bloom_down_[level];
+    }
+    [[nodiscard]] const TargetImage&
+    bloom_up(std::uint32_t level) const noexcept {
+        return bloom_up_[level];
+    }
     [[nodiscard]] const TargetImage&
     color_history(std::uint32_t parity) const noexcept {
         return color_history_[parity & 1U];
@@ -146,6 +164,8 @@ class RenderTargetsVulkan final {
     std::array<TargetImage, 2> fog_history_{};
     TargetImage fog_resolved_{};
     TargetImage color_current_{};
+    std::array<TargetImage, bloom_levels> bloom_down_{};
+    std::array<TargetImage, bloom_levels - 1> bloom_up_{};
     std::array<TargetImage, 2> color_history_{};
     std::array<TargetImage, 2> color_meta_{};
 };

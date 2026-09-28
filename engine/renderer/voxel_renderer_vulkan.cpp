@@ -19,7 +19,7 @@ constexpr std::uint32_t visibility_images = 4;
 constexpr std::uint32_t temporal_images = 8;
 constexpr std::uint32_t atrous_images = 4;
 constexpr std::uint32_t atrous_set_count = 2;
-constexpr std::uint32_t composite_images = 1;
+constexpr std::uint32_t composite_images = 2;
 constexpr std::uint32_t composite_hdr_images = 10;
 constexpr std::uint32_t taa_images = 8;
 constexpr std::uint32_t fog_march_images = 3;
@@ -372,6 +372,18 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       taa_{renderer.device,   frame_resources_.layout(),
            taa_images,        2,
            shaders::taa_comp, 0},
+      bloom_down_{renderer.device,
+                  frame_resources_.layout(),
+                  2,
+                  RenderTargetsVulkan::bloom_levels,
+                  shaders::bloom_down_comp,
+                  sizeof(BloomDownConstants)},
+      bloom_up_{renderer.device,
+                frame_resources_.layout(),
+                3,
+                RenderTargetsVulkan::bloom_levels - 1,
+                shaders::bloom_up_comp,
+                0},
       composite_{renderer.device, frame_resources_.layout()} {}
 
 void VoxelRendererVulkan::bind_targets() {
@@ -427,6 +439,21 @@ void VoxelRendererVulkan::bind_targets() {
                                targets_.fog_resolved().view});
     }
     particles_.bind_targets(targets_);
+    for (std::uint32_t level = 0; level < RenderTargetsVulkan::bloom_levels;
+         ++level) {
+        bloom_down_.bind_images(
+            level, std::array{level == 0 ? targets_.color_history(0).view
+                                         : targets_.bloom_down(level - 1).view,
+                              targets_.bloom_down(level).view});
+        if (level + 1 < RenderTargetsVulkan::bloom_levels) {
+            bloom_up_.bind_images(
+                level, std::array{level + 2 == RenderTargetsVulkan::bloom_levels
+                                      ? targets_.bloom_down(level + 1).view
+                                      : targets_.bloom_up(level + 1).view,
+                                  targets_.bloom_down(level).view,
+                                  targets_.bloom_up(level).view});
+        }
+    }
     bound_generation_ = targets_.generation();
     bound_fog_volume_ = fog_volume_.generation();
 }
@@ -606,7 +633,33 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                    targets_.color_meta(parity_));
     }
 
-    composite_.bind_images(std::array{targets_.color_history(parity_).view});
+    if (frame.environment.bloom_enabled &&
+        frame.environment.bloom_intensity > 0.0F) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "bloom");
+        bloom_down_.bind_images(0,
+                                std::array{targets_.color_history(parity_).view,
+                                           targets_.bloom_down(0).view});
+        for (std::uint32_t level = 0; level < RenderTargetsVulkan::bloom_levels;
+             ++level) {
+            const BloomDownConstants constants{
+                frame.environment.bloom_threshold, level == 0 ? 1U : 0U};
+            bloom_down_.dispatch(command_buffer, targets_.bloom_extent(level),
+                                 frame_set, level, &constants);
+            barrier_compute_to_compute(command_buffer,
+                                       targets_.bloom_down(level));
+        }
+        for (std::uint32_t level = RenderTargetsVulkan::bloom_levels - 1;
+             level > 0; --level) {
+            bloom_up_.dispatch(command_buffer, targets_.bloom_extent(level - 1),
+                               frame_set, level - 1, nullptr);
+            barrier_compute_to_compute(command_buffer,
+                                       targets_.bloom_up(level - 1));
+        }
+    }
+
+    composite_.bind_images(std::array{targets_.color_history(parity_).view,
+                                      targets_.bloom_up(0).view});
 
     history_.view_projection =
         make_frame_uniforms(frame, history_, grid_count_).view_projection;

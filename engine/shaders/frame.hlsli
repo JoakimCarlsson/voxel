@@ -56,6 +56,10 @@ struct FrameUniforms {
     float taa_history_weight;
     uint taa_enabled;
     uint render_pad;
+    uint bloom_enabled;
+    float bloom_threshold;
+    float bloom_intensity;
+    uint bloom_pad;
 };
 
 struct Light {

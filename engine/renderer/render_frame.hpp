@@ -62,6 +62,9 @@ struct RenderEnvironment {
     float shadow_softness{};
     bool taa_enabled{};
     float taa_history_weight{};
+    bool bloom_enabled{};
+    float bloom_threshold{};
+    float bloom_intensity{};
     float exposure{};
     Tonemapper tonemapper{};
     Fog fog{};

@@ -655,6 +655,17 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+[[nodiscard]] bool draw_bloom_settings(EnvironmentSettings& environment) {
+    bool changed = property_checkbox("Enabled", environment.bloom_enabled);
+    if (environment.bloom_enabled) {
+        changed |= property_float("Threshold", environment.bloom_threshold,
+                                  0.05F, 0.0F, 100.0F);
+        changed |= property_float("Intensity", environment.bloom_intensity,
+                                  0.005F, 0.0F, 1.0F, "%.3f");
+    }
+    return changed;
+}
+
 [[nodiscard]] bool draw_exposure_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> tonemappers{"linear", "aces"};
     bool changed =
@@ -711,6 +722,7 @@ draw_graphics_section(const char* label, EnvironmentSettings& environment,
     changed |=
         draw_graphics_section("Shadows", environment, draw_shadow_settings);
     changed |= draw_graphics_section("TAA", environment, draw_taa_settings);
+    changed |= draw_graphics_section("Bloom", environment, draw_bloom_settings);
     changed |= draw_graphics_section("Fog", environment, draw_fog_settings);
     changed |= draw_graphics_section("Background & Sky", environment,
                                      draw_background_settings);

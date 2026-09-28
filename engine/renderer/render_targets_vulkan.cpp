@@ -157,6 +157,14 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
     }
     fog_resolved_ = create_image(irradiance_format, storage_usage, visibility);
     color_current_ = create_image(irradiance_format, storage_usage, extent);
+    for (std::uint32_t level = 0; level < bloom_levels; ++level) {
+        bloom_down_[level] =
+            create_image(irradiance_format, storage_usage, bloom_extent(level));
+        if (level + 1 < bloom_levels) {
+            bloom_up_[level] = create_image(irradiance_format, storage_usage,
+                                            bloom_extent(level));
+        }
+    }
     for (TargetImage& image : color_history_) {
         image = create_image(irradiance_format, storage_usage, extent);
     }
@@ -167,6 +175,12 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
 }
 
 void RenderTargetsVulkan::destroy() noexcept {
+    for (TargetImage& image : bloom_up_) {
+        destroy_image(image);
+    }
+    for (TargetImage& image : bloom_down_) {
+        destroy_image(image);
+    }
     for (TargetImage& image : color_meta_) {
         destroy_image(image);
     }
@@ -206,6 +220,20 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
     const vk::AccessFlags all_access =
         vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite |
         vk::AccessFlagBits::eColorAttachmentWrite;
+    const auto prepare_image = [&](TargetImage& image) {
+        if (image.initialized) {
+            return;
+        }
+        image_barrier(command_buffer,
+                      ImageBarrier{vk::Image{image.image},
+                                   vk::ImageLayout::eUndefined,
+                                   vk::ImageLayout::eGeneral,
+                                   vk::PipelineStageFlagBits::eTopOfPipe,
+                                   {},
+                                   all_shaders,
+                                   all_access});
+        image.initialized = true;
+    };
 
     for (TargetImage* image :
          {&position_, &albedo_, &surface_, &material_, &irradiance_, &specular_,
@@ -213,17 +241,14 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
           &filter_a_, &filter_b_, &particles_, &fog_noisy_, &fog_history_[0],
           &fog_history_[1], &fog_resolved_, &color_current_, &color_history_[0],
           &color_history_[1]}) {
-        if (!image->initialized) {
-            image_barrier(command_buffer,
-                          ImageBarrier{vk::Image{image->image},
-                                       vk::ImageLayout::eUndefined,
-                                       vk::ImageLayout::eGeneral,
-                                       vk::PipelineStageFlagBits::eTopOfPipe,
-                                       {},
-                                       all_shaders,
-                                       all_access});
-            image->initialized = true;
-        }
+        prepare_image(*image);
+    }
+
+    for (TargetImage& image : bloom_down_) {
+        prepare_image(image);
+    }
+    for (TargetImage& image : bloom_up_) {
+        prepare_image(image);
     }
 
     if (clear_history_) {

@@ -45,7 +45,8 @@ surfaces rather than from every grid.
 | 5e | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
 | 5f | HDR composite | Compute, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Current HDR colour |
 | 5g | Temporal antialiasing | Compute, full resolution | Current HDR colour, previous colour and metadata, G-buffer, particles, set 0 | Current colour history and metadata |
-| 6 | Tone map | Fragment, swapchain pass | Current colour history, set 0 | Swapchain colour |
+| 5h | Bloom | Compute, half resolution down to 1/32 | Current HDR colour history and bloom levels | Five downsample levels and four upsample levels |
+| 6 | Tone map | Fragment, swapchain pass | Current colour history, bloom, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
@@ -71,6 +72,16 @@ because those surfaces do not provide independent motion vectors. Resize
 clears history. The previous colour is stored in HDR with a
 sample count; metadata stores its surface and view distance. Disabling TAA
 removes projection jitter and outputs the current HDR sample.
+
+Bloom extracts bright pixels with a soft knee at the scene's linear HDR
+threshold, then builds five half-resolution levels by 2x2 downsampling.
+Upsampling blends each level with a filtered coarser level. The final pass
+bilinearly samples the half-resolution bloom image, adds it to the resolved HDR
+colour using the scene's intensity, and applies exposure and tonemapping.
+Bloom stays outside TAA history. Disabling it or setting intensity to zero
+skips the pyramid.
+The lower-resolution wide blur follows the performance approach described in
+[Unreal Engine's bloom documentation](https://dev.epicgames.com/documentation/unreal-engine/bloom-in-unreal-engine).
 
 `Environment::shadow_softness()` scales the light disc sampled by the visibility
 pass. Zero, or disabling soft shadows, sends shadow rays toward the light's

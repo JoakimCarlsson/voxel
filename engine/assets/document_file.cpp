@@ -256,6 +256,11 @@ write_environment(const EnvironmentSettings& settings) {
     result.set("taa_enabled", json::Value::boolean(settings.taa_enabled));
     result.set("taa_history_weight",
                json::Value::number(settings.taa_history_weight));
+    result.set("bloom_enabled", json::Value::boolean(settings.bloom_enabled));
+    result.set("bloom_threshold",
+               json::Value::number(settings.bloom_threshold));
+    result.set("bloom_intensity",
+               json::Value::number(settings.bloom_intensity));
     result.set("exposure", json::Value::number(settings.exposure));
     result.set("tonemapper",
                json::Value::text(tonemapper_key(settings.tonemapper)));
@@ -297,6 +302,11 @@ write_environment(const EnvironmentSettings& settings) {
     settings.taa_enabled = source->bool_or("taa_enabled", true);
     settings.taa_history_weight =
         static_cast<float>(source->number_or("taa_history_weight", 0.92));
+    settings.bloom_enabled = source->bool_or("bloom_enabled", true);
+    settings.bloom_threshold =
+        static_cast<float>(source->number_or("bloom_threshold", 1.0));
+    settings.bloom_intensity =
+        static_cast<float>(source->number_or("bloom_intensity", 0.08));
     settings.exposure = static_cast<float>(source->number_or("exposure", 1.0));
     settings.tonemapper = source->string_or("tonemapper", "aces") == "linear"
                               ? Tonemapper::Linear

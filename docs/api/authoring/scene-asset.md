@@ -15,7 +15,8 @@ Plain data mirroring [`Environment`](../scene/environment.md):
 `sky_energy`, `ambient_source`, `ambient`, `ambient_energy`,
 `ambient_occlusion`, `ambient_occlusion_distance`,
 `ambient_occlusion_intensity`, `soft_shadows_enabled`, `shadow_softness`,
-`taa_enabled`, `taa_history_weight`, `exposure`, `tonemapper` and `fog`, a
+`taa_enabled`, `taa_history_weight`, `bloom_enabled`, `bloom_threshold`,
+`bloom_intensity`, `exposure`, `tonemapper` and `fog`, a
 [`Fog`](../scene/environment.md#fog).
 
 | Function | Notes |

@@ -64,9 +64,16 @@ struct alignas(16) FrameUniforms {
     float taa_history_weight{};
     std::uint32_t taa_enabled{};
     std::uint32_t render_pad{};
+    std::uint32_t bloom_enabled{};
+    float bloom_threshold{};
+    float bloom_intensity{};
+    std::uint32_t bloom_pad{};
 };
 
-static_assert(sizeof(FrameUniforms) == 464);
+static_assert(sizeof(FrameUniforms) == 480);
+static_assert(offsetof(FrameUniforms, bloom_enabled) == 464);
+static_assert(offsetof(FrameUniforms, bloom_threshold) == 468);
+static_assert(offsetof(FrameUniforms, bloom_intensity) == 472);
 static_assert(offsetof(FrameUniforms, fog_color) == 400);
 static_assert(offsetof(FrameUniforms, fog_density) == 412);
 static_assert(offsetof(FrameUniforms, fog_height) == 416);
