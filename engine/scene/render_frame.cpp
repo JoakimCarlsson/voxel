@@ -1,5 +1,6 @@
 #include "scene/render_frame.hpp"
 
+#include "renderer/atmosphere.hpp"
 #include "renderer/depth_correction.hpp"
 
 #include <algorithm>
@@ -203,10 +204,15 @@ make_render_environment(const Environment& environment) noexcept {
     result.ambient = environment.ambient_color();
     result.ambient_energy = environment.ambient_energy();
     result.ambient_source = environment.ambient_source();
+    result.sky_model = environment.sky_model();
     result.sky_top = environment.sky_top_color();
     result.sky_horizon = environment.sky_horizon_color();
     result.sky_ground = environment.sky_ground_color();
     result.sky_energy = environment.sky_energy();
+    result.sky_haze = environment.sky_haze();
+    result.star_energy = environment.star_energy();
+    result.star_axis = environment.star_axis();
+    result.star_rotation = environment.star_rotation();
     result.ao_enabled = environment.ambient_occlusion_enabled();
     result.ao_distance = environment.ambient_occlusion_distance();
     result.ao_intensity = environment.ambient_occlusion_intensity();
@@ -218,9 +224,29 @@ make_render_environment(const Environment& environment) noexcept {
     result.bloom_threshold = environment.bloom_threshold();
     result.bloom_intensity = environment.bloom_intensity();
     result.exposure = environment.exposure();
+    result.exposure_mode = environment.exposure_mode();
+    result.auto_exposure = environment.auto_exposure();
     result.tonemapper = environment.tonemapper();
     result.fog = environment.fog();
     return result;
+}
+
+void apply_atmosphere(RenderFrame& frame) noexcept {
+    if (frame.environment.sky_model != SkyModel::Physical) {
+        return;
+    }
+    const AtmosphereParameters atmosphere = make_atmosphere_parameters(frame);
+    for (RenderLight& light : frame.lights) {
+        if (light.kind != LightKind::Directional || !light.in_sky) {
+            continue;
+        }
+        light.transmittance =
+            sun_transmittance(atmosphere, make_sky_light(light));
+        if (std::max({light.transmittance.x, light.transmittance.y,
+                      light.transmittance.z}) <= 0.0F) {
+            light.lights_scene = false;
+        }
+    }
 }
 
 } // namespace
@@ -256,6 +282,7 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
     }
 
     frame.environment = make_render_environment(scene.environment());
+    apply_atmosphere(frame);
 
     const WorldVolume& volume = scene.world_volume();
     frame.world_volume =

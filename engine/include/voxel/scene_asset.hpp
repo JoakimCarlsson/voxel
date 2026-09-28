@@ -12,10 +12,15 @@ namespace voxel {
 struct EnvironmentSettings {
     BackgroundMode background_mode{BackgroundMode::Color};
     Color background{0.018F, 0.024F, 0.035F};
+    SkyModel sky_model{SkyModel::Gradient};
     Color sky_top{0.25F, 0.45F, 0.85F};
     Color sky_horizon{0.65F, 0.75F, 0.90F};
     Color sky_ground{0.20F, 0.18F, 0.16F};
     float sky_energy{1.0F};
+    float sky_haze{1.0F};
+    float star_energy{};
+    Vec3 star_axis{1.0F, 0.0F, 0.0F};
+    float star_rotation{};
     AmbientSource ambient_source{AmbientSource::Sky};
     Color ambient{0.35F, 0.38F, 0.45F};
     float ambient_energy{1.0F};
@@ -30,6 +35,8 @@ struct EnvironmentSettings {
     float bloom_threshold{1.0F};
     float bloom_intensity{0.08F};
     float exposure{1.0F};
+    ExposureMode exposure_mode{ExposureMode::Manual};
+    AutoExposure auto_exposure{};
     Tonemapper tonemapper{Tonemapper::Aces};
     Fog fog{};
 

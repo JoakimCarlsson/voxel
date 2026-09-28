@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace voxel {
 
@@ -22,6 +23,8 @@ constexpr std::uint32_t atrous_set_count = 2;
 constexpr std::uint32_t composite_images = 2;
 constexpr std::uint32_t composite_hdr_images = 10;
 constexpr std::uint32_t taa_images = 8;
+constexpr std::uint32_t exposure_meter_images = 1;
+constexpr vk::Extent2D exposure_meter_extent{local_size, local_size};
 constexpr std::uint32_t fog_march_images = 3;
 constexpr std::uint32_t fog_resolve_images = 5;
 constexpr std::array<std::int32_t, 2> atrous_steps{1, 2};
@@ -372,6 +375,12 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       taa_{renderer.device,   frame_resources_.layout(),
            taa_images,        2,
            shaders::taa_comp, 0},
+      exposure_meter_{renderer.device,
+                      frame_resources_.layout(),
+                      exposure_meter_images,
+                      2,
+                      shaders::exposure_meter_comp,
+                      0},
       bloom_down_{renderer.device,
                   frame_resources_.layout(),
                   2,
@@ -428,6 +437,8 @@ void VoxelRendererVulkan::bind_targets() {
                                targets_.color_history(parity).view,
                                targets_.color_meta(parity).view,
                                targets_.particles().view});
+        exposure_meter_.bind_images(
+            parity, std::array{targets_.color_history(parity).view});
     }
     fog_march_.bind_images(
         0, std::array{position, targets_.fog_noisy().view, fog_volume_.view()});
@@ -471,6 +482,20 @@ void VoxelRendererVulkan::barrier_compute_to_compute(
                                vk::AccessFlagBits::eShaderRead});
 }
 
+void VoxelRendererVulkan::adapt_exposure_to(const RenderFrame& frame) {
+    const std::optional<float> metered = frame_resources_.take_exposure_meter();
+    if (frame.environment.exposure_mode != ExposureMode::Auto) {
+        history_.auto_exposure = 0.0F;
+        return;
+    }
+    if (metered) {
+        history_.auto_exposure =
+            adapt_exposure(history_.auto_exposure,
+                           ExposureSample{*metered, frame.delta_seconds},
+                           frame.environment.auto_exposure);
+    }
+}
+
 VoxelRendererVulkan::~VoxelRendererVulkan() {
     if (device_) {
         static_cast<void>(vkDeviceWaitIdle(static_cast<VkDevice>(device_)));
@@ -493,6 +518,7 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                     counters);
             });
     }
+    adapt_exposure_to(frame);
     {
         VOXEL_PROFILE_ZONE("upload");
         particles_.prepare(frame);
@@ -633,6 +659,19 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                    targets_.color_meta(parity_));
     }
 
+    if (frame.environment.exposure_mode == ExposureMode::Auto) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "exposure meter");
+        exposure_meter_.dispatch(command_buffer, exposure_meter_extent,
+                                 frame_set, parity_, nullptr);
+        command_buffer.pipelineBarrier(
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::PipelineStageFlagBits::eHost, {},
+            vk::MemoryBarrier{vk::AccessFlagBits::eShaderWrite,
+                              vk::AccessFlagBits::eHostRead},
+            {}, {});
+    }
+
     if (frame.environment.bloom_enabled &&
         frame.environment.bloom_intensity > 0.0F) {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
@@ -643,7 +682,9 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         for (std::uint32_t level = 0; level < RenderTargetsVulkan::bloom_levels;
              ++level) {
             const BloomDownConstants constants{
-                frame.environment.bloom_threshold, level == 0 ? 1U : 0U};
+                frame.environment.bloom_threshold /
+                    auto_exposure_factor(frame.environment, history_),
+                level == 0 ? 1U : 0U};
             bloom_down_.dispatch(command_buffer, targets_.bloom_extent(level),
                                  frame_set, level, &constants);
             barrier_compute_to_compute(command_buffer,
@@ -661,8 +702,7 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     composite_.bind_images(std::array{targets_.color_history(parity_).view,
                                       targets_.bloom_up(0).view});
 
-    history_.view_projection =
-        make_frame_uniforms(frame, history_, grid_count_).view_projection;
+    history_.view_projection = jittered_view_projection(frame, history_);
     history_.camera_position = frame.camera ? frame.camera->position : Vec3{};
     ++history_.frame_index;
 }

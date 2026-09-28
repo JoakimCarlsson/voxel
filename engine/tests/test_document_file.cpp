@@ -32,6 +32,13 @@ void test_document_file() {
     SceneAsset scene;
     scene.content = crate_document(fixture);
     scene.settings.environment.exposure = 1.75F;
+    scene.settings.environment.sky_model = SkyModel::Physical;
+    scene.settings.environment.sky_haze = 2.5F;
+    scene.settings.environment.star_energy = 0.5F;
+    scene.settings.environment.star_rotation = 30.0F;
+    scene.settings.environment.star_axis = Vec3{0.0F, 0.6F, -0.8F};
+    scene.settings.environment.exposure_mode = ExposureMode::Auto;
+    scene.settings.environment.auto_exposure = AutoExposure{0.5F, 12.0F, 3.0F};
     scene.settings.destruction.minimum_impact_speed = 4.5F;
     scene.settings.starting_camera = scene.content.entities.front().id;
 

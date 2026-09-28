@@ -40,6 +40,7 @@ struct RenderLight {
     float spot_angle_degrees{};
     float spot_angle_blend{};
     float source_radius{};
+    Vec3 transmittance{1.0F, 1.0F, 1.0F};
     bool shadow{};
     bool lights_scene{};
     bool in_sky{};
@@ -51,10 +52,15 @@ struct RenderEnvironment {
     Color ambient{};
     float ambient_energy{};
     AmbientSource ambient_source{};
+    SkyModel sky_model{};
     Color sky_top{};
     Color sky_horizon{};
     Color sky_ground{};
     float sky_energy{};
+    float sky_haze{};
+    float star_energy{};
+    Vec3 star_axis{};
+    float star_rotation{};
     bool ao_enabled{};
     float ao_distance{};
     float ao_intensity{};
@@ -66,6 +72,8 @@ struct RenderEnvironment {
     float bloom_threshold{};
     float bloom_intensity{};
     float exposure{};
+    ExposureMode exposure_mode{};
+    AutoExposure auto_exposure{};
     Tonemapper tonemapper{};
     Fog fog{};
 };
@@ -117,6 +125,7 @@ struct RenderFrame {
     std::vector<RenderParticleStyle> particle_styles;
     std::vector<RenderParticle> particles;
     Extent extent{};
+    float delta_seconds{};
 };
 
 } // namespace voxel

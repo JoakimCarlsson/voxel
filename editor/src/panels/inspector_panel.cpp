@@ -580,6 +580,34 @@ void draw_instance(EditorContext& context, Guid node) {
     draw_overrides(context, node);
 }
 
+[[nodiscard]] bool draw_sky_settings(EnvironmentSettings& environment) {
+    constexpr std::array<const char*, 2> sky_models{"gradient", "physical"};
+    bool changed = false;
+    int sky_model = environment.sky_model == SkyModel::Physical ? 1 : 0;
+    if (property_combo("Sky model", sky_model, sky_models)) {
+        environment.sky_model =
+            sky_model == 1 ? SkyModel::Physical : SkyModel::Gradient;
+        changed = true;
+    }
+    if (environment.sky_model == SkyModel::Physical) {
+        changed |=
+            property_float("Haze", environment.sky_haze, 0.01F, 0.0F, 10.0F);
+        changed |= property_color("Ground albedo", environment.sky_ground);
+    } else {
+        changed |= property_color("Sky top", environment.sky_top);
+        changed |= property_color("Sky horizon", environment.sky_horizon);
+        changed |= property_color("Sky ground", environment.sky_ground);
+    }
+    changed |= property_float("Sky energy", environment.sky_energy, 0.01F, 0.0F,
+                              100.0F);
+    changed |= property_float("Star energy", environment.star_energy, 0.01F,
+                              0.0F, 100.0F);
+    changed |= property_vector("Star axis", environment.star_axis, 0.01F);
+    changed |= property_float("Star rotation", environment.star_rotation, 0.5F,
+                              -360.0F, 360.0F, "%.1f deg");
+    return changed;
+}
+
 [[nodiscard]] bool draw_background_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> background_modes{"color", "sky"};
     bool changed = false;
@@ -595,11 +623,7 @@ void draw_instance(EditorContext& context, Guid node) {
     }
     if (environment.background_mode == BackgroundMode::Sky ||
         environment.ambient_source == AmbientSource::Sky) {
-        changed |= property_color("Sky top", environment.sky_top);
-        changed |= property_color("Sky horizon", environment.sky_horizon);
-        changed |= property_color("Sky ground", environment.sky_ground);
-        changed |= property_float("Sky energy", environment.sky_energy, 0.01F,
-                                  0.0F, 100.0F);
+        changed |= draw_sky_settings(environment);
     }
     return changed;
 }
@@ -668,8 +692,26 @@ void draw_instance(EditorContext& context, Guid node) {
 
 [[nodiscard]] bool draw_exposure_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> tonemappers{"linear", "aces"};
-    bool changed =
-        property_float("Exposure", environment.exposure, 0.01F, 0.001F, 100.0F);
+    constexpr std::array<const char*, 2> exposure_modes{"manual", "auto"};
+    bool changed = false;
+    int exposure_mode = environment.exposure_mode == ExposureMode::Auto ? 1 : 0;
+    if (property_combo("Mode", exposure_mode, exposure_modes)) {
+        environment.exposure_mode =
+            exposure_mode == 1 ? ExposureMode::Auto : ExposureMode::Manual;
+        changed = true;
+    }
+    const bool automatic = environment.exposure_mode == ExposureMode::Auto;
+    changed |= property_float(automatic ? "Compensation" : "Exposure",
+                              environment.exposure, 0.01F, 0.001F, 100.0F);
+    if (automatic) {
+        AutoExposure& adaptation = environment.auto_exposure;
+        changed |= property_float("Minimum", adaptation.minimum, 0.01F, 0.001F,
+                                  100.0F);
+        changed |= property_float("Maximum", adaptation.maximum, 0.01F, 0.001F,
+                                  1000.0F);
+        changed |= property_float("Speed", adaptation.speed, 0.01F, 0.0F, 20.0F,
+                                  "%.2f /s");
+    }
     int tonemapper = environment.tonemapper == Tonemapper::Aces ? 1 : 0;
     if (property_combo("Tone mapper", tonemapper, tonemappers)) {
         environment.tonemapper =

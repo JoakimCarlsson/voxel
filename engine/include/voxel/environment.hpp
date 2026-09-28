@@ -9,6 +9,8 @@ namespace voxel {
 enum class BackgroundMode : std::uint8_t { Color, Sky };
 enum class AmbientSource : std::uint8_t { Color, Sky };
 enum class Tonemapper : std::uint8_t { Linear, Aces };
+enum class SkyModel : std::uint8_t { Gradient, Physical };
+enum class ExposureMode : std::uint8_t { Manual, Auto };
 
 struct Fog {
     bool enabled{};
@@ -21,6 +23,14 @@ struct Fog {
     float ambient{1.0F};
 
     [[nodiscard]] bool operator==(const Fog&) const noexcept = default;
+};
+
+struct AutoExposure {
+    float minimum{0.125F};
+    float maximum{16.0F};
+    float speed{2.0F};
+
+    [[nodiscard]] bool operator==(const AutoExposure&) const noexcept = default;
 };
 
 class Environment final {
@@ -37,6 +47,13 @@ class Environment final {
     }
     [[nodiscard]] Color background_color() const noexcept {
         return background_;
+    }
+
+    void set_sky_model(SkyModel model) noexcept {
+        sky_model_ = model;
+    }
+    [[nodiscard]] SkyModel sky_model() const noexcept {
+        return sky_model_;
     }
 
     void set_sky_top_color(Color color) noexcept {
@@ -62,6 +79,32 @@ class Environment final {
     }
     [[nodiscard]] float sky_energy() const noexcept {
         return sky_energy_;
+    }
+    void set_sky_haze(float haze) noexcept {
+        sky_haze_ = std::clamp(haze, 0.0F, max_sky_haze);
+    }
+    [[nodiscard]] float sky_haze() const noexcept {
+        return sky_haze_;
+    }
+
+    void set_star_energy(float energy) noexcept {
+        star_energy_ = std::max(energy, 0.0F);
+    }
+    [[nodiscard]] float star_energy() const noexcept {
+        return star_energy_;
+    }
+    void set_star_axis(Vec3 axis) noexcept {
+        const float size = length(axis);
+        star_axis_ = size > 1e-6F ? axis / size : Vec3{1.0F, 0.0F, 0.0F};
+    }
+    [[nodiscard]] Vec3 star_axis() const noexcept {
+        return star_axis_;
+    }
+    void set_star_rotation(float degrees) noexcept {
+        star_rotation_ = degrees;
+    }
+    [[nodiscard]] float star_rotation() const noexcept {
+        return star_rotation_;
     }
 
     void set_ambient_source(AmbientSource source) noexcept {
@@ -154,6 +197,22 @@ class Environment final {
         return exposure_;
     }
 
+    void set_exposure_mode(ExposureMode mode) noexcept {
+        exposure_mode_ = mode;
+    }
+    [[nodiscard]] ExposureMode exposure_mode() const noexcept {
+        return exposure_mode_;
+    }
+    void set_auto_exposure(const AutoExposure& settings) noexcept {
+        auto_exposure_.minimum = std::max(settings.minimum, min_exposure);
+        auto_exposure_.maximum =
+            std::max(settings.maximum, auto_exposure_.minimum);
+        auto_exposure_.speed = std::max(settings.speed, 0.0F);
+    }
+    [[nodiscard]] const AutoExposure& auto_exposure() const noexcept {
+        return auto_exposure_;
+    }
+
     void set_tonemapper(Tonemapper tonemapper) noexcept {
         tonemapper_ = tonemapper;
     }
@@ -178,13 +237,19 @@ class Environment final {
     static constexpr float min_ao_distance = 0.1F;
     static constexpr float max_ao_distance = 50.0F;
     static constexpr float min_exposure = 1e-4F;
+    static constexpr float max_sky_haze = 10.0F;
 
     BackgroundMode background_mode_{BackgroundMode::Sky};
     Color background_{0.018F, 0.024F, 0.035F};
+    SkyModel sky_model_{SkyModel::Gradient};
     Color sky_top_{0.25F, 0.45F, 0.85F};
     Color sky_horizon_{0.65F, 0.75F, 0.90F};
     Color sky_ground_{0.20F, 0.18F, 0.16F};
     float sky_energy_{1.0F};
+    float sky_haze_{1.0F};
+    float star_energy_{};
+    Vec3 star_axis_{1.0F, 0.0F, 0.0F};
+    float star_rotation_{};
     AmbientSource ambient_source_{AmbientSource::Sky};
     Color ambient_{0.35F, 0.38F, 0.45F};
     float ambient_energy_{1.0F};
@@ -199,6 +264,8 @@ class Environment final {
     float bloom_threshold_{1.0F};
     float bloom_intensity_{0.08F};
     float exposure_{1.0F};
+    ExposureMode exposure_mode_{ExposureMode::Manual};
+    AutoExposure auto_exposure_{};
     Tonemapper tonemapper_{Tonemapper::Aces};
     Fog fog_{};
 };

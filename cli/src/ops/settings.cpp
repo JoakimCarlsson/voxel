@@ -9,7 +9,15 @@
 namespace voxel::cli {
 namespace {
 
-enum class SettingType : std::uint8_t { Bool, Float, Color, Enum, Guid, Path };
+enum class SettingType : std::uint8_t {
+    Bool,
+    Float,
+    Color,
+    Vector,
+    Enum,
+    Guid,
+    Path
+};
 
 struct SettingSpec {
     std::string_view key;
@@ -21,10 +29,15 @@ struct SettingSpec {
     static const std::vector<SettingSpec> specs{
         {"environment.background_mode", SettingType::Enum, {"color", "sky"}},
         {"environment.background", SettingType::Color, {}},
+        {"environment.sky_model", SettingType::Enum, {"gradient", "physical"}},
         {"environment.sky_top", SettingType::Color, {}},
         {"environment.sky_horizon", SettingType::Color, {}},
         {"environment.sky_ground", SettingType::Color, {}},
         {"environment.sky_energy", SettingType::Float, {}},
+        {"environment.sky_haze", SettingType::Float, {}},
+        {"environment.star_energy", SettingType::Float, {}},
+        {"environment.star_axis", SettingType::Vector, {}},
+        {"environment.star_rotation", SettingType::Float, {}},
         {"environment.ambient_source", SettingType::Enum, {"color", "sky"}},
         {"environment.ambient", SettingType::Color, {}},
         {"environment.ambient_energy", SettingType::Float, {}},
@@ -39,6 +52,10 @@ struct SettingSpec {
         {"environment.bloom_threshold", SettingType::Float, {}},
         {"environment.bloom_intensity", SettingType::Float, {}},
         {"environment.exposure", SettingType::Float, {}},
+        {"environment.exposure_mode", SettingType::Enum, {"manual", "auto"}},
+        {"environment.auto_exposure_minimum", SettingType::Float, {}},
+        {"environment.auto_exposure_maximum", SettingType::Float, {}},
+        {"environment.auto_exposure_speed", SettingType::Float, {}},
         {"environment.tonemapper", SettingType::Enum, {"linear", "aces"}},
         {"environment.fog_enabled", SettingType::Bool, {}},
         {"environment.fog_color", SettingType::Color, {}},
@@ -75,6 +92,24 @@ struct SettingSpec {
     EnvironmentSettings& environment = settings.environment;
     if (key == "environment.sky_energy") {
         return &environment.sky_energy;
+    }
+    if (key == "environment.sky_haze") {
+        return &environment.sky_haze;
+    }
+    if (key == "environment.star_energy") {
+        return &environment.star_energy;
+    }
+    if (key == "environment.star_rotation") {
+        return &environment.star_rotation;
+    }
+    if (key == "environment.auto_exposure_minimum") {
+        return &environment.auto_exposure.minimum;
+    }
+    if (key == "environment.auto_exposure_maximum") {
+        return &environment.auto_exposure.maximum;
+    }
+    if (key == "environment.auto_exposure_speed") {
+        return &environment.auto_exposure.speed;
     }
     if (key == "environment.ambient_energy") {
         return &environment.ambient_energy;
@@ -201,6 +236,14 @@ struct SettingSpec {
         return environment.ambient_source == AmbientSource::Sky ? "sky"
                                                                 : "color";
     }
+    if (key == "environment.sky_model") {
+        return environment.sky_model == SkyModel::Physical ? "physical"
+                                                           : "gradient";
+    }
+    if (key == "environment.exposure_mode") {
+        return environment.exposure_mode == ExposureMode::Auto ? "auto"
+                                                               : "manual";
+    }
     return environment.tonemapper == Tonemapper::Aces ? "aces" : "linear";
 }
 
@@ -216,6 +259,16 @@ void set_enum(SceneSettings& settings, const SettingSpec& spec,
     if (key == "environment.ambient_source") {
         environment.ambient_source =
             value == "sky" ? AmbientSource::Sky : AmbientSource::Color;
+        return;
+    }
+    if (key == "environment.sky_model") {
+        environment.sky_model =
+            value == "physical" ? SkyModel::Physical : SkyModel::Gradient;
+        return;
+    }
+    if (key == "environment.exposure_mode") {
+        environment.exposure_mode =
+            value == "auto" ? ExposureMode::Auto : ExposureMode::Manual;
         return;
     }
     environment.tonemapper =
@@ -237,6 +290,9 @@ void set_enum(SceneSettings& settings, const SettingSpec& spec,
             break;
         case SettingType::Color:
             out.set(key, from_color(*color_of(copy, spec.key)));
+            break;
+        case SettingType::Vector:
+            out.set(key, from_vec3(copy.environment.star_axis));
             break;
         case SettingType::Enum:
             out.set(key, Value::text(enum_text(settings, spec.key)));
@@ -313,6 +369,16 @@ OpResult scene_settings(Context& context, const Invocation& call) {
                               open->located.relative, std::string{key});
             }
             *color_of(after, key) = Color{parsed.x, parsed.y, parsed.z};
+            break;
+        }
+        case SettingType::Vector: {
+            Vec3 parsed{};
+            if (!read_vector(value, parsed)) {
+                return failed(ExitCode::Validation, "bad_vector",
+                              std::string{key} + " takes x,y,z",
+                              open->located.relative, std::string{key});
+            }
+            after.environment.star_axis = parsed;
             break;
         }
         case SettingType::Enum: {

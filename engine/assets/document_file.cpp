@@ -195,6 +195,36 @@ constexpr const char* ui_format = "voxel.ui";
     return value == Tonemapper::Aces ? "aces" : "linear";
 }
 
+[[nodiscard]] const char* sky_model_key(SkyModel model) noexcept {
+    return model == SkyModel::Physical ? "physical" : "gradient";
+}
+
+[[nodiscard]] const char* exposure_mode_key(ExposureMode mode) noexcept {
+    return mode == ExposureMode::Auto ? "auto" : "manual";
+}
+
+[[nodiscard]] json::Value write_auto_exposure(const AutoExposure& settings) {
+    json::Value result = json::Value::object();
+    result.set("minimum", json::Value::number(settings.minimum));
+    result.set("maximum", json::Value::number(settings.maximum));
+    result.set("speed", json::Value::number(settings.speed));
+    return result;
+}
+
+[[nodiscard]] AutoExposure read_auto_exposure(const json::Value* source) {
+    AutoExposure settings{};
+    if (source == nullptr) {
+        return settings;
+    }
+    settings.minimum =
+        static_cast<float>(source->number_or("minimum", settings.minimum));
+    settings.maximum =
+        static_cast<float>(source->number_or("maximum", settings.maximum));
+    settings.speed =
+        static_cast<float>(source->number_or("speed", settings.speed));
+    return settings;
+}
+
 [[nodiscard]] json::Value write_fog(const Fog& fog) {
     json::Value result = json::Value::object();
     result.set("enabled", json::Value::boolean(fog.enabled));
@@ -235,10 +265,16 @@ write_environment(const EnvironmentSettings& settings) {
     result.set("background_mode",
                json::Value::text(background_key(settings.background_mode)));
     result.set("background", write_color(settings.background));
+    result.set("sky_model",
+               json::Value::text(sky_model_key(settings.sky_model)));
     result.set("sky_top", write_color(settings.sky_top));
     result.set("sky_horizon", write_color(settings.sky_horizon));
     result.set("sky_ground", write_color(settings.sky_ground));
     result.set("sky_energy", json::Value::number(settings.sky_energy));
+    result.set("sky_haze", json::Value::number(settings.sky_haze));
+    result.set("star_energy", json::Value::number(settings.star_energy));
+    result.set("star_axis", write_vec3(settings.star_axis));
+    result.set("star_rotation", json::Value::number(settings.star_rotation));
     result.set("ambient_source",
                json::Value::text(ambient_key(settings.ambient_source)));
     result.set("ambient", write_color(settings.ambient));
@@ -262,6 +298,9 @@ write_environment(const EnvironmentSettings& settings) {
     result.set("bloom_intensity",
                json::Value::number(settings.bloom_intensity));
     result.set("exposure", json::Value::number(settings.exposure));
+    result.set("exposure_mode",
+               json::Value::text(exposure_mode_key(settings.exposure_mode)));
+    result.set("auto_exposure", write_auto_exposure(settings.auto_exposure));
     result.set("tonemapper",
                json::Value::text(tonemapper_key(settings.tonemapper)));
     result.set("fog", write_fog(settings.fog));
@@ -278,11 +317,23 @@ write_environment(const EnvironmentSettings& settings) {
             ? BackgroundMode::Sky
             : BackgroundMode::Color;
     settings.background = read_color(source->find("background"));
+    settings.sky_model =
+        source->string_or("sky_model", "gradient") == "physical"
+            ? SkyModel::Physical
+            : SkyModel::Gradient;
     settings.sky_top = read_color(source->find("sky_top"));
     settings.sky_horizon = read_color(source->find("sky_horizon"));
     settings.sky_ground = read_color(source->find("sky_ground"));
     settings.sky_energy =
         static_cast<float>(source->number_or("sky_energy", 1.0));
+    settings.sky_haze = static_cast<float>(source->number_or("sky_haze", 1.0));
+    settings.star_energy =
+        static_cast<float>(source->number_or("star_energy", 0.0));
+    if (const json::Value* axis = source->find("star_axis"); axis != nullptr) {
+        settings.star_axis = read_vec3(axis);
+    }
+    settings.star_rotation =
+        static_cast<float>(source->number_or("star_rotation", 0.0));
     settings.ambient_source =
         source->string_or("ambient_source", "sky") == "color"
             ? AmbientSource::Color
@@ -308,6 +359,11 @@ write_environment(const EnvironmentSettings& settings) {
     settings.bloom_intensity =
         static_cast<float>(source->number_or("bloom_intensity", 0.08));
     settings.exposure = static_cast<float>(source->number_or("exposure", 1.0));
+    settings.exposure_mode =
+        source->string_or("exposure_mode", "manual") == "auto"
+            ? ExposureMode::Auto
+            : ExposureMode::Manual;
+    settings.auto_exposure = read_auto_exposure(source->find("auto_exposure"));
     settings.tonemapper = source->string_or("tonemapper", "aces") == "linear"
                               ? Tonemapper::Linear
                               : Tonemapper::Aces;

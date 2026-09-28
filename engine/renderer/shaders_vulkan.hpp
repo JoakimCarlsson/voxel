@@ -100,4 +100,8 @@ inline constexpr std::uint32_t taa_comp[] =
 #include "voxel_shaders/taa.comp.inc"
     ;
 
+inline constexpr std::uint32_t exposure_meter_comp[] =
+#include "voxel_shaders/exposure_meter.comp.inc"
+    ;
+
 } // namespace voxel::shaders

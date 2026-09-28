@@ -45,7 +45,8 @@ surfaces rather than from every grid.
 | 5e | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
 | 5f | HDR composite | Compute, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Current HDR colour |
 | 5g | Temporal antialiasing | Compute, full resolution | Current HDR colour, previous colour and metadata, G-buffer, particles, set 0 | Current colour history and metadata |
-| 5h | Bloom | Compute, half resolution down to 1/32 | Current HDR colour history and bloom levels | Five downsample levels and four upsample levels |
+| 5h | Exposure meter | Compute, one 8x8 group, only in `Auto` exposure mode | Current HDR colour history, set 0 | Log-average luminance, read by the host after the next fence wait |
+| 5i | Bloom | Compute, half resolution down to 1/32 | Current HDR colour history and bloom levels | Five downsample levels and four upsample levels |
 | 6 | Tone map | Fragment, swapchain pass | Current colour history, bloom, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
@@ -240,7 +241,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 464 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 656 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
@@ -249,6 +250,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | 10 | Storage buffer | Grid indices the world volume gathers from, one list per dirty region |
 | 11 | Storage buffer | The particle density volume, one float per cell |
 | 12 | Storage buffer | Indices of grids that contain transmissive voxels, rebuilt when grid content changes |
+| 15 | Storage buffer | The exposure meter: log-average luminance and a written flag |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in
@@ -450,12 +452,40 @@ particles, as
 `color * particles.a + particles.rgb`, so they are HDR and share the world's
 exposure and tone curve.
 The temporally resolved result is multiplied by exposure and tonemapped with the ACES fit, which
-scales its input by 0.6 as the Narkowicz fit expects, or left linear, then
+scales its input by 0.6 as the Narkowicz fit expects, applied to the brightest channel so
+the pixel keeps its hue, rolling towards the per-channel fit over the five stops above
+the display range so the brightest highlights still burn to white, or left linear, then
 written to the sRGB swapchain, which applies the transfer function.
 
 The gradient sky blends horizon to top above the horizon and horizon to ground
-below it, scaled by sky energy, and adds a disc for every directional light
-whose sky mode includes the sky.
+below it, scaled by sky energy. The physical sky marches the view ray in 16
+quadratically spaced steps through an atmosphere 100 km deep over a 6360 km
+planet, in kilometres so the planet's radius keeps float precision, with
+Rayleigh scattering, Cornette-Shanks Mie scattering scaled by haze and an ozone
+absorption layer. Each step marches six steps towards every sky light for its
+transmittance, and a ray that meets the planet ends on the ground, lit through
+the air with the ground colour as albedo. The single-scattering result is
+scaled by a fixed gain of 6 that stands in for multiple scattering in the
+engine's artistic light units. Both skies then add a disc for every sky light
+and the star field, a hashed jittered point per cell of a 160-cell lattice on
+the sphere, turned by `star_rotation` about `star_axis`, both dimmed by the view ray's
+transmittance.
+
+`FrameUniforms` carries up to four sky lights, their direction, angular radius
+and unattenuated radiance, separately from the light buffer. On the host,
+`build_render_frame` multiplies each sky light's scene radiance by the same
+atmosphere's transmittance from the camera's height towards it, faded over its
+disc as it crosses the horizon, and drops its scene lighting when that reaches
+zero, and `make_frame_uniforms` averages the physical sky over 32 directions
+for the sky ambient. The CPU and shader models share their constants and are
+kept in step by `engine/tests/test_atmosphere.cpp`.
+
+In `Auto` exposure mode, `exposure_meter.comp.hlsl` averages the log luminance
+of a 64x64 grid of samples of the resolved HDR colour in one workgroup and
+writes it to a host-visible buffer. The renderer reads it at the start of the
+next frame, adapts its exposure towards `0.18 / exp(average)` within the
+scene's limits over `RenderFrame::delta_seconds`, and multiplies the authored
+exposure by the result. The bloom threshold is divided by the same factor.
 
 ## Shaders
 
@@ -514,8 +544,10 @@ every shader that does not read it.
 | `world_trace.hlsli` | `world_trace_any` over the world volume |
 | `noise.hlsli` | R2 lattice sampler, disc and hemisphere sampling |
 | `lighting.hlsli` | Windowed inverse square, spot cone, luminance, GGX and lobe widening |
-| `sky.hlsli` | Gradient sky and sun discs |
-| `tonemap.hlsli` | ACES fit |
+| `sky.hlsli` | Gradient and physical sky, light discs and stars |
+| `atmosphere.hlsli` | Atmospheric density, transmittance and single scattering |
+| `exposure_meter.comp.hlsl` | Log-average luminance for auto exposure |
+| `tonemap.hlsli` | ACES fit, and its hue-preserving use on the brightest channel |
 
 See [Conventions](conventions.md) for the coordinate, depth and light-unit
 conventions these passes assume, and [Architecture](architecture.md) for the

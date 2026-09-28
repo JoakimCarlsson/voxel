@@ -33,7 +33,7 @@ float4 main(PixelIn input) : SV_Target0 {
     }
     color *= frame.exposure;
     if (frame.tonemapper == tonemapper_aces) {
-        color = aces(color);
+        color = aces_preserving_hue(max(color, 0.0));
     }
     return float4(color, 1.0);
 }

@@ -100,6 +100,7 @@ class VoxelRendererVulkan final {
 
   private:
     void bind_targets();
+    void adapt_exposure_to(const RenderFrame& frame);
     void barrier_compute_to_compute(vk::CommandBuffer command_buffer,
                                     const TargetImage& image) const;
 
@@ -118,6 +119,7 @@ class VoxelRendererVulkan final {
     ParticlePassVulkan particles_;
     ComputePassVulkan composite_hdr_;
     ComputePassVulkan taa_;
+    ComputePassVulkan exposure_meter_;
     struct BloomDownConstants {
         float threshold{};
         std::uint32_t extract_bright{};

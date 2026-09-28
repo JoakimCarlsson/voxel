@@ -58,6 +58,11 @@ An infinitely distant light. Position is ignored; only the direction matters.
 | `LightOnly` | Lights the scene, draws no disc. |
 | `SkyOnly` | Draws a disc, does not light the scene. |
 
+Under the [physical sky](environment.md#sky), a light whose sky mode includes
+the sky also lights the sky, and reaches the scene attenuated by the air; below
+the horizon it lights nothing. Its own colour and energy are unchanged, so a
+game can move it without undoing the attenuation.
+
 ## `PointLight`
 
 An omnidirectional light at `position`.

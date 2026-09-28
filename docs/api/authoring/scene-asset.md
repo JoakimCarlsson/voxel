@@ -11,13 +11,16 @@ a reusable hierarchy instantiated into scenes and other prefabs.
 ## `EnvironmentSettings`
 
 Plain data mirroring [`Environment`](../scene/environment.md):
-`background_mode`, `background`, `sky_top`, `sky_horizon`, `sky_ground`,
-`sky_energy`, `ambient_source`, `ambient`, `ambient_energy`,
+`background_mode`, `background`, `sky_model`, `sky_top`, `sky_horizon`,
+`sky_ground`, `sky_energy`, `sky_haze`, `star_energy`, `star_axis`,
+`star_rotation`,
+`ambient_source`, `ambient`, `ambient_energy`,
 `ambient_occlusion`, `ambient_occlusion_distance`,
 `ambient_occlusion_intensity`, `soft_shadows_enabled`, `shadow_softness`,
 `taa_enabled`, `taa_history_weight`, `bloom_enabled`, `bloom_threshold`,
-`bloom_intensity`, `exposure`, `tonemapper` and `fog`, a
-[`Fog`](../scene/environment.md#fog).
+`bloom_intensity`, `exposure`, `exposure_mode`, `auto_exposure`, an
+[`AutoExposure`](../scene/environment.md#exposure-and-tonemapping),
+`tonemapper` and `fog`, a [`Fog`](../scene/environment.md#fog).
 
 | Function | Notes |
 | --- | --- |

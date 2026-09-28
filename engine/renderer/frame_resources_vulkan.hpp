@@ -8,6 +8,7 @@
 #include "renderer/world_volume_vulkan.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 #include <vulkan/vulkan.hpp>
@@ -48,6 +49,7 @@ class FrameResourcesVulkan final {
         profile_rays_ = enabled;
     }
     [[nodiscard]] RayStats take_ray_stats();
+    [[nodiscard]] std::optional<float> take_exposure_meter();
 
   private:
     struct GridSignature {
@@ -84,6 +86,7 @@ class FrameResourcesVulkan final {
     HostBuffer palettes_buffer_{};
     HostBuffer clusters_buffer_{};
     HostBuffer ray_stats_buffer_{};
+    HostBuffer exposure_meter_buffer_{};
     HostBuffer world_candidates_buffer_{};
     HostBuffer density_buffer_{};
     HostBuffer transmissive_grids_buffer_{};

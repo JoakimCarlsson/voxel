@@ -60,6 +60,18 @@ struct FrameUniforms {
     float bloom_threshold;
     float bloom_intensity;
     uint bloom_pad;
+    uint sky_model;
+    float sky_haze;
+    float star_energy;
+    uint sky_light_count;
+    float star_rotation_cos;
+    float star_rotation_sin;
+    float sky_altitude;
+    uint sky_pad;
+    float4 sky_light_direction[4];
+    float4 sky_light_radiance[4];
+    float3 star_axis;
+    uint star_pad;
 };
 
 struct Light {
@@ -117,6 +129,7 @@ static const uint flag_shadow = 1u;
 static const uint flag_lights_scene = 2u;
 static const uint flag_in_sky = 4u;
 static const uint background_sky = 1u;
+static const uint sky_model_physical = 1u;
 static const uint palette_entry_vec4s = 2u;
 static const uint no_grid = 0xFFFFFFFFu;
 static const uint tonemapper_aces = 1u;

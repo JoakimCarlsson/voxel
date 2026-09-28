@@ -1,9 +1,12 @@
 #include "renderer/voxel_constants.hpp"
 
+#include "renderer/atmosphere.hpp"
 #include "renderer/lighting_math.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <span>
 
 namespace voxel {
 
@@ -43,7 +46,102 @@ namespace {
     return projection;
 }
 
+[[nodiscard]] Vec2 frame_jitter_of(const RenderFrame& frame,
+                                   const FrameHistory& history) noexcept {
+    return frame.camera && frame.environment.taa_enabled
+               ? frame_jitter(history.frame_index, frame.extent)
+               : Vec2{};
+}
+
+[[nodiscard]] bool is_sky_light(const RenderLight& light) noexcept {
+    return light.kind == LightKind::Directional && light.in_sky;
+}
+
+struct SkyLights {
+    std::array<SkyLight, max_sky_lights> lights{};
+    std::size_t count{};
+
+    [[nodiscard]] std::span<const SkyLight> view() const noexcept {
+        return std::span{lights}.first(count);
+    }
+};
+
+[[nodiscard]] SkyLights sky_lights_of(const RenderFrame& frame) noexcept {
+    SkyLights result{};
+    for (const RenderLight& light : frame.lights) {
+        if (is_sky_light(light) && result.count < max_sky_lights) {
+            result.lights[result.count++] = make_sky_light(light);
+        }
+    }
+    return result;
+}
+
+void write_sky(FrameUniforms& uniforms, const RenderFrame& frame) noexcept {
+    const RenderEnvironment& environment = frame.environment;
+    uniforms.sky_model = static_cast<std::uint32_t>(environment.sky_model);
+    uniforms.sky_haze = environment.sky_haze;
+    uniforms.star_energy = environment.star_energy;
+    uniforms.star_axis = environment.star_axis;
+    uniforms.star_rotation_cos = std::cos(radians(environment.star_rotation));
+    uniforms.star_rotation_sin = std::sin(radians(environment.star_rotation));
+    uniforms.sky_altitude = make_atmosphere_parameters(frame).altitude_km;
+    const SkyLights sky_lights = sky_lights_of(frame);
+    const std::span<const SkyLight> lights = sky_lights.view();
+    uniforms.sky_light_count = static_cast<std::uint32_t>(lights.size());
+    for (std::size_t index = 0; index < lights.size(); ++index) {
+        const SkyLight& light = lights[index];
+        uniforms.sky_light_direction[index] = {
+            light.direction.x, light.direction.y, light.direction.z,
+            light.angular_radius};
+        uniforms.sky_light_radiance[index] = {
+            light.radiance.x, light.radiance.y, light.radiance.z, 0.0F};
+    }
+}
+
 } // namespace
+
+float auto_exposure_factor(const RenderEnvironment& environment,
+                           const FrameHistory& history) noexcept {
+    return environment.exposure_mode == ExposureMode::Auto &&
+                   history.auto_exposure > 0.0F
+               ? history.auto_exposure
+               : 1.0F;
+}
+
+Mat4 jittered_view_projection(const RenderFrame& frame,
+                              const FrameHistory& history) noexcept {
+    if (!frame.camera) {
+        return identity();
+    }
+    return jitter_projection(frame.camera->view_projection,
+                             frame_jitter_of(frame, history));
+}
+
+Vec3 ambient_radiance(const RenderFrame& frame) noexcept {
+    const RenderEnvironment& environment = frame.environment;
+    if (environment.ambient_source == AmbientSource::Color) {
+        return to_vec3(environment.ambient) * environment.ambient_energy;
+    }
+    if (environment.sky_model == SkyModel::Physical) {
+        return atmosphere_ambient(make_atmosphere_parameters(frame),
+                                  sky_lights_of(frame).view()) *
+               (environment.sky_energy * environment.ambient_energy);
+    }
+    return sky_ambient(environment) * environment.ambient_energy;
+}
+
+float adapt_exposure(float current, const ExposureSample& sample,
+                     const AutoExposure& settings) noexcept {
+    const float target =
+        std::clamp(auto_exposure_key / std::exp(sample.average_log_luminance),
+                   settings.minimum, settings.maximum);
+    if (current <= 0.0F) {
+        return target;
+    }
+    const float blend =
+        1.0F - std::exp(-settings.speed * std::max(sample.delta_seconds, 0.0F));
+    return std::exp(std::lerp(std::log(current), std::log(target), blend));
+}
 
 Vec3 sky_ambient(const RenderEnvironment& environment) noexcept {
     const Vec3 sum = to_vec3(environment.sky_top) +
@@ -56,15 +154,11 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
                                   const FrameHistory& history,
                                   std::uint32_t grid_count) noexcept {
     FrameUniforms uniforms{};
-    uniforms.view_projection = identity();
+    uniforms.view_projection = jittered_view_projection(frame, history);
     uniforms.prev_view_projection = history.view_projection;
     if (frame.camera) {
         const RenderCamera& camera = *frame.camera;
-        uniforms.jitter = frame.environment.taa_enabled
-                              ? frame_jitter(history.frame_index, frame.extent)
-                              : Vec2{};
-        uniforms.view_projection =
-            jitter_projection(camera.view_projection, uniforms.jitter);
+        uniforms.jitter = frame_jitter_of(frame, history);
         uniforms.camera_position = camera.position;
         uniforms.z_near = camera.z_near;
         uniforms.camera_right = camera.right;
@@ -78,15 +172,13 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
     uniforms.frame_index = history.frame_index;
 
     const RenderEnvironment& environment = frame.environment;
-    const Vec3 ambient_base = environment.ambient_source == AmbientSource::Sky
-                                  ? sky_ambient(environment)
-                                  : to_vec3(environment.ambient);
-    uniforms.ambient = ambient_base * environment.ambient_energy;
+    uniforms.ambient = ambient_radiance(frame);
+    const float exposure_factor = auto_exposure_factor(environment, history);
     uniforms.light_count = static_cast<std::uint32_t>(frame.lights.size());
     uniforms.sky_top = to_vec3(environment.sky_top);
     uniforms.sky_energy = environment.sky_energy;
     uniforms.sky_horizon = to_vec3(environment.sky_horizon);
-    uniforms.exposure = environment.exposure;
+    uniforms.exposure = environment.exposure * exposure_factor;
     uniforms.sky_ground = to_vec3(environment.sky_ground);
     uniforms.tonemapper = static_cast<std::uint32_t>(environment.tonemapper);
     uniforms.extent = {frame.extent.width, frame.extent.height};
@@ -104,7 +196,7 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
     uniforms.taa_enabled = environment.taa_enabled ? 1U : 0U;
     uniforms.taa_history_weight = environment.taa_history_weight;
     uniforms.bloom_enabled = environment.bloom_enabled ? 1U : 0U;
-    uniforms.bloom_threshold = environment.bloom_threshold;
+    uniforms.bloom_threshold = environment.bloom_threshold / exposure_factor;
     uniforms.bloom_intensity = environment.bloom_intensity;
     uniforms.world_origin = frame.world_volume.origin;
     uniforms.world_enabled = frame.world_volume.enabled ? 1U : 0U;
@@ -123,6 +215,7 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
     uniforms.fog_distance = fog.distance;
     uniforms.fog_ambient = fog.ambient;
     uniforms.fog_enabled = fog.enabled && fog.density > 0.0F ? 1U : 0U;
+    write_sky(uniforms, frame);
     return uniforms;
 }
 
@@ -142,7 +235,10 @@ GpuLight make_gpu_light(const RenderLight& light) noexcept {
     gpu.kind = static_cast<std::uint32_t>(light.kind);
     gpu.direction = light.direction;
     gpu.range = light.range;
-    gpu.radiance = to_vec3(light.color) * light.energy;
+    const Vec3 radiance = to_vec3(light.color) * light.energy;
+    gpu.radiance = Vec3{radiance.x * light.transmittance.x,
+                        radiance.y * light.transmittance.y,
+                        radiance.z * light.transmittance.z};
     gpu.inv_range_sq =
         light.range > 0.0F ? 1.0F / (light.range * light.range) : 0.0F;
     gpu.spot_scale = 0.0F;

@@ -28,15 +28,40 @@ Every setter clamps rather than throwing.
 
 ## Sky
 
-The sky is a three-colour vertical gradient plus a disc for every directional
-light whose [sky mode](light.md) includes the sky.
-
 | Method | Default | Notes |
 | --- | --- | --- |
-| `void set_sky_top_color(Color)` | `{0.25, 0.45, 0.85}` | Straight up. |
-| `void set_sky_horizon_color(Color)` | `{0.65, 0.75, 0.90}` | At the horizon, blended both ways. |
-| `void set_sky_ground_color(Color)` | `{0.20, 0.18, 0.16}` | Straight down. |
-| `void set_sky_energy(float)` | `1` | Multiplies the whole gradient. Clamped to at least 0. |
+| `void set_sky_model(SkyModel)` | `Gradient` | |
+| `void set_sky_top_color(Color)` | `{0.25, 0.45, 0.85}` | Gradient only. Straight up. |
+| `void set_sky_horizon_color(Color)` | `{0.65, 0.75, 0.90}` | Gradient only. At the horizon, blended both ways. |
+| `void set_sky_ground_color(Color)` | `{0.20, 0.18, 0.16}` | Straight down in the gradient; the ground's albedo in the physical sky. |
+| `void set_sky_energy(float)` | `1` | Multiplies the whole sky, and the ambient drawn from it. Clamped to at least 0. |
+| `void set_sky_haze(float)` | `1` | Physical only. Scales the aerosol density: more haze gives a whiter sky, a wider glow round the sun and a redder, dimmer low sun. Clamped to [0, 10]. |
+| `void set_star_energy(float)` | `0` | Brightness of the star field. 0 draws no stars. Clamped to at least 0. |
+| `void set_star_axis(Vec3)` | `{1, 0, 0}` | The celestial pole: the world direction the star field turns about. Normalized; a zero vector resets it to +X. |
+| `void set_star_rotation(float degrees)` | `0` | Turns the star field about `star_axis`, right-handed. A game that turns its sun about the same pole by the same angle keeps the stars in step with it. |
+
+| `SkyModel` | Effect |
+| --- | --- |
+| `Gradient` | A three-colour vertical gradient. Directional lights are left as authored. Default. |
+| `Physical` | Single scattering through an Earth-sized atmosphere of air, aerosols and ozone, lit by every directional light whose [sky mode](light.md) includes the sky. |
+
+Both models add a disc for every directional light whose sky mode includes the
+sky, and the stars, which turn by `star_rotation` about `star_axis`.
+
+The physical sky derives everything from the lights. A high sun gives a blue
+sky, a low one a bright horizon and an orange sun, and a sun just below the
+horizon still lights the upper air, so dusk fades rather than cutting off.
+Only the first four sky lights take part; a second, dimmer directional light
+opposite the sun makes a moon. The sky also takes over the lights themselves:
+each sky light reaches the scene through the air, so its colour and energy
+are attenuated by the transmittance towards it from the camera's height, and
+once its disc is below the horizon it stops lighting the scene and casting
+shadows. A `LightOnly` light is not in the sky and is never attenuated. The
+discs and stars are dimmed by the same air, and the ground hides them.
+
+The engine does not move the sun. A day and night cycle is game code that turns
+the sun and moon lights, rotates the stars and chooses the star energy; the sky,
+ambient light and the lights' colour at the ground follow on their own.
 
 ## Ambient light
 
@@ -49,7 +74,7 @@ light whose [sky mode](light.md) includes the sky.
 | `AmbientSource` | Effect |
 | --- | --- |
 | `Color` | Ambient is the flat ambient colour. |
-| `Sky` | Ambient is averaged from the sky gradient, so changing the sky changes the fill light. Default. |
+| `Sky` | Ambient is averaged from the sky, gradient or physical, so changing the sky or moving a sun changes the fill light. Default. |
 
 Ambient is multiplied by ambient occlusion per pixel, so it darkens in creases
 rather than flooding the scene flatly.
@@ -66,8 +91,35 @@ rather than flooding the scene flatly.
 
 | Method | Default | Notes |
 | --- | --- | --- |
-| `void set_exposure(float)` | `1` | Multiplies the composited colour before tonemapping. Clamped to at least 0.0001. |
+| `void set_exposure(float)` | `1` | Multiplies the composited colour before tonemapping. In `Auto` mode it compensates the metered exposure instead. Clamped to at least 0.0001. |
+| `void set_exposure_mode(ExposureMode)` | `Manual` | |
+| `void set_auto_exposure(const AutoExposure&)` | see below | Clamps `minimum` to at least 0.0001, `maximum` to at least `minimum` and `speed` to at least 0. |
 | `void set_tonemapper(Tonemapper)` | `Aces` | |
+
+| `ExposureMode` | Effect |
+| --- | --- |
+| `Manual` | The image is multiplied by `exposure`. Default. |
+| `Auto` | The renderer meters the log-average luminance of each frame and adapts towards an exposure that maps it to middle grey, 0.18, then multiplies by `exposure`. |
+
+```cpp
+struct AutoExposure {
+    float minimum{0.125F};
+    float maximum{16.0F};
+    float speed{2.0F};
+};
+```
+
+| Field | Meaning |
+| --- | --- |
+| `minimum` | The smallest exposure adaptation reaches, for the brightest scenes. |
+| `maximum` | The largest, for the darkest. Keeping it low leaves night looking dark rather than lifted to daylight. |
+| `speed` | Per second, how quickly the exposure closes on its target, in log space. 0 freezes it. |
+
+Adaptation uses the frame's `delta_seconds`, so a headless run with a fixed
+step adapts the same way every time. Metering reads the previous frame, and the
+first metered frame snaps to its target. In `Auto` mode the bloom threshold is
+compared against exposed colour, so the same threshold works by day and by
+night.
 
 Bloom is applied to temporally resolved HDR colour before exposure and tone
 mapping. A five-level half-resolution pyramid uses a soft brightness threshold.
@@ -81,7 +133,7 @@ mapping. A five-level half-resolution pyramid uses a soft brightness threshold.
 | `Tonemapper` | Effect |
 | --- | --- |
 | `Linear` | No curve. Values above 1 clip. |
-| `Aces` | Narkowicz ACES fit, with its input scaled by 0.6. Default. |
+| `Aces` | Narkowicz ACES fit, with its input scaled by 0.6, applied to each pixel's brightest channel and the pixel scaled by the result, so a bright colour keeps its hue instead of washing out to white. Only highlights more than a stop over the display range roll towards white, fully so five stops over. Default. |
 
 Because light energy is artistic rather than physical, exposure is the knob to
 reach for when a scene is too bright or too dark overall, and light energy is
@@ -141,10 +193,11 @@ How it is rendered is in [Rendering](../../rendering.md#fog-passes).
 ```cpp
 voxel::Environment& environment = scene.environment();
 environment.set_background_mode(voxel::BackgroundMode::Sky);
-environment.set_sky_top_color(voxel::Color{0.25F, 0.45F, 0.85F});
+environment.set_sky_model(voxel::SkyModel::Physical);
+environment.set_star_energy(0.5F);
 environment.set_ambient_source(voxel::AmbientSource::Sky);
 environment.set_ambient_occlusion_enabled(true);
-environment.set_exposure(0.8F);
+environment.set_exposure_mode(voxel::ExposureMode::Auto);
 environment.set_tonemapper(voxel::Tonemapper::Aces);
 environment.set_fog(voxel::Fog{.enabled = true, .density = 0.05F, .height = 2.0F});
 ```

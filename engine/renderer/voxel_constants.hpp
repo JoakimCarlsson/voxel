@@ -9,6 +9,8 @@
 
 namespace voxel {
 
+inline constexpr std::uint32_t max_sky_lights = 4;
+
 struct alignas(16) FrameUniforms {
     Mat4 view_projection{};
     Mat4 prev_view_projection{};
@@ -68,9 +70,28 @@ struct alignas(16) FrameUniforms {
     float bloom_threshold{};
     float bloom_intensity{};
     std::uint32_t bloom_pad{};
+    std::uint32_t sky_model{};
+    float sky_haze{};
+    float star_energy{};
+    std::uint32_t sky_light_count{};
+    float star_rotation_cos{1.0F};
+    float star_rotation_sin{};
+    float sky_altitude{};
+    std::uint32_t sky_pad{};
+    std::array<std::array<float, 4>, max_sky_lights> sky_light_direction{};
+    std::array<std::array<float, 4>, max_sky_lights> sky_light_radiance{};
+    Vec3 star_axis{1.0F, 0.0F, 0.0F};
+    std::uint32_t star_pad{};
 };
 
-static_assert(sizeof(FrameUniforms) == 480);
+static_assert(sizeof(FrameUniforms) == 656);
+static_assert(offsetof(FrameUniforms, star_axis) == 640);
+static_assert(offsetof(FrameUniforms, sky_model) == 480);
+static_assert(offsetof(FrameUniforms, sky_light_count) == 492);
+static_assert(offsetof(FrameUniforms, star_rotation_cos) == 496);
+static_assert(offsetof(FrameUniforms, sky_altitude) == 504);
+static_assert(offsetof(FrameUniforms, sky_light_direction) == 512);
+static_assert(offsetof(FrameUniforms, sky_light_radiance) == 576);
 static_assert(offsetof(FrameUniforms, bloom_enabled) == 464);
 static_assert(offsetof(FrameUniforms, bloom_threshold) == 468);
 static_assert(offsetof(FrameUniforms, bloom_intensity) == 472);
@@ -201,12 +222,28 @@ struct FrameHistory {
     Vec3 camera_position{};
     std::uint32_t frame_index{};
     std::uint32_t history_limit{default_history_limit};
+    float auto_exposure{};
 };
+
+inline constexpr float auto_exposure_key = 0.18F;
 
 inline constexpr std::uint32_t light_tile_size = 8;
 inline constexpr std::uint32_t ambient_occlusion_rays = 2;
 
 [[nodiscard]] Vec3 sky_ambient(const RenderEnvironment& environment) noexcept;
+[[nodiscard]] Vec3 ambient_radiance(const RenderFrame& frame) noexcept;
+[[nodiscard]] float auto_exposure_factor(const RenderEnvironment& environment,
+                                         const FrameHistory& history) noexcept;
+[[nodiscard]] Mat4
+jittered_view_projection(const RenderFrame& frame,
+                         const FrameHistory& history) noexcept;
+struct ExposureSample {
+    float average_log_luminance{};
+    float delta_seconds{};
+};
+
+[[nodiscard]] float adapt_exposure(float current, const ExposureSample& sample,
+                                   const AutoExposure& settings) noexcept;
 [[nodiscard]] FrameUniforms
 make_frame_uniforms(const RenderFrame& frame, const FrameHistory& history,
                     std::uint32_t grid_count) noexcept;

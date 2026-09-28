@@ -18,6 +18,7 @@ constexpr std::uint32_t minimum_grids = 16;
 constexpr std::uint32_t minimum_lights = 16;
 constexpr std::uint32_t minimum_density_cells = 64;
 constexpr std::array<std::uint32_t, 6> ray_stat_words{};
+constexpr std::array<float, 2> empty_exposure_meter{};
 
 [[nodiscard]] bool grid_intersects_view(const GridRecord& grid,
                                         const Mat4& view_projection) noexcept {
@@ -127,13 +128,15 @@ void FrameResourcesVulkan::initialize() {
                                        1, stages},
         vk::DescriptorSetLayoutBinding{14, vk::DescriptorType::eStorageBuffer,
                                        1, stages},
+        vk::DescriptorSetLayoutBinding{15, vk::DescriptorType::eStorageBuffer,
+                                       1, stages},
     };
     layout_ = device_.createDescriptorSetLayout(
         vk::DescriptorSetLayoutCreateInfo{{}, bindings});
 
     const std::array pool_sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 12},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 13},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
                                1 + WorldVolumeVulkan::occupancy_levels},
     };
@@ -151,6 +154,12 @@ void FrameResourcesVulkan::initialize() {
                            vk::BufferUsageFlagBits::eStorageBuffer);
     write_host_buffer(allocator_, ray_stats_buffer_, ray_stat_words.data(),
                       sizeof(ray_stat_words));
+    exposure_meter_buffer_ =
+        create_host_buffer(allocator_, sizeof(empty_exposure_meter),
+                           vk::BufferUsageFlagBits::eStorageBuffer);
+    write_host_buffer(allocator_, exposure_meter_buffer_,
+                      empty_exposure_meter.data(),
+                      sizeof(empty_exposure_meter));
     world_candidates_buffer_ =
         create_host_buffer(allocator_, sizeof(std::uint32_t) * minimum_grids,
                            vk::BufferUsageFlagBits::eStorageBuffer);
@@ -299,6 +308,14 @@ void FrameResourcesVulkan::write_descriptor_set() {
                                &ray_stats_info},
         {});
 
+    const vk::DescriptorBufferInfo exposure_meter_info{
+        vk::Buffer{exposure_meter_buffer_.buffer}, 0, VK_WHOLE_SIZE};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 15, 0, 1,
+                               vk::DescriptorType::eStorageBuffer, nullptr,
+                               &exposure_meter_info},
+        {});
+
     const vk::DescriptorBufferInfo fallback_grids_info{
         vk::Buffer{fallback_grids_buffer_.buffer}, 0, VK_WHOLE_SIZE};
     device_.updateDescriptorSets(
@@ -354,6 +371,19 @@ RayStats FrameResourcesVulkan::take_ray_stats() {
                       sizeof(ray_stat_words));
     return RayStats{words[0], wide(words[1], words[2]), words[3],
                     wide(words[4], words[5])};
+}
+
+std::optional<float> FrameResourcesVulkan::take_exposure_meter() {
+    std::array<float, 2> meter{};
+    read_host_buffer(allocator_, exposure_meter_buffer_, meter.data(),
+                     sizeof(meter));
+    if (meter[1] <= 0.0F) {
+        return std::nullopt;
+    }
+    write_host_buffer(allocator_, exposure_meter_buffer_,
+                      empty_exposure_meter.data(),
+                      sizeof(empty_exposure_meter));
+    return meter[0];
 }
 
 void FrameResourcesVulkan::write_world_candidates(
@@ -567,6 +597,7 @@ void FrameResourcesVulkan::cleanup() noexcept {
     destroy_host_buffer(allocator_, transmissive_grids_buffer_);
     destroy_host_buffer(allocator_, density_buffer_);
     destroy_host_buffer(allocator_, world_candidates_buffer_);
+    destroy_host_buffer(allocator_, exposure_meter_buffer_);
     destroy_host_buffer(allocator_, ray_stats_buffer_);
     destroy_host_buffer(allocator_, clusters_buffer_);
     destroy_host_buffer(allocator_, palettes_buffer_);
