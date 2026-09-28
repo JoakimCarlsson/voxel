@@ -68,7 +68,9 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
                 continue;
             }
             LightSample s;
-            if (!sample_light(light, p, disc_sample(rand2(uint2(vpx), i + 1u)),
+            if (!sample_light(light, p,
+                              disc_sample(rand2(uint2(vpx), i + 1u)) *
+                                  frame.shadow_softness,
                               s)) {
                 continue;
             }

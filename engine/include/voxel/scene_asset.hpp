@@ -22,6 +22,10 @@ struct EnvironmentSettings {
     bool ambient_occlusion{true};
     float ambient_occlusion_distance{2.4F};
     float ambient_occlusion_intensity{1.0F};
+    bool soft_shadows_enabled{true};
+    float shadow_softness{1.0F};
+    bool taa_enabled{true};
+    float taa_history_weight{0.92F};
     float exposure{1.0F};
     Tonemapper tonemapper{Tonemapper::Aces};
     Fog fog{};

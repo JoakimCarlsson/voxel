@@ -116,6 +116,8 @@ class VoxelRendererVulkan final {
     ComputePassVulkan fog_march_;
     ComputePassVulkan fog_resolve_;
     ParticlePassVulkan particles_;
+    ComputePassVulkan composite_hdr_;
+    ComputePassVulkan taa_;
     CompositePassVulkan composite_;
     FrameHistory history_{};
     std::uint32_t bound_generation_{};

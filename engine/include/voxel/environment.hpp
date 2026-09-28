@@ -102,6 +102,32 @@ class Environment final {
         return ao_intensity_;
     }
 
+    void set_soft_shadows_enabled(bool enabled) noexcept {
+        soft_shadows_enabled_ = enabled;
+    }
+    [[nodiscard]] bool soft_shadows_enabled() const noexcept {
+        return soft_shadows_enabled_;
+    }
+    void set_shadow_softness(float softness) noexcept {
+        shadow_softness_ = std::clamp(softness, 0.0F, 4.0F);
+    }
+    [[nodiscard]] float shadow_softness() const noexcept {
+        return shadow_softness_;
+    }
+
+    void set_taa_enabled(bool enabled) noexcept {
+        taa_enabled_ = enabled;
+    }
+    [[nodiscard]] bool taa_enabled() const noexcept {
+        return taa_enabled_;
+    }
+    void set_taa_history_weight(float weight) noexcept {
+        taa_history_weight_ = std::clamp(weight, 0.0F, 0.95F);
+    }
+    [[nodiscard]] float taa_history_weight() const noexcept {
+        return taa_history_weight_;
+    }
+
     void set_exposure(float exposure) noexcept {
         exposure_ = std::max(exposure, min_exposure);
     }
@@ -146,6 +172,10 @@ class Environment final {
     bool ao_enabled_{true};
     float ao_distance_{2.4F};
     float ao_intensity_{1.0F};
+    bool soft_shadows_enabled_{true};
+    float shadow_softness_{1.0F};
+    bool taa_enabled_{true};
+    float taa_history_weight_{0.92F};
     float exposure_{1.0F};
     Tonemapper tonemapper_{Tonemapper::Aces};
     Fog fog_{};

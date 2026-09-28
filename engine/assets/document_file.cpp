@@ -249,6 +249,13 @@ write_environment(const EnvironmentSettings& settings) {
                json::Value::number(settings.ambient_occlusion_distance));
     result.set("ambient_occlusion_intensity",
                json::Value::number(settings.ambient_occlusion_intensity));
+    result.set("soft_shadows_enabled",
+               json::Value::boolean(settings.soft_shadows_enabled));
+    result.set("shadow_softness",
+               json::Value::number(settings.shadow_softness));
+    result.set("taa_enabled", json::Value::boolean(settings.taa_enabled));
+    result.set("taa_history_weight",
+               json::Value::number(settings.taa_history_weight));
     result.set("exposure", json::Value::number(settings.exposure));
     result.set("tonemapper",
                json::Value::text(tonemapper_key(settings.tonemapper)));
@@ -283,6 +290,13 @@ write_environment(const EnvironmentSettings& settings) {
         source->number_or("ambient_occlusion_distance", 2.4));
     settings.ambient_occlusion_intensity = static_cast<float>(
         source->number_or("ambient_occlusion_intensity", 1.0));
+    settings.soft_shadows_enabled =
+        source->bool_or("soft_shadows_enabled", true);
+    settings.shadow_softness =
+        static_cast<float>(source->number_or("shadow_softness", 1.0));
+    settings.taa_enabled = source->bool_or("taa_enabled", true);
+    settings.taa_history_weight =
+        static_cast<float>(source->number_or("taa_history_weight", 0.92));
     settings.exposure = static_cast<float>(source->number_or("exposure", 1.0));
     settings.tonemapper = source->string_or("tonemapper", "aces") == "linear"
                               ? Tonemapper::Linear

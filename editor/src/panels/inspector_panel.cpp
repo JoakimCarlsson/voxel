@@ -580,36 +580,19 @@ void draw_instance(EditorContext& context, Guid node) {
     draw_overrides(context, node);
 }
 
-[[nodiscard]] bool draw_environment(EnvironmentSettings& environment) {
+[[nodiscard]] bool draw_background_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> background_modes{"color", "sky"};
-    constexpr std::array<const char*, 2> ambient_sources{"color", "sky"};
-    constexpr std::array<const char*, 2> tonemappers{"linear", "aces"};
     bool changed = false;
-
     int background_mode =
         environment.background_mode == BackgroundMode::Sky ? 1 : 0;
-    if (property_combo("Background", background_mode, background_modes)) {
+    if (property_combo("Mode", background_mode, background_modes)) {
         environment.background_mode =
             background_mode == 1 ? BackgroundMode::Sky : BackgroundMode::Color;
         changed = true;
     }
     if (environment.background_mode == BackgroundMode::Color) {
-        changed |= property_color("Background color", environment.background);
+        changed |= property_color("Colour", environment.background);
     }
-
-    int ambient_source =
-        environment.ambient_source == AmbientSource::Sky ? 1 : 0;
-    if (property_combo("Ambient", ambient_source, ambient_sources)) {
-        environment.ambient_source =
-            ambient_source == 1 ? AmbientSource::Sky : AmbientSource::Color;
-        changed = true;
-    }
-    if (environment.ambient_source == AmbientSource::Color) {
-        changed |= property_color("Ambient color", environment.ambient);
-    }
-    changed |= property_float("Ambient energy", environment.ambient_energy,
-                              0.01F, 0.0F, 100.0F);
-
     if (environment.background_mode == BackgroundMode::Sky ||
         environment.ambient_source == AmbientSource::Sky) {
         changed |= property_color("Sky top", environment.sky_top);
@@ -618,42 +601,126 @@ void draw_instance(EditorContext& context, Guid node) {
         changed |= property_float("Sky energy", environment.sky_energy, 0.01F,
                                   0.0F, 100.0F);
     }
+    return changed;
+}
 
-    changed |= property_checkbox("Occlusion", environment.ambient_occlusion);
-    if (environment.ambient_occlusion) {
-        changed |= property_float("Occlusion distance",
-                                  environment.ambient_occlusion_distance, 0.05F,
-                                  0.1F, 50.0F);
-        changed |= property_float("Occlusion intensity",
-                                  environment.ambient_occlusion_intensity,
-                                  0.01F, 0.0F, 1.0F);
+[[nodiscard]] bool draw_ambient_settings(EnvironmentSettings& environment) {
+    constexpr std::array<const char*, 2> ambient_sources{"color", "sky"};
+    bool changed = false;
+    int ambient_source =
+        environment.ambient_source == AmbientSource::Sky ? 1 : 0;
+    if (property_combo("Source", ambient_source, ambient_sources)) {
+        environment.ambient_source =
+            ambient_source == 1 ? AmbientSource::Sky : AmbientSource::Color;
+        changed = true;
     }
+    if (environment.ambient_source == AmbientSource::Color) {
+        changed |= property_color("Colour", environment.ambient);
+    }
+    changed |= property_float("Energy", environment.ambient_energy, 0.01F, 0.0F,
+                              100.0F);
+    return changed;
+}
 
-    changed |=
+[[nodiscard]] bool draw_occlusion_settings(EnvironmentSettings& environment) {
+    bool changed = property_checkbox("Enabled", environment.ambient_occlusion);
+    if (environment.ambient_occlusion) {
+        changed |=
+            property_float("Distance", environment.ambient_occlusion_distance,
+                           0.05F, 0.1F, 50.0F);
+        changed |=
+            property_float("Intensity", environment.ambient_occlusion_intensity,
+                           0.01F, 0.0F, 1.0F);
+    }
+    return changed;
+}
+
+[[nodiscard]] bool draw_shadow_settings(EnvironmentSettings& environment) {
+    bool changed =
+        property_checkbox("Soft shadows", environment.soft_shadows_enabled);
+    if (environment.soft_shadows_enabled) {
+        changed |= property_float("Softness", environment.shadow_softness,
+                                  0.01F, 0.0F, 4.0F);
+    }
+    return changed;
+}
+
+[[nodiscard]] bool draw_taa_settings(EnvironmentSettings& environment) {
+    bool changed = property_checkbox("Enabled", environment.taa_enabled);
+    if (environment.taa_enabled) {
+        changed |=
+            property_float("History weight", environment.taa_history_weight,
+                           0.01F, 0.0F, 0.95F, "%.2f");
+    }
+    return changed;
+}
+
+[[nodiscard]] bool draw_exposure_settings(EnvironmentSettings& environment) {
+    constexpr std::array<const char*, 2> tonemappers{"linear", "aces"};
+    bool changed =
         property_float("Exposure", environment.exposure, 0.01F, 0.001F, 100.0F);
     int tonemapper = environment.tonemapper == Tonemapper::Aces ? 1 : 0;
-    if (property_combo("Tonemapper", tonemapper, tonemappers)) {
+    if (property_combo("Tone mapper", tonemapper, tonemappers)) {
         environment.tonemapper =
             tonemapper == 1 ? Tonemapper::Aces : Tonemapper::Linear;
         changed = true;
     }
+    return changed;
+}
+
+[[nodiscard]] bool draw_fog_settings(EnvironmentSettings& environment) {
     Fog& fog = environment.fog;
-    changed |= property_checkbox("Fog", fog.enabled);
+    bool changed = property_checkbox("Enabled", fog.enabled);
     if (fog.enabled) {
-        changed |= property_color("Fog colour", fog.color);
-        changed |= property_float("Fog density", fog.density, 0.001F, 0.0F,
-                                  2.0F, "%.4f");
-        changed |= property_float("Fog height", fog.height, 0.05F, -1000.0F,
+        changed |= property_color("Colour", fog.color);
+        changed |=
+            property_float("Density", fog.density, 0.001F, 0.0F, 2.0F, "%.4f");
+        changed |= property_float("Height", fog.height, 0.05F, -1000.0F,
                                   1000.0F, "%.2f m");
-        changed |=
-            property_float("Fog falloff", fog.falloff, 0.005F, 0.0F, 10.0F);
-        changed |= property_float("Fog forward scatter", fog.anisotropy, 0.01F,
+        changed |= property_float("Falloff", fog.falloff, 0.005F, 0.0F, 10.0F);
+        changed |= property_float("Forward scattering", fog.anisotropy, 0.01F,
                                   -0.95F, 0.95F);
-        changed |= property_float("Fog distance", fog.distance, 0.5F, 1.0F,
-                                  500.0F, "%.1f m");
-        changed |=
-            property_float("Fog ambient", fog.ambient, 0.01F, 0.0F, 10.0F);
+        changed |= property_float("Distance", fog.distance, 0.5F, 1.0F, 500.0F,
+                                  "%.1f m");
+        changed |= property_float("Ambient", fog.ambient, 0.01F, 0.0F, 10.0F);
     }
+    return changed;
+}
+
+[[nodiscard]] bool
+draw_graphics_section(const char* label, EnvironmentSettings& environment,
+                      bool (*draw_properties)(EnvironmentSettings&)) {
+    if (!ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen)) {
+        return false;
+    }
+    bool changed = false;
+    if (begin_property_table("properties")) {
+        changed = draw_properties(environment);
+        end_property_table();
+    }
+    ImGui::TreePop();
+    return changed;
+}
+
+[[nodiscard]] bool draw_environment(EnvironmentSettings& environment) {
+    if (!ImGui::TreeNodeEx("Graphics Settings",
+                           ImGuiTreeNodeFlags_DefaultOpen)) {
+        return false;
+    }
+    bool changed = false;
+    changed |=
+        draw_graphics_section("Shadows", environment, draw_shadow_settings);
+    changed |= draw_graphics_section("TAA", environment, draw_taa_settings);
+    changed |= draw_graphics_section("Fog", environment, draw_fog_settings);
+    changed |= draw_graphics_section("Background & Sky", environment,
+                                     draw_background_settings);
+    changed |= draw_graphics_section("Ambient Light", environment,
+                                     draw_ambient_settings);
+    changed |= draw_graphics_section("Ambient Occlusion", environment,
+                                     draw_occlusion_settings);
+    changed |= draw_graphics_section("Exposure & Tone Mapping", environment,
+                                     draw_exposure_settings);
+    ImGui::TreePop();
     return changed;
 }
 
@@ -667,39 +734,42 @@ void draw_settings(EditorContext& context) {
     }
     SceneSettings settings = document->settings();
     bool changed = false;
-    if (begin_property_table("scene_settings")) {
-        changed |= draw_environment(settings.environment);
-        changed |=
-            property_checkbox("Destruction", settings.destruction.enabled);
-        changed |= property_float("Impact speed",
-                                  settings.destruction.minimum_impact_speed,
-                                  0.05F, 0.0F, 100.0F);
+    changed |= draw_environment(settings.environment);
+    if (ImGui::TreeNodeEx("General Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (begin_property_table("scene_settings")) {
+            changed |=
+                property_checkbox("Destruction", settings.destruction.enabled);
+            changed |= property_float("Impact speed",
+                                      settings.destruction.minimum_impact_speed,
+                                      0.05F, 0.0F, 100.0F);
 
-        std::vector<Guid> choices{Guid{}};
-        std::vector<std::string> labels{"none"};
-        for (const EntityRecord& entity : document->content().entities) {
-            if (entity.find_component(component_keys::camera) != nullptr) {
-                choices.push_back(entity.id);
-                labels.push_back(entity.name);
+            std::vector<Guid> choices{Guid{}};
+            std::vector<std::string> labels{"none"};
+            for (const EntityRecord& entity : document->content().entities) {
+                if (entity.find_component(component_keys::camera) != nullptr) {
+                    choices.push_back(entity.id);
+                    labels.push_back(entity.name);
+                }
             }
-        }
-        std::vector<const char*> items;
-        items.reserve(labels.size());
-        for (const std::string& label : labels) {
-            items.push_back(label.c_str());
-        }
-        int current = 0;
-        for (std::size_t index = 0; index < choices.size(); ++index) {
-            if (choices[index] == settings.starting_camera) {
-                current = static_cast<int>(index);
+            std::vector<const char*> items;
+            items.reserve(labels.size());
+            for (const std::string& label : labels) {
+                items.push_back(label.c_str());
             }
+            int current = 0;
+            for (std::size_t index = 0; index < choices.size(); ++index) {
+                if (choices[index] == settings.starting_camera) {
+                    current = static_cast<int>(index);
+                }
+            }
+            if (property_combo("Start camera", current, items)) {
+                settings.starting_camera =
+                    choices[static_cast<std::size_t>(current)];
+                changed = true;
+            }
+            end_property_table();
         }
-        if (property_combo("Start camera", current, items)) {
-            settings.starting_camera =
-                choices[static_cast<std::size_t>(current)];
-            changed = true;
-        }
-        end_property_table();
+        ImGui::TreePop();
     }
     if (changed) {
         document->apply(

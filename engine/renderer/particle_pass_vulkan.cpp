@@ -265,7 +265,8 @@ void ParticlePassVulkan::record(const OffscreenContext& context,
                      vk::ImageLayout::eGeneral,
                      vk::PipelineStageFlagBits::eColorAttachmentOutput,
                      vk::AccessFlagBits::eColorAttachmentWrite,
-                     vk::PipelineStageFlagBits::eFragmentShader,
+                     vk::PipelineStageFlagBits::eFragmentShader |
+                         vk::PipelineStageFlagBits::eComputeShader,
                      vk::AccessFlagBits::eShaderRead});
 }
 

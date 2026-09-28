@@ -210,6 +210,10 @@ make_render_environment(const Environment& environment) noexcept {
     result.ao_enabled = environment.ambient_occlusion_enabled();
     result.ao_distance = environment.ambient_occlusion_distance();
     result.ao_intensity = environment.ambient_occlusion_intensity();
+    result.soft_shadows_enabled = environment.soft_shadows_enabled();
+    result.shadow_softness = environment.shadow_softness();
+    result.taa_enabled = environment.taa_enabled();
+    result.taa_history_weight = environment.taa_history_weight();
     result.exposure = environment.exposure();
     result.tonemapper = environment.tonemapper();
     result.fog = environment.fog();

@@ -59,16 +59,23 @@ struct alignas(16) FrameUniforms {
     float fog_distance{};
     float fog_ambient{};
     std::uint32_t fog_enabled{};
-    std::uint32_t fog_pad0{};
-    std::uint32_t fog_pad1{};
+    Vec2 jitter{};
+    float shadow_softness{};
+    float taa_history_weight{};
+    std::uint32_t taa_enabled{};
+    std::uint32_t render_pad{};
 };
 
-static_assert(sizeof(FrameUniforms) == 448);
+static_assert(sizeof(FrameUniforms) == 464);
 static_assert(offsetof(FrameUniforms, fog_color) == 400);
 static_assert(offsetof(FrameUniforms, fog_density) == 412);
 static_assert(offsetof(FrameUniforms, fog_height) == 416);
 static_assert(offsetof(FrameUniforms, fog_ambient) == 432);
 static_assert(offsetof(FrameUniforms, fog_enabled) == 436);
+static_assert(offsetof(FrameUniforms, jitter) == 440);
+static_assert(offsetof(FrameUniforms, shadow_softness) == 448);
+static_assert(offsetof(FrameUniforms, taa_history_weight) == 452);
+static_assert(offsetof(FrameUniforms, taa_enabled) == 456);
 static_assert(offsetof(FrameUniforms, volume_origin) == 368);
 static_assert(offsetof(FrameUniforms, volume_cell) == 380);
 static_assert(offsetof(FrameUniforms, volume_dims) == 384);

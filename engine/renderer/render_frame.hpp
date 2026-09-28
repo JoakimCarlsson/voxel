@@ -58,6 +58,10 @@ struct RenderEnvironment {
     bool ao_enabled{};
     float ao_distance{};
     float ao_intensity{};
+    bool soft_shadows_enabled{};
+    float shadow_softness{};
+    bool taa_enabled{};
+    float taa_history_weight{};
     float exposure{};
     Tonemapper tonemapper{};
     Fog fog{};

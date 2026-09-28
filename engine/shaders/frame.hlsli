@@ -51,8 +51,11 @@ struct FrameUniforms {
     float fog_distance;
     float fog_ambient;
     uint fog_enabled;
-    uint fog_pad0;
-    uint fog_pad1;
+    float2 jitter;
+    float shadow_softness;
+    float taa_history_weight;
+    uint taa_enabled;
+    uint render_pad;
 };
 
 struct Light {
@@ -156,6 +159,14 @@ uint surface_grid(uint surface) {
     return surface >> 3u;
 }
 
+float3 previous_position(float3 position, uint surface) {
+    const uint grid = surface_grid(surface);
+    const GridRecord current = grids[grid];
+    const GridRecord previous = previous_grids[grid];
+    const float3 local = world_to_grid(current, position - current.origin);
+    return previous.origin + grid_to_world(previous, local);
+}
+
 float3 surface_normal(uint surface) {
     return grid_to_world_normal(grids[surface_grid(surface)],
                                 face_normal(surface_face(surface)));
@@ -170,6 +181,7 @@ int2 representative_pixel(int2 visibility_pixel) {
 }
 
 void camera_ray(float2 ndc, out float3 origin, out float3 direction) {
+    ndc -= float2(frame.jitter.x, -frame.jitter.y);
     const float3 offset = frame.camera_right * (ndc.x * frame.near_half_width) +
                           frame.camera_up * (ndc.y * frame.near_half_height);
     if (frame.orthographic != 0u) {

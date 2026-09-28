@@ -43,14 +43,44 @@ surfaces rather than from every grid.
 | 5c | Fog resolve | Compute, half resolution | Noisy fog, previous fog history, G-buffer position, set 0 | Current fog history, resolved fog |
 | 5d | Particle lighting | Compute, 64 particles per group | Sorted particles, density volume, set 0 | One SH lighting record per particle |
 | 5e | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
-| 6 | Composite | Fragment, swapchain pass | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Swapchain colour |
+| 5f | HDR composite | Compute, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Current HDR colour |
+| 5g | Temporal antialiasing | Compute, full resolution | Current HDR colour, previous colour and metadata, G-buffer, particles, set 0 | Current colour history and metadata |
+| 6 | Tone map | Fragment, swapchain pass | Current colour history, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
 The temporal pass writes the filter input into filter B, and the à-trous
 iterations use step sizes 1 and 2 and ping-pong
-`filter B -> filter A -> filter B`, so the composite reads filter B. Diffuse visibility, specular visibility and occlusion travel
+`filter B -> filter A -> filter B`, so the HDR composite reads filter B. Diffuse visibility, specular visibility and occlusion travel
 together in one image, so the denoiser is one chain whatever the material.
+
+The full resolution HDR composite is accumulated before exposure and tone
+mapping, while the game interface and editor UI are drawn after tone mapping.
+When `Environment::taa_enabled()` is true, the camera projection and ray
+origins use the same eight sample Halton jitter sequence, covering subpixel
+positions over successive frames. The TAA pass
+reprojects opaque pixels through each grid's previous transform and the
+previous jittered camera projection; sky pixels reproject by view direction.
+It bilinearly gathers valid history using surface identity and view distance,
+clamps it to the current 3x3 colour range, and blends in at least 5% of the
+new sample. `taa_history_weight` can lower the retained history further.
+Silhouette pixels admit a smaller amount of cross-surface
+history to smooth coverage without keeping long ghost trails. Particle opacity,
+additive particle radiance and glass coverage increase the new sample's weight
+because those surfaces do not provide independent motion vectors. Resize
+clears history. The previous colour is stored in HDR with a
+sample count; metadata stores its surface and view distance. Disabling TAA
+removes projection jitter and outputs the current HDR sample.
+
+`Environment::shadow_softness()` scales the light disc sampled by the visibility
+pass. Zero, or disabling soft shadows, sends shadow rays toward the light's
+centre. The per-light angular size or emitter size still supplies the base
+radius; direct light shading and the sun disc keep that authored size.
+
+The method follows the sample jitter and history validation approach described
+by [Karis's temporal supersampling talk](https://advances.realtimerendering.com/s2014/)
+and the [NVIDIA TAA survey](https://research.nvidia.com/labs/rtr/publication/yang2020survey/).
+Its particle handling follows [AMD's reactive mask guidance](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-temporal/).
 
 ## Particle passes
 
@@ -184,6 +214,9 @@ throws with the format name.
 | `fog_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's fog in-scattering, transmittance in `a` |
 | `fog_history[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated fog, ping-pong by frame parity |
 | `fog_resolved` | `R16G16B16A16_SFLOAT`, half resolution | The fog the composite upsamples |
+| `color_current` | `R16G16B16A16_SFLOAT` | Current frame's pre-exposure HDR colour, glass reactivity in `a` |
+| `color_history[2]` | `R16G16B16A16_SFLOAT` | Accumulated HDR colour and sample count in `a`, ping-pong by frame parity |
+| `color_meta[2]` | `R32G32_UINT` | View distance bits and surface id; zero depth bits mark invalid history |
 | Sun visibility | `R32_SFLOAT`, 3D, owned by `FogVolumeVulkan` | Baked sun visibility for the fog march |
 
 Non-attachment images stay in the general layout and are read by subscript on
@@ -196,7 +229,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 448 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 464 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
@@ -405,7 +438,7 @@ Fog is laid over the result first, as `color * fog.a + fog.rgb`, then
 particles, as
 `color * particles.a + particles.rgb`, so they are HDR and share the world's
 exposure and tone curve.
-The result is multiplied by exposure and tonemapped with the ACES fit, which
+The temporally resolved result is multiplied by exposure and tonemapped with the ACES fit, which
 scales its input by 0.6 as the Narkowicz fit expects, or left linear, then
 written to the sRGB swapchain, which applies the transfer function.
 
@@ -447,7 +480,10 @@ every shader that does not read it.
 | `light_cluster.comp.hlsl` | Per-tile bounds and the light bitmask |
 | `temporal.comp.hlsl` | Grid-motion reprojection, moment clamping and accumulation of visibility |
 | `atrous.comp.hlsl` | Edge-aware visibility filter, step in a push constant |
-| `composite.frag.hlsl` | Sky, albedo, fog, particles, exposure, tonemap |
+| `composite.hlsli` | Sky, albedo, glass, fog and particle shading |
+| `composite.comp.hlsl` | Full resolution HDR composite |
+| `taa.comp.hlsl` | Colour reprojection and accumulation |
+| `composite.frag.hlsl` | Exposure and tone map into the swapchain |
 | `particle_light.comp.hlsl` | Per-particle SH lighting, world shadows and volumetric self-shadowing |
 | `particle.vert.hlsl` | One billboard quad per sorted particle |
 | `particle.frag.hlsl` | Procedural sprites, the cube sprite's ray test, soft fade and shading |

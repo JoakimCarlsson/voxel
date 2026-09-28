@@ -19,7 +19,9 @@ constexpr std::uint32_t visibility_images = 4;
 constexpr std::uint32_t temporal_images = 8;
 constexpr std::uint32_t atrous_images = 4;
 constexpr std::uint32_t atrous_set_count = 2;
-constexpr std::uint32_t composite_images = 9;
+constexpr std::uint32_t composite_images = 1;
+constexpr std::uint32_t composite_hdr_images = 10;
+constexpr std::uint32_t taa_images = 8;
 constexpr std::uint32_t fog_march_images = 3;
 constexpr std::uint32_t fog_resolve_images = 5;
 constexpr std::array<std::int32_t, 2> atrous_steps{1, 2};
@@ -364,6 +366,12 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
                    shaders::fog_resolve_comp, 0},
       particles_{renderer.device, renderer.allocator, frame_resources_.layout(),
                  renderer.depth_format},
+      composite_hdr_{renderer.device,         frame_resources_.layout(),
+                     composite_hdr_images,    1,
+                     shaders::composite_comp, 0},
+      taa_{renderer.device,   frame_resources_.layout(),
+           taa_images,        2,
+           shaders::taa_comp, 0},
       composite_{renderer.device, frame_resources_.layout()} {}
 
 void VoxelRendererVulkan::bind_targets() {
@@ -395,9 +403,20 @@ void VoxelRendererVulkan::bind_targets() {
     atrous_.bind_images(1, std::array{filter_a, filter_b, position, surface});
     const vk::ImageView filtered =
         atrous_steps.size() % 2 == 1 ? filter_a : filter_b;
-    composite_.bind_images(std::array{
-        position, albedo, material, irradiance, specular, filtered, surface,
-        targets_.particles().view, targets_.fog_resolved().view});
+    composite_hdr_.bind_images(0, std::array{position, albedo, material,
+                                             irradiance, specular, filtered,
+                                             surface, targets_.particles().view,
+                                             targets_.fog_resolved().view,
+                                             targets_.color_current().view});
+    for (std::uint32_t parity = 0; parity < 2; ++parity) {
+        taa_.bind_images(
+            parity, std::array{position, surface, targets_.color_current().view,
+                               targets_.color_history(parity ^ 1U).view,
+                               targets_.color_meta(parity ^ 1U).view,
+                               targets_.color_history(parity).view,
+                               targets_.color_meta(parity).view,
+                               targets_.particles().view});
+    }
     fog_march_.bind_images(
         0, std::array{position, targets_.fog_noisy().view, fog_volume_.view()});
     for (std::uint32_t parity = 0; parity < 2; ++parity) {
@@ -477,7 +496,9 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     const vk::DescriptorSet frame_set = frame_resources_.set();
 
     for (const TargetImage* image : {&targets_.history_visibility(parity_ ^ 1U),
-                                     &targets_.history_meta(parity_ ^ 1U)}) {
+                                     &targets_.history_meta(parity_ ^ 1U),
+                                     &targets_.color_history(parity_ ^ 1U),
+                                     &targets_.color_meta(parity_ ^ 1U)}) {
         barrier_compute_to_compute(command_buffer, *image);
     }
 
@@ -567,8 +588,28 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         particles_.record(context, targets_, frame_set);
     }
 
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "composite hdr");
+        composite_hdr_.dispatch(command_buffer, context.extent, frame_set, 0,
+                                nullptr);
+        barrier_compute_to_compute(command_buffer, targets_.color_current());
+    }
+
+    {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer, "taa");
+        taa_.dispatch(command_buffer, context.extent, frame_set, parity_,
+                      nullptr);
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.color_history(parity_));
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.color_meta(parity_));
+    }
+
+    composite_.bind_images(std::array{targets_.color_history(parity_).view});
+
     history_.view_projection =
-        frame.camera ? frame.camera->view_projection : identity();
+        make_frame_uniforms(frame, history_, grid_count_).view_projection;
     history_.camera_position = frame.camera ? frame.camera->position : Vec3{};
     ++history_.frame_index;
 }
