@@ -23,6 +23,12 @@ and it casts and receives nothing. Nothing about it is discarded, so
 reactivating the branch puts it back in the next frame unchanged. See
 [Entity](api/scene/entity.md).
 
+The primary pass draws only grids whose transformed bounds intersect the camera
+frustum. Its visible-grid index buffer preserves the full grid table indices
+stored in the G-buffer. Off-screen grids remain in the world volume and grid
+table so they can cast shadows into the view; visibility rays run from visible
+surfaces rather than from every grid.
+
 | # | Pass | Kind | Reads | Writes |
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |
@@ -37,14 +43,55 @@ reactivating the branch puts it back in the next frame unchanged. See
 | 5c | Fog resolve | Compute, half resolution | Noisy fog, previous fog history, G-buffer position, set 0 | Current fog history, resolved fog |
 | 5d | Particle lighting | Compute, 64 particles per group | Sorted particles, density volume, set 0 | One SH lighting record per particle |
 | 5e | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
-| 6 | Composite | Fragment, swapchain pass | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Swapchain colour |
+| 5f | HDR composite | Compute, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Current HDR colour |
+| 5g | Temporal antialiasing | Compute, full resolution | Current HDR colour, previous colour and metadata, G-buffer, particles, set 0 | Current colour history and metadata |
+| 5h | Bloom | Compute, half resolution down to 1/32 | Current HDR colour history and bloom levels | Five downsample levels and four upsample levels |
+| 6 | Tone map | Fragment, swapchain pass | Current colour history, bloom, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
 The temporal pass writes the filter input into filter B, and the à-trous
 iterations use step sizes 1 and 2 and ping-pong
-`filter B -> filter A -> filter B`, so the composite reads filter B. Diffuse visibility, specular visibility and occlusion travel
+`filter B -> filter A -> filter B`, so the HDR composite reads filter B. Diffuse visibility, specular visibility and occlusion travel
 together in one image, so the denoiser is one chain whatever the material.
+
+The full resolution HDR composite is accumulated before exposure and tone
+mapping, while the game interface and editor UI are drawn after tone mapping.
+When `Environment::taa_enabled()` is true, the camera projection and ray
+origins use the same eight sample Halton jitter sequence, covering subpixel
+positions over successive frames. The TAA pass
+reprojects opaque pixels through each grid's previous transform and the
+previous jittered camera projection; sky pixels reproject by view direction.
+It bilinearly gathers valid history using surface identity and view distance,
+clamps it to the current 3x3 colour range, and blends in at least 5% of the
+new sample. `taa_history_weight` can lower the retained history further.
+Silhouette pixels admit a smaller amount of cross-surface
+history to smooth coverage without keeping long ghost trails. Particle opacity,
+additive particle radiance and glass coverage increase the new sample's weight
+because those surfaces do not provide independent motion vectors. Resize
+clears history. The previous colour is stored in HDR with a
+sample count; metadata stores its surface and view distance. Disabling TAA
+removes projection jitter and outputs the current HDR sample.
+
+Bloom extracts bright pixels with a soft knee at the scene's linear HDR
+threshold, then builds five half-resolution levels by 2x2 downsampling.
+Upsampling blends each level with a filtered coarser level. The final pass
+bilinearly samples the half-resolution bloom image, adds it to the resolved HDR
+colour using the scene's intensity, and applies exposure and tonemapping.
+Bloom stays outside TAA history. Disabling it or setting intensity to zero
+skips the pyramid.
+The lower-resolution wide blur follows the performance approach described in
+[Unreal Engine's bloom documentation](https://dev.epicgames.com/documentation/unreal-engine/bloom-in-unreal-engine).
+
+`Environment::shadow_softness()` scales the light disc sampled by the visibility
+pass. Zero, or disabling soft shadows, sends shadow rays toward the light's
+centre. The per-light angular size or emitter size still supplies the base
+radius; direct light shading and the sun disc keep that authored size.
+
+The method follows the sample jitter and history validation approach described
+by [Karis's temporal supersampling talk](https://advances.realtimerendering.com/s2014/)
+and the [NVIDIA TAA survey](https://research.nvidia.com/labs/rtr/publication/yang2020survey/).
+Its particle handling follows [AMD's reactive mask guidance](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-temporal/).
 
 ## Particle passes
 
@@ -178,6 +225,9 @@ throws with the format name.
 | `fog_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's fog in-scattering, transmittance in `a` |
 | `fog_history[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated fog, ping-pong by frame parity |
 | `fog_resolved` | `R16G16B16A16_SFLOAT`, half resolution | The fog the composite upsamples |
+| `color_current` | `R16G16B16A16_SFLOAT` | Current frame's pre-exposure HDR colour, glass reactivity in `a` |
+| `color_history[2]` | `R16G16B16A16_SFLOAT` | Accumulated HDR colour and sample count in `a`, ping-pong by frame parity |
+| `color_meta[2]` | `R32G32_UINT` | View distance bits and surface id; zero depth bits mark invalid history |
 | Sun visibility | `R32_SFLOAT`, 3D, owned by `FogVolumeVulkan` | Baked sun visibility for the fog march |
 
 Non-attachment images stay in the general layout and are read by subscript on
@@ -190,14 +240,15 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 448 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 464 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
-| 2 | Storage buffer | `GridRecord[]`, 80 bytes each, up to 64 grids: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
+| 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
-| 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, _, _)` |
+| 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, transmission, _)` |
 | 7 | Storage buffer | `GridRecord[]` as each grid stood in the previous frame, in this frame's order |
 | 10 | Storage buffer | Grid indices the world volume gathers from, one list per dirty region |
 | 11 | Storage buffer | The particle density volume, one float per cell |
+| 12 | Storage buffer | Indices of grids that contain transmissive voxels, rebuilt when grid content changes |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in
@@ -230,9 +281,13 @@ pass writes the world position, the view distance, the palette colour and
 emissive, the roughness and metallic pair, and the surface id
 `grid * 8 + face`, and sets `SV_Depth` from the view-projection. The face id
 stays in grid space; the lighting pass turns `face_normal(face)` into a world
-normal with `grid_to_world_normal`, the inverse transpose, which is what keeps a
-non-uniform scale from tilting a face's shading. On a miss it writes zeroes and depth
-zero, so the G-buffer is always fully defined.
+normal with `grid_to_world_normal`, the inverse transpose, which keeps a
+non-uniform scale from tilting a face's shading. On a miss it writes zeroes and
+depth zero, so the G-buffer is fully defined.
+
+Transmission comes from the palette's second vector. Primary rays skip
+transmissive voxels, including glass, so the nearest opaque surface behind them
+reaches the G-buffer. Shadow and ambient-occlusion rays skip them as well.
 
 ## Lighting pass
 
@@ -292,6 +347,13 @@ Shadow and occlusion rays are traced through a world volume rather than grid
 by grid: one 32-bit grid id per voxel-sized cell and four occupancy levels,
 each a 2x2x2 reduction of the one below, which let a ray skip 2, 4, 8 or 16
 empty cells at a time.
+
+Grids whose bounds extend outside the volume are kept in a separate per-frame
+list. After tracing the volume, a shadow or occlusion ray tests these grids
+directly. This preserves shadows across the whole scene while keeping the dense
+volume small. Primary rendering already draws each grid's bounding box, so
+boxes outside the view produce no fragments; shadow casters remain available
+even when they are behind the camera.
 
 `WorldVolumeTracker` compares each frame's grids with the last frame's by
 handle, `version()` and `transform_version()`, and rebuilds only what changed.
@@ -369,18 +431,25 @@ the nearest sample.
 
 Misses take the sky or the flat background colour depending on
 `BackgroundMode`. Hits compute
-`diffuse * (irradiance * V_d + ambient) + tint * (specular * V_s + ambient) + albedo * emissive`,
+`diffuse * (irradiance * V_d / pi + ambient) + tint * (specular * V_s + ambient) + albedo * emissive`,
 where `V_d` and `V_s` are the filtered diffuse and specular visibility,
-`ambient` is `frame.ambient * occlusion`, `tint` is
-`mix(0.04, albedo, metallic)` and `diffuse` is `albedo * (1 - metallic)`.
+`ambient` is `frame.ambient * occlusion`, `tint` is roughness-aware Schlick
+Fresnel from `mix(0.04, albedo, metallic)` and the view-normal angle, and
+`diffuse` is `albedo * (1 - metallic) * (1 - tint)`. Direct diffuse irradiance
+is divided by `pi`; the authored ambient setting is used as given.
 The ambient term is reflected by the specular tint as well as the diffuse
 colour, which is what stops metals from reading as black without an
 environment probe.
+When any grid contains transmissive voxels, the composite traces those grids
+for the nearest glass surface in front of the opaque G-buffer hit. It blends
+the background with a light colour tint and adds sky and direct-light
+reflections weighted by Schlick Fresnel. This handles one visible glass layer
+per pixel; it does not refract the view or model thickness-dependent absorption.
 Fog is laid over the result first, as `color * fog.a + fog.rgb`, then
 particles, as
 `color * particles.a + particles.rgb`, so they are HDR and share the world's
 exposure and tone curve.
-The result is multiplied by exposure and tonemapped with the ACES fit, which
+The temporally resolved result is multiplied by exposure and tonemapped with the ACES fit, which
 scales its input by 0.6 as the Narkowicz fit expects, or left linear, then
 written to the sRGB swapchain, which applies the transfer function.
 
@@ -422,7 +491,10 @@ every shader that does not read it.
 | `light_cluster.comp.hlsl` | Per-tile bounds and the light bitmask |
 | `temporal.comp.hlsl` | Grid-motion reprojection, moment clamping and accumulation of visibility |
 | `atrous.comp.hlsl` | Edge-aware visibility filter, step in a push constant |
-| `composite.frag.hlsl` | Sky, albedo, fog, particles, exposure, tonemap |
+| `composite.hlsli` | Sky, albedo, glass, fog and particle shading |
+| `composite.comp.hlsl` | Full resolution HDR composite |
+| `taa.comp.hlsl` | Colour reprojection and accumulation |
+| `composite.frag.hlsl` | Exposure and tone map into the swapchain |
 | `particle_light.comp.hlsl` | Per-particle SH lighting, world shadows and volumetric self-shadowing |
 | `particle.vert.hlsl` | One billboard quad per sorted particle |
 | `particle.frag.hlsl` | Procedural sprites, the cube sprite's ray test, soft fade and shading |

@@ -13,6 +13,36 @@ namespace {
     return Vec3{color.r, color.g, color.b};
 }
 
+[[nodiscard]] float halton(std::uint32_t index, std::uint32_t base) noexcept {
+    float result = 0.0F;
+    float scale = 1.0F;
+    while (index > 0) {
+        scale /= static_cast<float>(base);
+        result += scale * static_cast<float>(index % base);
+        index /= base;
+    }
+    return result;
+}
+
+[[nodiscard]] Vec2 frame_jitter(std::uint32_t frame_index,
+                                Extent extent) noexcept {
+    if (extent.width == 0 || extent.height == 0) {
+        return {};
+    }
+    const std::uint32_t sample = frame_index % 8U + 1U;
+    return Vec2{
+        (halton(sample, 2U) - 0.5F) * 2.0F / static_cast<float>(extent.width),
+        (halton(sample, 3U) - 0.5F) * 2.0F / static_cast<float>(extent.height)};
+}
+
+[[nodiscard]] Mat4 jitter_projection(Mat4 projection, Vec2 jitter) noexcept {
+    for (std::size_t column = 0; column < 4; ++column) {
+        projection.m[column * 4] += jitter.x * projection.m[column * 4 + 3];
+        projection.m[column * 4 + 1] += jitter.y * projection.m[column * 4 + 3];
+    }
+    return projection;
+}
+
 } // namespace
 
 Vec3 sky_ambient(const RenderEnvironment& environment) noexcept {
@@ -30,7 +60,11 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
     uniforms.prev_view_projection = history.view_projection;
     if (frame.camera) {
         const RenderCamera& camera = *frame.camera;
-        uniforms.view_projection = camera.view_projection;
+        uniforms.jitter = frame.environment.taa_enabled
+                              ? frame_jitter(history.frame_index, frame.extent)
+                              : Vec2{};
+        uniforms.view_projection =
+            jitter_projection(camera.view_projection, uniforms.jitter);
         uniforms.camera_position = camera.position;
         uniforms.z_near = camera.z_near;
         uniforms.camera_right = camera.right;
@@ -65,6 +99,13 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
         static_cast<std::uint32_t>(environment.background_mode);
     uniforms.background_color = to_vec3(environment.background);
     uniforms.ao_intensity = environment.ao_intensity;
+    uniforms.shadow_softness =
+        environment.soft_shadows_enabled ? environment.shadow_softness : 0.0F;
+    uniforms.taa_enabled = environment.taa_enabled ? 1U : 0U;
+    uniforms.taa_history_weight = environment.taa_history_weight;
+    uniforms.bloom_enabled = environment.bloom_enabled ? 1U : 0U;
+    uniforms.bloom_threshold = environment.bloom_threshold;
+    uniforms.bloom_intensity = environment.bloom_intensity;
     uniforms.world_origin = frame.world_volume.origin;
     uniforms.world_enabled = frame.world_volume.enabled ? 1U : 0U;
     uniforms.world_dims = {frame.world_volume.dims.x, frame.world_volume.dims.y,
@@ -91,6 +132,7 @@ GpuPaletteEntry make_gpu_palette_entry(const Material& material) noexcept {
     entry.emissive = std::max(material.emissive, 0.0F);
     entry.roughness = std::clamp(material.roughness, 0.02F, 1.0F);
     entry.metallic = std::clamp(material.metallic, 0.0F, 1.0F);
+    entry.transmission = std::clamp(material.transmission, 0.0F, 1.0F);
     return entry;
 }
 

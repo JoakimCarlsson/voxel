@@ -51,14 +51,6 @@ float3 fast_of(float4 visibility, uint packed) {
     return float3(visibility.w, f16tof32(packed), f16tof32(packed >> 16u));
 }
 
-float3 previous_position(float3 position, uint surface) {
-    const uint grid = surface_grid(surface);
-    const GridRecord current = grids[grid];
-    const GridRecord previous = previous_grids[grid];
-    const float3 local = world_to_grid(current, position - current.origin);
-    return previous.origin + grid_to_world(previous, local);
-}
-
 History reproject(float3 position, uint surface) {
     History history;
     history.mean = float3(0.0, 0.0, 0.0);

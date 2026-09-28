@@ -31,6 +31,13 @@ struct SettingSpec {
         {"environment.ambient_occlusion", SettingType::Bool, {}},
         {"environment.ambient_occlusion_distance", SettingType::Float, {}},
         {"environment.ambient_occlusion_intensity", SettingType::Float, {}},
+        {"environment.soft_shadows_enabled", SettingType::Bool, {}},
+        {"environment.shadow_softness", SettingType::Float, {}},
+        {"environment.taa_enabled", SettingType::Bool, {}},
+        {"environment.taa_history_weight", SettingType::Float, {}},
+        {"environment.bloom_enabled", SettingType::Bool, {}},
+        {"environment.bloom_threshold", SettingType::Float, {}},
+        {"environment.bloom_intensity", SettingType::Float, {}},
         {"environment.exposure", SettingType::Float, {}},
         {"environment.tonemapper", SettingType::Enum, {"linear", "aces"}},
         {"environment.fog_enabled", SettingType::Bool, {}},
@@ -77,6 +84,18 @@ struct SettingSpec {
     }
     if (key == "environment.ambient_occlusion_intensity") {
         return &environment.ambient_occlusion_intensity;
+    }
+    if (key == "environment.shadow_softness") {
+        return &environment.shadow_softness;
+    }
+    if (key == "environment.taa_history_weight") {
+        return &environment.taa_history_weight;
+    }
+    if (key == "environment.bloom_threshold") {
+        return &environment.bloom_threshold;
+    }
+    if (key == "environment.bloom_intensity") {
+        return &environment.bloom_intensity;
     }
     if (key == "environment.exposure") {
         return &environment.exposure;
@@ -129,6 +148,15 @@ struct SettingSpec {
 [[nodiscard]] bool* bool_of(SceneSettings& settings, std::string_view key) {
     if (key == "environment.ambient_occlusion") {
         return &settings.environment.ambient_occlusion;
+    }
+    if (key == "environment.soft_shadows_enabled") {
+        return &settings.environment.soft_shadows_enabled;
+    }
+    if (key == "environment.taa_enabled") {
+        return &settings.environment.taa_enabled;
+    }
+    if (key == "environment.bloom_enabled") {
+        return &settings.environment.bloom_enabled;
     }
     if (key == "environment.fog_enabled") {
         return &settings.environment.fog.enabled;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 
 namespace voxel {
@@ -17,6 +18,41 @@ constexpr std::uint32_t minimum_grids = 16;
 constexpr std::uint32_t minimum_lights = 16;
 constexpr std::uint32_t minimum_density_cells = 64;
 constexpr std::array<std::uint32_t, 6> ray_stat_words{};
+
+[[nodiscard]] bool grid_intersects_view(const GridRecord& grid,
+                                        const Mat4& view_projection) noexcept {
+    const auto& m = view_projection.m;
+    const Vec3 size{
+        static_cast<float>(grid.dims[0]) * VoxelGrid::voxel_size_meters,
+        static_cast<float>(grid.dims[1]) * VoxelGrid::voxel_size_meters,
+        static_cast<float>(grid.dims[2]) * VoxelGrid::voxel_size_meters};
+    std::uint32_t outside_all_corners = 0x3fU;
+    for (std::uint32_t corner = 0; corner < 8; ++corner) {
+        const Vec3 local{(corner & 1U) != 0U ? size.x : 0.0F,
+                         (corner & 2U) != 0U ? size.y : 0.0F,
+                         (corner & 4U) != 0U ? size.z : 0.0F};
+        const Vec3 world = grid.origin + grid.basis_x * local.x +
+                           grid.basis_y * local.y + grid.basis_z * local.z;
+        const float x =
+            m[0] * world.x + m[4] * world.y + m[8] * world.z + m[12];
+        const float y =
+            m[1] * world.x + m[5] * world.y + m[9] * world.z + m[13];
+        const float z =
+            m[2] * world.x + m[6] * world.y + m[10] * world.z + m[14];
+        const float w =
+            m[3] * world.x + m[7] * world.y + m[11] * world.z + m[15];
+        const float margin = 1e-4F * std::max(1.0F, std::abs(w));
+        const std::uint32_t outside =
+            (x < -w - margin ? 1U : 0U) | (x > w + margin ? 2U : 0U) |
+            (y < -w - margin ? 4U : 0U) | (y > w + margin ? 8U : 0U) |
+            (z < -margin ? 16U : 0U) | (z > w + margin ? 32U : 0U);
+        outside_all_corners &= outside;
+        if (outside_all_corners == 0U) {
+            return true;
+        }
+    }
+    return false;
+}
 
 [[nodiscard]] std::uint64_t wide(std::uint32_t low, std::uint32_t high) {
     constexpr unsigned word_bits = 32U;
@@ -85,13 +121,19 @@ void FrameResourcesVulkan::initialize() {
                                        1, stages},
         vk::DescriptorSetLayoutBinding{11, vk::DescriptorType::eStorageBuffer,
                                        1, stages},
+        vk::DescriptorSetLayoutBinding{12, vk::DescriptorType::eStorageBuffer,
+                                       1, stages},
+        vk::DescriptorSetLayoutBinding{13, vk::DescriptorType::eStorageBuffer,
+                                       1, stages},
+        vk::DescriptorSetLayoutBinding{14, vk::DescriptorType::eStorageBuffer,
+                                       1, stages},
     };
     layout_ = device_.createDescriptorSetLayout(
         vk::DescriptorSetLayoutCreateInfo{{}, bindings});
 
     const std::array pool_sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 9},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 12},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
                                1 + WorldVolumeVulkan::occupancy_levels},
     };
@@ -114,6 +156,15 @@ void FrameResourcesVulkan::initialize() {
                            vk::BufferUsageFlagBits::eStorageBuffer);
     density_buffer_ =
         create_host_buffer(allocator_, sizeof(float) * minimum_density_cells,
+                           vk::BufferUsageFlagBits::eStorageBuffer);
+    transmissive_grids_buffer_ =
+        create_host_buffer(allocator_, sizeof(std::uint32_t) * minimum_grids,
+                           vk::BufferUsageFlagBits::eStorageBuffer);
+    fallback_grids_buffer_ =
+        create_host_buffer(allocator_, sizeof(std::uint32_t) * minimum_grids,
+                           vk::BufferUsageFlagBits::eStorageBuffer);
+    visible_grids_buffer_ =
+        create_host_buffer(allocator_, sizeof(std::uint32_t) * minimum_grids,
                            vk::BufferUsageFlagBits::eStorageBuffer);
     world_volume_.create_pipelines(layout_);
     ensure_capacity(minimum_voxel_words, minimum_palette_entries, minimum_grids,
@@ -145,6 +196,21 @@ void FrameResourcesVulkan::ensure_capacity(std::uint32_t voxel_words,
         changed;
     changed =
         grow_host_buffer(allocator_, lights_buffer_, light_bytes) || changed;
+    changed =
+        grow_host_buffer(allocator_, transmissive_grids_buffer_,
+                         VkDeviceSize{std::max(grid_count, minimum_grids)} *
+                             sizeof(std::uint32_t)) ||
+        changed;
+    changed =
+        grow_host_buffer(allocator_, fallback_grids_buffer_,
+                         VkDeviceSize{std::max(grid_count, minimum_grids)} *
+                             sizeof(std::uint32_t)) ||
+        changed;
+    changed =
+        grow_host_buffer(allocator_, visible_grids_buffer_,
+                         VkDeviceSize{std::max(grid_count, minimum_grids)} *
+                             sizeof(std::uint32_t)) ||
+        changed;
     if (changed) {
         write_descriptor_set();
     }
@@ -217,12 +283,36 @@ void FrameResourcesVulkan::write_descriptor_set() {
                                &density_info},
         {});
 
+    const vk::DescriptorBufferInfo transmissive_grids_info{
+        vk::Buffer{transmissive_grids_buffer_.buffer}, 0, VK_WHOLE_SIZE};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 12, 0, 1,
+                               vk::DescriptorType::eStorageBuffer, nullptr,
+                               &transmissive_grids_info},
+        {});
+
     const vk::DescriptorBufferInfo ray_stats_info{
         vk::Buffer{ray_stats_buffer_.buffer}, 0, VK_WHOLE_SIZE};
     device_.updateDescriptorSets(
         vk::WriteDescriptorSet{set_, 9, 0, 1,
                                vk::DescriptorType::eStorageBuffer, nullptr,
                                &ray_stats_info},
+        {});
+
+    const vk::DescriptorBufferInfo fallback_grids_info{
+        vk::Buffer{fallback_grids_buffer_.buffer}, 0, VK_WHOLE_SIZE};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 13, 0, 1,
+                               vk::DescriptorType::eStorageBuffer, nullptr,
+                               &fallback_grids_info},
+        {});
+
+    const vk::DescriptorBufferInfo visible_grids_info{
+        vk::Buffer{visible_grids_buffer_.buffer}, 0, VK_WHOLE_SIZE};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 14, 0, 1,
+                               vk::DescriptorType::eStorageBuffer, nullptr,
+                               &visible_grids_info},
         {});
 
     if (clusters_buffer_.buffer != nullptr) {
@@ -308,6 +398,7 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
     std::vector<GpuPaletteEntry> palettes(
         std::max<std::size_t>(table.palette_entries, minimum_palette_entries),
         GpuPaletteEntry{});
+    transmissive_grids_.clear();
     for (std::size_t index = 0; index < frame.grids.size(); ++index) {
         const VoxelGrid& grid = *frame.grids[index].grid;
         const GridRecord& record = table.records[index];
@@ -316,6 +407,13 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
                         static_cast<std::size_t>(record.voxel_word_offset) * 4,
                     materials.data(), materials.size());
         const std::span<const Material> palette = grid.palette();
+        if (std::any_of(materials.begin(), materials.end(),
+                        [&palette](MaterialId material) {
+                            return material != 0 &&
+                                   palette[material].transmission > 0.0F;
+                        })) {
+            transmissive_grids_.push_back(static_cast<std::uint32_t>(index));
+        }
         for (std::size_t entry = 0; entry < palette.size(); ++entry) {
             palettes[record.palette_offset + entry] =
                 make_gpu_palette_entry(palette[entry]);
@@ -324,6 +422,11 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
     write_host_buffer(allocator_, voxels_buffer_, packed.data(), packed.size());
     write_host_buffer(allocator_, palettes_buffer_, palettes.data(),
                       palettes.size() * palette_entry_bytes);
+    if (!transmissive_grids_.empty()) {
+        write_host_buffer(allocator_, transmissive_grids_buffer_,
+                          transmissive_grids_.data(),
+                          transmissive_grids_.size() * sizeof(std::uint32_t));
+    }
     write_host_buffer(allocator_, table_buffer_, table.records.data(),
                       table.records.size() * sizeof(GridRecord));
     records_ = table.records;
@@ -417,6 +520,23 @@ std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
 
     const auto grid_count = static_cast<std::uint32_t>(frame.grids.size());
     FrameUniforms uniforms = make_frame_uniforms(frame, history, grid_count);
+    std::vector<std::uint32_t> fallback_grids;
+    if (frame.world_volume.enabled) {
+        for (std::uint32_t index = 0; index < grid_count; ++index) {
+            if (!grid_fits_world_volume(records_[index], frame.world_volume)) {
+                fallback_grids.push_back(index);
+            }
+        }
+    }
+    if (!fallback_grids.empty()) {
+        write_host_buffer(allocator_, fallback_grids_buffer_,
+                          fallback_grids.data(),
+                          fallback_grids.size() * sizeof(std::uint32_t));
+    }
+    uniforms.fallback_grid_count =
+        static_cast<std::uint32_t>(fallback_grids.size());
+    uniforms.transmissive_grid_count =
+        static_cast<std::uint32_t>(transmissive_grids_.size());
     uniforms.profile_rays = profile_rays_ ? 1U : 0U;
     uniforms.volume_origin = volume.origin;
     uniforms.volume_cell = volume.cell_size;
@@ -424,10 +544,27 @@ std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
         volume.empty() ? std::array<std::uint32_t, 3>{} : volume.dims;
     uniforms.volume_shadows = volume.casts_shadows ? 1U : 0U;
     write_host_buffer(allocator_, frame_buffer_, &uniforms, sizeof(uniforms));
-    return grid_count;
+    std::vector<std::uint32_t> visible_grids;
+    visible_grids.reserve(grid_count);
+    for (std::uint32_t index = 0; index < grid_count; ++index) {
+        if (!frame.camera ||
+            grid_intersects_view(records_[index],
+                                 frame.camera->view_projection)) {
+            visible_grids.push_back(index);
+        }
+    }
+    if (!visible_grids.empty()) {
+        write_host_buffer(allocator_, visible_grids_buffer_,
+                          visible_grids.data(),
+                          visible_grids.size() * sizeof(std::uint32_t));
+    }
+    return static_cast<std::uint32_t>(visible_grids.size());
 }
 
 void FrameResourcesVulkan::cleanup() noexcept {
+    destroy_host_buffer(allocator_, visible_grids_buffer_);
+    destroy_host_buffer(allocator_, fallback_grids_buffer_);
+    destroy_host_buffer(allocator_, transmissive_grids_buffer_);
     destroy_host_buffer(allocator_, density_buffer_);
     destroy_host_buffer(allocator_, world_candidates_buffer_);
     destroy_host_buffer(allocator_, ray_stats_buffer_);

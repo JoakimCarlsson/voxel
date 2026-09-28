@@ -7,7 +7,7 @@
 Per-scene settings that are not attached to any object: what the camera sees
 where nothing is hit, where ambient light comes from, how strong ambient
 occlusion is, how thick the fog is, and how the final image is exposed and
-tonemapped.
+tonemapped. TAA and soft shadows are also configured here.
 
 Exactly one exists per [Scene](scene.md), reached with `scene.environment()`.
 It is always present and cannot be created or destroyed.
@@ -69,6 +69,15 @@ rather than flooding the scene flatly.
 | `void set_exposure(float)` | `1` | Multiplies the composited colour before tonemapping. Clamped to at least 0.0001. |
 | `void set_tonemapper(Tonemapper)` | `Aces` | |
 
+Bloom is applied to temporally resolved HDR colour before exposure and tone
+mapping. A five-level half-resolution pyramid uses a soft brightness threshold.
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_bloom_enabled(bool)` | `true` | Enables HDR bloom. |
+| `void set_bloom_threshold(float)` | `1` | Threshold in linear HDR units, clamped to at least 0. |
+| `void set_bloom_intensity(float)` | `0.08` | Contribution before exposure, clamped to [0, 1]. |
+
 | `Tonemapper` | Effect |
 | --- | --- |
 | `Linear` | No curve. Values above 1 clip. |
@@ -77,6 +86,18 @@ rather than flooding the scene flatly.
 Because light energy is artistic rather than physical, exposure is the knob to
 reach for when a scene is too bright or too dark overall, and light energy is
 the knob for the balance between lights.
+
+## Antialiasing and shadows
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `void set_taa_enabled(bool)` | `true` | Disabling uses pixel-centre samples and current-frame colour. |
+| `void set_taa_history_weight(float)` | `0.92` | Maximum weight of valid previous HDR colour, clamped to [0, 0.95]. Lower values respond faster but smooth edges less. |
+| `void set_soft_shadows_enabled(bool)` | `true` | Disabling traces toward each light's centre for hard shadows. |
+| `void set_shadow_softness(float)` | `1` | Scales the stochastic shadow-ray spread from each light's [size](light.md), clamped to [0, 4]. Zero gives hard shadows. It does not change the light's direct illumination or sun disc. |
+
+Each method has a getter with the same name minus `set_`. The editor exposes
+these controls in **Scene Settings**, and scene files save their values.
 
 ## Fog
 

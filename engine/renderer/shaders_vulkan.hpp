@@ -84,4 +84,20 @@ inline constexpr std::uint32_t composite_frag[] =
 #include "voxel_shaders/composite.frag.inc"
     ;
 
+inline constexpr std::uint32_t composite_comp[] =
+#include "voxel_shaders/composite.comp.inc"
+    ;
+
+inline constexpr std::uint32_t bloom_down_comp[] =
+#include "voxel_shaders/bloom_down.comp.inc"
+    ;
+
+inline constexpr std::uint32_t bloom_up_comp[] =
+#include "voxel_shaders/bloom_up.comp.inc"
+    ;
+
+inline constexpr std::uint32_t taa_comp[] =
+#include "voxel_shaders/taa.comp.inc"
+    ;
+
 } // namespace voxel::shaders

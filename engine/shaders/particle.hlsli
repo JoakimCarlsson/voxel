@@ -39,7 +39,6 @@ struct ParticleLighting {
 
 struct ParticlePush {
     uint count;
-    uint3 pad;
 };
 
 [[vk::push_constant]] ParticlePush particle_push;

@@ -72,9 +72,9 @@ Densities are physical, because they feed mass properties directly.
 | `MaterialId` | `std::uint8_t`. 0 is empty. |
 | `MaterialType` | `Empty`, `Unphysical`, `Foliage`, `Glass`, `Ice`, `Plastic`, `Wood`, `Dirt`, `Plaster`, `Brick`, `Concrete`, `WeakMetal`, `HardMetal`, `HeavyMetal`, `Rock`, `Unbreakable`. |
 | `MaterialBand` | `MaterialId last`, `MaterialType type`. The inclusive upper bound of a band. |
-| `Material` | Linear `color`, `density` in kg/m³, `strength` in Pa, contact `friction`, `restitution` and `rolling_resistance`, then `emissive`, `roughness` and `metallic`. |
+| `Material` | Linear `color`, `density` in kg/m³, `strength` in Pa, contact `friction`, `restitution` and `rolling_resistance`, then `emissive`, `roughness`, `metallic` and `transmission`. |
 
-The three shading fields are last in `Material` so that existing positional
+The shading fields are last in `Material` so that existing positional
 aggregate initialisation keeps its meaning. Prefer `default_material` and then
 assign the fields you care about.
 
@@ -97,11 +97,18 @@ assign the fields you care about.
 value above 1 gives a light-emitting surface. It does not light anything else —
 it is not a light source, only a bright surface.
 
-`roughness` and `metallic` drive a GGX specular lobe in the lighting pass.
-`metallic` surfaces lose their diffuse term and take `color` as their specular
-tint; dielectrics use a fixed 0.04. The specular is demodulated by that tint so
-it can share the denoiser, which means the grazing-angle Fresnel boost is not
-modelled. See [Rendering](../../rendering.md).
+`roughness` and `metallic` drive a GGX specular lobe. Metals take `color` as
+their normal-incidence reflectance; dielectrics use 0.04. A roughness-aware
+Schlick Fresnel term raises reflectance at grazing angles without making rough
+surfaces look polished, and reduces dielectric diffuse energy.
+
+`transmission` is the fraction of light carried through a surface, from 0
+(opaque) to 1 (fully transmissive). Glass defaults to 0.75. The primary pass
+sees through transmissive voxels to shade the opaque scene behind them. The
+composite then blends the nearest glass surface over that scene with its colour
+and Fresnel reflection. Shadow and ambient-occlusion rays ignore transmissive
+voxels. This approximation supports one visible glass layer per pixel and does
+not refract the view. See [Rendering](../../rendering.md).
 
 ## Example
 

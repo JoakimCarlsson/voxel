@@ -45,8 +45,8 @@ struct alignas(16) FrameUniforms {
     std::uint32_t light_words{};
     std::uint32_t tile_count_x{};
     std::uint32_t profile_rays{};
-    std::uint32_t pad1{};
-    std::uint32_t pad2{};
+    std::uint32_t transmissive_grid_count{};
+    std::uint32_t fallback_grid_count{};
     Vec3 volume_origin{};
     float volume_cell{};
     std::array<std::uint32_t, 3> volume_dims{};
@@ -59,16 +59,30 @@ struct alignas(16) FrameUniforms {
     float fog_distance{};
     float fog_ambient{};
     std::uint32_t fog_enabled{};
-    std::uint32_t fog_pad0{};
-    std::uint32_t fog_pad1{};
+    Vec2 jitter{};
+    float shadow_softness{};
+    float taa_history_weight{};
+    std::uint32_t taa_enabled{};
+    std::uint32_t render_pad{};
+    std::uint32_t bloom_enabled{};
+    float bloom_threshold{};
+    float bloom_intensity{};
+    std::uint32_t bloom_pad{};
 };
 
-static_assert(sizeof(FrameUniforms) == 448);
+static_assert(sizeof(FrameUniforms) == 480);
+static_assert(offsetof(FrameUniforms, bloom_enabled) == 464);
+static_assert(offsetof(FrameUniforms, bloom_threshold) == 468);
+static_assert(offsetof(FrameUniforms, bloom_intensity) == 472);
 static_assert(offsetof(FrameUniforms, fog_color) == 400);
 static_assert(offsetof(FrameUniforms, fog_density) == 412);
 static_assert(offsetof(FrameUniforms, fog_height) == 416);
 static_assert(offsetof(FrameUniforms, fog_ambient) == 432);
 static_assert(offsetof(FrameUniforms, fog_enabled) == 436);
+static_assert(offsetof(FrameUniforms, jitter) == 440);
+static_assert(offsetof(FrameUniforms, shadow_softness) == 448);
+static_assert(offsetof(FrameUniforms, taa_history_weight) == 452);
+static_assert(offsetof(FrameUniforms, taa_enabled) == 456);
 static_assert(offsetof(FrameUniforms, volume_origin) == 368);
 static_assert(offsetof(FrameUniforms, volume_cell) == 380);
 static_assert(offsetof(FrameUniforms, volume_dims) == 384);
@@ -102,6 +116,8 @@ static_assert(offsetof(FrameUniforms, world_enabled) == 332);
 static_assert(offsetof(FrameUniforms, world_dims) == 336);
 static_assert(offsetof(FrameUniforms, light_words) == 348);
 static_assert(offsetof(FrameUniforms, tile_count_x) == 352);
+static_assert(offsetof(FrameUniforms, transmissive_grid_count) == 360);
+static_assert(offsetof(FrameUniforms, fallback_grid_count) == 364);
 
 struct alignas(16) GpuLight {
     Vec3 position{};
@@ -160,7 +176,7 @@ struct alignas(16) GpuPaletteEntry {
     float emissive{};
     float roughness{1.0F};
     float metallic{};
-    float pad0{};
+    float transmission{};
     float pad1{};
 };
 
@@ -168,6 +184,7 @@ static_assert(sizeof(GpuPaletteEntry) == 32);
 static_assert(offsetof(GpuPaletteEntry, emissive) == 12);
 static_assert(offsetof(GpuPaletteEntry, roughness) == 16);
 static_assert(offsetof(GpuPaletteEntry, metallic) == 20);
+static_assert(offsetof(GpuPaletteEntry, transmission) == 24);
 
 inline constexpr std::uint32_t palette_entry_vec4s =
     sizeof(GpuPaletteEntry) / sizeof(std::array<float, 4>);

@@ -49,6 +49,9 @@ RenderTargetsVulkan::RenderTargetsVulkan(vk::PhysicalDevice physical_device,
     require_format(irradiance_format, vk::FormatFeatureFlagBits::eStorageImage);
     require_format(meta_format, vk::FormatFeatureFlagBits::eStorageImage |
                                     vk::FormatFeatureFlagBits::eTransferDst);
+    require_format(color_meta_format,
+                   vk::FormatFeatureFlagBits::eStorageImage |
+                       vk::FormatFeatureFlagBits::eTransferDst);
     require_format(particle_format,
                    vk::FormatFeatureFlagBits::eColorAttachment |
                        vk::FormatFeatureFlagBits::eColorAttachmentBlend |
@@ -153,10 +156,38 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
         image = create_image(irradiance_format, storage_usage, visibility);
     }
     fog_resolved_ = create_image(irradiance_format, storage_usage, visibility);
+    color_current_ = create_image(irradiance_format, storage_usage, extent);
+    for (std::uint32_t level = 0; level < bloom_levels; ++level) {
+        bloom_down_[level] =
+            create_image(irradiance_format, storage_usage, bloom_extent(level));
+        if (level + 1 < bloom_levels) {
+            bloom_up_[level] = create_image(irradiance_format, storage_usage,
+                                            bloom_extent(level));
+        }
+    }
+    for (TargetImage& image : color_history_) {
+        image = create_image(irradiance_format, storage_usage, extent);
+    }
+    for (TargetImage& image : color_meta_) {
+        image = create_image(color_meta_format, meta_usage, extent);
+    }
     clear_history_ = true;
 }
 
 void RenderTargetsVulkan::destroy() noexcept {
+    for (TargetImage& image : bloom_up_) {
+        destroy_image(image);
+    }
+    for (TargetImage& image : bloom_down_) {
+        destroy_image(image);
+    }
+    for (TargetImage& image : color_meta_) {
+        destroy_image(image);
+    }
+    for (TargetImage& image : color_history_) {
+        destroy_image(image);
+    }
+    destroy_image(color_current_);
     destroy_image(fog_resolved_);
     for (TargetImage& image : fog_history_) {
         destroy_image(image);
@@ -189,29 +220,42 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
     const vk::AccessFlags all_access =
         vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite |
         vk::AccessFlagBits::eColorAttachmentWrite;
+    const auto prepare_image = [&](TargetImage& image) {
+        if (image.initialized) {
+            return;
+        }
+        image_barrier(command_buffer,
+                      ImageBarrier{vk::Image{image.image},
+                                   vk::ImageLayout::eUndefined,
+                                   vk::ImageLayout::eGeneral,
+                                   vk::PipelineStageFlagBits::eTopOfPipe,
+                                   {},
+                                   all_shaders,
+                                   all_access});
+        image.initialized = true;
+    };
 
     for (TargetImage* image :
          {&position_, &albedo_, &surface_, &material_, &irradiance_, &specular_,
           &visibility_noisy_, &history_visibility_[0], &history_visibility_[1],
           &filter_a_, &filter_b_, &particles_, &fog_noisy_, &fog_history_[0],
-          &fog_history_[1], &fog_resolved_}) {
-        if (!image->initialized) {
-            image_barrier(command_buffer,
-                          ImageBarrier{vk::Image{image->image},
-                                       vk::ImageLayout::eUndefined,
-                                       vk::ImageLayout::eGeneral,
-                                       vk::PipelineStageFlagBits::eTopOfPipe,
-                                       {},
-                                       all_shaders,
-                                       all_access});
-            image->initialized = true;
-        }
+          &fog_history_[1], &fog_resolved_, &color_current_, &color_history_[0],
+          &color_history_[1]}) {
+        prepare_image(*image);
+    }
+
+    for (TargetImage& image : bloom_down_) {
+        prepare_image(image);
+    }
+    for (TargetImage& image : bloom_up_) {
+        prepare_image(image);
     }
 
     if (clear_history_) {
-        for (TargetImage& image : history_meta_) {
+        for (TargetImage* image : {&history_meta_[0], &history_meta_[1],
+                                   &color_meta_[0], &color_meta_[1]}) {
             image_barrier(command_buffer,
-                          ImageBarrier{vk::Image{image.image},
+                          ImageBarrier{vk::Image{image->image},
                                        vk::ImageLayout::eUndefined,
                                        vk::ImageLayout::eTransferDstOptimal,
                                        vk::PipelineStageFlagBits::eTopOfPipe,
@@ -221,12 +265,12 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
             const vk::ClearColorValue zero{std::array<std::uint32_t, 4>{}};
             const vk::ImageSubresourceRange range{
                 vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
-            command_buffer.clearColorImage(vk::Image{image.image},
+            command_buffer.clearColorImage(vk::Image{image->image},
                                            vk::ImageLayout::eTransferDstOptimal,
                                            zero, range);
             image_barrier(
                 command_buffer,
-                ImageBarrier{vk::Image{image.image},
+                ImageBarrier{vk::Image{image->image},
                              vk::ImageLayout::eTransferDstOptimal,
                              vk::ImageLayout::eGeneral,
                              vk::PipelineStageFlagBits::eTransfer,
@@ -234,7 +278,7 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
                              vk::PipelineStageFlagBits::eComputeShader,
                              vk::AccessFlagBits::eShaderRead |
                                  vk::AccessFlagBits::eShaderWrite});
-            image.initialized = true;
+            image->initialized = true;
         }
         clear_history_ = false;
     }

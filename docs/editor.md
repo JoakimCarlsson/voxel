@@ -69,6 +69,13 @@ destruction settings and the starting camera. An interface document holds
 entities carrying `Interface` components and previews inside the Scene panel;
 [docs/ui.md](ui.md) describes it.
 
+The Scene Settings inspector groups rendering controls under Graphics Settings:
+Shadows, TAA, Fog, Background & Sky, Ambient Light, Ambient Occlusion, and
+Exposure & Tone Mapping. General Settings holds destruction and the starting
+camera. TAA can be disabled or given less history; the soft-shadow toggle and
+softness scale affect shadow rays across the scene while each light keeps its
+own authored size.
+
 The live `Scene` it displays is produced from that document by
 [`realize_document`](api/scene/scene-realization.md) - the same function the
 game uses - and is disposable.

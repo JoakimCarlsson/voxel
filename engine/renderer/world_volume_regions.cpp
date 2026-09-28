@@ -37,6 +37,29 @@ constexpr std::int32_t box_margin = 1;
     return update;
 }
 
+struct GridBounds {
+    Vec3 low{};
+    Vec3 high{};
+};
+
+[[nodiscard]] GridBounds grid_bounds(const GridRecord& record) noexcept {
+    const float voxel = VoxelGrid::voxel_size_meters;
+    const std::array<Vec3, 3> edges{
+        record.basis_x * (static_cast<float>(record.dims[0]) * voxel),
+        record.basis_y * (static_cast<float>(record.dims[1]) * voxel),
+        record.basis_z * (static_cast<float>(record.dims[2]) * voxel)};
+    GridBounds bounds{record.origin, record.origin};
+    for (const Vec3& edge : edges) {
+        bounds.low = Vec3{bounds.low.x + std::min(edge.x, 0.0F),
+                          bounds.low.y + std::min(edge.y, 0.0F),
+                          bounds.low.z + std::min(edge.z, 0.0F)};
+        bounds.high = Vec3{bounds.high.x + std::max(edge.x, 0.0F),
+                           bounds.high.y + std::max(edge.y, 0.0F),
+                           bounds.high.z + std::max(edge.z, 0.0F)};
+    }
+    return bounds;
+}
+
 } // namespace
 
 std::uint64_t CellBox::cells() const noexcept {
@@ -53,26 +76,13 @@ std::uint64_t CellBox::cells() const noexcept {
 CellBox grid_cell_box(const GridRecord& record,
                       const RenderWorldVolume& volume) noexcept {
     const float voxel = VoxelGrid::voxel_size_meters;
-    const std::array<Vec3, 3> edges{
-        record.basis_x * (static_cast<float>(record.dims[0]) * voxel),
-        record.basis_y * (static_cast<float>(record.dims[1]) * voxel),
-        record.basis_z * (static_cast<float>(record.dims[2]) * voxel)};
-    Vec3 low = record.origin;
-    Vec3 high = record.origin;
-    for (const Vec3& edge : edges) {
-        low =
-            Vec3{low.x + std::min(edge.x, 0.0F), low.y + std::min(edge.y, 0.0F),
-                 low.z + std::min(edge.z, 0.0F)};
-        high = Vec3{high.x + std::max(edge.x, 0.0F),
-                    high.y + std::max(edge.y, 0.0F),
-                    high.z + std::max(edge.z, 0.0F)};
-    }
-    const std::array<float, 3> lows{(low.x - volume.origin.x) / voxel,
-                                    (low.y - volume.origin.y) / voxel,
-                                    (low.z - volume.origin.z) / voxel};
-    const std::array<float, 3> highs{(high.x - volume.origin.x) / voxel,
-                                     (high.y - volume.origin.y) / voxel,
-                                     (high.z - volume.origin.z) / voxel};
+    const GridBounds bounds = grid_bounds(record);
+    const std::array<float, 3> lows{(bounds.low.x - volume.origin.x) / voxel,
+                                    (bounds.low.y - volume.origin.y) / voxel,
+                                    (bounds.low.z - volume.origin.z) / voxel};
+    const std::array<float, 3> highs{(bounds.high.x - volume.origin.x) / voxel,
+                                     (bounds.high.y - volume.origin.y) / voxel,
+                                     (bounds.high.z - volume.origin.z) / voxel};
     const std::array<std::uint32_t, 3> dims{volume.dims.x, volume.dims.y,
                                             volume.dims.z};
     CellBox box{};
@@ -86,6 +96,18 @@ CellBox grid_cell_box(const GridRecord& record,
         box.max[axis] = static_cast<std::int32_t>(last);
     }
     return box;
+}
+
+bool grid_fits_world_volume(const GridRecord& record,
+                            const RenderWorldVolume& volume) noexcept {
+    const GridBounds bounds = grid_bounds(record);
+    const Vec3 end = volume.origin + Vec3{static_cast<float>(volume.dims.x),
+                                          static_cast<float>(volume.dims.y),
+                                          static_cast<float>(volume.dims.z)} *
+                                         VoxelGrid::voxel_size_meters;
+    return bounds.low.x >= volume.origin.x && bounds.low.y >= volume.origin.y &&
+           bounds.low.z >= volume.origin.z && bounds.high.x <= end.x &&
+           bounds.high.y <= end.y && bounds.high.z <= end.z;
 }
 
 std::vector<CellBox> merge_boxes(std::vector<CellBox> boxes) {

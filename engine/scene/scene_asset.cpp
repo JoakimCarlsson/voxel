@@ -18,6 +18,13 @@ void apply_environment(const EnvironmentSettings& settings,
         settings.ambient_occlusion_distance);
     environment.set_ambient_occlusion_intensity(
         settings.ambient_occlusion_intensity);
+    environment.set_soft_shadows_enabled(settings.soft_shadows_enabled);
+    environment.set_shadow_softness(settings.shadow_softness);
+    environment.set_taa_enabled(settings.taa_enabled);
+    environment.set_taa_history_weight(settings.taa_history_weight);
+    environment.set_bloom_enabled(settings.bloom_enabled);
+    environment.set_bloom_threshold(settings.bloom_threshold);
+    environment.set_bloom_intensity(settings.bloom_intensity);
     environment.set_exposure(settings.exposure);
     environment.set_tonemapper(settings.tonemapper);
     environment.set_fog(settings.fog);
@@ -39,6 +46,13 @@ EnvironmentSettings environment_settings(const Environment& environment) {
         environment.ambient_occlusion_distance();
     settings.ambient_occlusion_intensity =
         environment.ambient_occlusion_intensity();
+    settings.soft_shadows_enabled = environment.soft_shadows_enabled();
+    settings.shadow_softness = environment.shadow_softness();
+    settings.taa_enabled = environment.taa_enabled();
+    settings.taa_history_weight = environment.taa_history_weight();
+    settings.bloom_enabled = environment.bloom_enabled();
+    settings.bloom_threshold = environment.bloom_threshold();
+    settings.bloom_intensity = environment.bloom_intensity();
     settings.exposure = environment.exposure();
     settings.tonemapper = environment.tonemapper();
     settings.fog = environment.fog();

@@ -116,6 +116,15 @@ class VoxelRendererVulkan final {
     ComputePassVulkan fog_march_;
     ComputePassVulkan fog_resolve_;
     ParticlePassVulkan particles_;
+    ComputePassVulkan composite_hdr_;
+    ComputePassVulkan taa_;
+    struct BloomDownConstants {
+        float threshold{};
+        std::uint32_t extract_bright{};
+        std::array<std::uint32_t, 2> padding{};
+    };
+    ComputePassVulkan bloom_down_;
+    ComputePassVulkan bloom_up_;
     CompositePassVulkan composite_;
     FrameHistory history_{};
     std::uint32_t bound_generation_{};
