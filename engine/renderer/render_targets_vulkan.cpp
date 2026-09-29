@@ -153,11 +153,12 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
     particles_ = create_image(particle_format, attachment_usage, extent);
     weather_layer_ = create_image(particle_format, attachment_usage, extent);
     reflection_ = create_image(irradiance_format, storage_usage, visibility);
-    fog_noisy_ = create_image(irradiance_format, storage_usage, visibility);
+    const vk::Extent2D fog = fog_extent_of(extent);
+    fog_noisy_ = create_image(irradiance_format, storage_usage, fog);
     for (TargetImage& image : fog_history_) {
-        image = create_image(irradiance_format, storage_usage, visibility);
+        image = create_image(irradiance_format, storage_usage, fog);
     }
-    fog_resolved_ = create_image(irradiance_format, storage_usage, visibility);
+    fog_resolved_ = create_image(irradiance_format, storage_usage, fog);
     const vk::Extent2D clouds = cloud_extent_of(extent);
     for (TargetImage* image :
          {&cloud_light_, &cloud_sky_visibility_, &cloud_history_light_[0],

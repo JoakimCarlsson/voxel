@@ -56,8 +56,8 @@ float3 clouded_sky(int2 px, float3 direction) {
 }
 
 float4 upsampled_fog(int2 px) {
-    const int2 last = int2(visibility_extent()) - 1;
-    const float2 coord = (float2(px) + 0.5) * 0.5 - 0.5;
+    const int2 last = int2(fog_extent()) - 1;
+    const float2 coord = (float2(px) + 0.5) / float(fog_scale) - 0.5;
     const int2 base = int2(floor(coord));
     const float2 f = coord - float2(base);
     const float4 a = fog_light[clamp(base, int2(0, 0), last)];

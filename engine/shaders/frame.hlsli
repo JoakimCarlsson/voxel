@@ -288,6 +288,16 @@ int2 representative_pixel(int2 visibility_pixel) {
     return visibility_pixel * 2;
 }
 
+static const uint fog_scale = 4u;
+
+uint2 fog_extent() {
+    return (frame.extent + (fog_scale - 1u)) / fog_scale;
+}
+
+int2 fog_representative_pixel(int2 fog_pixel) {
+    return fog_pixel * int(fog_scale) + int(fog_scale / 2u);
+}
+
 void camera_ray(float2 ndc, out float3 origin, out float3 direction) {
     ndc -= float2(frame.jitter.x, -frame.jitter.y);
     const float3 offset = frame.camera_right * (ndc.x * frame.near_half_width) +

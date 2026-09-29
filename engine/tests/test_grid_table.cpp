@@ -16,10 +16,11 @@ void test_grid_table() {
         RenderGrid{VoxelGridHandle{1, 1}, &larger}};
     const GridTable table = build_grid_table(grids);
     VOXEL_CHECK(table.records.size() == 2);
-    VOXEL_CHECK(table.voxel_words == 3);
+    VOXEL_CHECK(table.voxel_words ==
+                grid_word_count(small) + grid_word_count(larger));
     VOXEL_CHECK(table.palette_entries == 512);
     VOXEL_CHECK(table.records[0].voxel_word_offset == 0);
-    VOXEL_CHECK(table.records[1].voxel_word_offset == 1);
+    VOXEL_CHECK(table.records[1].voxel_word_offset == grid_word_count(small));
     VOXEL_CHECK(table.records[0].palette_offset == 0);
     VOXEL_CHECK(table.records[1].palette_offset == 256);
     VOXEL_CHECK(approx(table.records[0].origin, Vec3{1.0F, 2.0F, 3.0F}));
@@ -73,10 +74,10 @@ void test_grid_table() {
                                        RenderGrid{VoxelGridHandle{}, &small});
     const GridTable many_table = build_grid_table(many);
     VOXEL_CHECK(many_table.records.size() == many_count);
-    VOXEL_CHECK(many_table.voxel_words == many_count);
+    VOXEL_CHECK(many_table.voxel_words == many_count * grid_word_count(small));
     VOXEL_CHECK(many_table.palette_entries == many_count * 256);
     VOXEL_CHECK(many_table.records[many_count - 1].voxel_word_offset ==
-                many_count - 1);
+                (many_count - 1) * grid_word_count(small));
     VOXEL_CHECK(many_table.records[many_count - 1].palette_offset ==
                 (many_count - 1) * 256);
 }

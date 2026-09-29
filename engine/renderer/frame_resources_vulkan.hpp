@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 #include <vulkan/vulkan.hpp>
 
@@ -60,6 +61,14 @@ class FrameResourcesVulkan final {
         std::uint64_t transform_version{};
     };
 
+    struct OccupancyEntry {
+        std::uint64_t version{};
+        std::vector<std::uint32_t> words;
+    };
+
+    [[nodiscard]] std::span<const std::uint32_t>
+    grid_occupancy(VoxelGridHandle handle, const VoxelGrid& grid);
+    void prune_occupancy_cache(const RenderFrame& frame);
     void initialize();
     void cleanup() noexcept;
     void ensure_capacity(std::uint32_t voxel_words,
@@ -97,6 +106,7 @@ class FrameResourcesVulkan final {
     std::vector<std::uint32_t> transmissive_grids_;
     WorldVolumeVulkan world_volume_;
     WorldVolumeTracker world_tracker_;
+    std::unordered_map<std::uint64_t, OccupancyEntry> occupancy_cache_;
     std::vector<GridSignature> signature_;
     std::vector<GridRecord> records_;
     bool profile_rays_{};

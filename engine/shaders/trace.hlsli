@@ -23,6 +23,11 @@ uint face_of(int axis, int step_sign) {
     return uint(axis) * 2u + (step_sign > 0 ? 1u : 0u);
 }
 
+bool occupancy_bit(uint base, uint3 extent, uint3 index) {
+    const uint bit = index.x + extent.x * (index.y + extent.y * index.z);
+    return ((voxels[base + (bit >> 5u)] >> (bit & 31u)) & 1u) != 0u;
+}
+
 bool trace_grid(uint g, float3 origin, float3 direction, float t_max,
                 float transmission_threshold, inout Hit hit) {
     const GridRecord rec = grids[g];
@@ -60,12 +65,59 @@ bool trace_grid(uint g, float3 origin, float3 direction, float t_max,
         }
     }
 
+    const uint brick_base =
+        rec.voxel_word_offset + ((rec.dims.x * rec.dims.y * rec.dims.z + 3u) >> 2u);
+    const uint3 brick_extent = (rec.dims + 3u) >> 2u;
+    const uint3 block_extent = (rec.dims + 15u) >> 4u;
+    const uint block_base =
+        brick_base +
+        ((brick_extent.x * brick_extent.y * brick_extent.z + 31u) >> 5u);
+
+    int3 checked_brick = int3(-1, -1, -1);
     float t = t_entry;
     const uint max_steps = rec.dims.x + rec.dims.y + rec.dims.z;
     for (uint i = 0u; i <= max_steps; ++i) {
         ++trace_steps;
         if (t >= t_limit) {
             return false;
+        }
+        int skip = 0;
+        const int3 brick = cell >> 2;
+        if (any(brick != checked_brick)) {
+            checked_brick = brick;
+            if (!occupancy_bit(brick_base, brick_extent, uint3(brick))) {
+                skip = occupancy_bit(block_base, block_extent, uint3(cell >> 4))
+                           ? 4
+                           : 16;
+            }
+        }
+        if (skip != 0) {
+            const float3 lo = float3(cell & ~(skip - 1));
+            const float3 hi = lo + float(skip);
+            const float3 t_out = max((lo - o) * inv, (hi - o) * inv);
+            int exit_axis = 2;
+            if (t_out.x < t_out.y && t_out.x < t_out.z) {
+                exit_axis = 0;
+            } else if (t_out.y < t_out.z) {
+                exit_axis = 1;
+            }
+            const float exit_t = t_out[exit_axis];
+            if (exit_t > t) {
+                t = exit_t;
+                if (t >= t_limit) {
+                    return false;
+                }
+                cell = int3(floor(o + dir * t));
+                cell[exit_axis] = step_dir[exit_axis] > 0
+                                      ? int(hi[exit_axis])
+                                      : int(lo[exit_axis]) - 1;
+                if (any(cell < 0) || any(cell >= int3(bounds))) {
+                    return false;
+                }
+                t_next = (float3(cell) + max(float3(step_dir), 0.0) - o) * inv;
+                face = face_of(exit_axis, step_dir[exit_axis]);
+                continue;
+            }
         }
         const uint material = material_at(rec, cell);
         if (material != 0u &&

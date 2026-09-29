@@ -63,7 +63,7 @@ thousand.
 
 The GPU tree is one `frame` zone around the whole command buffer, holding
 `world volume`, `prepare targets`, `primary`, `light clusters`, `lighting`,
-`visibility`, `temporal`, `atrous`, `composite` and `overlay`. Shadows and
+`visibility`, `temporal`, `atrous`, `fog` (with `fog sun shadows`, `fog march` and `fog resolve` inside it), `composite` and `overlay`. Shadows and
 ambient occlusion are traced inside the visibility shader, so their time is
 part of `visibility`: a dispatch cannot be divided by timestamps. While a frame is
 recorded the shader counts its shadow and occlusion rays and the traversal

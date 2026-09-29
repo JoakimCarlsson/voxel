@@ -63,4 +63,13 @@ grid_fits_world_volume(const GridRecord& record,
                        const RenderWorldVolume& volume) noexcept;
 [[nodiscard]] std::vector<CellBox> merge_boxes(std::vector<CellBox> boxes);
 
+inline constexpr std::uint32_t fallback_index_header_words = 8;
+inline constexpr float fallback_index_cell_meters = 3.2F;
+inline constexpr float fallback_index_padding_meters = 0.2F;
+inline constexpr std::uint32_t fallback_index_max_cells_per_axis = 128;
+
+[[nodiscard]] std::vector<std::uint32_t>
+build_fallback_index(std::span<const GridRecord> records,
+                     std::span<const std::uint32_t> fallback);
+
 } // namespace voxel

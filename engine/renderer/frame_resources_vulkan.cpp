@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <unordered_map>
 
 namespace voxel {
 
@@ -458,6 +459,13 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
         std::memcpy(packed.data() +
                         static_cast<std::size_t>(record.voxel_word_offset) * 4,
                     materials.data(), materials.size());
+        const std::span<const std::uint32_t> occupancy =
+            grid_occupancy(frame.grids[index].handle, grid);
+        std::memcpy(packed.data() +
+                        static_cast<std::size_t>(record.voxel_word_offset +
+                                                 voxel_word_count(grid)) *
+                            4,
+                    occupancy.data(), occupancy.size() * 4);
         const std::span<const Material> palette = grid.palette();
         if (std::any_of(materials.begin(), materials.end(),
                         [&palette](MaterialId material) {
@@ -471,18 +479,46 @@ void FrameResourcesVulkan::repack_grids(const RenderFrame& frame) {
                 make_gpu_palette_entry(palette[entry]);
         }
     }
+    prune_occupancy_cache(frame);
     write_host_buffer(allocator_, voxels_buffer_, packed.data(), packed.size());
     write_host_buffer(allocator_, palettes_buffer_, palettes.data(),
                       palettes.size() * palette_entry_bytes);
-    if (!transmissive_grids_.empty()) {
-        write_host_buffer(allocator_, transmissive_grids_buffer_,
-                          transmissive_grids_.data(),
-                          transmissive_grids_.size() * sizeof(std::uint32_t));
-    }
     write_host_buffer(allocator_, table_buffer_, table.records.data(),
                       table.records.size() * sizeof(GridRecord));
     records_ = table.records;
     record_signature(frame);
+}
+
+std::span<const std::uint32_t>
+FrameResourcesVulkan::grid_occupancy(VoxelGridHandle handle,
+                                     const VoxelGrid& grid) {
+    const std::uint64_t key =
+        (static_cast<std::uint64_t>(handle.index) << 32) | handle.generation;
+    OccupancyEntry& entry = occupancy_cache_[key];
+    const std::uint32_t words = grid_occupancy_words(grid.dims());
+    if (entry.words.size() != words || entry.version != grid.version()) {
+        entry.words.assign(words, 0U);
+        build_grid_occupancy(grid.materials(), grid.dims(), entry.words);
+        entry.version = grid.version();
+    }
+    return entry.words;
+}
+
+void FrameResourcesVulkan::prune_occupancy_cache(const RenderFrame& frame) {
+    if (occupancy_cache_.size() <= frame.grids.size() * 2 + 16) {
+        return;
+    }
+    std::unordered_map<std::uint64_t, OccupancyEntry> kept;
+    for (const RenderGrid& grid : frame.grids) {
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(grid.handle.index) << 32) |
+            grid.handle.generation;
+        if (const auto found = occupancy_cache_.find(key);
+            found != occupancy_cache_.end()) {
+            kept.emplace(key, std::move(found->second));
+        }
+    }
+    occupancy_cache_ = std::move(kept);
 }
 
 void FrameResourcesVulkan::update_grid_table(const RenderFrame& frame) {
@@ -581,14 +617,32 @@ std::uint32_t FrameResourcesVulkan::upload(const RenderFrame& frame,
         }
     }
     if (!fallback_grids.empty()) {
-        write_host_buffer(allocator_, fallback_grids_buffer_,
-                          fallback_grids.data(),
-                          fallback_grids.size() * sizeof(std::uint32_t));
+        const std::vector<std::uint32_t> index =
+            build_fallback_index(records_, fallback_grids);
+        if (grow_host_buffer(allocator_, fallback_grids_buffer_,
+                             index.size() * sizeof(std::uint32_t))) {
+            write_descriptor_set();
+        }
+        write_host_buffer(allocator_, fallback_grids_buffer_, index.data(),
+                          index.size() * sizeof(std::uint32_t));
     }
     uniforms.fallback_grid_count =
         static_cast<std::uint32_t>(fallback_grids.size());
+    std::vector<std::uint32_t> visible_transmissive;
+    for (const std::uint32_t index : transmissive_grids_) {
+        if (!frame.camera ||
+            grid_intersects_view(records_[index],
+                                 frame.camera->view_projection)) {
+            visible_transmissive.push_back(index);
+        }
+    }
+    if (!visible_transmissive.empty()) {
+        write_host_buffer(allocator_, transmissive_grids_buffer_,
+                          visible_transmissive.data(),
+                          visible_transmissive.size() * sizeof(std::uint32_t));
+    }
     uniforms.transmissive_grid_count =
-        static_cast<std::uint32_t>(transmissive_grids_.size());
+        static_cast<std::uint32_t>(visible_transmissive.size());
     uniforms.profile_rays = profile_rays_ ? 1U : 0U;
     uniforms.volume_origin = volume.origin;
     uniforms.volume_cell = volume.cell_size;

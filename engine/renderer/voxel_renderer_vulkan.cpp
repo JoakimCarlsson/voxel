@@ -643,6 +643,7 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     }
 
     const vk::Extent2D visibility_extent = targets_.visibility_extent();
+    const vk::Extent2D fog_extent = targets_.fog_extent();
     {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
                                "visibility");
@@ -679,17 +680,29 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
 
     {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer, "fog");
-        fog_volume_.record(command_buffer, frame_set, fog_shadow);
-        fog_march_.dispatch(command_buffer, visibility_extent, frame_set, 0,
-                            &fog_shadow);
-        barrier_compute_to_compute(command_buffer, targets_.fog_noisy());
-        barrier_compute_to_compute(command_buffer,
-                                   targets_.fog_history(parity_ ^ 1U));
-        fog_resolve_.dispatch(command_buffer, visibility_extent, frame_set,
-                              parity_, nullptr);
-        barrier_compute_to_compute(command_buffer,
-                                   targets_.fog_history(parity_));
-        barrier_compute_to_compute(command_buffer, targets_.fog_resolved());
+        {
+            VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                                   "fog sun shadows");
+            fog_volume_.record(command_buffer, frame_set, fog_shadow);
+        }
+        {
+            VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                                   "fog march");
+            fog_march_.dispatch(command_buffer, fog_extent, frame_set, 0,
+                                &fog_shadow);
+            barrier_compute_to_compute(command_buffer, targets_.fog_noisy());
+        }
+        {
+            VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                                   "fog resolve");
+            barrier_compute_to_compute(command_buffer,
+                                       targets_.fog_history(parity_ ^ 1U));
+            fog_resolve_.dispatch(command_buffer, fog_extent, frame_set,
+                                  parity_, nullptr);
+            barrier_compute_to_compute(command_buffer,
+                                       targets_.fog_history(parity_));
+            barrier_compute_to_compute(command_buffer, targets_.fog_resolved());
+        }
     }
 
     if (clouds) {

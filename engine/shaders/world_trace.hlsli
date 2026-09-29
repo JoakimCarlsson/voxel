@@ -4,7 +4,6 @@
 #include "frame.hlsli"
 #include "trace.hlsli"
 
-static const uint clear_slots = 4u;
 
 int world_empty_block(int3 cell) {
     if (world_occupancy[3][uint3(cell >> 4)] == 0u) {
@@ -29,6 +28,82 @@ bool grid_trace_any(uint g, float3 origin, float3 direction, float t_max) {
     hit.material = 0u;
     hit.face = 0u;
     return trace_grid(g, origin, direction, t_max, 0.0, hit);
+}
+
+static const uint fallback_header_words = 8u;
+
+bool fallback_trace(float3 origin, float3 self_origin, float3 direction,
+                    float t_max, uint self_grid, bool any_hit,
+                    inout Hit closest) {
+    const uint3 dims = uint3(fallback_grids[0], fallback_grids[1], fallback_grids[2]);
+    const float cell = asfloat(fallback_grids[3]);
+    const float3 low = float3(asfloat(fallback_grids[4]), asfloat(fallback_grids[5]),
+                              asfloat(fallback_grids[6]));
+    const float3 dir = direction + float3(direction == 0.0) * 1e-6;
+    const float3 inv = 1.0 / dir;
+    const float3 o = (origin - low) / cell;
+    const float3 bounds = float3(dims);
+    const float3 t_lower = -o * inv;
+    const float3 t_upper = (bounds - o) * inv;
+    const float3 t_near = min(t_lower, t_upper);
+    const float3 t_far = max(t_lower, t_upper);
+    const float t_entry = max(max(t_near.x, t_near.y), max(t_near.z, 0.0));
+    const float t_exit = min(min(t_far.x, t_far.y), min(t_far.z, t_max / cell));
+    if (t_entry >= t_exit) {
+        return false;
+    }
+    const int3 step_dir = int3(sign(dir));
+    const float3 t_delta = abs(inv);
+    int3 c = clamp(int3(floor(o + dir * t_entry)), int3(0, 0, 0),
+                   int3(dims) - 1);
+    float3 t_next = (float3(c) + max(float3(step_dir), 0.0) - o) * inv;
+    uint4 tested = uint4(no_grid, no_grid, no_grid, no_grid);
+    bool found = false;
+    const uint max_cells = dims.x + dims.y + dims.z + 3u;
+    for (uint i = 0u; i < max_cells; ++i) {
+        const uint entry = fallback_header_words +
+                           2u * ((uint(c.z) * dims.y + uint(c.y)) * dims.x + uint(c.x));
+        const uint offset = fallback_grids[entry];
+        const uint count = fallback_grids[entry + 1u];
+        for (uint k = 0u; k < count; ++k) {
+            const uint g = fallback_grids[offset + k];
+            if (any(tested == g)) {
+                continue;
+            }
+            tested = uint4(g, tested.xyz);
+            const float3 from = g == self_grid ? self_origin : origin;
+            if (any_hit) {
+                if (grid_trace_any(g, from, direction, t_max)) {
+                    return true;
+                }
+            } else {
+                Hit hit;
+                hit.t = closest.t;
+                hit.grid = g;
+                hit.material = 0u;
+                hit.face = 0u;
+                if (trace_grid(g, from, direction, closest.t, 0.0, hit)) {
+                    closest = hit;
+                    found = true;
+                }
+            }
+        }
+        int axis = 2;
+        if (t_next.x < t_next.y && t_next.x < t_next.z) {
+            axis = 0;
+        } else if (t_next.y < t_next.z) {
+            axis = 1;
+        }
+        if (found && closest.t <= t_next[axis] * cell) {
+            break;
+        }
+        c[axis] += step_dir[axis];
+        t_next[axis] += t_delta[axis];
+        if (c[axis] < 0 || c[axis] >= int(dims[axis])) {
+            break;
+        }
+    }
+    return found;
 }
 
 bool world_trace_volume_hit(float3 origin, float3 self_origin,
@@ -62,8 +137,7 @@ bool world_trace_volume_hit(float3 origin, float3 self_origin,
         clamp(int3(floor(o + dir * t_entry)), int3(0, 0, 0), int3(bounds) - 1);
     float3 t_next = (float3(cell) + max(float3(step_dir), 0.0) - o) * inv;
 
-    uint clear_ids[clear_slots] = {no_grid, no_grid, no_grid, no_grid};
-    uint clear_slot = 0u;
+    uint4 clear_ids = uint4(no_grid, no_grid, no_grid, no_grid);
     const uint max_steps =
         frame.world_dims.x + frame.world_dims.y + frame.world_dims.z;
     for (uint i = 0u; i < max_steps; ++i) {
@@ -77,8 +151,7 @@ bool world_trace_volume_hit(float3 origin, float3 self_origin,
             const uint id = world_ids[uint3(cell)];
             if (id != 0u) {
                 const uint g = id - 1u;
-                if (g != clear_ids[0] && g != clear_ids[1] &&
-                    g != clear_ids[2] && g != clear_ids[3]) {
+                if (!any(clear_ids == g)) {
                     const float3 from = g == self_grid ? self_origin : origin;
                     Hit hit;
                     hit.t = t_max;
@@ -89,8 +162,7 @@ bool world_trace_volume_hit(float3 origin, float3 self_origin,
                         closest = hit;
                         return true;
                     }
-                    clear_ids[clear_slot] = g;
-                    clear_slot = (clear_slot + 1u) & (clear_slots - 1u);
+                    clear_ids = uint4(g, clear_ids.xyz);
                 }
             }
         } else {
@@ -149,16 +221,10 @@ bool world_trace_closest(float3 origin, float3 direction, float t_max,
     }
     bool found = world_trace_volume_hit(origin, origin, direction, t_max,
                                         no_grid, closest);
-    for (uint i = 0u; i < frame.fallback_grid_count; ++i) {
-        Hit hit;
-        hit.t = closest.t;
-        hit.grid = fallback_grids[i];
-        hit.material = 0u;
-        hit.face = 0u;
-        if (trace_grid(hit.grid, origin, direction, closest.t, 0.0, hit)) {
-            closest = hit;
-            found = true;
-        }
+    if (frame.fallback_grid_count != 0u &&
+        fallback_trace(origin, origin, direction, closest.t, no_grid, false,
+                       closest)) {
+        found = true;
     }
     return found;
 }
@@ -180,12 +246,11 @@ bool world_trace_any(float3 origin, float3 self_origin, float3 direction,
                                self_grid)) {
         return true;
     }
-    for (uint i = 0u; i < frame.fallback_grid_count; ++i) {
-        const uint g = fallback_grids[i];
-        const float3 from = g == self_grid ? self_origin : origin;
-        if (grid_trace_any(g, from, direction, t_max)) {
-            return true;
-        }
+    if (frame.fallback_grid_count != 0u) {
+        Hit unused;
+        unused.t = t_max;
+        return fallback_trace(origin, self_origin, direction, t_max, self_grid,
+                              true, unused);
     }
     return false;
 }

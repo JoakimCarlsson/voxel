@@ -21,6 +21,7 @@ class RenderTargetsVulkan final {
   public:
     static constexpr std::uint32_t bloom_levels = 5;
     static constexpr std::uint32_t cloud_scale = 2;
+    static constexpr std::uint32_t fog_scale = 4;
     static constexpr vk::Format position_format =
         vk::Format::eR32G32B32A32Sfloat;
     static constexpr vk::Format albedo_format = vk::Format::eR16G16B16A16Sfloat;
@@ -52,6 +53,14 @@ class RenderTargetsVulkan final {
     [[nodiscard]] static vk::Extent2D
     visibility_extent_of(vk::Extent2D extent) noexcept {
         return vk::Extent2D{(extent.width + 1) / 2, (extent.height + 1) / 2};
+    }
+    [[nodiscard]] vk::Extent2D fog_extent() const noexcept {
+        return fog_extent_of(extent_);
+    }
+    [[nodiscard]] static vk::Extent2D
+    fog_extent_of(vk::Extent2D extent) noexcept {
+        return vk::Extent2D{(extent.width + fog_scale - 1) / fog_scale,
+                            (extent.height + fog_scale - 1) / fog_scale};
     }
     [[nodiscard]] vk::Extent2D cloud_extent() const noexcept {
         return cloud_extent_of(extent_);

@@ -41,8 +41,8 @@ surfaces rather than from every grid.
 | 4 | Temporal | Compute, half resolution | Noisy visibility, previous history, G-buffer, set 0 | Current visibility history and metadata, filter input |
 | 5 | À-trous, twice | Compute, half resolution | Filter images, G-buffer | Filtered visibility |
 | 5a | Fog shadow | Compute, 4x4x4 groups, one thread per 0.5 m cell | Set 0 | Sun visibility volume |
-| 5b | Fog march | Compute, 8x8 groups, half resolution | G-buffer position, sun visibility volume, set 0 | Noisy in-scattering and transmittance |
-| 5c | Fog resolve | Compute, half resolution | Noisy fog, previous fog history, G-buffer position, set 0 | Current fog history, resolved fog |
+| 5b | Fog march | Compute, 8x8 groups, quarter resolution | G-buffer position, sun visibility volume, set 0 | Noisy in-scattering and transmittance |
+| 5c | Fog resolve | Compute, quarter resolution | Noisy fog, previous fog history, G-buffer position, set 0 | Current fog history, resolved fog |
 | 5c2 | Clouds, march and resolve | Compute, 8x8 groups, half resolution, only with clouds enabled | Cloud noise, previous cloud history, set 0 | Cloud light and sky visibility, current history, resolved clouds |
 | 5d | Particle lighting | Compute, 64 particles per group, skips unlit and analytic particles | Sorted particles, density volume, set 0 | One SH lighting record per particle |
 | 5e | Particles | Vertex and fragment, own rendering scope; simulated particles of the `scene` layer, then each field effect's particles and impacts | Particle buffers, field records, cover map, G-buffer position, depth | Particle radiance and transmittance |
@@ -157,21 +157,25 @@ disabled beyond a clear.
 The fog shadow pass bakes the visibility of the first shadowed, scene-lighting
 directional light into a 3D `R32_SFLOAT` image over the world volume, at
 `fog_shadow_cell_meters` (0.5 m) per cell and at most 256 cells per axis: one
-`world_trace_any` ray and one coarse smoke transmittance per cell, redone every
-frame, so a breaking wall opens a shaft the frame it breaks. `FogVolumeVulkan`
+`world_trace_any` ray and one coarse smoke transmittance per cell, refreshed in
+slabs of whole 4-cell layers so that about `fog_shadow_cells_per_frame` cells
+(2^20) are traced per frame, at most `fog_shadow_max_phases` (8) frames per full
+refresh: a breaking wall opens a shaft within a few frames, and a freshly created
+volume is filled in one frame. `FogVolumeVulkan`
 recreates the image when the world volume's size changes, and the fog march's
 set 1 is rebuilt with it.
 
-`fog_march.comp.hlsl` runs at half resolution, one ray per visibility pixel
-through the same representative full-resolution pixel the visibility pass
-uses, in six jittered steps. At each step it picks one light among those whose
+`fog_march.comp.hlsl` runs at quarter resolution (`fog_scale`), one ray per fog
+pixel through the full-resolution pixel at the centre of its 4x4 block, in six jittered steps. At each step it picks one light among those whose
 range the view ray passes through, with probability proportional to the
 luminance of its unshadowed, phase-weighted contribution, and divides by that
 probability, so the sun, a lamp and a fire each get samples where they matter.
 The sun's visibility comes from the baked volume when its eight surrounding
 cells agree to within 0.1, which is everywhere except the edge of a shadow; on
-an edge, and for every other light, the step traces its own shadow ray, reused
-on alternate steps in a checkerboard that flips every frame. The ambient term
+an edge, and for every other light, the step traces its own shadow ray. One random number picks the light for every step of a ray,
+so the light rarely changes along it and the shadow ray is reused for up to
+`fog_trace_period` (6) steps; which step traces is offset per 8x8 block and per
+frame, so a wave traces together or not at all. The ambient term
 is `frame.ambient * ambient / pi`. The pass writes in-scattered radiance and
 transmittance.
 
@@ -223,19 +227,19 @@ throws with the format name.
 | `gbuffer_material` | `R8G8_UNORM` | Roughness in `r`, metallic in `g` |
 | `irradiance` | `R16G16B16A16_SFLOAT` | Unshadowed direct diffuse irradiance, noise-free |
 | `specular` | `R16G16B16A16_SFLOAT` | Unshadowed direct specular, demodulated by the specular tint, noise-free |
-| `visibility_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's diffuse visibility, specular visibility and ambient occlusion |
-| `history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
+| `visibility_noisy` | `R16G16B16A16_SFLOAT`, quarter resolution | This frame's diffuse visibility, specular visibility and ambient occlusion |
+| `history_visibility[2]` | `R16G16B16A16_SFLOAT`, quarter resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
 | `history_meta[2]` | `R32G32B32A32_UINT`, half resolution | View distance bits, sample count as float bits, surface id, fast specular visibility and occlusion as two halves |
-| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, half resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
+| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, quarter resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
 | `particles` | `R16G16B16A16_SFLOAT` | Premultiplied particle radiance, transmittance of the particles in `a` |
-| `reflection` | `R16G16B16A16_SFLOAT`, half resolution | Radiance seen along the mirror ray of each glossy pixel, 1 in `a` where traced |
+| `reflection` | `R16G16B16A16_SFLOAT`, quarter resolution | Radiance seen along the mirror ray of each glossy pixel, 1 in `a` where traced |
 | `weather_layer` | `R16G16B16A16_SFLOAT` | Premultiplied radiance of the particles in the `sharp` layer, transmittance in `a`; read by the tone map only while such particles are drawn |
-| `fog_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's fog in-scattering, transmittance in `a` |
-| `fog_history[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated fog, ping-pong by frame parity |
-| `fog_resolved` | `R16G16B16A16_SFLOAT`, half resolution | The fog the composite upsamples |
-| `cloud_light`, `cloud_sky_visibility` | `R16G16B16A16_SFLOAT`, half resolution | This frame's cloud march |
-| `cloud_history_light[2]`, `cloud_history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated clouds, ping-pong by frame parity |
-| `cloud_resolved_light`, `cloud_resolved_visibility` | `R16G16B16A16_SFLOAT`, half resolution | The clouds the composite upsamples |
+| `fog_noisy` | `R16G16B16A16_SFLOAT`, quarter resolution | This frame's fog in-scattering, transmittance in `a` |
+| `fog_history[2]` | `R16G16B16A16_SFLOAT`, quarter resolution | Accumulated fog, ping-pong by frame parity |
+| `fog_resolved` | `R16G16B16A16_SFLOAT`, quarter resolution | The fog the composite upsamples |
+| `cloud_light`, `cloud_sky_visibility` | `R16G16B16A16_SFLOAT`, quarter resolution | This frame's cloud march |
+| `cloud_history_light[2]`, `cloud_history_visibility[2]` | `R16G16B16A16_SFLOAT`, quarter resolution | Accumulated clouds, ping-pong by frame parity |
+| `cloud_resolved_light`, `cloud_resolved_visibility` | `R16G16B16A16_SFLOAT`, quarter resolution | The clouds the composite upsamples |
 | `color_current` | `R16G16B16A16_SFLOAT` | Current frame's pre-exposure HDR colour, glass reactivity in `a` |
 | `color_history[2]` | `R16G16B16A16_SFLOAT` | Accumulated HDR colour and sample count in `a`, ping-pong by frame parity |
 | `color_meta[2]` | `R32G32_UINT` | View distance bits and surface id; zero depth bits mark invalid history |
@@ -255,12 +259,12 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | 0 | Uniform buffer | `FrameUniforms`, 928 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
-| 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
+| 3 | Storage buffer | Per grid, packed voxel material bytes four per 32-bit word, then the grid's brick and block occupancy bits |
 | 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, transmission, _)` |
 | 7 | Storage buffer | `GridRecord[]` as each grid stood in the previous frame, in this frame's order |
 | 10 | Storage buffer | Grid indices the world volume gathers from, one list per dirty region |
 | 11 | Storage buffer | The particle density volume, one float per cell |
-| 12 | Storage buffer | Indices of grids that contain transmissive voxels, rebuilt when grid content changes |
+| 12 | Storage buffer | Indices of the grids that contain transmissive voxels and intersect the view, rebuilt every frame |
 | 15 | Storage buffer | The exposure meter: log-average luminance and a written flag |
 | 16 | Storage image | The cloud shadow map, `R16_SFLOAT`, 256x256 over 4096 m around the camera, owned by `CloudsVulkan`. Declared read-only in every shader but the one that writes it |
 | 17 | Storage image | The cover map, `R32_SFLOAT`, 256x256 over the weather's cover extent around the camera, owned by `CoverMapVulkan`. Declared read-only in every shader but the one that writes it, so the vertex and fragment stages may read it without `vertexPipelineStoresAndAtomics` |
@@ -363,12 +367,28 @@ by grid: one 32-bit grid id per voxel-sized cell and four occupancy levels,
 each a 2x2x2 reduction of the one below, which let a ray skip 2, 4, 8 or 16
 empty cells at a time.
 
-Grids whose bounds extend outside the volume are kept in a separate per-frame
-list. After tracing the volume, a shadow or occlusion ray tests these grids
-directly. This preserves shadows across the whole scene while keeping the dense
-volume small. Primary rendering already draws each grid's bounding box, so
+Grids whose bounds extend outside the volume are kept in a per-frame fallback
+index. The world volume is at most 1024 cells along an axis, so a scene larger
+than 102.4 m puts most of its grids here. `build_fallback_index` buckets the
+grids' world bounds, grown by 0.2 m, into a uniform grid of cells 3.2 m wide
+(wider only to stay under 128 cells an axis) and writes it into the fallback
+buffer (binding 13): eight header words holding the cell counts, the cell width
+and the origin, then an offset and count per cell, then the grid indices.
+After tracing the volume, `fallback_trace` walks the cells a ray crosses with a
+3D DDA and tests only the grids listed in each, remembering the last four it
+tested, so a ray costs the grids near it and not every grid in the scene. The
+result is the same as testing every grid. This preserves shadows across the
+whole scene while keeping the dense volume small. Primary rendering already draws each grid's bounding box, so
 boxes outside the view produce no fragments; shadow casters remain available
 even when they are behind the camera.
+
+Inside a grid, `trace_grid` skips empty space with two occupancy levels stored
+in the voxel buffer straight after the grid's material words: one bit per 4x4x4
+brick and one per 16x16x16 block, set when any voxel in it is non-empty, sized by
+`grid_occupancy_words`. On entering a new brick the ray reads its bit; an empty
+brick, or the empty block that holds it, is left at the far face in one step
+instead of one voxel at a time. `FrameResourcesVulkan` builds the bits when a
+grid's `version()` changes and keeps them per handle otherwise.
 
 `WorldVolumeTracker` compares each frame's grids with the last frame's by
 handle, `version()` and `transform_version()`, and rebuilds only what changed.
@@ -716,15 +736,15 @@ every shader that does not read it.
 | `fog.hlsli` | Fog extinction, phase function and view ray |
 | `fog_shadow.hlsli` | Fog shadow push constants, the baked light's choice and shadow visibility |
 | `fog_shadow.comp.hlsl` | Sun visibility baked per cell |
-| `fog_march.comp.hlsl` | Half-resolution fog in-scattering |
+| `fog_march.comp.hlsl` | Quarter-resolution fog in-scattering |
 | `fog_resolve.comp.hlsl` | Temporal accumulation of the fog |
 | `world_build.comp.hlsl` | Grid voxels into the world id volume |
 | `world_downsample.comp.hlsl` | One occupancy level, or a box of it, from the one below |
 | `world_gather.comp.hlsl` | A box of world ids from the grids overlapping it |
 | `world_pass.hlsli` | Push constants the world volume passes share |
 | `frame.hlsli` | Set 0 declarations, camera ray, face id helpers |
-| `trace.hlsli` | `trace_grid` over one grid |
-| `world_trace.hlsli` | `world_trace_any` over the world volume |
+| `trace.hlsli` | `trace_grid` over one grid, skipping empty bricks and blocks |
+| `world_trace.hlsli` | `world_trace_any` over the world volume and the fallback index |
 | `noise.hlsli` | R2 lattice sampler, disc and hemisphere sampling |
 | `lighting.hlsli` | Windowed inverse square, spot cone, luminance, GGX and lobe widening |
 | `sky.hlsli` | Gradient and physical sky, light discs and stars |
