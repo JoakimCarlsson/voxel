@@ -8,6 +8,7 @@
 #include "renderer/render_frame.hpp"
 #include "renderer/render_targets_vulkan.hpp"
 #include "renderer/voxel_constants.hpp"
+#include "renderer/weather_vulkan.hpp"
 
 #include <array>
 #include <cstdint>
@@ -116,8 +117,10 @@ class VoxelRendererVulkan final {
     ComputePassVulkan atrous_;
     FogVolumeVulkan fog_volume_;
     ComputePassVulkan fog_march_;
+    ComputePassVulkan reflection_;
     ComputePassVulkan fog_resolve_;
     CloudsVulkan clouds_;
+    WeatherVulkan weather_;
     ComputePassVulkan cloud_resolve_;
     ParticlePassVulkan particles_;
     ComputePassVulkan composite_hdr_;

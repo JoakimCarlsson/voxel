@@ -31,8 +31,13 @@ bool grid_trace_any(uint g, float3 origin, float3 direction, float t_max) {
     return trace_grid(g, origin, direction, t_max, 0.0, hit);
 }
 
-bool world_trace_volume_any(float3 origin, float3 self_origin,
-                            float3 direction, float t_max, uint self_grid) {
+bool world_trace_volume_hit(float3 origin, float3 self_origin,
+                            float3 direction, float t_max, uint self_grid,
+                            out Hit closest) {
+    closest.t = t_max;
+    closest.grid = no_grid;
+    closest.material = 0u;
+    closest.face = 0u;
     const float3 bounds = float3(frame.world_dims);
     const float3 dir = direction + float3(direction == 0.0) * 1e-6;
     const float3 o = (origin - frame.world_origin) / frame.voxel_size;
@@ -75,7 +80,13 @@ bool world_trace_volume_any(float3 origin, float3 self_origin,
                 if (g != clear_ids[0] && g != clear_ids[1] &&
                     g != clear_ids[2] && g != clear_ids[3]) {
                     const float3 from = g == self_grid ? self_origin : origin;
-                    if (grid_trace_any(g, from, direction, t_max)) {
+                    Hit hit;
+                    hit.t = t_max;
+                    hit.grid = g;
+                    hit.material = 0u;
+                    hit.face = 0u;
+                    if (trace_grid(g, from, direction, t_max, 0.0, hit)) {
+                        closest = hit;
                         return true;
                     }
                     clear_ids[clear_slot] = g;
@@ -118,6 +129,46 @@ bool world_trace_volume_any(float3 origin, float3 self_origin,
         }
     }
     return false;
+}
+
+bool world_trace_volume_any(float3 origin, float3 self_origin,
+                            float3 direction, float t_max, uint self_grid) {
+    Hit hit;
+    return world_trace_volume_hit(origin, self_origin, direction, t_max,
+                                  self_grid, hit);
+}
+
+bool world_trace_closest(float3 origin, float3 direction, float t_max,
+                         out Hit closest) {
+    closest.t = t_max;
+    closest.grid = no_grid;
+    closest.material = 0u;
+    closest.face = 0u;
+    if (frame.world_enabled == 0u) {
+        return false;
+    }
+    bool found = world_trace_volume_hit(origin, origin, direction, t_max,
+                                        no_grid, closest);
+    for (uint i = 0u; i < frame.fallback_grid_count; ++i) {
+        Hit hit;
+        hit.t = closest.t;
+        hit.grid = fallback_grids[i];
+        hit.material = 0u;
+        hit.face = 0u;
+        if (trace_grid(hit.grid, origin, direction, closest.t, 0.0, hit)) {
+            closest = hit;
+            found = true;
+        }
+    }
+    return found;
+}
+
+bool world_trace_first(float3 origin, float3 direction, float t_max,
+                       out float t_hit) {
+    Hit hit;
+    const bool found = world_trace_closest(origin, direction, t_max, hit);
+    t_hit = hit.t;
+    return found;
 }
 
 bool world_trace_any(float3 origin, float3 self_origin, float3 direction,

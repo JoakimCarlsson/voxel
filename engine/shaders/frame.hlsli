@@ -108,6 +108,33 @@ struct FrameUniforms {
     float cloud_sun_scale;
     float cloud_ambient_scale;
     uint2 cloud_look_pad;
+    float3 weather_wind;
+    float precipitation_intensity;
+    float3 precipitation_color;
+    float precipitation_brightness;
+    uint precipitation_kind;
+    float precipitation_fall_speed;
+    float precipitation_size;
+    float precipitation_streak;
+    float precipitation_radius;
+    float precipitation_height;
+    float precipitation_wind_drift;
+    uint precipitation_drop_count;
+    float3 snow_color;
+    float wetness;
+    float puddles;
+    float snow_amount;
+    float sheltered_wetness;
+    float shelter_extent;
+    float2 shelter_origin;
+    float shelter_base;
+    float shelter_range;
+    float3 lightning_radiance;
+    float weather_time;
+    uint weather_flags;
+    float weather_drift_x;
+    float weather_drift_z;
+    float weather_fall;
 };
 
 struct Light {
@@ -149,9 +176,16 @@ struct GridRecord {
 [[vk::binding(14, 0)]] StructuredBuffer<uint> visible_grids;
 [[vk::binding(16, 0)]] [[vk::image_format("r16f")]]
 RWTexture2D<float> cloud_shadow_map;
-
 #define VOXEL_READONLY [[vk::ext_decorate(24)]]
 #define VOXEL_WRITEONLY [[vk::ext_decorate(25)]]
+
+#ifdef VOXEL_COVER_WRITABLE
+[[vk::binding(17, 0)]] [[vk::image_format("r32f")]]
+RWTexture2D<float> weather_cover_map;
+#else
+[[vk::binding(17, 0)]] VOXEL_READONLY [[vk::image_format("r32f")]]
+RWTexture2D<float> weather_cover_map;
+#endif
 
 static const int world_occupancy_levels = 4;
 
@@ -169,6 +203,13 @@ static const uint flag_in_sky = 4u;
 static const uint flag_cloud_shadow = 8u;
 static const uint cloud_shadow_size = 256u;
 static const uint cloud_scale = 2u;
+static const uint weather_cover_size = 256u;
+static const uint weather_flag_surface = 1u;
+static const uint weather_flag_precipitation = 2u;
+static const uint weather_flag_cover = 4u;
+static const float no_cover_height = -1.0e4;
+static const float reflection_roughness = 0.3;
+static const float wet_reflectance = 0.12;
 static const uint background_sky = 1u;
 static const uint sky_model_physical = 1u;
 static const uint palette_entry_vec4s = 2u;

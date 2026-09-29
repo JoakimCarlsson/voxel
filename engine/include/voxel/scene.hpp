@@ -21,6 +21,7 @@
 #include <voxel/ui.hpp>
 #include <voxel/voxel_body.hpp>
 #include <voxel/voxel_grid.hpp>
+#include <voxel/weather.hpp>
 #include <voxel/world_volume.hpp>
 
 namespace voxel {
@@ -276,6 +277,8 @@ class Scene final {
 
     [[nodiscard]] Environment& environment() noexcept;
     [[nodiscard]] const Environment& environment() const noexcept;
+    [[nodiscard]] Weather& weather() noexcept;
+    [[nodiscard]] const Weather& weather() const noexcept;
 
     [[nodiscard]] WorldVolume& world_volume() noexcept;
     [[nodiscard]] const WorldVolume& world_volume() const noexcept;

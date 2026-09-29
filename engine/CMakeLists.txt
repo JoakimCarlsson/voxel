@@ -240,6 +240,7 @@ add_library(voxel_engine STATIC
     renderer/voxel_constants.cpp
     renderer/voxel_renderer_vulkan.cpp
     renderer/vulkan_buffers.cpp
+    renderer/weather_vulkan.cpp
     renderer/vulkan_pipelines.cpp
     renderer/world_volume_regions.cpp
     renderer/world_volume_vulkan.cpp
@@ -360,6 +361,10 @@ voxel_add_shader(voxel_engine cloud_noise.comp.hlsl)
 voxel_add_shader(voxel_engine cloud_shadow.comp.hlsl)
 voxel_add_shader(voxel_engine cloud_march.comp.hlsl)
 voxel_add_shader(voxel_engine cloud_resolve.comp.hlsl)
+voxel_add_shader(voxel_engine weather_cover.comp.hlsl)
+voxel_add_shader(voxel_engine reflection.comp.hlsl)
+voxel_add_shader(voxel_engine precipitation.vert.hlsl)
+voxel_add_shader(voxel_engine precipitation.frag.hlsl)
 voxel_add_shader(voxel_engine particle_light.comp.hlsl)
 voxel_add_shader(voxel_engine fog_shadow.comp.hlsl)
 voxel_add_shader(voxel_engine fog_march.comp.hlsl)

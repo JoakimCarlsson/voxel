@@ -297,6 +297,16 @@ interface is laid out, so a reparent or a spawn lands in the same frame.
 
 See [Environment](environment.md) for the settings it carries.
 
+## Weather
+
+| Method | Notes |
+| --- | --- |
+| `Weather& weather() noexcept` | Always present. Const overload available. |
+
+Precipitation, surface wetness and snow, wind, lightning and lens droplets, all
+set by the game. See [Weather](weather.md). `advance_particles` passes its wind
+to the particle world.
+
 ## Example
 
 ```cpp
@@ -324,7 +334,7 @@ void start(voxel::Scene& scene) override {
 ```
 
 See also: [Camera](camera.md), [Light](light.md), [Scene change](scene-change.md),
-[Environment](environment.md), [Voxel grid](../voxel/voxel-grid.md),
+[Environment](environment.md), [Weather](weather.md), [Voxel grid](../voxel/voxel-grid.md),
 [Voxel body](../voxel/voxel-body.md),
 [Rigid body](../physics/rigid-body.md), [Static body](../physics/static-body.md),
 [Physics world](../physics/physics-world.md), [Handle](../core/handle.md).

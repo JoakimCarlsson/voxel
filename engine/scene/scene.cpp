@@ -206,6 +206,7 @@ struct Scene::Impl {
     std::uint64_t generated_name{};
     CameraHandle current_camera{};
     Environment environment{};
+    Weather weather{};
     WorldVolume world_volume{};
 
     void synchronize_voxel_colliders();
@@ -2574,6 +2575,7 @@ void Scene::advance_particles(float delta_seconds) {
             Vec3{extent.x * scale.x, extent.y * scale.y, extent.z * scale.z},
             linear, angular});
     }
+    impl_->particles.set_wind(impl_->weather.wind());
     impl_->particles.advance(delta_seconds, &collider, movers);
 }
 
@@ -2703,6 +2705,14 @@ Environment& Scene::environment() noexcept {
 
 const Environment& Scene::environment() const noexcept {
     return impl_->environment;
+}
+
+Weather& Scene::weather() noexcept {
+    return impl_->weather;
+}
+
+const Weather& Scene::weather() const noexcept {
+    return impl_->weather;
 }
 
 WorldVolume& Scene::world_volume() noexcept {

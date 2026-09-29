@@ -266,6 +266,7 @@ struct ParticleEffectAsset {
     float flatness{};
     float inherit_velocity{};
     Vec3 gravity{0.0F, -9.8F, 0.0F};
+    float wind_influence{};
     std::array<ParticleParameter, particle_parameter_count> parameters{};
     Color color{};
     ParticleGradient color_ramp;

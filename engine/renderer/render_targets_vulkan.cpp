@@ -151,6 +151,8 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
     filter_a_ = create_image(irradiance_format, storage_usage, visibility);
     filter_b_ = create_image(irradiance_format, storage_usage, visibility);
     particles_ = create_image(particle_format, attachment_usage, extent);
+    weather_layer_ = create_image(particle_format, attachment_usage, extent);
+    reflection_ = create_image(irradiance_format, storage_usage, visibility);
     fog_noisy_ = create_image(irradiance_format, storage_usage, visibility);
     for (TargetImage& image : fog_history_) {
         image = create_image(irradiance_format, storage_usage, visibility);
@@ -208,6 +210,8 @@ void RenderTargetsVulkan::destroy() noexcept {
         destroy_image(image);
     }
     destroy_image(fog_noisy_);
+    destroy_image(reflection_);
+    destroy_image(weather_layer_);
     destroy_image(particles_);
     destroy_image(filter_b_);
     destroy_image(filter_a_);
@@ -262,6 +266,8 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
                                &filter_a_,
                                &filter_b_,
                                &particles_,
+                               &weather_layer_,
+                               &reflection_,
                                &fog_noisy_,
                                &fog_history_[0],
                                &fog_history_[1],

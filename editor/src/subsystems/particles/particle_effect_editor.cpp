@@ -402,6 +402,7 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
     if (ImGui::CollapsingHeader("Accelerations") &&
         begin_property_table("accelerations")) {
         property_vector("Gravity", fx.gravity, 0.05F);
+        property_float("Wind influence", fx.wind_influence, 0.01F, 0.0F, 1.0F);
         parameter("Linear", ParticleParameterId::LinearAcceleration, 0.05F,
                   CurveRange{-1.0F, 1.0F});
         parameter("Radial", ParticleParameterId::RadialAcceleration, 0.05F,

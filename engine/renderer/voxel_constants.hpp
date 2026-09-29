@@ -118,9 +118,46 @@ struct alignas(16) FrameUniforms {
     float cloud_sun_scale{};
     float cloud_ambient_scale{};
     std::array<std::uint32_t, 2> cloud_look_pad{};
+    Vec3 weather_wind{};
+    float precipitation_intensity{};
+    Vec3 precipitation_color{};
+    float precipitation_brightness{};
+    std::uint32_t precipitation_kind{};
+    float precipitation_fall_speed{};
+    float precipitation_size{};
+    float precipitation_streak{};
+    float precipitation_radius{};
+    float precipitation_height{};
+    float precipitation_wind_drift{};
+    std::uint32_t precipitation_drop_count{};
+    Vec3 snow_color{};
+    float wetness{};
+    float puddles{};
+    float snow_amount{};
+    float sheltered_wetness{};
+    float shelter_extent{};
+    Vec2 shelter_origin{};
+    float shelter_base{};
+    float shelter_range{};
+    Vec3 lightning_radiance{};
+    float weather_time{};
+    std::uint32_t weather_flags{};
+    float weather_drift_x{};
+    float weather_drift_z{};
+    float weather_fall{};
 };
 
-static_assert(sizeof(FrameUniforms) == 848);
+static_assert(sizeof(FrameUniforms) == 992);
+static_assert(offsetof(FrameUniforms, weather_wind) == 848);
+static_assert(offsetof(FrameUniforms, precipitation_color) == 864);
+static_assert(offsetof(FrameUniforms, precipitation_kind) == 880);
+static_assert(offsetof(FrameUniforms, precipitation_radius) == 896);
+static_assert(offsetof(FrameUniforms, precipitation_drop_count) == 908);
+static_assert(offsetof(FrameUniforms, snow_color) == 912);
+static_assert(offsetof(FrameUniforms, puddles) == 928);
+static_assert(offsetof(FrameUniforms, shelter_origin) == 944);
+static_assert(offsetof(FrameUniforms, lightning_radiance) == 960);
+static_assert(offsetof(FrameUniforms, weather_flags) == 976);
 static_assert(offsetof(FrameUniforms, atmosphere_rayleigh) == 752);
 static_assert(offsetof(FrameUniforms, atmosphere_ozone) == 768);
 static_assert(offsetof(FrameUniforms, atmosphere_ground) == 784);
@@ -223,6 +260,18 @@ inline constexpr std::uint32_t light_flag_in_sky = 4U;
 inline constexpr std::uint32_t light_flag_cloud_shadow = 8U;
 
 inline constexpr std::uint32_t cloud_shadow_size = 256;
+inline constexpr std::uint32_t weather_cover_size = 256;
+inline constexpr std::uint32_t weather_flag_surface = 1U;
+inline constexpr std::uint32_t weather_flag_precipitation = 2U;
+inline constexpr std::uint32_t weather_flag_cover = 4U;
+inline constexpr float precipitation_density = 3.0F;
+inline constexpr float weather_drift_wrap = 16384.0F;
+inline constexpr std::uint32_t precipitation_max_drops = 131072;
+inline constexpr std::uint32_t precipitation_drop_vertices = 6;
+inline constexpr float weather_time_wrap = 4096.0F;
+inline constexpr float weather_cover_snap = 16.0F;
+inline constexpr float weather_cover_below = 96.0F;
+inline constexpr float weather_cover_height = 192.0F;
 
 struct alignas(16) GridRecord {
     Vec3 origin{};
@@ -279,6 +328,8 @@ struct FrameHistory {
     Vec3 cloud_offset{};
     Vec3 cloud_motion{};
     bool cloud_history_valid{};
+    float weather_time{};
+    Vec3 weather_drift{};
 };
 
 inline constexpr std::uint32_t light_tile_size = 8;
@@ -291,6 +342,17 @@ inline constexpr std::uint32_t ambient_occlusion_rays = 2;
 [[nodiscard]] Vec3 advance_cloud_offset(Vec3 offset,
                                         const RenderFrame& frame) noexcept;
 [[nodiscard]] Vec2 cloud_shadow_origin(const RenderFrame& frame) noexcept;
+[[nodiscard]] float weather_cover_extent(const RenderFrame& frame) noexcept;
+[[nodiscard]] Vec2 weather_cover_origin(const RenderFrame& frame) noexcept;
+[[nodiscard]] float weather_cover_base(const RenderFrame& frame) noexcept;
+[[nodiscard]] float advance_weather_time(float time,
+                                         const RenderFrame& frame) noexcept;
+[[nodiscard]] Vec3 advance_weather_drift(Vec3 drift,
+                                         const RenderFrame& frame) noexcept;
+[[nodiscard]] std::uint32_t weather_flags(const RenderFrame& frame) noexcept;
+
+[[nodiscard]] std::uint32_t
+precipitation_drops(const Precipitation& precipitation) noexcept;
 [[nodiscard]] Mat4
 jittered_view_projection(const RenderFrame& frame,
                          const FrameHistory& history) noexcept;

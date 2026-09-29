@@ -28,6 +28,7 @@ struct ParticleEffectAsset {
     float flatness{};
     float inherit_velocity{};
     Vec3 gravity{0.0F, -9.8F, 0.0F};
+    float wind_influence{};
     std::array<ParticleParameter, particle_parameter_count> parameters{};
     Color color{};
     ParticleGradient color_ramp;
@@ -179,6 +180,19 @@ Turbulence samples curl noise whose features are `scale` metres across,
 scrolled at `speed` metres per second, varied per particle by `speed_random`.
 `ParticleCollisionMode` is `Disabled`, `Rigid` or `HideOnContact`, and
 `ParticleSubEmitterMode` is `Disabled`, `Constant`, `AtEnd` or `AtCollision`.
+
+## Wind
+
+`wind_influence` (0 to 1, default 0, `"wind_influence"` in the file) is how much
+of the scene's [wind](weather.md) pushes the effect's particles. Each step
+their horizontal velocity moves towards the wind's, at a rate of
+`wind_influence * 2` per second, so 1 lets a particle take on the wind's speed
+within about half a second and 0 ignores it. The wind's vertical component
+accelerates them by the same rate, so a flat wind never fights gravity or the
+buoyancy of smoke. With `local_coords` the wind is rotated into the emitter's
+space. Sub emitter particles, which simulate in world space, take the wind as it
+is. Wind is scene state set by the game, so an effect previewed in the editor,
+which sets none, is unaffected.
 
 ## Draw
 

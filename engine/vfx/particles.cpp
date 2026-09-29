@@ -20,6 +20,7 @@ constexpr float minimum_lifetime = 1e-4F;
 constexpr float contact_offset = 1e-3F;
 constexpr float impact_speed = 0.05F;
 constexpr float turbulence_reference_rate = 60.0F;
+constexpr float wind_response = 2.0F;
 constexpr std::uint32_t golden = 0x9E3779B9U;
 
 enum Salt : std::uint8_t {
@@ -233,6 +234,7 @@ struct StepContext {
     float amount_ratio{1.0F};
     bool local{};
     float size_scale{1.0F};
+    Vec3 wind{};
 };
 
 [[nodiscard]] Vec3 world_point(const StepContext& context,
@@ -375,6 +377,14 @@ struct Outcome {
         (radial * value(ParticleParameterId::RadialAcceleration)) +
         (tangent * value(ParticleParameterId::TangentialAcceleration));
     particle.velocity = particle.velocity + (force * step);
+    if (effect.wind_influence > 0.0F) {
+        const float pull =
+            1.0F - std::exp(-effect.wind_influence * wind_response * step);
+        particle.velocity.x += (context.wind.x - particle.velocity.x) * pull;
+        particle.velocity.z += (context.wind.z - particle.velocity.z) * pull;
+        particle.velocity.y +=
+            context.wind.y * effect.wind_influence * wind_response * step;
+    }
 
     const float damping = value(ParticleParameterId::Damping);
     if (damping > 0.0F) {
@@ -667,6 +677,7 @@ struct ParticleWorld::Impl {
     [[nodiscard]] static Particle*
     free_particle(ParticleEmitter& emitter) noexcept;
 
+    Vec3 wind{};
     SlotMap<EffectSlot, ParticleEffectTag> effects;
     SlotMap<ParticleEmitter, ParticleEmitterTag> emitters;
     std::vector<std::pair<Guid, ParticleEffectHandle>> asset_effects;
@@ -844,16 +855,17 @@ void ParticleWorld::Impl::step(ParticleEmitter& emitter, const EffectSlot& slot,
                                Vec3 origin, const ParticleCollider* collider) {
     const ParticleEffectAsset& effect = slot.asset;
     const bool local = effect.local_coords;
-    const StepContext context{effect,
-                              collider,
-                              Transform{emitter.transform_.basis, origin},
-                              emitter.transform_,
-                              emitter.velocity_,
-                              emitter.elapsed_,
-                              std::clamp(emitter.amount_ratio_, 0.0F, 1.0F),
-                              local,
-                              local ? uniform_scale(emitter.transform_.basis)
-                                    : 1.0F};
+    const StepContext context{
+        effect,
+        collider,
+        Transform{emitter.transform_.basis, origin},
+        emitter.transform_,
+        emitter.velocity_,
+        emitter.elapsed_,
+        std::clamp(emitter.amount_ratio_, 0.0F, 1.0F),
+        local,
+        local ? uniform_scale(emitter.transform_.basis) : 1.0F,
+        local ? inverse_orthonormal(emitter.transform_).basis * wind : wind};
     for (Particle& particle : emitter.particles_) {
         if (!particle.active) {
             continue;
@@ -863,9 +875,9 @@ void ParticleWorld::Impl::step(ParticleEmitter& emitter, const EffectSlot& slot,
               collider);
     }
     if (sub != nullptr) {
-        const StepContext sub_context{sub->asset,  collider, Transform{},
-                                      Transform{}, Vec3{},   emitter.elapsed_,
-                                      1.0F,        false};
+        const StepContext sub_context{
+            sub->asset,       collider, Transform{}, Transform{}, Vec3{},
+            emitter.elapsed_, 1.0F,     false,       1.0F,        wind};
         for (Particle& particle : emitter.sub_particles_) {
             if (particle.active) {
                 const Outcome outcome =
@@ -1365,6 +1377,14 @@ void ParticleWorld::destroy_emitter(ParticleEmitterHandle handle) {
 std::span<const ParticleEmitterHandle>
 ParticleWorld::emitters() const noexcept {
     return impl_->emitters.handles();
+}
+
+void ParticleWorld::set_wind(Vec3 velocity) noexcept {
+    impl_->wind = velocity;
+}
+
+Vec3 ParticleWorld::wind() const noexcept {
+    return impl_->wind;
 }
 
 void ParticleWorld::advance(float delta_seconds,

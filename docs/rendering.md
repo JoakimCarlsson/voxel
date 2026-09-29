@@ -34,7 +34,8 @@ surfaces rather than from every grid.
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |
 | 1b | World volume | Compute | Grid table, voxels | World ids and occupancy, only where a grid changed |
 | 1c | Cloud shadow | Compute, 8x8 groups, 256x256, only with clouds enabled; the first frame also generates the cloud noise | Cloud noise, set 0 | Cloud shadow map |
-| 2 | Primary | Fragment, own rendering scope | Set 0 | G-buffer position, albedo, surface and material, depth |
+| 1d | Weather cover | Compute, 8x8 groups, 256x256, only while precipitation, wetness, puddles or snow are set | World volume, set 0 | Shelter map |
+| 2 | Primary | Fragment, own rendering scope | Set 0, shelter map | G-buffer position, albedo, surface and material, depth |
 | 3 | Lighting | Compute, 8x8 groups, full resolution | G-buffer, set 0 | Unshadowed irradiance and specular |
 | 3b | Visibility | Compute, 8x8 groups, half resolution | G-buffer, set 0 | Noisy visibility |
 | 4 | Temporal | Compute, half resolution | Noisy visibility, previous history, G-buffer, set 0 | Current visibility history and metadata, filter input |
@@ -45,11 +46,13 @@ surfaces rather than from every grid.
 | 5c2 | Clouds, march and resolve | Compute, 8x8 groups, half resolution, only with clouds enabled | Cloud noise, previous cloud history, set 0 | Cloud light and sky visibility, current history, resolved clouds |
 | 5d | Particle lighting | Compute, 64 particles per group | Sorted particles, density volume, set 0 | One SH lighting record per particle |
 | 5e | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
+| 5e2 | Reflections | Compute, 8x8 groups, half resolution, only while surface weather is set | G-buffer position, surface and material, world volume, set 0 | Mirror radiance for glossy pixels |
 | 5f | HDR composite | Compute, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Current HDR colour |
 | 5g | Temporal antialiasing | Compute, full resolution | Current HDR colour, previous colour and metadata, G-buffer, particles, set 0 | Current colour history and metadata |
 | 5h | Exposure meter | Compute, one 8x8 group, only in `Auto` exposure mode | Current HDR colour history, set 0 | Log-average luminance, read by the host after the next fence wait |
 | 5i | Bloom | Compute, half resolution down to 1/32 | Current HDR colour history and bloom levels | Five downsample levels and four upsample levels |
-| 6 | Tone map | Fragment, swapchain pass | Current colour history, bloom, set 0 | Swapchain colour |
+| 5j | Precipitation | Vertex and fragment, own rendering scope, only while it falls | Shelter map, depth, set 0 | Precipitation radiance and transmittance |
+| 6 | Tone map | Fragment, swapchain pass | Current colour history, bloom, precipitation, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
@@ -225,6 +228,8 @@ throws with the format name.
 | `history_meta[2]` | `R32G32B32A32_UINT`, half resolution | View distance bits, sample count as float bits, surface id, fast specular visibility and occlusion as two halves |
 | `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, half resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
 | `particles` | `R16G16B16A16_SFLOAT` | Premultiplied particle radiance, transmittance of the particles in `a` |
+| `reflection` | `R16G16B16A16_SFLOAT`, half resolution | Radiance seen along the mirror ray of each glossy pixel, 1 in `a` where traced |
+| `weather_layer` | `R16G16B16A16_SFLOAT` | Premultiplied precipitation radiance, transmittance in `a`; read by the tone map only while precipitation falls |
 | `fog_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's fog in-scattering, transmittance in `a` |
 | `fog_history[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated fog, ping-pong by frame parity |
 | `fog_resolved` | `R16G16B16A16_SFLOAT`, half resolution | The fog the composite upsamples |
@@ -235,6 +240,7 @@ throws with the format name.
 | `color_history[2]` | `R16G16B16A16_SFLOAT` | Accumulated HDR colour and sample count in `a`, ping-pong by frame parity |
 | `color_meta[2]` | `R32G32_UINT` | View distance bits and surface id; zero depth bits mark invalid history |
 | Sun visibility | `R32_SFLOAT`, 3D, owned by `FogVolumeVulkan` | Baked sun visibility for the fog march |
+| Shelter map | `R32_SFLOAT`, 256x256, owned by `WeatherVulkan` | Height of the highest solid voxel over each column near the camera |
 
 Non-attachment images stay in the general layout and are read by subscript on
 an `RWTexture2D`, so the renderer uses no samplers. The G-buffer flips between
@@ -246,7 +252,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 848 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 992 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
@@ -257,6 +263,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | 12 | Storage buffer | Indices of grids that contain transmissive voxels, rebuilt when grid content changes |
 | 15 | Storage buffer | The exposure meter: log-average luminance and a written flag |
 | 16 | Storage image | The cloud shadow map, `R16_SFLOAT`, 256x256 over 4096 m around the camera, owned by `CloudsVulkan` |
+| 17 | Storage image | The shelter map, `R32_SFLOAT`, 256x256 over the weather's shelter extent around the camera, owned by `WeatherVulkan`. Declared read-only in every shader but the one that writes it, so the vertex and fragment stages may read it without `vertexPipelineStoresAndAtomics` |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in
@@ -457,7 +464,8 @@ Fog is laid over the result first, as `color * fog.a + fog.rgb`, then
 particles, as
 `color * particles.a + particles.rgb`, so they are HDR and share the world's
 exposure and tone curve.
-The temporally resolved result is multiplied by exposure and tonemapped with the ACES fit, which
+Precipitation is applied in the tone map, after TAA, so it is read from
+`weather_layer` and multiplied by the same exposure. The temporally resolved result is multiplied by exposure and tonemapped with the ACES fit, which
 scales its input by 0.6 as the Narkowicz fit expects, applied to the brightest channel so
 the pixel keeps its hue, rolling towards the per-channel fit over the five stops above
 the display range so the brightest highlights still burn to white, or left linear, then
@@ -515,7 +523,9 @@ The density follows Schneider's Nubis model. The weather map, scrolled with
 the wind over 40 km, is mostly Worley cells, so the coverage it gives comes in
 islands: a cell becomes cloud where its value rises over a threshold set by
 the scene's coverage raised to the power 0.65, ramping to full over the next
-0.7. That coverage times a height profile, which ramps up at the base and
+0.7. Above a coverage of 0.75 the threshold is lowered further, by up to 0.8 at
+1, so that coverage 1 is a full sheet that no cell escapes: without it a weather
+map's low cells would leave holes in an overcast sky. That coverage times a height profile, which ramps up at the base and
 tapers towards a top that rises with the cloud type, is the dimensional
 profile. The shape noise, over 6 km, remapped by its own fBm and eroded by the
 detail noise, over 1.5 km and drifting 1.6 times faster (wispy at the base,
@@ -569,6 +579,64 @@ by the map, looked up where the ray to the light from the shaded point meets
 the ground, so lighting, shadow rays, fog and particles all see the same cloud
 shadows.
 
+## Weather
+
+`Scene::weather()` carries the state the game sets ([Weather](api/scene/weather.md));
+`build_render_frame` copies it into `RenderFrame::weather` and
+`make_frame_uniforms` writes it after the cloud block of `FrameUniforms`,
+together with `weather_time`, seconds that the renderer advances by
+`delta_seconds` and wraps at 4096. Nothing below runs, and no image is read,
+while the state is at rest.
+
+**Shelter map.** `weather_cover.comp.hlsl` shoots one ray straight down, from 96 m above
+the camera's height snapped to 16 m and over 192 m, for each texel of a 256x256
+map snapped to its texel size, and stores the height of the first solid voxel it
+meets, or -10000 where there is none. `world_trace_first` is the world volume
+traversal of `world_trace_any` that returns the hit distance instead of a
+flag, and takes the nearest hit of the grids that lie outside the volume. It
+runs before the primary pass, so a roof placed or destroyed this frame is in it.
+A point is sheltered when it lies below the height stored for its column;
+`weather_exposure` probes 12 cm out along the surface normal, so the face of a
+wall is judged by the column beside it, and allows 6 cm of slack, so a roof's own
+top face is open. Columns outside the map are open.
+
+**Surfaces.** `primary.frag.hlsl` applies `apply_surface_weather` to the albedo
+and the roughness and metallic pair it writes. Nothing downstream needs to know:
+the lighting pass reads the changed roughness, and the composite the changed
+albedo. Porosity is not stored; it is `(1 - metallic) * saturate(roughness *
+1.25)`, so plaster, concrete and brick darken to half their albedo when soaked,
+plastic a little and metal not at all. Every wet surface drops towards a
+roughness of 0.1. Puddles are the two-octave value noise of the world's XZ
+position over 2 m and 0.6 m cells, thresholded by the puddle fraction, on
+exposed faces whose normal is within 45 degrees of up, and take the roughness to
+0.02. Snow picks whole voxels by a hash of the voxel's grid coordinates, so it
+stays put on a moving grid, and paints them the snow colour with roughness 0.85.
+
+**Precipitation.** One instanced draw of quads, in the particle
+pipeline's premultiplied blend and depth test, into `weather_layer` cleared to
+zero radiance and full transmittance, after TAA and bloom. No buffer is
+uploaded: the vertex shader derives every drop from its vertex id. A drop's
+place is a hash of its id in a box of `2 * radius` by `height`, moved by the
+wind drift and the fall the renderer has integrated so far (`weather_drift_x`,
+`weather_drift_z` and `weather_fall`, advanced every frame by the current wind
+times `wind_drift` and the current fall speed, so a change of wind bends the
+streaks without moving any drop that is already falling) and wrapped into the
+periodic image nearest the camera, so the box follows the camera without any drop being reassigned, and
+fading at its edges. It is culled when it lies below the shelter height of its
+column, which is also what makes it land. A rain streak is the segment from the
+drop back along its velocity by `streak` seconds, expanded in screen space to at
+least 1.4 pixels wide, with its opacity scaled by the width it would really have;
+a snow flake is a soft disc that sways by a phase of its hash. Drops are lit by
+40% of the ambient light plus, for every light in the light buffer that lights the
+scene, a Henyey-Greenstein lobe towards the camera scaled by its attenuation, so
+streaks flash against the sun, show in a lamp's cone and vanish in the dark.
+
+**Reflections.** `reflection.comp.hlsl` runs at half resolution while surface weather is set. For the representative pixel of each 2x2 block whose roughness is under 0.3 it traces `world_trace_closest`, the world volume traversal that returns the hit itself, along the mirror direction for up to 60 m and writes the radiance. `shade_pixel` upsamples it with the plane and surface weights of the visibility upsample, and adds `reflectance * (reflection - ambient)` weighted by a smoothstep of the roughness, so the ambient term it replaces is not counted twice. `reflectance` is the roughness-aware Fresnel of the shader, raised to at least 0.12 as the surface gets glossy. A hit is shaded as its palette colour times the light on it: the sky lights that reach the scene (the same attenuated lights the lighting pass uses, so a sun under the horizon lights nothing), the cloud shadow, the ambient light and the emissive. A miss takes the sky, blended towards the ambient light as the cloud coverage rises, since the screen-space clouds cannot be sampled from another direction. A hit fades into that with the fog density and distance.
+
+**Lightning** is nothing but ambient light: `make_frame_uniforms` adds
+`flash * color` to `FrameUniforms::ambient`, which the lighting, the fog march
+and the cloud march all read.
+
 ## Shaders
 
 Sources live in `engine/shaders`, written in HLSL. `dxc` compiles each entry
@@ -606,7 +674,11 @@ every shader that does not read it.
 | `composite.hlsli` | Sky, albedo, glass, fog and particle shading |
 | `composite.comp.hlsl` | Full resolution HDR composite |
 | `taa.comp.hlsl` | Colour reprojection and accumulation |
-| `composite.frag.hlsl` | Exposure and tone map into the swapchain |
+| `composite.frag.hlsl` | Precipitation, exposure, tone map and a dither of half a display step into the swapchain |
+| `weather.hlsli` | Hashes and noise, the shelter map lookup, and the wetness, puddle and snow response applied to a surface |
+| `reflection.hlsli`, `reflection.comp.hlsl` | Half-resolution mirror rays and the shading of what they hit |
+| `weather_cover.comp.hlsl` | One downward ray per texel into the shelter map |
+| `precipitation.hlsli`, `precipitation.vert.hlsl`, `precipitation.frag.hlsl` | Procedural drops and flakes as instanced quads |
 | `particle_light.comp.hlsl` | Per-particle SH lighting, world shadows and volumetric self-shadowing |
 | `particle.vert.hlsl` | One billboard quad per sorted particle |
 | `particle.frag.hlsl` | Procedural sprites, the cube sprite's ray test, soft fade and shading |

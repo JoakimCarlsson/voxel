@@ -102,6 +102,12 @@ class RenderTargetsVulkan final {
     [[nodiscard]] const TargetImage& particles() const noexcept {
         return particles_;
     }
+    [[nodiscard]] const TargetImage& reflection() const noexcept {
+        return reflection_;
+    }
+    [[nodiscard]] const TargetImage& weather_layer() const noexcept {
+        return weather_layer_;
+    }
     [[nodiscard]] const TargetImage& fog_noisy() const noexcept {
         return fog_noisy_;
     }
@@ -190,6 +196,8 @@ class RenderTargetsVulkan final {
     TargetImage filter_a_{};
     TargetImage filter_b_{};
     TargetImage particles_{};
+    TargetImage weather_layer_{};
+    TargetImage reflection_{};
     TargetImage fog_noisy_{};
     std::array<TargetImage, 2> fog_history_{};
     TargetImage fog_resolved_{};

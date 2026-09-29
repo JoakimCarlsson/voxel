@@ -9,6 +9,7 @@
 #include <voxel/math.hpp>
 #include <voxel/particle_effect.hpp>
 #include <voxel/voxel_grid.hpp>
+#include <voxel/weather.hpp>
 #include <voxel/world_volume.hpp>
 
 namespace voxel {
@@ -127,6 +128,7 @@ struct RenderFrame {
     RenderWorldVolume world_volume{};
     std::vector<RenderLight> lights;
     RenderEnvironment environment{};
+    Weather weather{};
     std::vector<RenderGrid> grids;
     std::vector<RenderParticleStyle> particle_styles;
     std::vector<RenderParticle> particles;

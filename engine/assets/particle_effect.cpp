@@ -738,6 +738,7 @@ std::string write_particle_effect_text(const ParticleEffectAsset& effect) {
     document.set("inherit_velocity",
                  json::Value::number(effect.inherit_velocity));
     document.set("gravity", write_vec3(effect.gravity));
+    document.set("wind_influence", json::Value::number(effect.wind_influence));
     document.set("parameters", std::move(parameters));
     document.set("color", write_color(effect.color));
     document.set("color_ramp", write_gradient(effect.color_ramp));
@@ -777,6 +778,8 @@ ParticleEffectAsset read_particle_effect_text(std::string_view source) {
     effect.inherit_velocity =
         number_of(document, "inherit_velocity", effect.inherit_velocity);
     effect.gravity = vec3_of(document, "gravity", effect.gravity);
+    effect.wind_influence =
+        number_of(document, "wind_influence", effect.wind_influence);
     const json::Value* parameters = document.find("parameters");
     for (const ParameterName& name : parameter_names) {
         const json::Value* entry =

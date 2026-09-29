@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <span>
 
 namespace voxel {
@@ -146,7 +147,113 @@ void write_clouds(FrameUniforms& uniforms, const RenderFrame& frame,
     }
 }
 
+void write_precipitation(FrameUniforms& uniforms,
+                         const RenderFrame& frame) noexcept {
+    const Precipitation& rain = frame.weather.precipitation();
+    uniforms.precipitation_intensity = rain.intensity;
+    uniforms.precipitation_color = to_vec3(rain.color);
+    uniforms.precipitation_brightness = rain.brightness;
+    uniforms.precipitation_kind = static_cast<std::uint32_t>(rain.kind);
+    uniforms.precipitation_fall_speed = rain.fall_speed;
+    uniforms.precipitation_size = rain.size;
+    uniforms.precipitation_streak = rain.streak;
+    uniforms.precipitation_radius = rain.radius;
+    uniforms.precipitation_height = rain.height;
+    uniforms.precipitation_wind_drift = rain.wind_drift;
+    uniforms.precipitation_drop_count = precipitation_drops(rain);
+}
+
+void write_weather(FrameUniforms& uniforms, const RenderFrame& frame,
+                   const FrameHistory& history) noexcept {
+    const Weather& weather = frame.weather;
+    const SurfaceWeather& surface = weather.surface();
+    uniforms.weather_wind = weather.wind();
+    uniforms.weather_time = history.weather_time;
+    uniforms.weather_drift_x = history.weather_drift.x;
+    uniforms.weather_drift_z = history.weather_drift.z;
+    uniforms.weather_fall = history.weather_drift.y;
+    uniforms.snow_color = to_vec3(surface.snow_color);
+    uniforms.wetness = surface.wetness;
+    uniforms.puddles = surface.puddles;
+    uniforms.snow_amount = surface.snow;
+    uniforms.sheltered_wetness = surface.sheltered_wetness;
+    uniforms.shelter_extent = weather_cover_extent(frame);
+    uniforms.shelter_origin = weather_cover_origin(frame);
+    uniforms.shelter_base = weather_cover_base(frame);
+    uniforms.shelter_range = weather_cover_height;
+    uniforms.lightning_radiance =
+        to_vec3(weather.lightning().color) * weather.lightning().flash;
+    uniforms.weather_flags = weather_flags(frame);
+    write_precipitation(uniforms, frame);
+}
+
 } // namespace
+
+std::uint32_t precipitation_drops(const Precipitation& precipitation) noexcept {
+    if (precipitation.intensity <= 0.0F) {
+        return 0U;
+    }
+    const float volume = 4.0F * precipitation.radius * precipitation.radius *
+                         precipitation.height;
+    return static_cast<std::uint32_t>(std::min(
+        std::ceil(precipitation.intensity * precipitation_density * volume),
+        static_cast<float>(precipitation_max_drops)));
+}
+
+std::uint32_t weather_flags(const RenderFrame& frame) noexcept {
+    const SurfaceWeather& surface = frame.weather.surface();
+    std::uint32_t flags = 0U;
+    if (surface.wetness > 0.0F || surface.puddles > 0.0F ||
+        surface.snow > 0.0F) {
+        flags |= weather_flag_surface;
+    }
+    if (frame.weather.precipitation().intensity > 0.0F) {
+        flags |= weather_flag_precipitation;
+    }
+    if (flags != 0U) {
+        flags |= weather_flag_cover;
+    }
+    return flags;
+}
+
+float weather_cover_extent(const RenderFrame& frame) noexcept {
+    const Precipitation& precipitation = frame.weather.precipitation();
+    const float reach =
+        precipitation.intensity > 0.0F ? 2.0F * precipitation.radius : 0.0F;
+    return std::max(frame.weather.shelter_extent(), reach);
+}
+
+Vec2 weather_cover_origin(const RenderFrame& frame) noexcept {
+    const Vec3 centre = frame.camera ? frame.camera->position : Vec3{};
+    const float extent = weather_cover_extent(frame);
+    const float texel = extent / static_cast<float>(weather_cover_size);
+    const float half = extent * 0.5F;
+    return Vec2{std::floor(centre.x / texel) * texel - half,
+                std::floor(centre.z / texel) * texel - half};
+}
+
+float weather_cover_base(const RenderFrame& frame) noexcept {
+    const float height = frame.camera ? frame.camera->position.y : 0.0F;
+    return std::floor(height / weather_cover_snap) * weather_cover_snap -
+           weather_cover_below;
+}
+
+Vec3 advance_weather_drift(Vec3 drift, const RenderFrame& frame) noexcept {
+    const Precipitation& precipitation = frame.weather.precipitation();
+    const Vec3 wind = frame.weather.wind();
+    const float seconds = std::max(frame.delta_seconds, 0.0F);
+    return Vec3{std::fmod(drift.x + wind.x * precipitation.wind_drift * seconds,
+                          weather_drift_wrap),
+                std::fmod(drift.y + precipitation.fall_speed * seconds,
+                          weather_drift_wrap),
+                std::fmod(drift.z + wind.z * precipitation.wind_drift * seconds,
+                          weather_drift_wrap)};
+}
+
+float advance_weather_time(float time, const RenderFrame& frame) noexcept {
+    return std::fmod(time + std::max(frame.delta_seconds, 0.0F),
+                     weather_time_wrap);
+}
 
 Vec3 advance_cloud_offset(Vec3 offset, const RenderFrame& frame) noexcept {
     const Clouds& clouds = frame.environment.clouds;
@@ -241,7 +348,9 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
     uniforms.frame_index = history.frame_index;
 
     const RenderEnvironment& environment = frame.environment;
-    uniforms.ambient = ambient_radiance(frame);
+    const Lightning& lightning = frame.weather.lightning();
+    uniforms.ambient =
+        ambient_radiance(frame) + to_vec3(lightning.color) * lightning.flash;
     const float exposure_factor = auto_exposure_factor(environment, history);
     uniforms.light_count = static_cast<std::uint32_t>(frame.lights.size());
     uniforms.sky_top = to_vec3(environment.sky_top);
@@ -286,6 +395,7 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
     uniforms.fog_enabled = fog.enabled && fog.density > 0.0F ? 1U : 0U;
     write_sky(uniforms, frame);
     write_clouds(uniforms, frame, history);
+    write_weather(uniforms, frame, history);
     return uniforms;
 }
 

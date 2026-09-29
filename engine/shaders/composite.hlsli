@@ -170,6 +170,40 @@ float3 shade_glass(Hit glass, float3 origin, float3 direction,
                ((1.0 - transmission) * (1.0 - fresnel) / 3.14159265);
 }
 
+[[vk::binding(12, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> reflection_light;
+
+float3 upsampled_reflection(int2 px, float3 position, uint surface) {
+    const float2 coord = float2(px) * 0.5;
+    const int2 nearest = int2(round(coord));
+    const int2 last = int2(visibility_extent()) - 1;
+    const float3 normal = surface_normal(surface);
+    const float inverse_tolerance =
+        1.0 / (upsample_plane_tolerance * frame.voxel_size);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float weight_sum = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const int2 tap = clamp(nearest + int2(x, y), int2(0, 0), last);
+            const int2 tap_pixel = representative_pixel(tap);
+            const float4 tap_position = gbuffer_position[tap_pixel];
+            const float4 tap_light = reflection_light[tap];
+            if (tap_position.w <= 0.0 || tap_light.a <= 0.0 ||
+                gbuffer_surface[tap_pixel] != surface) {
+                continue;
+            }
+            const float2 offset = float2(tap) - coord;
+            const float plane_distance =
+                abs(dot(tap_position.xyz - position, normal));
+            const float weight = exp(-2.0 * dot(offset, offset) -
+                                     plane_distance * inverse_tolerance);
+            sum += tap_light.rgb * weight;
+            weight_sum += weight;
+        }
+    }
+    return weight_sum > 1e-6 ? sum / weight_sum : float3(-1.0, -1.0, -1.0);
+}
+
 float4 shade_pixel(int2 px) {
     const float4 position = gbuffer_position[px];
     float3 color;
@@ -204,6 +238,17 @@ float4 shade_pixel(int2 px) {
         const float3 ambient = frame.ambient * visibility.z;
         color = diffuse_color * (irradiance * (1.0 / 3.14159265) + ambient) +
                 fresnel * (specular + ambient) + albedo.rgb * albedo.a;
+        if ((frame.weather_flags & weather_flag_surface) != 0u &&
+            roughness < reflection_roughness) {
+            const float3 reflection =
+                upsampled_reflection(px, position.xyz, gbuffer_surface[px]);
+            const float gloss = smoothstep(reflection_roughness, 0.05, roughness);
+            const float3 reflectance =
+                max(fresnel, float3(wet_reflectance, wet_reflectance, wet_reflectance) * gloss);
+            if (reflection.x >= 0.0) {
+                color += reflectance * (reflection - ambient) * gloss;
+            }
+        }
     }
     float reactive = 0.0;
     if (frame.transmissive_grid_count > 0u) {

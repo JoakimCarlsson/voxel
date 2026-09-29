@@ -20,8 +20,9 @@ constexpr std::uint32_t visibility_images = 4;
 constexpr std::uint32_t temporal_images = 8;
 constexpr std::uint32_t atrous_images = 4;
 constexpr std::uint32_t atrous_set_count = 2;
-constexpr std::uint32_t composite_images = 2;
-constexpr std::uint32_t composite_hdr_images = 12;
+constexpr std::uint32_t composite_images = 3;
+constexpr std::uint32_t composite_hdr_images = 13;
+constexpr std::uint32_t reflection_images = 4;
 constexpr std::uint32_t cloud_resolve_images = 8;
 constexpr std::uint32_t taa_images = 8;
 constexpr std::uint32_t exposure_meter_images = 1;
@@ -365,10 +366,15 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       fog_march_{renderer.device,         frame_resources_.layout(),
                  fog_march_images,        1,
                  shaders::fog_march_comp, sizeof(FogShadowConstants)},
+      reflection_{renderer.device,          frame_resources_.layout(),
+                  reflection_images,        1,
+                  shaders::reflection_comp, 0},
       fog_resolve_{renderer.device,           frame_resources_.layout(),
                    fog_resolve_images,        2,
                    shaders::fog_resolve_comp, 0},
       clouds_{renderer.device, renderer.allocator, frame_resources_.layout()},
+      weather_{renderer.device, renderer.allocator, frame_resources_.layout(),
+               renderer.depth_format},
       cloud_resolve_{renderer.device,
                      frame_resources_.layout(),
                      cloud_resolve_images,
@@ -403,6 +409,7 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
                 0},
       composite_{renderer.device, frame_resources_.layout()} {
     frame_resources_.set_cloud_shadow(clouds_.shadow_view());
+    frame_resources_.set_weather_cover(weather_.cover_view());
 }
 
 void VoxelRendererVulkan::bind_targets() {
@@ -440,7 +447,10 @@ void VoxelRendererVulkan::bind_targets() {
                    surface, targets_.particles().view,
                    targets_.fog_resolved().view, targets_.color_current().view,
                    targets_.cloud_resolved_light().view,
-                   targets_.cloud_resolved_visibility().view});
+                   targets_.cloud_resolved_visibility().view,
+                   targets_.reflection().view});
+    reflection_.bind_images(
+        0, std::array{position, surface, material, targets_.reflection().view});
     clouds_.bind_targets(targets_.cloud_light().view,
                          targets_.cloud_sky_visibility().view);
     for (std::uint32_t parity = 0; parity < 2; ++parity) {
@@ -552,6 +562,9 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     history_.cloud_offset = cloud_offset;
     history_.cloud_history_valid =
         clouds && clouds_rendered_ && targets_.extent() == context.extent;
+    history_.weather_time = advance_weather_time(history_.weather_time, frame);
+    history_.weather_drift =
+        advance_weather_drift(history_.weather_drift, frame);
     {
         VOXEL_PROFILE_ZONE("upload");
         particles_.prepare(frame);
@@ -587,6 +600,14 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
                                "cloud shadow");
         clouds_.record_shadow(command_buffer, frame_set);
+    }
+
+    weather_.prepare(command_buffer);
+    const std::uint32_t weather = weather_flags(frame);
+    if ((weather & weather_flag_cover) != 0U) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "weather cover");
+        weather_.record_cover(command_buffer, frame_set);
     }
 
     for (const TargetImage* image : {&targets_.history_visibility(parity_ ^ 1U),
@@ -707,6 +728,14 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         particles_.record(context, targets_, frame_set);
     }
 
+    if ((weather & weather_flag_surface) != 0U) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "reflections");
+        reflection_.dispatch(command_buffer, visibility_extent, frame_set, 0,
+                             nullptr);
+        barrier_compute_to_compute(command_buffer, targets_.reflection());
+    }
+
     {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
                                "composite hdr");
@@ -765,8 +794,17 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         }
     }
 
+    if ((weather & weather_flag_precipitation) != 0U) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "precipitation");
+        weather_.record_precipitation(
+            context, targets_, frame_set,
+            precipitation_drops(frame.weather.precipitation()));
+    }
+
     composite_.bind_images(std::array{targets_.color_history(parity_).view,
-                                      targets_.bloom_up(0).view});
+                                      targets_.bloom_up(0).view,
+                                      targets_.weather_layer().view});
 
     history_.view_projection = jittered_view_projection(frame, history_);
     history_.camera_position = frame.camera ? frame.camera->position : Vec3{};

@@ -28,6 +28,7 @@ one and reaches it through `Scene::particles()`. How a step runs is in
 | `ParticleEmitter& emitter(ParticleEmitterHandle)` | Const overload available. |
 | `void destroy_emitter(ParticleEmitterHandle)` | |
 | `std::span<const ParticleEmitterHandle> emitters() const noexcept` | |
+| `void set_wind(Vec3 velocity) noexcept`, `Vec3 wind() const noexcept` | The wind, in world space, that effects with a `wind_influence` follow. `Scene::advance_particles` sets it from [`Weather::wind`](weather.md) before every advance; a standalone world keeps whatever was set. Defaults to no wind. |
 | `void advance(float delta_seconds, const ParticleCollider* collider = nullptr, std::span<const ParticleMover> movers = {})` | Advances every emitter in lockstep sub-steps, in handle order, and refreshes `stats()`. Gas from every emitter pushes against gas from every other. |
 | `void advance(ParticleEmitterHandle, float delta_seconds, const ParticleCollider* collider = nullptr, std::span<const ParticleMover> movers = {})` | One emitter, whose gas pushes only itself; leaves `stats()` alone. |
 | `const ParticleStats& stats() const noexcept` | Emitters, those still active, live particles and collisions in the last whole advance. |

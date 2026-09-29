@@ -181,6 +181,9 @@ class ParticleWorld final {
     [[nodiscard]] std::span<const ParticleEmitterHandle>
     emitters() const noexcept;
 
+    void set_wind(Vec3 velocity) noexcept;
+    [[nodiscard]] Vec3 wind() const noexcept;
+
     void advance(float delta_seconds,
                  const ParticleCollider* collider = nullptr,
                  std::span<const ParticleMover> movers = {});

@@ -132,6 +132,8 @@ void FrameResourcesVulkan::initialize() {
                                        1, stages},
         vk::DescriptorSetLayoutBinding{16, vk::DescriptorType::eStorageImage, 1,
                                        stages},
+        vk::DescriptorSetLayoutBinding{17, vk::DescriptorType::eStorageImage, 1,
+                                       stages},
     };
     layout_ = device_.createDescriptorSetLayout(
         vk::DescriptorSetLayoutCreateInfo{{}, bindings});
@@ -140,7 +142,7 @@ void FrameResourcesVulkan::initialize() {
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 13},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
-                               2 + WorldVolumeVulkan::occupancy_levels},
+                               3 + WorldVolumeVulkan::occupancy_levels},
     };
     pool_ = device_.createDescriptorPool(
         vk::DescriptorPoolCreateInfo{{}, 1, pool_sizes});
@@ -380,6 +382,15 @@ void FrameResourcesVulkan::set_cloud_shadow(vk::ImageView view) {
                                        vk::ImageLayout::eGeneral};
     device_.updateDescriptorSets(
         vk::WriteDescriptorSet{set_, 16, 0, 1,
+                               vk::DescriptorType::eStorageImage, &info},
+        {});
+}
+
+void FrameResourcesVulkan::set_weather_cover(vk::ImageView view) {
+    const vk::DescriptorImageInfo info{nullptr, view,
+                                       vk::ImageLayout::eGeneral};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 17, 0, 1,
                                vk::DescriptorType::eStorageImage, &info},
         {});
 }

@@ -74,7 +74,9 @@ In order, for each live particle:
 1. Age, and death at `lifetime * (1 - lifetime_randomness * rand)`.
 2. Force: gravity, linear acceleration along the velocity, radial acceleration
    away from the emission origin, tangential acceleration around the emitter's
-   Y axis. Integrated explicitly into the velocity.
+   Y axis. Integrated explicitly into the velocity. Then the wind, for an
+   effect with a `wind_influence`: the horizontal velocity moves towards the
+   wind's at `wind_influence * 2` per second.
 3. Damping, which removes speed linearly and never reverses it.
 4. Turbulence: a curl-noise direction sampled at the particle's position,
    scrolled by `speed`. `influence` steers the velocity towards it, keeping its

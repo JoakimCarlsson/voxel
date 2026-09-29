@@ -312,6 +312,7 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
     }
 
     frame.environment = make_render_environment(scene.environment());
+    frame.weather = scene.weather();
     apply_atmosphere(frame);
     choose_cloud_shadow_light(frame);
 

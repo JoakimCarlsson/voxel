@@ -11,6 +11,8 @@ static const uint cloud_octaves = 3u;
 static const float cloud_detail_erosion = 0.6;
 static const float cloud_coverage_band = 0.7;
 static const float cloud_coverage_curve = 0.65;
+static const float cloud_overcast_start = 0.75;
+static const float cloud_overcast_reach = 0.8;
 static const float cloud_edge_sharpness = 1.2;
 
 [[vk::binding(0, 1)]] Texture3D<float4> cloud_shape_noise;
@@ -41,7 +43,9 @@ CloudWeather cloud_weather(float2 position) {
     const float4 weather = cloud_weather_noise.SampleLevel(
         cloud_weather_sampler,
         (position - frame.cloud_offset.xz) / frame.cloud_weather_scale, 0.0);
-    const float threshold = 1.0 - pow(frame.cloud_coverage, cloud_coverage_curve);
+    const float threshold = 1.0 - pow(frame.cloud_coverage, cloud_coverage_curve) -
+                            cloud_overcast_reach *
+                                smoothstep(cloud_overcast_start, 1.0, frame.cloud_coverage);
     CloudWeather result;
     result.coverage = saturate(
         cloud_remap(weather.r, threshold, threshold + cloud_coverage_band, 0.0, 1.0));
