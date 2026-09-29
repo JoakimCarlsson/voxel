@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 #include <voxel/environment.hpp>
@@ -42,6 +43,7 @@ struct RenderLight {
     float source_radius{};
     Vec3 transmittance{1.0F, 1.0F, 1.0F};
     bool shadow{};
+    bool casts_cloud_shadow{};
     bool cloud_shadow{};
     bool lights_scene{};
     bool in_sky{};
@@ -78,6 +80,8 @@ struct RenderEnvironment {
     Tonemapper tonemapper{};
     Fog fog{};
     Clouds clouds{};
+    Atmosphere atmosphere{};
+    std::shared_ptr<const Image> cloud_weather_map;
 };
 
 struct RenderGrid {

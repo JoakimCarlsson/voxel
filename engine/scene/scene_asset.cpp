@@ -36,6 +36,7 @@ void apply_environment(const EnvironmentSettings& settings,
     environment.set_tonemapper(settings.tonemapper);
     environment.set_fog(settings.fog);
     environment.set_clouds(settings.clouds);
+    environment.set_atmosphere(settings.atmosphere);
 }
 
 EnvironmentSettings environment_settings(const Environment& environment) {
@@ -72,6 +73,7 @@ EnvironmentSettings environment_settings(const Environment& environment) {
     settings.tonemapper = environment.tonemapper();
     settings.fog = environment.fog();
     settings.clouds = environment.clouds();
+    settings.atmosphere = environment.atmosphere();
     return settings;
 }
 

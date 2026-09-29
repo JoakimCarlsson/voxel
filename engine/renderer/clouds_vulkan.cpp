@@ -64,9 +64,11 @@ CloudsVulkan::CloudsVulkan(vk::Device device, VmaAllocator_T* allocator,
         detail_ = create_image(
             vk::ImageType::e3D, noise_format,
             vk::Extent3D{detail_size, detail_size, detail_size}, noise_usage);
-        weather_ = create_image(vk::ImageType::e2D, noise_format,
-                                vk::Extent3D{weather_size, weather_size, 1},
-                                noise_usage);
+        weather_ =
+            create_image(vk::ImageType::e2D, noise_format,
+                         vk::Extent3D{weather_size, weather_size, 1},
+                         noise_usage | vk::ImageUsageFlagBits::eTransferDst);
+        weather_extent_ = vk::Extent2D{weather_size, weather_size};
         shadow_ =
             create_image(vk::ImageType::e2D, shadow_format,
                          vk::Extent3D{cloud_shadow_size, cloud_shadow_size, 1},
@@ -166,12 +168,13 @@ void CloudsVulkan::cleanup() noexcept {
         device_.destroySampler(sampler_);
     }
     sampler_ = nullptr;
-    for (Image* image : {&shadow_, &weather_, &detail_, &shape_}) {
+    for (GpuImage* image : {&shadow_, &weather_, &detail_, &shape_}) {
         destroy_image(*image);
     }
+    destroy_host_buffer(allocator_, weather_staging_);
 }
 
-CloudsVulkan::Image
+CloudsVulkan::GpuImage
 CloudsVulkan::create_image(vk::ImageType type, vk::Format format,
                            vk::Extent3D extent,
                            vk::ImageUsageFlags usage) const {
@@ -188,7 +191,7 @@ CloudsVulkan::create_image(vk::ImageType type, vk::Format format,
                             vk::SharingMode::eExclusive};
     VmaAllocationCreateInfo allocation_info{};
     allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
-    Image result{};
+    GpuImage result{};
     require_vk(vmaCreateImage(allocator_, &image_info, &allocation_info,
                               &result.image, &result.allocation, nullptr),
                "Could not create a cloud image");
@@ -204,7 +207,7 @@ CloudsVulkan::create_image(vk::ImageType type, vk::Format format,
     return result;
 }
 
-void CloudsVulkan::destroy_image(Image& image) noexcept {
+void CloudsVulkan::destroy_image(GpuImage& image) noexcept {
     if (device_ && image.view) {
         device_.destroyImageView(image.view);
     }
@@ -236,11 +239,17 @@ void CloudsVulkan::write_sets() {
                                    &infos[binding]};
     }
     device_.updateDescriptorSets(writes, {});
-    bind_targets(shadow_.view, shadow_.view);
+    bind_targets(target_light_ ? target_light_ : shadow_.view,
+                 target_sky_visibility_ ? target_sky_visibility_
+                                        : shadow_.view);
 }
 
 void CloudsVulkan::bind_targets(vk::ImageView light,
                                 vk::ImageView sky_visibility) {
+    if (light != shadow_.view) {
+        target_light_ = light;
+        target_sky_visibility_ = sky_visibility;
+    }
     const std::array infos{
         vk::DescriptorImageInfo{nullptr, light, vk::ImageLayout::eGeneral},
         vk::DescriptorImageInfo{nullptr, sky_visibility,
@@ -258,7 +267,7 @@ void CloudsVulkan::prepare(vk::CommandBuffer command_buffer,
     if (prepared_) {
         return;
     }
-    for (const Image* image : {&shape_, &detail_, &weather_, &shadow_}) {
+    for (const GpuImage* image : {&shape_, &detail_, &weather_, &shadow_}) {
         image_barrier(command_buffer,
                       ImageBarrier{vk::Image{image->image},
                                    vk::ImageLayout::eUndefined,
@@ -272,28 +281,35 @@ void CloudsVulkan::prepare(vk::CommandBuffer command_buffer,
     prepared_ = true;
 }
 
-void CloudsVulkan::generate_noise(vk::CommandBuffer command_buffer,
-                                  vk::DescriptorSet frame_set) {
+void CloudsVulkan::dispatch_noise(vk::CommandBuffer command_buffer,
+                                  vk::DescriptorSet frame_set,
+                                  std::uint32_t mode, vk::Extent3D extent) {
     command_buffer.bindPipeline(vk::PipelineBindPoint::eCompute,
                                 noise_pipeline_);
     const std::array sets{frame_set, noise_set_};
     command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
                                       noise_pipeline_layout_, 0, sets, {});
-    const auto dispatch = [&](NoiseMode mode, std::uint32_t size,
-                              std::uint32_t depth) {
-        const NoiseConstants constants{
-            static_cast<std::uint32_t>(mode), size, {}};
-        command_buffer.pushConstants(noise_pipeline_layout_,
-                                     vk::ShaderStageFlagBits::eCompute, 0,
-                                     sizeof(constants), &constants);
-        command_buffer.dispatch(group_count(size, noise_local_size),
-                                group_count(size, noise_local_size),
-                                group_count(depth, noise_local_size));
-    };
-    dispatch(NoiseMode::Shape, shape_size, shape_size);
-    dispatch(NoiseMode::Detail, detail_size, detail_size);
-    dispatch(NoiseMode::Weather, weather_size, 1);
-    for (const Image* image : {&shape_, &detail_, &weather_}) {
+    const NoiseConstants constants{mode, extent.width, {}};
+    command_buffer.pushConstants(noise_pipeline_layout_,
+                                 vk::ShaderStageFlagBits::eCompute, 0,
+                                 sizeof(constants), &constants);
+    command_buffer.dispatch(group_count(extent.width, noise_local_size),
+                            group_count(extent.height, noise_local_size),
+                            group_count(extent.depth, noise_local_size));
+}
+
+void CloudsVulkan::generate_noise(vk::CommandBuffer command_buffer,
+                                  vk::DescriptorSet frame_set) {
+    dispatch_noise(command_buffer, frame_set,
+                   static_cast<std::uint32_t>(NoiseMode::Shape),
+                   vk::Extent3D{shape_size, shape_size, shape_size});
+    dispatch_noise(command_buffer, frame_set,
+                   static_cast<std::uint32_t>(NoiseMode::Detail),
+                   vk::Extent3D{detail_size, detail_size, detail_size});
+    dispatch_noise(command_buffer, frame_set,
+                   static_cast<std::uint32_t>(NoiseMode::Weather),
+                   vk::Extent3D{weather_size, weather_size, 1});
+    for (const GpuImage* image : {&shape_, &detail_, &weather_}) {
         barrier_general(command_buffer, image->image,
                         vk::AccessFlagBits::eShaderWrite,
                         vk::AccessFlagBits::eShaderRead);
@@ -301,6 +317,94 @@ void CloudsVulkan::generate_noise(vk::CommandBuffer command_buffer,
     barrier_general(
         command_buffer, shadow_.image, vk::AccessFlagBits::eShaderWrite,
         vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite);
+}
+
+void CloudsVulkan::recreate_weather(vk::CommandBuffer command_buffer,
+                                    vk::Extent2D extent) {
+    if (weather_extent_ == extent) {
+        return;
+    }
+    destroy_image(weather_);
+    weather_ = create_image(vk::ImageType::e2D, noise_format,
+                            vk::Extent3D{extent.width, extent.height, 1},
+                            vk::ImageUsageFlagBits::eStorage |
+                                vk::ImageUsageFlagBits::eSampled |
+                                vk::ImageUsageFlagBits::eTransferDst);
+    weather_extent_ = extent;
+    image_barrier(command_buffer,
+                  ImageBarrier{vk::Image{weather_.image},
+                               vk::ImageLayout::eUndefined,
+                               vk::ImageLayout::eGeneral,
+                               vk::PipelineStageFlagBits::eTopOfPipe,
+                               {},
+                               vk::PipelineStageFlagBits::eComputeShader |
+                                   vk::PipelineStageFlagBits::eTransfer,
+                               vk::AccessFlagBits::eShaderWrite |
+                                   vk::AccessFlagBits::eTransferWrite});
+    write_sets();
+}
+
+void CloudsVulkan::upload_weather(vk::CommandBuffer command_buffer,
+                                  const Image& map) {
+    const VkDeviceSize bytes = map.expected_bytes();
+    weather_staging_ = create_host_buffer(
+        allocator_, bytes, vk::BufferUsageFlagBits::eTransferSrc);
+    write_host_buffer(allocator_, weather_staging_, map.pixels.data(), bytes);
+    image_barrier(command_buffer,
+                  ImageBarrier{vk::Image{weather_.image},
+                               vk::ImageLayout::eGeneral,
+                               vk::ImageLayout::eGeneral,
+                               vk::PipelineStageFlagBits::eComputeShader,
+                               vk::AccessFlagBits::eShaderRead,
+                               vk::PipelineStageFlagBits::eTransfer,
+                               vk::AccessFlagBits::eTransferWrite});
+    const vk::BufferImageCopy region{
+        0,
+        0,
+        0,
+        vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+        vk::Offset3D{0, 0, 0},
+        vk::Extent3D{map.width, map.height, 1}};
+    command_buffer.copyBufferToImage(vk::Buffer{weather_staging_.buffer},
+                                     vk::Image{weather_.image},
+                                     vk::ImageLayout::eGeneral, region);
+    image_barrier(command_buffer,
+                  ImageBarrier{vk::Image{weather_.image},
+                               vk::ImageLayout::eGeneral,
+                               vk::ImageLayout::eGeneral,
+                               vk::PipelineStageFlagBits::eTransfer,
+                               vk::AccessFlagBits::eTransferWrite,
+                               vk::PipelineStageFlagBits::eComputeShader,
+                               vk::AccessFlagBits::eShaderRead});
+}
+
+void CloudsVulkan::set_weather_map(vk::CommandBuffer command_buffer,
+                                   vk::DescriptorSet frame_set,
+                                   const std::shared_ptr<const Image>& map) {
+    if (map == weather_source_) {
+        return;
+    }
+    device_.waitIdle();
+    destroy_host_buffer(allocator_, weather_staging_);
+    const bool authored = map != nullptr && !map->empty() &&
+                          map->pixels.size() >= map->expected_bytes();
+    if (authored) {
+        recreate_weather(command_buffer, vk::Extent2D{map->width, map->height});
+        upload_weather(command_buffer, *map);
+    } else {
+        recreate_weather(command_buffer,
+                         vk::Extent2D{weather_size, weather_size});
+        barrier_general(command_buffer, weather_.image,
+                        vk::AccessFlagBits::eShaderRead,
+                        vk::AccessFlagBits::eShaderWrite);
+        dispatch_noise(command_buffer, frame_set,
+                       static_cast<std::uint32_t>(NoiseMode::Weather),
+                       vk::Extent3D{weather_size, weather_size, 1});
+        barrier_general(command_buffer, weather_.image,
+                        vk::AccessFlagBits::eShaderWrite,
+                        vk::AccessFlagBits::eShaderRead);
+    }
+    weather_source_ = map;
 }
 
 void CloudsVulkan::record_shadow(vk::CommandBuffer command_buffer,

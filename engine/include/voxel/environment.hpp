@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <voxel/image.hpp>
 #include <voxel/math.hpp>
 
 namespace voxel {
@@ -25,6 +27,18 @@ struct Fog {
     [[nodiscard]] bool operator==(const Fog&) const noexcept = default;
 };
 
+struct Atmosphere {
+    float planet_radius{6360000.0F};
+    float height{100000.0F};
+    Color rayleigh{1.0F, 1.0F, 1.0F};
+    float rayleigh_height{8000.0F};
+    float mie_height{1200.0F};
+    float mie_anisotropy{0.8F};
+    float ozone{1.0F};
+
+    [[nodiscard]] bool operator==(const Atmosphere&) const noexcept = default;
+};
+
 struct Clouds {
     bool enabled{};
     float coverage{0.45F};
@@ -35,6 +49,17 @@ struct Clouds {
     float erosion{1.0F};
     Vec3 wind{36.0F, 1.5F, 12.0F};
     float shadow{1.0F};
+    float shape_scale{6000.0F};
+    float detail_scale{1500.0F};
+    float weather_scale{40000.0F};
+    float extinction{0.06F};
+    float forward_scattering{0.7F};
+    float back_scattering{-0.25F};
+    float back_weight{0.3F};
+    float sun_scale{2.0F};
+    float ambient_scale{0.7F};
+    float ambient_dimming{0.4F};
+    float shadow_extent{4096.0F};
 
     [[nodiscard]] bool operator==(const Clouds&) const noexcept = default;
 };
@@ -43,6 +68,7 @@ struct AutoExposure {
     float minimum{0.125F};
     float maximum{16.0F};
     float speed{2.0F};
+    float key{0.18F};
 
     [[nodiscard]] bool operator==(const AutoExposure&) const noexcept = default;
 };
@@ -222,6 +248,7 @@ class Environment final {
         auto_exposure_.maximum =
             std::max(settings.maximum, auto_exposure_.minimum);
         auto_exposure_.speed = std::max(settings.speed, 0.0F);
+        auto_exposure_.key = std::max(settings.key, min_exposure);
     }
     [[nodiscard]] const AutoExposure& auto_exposure() const noexcept {
         return auto_exposure_;
@@ -256,9 +283,52 @@ class Environment final {
                                        max_cloud_thickness);
         clouds_.erosion = std::clamp(clouds.erosion, 0.0F, 1.0F);
         clouds_.shadow = std::clamp(clouds.shadow, 0.0F, 1.0F);
+        clouds_.shape_scale = std::max(clouds.shape_scale, min_cloud_scale);
+        clouds_.detail_scale = std::max(clouds.detail_scale, min_cloud_scale);
+        clouds_.weather_scale = std::max(clouds.weather_scale, min_cloud_scale);
+        clouds_.extinction = std::max(clouds.extinction, 0.0F);
+        clouds_.forward_scattering =
+            std::clamp(clouds.forward_scattering, -0.95F, 0.95F);
+        clouds_.back_scattering =
+            std::clamp(clouds.back_scattering, -0.95F, 0.95F);
+        clouds_.back_weight = std::clamp(clouds.back_weight, 0.0F, 1.0F);
+        clouds_.sun_scale = std::max(clouds.sun_scale, 0.0F);
+        clouds_.ambient_scale = std::max(clouds.ambient_scale, 0.0F);
+        clouds_.ambient_dimming =
+            std::clamp(clouds.ambient_dimming, 0.0F, 1.0F);
+        clouds_.shadow_extent = std::clamp(
+            clouds.shadow_extent, min_cloud_scale, max_cloud_shadow_extent);
     }
     [[nodiscard]] const Clouds& clouds() const noexcept {
         return clouds_;
+    }
+
+    void set_cloud_weather_map(std::shared_ptr<const Image> map) noexcept {
+        cloud_weather_map_ = std::move(map);
+    }
+    [[nodiscard]] const std::shared_ptr<const Image>&
+    cloud_weather_map() const noexcept {
+        return cloud_weather_map_;
+    }
+
+    void set_atmosphere(const Atmosphere& atmosphere) noexcept {
+        atmosphere_.planet_radius = std::clamp(
+            atmosphere.planet_radius, min_planet_radius, max_planet_radius);
+        atmosphere_.height = std::clamp(
+            atmosphere.height, min_atmosphere_height, max_atmosphere_height);
+        atmosphere_.rayleigh = Color{std::max(atmosphere.rayleigh.r, 0.0F),
+                                     std::max(atmosphere.rayleigh.g, 0.0F),
+                                     std::max(atmosphere.rayleigh.b, 0.0F)};
+        atmosphere_.rayleigh_height =
+            std::max(atmosphere.rayleigh_height, min_scale_height);
+        atmosphere_.mie_height =
+            std::max(atmosphere.mie_height, min_scale_height);
+        atmosphere_.mie_anisotropy =
+            std::clamp(atmosphere.mie_anisotropy, -0.95F, 0.95F);
+        atmosphere_.ozone = std::max(atmosphere.ozone, 0.0F);
+    }
+    [[nodiscard]] const Atmosphere& atmosphere() const noexcept {
+        return atmosphere_;
     }
 
   private:
@@ -271,6 +341,13 @@ class Environment final {
     static constexpr float max_cloud_altitude = 20000.0F;
     static constexpr float min_cloud_thickness = 100.0F;
     static constexpr float max_cloud_thickness = 10000.0F;
+    static constexpr float min_cloud_scale = 10.0F;
+    static constexpr float max_cloud_shadow_extent = 100000.0F;
+    static constexpr float min_planet_radius = 1000.0F;
+    static constexpr float max_planet_radius = 1e8F;
+    static constexpr float min_atmosphere_height = 100.0F;
+    static constexpr float max_atmosphere_height = 1e6F;
+    static constexpr float min_scale_height = 1.0F;
 
     BackgroundMode background_mode_{BackgroundMode::Sky};
     Color background_{0.018F, 0.024F, 0.035F};
@@ -302,6 +379,8 @@ class Environment final {
     Tonemapper tonemapper_{Tonemapper::Aces};
     Fog fog_{};
     Clouds clouds_{};
+    Atmosphere atmosphere_{};
+    std::shared_ptr<const Image> cloud_weather_map_;
 };
 
 } // namespace voxel

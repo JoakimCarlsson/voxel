@@ -33,6 +33,15 @@ struct AtmosphereParameters {
     float altitude_km{atmosphere_min_altitude_km};
     float haze{1.0F};
     Vec3 ground_albedo{};
+    float ground_km{atmosphere_ground_km};
+    float top_km{atmosphere_top_km};
+    Vec3 rayleigh{atmosphere_rayleigh_scattering};
+    float rayleigh_height_km{atmosphere_rayleigh_height_km};
+    float mie_scattering{atmosphere_mie_scattering};
+    float mie_extinction{atmosphere_mie_extinction};
+    float mie_height_km{atmosphere_mie_height_km};
+    float mie_g{atmosphere_mie_g};
+    Vec3 ozone{atmosphere_ozone_absorption};
 };
 
 [[nodiscard]] AtmosphereParameters

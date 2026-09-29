@@ -17,7 +17,7 @@ constexpr float inverse_pi = std::numbers::inv_pi_v<float>;
 
 struct March {
     int steps{};
-    float haze{};
+    const AtmosphereParameters* atmosphere{};
 };
 
 struct Density {
@@ -34,39 +34,50 @@ struct Density {
     return Vec3{std::exp(a.x), std::exp(a.y), std::exp(a.z)};
 }
 
-[[nodiscard]] Density density_at(float altitude_km) noexcept {
-    return Density{std::exp(-altitude_km / atmosphere_rayleigh_height_km),
-                   std::exp(-altitude_km / atmosphere_mie_height_km),
+[[nodiscard]] Density density_at(const AtmosphereParameters& atmosphere,
+                                 float altitude_km) noexcept {
+    return Density{std::exp(-altitude_km / atmosphere.rayleigh_height_km),
+                   std::exp(-altitude_km / atmosphere.mie_height_km),
                    std::max(0.0F, 1.0F - std::abs(altitude_km -
                                                   atmosphere_ozone_centre_km) /
                                              atmosphere_ozone_half_width_km)};
 }
 
-[[nodiscard]] Vec3 extinction_of(const Density& density, float haze) noexcept {
-    const float mie = atmosphere_mie_extinction * haze * density.mie;
-    return atmosphere_rayleigh_scattering * density.rayleigh +
-           Vec3{mie, mie, mie} + atmosphere_ozone_absorption * density.ozone;
+[[nodiscard]] Vec3 extinction_of(const AtmosphereParameters& atmosphere,
+                                 const Density& density) noexcept {
+    const float mie = atmosphere.mie_extinction * atmosphere.haze * density.mie;
+    return atmosphere.rayleigh * density.rayleigh + Vec3{mie, mie, mie} +
+           atmosphere.ozone * density.ozone;
 }
 
-[[nodiscard]] float ground_distance(float radius, float mu) noexcept {
+[[nodiscard]] Vec3 extinction_at(const AtmosphereParameters& atmosphere,
+                                 Vec3 point) noexcept {
+    return extinction_of(
+        atmosphere,
+        density_at(atmosphere, length(point) - atmosphere.ground_km));
+}
+
+[[nodiscard]] float ground_distance(const AtmosphereParameters& atmosphere,
+                                    float radius, float mu) noexcept {
     if (mu >= 0.0F) {
         return -1.0F;
     }
-    const float height = radius - atmosphere_ground_km;
+    const float height = radius - atmosphere.ground_km;
     const float projected = radius * mu;
     const float discriminant =
-        projected * projected - height * (radius + atmosphere_ground_km);
+        projected * projected - height * (radius + atmosphere.ground_km);
     if (discriminant < 0.0F) {
         return -1.0F;
     }
     return -projected - std::sqrt(discriminant);
 }
 
-[[nodiscard]] float top_distance(float radius, float mu) noexcept {
+[[nodiscard]] float top_distance(const AtmosphereParameters& atmosphere,
+                                 float radius, float mu) noexcept {
     const float projected = radius * mu;
     const float discriminant =
         projected * projected +
-        (atmosphere_top_km - radius) * (atmosphere_top_km + radius);
+        (atmosphere.top_km - radius) * (atmosphere.top_km + radius);
     return std::max(-projected + std::sqrt(std::max(discriminant, 0.0F)), 0.0F);
 }
 
@@ -77,10 +88,7 @@ struct Density {
     for (int index = 0; index < march.steps; ++index) {
         const Vec3 point =
             origin + direction * (step * (static_cast<float>(index) + 0.5F));
-        depth = depth +
-                extinction_of(density_at(length(point) - atmosphere_ground_km),
-                              march.haze) *
-                    step;
+        depth = depth + extinction_at(*march.atmosphere, point) * step;
     }
     return depth;
 }
@@ -89,20 +97,19 @@ struct Density {
                                       const March& march) noexcept {
     const float radius = length(origin);
     const float mu = dot(origin, direction) / radius;
-    if (ground_distance(radius, mu) >= 0.0F) {
+    if (ground_distance(*march.atmosphere, radius, mu) >= 0.0F) {
         return Vec3{};
     }
-    return exp_of(
-        -optical_depth(origin, direction, top_distance(radius, mu), march));
+    return exp_of(-optical_depth(
+        origin, direction, top_distance(*march.atmosphere, radius, mu), march));
 }
 
 [[nodiscard]] float rayleigh_phase(float mu) noexcept {
     return 3.0F / (16.0F * std::numbers::pi_v<float>)*(1.0F + mu * mu);
 }
 
-[[nodiscard]] float mie_phase(float mu) noexcept {
-    constexpr float g = atmosphere_mie_g;
-    constexpr float g2 = g * g;
+[[nodiscard]] float mie_phase(float mu, float g) noexcept {
+    const float g2 = g * g;
     const float denominator = 1.0F + g2 - 2.0F * g * mu;
     return 3.0F / (8.0F * std::numbers::pi_v<float>)*(1.0F - g2) *
            (1.0F + mu * mu) /
@@ -111,12 +118,12 @@ struct Density {
 
 [[nodiscard]] Vec3
 view_origin(const AtmosphereParameters& atmosphere) noexcept {
-    return Vec3{0.0F, atmosphere_ground_km + atmosphere.altitude_km, 0.0F};
+    return Vec3{0.0F, atmosphere.ground_km + atmosphere.altitude_km, 0.0F};
 }
 
-[[nodiscard]] Vec3 ground_irradiance(Vec3 point,
-                                     std::span<const SkyLight> lights,
-                                     float haze) noexcept {
+[[nodiscard]] Vec3
+ground_irradiance(const AtmosphereParameters& atmosphere, Vec3 point,
+                  std::span<const SkyLight> lights) noexcept {
     const Vec3 normal = normalize(point);
     Vec3 irradiance{};
     for (const SkyLight& light : lights) {
@@ -124,11 +131,12 @@ view_origin(const AtmosphereParameters& atmosphere) noexcept {
         if (cosine <= 0.0F) {
             continue;
         }
-        irradiance = irradiance +
-                     multiply(light.radiance,
-                              transmittance_from(point, light.direction,
-                                                 March{light_steps, haze})) *
-                         cosine;
+        irradiance =
+            irradiance +
+            multiply(light.radiance,
+                     transmittance_from(point, light.direction,
+                                        March{light_steps, &atmosphere})) *
+                cosine;
     }
     return irradiance;
 }
@@ -137,10 +145,25 @@ view_origin(const AtmosphereParameters& atmosphere) noexcept {
 
 AtmosphereParameters
 make_atmosphere_parameters(const RenderFrame& frame) noexcept {
-    const Color ground = frame.environment.sky_ground;
-    return AtmosphereParameters{
-        atmosphere_altitude_km(frame.camera ? frame.camera->position.y : 0.0F),
-        frame.environment.sky_haze, Vec3{ground.r, ground.g, ground.b}};
+    const RenderEnvironment& environment = frame.environment;
+    const Atmosphere& authored = environment.atmosphere;
+    const Color ground = environment.sky_ground;
+    AtmosphereParameters result{};
+    result.altitude_km =
+        atmosphere_altitude_km(frame.camera ? frame.camera->position.y : 0.0F);
+    result.haze = environment.sky_haze;
+    result.ground_albedo = Vec3{ground.r, ground.g, ground.b};
+    result.ground_km = authored.planet_radius * 0.001F;
+    result.top_km = result.ground_km + authored.height * 0.001F;
+    result.rayleigh =
+        Vec3{atmosphere_rayleigh_scattering.x * authored.rayleigh.r,
+             atmosphere_rayleigh_scattering.y * authored.rayleigh.g,
+             atmosphere_rayleigh_scattering.z * authored.rayleigh.b};
+    result.rayleigh_height_km = authored.rayleigh_height * 0.001F;
+    result.mie_height_km = authored.mie_height * 0.001F;
+    result.mie_g = authored.mie_anisotropy;
+    result.ozone = atmosphere_ozone_absorption * authored.ozone;
+    return result;
 }
 
 SkyLight make_sky_light(const RenderLight& light) noexcept {
@@ -157,7 +180,7 @@ float atmosphere_altitude_km(float height_meters) noexcept {
 Vec3 atmosphere_transmittance(const AtmosphereParameters& atmosphere,
                               Vec3 direction) noexcept {
     return transmittance_from(view_origin(atmosphere), normalize(direction),
-                              March{transmittance_steps, atmosphere.haze});
+                              March{transmittance_steps, &atmosphere});
 }
 
 Vec3 sun_transmittance(const AtmosphereParameters& atmosphere,
@@ -182,9 +205,10 @@ Vec3 atmosphere_radiance(const AtmosphereParameters& atmosphere,
     const Vec3 origin = view_origin(atmosphere);
     const float radius = origin.y;
     const float mu = direction.y;
-    const float ground = ground_distance(radius, mu);
+    const float ground = ground_distance(atmosphere, radius, mu);
     const bool hits_ground = ground >= 0.0F;
-    const float distance = hits_ground ? ground : top_distance(radius, mu);
+    const float distance =
+        hits_ground ? ground : top_distance(atmosphere, radius, mu);
     Vec3 transmittance{1.0F, 1.0F, 1.0F};
     Vec3 radiance{};
     float previous = 0.0F;
@@ -196,22 +220,22 @@ Vec3 atmosphere_radiance(const AtmosphereParameters& atmosphere,
         const Vec3 point = origin + direction * (previous + step * 0.5F);
         previous = t;
         const Density density =
-            density_at(length(point) - atmosphere_ground_km);
-        const Vec3 extinction = extinction_of(density, atmosphere.haze);
+            density_at(atmosphere, length(point) - atmosphere.ground_km);
+        const Vec3 extinction = extinction_of(atmosphere, density);
         Vec3 scattering{};
         for (const SkyLight& light : lights) {
             const float cosine = dot(direction, light.direction);
-            const Vec3 lit = multiply(
-                light.radiance,
-                transmittance_from(point, light.direction,
-                                   March{light_steps, atmosphere.haze}));
-            const float mie = atmosphere_mie_scattering * atmosphere.haze *
-                              density.mie * mie_phase(cosine);
+            const Vec3 lit =
+                multiply(light.radiance,
+                         transmittance_from(point, light.direction,
+                                            March{light_steps, &atmosphere}));
+            const float mie = atmosphere.mie_scattering * atmosphere.haze *
+                              density.mie * mie_phase(cosine, atmosphere.mie_g);
             scattering =
-                scattering + multiply(lit, atmosphere_rayleigh_scattering *
-                                                   (density.rayleigh *
-                                                    rayleigh_phase(cosine)) +
-                                               Vec3{mie, mie, mie});
+                scattering +
+                multiply(lit, atmosphere.rayleigh * (density.rayleigh *
+                                                     rayleigh_phase(cosine)) +
+                                  Vec3{mie, mie, mie});
         }
         const Vec3 step_transmittance = exp_of(-extinction * step);
         const Vec3 absorbed{
@@ -226,11 +250,11 @@ Vec3 atmosphere_radiance(const AtmosphereParameters& atmosphere,
     if (hits_ground) {
         const Vec3 point = origin + direction * distance;
         radiance =
-            radiance + multiply(transmittance,
-                                multiply(atmosphere.ground_albedo,
-                                         ground_irradiance(point, lights,
-                                                           atmosphere.haze)) *
-                                    inverse_pi);
+            radiance +
+            multiply(transmittance,
+                     multiply(atmosphere.ground_albedo,
+                              ground_irradiance(atmosphere, point, lights)) *
+                         inverse_pi);
     }
     return radiance;
 }
@@ -252,8 +276,7 @@ Vec3 atmosphere_ambient(const AtmosphereParameters& atmosphere,
     sky = sky / static_cast<float>(ambient_directions);
     const Vec3 ground_point = view_origin(atmosphere);
     const Vec3 ground_light =
-        ground_irradiance(ground_point, lights, atmosphere.haze) * inverse_pi +
-        sky;
+        ground_irradiance(atmosphere, ground_point, lights) * inverse_pi + sky;
     const Vec3 ground = multiply(atmosphere.ground_albedo, ground_light);
     return sky * ambient_sky_weight + ground * (1.0F - ambient_sky_weight);
 }

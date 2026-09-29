@@ -89,6 +89,25 @@ struct FrameUniforms {
     uint cloud_pad;
     float3 cloud_motion;
     uint cloud_motion_pad;
+    float3 atmosphere_rayleigh;
+    float atmosphere_rayleigh_height;
+    float3 atmosphere_ozone;
+    float atmosphere_mie_scattering;
+    float atmosphere_ground;
+    float atmosphere_top;
+    float atmosphere_mie_height;
+    float atmosphere_mie_extinction;
+    float atmosphere_mie_g;
+    float cloud_shape_scale;
+    float cloud_detail_scale;
+    float cloud_weather_scale;
+    float cloud_extinction_scale;
+    float cloud_forward_g;
+    float cloud_back_g;
+    float cloud_back_weight;
+    float cloud_sun_scale;
+    float cloud_ambient_scale;
+    uint2 cloud_look_pad;
 };
 
 struct Light {

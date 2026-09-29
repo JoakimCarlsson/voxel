@@ -21,7 +21,9 @@ Plain data mirroring [`Environment`](../scene/environment.md):
 `bloom_intensity`, `exposure`, `exposure_mode`, `auto_exposure`, an
 [`AutoExposure`](../scene/environment.md#exposure-and-tonemapping),
 `tonemapper`, `fog`, a [`Fog`](../scene/environment.md#fog), and `clouds`, a
-[`Clouds`](../scene/environment.md#clouds).
+[`Clouds`](../scene/environment.md#clouds), and `atmosphere`, an
+[`Atmosphere`](../scene/environment.md#atmosphere). The cloud weather map is
+runtime only and is not part of the settings.
 
 | Function | Notes |
 | --- | --- |

@@ -4,19 +4,10 @@
 #include "atmosphere.hlsli"
 #include "frame.hlsli"
 
-static const float cloud_shape_period_m = 6000.0;
-static const float cloud_detail_period_m = 1500.0;
-static const float cloud_weather_period_m = 40000.0;
-static const float cloud_extinction_per_m = 0.06;
 static const float cloud_max_distance_m = 60000.0;
 static const float cloud_detail_wind = 1.6;
 static const uint cloud_light_steps = 6u;
 static const uint cloud_octaves = 3u;
-static const float cloud_forward_g = 0.7;
-static const float cloud_back_g = -0.25;
-static const float cloud_back_weight = 0.3;
-static const float cloud_sun_scale = 2.0;
-static const float cloud_ambient_scale = 0.7;
 static const float cloud_detail_erosion = 0.6;
 static const float cloud_coverage_band = 0.7;
 static const float cloud_coverage_curve = 0.65;
@@ -49,7 +40,7 @@ float cloud_height_profile(float height, float type) {
 CloudWeather cloud_weather(float2 position) {
     const float4 weather = cloud_weather_noise.SampleLevel(
         cloud_weather_sampler,
-        (position - frame.cloud_offset.xz) / cloud_weather_period_m, 0.0);
+        (position - frame.cloud_offset.xz) / frame.cloud_weather_scale, 0.0);
     const float threshold = 1.0 - pow(frame.cloud_coverage, cloud_coverage_curve);
     CloudWeather result;
     result.coverage = saturate(
@@ -68,13 +59,13 @@ float cloud_density(float3 position, float height, bool detailed) {
         return 0.0;
     }
     const float4 shape = cloud_shape_noise.SampleLevel(
-        cloud_shape_sampler, (position - frame.cloud_offset) / cloud_shape_period_m,
+        cloud_shape_sampler, (position - frame.cloud_offset) / frame.cloud_shape_scale,
         0.0);
     const float shape_fbm = shape.g * 0.625 + shape.b * 0.25 + shape.a * 0.125;
     float noise = saturate(cloud_remap(shape.r, shape_fbm - 1.0, 1.0, 0.0, 1.0));
     if (detailed) {
         const float3 detail_position =
-            (position - frame.cloud_offset * cloud_detail_wind) / cloud_detail_period_m;
+            (position - frame.cloud_offset * cloud_detail_wind) / frame.cloud_detail_scale;
         const float3 detail =
             cloud_detail_noise.SampleLevel(cloud_detail_sampler, detail_position, 0.0)
                 .rgb;
@@ -88,7 +79,7 @@ float cloud_density(float3 position, float height, bool detailed) {
 }
 
 float cloud_extinction(float density) {
-    return density * frame.cloud_density * cloud_extinction_per_m;
+    return density * frame.cloud_density * frame.cloud_extinction_scale;
 }
 
 float cloud_layer_height(float altitude_km) {
@@ -109,8 +100,9 @@ float cloud_hg(float cosine, float g) {
 }
 
 float cloud_phase(float cosine, float eccentricity) {
-    return lerp(cloud_hg(cosine, cloud_forward_g * eccentricity),
-                cloud_hg(cosine, cloud_back_g * eccentricity), cloud_back_weight);
+    return lerp(cloud_hg(cosine, frame.cloud_forward_g * eccentricity),
+                cloud_hg(cosine, frame.cloud_back_g * eccentricity),
+                frame.cloud_back_weight);
 }
 
 float cloud_light_depth(float3 position, float altitude_m, float3 towards) {

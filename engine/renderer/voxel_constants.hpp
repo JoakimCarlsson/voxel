@@ -99,9 +99,34 @@ struct alignas(16) FrameUniforms {
     std::uint32_t cloud_pad{};
     Vec3 cloud_motion{};
     std::uint32_t cloud_motion_pad{};
+    Vec3 atmosphere_rayleigh{};
+    float atmosphere_rayleigh_height{};
+    Vec3 atmosphere_ozone{};
+    float atmosphere_mie_scattering{};
+    float atmosphere_ground{};
+    float atmosphere_top{};
+    float atmosphere_mie_height{};
+    float atmosphere_mie_extinction{};
+    float atmosphere_mie_g{};
+    float cloud_shape_scale{};
+    float cloud_detail_scale{};
+    float cloud_weather_scale{};
+    float cloud_extinction_scale{};
+    float cloud_forward_g{};
+    float cloud_back_g{};
+    float cloud_back_weight{};
+    float cloud_sun_scale{};
+    float cloud_ambient_scale{};
+    std::array<std::uint32_t, 2> cloud_look_pad{};
 };
 
-static_assert(sizeof(FrameUniforms) == 752);
+static_assert(sizeof(FrameUniforms) == 848);
+static_assert(offsetof(FrameUniforms, atmosphere_rayleigh) == 752);
+static_assert(offsetof(FrameUniforms, atmosphere_ozone) == 768);
+static_assert(offsetof(FrameUniforms, atmosphere_ground) == 784);
+static_assert(offsetof(FrameUniforms, atmosphere_mie_g) == 800);
+static_assert(offsetof(FrameUniforms, cloud_extinction_scale) == 816);
+static_assert(offsetof(FrameUniforms, cloud_sun_scale) == 832);
 static_assert(offsetof(FrameUniforms, cloud_motion) == 736);
 static_assert(offsetof(FrameUniforms, clouds_enabled) == 656);
 static_assert(offsetof(FrameUniforms, cloud_bottom) == 672);
@@ -198,8 +223,6 @@ inline constexpr std::uint32_t light_flag_in_sky = 4U;
 inline constexpr std::uint32_t light_flag_cloud_shadow = 8U;
 
 inline constexpr std::uint32_t cloud_shadow_size = 256;
-inline constexpr float cloud_shadow_extent_meters = 4096.0F;
-inline constexpr float cloud_ambient_dimming = 0.4F;
 
 struct alignas(16) GridRecord {
     Vec3 origin{};
@@ -257,8 +280,6 @@ struct FrameHistory {
     Vec3 cloud_motion{};
     bool cloud_history_valid{};
 };
-
-inline constexpr float auto_exposure_key = 0.18F;
 
 inline constexpr std::uint32_t light_tile_size = 8;
 inline constexpr std::uint32_t ambient_occlusion_rays = 2;

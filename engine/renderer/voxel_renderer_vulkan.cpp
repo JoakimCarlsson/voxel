@@ -581,6 +581,8 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     parity_ = history_.frame_index & 1U;
     const vk::DescriptorSet frame_set = frame_resources_.set();
     clouds_.prepare(command_buffer, frame_set);
+    clouds_.set_weather_map(command_buffer, frame_set,
+                            frame.environment.cloud_weather_map);
     if (clouds) {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
                                "cloud shadow");

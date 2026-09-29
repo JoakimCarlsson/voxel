@@ -30,7 +30,7 @@ float3 air_transmittance(float3 origin, float3 direction, float distance_km) {
     for (uint index = 0u; index < cloud_haze_steps; ++index) {
         const float3 p = origin + direction * (step * (float(index) + 0.5));
         depth += atmosphere_extinction(
-                     atmosphere_density(length(p) - atmosphere_ground_km)) *
+                     atmosphere_density(length(p) - frame.atmosphere_ground)) *
                  step;
     }
     return exp(-depth);
@@ -46,10 +46,10 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     cloud_sky_visibility[cell] = float4(1.0, 1.0, 1.0, 0.0);
     const float3 direction = cloud_view_direction(cell);
     const float camera_altitude_km = frame.sky_altitude;
-    const float3 origin = float3(0.0, atmosphere_ground_km + camera_altitude_km, 0.0);
+    const float3 origin = float3(0.0, frame.atmosphere_ground + camera_altitude_km, 0.0);
     const float radius = origin.y;
     const float mu = direction.y;
-    const float bottom_radius = atmosphere_ground_km + frame.cloud_bottom;
+    const float bottom_radius = frame.atmosphere_ground + frame.cloud_bottom;
     const float top_radius = bottom_radius + frame.cloud_thickness;
     if (radius >= top_radius || atmosphere_ground_distance(radius, mu) >= 0.0) {
         return;
@@ -85,7 +85,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     for (uint index = 0u; index < steps; ++index) {
         const float t_km = enter_km + step_km * (float(index) + jitter);
         const float3 p = origin + direction * t_km;
-        const float altitude_km = length(p) - atmosphere_ground_km;
+        const float altitude_km = length(p) - frame.atmosphere_ground;
         const float height = cloud_layer_height(altitude_km);
         const float t_m = t_km * 1000.0;
         const float3 flat_position = camera_ground + direction * t_m;
@@ -98,7 +98,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
         }
         const float extinction = cloud_extinction(density);
         float3 scattering =
-            frame.ambient * (cloud_ambient_scale * lerp(0.2, 1.0, height));
+            frame.ambient * (frame.cloud_ambient_scale * lerp(0.2, 1.0, height));
         for (uint l = 0u; l < frame.sky_light_count; ++l) {
             const float3 towards = frame.sky_light_direction[l].xyz;
             if (dot(light_radiance[l], light_radiance[l]) <= 0.0) {
@@ -109,7 +109,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
             const float cosine = dot(direction, towards);
             float scale = 1.0;
             for (uint octave = 0u; octave < cloud_octaves; ++octave) {
-                scattering += light_radiance[l] * (cloud_sun_scale * scale) *
+                scattering += light_radiance[l] * (frame.cloud_sun_scale * scale) *
                               exp(-light_depth * scale) *
                               cloud_phase(cosine, scale);
                 scale *= 0.5;

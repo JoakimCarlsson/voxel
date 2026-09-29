@@ -40,6 +40,7 @@ struct EnvironmentSettings {
     Tonemapper tonemapper{Tonemapper::Aces};
     Fog fog{};
     Clouds clouds{};
+    Atmosphere atmosphere{};
 
     [[nodiscard]] bool
     operator==(const EnvironmentSettings&) const noexcept = default;

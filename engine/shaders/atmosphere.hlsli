@@ -4,17 +4,6 @@
 #include "frame.hlsli"
 
 static const float atmosphere_pi = 3.14159265358979;
-static const float atmosphere_ground_km = 6360.0;
-static const float atmosphere_top_km = 6460.0;
-static const float3 atmosphere_rayleigh_scattering =
-    float3(5.802e-3, 13.558e-3, 33.1e-3);
-static const float atmosphere_rayleigh_height_km = 8.0;
-static const float atmosphere_mie_scattering = 3.996e-3;
-static const float atmosphere_mie_extinction = 4.440e-3;
-static const float atmosphere_mie_height_km = 1.2;
-static const float atmosphere_mie_g = 0.8;
-static const float3 atmosphere_ozone_absorption =
-    float3(0.650e-3, 1.881e-3, 0.085e-3);
 static const float atmosphere_ozone_centre_km = 25.0;
 static const float atmosphere_ozone_half_width_km = 15.0;
 static const float atmosphere_sky_gain = 6.0;
@@ -34,27 +23,27 @@ struct AtmosphereView {
 
 AtmosphereDensity atmosphere_density(float altitude) {
     AtmosphereDensity density;
-    density.rayleigh = exp(-altitude / atmosphere_rayleigh_height_km);
-    density.mie = exp(-altitude / atmosphere_mie_height_km);
+    density.rayleigh = exp(-altitude / frame.atmosphere_rayleigh_height);
+    density.mie = exp(-altitude / frame.atmosphere_mie_height);
     density.ozone = max(0.0, 1.0 - abs(altitude - atmosphere_ozone_centre_km) /
                                        atmosphere_ozone_half_width_km);
     return density;
 }
 
 float3 atmosphere_extinction(AtmosphereDensity density) {
-    return atmosphere_rayleigh_scattering * density.rayleigh +
-           atmosphere_mie_extinction * frame.sky_haze * density.mie +
-           atmosphere_ozone_absorption * density.ozone;
+    return frame.atmosphere_rayleigh * density.rayleigh +
+           frame.atmosphere_mie_extinction * density.mie +
+           frame.atmosphere_ozone * density.ozone;
 }
 
 float atmosphere_ground_distance(float radius, float mu) {
     if (mu >= 0.0) {
         return -1.0;
     }
-    const float height = radius - atmosphere_ground_km;
+    const float height = radius - frame.atmosphere_ground;
     const float projected = radius * mu;
     const float discriminant =
-        projected * projected - height * (radius + atmosphere_ground_km);
+        projected * projected - height * (radius + frame.atmosphere_ground);
     if (discriminant < 0.0) {
         return -1.0;
     }
@@ -64,8 +53,8 @@ float atmosphere_ground_distance(float radius, float mu) {
 float atmosphere_top_distance(float radius, float mu) {
     const float projected = radius * mu;
     const float discriminant = projected * projected +
-                               (atmosphere_top_km - radius) *
-                                   (atmosphere_top_km + radius);
+                               (frame.atmosphere_top - radius) *
+                                   (frame.atmosphere_top + radius);
     return max(-projected + sqrt(max(discriminant, 0.0)), 0.0);
 }
 
@@ -81,7 +70,7 @@ float3 atmosphere_light_transmittance(float3 origin, float3 direction) {
     for (uint index = 0u; index < atmosphere_light_steps; ++index) {
         const float3 p = origin + direction * (step * (float(index) + 0.5));
         depth += atmosphere_extinction(
-                     atmosphere_density(length(p) - atmosphere_ground_km)) *
+                     atmosphere_density(length(p) - frame.atmosphere_ground)) *
                  step;
     }
     return exp(-depth);
@@ -92,7 +81,7 @@ float atmosphere_rayleigh_phase(float mu) {
 }
 
 float atmosphere_mie_phase(float mu) {
-    const float g = atmosphere_mie_g;
+    const float g = frame.atmosphere_mie_g;
     const float g2 = g * g;
     const float denominator = 1.0 + g2 - 2.0 * g * mu;
     return 3.0 / (8.0 * atmosphere_pi) * (1.0 - g2) * (1.0 + mu * mu) /
@@ -116,7 +105,7 @@ float3 atmosphere_ground_irradiance(float3 position) {
 
 AtmosphereView atmosphere_view(float3 direction) {
     const float3 origin =
-        float3(0.0, atmosphere_ground_km + frame.sky_altitude, 0.0);
+        float3(0.0, frame.atmosphere_ground + frame.sky_altitude, 0.0);
     const float radius = origin.y;
     const float mu = direction.y;
     const float ground = atmosphere_ground_distance(radius, mu);
@@ -134,7 +123,7 @@ AtmosphereView atmosphere_view(float3 direction) {
         const float3 p = origin + direction * (previous + step * 0.5);
         previous = t;
         const AtmosphereDensity density =
-            atmosphere_density(length(p) - atmosphere_ground_km);
+            atmosphere_density(length(p) - frame.atmosphere_ground);
         const float3 extinction = atmosphere_extinction(density);
         float3 scattering = float3(0.0, 0.0, 0.0);
         for (uint i = 0u; i < frame.sky_light_count; ++i) {
@@ -144,9 +133,9 @@ AtmosphereView atmosphere_view(float3 direction) {
                 frame.sky_light_radiance[i].rgb *
                 atmosphere_light_transmittance(p, light_direction);
             scattering +=
-                lit * (atmosphere_rayleigh_scattering *
+                lit * (frame.atmosphere_rayleigh *
                            (density.rayleigh * atmosphere_rayleigh_phase(cosine)) +
-                       atmosphere_mie_scattering * frame.sky_haze * density.mie *
+                       frame.atmosphere_mie_scattering * density.mie *
                            atmosphere_mie_phase(cosine));
         }
         const float3 step_transmittance = exp(-extinction * step);

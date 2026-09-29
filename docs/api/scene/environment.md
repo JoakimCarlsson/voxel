@@ -63,6 +63,37 @@ The engine does not move the sun. A day and night cycle is game code that turns
 the sun and moon lights, rotates the stars and chooses the star energy; the sky,
 ambient light and the lights' colour at the ground follow on their own.
 
+## Atmosphere
+
+```cpp
+struct Atmosphere {
+    float planet_radius{6360000.0F};
+    float height{100000.0F};
+    Color rayleigh{1.0F, 1.0F, 1.0F};
+    float rayleigh_height{8000.0F};
+    float mie_height{1200.0F};
+    float mie_anisotropy{0.8F};
+    float ozone{1.0F};
+};
+```
+
+| Method | Notes |
+| --- | --- |
+| `void set_atmosphere(const Atmosphere&)` | Clamps `planet_radius` to [1000, 1e8], `height` to [100, 1e6], `rayleigh` and `ozone` to at least 0, the two scale heights to at least 1 and `mie_anisotropy` to [-0.95, 0.95]. |
+| `const Atmosphere& atmosphere() const` | |
+
+The planet and its air under the physical sky. The defaults are Earth.
+
+| Field | Meaning |
+| --- | --- |
+| `planet_radius` | Metres. A smaller planet curves the horizon and the cloud layer sooner. |
+| `height` | Metres from the ground to the top of the atmosphere. |
+| `rayleigh` | Multiplies Earth's Rayleigh scattering per channel. It sets the colour of the clear sky and of sunsets: more blue gives a deeper sky, swapping red and blue gives a butterscotch sky with blue sunsets. |
+| `rayleigh_height` | Metres over which the air thins by `e`. |
+| `mie_height` | Metres over which the haze thins by `e`. `sky_haze` sets how much haze there is. |
+| `mie_anisotropy` | Henyey-Greenstein `g` of the haze: how tightly it glows around the sun. |
+| `ozone` | Multiplies the ozone layer, which deepens twilight blue. 0 removes it. |
+
 ## Ambient light
 
 | Method | Default | Notes |
@@ -93,19 +124,20 @@ rather than flooding the scene flatly.
 | --- | --- | --- |
 | `void set_exposure(float)` | `1` | Multiplies the composited colour before tonemapping. In `Auto` mode it compensates the metered exposure instead. Clamped to at least 0.0001. |
 | `void set_exposure_mode(ExposureMode)` | `Manual` | |
-| `void set_auto_exposure(const AutoExposure&)` | see below | Clamps `minimum` to at least 0.0001, `maximum` to at least `minimum` and `speed` to at least 0. |
+| `void set_auto_exposure(const AutoExposure&)` | see below | Clamps `minimum` and `key` to at least 0.0001, `maximum` to at least `minimum` and `speed` to at least 0. |
 | `void set_tonemapper(Tonemapper)` | `Aces` | |
 
 | `ExposureMode` | Effect |
 | --- | --- |
 | `Manual` | The image is multiplied by `exposure`. Default. |
-| `Auto` | The renderer meters the log-average luminance of each frame and adapts towards an exposure that maps it to middle grey, 0.18, then multiplies by `exposure`. |
+| `Auto` | The renderer meters the log-average luminance of each frame and adapts towards an exposure that maps it to `key`, then multiplies by `exposure`. |
 
 ```cpp
 struct AutoExposure {
     float minimum{0.125F};
     float maximum{16.0F};
     float speed{2.0F};
+    float key{0.18F};
 };
 ```
 
@@ -114,6 +146,7 @@ struct AutoExposure {
 | `minimum` | The smallest exposure adaptation reaches, for the brightest scenes. |
 | `maximum` | The largest, for the darkest. Keeping it low leaves night looking dark rather than lifted to daylight. |
 | `speed` | Per second, how quickly the exposure closes on its target, in log space. 0 freezes it. |
+| `key` | The brightness the average of the image is exposed to. 0.18 is photographic middle grey; lower gives a darker, moodier image, higher a brighter one. |
 
 Adaptation uses the frame's `delta_seconds`, so a headless run with a fixed
 step adapts the same way every time. Metering reads the previous frame, and the
@@ -201,13 +234,26 @@ struct Clouds {
     float erosion{1.0F};
     Vec3 wind{36.0F, 1.5F, 12.0F};
     float shadow{1.0F};
+    float shape_scale{6000.0F};
+    float detail_scale{1500.0F};
+    float weather_scale{40000.0F};
+    float extinction{0.06F};
+    float forward_scattering{0.7F};
+    float back_scattering{-0.25F};
+    float back_weight{0.3F};
+    float sun_scale{2.0F};
+    float ambient_scale{0.7F};
+    float ambient_dimming{0.4F};
+    float shadow_extent{4096.0F};
 };
 ```
 
 | Method | Notes |
 | --- | --- |
-| `void set_clouds(const Clouds&)` | Clamps `coverage`, `type`, `erosion` and `shadow` to [0, 1], `density` to [0, 10], `bottom` to [0, 20000] and `thickness` to [100, 10000]. |
+| `void set_clouds(const Clouds&)` | Clamps `coverage`, `type`, `erosion`, `shadow`, `back_weight` and `ambient_dimming` to [0, 1], `density` to [0, 10], `bottom` to [0, 20000], `thickness` to [100, 10000], both scatterings to [-0.95, 0.95], the three scales to at least 10, `shadow_extent` to [10, 100000] and `extinction`, `sun_scale` and `ambient_scale` to at least 0. |
 | `const Clouds& clouds() const` | |
+| `void set_cloud_weather_map(std::shared_ptr<const Image>)` | Replaces the procedural weather map with one the game supplies. Pass `nullptr` to go back to the procedural map. |
+| `const std::shared_ptr<const Image>& cloud_weather_map() const` | |
 
 Clouds are a volumetric layer over the whole sky, lit by the same sky lights
 as the [sky](#sky), so they are white by day, pink and orange at sunset and
@@ -228,6 +274,30 @@ sky, so geometry is never inside them.
 | `erosion` | How strongly small-scale noise eats the cloud edges into wisps. |
 | `wind` | Metres per second the clouds drift. The default is faster than real wind at cloud height, so the drift reads from the ground; the vertical part makes them churn and change shape as they go. The renderer advances the drift by each frame's `delta_seconds`, in the editor as well as the game. |
 | `shadow` | How dark cloud shadows on the ground are: 0 casts none. |
+
+The rest of the fields are the clouds' look. The defaults are Earth's
+fair-weather cumulus, and a game can change them for a different style or
+world.
+
+| Field | Meaning |
+| --- | --- |
+| `shape_scale` | Metres over which the shape noise repeats. Larger gives bigger billows. |
+| `detail_scale` | Metres over which the detail noise that erodes the edges repeats. |
+| `weather_scale` | Metres the weather map covers, procedural or supplied. Larger spreads the clouds further apart. |
+| `extinction` | Extinction per metre at full density. Real clouds are 0.04 to 0.12. |
+| `forward_scattering` | Henyey-Greenstein `g` of the forward lobe: the silver lining towards the sun. |
+| `back_scattering` | `g` of the backward lobe, so clouds do not look flat with the sun behind the camera. |
+| `back_weight` | How much of the phase function is the backward lobe. |
+| `sun_scale` | Multiplies the light the sky lights put into the clouds, standing in for the multiple scattering a march this short misses. |
+| `ambient_scale` | Multiplies the sky light the clouds receive. |
+| `ambient_dimming` | How much a fully covered sky dims the scene's sky ambient light. |
+| `shadow_extent` | Metres of ground around the camera the 256x256 cloud shadow map covers. Smaller is sharper, larger reaches further. |
+
+A weather map is an `Image` of RGBA8 texels, repeated over `weather_scale`
+metres and scrolled with the wind. Red is where clouds can form, which
+`coverage` thresholds, and green varies the cloud type around `type`. It lives
+only at runtime: `environment_settings` and scene files do not carry it, so a
+game builds it or loads it and sets it on the scene's environment.
 
 How they are rendered is in [Rendering](../../rendering.md#clouds).
 

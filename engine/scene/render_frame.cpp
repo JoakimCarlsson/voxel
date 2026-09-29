@@ -56,6 +56,7 @@ void append_directional(std::vector<RenderLight>& lights,
     result.source_radius = std::tan(radians(light.angular_size()) * 0.5F);
     result.lights_scene = light.sky_mode() != SkyMode::SkyOnly;
     result.in_sky = light.sky_mode() != SkyMode::LightOnly;
+    result.casts_cloud_shadow = light.cloud_shadow_enabled();
     lights.push_back(result);
 }
 
@@ -229,6 +230,8 @@ make_render_environment(const Environment& environment) noexcept {
     result.tonemapper = environment.tonemapper();
     result.fog = environment.fog();
     result.clouds = environment.clouds();
+    result.atmosphere = environment.atmosphere();
+    result.cloud_weather_map = environment.cloud_weather_map();
     return result;
 }
 
@@ -259,7 +262,7 @@ void choose_cloud_shadow_light(RenderFrame& frame) noexcept {
     float brightest_luminance = 0.0F;
     for (RenderLight& light : frame.lights) {
         if (light.kind != LightKind::Directional || !light.in_sky ||
-            !light.lights_scene) {
+            !light.lights_scene || !light.casts_cloud_shadow) {
             continue;
         }
         const float luminance =

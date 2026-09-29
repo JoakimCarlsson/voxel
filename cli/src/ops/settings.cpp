@@ -74,6 +74,25 @@ struct SettingSpec {
         {"environment.clouds_erosion", SettingType::Float, {}},
         {"environment.clouds_wind", SettingType::Vector, {}},
         {"environment.clouds_shadow", SettingType::Float, {}},
+        {"environment.atmosphere_planet_radius", SettingType::Float, {}},
+        {"environment.atmosphere_height", SettingType::Float, {}},
+        {"environment.atmosphere_rayleigh_height", SettingType::Float, {}},
+        {"environment.atmosphere_mie_height", SettingType::Float, {}},
+        {"environment.atmosphere_mie_anisotropy", SettingType::Float, {}},
+        {"environment.atmosphere_ozone", SettingType::Float, {}},
+        {"environment.clouds_shape_scale", SettingType::Float, {}},
+        {"environment.clouds_detail_scale", SettingType::Float, {}},
+        {"environment.clouds_weather_scale", SettingType::Float, {}},
+        {"environment.clouds_extinction", SettingType::Float, {}},
+        {"environment.clouds_forward_scattering", SettingType::Float, {}},
+        {"environment.clouds_back_scattering", SettingType::Float, {}},
+        {"environment.clouds_back_weight", SettingType::Float, {}},
+        {"environment.clouds_sun_scale", SettingType::Float, {}},
+        {"environment.clouds_ambient_scale", SettingType::Float, {}},
+        {"environment.clouds_ambient_dimming", SettingType::Float, {}},
+        {"environment.clouds_shadow_extent", SettingType::Float, {}},
+        {"environment.auto_exposure_key", SettingType::Float, {}},
+        {"environment.atmosphere_rayleigh", SettingType::Color, {}},
         {"acoustics.reverb_send", SettingType::Float, {}},
         {"acoustics.reverb_decay", SettingType::Float, {}},
         {"acoustics.reverb_damping", SettingType::Float, {}},
@@ -183,6 +202,60 @@ struct SettingSpec {
     if (key == "environment.clouds_shadow") {
         return &environment.clouds.shadow;
     }
+    if (key == "environment.atmosphere_planet_radius") {
+        return &environment.atmosphere.planet_radius;
+    }
+    if (key == "environment.atmosphere_height") {
+        return &environment.atmosphere.height;
+    }
+    if (key == "environment.atmosphere_rayleigh_height") {
+        return &environment.atmosphere.rayleigh_height;
+    }
+    if (key == "environment.atmosphere_mie_height") {
+        return &environment.atmosphere.mie_height;
+    }
+    if (key == "environment.atmosphere_mie_anisotropy") {
+        return &environment.atmosphere.mie_anisotropy;
+    }
+    if (key == "environment.atmosphere_ozone") {
+        return &environment.atmosphere.ozone;
+    }
+    if (key == "environment.clouds_shape_scale") {
+        return &environment.clouds.shape_scale;
+    }
+    if (key == "environment.clouds_detail_scale") {
+        return &environment.clouds.detail_scale;
+    }
+    if (key == "environment.clouds_weather_scale") {
+        return &environment.clouds.weather_scale;
+    }
+    if (key == "environment.clouds_extinction") {
+        return &environment.clouds.extinction;
+    }
+    if (key == "environment.clouds_forward_scattering") {
+        return &environment.clouds.forward_scattering;
+    }
+    if (key == "environment.clouds_back_scattering") {
+        return &environment.clouds.back_scattering;
+    }
+    if (key == "environment.clouds_back_weight") {
+        return &environment.clouds.back_weight;
+    }
+    if (key == "environment.clouds_sun_scale") {
+        return &environment.clouds.sun_scale;
+    }
+    if (key == "environment.clouds_ambient_scale") {
+        return &environment.clouds.ambient_scale;
+    }
+    if (key == "environment.clouds_ambient_dimming") {
+        return &environment.clouds.ambient_dimming;
+    }
+    if (key == "environment.clouds_shadow_extent") {
+        return &environment.clouds.shadow_extent;
+    }
+    if (key == "environment.auto_exposure_key") {
+        return &environment.auto_exposure.key;
+    }
     if (key == "acoustics.reverb_send") {
         return &settings.acoustics.reverb.send;
     }
@@ -254,6 +327,9 @@ struct SettingSpec {
     }
     if (key == "environment.fog_color") {
         return &environment.fog.color;
+    }
+    if (key == "environment.atmosphere_rayleigh") {
+        return &environment.atmosphere.rayleigh;
     }
     return nullptr;
 }

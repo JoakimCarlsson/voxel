@@ -84,7 +84,19 @@ void write_sky(FrameUniforms& uniforms, const RenderFrame& frame) noexcept {
     uniforms.star_axis = environment.star_axis;
     uniforms.star_rotation_cos = std::cos(radians(environment.star_rotation));
     uniforms.star_rotation_sin = std::sin(radians(environment.star_rotation));
-    uniforms.sky_altitude = make_atmosphere_parameters(frame).altitude_km;
+    const AtmosphereParameters atmosphere = make_atmosphere_parameters(frame);
+    uniforms.sky_altitude = atmosphere.altitude_km;
+    uniforms.atmosphere_rayleigh = atmosphere.rayleigh;
+    uniforms.atmosphere_rayleigh_height = atmosphere.rayleigh_height_km;
+    uniforms.atmosphere_ozone = atmosphere.ozone;
+    uniforms.atmosphere_mie_scattering =
+        atmosphere.mie_scattering * atmosphere.haze;
+    uniforms.atmosphere_ground = atmosphere.ground_km;
+    uniforms.atmosphere_top = atmosphere.top_km;
+    uniforms.atmosphere_mie_height = atmosphere.mie_height_km;
+    uniforms.atmosphere_mie_extinction =
+        atmosphere.mie_extinction * atmosphere.haze;
+    uniforms.atmosphere_mie_g = atmosphere.mie_g;
     const SkyLights sky_lights = sky_lights_of(frame);
     const std::span<const SkyLight> lights = sky_lights.view();
     uniforms.sky_light_count = static_cast<std::uint32_t>(lights.size());
@@ -114,7 +126,16 @@ void write_clouds(FrameUniforms& uniforms, const RenderFrame& frame,
     uniforms.cloud_shadow_strength = clouds.shadow;
     uniforms.cloud_offset = history.cloud_offset;
     uniforms.cloud_motion = history.cloud_motion;
-    uniforms.cloud_shadow_extent = cloud_shadow_extent_meters;
+    uniforms.cloud_shadow_extent = clouds.shadow_extent;
+    uniforms.cloud_shape_scale = clouds.shape_scale;
+    uniforms.cloud_detail_scale = clouds.detail_scale;
+    uniforms.cloud_weather_scale = clouds.weather_scale;
+    uniforms.cloud_extinction_scale = clouds.extinction;
+    uniforms.cloud_forward_g = clouds.forward_scattering;
+    uniforms.cloud_back_g = clouds.back_scattering;
+    uniforms.cloud_back_weight = clouds.back_weight;
+    uniforms.cloud_sun_scale = clouds.sun_scale;
+    uniforms.cloud_ambient_scale = clouds.ambient_scale;
     uniforms.cloud_shadow_origin = cloud_shadow_origin(frame);
     uniforms.cloud_history_valid = history.cloud_history_valid ? 1U : 0U;
     for (const RenderLight& light : frame.lights) {
@@ -137,9 +158,9 @@ Vec3 advance_cloud_offset(Vec3 offset, const RenderFrame& frame) noexcept {
 
 Vec2 cloud_shadow_origin(const RenderFrame& frame) noexcept {
     const Vec3 centre = frame.camera ? frame.camera->position : Vec3{};
-    const float texel =
-        cloud_shadow_extent_meters / static_cast<float>(cloud_shadow_size);
-    const float half = cloud_shadow_extent_meters * 0.5F;
+    const float extent = frame.environment.clouds.shadow_extent;
+    const float texel = extent / static_cast<float>(cloud_shadow_size);
+    const float half = extent * 0.5F;
     return Vec2{std::floor(centre.x / texel) * texel - half,
                 std::floor(centre.z / texel) * texel - half};
 }
@@ -166,10 +187,10 @@ Vec3 ambient_radiance(const RenderFrame& frame) noexcept {
     if (environment.ambient_source == AmbientSource::Color) {
         return to_vec3(environment.ambient) * environment.ambient_energy;
     }
-    const float clouded =
-        environment.clouds.enabled
-            ? 1.0F - cloud_ambient_dimming * environment.clouds.coverage
-            : 1.0F;
+    const float clouded = environment.clouds.enabled
+                              ? 1.0F - environment.clouds.ambient_dimming *
+                                           environment.clouds.coverage
+                              : 1.0F;
     if (environment.sky_model == SkyModel::Physical) {
         return atmosphere_ambient(make_atmosphere_parameters(frame),
                                   sky_lights_of(frame).view()) *
@@ -181,7 +202,7 @@ Vec3 ambient_radiance(const RenderFrame& frame) noexcept {
 float adapt_exposure(float current, const ExposureSample& sample,
                      const AutoExposure& settings) noexcept {
     const float target =
-        std::clamp(auto_exposure_key / std::exp(sample.average_log_luminance),
+        std::clamp(settings.key / std::exp(sample.average_log_luminance),
                    settings.minimum, settings.maximum);
     if (current <= 0.0F) {
         return target;

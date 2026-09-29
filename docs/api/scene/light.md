@@ -51,6 +51,7 @@ An infinitely distant light. Position is ignored; only the direction matters.
 | --- | --- | --- |
 | `void set_angular_size(float degrees)` | `1` | Apparent disc diameter, clamped to [0, 90]. Widens the penumbra and the sun disc drawn in the sky. |
 | `void set_sky_mode(SkyMode)` | `LightAndSky` | |
+| `void set_cloud_shadow_enabled(bool)` | `true` | Whether the light may cast [cloud](environment.md#clouds) shadows. Of the lights that may, the brightest scene-lighting sky light does. Turn it off on a moon to keep its clouds from shading the ground at night. The `voxel.directional_light` component's `cloud_shadow` property sets it. |
 
 | `SkyMode` | Effect |
 | --- | --- |
@@ -61,7 +62,7 @@ An infinitely distant light. Position is ignored; only the direction matters.
 Under the [physical sky](environment.md#sky), a light whose sky mode includes
 the sky also lights the sky, and reaches the scene attenuated by the air; below
 the horizon it lights nothing. With [clouds](environment.md#clouds) enabled,
-the brightest such light is also shaded by them. Its own colour and energy are unchanged, so a
+the brightest such light that allows it is also shaded by them. Its own colour and energy are unchanged, so a
 game can move it without undoing the attenuation.
 
 ## `PointLight`

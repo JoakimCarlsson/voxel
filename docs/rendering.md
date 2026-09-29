@@ -246,7 +246,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 752 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 848 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
@@ -495,11 +495,18 @@ exposure by the result. The bloom threshold is divided by the same factor.
 
 ## Clouds
 
+The atmosphere and cloud constants below are the defaults of `Atmosphere`
+and `Clouds`; every one of them reaches the shaders through `FrameUniforms`,
+so a scene can change them.
+
 `CloudsVulkan` generates three tileable noise textures once, on the first
 frame, in `cloud_noise.comp.hlsl`: a 128³ `RGBA8` shape noise whose red channel
 is Perlin-Worley and whose other channels are Worley fBm at rising
 frequencies, a 32³ detail noise of three Worley fBms, and a 512² weather map
-of coverage and cloud type. They are sampled through one linear, repeating
+of coverage and cloud type. When the environment carries a weather map, it is
+copied into the weather texture instead, through a host-visible staging buffer,
+the texture being recreated at the map's size; setting it back to `nullptr`
+regenerates the procedural map. They are sampled through one linear, repeating
 sampler; every other pass in the renderer uses storage images. Lattice cells
 are wrapped with unsigned arithmetic, because a signed remainder of a negative
 cell gives a different hash on the GPU and breaks the tiling.
@@ -554,9 +561,10 @@ off last frame or the resolution changed. The composite upsamples the resolved
 images bilinearly; they depend only on the view direction, so geometry edges
 never bleed.
 
-`cloud_shadow.comp.hlsl` marches 24 steps from each texel of a 4096 m ground
-map, snapped to its 16 m texels around the camera, towards the brightest
-scene-lighting sky light. `sample_light` multiplies that light's attenuation
+`cloud_shadow.comp.hlsl` marches 24 steps from each texel of a 256x256 ground
+map spanning `Clouds::shadow_extent` (4096 m by default) around the camera and
+snapped to its texels, towards the brightest scene-lighting sky light that
+allows cloud shadows. `sample_light` multiplies that light's attenuation
 by the map, looked up where the ray to the light from the shaded point meets
 the ground, so lighting, shadow rays, fog and particles all see the same cloud
 shadows.

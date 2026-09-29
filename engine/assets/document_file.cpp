@@ -208,6 +208,7 @@ constexpr const char* ui_format = "voxel.ui";
     result.set("minimum", json::Value::number(settings.minimum));
     result.set("maximum", json::Value::number(settings.maximum));
     result.set("speed", json::Value::number(settings.speed));
+    result.set("key", json::Value::number(settings.key));
     return result;
 }
 
@@ -222,6 +223,7 @@ constexpr const char* ui_format = "voxel.ui";
         static_cast<float>(source->number_or("maximum", settings.maximum));
     settings.speed =
         static_cast<float>(source->number_or("speed", settings.speed));
+    settings.key = static_cast<float>(source->number_or("key", settings.key));
     return settings;
 }
 
@@ -270,7 +272,57 @@ constexpr const char* ui_format = "voxel.ui";
     result.set("erosion", json::Value::number(clouds.erosion));
     result.set("wind", write_vec3(clouds.wind));
     result.set("shadow", json::Value::number(clouds.shadow));
+    result.set("shape_scale", json::Value::number(clouds.shape_scale));
+    result.set("detail_scale", json::Value::number(clouds.detail_scale));
+    result.set("weather_scale", json::Value::number(clouds.weather_scale));
+    result.set("extinction", json::Value::number(clouds.extinction));
+    result.set("forward_scattering",
+               json::Value::number(clouds.forward_scattering));
+    result.set("back_scattering", json::Value::number(clouds.back_scattering));
+    result.set("back_weight", json::Value::number(clouds.back_weight));
+    result.set("sun_scale", json::Value::number(clouds.sun_scale));
+    result.set("ambient_scale", json::Value::number(clouds.ambient_scale));
+    result.set("ambient_dimming", json::Value::number(clouds.ambient_dimming));
+    result.set("shadow_extent", json::Value::number(clouds.shadow_extent));
     return result;
+}
+
+[[nodiscard]] json::Value write_atmosphere(const Atmosphere& atmosphere) {
+    json::Value result = json::Value::object();
+    result.set("planet_radius", json::Value::number(atmosphere.planet_radius));
+    result.set("height", json::Value::number(atmosphere.height));
+    result.set("rayleigh", write_color(atmosphere.rayleigh));
+    result.set("rayleigh_height",
+               json::Value::number(atmosphere.rayleigh_height));
+    result.set("mie_height", json::Value::number(atmosphere.mie_height));
+    result.set("mie_anisotropy",
+               json::Value::number(atmosphere.mie_anisotropy));
+    result.set("ozone", json::Value::number(atmosphere.ozone));
+    return result;
+}
+
+[[nodiscard]] Atmosphere read_atmosphere(const json::Value* source) {
+    Atmosphere atmosphere{};
+    if (source == nullptr) {
+        return atmosphere;
+    }
+    const auto number = [source](std::string_view key, float fallback) {
+        return static_cast<float>(source->number_or(key, fallback));
+    };
+    atmosphere.planet_radius =
+        number("planet_radius", atmosphere.planet_radius);
+    atmosphere.height = number("height", atmosphere.height);
+    if (const json::Value* rayleigh = source->find("rayleigh");
+        rayleigh != nullptr) {
+        atmosphere.rayleigh = read_color(rayleigh);
+    }
+    atmosphere.rayleigh_height =
+        number("rayleigh_height", atmosphere.rayleigh_height);
+    atmosphere.mie_height = number("mie_height", atmosphere.mie_height);
+    atmosphere.mie_anisotropy =
+        number("mie_anisotropy", atmosphere.mie_anisotropy);
+    atmosphere.ozone = number("ozone", atmosphere.ozone);
+    return atmosphere;
 }
 
 [[nodiscard]] Clouds read_clouds(const json::Value* source) {
@@ -292,6 +344,18 @@ constexpr const char* ui_format = "voxel.ui";
         clouds.wind = read_vec3(wind);
     }
     clouds.shadow = number("shadow", clouds.shadow);
+    clouds.shape_scale = number("shape_scale", clouds.shape_scale);
+    clouds.detail_scale = number("detail_scale", clouds.detail_scale);
+    clouds.weather_scale = number("weather_scale", clouds.weather_scale);
+    clouds.extinction = number("extinction", clouds.extinction);
+    clouds.forward_scattering =
+        number("forward_scattering", clouds.forward_scattering);
+    clouds.back_scattering = number("back_scattering", clouds.back_scattering);
+    clouds.back_weight = number("back_weight", clouds.back_weight);
+    clouds.sun_scale = number("sun_scale", clouds.sun_scale);
+    clouds.ambient_scale = number("ambient_scale", clouds.ambient_scale);
+    clouds.ambient_dimming = number("ambient_dimming", clouds.ambient_dimming);
+    clouds.shadow_extent = number("shadow_extent", clouds.shadow_extent);
     return clouds;
 }
 
@@ -341,6 +405,7 @@ write_environment(const EnvironmentSettings& settings) {
                json::Value::text(tonemapper_key(settings.tonemapper)));
     result.set("fog", write_fog(settings.fog));
     result.set("clouds", write_clouds(settings.clouds));
+    result.set("atmosphere", write_atmosphere(settings.atmosphere));
     return result;
 }
 
@@ -406,6 +471,7 @@ write_environment(const EnvironmentSettings& settings) {
                               : Tonemapper::Aces;
     settings.fog = read_fog(source->find("fog"));
     settings.clouds = read_clouds(source->find("clouds"));
+    settings.atmosphere = read_atmosphere(source->find("atmosphere"));
     return settings;
 }
 

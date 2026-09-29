@@ -218,6 +218,8 @@ class DirectionalLightAdapter final : public ComponentAdapter {
         light.set_angular_size(
             property_float(context.record, "angular_size", 1.0F));
         light.set_shadow_enabled(property_bool(context.record, "shadow", true));
+        light.set_cloud_shadow_enabled(
+            property_bool(context.record, "cloud_shadow", true));
     }
 
     void remove(Scene& scene, EntityHandle entity) const override {
@@ -373,6 +375,8 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     type.properties.push_back(number("angular_size", "Angular size", 1.0F,
                                      Range{0.0F, 30.0F, 0.01F}));
     type.properties.push_back(scalar("shadow", "Shadow", make_bool(true)));
+    type.properties.push_back(
+        scalar("cloud_shadow", "Cloud shadow", make_bool(true)));
     return type;
 }
 
