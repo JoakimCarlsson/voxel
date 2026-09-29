@@ -61,6 +61,12 @@ class WorldVolumeTracker final {
 [[nodiscard]] bool
 grid_fits_world_volume(const GridRecord& record,
                        const RenderWorldVolume& volume) noexcept;
+struct WorldBounds {
+    Vec3 low{};
+    Vec3 high{};
+};
+
+[[nodiscard]] WorldBounds grid_world_bounds(const GridRecord& record) noexcept;
 [[nodiscard]] std::vector<CellBox> merge_boxes(std::vector<CellBox> boxes);
 
 inline constexpr std::uint32_t fallback_index_header_words = 8;

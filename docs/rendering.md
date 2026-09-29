@@ -25,7 +25,14 @@ reactivating the branch puts it back in the next frame unchanged. See
 
 The primary pass draws only grids whose transformed bounds intersect the camera
 frustum. Its visible-grid index buffer preserves the full grid table indices
-stored in the G-buffer. Off-screen grids remain in the world volume and grid
+stored in the G-buffer. Grids away from the camera are drawn first, nearest
+first, as the front faces of their boxes with `primary_front.frag.hlsl`, which
+declares `SV_DepthLessEqual` so the depth test can reject a box that lies behind
+what is already drawn before its fragment shader traces anything. Grids within
+two near-plane distances and a quarter metre of the camera, whose front faces
+would be clipped, follow as back faces with `primary.frag.hlsl`. The visible-grid
+buffer holds the first group and then the second, and a push constant gives the
+draw its first entry. Off-screen grids remain in the world volume and grid
 table so they can cast shadows into the view; visibility rays run from visible
 surfaces rather than from every grid.
 

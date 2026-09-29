@@ -24,6 +24,10 @@ inline constexpr std::uint32_t primary_frag[] =
 #include "voxel_shaders/primary.frag.inc"
     ;
 
+inline constexpr std::uint32_t primary_front_frag[] =
+#include "voxel_shaders/primary_front.frag.inc"
+    ;
+
 inline constexpr std::uint32_t lighting_comp[] =
 #include "voxel_shaders/lighting.comp.inc"
     ;

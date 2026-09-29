@@ -61,8 +61,10 @@ PrimaryPassVulkan::PrimaryPassVulkan(vk::Device device,
                                      vk::Format depth_format)
     : device_{device} {
     try {
+        const vk::PushConstantRange first_grid{vk::ShaderStageFlagBits::eVertex,
+                                               0, sizeof(std::uint32_t)};
         layout_ = device_.createPipelineLayout(
-            vk::PipelineLayoutCreateInfo{{}, 1, &frame_layout});
+            vk::PipelineLayoutCreateInfo{{}, 1, &frame_layout, 1, &first_grid});
         const std::array color_formats{RenderTargetsVulkan::position_format,
                                        RenderTargetsVulkan::albedo_format,
                                        RenderTargetsVulkan::surface_format,
@@ -71,6 +73,11 @@ PrimaryPassVulkan::PrimaryPassVulkan(vk::Device device,
             device_, GridPipelineDesc{layout_, shaders::grid_box_vert,
                                       shaders::primary_frag, color_formats,
                                       depth_format});
+        front_pipeline_ = create_grid_pipeline(
+            device_,
+            GridPipelineDesc{layout_, shaders::grid_box_vert,
+                             shaders::primary_front_frag, color_formats,
+                             depth_format, vk::CullModeFlagBits::eBack});
     } catch (...) {
         cleanup();
         throw;
@@ -82,6 +89,10 @@ PrimaryPassVulkan::~PrimaryPassVulkan() {
 }
 
 void PrimaryPassVulkan::cleanup() noexcept {
+    if (device_ && front_pipeline_) {
+        device_.destroyPipeline(front_pipeline_);
+    }
+    front_pipeline_ = nullptr;
     if (device_ && pipeline_) {
         device_.destroyPipeline(pipeline_);
     }
@@ -95,7 +106,7 @@ void PrimaryPassVulkan::cleanup() noexcept {
 void PrimaryPassVulkan::record(const OffscreenContext& context,
                                const RenderTargetsVulkan& targets,
                                vk::DescriptorSet frame_set,
-                               std::uint32_t grid_count) {
+                               VisibleGrids grids) {
     const vk::CommandBuffer command_buffer = context.command_buffer;
     for (const TargetImage* image : {&targets.position(), &targets.albedo(),
                                      &targets.surface(), &targets.material()}) {
@@ -164,13 +175,21 @@ void PrimaryPassVulkan::record(const OffscreenContext& context,
                                            &depth_attachment};
 
     command_buffer.beginRendering(rendering_info);
-    command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline_);
     set_viewport(command_buffer, context.extent);
     command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout_,
                                       0, frame_set, {});
-    if (grid_count > 0) {
-        command_buffer.draw(36, grid_count, 0, 0);
-    }
+    const auto draw_grids = [&](vk::Pipeline pipeline, std::uint32_t first,
+                                std::uint32_t count) {
+        if (count == 0) {
+            return;
+        }
+        command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+        command_buffer.pushConstants(layout_, vk::ShaderStageFlagBits::eVertex,
+                                     0, sizeof(std::uint32_t), &first);
+        command_buffer.draw(36, count, 0, 0);
+    };
+    draw_grids(front_pipeline_, 0, grids.front_faced);
+    draw_grids(pipeline_, grids.front_faced, grids.back_faced);
     command_buffer.endRendering();
 
     for (const TargetImage* image : {&targets.position(), &targets.albedo(),

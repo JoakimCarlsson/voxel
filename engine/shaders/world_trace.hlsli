@@ -30,7 +30,6 @@ bool grid_trace_any(uint g, float3 origin, float3 direction, float t_max) {
     return trace_grid(g, origin, direction, t_max, 0.0, hit);
 }
 
-static const uint fallback_header_words = 8u;
 
 bool fallback_trace(float3 origin, float3 self_origin, float3 direction,
                     float t_max, uint self_grid, bool any_hit,
@@ -95,6 +94,9 @@ bool fallback_trace(float3 origin, float3 self_origin, float3 direction,
             axis = 1;
         }
         if (found && closest.t <= t_next[axis] * cell) {
+            break;
+        }
+        if (t_next[axis] >= t_exit) {
             break;
         }
         c[axis] += step_dir[axis];

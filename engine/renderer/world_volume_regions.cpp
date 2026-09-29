@@ -107,6 +107,11 @@ CellBox grid_cell_box(const GridRecord& record,
     return box;
 }
 
+WorldBounds grid_world_bounds(const GridRecord& record) noexcept {
+    const GridBounds bounds = grid_bounds(record);
+    return WorldBounds{bounds.low, bounds.high};
+}
+
 bool grid_fits_world_volume(const GridRecord& record,
                             const RenderWorldVolume& volume) noexcept {
     const GridBounds bounds = grid_bounds(record);

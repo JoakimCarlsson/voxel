@@ -107,21 +107,75 @@ bool trace_front_glass(float3 origin, float3 direction, float t_max,
     glass.grid = 0u;
     glass.material = 0u;
     glass.face = 0u;
+    const uint3 dims = uint3(transmissive_grids[0], transmissive_grids[1],
+                             transmissive_grids[2]);
+    const float cell = asfloat(transmissive_grids[3]);
+    const float3 low = float3(asfloat(transmissive_grids[4]),
+                              asfloat(transmissive_grids[5]),
+                              asfloat(transmissive_grids[6]));
+    const float3 dir = direction + float3(direction == 0.0) * 1e-6;
+    const float3 inv = 1.0 / dir;
+    const float3 o = (origin - low) / cell;
+    const float3 bounds = float3(dims);
+    const float3 t_lower = -o * inv;
+    const float3 t_upper = (bounds - o) * inv;
+    const float3 t_near = min(t_lower, t_upper);
+    const float3 t_far = max(t_lower, t_upper);
+    const float t_entry = max(max(t_near.x, t_near.y), max(t_near.z, 0.0));
+    const float t_exit = min(min(t_far.x, t_far.y), min(t_far.z, t_max / cell));
+    if (t_entry >= t_exit) {
+        return false;
+    }
+    const int3 step_dir = int3(sign(dir));
+    const float3 t_delta = abs(inv);
+    int3 c = clamp(int3(floor(o + dir * t_entry)), int3(0, 0, 0),
+                   int3(dims) - 1);
+    float3 t_next = (float3(c) + max(float3(step_dir), 0.0) - o) * inv;
+    uint4 tested = uint4(no_grid, no_grid, no_grid, no_grid);
     bool found = false;
-    for (uint index = 0u; index < frame.transmissive_grid_count; ++index) {
-        const uint grid = transmissive_grids[index];
-        Hit candidate;
-        candidate.t = glass.t;
-        candidate.grid = grid;
-        candidate.material = 0u;
-        candidate.face = 0u;
-        if (!trace_grid(grid, origin, direction, glass.t, 1.0, candidate)) {
-            continue;
+    const uint max_cells = dims.x + dims.y + dims.z + 3u;
+    for (uint i = 0u; i < max_cells; ++i) {
+        const uint entry =
+            fallback_header_words +
+            2u * ((uint(c.z) * dims.y + uint(c.y)) * dims.x + uint(c.x));
+        const uint offset = transmissive_grids[entry];
+        const uint count = transmissive_grids[entry + 1u];
+        for (uint k = 0u; k < count; ++k) {
+            const uint grid = transmissive_grids[offset + k];
+            if (any(tested == grid)) {
+                continue;
+            }
+            tested = uint4(grid, tested.xyz);
+            Hit candidate;
+            candidate.t = glass.t;
+            candidate.grid = grid;
+            candidate.material = 0u;
+            candidate.face = 0u;
+            if (!trace_grid(grid, origin, direction, glass.t, 1.0, candidate)) {
+                continue;
+            }
+            const uint palette_offset = grids[grid].palette_offset;
+            if (palette_surface(palette_offset, candidate.material).b > 0.0) {
+                glass = candidate;
+                found = true;
+            }
         }
-        const uint palette_offset = grids[grid].palette_offset;
-        if (palette_surface(palette_offset, candidate.material).b > 0.0) {
-            glass = candidate;
-            found = true;
+        int axis = 2;
+        if (t_next.x < t_next.y && t_next.x < t_next.z) {
+            axis = 0;
+        } else if (t_next.y < t_next.z) {
+            axis = 1;
+        }
+        if (found && glass.t <= t_next[axis] * cell) {
+            break;
+        }
+        if (t_next[axis] >= t_exit) {
+            break;
+        }
+        c[axis] += step_dir[axis];
+        t_next[axis] += t_delta[axis];
+        if (c[axis] < 0 || c[axis] >= int(dims[axis])) {
+            break;
         }
     }
     return found;

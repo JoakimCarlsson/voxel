@@ -5,6 +5,12 @@ struct VertexOut {
     [[vk::location(0)]] nointerpolation uint grid_index : TEXCOORD0;
 };
 
+struct BoxPush {
+    uint first_grid;
+};
+
+[[vk::push_constant]] BoxPush pc;
+
 static const uint box_indices[36] = {
     0u, 2u, 1u, 1u, 2u, 3u,
     4u, 5u, 6u, 5u, 7u, 6u,
@@ -15,7 +21,7 @@ static const uint box_indices[36] = {
 
 VertexOut main(uint vertex_index : SV_VertexID, uint instance_index : SV_InstanceID) {
     VertexOut output;
-    output.grid_index = visible_grids[instance_index];
+    output.grid_index = visible_grids[pc.first_grid + instance_index];
     const GridRecord rec = grids[output.grid_index];
     const uint corner = box_indices[vertex_index];
     const float3 unit = float3(float(corner & 1u), float((corner >> 1u) & 1u),

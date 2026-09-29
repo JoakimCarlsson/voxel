@@ -207,6 +207,7 @@ static const uint background_sky = 1u;
 static const uint sky_model_physical = 1u;
 static const uint palette_entry_vec4s = 2u;
 static const uint no_grid = 0xFFFFFFFFu;
+static const uint fallback_header_words = 8u;
 static const uint tonemapper_aces = 1u;
 
 float3 face_normal(uint face) {

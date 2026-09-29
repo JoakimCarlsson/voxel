@@ -18,6 +18,11 @@ struct VmaAllocator_T;
 
 namespace voxel {
 
+struct VisibleGrids {
+    std::uint32_t front_faced{};
+    std::uint32_t back_faced{};
+};
+
 struct RayStats {
     std::uint64_t shadow_rays{};
     std::uint64_t shadow_steps{};
@@ -40,8 +45,8 @@ class FrameResourcesVulkan final {
         return set_;
     }
 
-    std::uint32_t upload(const RenderFrame& frame, const FrameHistory& history,
-                         const ParticleVolume& volume);
+    VisibleGrids upload(const RenderFrame& frame, const FrameHistory& history,
+                        const ParticleVolume& volume);
 
     void upload_world(vk::CommandBuffer command_buffer,
                       const RenderFrame& frame);
@@ -77,6 +82,10 @@ class FrameResourcesVulkan final {
     void ensure_cluster_capacity(Extent extent, std::uint32_t light_count);
     void write_world_candidates(std::span<const std::uint32_t> candidates);
     void write_descriptor_set();
+    [[nodiscard]] bool
+    grid_index_stale(const RenderWorldVolume& volume) const noexcept;
+    void rebuild_grid_indexes(const RenderWorldVolume& volume);
+    VisibleGrids write_visible_grids(const RenderFrame& frame);
     void repack_grids(const RenderFrame& frame);
     void update_grid_table(const RenderFrame& frame);
     void record_signature(const RenderFrame& frame);
@@ -108,6 +117,10 @@ class FrameResourcesVulkan final {
     WorldVolumeTracker world_tracker_;
     std::unordered_map<std::uint64_t, OccupancyEntry> occupancy_cache_;
     std::vector<GridSignature> signature_;
+    RenderWorldVolume indexed_volume_{};
+    std::uint64_t grid_generation_{1};
+    std::uint64_t indexed_generation_{};
+    std::uint32_t fallback_count_{};
     std::vector<GridRecord> records_;
     bool profile_rays_{};
 };

@@ -26,7 +26,7 @@ class PrimaryPassVulkan final {
 
     void record(const OffscreenContext& context,
                 const RenderTargetsVulkan& targets, vk::DescriptorSet frame_set,
-                std::uint32_t grid_count);
+                VisibleGrids grids);
 
   private:
     void cleanup() noexcept;
@@ -34,6 +34,7 @@ class PrimaryPassVulkan final {
     vk::Device device_{};
     vk::PipelineLayout layout_{};
     vk::Pipeline pipeline_{};
+    vk::Pipeline front_pipeline_{};
 };
 
 class ComputePassVulkan final {
@@ -138,7 +139,7 @@ class VoxelRendererVulkan final {
     std::uint32_t bound_generation_{};
     std::uint32_t bound_fog_volume_{};
     std::uint32_t parity_{};
-    std::uint32_t grid_count_{};
+    VisibleGrids grid_count_{};
     bool clouds_rendered_{};
 };
 

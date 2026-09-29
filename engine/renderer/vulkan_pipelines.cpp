@@ -111,7 +111,7 @@ vk::Pipeline create_grid_pipeline(vk::Device device,
         {}, 1, nullptr, 1, nullptr};
     vk::PipelineRasterizationStateCreateInfo rasterization{};
     rasterization.polygonMode = vk::PolygonMode::eFill;
-    rasterization.cullMode = vk::CullModeFlagBits::eFront;
+    rasterization.cullMode = desc.cull_mode;
     rasterization.frontFace = vk::FrontFace::eCounterClockwise;
     rasterization.lineWidth = 1.0F;
     const vk::PipelineMultisampleStateCreateInfo multisample{

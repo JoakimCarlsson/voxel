@@ -7,12 +7,16 @@ struct PixelIn {
     [[vk::location(0)]] nointerpolation uint grid_index : TEXCOORD0;
 };
 
+#ifndef PRIMARY_DEPTH_SEMANTIC
+#define PRIMARY_DEPTH_SEMANTIC SV_Depth
+#endif
+
 struct PixelOut {
     float4 position : SV_Target0;
     float4 albedo : SV_Target1;
     uint surface : SV_Target2;
     float2 material : SV_Target3;
-    float depth : SV_Depth;
+    float depth : PRIMARY_DEPTH_SEMANTIC;
 };
 
 PixelOut main(PixelIn input) {

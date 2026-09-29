@@ -24,6 +24,7 @@ struct GridPipelineDesc {
     std::span<const std::uint32_t> fragment_spirv;
     std::span<const vk::Format> color_formats;
     vk::Format depth_format{vk::Format::eUndefined};
+    vk::CullModeFlags cull_mode{vk::CullModeFlagBits::eFront};
 };
 
 [[nodiscard]] vk::Pipeline create_grid_pipeline(vk::Device device,
