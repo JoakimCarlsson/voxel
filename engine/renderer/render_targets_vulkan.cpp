@@ -156,6 +156,14 @@ void RenderTargetsVulkan::create(vk::Extent2D extent) {
         image = create_image(irradiance_format, storage_usage, visibility);
     }
     fog_resolved_ = create_image(irradiance_format, storage_usage, visibility);
+    const vk::Extent2D clouds = cloud_extent_of(extent);
+    for (TargetImage* image :
+         {&cloud_light_, &cloud_sky_visibility_, &cloud_history_light_[0],
+          &cloud_history_light_[1], &cloud_history_visibility_[0],
+          &cloud_history_visibility_[1], &cloud_resolved_light_,
+          &cloud_resolved_visibility_}) {
+        *image = create_image(irradiance_format, storage_usage, clouds);
+    }
     color_current_ = create_image(irradiance_format, storage_usage, extent);
     for (std::uint32_t level = 0; level < bloom_levels; ++level) {
         bloom_down_[level] =
@@ -188,6 +196,13 @@ void RenderTargetsVulkan::destroy() noexcept {
         destroy_image(image);
     }
     destroy_image(color_current_);
+    for (TargetImage* image :
+         {&cloud_light_, &cloud_sky_visibility_, &cloud_history_light_[0],
+          &cloud_history_light_[1], &cloud_history_visibility_[0],
+          &cloud_history_visibility_[1], &cloud_resolved_light_,
+          &cloud_resolved_visibility_}) {
+        destroy_image(*image);
+    }
     destroy_image(fog_resolved_);
     for (TargetImage& image : fog_history_) {
         destroy_image(image);
@@ -235,12 +250,33 @@ void RenderTargetsVulkan::prepare_frame(vk::CommandBuffer command_buffer) {
         image.initialized = true;
     };
 
-    for (TargetImage* image :
-         {&position_, &albedo_, &surface_, &material_, &irradiance_, &specular_,
-          &visibility_noisy_, &history_visibility_[0], &history_visibility_[1],
-          &filter_a_, &filter_b_, &particles_, &fog_noisy_, &fog_history_[0],
-          &fog_history_[1], &fog_resolved_, &color_current_, &color_history_[0],
-          &color_history_[1]}) {
+    for (TargetImage* image : {&position_,
+                               &albedo_,
+                               &surface_,
+                               &material_,
+                               &irradiance_,
+                               &specular_,
+                               &visibility_noisy_,
+                               &history_visibility_[0],
+                               &history_visibility_[1],
+                               &filter_a_,
+                               &filter_b_,
+                               &particles_,
+                               &fog_noisy_,
+                               &fog_history_[0],
+                               &fog_history_[1],
+                               &fog_resolved_,
+                               &color_current_,
+                               &color_history_[0],
+                               &color_history_[1],
+                               &cloud_light_,
+                               &cloud_sky_visibility_,
+                               &cloud_history_light_[0],
+                               &cloud_history_light_[1],
+                               &cloud_history_visibility_[0],
+                               &cloud_history_visibility_[1],
+                               &cloud_resolved_light_,
+                               &cloud_resolved_visibility_}) {
         prepare_image(*image);
     }
 

@@ -20,7 +20,8 @@ Plain data mirroring [`Environment`](../scene/environment.md):
 `taa_enabled`, `taa_history_weight`, `bloom_enabled`, `bloom_threshold`,
 `bloom_intensity`, `exposure`, `exposure_mode`, `auto_exposure`, an
 [`AutoExposure`](../scene/environment.md#exposure-and-tonemapping),
-`tonemapper` and `fog`, a [`Fog`](../scene/environment.md#fog).
+`tonemapper`, `fog`, a [`Fog`](../scene/environment.md#fog), and `clouds`, a
+[`Clouds`](../scene/environment.md#clouds).
 
 | Function | Notes |
 | --- | --- |

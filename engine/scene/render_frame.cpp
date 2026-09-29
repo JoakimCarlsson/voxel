@@ -228,6 +228,7 @@ make_render_environment(const Environment& environment) noexcept {
     result.auto_exposure = environment.auto_exposure();
     result.tonemapper = environment.tonemapper();
     result.fog = environment.fog();
+    result.clouds = environment.clouds();
     return result;
 }
 
@@ -246,6 +247,32 @@ void apply_atmosphere(RenderFrame& frame) noexcept {
                       light.transmittance.z}) <= 0.0F) {
             light.lights_scene = false;
         }
+    }
+}
+
+void choose_cloud_shadow_light(RenderFrame& frame) noexcept {
+    if (!frame.environment.clouds.enabled ||
+        frame.environment.clouds.shadow <= 0.0F) {
+        return;
+    }
+    RenderLight* brightest = nullptr;
+    float brightest_luminance = 0.0F;
+    for (RenderLight& light : frame.lights) {
+        if (light.kind != LightKind::Directional || !light.in_sky ||
+            !light.lights_scene) {
+            continue;
+        }
+        const float luminance =
+            light.energy * (light.color.r * light.transmittance.x +
+                            light.color.g * light.transmittance.y +
+                            light.color.b * light.transmittance.z);
+        if (luminance > brightest_luminance) {
+            brightest = &light;
+            brightest_luminance = luminance;
+        }
+    }
+    if (brightest != nullptr) {
+        brightest->cloud_shadow = true;
     }
 }
 
@@ -283,6 +310,7 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
 
     frame.environment = make_render_environment(scene.environment());
     apply_atmosphere(frame);
+    choose_cloud_shadow_light(frame);
 
     const WorldVolume& volume = scene.world_volume();
     frame.world_volume =

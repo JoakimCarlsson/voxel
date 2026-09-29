@@ -26,6 +26,10 @@ bool sample_light(Light light, float3 p, float2 disc, out LightSample s) {
     float3 bitangent;
     if (light.kind == kind_directional) {
         s.direction = -light.direction;
+        if ((light.flags & flag_cloud_shadow) != 0u &&
+            frame.cloud_shadow_enabled != 0u) {
+            s.attenuation = cloud_shadow_at(p);
+        }
         tangent_frame(s.direction, tangent, bitangent);
         s.sampled = normalize(s.direction + (tangent * disc.x + bitangent * disc.y) *
                                                 light.source_radius);

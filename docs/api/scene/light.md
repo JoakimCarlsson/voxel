@@ -60,7 +60,8 @@ An infinitely distant light. Position is ignored; only the direction matters.
 
 Under the [physical sky](environment.md#sky), a light whose sky mode includes
 the sky also lights the sky, and reaches the scene attenuated by the air; below
-the horizon it lights nothing. Its own colour and energy are unchanged, so a
+the horizon it lights nothing. With [clouds](environment.md#clouds) enabled,
+the brightest such light is also shaded by them. Its own colour and energy are unchanged, so a
 game can move it without undoing the attenuation.
 
 ## `PointLight`

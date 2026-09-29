@@ -98,7 +98,50 @@ void write_sky(FrameUniforms& uniforms, const RenderFrame& frame) noexcept {
     }
 }
 
+void write_clouds(FrameUniforms& uniforms, const RenderFrame& frame,
+                  const FrameHistory& history) noexcept {
+    const Clouds& clouds = frame.environment.clouds;
+    if (!clouds.enabled) {
+        return;
+    }
+    uniforms.clouds_enabled = 1U;
+    uniforms.cloud_coverage = clouds.coverage;
+    uniforms.cloud_density = clouds.density;
+    uniforms.cloud_type = clouds.type;
+    uniforms.cloud_bottom = clouds.bottom * 0.001F;
+    uniforms.cloud_thickness = clouds.thickness * 0.001F;
+    uniforms.cloud_erosion = clouds.erosion;
+    uniforms.cloud_shadow_strength = clouds.shadow;
+    uniforms.cloud_offset = history.cloud_offset;
+    uniforms.cloud_shadow_extent = cloud_shadow_extent_meters;
+    uniforms.cloud_shadow_origin = cloud_shadow_origin(frame);
+    uniforms.cloud_history_valid = history.cloud_history_valid ? 1U : 0U;
+    for (const RenderLight& light : frame.lights) {
+        if (light.cloud_shadow) {
+            uniforms.cloud_shadow_enabled = 1U;
+            uniforms.cloud_shadow_direction = -light.direction;
+        }
+    }
+}
+
 } // namespace
+
+Vec3 advance_cloud_offset(Vec3 offset, const RenderFrame& frame) noexcept {
+    const Clouds& clouds = frame.environment.clouds;
+    if (!clouds.enabled) {
+        return offset;
+    }
+    return offset + clouds.wind * std::max(frame.delta_seconds, 0.0F);
+}
+
+Vec2 cloud_shadow_origin(const RenderFrame& frame) noexcept {
+    const Vec3 centre = frame.camera ? frame.camera->position : Vec3{};
+    const float texel =
+        cloud_shadow_extent_meters / static_cast<float>(cloud_shadow_size);
+    const float half = cloud_shadow_extent_meters * 0.5F;
+    return Vec2{std::floor(centre.x / texel) * texel - half,
+                std::floor(centre.z / texel) * texel - half};
+}
 
 float auto_exposure_factor(const RenderEnvironment& environment,
                            const FrameHistory& history) noexcept {
@@ -122,12 +165,16 @@ Vec3 ambient_radiance(const RenderFrame& frame) noexcept {
     if (environment.ambient_source == AmbientSource::Color) {
         return to_vec3(environment.ambient) * environment.ambient_energy;
     }
+    const float clouded =
+        environment.clouds.enabled
+            ? 1.0F - cloud_ambient_dimming * environment.clouds.coverage
+            : 1.0F;
     if (environment.sky_model == SkyModel::Physical) {
         return atmosphere_ambient(make_atmosphere_parameters(frame),
                                   sky_lights_of(frame).view()) *
-               (environment.sky_energy * environment.ambient_energy);
+               (environment.sky_energy * environment.ambient_energy * clouded);
     }
-    return sky_ambient(environment) * environment.ambient_energy;
+    return sky_ambient(environment) * (environment.ambient_energy * clouded);
 }
 
 float adapt_exposure(float current, const ExposureSample& sample,
@@ -216,6 +263,7 @@ FrameUniforms make_frame_uniforms(const RenderFrame& frame,
     uniforms.fog_ambient = fog.ambient;
     uniforms.fog_enabled = fog.enabled && fog.density > 0.0F ? 1U : 0U;
     write_sky(uniforms, frame);
+    write_clouds(uniforms, frame, history);
     return uniforms;
 }
 
@@ -252,7 +300,8 @@ GpuLight make_gpu_light(const RenderLight& light) noexcept {
     gpu.source_radius = light.source_radius;
     gpu.flags = (light.shadow ? light_flag_shadow : 0U) |
                 (light.lights_scene ? light_flag_lights_scene : 0U) |
-                (light.in_sky ? light_flag_in_sky : 0U);
+                (light.in_sky ? light_flag_in_sky : 0U) |
+                (light.cloud_shadow ? light_flag_cloud_shadow : 0U);
     return gpu;
 }
 

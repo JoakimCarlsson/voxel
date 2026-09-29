@@ -104,4 +104,20 @@ inline constexpr std::uint32_t exposure_meter_comp[] =
 #include "voxel_shaders/exposure_meter.comp.inc"
     ;
 
+inline constexpr std::uint32_t cloud_noise_comp[] =
+#include "voxel_shaders/cloud_noise.comp.inc"
+    ;
+
+inline constexpr std::uint32_t cloud_shadow_comp[] =
+#include "voxel_shaders/cloud_shadow.comp.inc"
+    ;
+
+inline constexpr std::uint32_t cloud_march_comp[] =
+#include "voxel_shaders/cloud_march.comp.inc"
+    ;
+
+inline constexpr std::uint32_t cloud_resolve_comp[] =
+#include "voxel_shaders/cloud_resolve.comp.inc"
+    ;
+
 } // namespace voxel::shaders

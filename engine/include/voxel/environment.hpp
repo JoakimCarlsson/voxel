@@ -25,6 +25,20 @@ struct Fog {
     [[nodiscard]] bool operator==(const Fog&) const noexcept = default;
 };
 
+struct Clouds {
+    bool enabled{};
+    float coverage{0.45F};
+    float density{1.0F};
+    float type{0.75F};
+    float bottom{1500.0F};
+    float thickness{2500.0F};
+    float erosion{1.0F};
+    Vec3 wind{36.0F, 1.5F, 12.0F};
+    float shadow{1.0F};
+
+    [[nodiscard]] bool operator==(const Clouds&) const noexcept = default;
+};
+
 struct AutoExposure {
     float minimum{0.125F};
     float maximum{16.0F};
@@ -232,12 +246,31 @@ class Environment final {
         return fog_;
     }
 
+    void set_clouds(const Clouds& clouds) noexcept {
+        clouds_ = clouds;
+        clouds_.coverage = std::clamp(clouds.coverage, 0.0F, 1.0F);
+        clouds_.density = std::clamp(clouds.density, 0.0F, max_cloud_density);
+        clouds_.type = std::clamp(clouds.type, 0.0F, 1.0F);
+        clouds_.bottom = std::clamp(clouds.bottom, 0.0F, max_cloud_altitude);
+        clouds_.thickness = std::clamp(clouds.thickness, min_cloud_thickness,
+                                       max_cloud_thickness);
+        clouds_.erosion = std::clamp(clouds.erosion, 0.0F, 1.0F);
+        clouds_.shadow = std::clamp(clouds.shadow, 0.0F, 1.0F);
+    }
+    [[nodiscard]] const Clouds& clouds() const noexcept {
+        return clouds_;
+    }
+
   private:
     static constexpr float max_fog_distance = 500.0F;
     static constexpr float min_ao_distance = 0.1F;
     static constexpr float max_ao_distance = 50.0F;
     static constexpr float min_exposure = 1e-4F;
     static constexpr float max_sky_haze = 10.0F;
+    static constexpr float max_cloud_density = 10.0F;
+    static constexpr float max_cloud_altitude = 20000.0F;
+    static constexpr float min_cloud_thickness = 100.0F;
+    static constexpr float max_cloud_thickness = 10000.0F;
 
     BackgroundMode background_mode_{BackgroundMode::Sky};
     Color background_{0.018F, 0.024F, 0.035F};
@@ -268,6 +301,7 @@ class Environment final {
     AutoExposure auto_exposure_{};
     Tonemapper tonemapper_{Tonemapper::Aces};
     Fog fog_{};
+    Clouds clouds_{};
 };
 
 } // namespace voxel

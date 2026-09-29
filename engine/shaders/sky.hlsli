@@ -79,15 +79,20 @@ float3 star_field(float3 direction) {
     return sum * frame.star_energy;
 }
 
-float3 sky(float3 direction) {
-    float3 color;
+struct SkyParts {
+    float3 scattered;
+    float3 space;
+};
+
+SkyParts sky_parts(float3 direction) {
+    SkyParts parts;
     float3 transmittance = float3(1.0, 1.0, 1.0);
     if (frame.sky_model == sky_model_physical) {
         const AtmosphereView view = atmosphere_view(direction);
-        color = view.radiance * frame.sky_energy;
+        parts.scattered = view.radiance * frame.sky_energy;
         transmittance = view.transmittance;
     } else {
-        color = gradient_sky(direction);
+        parts.scattered = gradient_sky(direction);
     }
     float3 space = float3(0.0, 0.0, 0.0);
     for (uint i = 0u; i < frame.sky_light_count; ++i) {
@@ -96,7 +101,13 @@ float3 sky(float3 direction) {
     if (frame.star_energy > 0.0) {
         space += star_field(direction);
     }
-    return color + space * transmittance;
+    parts.space = space * transmittance;
+    return parts;
+}
+
+float3 sky(float3 direction) {
+    const SkyParts parts = sky_parts(direction);
+    return parts.scattered + parts.space;
 }
 
 #endif

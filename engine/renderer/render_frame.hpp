@@ -42,6 +42,7 @@ struct RenderLight {
     float source_radius{};
     Vec3 transmittance{1.0F, 1.0F, 1.0F};
     bool shadow{};
+    bool cloud_shadow{};
     bool lights_scene{};
     bool in_sky{};
 };
@@ -76,6 +77,7 @@ struct RenderEnvironment {
     AutoExposure auto_exposure{};
     Tonemapper tonemapper{};
     Fog fog{};
+    Clouds clouds{};
 };
 
 struct RenderGrid {

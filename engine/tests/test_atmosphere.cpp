@@ -132,6 +132,74 @@ void test_auto_exposure() {
     VOXEL_CHECK(approx(scene.environment().star_energy(), 0.0F));
 }
 
+void test_clouds() {
+    Scene scene;
+    scene.environment().set_clouds(Clouds{.enabled = true,
+                                          .coverage = 2.0F,
+                                          .density = -1.0F,
+                                          .type = 0.5F,
+                                          .bottom = 1500.0F,
+                                          .thickness = 10.0F,
+                                          .erosion = 1.0F,
+                                          .wind = Vec3{10.0F, 0.0F, -5.0F},
+                                          .shadow = 0.5F});
+    const Clouds& clouds = scene.environment().clouds();
+    VOXEL_CHECK(approx(clouds.coverage, 1.0F));
+    VOXEL_CHECK(approx(clouds.density, 0.0F));
+    VOXEL_CHECK(approx(clouds.thickness, 100.0F));
+    Clouds settings = clouds;
+    settings.coverage = 0.5F;
+    settings.density = 1.0F;
+    settings.thickness = 2000.0F;
+    scene.environment().set_clouds(settings);
+
+    const DirectionalLightHandle sun_handle = scene.create_directional_light();
+    scene.directional_light(sun_handle).set_direction(Vec3{0.0F, -1.0F, -1.0F});
+    scene.directional_light(sun_handle).set_energy(3.0F);
+    const DirectionalLightHandle moon_handle = scene.create_directional_light();
+    scene.directional_light(moon_handle).set_direction(Vec3{0.0F, -1.0F, 1.0F});
+    scene.directional_light(moon_handle).set_energy(0.1F);
+
+    RenderFrame frame = build_render_frame(scene, Extent{8, 8});
+    frame.delta_seconds = 0.5F;
+    VOXEL_CHECK(frame.lights[0].cloud_shadow);
+    VOXEL_CHECK(!frame.lights[1].cloud_shadow);
+    VOXEL_CHECK((make_gpu_light(frame.lights[0]).flags &
+                 light_flag_cloud_shadow) != 0U);
+    VOXEL_CHECK(approx(advance_cloud_offset(Vec3{1.0F, 2.0F, 3.0F}, frame),
+                       Vec3{6.0F, 2.0F, 0.5F}));
+
+    FrameHistory history{};
+    history.cloud_offset = Vec3{4.0F, 0.0F, 0.0F};
+    history.cloud_history_valid = true;
+    const FrameUniforms uniforms = make_frame_uniforms(frame, history, 0);
+    VOXEL_CHECK(uniforms.clouds_enabled == 1U);
+    VOXEL_CHECK(approx(uniforms.cloud_bottom, 1.5F));
+    VOXEL_CHECK(approx(uniforms.cloud_thickness, 2.0F));
+    VOXEL_CHECK(approx(uniforms.cloud_offset, Vec3{4.0F, 0.0F, 0.0F}));
+    VOXEL_CHECK(uniforms.cloud_history_valid == 1U);
+    VOXEL_CHECK(uniforms.cloud_shadow_enabled == 1U);
+    VOXEL_CHECK(approx(uniforms.cloud_shadow_direction,
+                       normalize(Vec3{0.0F, 1.0F, 1.0F})));
+    VOXEL_CHECK(
+        approx(uniforms.cloud_shadow_extent, cloud_shadow_extent_meters));
+    VOXEL_CHECK(approx(uniforms.cloud_shadow_origin.x,
+                       -cloud_shadow_extent_meters * 0.5F));
+
+    const Vec3 clouded = uniforms.ambient;
+    settings.enabled = false;
+    scene.environment().set_clouds(settings);
+    frame = build_render_frame(scene, Extent{8, 8});
+    VOXEL_CHECK(!frame.lights[0].cloud_shadow);
+    const FrameUniforms clear = make_frame_uniforms(frame, history, 0);
+    VOXEL_CHECK(clear.clouds_enabled == 0U);
+    VOXEL_CHECK(clear.cloud_shadow_enabled == 0U);
+    VOXEL_CHECK(
+        approx(clouded, clear.ambient * (1.0F - cloud_ambient_dimming * 0.5F)));
+    VOXEL_CHECK(approx(advance_cloud_offset(Vec3{1.0F, 2.0F, 3.0F}, frame),
+                       Vec3{1.0F, 2.0F, 3.0F}));
+}
+
 } // namespace
 
 void test_atmosphere() {
@@ -139,6 +207,7 @@ void test_atmosphere() {
     test_sky_radiance();
     test_physical_sky_frame();
     test_auto_exposure();
+    test_clouds();
 }
 
 } // namespace voxel::test

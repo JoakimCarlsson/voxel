@@ -72,6 +72,21 @@ struct FrameUniforms {
     float4 sky_light_radiance[4];
     float3 star_axis;
     uint star_pad;
+    uint clouds_enabled;
+    float cloud_coverage;
+    float cloud_density;
+    float cloud_type;
+    float cloud_bottom;
+    float cloud_thickness;
+    float cloud_erosion;
+    float cloud_shadow_strength;
+    float3 cloud_offset;
+    float cloud_shadow_extent;
+    float2 cloud_shadow_origin;
+    uint cloud_history_valid;
+    uint cloud_shadow_enabled;
+    float3 cloud_shadow_direction;
+    uint cloud_pad;
 };
 
 struct Light {
@@ -111,6 +126,8 @@ struct GridRecord {
 [[vk::binding(12, 0)]] StructuredBuffer<uint> transmissive_grids;
 [[vk::binding(13, 0)]] StructuredBuffer<uint> fallback_grids;
 [[vk::binding(14, 0)]] StructuredBuffer<uint> visible_grids;
+[[vk::binding(16, 0)]] [[vk::image_format("r16f")]]
+RWTexture2D<float> cloud_shadow_map;
 
 #define VOXEL_READONLY [[vk::ext_decorate(24)]]
 #define VOXEL_WRITEONLY [[vk::ext_decorate(25)]]
@@ -128,6 +145,9 @@ static const uint kind_spot = 2u;
 static const uint flag_shadow = 1u;
 static const uint flag_lights_scene = 2u;
 static const uint flag_in_sky = 4u;
+static const uint flag_cloud_shadow = 8u;
+static const uint cloud_shadow_size = 256u;
+static const uint cloud_scale = 2u;
 static const uint background_sky = 1u;
 static const uint sky_model_physical = 1u;
 static const uint palette_entry_vec4s = 2u;
@@ -187,6 +207,22 @@ float3 previous_position(float3 position, uint surface) {
 float3 surface_normal(uint surface) {
     return grid_to_world_normal(grids[surface_grid(surface)],
                                 face_normal(surface_face(surface)));
+}
+
+float cloud_shadow_at(float3 position) {
+    const float3 towards = frame.cloud_shadow_direction;
+    const float3 ground = position - towards * (position.y / max(towards.y, 0.05));
+    const float2 texel = (ground.xz - frame.cloud_shadow_origin) /
+                             frame.cloud_shadow_extent * float(cloud_shadow_size) -
+                         0.5;
+    const int2 base = int2(floor(texel));
+    const float2 f = texel - float2(base);
+    const int2 last = int2(cloud_shadow_size - 1u, cloud_shadow_size - 1u);
+    const float a = cloud_shadow_map[clamp(base, int2(0, 0), last)];
+    const float b = cloud_shadow_map[clamp(base + int2(1, 0), int2(0, 0), last)];
+    const float c = cloud_shadow_map[clamp(base + int2(0, 1), int2(0, 0), last)];
+    const float d = cloud_shadow_map[clamp(base + int2(1, 1), int2(0, 0), last)];
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
 uint2 visibility_extent() {

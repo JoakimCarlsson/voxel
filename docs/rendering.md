@@ -33,6 +33,7 @@ surfaces rather than from every grid.
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |
 | 1b | World volume | Compute | Grid table, voxels | World ids and occupancy, only where a grid changed |
+| 1c | Cloud shadow | Compute, 8x8 groups, 256x256, only with clouds enabled; the first frame also generates the cloud noise | Cloud noise, set 0 | Cloud shadow map |
 | 2 | Primary | Fragment, own rendering scope | Set 0 | G-buffer position, albedo, surface and material, depth |
 | 3 | Lighting | Compute, 8x8 groups, full resolution | G-buffer, set 0 | Unshadowed irradiance and specular |
 | 3b | Visibility | Compute, 8x8 groups, half resolution | G-buffer, set 0 | Noisy visibility |
@@ -41,6 +42,7 @@ surfaces rather than from every grid.
 | 5a | Fog shadow | Compute, 4x4x4 groups, one thread per 0.5 m cell | Set 0 | Sun visibility volume |
 | 5b | Fog march | Compute, 8x8 groups, half resolution | G-buffer position, sun visibility volume, set 0 | Noisy in-scattering and transmittance |
 | 5c | Fog resolve | Compute, half resolution | Noisy fog, previous fog history, G-buffer position, set 0 | Current fog history, resolved fog |
+| 5c2 | Clouds, march and resolve | Compute, 8x8 groups, half resolution, only with clouds enabled | Cloud noise, previous cloud history, set 0 | Cloud light and sky visibility, current history, resolved clouds |
 | 5d | Particle lighting | Compute, 64 particles per group | Sorted particles, density volume, set 0 | One SH lighting record per particle |
 | 5e | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
 | 5f | HDR composite | Compute, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Current HDR colour |
@@ -226,6 +228,9 @@ throws with the format name.
 | `fog_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's fog in-scattering, transmittance in `a` |
 | `fog_history[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated fog, ping-pong by frame parity |
 | `fog_resolved` | `R16G16B16A16_SFLOAT`, half resolution | The fog the composite upsamples |
+| `cloud_light`, `cloud_sky_visibility` | `R16G16B16A16_SFLOAT`, half resolution | This frame's cloud march |
+| `cloud_history_light[2]`, `cloud_history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated clouds, ping-pong by frame parity |
+| `cloud_resolved_light`, `cloud_resolved_visibility` | `R16G16B16A16_SFLOAT`, half resolution | The clouds the composite upsamples |
 | `color_current` | `R16G16B16A16_SFLOAT` | Current frame's pre-exposure HDR colour, glass reactivity in `a` |
 | `color_history[2]` | `R16G16B16A16_SFLOAT` | Accumulated HDR colour and sample count in `a`, ping-pong by frame parity |
 | `color_meta[2]` | `R32G32_UINT` | View distance bits and surface id; zero depth bits mark invalid history |
@@ -241,7 +246,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 656 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 736 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
@@ -251,6 +256,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 | 11 | Storage buffer | The particle density volume, one float per cell |
 | 12 | Storage buffer | Indices of grids that contain transmissive voxels, rebuilt when grid content changes |
 | 15 | Storage buffer | The exposure meter: log-average luminance and a written flag |
+| 16 | Storage image | The cloud shadow map, `R16_SFLOAT`, 256x256 over 4096 m around the camera, owned by `CloudsVulkan` |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in
@@ -487,6 +493,69 @@ next frame, adapts its exposure towards `0.18 / exp(average)` within the
 scene's limits over `RenderFrame::delta_seconds`, and multiplies the authored
 exposure by the result. The bloom threshold is divided by the same factor.
 
+## Clouds
+
+`CloudsVulkan` generates three tileable noise textures once, on the first
+frame, in `cloud_noise.comp.hlsl`: a 128³ `RGBA8` shape noise whose red channel
+is Perlin-Worley and whose other channels are Worley fBm at rising
+frequencies, a 32³ detail noise of three Worley fBms, and a 512² weather map
+of coverage and cloud type. They are sampled through one linear, repeating
+sampler; every other pass in the renderer uses storage images. Lattice cells
+are wrapped with unsigned arithmetic, because a signed remainder of a negative
+cell gives a different hash on the GPU and breaks the tiling.
+
+The density follows Schneider's Nubis model. The weather map, scrolled with
+the wind over 40 km, is mostly Worley cells, so the coverage it gives comes in
+islands: a cell becomes cloud where its value rises over a threshold set by
+the scene's coverage raised to the power 0.65, ramping to full over the next
+0.7. That coverage times a height profile, which ramps up at the base and
+tapers towards a top that rises with the cloud type, is the dimensional
+profile. The shape noise, over 6 km, remapped by its own fBm and eroded by the
+detail noise, over 1.5 km and drifting 1.6 times faster (wispy at the base,
+billowy at the top), is the noise composite. The density is
+`saturate((composite - (1 - profile)) * 1.2)`, so the profile decides where a
+cloud can be and the noise carves its billows everywhere inside it, not only at
+its rim.
+
+`cloud_march.comp.hlsl` traces one ray per half-resolution pixel through
+the spherical shell between `bottom` and `bottom + thickness` over the 6360 km
+planet, out to 60 km, where the density has faded to zero. It takes 96 steps
+at the horizon down to 48 overhead, jittered per pixel and frame, and stops
+once transmittance is below 1%. Each sample with density marches six steps
+towards every sky light for its optical depth, and sums three of Wrenninge's
+multiple-scattering octaves, each halving the scattering, the optical depth
+and the eccentricity of a two-lobe Henyey-Greenstein phase function (0.7
+forward, -0.25 back, weighted 0.3), with the sun term doubled and the ambient
+scaled by 0.7 to stand in for the multiple scattering the octaves miss. The sky
+lights' radiance is attenuated once per ray by the atmosphere from the layer
+entry to the light, which is what reddens the clouds at sunset and lights their
+undersides after the sun has set. Ambient is the frame's ambient graded from
+the base of the layer to the top. The integration is Hillaire's
+energy-conserving form.
+
+The march writes two images. The first holds the cloud's radiance, attenuated by
+the air between the camera and the transmittance-weighted cloud depth, and the
+cloud's transmittance. The second holds the sky's visibility through the cloud:
+its transmittance plus the fraction of the physical sky's in-scattering that
+lies in front of the cloud, so that distant clouds sink into the haze. The
+composite shades a sky pixel as
+`scattered * visibility + light.rgb + space * light.a`, where `space` is the
+light discs and stars, so the clouds cover them.
+
+`cloud_resolve.comp.hlsl` reprojects the previous history by view direction,
+which is exact for anything at infinity, clamps it to the 3x3 range of the
+current samples and keeps 90% of it. History is dropped when the clouds were
+off last frame or the resolution changed. The composite upsamples the resolved
+images bilinearly; they depend only on the view direction, so geometry edges
+never bleed.
+
+`cloud_shadow.comp.hlsl` marches 24 steps from each texel of a 4096 m ground
+map, snapped to its 16 m texels around the camera, towards the brightest
+scene-lighting sky light. `sample_light` multiplies that light's attenuation
+by the map, looked up where the ray to the light from the shaded point meets
+the ground, so lighting, shadow rays, fog and particles all see the same cloud
+shadows.
+
 ## Shaders
 
 Sources live in `engine/shaders`, written in HLSL. `dxc` compiles each entry
@@ -547,6 +616,11 @@ every shader that does not read it.
 | `sky.hlsli` | Gradient and physical sky, light discs and stars |
 | `atmosphere.hlsli` | Atmospheric density, transmittance and single scattering |
 | `exposure_meter.comp.hlsl` | Log-average luminance for auto exposure |
+| `clouds.hlsli` | Cloud density, height profiles, weather and phase functions |
+| `cloud_noise.comp.hlsl` | Tileable shape, detail and weather noise, generated once |
+| `cloud_march.comp.hlsl` | Half-resolution cloud march and lighting |
+| `cloud_resolve.comp.hlsl` | Temporal accumulation of the clouds |
+| `cloud_shadow.comp.hlsl` | Cloud shadow map from the brightest sky light |
 | `tonemap.hlsli` | ACES fit, and its hue-preserving use on the brightest channel |
 
 See [Conventions](conventions.md) for the coordinate, depth and light-unit

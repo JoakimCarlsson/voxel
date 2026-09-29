@@ -50,6 +50,7 @@ class FrameResourcesVulkan final {
     }
     [[nodiscard]] RayStats take_ray_stats();
     [[nodiscard]] std::optional<float> take_exposure_meter();
+    void set_cloud_shadow(vk::ImageView view);
 
   private:
     struct GridSignature {

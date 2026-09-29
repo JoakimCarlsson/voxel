@@ -188,6 +188,49 @@ and [smoke](../../particles.md) cast shadows into it.
 
 How it is rendered is in [Rendering](../../rendering.md#fog-passes).
 
+## Clouds
+
+```cpp
+struct Clouds {
+    bool enabled{};
+    float coverage{0.45F};
+    float density{1.0F};
+    float type{0.75F};
+    float bottom{1500.0F};
+    float thickness{2500.0F};
+    float erosion{1.0F};
+    Vec3 wind{36.0F, 1.5F, 12.0F};
+    float shadow{1.0F};
+};
+```
+
+| Method | Notes |
+| --- | --- |
+| `void set_clouds(const Clouds&)` | Clamps `coverage`, `type`, `erosion` and `shadow` to [0, 1], `density` to [0, 10], `bottom` to [0, 20000] and `thickness` to [100, 10000]. |
+| `const Clouds& clouds() const` | |
+
+Clouds are a volumetric layer over the whole sky, lit by the same sky lights
+as the [sky](#sky), so they are white by day, pink and orange at sunset and
+grey under the moon without the game doing anything. They hide the stars and
+the sun and moon discs behind them, fade into the haze towards the horizon, and
+shade the ground: the brightest scene-lighting sky light is dimmed wherever a
+cloud lies between it and the surface. They are drawn only where the camera sees
+sky, so geometry is never inside them.
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Disabled clouds cost nothing. |
+| `coverage` | How much of the sky is cloud: 0 is clear, the default 0.45 gives scattered fair-weather cumulus, 1 is overcast. The one to animate for weather. It also dims the sky ambient light by up to 40%. |
+| `density` | Scales extinction: thin, wispy clouds below 1, heavy ones above. |
+| `type` | 0 is flat stratus, 0.5 stratocumulus, 1 towering cumulus; the default 0.75 is cumulus. A weather map varies it around this value. |
+| `bottom` | Metres above the ground where the layer starts. |
+| `thickness` | Metres from the bottom of the layer to its top. |
+| `erosion` | How strongly small-scale noise eats the cloud edges into wisps. |
+| `wind` | Metres per second the clouds drift. The default is faster than real wind at cloud height, so the drift reads from the ground; the vertical part makes them churn and change shape as they go. The renderer advances the drift by each frame's `delta_seconds`, in the editor as well as the game. |
+| `shadow` | How dark cloud shadows on the ground are: 0 casts none. |
+
+How they are rendered is in [Rendering](../../rendering.md#clouds).
+
 ## Example
 
 ```cpp
@@ -200,6 +243,7 @@ environment.set_ambient_occlusion_enabled(true);
 environment.set_exposure_mode(voxel::ExposureMode::Auto);
 environment.set_tonemapper(voxel::Tonemapper::Aces);
 environment.set_fog(voxel::Fog{.enabled = true, .density = 0.05F, .height = 2.0F});
+environment.set_clouds(voxel::Clouds{.enabled = true, .coverage = 0.6F});
 ```
 
 Changing any environment setting drops the denoiser's history limit for that

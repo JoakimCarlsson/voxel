@@ -21,6 +21,39 @@ RWTexture2D<uint> gbuffer_surface;
 RWTexture2D<float4> particle_light;
 [[vk::binding(8, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> fog_light;
+[[vk::binding(10, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> cloud_light;
+[[vk::binding(11, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> cloud_sky_visibility;
+
+
+void upsampled_clouds(int2 px, out float4 light, out float3 visibility) {
+    const int2 last = int2((frame.extent + cloud_scale - 1u) / cloud_scale) - 1;
+    const float2 coord = (float2(px) + 0.5) / float(cloud_scale) - 0.5;
+    const int2 base = int2(floor(coord));
+    const float2 f = coord - float2(base);
+    const int2 taps[4] = {base, base + int2(1, 0), base + int2(0, 1), base + int2(1, 1)};
+    const float weights[4] = {(1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y),
+                              (1.0 - f.x) * f.y, f.x * f.y};
+    light = float4(0.0, 0.0, 0.0, 0.0);
+    visibility = float3(0.0, 0.0, 0.0);
+    for (uint i = 0u; i < 4u; ++i) {
+        const int2 tap = clamp(taps[i], int2(0, 0), last);
+        light += cloud_light[tap] * weights[i];
+        visibility += cloud_sky_visibility[tap].rgb * weights[i];
+    }
+}
+
+float3 clouded_sky(int2 px, float3 direction) {
+    const SkyParts parts = sky_parts(direction);
+    if (frame.clouds_enabled == 0u) {
+        return parts.scattered + parts.space;
+    }
+    float4 light;
+    float3 visibility;
+    upsampled_clouds(px, light, visibility);
+    return parts.scattered * visibility + light.rgb + parts.space * light.a;
+}
 
 float4 upsampled_fog(int2 px) {
     const int2 last = int2(visibility_extent()) - 1;
@@ -146,7 +179,7 @@ float4 shade_pixel(int2 px) {
         const float2 ndc = (float2(px) + 0.5) / float2(frame.extent) * 2.0 - 1.0;
         camera_ray(float2(ndc.x, -ndc.y), origin, direction);
         color = frame.background_mode == background_sky
-                    ? sky(direction)
+                    ? clouded_sky(px, direction)
                     : frame.background_color;
     } else {
         const float4 albedo = gbuffer_albedo[px];

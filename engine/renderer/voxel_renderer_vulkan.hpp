@@ -1,6 +1,7 @@
 #pragma once
 
 #include "drivers/vulkan/renderer_vulkan.hpp"
+#include "renderer/clouds_vulkan.hpp"
 #include "renderer/fog_volume_vulkan.hpp"
 #include "renderer/frame_resources_vulkan.hpp"
 #include "renderer/particle_pass_vulkan.hpp"
@@ -116,6 +117,8 @@ class VoxelRendererVulkan final {
     FogVolumeVulkan fog_volume_;
     ComputePassVulkan fog_march_;
     ComputePassVulkan fog_resolve_;
+    CloudsVulkan clouds_;
+    ComputePassVulkan cloud_resolve_;
     ParticlePassVulkan particles_;
     ComputePassVulkan composite_hdr_;
     ComputePassVulkan taa_;
@@ -133,6 +136,7 @@ class VoxelRendererVulkan final {
     std::uint32_t bound_fog_volume_{};
     std::uint32_t parity_{};
     std::uint32_t grid_count_{};
+    bool clouds_rendered_{};
 };
 
 } // namespace voxel

@@ -82,9 +82,31 @@ struct alignas(16) FrameUniforms {
     std::array<std::array<float, 4>, max_sky_lights> sky_light_radiance{};
     Vec3 star_axis{1.0F, 0.0F, 0.0F};
     std::uint32_t star_pad{};
+    std::uint32_t clouds_enabled{};
+    float cloud_coverage{};
+    float cloud_density{};
+    float cloud_type{};
+    float cloud_bottom{};
+    float cloud_thickness{};
+    float cloud_erosion{};
+    float cloud_shadow_strength{};
+    Vec3 cloud_offset{};
+    float cloud_shadow_extent{};
+    Vec2 cloud_shadow_origin{};
+    std::uint32_t cloud_history_valid{};
+    std::uint32_t cloud_shadow_enabled{};
+    Vec3 cloud_shadow_direction{};
+    std::uint32_t cloud_pad{};
 };
 
-static_assert(sizeof(FrameUniforms) == 656);
+static_assert(sizeof(FrameUniforms) == 736);
+static_assert(offsetof(FrameUniforms, clouds_enabled) == 656);
+static_assert(offsetof(FrameUniforms, cloud_bottom) == 672);
+static_assert(offsetof(FrameUniforms, cloud_offset) == 688);
+static_assert(offsetof(FrameUniforms, cloud_shadow_extent) == 700);
+static_assert(offsetof(FrameUniforms, cloud_shadow_origin) == 704);
+static_assert(offsetof(FrameUniforms, cloud_history_valid) == 712);
+static_assert(offsetof(FrameUniforms, cloud_shadow_direction) == 720);
 static_assert(offsetof(FrameUniforms, star_axis) == 640);
 static_assert(offsetof(FrameUniforms, sky_model) == 480);
 static_assert(offsetof(FrameUniforms, sky_light_count) == 492);
@@ -170,6 +192,11 @@ static_assert(offsetof(GpuLight, flags) == 60);
 inline constexpr std::uint32_t light_flag_shadow = 1U;
 inline constexpr std::uint32_t light_flag_lights_scene = 2U;
 inline constexpr std::uint32_t light_flag_in_sky = 4U;
+inline constexpr std::uint32_t light_flag_cloud_shadow = 8U;
+
+inline constexpr std::uint32_t cloud_shadow_size = 256;
+inline constexpr float cloud_shadow_extent_meters = 4096.0F;
+inline constexpr float cloud_ambient_dimming = 0.4F;
 
 struct alignas(16) GridRecord {
     Vec3 origin{};
@@ -223,6 +250,8 @@ struct FrameHistory {
     std::uint32_t frame_index{};
     std::uint32_t history_limit{default_history_limit};
     float auto_exposure{};
+    Vec3 cloud_offset{};
+    bool cloud_history_valid{};
 };
 
 inline constexpr float auto_exposure_key = 0.18F;
@@ -234,6 +263,9 @@ inline constexpr std::uint32_t ambient_occlusion_rays = 2;
 [[nodiscard]] Vec3 ambient_radiance(const RenderFrame& frame) noexcept;
 [[nodiscard]] float auto_exposure_factor(const RenderEnvironment& environment,
                                          const FrameHistory& history) noexcept;
+[[nodiscard]] Vec3 advance_cloud_offset(Vec3 offset,
+                                        const RenderFrame& frame) noexcept;
+[[nodiscard]] Vec2 cloud_shadow_origin(const RenderFrame& frame) noexcept;
 [[nodiscard]] Mat4
 jittered_view_projection(const RenderFrame& frame,
                          const FrameHistory& history) noexcept;

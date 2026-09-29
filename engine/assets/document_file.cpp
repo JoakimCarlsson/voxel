@@ -259,6 +259,42 @@ constexpr const char* ui_format = "voxel.ui";
     return fog;
 }
 
+[[nodiscard]] json::Value write_clouds(const Clouds& clouds) {
+    json::Value result = json::Value::object();
+    result.set("enabled", json::Value::boolean(clouds.enabled));
+    result.set("coverage", json::Value::number(clouds.coverage));
+    result.set("density", json::Value::number(clouds.density));
+    result.set("type", json::Value::number(clouds.type));
+    result.set("bottom", json::Value::number(clouds.bottom));
+    result.set("thickness", json::Value::number(clouds.thickness));
+    result.set("erosion", json::Value::number(clouds.erosion));
+    result.set("wind", write_vec3(clouds.wind));
+    result.set("shadow", json::Value::number(clouds.shadow));
+    return result;
+}
+
+[[nodiscard]] Clouds read_clouds(const json::Value* source) {
+    Clouds clouds{};
+    if (source == nullptr) {
+        return clouds;
+    }
+    const auto number = [source](std::string_view key, float fallback) {
+        return static_cast<float>(source->number_or(key, fallback));
+    };
+    clouds.enabled = source->bool_or("enabled", false);
+    clouds.coverage = number("coverage", clouds.coverage);
+    clouds.density = number("density", clouds.density);
+    clouds.type = number("type", clouds.type);
+    clouds.bottom = number("bottom", clouds.bottom);
+    clouds.thickness = number("thickness", clouds.thickness);
+    clouds.erosion = number("erosion", clouds.erosion);
+    if (const json::Value* wind = source->find("wind"); wind != nullptr) {
+        clouds.wind = read_vec3(wind);
+    }
+    clouds.shadow = number("shadow", clouds.shadow);
+    return clouds;
+}
+
 [[nodiscard]] json::Value
 write_environment(const EnvironmentSettings& settings) {
     json::Value result = json::Value::object();
@@ -304,6 +340,7 @@ write_environment(const EnvironmentSettings& settings) {
     result.set("tonemapper",
                json::Value::text(tonemapper_key(settings.tonemapper)));
     result.set("fog", write_fog(settings.fog));
+    result.set("clouds", write_clouds(settings.clouds));
     return result;
 }
 
@@ -368,6 +405,7 @@ write_environment(const EnvironmentSettings& settings) {
                               ? Tonemapper::Linear
                               : Tonemapper::Aces;
     settings.fog = read_fog(source->find("fog"));
+    settings.clouds = read_clouds(source->find("clouds"));
     return settings;
 }
 

@@ -228,6 +228,7 @@ add_library(voxel_engine STATIC
     platform/sdl/ui_events_sdl.cpp
     platform/sdl/window_sdl.cpp
     renderer/atmosphere.cpp
+    renderer/clouds_vulkan.cpp
     renderer/depth_correction.cpp
     renderer/frame_resources_vulkan.cpp
     renderer/grid_table.cpp
@@ -355,6 +356,10 @@ voxel_add_shader(voxel_engine bloom_down.comp.hlsl)
 voxel_add_shader(voxel_engine bloom_up.comp.hlsl)
 voxel_add_shader(voxel_engine taa.comp.hlsl)
 voxel_add_shader(voxel_engine exposure_meter.comp.hlsl)
+voxel_add_shader(voxel_engine cloud_noise.comp.hlsl)
+voxel_add_shader(voxel_engine cloud_shadow.comp.hlsl)
+voxel_add_shader(voxel_engine cloud_march.comp.hlsl)
+voxel_add_shader(voxel_engine cloud_resolve.comp.hlsl)
 voxel_add_shader(voxel_engine particle_light.comp.hlsl)
 voxel_add_shader(voxel_engine fog_shadow.comp.hlsl)
 voxel_add_shader(voxel_engine fog_march.comp.hlsl)

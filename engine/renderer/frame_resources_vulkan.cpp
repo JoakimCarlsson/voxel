@@ -130,6 +130,8 @@ void FrameResourcesVulkan::initialize() {
                                        1, stages},
         vk::DescriptorSetLayoutBinding{15, vk::DescriptorType::eStorageBuffer,
                                        1, stages},
+        vk::DescriptorSetLayoutBinding{16, vk::DescriptorType::eStorageImage, 1,
+                                       stages},
     };
     layout_ = device_.createDescriptorSetLayout(
         vk::DescriptorSetLayoutCreateInfo{{}, bindings});
@@ -138,7 +140,7 @@ void FrameResourcesVulkan::initialize() {
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 13},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage,
-                               1 + WorldVolumeVulkan::occupancy_levels},
+                               2 + WorldVolumeVulkan::occupancy_levels},
     };
     pool_ = device_.createDescriptorPool(
         vk::DescriptorPoolCreateInfo{{}, 1, pool_sizes});
@@ -371,6 +373,15 @@ RayStats FrameResourcesVulkan::take_ray_stats() {
                       sizeof(ray_stat_words));
     return RayStats{words[0], wide(words[1], words[2]), words[3],
                     wide(words[4], words[5])};
+}
+
+void FrameResourcesVulkan::set_cloud_shadow(vk::ImageView view) {
+    const vk::DescriptorImageInfo info{nullptr, view,
+                                       vk::ImageLayout::eGeneral};
+    device_.updateDescriptorSets(
+        vk::WriteDescriptorSet{set_, 16, 0, 1,
+                               vk::DescriptorType::eStorageImage, &info},
+        {});
 }
 
 std::optional<float> FrameResourcesVulkan::take_exposure_meter() {

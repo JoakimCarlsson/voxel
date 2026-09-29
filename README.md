@@ -130,7 +130,7 @@ API reference:
 | [Scene change](docs/api/scene/scene-change.md) | `SceneChange`, `SceneChangeKind`, `SceneComponentKind`, `SceneComponentRef` |
 | [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
 | [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
-| [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `SkyModel`, `AmbientSource`, `ExposureMode`, `AutoExposure`, `Tonemapper` |
+| [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `SkyModel`, `AmbientSource`, `ExposureMode`, `AutoExposure`, `Clouds`, `Tonemapper` |
 | [Animation](docs/api/scene/animation.md) | `AnimationPlayer`, `AnimationWorld`, `AnimationSample`, `AnimationTrigger`, `AnimationClipEntry` |
 | [Animation clips](docs/api/scene/animation-clip.md) | `AnimationClipAsset`, `AnimationTrack`, `AnimationKey`, `AnimationTrackKind`, `AnimationInterpolation`, `AnimationLoopMode`, `AnimationRange`, `validate_animation_clip` and the file forms |
 | [Scene animation](docs/api/scene/scene-animation.md) | `animation_clip_handle`, `validate_animation_document` |

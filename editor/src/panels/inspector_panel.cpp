@@ -740,6 +740,27 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+[[nodiscard]] bool draw_cloud_settings(EnvironmentSettings& environment) {
+    Clouds& clouds = environment.clouds;
+    bool changed = property_checkbox("Enabled", clouds.enabled);
+    if (clouds.enabled) {
+        changed |=
+            property_float("Coverage", clouds.coverage, 0.005F, 0.0F, 1.0F);
+        changed |=
+            property_float("Density", clouds.density, 0.01F, 0.0F, 10.0F);
+        changed |= property_float("Type", clouds.type, 0.005F, 0.0F, 1.0F);
+        changed |= property_float("Bottom", clouds.bottom, 10.0F, 0.0F,
+                                  20000.0F, "%.0f m");
+        changed |= property_float("Thickness", clouds.thickness, 10.0F, 100.0F,
+                                  10000.0F, "%.0f m");
+        changed |=
+            property_float("Erosion", clouds.erosion, 0.005F, 0.0F, 1.0F);
+        changed |= property_vector("Wind", clouds.wind, 0.1F);
+        changed |= property_float("Shadow", clouds.shadow, 0.005F, 0.0F, 1.0F);
+    }
+    return changed;
+}
+
 [[nodiscard]] bool
 draw_graphics_section(const char* label, EnvironmentSettings& environment,
                       bool (*draw_properties)(EnvironmentSettings&)) {
@@ -766,6 +787,8 @@ draw_graphics_section(const char* label, EnvironmentSettings& environment,
     changed |= draw_graphics_section("TAA", environment, draw_taa_settings);
     changed |= draw_graphics_section("Bloom", environment, draw_bloom_settings);
     changed |= draw_graphics_section("Fog", environment, draw_fog_settings);
+    changed |=
+        draw_graphics_section("Clouds", environment, draw_cloud_settings);
     changed |= draw_graphics_section("Background & Sky", environment,
                                      draw_background_settings);
     changed |= draw_graphics_section("Ambient Light", environment,

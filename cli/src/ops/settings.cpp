@@ -65,6 +65,15 @@ struct SettingSpec {
         {"environment.fog_anisotropy", SettingType::Float, {}},
         {"environment.fog_distance", SettingType::Float, {}},
         {"environment.fog_ambient", SettingType::Float, {}},
+        {"environment.clouds_enabled", SettingType::Bool, {}},
+        {"environment.clouds_coverage", SettingType::Float, {}},
+        {"environment.clouds_density", SettingType::Float, {}},
+        {"environment.clouds_type", SettingType::Float, {}},
+        {"environment.clouds_bottom", SettingType::Float, {}},
+        {"environment.clouds_thickness", SettingType::Float, {}},
+        {"environment.clouds_erosion", SettingType::Float, {}},
+        {"environment.clouds_wind", SettingType::Vector, {}},
+        {"environment.clouds_shadow", SettingType::Float, {}},
         {"acoustics.reverb_send", SettingType::Float, {}},
         {"acoustics.reverb_decay", SettingType::Float, {}},
         {"acoustics.reverb_damping", SettingType::Float, {}},
@@ -153,6 +162,27 @@ struct SettingSpec {
     if (key == "environment.fog_ambient") {
         return &environment.fog.ambient;
     }
+    if (key == "environment.clouds_coverage") {
+        return &environment.clouds.coverage;
+    }
+    if (key == "environment.clouds_density") {
+        return &environment.clouds.density;
+    }
+    if (key == "environment.clouds_type") {
+        return &environment.clouds.type;
+    }
+    if (key == "environment.clouds_bottom") {
+        return &environment.clouds.bottom;
+    }
+    if (key == "environment.clouds_thickness") {
+        return &environment.clouds.thickness;
+    }
+    if (key == "environment.clouds_erosion") {
+        return &environment.clouds.erosion;
+    }
+    if (key == "environment.clouds_shadow") {
+        return &environment.clouds.shadow;
+    }
     if (key == "acoustics.reverb_send") {
         return &settings.acoustics.reverb.send;
     }
@@ -196,6 +226,9 @@ struct SettingSpec {
     if (key == "environment.fog_enabled") {
         return &settings.environment.fog.enabled;
     }
+    if (key == "environment.clouds_enabled") {
+        return &settings.environment.clouds.enabled;
+    }
     if (key == "destruction.enabled") {
         return &settings.destruction.enabled;
     }
@@ -221,6 +254,16 @@ struct SettingSpec {
     }
     if (key == "environment.fog_color") {
         return &environment.fog.color;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] Vec3* vector_of(SceneSettings& settings, std::string_view key) {
+    if (key == "environment.star_axis") {
+        return &settings.environment.star_axis;
+    }
+    if (key == "environment.clouds_wind") {
+        return &settings.environment.clouds.wind;
     }
     return nullptr;
 }
@@ -292,7 +335,7 @@ void set_enum(SceneSettings& settings, const SettingSpec& spec,
             out.set(key, from_color(*color_of(copy, spec.key)));
             break;
         case SettingType::Vector:
-            out.set(key, from_vec3(copy.environment.star_axis));
+            out.set(key, from_vec3(*vector_of(copy, spec.key)));
             break;
         case SettingType::Enum:
             out.set(key, Value::text(enum_text(settings, spec.key)));
@@ -378,7 +421,7 @@ OpResult scene_settings(Context& context, const Invocation& call) {
                               std::string{key} + " takes x,y,z",
                               open->located.relative, std::string{key});
             }
-            after.environment.star_axis = parsed;
+            *vector_of(after, key) = parsed;
             break;
         }
         case SettingType::Enum: {

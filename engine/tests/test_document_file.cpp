@@ -37,6 +37,15 @@ void test_document_file() {
     scene.settings.environment.star_energy = 0.5F;
     scene.settings.environment.star_rotation = 30.0F;
     scene.settings.environment.star_axis = Vec3{0.0F, 0.6F, -0.8F};
+    scene.settings.environment.clouds = Clouds{.enabled = true,
+                                               .coverage = 0.7F,
+                                               .density = 2.0F,
+                                               .type = 0.25F,
+                                               .bottom = 1200.0F,
+                                               .thickness = 1800.0F,
+                                               .erosion = 0.5F,
+                                               .wind = Vec3{3.0F, 0.5F, -2.0F},
+                                               .shadow = 0.75F};
     scene.settings.environment.exposure_mode = ExposureMode::Auto;
     scene.settings.environment.auto_exposure = AutoExposure{0.5F, 12.0F, 3.0F};
     scene.settings.destruction.minimum_impact_speed = 4.5F;

@@ -20,6 +20,7 @@ struct TargetImage {
 class RenderTargetsVulkan final {
   public:
     static constexpr std::uint32_t bloom_levels = 5;
+    static constexpr std::uint32_t cloud_scale = 2;
     static constexpr vk::Format position_format =
         vk::Format::eR32G32B32A32Sfloat;
     static constexpr vk::Format albedo_format = vk::Format::eR16G16B16A16Sfloat;
@@ -51,6 +52,14 @@ class RenderTargetsVulkan final {
     [[nodiscard]] static vk::Extent2D
     visibility_extent_of(vk::Extent2D extent) noexcept {
         return vk::Extent2D{(extent.width + 1) / 2, (extent.height + 1) / 2};
+    }
+    [[nodiscard]] vk::Extent2D cloud_extent() const noexcept {
+        return cloud_extent_of(extent_);
+    }
+    [[nodiscard]] static vk::Extent2D
+    cloud_extent_of(vk::Extent2D extent) noexcept {
+        return vk::Extent2D{(extent.width + cloud_scale - 1) / cloud_scale,
+                            (extent.height + cloud_scale - 1) / cloud_scale};
     }
     [[nodiscard]] std::uint32_t generation() const noexcept {
         return generation_;
@@ -102,6 +111,27 @@ class RenderTargetsVulkan final {
     }
     [[nodiscard]] const TargetImage& fog_resolved() const noexcept {
         return fog_resolved_;
+    }
+    [[nodiscard]] const TargetImage& cloud_light() const noexcept {
+        return cloud_light_;
+    }
+    [[nodiscard]] const TargetImage& cloud_sky_visibility() const noexcept {
+        return cloud_sky_visibility_;
+    }
+    [[nodiscard]] const TargetImage&
+    cloud_history_light(std::uint32_t parity) const noexcept {
+        return cloud_history_light_[parity & 1U];
+    }
+    [[nodiscard]] const TargetImage&
+    cloud_history_visibility(std::uint32_t parity) const noexcept {
+        return cloud_history_visibility_[parity & 1U];
+    }
+    [[nodiscard]] const TargetImage& cloud_resolved_light() const noexcept {
+        return cloud_resolved_light_;
+    }
+    [[nodiscard]] const TargetImage&
+    cloud_resolved_visibility() const noexcept {
+        return cloud_resolved_visibility_;
     }
     [[nodiscard]] const TargetImage& color_current() const noexcept {
         return color_current_;
@@ -163,6 +193,12 @@ class RenderTargetsVulkan final {
     TargetImage fog_noisy_{};
     std::array<TargetImage, 2> fog_history_{};
     TargetImage fog_resolved_{};
+    TargetImage cloud_light_{};
+    TargetImage cloud_sky_visibility_{};
+    std::array<TargetImage, 2> cloud_history_light_{};
+    std::array<TargetImage, 2> cloud_history_visibility_{};
+    TargetImage cloud_resolved_light_{};
+    TargetImage cloud_resolved_visibility_{};
     TargetImage color_current_{};
     std::array<TargetImage, bloom_levels> bloom_down_{};
     std::array<TargetImage, bloom_levels - 1> bloom_up_{};
