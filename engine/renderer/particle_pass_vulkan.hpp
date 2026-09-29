@@ -31,6 +31,9 @@ class ParticlePassVulkan final {
     void record(const OffscreenContext& context,
                 const RenderTargetsVulkan& targets,
                 vk::DescriptorSet frame_set);
+    void record_sharp(const OffscreenContext& context,
+                      const RenderTargetsVulkan& targets,
+                      vk::DescriptorSet frame_set);
     [[nodiscard]] std::uint32_t count() const noexcept {
         return count_;
     }
@@ -38,7 +41,13 @@ class ParticlePassVulkan final {
   private:
     void cleanup() noexcept;
     void write_buffers();
+    void write_quad_indices();
     [[nodiscard]] bool grow(HostBuffer& buffer, VkDeviceSize required);
+    void draw_layer(const OffscreenContext& context,
+                    vk::DescriptorSet frame_set, ParticleLayer layer);
+    void render_layer(const OffscreenContext& context,
+                      const TargetImage& target, vk::DescriptorSet frame_set,
+                      ParticleLayer layer);
 
     vk::Device device_{};
     VmaAllocator_T* allocator_{};
@@ -49,6 +58,10 @@ class ParticlePassVulkan final {
     vk::PipelineLayout draw_layout_{};
     vk::Pipeline light_pipeline_{};
     vk::Pipeline draw_pipeline_{};
+    vk::Pipeline field_pipeline_{};
+    vk::Pipeline impact_pipeline_{};
+    HostBuffer fields_buffer_{};
+    HostBuffer quad_indices_{};
     HostBuffer particles_buffer_{};
     HostBuffer styles_buffer_{};
     HostBuffer lighting_buffer_{};

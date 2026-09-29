@@ -28,6 +28,7 @@ one and reaches it through `Scene::particles()`. How a step runs is in
 | `ParticleEmitter& emitter(ParticleEmitterHandle)` | Const overload available. |
 | `void destroy_emitter(ParticleEmitterHandle)` | |
 | `std::span<const ParticleEmitterHandle> emitters() const noexcept` | |
+| `void set_wind(Vec3 velocity) noexcept`, `Vec3 wind() const noexcept` | The wind, in world space, that effects with a `wind_influence` follow. `Scene::advance_particles` sets it from [`Weather::wind`](weather.md) before every advance; a standalone world keeps whatever was set. Defaults to no wind. |
 | `void advance(float delta_seconds, const ParticleCollider* collider = nullptr, std::span<const ParticleMover> movers = {})` | Advances every emitter in lockstep sub-steps, in handle order, and refreshes `stats()`. Gas from every emitter pushes against gas from every other. |
 | `void advance(ParticleEmitterHandle, float delta_seconds, const ParticleCollider* collider = nullptr, std::span<const ParticleMover> movers = {})` | One emitter, whose gas pushes only itself; leaves `stats()` alone. |
 | `const ParticleStats& stats() const noexcept` | Emitters, those still active, live particles and collisions in the last whole advance. |
@@ -41,7 +42,9 @@ one and reaches it through `Scene::particles()`. How a step runs is in
 | `set_suspended` / `suspended` | Set by the scene while the owning entity is inactive in the hierarchy. Same effect as disabling, kept separate so the two never overwrite each other. |
 | `set_emitting` / `emitting` | Turning emission on after every particle has died restarts the cycle. |
 | `set_speed_scale` / `speed_scale` | Scales the simulated time. Zero freezes the emitter in place. |
-| `set_amount_ratio` / `amount_ratio` | The fraction of spawns kept, 0 to 1. |
+| `set_amount_ratio` / `amount_ratio` | The fraction of spawns kept, 0 to 1. For a [field effect](particle-effect.md#field) it scales the number of particles drawn, and is the intensity a game drives. |
+| `set_tint` / `tint` | A colour every particle's colour is multiplied by, white by default. Applies to particles spawned from now on, and to a field's particles at once. |
+| `const ParticleFieldState& field_state() const noexcept` | What a field effect keeps per emitter: the integrated travel, wind drift, sway phases and clock. Empty of particles: a field emitter has none in `particles()` and reports `alive()` of 0. |
 | `set_seed` / `seed` | Zero draws a fresh seed on each restart; anything else replays exactly. |
 | `void restart() noexcept` | Clears the particles, starts a new cycle and turns emission on. |
 | `void burst(std::uint32_t count) noexcept` | Spawns `count` particles into free slots on the next step, outside the cycle and the amount ratio. |
@@ -74,6 +77,21 @@ struct Particle {
     bool active{};
 };
 ```
+
+```cpp
+struct ParticleFieldState {
+    Vec3 travel{};
+    Vec3 drift{};
+    Vec3 phase{};
+    float clock{};
+};
+```
+
+`ParticleWorld::advance` integrates it for an emitter whose effect is a field:
+`travel` by the effect's velocity, `drift` by the world's wind times
+`wind_influence`, `phase` by the sway and twinkle rates, and `clock` by the
+emitter's scaled time, each wrapped so that it never loses precision. It is all
+a field emitter has.
 
 ```cpp
 struct ParticleSpawn {

@@ -1,5 +1,6 @@
 #include "frame.hlsli"
 #include "tonemap.hlsli"
+#include "weather.hlsli"
 
 struct PixelIn {
     float4 frag_coord : SV_Position;
@@ -9,6 +10,8 @@ struct PixelIn {
 RWTexture2D<float4> color_resolved;
 [[vk::binding(1, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
 RWTexture2D<float4> bloom_color;
+[[vk::binding(2, 1)]] VOXEL_READONLY [[vk::image_format("rgba16f")]]
+RWTexture2D<float4> weather_layer;
 
 float3 sample_bloom(int2 pixel) {
     uint2 size;
@@ -31,9 +34,16 @@ float4 main(PixelIn input) : SV_Target0 {
     if (frame.bloom_enabled != 0u && frame.bloom_intensity > 0.0) {
         color += sample_bloom(px) * frame.bloom_intensity;
     }
+    if ((frame.weather_flags & weather_flag_sharp) != 0u) {
+        const float4 layer = weather_layer[px];
+        color = color * layer.a + layer.rgb;
+    }
     color *= frame.exposure;
     if (frame.tonemapper == tonemapper_aces) {
-        color = aces(color);
+        color = aces_preserving_hue(max(color, 0.0));
     }
+    const float3 step_size = max(0.0089 * pow(max(color, 1e-4), 0.583), 0.0003);
+    const float noise = weather_unit3(int3(px, int(frame.frame_index & 7u)), 7u) - 0.5;
+    color = max(color + step_size * noise, 0.0);
     return float4(color, 1.0);
 }

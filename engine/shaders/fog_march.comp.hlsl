@@ -9,6 +9,7 @@ RWTexture2D<float4> fog_noisy;
 RWTexture3D<float> sun_visibility;
 
 static const uint fog_steps = 6u;
+static const uint fog_trace_period = 6u;
 static const float fog_minimum_sigma = 1e-5;
 
 float3 unshadowed(Light light, float3 p, float3 view_direction,
@@ -133,14 +134,14 @@ float3 sampled_light(FogLights candidates, float3 p, float3 view_direction,
 [numthreads(8, 8, 1)]
 void main(uint3 thread_id : SV_DispatchThreadID) {
     const int2 vpx = int2(thread_id.xy);
-    if (any(uint2(vpx) >= visibility_extent())) {
+    if (any(uint2(vpx) >= fog_extent())) {
         return;
     }
     if (frame.fog_enabled == 0u) {
         fog_noisy[vpx] = float4(0.0, 0.0, 0.0, 1.0);
         return;
     }
-    const int2 px = min(representative_pixel(vpx), int2(frame.extent) - 1);
+    const int2 px = min(fog_representative_pixel(vpx), int2(frame.extent) - 1);
     const float4 surface = gbuffer_position[px];
     float3 origin;
     float3 direction;
@@ -151,7 +152,8 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     const float jitter = rand2(uint2(vpx), 211u).x;
     const float3 ambient = frame.ambient * (frame.fog_ambient / fog_pi);
     const FogLights candidates = ray_lights(origin, direction, t_end);
-    const uint phase_offset = (uint(vpx.x + vpx.y) + frame.frame_index) & 1u;
+    const uint phase_offset = (uint(vpx.x >> 3) + uint(vpx.y >> 3) * 2u + frame.frame_index) % fog_trace_period;
+    const float choice = rand2(uint2(vpx), 300u).x;
     FogShadow shadow;
     shadow.sun = fog_sun_light();
     shadow.light = 0xFFFFFFFFu;
@@ -165,8 +167,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
         if (sigma < fog_minimum_sigma) {
             continue;
         }
-        const float choice = rand2(uint2(vpx), 300u + i * 13u).x;
-        shadow.trace = ((i + phase_offset) & 1u) == 0u;
+        shadow.trace = ((i + phase_offset) % fog_trace_period) == 0u;
         const float3 radiance =
             sampled_light(candidates, p, direction, choice, shadow) + ambient;
         const float absorbed = 1.0 - exp(-sigma * dt);

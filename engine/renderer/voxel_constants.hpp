@@ -9,6 +9,8 @@
 
 namespace voxel {
 
+inline constexpr std::uint32_t max_sky_lights = 4;
+
 struct alignas(16) FrameUniforms {
     Mat4 view_projection{};
     Mat4 prev_view_projection{};
@@ -68,9 +70,97 @@ struct alignas(16) FrameUniforms {
     float bloom_threshold{};
     float bloom_intensity{};
     std::uint32_t bloom_pad{};
+    std::uint32_t sky_model{};
+    float sky_haze{};
+    float star_energy{};
+    std::uint32_t sky_light_count{};
+    float star_rotation_cos{1.0F};
+    float star_rotation_sin{};
+    float sky_altitude{};
+    std::uint32_t sky_pad{};
+    std::array<std::array<float, 4>, max_sky_lights> sky_light_direction{};
+    std::array<std::array<float, 4>, max_sky_lights> sky_light_radiance{};
+    Vec3 star_axis{1.0F, 0.0F, 0.0F};
+    std::uint32_t star_pad{};
+    std::uint32_t clouds_enabled{};
+    float cloud_coverage{};
+    float cloud_density{};
+    float cloud_type{};
+    float cloud_bottom{};
+    float cloud_thickness{};
+    float cloud_erosion{};
+    float cloud_shadow_strength{};
+    Vec3 cloud_offset{};
+    float cloud_shadow_extent{};
+    Vec2 cloud_shadow_origin{};
+    std::uint32_t cloud_history_valid{};
+    std::uint32_t cloud_shadow_enabled{};
+    Vec3 cloud_shadow_direction{};
+    std::uint32_t cloud_pad{};
+    Vec3 cloud_motion{};
+    std::uint32_t cloud_motion_pad{};
+    Vec3 atmosphere_rayleigh{};
+    float atmosphere_rayleigh_height{};
+    Vec3 atmosphere_ozone{};
+    float atmosphere_mie_scattering{};
+    float atmosphere_ground{};
+    float atmosphere_top{};
+    float atmosphere_mie_height{};
+    float atmosphere_mie_extinction{};
+    float atmosphere_mie_g{};
+    float cloud_shape_scale{};
+    float cloud_detail_scale{};
+    float cloud_weather_scale{};
+    float cloud_extinction_scale{};
+    float cloud_forward_g{};
+    float cloud_back_g{};
+    float cloud_back_weight{};
+    float cloud_sun_scale{};
+    float cloud_ambient_scale{};
+    std::array<std::uint32_t, 2> cloud_look_pad{};
+    Vec3 weather_wind{};
+    float wetness{};
+    Vec3 snow_color{};
+    float puddles{};
+    float snow_amount{};
+    float covered_wetness{};
+    float cover_extent{};
+    float cover_base{};
+    Vec2 cover_origin{};
+    float cover_range{};
+    std::uint32_t weather_flags{};
+    Vec3 lightning_radiance{};
+    float cover_ceiling{};
 };
 
-static_assert(sizeof(FrameUniforms) == 480);
+static_assert(sizeof(FrameUniforms) == 928);
+static_assert(offsetof(FrameUniforms, weather_wind) == 848);
+static_assert(offsetof(FrameUniforms, snow_color) == 864);
+static_assert(offsetof(FrameUniforms, snow_amount) == 880);
+static_assert(offsetof(FrameUniforms, cover_origin) == 896);
+static_assert(offsetof(FrameUniforms, weather_flags) == 908);
+static_assert(offsetof(FrameUniforms, lightning_radiance) == 912);
+static_assert(offsetof(FrameUniforms, atmosphere_rayleigh) == 752);
+static_assert(offsetof(FrameUniforms, atmosphere_ozone) == 768);
+static_assert(offsetof(FrameUniforms, atmosphere_ground) == 784);
+static_assert(offsetof(FrameUniforms, atmosphere_mie_g) == 800);
+static_assert(offsetof(FrameUniforms, cloud_extinction_scale) == 816);
+static_assert(offsetof(FrameUniforms, cloud_sun_scale) == 832);
+static_assert(offsetof(FrameUniforms, cloud_motion) == 736);
+static_assert(offsetof(FrameUniforms, clouds_enabled) == 656);
+static_assert(offsetof(FrameUniforms, cloud_bottom) == 672);
+static_assert(offsetof(FrameUniforms, cloud_offset) == 688);
+static_assert(offsetof(FrameUniforms, cloud_shadow_extent) == 700);
+static_assert(offsetof(FrameUniforms, cloud_shadow_origin) == 704);
+static_assert(offsetof(FrameUniforms, cloud_history_valid) == 712);
+static_assert(offsetof(FrameUniforms, cloud_shadow_direction) == 720);
+static_assert(offsetof(FrameUniforms, star_axis) == 640);
+static_assert(offsetof(FrameUniforms, sky_model) == 480);
+static_assert(offsetof(FrameUniforms, sky_light_count) == 492);
+static_assert(offsetof(FrameUniforms, star_rotation_cos) == 496);
+static_assert(offsetof(FrameUniforms, sky_altitude) == 504);
+static_assert(offsetof(FrameUniforms, sky_light_direction) == 512);
+static_assert(offsetof(FrameUniforms, sky_light_radiance) == 576);
 static_assert(offsetof(FrameUniforms, bloom_enabled) == 464);
 static_assert(offsetof(FrameUniforms, bloom_threshold) == 468);
 static_assert(offsetof(FrameUniforms, bloom_intensity) == 472);
@@ -149,6 +239,17 @@ static_assert(offsetof(GpuLight, flags) == 60);
 inline constexpr std::uint32_t light_flag_shadow = 1U;
 inline constexpr std::uint32_t light_flag_lights_scene = 2U;
 inline constexpr std::uint32_t light_flag_in_sky = 4U;
+inline constexpr std::uint32_t light_flag_cloud_shadow = 8U;
+
+inline constexpr std::uint32_t cloud_shadow_size = 256;
+inline constexpr std::uint32_t cover_map_size = 256;
+inline constexpr std::uint32_t weather_flag_surface = 1U;
+inline constexpr std::uint32_t weather_flag_sharp = 2U;
+inline constexpr std::uint32_t weather_flag_cover = 4U;
+inline constexpr float cover_map_snap = 16.0F;
+inline constexpr float cover_map_below = 96.0F;
+inline constexpr float cover_map_range = 192.0F;
+inline constexpr float cover_map_floor = -1.0e4F;
 
 struct alignas(16) GridRecord {
     Vec3 origin{};
@@ -201,12 +302,40 @@ struct FrameHistory {
     Vec3 camera_position{};
     std::uint32_t frame_index{};
     std::uint32_t history_limit{default_history_limit};
+    float auto_exposure{};
+    Vec3 cloud_offset{};
+    Vec3 cloud_motion{};
+    bool cloud_history_valid{};
 };
 
 inline constexpr std::uint32_t light_tile_size = 8;
 inline constexpr std::uint32_t ambient_occlusion_rays = 2;
 
 [[nodiscard]] Vec3 sky_ambient(const RenderEnvironment& environment) noexcept;
+[[nodiscard]] Vec3 ambient_radiance(const RenderFrame& frame) noexcept;
+[[nodiscard]] float auto_exposure_factor(const RenderEnvironment& environment,
+                                         const FrameHistory& history) noexcept;
+[[nodiscard]] Vec3 advance_cloud_offset(Vec3 offset,
+                                        const RenderFrame& frame) noexcept;
+[[nodiscard]] Vec2 cloud_shadow_origin(const RenderFrame& frame) noexcept;
+[[nodiscard]] float cover_map_extent(const RenderFrame& frame) noexcept;
+[[nodiscard]] Vec2 cover_map_origin(const RenderFrame& frame) noexcept;
+[[nodiscard]] float cover_map_base(const RenderFrame& frame) noexcept;
+[[nodiscard]] float cover_map_ceiling(const RenderFrame& frame) noexcept;
+[[nodiscard]] bool particles_use_cover(const RenderFrame& frame) noexcept;
+[[nodiscard]] bool particles_are_sharp(const RenderFrame& frame) noexcept;
+[[nodiscard]] std::uint32_t weather_flags(const RenderFrame& frame) noexcept;
+
+[[nodiscard]] Mat4
+jittered_view_projection(const RenderFrame& frame,
+                         const FrameHistory& history) noexcept;
+struct ExposureSample {
+    float average_log_luminance{};
+    float delta_seconds{};
+};
+
+[[nodiscard]] float adapt_exposure(float current, const ExposureSample& sample,
+                                   const AutoExposure& settings) noexcept;
 [[nodiscard]] FrameUniforms
 make_frame_uniforms(const RenderFrame& frame, const FrameHistory& history,
                     std::uint32_t grid_count) noexcept;

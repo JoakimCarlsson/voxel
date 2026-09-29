@@ -8,6 +8,11 @@ each step. The difference is where they run. Here the simulation is on the CPU,
 in the headless `vfx/` layer, so it is deterministic, tested without a device,
 and collides with voxel grids exactly. Only lighting and drawing reach the GPU.
 
+For streams too dense to simulate, an effect can instead be a **field**: a box of
+particles whose motion is a closed-form function of the particle index and the
+time, evaluated in the vertex shader. Rain, snow, blowing dust, ash, falling
+leaves, pollen and fireflies are all fields; see [Field effects](#field-effects).
+
 The public types are in [ParticleWorld](api/scene/particles.md),
 [particle effects](api/scene/particle-effect.md) and
 [scene particles](api/scene/scene-particles.md).
@@ -22,7 +27,7 @@ once, keyed by the asset `Guid`, however many emitters use it.
 
 An emitter is the `voxel.particle_emitter` component, the counterpart of the
 `GPUParticles3D` node. It names an effect and carries what varies per
-placement: `emitting`, `speed_scale`, `amount_ratio` and `seed`. Its transform
+placement: `emitting`, `speed_scale`, `amount_ratio`, `tint` and `seed`. Its transform
 is the entity's, delivered through the same consumer path as a light's, so a
 parented or physics-driven emitter moves with its body and a rigid body's
 interpolated pose is what particles spawn from.
@@ -74,7 +79,9 @@ In order, for each live particle:
 1. Age, and death at `lifetime * (1 - lifetime_randomness * rand)`.
 2. Force: gravity, linear acceleration along the velocity, radial acceleration
    away from the emission origin, tangential acceleration around the emitter's
-   Y axis. Integrated explicitly into the velocity.
+   Y axis. Integrated explicitly into the velocity. Then the wind, for an
+   effect with a `wind_influence`: the horizontal velocity moves towards the
+   wind's at `wind_influence * 2` per second.
 3. Damping, which removes speed linearly and never reverses it.
 4. Turbulence: a curl-noise direction sampled at the particle's position,
    scrolled by `speed`. `influence` steers the velocity towards it, keeping its
@@ -199,12 +206,30 @@ lights the rim of a plume against the sun. Soft particles fade within
 | `disc` | A hard-edged, antialiased disc |
 | `smoke` | A soft disc eroded by animated value-noise, seeded per particle |
 | `cube` | A voxel cube, ray traced in the fragment shader and spun about a per-particle axis |
+| `streak` | A quad that tapers to a point at its tail, for rain and sparks; pair it with the `velocity` billboard |
+| `ring` | A thin soft ring, for ripples; pair it with the `horizontal` billboard |
 
 | Billboard | Orientation |
 | --- | --- |
 | `camera` | Faces the camera, rotated by the particle's angle |
 | `velocity` | Stretched along the screen-space velocity by `velocity_stretch`, for sparks and rain |
 | `horizontal` | Lies flat in the XZ plane, for ripples and ground decals |
+
+| Shading | Lighting |
+| --- | --- |
+| `unlit` | The colour as it is |
+| `lit` | A spherical harmonic per particle: ambient plus every light, each shadowed by a ray |
+| `volumetric` | `lit`, plus light from behind, self shadowing and shadows cast |
+| `analytic` | No rays and no per-particle pass: a share of the ambient light plus, from every light that reaches the particle, a forward-scattering lobe. Shadows do not reach it. It is what a hundred thousand particles can afford, and it lights streaks against the sun and in a lamp's cone |
+
+Field particles support `unlit` and `analytic`; `lit` and `volumetric` draw as `analytic`.
+
+A `draw.layer` of `sharp` draws the effect after temporal antialiasing, into a
+layer the tone map composes under the scene exposure, so fast, thin particles
+do not smear or ghost with the camera; `scene`, the default, draws before it,
+with the particles that take part in antialiasing. Sharp particles are not
+blended into fog and cannot be reflected, and are drawn over the scene's
+volumetric fog and clouds.
 
 Volumetric effects with `cast_shadows` set shadow the world through the same
 density volume: shadow rays from every surface are multiplied by the smoke's
@@ -214,11 +239,91 @@ the smoke is thick. Other particles cast no shadows, and no particle is
 reflected. There is no texture or flipbook support: the sprites
 are procedural, which is what keeps the pass to one pipeline with no samplers.
 
+## Field effects
+
+An effect with `field.enabled` does not simulate. Its particles exist only in the
+vertex shader: particle *i* of an emitter is at
+
+```text
+place(i, t) = hash(i) * extents + speed(i) * travel + drift + sway(i, t)   wrapped into the box
+```
+
+where `travel` is the integral of `field.velocity`, `drift` the integral of the
+wind times `wind_influence`, and `sway` a small sinusoid with a phase drawn from
+the hash. The emitter keeps only those three integrals and its clock
+(`ParticleEmitter::field_state`), integrated each step in `ParticleWorld::advance`
+and wrapped so they never lose precision: the state is a few floats, whatever
+the count. The box is `extents` metres across and centred on the emitter's
+transform, and the particles repeat with a period of the box in every axis, so a
+box parented to the camera, or moved to it by a game every frame, follows it
+while the particles stay where they are in the world. Particles fade out towards
+the box edge (`edge_fade`) and close to the camera (`near_fade_*`).
+
+The count is `density * volume(extents)` particles per cubic metre, scaled by the
+emitter's `amount_ratio`, and at most `particle_field_max_count` (262144) per
+emitter. The ratio is the intensity knob a game turns: it draws the first *n* of
+particles that are uniformly placed, so lowering it thins the field evenly and a
+change is continuous. Because nothing is simulated, nothing is sorted, copied or
+uploaded per particle: a field costs the vertex and fragment work of what it
+draws and no CPU time that grows with its count.
+
+| Setting | Meaning |
+| --- | --- |
+| `velocity`, `speed_random` | Metres per second. Each particle's speed is scaled by up to `speed_random` either way, quantised so the travel can wrap without a seam |
+| `wind_influence` | The share of `Weather::wind` the particles drift with, the effect's ordinary setting |
+| `sway`, `sway_frequency` | The amplitude in metres on each axis and the rate in hertz of a per-particle wobble: snow, leaves, pollen, fireflies |
+| `size_random` | Each particle's size varies by this fraction of `draw.size` |
+| `twinkle`, `twinkle_rate` | Fades each particle in and out, out of phase, at this rate: fireflies |
+| `alpha` | Opacity of a particle at full strength |
+| `color`, `color_initial_ramp` | Colour, times a colour picked per particle from the initial ramp, sampled at 16 points, times the emitter's `tint`. Leaves pick from green to brown this way |
+| `minimum_pixels` | A particle thinner than this is drawn this wide and faded by the difference, so distant rain shimmers instead of vanishing |
+| `cover` | `stop` culls a particle where it meets the highest solid voxel of its column, so it never falls through a roof or shows indoors. `ignore` leaves it alone |
+| `impact_ratio` | With `cover: stop` and a sub emitter that fires at collision, the share of the particles that also splash |
+
+The `draw` group applies as it does to any effect: `streak` with the `velocity`
+billboard and `velocity_stretch` makes rain, a `disc` makes snow, `additive`
+blend and `unlit` make fireflies, `analytic` shading lights the lot, and `sharp`
+keeps it crisp. Time, emission, velocity, acceleration, turbulence, collision,
+gas and light settings are ignored in field mode.
+
+### Impacts
+
+Set the sub emitter of a field effect to fire `at_collision` and name an ordinary
+effect: it becomes what happens where a particle lands. Its `lifetime`, `draw`
+(a `ring` sprite on the `horizontal` billboard is a ripple), `color`, `color_ramp`,
+`alpha_curve` and `scale` parameter with its curve describe the splash over its
+life. Nothing is read back from the GPU. Each splash is an independent
+periodic event of the field's clock, at a fresh random column of the box each
+cycle, on the highest solid voxel of that column from the
+[cover map](api/scene/weather.md#cover-map), and so on ground and roofs and never
+under one. There are `impact_ratio` times as many candidates as particles. The
+analytic maths is mirrored on the CPU in `vfx/particle_field.hpp` and tested
+there.
+
+### Driving a field from a game
+
+The engine knows no weather. A game places an emitter with a field effect in the
+scene, moves it to the camera each frame (or parents it to the camera) and sets
+`ParticleEmitter::set_amount_ratio` and `set_tint` from whatever its weather
+means. A dust storm is a new `.particles` file:
+
+```sh
+voxel particles new effects/sandstorm.particles
+voxel particles set effects/sandstorm.particles field.enabled=true \
+    field.density=4 field.extents=30,12,30 field.velocity=0,-0.2,0 \
+    wind_influence=1.4 color=0.85,0.65,0.4 draw.size=0.05 draw.shading=analytic
+```
+
+plus one `set_amount_ratio` call. Fireflies, falling ash, pollen and embers are
+the same file with different numbers.
+
 ## Authoring
 
 The editor's Particle Effect panel edits a `.particles` asset in the groups
 Godot's inspector uses: Time, Emission shape, Direction and velocity, Animated
-velocity, Accelerations, Display, Turbulence, Collision, Sub emitter and Draw.
+velocity, Accelerations, Display, Turbulence, Collision, Sub emitter and Draw,
+and above them a Field group that switches to field mode and replaces the
+groups that describe a simulation.
 Each randomised parameter is a minimum and maximum with a curve editor behind
 its `~` button; colour ramps use a gradient editor. Edits reach every emitter
 using the effect in the viewport as they are made, before saving. The

@@ -580,6 +580,34 @@ void draw_instance(EditorContext& context, Guid node) {
     draw_overrides(context, node);
 }
 
+[[nodiscard]] bool draw_sky_settings(EnvironmentSettings& environment) {
+    constexpr std::array<const char*, 2> sky_models{"gradient", "physical"};
+    bool changed = false;
+    int sky_model = environment.sky_model == SkyModel::Physical ? 1 : 0;
+    if (property_combo("Sky model", sky_model, sky_models)) {
+        environment.sky_model =
+            sky_model == 1 ? SkyModel::Physical : SkyModel::Gradient;
+        changed = true;
+    }
+    if (environment.sky_model == SkyModel::Physical) {
+        changed |=
+            property_float("Haze", environment.sky_haze, 0.01F, 0.0F, 10.0F);
+        changed |= property_color("Ground albedo", environment.sky_ground);
+    } else {
+        changed |= property_color("Sky top", environment.sky_top);
+        changed |= property_color("Sky horizon", environment.sky_horizon);
+        changed |= property_color("Sky ground", environment.sky_ground);
+    }
+    changed |= property_float("Sky energy", environment.sky_energy, 0.01F, 0.0F,
+                              100.0F);
+    changed |= property_float("Star energy", environment.star_energy, 0.01F,
+                              0.0F, 100.0F);
+    changed |= property_vector("Star axis", environment.star_axis, 0.01F);
+    changed |= property_float("Star rotation", environment.star_rotation, 0.5F,
+                              -360.0F, 360.0F, "%.1f deg");
+    return changed;
+}
+
 [[nodiscard]] bool draw_background_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> background_modes{"color", "sky"};
     bool changed = false;
@@ -595,11 +623,7 @@ void draw_instance(EditorContext& context, Guid node) {
     }
     if (environment.background_mode == BackgroundMode::Sky ||
         environment.ambient_source == AmbientSource::Sky) {
-        changed |= property_color("Sky top", environment.sky_top);
-        changed |= property_color("Sky horizon", environment.sky_horizon);
-        changed |= property_color("Sky ground", environment.sky_ground);
-        changed |= property_float("Sky energy", environment.sky_energy, 0.01F,
-                                  0.0F, 100.0F);
+        changed |= draw_sky_settings(environment);
     }
     return changed;
 }
@@ -668,8 +692,27 @@ void draw_instance(EditorContext& context, Guid node) {
 
 [[nodiscard]] bool draw_exposure_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> tonemappers{"linear", "aces"};
-    bool changed =
-        property_float("Exposure", environment.exposure, 0.01F, 0.001F, 100.0F);
+    constexpr std::array<const char*, 2> exposure_modes{"manual", "auto"};
+    bool changed = false;
+    int exposure_mode = environment.exposure_mode == ExposureMode::Auto ? 1 : 0;
+    if (property_combo("Mode", exposure_mode, exposure_modes)) {
+        environment.exposure_mode =
+            exposure_mode == 1 ? ExposureMode::Auto : ExposureMode::Manual;
+        changed = true;
+    }
+    const bool automatic = environment.exposure_mode == ExposureMode::Auto;
+    changed |= property_float(automatic ? "Compensation" : "Exposure",
+                              environment.exposure, 0.01F, 0.001F, 100.0F);
+    if (automatic) {
+        AutoExposure& adaptation = environment.auto_exposure;
+        changed |= property_float("Minimum", adaptation.minimum, 0.01F, 0.001F,
+                                  100.0F);
+        changed |= property_float("Maximum", adaptation.maximum, 0.01F, 0.001F,
+                                  1000.0F);
+        changed |= property_float("Speed", adaptation.speed, 0.01F, 0.0F, 20.0F,
+                                  "%.2f /s");
+        changed |= property_float("Key", adaptation.key, 0.005F, 0.001F, 1.0F);
+    }
     int tonemapper = environment.tonemapper == Tonemapper::Aces ? 1 : 0;
     if (property_combo("Tone mapper", tonemapper, tonemappers)) {
         environment.tonemapper =
@@ -695,6 +738,72 @@ void draw_instance(EditorContext& context, Guid node) {
                                   "%.1f m");
         changed |= property_float("Ambient", fog.ambient, 0.01F, 0.0F, 10.0F);
     }
+    return changed;
+}
+
+[[nodiscard]] bool draw_cloud_settings(EnvironmentSettings& environment) {
+    Clouds& clouds = environment.clouds;
+    bool changed = property_checkbox("Enabled", clouds.enabled);
+    if (clouds.enabled) {
+        changed |=
+            property_float("Coverage", clouds.coverage, 0.005F, 0.0F, 1.0F);
+        changed |=
+            property_float("Density", clouds.density, 0.01F, 0.0F, 10.0F);
+        changed |= property_float("Type", clouds.type, 0.005F, 0.0F, 1.0F);
+        changed |= property_float("Bottom", clouds.bottom, 10.0F, 0.0F,
+                                  20000.0F, "%.0f m");
+        changed |= property_float("Thickness", clouds.thickness, 10.0F, 100.0F,
+                                  10000.0F, "%.0f m");
+        changed |=
+            property_float("Erosion", clouds.erosion, 0.005F, 0.0F, 1.0F);
+        changed |= property_vector("Wind", clouds.wind, 0.1F);
+        changed |= property_float("Shadow", clouds.shadow, 0.005F, 0.0F, 1.0F);
+        changed |= property_float("Shadow extent", clouds.shadow_extent, 10.0F,
+                                  10.0F, 100000.0F, "%.0f m");
+        changed |= property_float("Shape scale", clouds.shape_scale, 10.0F,
+                                  10.0F, 100000.0F, "%.0f m");
+        changed |= property_float("Detail scale", clouds.detail_scale, 10.0F,
+                                  10.0F, 100000.0F, "%.0f m");
+        changed |= property_float("Weather scale", clouds.weather_scale, 50.0F,
+                                  10.0F, 500000.0F, "%.0f m");
+        changed |= property_float("Extinction", clouds.extinction, 0.001F, 0.0F,
+                                  1.0F, "%.3f /m");
+        changed |=
+            property_float("Forward scattering", clouds.forward_scattering,
+                           0.01F, -0.95F, 0.95F);
+        changed |= property_float("Back scattering", clouds.back_scattering,
+                                  0.01F, -0.95F, 0.95F);
+        changed |= property_float("Back weight", clouds.back_weight, 0.01F,
+                                  0.0F, 1.0F);
+        changed |=
+            property_float("Sun scale", clouds.sun_scale, 0.01F, 0.0F, 20.0F);
+        changed |= property_float("Ambient scale", clouds.ambient_scale, 0.01F,
+                                  0.0F, 20.0F);
+        changed |= property_float("Ambient dimming", clouds.ambient_dimming,
+                                  0.01F, 0.0F, 1.0F);
+    }
+    return changed;
+}
+
+[[nodiscard]] bool draw_atmosphere_settings(EnvironmentSettings& environment) {
+    Atmosphere& atmosphere = environment.atmosphere;
+    bool changed = property_float("Planet radius", atmosphere.planet_radius,
+                                  1000.0F, 1000.0F, 1e8F, "%.0f m");
+    changed |= property_float("Height", atmosphere.height, 100.0F, 100.0F, 1e6F,
+                              "%.0f m");
+    Vec3 rayleigh{atmosphere.rayleigh.r, atmosphere.rayleigh.g,
+                  atmosphere.rayleigh.b};
+    if (property_vector("Rayleigh", rayleigh, 0.01F)) {
+        atmosphere.rayleigh = Color{rayleigh.x, rayleigh.y, rayleigh.z};
+        changed = true;
+    }
+    changed |= property_float("Rayleigh height", atmosphere.rayleigh_height,
+                              10.0F, 1.0F, 1e6F, "%.0f m");
+    changed |= property_float("Mie height", atmosphere.mie_height, 10.0F, 1.0F,
+                              1e6F, "%.0f m");
+    changed |= property_float("Mie anisotropy", atmosphere.mie_anisotropy,
+                              0.01F, -0.95F, 0.95F);
+    changed |= property_float("Ozone", atmosphere.ozone, 0.01F, 0.0F, 20.0F);
     return changed;
 }
 
@@ -724,6 +833,12 @@ draw_graphics_section(const char* label, EnvironmentSettings& environment,
     changed |= draw_graphics_section("TAA", environment, draw_taa_settings);
     changed |= draw_graphics_section("Bloom", environment, draw_bloom_settings);
     changed |= draw_graphics_section("Fog", environment, draw_fog_settings);
+    changed |=
+        draw_graphics_section("Clouds", environment, draw_cloud_settings);
+    if (environment.sky_model == SkyModel::Physical) {
+        changed |= draw_graphics_section("Atmosphere", environment,
+                                         draw_atmosphere_settings);
+    }
     changed |= draw_graphics_section("Background & Sky", environment,
                                      draw_background_settings);
     changed |= draw_graphics_section("Ambient Light", environment,

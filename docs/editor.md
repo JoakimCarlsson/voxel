@@ -342,7 +342,12 @@ document as an entity with a `voxel.particle_emitter` already pointing at it.
 
 The panel edits the effect in Godot's groups: Time, Emission shape, Direction
 and velocity, Animated velocity, Accelerations, Display, Turbulence, Collision,
-Sub emitter and Draw. A randomised parameter is a minimum and a maximum; its
+Sub emitter and Draw. The Field group above them turns the effect into a
+[field](particles.md#field-effects) of rain, snow, dust or fireflies: with it
+enabled the groups that describe a simulation are hidden, Draw offers the sharp
+layer and analytic shading, and the viewport shows the box of particles around
+the emitter, and its splashes, live as the fields are edited; the gizmo of a
+selected field emitter draws the box. A randomised parameter is a minimum and a maximum; its
 `~` button opens a curve over the particle's life, where a double-click adds a
 point, dragging moves one, a right-click removes one, and Rise, Fall and Bell
 replace them all. Colour ramps are gradient bars edited the same way, with the

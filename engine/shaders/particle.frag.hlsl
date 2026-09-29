@@ -12,6 +12,7 @@ struct PixelIn {
     [[vk::location(3)]] nointerpolation float3 right : TEXCOORD3;
     [[vk::location(4)]] nointerpolation float3 up : TEXCOORD4;
     [[vk::location(5)]] float2 extent : TEXCOORD5;
+    [[vk::location(6)]] nointerpolation float3 radiance : TEXCOORD6;
 };
 
 static const float minimum_alpha = 1.0 / 512.0;
@@ -113,6 +114,13 @@ float4 main(PixelIn input) : SV_Target0 {
         const float r = sqrt(r2);
         const float edge = max(fwidth(r) * 1.5, 1e-4);
         alpha = saturate((1.0 - r) / edge);
+    } else if (style.sprite == sprite_streak) {
+        const float along = saturate((uv.y + 1.0) * 0.5);
+        alpha = (1.0 - uv.x * uv.x) * along * along;
+    } else if (style.sprite == sprite_ring) {
+        const float r = sqrt(r2);
+        const float band = saturate(1.0 - abs(r - 0.72) / 0.22);
+        alpha = band * band * (3.0 - 2.0 * band) * saturate((1.0 - r) * 8.0);
     } else {
         if (r2 >= 1.0) {
             discard;
@@ -141,6 +149,8 @@ float4 main(PixelIn input) : SV_Target0 {
     float3 radiance;
     if (style.shading == shading_unlit) {
         radiance = color;
+    } else if (style.shading == shading_analytic) {
+        radiance = color * (input.radiance + style.emission);
     } else {
         const ParticleLighting lighting = particle_lighting[input.index];
         float3 irradiance = particle_sh_irradiance(lighting, normal);

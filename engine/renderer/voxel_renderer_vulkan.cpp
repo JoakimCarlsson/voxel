@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace voxel {
 
@@ -19,9 +20,13 @@ constexpr std::uint32_t visibility_images = 4;
 constexpr std::uint32_t temporal_images = 8;
 constexpr std::uint32_t atrous_images = 4;
 constexpr std::uint32_t atrous_set_count = 2;
-constexpr std::uint32_t composite_images = 2;
-constexpr std::uint32_t composite_hdr_images = 10;
+constexpr std::uint32_t composite_images = 3;
+constexpr std::uint32_t composite_hdr_images = 13;
+constexpr std::uint32_t reflection_images = 4;
+constexpr std::uint32_t cloud_resolve_images = 8;
 constexpr std::uint32_t taa_images = 8;
+constexpr std::uint32_t exposure_meter_images = 1;
+constexpr vk::Extent2D exposure_meter_extent{local_size, local_size};
 constexpr std::uint32_t fog_march_images = 3;
 constexpr std::uint32_t fog_resolve_images = 5;
 constexpr std::array<std::int32_t, 2> atrous_steps{1, 2};
@@ -56,8 +61,10 @@ PrimaryPassVulkan::PrimaryPassVulkan(vk::Device device,
                                      vk::Format depth_format)
     : device_{device} {
     try {
+        const vk::PushConstantRange first_grid{vk::ShaderStageFlagBits::eVertex,
+                                               0, sizeof(std::uint32_t)};
         layout_ = device_.createPipelineLayout(
-            vk::PipelineLayoutCreateInfo{{}, 1, &frame_layout});
+            vk::PipelineLayoutCreateInfo{{}, 1, &frame_layout, 1, &first_grid});
         const std::array color_formats{RenderTargetsVulkan::position_format,
                                        RenderTargetsVulkan::albedo_format,
                                        RenderTargetsVulkan::surface_format,
@@ -66,6 +73,11 @@ PrimaryPassVulkan::PrimaryPassVulkan(vk::Device device,
             device_, GridPipelineDesc{layout_, shaders::grid_box_vert,
                                       shaders::primary_frag, color_formats,
                                       depth_format});
+        front_pipeline_ = create_grid_pipeline(
+            device_,
+            GridPipelineDesc{layout_, shaders::grid_box_vert,
+                             shaders::primary_front_frag, color_formats,
+                             depth_format, vk::CullModeFlagBits::eBack});
     } catch (...) {
         cleanup();
         throw;
@@ -77,6 +89,10 @@ PrimaryPassVulkan::~PrimaryPassVulkan() {
 }
 
 void PrimaryPassVulkan::cleanup() noexcept {
+    if (device_ && front_pipeline_) {
+        device_.destroyPipeline(front_pipeline_);
+    }
+    front_pipeline_ = nullptr;
     if (device_ && pipeline_) {
         device_.destroyPipeline(pipeline_);
     }
@@ -90,7 +106,7 @@ void PrimaryPassVulkan::cleanup() noexcept {
 void PrimaryPassVulkan::record(const OffscreenContext& context,
                                const RenderTargetsVulkan& targets,
                                vk::DescriptorSet frame_set,
-                               std::uint32_t grid_count) {
+                               VisibleGrids grids) {
     const vk::CommandBuffer command_buffer = context.command_buffer;
     for (const TargetImage* image : {&targets.position(), &targets.albedo(),
                                      &targets.surface(), &targets.material()}) {
@@ -159,13 +175,21 @@ void PrimaryPassVulkan::record(const OffscreenContext& context,
                                            &depth_attachment};
 
     command_buffer.beginRendering(rendering_info);
-    command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline_);
     set_viewport(command_buffer, context.extent);
     command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout_,
                                       0, frame_set, {});
-    if (grid_count > 0) {
-        command_buffer.draw(36, grid_count, 0, 0);
-    }
+    const auto draw_grids = [&](vk::Pipeline pipeline, std::uint32_t first,
+                                std::uint32_t count) {
+        if (count == 0) {
+            return;
+        }
+        command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+        command_buffer.pushConstants(layout_, vk::ShaderStageFlagBits::eVertex,
+                                     0, sizeof(std::uint32_t), &first);
+        command_buffer.draw(36, count, 0, 0);
+    };
+    draw_grids(front_pipeline_, 0, grids.front_faced);
+    draw_grids(pipeline_, grids.front_faced, grids.back_faced);
     command_buffer.endRendering();
 
     for (const TargetImage* image : {&targets.position(), &targets.albedo(),
@@ -361,9 +385,21 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       fog_march_{renderer.device,         frame_resources_.layout(),
                  fog_march_images,        1,
                  shaders::fog_march_comp, sizeof(FogShadowConstants)},
+      reflection_{renderer.device,          frame_resources_.layout(),
+                  reflection_images,        1,
+                  shaders::reflection_comp, 0},
       fog_resolve_{renderer.device,           frame_resources_.layout(),
                    fog_resolve_images,        2,
                    shaders::fog_resolve_comp, 0},
+      clouds_{renderer.device, renderer.allocator, frame_resources_.layout()},
+      cover_map_{renderer.device, renderer.allocator,
+                 frame_resources_.layout()},
+      cloud_resolve_{renderer.device,
+                     frame_resources_.layout(),
+                     cloud_resolve_images,
+                     2,
+                     shaders::cloud_resolve_comp,
+                     0},
       particles_{renderer.device, renderer.allocator, frame_resources_.layout(),
                  renderer.depth_format},
       composite_hdr_{renderer.device,         frame_resources_.layout(),
@@ -372,6 +408,12 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
       taa_{renderer.device,   frame_resources_.layout(),
            taa_images,        2,
            shaders::taa_comp, 0},
+      exposure_meter_{renderer.device,
+                      frame_resources_.layout(),
+                      exposure_meter_images,
+                      2,
+                      shaders::exposure_meter_comp,
+                      0},
       bloom_down_{renderer.device,
                   frame_resources_.layout(),
                   2,
@@ -384,7 +426,10 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
                 RenderTargetsVulkan::bloom_levels - 1,
                 shaders::bloom_up_comp,
                 0},
-      composite_{renderer.device, frame_resources_.layout()} {}
+      composite_{renderer.device, frame_resources_.layout()} {
+    frame_resources_.set_cloud_shadow(clouds_.shadow_view());
+    frame_resources_.set_cover_map(cover_map_.cover_view());
+}
 
 void VoxelRendererVulkan::bind_targets() {
     const vk::ImageView position = targets_.position().view;
@@ -415,11 +460,30 @@ void VoxelRendererVulkan::bind_targets() {
     atrous_.bind_images(1, std::array{filter_a, filter_b, position, surface});
     const vk::ImageView filtered =
         atrous_steps.size() % 2 == 1 ? filter_a : filter_b;
-    composite_hdr_.bind_images(0, std::array{position, albedo, material,
-                                             irradiance, specular, filtered,
-                                             surface, targets_.particles().view,
-                                             targets_.fog_resolved().view,
-                                             targets_.color_current().view});
+    composite_hdr_.bind_images(
+        0,
+        std::array{position, albedo, material, irradiance, specular, filtered,
+                   surface, targets_.particles().view,
+                   targets_.fog_resolved().view, targets_.color_current().view,
+                   targets_.cloud_resolved_light().view,
+                   targets_.cloud_resolved_visibility().view,
+                   targets_.reflection().view});
+    reflection_.bind_images(
+        0, std::array{position, surface, material, targets_.reflection().view});
+    clouds_.bind_targets(targets_.cloud_light().view,
+                         targets_.cloud_sky_visibility().view);
+    for (std::uint32_t parity = 0; parity < 2; ++parity) {
+        cloud_resolve_.bind_images(
+            parity,
+            std::array{targets_.cloud_light().view,
+                       targets_.cloud_sky_visibility().view,
+                       targets_.cloud_history_light(parity ^ 1U).view,
+                       targets_.cloud_history_visibility(parity ^ 1U).view,
+                       targets_.cloud_history_light(parity).view,
+                       targets_.cloud_history_visibility(parity).view,
+                       targets_.cloud_resolved_light().view,
+                       targets_.cloud_resolved_visibility().view});
+    }
     for (std::uint32_t parity = 0; parity < 2; ++parity) {
         taa_.bind_images(
             parity, std::array{position, surface, targets_.color_current().view,
@@ -428,6 +492,8 @@ void VoxelRendererVulkan::bind_targets() {
                                targets_.color_history(parity).view,
                                targets_.color_meta(parity).view,
                                targets_.particles().view});
+        exposure_meter_.bind_images(
+            parity, std::array{targets_.color_history(parity).view});
     }
     fog_march_.bind_images(
         0, std::array{position, targets_.fog_noisy().view, fog_volume_.view()});
@@ -471,6 +537,20 @@ void VoxelRendererVulkan::barrier_compute_to_compute(
                                vk::AccessFlagBits::eShaderRead});
 }
 
+void VoxelRendererVulkan::adapt_exposure_to(const RenderFrame& frame) {
+    const std::optional<float> metered = frame_resources_.take_exposure_meter();
+    if (frame.environment.exposure_mode != ExposureMode::Auto) {
+        history_.auto_exposure = 0.0F;
+        return;
+    }
+    if (metered) {
+        history_.auto_exposure =
+            adapt_exposure(history_.auto_exposure,
+                           ExposureSample{*metered, frame.delta_seconds},
+                           frame.environment.auto_exposure);
+    }
+}
+
 VoxelRendererVulkan::~VoxelRendererVulkan() {
     if (device_) {
         static_cast<void>(vkDeviceWaitIdle(static_cast<VkDevice>(device_)));
@@ -493,6 +573,14 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                     counters);
             });
     }
+    adapt_exposure_to(frame);
+    const bool clouds = frame.environment.clouds.enabled;
+    const Vec3 cloud_offset =
+        advance_cloud_offset(history_.cloud_offset, frame);
+    history_.cloud_motion = cloud_offset - history_.cloud_offset;
+    history_.cloud_offset = cloud_offset;
+    history_.cloud_history_valid =
+        clouds && clouds_rendered_ && targets_.extent() == context.extent;
     {
         VOXEL_PROFILE_ZONE("upload");
         particles_.prepare(frame);
@@ -521,6 +609,22 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     }
     parity_ = history_.frame_index & 1U;
     const vk::DescriptorSet frame_set = frame_resources_.set();
+    clouds_.prepare(command_buffer, frame_set);
+    clouds_.set_weather_map(command_buffer, frame_set,
+                            frame.environment.cloud_weather_map);
+    if (clouds) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "cloud shadow");
+        clouds_.record_shadow(command_buffer, frame_set);
+    }
+
+    cover_map_.prepare(command_buffer);
+    const std::uint32_t weather = weather_flags(frame);
+    if ((weather & weather_flag_cover) != 0U) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "cover map");
+        cover_map_.record_cover(command_buffer, frame_set);
+    }
 
     for (const TargetImage* image : {&targets_.history_visibility(parity_ ^ 1U),
                                      &targets_.history_meta(parity_ ^ 1U),
@@ -558,6 +662,7 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     }
 
     const vk::Extent2D visibility_extent = targets_.visibility_extent();
+    const vk::Extent2D fog_extent = targets_.fog_extent();
     {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
                                "visibility");
@@ -594,18 +699,55 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
 
     {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer, "fog");
-        fog_volume_.record(command_buffer, frame_set, fog_shadow);
-        fog_march_.dispatch(command_buffer, visibility_extent, frame_set, 0,
-                            &fog_shadow);
-        barrier_compute_to_compute(command_buffer, targets_.fog_noisy());
-        barrier_compute_to_compute(command_buffer,
-                                   targets_.fog_history(parity_ ^ 1U));
-        fog_resolve_.dispatch(command_buffer, visibility_extent, frame_set,
-                              parity_, nullptr);
-        barrier_compute_to_compute(command_buffer,
-                                   targets_.fog_history(parity_));
-        barrier_compute_to_compute(command_buffer, targets_.fog_resolved());
+        {
+            VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                                   "fog sun shadows");
+            fog_volume_.record(command_buffer, frame_set, fog_shadow);
+        }
+        {
+            VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                                   "fog march");
+            fog_march_.dispatch(command_buffer, fog_extent, frame_set, 0,
+                                &fog_shadow);
+            barrier_compute_to_compute(command_buffer, targets_.fog_noisy());
+        }
+        {
+            VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                                   "fog resolve");
+            barrier_compute_to_compute(command_buffer,
+                                       targets_.fog_history(parity_ ^ 1U));
+            fog_resolve_.dispatch(command_buffer, fog_extent, frame_set,
+                                  parity_, nullptr);
+            barrier_compute_to_compute(command_buffer,
+                                       targets_.fog_history(parity_));
+            barrier_compute_to_compute(command_buffer, targets_.fog_resolved());
+        }
     }
+
+    if (clouds) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "clouds");
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.cloud_history_light(parity_ ^ 1U));
+        barrier_compute_to_compute(
+            command_buffer, targets_.cloud_history_visibility(parity_ ^ 1U));
+        clouds_.record_march(command_buffer, frame_set,
+                             targets_.cloud_extent());
+        barrier_compute_to_compute(command_buffer, targets_.cloud_light());
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.cloud_sky_visibility());
+        cloud_resolve_.dispatch(command_buffer, targets_.cloud_extent(),
+                                frame_set, parity_, nullptr);
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.cloud_history_light(parity_));
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.cloud_history_visibility(parity_));
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.cloud_resolved_light());
+        barrier_compute_to_compute(command_buffer,
+                                   targets_.cloud_resolved_visibility());
+    }
+    clouds_rendered_ = clouds;
 
     {
         VOXEL_PROFILE_ZONE("particles");
@@ -613,6 +755,14 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                "particles");
         particles_.upload();
         particles_.record(context, targets_, frame_set);
+    }
+
+    if ((weather & weather_flag_surface) != 0U) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "reflections");
+        reflection_.dispatch(command_buffer, visibility_extent, frame_set, 0,
+                             nullptr);
+        barrier_compute_to_compute(command_buffer, targets_.reflection());
     }
 
     {
@@ -633,6 +783,19 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
                                    targets_.color_meta(parity_));
     }
 
+    if (frame.environment.exposure_mode == ExposureMode::Auto) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "exposure meter");
+        exposure_meter_.dispatch(command_buffer, exposure_meter_extent,
+                                 frame_set, parity_, nullptr);
+        command_buffer.pipelineBarrier(
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::PipelineStageFlagBits::eHost, {},
+            vk::MemoryBarrier{vk::AccessFlagBits::eShaderWrite,
+                              vk::AccessFlagBits::eHostRead},
+            {}, {});
+    }
+
     if (frame.environment.bloom_enabled &&
         frame.environment.bloom_intensity > 0.0F) {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
@@ -643,7 +806,9 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         for (std::uint32_t level = 0; level < RenderTargetsVulkan::bloom_levels;
              ++level) {
             const BloomDownConstants constants{
-                frame.environment.bloom_threshold, level == 0 ? 1U : 0U};
+                frame.environment.bloom_threshold /
+                    auto_exposure_factor(frame.environment, history_),
+                level == 0 ? 1U : 0U};
             bloom_down_.dispatch(command_buffer, targets_.bloom_extent(level),
                                  frame_set, level, &constants);
             barrier_compute_to_compute(command_buffer,
@@ -658,11 +823,17 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         }
     }
 
-    composite_.bind_images(std::array{targets_.color_history(parity_).view,
-                                      targets_.bloom_up(0).view});
+    if ((weather & weather_flag_sharp) != 0U) {
+        VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
+                               "sharp particles");
+        particles_.record_sharp(context, targets_, frame_set);
+    }
 
-    history_.view_projection =
-        make_frame_uniforms(frame, history_, grid_count_).view_projection;
+    composite_.bind_images(std::array{targets_.color_history(parity_).view,
+                                      targets_.bloom_up(0).view,
+                                      targets_.weather_layer().view});
+
+    history_.view_projection = jittered_view_projection(frame, history_);
     history_.camera_position = frame.camera ? frame.camera->position : Vec3{};
     ++history_.frame_index;
 }

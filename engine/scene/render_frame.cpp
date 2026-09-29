@@ -1,6 +1,8 @@
 #include "scene/render_frame.hpp"
 
+#include "renderer/atmosphere.hpp"
 #include "renderer/depth_correction.hpp"
+#include "vfx/particle_field.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +57,7 @@ void append_directional(std::vector<RenderLight>& lights,
     result.source_radius = std::tan(radians(light.angular_size()) * 0.5F);
     result.lights_scene = light.sky_mode() != SkyMode::SkyOnly;
     result.in_sky = light.sky_mode() != SkyMode::LightOnly;
+    result.casts_cloud_shadow = light.cloud_shadow_enabled();
     lights.push_back(result);
 }
 
@@ -81,11 +84,16 @@ make_particle_style(const ParticleDraw& draw) noexcept {
     style.billboard = draw.billboard;
     style.shading = draw.shading;
     style.blend = draw.blend;
+    style.layer = draw.layer;
+    style.size = draw.size;
     style.energy = draw.energy;
     style.emission = draw.emission;
     style.velocity_stretch = draw.velocity_stretch;
     style.soft_distance = draw.soft_distance;
     style.density = draw.density;
+    style.ambient_share = draw.ambient_share;
+    style.scatter_anisotropy = draw.scatter_anisotropy;
+    style.scatter_floor = draw.scatter_floor;
     style.self_shadow = draw.self_shadow;
     style.receive_shadows = draw.receive_shadows;
     style.cast_shadows = draw.cast_shadows;
@@ -168,12 +176,93 @@ void append_particle_light(RenderFrame& frame,
     frame.lights.push_back(out);
 }
 
+[[nodiscard]] Color multiply(Color a, Color b) noexcept {
+    return Color{a.r * b.r, a.g * b.g, a.b * b.b};
+}
+
+void bake_palette(const ParticleEffectAsset& effect, RenderParticleField& out) {
+    for (std::size_t sample = 0; sample < particle_field_ramp_samples;
+         ++sample) {
+        ParticleColor color{Color{}, 1.0F};
+        if (!effect.color_initial_ramp.empty()) {
+            const float offset =
+                static_cast<float>(sample) /
+                static_cast<float>(particle_field_ramp_samples - 1);
+            color = sample_particle_gradient(effect.color_initial_ramp, offset);
+        }
+        out.palette[sample] = color.color;
+        out.palette_alpha[sample] = color.alpha;
+    }
+}
+
+void bake_impact(const ParticleEffectAsset& sub, RenderParticleImpact& out) {
+    out.style = make_particle_style(sub.draw);
+    out.lifetime = std::max(sub.lifetime, 0.01F);
+    out.size = sub.draw.size;
+    const ParticleParameter& scale = sub.parameter(ParticleParameterId::Scale);
+    out.scale_minimum = scale.minimum;
+    out.scale_maximum = scale.maximum;
+    for (std::size_t sample = 0; sample < particle_impact_samples; ++sample) {
+        const float offset = static_cast<float>(sample) /
+                             static_cast<float>(particle_impact_samples - 1);
+        ParticleColor color{sub.color, 1.0F};
+        if (!sub.color_ramp.empty()) {
+            const ParticleColor ramp =
+                sample_particle_gradient(sub.color_ramp, offset);
+            color.color = multiply(color.color, ramp.color);
+            color.alpha *= ramp.alpha;
+        }
+        color.alpha *= sample_particle_curve(sub.alpha_curve, offset);
+        out.color[sample] = color.color;
+        out.alpha[sample] = std::clamp(color.alpha, 0.0F, 1.0F);
+        out.scale[sample] = sample_particle_curve(scale.curve, offset);
+    }
+}
+
+void append_field(RenderFrame& frame, const ParticleWorld& world,
+                  const ParticleEmitter& emitter,
+                  const ParticleEffectAsset& effect) {
+    if (!emitter.emitting()) {
+        return;
+    }
+    const std::uint32_t count =
+        particle_field_count(effect.field, emitter.amount_ratio());
+    if (count == 0) {
+        return;
+    }
+    RenderParticleField out{};
+    out.field = effect.field;
+    out.style = make_particle_style(effect.draw);
+    out.center = emitter.transform().origin;
+    out.wind = world.wind() * effect.wind_influence;
+    out.color = multiply(effect.color, emitter.tint());
+    out.seed = emitter.seed();
+    out.count = count;
+    out.state = emitter.field_state();
+    bake_palette(effect, out);
+    const ParticleEffectHandle sub = world.sub_effect(emitter.effect());
+    if (effect.sub_emitter.mode == ParticleSubEmitterMode::AtCollision &&
+        effect.field.cover == ParticleFieldCover::Stop &&
+        world.has_effect(sub)) {
+        out.impact.count = particle_impact_count(effect.field, count);
+        bake_impact(world.effect(sub), out.impact);
+    }
+    frame.particle_fields.push_back(out);
+}
+
 void append_emitter(RenderFrame& frame, const ParticleWorld& world,
                     const ParticleEmitter& emitter) {
-    if (!world.has_effect(emitter.effect()) || emitter.alive() == 0) {
+    if (!world.has_effect(emitter.effect())) {
         return;
     }
     const ParticleEffectAsset& effect = world.effect(emitter.effect());
+    if (effect.field.enabled) {
+        append_field(frame, world, emitter, effect);
+        return;
+    }
+    if (emitter.alive() == 0) {
+        return;
+    }
     const Transform& transform = emitter.transform();
     const Vec3 scale = basis_scale(transform.basis);
     ParticleSpace space{transform, (scale.x + scale.y + scale.z) / 3.0F,
@@ -203,10 +292,15 @@ make_render_environment(const Environment& environment) noexcept {
     result.ambient = environment.ambient_color();
     result.ambient_energy = environment.ambient_energy();
     result.ambient_source = environment.ambient_source();
+    result.sky_model = environment.sky_model();
     result.sky_top = environment.sky_top_color();
     result.sky_horizon = environment.sky_horizon_color();
     result.sky_ground = environment.sky_ground_color();
     result.sky_energy = environment.sky_energy();
+    result.sky_haze = environment.sky_haze();
+    result.star_energy = environment.star_energy();
+    result.star_axis = environment.star_axis();
+    result.star_rotation = environment.star_rotation();
     result.ao_enabled = environment.ambient_occlusion_enabled();
     result.ao_distance = environment.ambient_occlusion_distance();
     result.ao_intensity = environment.ambient_occlusion_intensity();
@@ -218,9 +312,58 @@ make_render_environment(const Environment& environment) noexcept {
     result.bloom_threshold = environment.bloom_threshold();
     result.bloom_intensity = environment.bloom_intensity();
     result.exposure = environment.exposure();
+    result.exposure_mode = environment.exposure_mode();
+    result.auto_exposure = environment.auto_exposure();
     result.tonemapper = environment.tonemapper();
     result.fog = environment.fog();
+    result.clouds = environment.clouds();
+    result.atmosphere = environment.atmosphere();
+    result.cloud_weather_map = environment.cloud_weather_map();
     return result;
+}
+
+void apply_atmosphere(RenderFrame& frame) noexcept {
+    if (frame.environment.sky_model != SkyModel::Physical) {
+        return;
+    }
+    const AtmosphereParameters atmosphere = make_atmosphere_parameters(frame);
+    for (RenderLight& light : frame.lights) {
+        if (light.kind != LightKind::Directional || !light.in_sky) {
+            continue;
+        }
+        light.transmittance =
+            sun_transmittance(atmosphere, make_sky_light(light));
+        if (std::max({light.transmittance.x, light.transmittance.y,
+                      light.transmittance.z}) <= 0.0F) {
+            light.lights_scene = false;
+        }
+    }
+}
+
+void choose_cloud_shadow_light(RenderFrame& frame) noexcept {
+    if (!frame.environment.clouds.enabled ||
+        frame.environment.clouds.shadow <= 0.0F) {
+        return;
+    }
+    RenderLight* brightest = nullptr;
+    float brightest_luminance = 0.0F;
+    for (RenderLight& light : frame.lights) {
+        if (light.kind != LightKind::Directional || !light.in_sky ||
+            !light.lights_scene || !light.casts_cloud_shadow) {
+            continue;
+        }
+        const float luminance =
+            light.energy * (light.color.r * light.transmittance.x +
+                            light.color.g * light.transmittance.y +
+                            light.color.b * light.transmittance.z);
+        if (luminance > brightest_luminance) {
+            brightest = &light;
+            brightest_luminance = luminance;
+        }
+    }
+    if (brightest != nullptr) {
+        brightest->cloud_shadow = true;
+    }
 }
 
 } // namespace
@@ -256,6 +399,9 @@ RenderFrame build_render_frame(const Scene& scene, Extent extent) {
     }
 
     frame.environment = make_render_environment(scene.environment());
+    frame.weather = scene.weather();
+    apply_atmosphere(frame);
+    choose_cloud_shadow_light(frame);
 
     const WorldVolume& volume = scene.world_volume();
     frame.world_volume =

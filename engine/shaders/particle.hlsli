@@ -27,8 +27,12 @@ struct ParticleStyle {
     float soft_distance;
     float density;
     uint flags;
+    float ambient_share;
+    float anisotropy;
+    float scatter_floor;
     float pad0;
     float pad1;
+    float pad2;
 };
 
 struct ParticleLighting {
@@ -49,12 +53,15 @@ static const uint sprite_soft = 0u;
 static const uint sprite_disc = 1u;
 static const uint sprite_smoke = 2u;
 static const uint sprite_cube = 3u;
+static const uint sprite_streak = 4u;
+static const uint sprite_ring = 5u;
 static const uint billboard_camera = 0u;
 static const uint billboard_velocity = 1u;
 static const uint billboard_horizontal = 2u;
 static const uint shading_unlit = 0u;
 static const uint shading_lit = 1u;
 static const uint shading_volumetric = 2u;
+static const uint shading_analytic = 3u;
 static const uint blend_additive = 1u;
 static const uint style_self_shadow = 1u;
 static const uint style_receive_shadows = 2u;

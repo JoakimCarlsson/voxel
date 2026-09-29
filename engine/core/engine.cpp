@@ -634,11 +634,14 @@ int run(App& app, const RunOptions& options) {
                 submit_scene_audio(scene, info.delta_seconds);
             }
 
-            const RenderFrame frame = [&scene, pixel_width, pixel_height] {
+            const RenderFrame frame = [&scene, &info, pixel_width,
+                                       pixel_height] {
                 VOXEL_PROFILE_ZONE("build render frame");
-                return build_render_frame(
+                RenderFrame built = build_render_frame(
                     scene, Extent{static_cast<std::uint32_t>(pixel_width),
                                   static_cast<std::uint32_t>(pixel_height)});
+                built.delta_seconds = info.delta_seconds;
+                return built;
             }();
             const Color background = frame.environment.background;
             counts.ui_draw =

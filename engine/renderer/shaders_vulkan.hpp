@@ -24,6 +24,10 @@ inline constexpr std::uint32_t primary_frag[] =
 #include "voxel_shaders/primary.frag.inc"
     ;
 
+inline constexpr std::uint32_t primary_front_frag[] =
+#include "voxel_shaders/primary_front.frag.inc"
+    ;
+
 inline constexpr std::uint32_t lighting_comp[] =
 #include "voxel_shaders/lighting.comp.inc"
     ;
@@ -98,6 +102,46 @@ inline constexpr std::uint32_t bloom_up_comp[] =
 
 inline constexpr std::uint32_t taa_comp[] =
 #include "voxel_shaders/taa.comp.inc"
+    ;
+
+inline constexpr std::uint32_t exposure_meter_comp[] =
+#include "voxel_shaders/exposure_meter.comp.inc"
+    ;
+
+inline constexpr std::uint32_t cloud_noise_comp[] =
+#include "voxel_shaders/cloud_noise.comp.inc"
+    ;
+
+inline constexpr std::uint32_t cover_map_comp[] =
+#include "voxel_shaders/cover_map.comp.inc"
+    ;
+
+inline constexpr std::uint32_t reflection_comp[] =
+#include "voxel_shaders/reflection.comp.inc"
+    ;
+
+inline constexpr std::uint32_t particle_field_vert[] =
+#include "voxel_shaders/particle_field.vert.inc"
+    ;
+
+inline constexpr std::uint32_t particle_impact_vert[] =
+#include "voxel_shaders/particle_impact.vert.inc"
+    ;
+
+inline constexpr std::uint32_t particle_field_frag[] =
+#include "voxel_shaders/particle_field.frag.inc"
+    ;
+
+inline constexpr std::uint32_t cloud_shadow_comp[] =
+#include "voxel_shaders/cloud_shadow.comp.inc"
+    ;
+
+inline constexpr std::uint32_t cloud_march_comp[] =
+#include "voxel_shaders/cloud_march.comp.inc"
+    ;
+
+inline constexpr std::uint32_t cloud_resolve_comp[] =
+#include "voxel_shaders/cloud_resolve.comp.inc"
     ;
 
 } // namespace voxel::shaders

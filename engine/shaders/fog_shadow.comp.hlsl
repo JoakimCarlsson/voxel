@@ -4,7 +4,8 @@
 RWTexture3D<float> sun_visibility;
 
 [numthreads(4, 4, 4)]
-void main(uint3 cell : SV_DispatchThreadID) {
+void main(uint3 thread_id : SV_DispatchThreadID) {
+    const uint3 cell = uint3(thread_id.xy, thread_id.z + fog_shadow.slice_begin);
     if (any(cell >= fog_shadow.dims)) {
         return;
     }

@@ -29,7 +29,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     lighting.red = float4(0.0, 0.0, 0.0, 0.0);
     lighting.green = float4(0.0, 0.0, 0.0, 0.0);
     lighting.blue = float4(0.0, 0.0, 0.0, 0.0);
-    if (style.shading == shading_unlit) {
+    if (style.shading == shading_unlit || style.shading == shading_analytic) {
         particle_lighting[index] = lighting;
         return;
     }

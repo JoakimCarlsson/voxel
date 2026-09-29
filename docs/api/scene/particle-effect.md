@@ -28,6 +28,7 @@ struct ParticleEffectAsset {
     float flatness{};
     float inherit_velocity{};
     Vec3 gravity{0.0F, -9.8F, 0.0F};
+    float wind_influence{};
     std::array<ParticleParameter, particle_parameter_count> parameters{};
     Color color{};
     ParticleGradient color_ramp;
@@ -38,6 +39,7 @@ struct ParticleEffectAsset {
     ParticleGas gas{};
     ParticleSubEmitter sub_emitter{};
     ParticleDraw draw{};
+    ParticleField field{};
     ParticleLight light{};
 
     ParticleParameter& parameter(ParticleParameterId id) noexcept;
@@ -180,6 +182,19 @@ scrolled at `speed` metres per second, varied per particle by `speed_random`.
 `ParticleCollisionMode` is `Disabled`, `Rigid` or `HideOnContact`, and
 `ParticleSubEmitterMode` is `Disabled`, `Constant`, `AtEnd` or `AtCollision`.
 
+## Wind
+
+`wind_influence` (0 to 1, default 0, `"wind_influence"` in the file) is how much
+of the scene's [wind](weather.md) pushes the effect's particles. Each step
+their horizontal velocity moves towards the wind's, at a rate of
+`wind_influence * 2` per second, so 1 lets a particle take on the wind's speed
+within about half a second and 0 ignores it. The wind's vertical component
+accelerates them by the same rate, so a flat wind never fights gravity or the
+buoyancy of smoke. With `local_coords` the wind is rotated into the emitter's
+space. Sub emitter particles, which simulate in world space, take the wind as it
+is. Wind is scene state set by the game, so an effect previewed in the editor,
+which sets none, is unaffected.
+
 ## Draw
 
 ```cpp
@@ -188,12 +203,16 @@ struct ParticleDraw {
     ParticleBillboard billboard{ParticleBillboard::Camera};
     ParticleShading shading{ParticleShading::Unlit};
     ParticleBlend blend{ParticleBlend::Alpha};
+    ParticleLayer layer{ParticleLayer::Scene};
     float size{0.25F};
     float energy{1.0F};
     float emission{};
     float velocity_stretch{};
     float soft_distance{0.25F};
     float density{4.0F};
+    float ambient_share{0.6F};
+    float scatter_anisotropy{0.7F};
+    float scatter_floor{0.1F};
     bool self_shadow{true};
     bool receive_shadows{true};
     bool cast_shadows{true};
@@ -202,9 +221,10 @@ struct ParticleDraw {
 
 | Field | Meaning |
 | --- | --- |
-| `sprite` | `Soft`, `Disc`, `Smoke` or `Cube` |
+| `sprite` | `Soft`, `Disc`, `Smoke`, `Cube`, `Streak` (a quad tapering to a tail, for rain and sparks) or `Ring` (a thin ring, for ripples) |
 | `billboard` | `Camera`, `Velocity` or `Horizontal` |
-| `shading` | `Unlit` draws the colour as radiance; `Lit` lights it; `Volumetric` lights it as a scattering puff |
+| `shading` | `Unlit` draws the colour as radiance; `Lit` lights it; `Volumetric` lights it as a scattering puff; `Analytic` lights it without any ray, from a share of the ambient light and a forward-scattering lobe of every light, cheap enough for a hundred thousand particles |
+| `layer` | `Scene` draws before temporal antialiasing; `Sharp` draws after it into a layer the tone map composes, so fast thin particles do not smear or ghost |
 | `blend` | `Alpha` covers what is behind; `Additive` only adds light |
 | `size` | Metres across at a scale of 1 |
 | `energy` | Multiplies the final radiance, which is how an unlit spark glows past white |
@@ -212,9 +232,72 @@ struct ParticleDraw {
 | `velocity_stretch` | Seconds of motion a `Velocity` billboard is stretched over |
 | `soft_distance` | Metres over which a particle fades into the surface behind it |
 | `density` | Optical density per unit alpha, for volumetric self-shadowing |
+| `ambient_share` | `Analytic` shading: the share of the ambient light a particle receives, 0 or more |
+| `scatter_anisotropy` | `Analytic` shading: the Henyey-Greenstein asymmetry of the lobe, 0 to 0.99. High values light a particle only when the light is behind it, as rain is |
+| `scatter_floor` | `Analytic` shading: light scattered in every direction, added to the lobe, 0 or more |
 | `self_shadow` | Volumetric particles shadow one another through the density volume |
 | `receive_shadows` | Lit and volumetric particles are shadowed by voxel grids |
 | `cast_shadows` | Volumetric particles shadow and occlude the world, and cut off light through fog |
+
+## Field
+
+```cpp
+struct ParticleField {
+    bool enabled{};
+    Vec3 extents{40.0F, 32.0F, 40.0F};
+    float density{1.0F};
+    Vec3 velocity{0.0F, -9.0F, 0.0F};
+    float speed_random{0.15F};
+    float size_random{};
+    Vec3 sway{};
+    float sway_frequency{1.0F};
+    float twinkle{};
+    float twinkle_rate{1.0F};
+    float alpha{1.0F};
+    float edge_fade{0.3F};
+    float near_fade_start{0.3F};
+    float near_fade_end{1.2F};
+    float minimum_pixels{1.4F};
+    ParticleFieldCover cover{ParticleFieldCover::Stop};
+    float impact_ratio{0.1F};
+};
+```
+
+With `enabled`, the effect is a stateless field instead of a simulation: its
+particles are placed by a closed form of their index and the emitter's clock in the
+vertex shader, inside a box centred on the emitter that wraps around it, so a box
+that follows the camera never runs out. `amount`, `lifetime`, `emission`,
+`direction`, `spread_degrees`, `gravity`, the parameters other than `Scale`, `turbulence`,
+`collision`, `gas` and `light` are ignored. `color`, `color_initial_ramp`,
+`wind_influence`, `draw` and the sub emitter are used. The design is in
+[Particles](../../particles.md#field-effects).
+
+| Field | Meaning |
+| --- | --- |
+| `extents` | Size of the box in metres, each axis 1 to `particle_field_max_extent` (256) |
+| `density` | Particles per cubic metre at an amount ratio of 1, up to `particle_field_max_density` (1024). The count is `density * volume`, at most `particle_field_max_count` (262144) |
+| `velocity` | Metres per second of a particle at a speed factor of 1, under 200 |
+| `speed_random` | Each particle's speed factor is 1 plus or minus this fraction, 0 to 1 |
+| `size_random` | Each particle's size varies by this fraction, 0 to 1 |
+| `sway`, `sway_frequency` | Amplitude in metres on each axis and rate in hertz of a wobble with a phase per particle |
+| `twinkle`, `twinkle_rate` | How deeply, 0 to 1, and how fast in hertz each particle fades in and out, out of phase with the others |
+| `alpha` | Opacity of a particle, 0 to 1. Colours come from `color`, a colour per particle from `color_initial_ramp`, and the emitter's tint |
+| `edge_fade` | The fraction of the box, from its edge inwards, over which particles fade out, 0 to 1 |
+| `near_fade_start`, `near_fade_end` | Metres from the camera over which a particle fades in; the end is not before the start |
+| `minimum_pixels` | Width in pixels below which a particle is drawn this wide and faded by the difference |
+| `cover` | `Stop` culls a particle where it meets the highest solid voxel of its column, in the [cover map](weather.md#cover-map); `Ignore` does not |
+| `impact_ratio` | The share of the particles that also splash, 0 to 1. Needs `cover: Stop` and a sub emitter fired `AtCollision`; the collision mode is not needed |
+
+For a field effect, a sub emitter set to `AtCollision` is drawn as impacts: the
+sub effect's `lifetime`, `draw`, `color`, `color_ramp`, `alpha_curve` and `Scale`
+parameter give the look of a splash over its life, baked at eight samples. The
+count is `particle_impact_count(field, drops)`, `impact_ratio` of the drawn
+particles, at most `particle_impact_max_count` (65536). `particle_field_count(field,
+amount_ratio)` is the number of particles drawn.
+
+```cpp
+std::uint32_t particle_field_count(const ParticleField& field, float amount_ratio) noexcept;
+```
 
 ## Gas
 
@@ -300,7 +383,12 @@ zero or one past its limit so that validation reports it.
 
 `save_particle_effect` replaces the file through the backup directory, keeps
 `id` in the sidecar, and creates a sidecar when `id` is invalid.
-`validate_particle_effect` reports an empty or oversized pool, a non-positive
+A file made before the `field` group and the newer `draw` keys is read as it
+always was: they are optional and default to a simulated, scene layer, unlit
+effect, so the format version is unchanged. `validate_particle_effect` reports
+field extents, density and velocity out of range, fractions outside `[0, 1]`,
+a near fade that ends before it starts and an out-of-range scatter
+anisotropy, and an empty or oversized pool, a non-positive
 lifetime, fractions outside `[0, 1]`, a parameter whose maximum is below its
 minimum, curve points and gradient stops outside the lifetime, negative sizes,
 a sub emitter amount outside `[1, sub_emitter_max_amount]`, a sub emitter with

@@ -19,7 +19,7 @@ rules it sits inside are in [architecture.md](architecture.md).
 | `<name>.ui` | One interface: entity records carrying `Interface` components | Realized into a scene's [`Ui`](ui.md) |
 | `<name>.vox` | Voxel cells, palette and named models | Referenced by a `voxel.model` component |
 | `<name>.anim` | One animation clip: duration, loop mode, tracks and their keys | Referenced by a `voxel.animation_player` component |
-| `<name>.particles` | One particle effect: emission timing and shape, randomised parameters and their curves, colour ramps, collision, sub emitter and draw settings | Referenced by a `voxel.particle_emitter` component |
+| `<name>.particles` | One particle effect: emission timing and shape, randomised parameters and their curves, colour ramps, collision, sub emitter and draw settings, or a stateless field of particles for rain, snow and dust | Referenced by a `voxel.particle_emitter` component |
 | `<name>.audio` | One selection resource: weighted clip entries, selection mode, repeat avoidance, gain and pitch ranges | Referenced by a `voxel.audio_source` component |
 | `<name>.wav`, `.flac`, `.mp3` | Audio samples | Referenced directly, or through a `.audio` resource |
 | `<asset>.meta` | The asset's identity | Everything that resolves a reference |
@@ -96,7 +96,7 @@ raw pointers and no arbitrary object graphs.
 | `voxel.audio_listener` | Output listener pose | One per entity; only one active in a realised scene |
 | `voxel.audio_zone` | Box-shaped acoustic environment | One per entity |
 | `voxel.animation_player` | A library of animation clips, an autoplay clip, speed, blend, capture and a root motion target | One per entity; references `.anim` assets |
-| `voxel.particle_emitter` | A particle effect, emitting, speed scale, amount ratio and seed | One per entity; references a `.particles` asset |
+| `voxel.particle_emitter` | A particle effect, emitting, speed scale, amount ratio, tint and seed | One per entity; references a `.particles` asset |
 
 Each type declares a stable namespaced key, a schema version, stable property
 keys, defaults, multiplicity and dependency rules in `ComponentRegistry`. The

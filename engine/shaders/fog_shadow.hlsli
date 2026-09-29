@@ -11,6 +11,7 @@ struct FogShadowVolume {
     float cell;
     uint3 dims;
     uint enabled;
+    uint slice_begin;
 };
 
 [[vk::push_constant]] ConstantBuffer<FogShadowVolume> fog_shadow;

@@ -218,6 +218,8 @@ class DirectionalLightAdapter final : public ComponentAdapter {
         light.set_angular_size(
             property_float(context.record, "angular_size", 1.0F));
         light.set_shadow_enabled(property_bool(context.record, "shadow", true));
+        light.set_cloud_shadow_enabled(
+            property_bool(context.record, "cloud_shadow", true));
     }
 
     void remove(Scene& scene, EntityHandle entity) const override {
@@ -373,6 +375,8 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     type.properties.push_back(number("angular_size", "Angular size", 1.0F,
                                      Range{0.0F, 30.0F, 0.01F}));
     type.properties.push_back(scalar("shadow", "Shadow", make_bool(true)));
+    type.properties.push_back(
+        scalar("cloud_shadow", "Cloud shadow", make_bool(true)));
     return type;
 }
 
@@ -651,6 +655,7 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
             property_float(context.record, "speed_scale", 1.0F));
         emitter.set_amount_ratio(
             property_float(context.record, "amount_ratio", 1.0F));
+        emitter.set_tint(property_color(context.record, "tint", Color{}));
         const auto seed =
             static_cast<std::uint32_t>(property_int(context.record, "seed", 0));
         if (seed != emitter.seed()) {
@@ -805,6 +810,7 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
         number("speed_scale", "Speed scale", 1.0F, Range{0.0F, 64.0F, 0.01F}));
     type.properties.push_back(
         number("amount_ratio", "Amount ratio", 1.0F, Range{0.0F, 1.0F, 0.01F}));
+    type.properties.push_back(scalar("tint", "Tint", make_color(Color{})));
     PropertyDescriptor seed = scalar("seed", "Seed", make_int(0));
     seed.minimum = 0.0F;
     seed.maximum = 2147483647.0F;

@@ -227,6 +227,9 @@ add_library(voxel_engine STATIC
     platform/sdl/process_sdl.cpp
     platform/sdl/ui_events_sdl.cpp
     platform/sdl/window_sdl.cpp
+    renderer/atmosphere.cpp
+    renderer/clouds_vulkan.cpp
+    renderer/cover_map_vulkan.cpp
     renderer/depth_correction.cpp
     renderer/frame_resources_vulkan.cpp
     renderer/grid_table.cpp
@@ -238,7 +241,7 @@ add_library(voxel_engine STATIC
     renderer/voxel_constants.cpp
     renderer/voxel_renderer_vulkan.cpp
     renderer/vulkan_buffers.cpp
-    renderer/vulkan_pipelines.cpp
+        renderer/vulkan_pipelines.cpp
     renderer/world_volume_regions.cpp
     renderer/world_volume_vulkan.cpp
       scene/camera.cpp
@@ -274,6 +277,7 @@ add_library(voxel_engine STATIC
     ui/ui.cpp
     ui/widgets.cpp
     ui/imgui/ui_imgui.cpp
+    vfx/particle_field.cpp
     vfx/particles.cpp
     voxel/voxel_grid.cpp
 )
@@ -344,6 +348,7 @@ endfunction()
 voxel_add_shader(voxel_engine fullscreen.vert.hlsl)
 voxel_add_shader(voxel_engine grid_box.vert.hlsl)
 voxel_add_shader(voxel_engine primary.frag.hlsl)
+voxel_add_shader(voxel_engine primary_front.frag.hlsl)
 voxel_add_shader(voxel_engine lighting.comp.hlsl)
 voxel_add_shader(voxel_engine visibility.comp.hlsl)
 voxel_add_shader(voxel_engine temporal.comp.hlsl)
@@ -353,6 +358,16 @@ voxel_add_shader(voxel_engine composite.comp.hlsl)
 voxel_add_shader(voxel_engine bloom_down.comp.hlsl)
 voxel_add_shader(voxel_engine bloom_up.comp.hlsl)
 voxel_add_shader(voxel_engine taa.comp.hlsl)
+voxel_add_shader(voxel_engine exposure_meter.comp.hlsl)
+voxel_add_shader(voxel_engine cloud_noise.comp.hlsl)
+voxel_add_shader(voxel_engine cloud_shadow.comp.hlsl)
+voxel_add_shader(voxel_engine cloud_march.comp.hlsl)
+voxel_add_shader(voxel_engine cloud_resolve.comp.hlsl)
+voxel_add_shader(voxel_engine cover_map.comp.hlsl)
+voxel_add_shader(voxel_engine reflection.comp.hlsl)
+voxel_add_shader(voxel_engine particle_field.vert.hlsl)
+voxel_add_shader(voxel_engine particle_impact.vert.hlsl)
+voxel_add_shader(voxel_engine particle_field.frag.hlsl)
 voxel_add_shader(voxel_engine particle_light.comp.hlsl)
 voxel_add_shader(voxel_engine fog_shadow.comp.hlsl)
 voxel_add_shader(voxel_engine fog_march.comp.hlsl)
@@ -485,6 +500,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_entity_active_groups.cpp
         tests/test_entity_transforms.cpp
         tests/test_voxel_constants.cpp
+        tests/test_atmosphere.cpp
         tests/test_voxel_grid.cpp
         tests/test_vox_model.cpp
         tests/test_project.cpp
@@ -497,6 +513,7 @@ if(VOXEL_BUILD_TESTS)
         tests/test_audio_mixer.cpp
         tests/test_animation.cpp
         tests/test_particles.cpp
+        tests/test_particle_field.cpp
         tests/test_audio_resource.cpp
         tests/test_audio_stream.cpp
         tests/test_audio_spatial.cpp

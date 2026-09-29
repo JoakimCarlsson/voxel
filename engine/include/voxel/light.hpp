@@ -81,9 +81,17 @@ class DirectionalLight final : public Light {
         return sky_mode_;
     }
 
+    void set_cloud_shadow_enabled(bool enabled) noexcept {
+        cloud_shadow_enabled_ = enabled;
+    }
+    [[nodiscard]] bool cloud_shadow_enabled() const noexcept {
+        return cloud_shadow_enabled_;
+    }
+
   private:
     float angular_size_{1.0F};
     SkyMode sky_mode_{SkyMode::LightAndSky};
+    bool cloud_shadow_enabled_{true};
 };
 
 class PointLight final : public Light {

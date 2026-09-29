@@ -195,6 +195,38 @@ constexpr const char* ui_format = "voxel.ui";
     return value == Tonemapper::Aces ? "aces" : "linear";
 }
 
+[[nodiscard]] const char* sky_model_key(SkyModel model) noexcept {
+    return model == SkyModel::Physical ? "physical" : "gradient";
+}
+
+[[nodiscard]] const char* exposure_mode_key(ExposureMode mode) noexcept {
+    return mode == ExposureMode::Auto ? "auto" : "manual";
+}
+
+[[nodiscard]] json::Value write_auto_exposure(const AutoExposure& settings) {
+    json::Value result = json::Value::object();
+    result.set("minimum", json::Value::number(settings.minimum));
+    result.set("maximum", json::Value::number(settings.maximum));
+    result.set("speed", json::Value::number(settings.speed));
+    result.set("key", json::Value::number(settings.key));
+    return result;
+}
+
+[[nodiscard]] AutoExposure read_auto_exposure(const json::Value* source) {
+    AutoExposure settings{};
+    if (source == nullptr) {
+        return settings;
+    }
+    settings.minimum =
+        static_cast<float>(source->number_or("minimum", settings.minimum));
+    settings.maximum =
+        static_cast<float>(source->number_or("maximum", settings.maximum));
+    settings.speed =
+        static_cast<float>(source->number_or("speed", settings.speed));
+    settings.key = static_cast<float>(source->number_or("key", settings.key));
+    return settings;
+}
+
 [[nodiscard]] json::Value write_fog(const Fog& fog) {
     json::Value result = json::Value::object();
     result.set("enabled", json::Value::boolean(fog.enabled));
@@ -229,16 +261,120 @@ constexpr const char* ui_format = "voxel.ui";
     return fog;
 }
 
+[[nodiscard]] json::Value write_clouds(const Clouds& clouds) {
+    json::Value result = json::Value::object();
+    result.set("enabled", json::Value::boolean(clouds.enabled));
+    result.set("coverage", json::Value::number(clouds.coverage));
+    result.set("density", json::Value::number(clouds.density));
+    result.set("type", json::Value::number(clouds.type));
+    result.set("bottom", json::Value::number(clouds.bottom));
+    result.set("thickness", json::Value::number(clouds.thickness));
+    result.set("erosion", json::Value::number(clouds.erosion));
+    result.set("wind", write_vec3(clouds.wind));
+    result.set("shadow", json::Value::number(clouds.shadow));
+    result.set("shape_scale", json::Value::number(clouds.shape_scale));
+    result.set("detail_scale", json::Value::number(clouds.detail_scale));
+    result.set("weather_scale", json::Value::number(clouds.weather_scale));
+    result.set("extinction", json::Value::number(clouds.extinction));
+    result.set("forward_scattering",
+               json::Value::number(clouds.forward_scattering));
+    result.set("back_scattering", json::Value::number(clouds.back_scattering));
+    result.set("back_weight", json::Value::number(clouds.back_weight));
+    result.set("sun_scale", json::Value::number(clouds.sun_scale));
+    result.set("ambient_scale", json::Value::number(clouds.ambient_scale));
+    result.set("ambient_dimming", json::Value::number(clouds.ambient_dimming));
+    result.set("shadow_extent", json::Value::number(clouds.shadow_extent));
+    return result;
+}
+
+[[nodiscard]] json::Value write_atmosphere(const Atmosphere& atmosphere) {
+    json::Value result = json::Value::object();
+    result.set("planet_radius", json::Value::number(atmosphere.planet_radius));
+    result.set("height", json::Value::number(atmosphere.height));
+    result.set("rayleigh", write_color(atmosphere.rayleigh));
+    result.set("rayleigh_height",
+               json::Value::number(atmosphere.rayleigh_height));
+    result.set("mie_height", json::Value::number(atmosphere.mie_height));
+    result.set("mie_anisotropy",
+               json::Value::number(atmosphere.mie_anisotropy));
+    result.set("ozone", json::Value::number(atmosphere.ozone));
+    return result;
+}
+
+[[nodiscard]] Atmosphere read_atmosphere(const json::Value* source) {
+    Atmosphere atmosphere{};
+    if (source == nullptr) {
+        return atmosphere;
+    }
+    const auto number = [source](std::string_view key, float fallback) {
+        return static_cast<float>(source->number_or(key, fallback));
+    };
+    atmosphere.planet_radius =
+        number("planet_radius", atmosphere.planet_radius);
+    atmosphere.height = number("height", atmosphere.height);
+    if (const json::Value* rayleigh = source->find("rayleigh");
+        rayleigh != nullptr) {
+        atmosphere.rayleigh = read_color(rayleigh);
+    }
+    atmosphere.rayleigh_height =
+        number("rayleigh_height", atmosphere.rayleigh_height);
+    atmosphere.mie_height = number("mie_height", atmosphere.mie_height);
+    atmosphere.mie_anisotropy =
+        number("mie_anisotropy", atmosphere.mie_anisotropy);
+    atmosphere.ozone = number("ozone", atmosphere.ozone);
+    return atmosphere;
+}
+
+[[nodiscard]] Clouds read_clouds(const json::Value* source) {
+    Clouds clouds{};
+    if (source == nullptr) {
+        return clouds;
+    }
+    const auto number = [source](std::string_view key, float fallback) {
+        return static_cast<float>(source->number_or(key, fallback));
+    };
+    clouds.enabled = source->bool_or("enabled", false);
+    clouds.coverage = number("coverage", clouds.coverage);
+    clouds.density = number("density", clouds.density);
+    clouds.type = number("type", clouds.type);
+    clouds.bottom = number("bottom", clouds.bottom);
+    clouds.thickness = number("thickness", clouds.thickness);
+    clouds.erosion = number("erosion", clouds.erosion);
+    if (const json::Value* wind = source->find("wind"); wind != nullptr) {
+        clouds.wind = read_vec3(wind);
+    }
+    clouds.shadow = number("shadow", clouds.shadow);
+    clouds.shape_scale = number("shape_scale", clouds.shape_scale);
+    clouds.detail_scale = number("detail_scale", clouds.detail_scale);
+    clouds.weather_scale = number("weather_scale", clouds.weather_scale);
+    clouds.extinction = number("extinction", clouds.extinction);
+    clouds.forward_scattering =
+        number("forward_scattering", clouds.forward_scattering);
+    clouds.back_scattering = number("back_scattering", clouds.back_scattering);
+    clouds.back_weight = number("back_weight", clouds.back_weight);
+    clouds.sun_scale = number("sun_scale", clouds.sun_scale);
+    clouds.ambient_scale = number("ambient_scale", clouds.ambient_scale);
+    clouds.ambient_dimming = number("ambient_dimming", clouds.ambient_dimming);
+    clouds.shadow_extent = number("shadow_extent", clouds.shadow_extent);
+    return clouds;
+}
+
 [[nodiscard]] json::Value
 write_environment(const EnvironmentSettings& settings) {
     json::Value result = json::Value::object();
     result.set("background_mode",
                json::Value::text(background_key(settings.background_mode)));
     result.set("background", write_color(settings.background));
+    result.set("sky_model",
+               json::Value::text(sky_model_key(settings.sky_model)));
     result.set("sky_top", write_color(settings.sky_top));
     result.set("sky_horizon", write_color(settings.sky_horizon));
     result.set("sky_ground", write_color(settings.sky_ground));
     result.set("sky_energy", json::Value::number(settings.sky_energy));
+    result.set("sky_haze", json::Value::number(settings.sky_haze));
+    result.set("star_energy", json::Value::number(settings.star_energy));
+    result.set("star_axis", write_vec3(settings.star_axis));
+    result.set("star_rotation", json::Value::number(settings.star_rotation));
     result.set("ambient_source",
                json::Value::text(ambient_key(settings.ambient_source)));
     result.set("ambient", write_color(settings.ambient));
@@ -262,9 +398,14 @@ write_environment(const EnvironmentSettings& settings) {
     result.set("bloom_intensity",
                json::Value::number(settings.bloom_intensity));
     result.set("exposure", json::Value::number(settings.exposure));
+    result.set("exposure_mode",
+               json::Value::text(exposure_mode_key(settings.exposure_mode)));
+    result.set("auto_exposure", write_auto_exposure(settings.auto_exposure));
     result.set("tonemapper",
                json::Value::text(tonemapper_key(settings.tonemapper)));
     result.set("fog", write_fog(settings.fog));
+    result.set("clouds", write_clouds(settings.clouds));
+    result.set("atmosphere", write_atmosphere(settings.atmosphere));
     return result;
 }
 
@@ -278,11 +419,23 @@ write_environment(const EnvironmentSettings& settings) {
             ? BackgroundMode::Sky
             : BackgroundMode::Color;
     settings.background = read_color(source->find("background"));
+    settings.sky_model =
+        source->string_or("sky_model", "gradient") == "physical"
+            ? SkyModel::Physical
+            : SkyModel::Gradient;
     settings.sky_top = read_color(source->find("sky_top"));
     settings.sky_horizon = read_color(source->find("sky_horizon"));
     settings.sky_ground = read_color(source->find("sky_ground"));
     settings.sky_energy =
         static_cast<float>(source->number_or("sky_energy", 1.0));
+    settings.sky_haze = static_cast<float>(source->number_or("sky_haze", 1.0));
+    settings.star_energy =
+        static_cast<float>(source->number_or("star_energy", 0.0));
+    if (const json::Value* axis = source->find("star_axis"); axis != nullptr) {
+        settings.star_axis = read_vec3(axis);
+    }
+    settings.star_rotation =
+        static_cast<float>(source->number_or("star_rotation", 0.0));
     settings.ambient_source =
         source->string_or("ambient_source", "sky") == "color"
             ? AmbientSource::Color
@@ -308,10 +461,17 @@ write_environment(const EnvironmentSettings& settings) {
     settings.bloom_intensity =
         static_cast<float>(source->number_or("bloom_intensity", 0.08));
     settings.exposure = static_cast<float>(source->number_or("exposure", 1.0));
+    settings.exposure_mode =
+        source->string_or("exposure_mode", "manual") == "auto"
+            ? ExposureMode::Auto
+            : ExposureMode::Manual;
+    settings.auto_exposure = read_auto_exposure(source->find("auto_exposure"));
     settings.tonemapper = source->string_or("tonemapper", "aces") == "linear"
                               ? Tonemapper::Linear
                               : Tonemapper::Aces;
     settings.fog = read_fog(source->find("fog"));
+    settings.clouds = read_clouds(source->find("clouds"));
+    settings.atmosphere = read_atmosphere(source->find("atmosphere"));
     return settings;
 }
 

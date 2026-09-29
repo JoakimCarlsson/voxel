@@ -12,15 +12,19 @@ struct VmaAllocation_T;
 namespace voxel {
 
 inline constexpr float fog_shadow_cell_meters = 0.5F;
+inline constexpr std::uint32_t fog_shadow_cells_per_frame = 1U << 20;
+inline constexpr std::uint32_t fog_shadow_max_phases = 8;
 
 struct FogShadowConstants {
     Vec3 origin{};
     float cell{};
     std::array<std::uint32_t, 3> dims{};
     std::uint32_t enabled{};
+    std::uint32_t slice_begin{};
+    std::array<std::uint32_t, 3> reserved{};
 };
 
-static_assert(sizeof(FogShadowConstants) == 32);
+static_assert(sizeof(FogShadowConstants) == 48);
 
 [[nodiscard]] FogShadowConstants
 make_fog_shadow_constants(const RenderFrame& frame) noexcept;
@@ -63,6 +67,7 @@ class FogVolumeVulkan final {
     vk::ImageView view_{};
     std::array<std::uint32_t, 3> dims_{};
     std::uint32_t generation_{};
+    std::uint32_t next_slice_{};
     bool initialized_{};
 };
 

@@ -1,6 +1,8 @@
 #include "renderer/world_volume_regions.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 
 namespace voxel {
@@ -60,6 +62,13 @@ struct GridBounds {
     return bounds;
 }
 
+struct AxisSpan {
+    float lower{};
+    float upper{};
+    float origin{};
+    std::uint32_t count{};
+};
+
 } // namespace
 
 std::uint64_t CellBox::cells() const noexcept {
@@ -98,6 +107,11 @@ CellBox grid_cell_box(const GridRecord& record,
     return box;
 }
 
+WorldBounds grid_world_bounds(const GridRecord& record) noexcept {
+    const GridBounds bounds = grid_bounds(record);
+    return WorldBounds{bounds.low, bounds.high};
+}
+
 bool grid_fits_world_volume(const GridRecord& record,
                             const RenderWorldVolume& volume) noexcept {
     const GridBounds bounds = grid_bounds(record);
@@ -108,6 +122,92 @@ bool grid_fits_world_volume(const GridRecord& record,
     return bounds.low.x >= volume.origin.x && bounds.low.y >= volume.origin.y &&
            bounds.low.z >= volume.origin.z && bounds.high.x <= end.x &&
            bounds.high.y <= end.y && bounds.high.z <= end.z;
+}
+
+std::vector<std::uint32_t>
+build_fallback_index(std::span<const GridRecord> records,
+                     std::span<const std::uint32_t> fallback) {
+    if (fallback.empty()) {
+        return {};
+    }
+    std::vector<GridBounds> bounds;
+    bounds.reserve(fallback.size());
+    for (const std::uint32_t index : fallback) {
+        GridBounds box = grid_bounds(records[index]);
+        const Vec3 pad{fallback_index_padding_meters,
+                       fallback_index_padding_meters,
+                       fallback_index_padding_meters};
+        bounds.push_back(GridBounds{box.low - pad, box.high + pad});
+    }
+    Vec3 low = bounds.front().low;
+    Vec3 high = bounds.front().high;
+    for (const GridBounds& box : bounds) {
+        low = Vec3{std::min(low.x, box.low.x), std::min(low.y, box.low.y),
+                   std::min(low.z, box.low.z)};
+        high = Vec3{std::max(high.x, box.high.x), std::max(high.y, box.high.y),
+                    std::max(high.z, box.high.z)};
+    }
+    const float longest =
+        std::max({high.x - low.x, high.y - low.y, high.z - low.z});
+    const float cell = std::max(
+        fallback_index_cell_meters,
+        longest / static_cast<float>(fallback_index_max_cells_per_axis));
+    const auto cells_along = [cell](float extent) {
+        return std::clamp(static_cast<std::uint32_t>(std::ceil(extent / cell)),
+                          1U, fallback_index_max_cells_per_axis);
+    };
+    const std::array<std::uint32_t, 3> dims{cells_along(high.x - low.x),
+                                            cells_along(high.y - low.y),
+                                            cells_along(high.z - low.z)};
+    const auto cell_range = [cell](const AxisSpan& span) {
+        const auto first = static_cast<std::int64_t>(
+            std::floor((span.lower - span.origin) / cell));
+        const auto last = static_cast<std::int64_t>(
+            std::floor((span.upper - span.origin) / cell));
+        return std::array<std::uint32_t, 2>{
+            static_cast<std::uint32_t>(
+                std::clamp<std::int64_t>(first, 0, span.count - 1)),
+            static_cast<std::uint32_t>(
+                std::clamp<std::int64_t>(last, 0, span.count - 1))};
+    };
+    const std::size_t cell_count =
+        static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
+    std::vector<std::vector<std::uint32_t>> lists(cell_count);
+    for (std::size_t i = 0; i < fallback.size(); ++i) {
+        const auto x = cell_range(
+            AxisSpan{bounds[i].low.x, bounds[i].high.x, low.x, dims[0]});
+        const auto y = cell_range(
+            AxisSpan{bounds[i].low.y, bounds[i].high.y, low.y, dims[1]});
+        const auto z = cell_range(
+            AxisSpan{bounds[i].low.z, bounds[i].high.z, low.z, dims[2]});
+        for (std::uint32_t cz = z[0]; cz <= z[1]; ++cz) {
+            for (std::uint32_t cy = y[0]; cy <= y[1]; ++cy) {
+                for (std::uint32_t cx = x[0]; cx <= x[1]; ++cx) {
+                    lists[(static_cast<std::size_t>(cz) * dims[1] + cy) *
+                              dims[0] +
+                          cx]
+                        .push_back(fallback[i]);
+                }
+            }
+        }
+    }
+    std::vector<std::uint32_t> words(fallback_index_header_words +
+                                     cell_count * 2);
+    words[0] = dims[0];
+    words[1] = dims[1];
+    words[2] = dims[2];
+    words[3] = std::bit_cast<std::uint32_t>(cell);
+    words[4] = std::bit_cast<std::uint32_t>(low.x);
+    words[5] = std::bit_cast<std::uint32_t>(low.y);
+    words[6] = std::bit_cast<std::uint32_t>(low.z);
+    for (std::size_t c = 0; c < cell_count; ++c) {
+        words[fallback_index_header_words + c * 2] =
+            static_cast<std::uint32_t>(words.size());
+        words[fallback_index_header_words + c * 2 + 1] =
+            static_cast<std::uint32_t>(lists[c].size());
+        words.insert(words.end(), lists[c].begin(), lists[c].end());
+    }
+    return words;
 }
 
 std::vector<CellBox> merge_boxes(std::vector<CellBox> boxes) {

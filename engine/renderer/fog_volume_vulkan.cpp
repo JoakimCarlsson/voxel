@@ -25,6 +25,15 @@ namespace {
 constexpr std::uint32_t group_size = 4;
 constexpr std::uint32_t max_cells_per_axis = 256;
 
+std::uint32_t
+refresh_phases(const std::array<std::uint32_t, 3>& dims) noexcept {
+    const std::uint64_t cells =
+        static_cast<std::uint64_t>(dims[0]) * dims[1] * dims[2];
+    const auto phases = static_cast<std::uint32_t>(
+        (cells + fog_shadow_cells_per_frame - 1) / fog_shadow_cells_per_frame);
+    return std::clamp(phases, 1U, fog_shadow_max_phases);
+}
+
 } // namespace
 
 FogShadowConstants
@@ -151,12 +160,15 @@ bool FogVolumeVulkan::ensure(const FogShadowConstants& constants) {
     device_.waitIdle();
     destroy();
     create(constants.dims);
+    next_slice_ = 0;
     return true;
 }
 
 void FogVolumeVulkan::record(vk::CommandBuffer command_buffer,
                              vk::DescriptorSet frame_set,
                              const FogShadowConstants& constants) {
+    FogShadowConstants slab = constants;
+    const bool fresh = !initialized_;
     if (!initialized_) {
         image_barrier(command_buffer,
                       ImageBarrier{vk::Image{image_},
@@ -175,11 +187,23 @@ void FogVolumeVulkan::record(vk::CommandBuffer command_buffer,
     const std::array sets{frame_set, set_};
     command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, layout_,
                                       0, sets, {});
+    const std::uint32_t total_groups =
+        group_count(constants.dims[2], group_size);
+    const std::uint32_t phases =
+        fresh ? 1U : std::min(refresh_phases(constants.dims), total_groups);
+    const std::uint32_t groups_per_phase = (total_groups + phases - 1) / phases;
+    if (next_slice_ >= total_groups) {
+        next_slice_ = 0;
+    }
+    const std::uint32_t first_group = next_slice_;
+    const std::uint32_t groups =
+        std::min(groups_per_phase, total_groups - first_group);
+    next_slice_ = first_group + groups;
+    slab.slice_begin = first_group * group_size;
     command_buffer.pushConstants(layout_, vk::ShaderStageFlagBits::eCompute, 0,
-                                 sizeof(FogShadowConstants), &constants);
+                                 sizeof(FogShadowConstants), &slab);
     command_buffer.dispatch(group_count(constants.dims[0], group_size),
-                            group_count(constants.dims[1], group_size),
-                            group_count(constants.dims[2], group_size));
+                            group_count(constants.dims[1], group_size), groups);
     image_barrier(command_buffer,
                   ImageBarrier{vk::Image{image_}, vk::ImageLayout::eGeneral,
                                vk::ImageLayout::eGeneral,

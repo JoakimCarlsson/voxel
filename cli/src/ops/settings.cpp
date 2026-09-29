@@ -9,7 +9,15 @@
 namespace voxel::cli {
 namespace {
 
-enum class SettingType : std::uint8_t { Bool, Float, Color, Enum, Guid, Path };
+enum class SettingType : std::uint8_t {
+    Bool,
+    Float,
+    Color,
+    Vector,
+    Enum,
+    Guid,
+    Path
+};
 
 struct SettingSpec {
     std::string_view key;
@@ -21,10 +29,15 @@ struct SettingSpec {
     static const std::vector<SettingSpec> specs{
         {"environment.background_mode", SettingType::Enum, {"color", "sky"}},
         {"environment.background", SettingType::Color, {}},
+        {"environment.sky_model", SettingType::Enum, {"gradient", "physical"}},
         {"environment.sky_top", SettingType::Color, {}},
         {"environment.sky_horizon", SettingType::Color, {}},
         {"environment.sky_ground", SettingType::Color, {}},
         {"environment.sky_energy", SettingType::Float, {}},
+        {"environment.sky_haze", SettingType::Float, {}},
+        {"environment.star_energy", SettingType::Float, {}},
+        {"environment.star_axis", SettingType::Vector, {}},
+        {"environment.star_rotation", SettingType::Float, {}},
         {"environment.ambient_source", SettingType::Enum, {"color", "sky"}},
         {"environment.ambient", SettingType::Color, {}},
         {"environment.ambient_energy", SettingType::Float, {}},
@@ -39,6 +52,10 @@ struct SettingSpec {
         {"environment.bloom_threshold", SettingType::Float, {}},
         {"environment.bloom_intensity", SettingType::Float, {}},
         {"environment.exposure", SettingType::Float, {}},
+        {"environment.exposure_mode", SettingType::Enum, {"manual", "auto"}},
+        {"environment.auto_exposure_minimum", SettingType::Float, {}},
+        {"environment.auto_exposure_maximum", SettingType::Float, {}},
+        {"environment.auto_exposure_speed", SettingType::Float, {}},
         {"environment.tonemapper", SettingType::Enum, {"linear", "aces"}},
         {"environment.fog_enabled", SettingType::Bool, {}},
         {"environment.fog_color", SettingType::Color, {}},
@@ -48,6 +65,34 @@ struct SettingSpec {
         {"environment.fog_anisotropy", SettingType::Float, {}},
         {"environment.fog_distance", SettingType::Float, {}},
         {"environment.fog_ambient", SettingType::Float, {}},
+        {"environment.clouds_enabled", SettingType::Bool, {}},
+        {"environment.clouds_coverage", SettingType::Float, {}},
+        {"environment.clouds_density", SettingType::Float, {}},
+        {"environment.clouds_type", SettingType::Float, {}},
+        {"environment.clouds_bottom", SettingType::Float, {}},
+        {"environment.clouds_thickness", SettingType::Float, {}},
+        {"environment.clouds_erosion", SettingType::Float, {}},
+        {"environment.clouds_wind", SettingType::Vector, {}},
+        {"environment.clouds_shadow", SettingType::Float, {}},
+        {"environment.atmosphere_planet_radius", SettingType::Float, {}},
+        {"environment.atmosphere_height", SettingType::Float, {}},
+        {"environment.atmosphere_rayleigh_height", SettingType::Float, {}},
+        {"environment.atmosphere_mie_height", SettingType::Float, {}},
+        {"environment.atmosphere_mie_anisotropy", SettingType::Float, {}},
+        {"environment.atmosphere_ozone", SettingType::Float, {}},
+        {"environment.clouds_shape_scale", SettingType::Float, {}},
+        {"environment.clouds_detail_scale", SettingType::Float, {}},
+        {"environment.clouds_weather_scale", SettingType::Float, {}},
+        {"environment.clouds_extinction", SettingType::Float, {}},
+        {"environment.clouds_forward_scattering", SettingType::Float, {}},
+        {"environment.clouds_back_scattering", SettingType::Float, {}},
+        {"environment.clouds_back_weight", SettingType::Float, {}},
+        {"environment.clouds_sun_scale", SettingType::Float, {}},
+        {"environment.clouds_ambient_scale", SettingType::Float, {}},
+        {"environment.clouds_ambient_dimming", SettingType::Float, {}},
+        {"environment.clouds_shadow_extent", SettingType::Float, {}},
+        {"environment.auto_exposure_key", SettingType::Float, {}},
+        {"environment.atmosphere_rayleigh", SettingType::Color, {}},
         {"acoustics.reverb_send", SettingType::Float, {}},
         {"acoustics.reverb_decay", SettingType::Float, {}},
         {"acoustics.reverb_damping", SettingType::Float, {}},
@@ -75,6 +120,24 @@ struct SettingSpec {
     EnvironmentSettings& environment = settings.environment;
     if (key == "environment.sky_energy") {
         return &environment.sky_energy;
+    }
+    if (key == "environment.sky_haze") {
+        return &environment.sky_haze;
+    }
+    if (key == "environment.star_energy") {
+        return &environment.star_energy;
+    }
+    if (key == "environment.star_rotation") {
+        return &environment.star_rotation;
+    }
+    if (key == "environment.auto_exposure_minimum") {
+        return &environment.auto_exposure.minimum;
+    }
+    if (key == "environment.auto_exposure_maximum") {
+        return &environment.auto_exposure.maximum;
+    }
+    if (key == "environment.auto_exposure_speed") {
+        return &environment.auto_exposure.speed;
     }
     if (key == "environment.ambient_energy") {
         return &environment.ambient_energy;
@@ -117,6 +180,81 @@ struct SettingSpec {
     }
     if (key == "environment.fog_ambient") {
         return &environment.fog.ambient;
+    }
+    if (key == "environment.clouds_coverage") {
+        return &environment.clouds.coverage;
+    }
+    if (key == "environment.clouds_density") {
+        return &environment.clouds.density;
+    }
+    if (key == "environment.clouds_type") {
+        return &environment.clouds.type;
+    }
+    if (key == "environment.clouds_bottom") {
+        return &environment.clouds.bottom;
+    }
+    if (key == "environment.clouds_thickness") {
+        return &environment.clouds.thickness;
+    }
+    if (key == "environment.clouds_erosion") {
+        return &environment.clouds.erosion;
+    }
+    if (key == "environment.clouds_shadow") {
+        return &environment.clouds.shadow;
+    }
+    if (key == "environment.atmosphere_planet_radius") {
+        return &environment.atmosphere.planet_radius;
+    }
+    if (key == "environment.atmosphere_height") {
+        return &environment.atmosphere.height;
+    }
+    if (key == "environment.atmosphere_rayleigh_height") {
+        return &environment.atmosphere.rayleigh_height;
+    }
+    if (key == "environment.atmosphere_mie_height") {
+        return &environment.atmosphere.mie_height;
+    }
+    if (key == "environment.atmosphere_mie_anisotropy") {
+        return &environment.atmosphere.mie_anisotropy;
+    }
+    if (key == "environment.atmosphere_ozone") {
+        return &environment.atmosphere.ozone;
+    }
+    if (key == "environment.clouds_shape_scale") {
+        return &environment.clouds.shape_scale;
+    }
+    if (key == "environment.clouds_detail_scale") {
+        return &environment.clouds.detail_scale;
+    }
+    if (key == "environment.clouds_weather_scale") {
+        return &environment.clouds.weather_scale;
+    }
+    if (key == "environment.clouds_extinction") {
+        return &environment.clouds.extinction;
+    }
+    if (key == "environment.clouds_forward_scattering") {
+        return &environment.clouds.forward_scattering;
+    }
+    if (key == "environment.clouds_back_scattering") {
+        return &environment.clouds.back_scattering;
+    }
+    if (key == "environment.clouds_back_weight") {
+        return &environment.clouds.back_weight;
+    }
+    if (key == "environment.clouds_sun_scale") {
+        return &environment.clouds.sun_scale;
+    }
+    if (key == "environment.clouds_ambient_scale") {
+        return &environment.clouds.ambient_scale;
+    }
+    if (key == "environment.clouds_ambient_dimming") {
+        return &environment.clouds.ambient_dimming;
+    }
+    if (key == "environment.clouds_shadow_extent") {
+        return &environment.clouds.shadow_extent;
+    }
+    if (key == "environment.auto_exposure_key") {
+        return &environment.auto_exposure.key;
     }
     if (key == "acoustics.reverb_send") {
         return &settings.acoustics.reverb.send;
@@ -161,6 +299,9 @@ struct SettingSpec {
     if (key == "environment.fog_enabled") {
         return &settings.environment.fog.enabled;
     }
+    if (key == "environment.clouds_enabled") {
+        return &settings.environment.clouds.enabled;
+    }
     if (key == "destruction.enabled") {
         return &settings.destruction.enabled;
     }
@@ -187,6 +328,19 @@ struct SettingSpec {
     if (key == "environment.fog_color") {
         return &environment.fog.color;
     }
+    if (key == "environment.atmosphere_rayleigh") {
+        return &environment.atmosphere.rayleigh;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] Vec3* vector_of(SceneSettings& settings, std::string_view key) {
+    if (key == "environment.star_axis") {
+        return &settings.environment.star_axis;
+    }
+    if (key == "environment.clouds_wind") {
+        return &settings.environment.clouds.wind;
+    }
     return nullptr;
 }
 
@@ -200,6 +354,14 @@ struct SettingSpec {
     if (key == "environment.ambient_source") {
         return environment.ambient_source == AmbientSource::Sky ? "sky"
                                                                 : "color";
+    }
+    if (key == "environment.sky_model") {
+        return environment.sky_model == SkyModel::Physical ? "physical"
+                                                           : "gradient";
+    }
+    if (key == "environment.exposure_mode") {
+        return environment.exposure_mode == ExposureMode::Auto ? "auto"
+                                                               : "manual";
     }
     return environment.tonemapper == Tonemapper::Aces ? "aces" : "linear";
 }
@@ -216,6 +378,16 @@ void set_enum(SceneSettings& settings, const SettingSpec& spec,
     if (key == "environment.ambient_source") {
         environment.ambient_source =
             value == "sky" ? AmbientSource::Sky : AmbientSource::Color;
+        return;
+    }
+    if (key == "environment.sky_model") {
+        environment.sky_model =
+            value == "physical" ? SkyModel::Physical : SkyModel::Gradient;
+        return;
+    }
+    if (key == "environment.exposure_mode") {
+        environment.exposure_mode =
+            value == "auto" ? ExposureMode::Auto : ExposureMode::Manual;
         return;
     }
     environment.tonemapper =
@@ -237,6 +409,9 @@ void set_enum(SceneSettings& settings, const SettingSpec& spec,
             break;
         case SettingType::Color:
             out.set(key, from_color(*color_of(copy, spec.key)));
+            break;
+        case SettingType::Vector:
+            out.set(key, from_vec3(*vector_of(copy, spec.key)));
             break;
         case SettingType::Enum:
             out.set(key, Value::text(enum_text(settings, spec.key)));
@@ -313,6 +488,16 @@ OpResult scene_settings(Context& context, const Invocation& call) {
                               open->located.relative, std::string{key});
             }
             *color_of(after, key) = Color{parsed.x, parsed.y, parsed.z};
+            break;
+        }
+        case SettingType::Vector: {
+            Vec3 parsed{};
+            if (!read_vector(value, parsed)) {
+                return failed(ExitCode::Validation, "bad_vector",
+                              std::string{key} + " takes x,y,z",
+                              open->located.relative, std::string{key});
+            }
+            *vector_of(after, key) = parsed;
             break;
         }
         case SettingType::Enum: {

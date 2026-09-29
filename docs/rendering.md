@@ -25,7 +25,14 @@ reactivating the branch puts it back in the next frame unchanged. See
 
 The primary pass draws only grids whose transformed bounds intersect the camera
 frustum. Its visible-grid index buffer preserves the full grid table indices
-stored in the G-buffer. Off-screen grids remain in the world volume and grid
+stored in the G-buffer. Grids away from the camera are drawn first, nearest
+first, as the front faces of their boxes with `primary_front.frag.hlsl`, which
+declares `SV_DepthLessEqual` so the depth test can reject a box that lies behind
+what is already drawn before its fragment shader traces anything. Grids within
+two near-plane distances and a quarter metre of the camera, whose front faces
+would be clipped, follow as back faces with `primary.frag.hlsl`. The visible-grid
+buffer holds the first group and then the second, and a push constant gives the
+draw its first entry. Off-screen grids remain in the world volume and grid
 table so they can cast shadows into the view; visibility rays run from visible
 surfaces rather than from every grid.
 
@@ -33,20 +40,26 @@ surfaces rather than from every grid.
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes |
 | 1b | World volume | Compute | Grid table, voxels | World ids and occupancy, only where a grid changed |
-| 2 | Primary | Fragment, own rendering scope | Set 0 | G-buffer position, albedo, surface and material, depth |
+| 1c | Cloud shadow | Compute, 8x8 groups, 256x256, only with clouds enabled; the first frame also generates the cloud noise | Cloud noise, set 0 | Cloud shadow map |
+| 1d | Cover map | Compute, 8x8 groups, 256x256, only while wetness, puddles or snow are set or a field particle effect stops at cover | World volume, set 0 | Cover map |
+| 2 | Primary | Fragment, own rendering scope | Set 0, cover map | G-buffer position, albedo, surface and material, depth |
 | 3 | Lighting | Compute, 8x8 groups, full resolution | G-buffer, set 0 | Unshadowed irradiance and specular |
 | 3b | Visibility | Compute, 8x8 groups, half resolution | G-buffer, set 0 | Noisy visibility |
 | 4 | Temporal | Compute, half resolution | Noisy visibility, previous history, G-buffer, set 0 | Current visibility history and metadata, filter input |
 | 5 | À-trous, twice | Compute, half resolution | Filter images, G-buffer | Filtered visibility |
 | 5a | Fog shadow | Compute, 4x4x4 groups, one thread per 0.5 m cell | Set 0 | Sun visibility volume |
-| 5b | Fog march | Compute, 8x8 groups, half resolution | G-buffer position, sun visibility volume, set 0 | Noisy in-scattering and transmittance |
-| 5c | Fog resolve | Compute, half resolution | Noisy fog, previous fog history, G-buffer position, set 0 | Current fog history, resolved fog |
-| 5d | Particle lighting | Compute, 64 particles per group | Sorted particles, density volume, set 0 | One SH lighting record per particle |
-| 5e | Particles | Vertex and fragment, own rendering scope | Particle buffers, G-buffer position, depth | Particle radiance and transmittance |
+| 5b | Fog march | Compute, 8x8 groups, quarter resolution | G-buffer position, sun visibility volume, set 0 | Noisy in-scattering and transmittance |
+| 5c | Fog resolve | Compute, quarter resolution | Noisy fog, previous fog history, G-buffer position, set 0 | Current fog history, resolved fog |
+| 5c2 | Clouds, march and resolve | Compute, 8x8 groups, half resolution, only with clouds enabled | Cloud noise, previous cloud history, set 0 | Cloud light and sky visibility, current history, resolved clouds |
+| 5d | Particle lighting | Compute, 64 particles per group, skips unlit and analytic particles | Sorted particles, density volume, set 0 | One SH lighting record per particle |
+| 5e | Particles | Vertex and fragment, own rendering scope; simulated particles of the `scene` layer, then each field effect's particles and impacts | Particle buffers, field records, cover map, G-buffer position, depth | Particle radiance and transmittance |
+| 5e2 | Reflections | Compute, 8x8 groups, half resolution, only while surface weather is set | G-buffer position, surface and material, world volume, set 0 | Mirror radiance for glossy pixels |
 | 5f | HDR composite | Compute, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, set 0 | Current HDR colour |
 | 5g | Temporal antialiasing | Compute, full resolution | Current HDR colour, previous colour and metadata, G-buffer, particles, set 0 | Current colour history and metadata |
-| 5h | Bloom | Compute, half resolution down to 1/32 | Current HDR colour history and bloom levels | Five downsample levels and four upsample levels |
-| 6 | Tone map | Fragment, swapchain pass | Current colour history, bloom, set 0 | Swapchain colour |
+| 5h | Exposure meter | Compute, one 8x8 group, only in `Auto` exposure mode | Current HDR colour history, set 0 | Log-average luminance, read by the host after the next fence wait |
+| 5i | Bloom | Compute, half resolution down to 1/32 | Current HDR colour history and bloom levels | Five downsample levels and four upsample levels |
+| 5j | Sharp particles | Vertex and fragment, own rendering scope, only while a particle effect draws in the `sharp` layer | Particle buffers, field records, cover map, depth, set 0 | Sharp layer radiance and transmittance |
+| 6 | Tone map | Fragment, swapchain pass | Current colour history, bloom, sharp layer, set 0 | Swapchain colour |
 | 7 | Debug lines | Fragment, swapchain pass | Vertex buffer, set 0 | Swapchain colour |
 | 8 | User interface | Fragment, swapchain pass | Interface draw data, glyph atlas | Swapchain colour |
 
@@ -151,21 +164,25 @@ disabled beyond a clear.
 The fog shadow pass bakes the visibility of the first shadowed, scene-lighting
 directional light into a 3D `R32_SFLOAT` image over the world volume, at
 `fog_shadow_cell_meters` (0.5 m) per cell and at most 256 cells per axis: one
-`world_trace_any` ray and one coarse smoke transmittance per cell, redone every
-frame, so a breaking wall opens a shaft the frame it breaks. `FogVolumeVulkan`
+`world_trace_any` ray and one coarse smoke transmittance per cell, refreshed in
+slabs of whole 4-cell layers so that about `fog_shadow_cells_per_frame` cells
+(2^20) are traced per frame, at most `fog_shadow_max_phases` (8) frames per full
+refresh: a breaking wall opens a shaft within a few frames, and a freshly created
+volume is filled in one frame. `FogVolumeVulkan`
 recreates the image when the world volume's size changes, and the fog march's
 set 1 is rebuilt with it.
 
-`fog_march.comp.hlsl` runs at half resolution, one ray per visibility pixel
-through the same representative full-resolution pixel the visibility pass
-uses, in six jittered steps. At each step it picks one light among those whose
+`fog_march.comp.hlsl` runs at quarter resolution (`fog_scale`), one ray per fog
+pixel through the full-resolution pixel at the centre of its 4x4 block, in six jittered steps. At each step it picks one light among those whose
 range the view ray passes through, with probability proportional to the
 luminance of its unshadowed, phase-weighted contribution, and divides by that
 probability, so the sun, a lamp and a fire each get samples where they matter.
 The sun's visibility comes from the baked volume when its eight surrounding
 cells agree to within 0.1, which is everywhere except the edge of a shadow; on
-an edge, and for every other light, the step traces its own shadow ray, reused
-on alternate steps in a checkerboard that flips every frame. The ambient term
+an edge, and for every other light, the step traces its own shadow ray. One random number picks the light for every step of a ray,
+so the light rarely changes along it and the shadow ray is reused for up to
+`fog_trace_period` (6) steps; which step traces is offset per 8x8 block and per
+frame, so a wave traces together or not at all. The ambient term
 is `frame.ambient * ambient / pi`. The pass writes in-scattered radiance and
 transmittance.
 
@@ -217,18 +234,24 @@ throws with the format name.
 | `gbuffer_material` | `R8G8_UNORM` | Roughness in `r`, metallic in `g` |
 | `irradiance` | `R16G16B16A16_SFLOAT` | Unshadowed direct diffuse irradiance, noise-free |
 | `specular` | `R16G16B16A16_SFLOAT` | Unshadowed direct specular, demodulated by the specular tint, noise-free |
-| `visibility_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's diffuse visibility, specular visibility and ambient occlusion |
-| `history_visibility[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
+| `visibility_noisy` | `R16G16B16A16_SFLOAT`, quarter resolution | This frame's diffuse visibility, specular visibility and ambient occlusion |
+| `history_visibility[2]` | `R16G16B16A16_SFLOAT`, quarter resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
 | `history_meta[2]` | `R32G32B32A32_UINT`, half resolution | View distance bits, sample count as float bits, surface id, fast specular visibility and occlusion as two halves |
-| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, half resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
+| `filter_a`, `filter_b` | `R16G16B16A16_SFLOAT`, quarter resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
 | `particles` | `R16G16B16A16_SFLOAT` | Premultiplied particle radiance, transmittance of the particles in `a` |
-| `fog_noisy` | `R16G16B16A16_SFLOAT`, half resolution | This frame's fog in-scattering, transmittance in `a` |
-| `fog_history[2]` | `R16G16B16A16_SFLOAT`, half resolution | Accumulated fog, ping-pong by frame parity |
-| `fog_resolved` | `R16G16B16A16_SFLOAT`, half resolution | The fog the composite upsamples |
+| `reflection` | `R16G16B16A16_SFLOAT`, quarter resolution | Radiance seen along the mirror ray of each glossy pixel, 1 in `a` where traced |
+| `weather_layer` | `R16G16B16A16_SFLOAT` | Premultiplied radiance of the particles in the `sharp` layer, transmittance in `a`; read by the tone map only while such particles are drawn |
+| `fog_noisy` | `R16G16B16A16_SFLOAT`, quarter resolution | This frame's fog in-scattering, transmittance in `a` |
+| `fog_history[2]` | `R16G16B16A16_SFLOAT`, quarter resolution | Accumulated fog, ping-pong by frame parity |
+| `fog_resolved` | `R16G16B16A16_SFLOAT`, quarter resolution | The fog the composite upsamples |
+| `cloud_light`, `cloud_sky_visibility` | `R16G16B16A16_SFLOAT`, quarter resolution | This frame's cloud march |
+| `cloud_history_light[2]`, `cloud_history_visibility[2]` | `R16G16B16A16_SFLOAT`, quarter resolution | Accumulated clouds, ping-pong by frame parity |
+| `cloud_resolved_light`, `cloud_resolved_visibility` | `R16G16B16A16_SFLOAT`, quarter resolution | The clouds the composite upsamples |
 | `color_current` | `R16G16B16A16_SFLOAT` | Current frame's pre-exposure HDR colour, glass reactivity in `a` |
 | `color_history[2]` | `R16G16B16A16_SFLOAT` | Accumulated HDR colour and sample count in `a`, ping-pong by frame parity |
 | `color_meta[2]` | `R32G32_UINT` | View distance bits and surface id; zero depth bits mark invalid history |
 | Sun visibility | `R32_SFLOAT`, 3D, owned by `FogVolumeVulkan` | Baked sun visibility for the fog march |
+| Cover map | `R32_SFLOAT`, 256x256, owned by `CoverMapVulkan` | Height of the highest solid voxel over each column near the camera |
 
 Non-attachment images stay in the general layout and are read by subscript on
 an `RWTexture2D`, so the renderer uses no samplers. The G-buffer flips between
@@ -240,15 +263,18 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 464 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 928 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
-| 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
+| 3 | Storage buffer | Per grid, packed voxel material bytes four per 32-bit word, then the grid's brick and block occupancy bits |
 | 4 | Storage buffer | Palettes, 256 entries per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, transmission, _)` |
 | 7 | Storage buffer | `GridRecord[]` as each grid stood in the previous frame, in this frame's order |
 | 10 | Storage buffer | Grid indices the world volume gathers from, one list per dirty region |
 | 11 | Storage buffer | The particle density volume, one float per cell |
-| 12 | Storage buffer | Indices of grids that contain transmissive voxels, rebuilt when grid content changes |
+| 12 | Storage buffer | Indices of the grids that contain transmissive voxels and intersect the view, rebuilt every frame |
+| 15 | Storage buffer | The exposure meter: log-average luminance and a written flag |
+| 16 | Storage image | The cloud shadow map, `R16_SFLOAT`, 256x256 over 4096 m around the camera, owned by `CloudsVulkan`. Declared read-only in every shader but the one that writes it |
+| 17 | Storage image | The cover map, `R32_SFLOAT`, 256x256 over the weather's cover extent around the camera, owned by `CoverMapVulkan`. Declared read-only in every shader but the one that writes it, so the vertex and fragment stages may read it without `vertexPipelineStoresAndAtomics` |
 
 Every offset in those structures is pinned by `static_assert` in
 `engine/renderer/voxel_constants.hpp` and checked again in
@@ -348,12 +374,28 @@ by grid: one 32-bit grid id per voxel-sized cell and four occupancy levels,
 each a 2x2x2 reduction of the one below, which let a ray skip 2, 4, 8 or 16
 empty cells at a time.
 
-Grids whose bounds extend outside the volume are kept in a separate per-frame
-list. After tracing the volume, a shadow or occlusion ray tests these grids
-directly. This preserves shadows across the whole scene while keeping the dense
-volume small. Primary rendering already draws each grid's bounding box, so
+Grids whose bounds extend outside the volume are kept in a per-frame fallback
+index. The world volume is at most 1024 cells along an axis, so a scene larger
+than 102.4 m puts most of its grids here. `build_fallback_index` buckets the
+grids' world bounds, grown by 0.2 m, into a uniform grid of cells 3.2 m wide
+(wider only to stay under 128 cells an axis) and writes it into the fallback
+buffer (binding 13): eight header words holding the cell counts, the cell width
+and the origin, then an offset and count per cell, then the grid indices.
+After tracing the volume, `fallback_trace` walks the cells a ray crosses with a
+3D DDA and tests only the grids listed in each, remembering the last four it
+tested, so a ray costs the grids near it and not every grid in the scene. The
+result is the same as testing every grid. This preserves shadows across the
+whole scene while keeping the dense volume small. Primary rendering already draws each grid's bounding box, so
 boxes outside the view produce no fragments; shadow casters remain available
 even when they are behind the camera.
+
+Inside a grid, `trace_grid` skips empty space with two occupancy levels stored
+in the voxel buffer straight after the grid's material words: one bit per 4x4x4
+brick and one per 16x16x16 block, set when any voxel in it is non-empty, sized by
+`grid_occupancy_words`. On entering a new brick the ray reads its bit; an empty
+brick, or the empty block that holds it, is left at the far face in one step
+instead of one voxel at a time. `FrameResourcesVulkan` builds the bits when a
+grid's `version()` changes and keeps them per handle otherwise.
 
 `WorldVolumeTracker` compares each frame's grids with the last frame's by
 handle, `version()` and `transform_version()`, and rebuilds only what changed.
@@ -449,13 +491,204 @@ Fog is laid over the result first, as `color * fog.a + fog.rgb`, then
 particles, as
 `color * particles.a + particles.rgb`, so they are HDR and share the world's
 exposure and tone curve.
-The temporally resolved result is multiplied by exposure and tonemapped with the ACES fit, which
-scales its input by 0.6 as the Narkowicz fit expects, or left linear, then
+Particles of the `sharp` layer are applied in the tone map, after TAA, so they are read from
+`weather_layer` and multiplied by the same exposure. The temporally resolved result is multiplied by exposure and tonemapped with the ACES fit, which
+scales its input by 0.6 as the Narkowicz fit expects, applied to the brightest channel so
+the pixel keeps its hue, rolling towards the per-channel fit over the five stops above
+the display range so the brightest highlights still burn to white, or left linear, then
 written to the sRGB swapchain, which applies the transfer function.
 
 The gradient sky blends horizon to top above the horizon and horizon to ground
-below it, scaled by sky energy, and adds a disc for every directional light
-whose sky mode includes the sky.
+below it, scaled by sky energy. The physical sky marches the view ray in 16
+quadratically spaced steps through an atmosphere 100 km deep over a 6360 km
+planet, in kilometres so the planet's radius keeps float precision, with
+Rayleigh scattering, Cornette-Shanks Mie scattering scaled by haze and an ozone
+absorption layer. Each step marches six steps towards every sky light for its
+transmittance, and a ray that meets the planet ends on the ground, lit through
+the air with the ground colour as albedo. The single-scattering result is
+scaled by a fixed gain of 6 that stands in for multiple scattering in the
+engine's artistic light units. Both skies then add a disc for every sky light
+and the star field, a hashed jittered point per cell of a 160-cell lattice on
+the sphere, turned by `star_rotation` about `star_axis`, both dimmed by the view ray's
+transmittance.
+
+`FrameUniforms` carries up to four sky lights, their direction, angular radius
+and unattenuated radiance, separately from the light buffer. On the host,
+`build_render_frame` multiplies each sky light's scene radiance by the same
+atmosphere's transmittance from the camera's height towards it, faded over its
+disc as it crosses the horizon, and drops its scene lighting when that reaches
+zero, and `make_frame_uniforms` averages the physical sky over 32 directions
+for the sky ambient. The CPU and shader models share their constants and are
+kept in step by `engine/tests/test_atmosphere.cpp`.
+
+In `Auto` exposure mode, `exposure_meter.comp.hlsl` averages the log luminance
+of a 64x64 grid of samples of the resolved HDR colour in one workgroup and
+writes it to a host-visible buffer. The renderer reads it at the start of the
+next frame, adapts its exposure towards `0.18 / exp(average)` within the
+scene's limits over `RenderFrame::delta_seconds`, and multiplies the authored
+exposure by the result. The bloom threshold is divided by the same factor.
+
+## Clouds
+
+The atmosphere and cloud constants below are the defaults of `Atmosphere`
+and `Clouds`; every one of them reaches the shaders through `FrameUniforms`,
+so a scene can change them.
+
+`CloudsVulkan` generates three tileable noise textures once, on the first
+frame, in `cloud_noise.comp.hlsl`: a 128³ `RGBA8` shape noise whose red channel
+is Perlin-Worley and whose other channels are Worley fBm at rising
+frequencies, a 32³ detail noise of three Worley fBms, and a 512² weather map
+of coverage and cloud type. When the environment carries a weather map, it is
+copied into the weather texture instead, through a host-visible staging buffer,
+the texture being recreated at the map's size; setting it back to `nullptr`
+regenerates the procedural map. They are sampled through one linear, repeating
+sampler; every other pass in the renderer uses storage images. Lattice cells
+are wrapped with unsigned arithmetic, because a signed remainder of a negative
+cell gives a different hash on the GPU and breaks the tiling.
+
+The density follows Schneider's Nubis model. The weather map, scrolled with
+the wind over 40 km, is mostly Worley cells, so the coverage it gives comes in
+islands: a cell becomes cloud where its value rises over a threshold set by
+the scene's coverage raised to the power 0.65, ramping to full over the next
+0.7. Above a coverage of 0.75 the threshold is lowered further, by up to 0.8 at
+1, so that coverage 1 is a full sheet that no cell escapes: without it a weather
+map's low cells would leave holes in an overcast sky. That coverage times a height profile, which ramps up at the base and
+tapers towards a top that rises with the cloud type, is the dimensional
+profile. The shape noise, over 6 km, remapped by its own fBm and eroded by the
+detail noise, over 1.5 km and drifting 1.6 times faster (wispy at the base,
+billowy at the top), is the noise composite. The density is
+`saturate((composite - (1 - profile)) * 1.2)`, so the profile decides where a
+cloud can be and the noise carves its billows everywhere inside it, not only at
+its rim.
+
+`cloud_march.comp.hlsl` traces one ray per half-resolution pixel through
+the spherical shell between `bottom` and `bottom + thickness` over the 6360 km
+planet, out to 60 km, where the density has faded to zero. It takes 96 steps
+at the horizon down to 48 overhead, jittered per pixel and frame, and stops
+once transmittance is below 1%. Each sample with density marches six steps
+towards every sky light for its optical depth, and sums three of Wrenninge's
+multiple-scattering octaves, each halving the scattering, the optical depth
+and the eccentricity of a two-lobe Henyey-Greenstein phase function (0.7
+forward, -0.25 back, weighted 0.3), with the sun term doubled and the ambient
+scaled by 0.7 to stand in for the multiple scattering the octaves miss. The sky
+lights' radiance is attenuated once per ray by the atmosphere from the layer
+entry to the light, which is what reddens the clouds at sunset and lights their
+undersides after the sun has set. Ambient is the frame's ambient graded from
+the base of the layer to the top. The integration is Hillaire's
+energy-conserving form.
+
+The march writes two images. The first holds the cloud's radiance, attenuated by
+the air between the camera and the transmittance-weighted cloud depth, and the
+cloud's transmittance. The second holds the sky's visibility through the cloud:
+its transmittance plus the fraction of the physical sky's in-scattering that
+lies in front of the cloud, so that distant clouds sink into the haze. The
+composite shades a sky pixel as
+`scattered * visibility + light.rgb + space * light.a`, where `space` is the
+light discs and stars, so the clouds cover them.
+
+The sky visibility image carries the transmittance-weighted cloud distance in
+its alpha. `cloud_resolve.comp.hlsl` takes the farthest distance in the 3x3
+neighbourhood, moves that point back by the wind drift of this frame
+(`FrameUniforms::cloud_motion`) and reprojects the direction to it through the
+previous view-projection, so history follows clouds that move fast, as a
+time-lapse does; a clear pixel reprojects by view direction alone, which is
+exact at infinity. It clamps the history to the 3x3 range of the current
+samples and keeps 90% of it. History is dropped when the clouds were
+off last frame or the resolution changed. The composite upsamples the resolved
+images bilinearly; they depend only on the view direction, so geometry edges
+never bleed.
+
+`cloud_shadow.comp.hlsl` marches 24 steps from each texel of a 256x256 ground
+map spanning `Clouds::shadow_extent` (4096 m by default) around the camera and
+snapped to its texels, towards the brightest scene-lighting sky light that
+allows cloud shadows. `sample_light` multiplies that light's attenuation
+by the map, looked up where the ray to the light from the shaded point meets
+the ground, so lighting, shadow rays, fog and particles all see the same cloud
+shadows.
+
+## Weather
+
+`Scene::weather()` carries the state the game sets ([Weather](api/scene/weather.md));
+`build_render_frame` copies it into `RenderFrame::weather` and
+`make_frame_uniforms` writes it after the cloud block of `FrameUniforms`.
+Nothing below runs, and no image is read, while the state is at rest.
+
+**Cover map.** `cover_map.comp.hlsl` shoots one ray straight down, from 96 m above
+the camera's height snapped to 16 m and over 192 m, for each texel of a 256x256
+map snapped to its texel size, and stores the height of the first solid voxel it
+meets, or -10000 where there is none. `world_trace_first` is the world volume
+traversal of `world_trace_any` that returns the hit distance instead of a
+flag, and takes the nearest hit of the grids that lie outside the volume. It
+runs before the primary pass, so a roof placed or destroyed this frame is in it.
+A point is covered when it lies below the height stored for its column;
+`cover_exposure` probes 12 cm out along the surface normal, so the face of a
+wall is judged by the column beside it, and allows 6 cm of slack, so a roof's own
+top face is open. Columns outside the map are open. `cover.hlsli` holds the
+lookups: `cover_height`, `cover_exposure` and `cover_blocks_path`, which marches
+back up along a falling particle's velocity one texel at a time so a steep wind
+slant cannot step over a wall. The march stops at `FrameUniforms::cover_ceiling`,
+the top of the highest grid, so a particle in open air costs a few reads, not 96.
+
+**Surfaces.** `primary.frag.hlsl` applies `apply_surface_weather` to the albedo
+and the roughness and metallic pair it writes. Nothing downstream needs to know:
+the lighting pass reads the changed roughness, and the composite the changed
+albedo. Porosity is not stored; it is `(1 - metallic) * saturate(roughness *
+1.25)`, so plaster, concrete and brick darken to half their albedo when soaked,
+plastic a little and metal not at all. Every wet surface drops towards a
+roughness of 0.1. Puddles are the two-octave value noise of the world's XZ
+position over 2 m and 0.6 m cells, thresholded by the puddle fraction, on
+exposed faces whose normal is within 45 degrees of up, and take the roughness to
+0.02. Snow picks whole voxels by a hash of the voxel's grid coordinates, so it
+stays put on a moving grid, and paints them the snow colour with roughness 0.85.
+
+**Field particles.** A [particle effect](particles.md#field-effects) in field mode
+is drawn from a stateless closed form. One record per emitter, `GpuParticleField`
+(672 bytes, pinned by `static_assert`), is uploaded per frame into set 1, binding
+3, and holds the box, the velocity, the integrated travel, wind drift and sway
+phases the CPU keeps per emitter, and the effect's look. Nothing scales with the
+particle count on the CPU: no simulation, sort, copy or upload. `particle_field.vert.hlsl`
+derives every particle from its index, four vertices to the quad through a
+static index buffer, `particle_field.hlsli` hashes and `vfx/particle_field.cpp`
+mirrors the maths for tests and tools.
+
+A particle's place is a hash of its index in the box, plus its own speed times
+the travel, plus the wind drift and a sway, wrapped into the periodic image
+nearest the box centre, so a box parented to the camera follows it without any
+particle being reassigned. The per-particle speed is quantised to 1/1024 and the
+travel wraps at a whole number of 1024 boxes, so the wrap of the accumulated
+travel moves no particle. The particle fades at the box edge, close to the
+camera and with a twinkle, is culled when it lies below the cover of its column
+(`cover: stop`), and is expanded in screen space to at least `minimum_pixels`
+wide with its opacity scaled by the width it would really have. A streak, with
+the `velocity` billboard, is the segment from the particle back along its
+velocity by `velocity_stretch` seconds. `analytic` shading lights it with a share
+of the ambient light plus, for every light in the light buffer that lights the
+scene, a Henyey-Greenstein lobe towards the camera scaled by its attenuation, so
+streaks flash against the sun, show in a lamp's cone and vanish in the dark.
+
+**Impacts.** A field effect with `cover: stop` and a sub emitter at collision
+draws `impact_ratio` of its particles' count in short-lived quads at the height of
+the cover map. `particle_impact.vert.hlsl` needs no feedback from the particles:
+each candidate is an independent periodic event, its period drawn near four
+times the sub effect's lifetime and quantised so that it repeats exactly when the
+emitter's clock wraps at 4096 s; each cycle it picks a new column of the box, reads
+the cover height there and, if there is one within the box, draws the sub effect's
+sprite lying on it, sized, coloured and faded by the sub effect's scale curve,
+colour ramp and alpha curve baked at eight samples. The highest solid voxel of a
+column is where rain lands, so impacts appear on ground and roofs and never
+indoors.
+
+Fields and impacts draw after the simulated particles of the same layer. The
+`scene` layer draws into `particles`, before temporal antialiasing; the `sharp`
+layer into `weather_layer` after it, so fast streaks do not smear or ghost. A
+simulated particle of the `sharp` layer is drawn there too, in the same
+back-to-front order.
+
+**Reflections.** `reflection.comp.hlsl` runs at half resolution while surface weather is set. For the representative pixel of each 2x2 block whose roughness is under 0.3 it traces `world_trace_closest`, the world volume traversal that returns the hit itself, along the mirror direction for up to 60 m and writes the radiance. `shade_pixel` upsamples it with the plane and surface weights of the visibility upsample, and adds `reflectance * (reflection - ambient)` weighted by a smoothstep of the roughness, so the ambient term it replaces is not counted twice. `reflectance` is the roughness-aware Fresnel of the shader, raised to at least 0.12 as the surface gets glossy. A hit is shaded as its palette colour times the light on it: the sky lights that reach the scene (the same attenuated lights the lighting pass uses, so a sun under the horizon lights nothing), the cloud shadow, the ambient light and the emissive. A miss takes the sky, blended towards the ambient light as the cloud coverage rises, since the screen-space clouds cannot be sampled from another direction. A hit fades into that with the fog density and distance.
+
+**Lightning** is nothing but ambient light: `make_frame_uniforms` adds
+`flash * color` to `FrameUniforms::ambient`, which the lighting, the fog march
+and the cloud march all read.
 
 ## Shaders
 
@@ -494,7 +727,14 @@ every shader that does not read it.
 | `composite.hlsli` | Sky, albedo, glass, fog and particle shading |
 | `composite.comp.hlsl` | Full resolution HDR composite |
 | `taa.comp.hlsl` | Colour reprojection and accumulation |
-| `composite.frag.hlsl` | Exposure and tone map into the swapchain |
+| `composite.frag.hlsl` | The sharp layer, exposure, tone map and a dither of half a display step into the swapchain |
+| `weather.hlsli` | Hashes and noise, and the wetness, puddle and snow response applied to a surface |
+| `cover.hlsli` | The cover map lookup, the covered test along a falling path and the exposure of a surface |
+| `reflection.hlsli`, `reflection.comp.hlsl` | Half-resolution mirror rays and the shading of what they hit |
+| `cover_map.comp.hlsl` | One downward ray per texel into the cover map |
+| `particle_field.hlsli`, `particle_field.vert.hlsl`, `particle_field.frag.hlsl` | Stateless field particles as quads: place, fade, cover, streak and flake sprites |
+| `particle_impact.vert.hlsl` | Impacts of a field effect on the cover map, drawn with `particle_field.frag.hlsl` |
+| `particle_analytic.hlsli` | Ambient share and forward-scatter lobe of every light, for `analytic` shading |
 | `particle_light.comp.hlsl` | Per-particle SH lighting, world shadows and volumetric self-shadowing |
 | `particle.vert.hlsl` | One billboard quad per sorted particle |
 | `particle.frag.hlsl` | Procedural sprites, the cube sprite's ray test, soft fade and shading |
@@ -503,19 +743,26 @@ every shader that does not read it.
 | `fog.hlsli` | Fog extinction, phase function and view ray |
 | `fog_shadow.hlsli` | Fog shadow push constants, the baked light's choice and shadow visibility |
 | `fog_shadow.comp.hlsl` | Sun visibility baked per cell |
-| `fog_march.comp.hlsl` | Half-resolution fog in-scattering |
+| `fog_march.comp.hlsl` | Quarter-resolution fog in-scattering |
 | `fog_resolve.comp.hlsl` | Temporal accumulation of the fog |
 | `world_build.comp.hlsl` | Grid voxels into the world id volume |
 | `world_downsample.comp.hlsl` | One occupancy level, or a box of it, from the one below |
 | `world_gather.comp.hlsl` | A box of world ids from the grids overlapping it |
 | `world_pass.hlsli` | Push constants the world volume passes share |
 | `frame.hlsli` | Set 0 declarations, camera ray, face id helpers |
-| `trace.hlsli` | `trace_grid` over one grid |
-| `world_trace.hlsli` | `world_trace_any` over the world volume |
+| `trace.hlsli` | `trace_grid` over one grid, skipping empty bricks and blocks |
+| `world_trace.hlsli` | `world_trace_any` over the world volume and the fallback index |
 | `noise.hlsli` | R2 lattice sampler, disc and hemisphere sampling |
 | `lighting.hlsli` | Windowed inverse square, spot cone, luminance, GGX and lobe widening |
-| `sky.hlsli` | Gradient sky and sun discs |
-| `tonemap.hlsli` | ACES fit |
+| `sky.hlsli` | Gradient and physical sky, light discs and stars |
+| `atmosphere.hlsli` | Atmospheric density, transmittance and single scattering |
+| `exposure_meter.comp.hlsl` | Log-average luminance for auto exposure |
+| `clouds.hlsli` | Cloud density, height profiles, weather and phase functions |
+| `cloud_noise.comp.hlsl` | Tileable shape, detail and weather noise, generated once |
+| `cloud_march.comp.hlsl` | Half-resolution cloud march and lighting |
+| `cloud_resolve.comp.hlsl` | Temporal accumulation of the clouds |
+| `cloud_shadow.comp.hlsl` | Cloud shadow map from the brightest sky light |
+| `tonemap.hlsli` | ACES fit, and its hue-preserving use on the brightest channel |
 
 See [Conventions](conventions.md) for the coordinate, depth and light-unit
 conventions these passes assume, and [Architecture](architecture.md) for the

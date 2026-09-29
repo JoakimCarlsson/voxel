@@ -62,6 +62,16 @@ class ParticleCollider {
     sweep(Vec3 from, Vec3 to) const = 0;
 };
 
+struct ParticleFieldState {
+    Vec3 travel{};
+    Vec3 drift{};
+    Vec3 phase{};
+    float clock{};
+
+    [[nodiscard]] bool
+    operator==(const ParticleFieldState&) const noexcept = default;
+};
+
 struct ParticleStats {
     std::uint32_t emitters{};
     std::uint32_t simulating{};
@@ -91,6 +101,9 @@ class ParticleEmitter final {
     void set_amount_ratio(float ratio) noexcept;
     [[nodiscard]] float amount_ratio() const noexcept;
 
+    void set_tint(Color tint) noexcept;
+    [[nodiscard]] Color tint() const noexcept;
+
     void set_seed(std::uint32_t seed) noexcept;
     [[nodiscard]] std::uint32_t seed() const noexcept;
 
@@ -104,6 +117,7 @@ class ParticleEmitter final {
     [[nodiscard]] const Transform& transform() const noexcept;
     [[nodiscard]] Vec3 velocity() const noexcept;
 
+    [[nodiscard]] const ParticleFieldState& field_state() const noexcept;
     [[nodiscard]] std::span<const Particle> particles() const noexcept;
     [[nodiscard]] std::span<const Particle> sub_particles() const noexcept;
     [[nodiscard]] std::uint32_t alive() const noexcept;
@@ -120,6 +134,8 @@ class ParticleEmitter final {
     Transform transform_{};
     Transform previous_transform_{};
     Vec3 velocity_{};
+    Color tint_{};
+    ParticleFieldState field_state_{};
     ParticleEffectHandle effect_{};
     std::uint64_t effect_version_{};
     std::uint64_t sub_version_{};
@@ -180,6 +196,9 @@ class ParticleWorld final {
     void destroy_emitter(ParticleEmitterHandle handle);
     [[nodiscard]] std::span<const ParticleEmitterHandle>
     emitters() const noexcept;
+
+    void set_wind(Vec3 velocity) noexcept;
+    [[nodiscard]] Vec3 wind() const noexcept;
 
     void advance(float delta_seconds,
                  const ParticleCollider* collider = nullptr,

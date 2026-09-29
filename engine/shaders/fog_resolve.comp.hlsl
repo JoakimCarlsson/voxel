@@ -17,7 +17,7 @@ static const float fog_blend = 0.12;
 [numthreads(8, 8, 1)]
 void main(uint3 thread_id : SV_DispatchThreadID) {
     const int2 vpx = int2(thread_id.xy);
-    const int2 extent = int2(visibility_extent());
+    const int2 extent = int2(fog_extent());
     if (any(vpx >= extent)) {
         return;
     }
@@ -39,7 +39,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     }
     mean /= 9.0;
 
-    const int2 px = min(representative_pixel(vpx), int2(frame.extent) - 1);
+    const int2 px = min(fog_representative_pixel(vpx), int2(frame.extent) - 1);
     const float4 surface = gbuffer_position[px];
     float3 origin;
     float3 direction;

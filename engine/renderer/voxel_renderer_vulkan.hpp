@@ -1,6 +1,8 @@
 #pragma once
 
 #include "drivers/vulkan/renderer_vulkan.hpp"
+#include "renderer/clouds_vulkan.hpp"
+#include "renderer/cover_map_vulkan.hpp"
 #include "renderer/fog_volume_vulkan.hpp"
 #include "renderer/frame_resources_vulkan.hpp"
 #include "renderer/particle_pass_vulkan.hpp"
@@ -24,7 +26,7 @@ class PrimaryPassVulkan final {
 
     void record(const OffscreenContext& context,
                 const RenderTargetsVulkan& targets, vk::DescriptorSet frame_set,
-                std::uint32_t grid_count);
+                VisibleGrids grids);
 
   private:
     void cleanup() noexcept;
@@ -32,6 +34,7 @@ class PrimaryPassVulkan final {
     vk::Device device_{};
     vk::PipelineLayout layout_{};
     vk::Pipeline pipeline_{};
+    vk::Pipeline front_pipeline_{};
 };
 
 class ComputePassVulkan final {
@@ -100,6 +103,7 @@ class VoxelRendererVulkan final {
 
   private:
     void bind_targets();
+    void adapt_exposure_to(const RenderFrame& frame);
     void barrier_compute_to_compute(vk::CommandBuffer command_buffer,
                                     const TargetImage& image) const;
 
@@ -114,10 +118,15 @@ class VoxelRendererVulkan final {
     ComputePassVulkan atrous_;
     FogVolumeVulkan fog_volume_;
     ComputePassVulkan fog_march_;
+    ComputePassVulkan reflection_;
     ComputePassVulkan fog_resolve_;
+    CloudsVulkan clouds_;
+    CoverMapVulkan cover_map_;
+    ComputePassVulkan cloud_resolve_;
     ParticlePassVulkan particles_;
     ComputePassVulkan composite_hdr_;
     ComputePassVulkan taa_;
+    ComputePassVulkan exposure_meter_;
     struct BloomDownConstants {
         float threshold{};
         std::uint32_t extract_bright{};
@@ -130,7 +139,8 @@ class VoxelRendererVulkan final {
     std::uint32_t bound_generation_{};
     std::uint32_t bound_fog_volume_{};
     std::uint32_t parity_{};
-    std::uint32_t grid_count_{};
+    VisibleGrids grid_count_{};
+    bool clouds_rendered_{};
 };
 
 } // namespace voxel

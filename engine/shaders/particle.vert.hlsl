@@ -1,4 +1,5 @@
 #include "particle.hlsli"
+#include "particle_analytic.hlsli"
 
 [[vk::binding(2, 1)]] StructuredBuffer<ParticleLighting> particle_lighting;
 
@@ -10,6 +11,7 @@ struct VertexOut {
     [[vk::location(3)]] nointerpolation float3 right : TEXCOORD3;
     [[vk::location(4)]] nointerpolation float3 up : TEXCOORD4;
     [[vk::location(5)]] float2 extent : TEXCOORD5;
+    [[vk::location(6)]] nointerpolation float3 radiance : TEXCOORD6;
 };
 
 static const float2 corners[6] = {float2(-1.0, -1.0), float2(1.0, -1.0),
@@ -57,5 +59,11 @@ VertexOut main(uint vertex_index : SV_VertexID) {
     output.right = right;
     output.up = up;
     output.extent = float2(half_width, half_height);
+    output.radiance = float3(0.0, 0.0, 0.0);
+    if (style.shading == shading_analytic) {
+        output.radiance = particle_analytic_radiance(
+            particle.position, -view, style.ambient_share, style.anisotropy,
+            style.scatter_floor);
+    }
     return output;
 }
