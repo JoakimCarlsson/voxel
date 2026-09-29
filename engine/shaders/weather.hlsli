@@ -6,7 +6,7 @@
 
 static const float snow_side_threshold = 0.55;
 static const float puddle_darkening = 0.55;
-static const float wet_gloss = 0.1;
+static const float wet_gloss = 0.2;
 static const float wet_darkening = 0.5;
 
 uint weather_hash(uint value) {

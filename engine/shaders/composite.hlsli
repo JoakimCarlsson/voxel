@@ -246,7 +246,7 @@ float4 shade_pixel(int2 px) {
             const float3 reflectance =
                 max(fresnel, float3(wet_reflectance, wet_reflectance, wet_reflectance) * gloss);
             if (reflection.x >= 0.0) {
-                color += reflectance * (reflection - ambient) * gloss;
+                color += reflectance * (reflection - ambient) * gloss * reflection_strength;
             }
         }
     }
