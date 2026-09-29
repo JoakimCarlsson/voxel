@@ -63,7 +63,107 @@ void splat(ParticleVolume& volume, const RenderParticle& particle,
     }
 }
 
+[[nodiscard]] std::uint32_t field_shape(ParticleSprite sprite) noexcept {
+    switch (sprite) {
+    case ParticleSprite::Disc:
+        return 1U;
+    case ParticleSprite::Streak:
+        return 2U;
+    case ParticleSprite::Ring:
+        return 3U;
+    case ParticleSprite::Soft:
+    case ParticleSprite::Smoke:
+    case ParticleSprite::Cube:
+        break;
+    }
+    return 0U;
+}
+
+[[nodiscard]] std::uint32_t field_style_flags(const RenderParticleStyle& style,
+                                              bool cover_stop) noexcept {
+    return (style.blend == ParticleBlend::Additive
+                ? particle_field_flag_additive
+                : 0U) |
+           (cover_stop ? particle_field_flag_cover_stop : 0U) |
+           (style.shading != ParticleShading::Unlit
+                ? particle_field_flag_analytic
+                : 0U);
+}
+
+[[nodiscard]] std::array<float, 4> row(Color color, float alpha) noexcept {
+    return {color.r, color.g, color.b, alpha};
+}
+
 } // namespace
+
+GpuParticleField
+make_gpu_particle_field(const RenderParticleField& source) noexcept {
+    const ParticleField& field = source.field;
+    const RenderParticleStyle& style = source.style;
+    GpuParticleField out{};
+    out.center = source.center;
+    out.seed = source.seed;
+    out.extents = field.extents;
+    out.count = source.count;
+    out.velocity = field.velocity;
+    out.speed_random = field.speed_random;
+    out.travel = source.state.travel;
+    out.size_random = field.size_random;
+    out.drift = source.state.drift;
+    out.size = style.size;
+    out.wind = source.wind;
+    out.stretch = style.billboard == ParticleBillboard::Velocity
+                      ? style.velocity_stretch
+                      : 0.0F;
+    out.sway = field.sway;
+    out.alpha = field.alpha;
+    out.color = Vec3{source.color.r, source.color.g, source.color.b};
+    out.energy = style.energy;
+    out.phase = source.state.phase;
+    out.twinkle = field.twinkle;
+    out.edge_fade = field.edge_fade;
+    out.near_start = field.near_fade_start;
+    out.near_end = field.near_fade_end;
+    out.minimum_pixels = field.minimum_pixels;
+    out.sprite = field_shape(style.sprite);
+    out.billboard = static_cast<std::uint32_t>(style.billboard);
+    out.flags =
+        field_style_flags(style, field.cover == ParticleFieldCover::Stop);
+    out.emission = style.emission;
+    out.ambient_share = style.ambient_share;
+    out.anisotropy = style.scatter_anisotropy;
+    out.scatter_floor = style.scatter_floor;
+    out.clock = source.state.clock;
+    for (std::size_t sample = 0; sample < particle_field_ramp_samples;
+         ++sample) {
+        out.palette[sample] =
+            row(source.palette[sample], source.palette_alpha[sample]);
+    }
+    const RenderParticleImpact& impact = source.impact;
+    if (impact.count > 0) {
+        out.impact_count = impact.count;
+        out.impact_lifetime = impact.lifetime;
+        out.impact_size = impact.size;
+        out.impact_scale_minimum = impact.scale_minimum;
+        out.impact_scale_maximum = impact.scale_maximum;
+        out.impact_sprite = field_shape(impact.style.sprite);
+        out.impact_billboard =
+            static_cast<std::uint32_t>(impact.style.billboard);
+        out.impact_flags = field_style_flags(impact.style, false);
+        out.impact_energy = impact.style.energy;
+        out.impact_emission = impact.style.emission;
+        out.impact_ambient_share = impact.style.ambient_share;
+        out.impact_anisotropy = impact.style.scatter_anisotropy;
+        out.impact_scatter_floor = impact.style.scatter_floor;
+        for (std::size_t sample = 0; sample < particle_impact_samples;
+             ++sample) {
+            out.impact_color[sample] =
+                row(impact.color[sample], impact.alpha[sample]);
+            out.impact_scale[sample / 4][sample % 4] = impact.scale[sample];
+        }
+    }
+    return out;
+}
 
 GpuParticleStyle
 make_gpu_particle_style(const RenderParticleStyle& style) noexcept {
@@ -80,6 +180,9 @@ make_gpu_particle_style(const RenderParticleStyle& style) noexcept {
     result.flags =
         (style.self_shadow ? particle_style_self_shadow : 0U) |
         (style.receive_shadows ? particle_style_receive_shadows : 0U);
+    result.ambient_share = style.ambient_share;
+    result.scatter_anisotropy = style.scatter_anisotropy;
+    result.scatter_floor = style.scatter_floor;
     return result;
 }
 
@@ -132,7 +235,30 @@ void build_particle_volume(const RenderFrame& frame, ParticleVolume& volume) {
 void build_particle_batch(const RenderFrame& frame, ParticleBatch& batch) {
     batch.particles.clear();
     batch.styles.clear();
-    if (!frame.camera.has_value() || frame.particles.empty()) {
+    batch.fields.clear();
+    for (ParticleLayerBatch& layer : batch.layers) {
+        layer = ParticleLayerBatch{};
+    }
+    if (!frame.camera.has_value() ||
+        (frame.particles.empty() && frame.particle_fields.empty())) {
+        batch.volume.density.clear();
+        batch.volume.dims = {};
+        batch.volume.casts_shadows = false;
+        return;
+    }
+    for (const RenderParticleField& field : frame.particle_fields) {
+        const auto index = static_cast<std::uint32_t>(batch.fields.size());
+        batch.fields.push_back(make_gpu_particle_field(field));
+        batch.layer(field.style.layer)
+            .drops.push_back(
+                ParticleFieldDraw{index, field.count * particle_quad_vertices});
+        if (field.impact.count > 0) {
+            batch.layer(field.impact.style.layer)
+                .impacts.push_back(ParticleFieldDraw{
+                    index, field.impact.count * particle_quad_vertices});
+        }
+    }
+    if (frame.particles.empty()) {
         batch.volume.density.clear();
         batch.volume.dims = {};
         batch.volume.casts_shadows = false;
@@ -156,6 +282,18 @@ void build_particle_batch(const RenderFrame& frame, ParticleBatch& batch) {
     const std::size_t count =
         std::min<std::size_t>(order.size(), particle_render_limit);
     const std::size_t skipped = order.size() - count;
+    const auto kept = order.begin() + static_cast<std::ptrdiff_t>(skipped);
+    const auto split =
+        std::stable_partition(kept, order.end(), [&frame](const auto& entry) {
+            return frame.particle_styles[frame.particles[entry.second].style]
+                       .layer == ParticleLayer::Scene;
+        });
+    batch.layer(ParticleLayer::Scene).count =
+        static_cast<std::uint32_t>(split - kept);
+    batch.layer(ParticleLayer::Sharp).first =
+        batch.layer(ParticleLayer::Scene).count;
+    batch.layer(ParticleLayer::Sharp).count =
+        static_cast<std::uint32_t>(order.end() - split);
     batch.particles.reserve(count);
     for (std::size_t slot = skipped; slot < order.size(); ++slot) {
         const RenderParticle& particle = frame.particles[order[slot].second];

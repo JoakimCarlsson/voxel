@@ -27,12 +27,14 @@ constexpr std::array<const char*, 3> collision_labels{"Disabled", "Rigid",
                                                       "Hide on contact"};
 constexpr std::array<const char*, 4> sub_emitter_labels{
     "Disabled", "Constant", "At end", "At collision"};
-constexpr std::array<const char*, 4> sprite_labels{"Soft", "Disc", "Smoke",
-                                                   "Cube"};
+constexpr std::array<const char*, 6> sprite_labels{"Soft", "Disc",   "Smoke",
+                                                   "Cube", "Streak", "Ring"};
 constexpr std::array<const char*, 3> billboard_labels{"Camera", "Velocity",
                                                       "Horizontal"};
-constexpr std::array<const char*, 3> shading_labels{"Unlit", "Lit",
-                                                    "Volumetric"};
+constexpr std::array<const char*, 4> shading_labels{"Unlit", "Lit",
+                                                    "Volumetric", "Analytic"};
+constexpr std::array<const char*, 2> layer_labels{"Scene", "Sharp"};
+constexpr std::array<const char*, 2> cover_labels{"Ignore", "Stop"};
 constexpr std::array<const char*, 2> blend_labels{"Alpha", "Additive"};
 
 std::string& requested() {
@@ -303,8 +305,13 @@ void ParticleEffectPanel::draw(EditorContext& context) {
         restart_particle_previews(context, asset_.id);
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%u alive in the viewport",
-                        preview_alive(context, asset_.id));
+    if (asset_.field.enabled) {
+        ImGui::TextDisabled("%u field particles at full amount",
+                            particle_field_count(asset_.field, 1.0F));
+    } else {
+        ImGui::TextDisabled("%u alive in the viewport",
+                            preview_alive(context, asset_.id));
+    }
 
     for (const std::string& problem : validate_particle_effect(asset_)) {
         ImGui::TextColored(to_vec4(palette().error), "%s", problem.c_str());
@@ -329,7 +336,44 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         return parameter_row(label, fx.parameter(id), speed, range);
     };
 
-    if (ImGui::CollapsingHeader("Time", ImGuiTreeNodeFlags_DefaultOpen) &&
+    if (ImGui::CollapsingHeader("Field", ImGuiTreeNodeFlags_DefaultOpen) &&
+        begin_property_table("field")) {
+        ParticleField& field = fx.field;
+        property_checkbox("Enabled", field.enabled);
+        if (field.enabled) {
+            property_vector("Extents", field.extents, 0.1F);
+            property_float("Density", field.density, 0.01F, 0.0F,
+                           particle_field_max_density, "%.3f per m3");
+            property_vector("Velocity", field.velocity, 0.05F);
+            property_float("Speed random", field.speed_random, 0.01F, 0.0F,
+                           1.0F);
+            property_float("Size random", field.size_random, 0.01F, 0.0F, 1.0F);
+            property_float("Wind influence", fx.wind_influence, 0.01F, 0.0F,
+                           1.0F);
+            property_vector("Sway", field.sway, 0.01F);
+            property_float("Sway frequency", field.sway_frequency, 0.01F, 0.0F,
+                           20.0F, "%.2f Hz");
+            property_float("Twinkle", field.twinkle, 0.01F, 0.0F, 1.0F);
+            property_float("Twinkle rate", field.twinkle_rate, 0.01F, 0.0F,
+                           20.0F, "%.2f Hz");
+            property_float("Alpha", field.alpha, 0.01F, 0.0F, 1.0F);
+            property_float("Edge fade", field.edge_fade, 0.01F, 0.0F, 1.0F);
+            property_float("Near fade start", field.near_fade_start, 0.01F,
+                           0.0F, 100.0F, "%.2f m");
+            property_float("Near fade end", field.near_fade_end, 0.01F, 0.0F,
+                           100.0F, "%.2f m");
+            property_float("Minimum width", field.minimum_pixels, 0.05F, 0.0F,
+                           16.0F, "%.2f px");
+            enum_combo("Cover", field.cover, cover_labels);
+            property_float("Impact ratio", field.impact_ratio, 0.005F, 0.0F,
+                           1.0F);
+        }
+        end_property_table();
+    }
+    const bool simulated = !fx.field.enabled;
+
+    if (simulated &&
+        ImGui::CollapsingHeader("Time", ImGuiTreeNodeFlags_DefaultOpen) &&
         begin_property_table("time")) {
         amount_row("Amount", fx.amount, 1,
                    static_cast<int>(particle_effect_max_amount));
@@ -344,7 +388,8 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         end_property_table();
     }
 
-    if (ImGui::CollapsingHeader("Emission shape",
+    if (simulated &&
+        ImGui::CollapsingHeader("Emission shape",
                                 ImGuiTreeNodeFlags_DefaultOpen) &&
         begin_property_table("emission")) {
         ParticleEmission& emission = fx.emission;
@@ -374,7 +419,8 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         end_property_table();
     }
 
-    if (ImGui::CollapsingHeader("Direction and velocity",
+    if (simulated &&
+        ImGui::CollapsingHeader("Direction and velocity",
                                 ImGuiTreeNodeFlags_DefaultOpen) &&
         begin_property_table("direction")) {
         property_vector("Direction", fx.direction, 0.01F);
@@ -388,7 +434,7 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         end_property_table();
     }
 
-    if (ImGui::CollapsingHeader("Animated velocity") &&
+    if (simulated && ImGui::CollapsingHeader("Animated velocity") &&
         begin_property_table("animated")) {
         parameter("Angular velocity", ParticleParameterId::AngularVelocity,
                   1.0F, CurveRange{-1.0F, 1.0F});
@@ -399,7 +445,7 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         end_property_table();
     }
 
-    if (ImGui::CollapsingHeader("Accelerations") &&
+    if (simulated && ImGui::CollapsingHeader("Accelerations") &&
         begin_property_table("accelerations")) {
         property_vector("Gravity", fx.gravity, 0.05F);
         property_float("Wind influence", fx.wind_influence, 0.01F, 0.0F, 1.0F);
@@ -429,7 +475,7 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         end_property_table();
     }
 
-    if (ImGui::CollapsingHeader("Turbulence") &&
+    if (simulated && ImGui::CollapsingHeader("Turbulence") &&
         begin_property_table("turbulence")) {
         ParticleTurbulence& turbulence = fx.turbulence;
         property_checkbox("Enabled", turbulence.enabled);
@@ -443,7 +489,7 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         end_property_table();
     }
 
-    if (ImGui::CollapsingHeader("Collision") &&
+    if (simulated && ImGui::CollapsingHeader("Collision") &&
         begin_property_table("collision")) {
         ParticleCollision& collision = fx.collision;
         enum_combo("Mode", collision.mode, collision_labels);
@@ -453,7 +499,8 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         end_property_table();
     }
 
-    if (ImGui::CollapsingHeader("Gas") && begin_property_table("gas")) {
+    if (simulated && ImGui::CollapsingHeader("Gas") &&
+        begin_property_table("gas")) {
         ParticleGas& gas = fx.gas;
         property_checkbox("Enabled", gas.enabled);
         property_float("Spacing", gas.spacing, 0.01F, 0.05F, 4.0F);
@@ -482,6 +529,7 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
         enum_combo("Billboard", draw.billboard, billboard_labels);
         enum_combo("Shading", draw.shading, shading_labels);
         enum_combo("Blend", draw.blend, blend_labels);
+        enum_combo("Layer", draw.layer, layer_labels);
         property_float("Size", draw.size, 0.005F, 0.001F, 100.0F, "%.3f m");
         property_float("Energy", draw.energy, 0.05F, 0.0F, 1000.0F);
         property_float("Emission", draw.emission, 0.05F, 0.0F, 1000.0F);
@@ -494,13 +542,21 @@ void ParticleEffectPanel::draw_sections(EditorContext& context) {
             property_checkbox("Self shadow", draw.self_shadow);
             property_checkbox("Cast shadows", draw.cast_shadows);
         }
-        if (draw.shading != ParticleShading::Unlit) {
+        if (draw.shading == ParticleShading::Analytic) {
+            property_float("Ambient share", draw.ambient_share, 0.01F, 0.0F,
+                           10.0F);
+            property_float("Scatter anisotropy", draw.scatter_anisotropy, 0.01F,
+                           0.0F, 0.99F);
+            property_float("Scatter floor", draw.scatter_floor, 0.01F, 0.0F,
+                           10.0F);
+        } else if (draw.shading != ParticleShading::Unlit) {
             property_checkbox("Receive shadows", draw.receive_shadows);
         }
         end_property_table();
     }
 
-    if (ImGui::CollapsingHeader("Light") && begin_property_table("light")) {
+    if (simulated && ImGui::CollapsingHeader("Light") &&
+        begin_property_table("light")) {
         ParticleLight& light = fx.light;
         property_checkbox("Enabled", light.enabled);
         property_color("Colour", light.color);

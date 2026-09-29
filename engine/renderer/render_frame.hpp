@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -8,6 +9,7 @@
 #include <voxel/handle.hpp>
 #include <voxel/math.hpp>
 #include <voxel/particle_effect.hpp>
+#include <voxel/particles.hpp>
 #include <voxel/voxel_grid.hpp>
 #include <voxel/weather.hpp>
 #include <voxel/world_volume.hpp>
@@ -101,11 +103,16 @@ struct RenderParticleStyle {
     ParticleBillboard billboard{};
     ParticleShading shading{};
     ParticleBlend blend{};
+    ParticleLayer layer{};
+    float size{};
     float energy{1.0F};
     float emission{};
     float velocity_stretch{};
     float soft_distance{};
     float density{};
+    float ambient_share{};
+    float scatter_anisotropy{};
+    float scatter_floor{};
     bool self_shadow{};
     bool receive_shadows{};
     bool cast_shadows{};
@@ -123,6 +130,32 @@ struct RenderParticle {
     float age{};
 };
 
+struct RenderParticleImpact {
+    std::uint32_t count{};
+    RenderParticleStyle style{};
+    float lifetime{};
+    float size{};
+    float scale_minimum{1.0F};
+    float scale_maximum{1.0F};
+    std::array<Color, particle_impact_samples> color{};
+    std::array<float, particle_impact_samples> alpha{};
+    std::array<float, particle_impact_samples> scale{};
+};
+
+struct RenderParticleField {
+    ParticleField field{};
+    RenderParticleStyle style{};
+    Vec3 center{};
+    Vec3 wind{};
+    Color color{};
+    std::uint32_t seed{};
+    std::uint32_t count{};
+    ParticleFieldState state{};
+    std::array<Color, particle_field_ramp_samples> palette{};
+    std::array<float, particle_field_ramp_samples> palette_alpha{};
+    RenderParticleImpact impact{};
+};
+
 struct RenderFrame {
     std::optional<RenderCamera> camera;
     RenderWorldVolume world_volume{};
@@ -132,6 +165,7 @@ struct RenderFrame {
     std::vector<RenderGrid> grids;
     std::vector<RenderParticleStyle> particle_styles;
     std::vector<RenderParticle> particles;
+    std::vector<RenderParticleField> particle_fields;
     Extent extent{};
     float delta_seconds{};
 };

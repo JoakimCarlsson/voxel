@@ -4,12 +4,12 @@
 #include <voxel/weather.hpp>
 ```
 
-The weather a game asks the renderer to show: how hard it rains or snows, how
-wet or snowy the ground is, which way the wind blows and how bright a lightning
-flash is. Exactly one `Weather` exists
-per [Scene](scene.md), reached with `scene.weather()`. It is always present,
-starts with nothing happening and is runtime state: it is not authored, saved
-or shown in the editor.
+The weather state a game asks the renderer to show: which way the wind blows,
+how wet or snowy the ground is and how bright a lightning flash is, plus the
+cover map that keeps all of it out from under roofs. Exactly one `Weather`
+exists per [Scene](scene.md), reached with `scene.weather()`. It is always
+present, starts with nothing happening and is runtime state: it is not
+authored, saved or shown in the editor.
 
 The engine draws what it is told and decides nothing. It has no notion of a
 forecast, a season, a climate, a preset or a transition. A game owns what the
@@ -18,6 +18,12 @@ sets these values every frame; blending is a linear interpolation of the
 numbers below, which the game does. Fog and clouds are not repeated here: a game
 changes them through [Environment](environment.md) (`Fog`, `Clouds`) in the same
 place.
+
+Rain, snow, dust, ash, leaves and fireflies are not weather state. They are
+ordinary [particle effects](particle-effect.md) in field mode, authored as
+`.particles` files and driven by a game through an emitter's amount ratio and
+tint, so the engine has no word "rain" in it. See
+[Particles](../../particles.md#field-effects).
 
 Every setter clamps rather than throwing.
 
@@ -28,54 +34,12 @@ Every setter clamps rather than throwing.
 | `void set_wind(Vec3 velocity) noexcept` | `{0, 0, 0}` | Metres per second the air moves. Clamped to a speed of 200. |
 | `Vec3 wind() const noexcept` | | For a game's own systems to read: audio, grass, physics forces. |
 
-The renderer tilts precipitation with it, and `Scene::advance_particles` hands it
-to the [particle world](particles.md), where an effect with a non-zero
-`wind_influence` is pushed along by it. The engine does not move the clouds with
-it: `Clouds::wind` stays the game's to set, so a game may drive both from one
-number or not.
-
-## Precipitation
-
-```cpp
-enum class PrecipitationKind : std::uint8_t { Rain, Snow };
-
-struct Precipitation {
-    PrecipitationKind kind{PrecipitationKind::Rain};
-    float intensity{};
-    float fall_speed{9.0F};
-    float size{0.012F};
-    float streak{0.05F};
-    float radius{24.0F};
-    float height{32.0F};
-    float brightness{1.0F};
-    float wind_drift{0.6F};
-    Color color{0.75F, 0.8F, 0.9F};
-};
-```
-
-| Method | Notes |
-| --- | --- |
-| `void set_precipitation(const Precipitation&) noexcept` | Clamps `intensity` and `wind_drift` to [0, 1], `fall_speed` to [0.1, 60], `size` to [0.001, 0.5], `streak` to [0, 0.5], `radius` and `height` to [4, 96] and `brightness` to at least 0. |
-| `const Precipitation& precipitation() const noexcept` | |
-| `Precipitation::rain(float intensity)`, `Precipitation::snow(float intensity)` | Values that suit each kind: rain is thin streaks falling at 9 m/s, snow soft flakes drifting at 1.4 m/s. |
-
-| Field | Meaning |
-| --- | --- |
-| `kind` | `Rain` draws stretched streaks. `Snow` draws round flakes that sway as they fall. |
-| `intensity` | 0 draws nothing and costs nothing. 1 is the densest fall, about 3 drops per cubic metre of the volume, capped at 131072 drops. |
-| `fall_speed` | Metres per second. Each drop varies by 15% around it. |
-| `size` | Width of a streak, or the diameter of a flake, in metres. A drop thinner than about a pixel is drawn a pixel wide and faded by the difference. |
-| `streak` | Seconds of travel a streak shows, so its length in metres is `fall_speed * streak`. Snow usually leaves it near 0. |
-| `radius`, `height` | Half width and full height in metres of the box of precipitation that follows the camera. Drops fade out towards its edges. |
-| `brightness` | Scales how brightly the drops are lit. Each drop is lit by a share of the ambient light and by every light that reaches it, point and spot lights as well as the sun and moon, scattered towards the camera in a forward lobe, so rain shows in the cone of a lamp and against the sun, and is nearly invisible in the dark. |
-| `wind_drift` | How much of the horizontal wind the drops take on, 0 to 1. The renderer integrates wind and fall speed over time, so changing either bends the fall gradually instead of moving the drops that are already in the air. |
-| `color` | Tint of the lit drops. |
-
-Precipitation follows the camera and is drawn after temporal antialiasing, so
-fast streaks stay sharp, into an HDR layer that the tone map composes under the
-scene exposure. Each drop is tested against the depth buffer, so geometry hides
-the drops behind it, and against the shelter map (below), so a drop stops where
-it meets a roof and never falls inside.
+`Scene::advance_particles` hands it to the [particle world](particles.md), where
+an effect with a non-zero `wind_influence` is pushed along by it, field
+effects included: a field effect integrates the wind over time, so changing it
+bends the fall gradually instead of moving the particles that are already in
+the air. The engine does not move the clouds with it: `Clouds::wind` stays the
+game's to set, so a game may drive both from one number or not.
 
 ## Surfaces
 
@@ -84,7 +48,7 @@ struct SurfaceWeather {
     float wetness{};
     float puddles{};
     float snow{};
-    float sheltered_wetness{0.15F};
+    float covered_wetness{0.15F};
     Color snow_color{0.92F, 0.94F, 0.98F};
 };
 ```
@@ -99,7 +63,7 @@ struct SurfaceWeather {
 | `wetness` | 0 is dry, 1 is soaked. Wet surfaces darken and turn glossy, and how much colour they lose depends on the material: a rough, non-metallic surface such as concrete, plaster or brick darkens by up to half, a metal not at all, while all of them gain gloss. A glossy surface mirrors what is around it (see below). |
 | `puddles` | The fraction of exposed, upward facing surface that is under standing water, in patches: darker and near mirror smooth. |
 | `snow` | The fraction of exposed surface under snow. Snow covers voxels whole, on top faces first and sparsely down the sides once `snow` passes 0.55, so it builds up as blocks in the way voxel art does. Emissive and transmissive voxels stay bare. |
-| `sheltered_wetness` | The share of `wetness` that reaches sheltered surfaces. Snow and puddles never do. |
+| `covered_wetness` | The share of `wetness` that reaches surfaces under cover. Snow and puddles never do. |
 | `snow_color` | The colour of snow. |
 
 The state applies where the primary pass writes the G-buffer, so lighting,
@@ -108,20 +72,27 @@ whatever the game says they are; the engine does not make a surface wetter
 because it is raining. A game raises `wetness` while it rains and lowers it as
 the ground dries.
 
-## Shelter
+## Cover map
 
-A surface, or a drop, is sheltered when a solid voxel lies above it. Each frame
-the renderer builds a 256 by 256 top-down map of the height of the highest solid
-voxel over every column near the camera, with a ray per texel through the world
-volume, so a roof built or broken during play changes what is sheltered on the
-next frame. It covers `shelter_extent` metres, or twice the precipitation radius
-if that is larger, snapped to its texels, and columns outside it count as open.
-It is only built while precipitation, wetness, puddles or snow are set.
+A surface, or a falling particle, is covered when a solid voxel lies above it.
+Each frame the renderer builds a 256 by 256 top-down map of the height of the
+highest solid voxel over every column near the camera, with a ray per texel
+through the world volume, so a roof built or broken during play changes what is
+covered on the next frame. It covers `cover_extent` metres, or as much as
+the [field effects](particle-effect.md#field) that use it need to reach their
+whole box, if that is larger, snapped to its texels, and columns outside it
+count as open. It is only built while wetness, puddles or snow are set, or a
+field effect with `cover: stop` is drawn.
+
+The cover map serves three things: surfaces under cover skip wetness and snow, a
+field particle with `cover: stop` disappears where it meets the highest solid
+voxel of its column, and a field effect's impacts land on that height, on
+ground and roofs alike and never indoors.
 
 | Method | Default | Notes |
 | --- | --- | --- |
-| `void set_shelter_extent(float meters) noexcept` | `96` | Width of the map, clamped to [16, 512]. A smaller extent gives finer texels: 96 m is 0.375 m. |
-| `float shelter_extent() const noexcept` | | |
+| `void set_cover_extent(float meters) noexcept` | `96` | Width of the map, clamped to [16, 512]. A smaller extent gives finer texels: 96 m is 0.375 m. |
+| `float cover_extent() const noexcept` | | |
 
 ## Lightning
 
@@ -151,10 +122,9 @@ While any surface weather is set, every surface whose roughness is under 0.3, we
 
 ## Cost
 
-At 1920 by 1080 on the profiling scene, the shelter map costs about 0.07 ms and
-a full storm's 88 000 drops about 0.03 ms. The tone map
-reads one more image while precipitation is on. Wetness and snow add a texel
-read to the primary pass, and the reflections add about 0.25 ms.
+At 1920 by 1080 on the profiling scene, the cover map costs about 0.07 ms.
+Wetness and snow add a texel read to the primary pass, and the reflections add
+about 0.25 ms.
 
-See also: [Environment](environment.md), [Particles](particles.md),
-[Scene](scene.md), [Rendering](../../rendering.md).
+See also: [Environment](environment.md), [Particle effect](particle-effect.md),
+[Particles](particles.md), [Scene](scene.md), [Rendering](../../rendering.md).

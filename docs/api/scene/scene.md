@@ -303,7 +303,7 @@ See [Environment](environment.md) for the settings it carries.
 | --- | --- |
 | `Weather& weather() noexcept` | Always present. Const overload available. |
 
-Precipitation, surface wetness and snow, wind, lightning and lens droplets, all
+Surface wetness and snow, wind, lightning and the cover map, all
 set by the game. See [Weather](weather.md). `advance_particles` passes its wind
 to the particle world.
 

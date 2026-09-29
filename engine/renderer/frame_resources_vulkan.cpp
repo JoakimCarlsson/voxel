@@ -386,7 +386,7 @@ void FrameResourcesVulkan::set_cloud_shadow(vk::ImageView view) {
         {});
 }
 
-void FrameResourcesVulkan::set_weather_cover(vk::ImageView view) {
+void FrameResourcesVulkan::set_cover_map(vk::ImageView view) {
     const vk::DescriptorImageInfo info{nullptr, view,
                                        vk::ImageLayout::eGeneral};
     device_.updateDescriptorSets(

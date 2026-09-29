@@ -2,10 +2,8 @@
 #define VOXEL_WEATHER_HLSLI
 
 #include "frame.hlsli"
+#include "cover.hlsli"
 
-static const uint precipitation_snow = 1u;
-static const float exposure_tolerance = 0.06;
-static const uint shelter_path_steps = 96u;
 static const float snow_side_threshold = 0.55;
 static const float puddle_darkening = 0.55;
 static const float wet_gloss = 0.1;
@@ -40,38 +38,6 @@ float weather_noise2(float2 p) {
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
-float weather_cover_height(float2 xz) {
-    const float texel = frame.shelter_extent / float(weather_cover_size);
-    const float2 coord = (xz - frame.shelter_origin) / texel;
-    if (any(coord < 0.0) || any(coord >= float(weather_cover_size))) {
-        return no_cover_height;
-    }
-    return weather_cover_map[int2(coord)];
-}
-
-/**
- * Whether anything in the cover map lies on the path a falling particle took
- * to reach position, found by marching back up along its velocity one cover
- * texel at a time so a steep wind slant cannot step over a wall.
- */
-bool weather_sheltered_along(float3 position, float3 velocity) {
-    const float3 upwind = -normalize(velocity);
-    const float texel = frame.shelter_extent / float(weather_cover_size);
-    for (uint step = 0u; step < shelter_path_steps; ++step) {
-        const float3 probe = position + upwind * (texel * float(step));
-        if (probe.y < weather_cover_height(probe.xz) - exposure_tolerance) {
-            return true;
-        }
-    }
-    return false;
-}
-
-float weather_exposure(float3 position, float3 normal) {
-    const float3 probe = position + normal * 0.12;
-    return probe.y >= weather_cover_height(probe.xz) - exposure_tolerance ? 1.0
-                                                                          : 0.0;
-}
-
 struct SurfaceWeatherIn {
     float3 position;
     float3 normal;
@@ -84,13 +50,13 @@ void apply_surface_weather(SurfaceWeatherIn surface, inout float4 albedo,
     if ((frame.weather_flags & weather_flag_surface) == 0u) {
         return;
     }
-    const float exposed = weather_exposure(surface.position, surface.normal);
+    const float exposed = cover_exposure(surface.position, surface.normal);
     const float roughness = material.x;
     const float metallic = material.y;
     const float porosity = (1.0 - metallic) * saturate(roughness * 1.25);
     const bool top = surface.normal.y > 0.7;
 
-    float wet = frame.wetness * lerp(frame.sheltered_wetness, 1.0, exposed);
+    float wet = frame.wetness * lerp(frame.covered_wetness, 1.0, exposed);
     if (top && exposed > 0.5 && frame.puddles > 0.0) {
         const float noise = 0.65 * weather_noise2(surface.position.xz * 0.5) +
                             0.35 * weather_noise2(surface.position.xz * 1.7);

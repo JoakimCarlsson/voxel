@@ -11,6 +11,7 @@
 namespace voxel {
 
 inline constexpr std::uint32_t particle_render_limit = 131072;
+inline constexpr std::uint32_t particle_quad_vertices = 6;
 inline constexpr std::uint32_t particle_volume_max_dim = 32;
 inline constexpr float particle_volume_min_cell = 0.05F;
 inline constexpr std::uint32_t particle_style_self_shadow = 1U;
@@ -50,14 +51,17 @@ struct alignas(16) GpuParticleStyle {
     float soft_distance{};
     float density{};
     std::uint32_t flags{};
-    float pad0{};
-    float pad1{};
+    float ambient_share{};
+    float scatter_anisotropy{};
+    float scatter_floor{};
+    std::array<float, 3> pad{};
 };
 
-static_assert(sizeof(GpuParticleStyle) == 48);
+static_assert(sizeof(GpuParticleStyle) == 64);
 static_assert(offsetof(GpuParticleStyle, energy) == 16);
 static_assert(offsetof(GpuParticleStyle, density) == 32);
 static_assert(offsetof(GpuParticleStyle, flags) == 36);
+static_assert(offsetof(GpuParticleStyle, ambient_share) == 40);
 
 struct alignas(16) GpuParticleLighting {
     std::array<float, 4> red{};
@@ -66,6 +70,76 @@ struct alignas(16) GpuParticleLighting {
 };
 
 static_assert(sizeof(GpuParticleLighting) == 48);
+
+struct alignas(16) GpuParticleField {
+    Vec3 center{};
+    std::uint32_t seed{};
+    Vec3 extents{};
+    std::uint32_t count{};
+    Vec3 velocity{};
+    float speed_random{};
+    Vec3 travel{};
+    float size_random{};
+    Vec3 drift{};
+    float size{};
+    Vec3 wind{};
+    float stretch{};
+    Vec3 sway{};
+    float alpha{};
+    Vec3 color{};
+    float energy{};
+    Vec3 phase{};
+    float twinkle{};
+    float edge_fade{};
+    float near_start{};
+    float near_end{};
+    float minimum_pixels{};
+    std::uint32_t sprite{};
+    std::uint32_t billboard{};
+    std::uint32_t flags{};
+    float emission{};
+    float ambient_share{};
+    float anisotropy{};
+    float scatter_floor{};
+    float clock{};
+    std::uint32_t impact_count{};
+    float impact_lifetime{};
+    float impact_size{};
+    float impact_scale_minimum{};
+    float impact_scale_maximum{};
+    std::uint32_t impact_sprite{};
+    std::uint32_t impact_billboard{};
+    std::uint32_t impact_flags{};
+    float impact_energy{};
+    float impact_emission{};
+    float impact_ambient_share{};
+    float impact_anisotropy{};
+    float impact_scatter_floor{};
+    std::array<float, 3> pad{};
+    std::array<std::array<float, 4>, particle_field_ramp_samples> palette{};
+    std::array<std::array<float, 4>, particle_impact_samples> impact_color{};
+    std::array<std::array<float, 4>, particle_impact_samples / 4>
+        impact_scale{};
+};
+
+static_assert(sizeof(GpuParticleField) == 672);
+static_assert(offsetof(GpuParticleField, extents) == 16);
+static_assert(offsetof(GpuParticleField, phase) == 128);
+static_assert(offsetof(GpuParticleField, edge_fade) == 144);
+static_assert(offsetof(GpuParticleField, sprite) == 160);
+static_assert(offsetof(GpuParticleField, ambient_share) == 176);
+static_assert(offsetof(GpuParticleField, impact_count) == 192);
+static_assert(offsetof(GpuParticleField, impact_scale_maximum) == 208);
+static_assert(offsetof(GpuParticleField, impact_energy) == 224);
+static_assert(offsetof(GpuParticleField, impact_scatter_floor) == 240);
+static_assert(offsetof(GpuParticleField, palette) == 256);
+static_assert(offsetof(GpuParticleField, impact_color) == 512);
+static_assert(offsetof(GpuParticleField, impact_scale) == 640);
+
+inline constexpr std::uint32_t particle_field_flag_additive = 1U;
+inline constexpr std::uint32_t particle_field_flag_cover_stop = 2U;
+inline constexpr std::uint32_t particle_field_flag_analytic = 4U;
+inline constexpr std::uint32_t particle_layer_count = 2;
 
 struct ParticlePush {
     std::uint32_t count{};
@@ -86,14 +160,42 @@ struct ParticleVolume {
     }
 };
 
+struct ParticleFieldDraw {
+    std::uint32_t field{};
+    std::uint32_t vertices{};
+};
+
+struct ParticleLayerBatch {
+    std::uint32_t first{};
+    std::uint32_t count{};
+    std::vector<ParticleFieldDraw> drops;
+    std::vector<ParticleFieldDraw> impacts;
+
+    [[nodiscard]] bool empty() const noexcept {
+        return count == 0 && drops.empty() && impacts.empty();
+    }
+};
+
 struct ParticleBatch {
     std::vector<GpuParticle> particles;
     std::vector<GpuParticleStyle> styles;
+    std::vector<GpuParticleField> fields;
+    std::array<ParticleLayerBatch, particle_layer_count> layers;
     ParticleVolume volume;
+
+    [[nodiscard]] ParticleLayerBatch& layer(ParticleLayer which) noexcept {
+        return layers[static_cast<std::size_t>(which)];
+    }
+    [[nodiscard]] const ParticleLayerBatch&
+    layer(ParticleLayer which) const noexcept {
+        return layers[static_cast<std::size_t>(which)];
+    }
 };
 
 [[nodiscard]] GpuParticleStyle
 make_gpu_particle_style(const RenderParticleStyle& style) noexcept;
+[[nodiscard]] GpuParticleField
+make_gpu_particle_field(const RenderParticleField& source) noexcept;
 void build_particle_volume(const RenderFrame& frame, ParticleVolume& volume);
 void build_particle_batch(const RenderFrame& frame, ParticleBatch& batch);
 [[nodiscard]] ParticlePush

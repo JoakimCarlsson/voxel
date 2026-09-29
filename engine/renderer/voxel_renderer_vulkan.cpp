@@ -373,8 +373,8 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
                    fog_resolve_images,        2,
                    shaders::fog_resolve_comp, 0},
       clouds_{renderer.device, renderer.allocator, frame_resources_.layout()},
-      weather_{renderer.device, renderer.allocator, frame_resources_.layout(),
-               renderer.depth_format},
+      cover_map_{renderer.device, renderer.allocator,
+                 frame_resources_.layout()},
       cloud_resolve_{renderer.device,
                      frame_resources_.layout(),
                      cloud_resolve_images,
@@ -409,7 +409,7 @@ VoxelRendererVulkan::VoxelRendererVulkan(const RendererVulkanInterop& renderer)
                 0},
       composite_{renderer.device, frame_resources_.layout()} {
     frame_resources_.set_cloud_shadow(clouds_.shadow_view());
-    frame_resources_.set_weather_cover(weather_.cover_view());
+    frame_resources_.set_cover_map(cover_map_.cover_view());
 }
 
 void VoxelRendererVulkan::bind_targets() {
@@ -562,9 +562,6 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     history_.cloud_offset = cloud_offset;
     history_.cloud_history_valid =
         clouds && clouds_rendered_ && targets_.extent() == context.extent;
-    history_.weather_time = advance_weather_time(history_.weather_time, frame);
-    history_.weather_drift =
-        advance_weather_drift(history_.weather_drift, frame);
     {
         VOXEL_PROFILE_ZONE("upload");
         particles_.prepare(frame);
@@ -602,12 +599,12 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         clouds_.record_shadow(command_buffer, frame_set);
     }
 
-    weather_.prepare(command_buffer);
+    cover_map_.prepare(command_buffer);
     const std::uint32_t weather = weather_flags(frame);
     if ((weather & weather_flag_cover) != 0U) {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
-                               "weather cover");
-        weather_.record_cover(command_buffer, frame_set);
+                               "cover map");
+        cover_map_.record_cover(command_buffer, frame_set);
     }
 
     for (const TargetImage* image : {&targets_.history_visibility(parity_ ^ 1U),
@@ -794,12 +791,10 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
         }
     }
 
-    if ((weather & weather_flag_precipitation) != 0U) {
+    if ((weather & weather_flag_sharp) != 0U) {
         VOXEL_PROFILE_GPU_ZONE(context.gpu_profiler, raw_command_buffer,
-                               "precipitation");
-        weather_.record_precipitation(
-            context, targets_, frame_set,
-            precipitation_drops(frame.weather.precipitation()));
+                               "sharp particles");
+        particles_.record_sharp(context, targets_, frame_set);
     }
 
     composite_.bind_images(std::array{targets_.color_history(parity_).view,

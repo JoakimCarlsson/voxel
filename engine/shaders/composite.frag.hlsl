@@ -34,7 +34,7 @@ float4 main(PixelIn input) : SV_Target0 {
     if (frame.bloom_enabled != 0u && frame.bloom_intensity > 0.0) {
         color += sample_bloom(px) * frame.bloom_intensity;
     }
-    if ((frame.weather_flags & weather_flag_precipitation) != 0u) {
+    if ((frame.weather_flags & weather_flag_sharp) != 0u) {
         const float4 layer = weather_layer[px];
         color = color * layer.a + layer.rgb;
     }

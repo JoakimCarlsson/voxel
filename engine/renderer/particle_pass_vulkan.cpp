@@ -12,7 +12,8 @@ namespace {
 constexpr std::uint32_t light_group_size = 64;
 constexpr std::uint32_t minimum_particles = 256;
 constexpr std::uint32_t minimum_styles = 16;
-constexpr std::uint32_t buffer_bindings = 3;
+constexpr std::uint32_t minimum_fields = 4;
+constexpr std::uint32_t buffer_bindings = 4;
 
 } // namespace
 
@@ -32,6 +33,8 @@ ParticlePassVulkan::ParticlePassVulkan(vk::Device device,
                 1, vk::DescriptorType::eStorageBuffer, 1, stages},
             vk::DescriptorSetLayoutBinding{
                 2, vk::DescriptorType::eStorageBuffer, 1, stages},
+            vk::DescriptorSetLayoutBinding{
+                3, vk::DescriptorType::eStorageBuffer, 1, stages},
             vk::DescriptorSetLayoutBinding{4, vk::DescriptorType::eStorageImage,
                                            1, stages},
         };
@@ -67,7 +70,21 @@ ParticlePassVulkan::ParticlePassVulkan(vk::Device device,
                                           shaders::particle_frag,
                                           RenderTargetsVulkan::particle_format,
                                           depth_format});
+        field_pipeline_ = create_particle_pipeline(
+            device_, ParticlePipelineDesc{
+                         draw_layout_, shaders::particle_field_vert,
+                         shaders::particle_field_frag,
+                         RenderTargetsVulkan::particle_format, depth_format});
+        impact_pipeline_ = create_particle_pipeline(
+            device_, ParticlePipelineDesc{
+                         draw_layout_, shaders::particle_impact_vert,
+                         shaders::particle_field_frag,
+                         RenderTargetsVulkan::particle_format, depth_format});
 
+        write_quad_indices();
+        fields_buffer_ = create_host_buffer(
+            allocator_, sizeof(GpuParticleField) * minimum_fields,
+            vk::BufferUsageFlagBits::eStorageBuffer);
         particles_buffer_ = create_host_buffer(
             allocator_, sizeof(GpuParticle) * minimum_particles,
             vk::BufferUsageFlagBits::eStorageBuffer);
@@ -89,10 +106,13 @@ ParticlePassVulkan::~ParticlePassVulkan() {
 }
 
 void ParticlePassVulkan::cleanup() noexcept {
+    destroy_host_buffer(allocator_, quad_indices_);
+    destroy_host_buffer(allocator_, fields_buffer_);
     destroy_host_buffer(allocator_, lighting_buffer_);
     destroy_host_buffer(allocator_, styles_buffer_);
     destroy_host_buffer(allocator_, particles_buffer_);
-    for (vk::Pipeline* pipeline : {&draw_pipeline_, &light_pipeline_}) {
+    for (vk::Pipeline* pipeline : {&impact_pipeline_, &field_pipeline_,
+                                   &draw_pipeline_, &light_pipeline_}) {
         if (device_ && *pipeline) {
             device_.destroyPipeline(*pipeline);
         }
@@ -113,6 +133,24 @@ void ParticlePassVulkan::cleanup() noexcept {
         device_.destroyDescriptorSetLayout(set_layout_);
     }
     set_layout_ = nullptr;
+}
+
+void ParticlePassVulkan::write_quad_indices() {
+    constexpr std::array<std::uint32_t, particle_quad_vertices> pattern{
+        0, 1, 2, 0, 2, 3};
+    std::vector<std::uint32_t> indices;
+    indices.reserve(static_cast<std::size_t>(particle_field_max_count) *
+                    particle_quad_vertices);
+    for (std::uint32_t quad = 0; quad < particle_field_max_count; ++quad) {
+        for (const std::uint32_t corner : pattern) {
+            indices.push_back((quad * 4U) + corner);
+        }
+    }
+    quad_indices_ =
+        create_host_buffer(allocator_, sizeof(std::uint32_t) * indices.size(),
+                           vk::BufferUsageFlagBits::eIndexBuffer);
+    write_host_buffer(allocator_, quad_indices_, indices.data(),
+                      sizeof(std::uint32_t) * indices.size());
 }
 
 bool ParticlePassVulkan::grow(HostBuffer& buffer, VkDeviceSize required) {
@@ -136,6 +174,8 @@ void ParticlePassVulkan::write_buffers() {
         vk::DescriptorBufferInfo{vk::Buffer{styles_buffer_.buffer}, 0,
                                  VK_WHOLE_SIZE},
         vk::DescriptorBufferInfo{vk::Buffer{lighting_buffer_.buffer}, 0,
+                                 VK_WHOLE_SIZE},
+        vk::DescriptorBufferInfo{vk::Buffer{fields_buffer_.buffer}, 0,
                                  VK_WHOLE_SIZE},
     };
     std::array<vk::WriteDescriptorSet, buffer_bindings> writes{};
@@ -163,10 +203,20 @@ void ParticlePassVulkan::prepare(const RenderFrame& frame) {
 }
 
 void ParticlePassVulkan::upload() {
+    bool changed = false;
+    if (!batch_.fields.empty()) {
+        changed = grow(fields_buffer_,
+                       sizeof(GpuParticleField) * batch_.fields.size());
+        if (changed) {
+            write_buffers();
+        }
+        write_host_buffer(allocator_, fields_buffer_, batch_.fields.data(),
+                          sizeof(GpuParticleField) * batch_.fields.size());
+    }
     if (count_ == 0) {
         return;
     }
-    bool changed = grow(particles_buffer_, sizeof(GpuParticle) * count_);
+    changed = grow(particles_buffer_, sizeof(GpuParticle) * count_);
     changed =
         grow(lighting_buffer_, sizeof(GpuParticleLighting) * count_) || changed;
     changed =
@@ -181,21 +231,56 @@ void ParticlePassVulkan::upload() {
                       sizeof(GpuParticleStyle) * batch_.styles.size());
 }
 
-void ParticlePassVulkan::record(const OffscreenContext& context,
-                                const RenderTargetsVulkan& targets,
-                                vk::DescriptorSet frame_set) {
+void ParticlePassVulkan::draw_layer(const OffscreenContext& context,
+                                    vk::DescriptorSet frame_set,
+                                    ParticleLayer layer) {
     const vk::CommandBuffer command_buffer = context.command_buffer;
-    const std::array sets{frame_set, set_};
-    if (count_ > 0) {
-        command_buffer.bindPipeline(vk::PipelineBindPoint::eCompute,
-                                    light_pipeline_);
-        command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
-                                          compute_layout_, 0, sets, {});
-        command_buffer.pushConstants(compute_layout_,
-                                     vk::ShaderStageFlagBits::eCompute, 0,
-                                     sizeof(ParticlePush), &push_);
-        command_buffer.dispatch(group_count(count_, light_group_size), 1, 1);
+    const ParticleLayerBatch& batch = batch_.layer(layer);
+    if (batch.empty()) {
+        return;
     }
+    const std::array sets{frame_set, set_};
+    command_buffer.setViewport(
+        0, vk::Viewport{0.0F, 0.0F, static_cast<float>(context.extent.width),
+                        static_cast<float>(context.extent.height), 0.0F, 1.0F});
+    command_buffer.setScissor(0, vk::Rect2D{{0, 0}, context.extent});
+    command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
+                                      draw_layout_, 0, sets, {});
+    const vk::ShaderStageFlags stages =
+        vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
+    if (batch.count > 0) {
+        command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                                    draw_pipeline_);
+        command_buffer.pushConstants(draw_layout_, stages, 0,
+                                     sizeof(ParticlePush), &push_);
+        command_buffer.draw(batch.count * particle_quad_vertices, 1,
+                            batch.first * particle_quad_vertices, 0);
+    }
+    const auto draw_fields = [&](vk::Pipeline pipeline,
+                                 const std::vector<ParticleFieldDraw>& draws) {
+        if (draws.empty()) {
+            return;
+        }
+        command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+        command_buffer.bindIndexBuffer(vk::Buffer{quad_indices_.buffer}, 0,
+                                       vk::IndexType::eUint32);
+        for (const ParticleFieldDraw& draw : draws) {
+            ParticlePush push{};
+            push.count = draw.field;
+            command_buffer.pushConstants(draw_layout_, stages, 0,
+                                         sizeof(ParticlePush), &push);
+            command_buffer.drawIndexed(draw.vertices, 1, 0, 0, 0);
+        }
+    };
+    draw_fields(field_pipeline_, batch.drops);
+    draw_fields(impact_pipeline_, batch.impacts);
+}
+
+void ParticlePassVulkan::render_layer(const OffscreenContext& context,
+                                      const TargetImage& target,
+                                      vk::DescriptorSet frame_set,
+                                      ParticleLayer layer) {
+    const vk::CommandBuffer command_buffer = context.command_buffer;
     command_buffer.pipelineBarrier(
         vk::PipelineStageFlagBits::eComputeShader |
             vk::PipelineStageFlagBits::eLateFragmentTests,
@@ -208,8 +293,6 @@ void ParticlePassVulkan::record(const OffscreenContext& context,
                           vk::AccessFlagBits::eShaderRead |
                               vk::AccessFlagBits::eDepthStencilAttachmentRead},
         {}, {});
-
-    const TargetImage& target = targets.particles();
     image_barrier(
         command_buffer,
         ImageBarrier{vk::Image{target.image}, vk::ImageLayout::eGeneral,
@@ -241,22 +324,7 @@ void ParticlePassVulkan::record(const OffscreenContext& context,
         {}};
     command_buffer.beginRendering(vk::RenderingInfo{
         {}, vk::Rect2D{{0, 0}, context.extent}, 1, 0, 1, &color, &depth});
-    if (count_ > 0) {
-        command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
-                                    draw_pipeline_);
-        command_buffer.setViewport(
-            0, vk::Viewport{
-                   0.0F, 0.0F, static_cast<float>(context.extent.width),
-                   static_cast<float>(context.extent.height), 0.0F, 1.0F});
-        command_buffer.setScissor(0, vk::Rect2D{{0, 0}, context.extent});
-        command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
-                                          draw_layout_, 0, sets, {});
-        command_buffer.pushConstants(draw_layout_,
-                                     vk::ShaderStageFlagBits::eVertex |
-                                         vk::ShaderStageFlagBits::eFragment,
-                                     0, sizeof(ParticlePush), &push_);
-        command_buffer.draw(count_ * 6, 1, 0, 0);
-    }
+    draw_layer(context, frame_set, layer);
     command_buffer.endRendering();
     image_barrier(
         command_buffer,
@@ -268,6 +336,31 @@ void ParticlePassVulkan::record(const OffscreenContext& context,
                      vk::PipelineStageFlagBits::eFragmentShader |
                          vk::PipelineStageFlagBits::eComputeShader,
                      vk::AccessFlagBits::eShaderRead});
+}
+
+void ParticlePassVulkan::record(const OffscreenContext& context,
+                                const RenderTargetsVulkan& targets,
+                                vk::DescriptorSet frame_set) {
+    const vk::CommandBuffer command_buffer = context.command_buffer;
+    const std::array sets{frame_set, set_};
+    if (count_ > 0) {
+        command_buffer.bindPipeline(vk::PipelineBindPoint::eCompute,
+                                    light_pipeline_);
+        command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                                          compute_layout_, 0, sets, {});
+        command_buffer.pushConstants(compute_layout_,
+                                     vk::ShaderStageFlagBits::eCompute, 0,
+                                     sizeof(ParticlePush), &push_);
+        command_buffer.dispatch(group_count(count_, light_group_size), 1, 1);
+    }
+    render_layer(context, targets.particles(), frame_set, ParticleLayer::Scene);
+}
+
+void ParticlePassVulkan::record_sharp(const OffscreenContext& context,
+                                      const RenderTargetsVulkan& targets,
+                                      vk::DescriptorSet frame_set) {
+    render_layer(context, targets.weather_layer(), frame_set,
+                 ParticleLayer::Sharp);
 }
 
 } // namespace voxel

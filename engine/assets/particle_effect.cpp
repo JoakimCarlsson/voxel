@@ -77,6 +77,10 @@ struct CountRange {
         std::min(value, static_cast<double>(range.limit) + 1.0));
 }
 
+[[nodiscard]] bool inside(float value, float low, float high) noexcept {
+    return value >= low && value <= high;
+}
+
 [[nodiscard]] bool fraction(float value) noexcept {
     return value >= 0.0F && value <= 1.0F;
 }
@@ -113,6 +117,8 @@ constexpr std::array sprite_names{
     EnumName<ParticleSprite>{ParticleSprite::Disc, "disc"},
     EnumName<ParticleSprite>{ParticleSprite::Smoke, "smoke"},
     EnumName<ParticleSprite>{ParticleSprite::Cube, "cube"},
+    EnumName<ParticleSprite>{ParticleSprite::Streak, "streak"},
+    EnumName<ParticleSprite>{ParticleSprite::Ring, "ring"},
 };
 
 constexpr std::array billboard_names{
@@ -125,6 +131,17 @@ constexpr std::array shading_names{
     EnumName<ParticleShading>{ParticleShading::Unlit, "unlit"},
     EnumName<ParticleShading>{ParticleShading::Lit, "lit"},
     EnumName<ParticleShading>{ParticleShading::Volumetric, "volumetric"},
+    EnumName<ParticleShading>{ParticleShading::Analytic, "analytic"},
+};
+
+constexpr std::array layer_names{
+    EnumName<ParticleLayer>{ParticleLayer::Scene, "scene"},
+    EnumName<ParticleLayer>{ParticleLayer::Sharp, "sharp"},
+};
+
+constexpr std::array field_cover_names{
+    EnumName<ParticleFieldCover>{ParticleFieldCover::Ignore, "ignore"},
+    EnumName<ParticleFieldCover>{ParticleFieldCover::Stop, "stop"},
 };
 
 constexpr std::array blend_names{
@@ -402,12 +419,18 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
                               std::string{particle_shading_key(draw.shading)}));
     result.set("blend",
                json::Value::text(std::string{particle_blend_key(draw.blend)}));
+    result.set("layer",
+               json::Value::text(std::string{particle_layer_key(draw.layer)}));
     result.set("size", json::Value::number(draw.size));
     result.set("energy", json::Value::number(draw.energy));
     result.set("emission", json::Value::number(draw.emission));
     result.set("velocity_stretch", json::Value::number(draw.velocity_stretch));
     result.set("soft_distance", json::Value::number(draw.soft_distance));
     result.set("density", json::Value::number(draw.density));
+    result.set("ambient_share", json::Value::number(draw.ambient_share));
+    result.set("scatter_anisotropy",
+               json::Value::number(draw.scatter_anisotropy));
+    result.set("scatter_floor", json::Value::number(draw.scatter_floor));
     result.set("self_shadow", json::Value::boolean(draw.self_shadow));
     result.set("receive_shadows", json::Value::boolean(draw.receive_shadows));
     result.set("cast_shadows", json::Value::boolean(draw.cast_shadows));
@@ -426,6 +449,7 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     draw.shading =
         read_enum(*source, "shading", ParticleShading::Unlit, shading_names);
     draw.blend = read_enum(*source, "blend", ParticleBlend::Alpha, blend_names);
+    draw.layer = read_enum(*source, "layer", ParticleLayer::Scene, layer_names);
     draw.size = number_of(*source, "size", draw.size);
     draw.energy = number_of(*source, "energy", draw.energy);
     draw.emission = number_of(*source, "emission", draw.emission);
@@ -434,11 +458,70 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     draw.soft_distance =
         number_of(*source, "soft_distance", draw.soft_distance);
     draw.density = number_of(*source, "density", draw.density);
+    draw.ambient_share =
+        number_of(*source, "ambient_share", draw.ambient_share);
+    draw.scatter_anisotropy =
+        number_of(*source, "scatter_anisotropy", draw.scatter_anisotropy);
+    draw.scatter_floor =
+        number_of(*source, "scatter_floor", draw.scatter_floor);
     draw.self_shadow = source->bool_or("self_shadow", draw.self_shadow);
     draw.receive_shadows =
         source->bool_or("receive_shadows", draw.receive_shadows);
     draw.cast_shadows = source->bool_or("cast_shadows", draw.cast_shadows);
     return draw;
+}
+
+[[nodiscard]] json::Value write_field(const ParticleField& field) {
+    json::Value result = json::Value::object();
+    result.set("enabled", json::Value::boolean(field.enabled));
+    result.set("extents", write_vec3(field.extents));
+    result.set("density", json::Value::number(field.density));
+    result.set("velocity", write_vec3(field.velocity));
+    result.set("speed_random", json::Value::number(field.speed_random));
+    result.set("size_random", json::Value::number(field.size_random));
+    result.set("sway", write_vec3(field.sway));
+    result.set("sway_frequency", json::Value::number(field.sway_frequency));
+    result.set("twinkle", json::Value::number(field.twinkle));
+    result.set("twinkle_rate", json::Value::number(field.twinkle_rate));
+    result.set("alpha", json::Value::number(field.alpha));
+    result.set("edge_fade", json::Value::number(field.edge_fade));
+    result.set("near_fade_start", json::Value::number(field.near_fade_start));
+    result.set("near_fade_end", json::Value::number(field.near_fade_end));
+    result.set("minimum_pixels", json::Value::number(field.minimum_pixels));
+    result.set("cover", json::Value::text(std::string{
+                            particle_field_cover_key(field.cover)}));
+    result.set("impact_ratio", json::Value::number(field.impact_ratio));
+    return result;
+}
+
+[[nodiscard]] ParticleField read_field(const json::Value* source) {
+    ParticleField field;
+    if (source == nullptr) {
+        return field;
+    }
+    field.enabled = source->bool_or("enabled", false);
+    field.extents = vec3_of(*source, "extents", field.extents);
+    field.density = number_of(*source, "density", field.density);
+    field.velocity = vec3_of(*source, "velocity", field.velocity);
+    field.speed_random = number_of(*source, "speed_random", field.speed_random);
+    field.size_random = number_of(*source, "size_random", field.size_random);
+    field.sway = vec3_of(*source, "sway", field.sway);
+    field.sway_frequency =
+        number_of(*source, "sway_frequency", field.sway_frequency);
+    field.twinkle = number_of(*source, "twinkle", field.twinkle);
+    field.twinkle_rate = number_of(*source, "twinkle_rate", field.twinkle_rate);
+    field.alpha = number_of(*source, "alpha", field.alpha);
+    field.edge_fade = number_of(*source, "edge_fade", field.edge_fade);
+    field.near_fade_start =
+        number_of(*source, "near_fade_start", field.near_fade_start);
+    field.near_fade_end =
+        number_of(*source, "near_fade_end", field.near_fade_end);
+    field.minimum_pixels =
+        number_of(*source, "minimum_pixels", field.minimum_pixels);
+    field.cover = read_enum(*source, "cover", ParticleFieldCover::Stop,
+                            field_cover_names);
+    field.impact_ratio = number_of(*source, "impact_ratio", field.impact_ratio);
+    return field;
 }
 
 [[nodiscard]] json::Value write_gas(const ParticleGas& gas) {
@@ -537,6 +620,53 @@ void check_gradient(const ParticleGradient& gradient, std::string_view name,
     }
 }
 
+void check_field(const ParticleEffectAsset& effect,
+                 std::vector<std::string>& problems) {
+    const ParticleField& field = effect.field;
+    if (!field.enabled) {
+        return;
+    }
+    for (const float extent :
+         {field.extents.x, field.extents.y, field.extents.z}) {
+        if (!inside(extent, 1.0F, particle_field_max_extent)) {
+            problems.push_back(
+                "field extents must lie in [1, " +
+                std::to_string(static_cast<int>(particle_field_max_extent)) +
+                "]");
+            break;
+        }
+    }
+    if (!(field.density > 0.0F) || field.density > particle_field_max_density) {
+        problems.push_back(
+            "field density must lie in (0, " +
+            std::to_string(static_cast<int>(particle_field_max_density)) + "]");
+    }
+    for (const auto& [name, value] :
+         {std::pair{"field speed_random", field.speed_random},
+          std::pair{"field size_random", field.size_random},
+          std::pair{"field twinkle", field.twinkle},
+          std::pair{"field alpha", field.alpha},
+          std::pair{"field edge_fade", field.edge_fade},
+          std::pair{"field impact_ratio", field.impact_ratio}}) {
+        if (!fraction(value)) {
+            problems.push_back(std::string{name} + " must lie in [0, 1]");
+        }
+    }
+    if (field.sway_frequency < 0.0F || field.twinkle_rate < 0.0F ||
+        field.minimum_pixels < 0.0F || field.near_fade_start < 0.0F ||
+        field.near_fade_end < field.near_fade_start) {
+        problems.emplace_back(
+            "field frequencies, pixel width and near fade must not be "
+            "negative and the near fade must end after it starts");
+    }
+    if (field.sway.x < 0.0F || field.sway.y < 0.0F || field.sway.z < 0.0F) {
+        problems.emplace_back("field sway must not be negative");
+    }
+    if (!(length(field.velocity) < 200.0F)) {
+        problems.emplace_back("field velocity must stay under 200 m/s");
+    }
+}
+
 } // namespace
 
 std::string_view
@@ -594,6 +724,24 @@ std::string_view particle_shading_key(ParticleShading shading) noexcept {
 std::optional<ParticleShading>
 particle_shading_from_key(std::string_view key) noexcept {
     return value_of(shading_names, key);
+}
+
+std::string_view particle_layer_key(ParticleLayer layer) noexcept {
+    return key_of(layer_names, layer);
+}
+
+std::optional<ParticleLayer>
+particle_layer_from_key(std::string_view key) noexcept {
+    return value_of(layer_names, key);
+}
+
+std::string_view particle_field_cover_key(ParticleFieldCover cover) noexcept {
+    return key_of(field_cover_names, cover);
+}
+
+std::optional<ParticleFieldCover>
+particle_field_cover_from_key(std::string_view key) noexcept {
+    return value_of(field_cover_names, key);
 }
 
 std::string_view particle_blend_key(ParticleBlend blend) noexcept {
@@ -712,6 +860,17 @@ void sort_particle_gradient(ParticleGradient& gradient) {
     std::ranges::stable_sort(gradient.stops, {}, &ParticleGradientStop::offset);
 }
 
+std::uint32_t particle_field_count(const ParticleField& field,
+                                   float amount_ratio) noexcept {
+    if (!field.enabled || !(amount_ratio > 0.0F) || !(field.density > 0.0F)) {
+        return 0;
+    }
+    const float wanted = std::ceil(field.density * field.volume() *
+                                   std::min(amount_ratio, 1.0F));
+    return static_cast<std::uint32_t>(
+        std::min(wanted, static_cast<float>(particle_field_max_count)));
+}
+
 std::string write_particle_effect_text(const ParticleEffectAsset& effect) {
     json::Value parameters = json::Value::object();
     for (const ParameterName& name : parameter_names) {
@@ -750,6 +909,7 @@ std::string write_particle_effect_text(const ParticleEffectAsset& effect) {
     document.set("gas", write_gas(effect.gas));
     document.set("sub_emitter", write_sub_emitter(effect.sub_emitter));
     document.set("draw", write_draw(effect.draw));
+    document.set("field", write_field(effect.field));
     document.set("light", write_light(effect.light));
     return json::write(document);
 }
@@ -799,6 +959,7 @@ ParticleEffectAsset read_particle_effect_text(std::string_view source) {
     effect.gas = read_gas(document.find("gas"));
     effect.sub_emitter = read_sub_emitter(document.find("sub_emitter"));
     effect.draw = read_draw(document.find("draw"));
+    effect.field = read_field(document.find("field"));
     effect.light = read_light(document.find("light"));
     return effect;
 }
@@ -904,6 +1065,7 @@ validate_particle_effect(const ParticleEffectAsset& effect) {
             problems.emplace_back("the sub emitter frequency must be positive");
         }
         if (sub.mode == ParticleSubEmitterMode::AtCollision &&
+            !effect.field.enabled &&
             effect.collision.mode == ParticleCollisionMode::Disabled) {
             problems.emplace_back(
                 "the sub emitter fires on collision but collision is disabled");
@@ -917,6 +1079,13 @@ validate_particle_effect(const ParticleEffectAsset& effect) {
         effect.draw.velocity_stretch < 0.0F) {
         problems.emplace_back("draw values must not be negative");
     }
+    if (effect.draw.ambient_share < 0.0F || effect.draw.scatter_floor < 0.0F) {
+        problems.emplace_back("draw lighting values must not be negative");
+    }
+    if (!inside(effect.draw.scatter_anisotropy, 0.0F, 0.99F)) {
+        problems.emplace_back("scatter_anisotropy must lie in [0, 0.99]");
+    }
+    check_field(effect, problems);
     const ParticleGas& gas = effect.gas;
     if (gas.enabled) {
         if (!(gas.spacing > 0.0F) || !(gas.pressure >= 0.0F)) {

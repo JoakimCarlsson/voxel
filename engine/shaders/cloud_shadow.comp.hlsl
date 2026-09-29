@@ -1,3 +1,4 @@
+#define VOXEL_CLOUD_SHADOW_WRITABLE
 #include "clouds.hlsli"
 
 static const uint cloud_shadow_steps = 24u;

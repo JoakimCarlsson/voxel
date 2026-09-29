@@ -122,9 +122,20 @@ class ParticleEmitterInspector final : public InspectorContribution {
             }
             const ParticleEmitter* emitter =
                 preview_emitter(context, target.entity);
-            property_readonly("Alive", emitter != nullptr
-                                           ? std::to_string(emitter->alive())
-                                           : std::string{"-"});
+            const ParticleEffectAsset* effect = effect_of(context, *record);
+            if (effect != nullptr && effect->field.enabled) {
+                property_readonly(
+                    "Field particles",
+                    emitter != nullptr
+                        ? std::to_string(particle_field_count(
+                              effect->field, emitter->amount_ratio()))
+                        : std::string{"-"});
+            } else {
+                property_readonly("Alive",
+                                  emitter != nullptr
+                                      ? std::to_string(emitter->alive())
+                                      : std::string{"-"});
+            }
             end_property_table();
         }
 
@@ -188,6 +199,12 @@ class ParticleEmitterGizmo final : public GizmoContribution {
             return;
         }
         if (!selected) {
+            return;
+        }
+        if (effect->field.enabled) {
+            const Vec3 half = effect->field.extents * 0.5F;
+            draw.box(Transform{Basis{}, global.origin}, Aabb{-half, half},
+                     stroke);
             return;
         }
         draw_shape(draw, global, effect->emission, stroke);

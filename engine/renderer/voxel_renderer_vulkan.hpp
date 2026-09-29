@@ -2,13 +2,13 @@
 
 #include "drivers/vulkan/renderer_vulkan.hpp"
 #include "renderer/clouds_vulkan.hpp"
+#include "renderer/cover_map_vulkan.hpp"
 #include "renderer/fog_volume_vulkan.hpp"
 #include "renderer/frame_resources_vulkan.hpp"
 #include "renderer/particle_pass_vulkan.hpp"
 #include "renderer/render_frame.hpp"
 #include "renderer/render_targets_vulkan.hpp"
 #include "renderer/voxel_constants.hpp"
-#include "renderer/weather_vulkan.hpp"
 
 #include <array>
 #include <cstdint>
@@ -120,7 +120,7 @@ class VoxelRendererVulkan final {
     ComputePassVulkan reflection_;
     ComputePassVulkan fog_resolve_;
     CloudsVulkan clouds_;
-    WeatherVulkan weather_;
+    CoverMapVulkan cover_map_;
     ComputePassVulkan cloud_resolve_;
     ParticlePassVulkan particles_;
     ComputePassVulkan composite_hdr_;

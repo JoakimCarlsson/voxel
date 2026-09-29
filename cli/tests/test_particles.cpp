@@ -87,6 +87,35 @@ void test_particle_effects() {
     VOXEL_CHECK(load_particle_effect(project.root() / "fx" / "smoke.particles")
                     .amount == 120);
 
+    VOXEL_CHECK(project
+                    .run({"particles", "set", "fx/smoke.particles",
+                          "field.enabled=true", "field.extents=30,20,30",
+                          "field.density=2.5", "field.velocity=0,-6,0",
+                          "field.cover=ignore", "draw.shading=analytic",
+                          "draw.layer=sharp", "draw.sprite=streak"})
+                    .result.ok());
+    const ParticleEffectAsset field =
+        load_particle_effect(project.root() / "fx" / "smoke.particles");
+    VOXEL_CHECK(field.field.enabled);
+    VOXEL_CHECK(field.field.extents == (Vec3{30.0F, 20.0F, 30.0F}));
+    VOXEL_CHECK(field.field.density == 2.5F);
+    VOXEL_CHECK(field.field.velocity == (Vec3{0.0F, -6.0F, 0.0F}));
+    VOXEL_CHECK(field.field.cover == ParticleFieldCover::Ignore);
+    VOXEL_CHECK(field.draw.layer == ParticleLayer::Sharp);
+    VOXEL_CHECK(field.draw.shading == ParticleShading::Analytic);
+    VOXEL_CHECK(field.draw.sprite == ParticleSprite::Streak);
+    const Execution thin = project.run(
+        {"particles", "set", "fx/smoke.particles", "field.extents=0.1,20,30"});
+    VOXEL_CHECK(thin.result.error_key() == "invalid_effect");
+    const Execution direction = project.run(
+        {"particles", "set", "fx/smoke.particles", "field.cover=sideways"});
+    VOXEL_CHECK(direction.result.error_key() == "bad_value");
+    VOXEL_CHECK(project
+                    .run({"particles", "set", "fx/smoke.particles",
+                          "field.enabled=false", "draw.shading=volumetric",
+                          "draw.layer=scene", "draw.sprite=smoke"})
+                    .result.ok());
+
     const Execution dry = project.run(
         {"particles", "set", "fx/smoke.particles", "amount=5", "--dry-run"});
     VOXEL_CHECK(dry.result.ok());

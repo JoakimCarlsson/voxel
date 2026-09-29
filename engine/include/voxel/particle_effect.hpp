@@ -18,6 +18,11 @@ inline constexpr std::uint32_t particle_effect_format_version = 1;
 inline constexpr std::string_view particle_effect_extension = ".particles";
 inline constexpr std::uint32_t particle_effect_max_amount = 65536;
 inline constexpr std::uint32_t sub_emitter_max_amount = 1024;
+inline constexpr std::uint32_t particle_field_max_count = 262144;
+inline constexpr float particle_field_max_extent = 256.0F;
+inline constexpr float particle_field_max_density = 1024.0F;
+inline constexpr std::size_t particle_field_ramp_samples = 16;
+inline constexpr std::size_t particle_impact_samples = 8;
 inline constexpr std::size_t particle_curve_max_points = 32;
 inline constexpr std::size_t particle_gradient_max_stops = 16;
 
@@ -42,11 +47,22 @@ enum class ParticleSubEmitterMode : std::uint8_t {
     AtCollision
 };
 
-enum class ParticleSprite : std::uint8_t { Soft, Disc, Smoke, Cube };
+enum class ParticleSprite : std::uint8_t {
+    Soft,
+    Disc,
+    Smoke,
+    Cube,
+    Streak,
+    Ring
+};
 
 enum class ParticleBillboard : std::uint8_t { Camera, Velocity, Horizontal };
 
-enum class ParticleShading : std::uint8_t { Unlit, Lit, Volumetric };
+enum class ParticleShading : std::uint8_t { Unlit, Lit, Volumetric, Analytic };
+
+enum class ParticleLayer : std::uint8_t { Scene, Sharp };
+
+enum class ParticleFieldCover : std::uint8_t { Ignore, Stop };
 
 enum class ParticleBlend : std::uint8_t { Alpha, Additive };
 
@@ -93,6 +109,13 @@ particle_billboard_from_key(std::string_view key) noexcept;
 particle_shading_key(ParticleShading shading) noexcept;
 [[nodiscard]] std::optional<ParticleShading>
 particle_shading_from_key(std::string_view key) noexcept;
+[[nodiscard]] std::string_view particle_layer_key(ParticleLayer layer) noexcept;
+[[nodiscard]] std::optional<ParticleLayer>
+particle_layer_from_key(std::string_view key) noexcept;
+[[nodiscard]] std::string_view
+particle_field_cover_key(ParticleFieldCover cover) noexcept;
+[[nodiscard]] std::optional<ParticleFieldCover>
+particle_field_cover_from_key(std::string_view key) noexcept;
 [[nodiscard]] std::string_view particle_blend_key(ParticleBlend blend) noexcept;
 [[nodiscard]] std::optional<ParticleBlend>
 particle_blend_from_key(std::string_view key) noexcept;
@@ -214,17 +237,47 @@ struct ParticleDraw {
     ParticleBillboard billboard{ParticleBillboard::Camera};
     ParticleShading shading{ParticleShading::Unlit};
     ParticleBlend blend{ParticleBlend::Alpha};
+    ParticleLayer layer{ParticleLayer::Scene};
     float size{0.25F};
     float energy{1.0F};
     float emission{};
     float velocity_stretch{};
     float soft_distance{0.25F};
     float density{4.0F};
+    float ambient_share{0.6F};
+    float scatter_anisotropy{0.7F};
+    float scatter_floor{0.1F};
     bool self_shadow{true};
     bool receive_shadows{true};
     bool cast_shadows{true};
 
     [[nodiscard]] bool operator==(const ParticleDraw&) const noexcept = default;
+};
+
+struct ParticleField {
+    bool enabled{};
+    Vec3 extents{40.0F, 32.0F, 40.0F};
+    float density{1.0F};
+    Vec3 velocity{0.0F, -9.0F, 0.0F};
+    float speed_random{0.15F};
+    float size_random{};
+    Vec3 sway{};
+    float sway_frequency{1.0F};
+    float twinkle{};
+    float twinkle_rate{1.0F};
+    float alpha{1.0F};
+    float edge_fade{0.3F};
+    float near_fade_start{0.3F};
+    float near_fade_end{1.2F};
+    float minimum_pixels{1.4F};
+    ParticleFieldCover cover{ParticleFieldCover::Stop};
+    float impact_ratio{0.1F};
+
+    [[nodiscard]] float volume() const noexcept {
+        return extents.x * extents.y * extents.z;
+    }
+    [[nodiscard]] bool
+    operator==(const ParticleField&) const noexcept = default;
 };
 
 struct ParticleGas {
@@ -277,6 +330,7 @@ struct ParticleEffectAsset {
     ParticleGas gas{};
     ParticleSubEmitter sub_emitter{};
     ParticleDraw draw{};
+    ParticleField field{};
     ParticleLight light{};
 
     ParticleEffectAsset();
@@ -294,6 +348,8 @@ struct ParticleEffectAsset {
 [[nodiscard]] ParticleColor
 sample_particle_gradient(const ParticleGradient& gradient,
                          float offset) noexcept;
+[[nodiscard]] std::uint32_t particle_field_count(const ParticleField& field,
+                                                 float amount_ratio) noexcept;
 void sort_particle_curve(ParticleCurve& curve);
 void sort_particle_gradient(ParticleGradient& gradient);
 

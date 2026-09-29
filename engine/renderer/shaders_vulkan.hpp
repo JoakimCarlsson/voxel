@@ -108,20 +108,24 @@ inline constexpr std::uint32_t cloud_noise_comp[] =
 #include "voxel_shaders/cloud_noise.comp.inc"
     ;
 
-inline constexpr std::uint32_t weather_cover_comp[] =
-#include "voxel_shaders/weather_cover.comp.inc"
+inline constexpr std::uint32_t cover_map_comp[] =
+#include "voxel_shaders/cover_map.comp.inc"
     ;
 
 inline constexpr std::uint32_t reflection_comp[] =
 #include "voxel_shaders/reflection.comp.inc"
     ;
 
-inline constexpr std::uint32_t precipitation_vert[] =
-#include "voxel_shaders/precipitation.vert.inc"
+inline constexpr std::uint32_t particle_field_vert[] =
+#include "voxel_shaders/particle_field.vert.inc"
     ;
 
-inline constexpr std::uint32_t precipitation_frag[] =
-#include "voxel_shaders/precipitation.frag.inc"
+inline constexpr std::uint32_t particle_impact_vert[] =
+#include "voxel_shaders/particle_impact.vert.inc"
+    ;
+
+inline constexpr std::uint32_t particle_field_frag[] =
+#include "voxel_shaders/particle_field.frag.inc"
     ;
 
 inline constexpr std::uint32_t cloud_shadow_comp[] =
