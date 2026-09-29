@@ -5,6 +5,7 @@
 
 static const uint precipitation_snow = 1u;
 static const float exposure_tolerance = 0.06;
+static const uint shelter_path_steps = 96u;
 static const float snow_side_threshold = 0.55;
 static const float puddle_darkening = 0.55;
 static const float wet_gloss = 0.1;
@@ -46,6 +47,23 @@ float weather_cover_height(float2 xz) {
         return no_cover_height;
     }
     return weather_cover_map[int2(coord)];
+}
+
+/**
+ * Whether anything in the cover map lies on the path a falling particle took
+ * to reach position, found by marching back up along its velocity one cover
+ * texel at a time so a steep wind slant cannot step over a wall.
+ */
+bool weather_sheltered_along(float3 position, float3 velocity) {
+    const float3 upwind = -normalize(velocity);
+    const float texel = frame.shelter_extent / float(weather_cover_size);
+    for (uint step = 0u; step < shelter_path_steps; ++step) {
+        const float3 probe = position + upwind * (texel * float(step));
+        if (probe.y < weather_cover_height(probe.xz) - exposure_tolerance) {
+            return true;
+        }
+    }
+    return false;
 }
 
 float weather_exposure(float3 position, float3 normal) {

@@ -90,7 +90,7 @@ VertexOut streak_vertex(uint id, float2 corner) {
     }
     const float3 world = path + box * round((frame.camera_position - path) / box);
     const float3 offset = world - frame.camera_position;
-    if (world.y < weather_cover_height(world.xz) + 0.02) {
+    if (weather_sheltered_along(world, velocity)) {
         return culled();
     }
     const float3 view_direction = normalize(offset);
