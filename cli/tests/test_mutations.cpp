@@ -271,7 +271,7 @@ void test_project_lock() {
 
     std::ofstream stream{project_lock_path(project.root()),
                          std::ios::binary | std::ios::trunc};
-    stream << "1";
+    stream << "2147483646";
     stream.close();
 
     ProjectLock second;

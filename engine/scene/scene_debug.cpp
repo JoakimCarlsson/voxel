@@ -24,7 +24,7 @@ namespace {
 [[nodiscard]] RigidBodyHandle
 create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 anchor) {
     const std::uint32_t voxels = voxels_across(spawn.half_extent);
-    const float half = 0.1F * crate_size(spawn);
+    const float half = 0.5F * crate_size(spawn);
     Transform transform{};
     transform.origin = anchor - Vec3{half, 0.0F, half};
     const VoxelBodyHandle voxel_body = scene.create_voxel_body(

@@ -137,7 +137,7 @@ void test_masonry_breaks_into_chunks() {
     const std::size_t masonry = solid_voxels(scene);
 
     Transform shot{};
-    shot.origin = {1.0F, 0.6F, 1.0F};
+    shot.origin = {1.0F, 0.6F, 3.0F};
     const VoxelBodyHandle hammer = scene.create_voxel_body(
         VoxelBodyConfig{GridDims{3, 3, 3}, shot, VoxelBodyKind::Dynamic, -1});
     VoxelGrid& hammer_grid = scene.voxel_grid(scene.voxel_body_grid(hammer));
