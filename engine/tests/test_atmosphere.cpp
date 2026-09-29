@@ -177,6 +177,7 @@ void test_clouds() {
     VOXEL_CHECK(approx(uniforms.cloud_bottom, 1.5F));
     VOXEL_CHECK(approx(uniforms.cloud_thickness, 2.0F));
     VOXEL_CHECK(approx(uniforms.cloud_offset, Vec3{4.0F, 0.0F, 0.0F}));
+    VOXEL_CHECK(approx(uniforms.cloud_motion, Vec3{}));
     VOXEL_CHECK(uniforms.cloud_history_valid == 1U);
     VOXEL_CHECK(uniforms.cloud_shadow_enabled == 1U);
     VOXEL_CHECK(approx(uniforms.cloud_shadow_direction,

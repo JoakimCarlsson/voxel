@@ -246,7 +246,7 @@ Set 0 is shared by every pass and owned by `FrameResourcesVulkan`:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 736 bytes, std140 |
+| 0 | Uniform buffer | `FrameUniforms`, 752 bytes, std140 |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, up to 64 lights |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each, one per grid: origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Packed voxel material bytes, four per 32-bit word |
@@ -542,9 +542,14 @@ composite shades a sky pixel as
 `scattered * visibility + light.rgb + space * light.a`, where `space` is the
 light discs and stars, so the clouds cover them.
 
-`cloud_resolve.comp.hlsl` reprojects the previous history by view direction,
-which is exact for anything at infinity, clamps it to the 3x3 range of the
-current samples and keeps 90% of it. History is dropped when the clouds were
+The sky visibility image carries the transmittance-weighted cloud distance in
+its alpha. `cloud_resolve.comp.hlsl` takes the farthest distance in the 3x3
+neighbourhood, moves that point back by the wind drift of this frame
+(`FrameUniforms::cloud_motion`) and reprojects the direction to it through the
+previous view-projection, so history follows clouds that move fast, as a
+time-lapse does; a clear pixel reprojects by view direction alone, which is
+exact at infinity. It clamps the history to the 3x3 range of the current
+samples and keeps 90% of it. History is dropped when the clouds were
 off last frame or the resolution changed. The composite upsamples the resolved
 images bilinearly; they depend only on the view direction, so geometry edges
 never bleed.

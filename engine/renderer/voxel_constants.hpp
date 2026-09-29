@@ -97,9 +97,12 @@ struct alignas(16) FrameUniforms {
     std::uint32_t cloud_shadow_enabled{};
     Vec3 cloud_shadow_direction{};
     std::uint32_t cloud_pad{};
+    Vec3 cloud_motion{};
+    std::uint32_t cloud_motion_pad{};
 };
 
-static_assert(sizeof(FrameUniforms) == 736);
+static_assert(sizeof(FrameUniforms) == 752);
+static_assert(offsetof(FrameUniforms, cloud_motion) == 736);
 static_assert(offsetof(FrameUniforms, clouds_enabled) == 656);
 static_assert(offsetof(FrameUniforms, cloud_bottom) == 672);
 static_assert(offsetof(FrameUniforms, cloud_offset) == 688);
@@ -251,6 +254,7 @@ struct FrameHistory {
     std::uint32_t history_limit{default_history_limit};
     float auto_exposure{};
     Vec3 cloud_offset{};
+    Vec3 cloud_motion{};
     bool cloud_history_valid{};
 };
 

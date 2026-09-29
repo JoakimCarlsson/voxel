@@ -43,7 +43,7 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
         return;
     }
     cloud_light[cell] = float4(0.0, 0.0, 0.0, 1.0);
-    cloud_sky_visibility[cell] = float4(1.0, 1.0, 1.0, 1.0);
+    cloud_sky_visibility[cell] = float4(1.0, 1.0, 1.0, 0.0);
     const float3 direction = cloud_view_direction(cell);
     const float camera_altitude_km = frame.sky_altitude;
     const float3 origin = float3(0.0, atmosphere_ground_km + camera_altitude_km, 0.0);
@@ -127,15 +127,15 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     if (depth_weight <= 0.0) {
         return;
     }
+    const float cloud_km = depth_sum / depth_weight;
     float3 air = float3(1.0, 1.0, 1.0);
     float3 haze = float3(0.0, 0.0, 0.0);
     if (frame.sky_model == sky_model_physical) {
-        const float cloud_km = depth_sum / depth_weight;
         air = air_transmittance(origin, direction, cloud_km);
         const float3 full = atmosphere_light_transmittance(origin, direction);
         haze = saturate((1.0 - air) / max(1.0 - full, 1e-4));
     }
     cloud_light[cell] = float4(radiance * air, transmittance);
     cloud_sky_visibility[cell] =
-        float4(transmittance + (1.0 - transmittance) * haze, 1.0);
+        float4(transmittance + (1.0 - transmittance) * haze, cloud_km);
 }

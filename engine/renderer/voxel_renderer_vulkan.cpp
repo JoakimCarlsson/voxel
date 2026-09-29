@@ -546,7 +546,10 @@ void VoxelRendererVulkan::record_offscreen(const OffscreenContext& context,
     }
     adapt_exposure_to(frame);
     const bool clouds = frame.environment.clouds.enabled;
-    history_.cloud_offset = advance_cloud_offset(history_.cloud_offset, frame);
+    const Vec3 cloud_offset =
+        advance_cloud_offset(history_.cloud_offset, frame);
+    history_.cloud_motion = cloud_offset - history_.cloud_offset;
+    history_.cloud_offset = cloud_offset;
     history_.cloud_history_valid =
         clouds && clouds_rendered_ && targets_.extent() == context.extent;
     {

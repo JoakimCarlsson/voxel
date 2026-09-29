@@ -92,8 +92,13 @@ void main(uint3 thread_id : SV_DispatchThreadID) {
     float4 out_light = light;
     float4 out_visibility = visibility;
     float2 previous;
+    const float3 direction = cloud_view_direction(uint2(cell));
+    const float cloud_km = visibility_max.a;
+    const float3 moved = cloud_km > 0.0
+                             ? direction * cloud_km - frame.cloud_motion * 0.001
+                             : direction;
     if (frame.cloud_history_valid != 0u &&
-        previous_cell(cloud_view_direction(uint2(cell)), previous)) {
+        previous_cell(normalize(moved), previous)) {
         float4 history_light;
         float4 history_visibility;
         sample_history(previous, history_light, history_visibility);

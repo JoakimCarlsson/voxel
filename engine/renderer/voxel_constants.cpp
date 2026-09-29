@@ -113,6 +113,7 @@ void write_clouds(FrameUniforms& uniforms, const RenderFrame& frame,
     uniforms.cloud_erosion = clouds.erosion;
     uniforms.cloud_shadow_strength = clouds.shadow;
     uniforms.cloud_offset = history.cloud_offset;
+    uniforms.cloud_motion = history.cloud_motion;
     uniforms.cloud_shadow_extent = cloud_shadow_extent_meters;
     uniforms.cloud_shadow_origin = cloud_shadow_origin(frame);
     uniforms.cloud_history_valid = history.cloud_history_valid ? 1U : 0U;

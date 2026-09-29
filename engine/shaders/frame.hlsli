@@ -87,6 +87,8 @@ struct FrameUniforms {
     uint cloud_shadow_enabled;
     float3 cloud_shadow_direction;
     uint cloud_pad;
+    float3 cloud_motion;
+    uint cloud_motion_pad;
 };
 
 struct Light {
