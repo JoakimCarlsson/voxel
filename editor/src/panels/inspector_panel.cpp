@@ -851,6 +851,79 @@ draw_graphics_section(const char* label, EnvironmentSettings& environment,
     return changed;
 }
 
+[[nodiscard]] bool
+draw_physics_section(const char* label, PhysicsSettings& physics,
+                     bool (*draw_properties)(PhysicsSettings&)) {
+    if (!ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen)) {
+        return false;
+    }
+    bool changed = false;
+    if (begin_property_table("properties")) {
+        changed = draw_properties(physics);
+        end_property_table();
+    }
+    ImGui::TreePop();
+    return changed;
+}
+
+[[nodiscard]] bool draw_simulation_settings(PhysicsSettings& physics) {
+    bool changed = false;
+    changed |= property_vector("Gravity", physics.gravity, 0.05F);
+    changed |= property_float("Fixed step", physics.fixed_step_seconds, 0.0001F,
+                              0.001F, 0.1F, "%.4f s");
+    changed |= property_count("Substeps", physics.substeps, 1, 32);
+    changed |= property_count("Max steps per frame",
+                              physics.max_steps_per_frame, 1, 16);
+    changed |=
+        property_checkbox("Continuous collision", physics.continuous_enabled);
+    return changed;
+}
+
+[[nodiscard]] bool draw_contact_settings(PhysicsSettings& physics) {
+    bool changed = false;
+    changed |= property_float("Contact hertz", physics.contact_hertz, 0.5F,
+                              1.0F, 240.0F, "%.1f Hz");
+    changed |= property_float("Damping ratio", physics.contact_damping_ratio,
+                              0.1F, 0.0F, 100.0F);
+    changed |= property_float("Push-out speed", physics.contact_push_out_speed,
+                              0.05F, 0.0F, 100.0F, "%.2f m/s");
+    changed |=
+        property_float("Restitution threshold", physics.restitution_threshold,
+                       0.05F, 0.0F, 100.0F, "%.2f m/s");
+    changed |= property_float("Linear slop", physics.linear_slop, 0.0005F, 0.0F,
+                              0.1F, "%.4f m");
+    return changed;
+}
+
+[[nodiscard]] bool draw_sleeping_settings(PhysicsSettings& physics) {
+    bool changed = false;
+    changed |= property_checkbox("Sleeping", physics.sleeping_enabled);
+    changed |=
+        property_float("Linear threshold", physics.sleep_velocity_threshold,
+                       0.005F, 0.0F, 10.0F, "%.3f m/s");
+    changed |= property_float("Angular threshold",
+                              physics.sleep_angular_velocity_threshold, 0.005F,
+                              0.0F, 10.0F, "%.3f rad/s");
+    changed |= property_float("Time to sleep", physics.time_to_sleep, 0.05F,
+                              0.0F, 60.0F, "%.2f s");
+    return changed;
+}
+
+[[nodiscard]] bool draw_physics(PhysicsSettings& physics) {
+    if (!ImGui::TreeNodeEx("Physics Settings",
+                           ImGuiTreeNodeFlags_DefaultOpen)) {
+        return false;
+    }
+    bool changed = false;
+    changed |=
+        draw_physics_section("Simulation", physics, draw_simulation_settings);
+    changed |= draw_physics_section("Contacts", physics, draw_contact_settings);
+    changed |=
+        draw_physics_section("Sleeping", physics, draw_sleeping_settings);
+    ImGui::TreePop();
+    return changed;
+}
+
 void draw_settings(EditorContext& context) {
     Document* document = context.document();
     if (document == nullptr || document->kind() != DocumentKind::Scene) {
@@ -862,6 +935,7 @@ void draw_settings(EditorContext& context) {
     SceneSettings settings = document->settings();
     bool changed = false;
     changed |= draw_environment(settings.environment);
+    changed |= draw_physics(settings.physics);
     if (ImGui::TreeNodeEx("General Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (begin_property_table("scene_settings")) {
             changed |=

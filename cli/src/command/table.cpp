@@ -144,7 +144,8 @@ namespace {
     table.push_back(CommandSpec{
         .noun = "scene",
         .verb = "settings",
-        .summary = "Read and write environment, destruction and camera",
+        .summary =
+            "Read and write environment, physics, destruction and camera",
         .mutating = true,
         .arguments = {required("document", ArgumentType::Address, "A scene"),
                       many("assignment", ArgumentType::Assignment,

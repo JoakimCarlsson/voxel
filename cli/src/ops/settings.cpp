@@ -12,6 +12,7 @@ namespace {
 enum class SettingType : std::uint8_t {
     Bool,
     Float,
+    Count,
     Color,
     Vector,
     Enum,
@@ -98,6 +99,20 @@ struct SettingSpec {
         {"acoustics.reverb_damping", SettingType::Float, {}},
         {"acoustics.high_frequency_damping", SettingType::Float, {}},
         {"acoustics.ambient_gain", SettingType::Float, {}},
+        {"physics.gravity", SettingType::Vector, {}},
+        {"physics.fixed_step_seconds", SettingType::Float, {}},
+        {"physics.substeps", SettingType::Count, {}},
+        {"physics.max_steps_per_frame", SettingType::Count, {}},
+        {"physics.continuous_enabled", SettingType::Bool, {}},
+        {"physics.contact_hertz", SettingType::Float, {}},
+        {"physics.contact_damping_ratio", SettingType::Float, {}},
+        {"physics.contact_push_out_speed", SettingType::Float, {}},
+        {"physics.restitution_threshold", SettingType::Float, {}},
+        {"physics.linear_slop", SettingType::Float, {}},
+        {"physics.sleeping_enabled", SettingType::Bool, {}},
+        {"physics.sleep_velocity_threshold", SettingType::Float, {}},
+        {"physics.sleep_angular_velocity_threshold", SettingType::Float, {}},
+        {"physics.time_to_sleep", SettingType::Float, {}},
         {"destruction.enabled", SettingType::Bool, {}},
         {"destruction.minimum_impact_speed", SettingType::Float, {}},
         {"destruction.stress_falloff_radius", SettingType::Float, {}},
@@ -271,6 +286,33 @@ struct SettingSpec {
     if (key == "acoustics.ambient_gain") {
         return &settings.acoustics.ambient_gain;
     }
+    if (key == "physics.fixed_step_seconds") {
+        return &settings.physics.fixed_step_seconds;
+    }
+    if (key == "physics.contact_hertz") {
+        return &settings.physics.contact_hertz;
+    }
+    if (key == "physics.contact_damping_ratio") {
+        return &settings.physics.contact_damping_ratio;
+    }
+    if (key == "physics.contact_push_out_speed") {
+        return &settings.physics.contact_push_out_speed;
+    }
+    if (key == "physics.restitution_threshold") {
+        return &settings.physics.restitution_threshold;
+    }
+    if (key == "physics.linear_slop") {
+        return &settings.physics.linear_slop;
+    }
+    if (key == "physics.sleep_velocity_threshold") {
+        return &settings.physics.sleep_velocity_threshold;
+    }
+    if (key == "physics.sleep_angular_velocity_threshold") {
+        return &settings.physics.sleep_angular_velocity_threshold;
+    }
+    if (key == "physics.time_to_sleep") {
+        return &settings.physics.time_to_sleep;
+    }
     if (key == "destruction.minimum_impact_speed") {
         return &settings.destruction.minimum_impact_speed;
     }
@@ -302,8 +344,25 @@ struct SettingSpec {
     if (key == "environment.clouds_enabled") {
         return &settings.environment.clouds.enabled;
     }
+    if (key == "physics.continuous_enabled") {
+        return &settings.physics.continuous_enabled;
+    }
+    if (key == "physics.sleeping_enabled") {
+        return &settings.physics.sleeping_enabled;
+    }
     if (key == "destruction.enabled") {
         return &settings.destruction.enabled;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] std::uint32_t* count_of(SceneSettings& settings,
+                                      std::string_view key) {
+    if (key == "physics.substeps") {
+        return &settings.physics.substeps;
+    }
+    if (key == "physics.max_steps_per_frame") {
+        return &settings.physics.max_steps_per_frame;
     }
     return nullptr;
 }
@@ -340,6 +399,9 @@ struct SettingSpec {
     }
     if (key == "environment.clouds_wind") {
         return &settings.environment.clouds.wind;
+    }
+    if (key == "physics.gravity") {
+        return &settings.physics.gravity;
     }
     return nullptr;
 }
@@ -406,6 +468,10 @@ void set_enum(SceneSettings& settings, const SettingSpec& spec,
         case SettingType::Float:
             out.set(key, Value::number(
                              static_cast<double>(*float_of(copy, spec.key))));
+            break;
+        case SettingType::Count:
+            out.set(key, Value::number(
+                             static_cast<double>(*count_of(copy, spec.key))));
             break;
         case SettingType::Color:
             out.set(key, from_color(*color_of(copy, spec.key)));
@@ -478,6 +544,18 @@ OpResult scene_settings(Context& context, const Invocation& call) {
                               open->located.relative, std::string{key});
             }
             *float_of(after, key) = parsed.x;
+            break;
+        }
+        case SettingType::Count: {
+            Vec3 parsed{};
+            if (!read_vector(std::string{value} + ",0,0", parsed) ||
+                parsed.x < 0.0F) {
+                return failed(ExitCode::Validation, "bad_count",
+                              std::string{key} +
+                                  " takes a whole number of at least zero",
+                              open->located.relative, std::string{key});
+            }
+            *count_of(after, key) = static_cast<std::uint32_t>(parsed.x);
             break;
         }
         case SettingType::Color: {

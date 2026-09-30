@@ -65,13 +65,15 @@ shared
 persistent identifiers, a transform and a list of component records; prefab
 instances place a reusable hierarchy with their own placement and property
 overrides. A scene document adds scene settings: the environment, the
-destruction settings and the starting camera. An interface document holds
+physics settings, the destruction settings and the starting camera. An interface document holds
 entities carrying `Interface` components and previews inside the Scene panel;
 [docs/ui.md](ui.md) describes it.
 
 The Scene Settings inspector groups rendering controls under Graphics Settings:
 Shadows, TAA, Fog, Background & Sky, Ambient Light, Ambient Occlusion, and
-Exposure & Tone Mapping. General Settings holds destruction and the starting
+Exposure & Tone Mapping. Physics Settings groups Simulation (gravity, fixed
+step, substeps, continuous collision), Contacts and Sleeping, and a scene applies
+them when it loads. General Settings holds destruction and the starting
 camera. TAA can be disabled or given less history; the soft-shadow toggle and
 softness scale affect shadow rays across the scene while each light keeps its
 own authored size.

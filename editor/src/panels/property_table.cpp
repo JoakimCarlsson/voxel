@@ -213,6 +213,20 @@ bool property_float(const char* label, float& value, float speed, float low,
     return changed;
 }
 
+bool property_count(const char* label, std::uint32_t& value, std::uint32_t low,
+                    std::uint32_t high) {
+    property_label(label);
+    ImGui::PushID(label);
+    auto shown = static_cast<int>(value);
+    const bool changed = ImGui::DragInt(
+        "##value", &shown, 0.1F, static_cast<int>(low), static_cast<int>(high));
+    if (changed) {
+        value = static_cast<std::uint32_t>(shown);
+    }
+    ImGui::PopID();
+    return changed;
+}
+
 bool property_vector(const char* label, Vec3& value, float speed) {
     property_label(label);
     ImGui::PushID(label);

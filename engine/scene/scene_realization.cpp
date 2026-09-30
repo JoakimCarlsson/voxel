@@ -186,6 +186,11 @@ Realization realize_scene(const RealizeInput& input, const SceneAsset& asset) {
     apply_environment(asset.settings.environment, input.scene.environment());
     input.scene.audio().set_default_environment(asset.settings.acoustics);
     input.scene.audio().reset_environment();
+    PhysicsSettings physics = asset.settings.physics;
+    physics.worker_threads = input.scene.physics().settings().worker_threads;
+    physics.contact_recycling_enabled =
+        input.scene.physics().settings().contact_recycling_enabled;
+    input.scene.physics().set_settings(physics);
     input.scene.destruction_settings() = asset.settings.destruction;
     Realization result = realize_document(input, asset.content, config);
     if (asset.settings.starting_camera.valid()) {

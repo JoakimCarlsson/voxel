@@ -3,6 +3,7 @@
 #include "app/authoring.hpp"
 #include "app/editor_context.hpp"
 
+#include <cstdint>
 #include <imgui.h>
 #include <span>
 #include <string>
@@ -43,6 +44,8 @@ void property_label(const char* label);
 bool property_text(const char* label, std::string& value);
 bool property_float(const char* label, float& value, float speed, float low,
                     float high, const char* format = "%.3f");
+bool property_count(const char* label, std::uint32_t& value, std::uint32_t low,
+                    std::uint32_t high);
 bool property_vector(const char* label, Vec3& value, float speed);
 bool property_rotation(const char* label, Vec3& euler_degrees);
 bool property_color(const char* label, Color& value);

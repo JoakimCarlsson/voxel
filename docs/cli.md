@@ -66,7 +66,7 @@ Every mutating command prints the address of what it created or changed.
 | --- | --- |
 | `voxel project init\|info\|build` | Create a project, report its settings, or run its build steps. |
 | `voxel scene new\|tree\|show\|validate` | Create a scene, print its hierarchy, print one node, or report diagnostics. |
-| `voxel scene settings` | Read and write environment, acoustics, destruction and starting camera. |
+| `voxel scene settings` | Read and write environment, acoustics, physics, destruction and starting camera. |
 | `voxel prefab new\|apply\|unpack` | Prefab authoring and instance reconciliation. |
 | `voxel ui new` | Create an interface document; the `entity` and `component` verbs edit it like any other. |
 | `voxel entity create\|delete\|rename\|reparent\|reorder\|show` | Entity structure, one undo entry each. |

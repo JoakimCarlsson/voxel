@@ -5,6 +5,7 @@
 #include <voxel/environment.hpp>
 #include <voxel/guid.hpp>
 #include <voxel/math.hpp>
+#include <voxel/physics_world.hpp>
 #include <voxel/voxel_body.hpp>
 
 namespace voxel {
@@ -49,12 +50,33 @@ struct EnvironmentSettings {
 struct SceneSettings {
     EnvironmentSettings environment{};
     AudioEnvironment acoustics{};
+    PhysicsSettings physics{};
     DestructionSettings destruction{};
     Guid starting_camera{};
 
+    [[nodiscard]] bool
+    same_physics(const PhysicsSettings& other) const noexcept {
+        return physics.gravity == other.gravity &&
+               physics.fixed_step_seconds == other.fixed_step_seconds &&
+               physics.substeps == other.substeps &&
+               physics.max_steps_per_frame == other.max_steps_per_frame &&
+               physics.contact_hertz == other.contact_hertz &&
+               physics.contact_damping_ratio == other.contact_damping_ratio &&
+               physics.contact_push_out_speed == other.contact_push_out_speed &&
+               physics.restitution_threshold == other.restitution_threshold &&
+               physics.linear_slop == other.linear_slop &&
+               physics.sleep_velocity_threshold ==
+                   other.sleep_velocity_threshold &&
+               physics.sleep_angular_velocity_threshold ==
+                   other.sleep_angular_velocity_threshold &&
+               physics.time_to_sleep == other.time_to_sleep &&
+               physics.sleeping_enabled == other.sleeping_enabled &&
+               physics.continuous_enabled == other.continuous_enabled;
+    }
+
     [[nodiscard]] bool operator==(const SceneSettings& other) const noexcept {
         return environment == other.environment &&
-               acoustics == other.acoustics &&
+               acoustics == other.acoustics && same_physics(other.physics) &&
                destruction.enabled == other.destruction.enabled &&
                destruction.minimum_impact_speed ==
                    other.destruction.minimum_impact_speed &&
