@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -40,27 +41,6 @@ constexpr std::size_t max_overlap_candidates = 64;
     return is_finite(half_extents) && half_extents.x >= min_box_half_extent &&
            half_extents.y >= min_box_half_extent &&
            half_extents.z >= min_box_half_extent;
-}
-
-[[nodiscard]] PhysicsContactEvent make_contact_event(const Contact& contact,
-                                                     bool persisted) noexcept {
-    PhysicsContactEvent event{};
-    event.phase = !contact.touching ? ContactPhase::Ended
-                  : (persisted || contact.was_touching)
-                      ? ContactPhase::Persisted
-                      : ContactPhase::Began;
-    event.rigid_a = contact.shape_a.rigid;
-    event.static_a = contact.shape_a.fixed;
-    event.rigid_b = contact.shape_b.rigid;
-    event.static_b = contact.shape_b.fixed;
-    event.normal = contact.manifold.normal;
-    if (contact.manifold.point_count > 0) {
-        const ManifoldPoint& first = contact.manifold.points[0];
-        event.point = first.point;
-        event.impulse = first.peak_normal_impulse;
-        event.closing_speed = std::max(-first.relative_velocity, 0.0F);
-    }
-    return event;
 }
 
 [[nodiscard]] float shape_margin(const BoxShape& shape) noexcept {
@@ -123,147 +103,11 @@ BoxPose PhysicsWorld::Impl::pose_of(ShapeRef ref) const {
 }
 
 void PhysicsWorld::Impl::destroy_proxies(BodyProxies& entry) {
-    contacts_dirty = true;
     for (const BroadPhase::ProxyId proxy : entry.proxies) {
         broad_phase.destroy_proxy(proxy);
     }
     entry.proxies.clear();
     entry.shape_generation = 0;
-}
-
-void PhysicsWorld::Impl::place_contact(std::uint32_t index) {
-    const Contact& contact = contacts[index];
-    contact_index[pair_key({contact.shape_a, contact.shape_b})] = index;
-}
-
-void PhysicsWorld::Impl::add_contact(const Contact& contact) {
-    contacts_dirty = true;
-    contacts.push_back(contact);
-    const auto last = static_cast<std::uint32_t>(contacts.size() - 1);
-    if (awake_count != last) {
-        std::swap(contacts[awake_count], contacts[last]);
-        place_contact(last);
-    }
-    place_contact(awake_count);
-    ++awake_count;
-}
-
-void PhysicsWorld::Impl::remove_contact(std::uint32_t index) {
-    contacts_dirty = true;
-    const Contact& removed = contacts[index];
-    contact_index.erase(pair_key({removed.shape_a, removed.shape_b}));
-    std::uint32_t hole = index;
-    partition_dirty = partition_dirty || index >= awake_count;
-    if (index < awake_count) {
-        const std::uint32_t last_awake = awake_count - 1;
-        if (index != last_awake) {
-            contacts[index] = contacts[last_awake];
-            place_contact(index);
-        }
-        --awake_count;
-        hole = last_awake;
-    }
-    const auto last = static_cast<std::uint32_t>(contacts.size() - 1);
-    if (hole != last) {
-        contacts[hole] = contacts[last];
-        place_contact(hole);
-    }
-    contacts.pop_back();
-}
-
-bool PhysicsWorld::Impl::contact_asleep(const Contact& contact) const {
-    const RigidBody& body_a = rigid_bodies.at(contact.shape_a.rigid);
-    if (!body_a.sleeping()) {
-        return false;
-    }
-    if (!contact.shape_b.is_static()) {
-        return rigid_bodies.at(contact.shape_b.rigid).sleeping();
-    }
-    const StaticBody* fixed = static_bodies.find(contact.shape_b.fixed);
-    return fixed == nullptr || !fixed->kinematic();
-}
-
-void PhysicsWorld::Impl::rebuild_sleep_partition(std::uint32_t slot_count) {
-    partition_dirty = false;
-
-    std::size_t front = 0;
-    std::size_t back = contacts.size();
-    while (front < back) {
-        if (!contact_asleep(contacts[front])) {
-            ++front;
-            continue;
-        }
-        --back;
-        while (back > front && contact_asleep(contacts[back])) {
-            --back;
-        }
-        if (back == front) {
-            break;
-        }
-        std::swap(contacts[front], contacts[back]);
-        ++front;
-    }
-    awake_count = static_cast<std::uint32_t>(front);
-    for (std::uint32_t i = 0; i < contacts.size(); ++i) {
-        place_contact(i);
-    }
-
-    tail_events.clear();
-    tail_touching = 0;
-    tail_points = 0;
-    tail_islands.reset(slot_count);
-    for (std::size_t i = awake_count; i < contacts.size(); ++i) {
-        const Contact& contact = contacts[i];
-        if (!contact.touching) {
-            continue;
-        }
-        ++tail_touching;
-        tail_points += contact.manifold.point_count;
-        tail_events.push_back(make_contact_event(contact, true));
-        if (!contact.shape_b.is_static()) {
-            tail_islands.link(contact.shape_a.rigid.index,
-                              contact.shape_b.rigid.index);
-        }
-    }
-}
-
-void PhysicsWorld::Impl::wake_neighbours(std::uint32_t index) noexcept {
-    const Contact& contact = contacts[index];
-    if (RigidBody* body = rigid_bodies.find(contact.shape_a.rigid);
-        body != nullptr && body->simulated()) {
-        body->set_sleeping(false);
-    }
-    if (!contact.shape_b.is_static()) {
-        if (RigidBody* body = rigid_bodies.find(contact.shape_b.rigid);
-            body != nullptr && body->simulated()) {
-            body->set_sleeping(false);
-        }
-    }
-}
-
-void PhysicsWorld::Impl::remove_contacts_of(RigidBodyHandle handle) {
-    for (std::uint32_t i = 0; i < contacts.size();) {
-        const Contact& contact = contacts[i];
-        if (contact.shape_a.rigid == handle ||
-            (!contact.shape_b.is_static() && contact.shape_b.rigid == handle)) {
-            wake_neighbours(i);
-            remove_contact(i);
-        } else {
-            ++i;
-        }
-    }
-}
-
-void PhysicsWorld::Impl::remove_contacts_of(StaticBodyHandle handle) {
-    for (std::uint32_t i = 0; i < contacts.size();) {
-        const Contact& contact = contacts[i];
-        if (contact.shape_b.is_static() && contact.shape_b.fixed == handle) {
-            wake_neighbours(i);
-            remove_contact(i);
-        } else {
-            ++i;
-        }
-    }
 }
 
 void PhysicsWorld::Impl::sync_rigid_proxies(RigidBodyHandle handle,
@@ -352,33 +196,8 @@ void PhysicsWorld::Impl::advance_kinematic_bodies(StepTime time) {
     }
 }
 
-bool PhysicsWorld::Impl::kinematic_moving() const {
-    return std::ranges::any_of(
-        static_bodies.handles(), [this](StaticBodyHandle handle) {
-            const StaticBody& body = static_bodies.at(handle);
-            return body.kinematic() && body.simulated() && body.moving();
-        });
-}
-
-void PhysicsWorld::Impl::wake_kinematic_contacts() noexcept {
-    for (std::uint32_t index = 0; index < awake_count; ++index) {
-        const Contact& contact = contacts[index];
-        if (!contact.shape_b.is_static()) {
-            continue;
-        }
-        const StaticBody* body = static_bodies.find(contact.shape_b.fixed);
-        if (body == nullptr || !body->kinematic() || !body->moving()) {
-            continue;
-        }
-        RigidBody* rigid = rigid_bodies.find(contact.shape_a.rigid);
-        if (rigid != nullptr && rigid->sleeping()) {
-            rigid->set_sleeping(false);
-        }
-    }
-}
-
-void PhysicsWorld::Impl::update_broad_phase(PhysicsStats& stats) {
-    VOXEL_PROFILE_ZONE("update broad phase");
+void PhysicsWorld::Impl::sync_static_bodies(StepTime time) {
+    advance_kinematic_bodies(time);
     for (const StaticBodyHandle handle : static_bodies.handles()) {
         StaticBody& body = static_bodies.at(handle);
         sync_static_proxies(handle, body);
@@ -386,51 +205,34 @@ void PhysicsWorld::Impl::update_broad_phase(PhysicsStats& stats) {
             move_static_proxies(handle, body);
         }
     }
-    std::uint32_t slot_count = 0;
-    bool sleep_changed = false;
-    for (const RigidBodyHandle handle : rigid_bodies.handles()) {
-        RigidBody& body = rigid_bodies.at(handle);
-        PhysicsWorldAccess::refresh_mass_properties(body);
-        const bool asleep = body.sleeping();
-        if (!body.simulated()) {
-            ++stats.inactive_bodies;
-        } else if (asleep) {
-            ++stats.sleeping_bodies;
-        } else {
-            ++stats.awake_bodies;
+    wake_kinematic_contacts();
+}
+
+void PhysicsWorld::Impl::wake_kinematic_contacts() {
+    for (const StaticBodyHandle handle : static_bodies.handles()) {
+        const StaticBody& body = static_bodies.at(handle);
+        if (!body.kinematic() || !body.moving() ||
+            handle.index >= static_edges.size()) {
+            continue;
         }
-        slot_count = std::max(slot_count, handle.index + 1);
-        if (sleep_snapshot.size() < slot_count) {
-            sleep_snapshot.resize(slot_count, 0U);
-            sleep_changed = true;
+        for (const std::uint32_t key : static_edges[handle.index]) {
+            const std::uint32_t set =
+                bodies[contacts[key >> 1U].shape_a.rigid.index].set;
+            if (set != awake_set && set != null_link) {
+                wake_set(set);
+            }
         }
-        const std::uint8_t flag = asleep ? 1U : 0U;
-        if (sleep_snapshot[handle.index] != flag) {
-            sleep_snapshot[handle.index] = flag;
-            sleep_changed = true;
-        }
-        sync_rigid_proxies(handle, body);
     }
-    if (sleep_snapshot.size() != slot_count) {
-        sleep_snapshot.resize(slot_count);
-        sleep_changed = true;
-    }
-    if (sleep_changed || partition_dirty) {
-        rebuild_sleep_partition(slot_count);
-    }
-    slot_total = slot_count;
-    awake_hint = stats.awake_bodies;
-    refresh_proxy_bounds();
 }
 
 void PhysicsWorld::Impl::refresh_proxy_bounds() {
     const float speculative = speculative_distance();
-    const auto handles = rigid_bodies.handles();
-    if (handles.empty()) {
+    const std::size_t count = awake_bodies.size();
+    if (count == 0) {
         return;
     }
     constexpr std::size_t grain = 256;
-    const std::size_t blocks = (handles.size() + grain - 1) / grain;
+    const std::size_t blocks = (count + grain - 1) / grain;
     if (proxy_moves.size() < blocks) {
         proxy_moves.resize(blocks);
     }
@@ -440,12 +242,12 @@ void PhysicsWorld::Impl::refresh_proxy_bounds() {
     const auto refresh = [&](std::size_t begin, std::size_t end) {
         std::vector<ProxyMove>& moves = proxy_moves[begin / grain];
         for (std::size_t index = begin; index < end; ++index) {
-            const RigidBodyHandle handle = handles[index];
-            const RigidBody& body = rigid_bodies.at(handle);
-            if (body.sleeping() || !body.simulated()) {
+            const std::uint32_t slot = awake_bodies[index];
+            if (slot >= rigid_proxies.size()) {
                 continue;
             }
-            const BodyProxies& entry = rigid_proxies[handle.index];
+            const RigidBody& body = rigid_bodies.at(bodies[slot].handle);
+            const BodyProxies& entry = rigid_proxies[slot];
             for (ShapeIndex i = 0; i < entry.proxies.size(); ++i) {
                 const BoxShape& shape = body.box(i);
                 const Aabb tight = grow(
@@ -457,11 +259,7 @@ void PhysicsWorld::Impl::refresh_proxy_bounds() {
             }
         }
     };
-    if (awake_hint >= 2 * grain) {
-        parallel_for(handles.size(), grain, refresh);
-    } else {
-        refresh(0, handles.size());
-    }
+    parallel_for(count, grain, refresh);
     for (std::size_t block = 0; block < blocks; ++block) {
         for (const ProxyMove& move : proxy_moves[block]) {
             broad_phase.move_proxy(move.proxy, move.fat);
@@ -493,205 +291,120 @@ void PhysicsWorld::Impl::update_pairs() {
     });
     for (std::size_t block = 0; block < blocks; ++block) {
         for (const ProxyPair& pair : pair_candidates[block]) {
-            if (contact_index.contains(pair.key)) {
-                continue;
+            if (!contact_index.contains(pair.key)) {
+                static_cast<void>(create_contact(pair));
             }
-            Contact contact{};
-            contact.shape_a = broad_phase.shape(pair.a);
-            contact.shape_b = broad_phase.shape(pair.b);
-            contact.proxy_a = pair.a;
-            contact.proxy_b = pair.b;
-            add_contact(contact);
         }
     }
     broad_phase.clear_moves();
-}
-
-void PhysicsWorld::Impl::prune_contacts() {
-    contact_flags.resize(awake_count);
-    parallel_for(awake_count, 1024, [&](std::size_t begin, std::size_t end) {
-        for (std::size_t i = begin; i < end; ++i) {
-            const Contact& contact = contacts[i];
-            contact_flags[i] = overlaps(broad_phase.fat_aabb(contact.proxy_a),
-                                        broad_phase.fat_aabb(contact.proxy_b))
-                                   ? 0U
-                                   : 1U;
-        }
-    });
-    for (std::uint32_t i = 0; i < awake_count;) {
-        if (contact_flags[i] != 0U) {
-            contact_flags[i] = contact_flags[awake_count - 1];
-            remove_contact(i);
-        } else {
-            ++i;
-        }
-    }
 }
 
 void PhysicsWorld::Impl::collide(PhysicsStats& stats) {
     VOXEL_PROFILE_ZONE("collide boxes");
     const CollisionTolerances tolerances{speculative_distance(),
                                          settings.linear_slop};
-    contact_flags.assign(awake_count, 0U);
+    collide_ids.clear();
+    for (std::size_t word = 0; word < awake_bits.size(); ++word) {
+        std::uint64_t bits = awake_bits[word];
+        while (bits != 0U) {
+            collide_ids.push_back(static_cast<std::uint32_t>(
+                word * 64U + static_cast<unsigned>(std::countr_zero(bits))));
+            bits &= bits - 1U;
+        }
+    }
     std::atomic<std::uint32_t> recycled{0};
 
-    const auto skips = [&](const Contact& contact) {
-        const RigidBody& body_a = rigid_bodies.at(contact.shape_a.rigid);
-        const bool b_static = contact.shape_b.is_static();
-        const bool b_sleeping =
-            !b_static && rigid_bodies.at(contact.shape_b.rigid).sleeping();
-        return body_a.sleeping() && (b_static || b_sleeping);
-    };
-    const auto narrow_phase = [&](Contact& contact) {
-        const ContactPoses poses{pose_of(contact.shape_a),
-                                 pose_of(contact.shape_b)};
-        bool reused = false;
-        if (settings.contact_recycling_enabled &&
-            try_recycle_contact(contact, poses, tolerances)) {
-            reused = true;
-        } else {
-            collide_boxes(poses.a, poses.b, tolerances, contact.manifold);
-            cache_contact(contact, poses);
-        }
-        contact.touching = contact.manifold.point_count > 0;
-        contact.solve = contact.touching;
-        const PhysicsMaterial& material_a = shape_of(contact.shape_a).material;
-        const PhysicsMaterial& material_b = shape_of(contact.shape_b).material;
-        contact.friction = std::sqrt(material_a.friction * material_b.friction);
-        contact.restitution =
-            std::max(material_a.restitution, material_b.restitution);
-        contact.rolling_resistance = std::max(material_a.rolling_resistance,
-                                              material_b.rolling_resistance);
-        return reused;
-    };
-
-    parallel_for(awake_count, 128, [&](std::size_t begin, std::size_t end) {
-        std::uint32_t reused = 0;
-        for (std::size_t i = begin; i < end; ++i) {
-            Contact& contact = contacts[i];
-            if (skips(contact)) {
-                contact.solve = false;
-                contact_flags[i] = 1U;
-                continue;
+    constexpr std::size_t grain = 128;
+    const std::size_t blocks = (collide_ids.size() + grain - 1) / grain;
+    if (changed_blocks.size() < blocks) {
+        changed_blocks.resize(blocks);
+    }
+    for (std::size_t block = 0; block < blocks; ++block) {
+        changed_blocks[block].clear();
+    }
+    parallel_for(
+        collide_ids.size(), grain, [&](std::size_t begin, std::size_t end) {
+            std::vector<std::uint32_t>& changed = changed_blocks[begin / grain];
+            std::uint32_t reused = 0;
+            for (std::size_t i = begin; i < end; ++i) {
+                const std::uint32_t id = collide_ids[i];
+                Contact& contact = contacts[id];
+                if (!overlaps(broad_phase.fat_aabb(contact.proxy_a),
+                              broad_phase.fat_aabb(contact.proxy_b))) {
+                    contact.touching = false;
+                    changed.push_back((id << 1U) | 1U);
+                    continue;
+                }
+                const ContactPoses poses{pose_of(contact.shape_a),
+                                         pose_of(contact.shape_b)};
+                if (settings.contact_recycling_enabled &&
+                    try_recycle_contact(contact, poses, tolerances)) {
+                    ++reused;
+                } else {
+                    collide_boxes(poses.a, poses.b, tolerances,
+                                  contact.manifold);
+                    cache_contact(contact, poses);
+                }
+                contact.touching = contact.manifold.point_count > 0;
+                const PhysicsMaterial& material_a =
+                    shape_of(contact.shape_a).material;
+                const PhysicsMaterial& material_b =
+                    shape_of(contact.shape_b).material;
+                contact.friction =
+                    std::sqrt(material_a.friction * material_b.friction);
+                contact.restitution =
+                    std::max(material_a.restitution, material_b.restitution);
+                contact.rolling_resistance =
+                    std::max(material_a.rolling_resistance,
+                             material_b.rolling_resistance);
+                if (contact.touching != contact.linked) {
+                    changed.push_back(id << 1U);
+                }
             }
-            reused += narrow_phase(contact) ? 1U : 0U;
-        }
-        recycled.fetch_add(reused, std::memory_order_relaxed);
-    });
+            recycled.fetch_add(reused, std::memory_order_relaxed);
+        });
     stats.recycled_contacts += recycled.load(std::memory_order_relaxed);
 
-    const auto wake_pair = [&](const Contact& contact) {
-        if (!contact.touching || contact.shape_b.is_static()) {
-            return false;
-        }
-        RigidBody& body_a = rigid_bodies.at(contact.shape_a.rigid);
-        RigidBody& body_b = rigid_bodies.at(contact.shape_b.rigid);
-        if (body_a.sleeping() == body_b.sleeping()) {
-            return false;
-        }
-        body_a.set_sleeping(false);
-        body_b.set_sleeping(false);
-        return true;
-    };
-    bool woke = false;
-    for (std::size_t i = 0; i < awake_count; ++i) {
-        if (contact_flags[i] == 0U) {
-            woke = wake_pair(contacts[i]) || woke;
-        }
+    changed_ids.clear();
+    for (std::size_t block = 0; block < blocks; ++block) {
+        changed_ids.insert(changed_ids.end(), changed_blocks[block].begin(),
+                           changed_blocks[block].end());
     }
-    while (woke) {
-        woke = false;
-        for (std::size_t i = 0; i < awake_count; ++i) {
-            Contact& contact = contacts[i];
-            if (contact_flags[i] != 0U && !skips(contact)) {
-                contact_flags[i] = 0U;
-                static_cast<void>(narrow_phase(contact));
+    std::ranges::sort(changed_ids);
+    SectionTimer timer(timings.state_ms);
+    process_contact_changes();
+}
+
+void PhysicsWorld::Impl::process_contact_changes() {
+    ended_events.clear();
+    for (const std::uint32_t encoded : changed_ids) {
+        const std::uint32_t id = encoded >> 1U;
+        Contact& contact = contacts[id];
+        if (!contact.alive) {
+            continue;
+        }
+        if ((encoded & 1U) != 0U) {
+            if (contact.linked) {
+                ended_events.push_back(make_contact_event(contact, false));
             }
-            if (contact_flags[i] == 0U) {
-                woke = wake_pair(contact) || woke;
-            }
+            destroy_contact(id, false);
+        } else if (contact.touching && !contact.linked) {
+            link_contact(id);
+            list_remove(awake_contacts, id);
+            graph_add(id);
+        } else if (!contact.touching && contact.linked) {
+            ended_events.push_back(make_contact_event(contact, false));
+            contact.was_touching = false;
+            unlink_contact(id);
+            graph_remove(id);
+            awake_add(id);
         }
     }
 }
 
-void PhysicsWorld::Impl::update_sleep(StepTime time, PhysicsStats& stats) {
-    VOXEL_PROFILE_ZONE("islands and sleep");
-    islands = tail_islands;
-    islands.reset_missing(deltas.size());
-    for (std::uint32_t index = 0; index < awake_count; ++index) {
-        const Contact& contact = contacts[index];
-        if (!contact.touching || contact.shape_b.is_static()) {
-            continue;
-        }
-        islands.link(contact.shape_a.rigid.index, contact.shape_b.rigid.index);
-    }
-
-    island_sleep_time.assign(deltas.size(), std::numeric_limits<float>::max());
-    island_can_sleep.assign(deltas.size(), true);
-    for (const RigidBodyHandle handle : rigid_bodies.handles()) {
-        RigidBody& body = rigid_bodies.at(handle);
-        if (!body.simulated()) {
-            continue;
-        }
-        const std::uint32_t island = islands.root(handle.index);
-        PhysicsWorldAccess::island(body) = island;
-        if (body.sleeping()) {
-            PhysicsWorldAccess::sleep_velocity(body) = 0.0F;
-            continue;
-        }
-        const Vec3 extent = PhysicsWorldAccess::max_extent(body);
-        const float reach = length(extent);
-        const float velocity = length(body.linear_velocity()) +
-                               length(body.angular_velocity()) * reach;
-        const BodyDelta& delta = deltas[handle.index];
-        const Vec3 axis{delta.rotation.x, delta.rotation.y, delta.rotation.z};
-        const float angle = 2.0F * length(axis);
-        const float moved = length(delta.position) + 2.0F * angle * reach;
-        const float sleep_velocity =
-            std::max(velocity, 0.5F * time.inv_dt * moved);
-        const float angular_sleep_velocity =
-            std::max(length(body.angular_velocity()), angle * time.inv_dt);
-        PhysicsWorldAccess::sleep_velocity(body) = sleep_velocity;
-        float& sleep_time = PhysicsWorldAccess::sleep_time(body);
-        if (!settings.sleeping_enabled || !body.can_sleep() ||
-            sleep_velocity > settings.sleep_velocity_threshold ||
-            angular_sleep_velocity >
-                settings.sleep_angular_velocity_threshold) {
-            sleep_time = 0.0F;
-        } else {
-            sleep_time += time.dt;
-        }
-        island_sleep_time[island] =
-            std::min(island_sleep_time[island], sleep_time);
-        if (!body.can_sleep()) {
-            island_can_sleep[island] = false;
-        }
-    }
-
-    island_counted.assign(deltas.size(), 0U);
-    for (const RigidBodyHandle handle : rigid_bodies.handles()) {
-        RigidBody& body = rigid_bodies.at(handle);
-        if (!body.simulated()) {
-            continue;
-        }
-        const std::uint32_t island = islands.root(handle.index);
-        if (island_counted[island] == 0U) {
-            island_counted[island] = 1U;
-            ++stats.islands;
-        }
-        if (body.sleeping()) {
-            continue;
-        }
-        const bool island_sleeps =
-            settings.sleeping_enabled && island_can_sleep[island] &&
-            island_sleep_time[island] > settings.time_to_sleep;
-        if (island_sleeps) {
-            body.set_sleeping(true);
-        }
-    }
+PhysicsWorld::PhysicsWorld() : impl_{std::make_unique<Impl>()} {
+    impl_->sleeping_sets.emplace_back();
 }
-
-PhysicsWorld::PhysicsWorld() : impl_{std::make_unique<Impl>()} {}
 
 PhysicsWorld::~PhysicsWorld() = default;
 
@@ -700,7 +413,7 @@ PhysicsWorld::PhysicsWorld(PhysicsWorld&&) noexcept = default;
 PhysicsWorld& PhysicsWorld::operator=(PhysicsWorld&&) noexcept = default;
 
 RigidBodyHandle PhysicsWorld::create_rigid_body() {
-    return impl_->rigid_bodies.emplace();
+    return impl_->create_body();
 }
 
 RigidBody& PhysicsWorld::rigid_body(RigidBodyHandle handle) {
@@ -716,11 +429,10 @@ bool PhysicsWorld::has_rigid_body(RigidBodyHandle handle) const noexcept {
 }
 
 void PhysicsWorld::destroy_rigid_body(RigidBodyHandle handle) {
-    impl_->rigid_bodies.erase(handle);
-    impl_->remove_contacts_of(handle);
-    if (handle.index < impl_->rigid_proxies.size()) {
-        impl_->destroy_proxies(impl_->rigid_proxies[handle.index]);
+    if (!impl_->rigid_bodies.contains(handle)) {
+        throw std::out_of_range{"Handle does not refer to a live object"};
     }
+    impl_->destroy_body(handle);
 }
 
 std::span<const RigidBodyHandle> PhysicsWorld::rigid_bodies() const noexcept {
@@ -927,11 +639,7 @@ PhysicsWorld::shape_cast(const ShapeCastQuery& query) {
     }
     ShapeCastQuery clamped = query;
     clamped.max_fraction = std::min(query.max_fraction, 1.0F);
-    for (const RigidBodyHandle handle : impl_->rigid_bodies.handles()) {
-        PhysicsWorldAccess::refresh_mass_properties(
-            impl_->rigid_bodies.at(handle));
-    }
-    impl_->update_broad_phase();
+    impl_->prepare_queries();
     return impl_->shape_cast(clamped);
 }
 
@@ -942,11 +650,7 @@ std::size_t PhysicsWorld::shape_overlap(const ShapeOverlapQuery& query,
         !valid_query_extents(query.half_extents)) {
         return 0;
     }
-    for (const RigidBodyHandle handle : impl_->rigid_bodies.handles()) {
-        PhysicsWorldAccess::refresh_mass_properties(
-            impl_->rigid_bodies.at(handle));
-    }
-    impl_->update_broad_phase();
+    impl_->prepare_queries();
     return impl_->shape_overlap(query, out);
 }
 
@@ -962,11 +666,7 @@ std::optional<RayCastHit> PhysicsWorld::ray_cast(const RayCastQuery& query) {
     if (!valid_origin || !valid_translation) {
         return std::nullopt;
     }
-    for (const RigidBodyHandle handle : impl_->rigid_bodies.handles()) {
-        PhysicsWorldAccess::refresh_mass_properties(
-            impl_->rigid_bodies.at(handle));
-    }
-    impl_->update_broad_phase();
+    impl_->prepare_queries();
     return impl_->ray_cast(query);
 }
 
@@ -975,30 +675,114 @@ void PhysicsWorld::Impl::apply_continuous() {
     const CollisionTolerances tolerances{speculative_distance(),
                                          settings.linear_slop};
     const float margin = speculative_distance();
-    parallel_for(
-        active_bodies.size(), 64, [&](std::size_t begin, std::size_t end) {
-            for (std::size_t index = begin; index < end; ++index) {
-                const ActiveBody& active = active_bodies[index];
-                RigidBody& body = *active.body;
-                BodyDelta& delta = deltas[active.slot];
-                const float travel = length(delta.position);
-                if (travel <= fast_travel_fraction *
-                                  PhysicsWorldAccess::min_extent(body)) {
-                    continue;
+
+    const auto retreat = [&](std::size_t index, float earliest) {
+        RigidBody& body = *active_bodies[index].body;
+        BodyDelta& delta = deltas[index];
+        const Vec3 correction = delta.position * (earliest - 1.0F);
+        PhysicsWorldAccess::set_pose(
+            body, body.world_center_of_mass() + correction, body.rotation());
+        delta.position = delta.position * earliest;
+    };
+    const auto static_hit = [&](std::size_t index, float earliest) {
+        const RigidBody& body = *active_bodies[index].body;
+        const Vec3 travel = deltas[index].position;
+        for (ShapeIndex i = 0; i < body.shape_count(); ++i) {
+            const BoxPose end_pose = world_pose(body.transform(), body.box(i));
+            BoxPose start_pose = end_pose;
+            start_pose.center = end_pose.center - travel;
+            const Aabb bounds =
+                grow(merge(box_aabb(start_pose), box_aabb(end_pose)), margin);
+            broad_phase.query_static(bounds, [&](ShapeRef ref) {
+                const BoxShapeCastHit cast = shape_cast_box(
+                    start_pose, travel, pose_of(ref), tolerances, earliest);
+                if (cast.hit && !cast.initial_overlap &&
+                    cast.fraction < earliest) {
+                    earliest = cast.fraction;
                 }
-                float earliest = 1.0F;
+                return true;
+            });
+        }
+        return earliest;
+    };
+    const auto fast = [&](std::size_t index) {
+        const RigidBody& body = *active_bodies[index].body;
+        return length(deltas[index].position) >
+               fast_travel_fraction * PhysicsWorldAccess::min_extent(body);
+    };
+
+    const std::size_t count = active_bodies.size();
+    const std::size_t grain = 64;
+    const std::size_t blocks = (count + grain - 1) / grain;
+    if (changed_blocks.size() < blocks) {
+        changed_blocks.resize(blocks);
+    }
+    for (std::size_t block = 0; block < blocks; ++block) {
+        changed_blocks[block].clear();
+    }
+    parallel_for(count, grain, [&](std::size_t begin, std::size_t end) {
+        std::vector<std::uint32_t>& bullets_found =
+            changed_blocks[begin / grain];
+        for (std::size_t index = begin; index < end; ++index) {
+            if (!fast(index)) {
+                continue;
+            }
+            if (active_bodies[index].body->bullet()) {
+                bullets_found.push_back(static_cast<std::uint32_t>(index));
+                continue;
+            }
+            const float earliest = static_hit(index, 1.0F);
+            if (earliest < 1.0F) {
+                retreat(index, earliest);
+            }
+        }
+    });
+
+    bullet_indices.clear();
+    for (std::size_t block = 0; block < blocks; ++block) {
+        bullet_indices.insert(bullet_indices.end(),
+                              changed_blocks[block].begin(),
+                              changed_blocks[block].end());
+    }
+    if (bullet_indices.empty()) {
+        return;
+    }
+    travel_snapshot.resize(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        travel_snapshot[index] = deltas[index].position;
+    }
+    bullet_hits.assign(bullet_indices.size(), 1.0F);
+    parallel_for(
+        bullet_indices.size(), 8, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t k = begin; k < end; ++k) {
+                const std::size_t index = bullet_indices[k];
+                const ActiveBody& active = active_bodies[index];
+                const RigidBody& body = *active.body;
+                const RigidBodyHandle self = bodies[active.slot].handle;
+                const Vec3 travel = travel_snapshot[index];
+                float earliest = static_hit(index, 1.0F);
                 for (ShapeIndex i = 0; i < body.shape_count(); ++i) {
                     const BoxPose end_pose =
                         world_pose(body.transform(), body.box(i));
                     BoxPose start_pose = end_pose;
-                    start_pose.center = end_pose.center - delta.position;
+                    start_pose.center = end_pose.center - travel;
                     const Aabb bounds =
                         grow(merge(box_aabb(start_pose), box_aabb(end_pose)),
                              margin);
-                    broad_phase.query_static(bounds, [&](ShapeRef ref) {
+                    broad_phase.query_dynamic(bounds, [&](ShapeRef ref) {
+                        if (ref.rigid == self) {
+                            return true;
+                        }
+                        const BodyRecord& other = bodies[ref.rigid.index];
+                        const Vec3 other_travel =
+                            other.set == awake_set
+                                ? travel_snapshot[body_local[ref.rigid.index]]
+                                : Vec3{};
+                        BoxPose target = pose_of(ref);
+                        target.center = target.center - other_travel;
                         const BoxShapeCastHit cast =
-                            shape_cast_box(start_pose, delta.position,
-                                           pose_of(ref), tolerances, earliest);
+                            shape_cast_box(start_pose, travel - other_travel,
+                                           target, tolerances, earliest);
                         if (cast.hit && !cast.initial_overlap &&
                             cast.fraction < earliest) {
                             earliest = cast.fraction;
@@ -1006,41 +790,38 @@ void PhysicsWorld::Impl::apply_continuous() {
                         return true;
                     });
                 }
-                if (earliest < 1.0F) {
-                    const Vec3 correction = delta.position * (earliest - 1.0F);
-                    PhysicsWorldAccess::set_pose(
-                        body, body.world_center_of_mass() + correction,
-                        body.rotation());
-                    delta.position = delta.position * earliest;
-                }
+                bullet_hits[k] = earliest;
             }
         });
+    for (std::size_t k = 0; k < bullet_indices.size(); ++k) {
+        if (bullet_hits[k] < 1.0F) {
+            retreat(bullet_indices[k], bullet_hits[k]);
+        }
+    }
 }
 
 void PhysicsWorld::Impl::collect_contact_events() {
     VOXEL_PROFILE_ZONE("contact events");
-    const std::size_t grain = worth_splitting(awake_count, 512)
-                                  ? 512
-                                  : std::max<std::size_t>(awake_count, 1);
-    const std::size_t blocks = (awake_count + grain - 1) / grain;
+    touching_ids.clear();
+    for (std::uint32_t color = 0; color < graph_color_count; ++color) {
+        const std::span<const std::uint32_t> list = graph.contacts(color);
+        touching_ids.insert(touching_ids.end(), list.begin(), list.end());
+    }
+    const std::size_t total = touching_ids.size();
+    const std::size_t grain =
+        worth_splitting(total, 512) ? 512 : std::max<std::size_t>(total, 1);
+    const std::size_t blocks = (total + grain - 1) / grain;
     if (event_blocks.size() < blocks) {
         event_blocks.resize(blocks);
     }
-    parallel_for(awake_count, grain, [&](std::size_t begin, std::size_t end) {
+    parallel_for(total, grain, [&](std::size_t begin, std::size_t end) {
         EventBlock& block = event_blocks[begin / grain];
         block.events.clear();
         block.impacts.clear();
         for (std::size_t index = begin; index < end; ++index) {
-            Contact& contact = contacts[index];
-            if (contact.touching != contact.was_touching || contact.touching) {
-                const PhysicsContactEvent event =
-                    make_contact_event(contact, false);
-                block.events.push_back(event);
-            }
-            contact.was_touching = contact.touching;
-            if (!contact.touching) {
-                continue;
-            }
+            Contact& contact = contacts[touching_ids[index]];
+            block.events.push_back(make_contact_event(contact, false));
+            contact.was_touching = true;
             for (std::uint32_t i = 0; i < contact.manifold.point_count; ++i) {
                 const ManifoldPoint& point = contact.manifold.points[i];
                 if (point.peak_normal_impulse > 0.0F) {
@@ -1053,22 +834,21 @@ void PhysicsWorld::Impl::collect_contact_events() {
             }
         }
     });
-    if (blocks == 1) {
-        contact_events.swap(event_blocks[0].events);
-        impacts.swap(event_blocks[0].impacts);
-    } else {
-        impacts.clear();
-        contact_events.clear();
-        for (std::size_t block = 0; block < blocks; ++block) {
-            contact_events.insert(contact_events.end(),
-                                  event_blocks[block].events.begin(),
-                                  event_blocks[block].events.end());
-            impacts.insert(impacts.end(), event_blocks[block].impacts.begin(),
-                           event_blocks[block].impacts.end());
-        }
+    contact_events.clear();
+    impacts.clear();
+    contact_events.insert(contact_events.end(), ended_events.begin(),
+                          ended_events.end());
+    for (std::size_t block = 0; block < blocks; ++block) {
+        contact_events.insert(contact_events.end(),
+                              event_blocks[block].events.begin(),
+                              event_blocks[block].events.end());
+        impacts.insert(impacts.end(), event_blocks[block].impacts.begin(),
+                       event_blocks[block].impacts.end());
     }
-    contact_events.insert(contact_events.end(), tail_events.begin(),
-                          tail_events.end());
+    for (const SleepingSet& set : sleeping_sets) {
+        contact_events.insert(contact_events.end(), set.events.begin(),
+                              set.events.end());
+    }
 }
 
 void PhysicsWorld::step() {
@@ -1091,55 +871,25 @@ void PhysicsWorld::step() {
     SectionTimer step_timer(impl.timings.step_ms);
     {
         SectionTimer timer(impl.timings.broad_phase_ms);
-        impl.advance_kinematic_bodies(time);
-        impl.update_broad_phase(stats);
-    }
-    const bool idle = stats.awake_bodies == 0 && !impl.contacts_dirty &&
-                      impl.broad_phase.moved_count() == 0 &&
-                      !impl.kinematic_moving();
-    if (idle) {
-        stats.broad_phase_pairs = impl.stats.broad_phase_pairs;
-        stats.touching_contacts = impl.stats.touching_contacts;
-        stats.contact_points = impl.stats.contact_points;
-        stats.islands = impl.stats.islands;
-        impl.impacts.clear();
-        std::erase_if(impl.contact_events, [](const PhysicsContactEvent& e) {
-            return e.phase == ContactPhase::Ended;
-        });
-        for (PhysicsContactEvent& event : impl.contact_events) {
-            event.phase = ContactPhase::Persisted;
-        }
-        for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
-            PhysicsWorldAccess::clear_applied_forces(
-                impl.rigid_bodies.at(handle));
-        }
-        impl.stats = stats;
-        ++impl.step_index;
-        return;
+        impl.process_body_changes();
+        stats.awake_bodies =
+            static_cast<std::uint32_t>(impl.awake_bodies.size());
+        stats.sleeping_bodies = impl.sleeping_body_count;
+        stats.inactive_bodies = static_cast<std::uint32_t>(
+            impl.rigid_bodies.size() - stats.awake_bodies -
+            stats.sleeping_bodies);
+        impl.sync_static_bodies(time);
+        impl.refresh_proxy_bounds();
     }
     {
         SectionTimer timer(impl.timings.pairs_ms);
         impl.update_pairs();
     }
     {
-        SectionTimer timer(impl.timings.prune_ms);
-        impl.prune_contacts();
-        impl.wake_kinematic_contacts();
-    }
-    {
         SectionTimer timer(impl.timings.collide_ms);
         impl.collide(stats);
     }
-    stats.broad_phase_pairs = static_cast<std::uint32_t>(impl.contacts.size());
-    stats.touching_contacts = impl.tail_touching;
-    stats.contact_points = impl.tail_points;
-    for (std::uint32_t index = 0; index < impl.awake_count; ++index) {
-        const Contact& contact = impl.contacts[index];
-        if (contact.touching) {
-            ++stats.touching_contacts;
-            stats.contact_points += contact.manifold.point_count;
-        }
-    }
+    impl.split_pending_island();
 
     SolverInputs inputs{};
     SolverContext& context = inputs.context;
@@ -1159,23 +909,29 @@ void PhysicsWorld::step() {
     context.restitution_threshold = settings.restitution_threshold;
     context.linear_slop = settings.linear_slop;
 
-    impl.deltas.assign(impl.slot_total, BodyDelta{});
     impl.active_bodies.clear();
-    for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
-        RigidBody& body = impl.rigid_bodies.at(handle);
-        if (!body.sleeping() && body.simulated()) {
-            impl.active_bodies.push_back({&body, handle.index});
-        }
+    impl.body_local.resize(impl.bodies.size());
+    for (std::uint32_t index = 0; index < impl.awake_bodies.size(); ++index) {
+        const std::uint32_t slot = impl.awake_bodies[index];
+        impl.active_bodies.push_back(
+            {&impl.rigid_bodies.at(impl.bodies[slot].handle), slot});
+        impl.body_local[slot] = index;
     }
-    inputs.rigid_bodies = &impl.rigid_bodies;
-    inputs.contacts = std::span<Contact>(impl.contacts).first(impl.awake_count);
+    impl.deltas.assign(impl.awake_bodies.size(), BodyDelta{});
+    for (std::uint32_t color = 0; color < graph_color_count; ++color) {
+        impl.color_lists[color] = impl.graph.contacts(color);
+    }
+    inputs.contacts = impl.contacts;
+    inputs.colors = impl.color_lists;
+    inputs.body_local = impl.body_local;
     inputs.active_bodies = impl.active_bodies;
     inputs.static_motions = impl.static_motions;
     inputs.deltas = impl.deltas;
     inputs.pool = impl.pool();
     impl.contact_solver.solve(inputs);
-    stats.contact_colors = impl.contact_solver.used_colors();
-    stats.overflow_contacts = impl.contact_solver.overflow_count();
+    stats.contact_colors = impl.graph.used_colors();
+    stats.overflow_contacts =
+        static_cast<std::uint32_t>(impl.graph.contacts(overflow_color).size());
     impl.timings.prepare_ms = impl.contact_solver.timings().prepare_ms;
     impl.timings.solve_ms = impl.contact_solver.timings().iterate_ms;
     impl.timings.store_ms = impl.contact_solver.timings().store_ms;
@@ -1188,17 +944,28 @@ void PhysicsWorld::step() {
     finish_timer.reset();
     {
         SectionTimer timer(impl.timings.sleep_ms);
-        impl.update_sleep(time, stats);
+        impl.finalize_sleep(time, stats);
     }
 
-    for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
-        RigidBody& body = impl.rigid_bodies.at(handle);
-        PhysicsWorldAccess::clear_applied_forces(body);
+    for (const ActiveBody& active : impl.active_bodies) {
+        PhysicsWorldAccess::clear_applied_forces(*active.body);
     }
 
-    impl.contacts_dirty = false;
+    stats.broad_phase_pairs = static_cast<std::uint32_t>(
+        impl.contacts.size() - impl.free_contacts.size());
+    stats.touching_contacts =
+        static_cast<std::uint32_t>(impl.graph.size()) + impl.sleeping_touching;
+    stats.contact_points = impl.sleeping_points;
+    for (const std::uint32_t id : impl.touching_ids) {
+        if (impl.contacts[id].set == awake_set) {
+            stats.contact_points += impl.contacts[id].manifold.point_count;
+        }
+    }
     impl.stats = stats;
     ++impl.step_index;
+#ifndef NDEBUG
+    impl.validate();
+#endif
 }
 
 std::span<const PhysicsContactEvent>

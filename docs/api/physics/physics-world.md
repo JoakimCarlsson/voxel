@@ -63,15 +63,18 @@ accumulator, so `step()` is only called directly by tests or by a game that
 runs its own schedule. Calling `step()` directly does not copy body
 transforms to attached voxel grids; `Scene::step_physics` does.
 
-A step runs, in order: mass property refresh, broadphase update and pair
-finding, contact pruning, box-box narrowphase, contact preparation and
-colouring, then `substeps` rounds of velocity integration, warm starting, a
-biased solve, position integration and an unbiased relax pass, then
-restitution, then continuous collision against static shapes, then island
-building and sleeping. Applied forces are cleared at the end. The results do
-not depend on `worker_threads`. A step in which nothing is awake and nothing
-moved or changed skips all of this, keeps the previous contact counts and repeats
-the touching contacts' events as `Persisted`.
+A step runs, in order: changes the game made to bodies since the last step
+(wakes, moves, reshapes, `simulated` toggles), static body and kinematic
+updates, broadphase update and pair finding, the box-box narrowphase over awake
+contacts with the resulting touch and untouch changes applied to islands and the
+constraint graph, one pending island split, then `substeps` rounds of velocity
+integration, warm starting, a biased solve, position integration and an unbiased
+relax pass, then restitution, then continuous collision against static shapes,
+then sleeping. Applied forces are cleared at the end. The results do not depend
+on `worker_threads`. A step visits awake bodies and awake contacts and whatever
+changed; islands that are asleep cost nothing. A body's own setters tell the
+world about a change, so change bodies only through the `RigidBody` the world
+gave you.
 
 ## `PhysicsSettings`
 
@@ -127,7 +130,7 @@ The run controls, reached with `debug()` and mutated in place the way
 | `broad_phase_pairs` | Shape pairs whose fat bounds overlap. |
 | `touching_contacts` | Pairs with at least one contact point. |
 | `contact_points` | Sum of points over touching pairs, at most 4 each. |
-| `islands` | Connected groups of rigid bodies. |
+| `islands` | Islands of rigid bodies, awake and asleep, as of the end of the step. An island that lost a contact is counted as one until it is split. |
 | `recycled_contacts` | Pairs that reused their manifold instead of running the narrowphase. |
 | `contact_colors` | Colours the solver used this step, out of 23. Fewer colours mean fewer stages to synchronise. |
 | `overflow_contacts` | Contacts that found no free colour and were solved serially first. |

@@ -472,7 +472,6 @@ void ContactSolver::build_bodies(const SolverInputs& inputs) {
     dummy_index_ = count;
     states_.assign(static_cast<std::size_t>(count) + 1U, BodyState{});
     props_.assign(static_cast<std::size_t>(count) + 1U, BodyProps{});
-    rigid_lookup_.assign(inputs.deltas.size(), null_index);
     static_lookup_.assign(inputs.static_motions.size(), null_index);
     for (std::uint32_t i = 0; i < count; ++i) {
         const ActiveBody& active = inputs.active_bodies[i];
@@ -492,7 +491,6 @@ void ContactSolver::build_bodies(const SolverInputs& inputs) {
             PhysicsWorldAccess::applied_torque(body) + body.constant_torque();
         props.linear_damping = 1.0F / (1.0F + context.h * body.linear_damp());
         props.angular_damping = 1.0F / (1.0F + context.h * body.angular_damp());
-        rigid_lookup_[active.slot] = i;
     }
 }
 
@@ -517,25 +515,20 @@ std::uint32_t ContactSolver::read_only_static(const SolverInputs& inputs,
 }
 
 void ContactSolver::collect_entries(const SolverInputs& inputs) {
-    graph_.reset(writable_count_);
     entries_.clear();
     colors_.clear();
-    for (std::uint32_t index = 0; index < inputs.contacts.size(); ++index) {
-        const Contact& contact = inputs.contacts[index];
-        if (!contact.solve) {
-            continue;
+    for (std::uint32_t color = 0; color < graph_color_count; ++color) {
+        for (const std::uint32_t index : inputs.colors[color]) {
+            const Contact& contact = inputs.contacts[index];
+            const std::uint32_t body_a =
+                inputs.body_local[contact.shape_a.rigid.index];
+            const bool b_fixed = contact.shape_b.is_static();
+            const std::uint32_t body_b =
+                b_fixed ? read_only_static(inputs, contact.shape_b.fixed.index)
+                        : inputs.body_local[contact.shape_b.rigid.index];
+            entries_.push_back({index, body_a, body_b, b_fixed});
+            colors_.push_back(static_cast<std::uint8_t>(color));
         }
-        const std::uint32_t body_a = rigid_lookup_[contact.shape_a.rigid.index];
-        const bool b_fixed = contact.shape_b.is_static();
-        const std::uint32_t body_b =
-            b_fixed ? read_only_static(inputs, contact.shape_b.fixed.index)
-                    : rigid_lookup_[contact.shape_b.rigid.index];
-        if (body_a == null_index || body_b == null_index) {
-            continue;
-        }
-        entries_.push_back({index, body_a, body_b, b_fixed});
-        colors_.push_back(static_cast<std::uint8_t>(
-            graph_.assign(body_a, body_b, body_b >= writable_count_)));
     }
 }
 
@@ -642,16 +635,12 @@ void ContactSolver::bundle_colors(const SolverInputs& inputs) {
                      order_.end());
 
     std::uint32_t bundles = 0;
-    used_colors_ = 0;
     for (std::uint32_t color = 0; color < overflow_color; ++color) {
         const std::uint32_t members =
             color_start_[color + 1U] - color_start_[color];
         color_begin_[color] = bundles;
         bundles += (members + wide_lanes - 1U) / wide_lanes;
         color_end_[color] = bundles;
-        if (members != 0U) {
-            used_colors_ = color + 1U;
-        }
     }
     wide_.resize(bundles);
 
@@ -901,7 +890,7 @@ void ContactSolver::store_results(const SolverInputs& inputs) {
             PhysicsWorldAccess::linear_velocity(body) = state.velocity;
             PhysicsWorldAccess::angular_velocity(body) = state.angular_velocity;
             PhysicsWorldAccess::set_pose(body, props.center, props.rotation);
-            inputs.deltas[active.slot] =
+            inputs.deltas[i] =
                 BodyDelta{state.delta_position, state.delta_rotation};
         }
     });

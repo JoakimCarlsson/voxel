@@ -93,17 +93,18 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   manifold was built, with a conservative arc bound on the rotation. The cached
   manifold is reused with only its separations recomputed, which both saves the
   SAT and stops per-frame manifold noise from re-exciting a settled stack.
-- **Constraint graph.** Contacts are coloured once per step in contact order.
-  A contact between two dynamic bodies takes the lowest of the first 20 colours
-  in which neither body already has a contact; a contact with a static or
-  kinematic body claims only its dynamic body and takes the highest free colour
-  from the top down, so those contacts are solved last and win over the ones
-  before them. A contact that finds no free colour goes to an overflow list
-  that is solved first and on one thread. Contacts of one colour share no body,
-  so a colour can be solved in any order, in parallel, and four at a time.
-  Colours are solved in ascending order. Solving in colour order converges a
-  little slower than solving in contact order on tall stacks, which is the
-  price of the parallelism.
+- **Constraint graph.** The graph is persistent, as in box3d. A contact takes
+  a colour when it starts touching and gives it up when it stops touching or
+  its island falls asleep. A contact between two dynamic bodies takes the
+  lowest of the first 20 colours in which neither body already has a contact;
+  a contact with a static or kinematic body claims only its dynamic body and
+  takes the highest free colour from the top down, so those contacts are solved
+  last and win over the ones before them. A contact that finds no free colour
+  goes to an overflow list that is solved first and on one thread. Contacts of
+  one colour share no body, so a colour can be solved in any order, in
+  parallel, and four at a time. Colours are solved in ascending order. Solving
+  in colour order converges a little slower than solving in contact order on
+  tall stacks, which is the price of the parallelism.
 - **Solver data** is copied out of the bodies at the start of the step into a
   contiguous array of 64-byte body states, and each constraint keeps the
   inverse masses and inverse inertia it needs, so the solve never touches a
@@ -128,22 +129,12 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   it ended against every static shape along the way, with the conservative
   advancement used by `shape_cast`. If it would have passed through one, it is
   put back at the time of impact, and the speculative contact takes over on
-  the next step. Only static shapes are swept, and a body that already
-  overlapped one at the start is left to the solver.
-- **An idle step** does almost nothing. When no body is awake, no proxy moved,
-  no kinematic body is moving and no contact was added or removed since the last
-  full step, nothing can change, so the step skips pair finding, the
-  narrowphase, the solver and island building, reports the counts from the last
-  full step and repeats its contact events as `Persisted`. Any wake, move or shape change ends
-  it.
-- **Sleeping contacts** are kept apart from the awake ones. The contact
-  array is partitioned into a prefix of contacts with at least one awake or
-  kinematic body and a tail where every body sleeps. Pruning, the
-  narrowphase, the solver, contact events and island building visit only the
-  prefix; the tail's touching counts, `Persisted` events and island links are
-  cached and rebuilt when a body falls asleep or wakes, which is found by
-  comparing each body's sleep flag with the last step's. A body woken in the
-  middle of a step gets its tail contacts solved from the next step.
+  the next step. An ordinary body is swept against static shapes only. A
+  body marked as a bullet is swept after all the others against dynamic bodies
+  as well, using its motion relative to the other body from that body's pose at
+  the start of the step, so a fast shot cannot pass through a thin moving
+  plate. A body that already overlapped a shape at the start is left to the
+  solver.
 - **Contacts** are prepared once per step with anchors fixed relative to each
   centre of mass. Each substep recomputes the separation from the bodies'
   accumulated position and rotation deltas. Separated points get a hard bias
@@ -157,16 +148,34 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   which is what keeps a stack rocking. Restitution is a separate pass after the
   substeps, applied only where the pre-solve approach speed exceeded the
   threshold and the point actually pushed.
-- **Islands** are rebuilt every step by union-find over touching rigid pairs;
-  static bodies do not connect islands. A body's sleep velocity is its speed
-  plus its angular speed times its extent, or its positional drift over the
-  step, whichever is larger. Angular speed and rotation over the step are also
-  checked against `sleep_angular_velocity_threshold`, independently of body
-  size, so small voxel pieces cannot sleep while visibly rotating. An island
-  sleeps when every member has been below both thresholds for `time_to_sleep`
-  and none has `can_sleep` off, and
-  wakes as a whole otherwise.
-
+- **Islands** are persistent, as in box3d. Every simulated rigid body starts in
+  an island of its own. A contact that starts touching merges the islands of
+  its two bodies, the smaller into the larger; a static or kinematic body has
+  no island and does not connect any. A contact that stops touching only
+  counts against its island. An island that has lost a contact is split lazily,
+  by union-find over its own bodies, and only when it is the sleepiest island
+  waiting to sleep; one island is split per step, after the narrowphase. A
+  body's sleep velocity is its speed plus its angular speed times its extent,
+  or its positional drift over the step, whichever is larger. Angular speed and
+  rotation over the step are also checked against
+  `sleep_angular_velocity_threshold`, independently of body size, so small
+  voxel pieces cannot sleep while visibly rotating. An island sleeps when every
+  member has been below both thresholds for `time_to_sleep` and none has
+  `can_sleep` off, and a sleeping island wakes as a whole.
+- **Solver sets.** Awake bodies, islands and contacts live in the awake set.
+  When an island sleeps, its bodies, its touching contacts and its island move
+  into a sleeping set of their own and its touching contacts leave the
+  constraint graph; a non-touching contact with no awake body goes to a
+  disabled list. Nothing in a sleeping set is visited by a step. A sleeping set
+  wakes as a whole when a contact between one of its bodies and an awake body
+  starts touching, when a contact of one of its bodies is destroyed, when a
+  moving kinematic body has a contact with one of its bodies, or when the game
+  wakes, moves, pushes or reshapes one of its bodies. The cost of a step is
+  therefore in the awake bodies and contacts plus whatever changed, not in the
+  size of the world. Bodies tell the world when they are changed: the world
+  never scans them. The sleeping sets keep the `Persisted` contact events of
+  their touching contacts, which are repeated every step without being
+  recomputed.
 - **Kinematic static bodies** are advanced before the broadphase: the pose
   their owner set becomes the current pose, and the difference over the step
   becomes a linear and a fake angular velocity, exactly as an animated body is

@@ -103,9 +103,17 @@ sleeping disabled at 1, 2, 4 and 8 worker threads, or at one given count, and
 prints the mean and median step time, the time in each phase of the step, the
 fastest body speed, the top of the stack and a checksum of the final state.
 The checksum is identical at every thread count. `bullets` fires 100 small
-crates at 200 m/s at a 10 cm floor with continuous collision off and on and
-reports how many end below it. `asleep` steps the 4800-crate pile until it
-sleeps and reports the cost of a step with nothing awake.
+crates at 200 m/s at a 10 cm floor with continuous collision off and on, and
+then at a thin dynamic plate with the bullet flag off and on, and reports how
+many end below the surface each time. `asleep` steps the 4800-crate pile until it
+sleeps and reports the cost of a step with nothing awake. `sparse` does the
+same with 400 separate stacks and drops a few crates on one of them, so that
+only a small part of the world wakes. `stress [steps]` churns a world of
+crates at random: it pushes, moves, reshapes, sleeps, wakes, disables and
+destroys bodies and creates new ones while a kinematic platform sweeps
+through. It prints one line at 1 and one at 4 threads, which must agree, and in
+a Debug build it checks the world's island, set and graph bookkeeping after
+every step and aborts on the first inconsistency.
 
 `make benchmark` then runs a second executable that measures entity transform
 resolution. It builds a 512-deep chain and a 4161-entity fan two levels wide,

@@ -4,12 +4,14 @@
 #include "core/task_pool.hpp"
 #include "physics/box_collision.hpp"
 #include "physics/broad_phase.hpp"
+#include "physics/constraint_graph.hpp"
 #include "physics/contact.hpp"
 #include "physics/contact_solver.hpp"
-#include "physics/island.hpp"
 #include "physics/ray_cast.hpp"
 #include "physics/shape_cast.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -23,7 +25,7 @@ struct StepTimings {
     double step_ms{};
     double broad_phase_ms{};
     double pairs_ms{};
-    double prune_ms{};
+    double state_ms{};
     double collide_ms{};
     double prepare_ms{};
     double solve_ms{};
@@ -78,6 +80,63 @@ struct EventBlock {
     return pose;
 }
 
+[[nodiscard]] inline PhysicsContactEvent
+make_contact_event(const Contact& contact, bool persisted) noexcept {
+    PhysicsContactEvent event{};
+    event.phase = !contact.touching ? ContactPhase::Ended
+                  : (persisted || contact.was_touching)
+                      ? ContactPhase::Persisted
+                      : ContactPhase::Began;
+    event.rigid_a = contact.shape_a.rigid;
+    event.static_a = contact.shape_a.fixed;
+    event.rigid_b = contact.shape_b.rigid;
+    event.static_b = contact.shape_b.fixed;
+    event.normal = contact.manifold.normal;
+    if (contact.manifold.point_count > 0) {
+        const ManifoldPoint& first = contact.manifold.points[0];
+        event.point = first.point;
+        event.impulse = first.peak_normal_impulse;
+        event.closing_speed = std::max(-first.relative_velocity, 0.0F);
+    }
+    return event;
+}
+
+enum class EdgeSide : std::uint8_t { A = 0, B = 1 };
+
+struct BodyRecord {
+    RigidBodyHandle handle{};
+    std::uint32_t set{null_link};
+    std::uint32_t local{null_link};
+    std::uint32_t island{null_link};
+    std::uint32_t island_local{null_link};
+    std::vector<std::uint32_t> edges;
+    bool alive{};
+};
+
+struct ContactLink {
+    std::uint32_t contact{};
+    std::uint32_t body_a{};
+    std::uint32_t body_b{};
+};
+
+struct Island {
+    std::uint32_t set{null_link};
+    std::uint32_t local{null_link};
+    std::uint32_t remove_count{};
+    std::vector<std::uint32_t> bodies;
+    std::vector<ContactLink> contacts;
+    bool alive{};
+};
+
+struct SleepingSet {
+    std::vector<std::uint32_t> bodies;
+    std::vector<std::uint32_t> contacts;
+    std::vector<std::uint32_t> islands;
+    std::vector<PhysicsContactEvent> events;
+    std::uint32_t touching_points{};
+    bool alive{};
+};
+
 struct PhysicsWorld::Impl {
     SlotMap<RigidBody, RigidBodyTag> rigid_bodies;
     SlotMap<StaticBody, StaticBodyTag> static_bodies;
@@ -86,38 +145,57 @@ struct PhysicsWorld::Impl {
     StepTimings timings{};
     PhysicsDebug debug{};
     std::uint64_t step_index{};
-    bool contacts_dirty{true};
-    bool partition_dirty{true};
-    std::uint32_t awake_count{};
-    std::size_t awake_hint{};
-    std::uint32_t slot_total{};
-    std::uint32_t tail_touching{};
-    std::uint32_t tail_points{};
-    std::vector<std::uint8_t> sleep_snapshot;
-    std::vector<PhysicsContactEvent> tail_events;
-    IslandBuilder tail_islands;
 
     BroadPhase broad_phase;
     std::vector<BodyProxies> rigid_proxies;
     std::vector<BodyProxies> static_proxies;
     std::vector<KinematicMotion> static_motions;
+
     std::vector<Contact> contacts;
-    std::vector<std::uint8_t> contact_flags;
+    std::vector<std::uint32_t> free_contacts;
+    std::unordered_map<std::uint64_t, std::uint32_t> contact_index;
+    std::vector<std::uint32_t> awake_contacts;
+    std::vector<std::uint64_t> awake_bits;
+    std::vector<std::uint32_t> disabled_contacts;
+    ConstraintGraph graph;
+    std::vector<std::vector<std::uint32_t>> static_edges;
+
+    std::vector<BodyRecord> bodies;
+    std::vector<std::uint32_t> awake_bodies;
+    std::vector<Island> islands;
+    std::vector<std::uint32_t> free_islands;
+    std::vector<std::uint32_t> awake_islands;
+    std::vector<SleepingSet> sleeping_sets;
+    std::vector<std::uint32_t> free_sets;
+    std::uint32_t live_islands{};
+    std::uint32_t sleeping_body_count{};
+    std::uint32_t sleeping_touching{};
+    std::uint32_t sleeping_points{};
+    std::uint32_t split_island_id{null_link};
+    std::vector<std::uint32_t> change_log;
+    std::vector<std::uint32_t> pending_changes;
+    std::vector<std::uint8_t> island_awake;
+
+    std::vector<std::uint32_t> collide_ids;
+    std::vector<std::vector<std::uint32_t>> changed_blocks;
+    std::vector<std::uint32_t> changed_ids;
+    std::vector<std::uint32_t> bullet_indices;
+    std::vector<float> bullet_hits;
+    std::vector<Vec3> travel_snapshot;
+    std::vector<PhysicsContactEvent> ended_events;
     std::vector<std::vector<ProxyMove>> proxy_moves;
     std::vector<std::vector<ProxyPair>> pair_candidates;
     std::vector<EventBlock> event_blocks;
+    std::vector<std::uint32_t> touching_ids;
     std::vector<ImpactSample> impacts;
     std::vector<PhysicsContactEvent> contact_events;
-    std::unordered_map<std::uint64_t, std::uint32_t> contact_index;
     std::vector<BodyDelta> deltas;
     std::vector<ActiveBody> active_bodies;
+    std::vector<std::uint32_t> body_local;
+    std::array<std::span<const std::uint32_t>, graph_color_count> color_lists;
     ContactSolver contact_solver;
     std::unique_ptr<TaskPool> task_pool;
     std::uint32_t task_pool_threads{};
-    IslandBuilder islands;
-    std::vector<float> island_sleep_time;
-    std::vector<bool> island_can_sleep;
-    std::vector<std::uint8_t> island_counted;
 
     [[nodiscard]] TaskPool* pool();
     [[nodiscard]] bool worth_splitting(std::size_t count, std::size_t grain) {
@@ -132,33 +210,60 @@ struct PhysicsWorld::Impl {
             fn(std::size_t{0}, count);
         }
     }
+
+    RigidBodyHandle create_body();
+    void destroy_body(RigidBodyHandle handle);
+    void activate_body(std::uint32_t slot);
+    void deactivate_body(std::uint32_t slot);
+    void process_body_changes();
+    void prepare_queries();
+#ifndef NDEBUG
+    void validate() const;
+#endif
+
     void sync_rigid_proxies(RigidBodyHandle handle, RigidBody& body);
     void sync_static_proxies(StaticBodyHandle handle, StaticBody& body);
     void move_static_proxies(StaticBodyHandle handle, const StaticBody& body);
+    void sync_static_bodies(StepTime time);
     void advance_kinematic_bodies(StepTime time);
-    void wake_kinematic_contacts() noexcept;
     void destroy_proxies(BodyProxies& entry);
+    void refresh_proxy_bounds();
+
+    [[nodiscard]] std::vector<std::uint32_t>& edges_of(ShapeRef ref);
+    void add_edge(std::uint32_t id, EdgeSide side);
+    void remove_edge(std::uint32_t id, EdgeSide side);
+    [[nodiscard]] std::uint32_t create_contact(const ProxyPair& pair);
+    void destroy_contact(std::uint32_t id, bool wake);
     void remove_contacts_of(RigidBodyHandle handle);
     void remove_contacts_of(StaticBodyHandle handle);
-    void remove_contact(std::uint32_t index);
-    void add_contact(const Contact& contact);
-    void place_contact(std::uint32_t index);
-    [[nodiscard]] bool contact_asleep(const Contact& contact) const;
-    void rebuild_sleep_partition(std::uint32_t slot_count);
-    void update_broad_phase(PhysicsStats& stats);
-    void update_broad_phase() {
-        PhysicsStats scratch{};
-        update_broad_phase(scratch);
+    void list_remove(std::vector<std::uint32_t>& list, std::uint32_t id);
+    void awake_add(std::uint32_t id);
+    void mark_awake(std::uint32_t id, bool awake);
+    void disabled_add(std::uint32_t id);
+    void graph_add(std::uint32_t id);
+    void graph_remove(std::uint32_t id);
+    [[nodiscard]] std::uint32_t body_slot(ShapeRef ref) const noexcept {
+        return ref.rigid.index;
     }
+    void link_contact(std::uint32_t id);
+    void unlink_contact(std::uint32_t id);
+
+    [[nodiscard]] std::uint32_t create_island(std::uint32_t set);
+    void destroy_island(std::uint32_t id);
+    [[nodiscard]] std::uint32_t merge_islands(std::uint32_t a, std::uint32_t b);
+    void split_island(std::uint32_t id);
+    void split_pending_island();
+    void try_sleep_island(std::uint32_t id);
+    void wake_set(std::uint32_t set);
+    void force_sleep(std::uint32_t slot);
+    void finalize_sleep(StepTime time, PhysicsStats& stats);
+
     void update_pairs();
-    void prune_contacts();
-    void refresh_proxy_bounds();
-    [[nodiscard]] bool kinematic_moving() const;
+    void collide(PhysicsStats& stats);
+    void process_contact_changes();
     void collect_contact_events();
     void apply_continuous();
-    void collide(PhysicsStats& stats);
-    void wake_neighbours(std::uint32_t index) noexcept;
-    void update_sleep(StepTime time, PhysicsStats& stats);
+    void wake_kinematic_contacts();
 
     [[nodiscard]] BoxPose pose_of(ShapeRef ref) const;
     [[nodiscard]] const BoxShape& shape_of(ShapeRef ref) const;

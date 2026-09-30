@@ -61,6 +61,9 @@ struct ContactCache {
 };
 
 inline constexpr std::uint32_t max_recycled_steps = 32;
+inline constexpr std::uint32_t null_link = 0xFFFFFFFFU;
+inline constexpr std::uint32_t awake_set = 0;
+inline constexpr std::uint32_t disabled_set = 0xFFFFFFFEU;
 
 struct Contact {
     ShapeRef shape_a{};
@@ -75,7 +78,14 @@ struct Contact {
     float rolling_resistance{};
     bool touching{};
     bool was_touching{};
-    bool solve{};
+    bool linked{};
+    bool alive{};
+    std::uint32_t set{null_link};
+    std::uint32_t color{null_link};
+    std::uint32_t local{null_link};
+    std::uint32_t island{null_link};
+    std::uint32_t island_local{null_link};
+    std::array<std::uint32_t, 2> edge_local{null_link, null_link};
 };
 
 } // namespace voxel

@@ -47,8 +47,9 @@ struct ActiveBody {
 };
 
 struct SolverInputs {
-    SlotMap<RigidBody, RigidBodyTag>* rigid_bodies{};
     std::span<Contact> contacts;
+    std::span<const std::span<const std::uint32_t>> colors;
+    std::span<const std::uint32_t> body_local;
     std::span<const ActiveBody> active_bodies;
     std::span<const KinematicMotion> static_motions;
     std::span<BodyDelta> deltas;
@@ -68,12 +69,6 @@ class ContactSolver final {
 
     [[nodiscard]] const SolverTimings& timings() const noexcept {
         return timings_;
-    }
-    [[nodiscard]] std::uint32_t overflow_count() const noexcept {
-        return static_cast<std::uint32_t>(overflow_.size());
-    }
-    [[nodiscard]] std::uint32_t used_colors() const noexcept {
-        return used_colors_;
     }
 
   private:
@@ -141,11 +136,9 @@ class ContactSolver final {
 
     std::vector<solver::BodyState> states_;
     std::vector<BodyProps> props_;
-    std::vector<std::uint32_t> rigid_lookup_;
     std::vector<std::uint32_t> static_lookup_;
     std::uint32_t writable_count_{};
     std::uint32_t dummy_index_{};
-    ConstraintGraph graph_;
     std::vector<Entry> entries_;
     std::vector<std::uint8_t> colors_;
     std::vector<ScalarConstraint> scalars_;
@@ -155,7 +148,6 @@ class ContactSolver final {
     std::array<std::uint32_t, graph_color_count + 1> color_start_{};
     std::array<std::uint32_t, graph_color_count> color_begin_{};
     std::array<std::uint32_t, graph_color_count> color_end_{};
-    std::uint32_t used_colors_{};
     std::vector<Stage> stages_;
     std::unique_ptr<StageProgress[]> progress_;
     std::size_t progress_capacity_{};

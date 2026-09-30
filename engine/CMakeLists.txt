@@ -217,7 +217,8 @@ add_library(voxel_engine STATIC
     physics/contact_recycle.cpp
     physics/constraint_graph.cpp
     physics/contact_solver.cpp
-    physics/island.cpp
+    physics/physics_contacts.cpp
+    physics/physics_islands.cpp
     platform/sdl/desktop_sdl.cpp
     platform/sdl/input_sdl.cpp
     physics/mass_properties.cpp

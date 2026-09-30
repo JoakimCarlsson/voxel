@@ -145,6 +145,14 @@ class BroadPhase final {
     }
 
     template <class Callback>
+    void query_dynamic(const Aabb& aabb, Callback&& callback) const {
+        dynamic_tree_.query(aabb, [&](AabbTree::NodeId node) {
+            return callback(
+                shape(static_cast<ProxyId>(dynamic_tree_.user_data(node))));
+        });
+    }
+
+    template <class Callback>
     void query_static(const Aabb& aabb, Callback&& callback) const {
         bool wants_more = true;
         const auto visit = [&](const AabbTree& tree) {

@@ -105,6 +105,7 @@ Both are written by the world during a step.
 | Method | Default | Notes |
 | --- | --- | --- |
 | `void set_can_sleep(bool)` | `true` | `false` keeps the body and its whole island awake. |
+| `void set_bullet(bool)`, `bool bullet() const` | `false` | A bullet that moves fast is swept against dynamic bodies as well as static shapes after the solve, so it cannot tunnel through a thin moving body. Other bodies are swept against static shapes only. Costs a second pass for the bullets that move fast. |
 | `void set_sleeping(bool)` | `false` | `true` stops the body and zeroes its velocity; `false` wakes it. |
 
 `sleeping()` reports the current state. A body sleeps when everything it

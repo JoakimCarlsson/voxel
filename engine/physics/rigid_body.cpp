@@ -157,6 +157,7 @@ void RigidBody::set_simulated(bool simulated) noexcept {
     }
     simulated_ = simulated;
     ++shape_generation_;
+    notify();
 }
 
 void RigidBody::set_can_sleep(bool can_sleep) noexcept {
@@ -171,6 +172,7 @@ void RigidBody::set_sleeping(bool sleeping) noexcept {
         sleeping_ = true;
         linear_velocity_ = Vec3{};
         angular_velocity_ = Vec3{};
+        notify();
     } else {
         wake();
     }
@@ -179,6 +181,14 @@ void RigidBody::set_sleeping(bool sleeping) noexcept {
 void RigidBody::wake() noexcept {
     sleeping_ = false;
     sleep_time_ = 0.0F;
+    notify();
+}
+
+void RigidBody::notify() noexcept {
+    if (change_log_ != nullptr && !logged_) {
+        logged_ = true;
+        change_log_->push_back(slot_);
+    }
 }
 
 void PhysicsWorldAccess::refresh_mass_properties(RigidBody& body) {

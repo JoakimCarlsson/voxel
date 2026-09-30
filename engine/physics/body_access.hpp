@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 #include <voxel/math.hpp>
 #include <voxel/rigid_body.hpp>
 #include <voxel/static_body.hpp>
@@ -13,6 +14,19 @@ struct PhysicsWorldAccess {
     static void set_pose(RigidBody& body, Vec3 center_of_mass_world,
                          Quat rotation) noexcept;
     static void clear_applied_forces(RigidBody& body) noexcept;
+    static void attach_change_log(RigidBody& body,
+                                  std::vector<std::uint32_t>* log,
+                                  std::uint32_t slot) noexcept {
+        body.change_log_ = log;
+        body.slot_ = slot;
+        body.logged_ = false;
+    }
+    static void detach_change_log(RigidBody& body) noexcept {
+        body.change_log_ = nullptr;
+    }
+    [[nodiscard]] static bool& logged(RigidBody& body) noexcept {
+        return body.logged_;
+    }
 
     [[nodiscard]] static Vec3 applied_force(const RigidBody& body) noexcept {
         return body.applied_force_;
