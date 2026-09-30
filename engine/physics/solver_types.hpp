@@ -34,36 +34,40 @@ template <class F> struct Sym3 {
     F zz{};
 };
 
-template <class F> [[nodiscard]] V3<F> operator+(V3<F> a, V3<F> b) noexcept {
+template <class F>
+[[nodiscard]] VOXEL_INLINE V3<F> operator+(V3<F> a, V3<F> b) noexcept {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
 }
 
-template <class F> [[nodiscard]] V3<F> operator-(V3<F> a, V3<F> b) noexcept {
+template <class F>
+[[nodiscard]] VOXEL_INLINE V3<F> operator-(V3<F> a, V3<F> b) noexcept {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
 
-template <class F> [[nodiscard]] V3<F> operator*(V3<F> a, F s) noexcept {
+template <class F>
+[[nodiscard]] VOXEL_INLINE V3<F> operator*(V3<F> a, F s) noexcept {
     return {a.x * s, a.y * s, a.z * s};
 }
 
-template <class F> [[nodiscard]] F dot(V3<F> a, V3<F> b) noexcept {
+template <class F> [[nodiscard]] VOXEL_INLINE F dot(V3<F> a, V3<F> b) noexcept {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-template <class F> [[nodiscard]] V3<F> cross(V3<F> a, V3<F> b) noexcept {
+template <class F>
+[[nodiscard]] VOXEL_INLINE V3<F> cross(V3<F> a, V3<F> b) noexcept {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z,
             a.x * b.y - a.y * b.x};
 }
 
 template <class F>
-[[nodiscard]] V3<F> multiply(const Sym3<F>& m, V3<F> v) noexcept {
+[[nodiscard]] VOXEL_INLINE V3<F> multiply(const Sym3<F>& m, V3<F> v) noexcept {
     return {m.xx * v.x + m.xy * v.y + m.xz * v.z,
             m.xy * v.x + m.yy * v.y + m.yz * v.z,
             m.xz * v.x + m.yz * v.y + m.zz * v.z};
 }
 
 template <class F>
-[[nodiscard]] V3<F> rotate(const Q4<F>& q, V3<F> v) noexcept {
+[[nodiscard]] VOXEL_INLINE V3<F> rotate(const Q4<F>& q, V3<F> v) noexcept {
     const V3<F> axis{q.x, q.y, q.z};
     const V3<F> t = cross(axis, v) * F(2.0F);
     return v + t * q.w + cross(axis, t);

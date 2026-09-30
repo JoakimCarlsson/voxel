@@ -102,7 +102,8 @@ pyramid, a 1000-crate pile and a 4800-crate pile for 200 to 300 steps with
 sleeping disabled at 1, 2, 4 and 8 worker threads, or at one given count, and
 prints the mean and median step time, the time in each phase of the step, the
 fastest body speed, the top of the stack and a checksum of the final state.
-The checksum is identical at every thread count. `bullets` fires 100 small
+The checksum is identical at every thread count and at every SIMD
+width; set `VOXEL_LANES=4` or `VOXEL_LANES=8` to pick the width. `bullets` fires 100 small
 crates at 200 m/s at a 10 cm floor with continuous collision off and on, and
 then at a thin dynamic plate with the bullet flag off and on, and reports how
 many end below the surface each time. `asleep` steps the 4800-crate pile until it

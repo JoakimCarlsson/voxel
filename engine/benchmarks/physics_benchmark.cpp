@@ -14,6 +14,16 @@
 
 namespace {
 
+std::uint32_t lane_preference() {
+    const char* text = std::getenv("VOXEL_LANES");
+    std::uint32_t lanes{};
+    if (text != nullptr) {
+        const std::string_view view = text;
+        std::from_chars(view.data(), view.data() + view.size(), lanes);
+    }
+    return lanes;
+}
+
 void run(bool destruction, bool sleeping) {
     voxel::Scene scene;
     const auto floor = scene.create_static_body();
@@ -290,6 +300,8 @@ struct StressResult {
 
 StressResult run_stress(std::uint32_t threads, int steps) {
     voxel::PhysicsWorld world;
+    voxel::PhysicsWorldInternal::of(world).contact_solver.set_lane_preference(
+        lane_preference());
     auto settings = world.settings();
     settings.worker_threads = threads;
     world.set_settings(settings);
@@ -434,6 +446,8 @@ void run_scene(const SceneSpec& spec, std::uint32_t threads) {
     voxel::Scene scene;
     build(scene);
     scene.destruction_settings().enabled = false;
+    voxel::PhysicsWorldInternal::of(scene.physics())
+        .contact_solver.set_lane_preference(lane_preference());
     auto settings = scene.physics().settings();
     settings.sleeping_enabled = false;
     settings.worker_threads = threads;
@@ -485,18 +499,20 @@ void run_scene(const SceneSpec& spec, std::uint32_t threads) {
     }
     std::ranges::sort(times);
     const double n = static_cast<double>(steps);
-    std::printf("%-8s t=%u bodies=%zu contacts=%u mean_ms=%.3f median_ms=%.3f "
-                "| bounds=%.3f pairs=%.3f state=%.3f collide=%.3f prepare=%.3f "
-                "solve=%.3f "
-                "store=%.3f ccd=%.3f finish=%.3f sleep=%.3f | max_speed=%.5f "
-                "top_y=%.4f "
-                "checksum=%.6f\n",
-                name, threads, scene.rigid_bodies().size(), peak_contacts,
-                total / n, times[times.size() / 2], sum.broad_phase_ms / n,
-                sum.pairs_ms / n, sum.state_ms / n, sum.collide_ms / n,
-                sum.prepare_ms / n, sum.solve_ms / n, sum.store_ms / n,
-                sum.continuous_ms / n, sum.finish_ms / n, sum.sleep_ms / n,
-                max_speed, top, checksum);
+    std::printf(
+        "%-8s lanes=%u t=%u bodies=%zu contacts=%u mean_ms=%.3f median_ms=%.3f "
+        "| bounds=%.3f pairs=%.3f state=%.3f collide=%.3f prepare=%.3f "
+        "solve=%.3f "
+        "store=%.3f ccd=%.3f finish=%.3f sleep=%.3f | max_speed=%.5f "
+        "top_y=%.4f "
+        "checksum=%.6f\n",
+        name,
+        voxel::PhysicsWorldInternal::of(scene.physics()).contact_solver.lanes(),
+        threads, scene.rigid_bodies().size(), peak_contacts, total / n,
+        times[times.size() / 2], sum.broad_phase_ms / n, sum.pairs_ms / n,
+        sum.state_ms / n, sum.collide_ms / n, sum.prepare_ms / n,
+        sum.solve_ms / n, sum.store_ms / n, sum.continuous_ms / n,
+        sum.finish_ms / n, sum.sleep_ms / n, max_speed, top, checksum);
 }
 
 } // namespace

@@ -112,11 +112,17 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   the poses are written back. Static and kinematic bodies are read-only entries
   in the same array, and are never written, so contacts against them do not
   conflict in a colour.
-- **SIMD.** Each colour is packed into bundles of four contacts stored one
-  lane each. The warm start, both solves and restitution run on four contacts
-  at once with the same arithmetic as the scalar overflow path, so a lane gives
-  the same bits as solving that contact alone. Bundles use the compiler's
-  vector extensions and fall back to plain arrays where they are missing.
+- **SIMD.** Each colour is packed into bundles of contacts stored one lane
+  each. The warm start, both solves and restitution run on a whole bundle at
+  once with the same arithmetic as the scalar overflow path, so a lane gives
+  the same bits as solving that contact alone, whatever the width. Bundles are
+  eight lanes wide with AVX2 and four wide otherwise. The width is chosen
+  when a step starts, from a CPU check, and the eight-wide kernels are
+  compiled for AVX2 on their own entry points so the rest of the engine still
+  runs on any x86-64 CPU. The four-wide path uses NEON intrinsics on AArch64,
+  the compiler's vector extensions elsewhere, and plain arrays where those are
+  missing. Because no path fuses multiplies and adds, every width and every
+  thread count produces the same results.
 - **Threads.** Above 512 contacts, preparing constraints, packing bundles and
   the solver stages run on a spinning pool of `worker_threads` threads. The
   solver's whole substep loop is one job: the calling thread steps through the

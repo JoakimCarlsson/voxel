@@ -24,7 +24,7 @@ using solver::V3;
 
 constexpr float speculative_scale = 4.0F;
 constexpr std::size_t parallel_threshold = 512;
-constexpr std::uint32_t bundles_per_block = 4;
+constexpr std::uint32_t contacts_per_block = 16;
 constexpr std::uint32_t bodies_per_block = 256;
 constexpr float max_rotation_per_step = 0.25F * std::numbers::pi_v<float>;
 
@@ -54,8 +54,8 @@ template <class F>
 using LaneIndices = std::array<std::uint32_t, simd::width_of<F>>;
 
 template <class F>
-[[nodiscard]] BodyRefs<F> gather(const BodyState* states,
-                                 const LaneIndices<F>& index) noexcept {
+[[nodiscard]] VOXEL_INLINE BodyRefs<F>
+gather(const BodyState* states, const LaneIndices<F>& index) noexcept {
     if constexpr (std::is_same_v<F, float>) {
         const BodyState& s = states[index[0]];
         return {
@@ -64,6 +64,21 @@ template <class F>
             {s.delta_position.x, s.delta_position.y, s.delta_position.z},
             {s.delta_rotation.x, s.delta_rotation.y, s.delta_rotation.z,
              s.delta_rotation.w}};
+    } else if constexpr (simd::width_of<F> == 8) {
+        const LaneIndices<FloatW> low{index[0], index[1], index[2], index[3]};
+        const LaneIndices<FloatW> high{index[4], index[5], index[6], index[7]};
+        const BodyRefs<FloatW> a = gather<FloatW>(states, low);
+        const BodyRefs<FloatW> b = gather<FloatW>(states, high);
+        const auto join = [](const V3<FloatW>& x, const V3<FloatW>& y) {
+            return V3<F>{F(x.x, y.x), F(x.y, y.y), F(x.z, y.z)};
+        };
+        return {join(a.velocity, b.velocity),
+                join(a.angular_velocity, b.angular_velocity),
+                join(a.delta_position, b.delta_position),
+                {F(a.delta_rotation.x, b.delta_rotation.x),
+                 F(a.delta_rotation.y, b.delta_rotation.y),
+                 F(a.delta_rotation.z, b.delta_rotation.z),
+                 F(a.delta_rotation.w, b.delta_rotation.w)}};
     } else {
         std::array<std::array<FloatW, 4>, 4> groups{};
         for (std::size_t lane = 0; lane < 4; ++lane) {
@@ -84,8 +99,9 @@ template <class F>
 }
 
 template <class F>
-void scatter(BodyState* states, std::uint32_t writable,
-             const LaneIndices<F>& index, const BodyRefs<F>& body) noexcept {
+VOXEL_INLINE void scatter(BodyState* states, std::uint32_t writable,
+                          const LaneIndices<F>& index,
+                          const BodyRefs<F>& body) noexcept {
     const V3<F>& velocity = body.velocity;
     const V3<F>& angular_velocity = body.angular_velocity;
     if constexpr (std::is_same_v<F, float>) {
@@ -96,7 +112,7 @@ void scatter(BodyState* states, std::uint32_t writable,
                                   angular_velocity.z};
         }
     } else {
-        for (std::size_t lane = 0; lane < 4; ++lane) {
+        for (std::size_t lane = 0; lane < simd::width_of<F>; ++lane) {
             if (index[lane] >= writable) {
                 continue;
             }
@@ -114,28 +130,29 @@ void scatter(BodyState* states, std::uint32_t writable,
 }
 
 template <class F>
-[[nodiscard]] BodyPair<F> gather_pair(const BodyState* states,
-                                      const ContactConstraint<F>& c) noexcept {
+[[nodiscard]] VOXEL_INLINE BodyPair<F>
+gather_pair(const BodyState* states, const ContactConstraint<F>& c) noexcept {
     return {gather<F>(states, c.body_a), gather<F>(states, c.body_b)};
 }
 
 template <class F>
-void scatter_pair(BodyState* states, std::uint32_t writable,
-                  const ContactConstraint<F>& c,
-                  const BodyPair<F>& bodies) noexcept {
+VOXEL_INLINE void scatter_pair(BodyState* states, std::uint32_t writable,
+                               const ContactConstraint<F>& c,
+                               const BodyPair<F>& bodies) noexcept {
     scatter<F>(states, writable, c.body_a, bodies.a);
     scatter<F>(states, writable, c.body_b, bodies.b);
 }
 
 template <class F>
-[[nodiscard]] AnchorPair<F>
+[[nodiscard]] VOXEL_INLINE AnchorPair<F>
 point_anchors(const solver::PointConstraint<F>& p) noexcept {
     return {p.anchor_a, p.anchor_b};
 }
 
 template <class F>
-void apply_impulse(const ContactConstraint<F>& c, BodyPair<F>& bodies,
-                   const AnchorPair<F>& r, V3<F> impulse) noexcept {
+VOXEL_INLINE void apply_impulse(const ContactConstraint<F>& c,
+                                BodyPair<F>& bodies, const AnchorPair<F>& r,
+                                V3<F> impulse) noexcept {
     BodyRefs<F>& a = bodies.a;
     BodyRefs<F>& b = bodies.b;
     a.velocity = a.velocity - impulse * c.inverse_mass_a;
@@ -147,8 +164,8 @@ void apply_impulse(const ContactConstraint<F>& c, BodyPair<F>& bodies,
 }
 
 template <class F>
-void apply_angular(const ContactConstraint<F>& c, BodyPair<F>& bodies,
-                   V3<F> impulse) noexcept {
+VOXEL_INLINE void apply_angular(const ContactConstraint<F>& c,
+                                BodyPair<F>& bodies, V3<F> impulse) noexcept {
     bodies.a.angular_velocity =
         bodies.a.angular_velocity - multiply(c.inverse_inertia_a, impulse);
     bodies.b.angular_velocity =
@@ -156,21 +173,23 @@ void apply_angular(const ContactConstraint<F>& c, BodyPair<F>& bodies,
 }
 
 template <class F>
-[[nodiscard]] F relative_velocity_along(const BodyPair<F>& bodies,
-                                        const AnchorPair<F>& r,
-                                        V3<F> direction) noexcept {
+[[nodiscard]] VOXEL_INLINE F relative_velocity_along(const BodyPair<F>& bodies,
+                                                     const AnchorPair<F>& r,
+                                                     V3<F> direction) noexcept {
     const V3<F> va = bodies.a.velocity + cross(bodies.a.angular_velocity, r.a);
     const V3<F> vb = bodies.b.velocity + cross(bodies.b.angular_velocity, r.b);
     return dot(vb - va, direction);
 }
 
-template <class F> [[nodiscard]] F clamp_between(F x, F low, F high) noexcept {
+template <class F>
+[[nodiscard]] VOXEL_INLINE F clamp_between(F x, F low, F high) noexcept {
     return simd::min(simd::max(x, low), high);
 }
 
 template <class F>
-void warm_start_constraint(ContactConstraint<F>& c, BodyState* states,
-                           std::uint32_t writable) noexcept {
+VOXEL_INLINE void warm_start_constraint(ContactConstraint<F>& c,
+                                        BodyState* states,
+                                        std::uint32_t writable) noexcept {
     BodyPair<F> bodies = gather_pair(states, c);
     for (std::uint32_t i = 0; i < c.point_count; ++i) {
         const auto& p = c.points[i];
@@ -186,8 +205,8 @@ void warm_start_constraint(ContactConstraint<F>& c, BodyState* states,
 }
 
 template <class F>
-void solve_friction(ContactConstraint<F>& c, BodyPair<F>& bodies,
-                    const FrictionBudget<F>& budget) noexcept {
+VOXEL_INLINE void solve_friction(ContactConstraint<F>& c, BodyPair<F>& bodies,
+                                 const FrictionBudget<F>& budget) noexcept {
     const F zero(0.0F);
     const F one(1.0F);
     const F total_normal_impulse = budget.normal_impulse;
@@ -237,9 +256,9 @@ void solve_friction(ContactConstraint<F>& c, BodyPair<F>& bodies,
 }
 
 template <class F, bool use_bias>
-void solve_constraint(ContactConstraint<F>& c, BodyState* states,
-                      std::uint32_t writable,
-                      const SolverContext& context) noexcept {
+VOXEL_INLINE void solve_constraint(ContactConstraint<F>& c, BodyState* states,
+                                   std::uint32_t writable,
+                                   const SolverContext& context) noexcept {
     BodyPair<F> bodies = gather_pair(states, c);
     const BodyRefs<F>& a = bodies.a;
     const BodyRefs<F>& b = bodies.b;
@@ -293,9 +312,10 @@ void solve_constraint(ContactConstraint<F>& c, BodyState* states,
 }
 
 template <class F>
-void restitution_constraint(ContactConstraint<F>& c, BodyState* states,
-                            std::uint32_t writable,
-                            const SolverContext& context) noexcept {
+VOXEL_INLINE void
+restitution_constraint(ContactConstraint<F>& c, BodyState* states,
+                       std::uint32_t writable,
+                       const SolverContext& context) noexcept {
     const F zero(0.0F);
     const F threshold(-context.restitution_threshold);
     const auto bouncy = simd::greater(c.restitution, zero);
@@ -634,55 +654,69 @@ void ContactSolver::bundle_colors(const SolverInputs& inputs) {
     overflow_.assign(order_.begin() + color_start_[overflow_color],
                      order_.end());
 
+    const std::uint32_t lanes = lanes_;
     std::uint32_t bundles = 0;
     for (std::uint32_t color = 0; color < overflow_color; ++color) {
         const std::uint32_t members =
             color_start_[color + 1U] - color_start_[color];
         color_begin_[color] = bundles;
-        bundles += (members + wide_lanes - 1U) / wide_lanes;
+        bundles += (members + lanes - 1U) / lanes;
         color_end_[color] = bundles;
     }
-    wide_.resize(bundles);
 
-    const auto pack_range = [&](std::size_t begin, std::size_t end) {
-        for (std::size_t bundle_index = begin; bundle_index < end;
-             ++bundle_index) {
-            std::uint32_t color = 0;
-            while (color_end_[color] <= bundle_index) {
-                ++color;
+    const auto pack_bundles =
+        [&]<class W>(std::vector<solver::ContactConstraint<W>>& storage) {
+            constexpr std::uint32_t width = simd::width_of<W>;
+            storage.resize(bundles);
+            const auto pack_range = [&](std::size_t begin, std::size_t end) {
+                for (std::size_t bundle_index = begin; bundle_index < end;
+                     ++bundle_index) {
+                    std::uint32_t color = 0;
+                    while (color_end_[color] <= bundle_index) {
+                        ++color;
+                    }
+                    const std::uint32_t first =
+                        color_start_[color] +
+                        (static_cast<std::uint32_t>(bundle_index) -
+                         color_begin_[color]) *
+                            width;
+                    const std::uint32_t last =
+                        std::min(first + width, color_start_[color + 1U]);
+                    solver::ContactConstraint<W> bundle{};
+                    bundle.body_a.fill(dummy_index_);
+                    bundle.body_b.fill(dummy_index_);
+                    bundle.contact.fill(null_index);
+                    for (std::uint32_t member = first; member < last;
+                         ++member) {
+                        const std::uint32_t lane = member - first;
+                        ScalarConstraint source = scalars_[order_[member]];
+                        bundle.body_a[lane] = source.body_a[0];
+                        bundle.body_b[lane] = source.body_b[0];
+                        bundle.contact[lane] = source.contact[0];
+                        bundle.point_count =
+                            std::max(bundle.point_count, source.point_count);
+                        solver::zip_constraint_values(
+                            bundle, source, [lane](W& target, float value) {
+                                simd::set_lane(target, lane, value);
+                            });
+                    }
+                    storage[bundle_index] = bundle;
+                }
+            };
+            if (inputs.pool != nullptr &&
+                bundles >= parallel_threshold / width) {
+                inputs.pool->parallel_for(bundles, 32, pack_range);
+            } else {
+                pack_range(0, bundles);
             }
-            const std::uint32_t first =
-                color_start_[color] +
-                (static_cast<std::uint32_t>(bundle_index) -
-                 color_begin_[color]) *
-                    wide_lanes;
-            const std::uint32_t last =
-                std::min(first + wide_lanes, color_start_[color + 1U]);
-            WideConstraint bundle{};
-            bundle.body_a.fill(dummy_index_);
-            bundle.body_b.fill(dummy_index_);
-            bundle.contact.fill(null_index);
-            for (std::uint32_t member = first; member < last; ++member) {
-                const std::uint32_t lane = member - first;
-                ScalarConstraint source = scalars_[order_[member]];
-                bundle.body_a[lane] = source.body_a[0];
-                bundle.body_b[lane] = source.body_b[0];
-                bundle.contact[lane] = source.contact[0];
-                bundle.point_count =
-                    std::max(bundle.point_count, source.point_count);
-                solver::zip_constraint_values(
-                    bundle, source, [lane](FloatW& target, float value) {
-                        simd::set_lane(target, lane, value);
-                    });
-            }
-            wide_[bundle_index] = bundle;
-        }
-    };
-    if (inputs.pool != nullptr && bundles >= parallel_threshold / wide_lanes) {
-        inputs.pool->parallel_for(bundles, 32, pack_range);
-    } else {
-        pack_range(0, bundles);
+        };
+#if defined(VOXEL_SIMD_WIDE8)
+    if (lanes == 8) {
+        pack_bundles(wide8_);
+        return;
     }
+#endif
+    pack_bundles(wide4_);
 }
 
 void ContactSolver::add_stage(StageKind kind, std::uint32_t color,
@@ -707,7 +741,7 @@ void ContactSolver::add_constraint_stages(StageKind kind) {
               std::max(overflow_size, 1U));
     for (std::uint32_t color = 0; color < overflow_color; ++color) {
         add_stage(kind, color, color_begin_[color], color_end_[color],
-                  bundles_per_block);
+                  std::max(1U, contacts_per_block / lanes_));
     }
 }
 
@@ -801,10 +835,64 @@ void ContactSolver::run_block(const Stage& stage, std::uint32_t block,
             run.template operator()<float>(scalars_[overflow_[i]]);
         }
     } else {
+#if defined(VOXEL_SIMD_WIDE8)
+        if (lanes_ == 8) {
+            run_wide8(stage.kind, wide8_.data(), begin, end, states,
+                      writable_count_, context);
+            return;
+        }
+#endif
         for (std::uint32_t i = begin; i < end; ++i) {
-            run.template operator()<FloatW>(wide_[i]);
+            run.template operator()<FloatW>(wide4_[i]);
         }
     }
+}
+
+#if defined(VOXEL_SIMD_WIDE8)
+
+__attribute__((target("avx2"))) void
+ContactSolver::run_wide8(StageKind kind, Wide8Constraint* bundles,
+                         std::uint32_t begin, std::uint32_t end,
+                         BodyState* states, std::uint32_t writable,
+                         const SolverContext& context) {
+    switch (kind) {
+    case StageKind::WarmStart:
+        for (std::uint32_t i = begin; i < end; ++i) {
+            warm_start_constraint<simd::FloatW8>(bundles[i], states, writable);
+        }
+        break;
+    case StageKind::SolveBiased:
+        for (std::uint32_t i = begin; i < end; ++i) {
+            solve_constraint<simd::FloatW8, true>(bundles[i], states, writable,
+                                                  context);
+        }
+        break;
+    case StageKind::SolveRelax:
+        for (std::uint32_t i = begin; i < end; ++i) {
+            solve_constraint<simd::FloatW8, false>(bundles[i], states, writable,
+                                                   context);
+        }
+        break;
+    case StageKind::Restitution:
+        for (std::uint32_t i = begin; i < end; ++i) {
+            restitution_constraint<simd::FloatW8>(bundles[i], states, writable,
+                                                  context);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+#endif
+
+void ContactSolver::select_lanes() noexcept {
+    bool wide8 = false;
+#if defined(VOXEL_SIMD_WIDE8)
+    wide8 = __builtin_cpu_supports("avx2") != 0;
+#endif
+    const std::uint32_t wanted = lane_preference_ == 0 ? 8U : lane_preference_;
+    lanes_ = wanted >= 8U && wide8 ? 8U : 4U;
 }
 
 void ContactSolver::run_stages(const SolverContext& context, TaskPool* pool) {
@@ -876,11 +964,23 @@ void ContactSolver::store_results(const SolverInputs& inputs) {
     for (const std::uint32_t index : overflow_) {
         store_lanes<float>(scalars_[index], inputs.contacts);
     }
-    spread(wide_.size(), 64, [&](std::size_t begin, std::size_t end) {
-        for (std::size_t i = begin; i < end; ++i) {
-            store_lanes<FloatW>(wide_[i], inputs.contacts);
-        }
-    });
+    const auto store_bundles =
+        [&]<class W>(const std::vector<solver::ContactConstraint<W>>& storage) {
+            spread(storage.size(), 64, [&](std::size_t begin, std::size_t end) {
+                for (std::size_t i = begin; i < end; ++i) {
+                    store_lanes<W>(storage[i], inputs.contacts);
+                }
+            });
+        };
+#if defined(VOXEL_SIMD_WIDE8)
+    if (lanes_ == 8) {
+        store_bundles(wide8_);
+    } else {
+        store_bundles(wide4_);
+    }
+#else
+    store_bundles(wide4_);
+#endif
     spread(writable_count_, 128, [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
             const ActiveBody& active = inputs.active_bodies[i];
@@ -903,6 +1003,7 @@ void ContactSolver::solve(const SolverInputs& inputs) {
             .count();
     };
     const SolverContext& context = inputs.context;
+    select_lanes();
     auto mark = Clock::now();
     {
         VOXEL_PROFILE_ZONE("prepare contacts");

@@ -71,6 +71,13 @@ class ContactSolver final {
         return timings_;
     }
 
+    void set_lane_preference(std::uint32_t lanes) noexcept {
+        lane_preference_ = lanes;
+    }
+    [[nodiscard]] std::uint32_t lanes() const noexcept {
+        return lanes_;
+    }
+
   private:
     struct BodyProps {
         Vec3 center{};
@@ -113,8 +120,10 @@ class ContactSolver final {
         bool b_fixed{};
     };
 
-    static constexpr std::uint32_t wide_lanes = simd::lane_width;
-    using WideConstraint = solver::ContactConstraint<simd::FloatW>;
+    using Wide4Constraint = solver::ContactConstraint<simd::FloatW>;
+#if defined(VOXEL_SIMD_WIDE8)
+    using Wide8Constraint = solver::ContactConstraint<simd::FloatW8>;
+#endif
     using ScalarConstraint = solver::ContactConstraint<float>;
 
     void build_bodies(const SolverInputs& inputs);
@@ -129,6 +138,13 @@ class ContactSolver final {
     void add_constraint_stages(StageKind kind);
     void add_stage(StageKind kind, std::uint32_t color, std::uint32_t begin,
                    std::uint32_t end, std::uint32_t grain);
+#if defined(VOXEL_SIMD_WIDE8)
+    static void run_wide8(StageKind kind, Wide8Constraint* bundles,
+                          std::uint32_t begin, std::uint32_t end,
+                          solver::BodyState* states, std::uint32_t writable,
+                          const SolverContext& context);
+#endif
+    void select_lanes() noexcept;
     void run_block(const Stage& stage, std::uint32_t block,
                    const SolverContext& context);
     void run_stages(const SolverContext& context, TaskPool* pool);
@@ -144,7 +160,12 @@ class ContactSolver final {
     std::vector<ScalarConstraint> scalars_;
     std::vector<std::uint32_t> overflow_;
     std::vector<std::uint32_t> order_;
-    std::vector<WideConstraint> wide_;
+    std::vector<Wide4Constraint> wide4_;
+#if defined(VOXEL_SIMD_WIDE8)
+    std::vector<Wide8Constraint> wide8_;
+#endif
+    std::uint32_t lane_preference_{0};
+    std::uint32_t lanes_{4};
     std::array<std::uint32_t, graph_color_count + 1> color_start_{};
     std::array<std::uint32_t, graph_color_count> color_begin_{};
     std::array<std::uint32_t, graph_color_count> color_end_{};
