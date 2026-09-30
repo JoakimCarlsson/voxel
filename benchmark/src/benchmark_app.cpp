@@ -161,8 +161,7 @@ void BenchmarkApp::apply_display(const DisplayConfig& display) {
     const DisplaySize size{static_cast<int>(display.width),
                            static_cast<int>(display.height)};
     static_cast<void>(set_display_mode(display.mode, size));
-    set_render_resolution(
-        display.mode == DisplayMode::Fullscreen ? size : DisplaySize{});
+    set_render_resolution(size);
 }
 
 void BenchmarkApp::begin_scenario(const AppContext& context) {
@@ -174,19 +173,8 @@ void BenchmarkApp::begin_scenario(const AppContext& context) {
         return;
     }
     const DisplayConfig& wanted = runs_[index_].display;
-    run_window_ = launch_.headless
-                      ? DisplaySize{static_cast<int>(wanted.width),
-                                    static_cast<int>(wanted.height)}
-                      : window_size();
-    if (!launch_.headless && wanted.mode != DisplayMode::Fullscreen &&
-        (run_window_.width != static_cast<int>(wanted.width) ||
-         run_window_.height != static_cast<int>(wanted.height))) {
-        std::fprintf(stderr,
-                     "warning: %s was requested but the window is %dx%d; "
-                     "the window manager did not give that size\n",
-                     display_label(wanted).c_str(), run_window_.width,
-                     run_window_.height);
-    }
+    run_window_ = DisplaySize{static_cast<int>(wanted.width),
+                              static_cast<int>(wanted.height)};
     scenario_ = make_scenario(runs_[index_].scenario);
     clear_scene(scene);
     PhysicsSettings settings{};

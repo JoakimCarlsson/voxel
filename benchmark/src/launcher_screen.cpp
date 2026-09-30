@@ -86,45 +86,6 @@ ui::CheckBox& add_check(ui::Control& parent, const std::string& text,
     return box;
 }
 
-template <typename T>
-void add_multi(ui::Control& parent, const std::string& caption,
-               const std::vector<std::pair<std::string, T>>& options,
-               std::vector<T>& target,
-               const std::function<bool(const T&, const T&)>& same,
-               const Refresh& refresh) {
-    constexpr std::size_t per_row = 3;
-    auto boxes = std::make_shared<std::vector<std::pair<T, ui::CheckBox*>>>();
-    boxes->reserve(options.size());
-    ui::HBoxContainer* row = nullptr;
-    for (std::size_t index = 0; index < options.size(); ++index) {
-        if (index % per_row == 0) {
-            row = &add_row(parent, index == 0 ? caption : std::string{});
-        }
-        const T& value = options[index].second;
-        const bool selected = std::ranges::any_of(
-            target, [&](const T& item) { return same(item, value); });
-        auto& box = row->add<ui::CheckBox>(options[index].first);
-        box.set_toggle_mode(true);
-        box.set_pressed(selected);
-        boxes->emplace_back(value, &box);
-    }
-    for (std::size_t index = 0; index < boxes->size(); ++index) {
-        (*boxes)[index].second->on_toggled = [&target, boxes, index,
-                                              refresh](bool on) {
-            std::vector<T> chosen;
-            for (std::size_t other = 0; other < boxes->size(); ++other) {
-                const bool ticked =
-                    other == index ? on : (*boxes)[other].second->pressed();
-                if (ticked) {
-                    chosen.push_back((*boxes)[other].first);
-                }
-            }
-            target = chosen;
-            (*refresh)();
-        };
-    }
-}
-
 std::string resolution_name(DisplaySize size) {
     return std::to_string(size.width) + "x" + std::to_string(size.height);
 }
@@ -285,29 +246,38 @@ void build_launcher(ui::Ui& ui, BenchmarkSettings& settings,
         [&](bool on) { settings.continuous = on; }, refresh);
 
     add_label(right, "DISPLAY", 18.0F, title_color);
-    add_label(right, "Tick several to compare them in one run", 14.0F,
-              caption_color);
-    add_multi<DisplayMode>(
+    add_choice<DisplayMode>(
         right, "Window",
         {{"Windowed", DisplayMode::Windowed},
          {"Borderless", DisplayMode::Borderless},
          {"Fullscreen", DisplayMode::Fullscreen}},
-        settings.window_modes,
-        [](const DisplayMode& a, const DisplayMode& b) { return a == b; },
-        refresh);
+        [&](const DisplayMode& v) {
+            return !settings.window_modes.empty() &&
+                   settings.window_modes.front() == v;
+        },
+        [&](const DisplayMode& v) { settings.window_modes = {v}; }, refresh);
     std::vector<std::pair<std::string, DisplaySize>> sizes;
     sizes.reserve(resolution_presets.size() + 1);
     for (const DisplaySize size : resolution_presets) {
         sizes.emplace_back(resolution_name(size), size);
     }
     const DisplaySize native = desktop_size();
-    sizes.emplace_back("Native " + resolution_name(native), native);
-    add_multi<DisplaySize>(
-        right, "Resolution", sizes, settings.resolutions,
-        [](const DisplaySize& a, const DisplaySize& b) {
-            return a.width == b.width && a.height == b.height;
+    const auto is_preset =
+        std::ranges::any_of(resolution_presets, [&](const DisplaySize& preset) {
+            return preset.width == native.width &&
+                   preset.height == native.height;
+        });
+    if (!is_preset) {
+        sizes.emplace_back("Native " + resolution_name(native), native);
+    }
+    add_choice<DisplaySize>(
+        right, "Resolution", sizes,
+        [&](const DisplaySize& v) {
+            return !settings.resolutions.empty() &&
+                   settings.resolutions.front().width == v.width &&
+                   settings.resolutions.front().height == v.height;
         },
-        refresh);
+        [&](const DisplaySize& v) { settings.resolutions = {v}; }, refresh);
 
     add_label(right, "COMPARE", 18.0F, title_color);
     auto& baseline_row = add_row(right, "Baseline directory");

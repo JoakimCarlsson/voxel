@@ -682,6 +682,23 @@ DisplaySize& requested_render_resolution() {
     return size;
 }
 
+bool covers_desktop(SDL_Window* window, DisplayMode mode, DisplaySize size) {
+    if (mode != DisplayMode::Borderless) {
+        return false;
+    }
+    const SDL_DisplayMode* desktop =
+        SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
+    return desktop != nullptr && size.width >= desktop->w &&
+           size.height >= desktop->h;
+}
+
+void center_on_display(SDL_Window* window) {
+    static_cast<void>(SDL_SetWindowPosition(
+        window, SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(window)),
+        SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(window))));
+    static_cast<void>(SDL_SyncWindow(window));
+}
+
 } // namespace
 
 bool set_display_mode(DisplayMode mode, DisplaySize size) {
@@ -691,7 +708,7 @@ bool set_display_mode(DisplayMode mode, DisplaySize size) {
     }
     bool applied = SDL_SetWindowFullscreen(window, false);
     static_cast<void>(SDL_SyncWindow(window));
-    if (mode == DisplayMode::Fullscreen) {
+    if (mode == DisplayMode::Fullscreen || covers_desktop(window, mode, size)) {
         applied = SDL_SetWindowFullscreenMode(window, nullptr) && applied;
         applied = SDL_SetWindowFullscreen(window, true) && applied;
     } else {
@@ -714,6 +731,7 @@ bool set_display_mode(DisplayMode mode, DisplaySize size) {
                 break;
             }
         }
+        center_on_display(window);
     }
     static_cast<void>(SDL_SyncWindow(window));
     if (applied) {
