@@ -19,9 +19,12 @@ add_executable(voxel_benchmark
     src/main.cpp
     src/benchmark_app.cpp
     src/report.cpp
+    src/scoring.cpp
     src/terrain.cpp
     src/scenario.cpp
     src/scenarios/barrage.cpp
+    src/scenarios/bullets.cpp
+    src/scenarios/churn.cpp
     src/scenarios/city.cpp
     src/scenarios/crate_field.cpp
     src/scenarios/demolition.cpp

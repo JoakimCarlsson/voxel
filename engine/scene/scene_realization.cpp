@@ -188,6 +188,7 @@ Realization realize_scene(const RealizeInput& input, const SceneAsset& asset) {
     input.scene.audio().reset_environment();
     PhysicsSettings physics = asset.settings.physics;
     physics.worker_threads = input.scene.physics().settings().worker_threads;
+    physics.simd_lanes = input.scene.physics().settings().simd_lanes;
     physics.contact_recycling_enabled =
         input.scene.physics().settings().contact_recycling_enabled;
     input.scene.physics().set_settings(physics);

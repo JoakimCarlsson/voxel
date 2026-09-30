@@ -95,6 +95,7 @@ gave you.
 | `bool sleeping_enabled` | `true` | |
 | `bool contact_recycling_enabled` | `true` | Skip the narrowphase for pairs that have barely moved and reuse the manifold, updating only the separation. |
 | `bool continuous_enabled` | `true` | Sweep bodies that moved more than half their smallest half extent against static shapes after the solve, and put them back at the time of impact so they cannot tunnel. |
+| `std::uint32_t simd_lanes` | `0` | Solver vector width. `0` picks the widest the CPU supports, `4` forces the four-wide path and `8` asks for the eight-wide one, which falls back to four where AVX2 is missing. Every width gives the same results, so this only changes speed. Like `worker_threads` it is not stored in scene files. |
 | `std::uint32_t worker_threads` | `0` | Threads the step may use, counting the calling thread. `0` picks the hardware thread count, at most 8. `1` runs everything on the calling thread. Steps with few contacts stay on the calling thread. |
 
 | Method | Notes |
@@ -132,6 +133,7 @@ The run controls, reached with `debug()` and mutated in place the way
 | `contact_points` | Sum of points over touching pairs, at most 4 each. |
 | `islands` | Islands of rigid bodies, awake and asleep, as of the end of the step. An island that lost a contact is counted as one until it is split. |
 | `recycled_contacts` | Pairs that reused their manifold instead of running the narrowphase. |
+| `solver_lanes` | Vector width the solver used this step, `4` or `8`. |
 | `contact_colors` | Colours the solver used this step, out of 23. Fewer colours mean fewer stages to synchronise. |
 | `overflow_contacts` | Contacts that found no free colour and were solved serially first. |
 

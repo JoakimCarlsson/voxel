@@ -44,7 +44,10 @@ will move when that limit does.
 | --- | --- | --- |
 | `pile` | crates | Columns of eight ten-voxel crates settling on an unbreakable floor. Almost no destruction: the baseline cost of awake bodies and contacts. |
 | `rain` | crates | Six-voxel crates dropped four metres onto brick slabs, so every crate is an impact and the slabs and crates shed debris. |
+| `sparse` | crates | The `pile` field plus eight three-crate towers dropped from 18 m at every stage, so a few islands wake inside a large world that is mostly asleep. |
+| `churn` | crates | Crates pushed, moved, slept, woken, disabled, destroyed and created at random while a kinematic platform sweeps through, from a fixed seed. More crates mean more operations per second. In a Debug build the engine checks its island, set and graph bookkeeping after every step, so a broken invariant aborts the run. |
 | `barrage` | projectiles | Heavy-metal cubes fired at 15 m/s into masonry walls, forty to a wall. |
+| `bullets` | bullets | Small heavy blocks fired straight down at 200 m/s onto a 0.2 m floor with destruction off. The stage line and the JSON `note` report how many ended below the surface, which must be none with continuous collision on and all of them with `--no-continuous`. |
 | `demolition` | towers | A brick and mortar tower per unit, each hit by four heavy blocks at different heights, so the towers chip and shed debris. |
 | `city` | buildings | Static brick buildings with glass windows on concrete ground, growing outward from the centre, under a physical sky, clouds and sun shadows. Stresses grid count, voxel cells and the world volume, which covers 102.4 m; buildings past it fall back to the slower index. Stops at 9216 buildings. |
 | `lights` | lights | A fixed district of 144 buildings in fog, lit by shadow-casting point lights and, for every fourth unit, spot lights. Stresses the light clusters, lighting, visibility and fog passes. |
@@ -64,6 +67,52 @@ demand.
 A scenario is one class in `benchmark/src/scenarios/`: it builds its static
 scene, says how to raise the load from one unit count to another, and where the
 camera looks. Register it in `make_scenarios` and `scenario_names`.
+
+## Score
+
+A run of every scenario ends with a score, in the manner of a graphics
+benchmark:
+
+```text
+  Physics score        1006
+  Rendering score      1025
+  OVERALL SCORE        1013
+```
+
+Each scenario gets a smooth figure rather than a stage count: the load at which
+its mean frame time would equal the budget, interpolated between the last stage
+that passed and the first that failed. A run that never fails, because the
+scenario reached its cap, extrapolates linearly from its last stage. That load
+is divided by a fixed reference load and multiplied by 1000, so 1000 points
+means the reference machine. The physics score is the geometric mean of `pile`,
+`rain`, `sparse`, `churn`, `barrage`, `bullets` and `demolition`, the rendering
+score that of `city`, `lights`, `smoke` and `terrain`, and the overall score the
+geometric mean of all eleven. `benchmark-results/summary.json` holds them with
+each scenario's load and points.
+
+The reference loads are in `benchmark/src/scoring.cpp`. They were measured on an
+Intel i5-14600K at the default settings, which are 1600 by 900, 300 frames per
+stage, automatic thread count and a 16.67 ms budget. Scores are comparable only
+at the same settings: a higher resolution, a shorter stage or another budget
+moves them. The destructive scenarios also vary by several percent between
+runs, because debris does not settle the same way twice under different frame
+timings. Change the reference loads deliberately, and note the machine, when the
+engine gets faster or a scenario changes, since the change moves every score.
+
+A single scenario prints its own `SCORE` line with the same points.
+
+## Determinism
+
+Every stage ends with a checksum of all rigid body positions and rotations,
+printed after the table and stored in the JSON. Steps are fixed and the physics
+is deterministic, so the checksum of a scenario is the same at every
+`--threads` and `--lanes` value and from run to run; only the timings change.
+A difference between two runs of the same scenario is a determinism bug.
+
+```sh
+make benchmark ARGS="--headless --scenario rain --threads 1"
+make benchmark ARGS="--headless --scenario rain --threads 8"
+```
 
 ## Output
 
@@ -91,5 +140,9 @@ stage.
 | `--budget-ms <ms>` | Frame budget a stage must meet. |
 | `--stage-frames <n>` | Frames per stage. |
 | `--max-stages <n>` | Stage cap. |
+| `--threads <n>` | Physics worker threads, counting the calling thread. `0`, the default, lets the engine choose. |
+| `--lanes <4\|8>` | Force the four-wide or eight-wide solver path. `0`, the default, picks the widest the CPU supports. The report shows the width the solver used. |
+| `--no-sleep` | Turn sleeping off, so settled bodies stay in the solver. |
+| `--no-continuous` | Turn continuous collision off. |
 | `--out <dir>` | Where captures and reports go. |
 | `--list` | Prints the scenario names. |

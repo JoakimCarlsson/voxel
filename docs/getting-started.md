@@ -81,42 +81,16 @@ ctest --test-dir build/debug --output-on-failure
 | `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
 | `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
 | `VOXEL_BUILD_TESTS` | `ON` | Builds `voxel_engine_tests` |
-| `VOXEL_BUILD_BENCHMARKS` | `OFF` | Builds the headless `voxel_physics_benchmark`, `voxel_transform_benchmark` and `voxel_audio_benchmark` plus the `benchmark` run target |
+| `VOXEL_BUILD_BENCHMARKS` | `OFF` | Builds the headless `voxel_transform_benchmark` and `voxel_audio_benchmark` plus the `benchmark` run target |
 | `VOXEL_ENABLE_IPO` | `ON` | Enables interprocedural optimization for the engine in Release and RelWithDebInfo when the compiler supports it; Debug is unaffected |
 
 None of them change the signature of `voxel::run`.
 
-Run `make micro-benchmark` to build and run a release-mode headless benchmark of two
-1 m voxel cubes dropping onto a floor. It runs 600 fixed steps three times
-with destruction disabled, with destruction enabled and sleeping disabled,
-and with both enabled. Output reports total, median, p95 and maximum step
-time, peak body/contact counts, self-contact counts and a final-state checksum.
-Timings cover `Scene::step_physics`, including destruction and collider
-synchronization, but exclude rendering, scene setup and result collection.
-Use the sleeping-disabled case to measure sustained active-body cost. The
-sleeping-enabled case includes time after bodies have settled.
+Run `make micro-benchmark` to build and run the headless transform and audio
+micro-benchmarks. Physics, destruction and rendering are measured by the
+[benchmark tool](benchmark.md), which replaced the physics micro-benchmark.
 
-`voxel_physics_benchmark` also takes a mode argument for the solver scenes,
-which `make micro-benchmark` does not run. `scenes [threads]` steps a 465-crate
-pyramid, a 1000-crate pile and a 4800-crate pile for 200 to 300 steps with
-sleeping disabled at 1, 2, 4 and 8 worker threads, or at one given count, and
-prints the mean and median step time, the time in each phase of the step, the
-fastest body speed, the top of the stack and a checksum of the final state.
-The checksum is identical at every thread count and at every SIMD
-width; set `VOXEL_LANES=4` or `VOXEL_LANES=8` to pick the width. `bullets` fires 100 small
-crates at 200 m/s at a 10 cm floor with continuous collision off and on, and
-then at a thin dynamic plate with the bullet flag off and on, and reports how
-many end below the surface each time. `asleep` steps the 4800-crate pile until it
-sleeps and reports the cost of a step with nothing awake. `sparse` does the
-same with 400 separate stacks and drops a few crates on one of them, so that
-only a small part of the world wakes. `stress [steps]` churns a world of
-crates at random: it pushes, moves, reshapes, sleeps, wakes, disables and
-destroys bodies and creates new ones while a kinematic platform sweeps
-through. It prints one line at 1 and one at 4 threads, which must agree, and in
-a Debug build it checks the world's island, set and graph bookkeeping after
-every step and aborts on the first inconsistency.
-
-`make micro-benchmark` then runs a second executable that measures entity transform
+The transform benchmark measures entity transform
 resolution. It builds a 512-deep chain and a 4161-entity fan two levels wide,
 and for each one reports, per 200 iterations: `cached_ms`, the cost of moving
 the root and calling `Scene::resolve_transforms`; `naive_ms`, the same work
@@ -138,8 +112,7 @@ frame and the dropped-command count, which stays at zero while the bounded
 main-to-audio queue keeps up. It closes by timing the mixer alone, as a
 percentage of real time for a 1024-frame block.
 
-The executables are `build/release/engine/voxel_physics_benchmark`,
-`build/release/engine/voxel_transform_benchmark` and
+The executables are `build/release/engine/voxel_transform_benchmark` and
 `build/release/engine/voxel_audio_benchmark` (`.exe` on Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
 optimization. Run benchmarks without concurrent builds or profiling tools
 for useful timing comparisons. The benchmark opens no window or graphics

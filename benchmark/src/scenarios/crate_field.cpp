@@ -25,6 +25,7 @@ struct FieldSpec {
     float stack_gap{};
     MaterialType slab_material{};
     std::uint32_t first_units{};
+    std::uint32_t drops_per_raise{};
 };
 
 class CrateField final : public Scenario {
@@ -83,6 +84,7 @@ class CrateField final : public Scenario {
                               0.02F * static_cast<float>(column % 5)};
             static_cast<void>(spawn_debug_crates(scene, spawn));
         }
+        drop_towers(scene, range.to);
     }
 
     [[nodiscard]] CameraShot shot(std::uint32_t units) const override {
@@ -95,6 +97,17 @@ class CrateField final : public Scenario {
     }
 
   private:
+    void drop_towers(Scene& scene, std::uint32_t seed) const {
+        for (std::uint32_t drop = 0; drop < spec_.drops_per_raise; ++drop) {
+            CrateSpawn spawn{};
+            spawn.half_extent = spec_.crate_half_extent;
+            spawn.count = 3;
+            spawn.base = {2.0F + 3.0F * static_cast<float>(drop),
+                          18.0F + fraction(seed + drop, 0.618F), 1.0F};
+            static_cast<void>(spawn_debug_crates(scene, spawn));
+        }
+    }
+
     FieldSpec spec_;
     std::vector<std::uint32_t> order_;
 };
@@ -104,6 +117,11 @@ class CrateField final : public Scenario {
 std::unique_ptr<Scenario> make_pile() {
     return std::make_unique<CrateField>(
         FieldSpec{"pile", 0.5F, 0.02F, 0.01F, MaterialType::Unbreakable, 1000});
+}
+
+std::unique_ptr<Scenario> make_sparse() {
+    return std::make_unique<CrateField>(FieldSpec{
+        "sparse", 0.5F, 0.02F, 0.01F, MaterialType::Unbreakable, 1000, 8});
 }
 
 std::unique_ptr<Scenario> make_rain() {

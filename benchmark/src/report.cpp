@@ -138,6 +138,11 @@ void print_table(const ReportContext& context,
         }
         std::printf("\n");
     }
+    if (!stages.empty()) {
+        std::printf("state checksum %.6f  threads %u  solver lanes %u\n",
+                    stages.back().checksum, context.options.threads,
+                    context.solver_lanes);
+    }
     std::printf("score: %u %s within %.2f ms\n", score,
                 std::string{context.unit}.c_str(), context.options.budget_ms);
 }
@@ -157,33 +162,39 @@ void write_json(const ReportContext& context,
                  "{\n  \"scenario\": \"%s\",\n  \"unit\": \"%s\",\n  "
                  "\"budget_ms\": %.3f,\n  \"stage_frames\": %u,\n  "
                  "\"width\": %u,\n  \"height\": %u,\n  \"headless\": %s,\n  "
-                 "\"vsync\": %s,\n  \"score\": %u,\n  \"stages\": [\n",
+                 "\"vsync\": %s,\n  \"threads\": %u,\n  \"lanes\": %u,\n  "
+                 "\"solver_lanes\": %u,\n  \"sleeping\": %s,\n  "
+                 "\"continuous\": %s,\n  \"score\": %u,\n  \"stages\": [\n",
                  std::string{context.scenario}.c_str(),
                  std::string{context.unit}.c_str(), context.options.budget_ms,
                  context.options.stage_frames, context.width, context.height,
                  context.headless ? "true" : "false",
-                 context.vsync ? "true" : "false", score);
+                 context.vsync ? "true" : "false", context.options.threads,
+                 context.options.lanes, context.solver_lanes,
+                 context.options.sleeping ? "true" : "false",
+                 context.options.continuous ? "true" : "false", score);
     for (std::size_t i = 0; i < stages.size(); ++i) {
         const StageMetrics& m = metrics[i];
-        std::fprintf(file,
-                     "    {\"level\": %u, \"units\": %u, \"passed\": %s, "
-                     "\"wall_mean_ms\": %.4f, \"wall_p95_ms\": %.4f, "
-                     "\"wall_max_ms\": %.4f, \"frame_mean_ms\": %.4f, "
-                     "\"frame_p95_ms\": %.4f, \"frame_p99_ms\": %.4f, "
-                     "\"frame_max_ms\": %.4f, \"gpu_mean_ms\": %.4f, "
-                     "\"gpu_p95_ms\": %.4f, \"physics_ms\": %.4f, "
-                     "\"destruction_ms\": %.4f, \"colliders_ms\": %.4f, "
-                     "\"build_render_frame_ms\": %.4f, \"awake_bodies\": %.1f, "
-                     "\"contacts\": %.1f, \"grids\": %.1f, \"lights\": %.1f, "
-                     "\"voxel_cells\": %.1f",
-                     stages[i].level, stages[i].units,
-                     stages[i].passed ? "true" : "false",
-                     stages[i].wall_mean_ms, stages[i].wall_p95_ms,
-                     stages[i].wall_max_ms, m.frame.mean_ms, m.frame.p95_ms,
-                     m.frame.p99_ms, m.frame.max_ms, m.gpu.mean_ms,
-                     m.gpu.p95_ms, m.physics_ms, m.destruction_ms,
-                     m.colliders_ms, m.render_frame_ms, m.awake_bodies,
-                     m.contacts, m.grids, m.lights, m.voxel_cells);
+        std::fprintf(
+            file,
+            "    {\"level\": %u, \"units\": %u, \"passed\": %s, "
+            "\"wall_mean_ms\": %.4f, \"wall_p95_ms\": %.4f, "
+            "\"wall_max_ms\": %.4f, \"checksum\": %.6f, \"note\": \"%s\", "
+            "\"frame_mean_ms\": %.4f, "
+            "\"frame_p95_ms\": %.4f, \"frame_p99_ms\": %.4f, "
+            "\"frame_max_ms\": %.4f, \"gpu_mean_ms\": %.4f, "
+            "\"gpu_p95_ms\": %.4f, \"physics_ms\": %.4f, "
+            "\"destruction_ms\": %.4f, \"colliders_ms\": %.4f, "
+            "\"build_render_frame_ms\": %.4f, \"awake_bodies\": %.1f, "
+            "\"contacts\": %.1f, \"grids\": %.1f, \"lights\": %.1f, "
+            "\"voxel_cells\": %.1f",
+            stages[i].level, stages[i].units,
+            stages[i].passed ? "true" : "false", stages[i].wall_mean_ms,
+            stages[i].wall_p95_ms, stages[i].wall_max_ms, stages[i].checksum,
+            stages[i].note.c_str(), m.frame.mean_ms, m.frame.p95_ms,
+            m.frame.p99_ms, m.frame.max_ms, m.gpu.mean_ms, m.gpu.p95_ms,
+            m.physics_ms, m.destruction_ms, m.colliders_ms, m.render_frame_ms,
+            m.awake_bodies, m.contacts, m.grids, m.lights, m.voxel_cells);
         std::fprintf(file, ", \"top_zones\": [");
         for (std::size_t z = 0; z < m.top_zones.size(); ++z) {
             std::fprintf(file, "%s{\"name\": \"%s\", \"self_ms\": %.4f}",

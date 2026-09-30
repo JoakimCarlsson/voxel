@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <vector>
 #include <voxel/app.hpp>
 #include <voxel/ui_widgets.hpp>
@@ -16,6 +17,10 @@ struct BenchmarkOptions {
     double budget_ms{1000.0 / 60.0};
     std::uint32_t stage_frames{300};
     std::uint32_t max_stages{24};
+    std::uint32_t threads{};
+    std::uint32_t lanes{};
+    bool sleeping{true};
+    bool continuous{true};
 };
 
 struct StageRecord {
@@ -27,6 +32,8 @@ struct StageRecord {
     double wall_p95_ms{};
     double wall_max_ms{};
     bool passed{};
+    double checksum{};
+    std::string note;
 };
 
 [[nodiscard]] std::uint32_t units_at_level(std::uint32_t first,
@@ -44,10 +51,11 @@ class BenchmarkApp final : public App {
 
     [[nodiscard]] const std::vector<StageRecord>& stages() const noexcept;
     [[nodiscard]] std::uint32_t score() const noexcept;
+    [[nodiscard]] std::uint32_t solver_lanes() const noexcept;
 
   private:
     void begin_stage(Scene& scene, std::uint64_t frame_index);
-    void finish_stage();
+    void finish_stage(const Scene& scene);
     void aim_camera(Scene& scene, double elapsed_seconds) const;
     void update_hud(const Scene& scene, double frame_ms);
 
@@ -61,6 +69,7 @@ class BenchmarkApp final : public App {
     std::chrono::steady_clock::time_point last_frame_{};
     bool have_last_frame_{};
     bool finished_{};
+    std::uint32_t solver_lanes_{};
     ui::Label* hud_{};
 };
 

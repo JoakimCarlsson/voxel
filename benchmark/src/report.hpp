@@ -16,6 +16,7 @@ struct ReportContext {
     std::uint32_t height{};
     bool headless{};
     bool vsync{};
+    std::uint32_t solver_lanes{};
     std::filesystem::path capture;
     std::filesystem::path output;
 };

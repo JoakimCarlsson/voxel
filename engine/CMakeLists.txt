@@ -449,9 +449,8 @@ if(VOXEL_ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_definitions(voxel_engine PRIVATE VOXEL_SANITIZERS)
 endif()
 
-option(VOXEL_BUILD_BENCHMARKS "Build headless physics benchmarks" OFF)
+option(VOXEL_BUILD_BENCHMARKS "Build headless transform and audio benchmarks" OFF)
 if(VOXEL_BUILD_BENCHMARKS)
-    add_executable(voxel_physics_benchmark benchmarks/physics_benchmark.cpp)
     add_executable(voxel_transform_benchmark benchmarks/transform_benchmark.cpp)
     add_executable(voxel_audio_benchmark benchmarks/audio_benchmark.cpp)
     target_include_directories(voxel_audio_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -464,23 +463,15 @@ if(VOXEL_BUILD_BENCHMARKS)
     target_compile_features(voxel_transform_benchmark PRIVATE cxx_std_23)
     set_target_properties(voxel_transform_benchmark PROPERTIES CXX_EXTENSIONS OFF)
     voxel_enable_clang_tidy(voxel_transform_benchmark)
-    target_include_directories(voxel_physics_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(voxel_physics_benchmark PRIVATE voxel::engine)
-    target_compile_features(voxel_physics_benchmark PRIVATE cxx_std_23)
-    set_target_properties(voxel_physics_benchmark PROPERTIES CXX_EXTENSIONS OFF)
-    voxel_enable_clang_tidy(voxel_physics_benchmark)
     add_custom_target(benchmark
-        COMMAND $<TARGET_FILE:voxel_physics_benchmark>
         COMMAND $<TARGET_FILE:voxel_transform_benchmark>
         COMMAND $<TARGET_FILE:voxel_audio_benchmark>
-        DEPENDS voxel_physics_benchmark voxel_transform_benchmark voxel_audio_benchmark
+        DEPENDS voxel_transform_benchmark voxel_audio_benchmark
         USES_TERMINAL)
     if(MSVC)
-        target_compile_options(voxel_physics_benchmark PRIVATE /W4 /permissive-)
         target_compile_options(voxel_transform_benchmark PRIVATE /W4 /permissive-)
         target_compile_options(voxel_audio_benchmark PRIVATE /W4 /permissive-)
     else()
-        target_compile_options(voxel_physics_benchmark PRIVATE -Wall -Wextra -Wpedantic)
         target_compile_options(voxel_transform_benchmark PRIVATE -Wall -Wextra -Wpedantic)
         target_compile_options(voxel_audio_benchmark PRIVATE -Wall -Wextra -Wpedantic)
     endif()

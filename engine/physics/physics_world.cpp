@@ -474,6 +474,7 @@ void PhysicsWorld::set_settings(const PhysicsSettings& settings) noexcept {
         std::max(settings.max_steps_per_frame, 1U);
     impl_->settings.fixed_step_seconds =
         std::max(settings.fixed_step_seconds, 1e-5F);
+    impl_->contact_solver.set_lane_preference(settings.simd_lanes);
 }
 
 const PhysicsSettings& PhysicsWorld::settings() const noexcept {
@@ -930,6 +931,7 @@ void PhysicsWorld::step() {
     inputs.pool = impl.pool();
     impl.contact_solver.solve(inputs);
     stats.contact_colors = impl.graph.used_colors();
+    stats.solver_lanes = impl.contact_solver.lanes();
     stats.overflow_contacts =
         static_cast<std::uint32_t>(impl.graph.contacts(overflow_color).size());
     impl.timings.prepare_ms = impl.contact_solver.timings().prepare_ms;

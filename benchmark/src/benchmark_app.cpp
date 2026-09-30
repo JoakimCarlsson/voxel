@@ -16,6 +16,12 @@ BenchmarkApp::BenchmarkApp(Scenario& scenario, BenchmarkOptions options)
     : scenario_{scenario}, options_{options} {}
 
 void BenchmarkApp::start(const AppContext& context) {
+    PhysicsSettings settings = context.scene.physics().settings();
+    settings.worker_threads = options_.threads;
+    settings.simd_lanes = options_.lanes;
+    settings.sleeping_enabled = options_.sleeping;
+    settings.continuous_enabled = options_.continuous;
+    context.scene.physics().set_settings(settings);
     scenario_.build(context.scene);
     auto& margin = context.ui.add<ui::MarginContainer>();
     margin.set_anchors_and_offsets_preset(ui::LayoutPreset::FullRect);
@@ -41,9 +47,10 @@ void BenchmarkApp::update(const AppContext& context, const FrameInfo& frame) {
     } else if (frames_in_stage_ > spawn_frames) {
         samples_.push_back(frame_ms);
     }
+    scenario_.tick(context.scene, frame.frame_index);
     ++frames_in_stage_;
     if (frames_in_stage_ >= options_.stage_frames) {
-        finish_stage();
+        finish_stage(context.scene);
         frames_in_stage_ = 0;
         ++level_;
         finished_ = !stages_.back().passed || level_ >= options_.max_stages ||
@@ -93,7 +100,28 @@ void BenchmarkApp::begin_stage(Scene& scene, std::uint64_t frame_index) {
     stages_.push_back(record);
 }
 
-void BenchmarkApp::finish_stage() {
+namespace {
+
+double state_checksum(const Scene& scene) {
+    double checksum{};
+    for (const RigidBodyHandle handle : scene.rigid_bodies()) {
+        const RigidBody& body = scene.rigid_body(handle);
+        const Vec3 p = body.position();
+        const auto q = body.rotation();
+        checksum += static_cast<double>(handle.index + 1) *
+                    (p.x + 3.0 * p.y + 7.0 * p.z + 11.0 * q.x + 13.0 * q.y +
+                     17.0 * q.z + 19.0 * q.w);
+    }
+    return checksum;
+}
+
+} // namespace
+
+std::uint32_t BenchmarkApp::solver_lanes() const noexcept {
+    return solver_lanes_;
+}
+
+void BenchmarkApp::finish_stage(const Scene& scene) {
     StageRecord& record = stages_.back();
     record.frames = options_.stage_frames - spawn_frames;
     std::ranges::sort(samples_);
@@ -105,12 +133,15 @@ void BenchmarkApp::finish_stage() {
     record.wall_p95_ms = samples_[samples_.size() * 95 / 100];
     record.wall_max_ms = samples_.back();
     record.passed = record.wall_mean_ms <= options_.budget_ms;
+    record.checksum = state_checksum(scene);
+    record.note = scenario_.verdict(scene);
+    solver_lanes_ = scene.physics().stats().solver_lanes;
     std::printf("%-10s level %2u  %7u %-12s  mean %7.2f ms  p95 %7.2f ms  "
-                "max %7.2f ms  %s\n",
+                "max %7.2f ms  %s  %s\n",
                 std::string{scenario_.name()}.c_str(), record.level,
                 record.units, std::string{scenario_.unit()}.c_str(),
                 record.wall_mean_ms, record.wall_p95_ms, record.wall_max_ms,
-                record.passed ? "ok" : "over budget");
+                record.passed ? "ok" : "over budget", record.note.c_str());
     std::fflush(stdout);
 }
 

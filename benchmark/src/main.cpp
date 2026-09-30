@@ -1,6 +1,7 @@
 #include "benchmark_app.hpp"
 #include "report.hpp"
 #include "scenario.hpp"
+#include "scoring.hpp"
 
 #include <charconv>
 #include <chrono>
@@ -45,9 +46,13 @@ double number_option(Arguments arguments, std::string_view name,
 void print_usage() {
     std::printf(
         "voxel_benchmark [--scenario "
-        "pile|rain|barrage|demolition|city|lights|smoke|terrain|all]\n"
+        "pile|rain|sparse|barrage|bullets|churn|demolition|city|lights|smoke|"
+        "terrain|"
+        "all]\n"
         "                [--headless] [--vsync] [--width N] [--height N]\n"
         "                [--budget-ms MS] [--stage-frames N] [--max-stages N]\n"
+        "                [--threads N] [--lanes 4|8] [--no-sleep] "
+        "[--no-continuous]\n"
         "                [--out DIR] [--list]\n");
 }
 
@@ -65,6 +70,12 @@ int run_scenario(Arguments arguments, std::string_view name) {
         number_option(arguments, "--stage-frames", options.stage_frames));
     options.max_stages = static_cast<std::uint32_t>(
         number_option(arguments, "--max-stages", options.max_stages));
+    options.threads = static_cast<std::uint32_t>(
+        number_option(arguments, "--threads", options.threads));
+    options.lanes = static_cast<std::uint32_t>(
+        number_option(arguments, "--lanes", options.lanes));
+    options.sleeping = !has_flag(arguments, "--no-sleep");
+    options.continuous = !has_flag(arguments, "--no-continuous");
     const std::filesystem::path output =
         option_value(arguments, "--out") != nullptr
             ? option_value(arguments, "--out")
@@ -95,14 +106,20 @@ int run_scenario(Arguments arguments, std::string_view name) {
     context.height = static_cast<std::uint32_t>(run_options.window.height);
     context.headless = run_options.headless;
     context.vsync = run_options.vsync;
+    context.solver_lanes = app.solver_lanes();
     context.capture = run_options.profile;
     context.output = output;
     voxel::bench::write_report(context, app.stages(), app.score());
+    const double units =
+        voxel::bench::interpolated_units(app.stages(), options.budget_ms);
+    std::printf("%s\n",
+                voxel::bench::score_line(scenario->name(), units).c_str());
     return 0;
 }
 
 int run_every_scenario(Arguments arguments) {
     int worst = 0;
+    std::string transcript;
     for (const std::string_view name : voxel::bench::scenario_names()) {
         voxel::ProcessConfig config{};
         config.executable = voxel::executable_path();
@@ -120,14 +137,38 @@ int run_every_scenario(Arguments arguments) {
             std::fprintf(stderr, "cannot start: %s\n", process.error().c_str());
             return 1;
         }
-        while (!process.exit_code().has_value()) {
-            std::fputs(process.take_output().c_str(), stdout);
+        const auto forward = [&] {
+            const std::string chunk = process.take_output();
+            std::fputs(chunk.c_str(), stdout);
             std::fflush(stdout);
+            transcript += chunk;
+        };
+        while (!process.exit_code().has_value()) {
+            forward();
             std::this_thread::sleep_for(std::chrono::milliseconds{50});
         }
         process.drain();
-        std::fputs(process.take_output().c_str(), stdout);
+        forward();
         worst = std::max(worst, process.exit_code().value_or(1));
+    }
+    std::vector<voxel::bench::ScoreEntry> entries;
+    std::size_t begin = 0;
+    while (begin < transcript.size()) {
+        std::size_t end = transcript.find('\n', begin);
+        end = end == std::string::npos ? transcript.size() : end;
+        voxel::bench::ScoreEntry entry;
+        if (voxel::bench::parse_score_line(
+                std::string_view{transcript}.substr(begin, end - begin),
+                entry)) {
+            entries.push_back(entry);
+        }
+        begin = end + 1;
+    }
+    if (!entries.empty()) {
+        voxel::bench::print_score_summary(entries);
+        const char* out = option_value(arguments, "--out");
+        voxel::bench::write_score_summary(
+            out != nullptr ? out : "benchmark-results", entries);
     }
     return worst;
 }

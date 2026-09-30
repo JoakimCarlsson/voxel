@@ -82,7 +82,7 @@ cli/
   CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
 
 benchmark/
-  src/scenarios/          The load scenarios: crate field (pile, rain), barrage, demolition, city, lights, smoke, terrain
+  src/scenarios/          The load scenarios: crate field (pile, rain, sparse), churn, barrage, bullets, demolition, city, lights, smoke, terrain
   src/                    Ramp controller, report writer, the terrain generator and the voxel_benchmark entry point
   CMakeLists.txt          Standalone project for voxel_benchmark
 ```
@@ -289,7 +289,8 @@ viewport and undo stack instead of on disk; **Project, Allow attached
 sessions** turns that off and the status bar says so.
 
 Run `make benchmark ARGS="--headless --scenario pile"` after a change to physics, destruction
-or the renderer, and compare its score and `.vprof` with the previous run.
+or the renderer, and compare its score and `.vprof` with the previous run. A full
+`make benchmark` ends with Physics, Rendering and Overall scores.
 
 Run `ctest --test-dir build/editor --output-on-failure` and
 `ctest --test-dir build/cli --output-on-failure` after `make build`, and
