@@ -2,6 +2,7 @@
 #include "report.hpp"
 #include "scenario.hpp"
 #include "scoring.hpp"
+#include "sweep.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -44,7 +45,8 @@ void print_usage() {
         "voxel_benchmark [--scenario NAME[,NAME...]|all]\n"
         "                [--headless] [--vsync] [--width N] [--height N]\n"
         "                [--budget-ms MS] [--stage-frames N] [--max-stages N]\n"
-        "                [--threads N] [--lanes 4|8] [--no-sleep] "
+        "                [--threads N|--threads-sweep] [--lanes 4|8] "
+        "[--no-sleep] "
         "[--no-continuous]\n"
         "                [--out DIR] [--list]\n");
 }
@@ -53,8 +55,11 @@ std::vector<std::string> requested_scenarios(Arguments arguments) {
     const char* text = option_value(arguments, "--scenario");
     std::vector<std::string> names;
     if (text == nullptr || std::string_view{text} == "all") {
+        const bool physics_only = has_flag(arguments, "--threads-sweep");
         for (const std::string_view name : voxel::bench::scenario_names()) {
-            names.emplace_back(name);
+            if (!physics_only || !voxel::bench::is_rendering_scenario(name)) {
+                names.emplace_back(name);
+            }
         }
         return names;
     }
@@ -94,6 +99,18 @@ int run_suite(Arguments arguments) {
         }
     }
     const voxel::bench::BenchmarkOptions options = benchmark_options(arguments);
+    const bool sweep = has_flag(arguments, "--threads-sweep");
+    std::vector<voxel::bench::RunSpec> runs;
+    for (const std::string& name : names) {
+        if (sweep) {
+            for (const std::uint32_t threads :
+                 voxel::bench::sweep_thread_counts) {
+                runs.push_back({name, threads});
+            }
+        } else {
+            runs.push_back({name, options.threads});
+        }
+    }
     const char* out = option_value(arguments, "--out");
     const std::filesystem::path output =
         out != nullptr ? out : "benchmark-results";
@@ -110,7 +127,7 @@ int run_suite(Arguments arguments) {
     run_options.fixed_frame_time = true;
     run_options.profile = output / "benchmark.vprof";
 
-    voxel::bench::BenchmarkApp app{names, options, !run_options.headless};
+    voxel::bench::BenchmarkApp app{runs, options, !run_options.headless, sweep};
     const int code = voxel::run(app, run_options);
     if (code != 0) {
         return code;
@@ -132,8 +149,20 @@ int run_suite(Arguments arguments) {
     }
     std::vector<voxel::bench::ScoreEntry> entries;
     for (const voxel::bench::ScenarioResult& result : app.results()) {
-        voxel::bench::write_report(context, capture, result);
+        voxel::bench::ReportContext run_context = context;
+        run_context.options.threads = result.threads;
+        if (sweep) {
+            run_context.file_suffix = "-t" + std::to_string(result.threads);
+        }
+        voxel::bench::write_report(run_context, capture, result);
         entries.push_back({result.name, result.units, result.points});
+    }
+    if (sweep) {
+        const std::vector<voxel::bench::SweepRow> rows =
+            voxel::bench::sweep_rows(app.results());
+        voxel::bench::print_sweep_table(rows);
+        voxel::bench::write_sweep_json(output, rows);
+        return 0;
     }
     if (!entries.empty()) {
         voxel::bench::print_score_summary(entries);

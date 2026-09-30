@@ -19,6 +19,7 @@ make build TARGET=cli # Configure and build the command-line front end
 make build TARGET=benchmark # Configure and build the benchmark tool
 make benchmark ARGS="--scenario rain" # Build the benchmark in Release and run it in a window
 make benchmark 1440p # Run the benchmark at 720p, 1080p, 1440p, 2160p or 4k
+make benchmark ARGS="--threads-sweep" # Show how the physics scenarios scale from 1 to 8 threads
 make micro-benchmark # Run the headless engine micro-benchmarks
 make env   # Build the CLI and put it on the PATH
 make profile # Configure and run a Tracy-instrumented RelWithDebInfo build

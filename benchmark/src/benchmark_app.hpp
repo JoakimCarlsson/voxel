@@ -36,8 +36,14 @@ struct StageRecord {
     std::string note;
 };
 
+struct RunSpec {
+    std::string scenario;
+    std::uint32_t threads{};
+};
+
 struct ScenarioResult {
     std::string name;
+    std::uint32_t threads{};
     std::string unit;
     std::vector<StageRecord> stages;
     std::uint32_t score{};
@@ -51,8 +57,8 @@ struct ScenarioResult {
 
 class BenchmarkApp final : public App {
   public:
-    BenchmarkApp(std::vector<std::string> scenarios, BenchmarkOptions options,
-                 bool interactive);
+    BenchmarkApp(std::vector<RunSpec> runs, BenchmarkOptions options,
+                 bool interactive, bool sweep);
 
     void start(const AppContext& context) override;
     void update(const AppContext& context, const FrameInfo& frame) override;
@@ -77,9 +83,10 @@ class BenchmarkApp final : public App {
     void set_hud(const std::string& text);
     void update_hud(const Scene& scene, double frame_ms);
 
-    std::vector<std::string> names_;
+    std::vector<RunSpec> runs_;
     BenchmarkOptions options_;
     bool interactive_{};
+    bool sweep_{};
     Phase phase_{Phase::Intro};
     std::uint64_t phase_frames_{};
     std::size_t index_{};

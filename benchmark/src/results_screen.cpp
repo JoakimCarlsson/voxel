@@ -99,4 +99,56 @@ void build_results_screen(ui::Ui& ui, const std::vector<ScoreEntry>& entries,
     exit.on_pressed = std::move(on_exit);
 }
 
+void build_sweep_screen(ui::Ui& ui, const std::vector<SweepRow>& rows,
+                        const ResultsHeading& heading,
+                        std::function<void()> on_exit) {
+    auto& center = ui.add<ui::CenterContainer>();
+    center.set_anchors_and_offsets_preset(ui::LayoutPreset::FullRect);
+    auto& panel = center.add<ui::PanelContainer>();
+    panel.add_stylebox_override(
+        "panel", ui::flat_style({0.05F, 0.07F, 0.11F, 0.88F}, 14.0F,
+                                {40.0F, 32.0F, 40.0F, 32.0F}));
+    auto& column = panel.add<ui::VBoxContainer>();
+    column.add_constant_override("separation", 14.0F);
+    auto& title = add_label(column, "THREAD SCALING", 34.0F, title_color);
+    title.set_horizontal_alignment(ui::HorizontalAlignment::Center);
+
+    auto& grid = column.add<ui::GridContainer>();
+    grid.set_columns(static_cast<std::uint32_t>(sweep_thread_counts.size()) +
+                     2);
+    grid.add_constant_override("h_separation", 22.0F);
+    grid.add_constant_override("v_separation", 8.0F);
+    add_label(grid, "scenario", 18.0F, caption_color);
+    for (const std::uint32_t threads : sweep_thread_counts) {
+        auto& head = add_label(grid, std::to_string(threads) + " threads",
+                               18.0F, caption_color);
+        head.set_horizontal_alignment(ui::HorizontalAlignment::Right);
+    }
+    auto& speed_head = add_label(grid, "speedup", 18.0F, caption_color);
+    speed_head.set_horizontal_alignment(ui::HorizontalAlignment::Right);
+    for (const SweepRow& row : rows) {
+        add_label(grid, row.scenario, 20.0F, title_color);
+        for (const double units : row.units) {
+            char text[32];
+            std::snprintf(text, sizeof text, "%.1f", units);
+            auto& cell = add_label(grid, text, 20.0F, title_color);
+            cell.set_horizontal_alignment(ui::HorizontalAlignment::Right);
+        }
+        const double first = row.units.empty() ? 0.0 : row.units.front();
+        const double last = row.units.empty() ? 0.0 : row.units.back();
+        char speed[32];
+        std::snprintf(speed, sizeof speed, "%.2fx",
+                      first > 0.0 ? last / first : 0.0);
+        auto& cell = add_label(grid, speed, 22.0F, accent_color);
+        cell.set_horizontal_alignment(ui::HorizontalAlignment::Right);
+    }
+
+    auto& settings = add_label(column, heading.settings, 16.0F, caption_color);
+    settings.set_horizontal_alignment(ui::HorizontalAlignment::Center);
+    auto& exit = column.add<ui::Button>("Exit");
+    exit.set_h_size_flags(ui::SizeFlags::ShrinkCenter);
+    exit.set_custom_minimum_size({160.0F, 40.0F});
+    exit.on_pressed = std::move(on_exit);
+}
+
 } // namespace voxel::bench

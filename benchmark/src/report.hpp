@@ -19,6 +19,7 @@ struct ReportContext {
     bool vsync{};
     std::uint32_t solver_lanes{};
     std::filesystem::path output;
+    std::string file_suffix;
 };
 
 void write_report(const ReportContext& base, const ProfileCapture& capture,

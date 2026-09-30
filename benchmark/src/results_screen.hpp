@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scoring.hpp"
+#include "sweep.hpp"
 
 #include <functional>
 #include <string>
@@ -16,5 +17,9 @@ struct ResultsHeading {
 void build_results_screen(ui::Ui& ui, const std::vector<ScoreEntry>& entries,
                           const ResultsHeading& heading,
                           std::function<void()> on_exit);
+
+void build_sweep_screen(ui::Ui& ui, const std::vector<SweepRow>& rows,
+                        const ResultsHeading& heading,
+                        std::function<void()> on_exit);
 
 } // namespace voxel::bench

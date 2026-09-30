@@ -102,6 +102,17 @@ timings. Change the reference loads deliberately, and note the machine, when the
 engine gets faster or a scenario changes, since the change moves every score.
 
 
+## Thread scaling
+
+`--threads-sweep` answers how much the worker threads buy. It gives every
+physics scenario the same ramp at 1, 2, 4 and 8 threads and reports the load
+each reached. A speedup close to 1 means the scenario's cost is not in the
+threaded part of the step: `pile` is dominated by per-body loops in
+`Scene::step_physics` and by grid upload, and can even lose a little to the
+worker pool, while the contact solver in `rain` and `demolition` stops scaling
+after about four threads. The sweep is the place to look when a change is meant
+to make the step scale.
+
 ## Determinism
 
 Every stage ends with a checksum of all rigid body positions and rotations,
@@ -145,6 +156,7 @@ stage.
 | `--stage-frames <n>` | Frames per stage. |
 | `--max-stages <n>` | Stage cap. |
 | `--threads <n>` | Physics worker threads, counting the calling thread. `0`, the default, lets the engine choose. |
+| `--threads-sweep` | Run every selected scenario at 1, 2, 4 and 8 threads in the same window and show a scaling table instead of a score: the load reached at each thread count and the speedup from one thread to eight. Without `--scenario` it runs the physics scenarios only, since threads do not change the rendering ones. `sweep.json` holds the table and `<scenario>-t<N>.json` each run. |
 | `--lanes <4\|8>` | Force the four-wide or eight-wide solver path. `0`, the default, picks the widest the CPU supports. The report shows the width the solver used. |
 | `--no-sleep` | Turn sleeping off, so settled bodies stay in the solver. |
 | `--no-continuous` | Turn continuous collision off. |

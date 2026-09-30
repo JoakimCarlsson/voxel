@@ -22,6 +22,7 @@ add_executable(voxel_benchmark
     src/results_screen.cpp
     src/scenes.cpp
     src/scoring.cpp
+    src/sweep.cpp
     src/terrain.cpp
     src/scenario.cpp
     src/scenarios/barrage.cpp

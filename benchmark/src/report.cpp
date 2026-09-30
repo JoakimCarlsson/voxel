@@ -152,7 +152,8 @@ void write_json(const ReportContext& context,
                 const std::vector<StageMetrics>& metrics, std::uint32_t score) {
     std::filesystem::create_directories(context.output);
     const std::filesystem::path path =
-        context.output / (std::string{context.scenario} + ".json");
+        context.output /
+        (std::string{context.scenario} + context.file_suffix + ".json");
     std::FILE* file = std::fopen(path.string().c_str(), "w");
     if (file == nullptr) {
         std::fprintf(stderr, "cannot write %s\n", path.string().c_str());
