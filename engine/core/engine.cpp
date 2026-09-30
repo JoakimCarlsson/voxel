@@ -200,6 +200,8 @@ void record_frame_counters(Scene& scene, const RenderFrame& frame,
     profile_counter("physics/contacts", physics.touching_contacts);
     profile_counter("physics/contact points", physics.contact_points);
     profile_counter("physics/islands", physics.islands);
+    profile_counter("physics/contact colors", physics.contact_colors);
+    profile_counter("physics/overflow contacts", physics.overflow_contacts);
     const TransformStats& transforms = scene.transform_stats();
     profile_counter("transforms/dirty", static_cast<double>(transforms.dirty));
     profile_counter("transforms/invalidated",

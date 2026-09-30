@@ -105,8 +105,8 @@ process, so no game code is ever loaded into the editor. A project without a
 - `voxel`, `physics`, `audio`, `vfx` and `core` stay usable without a window or
   graphics device, which is what keeps the tests headless. Audio opens no
   device unless asked: its null and offline backends mix into memory. `physics` is
-  single-threaded and deterministic: iterate in handle order, never in hash
-  map order.
+  deterministic whatever its thread count: iterate in handle order, never in
+  hash map order, and merge parallel work in index order.
 - Initialization failures must clean up what was created, log a useful message
   and return a nonzero exit code.
 - `RenderFrame` points into the scene's storage instead of copying it, so

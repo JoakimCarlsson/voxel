@@ -64,10 +64,14 @@ runs its own schedule. Calling `step()` directly does not copy body
 transforms to attached voxel grids; `Scene::step_physics` does.
 
 A step runs, in order: mass property refresh, broadphase update and pair
-finding, contact pruning, box-box narrowphase, contact preparation, then
-`substeps` rounds of velocity integration, warm starting, a biased solve,
-position integration and an unbiased relax pass, then restitution, then
-island building and sleeping. Applied forces are cleared at the end.
+finding, contact pruning, box-box narrowphase, contact preparation and
+colouring, then `substeps` rounds of velocity integration, warm starting, a
+biased solve, position integration and an unbiased relax pass, then
+restitution, then continuous collision against static shapes, then island
+building and sleeping. Applied forces are cleared at the end. The results do
+not depend on `worker_threads`. A step in which nothing is awake and nothing
+moved or changed skips all of this, keeps the previous contact counts and repeats
+the touching contacts' events as `Persisted`.
 
 ## `PhysicsSettings`
 
@@ -87,6 +91,8 @@ island building and sleeping. Applied forces are cleared at the end.
 | `float time_to_sleep` | `0.5` | s of stillness before an island sleeps. |
 | `bool sleeping_enabled` | `true` | |
 | `bool contact_recycling_enabled` | `true` | Skip the narrowphase for pairs that have barely moved and reuse the manifold, updating only the separation. |
+| `bool continuous_enabled` | `true` | Sweep bodies that moved more than half their smallest half extent against static shapes after the solve, and put them back at the time of impact so they cannot tunnel. |
+| `std::uint32_t worker_threads` | `0` | Threads the step may use, counting the calling thread. `0` picks the hardware thread count, at most 8. `1` runs everything on the calling thread. Steps with few contacts stay on the calling thread. |
 
 | Method | Notes |
 | --- | --- |
@@ -123,6 +129,8 @@ The run controls, reached with `debug()` and mutated in place the way
 | `contact_points` | Sum of points over touching pairs, at most 4 each. |
 | `islands` | Connected groups of rigid bodies. |
 | `recycled_contacts` | Pairs that reused their manifold instead of running the narrowphase. |
+| `contact_colors` | Colours the solver used this step, out of 23. Fewer colours mean fewer stages to synchronise. |
+| `overflow_contacts` | Contacts that found no free colour and were solved serially first. |
 
 ## Example
 

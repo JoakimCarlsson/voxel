@@ -13,16 +13,11 @@ inline constexpr float min_friction_weight = 1e-10F;
 
 struct ManifoldPoint {
     Vec3 point{};
-    Vec3 anchor_a{};
-    Vec3 anchor_b{};
     float separation{};
-    float base_separation{};
     float normal_impulse{};
     float total_normal_impulse{};
     float peak_normal_impulse{};
-    float normal_mass{};
     float relative_velocity{};
-    float lever_arm{};
     Vec3 local_a{};
     Vec3 local_b{};
     float cached_separation{};
@@ -38,23 +33,10 @@ struct Manifold {
     std::uint32_t point_count{};
 };
 
-struct SymmetricMatrix2 {
-    float xx{};
-    float xy{};
-    float yy{};
-};
-
-[[nodiscard]] SymmetricMatrix2 invert(const SymmetricMatrix2& m) noexcept;
-
-struct FrictionConstraint {
-    Vec3 anchor_a{};
-    Vec3 anchor_b{};
-    SymmetricMatrix2 tangent_mass{};
-    Vec2 tangent_impulse{};
-    float twist_mass{};
-    float twist_impulse{};
-    Basis rolling_mass{};
-    Vec3 rolling_impulse{};
+struct FrictionImpulses {
+    Vec2 tangent{};
+    float twist{};
+    Vec3 rolling{};
 };
 
 struct Softness {
@@ -86,10 +68,8 @@ struct Contact {
     BroadPhase::ProxyId proxy_a{BroadPhase::null_proxy};
     BroadPhase::ProxyId proxy_b{BroadPhase::null_proxy};
     Manifold manifold{};
-    std::array<Vec3, 2> tangents{};
-    FrictionConstraint friction_constraint{};
+    FrictionImpulses friction_impulses{};
     ContactCache cache{};
-    Softness softness{};
     float friction{};
     float restitution{};
     float rolling_resistance{};

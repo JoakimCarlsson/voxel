@@ -96,6 +96,17 @@ synchronization, but exclude rendering, scene setup and result collection.
 Use the sleeping-disabled case to measure sustained active-body cost. The
 sleeping-enabled case includes time after bodies have settled.
 
+`voxel_physics_benchmark` also takes a mode argument for the solver scenes,
+which `make benchmark` does not run. `scenes [threads]` steps a 465-crate
+pyramid, a 1000-crate pile and a 4800-crate pile for 200 to 300 steps with
+sleeping disabled at 1, 2, 4 and 8 worker threads, or at one given count, and
+prints the mean and median step time, the time in each phase of the step, the
+fastest body speed, the top of the stack and a checksum of the final state.
+The checksum is identical at every thread count. `bullets` fires 100 small
+crates at 200 m/s at a 10 cm floor with continuous collision off and on and
+reports how many end below it. `asleep` steps the 4800-crate pile until it
+sleeps and reports the cost of a step with nothing awake.
+
 `make benchmark` then runs a second executable that measures entity transform
 resolution. It builds a 512-deep chain and a 4161-entity fan two levels wide,
 and for each one reports, per 200 iterations: `cached_ms`, the cost of moving

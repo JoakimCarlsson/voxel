@@ -30,6 +30,8 @@ struct PhysicsSettings {
     float time_to_sleep{0.5F};
     bool sleeping_enabled{true};
     bool contact_recycling_enabled{true};
+    bool continuous_enabled{true};
+    std::uint32_t worker_threads{0};
 };
 
 struct PhysicsDebug {
@@ -47,6 +49,8 @@ struct PhysicsStats {
     std::uint32_t contact_points{};
     std::uint32_t islands{};
     std::uint32_t recycled_contacts{};
+    std::uint32_t contact_colors{};
+    std::uint32_t overflow_contacts{};
 };
 
 struct PhysicsContactEvent {

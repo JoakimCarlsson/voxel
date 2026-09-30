@@ -11,6 +11,17 @@ void IslandBuilder::reset(std::size_t body_count) {
     rank_.assign(body_count, 0U);
 }
 
+void IslandBuilder::reset_missing(std::size_t body_count) {
+    const std::size_t known = parent_.size();
+    if (known >= body_count) {
+        return;
+    }
+    parent_.resize(body_count);
+    std::iota(parent_.begin() + static_cast<std::ptrdiff_t>(known),
+              parent_.end(), static_cast<std::uint32_t>(known));
+    rank_.resize(body_count, 0U);
+}
+
 std::uint32_t IslandBuilder::root(std::uint32_t index) noexcept {
     while (parent_[index] != index) {
         parent_[index] = parent_[parent_[index]];

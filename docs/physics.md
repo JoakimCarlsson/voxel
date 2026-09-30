@@ -73,8 +73,8 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   about the box centre, rotated by the shape basis, shifted to the body centre
   of mass with the parallel-axis theorem and summed. The inverse tensor is
   kept in body space and rotated into world space after every step.
-- **Broadphase** keeps two dynamic AABB trees, one for static shapes and one
-  for rigid shapes. Each shape has a fat bounding box: its tight box grown by
+- **Broadphase** keeps three dynamic AABB trees, one for static shapes, one
+  for kinematic static shapes, which move, and one for rigid shapes. Each shape has a fat bounding box: its tight box grown by
   the speculative distance and then by a margin of an eighth of its extent,
   capped at 5 cm. A proxy is only re-inserted when its tight box escapes the
   fat one, and only moved proxies query for pairs. Static proxies query only
@@ -93,6 +93,57 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   manifold was built, with a conservative arc bound on the rotation. The cached
   manifold is reused with only its separations recomputed, which both saves the
   SAT and stops per-frame manifold noise from re-exciting a settled stack.
+- **Constraint graph.** Contacts are coloured once per step in contact order.
+  A contact between two dynamic bodies takes the lowest of the first 20 colours
+  in which neither body already has a contact; a contact with a static or
+  kinematic body claims only its dynamic body and takes the highest free colour
+  from the top down, so those contacts are solved last and win over the ones
+  before them. A contact that finds no free colour goes to an overflow list
+  that is solved first and on one thread. Contacts of one colour share no body,
+  so a colour can be solved in any order, in parallel, and four at a time.
+  Colours are solved in ascending order. Solving in colour order converges a
+  little slower than solving in contact order on tall stacks, which is the
+  price of the parallelism.
+- **Solver data** is copied out of the bodies at the start of the step into a
+  contiguous array of 64-byte body states, and each constraint keeps the
+  inverse masses and inverse inertia it needs, so the solve never touches a
+  `RigidBody`. World inverse inertia is fixed for the step and refreshed when
+  the poses are written back. Static and kinematic bodies are read-only entries
+  in the same array, and are never written, so contacts against them do not
+  conflict in a colour.
+- **SIMD.** Each colour is packed into bundles of four contacts stored one
+  lane each. The warm start, both solves and restitution run on four contacts
+  at once with the same arithmetic as the scalar overflow path, so a lane gives
+  the same bits as solving that contact alone. Bundles use the compiler's
+  vector extensions and fall back to plain arrays where they are missing.
+- **Threads.** Above 512 contacts, preparing constraints, packing bundles and
+  the solver stages run on a spinning pool of `worker_threads` threads. The
+  solver's whole substep loop is one job: the calling thread steps through the
+  stages and the others claim blocks of bundles within each, so a colour costs
+  one atomic per block and no wake-up. The broadphase bounds check, pair
+  queries, pruning, the narrowphase, contact events and result storing run in
+  parallel over blocks and are merged in block order.
+- **Continuous collision.** After the solve, a body that moved more than half
+  its smallest half extent in the step is swept from where it started to where
+  it ended against every static shape along the way, with the conservative
+  advancement used by `shape_cast`. If it would have passed through one, it is
+  put back at the time of impact, and the speculative contact takes over on
+  the next step. Only static shapes are swept, and a body that already
+  overlapped one at the start is left to the solver.
+- **An idle step** does almost nothing. When no body is awake, no proxy moved,
+  no kinematic body is moving and no contact was added or removed since the last
+  full step, nothing can change, so the step skips pair finding, the
+  narrowphase, the solver and island building, reports the counts from the last
+  full step and repeats its contact events as `Persisted`. Any wake, move or shape change ends
+  it.
+- **Sleeping contacts** are kept apart from the awake ones. The contact
+  array is partitioned into a prefix of contacts with at least one awake or
+  kinematic body and a tail where every body sleeps. Pruning, the
+  narrowphase, the solver, contact events and island building visit only the
+  prefix; the tail's touching counts, `Persisted` events and island links are
+  cached and rebuilt when a body falls asleep or wakes, which is found by
+  comparing each body's sleep flag with the last step's. A body woken in the
+  middle of a step gets its tail contacts solved from the next step.
 - **Contacts** are prepared once per step with anchors fixed relative to each
   centre of mass. Each substep recomputes the separation from the bodies'
   accumulated position and rotation deltas. Separated points get a hard bias
@@ -146,8 +197,10 @@ narrowphase, contact preparation, warm starting, solving and island sleeping.
 `make benchmark` measures the entire headless scene step; see
 [Getting started](getting-started.md) for its scenarios and output.
 
-The step is single-threaded and deterministic: every loop runs in handle
-order and no hash map order leaks into results.
+The step is deterministic, and its results do not depend on the thread count:
+every loop runs in handle order, no hash map order leaks into results, and
+work that runs in parallel is either independent per item or merged back in
+index order. `PhysicsSettings::worker_threads` sets the count.
 
 A 55-crate pyramid settles and sleeps in about 60 steps, one second of
 simulated time. `engine/tests/test_scene_debug.cpp` locks that in.
