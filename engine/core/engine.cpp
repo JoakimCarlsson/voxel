@@ -526,6 +526,16 @@ int run(App& app, const RunOptions& options) {
                 window->set_text_input(text_input_enabled);
             }
 
+            int render_width = pixel_width;
+            int render_height = pixel_height;
+            if (!headless) {
+                const DisplaySize requested = render_resolution();
+                if (requested.width > 0 && requested.height > 0) {
+                    render_width = requested.width;
+                    render_height = requested.height;
+                }
+            }
+
             const Clock::time_point now = Clock::now();
             FrameInfo info{};
             if (headless || options.fixed_frame_time) {
@@ -539,8 +549,8 @@ int run(App& app, const RunOptions& options) {
                              max_delta_seconds);
             }
             info.frame_index = frame_index++;
-            info.aspect_ratio = static_cast<float>(pixel_width) /
-                                static_cast<float>(pixel_height);
+            info.aspect_ratio = static_cast<float>(render_width) /
+                                static_cast<float>(render_height);
             previous = now;
 
             float physics_alpha = 1.0F;
@@ -639,12 +649,12 @@ int run(App& app, const RunOptions& options) {
                 submit_scene_audio(scene, info.delta_seconds);
             }
 
-            const RenderFrame frame = [&scene, &info, pixel_width,
-                                       pixel_height] {
+            const RenderFrame frame = [&scene, &info, render_width,
+                                       render_height] {
                 VOXEL_PROFILE_ZONE("build render frame");
                 RenderFrame built = build_render_frame(
-                    scene, Extent{static_cast<std::uint32_t>(pixel_width),
-                                  static_cast<std::uint32_t>(pixel_height)});
+                    scene, Extent{static_cast<std::uint32_t>(render_width),
+                                  static_cast<std::uint32_t>(render_height)});
                 built.delta_seconds = info.delta_seconds;
                 return built;
             }();
@@ -679,6 +689,9 @@ int run(App& app, const RunOptions& options) {
             if (wants_capture && !renderer->capture_pending()) {
                 renderer->request_capture();
             }
+            renderer->set_render_extent(
+                vk::Extent2D{static_cast<std::uint32_t>(render_width),
+                             static_cast<std::uint32_t>(render_height)});
             renderer->draw(
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},

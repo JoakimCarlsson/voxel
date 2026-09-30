@@ -66,6 +66,9 @@ struct DisplaySize {
 };
 
 bool set_display_mode(DisplayMode mode, DisplaySize size);
+void set_render_resolution(DisplaySize size);
+[[nodiscard]] DisplaySize render_resolution() noexcept;
+[[nodiscard]] DisplaySize window_size() noexcept;
 [[nodiscard]] DisplayMode display_mode() noexcept;
 [[nodiscard]] DisplaySize desktop_size() noexcept;
 [[nodiscard]] float display_scale() noexcept;

@@ -16,6 +16,9 @@ struct ReportContext {
     BenchmarkOptions options;
     std::uint32_t width{};
     std::uint32_t height{};
+    std::string display_mode;
+    std::uint32_t window_width{};
+    std::uint32_t window_height{};
     bool headless{};
     bool vsync{};
     std::uint32_t solver_lanes{};

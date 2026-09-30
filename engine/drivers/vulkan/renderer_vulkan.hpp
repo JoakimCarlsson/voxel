@@ -32,6 +32,8 @@ struct RendererVulkanInterop {
 struct RecordContext {
     vk::CommandBuffer command_buffer;
     vk::Extent2D extent;
+    vk::Extent2D render_extent;
+    vk::Rect2D present_rect;
     vk::Format color_format;
     vk::Format depth_format;
     GpuProfilerVulkan* gpu_profiler;
@@ -67,6 +69,7 @@ class RendererVulkan final {
     RendererVulkan& operator=(const RendererVulkan&) = delete;
 
     void set_vsync(bool enabled) noexcept;
+    void set_render_extent(vk::Extent2D extent) noexcept;
     void request_resize() noexcept;
     void request_capture() noexcept;
     [[nodiscard]] bool capture_pending() const noexcept;
@@ -82,6 +85,10 @@ class RendererVulkan final {
     void create_swapchain(int pixel_width, int pixel_height);
     void create_offscreen_target();
     void create_depth_attachment(vk::Extent2D extent);
+    void create_scene_depth(vk::Extent2D extent);
+    void destroy_scene_depth() noexcept;
+    [[nodiscard]] vk::Extent2D effective_render_extent() const noexcept;
+    [[nodiscard]] vk::Rect2D present_rect(vk::Extent2D render) const noexcept;
     void copy_for_capture(vk::Image image, vk::Extent2D extent);
     void read_capture(vk::Extent2D extent);
     void destroy_swapchain() noexcept;
@@ -111,6 +118,11 @@ class RendererVulkan final {
     VkImage depth_image_{};
     VmaAllocation_T* depth_allocation_{};
     vk::ImageView depth_view_{};
+    VkImage scene_depth_image_{};
+    VmaAllocation_T* scene_depth_allocation_{};
+    vk::ImageView scene_depth_view_{};
+    vk::Extent2D scene_depth_extent_{};
+    vk::Extent2D requested_render_extent_{};
     vk::CommandPool command_pool_{};
     vk::CommandBuffer command_buffer_{};
     vk::Semaphore image_available_{};

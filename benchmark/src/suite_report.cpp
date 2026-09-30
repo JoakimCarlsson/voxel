@@ -14,7 +14,7 @@ namespace {
 
 std::string file_suffix(const BenchmarkSettings& settings,
                         const ScenarioResult& result) {
-    switch (settings.mode) {
+    switch (effective_mode(settings)) {
     case RunMode::ThreadSweep:
         return "-t" + std::to_string(result.threads);
     case RunMode::DisplaySweep:
@@ -32,8 +32,9 @@ std::string file_safe(std::string text) {
 
 RunMetadata metadata_for(const BenchmarkSettings& settings, bool headless) {
     RunMetadata metadata = collect_metadata();
-    metadata.width = settings.display.width;
-    metadata.height = settings.display.height;
+    const std::vector<DisplayConfig> configs = display_configs(settings);
+    metadata.width = configs.empty() ? 0 : configs.front().width;
+    metadata.height = configs.empty() ? 0 : configs.front().height;
     metadata.threads = settings.threads;
     metadata.lanes = settings.lanes;
     metadata.stage_frames = settings.stage_frames;
@@ -50,7 +51,8 @@ SuiteOutcome write_suite_reports(const BenchmarkSettings& settings,
                                  const std::filesystem::path& capture_path,
                                  bool headless) {
     SuiteOutcome outcome;
-    outcome.mode = settings.mode;
+    const RunMode mode = effective_mode(settings);
+    outcome.mode = mode;
     std::filesystem::create_directories(settings.output);
     std::optional<Baseline> baseline;
     if (!settings.baseline.empty()) {
@@ -76,8 +78,6 @@ SuiteOutcome write_suite_reports(const BenchmarkSettings& settings,
     }
     ReportContext context{};
     context.options = make_options(settings);
-    context.width = settings.display.width;
-    context.height = settings.display.height;
     context.headless = headless;
     context.output = settings.output;
     std::vector<Analysis> analyses;
@@ -87,11 +87,14 @@ SuiteOutcome write_suite_reports(const BenchmarkSettings& settings,
         run_context.options.threads = result.threads;
         run_context.width = result.display.width;
         run_context.height = result.display.height;
+        run_context.display_mode = display_mode_name(result.display.mode);
+        run_context.window_width = result.window_width;
+        run_context.window_height = result.window_height;
         run_context.file_suffix = file_safe(file_suffix(settings, result));
         analyses.push_back(write_report(run_context, capture, result));
     }
-    if (settings.mode != RunMode::Score) {
-        outcome.table = make_sweep_table(results, settings.mode);
+    if (mode != RunMode::Score) {
+        outcome.table = make_sweep_table(results, mode);
         print_sweep_table(outcome.table);
         write_sweep_json(settings.output, outcome.table);
         return outcome;

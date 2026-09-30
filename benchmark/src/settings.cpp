@@ -32,21 +32,7 @@ std::optional<RunMode> run_mode_from_name(const std::string& name) {
     if (name == "threads") {
         return RunMode::ThreadSweep;
     }
-    if (name == "display") {
-        return RunMode::DisplaySweep;
-    }
     return std::nullopt;
-}
-
-std::vector<DisplayConfig> sweep_configs(const BenchmarkSettings& settings) {
-    std::vector<DisplayConfig> configs;
-    for (const DisplayMode mode : settings.sweep_modes) {
-        for (const DisplaySize size : settings.sweep_resolutions) {
-            configs.push_back({mode, static_cast<std::uint32_t>(size.width),
-                               static_cast<std::uint32_t>(size.height)});
-        }
-    }
-    return configs;
 }
 
 std::string quoted(const std::string& text) {
@@ -61,6 +47,17 @@ std::string quoted(const std::string& text) {
 }
 
 } // namespace
+
+void deduplicate(std::vector<std::string>& names) {
+    std::vector<std::string> unique;
+    unique.reserve(names.size());
+    for (std::string& name : names) {
+        if (std::ranges::find(unique, name) == unique.end()) {
+            unique.push_back(std::move(name));
+        }
+    }
+    names = std::move(unique);
+}
 
 BenchmarkSettings default_settings() {
     BenchmarkSettings settings;
@@ -103,26 +100,49 @@ std::string run_mode_name(RunMode mode) {
     }
 }
 
+std::vector<DisplayConfig> display_configs(const BenchmarkSettings& settings) {
+    std::vector<DisplayConfig> configs;
+    for (const DisplayMode mode : settings.window_modes) {
+        for (const DisplaySize size : settings.resolutions) {
+            configs.push_back({mode, static_cast<std::uint32_t>(size.width),
+                               static_cast<std::uint32_t>(size.height)});
+        }
+    }
+    return configs;
+}
+
+RunMode effective_mode(const BenchmarkSettings& settings) {
+    if (settings.mode == RunMode::Score &&
+        display_configs(settings).size() > 1) {
+        return RunMode::DisplaySweep;
+    }
+    return settings.mode;
+}
+
 std::vector<RunSpec> make_runs(const BenchmarkSettings& settings) {
     std::vector<RunSpec> runs;
-    switch (settings.mode) {
+    const std::vector<DisplayConfig> configs = display_configs(settings);
+    if (configs.empty()) {
+        return runs;
+    }
+    switch (effective_mode(settings)) {
     case RunMode::Score:
         for (std::uint32_t repeat = 0; repeat < settings.repeats; ++repeat) {
             for (const std::string& name : settings.scenarios) {
                 runs.push_back(
-                    {name, settings.threads, repeat, settings.display});
+                    {name, settings.threads, repeat, configs.front()});
             }
         }
         break;
     case RunMode::ThreadSweep:
         for (const std::string& name : settings.scenarios) {
             for (const std::uint32_t threads : sweep_thread_counts) {
-                runs.push_back({name, threads, 0, settings.display});
+                runs.push_back({name, threads, 0, configs.front()});
             }
         }
         break;
     case RunMode::DisplaySweep:
-        for (const DisplayConfig& display : sweep_configs(settings)) {
+        for (const DisplayConfig& display : configs) {
             for (const std::string& name : settings.scenarios) {
                 runs.push_back({name, settings.threads, 0, display});
             }
@@ -141,7 +161,8 @@ BenchmarkOptions make_options(const BenchmarkSettings& settings) {
     options.lanes = settings.lanes;
     options.sleeping = settings.sleeping;
     options.continuous = settings.continuous;
-    options.repeats = settings.mode == RunMode::Score ? settings.repeats : 1;
+    options.repeats =
+        effective_mode(settings) == RunMode::Score ? settings.repeats : 1;
     options.baseline = settings.baseline;
     return options;
 }
@@ -164,21 +185,17 @@ std::string settings_json(const BenchmarkSettings& s) {
                   s.sleeping ? "true" : "false",
                   s.continuous ? "true" : "false");
     text << numbers;
-    text << "  \"display\": {\"mode\": "
-         << quoted(display_mode_name(s.display.mode))
-         << ", \"width\": " << s.display.width
-         << ", \"height\": " << s.display.height << "},\n";
-    text << "  \"display_sweep\": {\"modes\": [";
-    for (std::size_t i = 0; i < s.sweep_modes.size(); ++i) {
+    text << "  \"window_modes\": [";
+    for (std::size_t i = 0; i < s.window_modes.size(); ++i) {
         text << (i == 0 ? "" : ", ")
-             << quoted(display_mode_name(s.sweep_modes[i]));
+             << quoted(display_mode_name(s.window_modes[i]));
     }
-    text << "], \"resolutions\": [";
-    for (std::size_t i = 0; i < s.sweep_resolutions.size(); ++i) {
-        text << (i == 0 ? "" : ", ") << "[" << s.sweep_resolutions[i].width
-             << ", " << s.sweep_resolutions[i].height << "]";
+    text << "],\n  \"resolutions\": [";
+    for (std::size_t i = 0; i < s.resolutions.size(); ++i) {
+        text << (i == 0 ? "" : ", ") << "[" << s.resolutions[i].width << ", "
+             << s.resolutions[i].height << "]";
     }
-    text << "]},\n  \"baseline\": " << quoted(s.baseline.string())
+    text << "],\n  \"baseline\": " << quoted(s.baseline.string())
          << ",\n  \"output\": " << quoted(s.output.string()) << "\n}\n";
     return text.str();
 }
@@ -209,6 +226,7 @@ std::optional<BenchmarkSettings> parse_settings(const std::string& text,
             }
             s.scenarios.push_back(item.string);
         }
+        deduplicate(s.scenarios);
     }
     const std::string mode = parsed->string_or("mode", "score");
     const auto run_mode = run_mode_from_name(mode);
@@ -233,39 +251,24 @@ std::optional<BenchmarkSettings> parse_settings(const std::string& text,
     if (const JsonValue* value = parsed->find("continuous")) {
         s.continuous = value->boolean;
     }
-    if (const JsonValue* display = parsed->find("display")) {
-        const auto display_mode =
-            mode_from_name(display->string_or("mode", "windowed"));
-        if (!display_mode) {
-            error = "unknown display mode";
-            return std::nullopt;
-        }
-        s.display.mode = *display_mode;
-        s.display.width = static_cast<std::uint32_t>(
-            display->number_or("width", s.display.width));
-        s.display.height = static_cast<std::uint32_t>(
-            display->number_or("height", s.display.height));
-    }
-    if (const JsonValue* sweep = parsed->find("display_sweep")) {
-        if (const JsonValue* modes = sweep->find("modes")) {
-            s.sweep_modes.clear();
-            for (const JsonValue& item : modes->array) {
-                const auto sweep_mode = mode_from_name(item.string);
-                if (!sweep_mode) {
-                    error = "unknown display mode '" + item.string + "'";
-                    return std::nullopt;
-                }
-                s.sweep_modes.push_back(*sweep_mode);
+    if (const JsonValue* modes = parsed->find("window_modes")) {
+        s.window_modes.clear();
+        for (const JsonValue& item : modes->array) {
+            const auto window_mode = mode_from_name(item.string);
+            if (!window_mode) {
+                error = "unknown window mode '" + item.string + "'";
+                return std::nullopt;
             }
+            s.window_modes.push_back(*window_mode);
         }
-        if (const JsonValue* sizes = sweep->find("resolutions")) {
-            s.sweep_resolutions.clear();
-            for (const JsonValue& item : sizes->array) {
-                if (item.array.size() == 2) {
-                    s.sweep_resolutions.push_back(
-                        {static_cast<int>(item.array[0].number),
-                         static_cast<int>(item.array[1].number)});
-                }
+    }
+    if (const JsonValue* sizes = parsed->find("resolutions")) {
+        s.resolutions.clear();
+        for (const JsonValue& item : sizes->array) {
+            if (item.array.size() == 2) {
+                s.resolutions.push_back(
+                    {static_cast<int>(item.array[0].number),
+                     static_cast<int>(item.array[1].number)});
             }
         }
     }

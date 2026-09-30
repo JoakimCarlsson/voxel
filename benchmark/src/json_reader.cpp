@@ -119,7 +119,8 @@ class Parser {
             if (!member) {
                 return std::nullopt;
             }
-            value.object.emplace_back(std::move(*key), std::move(*member));
+            value.keys.push_back(std::move(*key));
+            value.members.push_back(std::move(*member));
         } while (consume(','));
         return consume('}') ? std::optional<JsonValue>{std::move(value)}
                             : std::nullopt;
@@ -150,9 +151,9 @@ class Parser {
 } // namespace
 
 const JsonValue* JsonValue::find(std::string_view key) const {
-    for (const auto& [name, value] : object) {
-        if (name == key) {
-            return &value;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        if (keys[i] == key) {
+            return &members[i];
         }
     }
     return nullptr;

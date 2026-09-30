@@ -13,8 +13,8 @@ namespace voxel::bench {
 enum class RunMode : std::uint8_t { Score, ThreadSweep, DisplaySweep };
 
 inline constexpr std::array<std::uint32_t, 4> sweep_thread_counts{1, 2, 4, 8};
-inline constexpr std::array<DisplaySize, 4> resolution_presets{
-    {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}}};
+inline constexpr std::array<DisplaySize, 5> resolution_presets{
+    {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}}};
 inline constexpr std::uint32_t settings_version = 1;
 
 struct BenchmarkSettings {
@@ -28,17 +28,18 @@ struct BenchmarkSettings {
     std::uint32_t repeats{1};
     bool sleeping{true};
     bool continuous{true};
-    DisplayConfig display;
-    std::vector<DisplayMode> sweep_modes{DisplayMode::Windowed,
-                                         DisplayMode::Borderless,
-                                         DisplayMode::Fullscreen};
-    std::vector<DisplaySize> sweep_resolutions{{1920, 1080}, {2560, 1440}};
+    std::vector<DisplayMode> window_modes{DisplayMode::Windowed};
+    std::vector<DisplaySize> resolutions{{1600, 900}};
     std::filesystem::path baseline;
     std::filesystem::path output{"benchmark-results"};
 };
 
+void deduplicate(std::vector<std::string>& names);
 [[nodiscard]] BenchmarkSettings default_settings();
 [[nodiscard]] std::vector<std::string> all_scenarios();
+[[nodiscard]] std::vector<DisplayConfig>
+display_configs(const BenchmarkSettings& settings);
+[[nodiscard]] RunMode effective_mode(const BenchmarkSettings& settings);
 [[nodiscard]] std::vector<RunSpec> make_runs(const BenchmarkSettings& settings);
 [[nodiscard]] BenchmarkOptions make_options(const BenchmarkSettings& settings);
 [[nodiscard]] std::string display_mode_name(DisplayMode mode);

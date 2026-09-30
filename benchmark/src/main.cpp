@@ -34,17 +34,30 @@ voxel::bench::BenchmarkSettings starting_settings(int argc, char** argv) {
     return settings;
 }
 
-voxel::RunOptions run_options_for(int argc, char** argv,
-                                  const voxel::bench::CommandLine& line) {
-    voxel::RunOptions options = voxel::parse_run_options(argc, argv);
-    const voxel::bench::DisplayConfig& display = line.settings.display;
-    options.window.title = "Voxel Benchmark";
-    options.window.width = static_cast<int>(display.width);
-    options.window.height = static_cast<int>(display.height);
-    options.window.borderless = display.mode == voxel::DisplayMode::Borderless;
-    if (display.mode == voxel::DisplayMode::Fullscreen) {
-        options.window.mode = voxel::WindowMode::Fullscreen;
+voxel::bench::DisplayConfig
+created_window(const voxel::bench::BenchmarkSettings& settings) {
+    const std::vector<voxel::bench::DisplayConfig> configs =
+        voxel::bench::display_configs(settings);
+    voxel::bench::DisplayConfig created{voxel::DisplayMode::Windowed, 1600,
+                                        900};
+    if (!configs.empty()) {
+        created.width = configs.front().width;
+        created.height = configs.front().height;
+        if (configs.front().mode == voxel::DisplayMode::Fullscreen) {
+            created.width = 1280;
+            created.height = 720;
+        }
     }
+    return created;
+}
+
+voxel::RunOptions run_options_for(int argc, char** argv,
+                                  const voxel::bench::CommandLine& line,
+                                  const voxel::bench::DisplayConfig& created) {
+    voxel::RunOptions options = voxel::parse_run_options(argc, argv);
+    options.window.title = "Voxel Benchmark";
+    options.window.width = static_cast<int>(created.width);
+    options.window.height = static_cast<int>(created.height);
     options.headless = line.headless;
     options.vsync = line.vsync;
     options.fixed_frame_time = true;
@@ -79,10 +92,10 @@ int main(int argc, char** argv) {
                      line.save_settings->string().c_str());
         return 2;
     }
-    if (line.headless &&
-        line.settings.mode == voxel::bench::RunMode::DisplaySweep) {
-        std::fprintf(stderr, "a display sweep needs a window, so it cannot "
-                             "run with --headless\n");
+    if (line.headless && voxel::bench::effective_mode(line.settings) ==
+                             voxel::bench::RunMode::DisplaySweep) {
+        std::fprintf(stderr, "comparing several displays needs a window, so "
+                             "it cannot run with --headless\n");
         return 2;
     }
     const bool launcher = !line.headless && !line.run_now;
@@ -91,9 +104,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::filesystem::create_directories(line.settings.output);
-    const voxel::RunOptions run_options = run_options_for(argc, argv, line);
+    const voxel::bench::DisplayConfig created = created_window(line.settings);
+    const voxel::RunOptions run_options =
+        run_options_for(argc, argv, line, created);
     voxel::bench::BenchmarkApp app{{line.settings, !line.headless, launcher,
                                     line.headless, run_options.profile,
-                                    line.settings.display}};
+                                    created}};
     return voxel::run(app, run_options);
 }

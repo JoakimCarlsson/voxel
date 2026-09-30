@@ -73,8 +73,6 @@ bool apply_numbers(Arguments arguments, BenchmarkSettings& s) {
     whole("--threads", s.threads);
     whole("--lanes", s.lanes);
     whole("--repeat", s.repeats);
-    whole("--width", s.display.width);
-    whole("--height", s.display.height);
     s.repeats = std::max(1U, s.repeats);
     return true;
 }
@@ -95,6 +93,7 @@ std::string apply_lists(Arguments arguments, BenchmarkSettings& s) {
             s.scenarios = split(value, ',');
         }
     }
+    deduplicate(s.scenarios);
     const std::vector<std::string> known = all_scenarios();
     for (const std::string& name : s.scenarios) {
         if (std::ranges::find(known, name) == known.end()) {
@@ -102,35 +101,41 @@ std::string apply_lists(Arguments arguments, BenchmarkSettings& s) {
         }
     }
     if (const char* text = option_value(arguments, "--display")) {
-        const auto mode = mode_named(text);
-        if (!mode) {
-            return "unknown display mode '" + std::string{text} + "'";
-        }
-        s.display.mode = *mode;
-    }
-    if (const char* text = option_value(arguments, "--sweep-modes")) {
-        s.sweep_modes.clear();
+        s.window_modes.clear();
         for (const std::string& name : split(text, ',')) {
             const auto mode = mode_named(name);
             if (!mode) {
-                return "unknown display mode '" + name + "'";
+                return "unknown window mode '" + name + "'";
             }
-            s.sweep_modes.push_back(*mode);
+            s.window_modes.push_back(*mode);
         }
     }
-    if (const char* text = option_value(arguments, "--sweep-resolutions")) {
-        s.sweep_resolutions.clear();
+    if (const char* text = option_value(arguments, "--resolution")) {
+        s.resolutions.clear();
         for (const std::string& item : split(text, ',')) {
             const std::size_t x = item.find('x');
             if (x == std::string::npos) {
                 return "resolutions look like 1920x1080";
             }
-            s.sweep_resolutions.push_back(
+            s.resolutions.push_back(
                 {static_cast<int>(
                      std::strtol(item.substr(0, x).c_str(), nullptr, 10)),
                  static_cast<int>(
                      std::strtol(item.substr(x + 1).c_str(), nullptr, 10))});
         }
+    }
+    const char* width = option_value(arguments, "--width");
+    const char* height = option_value(arguments, "--height");
+    if (width != nullptr || height != nullptr) {
+        const DisplaySize first = s.resolutions.empty() ? DisplaySize{1600, 900}
+                                                        : s.resolutions.front();
+        s.resolutions = {
+            {width != nullptr
+                 ? static_cast<int>(std::strtol(width, nullptr, 10))
+                 : first.width,
+             height != nullptr
+                 ? static_cast<int>(std::strtol(height, nullptr, 10))
+                 : first.height}};
     }
     return {};
 }
@@ -168,8 +173,6 @@ CommandLine parse_command_line(int argc, char** argv,
             s.mode = RunMode::Score;
         } else if (name == "threads") {
             s.mode = RunMode::ThreadSweep;
-        } else if (name == "display") {
-            s.mode = RunMode::DisplaySweep;
         } else {
             line.error = "unknown mode '" + name + "'";
             return line;
@@ -177,9 +180,6 @@ CommandLine parse_command_line(int argc, char** argv,
     }
     if (has_flag(arguments, "--threads-sweep")) {
         s.mode = RunMode::ThreadSweep;
-    }
-    if (has_flag(arguments, "--display-sweep")) {
-        s.mode = RunMode::DisplaySweep;
     }
     apply_numbers(arguments, s);
     if (has_flag(arguments, "--no-sleep")) {
@@ -217,13 +217,14 @@ void print_usage() {
         "  --list                     list the scenarios\n"
         "  --scenario NAMES           name[,name...], all, physics or "
         "rendering\n"
-        "  --mode score|threads|display\n"
+        "  --mode score|threads\n"
         "  --threads N   --lanes 4|8  --repeat N  --budget-ms MS\n"
         "  --stage-frames N  --max-stages N  --no-sleep  --no-continuous\n"
-        "  --display windowed|borderless|fullscreen  --width N  --height N\n"
-        "  --sweep-modes M[,M...]     for --mode display\n"
-        "  --sweep-resolutions WxH[,WxH...]\n"
-        "  --threads-sweep  --display-sweep   shorthands for --mode\n"
+        "  --display MODE[,MODE...]   windowed, borderless, fullscreen\n"
+        "  --resolution WxH[,WxH...]  --width N  --height N\n"
+        "                             several modes or resolutions run the\n"
+        "                             same scenarios on each and compare them\n"
+        "  --threads-sweep            shorthand for --mode threads\n"
         "  --baseline DIR  --out DIR  --headless  --vsync  --run\n");
 }
 

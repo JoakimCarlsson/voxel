@@ -56,6 +56,8 @@ struct ScenarioResult {
     std::uint32_t threads{};
     std::uint32_t repeat{};
     DisplayConfig display;
+    std::uint32_t window_width{};
+    std::uint32_t window_height{};
     bool fixed{};
     std::string unit;
     std::vector<StageRecord> stages;

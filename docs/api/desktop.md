@@ -111,14 +111,26 @@ handed to a child process through [`WindowConfig::embed_handle`](window.md). `re
 window had been closed: the current frame finishes, then `run` returns 0.
 `raise_window` brings the window to the front, which is what an editor does
 when something asks it to show itself rather than start a second copy.
-`set_display_mode` changes the running window: `Windowed` is a bordered window of
-the given size, `Borderless` the same without a border, and `Fullscreen` takes
-the display over at the closest video mode the display offers to the size. It
-returns false when there is no window or the platform refused, and
-`display_mode` is the last mode it applied. The renderer follows the resulting
-resize on its own, but a frame or two pass before the swapchain matches, so an
-application that measures should wait. `desktop_size` is the resolution of the
-display the window is on. `display_scale` is the system scale factor of the display the window is on, and
+`set_display_mode` changes the running window. `Windowed` is a bordered window of
+the given size and `Borderless` the same without a border; both leave fullscreen
+first, wait for the window manager to finish, then ask for the size again until
+the window has it, up to four times. `Fullscreen` covers the display at its
+desktop resolution and never changes the video mode, so a monitor never
+stretches the picture; its `size` argument is ignored. It returns false when
+there is no window or the platform refused, and `display_mode` is the last mode
+it applied. `window_size` is the window's real size in pixels, which is what to
+check after asking, because a window manager may not give the requested size.
+The renderer follows the resize on its own, but a frame or two pass before the
+swapchain matches, so an application that measures should wait. `desktop_size`
+is the resolution of the display the window is on.
+
+`set_render_resolution` makes the renderer draw at a size that is not the
+window's. The picture is scaled into the window with its aspect ratio kept and
+black bars where the shapes differ, so 2560 by 1440 in a 5120 by 1440 fullscreen
+window is centred with a bar on each side, and the user interface still draws at
+the window's own resolution on top. A size of 0 by 0, the default, renders at the
+window's size. `render_resolution` returns the request. The camera's aspect ratio
+and `FrameInfo::aspect_ratio` follow the render resolution. `display_scale` is the system scale factor of the display the window is on, and
 is 1 when there is no window.
 
 ## Embedding another process

@@ -87,14 +87,41 @@ ui::CheckBox& add_check(ui::Control& parent, const std::string& text,
 }
 
 template <typename T>
-void toggle_member(std::vector<T>& list, const T& value, bool on,
-                   const std::function<bool(const T&, const T&)>& same) {
-    const auto found = std::ranges::find_if(
-        list, [&](const T& item) { return same(item, value); });
-    if (on && found == list.end()) {
-        list.push_back(value);
-    } else if (!on && found != list.end()) {
-        list.erase(found);
+void add_multi(ui::Control& parent, const std::string& caption,
+               const std::vector<std::pair<std::string, T>>& options,
+               std::vector<T>& target,
+               const std::function<bool(const T&, const T&)>& same,
+               const Refresh& refresh) {
+    constexpr std::size_t per_row = 3;
+    auto boxes = std::make_shared<std::vector<std::pair<T, ui::CheckBox*>>>();
+    boxes->reserve(options.size());
+    ui::HBoxContainer* row = nullptr;
+    for (std::size_t index = 0; index < options.size(); ++index) {
+        if (index % per_row == 0) {
+            row = &add_row(parent, index == 0 ? caption : std::string{});
+        }
+        const T& value = options[index].second;
+        const bool selected = std::ranges::any_of(
+            target, [&](const T& item) { return same(item, value); });
+        auto& box = row->add<ui::CheckBox>(options[index].first);
+        box.set_toggle_mode(true);
+        box.set_pressed(selected);
+        boxes->emplace_back(value, &box);
+    }
+    for (std::size_t index = 0; index < boxes->size(); ++index) {
+        (*boxes)[index].second->on_toggled = [&target, boxes, index,
+                                              refresh](bool on) {
+            std::vector<T> chosen;
+            for (std::size_t other = 0; other < boxes->size(); ++other) {
+                const bool ticked =
+                    other == index ? on : (*boxes)[other].second->pressed();
+                if (ticked) {
+                    chosen.push_back((*boxes)[other].first);
+                }
+            }
+            target = chosen;
+            (*refresh)();
+        };
     }
 }
 
@@ -169,13 +196,15 @@ void build_launcher(ui::Ui& ui, BenchmarkSettings& settings,
     auto refresh = std::make_shared<std::function<void()>>();
     *refresh = [&settings, status, run_button] {
         char text[96];
-        std::snprintf(text, sizeof text, "%zu scenarios, %zu runs",
-                      settings.scenarios.size(), make_runs(settings).size());
+        std::snprintf(
+            text, sizeof text, "%zu scenarios, %zu displays, %zu runs",
+            settings.scenarios.size(), display_configs(settings).size(),
+            make_runs(settings).size());
         if (*status != nullptr) {
             (*status)->set_text(text);
         }
         if (*run_button != nullptr) {
-            (*run_button)->set_disabled(settings.scenarios.empty());
+            (*run_button)->set_disabled(make_runs(settings).empty());
         }
     };
 
@@ -215,9 +244,7 @@ void build_launcher(ui::Ui& ui, BenchmarkSettings& settings,
     add_label(right, "RUN", 18.0F, title_color);
     add_choice<RunMode>(
         right, "Mode",
-        {{"Score", RunMode::Score},
-         {"Thread scaling", RunMode::ThreadSweep},
-         {"Display sweep", RunMode::DisplaySweep}},
+        {{"Score", RunMode::Score}, {"Thread scaling", RunMode::ThreadSweep}},
         [&](const RunMode& v) { return settings.mode == v; },
         [&](const RunMode& v) { settings.mode = v; }, refresh);
     add_choice<std::uint32_t>(
@@ -258,66 +285,29 @@ void build_launcher(ui::Ui& ui, BenchmarkSettings& settings,
         [&](bool on) { settings.continuous = on; }, refresh);
 
     add_label(right, "DISPLAY", 18.0F, title_color);
-    add_choice<DisplayMode>(
+    add_label(right, "Tick several to compare them in one run", 14.0F,
+              caption_color);
+    add_multi<DisplayMode>(
         right, "Window",
         {{"Windowed", DisplayMode::Windowed},
          {"Borderless", DisplayMode::Borderless},
          {"Fullscreen", DisplayMode::Fullscreen}},
-        [&](const DisplayMode& v) { return settings.display.mode == v; },
-        [&](const DisplayMode& v) { settings.display.mode = v; }, refresh);
+        settings.window_modes,
+        [](const DisplayMode& a, const DisplayMode& b) { return a == b; },
+        refresh);
     std::vector<std::pair<std::string, DisplaySize>> sizes;
     sizes.reserve(resolution_presets.size() + 1);
     for (const DisplaySize size : resolution_presets) {
         sizes.emplace_back(resolution_name(size), size);
     }
-    sizes.emplace_back("Native", desktop_size());
-    add_choice<DisplaySize>(
-        right, "Resolution", sizes,
-        [&](const DisplaySize& v) {
-            return static_cast<int>(settings.display.width) == v.width &&
-                   static_cast<int>(settings.display.height) == v.height;
-        },
-        [&](const DisplaySize& v) {
-            settings.display.width = static_cast<std::uint32_t>(v.width);
-            settings.display.height = static_cast<std::uint32_t>(v.height);
+    const DisplaySize native = desktop_size();
+    sizes.emplace_back("Native " + resolution_name(native), native);
+    add_multi<DisplaySize>(
+        right, "Resolution", sizes, settings.resolutions,
+        [](const DisplaySize& a, const DisplaySize& b) {
+            return a.width == b.width && a.height == b.height;
         },
         refresh);
-    add_label(right, "Display sweep tries every ticked pair", 14.0F,
-              caption_color);
-    auto& sweep_modes = add_row(right, "Sweep windows");
-    for (const DisplayMode mode :
-         {DisplayMode::Windowed, DisplayMode::Borderless,
-          DisplayMode::Fullscreen}) {
-        const bool on = std::ranges::find(settings.sweep_modes, mode) !=
-                        settings.sweep_modes.end();
-        add_check(
-            sweep_modes, display_mode_name(mode), on,
-            [&settings, mode](bool checked) {
-                toggle_member<DisplayMode>(
-                    settings.sweep_modes, mode, checked,
-                    [](const DisplayMode& a, const DisplayMode& b) {
-                        return a == b;
-                    });
-            },
-            refresh);
-    }
-    auto& sweep_sizes = add_row(right, "Sweep resolutions");
-    for (const DisplaySize size : resolution_presets) {
-        const bool on = std::ranges::any_of(
-            settings.sweep_resolutions, [&](const DisplaySize& item) {
-                return item.width == size.width && item.height == size.height;
-            });
-        add_check(
-            sweep_sizes, resolution_name(size), on,
-            [&settings, size](bool checked) {
-                toggle_member<DisplaySize>(
-                    settings.sweep_resolutions, size, checked,
-                    [](const DisplaySize& a, const DisplaySize& b) {
-                        return a.width == b.width && a.height == b.height;
-                    });
-            },
-            refresh);
-    }
 
     add_label(right, "COMPARE", 18.0F, title_color);
     auto& baseline_row = add_row(right, "Baseline directory");

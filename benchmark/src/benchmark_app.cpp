@@ -156,17 +156,36 @@ bool BenchmarkApp::wants_exit() const {
     return finished_;
 }
 
+void BenchmarkApp::apply_display(const DisplayConfig& display) {
+    current_display_ = display;
+    const DisplaySize size{static_cast<int>(display.width),
+                           static_cast<int>(display.height)};
+    static_cast<void>(set_display_mode(display.mode, size));
+    set_render_resolution(
+        display.mode == DisplayMode::Fullscreen ? size : DisplaySize{});
+}
+
 void BenchmarkApp::begin_scenario(const AppContext& context) {
     Scene& scene = context.scene;
     if (!launch_.headless && runs_[index_].display != current_display_) {
-        current_display_ = runs_[index_].display;
-        static_cast<void>(
-            set_display_mode(current_display_.mode,
-                             {static_cast<int>(current_display_.width),
-                              static_cast<int>(current_display_.height)}));
+        apply_display(runs_[index_].display);
         phase_ = Phase::Settle;
         phase_frames_ = 0;
         return;
+    }
+    const DisplayConfig& wanted = runs_[index_].display;
+    run_window_ = launch_.headless
+                      ? DisplaySize{static_cast<int>(wanted.width),
+                                    static_cast<int>(wanted.height)}
+                      : window_size();
+    if (!launch_.headless && wanted.mode != DisplayMode::Fullscreen &&
+        (run_window_.width != static_cast<int>(wanted.width) ||
+         run_window_.height != static_cast<int>(wanted.height))) {
+        std::fprintf(stderr,
+                     "warning: %s was requested but the window is %dx%d; "
+                     "the window manager did not give that size\n",
+                     display_label(wanted).c_str(), run_window_.width,
+                     run_window_.height);
     }
     scenario_ = make_scenario(runs_[index_].scenario);
     clear_scene(scene);
@@ -269,6 +288,8 @@ void BenchmarkApp::finish_scenario() {
     result.threads = runs_[index_].threads;
     result.repeat = runs_[index_].repeat;
     result.display = runs_[index_].display;
+    result.window_width = static_cast<std::uint32_t>(run_window_.width);
+    result.window_height = static_cast<std::uint32_t>(run_window_.height);
     result.unit = std::string{scenario_->unit()};
     result.stages = stages_;
     for (const StageRecord& stage : stages_) {
@@ -295,7 +316,7 @@ void BenchmarkApp::show_results(const AppContext& context) {
     }
     char settings[160];
     std::snprintf(settings, sizeof settings, "%s  |  budget %.2f ms",
-                  settings_.mode == RunMode::DisplaySweep
+                  effective_mode(settings_) == RunMode::DisplaySweep
                       ? "several displays"
                       : display_label(current_display_).c_str(),
                   options_.budget_ms);

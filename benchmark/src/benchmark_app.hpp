@@ -49,6 +49,7 @@ class BenchmarkApp final : public App {
 
     void show_menu(const AppContext& context);
     void begin_suite(const AppContext& context);
+    void apply_display(const DisplayConfig& display);
     void begin_scenario(const AppContext& context);
     void run_frame(const AppContext& context, const FrameInfo& frame,
                    double frame_ms);
@@ -67,6 +68,7 @@ class BenchmarkApp final : public App {
     std::vector<RunSpec> runs_;
     BenchmarkOptions options_;
     DisplayConfig current_display_;
+    DisplaySize run_window_{};
     Phase phase_{Phase::Intro};
     std::uint64_t phase_frames_{};
     std::size_t index_{};

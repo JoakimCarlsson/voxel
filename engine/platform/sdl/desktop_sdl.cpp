@@ -677,32 +677,43 @@ DisplayMode& current_display_mode() {
     return mode;
 }
 
+DisplaySize& requested_render_resolution() {
+    static DisplaySize size{};
+    return size;
+}
+
 } // namespace
 
 bool set_display_mode(DisplayMode mode, DisplaySize size) {
     SDL_Window* window = state().window;
-    if (window == nullptr || size.width <= 0 || size.height <= 0) {
+    if (window == nullptr) {
         return false;
     }
     bool applied = SDL_SetWindowFullscreen(window, false);
-    applied = SDL_SetWindowBordered(window, mode == DisplayMode::Windowed) &&
-              applied;
-    switch (mode) {
-    case DisplayMode::Windowed:
-    case DisplayMode::Borderless:
-        applied = SDL_SetWindowSize(window, size.width, size.height) && applied;
-        break;
-    case DisplayMode::Fullscreen: {
-        SDL_DisplayMode chosen{};
-        const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
-        if (SDL_GetClosestFullscreenDisplayMode(display, size.width,
-                                                size.height, 0.0F, true,
-                                                &chosen)) {
-            applied = SDL_SetWindowFullscreenMode(window, &chosen) && applied;
-        }
+    static_cast<void>(SDL_SyncWindow(window));
+    if (mode == DisplayMode::Fullscreen) {
+        applied = SDL_SetWindowFullscreenMode(window, nullptr) && applied;
         applied = SDL_SetWindowFullscreen(window, true) && applied;
-        break;
-    }
+    } else {
+        if (size.width <= 0 || size.height <= 0) {
+            return false;
+        }
+        applied =
+            SDL_SetWindowBordered(window, mode == DisplayMode::Windowed) &&
+            applied;
+        static_cast<void>(SDL_SyncWindow(window));
+        constexpr int attempts = 4;
+        for (int attempt = 0; attempt < attempts; ++attempt) {
+            applied =
+                SDL_SetWindowSize(window, size.width, size.height) && applied;
+            static_cast<void>(SDL_SyncWindow(window));
+            int width{};
+            int height{};
+            if (SDL_GetWindowSizeInPixels(window, &width, &height) &&
+                width == size.width && height == size.height) {
+                break;
+            }
+        }
     }
     static_cast<void>(SDL_SyncWindow(window));
     if (applied) {
@@ -715,11 +726,29 @@ DisplayMode display_mode() noexcept {
     return current_display_mode();
 }
 
+void set_render_resolution(DisplaySize size) {
+    requested_render_resolution() = size;
+}
+
+DisplaySize render_resolution() noexcept {
+    return requested_render_resolution();
+}
+
+DisplaySize window_size() noexcept {
+    SDL_Window* window = state().window;
+    DisplaySize size{};
+    if (window != nullptr) {
+        static_cast<void>(
+            SDL_GetWindowSizeInPixels(window, &size.width, &size.height));
+    }
+    return size;
+}
+
 DisplaySize desktop_size() noexcept {
     SDL_Window* window = state().window;
-    const SDL_DisplayID display =
-        window != nullptr ? SDL_GetDisplayForWindow(window)
-                          : SDL_GetPrimaryDisplay();
+    const SDL_DisplayID display = window != nullptr
+                                      ? SDL_GetDisplayForWindow(window)
+                                      : SDL_GetPrimaryDisplay();
     const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(display);
     return mode != nullptr ? DisplaySize{mode->w, mode->h} : DisplaySize{};
 }

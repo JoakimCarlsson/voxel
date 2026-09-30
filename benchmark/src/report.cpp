@@ -163,15 +163,18 @@ void write_json(const ReportContext& context,
                  "{\n  \"scenario\": \"%s\",\n  \"unit\": \"%s\",\n  "
                  "\"fixed\": %s,\n  "
                  "\"budget_ms\": %.3f,\n  \"stage_frames\": %u,\n  "
-                 "\"width\": %u,\n  \"height\": %u,\n  \"headless\": %s,\n  "
+                 "\"display\": \"%s\",\n  \"width\": %u,\n  \"height\": %u,\n  "
+                 "\"window_width\": %u,\n  \"window_height\": %u,\n  "
+                 "\"headless\": %s,\n  "
                  "\"vsync\": %s,\n  \"threads\": %u,\n  \"lanes\": %u,\n  "
                  "\"solver_lanes\": %u,\n  \"sleeping\": %s,\n  "
                  "\"continuous\": %s,\n  \"score\": %u,\n  \"stages\": [\n",
                  std::string{context.scenario}.c_str(),
                  std::string{context.unit}.c_str(),
                  context.fixed ? "true" : "false", context.options.budget_ms,
-                 context.options.stage_frames, context.width, context.height,
-                 context.headless ? "true" : "false",
+                 context.options.stage_frames, context.display_mode.c_str(),
+                 context.width, context.height, context.window_width,
+                 context.window_height, context.headless ? "true" : "false",
                  context.vsync ? "true" : "false", context.options.threads,
                  context.options.lanes, context.solver_lanes,
                  context.options.sleeping ? "true" : "false",

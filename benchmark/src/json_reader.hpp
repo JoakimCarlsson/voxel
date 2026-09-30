@@ -16,7 +16,8 @@ struct JsonValue {
     double number{};
     std::string string;
     std::vector<JsonValue> array;
-    std::vector<std::pair<std::string, JsonValue>> object;
+    std::vector<std::string> keys;
+    std::vector<JsonValue> members;
 
     [[nodiscard]] const JsonValue* find(std::string_view key) const;
     [[nodiscard]] double number_or(std::string_view key, double fallback) const;

@@ -24,12 +24,11 @@ exactly the same things:
 | Setting | In the launcher | On the command line |
 | --- | --- | --- |
 | Scenarios | check boxes, with All, Physics, Rendering and None | `--scenario names`, `all`, `physics` or `rendering` |
-| Mode | Score, Thread scaling or Display sweep | `--mode score\|threads\|display` |
+| Mode | Score or Thread scaling | `--mode score\|threads` |
 | Physics threads, solver width | choice rows | `--threads`, `--lanes` |
 | Frame budget, stage length, repeats | choice rows | `--budget-ms`, `--stage-frames`, `--repeat` |
 | Sleeping, continuous collision | check boxes | `--no-sleep`, `--no-continuous` |
-| Window mode and resolution | choice rows: windowed, borderless, fullscreen; 720p, 1080p, 1440p, 2160p, native | `--display`, `--width`, `--height` |
-| Display sweep | the window modes and resolutions to try | `--sweep-modes`, `--sweep-resolutions` |
+| Window mode and resolution | check boxes: windowed, borderless, fullscreen; 720p, 900p, 1080p, 1440p, 2160p and the display's native size. Ticking several compares them in one run | `--display windowed,borderless`, `--resolution 1920x1080,2560x1440`, `--width`, `--height` |
 | Baseline | a text field | `--baseline` |
 
 Run starts the measurement, and the results screen offers Run again, which goes
@@ -49,16 +48,27 @@ not depend on what a person last chose.
 
 ## Display modes
 
-The display settings measure the same scenes as a window, a borderless window
-and a fullscreen display, at different resolutions. `Display sweep` mode runs the
-selected scenarios once for every ticked window mode and resolution pair in a
-single process. Between two configurations the tool changes the running window
-with `voxel::set_display_mode`, waits about a second for the swapchain to
-follow, and continues. The result is a table with one column per configuration
-and `sweep.json` next to it. A fullscreen entry switches the display to the
-closest video mode the display offers to the resolution, so run it when you
-can afford the display changing. A display sweep needs a window and is refused
-with `--headless`.
+The display settings measure the same scenes in a window, a borderless window
+and fullscreen, at different resolutions. Tick one window mode and one
+resolution for a normal run. Tick several and the tool runs the selected
+scenarios once for every pair, in one process, and shows a table with a column
+per pair and `sweep.json` beside it. Between two pairs it changes the running
+window with `voxel::set_display_mode` and waits about a second.
+
+What a pair means:
+
+- **Windowed** and **borderless** resize the window to the resolution, and the
+  scene renders at the window's size. The tool reads the real size back with
+  `window_size` and prints a warning, and records it as `window_width` and
+  `window_height` in the run's JSON, when the window manager did not give the
+  size that was asked for.
+- **Fullscreen** covers the display at its desktop resolution and never changes
+  the video mode. The resolution is the render resolution: the scene is drawn
+  at that size and scaled into the display with its aspect ratio kept and black
+  bars, so 2560 by 1440 on a 5120 by 1440 monitor is centred with a bar on each
+  side rather than stretched. The interface is drawn at the display's own size.
+
+A comparison of several displays needs a window and is refused with `--headless`.
 
 ## How a run works
 
@@ -264,9 +274,9 @@ stage.
 | `--scenario <names>` | One scenario name, a comma separated list such as `pile,rain`, `all`, `physics` or `rendering`. Every scenario runs in the same window, one after another; the scene is emptied between them. |
 | `--run` | Start without the launcher. |
 | `--settings <file>`, `--save-settings <file>`, `--print-settings` | Load, write or print the settings as JSON; see the launcher. |
-| `--mode <score\|threads\|display>` | What to run: the score, a thread sweep or a display sweep. |
-| `--display <windowed\|borderless\|fullscreen>` | The window mode of a score or thread run. |
-| `--sweep-modes <modes>`, `--sweep-resolutions <WxH,...>` | What a display sweep tries, for example `windowed,fullscreen` and `1920x1080,2560x1440`. |
+| `--mode <score\|threads>` | What to run: the score or a thread sweep. |
+| `--display <modes>` | Window modes, one or a comma separated list of `windowed`, `borderless` and `fullscreen`. Several modes or resolutions run the same scenarios on each and compare them. |
+| `--resolution <WxH,...>` | Resolutions, for example `1920x1080,2560x1440`. `--width` and `--height` set a single one. |
 | `--headless` | No window. |
 | `--vsync` | Present in FIFO order instead of as fast as possible. |
 | `--width`, `--height` | Render size. 1600 by 900 when neither is given. `make benchmark 1080p` passes them for you; an explicit `--width` in `ARGS` wins. |
@@ -276,7 +286,7 @@ stage.
 | `--threads <n>` | Physics worker threads, counting the calling thread. `0`, the default, lets the engine choose. |
 | `--repeat <n>` | Run the list n times and score the median; see Comparing runs. |
 | `--baseline <dir>` | Compare with the results in another directory. |
-| `--threads-sweep`, `--display-sweep` | Shorthands for `--mode threads` and `--mode display`. |
+| `--threads-sweep` | Shorthand for `--mode threads`. |
 | `--threads-sweep` | Run every selected scenario at 1, 2, 4 and 8 threads in the same window and show a scaling table instead of a score: the load reached at each thread count and the speedup from one thread to eight. Without `--scenario` it runs the physics scenarios only, since threads do not change the rendering ones. `sweep.json` holds the table and `<scenario>-t<N>.json` each run. |
 | `--lanes <4\|8>` | Force the four-wide or eight-wide solver path. `0`, the default, picks the widest the CPU supports. The report shows the width the solver used. |
 | `--no-sleep` | Turn sleeping off, so settled bodies stay in the solver. |
