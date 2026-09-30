@@ -19,6 +19,7 @@ add_executable(voxel_benchmark
     src/main.cpp
     src/benchmark_app.cpp
     src/report.cpp
+    src/terrain.cpp
     src/scenario.cpp
     src/scenarios/barrage.cpp
     src/scenarios/city.cpp
@@ -28,6 +29,7 @@ add_executable(voxel_benchmark
     src/scenarios/lights.cpp
     src/scenarios/smoke.cpp
     src/scenarios/staging.cpp
+    src/scenarios/terrain.cpp
 )
 target_include_directories(voxel_benchmark PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src")

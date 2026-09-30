@@ -8,7 +8,7 @@ namespace voxel::bench {
 
 inline constexpr std::uint32_t max_grid_voxels = 250;
 
-void add_camera_and_sun(Scene& scene);
+DirectionalLightHandle add_camera_and_sun(Scene& scene);
 
 VoxelBodyHandle add_slab(Scene& scene, Vec3 origin, GridDims dims,
                          MaterialType material, VoxelBodyKind kind);

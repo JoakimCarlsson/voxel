@@ -82,8 +82,8 @@ cli/
   CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
 
 benchmark/
-  src/scenarios/          The load scenarios: crate field (pile, rain), barrage, demolition
-  src/                    Ramp controller, report writer and the voxel_benchmark entry point
+  src/scenarios/          The load scenarios: crate field (pile, rain), barrage, demolition, city, lights, smoke, terrain
+  src/                    Ramp controller, report writer, the terrain generator and the voxel_benchmark entry point
   CMakeLists.txt          Standalone project for voxel_benchmark
 ```
 

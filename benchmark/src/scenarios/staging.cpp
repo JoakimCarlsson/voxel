@@ -7,7 +7,7 @@
 
 namespace voxel::bench {
 
-void add_camera_and_sun(Scene& scene) {
+DirectionalLightHandle add_camera_and_sun(Scene& scene) {
     const CameraHandle camera = scene.create_camera();
     scene.camera(camera).set_perspective(60.0F, ClipRange{0.1F, 600.0F});
     scene.camera(camera).look_at_from({0.0F, 8.0F, 20.0F}, {});
@@ -15,6 +15,7 @@ void add_camera_and_sun(Scene& scene) {
     const DirectionalLightHandle sun = scene.create_directional_light();
     scene.directional_light(sun).set_direction({0.6F, -0.45F, 0.65F});
     scene.directional_light(sun).set_energy(0.9F);
+    return sun;
 }
 
 VoxelBodyHandle add_slab(Scene& scene, Vec3 origin, GridDims dims,

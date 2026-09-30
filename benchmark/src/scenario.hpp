@@ -43,5 +43,6 @@ std::unique_ptr<Scenario> make_demolition();
 std::unique_ptr<Scenario> make_city();
 std::unique_ptr<Scenario> make_lights();
 std::unique_ptr<Scenario> make_smoke();
+std::unique_ptr<Scenario> make_terrain();
 
 } // namespace voxel::bench

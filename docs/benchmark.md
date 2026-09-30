@@ -45,7 +45,21 @@ will move when that limit does.
 | `pile` | crates | Columns of eight ten-voxel crates settling on an unbreakable floor. Almost no destruction: the baseline cost of awake bodies and contacts. |
 | `rain` | crates | Six-voxel crates dropped four metres onto brick slabs, so every crate is an impact and the slabs and crates shed debris. |
 | `barrage` | projectiles | Heavy-metal cubes fired at 15 m/s into masonry walls, forty to a wall. |
-| `demolition` | towers | A brick and mortar tower per unit, each hit by a heavy hammer, so whole towers collapse into chunks. |
+| `demolition` | towers | A brick and mortar tower per unit, each hit by four heavy blocks at different heights, so the towers chip and shed debris. |
+| `city` | buildings | Static brick buildings with glass windows on concrete ground, growing outward from the centre, under a physical sky, clouds and sun shadows. Stresses grid count, voxel cells and the world volume, which covers 102.4 m; buildings past it fall back to the slower index. Stops at 9216 buildings. |
+| `lights` | lights | A fixed district of 144 buildings in fog, lit by shadow-casting point lights and, for every fourth unit, spot lights. Stresses the light clusters, lighting, visibility and fog passes. |
+| `smoke` | emitters | Volumetric smoke plumes on a lattice. Stresses the particle simulation and the particle pass. |
+| `terrain` | chunks | A generated voxel landscape of 128 by 128 voxel chunks (12.8 m), up to 25 m high, with grass, dirt, rock and snow by slope and height, growing outward from the centre to 32 by 32 chunks (410 m). Static grids with no colliders, so it measures the renderer and memory only. |
+
+The physics scenarios add awake bodies and debris; `city`, `lights`, `smoke` and
+`terrain` add almost no physics, so their scores are renderer and scene limits.
+A scenario can cap its own ramp (`Scenario::last_units`), which `city` and
+`terrain` use so the run ends before memory does.
+
+`terrain` builds its chunks with `TerrainGenerator::generate(ChunkCoord)` in
+`benchmark/src/terrain.cpp`, a pure function of the seed and the chunk
+coordinate, so a chunk streamer can call it to produce the same landscape on
+demand.
 
 A scenario is one class in `benchmark/src/scenarios/`: it builds its static
 scene, says how to raise the load from one unit count to another, and where the
@@ -55,8 +69,9 @@ camera looks. Register it in `make_scenarios` and `scenario_names`.
 
 Progress prints as each stage ends, then a table per scenario: frame time (mean
 and p95), GPU time, and the CPU cost of physics, voxel destruction, collider
-rebuilds and `build render frame`, with the awake body and grid counts, and the
-heaviest CPU zones by self time at the last stage.
+rebuilds and `build render frame`, with the awake body, grid, light and voxel
+cell counts, and the heaviest GPU passes and CPU zones by time at the last
+stage.
 
 `--out <dir>` (default `benchmark-results`) receives, per scenario:
 
@@ -69,7 +84,7 @@ heaviest CPU zones by self time at the last stage.
 
 | Argument | Meaning |
 | --- | --- |
-| `--scenario <name\|all>` | One scenario, or every one in turn, each in its own process. The default is `all`. |
+| `--scenario <name\|all>` | `pile`, `rain`, `barrage`, `demolition`, `city`, `lights`, `smoke` or `terrain`; or `all` for every one in turn, each in its own process. The default is `all`. |
 | `--headless` | No window. |
 | `--vsync` | Present in FIFO order instead of as fast as possible. |
 | `--width`, `--height` | Render size. 1600 by 900 when neither is given. `make benchmark 1080p` passes them for you; an explicit `--width` in `ARGS` wins. |

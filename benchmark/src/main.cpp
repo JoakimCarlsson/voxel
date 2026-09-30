@@ -45,7 +45,7 @@ double number_option(Arguments arguments, std::string_view name,
 void print_usage() {
     std::printf(
         "voxel_benchmark [--scenario "
-        "pile|rain|barrage|demolition|city|lights|smoke|all]\n"
+        "pile|rain|barrage|demolition|city|lights|smoke|terrain|all]\n"
         "                [--headless] [--vsync] [--width N] [--height N]\n"
         "                [--budget-ms MS] [--stage-frames N] [--max-stages N]\n"
         "                [--out DIR] [--list]\n");

@@ -47,7 +47,7 @@ class Lights final : public Scenario {
         const std::uint32_t lattice_cells = light_lattice * light_lattice;
         for (std::uint32_t index = range.from; index < range.to; ++index) {
             const std::uint32_t cell = order_[index % lattice_cells];
-            const std::uint32_t layer = index / lattice_cells;
+            const std::uint32_t row = cell / light_lattice;
             const float middle = 0.5F * static_cast<float>(light_lattice - 1);
             const Vec3 position{
                 (static_cast<float>(cell % light_lattice) - middle) *
@@ -55,8 +55,7 @@ class Lights final : public Scenario {
                     0.5F * building_pitch + 4.0F * fraction(index, 0.754F) -
                     2.0F,
                 1.5F + 8.0F * fraction(index, 0.618F),
-                (static_cast<float>(cell / light_lattice) - middle) *
-                        building_pitch +
+                (static_cast<float>(row) - middle) * building_pitch +
                     0.5F * building_pitch + 4.0F * fraction(index, 0.569F) -
                     2.0F};
             const Color color = palette[index % palette.size()];
