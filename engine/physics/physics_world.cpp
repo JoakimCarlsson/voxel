@@ -183,25 +183,7 @@ bool PhysicsWorld::Impl::contact_asleep(const Contact& contact) const {
     return fixed == nullptr || !fixed->kinematic();
 }
 
-void PhysicsWorld::Impl::sync_sleep_partition() {
-    const auto handles = rigid_bodies.handles();
-    std::uint32_t slot_count = 0;
-    for (const RigidBodyHandle handle : handles) {
-        slot_count = std::max(slot_count, handle.index + 1);
-    }
-    bool changed = sleep_snapshot.size() != slot_count;
-    sleep_snapshot.resize(slot_count, 0U);
-    for (const RigidBodyHandle handle : handles) {
-        const std::uint8_t asleep =
-            rigid_bodies.at(handle).sleeping() ? 1U : 0U;
-        if (sleep_snapshot[handle.index] != asleep) {
-            sleep_snapshot[handle.index] = asleep;
-            changed = true;
-        }
-    }
-    if (!changed && !partition_dirty) {
-        return;
-    }
+void PhysicsWorld::Impl::rebuild_sleep_partition(std::uint32_t slot_count) {
     partition_dirty = false;
 
     std::size_t front = 0;
@@ -395,7 +377,7 @@ void PhysicsWorld::Impl::wake_kinematic_contacts() noexcept {
     }
 }
 
-void PhysicsWorld::Impl::update_broad_phase() {
+void PhysicsWorld::Impl::update_broad_phase(PhysicsStats& stats) {
     VOXEL_PROFILE_ZONE("update broad phase");
     for (const StaticBodyHandle handle : static_bodies.handles()) {
         StaticBody& body = static_bodies.at(handle);
@@ -404,9 +386,40 @@ void PhysicsWorld::Impl::update_broad_phase() {
             move_static_proxies(handle, body);
         }
     }
+    std::uint32_t slot_count = 0;
+    bool sleep_changed = false;
     for (const RigidBodyHandle handle : rigid_bodies.handles()) {
-        sync_rigid_proxies(handle, rigid_bodies.at(handle));
+        RigidBody& body = rigid_bodies.at(handle);
+        PhysicsWorldAccess::refresh_mass_properties(body);
+        const bool asleep = body.sleeping();
+        if (!body.simulated()) {
+            ++stats.inactive_bodies;
+        } else if (asleep) {
+            ++stats.sleeping_bodies;
+        } else {
+            ++stats.awake_bodies;
+        }
+        slot_count = std::max(slot_count, handle.index + 1);
+        if (sleep_snapshot.size() < slot_count) {
+            sleep_snapshot.resize(slot_count, 0U);
+            sleep_changed = true;
+        }
+        const std::uint8_t flag = asleep ? 1U : 0U;
+        if (sleep_snapshot[handle.index] != flag) {
+            sleep_snapshot[handle.index] = flag;
+            sleep_changed = true;
+        }
+        sync_rigid_proxies(handle, body);
     }
+    if (sleep_snapshot.size() != slot_count) {
+        sleep_snapshot.resize(slot_count);
+        sleep_changed = true;
+    }
+    if (sleep_changed || partition_dirty) {
+        rebuild_sleep_partition(slot_count);
+    }
+    slot_total = slot_count;
+    awake_hint = stats.awake_bodies;
     refresh_proxy_bounds();
 }
 
@@ -1074,25 +1087,12 @@ void PhysicsWorld::step() {
         }
     }
 
-    for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
-        RigidBody& body = impl.rigid_bodies.at(handle);
-        PhysicsWorldAccess::refresh_mass_properties(body);
-        if (!body.simulated()) {
-            ++stats.inactive_bodies;
-        } else if (body.sleeping()) {
-            ++stats.sleeping_bodies;
-        } else {
-            ++stats.awake_bodies;
-        }
-    }
-
-    impl.awake_hint = stats.awake_bodies;
-    impl.sync_sleep_partition();
     impl.timings = StepTimings{};
+    SectionTimer step_timer(impl.timings.step_ms);
     {
         SectionTimer timer(impl.timings.broad_phase_ms);
         impl.advance_kinematic_bodies(time);
-        impl.update_broad_phase();
+        impl.update_broad_phase(stats);
     }
     const bool idle = stats.awake_bodies == 0 && !impl.contacts_dirty &&
                       impl.broad_phase.moved_count() == 0 &&
@@ -1159,11 +1159,7 @@ void PhysicsWorld::step() {
     context.restitution_threshold = settings.restitution_threshold;
     context.linear_slop = settings.linear_slop;
 
-    std::size_t max_index = 0;
-    for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
-        max_index = std::max<std::size_t>(max_index, handle.index + 1);
-    }
-    impl.deltas.assign(max_index, BodyDelta{});
+    impl.deltas.assign(impl.slot_total, BodyDelta{});
     impl.active_bodies.clear();
     for (const RigidBodyHandle handle : impl.rigid_bodies.handles()) {
         RigidBody& body = impl.rigid_bodies.at(handle);

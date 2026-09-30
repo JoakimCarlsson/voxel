@@ -257,6 +257,7 @@ void run_sparse(std::uint32_t threads) {
                      .count();
         const auto& t =
             voxel::PhysicsWorldInternal::of(scene.physics()).timings;
+        sum.step_ms += t.step_ms;
         sum.broad_phase_ms += t.broad_phase_ms;
         sum.pairs_ms += t.pairs_ms;
         sum.prune_ms += t.prune_ms;
@@ -268,6 +269,7 @@ void run_sparse(std::uint32_t threads) {
     }
     const auto& stats = scene.physics().stats();
     const double n = window;
+    std::printf("world step alone: %.3f ms\n", sum.step_ms / n);
     std::printf("sparse t=%u awake=%u sleeping=%u mean_ms=%.3f | bounds=%.3f "
                 "pairs=%.3f prune=%.3f collide=%.3f prepare=%.3f solve=%.3f "
                 "finish=%.3f sleep=%.3f\n",

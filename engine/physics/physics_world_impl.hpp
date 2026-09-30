@@ -20,6 +20,7 @@
 namespace voxel {
 
 struct StepTimings {
+    double step_ms{};
     double broad_phase_ms{};
     double pairs_ms{};
     double prune_ms{};
@@ -89,6 +90,7 @@ struct PhysicsWorld::Impl {
     bool partition_dirty{true};
     std::uint32_t awake_count{};
     std::size_t awake_hint{};
+    std::uint32_t slot_total{};
     std::uint32_t tail_touching{};
     std::uint32_t tail_points{};
     std::vector<std::uint8_t> sleep_snapshot;
@@ -142,8 +144,12 @@ struct PhysicsWorld::Impl {
     void add_contact(const Contact& contact);
     void place_contact(std::uint32_t index);
     [[nodiscard]] bool contact_asleep(const Contact& contact) const;
-    void sync_sleep_partition();
-    void update_broad_phase();
+    void rebuild_sleep_partition(std::uint32_t slot_count);
+    void update_broad_phase(PhysicsStats& stats);
+    void update_broad_phase() {
+        PhysicsStats scratch{};
+        update_broad_phase(scratch);
+    }
     void update_pairs();
     void prune_contacts();
     void refresh_proxy_bounds();
