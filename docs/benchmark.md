@@ -1,0 +1,79 @@
+# Benchmark
+
+`voxel_benchmark` measures what the engine can carry. It is a program built on
+the public engine API, not a game and not a hardware test: the number it
+produces is how much load a scene can hold inside a frame budget, so an
+engine change can be compared with the one before it.
+
+```sh
+make benchmark                                  # every scenario, in a window
+make benchmark ARGS="--scenario rain"           # one scenario
+make benchmark ARGS="--headless --scenario pile"
+make build TARGET=benchmark                 # Debug build, for lint
+```
+
+## How a run works
+
+Each scenario adds load in stages. A stage is `--stage-frames` frames
+(300 by default) at a fixed sixtieth of a second per frame, and each stage
+carries the load of the previous one times the square root of two, so the load
+doubles every second stage. At the start of a stage the scenario spawns the
+difference; what came before stays, so debris accumulates.
+
+A stage passes when its mean frame time is within `--budget-ms` (16.67 by
+default). The run ends at the first stage that fails, or at `--max-stages`,
+and the score is the load of the last stage that passed. The first two frames
+of a stage are left out of its numbers, because spawning thousands of bodies
+lands in one frame and would drown the steady cost.
+
+Frames are wall-clock timed with the display not pacing them: the window opens
+with vsync off and a fixed frame time (`RunOptions::vsync` and
+`RunOptions::fixed_frame_time`), so a slow frame makes the run slower, not the
+simulation different. `--vsync` restores presentation pacing. `--headless`
+renders with no window, which keeps the GPU passes and drops the heads-up
+display.
+
+The renderer draws at most 64 grids, so the debris of the destructive scenarios
+is simulated but mostly not drawn. The scores measure the engine as it is; they
+will move when that limit does.
+
+## Scenarios
+
+| Name | Unit | What it loads |
+| --- | --- | --- |
+| `pile` | crates | Columns of eight ten-voxel crates settling on an unbreakable floor. Almost no destruction: the baseline cost of awake bodies and contacts. |
+| `rain` | crates | Six-voxel crates dropped four metres onto brick slabs, so every crate is an impact and the slabs and crates shed debris. |
+| `barrage` | projectiles | Heavy-metal cubes fired at 15 m/s into masonry walls, forty to a wall. |
+| `demolition` | towers | A brick and mortar tower per unit, each hit by a heavy hammer, so whole towers collapse into chunks. |
+
+A scenario is one class in `benchmark/src/scenarios/`: it builds its static
+scene, says how to raise the load from one unit count to another, and where the
+camera looks. Register it in `make_scenarios` and `scenario_names`.
+
+## Output
+
+Progress prints as each stage ends, then a table per scenario: frame time (mean
+and p95), GPU time, and the CPU cost of physics, voxel destruction, collider
+rebuilds and `build render frame`, with the awake body and grid counts, and the
+heaviest CPU zones by self time at the last stage.
+
+`--out <dir>` (default `benchmark-results`) receives, per scenario:
+
+- `<scenario>.vprof`, the full [profile capture](profiling.md), which opens in
+  the Profiler panel or reads with `voxel profile`;
+- `<scenario>.json`, the score, the run settings and one object per stage with
+  the same figures as the table plus contacts, voxel cells and the top zones.
+
+## Arguments
+
+| Argument | Meaning |
+| --- | --- |
+| `--scenario <name\|all>` | One scenario, or every one in turn, each in its own process. The default is `all`. |
+| `--headless` | No window. |
+| `--vsync` | Present in FIFO order instead of as fast as possible. |
+| `--width`, `--height` | Render size. 1600 by 900 when neither is given. |
+| `--budget-ms <ms>` | Frame budget a stage must meet. |
+| `--stage-frames <n>` | Frames per stage. |
+| `--max-stages <n>` | Stage cap. |
+| `--out <dir>` | Where captures and reports go. |
+| `--list` | Prints the scenario names. |

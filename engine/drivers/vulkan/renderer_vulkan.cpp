@@ -380,6 +380,11 @@ void RendererVulkan::request_resize() noexcept {
     resize_requested_ = true;
 }
 
+void RendererVulkan::set_vsync(bool enabled) noexcept {
+    vsync_ = enabled;
+    resize_requested_ = true;
+}
+
 void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
     const auto capabilities =
         physical_device_.getSurfaceCapabilitiesKHR(surface_);
@@ -421,6 +426,18 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
         return;
     }
 
+    vk::PresentModeKHR present_mode = vk::PresentModeKHR::eFifo;
+    if (!vsync_) {
+        const auto modes = physical_device_.getSurfacePresentModesKHR(surface_);
+        for (const auto wanted :
+             {vk::PresentModeKHR::eImmediate, vk::PresentModeKHR::eMailbox}) {
+            if (std::ranges::find(modes, wanted) != modes.end()) {
+                present_mode = wanted;
+                break;
+            }
+        }
+    }
+
     const vk::SwapchainCreateInfoKHR info{
         {},
         surface_,
@@ -435,7 +452,7 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
         nullptr,
         capabilities.currentTransform,
         choose_composite_alpha(capabilities.supportedCompositeAlpha),
-        vk::PresentModeKHR::eFifo,
+        present_mode,
         true,
         {}};
     swapchain_ = device_.createSwapchainKHR(info);

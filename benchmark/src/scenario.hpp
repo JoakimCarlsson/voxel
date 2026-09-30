@@ -1,0 +1,43 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string_view>
+#include <vector>
+#include <voxel/scene.hpp>
+
+namespace voxel::bench {
+
+struct CameraShot {
+    Vec3 target{};
+    float distance{20.0F};
+    float height{8.0F};
+};
+
+struct UnitRange {
+    std::uint32_t from{};
+    std::uint32_t to{};
+};
+
+class Scenario {
+  public:
+    virtual ~Scenario() = default;
+
+    [[nodiscard]] virtual std::string_view name() const = 0;
+    [[nodiscard]] virtual std::string_view unit() const = 0;
+    [[nodiscard]] virtual std::uint32_t first_units() const = 0;
+    virtual void build(Scene& scene) = 0;
+    virtual void raise(Scene& scene, UnitRange range) = 0;
+    [[nodiscard]] virtual CameraShot shot(std::uint32_t units) const = 0;
+};
+
+[[nodiscard]] std::vector<std::unique_ptr<Scenario>> make_scenarios();
+[[nodiscard]] std::unique_ptr<Scenario> make_scenario(std::string_view name);
+[[nodiscard]] std::vector<std::string_view> scenario_names();
+
+std::unique_ptr<Scenario> make_barrage();
+std::unique_ptr<Scenario> make_rain();
+std::unique_ptr<Scenario> make_pile();
+std::unique_ptr<Scenario> make_demolition();
+
+} // namespace voxel::bench

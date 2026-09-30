@@ -22,6 +22,10 @@ bool App::plays_particles() const {
     return true;
 }
 
+bool App::wants_exit() const {
+    return false;
+}
+
 bool App::simulates_physics() const {
     return true;
 }

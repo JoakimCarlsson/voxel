@@ -1,0 +1,199 @@
+#include "report.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <exception>
+#include <string>
+#include <voxel/profile_capture.hpp>
+
+namespace voxel::bench {
+
+namespace {
+
+constexpr std::size_t top_zone_count = 8;
+
+struct ZoneCost {
+    std::string name;
+    double self_ms{};
+};
+
+struct StageMetrics {
+    ProfileDistribution frame{};
+    ProfileDistribution gpu{};
+    double physics_ms{};
+    double destruction_ms{};
+    double colliders_ms{};
+    double render_frame_ms{};
+    double awake_bodies{};
+    double contacts{};
+    double grids{};
+    double voxel_cells{};
+    std::vector<ZoneCost> top_zones;
+};
+
+double zone_ms(const ProfileSummary& summary, std::string_view name,
+               ProfileTrack track) {
+    double total{};
+    for (const ProfileStatistic& zone : summary.zones) {
+        if (zone.track == track && zone.name == name) {
+            total += zone.mean_ms;
+        }
+    }
+    return total;
+}
+
+double counter_mean(const ProfileSummary& summary, std::string_view name) {
+    for (const ProfileCounterStatistic& counter : summary.counters) {
+        if (counter.name == name) {
+            return counter.mean;
+        }
+    }
+    return 0.0;
+}
+
+StageMetrics measure(const ProfileCapture& capture, const StageRecord& stage) {
+    std::size_t first = capture.frames.size();
+    for (std::size_t slot = 0; slot < capture.frames.size(); ++slot) {
+        if (capture.frames[slot].index == stage.first_frame) {
+            first = slot;
+            break;
+        }
+    }
+    StageMetrics metrics{};
+    if (first == capture.frames.size()) {
+        return metrics;
+    }
+    const ProfileSummary summary = summarize_profile(
+        capture, first, static_cast<std::size_t>(stage.frames));
+    metrics.frame = summary.frame;
+    metrics.gpu = summary.gpu;
+    metrics.physics_ms = zone_ms(summary, "physics", ProfileTrack::Cpu);
+    metrics.destruction_ms =
+        zone_ms(summary, "voxel destruction", ProfileTrack::Cpu);
+    metrics.colliders_ms =
+        zone_ms(summary, "voxel colliders", ProfileTrack::Cpu);
+    metrics.render_frame_ms =
+        zone_ms(summary, "build render frame", ProfileTrack::Cpu);
+    metrics.awake_bodies = counter_mean(summary, "physics/awake bodies");
+    metrics.contacts = counter_mean(summary, "physics/contacts");
+    metrics.grids = counter_mean(summary, "render/grids");
+    metrics.voxel_cells = counter_mean(summary, "render/voxel cells");
+    std::vector<ZoneCost> costs;
+    for (const ProfileStatistic& zone : summary.zones) {
+        if (zone.track == ProfileTrack::Cpu && zone.depth > 0) {
+            costs.push_back({zone.name, zone.self_ms});
+        }
+    }
+    std::ranges::sort(costs, [](const ZoneCost& a, const ZoneCost& b) {
+        return a.self_ms > b.self_ms;
+    });
+    costs.resize(std::min<std::size_t>(costs.size(), top_zone_count));
+    metrics.top_zones = std::move(costs);
+    return metrics;
+}
+
+void print_table(const ReportContext& context,
+                 const std::vector<StageRecord>& stages,
+                 const std::vector<StageMetrics>& metrics,
+                 std::uint32_t score) {
+    std::printf("\n%s (%s)\n", std::string{context.scenario}.c_str(),
+                std::string{context.unit}.c_str());
+    std::printf("%7s %9s %8s %8s %8s %8s %8s %8s %8s %8s %8s\n", "level",
+                "units", "frame", "p95", "gpu", "physics", "destroy",
+                "collider", "build", "awake", "grids");
+    for (std::size_t i = 0; i < stages.size(); ++i) {
+        const StageMetrics& m = metrics[i];
+        std::printf("%7u %9u %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.0f "
+                    "%8.0f\n",
+                    stages[i].level, stages[i].units, m.frame.mean_ms,
+                    m.frame.p95_ms, m.gpu.mean_ms, m.physics_ms,
+                    m.destruction_ms, m.colliders_ms, m.render_frame_ms,
+                    m.awake_bodies, m.grids);
+    }
+    if (!metrics.empty()) {
+        std::printf("heaviest CPU zones at level %u (self ms):",
+                    stages.back().level);
+        for (const ZoneCost& zone : metrics.back().top_zones) {
+            std::printf("  %s %.2f", zone.name.c_str(), zone.self_ms);
+        }
+        std::printf("\n");
+    }
+    std::printf("score: %u %s within %.2f ms\n", score,
+                std::string{context.unit}.c_str(), context.options.budget_ms);
+}
+
+void write_json(const ReportContext& context,
+                const std::vector<StageRecord>& stages,
+                const std::vector<StageMetrics>& metrics, std::uint32_t score) {
+    std::filesystem::create_directories(context.output);
+    const std::filesystem::path path =
+        context.output / (std::string{context.scenario} + ".json");
+    std::FILE* file = std::fopen(path.string().c_str(), "w");
+    if (file == nullptr) {
+        std::fprintf(stderr, "cannot write %s\n", path.string().c_str());
+        return;
+    }
+    std::fprintf(file,
+                 "{\n  \"scenario\": \"%s\",\n  \"unit\": \"%s\",\n  "
+                 "\"budget_ms\": %.3f,\n  \"stage_frames\": %u,\n  "
+                 "\"width\": %u,\n  \"height\": %u,\n  \"headless\": %s,\n  "
+                 "\"vsync\": %s,\n  \"score\": %u,\n  \"stages\": [\n",
+                 std::string{context.scenario}.c_str(),
+                 std::string{context.unit}.c_str(), context.options.budget_ms,
+                 context.options.stage_frames, context.width, context.height,
+                 context.headless ? "true" : "false",
+                 context.vsync ? "true" : "false", score);
+    for (std::size_t i = 0; i < stages.size(); ++i) {
+        const StageMetrics& m = metrics[i];
+        std::fprintf(
+            file,
+            "    {\"level\": %u, \"units\": %u, \"passed\": %s, "
+            "\"wall_mean_ms\": %.4f, \"wall_p95_ms\": %.4f, "
+            "\"wall_max_ms\": %.4f, \"frame_mean_ms\": %.4f, "
+            "\"frame_p95_ms\": %.4f, \"frame_p99_ms\": %.4f, "
+            "\"frame_max_ms\": %.4f, \"gpu_mean_ms\": %.4f, "
+            "\"gpu_p95_ms\": %.4f, \"physics_ms\": %.4f, "
+            "\"destruction_ms\": %.4f, \"colliders_ms\": %.4f, "
+            "\"build_render_frame_ms\": %.4f, \"awake_bodies\": %.1f, "
+            "\"contacts\": %.1f, \"grids\": %.1f, \"voxel_cells\": %.1f",
+            stages[i].level, stages[i].units,
+            stages[i].passed ? "true" : "false", stages[i].wall_mean_ms,
+            stages[i].wall_p95_ms, stages[i].wall_max_ms, m.frame.mean_ms,
+            m.frame.p95_ms, m.frame.p99_ms, m.frame.max_ms, m.gpu.mean_ms,
+            m.gpu.p95_ms, m.physics_ms, m.destruction_ms, m.colliders_ms,
+            m.render_frame_ms, m.awake_bodies, m.contacts, m.grids,
+            m.voxel_cells);
+        std::fprintf(file, ", \"top_zones\": [");
+        for (std::size_t z = 0; z < m.top_zones.size(); ++z) {
+            std::fprintf(file, "%s{\"name\": \"%s\", \"self_ms\": %.4f}",
+                         z == 0 ? "" : ", ", m.top_zones[z].name.c_str(),
+                         m.top_zones[z].self_ms);
+        }
+        std::fprintf(file, "]}%s\n", i + 1 < stages.size() ? "," : "");
+    }
+    std::fprintf(file, "  ]\n}\n");
+    std::fclose(file);
+    std::printf("wrote %s\n", path.string().c_str());
+}
+
+} // namespace
+
+void write_report(const ReportContext& context,
+                  const std::vector<StageRecord>& stages, std::uint32_t score) {
+    ProfileCapture capture;
+    try {
+        capture = load_profile_capture(context.capture);
+    } catch (const std::exception& problem) {
+        std::fprintf(stderr, "cannot read %s: %s\n",
+                     context.capture.string().c_str(), problem.what());
+    }
+    std::vector<StageMetrics> metrics;
+    metrics.reserve(stages.size());
+    for (const StageRecord& stage : stages) {
+        metrics.push_back(measure(capture, stage));
+    }
+    print_table(context, stages, metrics, score);
+    write_json(context, stages, metrics, score);
+}
+
+} // namespace voxel::bench

@@ -19,6 +19,8 @@ struct RunOptions {
     std::uint64_t profile_warmup{};
     bool quit_after_screenshot{true};
     bool headless{};
+    bool vsync{true};
+    bool fixed_frame_time{};
 };
 
 [[nodiscard]] RunOptions parse_run_options(int argc, char** argv);

@@ -51,6 +51,8 @@ scene objects past the end of `run`.
 | `std::filesystem::path profile` | Empty records nothing. Otherwise the startup record and every frame's CPU, GPU and worker zones and counters are written there as a `.vprof` capture, flushed a frame at a time. A path that cannot be opened is a startup failure. See [Profiling](../profiling.md). |
 | `std::uint64_t profile_warmup` | Frames at the start to mark as warm-up: recorded, but left out of summaries, because they pay for pipeline creation and the first world build. |
 | `bool headless` | Renders with no window, no surface and no user interface. |
+| `bool vsync` | True by default, which presents in FIFO order. False asks for an immediate or mailbox present mode, so a windowed frame is not paced by the display. A headless run presents nothing and ignores it. |
+| `bool fixed_frame_time` | Advances every frame by a sixtieth of a second instead of the wall-clock delta, as a headless run does, so a windowed run steps the same physics as a headless one however long a frame takes. |
 
 The captured frame is the renderer's own output, not a picture of the window,
 so it is unaffected by what is in front of the window or whether it has focus.
@@ -67,8 +69,9 @@ same scene for the same number of frames produces the same picture on every
 machine. `WindowConfig::width` and `height` size the image; the rest of
 `WindowConfig` is unread.
 
-A headless run polls no events, so nothing closes it: give it either a
-`screenshot` with `quit_after_screenshot`, or a `max_frames`.
+A headless run polls no events, so nothing closes it: give it a `screenshot`
+with `quit_after_screenshot`, a `max_frames`, or an `App::wants_exit` that
+turns true.
 
 ## `voxel::parse_run_options`
 
@@ -78,8 +81,8 @@ A headless run polls no events, so nothing closes it: give it either a
 
 Fills `RunOptions` from the arguments the editor and [the CLI](../cli.md) pass
 when they launch a game: `--project`, `--scene`, `--screenshot`, `--after`,
-`--frames`, `--headless`, `--width`, `--height`, `--wid`, `--profile` and
-`--profile-warmup`. Unknown arguments
+`--frames`, `--headless`, `--no-vsync`, `--fixed-frame-time`, `--width`,
+`--height`, `--wid`, `--profile` and `--profile-warmup`. Unknown arguments
 are ignored, so a game is free to read its own alongside these. The project
 template's `main` calls it and then overrides what it cares about, such as the
 window title.
@@ -115,6 +118,7 @@ The interface a game implements. `run` calls into it; it never calls back into
 | `virtual bool plays_animation() const` | Whether authored animation runs. Returns true by default, which advances every animation player once per frame inside `SceneRuntime::update` and delivers its events. An editor returns false: clips stay inert authored data and the editor scrubs them itself. |
 | `virtual bool plays_particles() const` | Whether particle emitters simulate. Returns true by default, which advances every emitter once per frame inside `SceneRuntime::update`, after the behaviours. The editor keeps the default: particles write nothing back to the scene, so they preview live in the Scene panel. |
 | `virtual bool plays_audio() const` | Whether the scene's audio is heard. Returns true by default, which opens an output device and submits source, listener and zone state every frame. An editor returns false: no device is opened, the scene's audio world is suspended and `submit_scene_audio` is skipped, so authored sources sit inert the way authored physics bodies do and anything the editor auditions is its own. |
+| `virtual bool wants_exit() const` | Checked at the end of every frame; returning true leaves the frame loop the way closing the window does, which is the only way to end a headless run whose length the app decides. Returns false by default. |
 | `virtual ~App()` | Defaulted. |
 
 `App` is not copyable. Neither method is called while the window is minimized

@@ -209,7 +209,7 @@ threshold. Damage application still runs in voxel-body handle order.
 
 Tracy zones distinguish collider synchronization, destruction, broadphase,
 narrowphase, contact preparation, warm starting, solving and island sleeping.
-`make benchmark` measures the entire headless scene step; see
+`make micro-benchmark` measures the entire headless scene step; see
 [Getting started](getting-started.md) for its scenarios and output.
 
 The step is deterministic, and its results do not depend on the thread count:

@@ -86,7 +86,7 @@ ctest --test-dir build/debug --output-on-failure
 
 None of them change the signature of `voxel::run`.
 
-Run `make benchmark` to build and run a release-mode headless benchmark of two
+Run `make micro-benchmark` to build and run a release-mode headless benchmark of two
 1 m voxel cubes dropping onto a floor. It runs 600 fixed steps three times
 with destruction disabled, with destruction enabled and sleeping disabled,
 and with both enabled. Output reports total, median, p95 and maximum step
@@ -97,7 +97,7 @@ Use the sleeping-disabled case to measure sustained active-body cost. The
 sleeping-enabled case includes time after bodies have settled.
 
 `voxel_physics_benchmark` also takes a mode argument for the solver scenes,
-which `make benchmark` does not run. `scenes [threads]` steps a 465-crate
+which `make micro-benchmark` does not run. `scenes [threads]` steps a 465-crate
 pyramid, a 1000-crate pile and a 4800-crate pile for 200 to 300 steps with
 sleeping disabled at 1, 2, 4 and 8 worker threads, or at one given count, and
 prints the mean and median step time, the time in each phase of the step, the
@@ -116,7 +116,7 @@ through. It prints one line at 1 and one at 4 threads, which must agree, and in
 a Debug build it checks the world's island, set and graph bookkeeping after
 every step and aborts on the first inconsistency.
 
-`make benchmark` then runs a second executable that measures entity transform
+`make micro-benchmark` then runs a second executable that measures entity transform
 resolution. It builds a 512-deep chain and a 4161-entity fan two levels wide,
 and for each one reports, per 200 iterations: `cached_ms`, the cost of moving
 the root and calling `Scene::resolve_transforms`; `naive_ms`, the same work

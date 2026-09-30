@@ -1,0 +1,104 @@
+#include "scenario.hpp"
+#include "scenarios/staging.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <voxel/scene_debug.hpp>
+
+namespace voxel::bench {
+
+namespace {
+
+constexpr std::uint32_t column_height = 8;
+constexpr std::uint32_t side = 18;
+constexpr std::uint32_t columns_per_slab = side * side;
+constexpr std::uint32_t crates_per_slab = columns_per_slab * column_height;
+constexpr float slab_pitch = 27.0F;
+
+struct FieldSpec {
+    const char* name{};
+    float crate_half_extent{};
+    float drop_height{};
+    float stack_gap{};
+    MaterialType slab_material{};
+    std::uint32_t first_units{};
+};
+
+class CrateField final : public Scenario {
+  public:
+    explicit CrateField(FieldSpec spec) : spec_{spec} {}
+
+    [[nodiscard]] std::string_view name() const override {
+        return spec_.name;
+    }
+
+    [[nodiscard]] std::string_view unit() const override {
+        return "crates";
+    }
+
+    [[nodiscard]] std::uint32_t first_units() const override {
+        return spec_.first_units;
+    }
+
+    void build(Scene& scene) override {
+        scene.destruction_settings().minimum_impact_speed = 4.0F;
+        scene.destruction_settings().maximum_damage_radius = 0.25F;
+        add_camera_and_sun(scene);
+    }
+
+    void raise(Scene& scene, UnitRange range) override {
+        const float pitch = spec_.crate_half_extent * 2.0F + 0.2F;
+        for (std::uint32_t index = range.from; index < range.to; ++index) {
+            const std::uint32_t slab = index / crates_per_slab;
+            if (index % crates_per_slab == 0) {
+                add_slab(scene,
+                         {static_cast<float>(slab) * slab_pitch, -0.3F, 0.0F},
+                         {max_grid_voxels, 3, max_grid_voxels},
+                         spec_.slab_material, VoxelBodyKind::Static);
+            }
+            const std::uint32_t column =
+                (index % crates_per_slab) / column_height;
+            const std::uint32_t row = column / side;
+            const std::uint32_t level = index % column_height;
+            CrateSpawn spawn{};
+            spawn.half_extent = spec_.crate_half_extent;
+            spawn.count = 1;
+            spawn.base = {static_cast<float>(slab) * slab_pitch + 1.0F +
+                              pitch * static_cast<float>(column % side) +
+                              0.03F * static_cast<float>(column % 3),
+                          spec_.drop_height + (spec_.crate_half_extent * 2.0F +
+                                               spec_.stack_gap) *
+                                                  static_cast<float>(level),
+                          1.0F + pitch * static_cast<float>(row) +
+                              0.02F * static_cast<float>(column % 5)};
+            static_cast<void>(spawn_debug_crates(scene, spawn));
+        }
+    }
+
+    [[nodiscard]] CameraShot shot(std::uint32_t units) const override {
+        const std::uint32_t slabs =
+            std::max(1U, (units + crates_per_slab - 1) / crates_per_slab);
+        const float width = static_cast<float>(slabs) * slab_pitch;
+        return {{0.5F * width, 2.0F, 12.0F},
+                std::max(24.0F, 0.6F * width + 14.0F),
+                std::max(10.0F, 0.25F * width + 6.0F)};
+    }
+
+  private:
+    FieldSpec spec_;
+};
+
+} // namespace
+
+std::unique_ptr<Scenario> make_pile() {
+    return std::make_unique<CrateField>(
+        FieldSpec{"pile", 0.5F, 0.02F, 0.01F, MaterialType::Unbreakable, 1000});
+}
+
+std::unique_ptr<Scenario> make_rain() {
+    return std::make_unique<CrateField>(
+        FieldSpec{"rain", 0.3F, 4.0F, 0.1F, MaterialType::Brick, 25});
+}
+
+} // namespace voxel::bench

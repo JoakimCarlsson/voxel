@@ -66,6 +66,7 @@ class RendererVulkan final {
     RendererVulkan(const RendererVulkan&) = delete;
     RendererVulkan& operator=(const RendererVulkan&) = delete;
 
+    void set_vsync(bool enabled) noexcept;
     void request_resize() noexcept;
     void request_capture() noexcept;
     [[nodiscard]] bool capture_pending() const noexcept;
@@ -123,6 +124,7 @@ class RendererVulkan final {
     bool capture_requested_{false};
     bool capture_ready_{false};
     bool resize_requested_{true};
+    bool vsync_{true};
     bool pipeline_statistics_{false};
 };
 
