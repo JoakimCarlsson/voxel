@@ -35,6 +35,7 @@ runtime only and is not part of the settings.
 | Member | Notes |
 | --- | --- |
 | `EnvironmentSettings environment` | |
+| `PhysicsSettings physics` | The scene's [physics](../physics/physics-world.md) settings: gravity, fixed step, substeps, contact softness, sleeping and continuous collision. Worker threads and contact recycling stay a runtime choice and are not saved. |
 | `DestructionSettings destruction` | The engine-level [voxel destruction](../voxel/voxel-body.md) settings. |
 | `Guid starting_camera` | The entity whose camera becomes current, or the invalid id. |
 

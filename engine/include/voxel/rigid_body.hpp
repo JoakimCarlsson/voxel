@@ -109,6 +109,13 @@ class RigidBody final {
         return simulated_;
     }
 
+    void set_bullet(bool bullet) noexcept {
+        bullet_ = bullet;
+    }
+    [[nodiscard]] bool bullet() const noexcept {
+        return bullet_;
+    }
+
     void set_can_sleep(bool can_sleep) noexcept;
     [[nodiscard]] bool can_sleep() const noexcept {
         return can_sleep_;
@@ -129,6 +136,7 @@ class RigidBody final {
     friend struct PhysicsWorldAccess;
 
     void wake() noexcept;
+    void notify() noexcept;
 
     std::vector<BoxShape> shapes_;
     Transform transform_{};
@@ -154,6 +162,7 @@ class RigidBody final {
     bool collidable_{};
     bool simulated_{true};
     bool can_sleep_{true};
+    bool bullet_{};
     bool sleeping_{};
     float sleep_time_{};
     float sleep_velocity_{};
@@ -161,6 +170,9 @@ class RigidBody final {
     std::uint32_t shape_generation_{1};
     std::uint32_t mass_generation_{};
     VoxelGridHandle voxel_grid_{};
+    std::vector<std::uint32_t>* change_log_{};
+    std::uint32_t slot_{};
+    bool logged_{};
 };
 
 } // namespace voxel

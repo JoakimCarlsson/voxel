@@ -73,8 +73,8 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   about the box centre, rotated by the shape basis, shifted to the body centre
   of mass with the parallel-axis theorem and summed. The inverse tensor is
   kept in body space and rotated into world space after every step.
-- **Broadphase** keeps two dynamic AABB trees, one for static shapes and one
-  for rigid shapes. Each shape has a fat bounding box: its tight box grown by
+- **Broadphase** keeps three dynamic AABB trees, one for static shapes, one
+  for kinematic static shapes, which move, and one for rigid shapes. Each shape has a fat bounding box: its tight box grown by
   the speculative distance and then by a margin of an eighth of its extent,
   capped at 5 cm. A proxy is only re-inserted when its tight box escapes the
   fat one, and only moved proxies query for pairs. Static proxies query only
@@ -93,6 +93,54 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   manifold was built, with a conservative arc bound on the rotation. The cached
   manifold is reused with only its separations recomputed, which both saves the
   SAT and stops per-frame manifold noise from re-exciting a settled stack.
+- **Constraint graph.** The graph is persistent, as in box3d. A contact takes
+  a colour when it starts touching and gives it up when it stops touching or
+  its island falls asleep. A contact between two dynamic bodies takes the
+  lowest of the first 20 colours in which neither body already has a contact;
+  a contact with a static or kinematic body claims only its dynamic body and
+  takes the highest free colour from the top down, so those contacts are solved
+  last and win over the ones before them. A contact that finds no free colour
+  goes to an overflow list that is solved first and on one thread. Contacts of
+  one colour share no body, so a colour can be solved in any order, in
+  parallel, and four at a time. Colours are solved in ascending order. Solving
+  in colour order converges a little slower than solving in contact order on
+  tall stacks, which is the price of the parallelism.
+- **Solver data** is copied out of the bodies at the start of the step into a
+  contiguous array of 64-byte body states, and each constraint keeps the
+  inverse masses and inverse inertia it needs, so the solve never touches a
+  `RigidBody`. World inverse inertia is fixed for the step and refreshed when
+  the poses are written back. Static and kinematic bodies are read-only entries
+  in the same array, and are never written, so contacts against them do not
+  conflict in a colour.
+- **SIMD.** Each colour is packed into bundles of contacts stored one lane
+  each. The warm start, both solves and restitution run on a whole bundle at
+  once with the same arithmetic as the scalar overflow path, so a lane gives
+  the same bits as solving that contact alone, whatever the width. Bundles are
+  eight lanes wide with AVX2 and four wide otherwise. The width is chosen
+  when a step starts, from a CPU check, and the eight-wide kernels are
+  compiled for AVX2 on their own entry points so the rest of the engine still
+  runs on any x86-64 CPU. The four-wide path uses NEON intrinsics on AArch64,
+  the compiler's vector extensions elsewhere, and plain arrays where those are
+  missing. Because no path fuses multiplies and adds, every width and every
+  thread count produces the same results.
+- **Threads.** Above 512 contacts, preparing constraints, packing bundles and
+  the solver stages run on a spinning pool of `worker_threads` threads. The
+  solver's whole substep loop is one job: the calling thread steps through the
+  stages and the others claim blocks of bundles within each, so a colour costs
+  one atomic per block and no wake-up. The broadphase bounds check, pair
+  queries, pruning, the narrowphase, contact events and result storing run in
+  parallel over blocks and are merged in block order.
+- **Continuous collision.** After the solve, a body that moved more than half
+  its smallest half extent in the step is swept from where it started to where
+  it ended against every static shape along the way, with the conservative
+  advancement used by `shape_cast`. If it would have passed through one, it is
+  put back at the time of impact, and the speculative contact takes over on
+  the next step. An ordinary body is swept against static shapes only. A
+  body marked as a bullet is swept after all the others against dynamic bodies
+  as well, using its motion relative to the other body from that body's pose at
+  the start of the step, so a fast shot cannot pass through a thin moving
+  plate. A body that already overlapped a shape at the start is left to the
+  solver.
 - **Contacts** are prepared once per step with anchors fixed relative to each
   centre of mass. Each substep recomputes the separation from the bodies'
   accumulated position and rotation deltas. Separated points get a hard bias
@@ -106,16 +154,34 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   which is what keeps a stack rocking. Restitution is a separate pass after the
   substeps, applied only where the pre-solve approach speed exceeded the
   threshold and the point actually pushed.
-- **Islands** are rebuilt every step by union-find over touching rigid pairs;
-  static bodies do not connect islands. A body's sleep velocity is its speed
-  plus its angular speed times its extent, or its positional drift over the
-  step, whichever is larger. Angular speed and rotation over the step are also
-  checked against `sleep_angular_velocity_threshold`, independently of body
-  size, so small voxel pieces cannot sleep while visibly rotating. An island
-  sleeps when every member has been below both thresholds for `time_to_sleep`
-  and none has `can_sleep` off, and
-  wakes as a whole otherwise.
-
+- **Islands** are persistent, as in box3d. Every simulated rigid body starts in
+  an island of its own. A contact that starts touching merges the islands of
+  its two bodies, the smaller into the larger; a static or kinematic body has
+  no island and does not connect any. A contact that stops touching only
+  counts against its island. An island that has lost a contact is split lazily,
+  by union-find over its own bodies, and only when it is the sleepiest island
+  waiting to sleep; one island is split per step, after the narrowphase. A
+  body's sleep velocity is its speed plus its angular speed times its extent,
+  or its positional drift over the step, whichever is larger. Angular speed and
+  rotation over the step are also checked against
+  `sleep_angular_velocity_threshold`, independently of body size, so small
+  voxel pieces cannot sleep while visibly rotating. An island sleeps when every
+  member has been below both thresholds for `time_to_sleep` and none has
+  `can_sleep` off, and a sleeping island wakes as a whole.
+- **Solver sets.** Awake bodies, islands and contacts live in the awake set.
+  When an island sleeps, its bodies, its touching contacts and its island move
+  into a sleeping set of their own and its touching contacts leave the
+  constraint graph; a non-touching contact with no awake body goes to a
+  disabled list. Nothing in a sleeping set is visited by a step. A sleeping set
+  wakes as a whole when a contact between one of its bodies and an awake body
+  starts touching, when a contact of one of its bodies is destroyed, when a
+  moving kinematic body has a contact with one of its bodies, or when the game
+  wakes, moves, pushes or reshapes one of its bodies. The cost of a step is
+  therefore in the awake bodies and contacts plus whatever changed, not in the
+  size of the world. Bodies tell the world when they are changed: the world
+  never scans them. The sleeping sets keep the `Persisted` contact events of
+  their touching contacts, which are repeated every step without being
+  recomputed.
 - **Kinematic static bodies** are advanced before the broadphase: the pose
   their owner set becomes the current pose, and the difference over the step
   becomes a linear and a fake angular velocity, exactly as an animated body is
@@ -146,8 +212,10 @@ narrowphase, contact preparation, warm starting, solving and island sleeping.
 `make benchmark` measures the entire headless scene step; see
 [Getting started](getting-started.md) for its scenarios and output.
 
-The step is single-threaded and deterministic: every loop runs in handle
-order and no hash map order leaks into results.
+The step is deterministic, and its results do not depend on the thread count:
+every loop runs in handle order, no hash map order leaks into results, and
+work that runs in parallel is either independent per item or merged back in
+index order. `PhysicsSettings::worker_threads` sets the count.
 
 A 55-crate pyramid settles and sleeps in about 60 steps, one second of
 simulated time. `engine/tests/test_scene_debug.cpp` locks that in.

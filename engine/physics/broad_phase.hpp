@@ -47,7 +47,8 @@ class BroadPhase final {
     using ProxyId = std::int32_t;
     static constexpr ProxyId null_proxy = -1;
 
-    [[nodiscard]] ProxyId create_proxy(ShapeRef ref, const Aabb& fat_aabb);
+    [[nodiscard]] ProxyId create_proxy(ShapeRef ref, const Aabb& fat_aabb,
+                                       bool kinematic = false);
     void destroy_proxy(ProxyId id);
     void move_proxy(ProxyId id, const Aabb& fat_aabb);
 
@@ -58,18 +59,27 @@ class BroadPhase final {
         return proxies_[static_cast<std::size_t>(id)].ref;
     }
     [[nodiscard]] std::size_t proxy_count() const noexcept {
-        return static_tree_.proxy_count() + dynamic_tree_.proxy_count();
+        return static_tree_.proxy_count() + kinematic_tree_.proxy_count() +
+               dynamic_tree_.proxy_count();
     }
 
-    template <class Callback> void update_pairs(Callback&& on_pair) {
-        for (const ProxyId query_id : move_buffer_) {
+    [[nodiscard]] std::size_t moved_count() const noexcept {
+        return move_buffer_.size();
+    }
+
+    template <class Callback>
+    void query_moved(std::size_t begin, std::size_t end,
+                     Callback&& on_pair) const {
+        for (std::size_t slot = begin; slot < end; ++slot) {
+            const ProxyId query_id = move_buffer_[slot];
             const Proxy& query = proxies_[static_cast<std::size_t>(query_id)];
             if (!query.alive) {
                 continue;
             }
+            const AabbTree* found_tree = &dynamic_tree_;
             const auto visit = [&](AabbTree::NodeId node) {
                 const ProxyId found_id =
-                    static_cast<ProxyId>(found_tree_->user_data(node));
+                    static_cast<ProxyId>(found_tree->user_data(node));
                 if (found_id == query_id) {
                     return true;
                 }
@@ -92,13 +102,22 @@ class BroadPhase final {
                 }
                 return true;
             };
-            found_tree_ = &dynamic_tree_;
             dynamic_tree_.query(query.fat_aabb, visit);
             if (!query.is_static) {
-                found_tree_ = &static_tree_;
+                found_tree = &static_tree_;
                 static_tree_.query(query.fat_aabb, visit);
+                found_tree = &kinematic_tree_;
+                kinematic_tree_.query(query.fat_aabb, visit);
             }
         }
+    }
+
+    template <class Callback> void update_pairs(Callback&& on_pair) {
+        query_moved(0, move_buffer_.size(), on_pair);
+        clear_moves();
+    }
+
+    void clear_moves() {
         for (const ProxyId id : move_buffer_) {
             proxies_[static_cast<std::size_t>(id)].moved = false;
         }
@@ -118,7 +137,34 @@ class BroadPhase final {
         };
         visit(static_tree_);
         if (wants_more) {
+            visit(kinematic_tree_);
+        }
+        if (wants_more) {
             visit(dynamic_tree_);
+        }
+    }
+
+    template <class Callback>
+    void query_dynamic(const Aabb& aabb, Callback&& callback) const {
+        dynamic_tree_.query(aabb, [&](AabbTree::NodeId node) {
+            return callback(
+                shape(static_cast<ProxyId>(dynamic_tree_.user_data(node))));
+        });
+    }
+
+    template <class Callback>
+    void query_static(const Aabb& aabb, Callback&& callback) const {
+        bool wants_more = true;
+        const auto visit = [&](const AabbTree& tree) {
+            tree.query(aabb, [&](AabbTree::NodeId node) {
+                wants_more =
+                    callback(shape(static_cast<ProxyId>(tree.user_data(node))));
+                return wants_more;
+            });
+        };
+        visit(static_tree_);
+        if (wants_more) {
+            visit(kinematic_tree_);
         }
     }
 
@@ -132,11 +178,18 @@ class BroadPhase final {
                     static_cast<ProxyId>(dynamic_tree_.user_data(node));
                 return callback(shape(proxy), fraction);
             });
-        static_cast<void>(static_tree_.ray_cast(
+        max_fraction = static_tree_.ray_cast(
             origin, translation, max_fraction,
             [&](AabbTree::NodeId node, float fraction) {
                 const ProxyId proxy =
                     static_cast<ProxyId>(static_tree_.user_data(node));
+                return callback(shape(proxy), fraction);
+            });
+        static_cast<void>(kinematic_tree_.ray_cast(
+            origin, translation, max_fraction,
+            [&](AabbTree::NodeId node, float fraction) {
+                const ProxyId proxy =
+                    static_cast<ProxyId>(kinematic_tree_.user_data(node));
                 return callback(shape(proxy), fraction);
             }));
     }
@@ -147,18 +200,20 @@ class BroadPhase final {
         Aabb fat_aabb{};
         AabbTree::NodeId node{AabbTree::null_node};
         bool is_static{};
+        bool kinematic{};
         bool moved{};
         bool alive{};
     };
 
+    [[nodiscard]] AabbTree& tree_of(const Proxy& proxy) noexcept;
     void buffer_move(ProxyId id);
 
     std::vector<Proxy> proxies_;
     std::vector<ProxyId> free_;
     std::vector<ProxyId> move_buffer_;
     AabbTree static_tree_;
+    AabbTree kinematic_tree_;
     AabbTree dynamic_tree_;
-    const AabbTree* found_tree_{};
 };
 
 } // namespace voxel

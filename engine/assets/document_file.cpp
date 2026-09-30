@@ -533,6 +533,75 @@ write_destruction(const DestructionSettings& settings) {
     return settings;
 }
 
+[[nodiscard]] json::Value write_physics(const PhysicsSettings& settings) {
+    json::Value result = json::Value::object();
+    result.set("gravity", write_vec3(settings.gravity));
+    result.set("fixed_step_seconds",
+               json::Value::number(settings.fixed_step_seconds));
+    result.set("substeps", json::Value::number(settings.substeps));
+    result.set("max_steps_per_frame",
+               json::Value::number(settings.max_steps_per_frame));
+    result.set("contact_hertz", json::Value::number(settings.contact_hertz));
+    result.set("contact_damping_ratio",
+               json::Value::number(settings.contact_damping_ratio));
+    result.set("contact_push_out_speed",
+               json::Value::number(settings.contact_push_out_speed));
+    result.set("restitution_threshold",
+               json::Value::number(settings.restitution_threshold));
+    result.set("linear_slop", json::Value::number(settings.linear_slop));
+    result.set("sleeping_enabled",
+               json::Value::boolean(settings.sleeping_enabled));
+    result.set("sleep_velocity_threshold",
+               json::Value::number(settings.sleep_velocity_threshold));
+    result.set("sleep_angular_velocity_threshold",
+               json::Value::number(settings.sleep_angular_velocity_threshold));
+    result.set("time_to_sleep", json::Value::number(settings.time_to_sleep));
+    result.set("continuous_enabled",
+               json::Value::boolean(settings.continuous_enabled));
+    return result;
+}
+
+[[nodiscard]] PhysicsSettings read_physics(const json::Value* source) {
+    PhysicsSettings settings{};
+    if (source == nullptr) {
+        return settings;
+    }
+    if (const json::Value* gravity = source->find("gravity")) {
+        settings.gravity = read_vec3(gravity);
+    }
+    const auto number = [&](const char* name, double fallback) {
+        return static_cast<float>(source->number_or(name, fallback));
+    };
+    const auto count = [&](const char* name, std::uint32_t fallback) {
+        return static_cast<std::uint32_t>(
+            source->number_or(name, static_cast<double>(fallback)));
+    };
+    settings.fixed_step_seconds =
+        number("fixed_step_seconds", settings.fixed_step_seconds);
+    settings.substeps = count("substeps", settings.substeps);
+    settings.max_steps_per_frame =
+        count("max_steps_per_frame", settings.max_steps_per_frame);
+    settings.contact_hertz = number("contact_hertz", settings.contact_hertz);
+    settings.contact_damping_ratio =
+        number("contact_damping_ratio", settings.contact_damping_ratio);
+    settings.contact_push_out_speed =
+        number("contact_push_out_speed", settings.contact_push_out_speed);
+    settings.restitution_threshold =
+        number("restitution_threshold", settings.restitution_threshold);
+    settings.linear_slop = number("linear_slop", settings.linear_slop);
+    settings.sleeping_enabled =
+        source->bool_or("sleeping_enabled", settings.sleeping_enabled);
+    settings.sleep_velocity_threshold =
+        number("sleep_velocity_threshold", settings.sleep_velocity_threshold);
+    settings.sleep_angular_velocity_threshold =
+        number("sleep_angular_velocity_threshold",
+               settings.sleep_angular_velocity_threshold);
+    settings.time_to_sleep = number("time_to_sleep", settings.time_to_sleep);
+    settings.continuous_enabled =
+        source->bool_or("continuous_enabled", settings.continuous_enabled);
+    return settings;
+}
+
 void expect_format(const json::Value& document, const char* format,
                    std::uint32_t version) {
     const std::string found = document.string_or("format", {});
@@ -572,6 +641,7 @@ std::string write_scene_text(const SceneAsset& asset) {
     json::Value settings = json::Value::object();
     settings.set("environment", write_environment(asset.settings.environment));
     settings.set("acoustics", write_acoustics(asset.settings.acoustics));
+    settings.set("physics", write_physics(asset.settings.physics));
     settings.set("destruction", write_destruction(asset.settings.destruction));
     settings.set("starting_camera", guid_text(asset.settings.starting_camera));
 
@@ -594,6 +664,7 @@ SceneAsset read_scene_text(std::string_view source) {
         asset.settings.environment =
             read_environment(settings->find("environment"));
         asset.settings.acoustics = read_acoustics(settings->find("acoustics"));
+        asset.settings.physics = read_physics(settings->find("physics"));
         asset.settings.destruction =
             read_destruction(settings->find("destruction"));
         asset.settings.starting_camera =

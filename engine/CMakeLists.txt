@@ -200,6 +200,7 @@ add_library(voxel_engine STATIC
     audio/mixer.cpp
     audio/spatial.cpp
     core/app.cpp
+    core/task_pool.cpp
     core/engine.cpp
     core/allocation_counter.cpp
     core/profile_capture.cpp
@@ -214,8 +215,10 @@ add_library(voxel_engine STATIC
     physics/box_collision.cpp
     physics/broad_phase.cpp
     physics/contact_recycle.cpp
+    physics/constraint_graph.cpp
     physics/contact_solver.cpp
-    physics/island.cpp
+    physics/physics_contacts.cpp
+    physics/physics_islands.cpp
     platform/sdl/desktop_sdl.cpp
     platform/sdl/input_sdl.cpp
     physics/mass_properties.cpp
@@ -400,6 +403,9 @@ target_link_libraries(voxel_engine
         GPUOpen::VulkanMemoryAllocator
 )
 
+find_package(Threads REQUIRED)
+target_link_libraries(voxel_engine PRIVATE Threads::Threads)
+
 if(UNIX AND NOT APPLE)
     find_package(X11)
     if(X11_FOUND AND X11_Xext_FOUND)
@@ -430,7 +436,7 @@ endif()
 if(MSVC)
     target_compile_options(voxel_engine PRIVATE /W4 /permissive-)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(voxel_engine PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(voxel_engine PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 endif()
 
 if(VOXEL_ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
