@@ -24,12 +24,12 @@ constexpr std::array<Reference, 11> references{{
     {"sparse", 2445.0, false},
     {"churn", 2955.0, false},
     {"barrage", 758.0, false},
-    {"bullets", 4667.0, false},
+    {"bullets", 7300.0, false},
     {"demolition", 125.9, false},
     {"city", 53317.0, true},
     {"lights", 11522.0, true},
     {"smoke", 1443.0, true},
-    {"terrain", 3044.0, true},
+    {"terrain", 20.5, true},
 }};
 
 const Reference* find_reference(std::string_view scenario) {
@@ -62,6 +62,9 @@ double interpolated_units(const std::vector<StageRecord>& stages,
         if (stage.passed) {
             result = stage.units;
             continue;
+        }
+        if (!stage.valid) {
+            return result;
         }
         const double over = stage.wall_mean_ms;
         if (i == 0) {

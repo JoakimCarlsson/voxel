@@ -102,7 +102,7 @@ std::uint32_t TerrainGenerator::height_at(std::int64_t world_x,
     const float detail = fbm({x * 0.045F, z * 0.045F}, {4, 400}) - 0.5F;
     const float rolling = std::clamp((hills - 0.5F) * 2.6F, -1.0F, 1.0F);
     const float metres =
-        9.0F + 6.0F * rolling + 20.0F * mountains + 1.2F * detail;
+        6.0F + 5.0F * rolling + 13.0F * mountains + 1.0F * detail;
     const float voxels = metres / VoxelGrid::voxel_size_meters;
     return static_cast<std::uint32_t>(std::clamp(
         voxels, 4.0F, static_cast<float>(terrain_max_height_voxels)));

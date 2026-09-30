@@ -12,8 +12,6 @@
 
 namespace voxel::bench {
 
-inline constexpr std::uint64_t spawn_frames = 2;
-
 struct BenchmarkOptions {
     double budget_ms{1000.0 / 60.0};
     std::uint32_t stage_frames{300};
@@ -33,6 +31,7 @@ struct StageRecord {
     double wall_p95_ms{};
     double wall_max_ms{};
     bool passed{};
+    bool valid{true};
     double checksum{};
     std::string note;
 };
@@ -47,7 +46,7 @@ struct ScenarioResult {
     std::uint32_t solver_lanes{};
 };
 
-[[nodiscard]] std::uint32_t units_at_level(std::uint32_t first,
+[[nodiscard]] std::uint32_t units_at_level(const Scenario& scenario,
                                            std::uint32_t level);
 
 class BenchmarkApp final : public App {

@@ -47,22 +47,21 @@ will move when that limit does.
 | `sparse` | crates | The `pile` field plus eight three-crate towers dropped from 18 m at every stage, so a few islands wake inside a large world that is mostly asleep. |
 | `churn` | crates | Crates pushed, moved, slept, woken, disabled, destroyed and created at random while a kinematic platform sweeps through, from a fixed seed. More crates mean more operations per second. In a Debug build the engine checks its island, set and graph bookkeeping after every step, so a broken invariant aborts the run. |
 | `barrage` | projectiles | Heavy-metal cubes fired at 15 m/s into masonry walls, forty to a wall. |
-| `bullets` | bullets | Small heavy blocks fired straight down at 200 m/s onto a 0.2 m floor with destruction off. The stage line and the JSON `note` report how many ended below the surface, which must be none with continuous collision on and all of them with `--no-continuous`. |
-| `demolition` | towers | A brick and mortar tower per unit, each hit by four heavy blocks at different heights, so the towers chip and shed debris. |
+| `bullets` | projectiles | Small heavy blocks fired at 200 m/s at a 0.2 m thick, 6 m high wall, a fresh volley at every stage, starting with one and doubling: 1, 2, 4, 8 and so on. The blocks stop dead on the wall, without restitution. A block that crosses the wall below its top counts as having gone through, and a stage where any does fails however fast it ran, so the score is the largest volley that never got through. The stage line and the JSON `note` say how many did. With `--no-continuous` every one does. |
 | `city` | buildings | Static brick buildings with glass windows on concrete ground, growing outward from the centre, under a physical sky, clouds and sun shadows. Stresses grid count, voxel cells and the world volume, which covers 102.4 m; buildings past it fall back to the slower index. Stops at 9216 buildings. |
 | `lights` | lights | A fixed district of 144 buildings in fog, lit by shadow-casting point lights and, for every fourth unit, spot lights. Stresses the light clusters, lighting, visibility and fog passes. |
 | `smoke` | emitters | Volumetric smoke plumes on a lattice. Stresses the particle simulation and the particle pass. |
-| `terrain` | chunks | A generated voxel landscape of 128 by 128 voxel chunks (12.8 m), up to 25 m high, with grass, dirt, rock and snow by slope and height, growing outward from the centre to 32 by 32 chunks (410 m). Static grids with no colliders, so it measures the renderer and memory only. |
+| `terrain` | m/s | A camera flies at a set speed, 22 m above the ground, around a loop over a landscape of 40 by 40 chunks (512 m) of grass, dirt, rock and snow. The whole world is generated before the run starts and is not timed. During the flight only the chunking is measured: chunks of 128 by 128 voxels (12.8 m) within 8 chunks are seeded into the scene as voxel grids ahead of the camera and destroyed behind it, and the world volume follows the camera. The load is the flight speed. Today every batch of new chunks stalls the frame for hundreds of milliseconds, mostly the renderer re-uploading the world, so the score is a modest speed. |
 
 The physics scenarios add awake bodies and debris; `city`, `lights`, `smoke` and
 `terrain` add almost no physics, so their scores are renderer and scene limits.
-A scenario can cap its own ramp (`Scenario::last_units`), which `city` and
-`terrain` use so the run ends before memory does.
+A scenario can cap its own ramp (`Scenario::last_units`), which `city` uses so
+the run ends before memory does.
 
-`terrain` builds its chunks with `TerrainGenerator::generate(ChunkCoord)` in
+`terrain` builds its world with `TerrainGenerator::generate(ChunkCoord)` in
 `benchmark/src/terrain.cpp`, a pure function of the seed and the chunk
 coordinate, so a chunk streamer can call it to produce the same landscape on
-demand.
+demand. The benchmark itself only calls it during setup.
 
 A scenario is one class in `benchmark/src/scenarios/`: it builds its static
 scene, says how to raise the load from one unit count to another, and where the

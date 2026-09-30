@@ -1,13 +1,30 @@
 #include "scenario.hpp"
 
 #include <limits>
+#include <numbers>
 
 namespace voxel::bench {
 
 void Scenario::tick(Scene&, std::uint64_t) {}
 
+bool Scenario::acceptable(const Scene&) const {
+    return true;
+}
+
 std::string Scenario::verdict(const Scene&) const {
     return {};
+}
+
+std::uint64_t Scenario::warmup_frames() const {
+    return 2;
+}
+
+bool Scenario::controls_camera() const {
+    return false;
+}
+
+double Scenario::growth() const {
+    return std::numbers::sqrt2;
 }
 
 std::uint32_t Scenario::last_units() const {
@@ -24,9 +41,9 @@ std::vector<std::unique_ptr<Scenario>> make_scenarios() {
     result.push_back(make_lights());
     result.push_back(make_smoke());
     result.push_back(make_terrain());
-    result.push_back(make_bullets());
     result.push_back(make_sparse());
     result.push_back(make_churn());
+    result.push_back(make_bullets());
     return result;
 }
 

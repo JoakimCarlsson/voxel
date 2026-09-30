@@ -84,10 +84,14 @@ RigidBodyHandle add_projectile(Scene& scene, Vec3 origin,
     const VoxelBodyHandle body = scene.create_voxel_body(
         VoxelBodyConfig{GridDims{voxels_across, voxels_across, voxels_across},
                         transform, VoxelBodyKind::Dynamic, -1});
-    scene.voxel_grid(scene.voxel_body_grid(body))
-        .fill({{0, 0, 0},
-               {voxels_across - 1, voxels_across - 1, voxels_across - 1}},
-              material_band_first(type));
+    VoxelGrid& grid = scene.voxel_grid(scene.voxel_body_grid(body));
+    const MaterialId id = material_band_first(type);
+    Material material = default_material(id);
+    material.restitution = 0.0F;
+    grid.set_material(id, material);
+    grid.fill(
+        {{0, 0, 0}, {voxels_across - 1, voxels_across - 1, voxels_across - 1}},
+        id);
     const RigidBodyHandle rigid = scene.voxel_body_rigid_body(body);
     scene.rigid_body(rigid).set_linear_velocity(velocity);
     return rigid;

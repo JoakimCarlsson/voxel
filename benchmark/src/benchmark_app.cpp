@@ -33,9 +33,11 @@ double state_checksum(const Scene& scene) {
 
 } // namespace
 
-std::uint32_t units_at_level(std::uint32_t first, std::uint32_t level) {
-    const double scale = std::pow(2.0, static_cast<double>(level) / 2.0);
-    return static_cast<std::uint32_t>(std::lround(first * scale));
+std::uint32_t units_at_level(const Scenario& scenario, std::uint32_t level) {
+    const double scale =
+        std::pow(scenario.growth(), static_cast<double>(level));
+    return static_cast<std::uint32_t>(
+        std::lround(static_cast<double>(scenario.first_units()) * scale));
 }
 
 BenchmarkApp::BenchmarkApp(std::vector<std::string> scenarios,
@@ -128,7 +130,7 @@ void BenchmarkApp::run_frame(const AppContext& context, const FrameInfo& frame,
                              double frame_ms) {
     if (frames_in_stage_ == 0) {
         begin_stage(context.scene, frame.frame_index);
-    } else if (frames_in_stage_ > spawn_frames) {
+    } else if (frames_in_stage_ > scenario_->warmup_frames()) {
         samples_.push_back(frame_ms);
     }
     scenario_->tick(context.scene, frame.frame_index);
@@ -137,10 +139,9 @@ void BenchmarkApp::run_frame(const AppContext& context, const FrameInfo& frame,
         finish_stage(context.scene);
         frames_in_stage_ = 0;
         ++level_;
-        const bool done = !stages_.back().passed ||
-                          level_ >= options_.max_stages ||
-                          units_at_level(scenario_->first_units(), level_) >
-                              scenario_->last_units();
+        const bool done =
+            !stages_.back().passed || level_ >= options_.max_stages ||
+            units_at_level(*scenario_, level_) > scenario_->last_units();
         if (done) {
             finish_scenario();
             if (index_ < names_.size()) {
@@ -152,26 +153,27 @@ void BenchmarkApp::run_frame(const AppContext& context, const FrameInfo& frame,
             return;
         }
     }
-    aim_camera(context.scene, frame.elapsed_seconds);
+    if (!scenario_->controls_camera()) {
+        aim_camera(context.scene, frame.elapsed_seconds);
+    }
     update_hud(context.scene, frame_ms);
 }
 
 void BenchmarkApp::begin_stage(Scene& scene, std::uint64_t frame_index) {
-    const std::uint32_t target =
-        units_at_level(scenario_->first_units(), level_);
+    const std::uint32_t target = units_at_level(*scenario_, level_);
     scenario_->raise(scene, {units_, target});
     units_ = target;
     samples_.clear();
     StageRecord record{};
     record.level = level_;
     record.units = target;
-    record.first_frame = frame_index + spawn_frames;
+    record.first_frame = frame_index + scenario_->warmup_frames();
     stages_.push_back(record);
 }
 
 void BenchmarkApp::finish_stage(const Scene& scene) {
     StageRecord& record = stages_.back();
-    record.frames = options_.stage_frames - spawn_frames;
+    record.frames = options_.stage_frames - scenario_->warmup_frames();
     std::ranges::sort(samples_);
     double total{};
     for (const double sample : samples_) {
@@ -180,7 +182,8 @@ void BenchmarkApp::finish_stage(const Scene& scene) {
     record.wall_mean_ms = total / static_cast<double>(samples_.size());
     record.wall_p95_ms = samples_[samples_.size() * 95 / 100];
     record.wall_max_ms = samples_.back();
-    record.passed = record.wall_mean_ms <= options_.budget_ms;
+    record.valid = scenario_->acceptable(scene);
+    record.passed = record.valid && record.wall_mean_ms <= options_.budget_ms;
     record.checksum = state_checksum(scene);
     record.note = scenario_->verdict(scene);
     solver_lanes_ = scene.physics().stats().solver_lanes;
@@ -189,7 +192,9 @@ void BenchmarkApp::finish_stage(const Scene& scene) {
                 std::string{scenario_->name()}.c_str(), record.level,
                 record.units, std::string{scenario_->unit()}.c_str(),
                 record.wall_mean_ms, record.wall_p95_ms, record.wall_max_ms,
-                record.passed ? "ok" : "over budget", record.note.c_str());
+                record.passed ? "ok"
+                              : (record.valid ? "over budget" : "failed"),
+                record.note.c_str());
     std::fflush(stdout);
 }
 
@@ -233,7 +238,7 @@ void BenchmarkApp::show_results(const AppContext& context) {
 void BenchmarkApp::aim_camera(Scene& scene, double elapsed_seconds) const {
     const CameraShot shot = scenario_->shot(units_);
     const auto angle =
-        static_cast<float>(0.6 * std::sin(0.3 * elapsed_seconds));
+        static_cast<float>(0.6 * std::sin(0.3 * elapsed_seconds)) + shot.yaw;
     const Vec3 position{shot.target.x + shot.distance * std::sin(angle),
                         shot.target.y + shot.height,
                         shot.target.z + shot.distance * std::cos(angle)};
