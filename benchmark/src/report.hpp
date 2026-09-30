@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <string_view>
 #include <vector>
+#include <voxel/profile_capture.hpp>
 
 namespace voxel::bench {
 
@@ -17,11 +18,10 @@ struct ReportContext {
     bool headless{};
     bool vsync{};
     std::uint32_t solver_lanes{};
-    std::filesystem::path capture;
     std::filesystem::path output;
 };
 
-void write_report(const ReportContext& context,
-                  const std::vector<StageRecord>& stages, std::uint32_t score);
+void write_report(const ReportContext& base, const ProfileCapture& capture,
+                  const ScenarioResult& result);
 
 } // namespace voxel::bench

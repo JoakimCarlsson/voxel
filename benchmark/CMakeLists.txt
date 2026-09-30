@@ -19,6 +19,8 @@ add_executable(voxel_benchmark
     src/main.cpp
     src/benchmark_app.cpp
     src/report.cpp
+    src/results_screen.cpp
+    src/scenes.cpp
     src/scoring.cpp
     src/terrain.cpp
     src/scenario.cpp

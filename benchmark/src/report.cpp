@@ -216,22 +216,19 @@ void write_json(const ReportContext& context,
 
 } // namespace
 
-void write_report(const ReportContext& context,
-                  const std::vector<StageRecord>& stages, std::uint32_t score) {
-    ProfileCapture capture;
-    try {
-        capture = load_profile_capture(context.capture);
-    } catch (const std::exception& problem) {
-        std::fprintf(stderr, "cannot read %s: %s\n",
-                     context.capture.string().c_str(), problem.what());
-    }
+void write_report(const ReportContext& base, const ProfileCapture& capture,
+                  const ScenarioResult& result) {
+    ReportContext context = base;
+    context.scenario = result.name;
+    context.unit = result.unit;
+    context.solver_lanes = result.solver_lanes;
     std::vector<StageMetrics> metrics;
-    metrics.reserve(stages.size());
-    for (const StageRecord& stage : stages) {
+    metrics.reserve(result.stages.size());
+    for (const StageRecord& stage : result.stages) {
         metrics.push_back(measure(capture, stage));
     }
-    print_table(context, stages, metrics, score);
-    write_json(context, stages, metrics, score);
+    print_table(context, result.stages, metrics, result.score);
+    write_json(context, result.stages, metrics, result.score);
 }
 
 } // namespace voxel::bench

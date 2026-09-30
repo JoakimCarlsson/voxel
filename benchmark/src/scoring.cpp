@@ -96,34 +96,6 @@ bool is_rendering_scenario(std::string_view scenario) {
     return reference != nullptr && reference->rendering;
 }
 
-std::string score_line(std::string_view scenario, double units) {
-    char text[160];
-    std::snprintf(text, sizeof text, "SCORE %s %.3f %.1f",
-                  std::string{scenario}.c_str(), units,
-                  points_for(scenario, units));
-    return text;
-}
-
-bool parse_score_line(std::string_view line, ScoreEntry& entry) {
-    constexpr std::string_view prefix = "SCORE ";
-    if (!line.starts_with(prefix)) {
-        return false;
-    }
-    line.remove_prefix(prefix.size());
-    const std::size_t first = line.find(' ');
-    const std::size_t second =
-        first == std::string_view::npos ? first : line.find(' ', first + 1);
-    if (second == std::string_view::npos) {
-        return false;
-    }
-    entry.scenario = std::string{line.substr(0, first)};
-    const std::string units{line.substr(first + 1, second - first - 1)};
-    const std::string points{line.substr(second + 1)};
-    entry.units = std::strtod(units.c_str(), nullptr);
-    entry.points = std::strtod(points.c_str(), nullptr);
-    return true;
-}
-
 ScoreSummary summarize_scores(const std::vector<ScoreEntry>& entries) {
     std::vector<double> physics;
     std::vector<double> rendering;

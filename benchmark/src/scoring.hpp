@@ -26,8 +26,6 @@ struct ScoreSummary {
 [[nodiscard]] double reference_units(std::string_view scenario);
 [[nodiscard]] double points_for(std::string_view scenario, double units);
 [[nodiscard]] bool is_rendering_scenario(std::string_view scenario);
-[[nodiscard]] std::string score_line(std::string_view scenario, double units);
-[[nodiscard]] bool parse_score_line(std::string_view line, ScoreEntry& entry);
 [[nodiscard]] ScoreSummary
 summarize_scores(const std::vector<ScoreEntry>& entries);
 void print_score_summary(const std::vector<ScoreEntry>& entries);

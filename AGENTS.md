@@ -83,7 +83,7 @@ cli/
 
 benchmark/
   src/scenarios/          The load scenarios: crate field (pile, rain, sparse), churn, barrage, bullets, demolition, city, lights, smoke, terrain
-  src/                    Ramp controller, report writer, the terrain generator and the voxel_benchmark entry point
+  src/                    Suite runner, results screen, scoring, report writer, the terrain generator and the voxel_benchmark entry point
   CMakeLists.txt          Standalone project for voxel_benchmark
 ```
 

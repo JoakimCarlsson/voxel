@@ -70,8 +70,11 @@ camera looks. Register it in `make_scenarios` and `scenario_names`.
 
 ## Score
 
-A run of every scenario ends with a score, in the manner of a graphics
-benchmark:
+A run ends with a score screen in the window, in the manner of a graphics
+benchmark: the overall score large in the middle, the physics and rendering
+scores beneath it, a bar and the points for every scenario, and an Exit button.
+The same figures are printed to the terminal and written to `summary.json`.
+A headless run has no window, so it only prints them.
 
 ```text
   Physics score        1006
@@ -99,7 +102,6 @@ runs, because debris does not settle the same way twice under different frame
 timings. Change the reference loads deliberately, and note the machine, when the
 engine gets faster or a scenario changes, since the change moves every score.
 
-A single scenario prints its own `SCORE` line with the same points.
 
 ## Determinism
 
@@ -122,18 +124,21 @@ rebuilds and `build render frame`, with the awake body, grid, light and voxel
 cell counts, and the heaviest GPU passes and CPU zones by time at the last
 stage.
 
-`--out <dir>` (default `benchmark-results`) receives, per scenario:
+`--out <dir>` (default `benchmark-results`) receives:
 
-- `<scenario>.vprof`, the full [profile capture](profiling.md), which opens in
-  the Profiler panel or reads with `voxel profile`;
-- `<scenario>.json`, the score, the run settings and one object per stage with
+- `benchmark.vprof`, the [profile capture](profiling.md) of the whole run, which
+  opens in the Profiler panel or reads with `voxel profile`; every stage in the
+  reports records the frames it covers;
+- `summary.json`, the overall, physics and rendering scores and the load and
+  points of each scenario;
+- `<scenario>.json` for each scenario, the score, the run settings and one object per stage with
   the same figures as the table plus contacts, voxel cells and the top zones.
 
 ## Arguments
 
 | Argument | Meaning |
 | --- | --- |
-| `--scenario <name\|all>` | `pile`, `rain`, `barrage`, `demolition`, `city`, `lights`, `smoke` or `terrain`; or `all` for every one in turn, each in its own process. The default is `all`. |
+| `--scenario <names\|all>` | One scenario name, a comma separated list such as `pile,rain`, or `all`, the default. Every scenario runs in the same window, one after another; the scene is emptied between them. |
 | `--headless` | No window. |
 | `--vsync` | Present in FIFO order instead of as fast as possible. |
 | `--width`, `--height` | Render size. 1600 by 900 when neither is given. `make benchmark 1080p` passes them for you; an explicit `--width` in `ARGS` wins. |
