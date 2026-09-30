@@ -16,6 +16,12 @@ make debug # Configure, build, and start a debug editor
 make build # Configure and build the editor without running it
 make build TARGET=engine # Configure and build only the standalone engine
 make build TARGET=cli # Configure and build the command-line front end
+make build TARGET=benchmark # Configure and build the benchmark tool
+make benchmark # Build the benchmark in Release and open its launcher
+make benchmark 1440p # Run the benchmark at 720p, 1080p, 1440p, 2160p or 4k
+make benchmark ARGS="--repeat 3 --baseline benchmark-results/before --out benchmark-results/after" # Compare with an earlier run
+make benchmark ARGS="--headless --mode threads" # Show how the physics scenarios scale from 1 to 8 threads
+make micro-benchmark # Run the headless engine micro-benchmarks
 make env   # Build the CLI and put it on the PATH
 make profile # Configure and run a Tracy-instrumented RelWithDebInfo build
 make fmt   # Format all first-party C++ files
@@ -25,7 +31,7 @@ ctest --test-dir build/cli --output-on-failure     # Headless CLI tests
 ```
 
 `make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine`,
-`TARGET=authoring` and `TARGET=cli`.
+`TARGET=authoring`, `TARGET=cli` and `TARGET=benchmark`.
 Build options and requirements are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Repository structure
@@ -76,13 +82,20 @@ cli/
   src/ops/                One file per noun: project, scene, prefab, entity, component, asset, schema
   tests/                  Headless CLI tests (voxel_cli_tests, CTest)
   CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
+
+benchmark/
+  src/scenarios/          The load scenarios: crate field (pile, rain, sparse), churn, barrage, bullets, demolition, city, lights, smoke, terrain, clouds, weather
+  src/                    Suite runner, launcher and results screens, settings, scoring, report writer, the terrain generator and the voxel_benchmark entry point
+  CMakeLists.txt          Standalone project for voxel_benchmark
 ```
 
-The editor is described in [docs/editor.md](docs/editor.md) and the CLI in
-[cli.md](cli.md). List editor and CLI sources explicitly in their
+The editor is described in [docs/editor.md](docs/editor.md), the CLI in
+[cli.md](cli.md) and the benchmark in [docs/benchmark.md](docs/benchmark.md). List editor and CLI sources explicitly in their
 `CMakeLists.txt`; they are not globbed.
 
-No game lives in this repository. A game is a **project**: a directory of vox
+The benchmark is a tool, not a game: it links only the public engine API,
+builds its scenes in code and ships in the repository so a change to the engine
+can be measured against it. No game lives in this repository. A game is a **project**: a directory of vox
 models, prefabs and scenes, plus its own CMake project that links the engine,
 kept outside the repository and opened by the editor. The editor has no play
 mode of its own: it launches the project's `game_executable` as a separate
@@ -216,6 +229,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
 | [docs/ui.md](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
 | [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
+| [docs/benchmark.md](docs/benchmark.md) | The `voxel_benchmark` tool: scenarios, the load ramp, scores and reports |
 | [docs/profiling.md](docs/profiling.md) | CPU and GPU zones, counters, `.vprof` captures, the Profiler panel, `voxel profile` |
 | [docs/api/](docs/api/) | Reference for every public type |
 
@@ -275,6 +289,10 @@ Build the CLI with `make build TARGET=cli` and check it against a project:
 `voxel session list` finds it and `--attach` lands the edit in the human's
 viewport and undo stack instead of on disk; **Project, Allow attached
 sessions** turns that off and the status bar says so.
+
+Run `make benchmark ARGS="--headless --scenario pile"` after a change to physics, destruction
+or the renderer, and compare its score and `.vprof` with the previous run. A full
+`make benchmark` ends with Physics, Rendering and Overall scores.
 
 Run `ctest --test-dir build/editor --output-on-failure` and
 `ctest --test-dir build/cli --output-on-failure` after `make build`, and

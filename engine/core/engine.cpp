@@ -305,6 +305,8 @@ RunOptions parse_run_options(int argc, char** argv) {
     options.profile = argument(arguments, "--profile");
     options.profile_warmup = number(arguments, "--profile-warmup", 0);
     options.headless = has_argument(arguments, "--headless");
+    options.vsync = !has_argument(arguments, "--no-vsync");
+    options.fixed_frame_time = has_argument(arguments, "--fixed-frame-time");
     options.window.embed_handle =
         static_cast<std::uintptr_t>(number(arguments, "--wid", 0));
     options.window.width = static_cast<int>(number(arguments, "--width", 1280));
@@ -350,6 +352,7 @@ int run(App& app, const RunOptions& options) {
             }
             VOXEL_PROFILE_ZONE("renderer");
             renderer.emplace(window->native_handle());
+            renderer->set_vsync(options.vsync);
         }
         std::optional<VoxelRendererVulkan> voxel_renderer_storage;
         {
@@ -523,9 +526,19 @@ int run(App& app, const RunOptions& options) {
                 window->set_text_input(text_input_enabled);
             }
 
+            int render_width = pixel_width;
+            int render_height = pixel_height;
+            if (!headless) {
+                const DisplaySize requested = render_resolution();
+                if (requested.width > 0 && requested.height > 0) {
+                    render_width = requested.width;
+                    render_height = requested.height;
+                }
+            }
+
             const Clock::time_point now = Clock::now();
             FrameInfo info{};
-            if (headless) {
+            if (headless || options.fixed_frame_time) {
                 info.delta_seconds = headless_step_seconds;
                 info.elapsed_seconds =
                     static_cast<double>(frame_index) * headless_step_seconds;
@@ -536,8 +549,8 @@ int run(App& app, const RunOptions& options) {
                              max_delta_seconds);
             }
             info.frame_index = frame_index++;
-            info.aspect_ratio = static_cast<float>(pixel_width) /
-                                static_cast<float>(pixel_height);
+            info.aspect_ratio = static_cast<float>(render_width) /
+                                static_cast<float>(render_height);
             previous = now;
 
             float physics_alpha = 1.0F;
@@ -636,12 +649,12 @@ int run(App& app, const RunOptions& options) {
                 submit_scene_audio(scene, info.delta_seconds);
             }
 
-            const RenderFrame frame = [&scene, &info, pixel_width,
-                                       pixel_height] {
+            const RenderFrame frame = [&scene, &info, render_width,
+                                       render_height] {
                 VOXEL_PROFILE_ZONE("build render frame");
                 RenderFrame built = build_render_frame(
-                    scene, Extent{static_cast<std::uint32_t>(pixel_width),
-                                  static_cast<std::uint32_t>(pixel_height)});
+                    scene, Extent{static_cast<std::uint32_t>(render_width),
+                                  static_cast<std::uint32_t>(render_height)});
                 built.delta_seconds = info.delta_seconds;
                 return built;
             }();
@@ -676,6 +689,9 @@ int run(App& app, const RunOptions& options) {
             if (wants_capture && !renderer->capture_pending()) {
                 renderer->request_capture();
             }
+            renderer->set_render_extent(
+                vk::Extent2D{static_cast<std::uint32_t>(render_width),
+                             static_cast<std::uint32_t>(render_height)});
             renderer->draw(
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},
@@ -699,6 +715,9 @@ int run(App& app, const RunOptions& options) {
             profiler.end_frame();
             VOXEL_PROFILE_FRAME_MARK;
             if (options.max_frames != 0 && frame_index >= options.max_frames) {
+                running = false;
+            }
+            if (app.wants_exit()) {
                 running = false;
             }
         }

@@ -108,6 +108,7 @@ Guides:
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
 | [User interface](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
 | [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
+| [Benchmark](docs/benchmark.md) | The `voxel_benchmark` tool: load ramps for physics, destruction and rendering, scores and reports |
 | [Profiling](docs/profiling.md) | CPU and GPU zones, counters, captures, the Profiler panel and `voxel profile` |
 
 API reference:

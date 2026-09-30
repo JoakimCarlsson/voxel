@@ -295,8 +295,10 @@ CompositePassVulkan::CompositePassVulkan(vk::Device device,
                        vk::DescriptorSetAllocateInfo{pool_, 1, &image_layout_})
                    .front();
         const std::array set_layouts{frame_layout, image_layout_};
+        const vk::PushConstantRange present_range{
+            vk::ShaderStageFlagBits::eFragment, 0, sizeof(PresentConstants)};
         layout_ = device_.createPipelineLayout(
-            vk::PipelineLayoutCreateInfo{{}, set_layouts});
+            vk::PipelineLayoutCreateInfo{{}, set_layouts, present_range});
     } catch (...) {
         cleanup();
         throw;
@@ -349,7 +351,20 @@ void CompositePassVulkan::record(const RecordContext& context,
     }
     const vk::CommandBuffer command_buffer = context.command_buffer;
     command_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline_);
-    set_viewport(command_buffer, context.extent);
+    const vk::Rect2D present = context.present_rect;
+    command_buffer.setViewport(
+        0, vk::Viewport{static_cast<float>(present.offset.x),
+                        static_cast<float>(present.offset.y),
+                        static_cast<float>(present.extent.width),
+                        static_cast<float>(present.extent.height), 0.0F, 1.0F});
+    command_buffer.setScissor(0, present);
+    const PresentConstants constants{
+        {static_cast<float>(present.offset.x),
+         static_cast<float>(present.offset.y)},
+        {static_cast<float>(present.extent.width),
+         static_cast<float>(present.extent.height)}};
+    command_buffer.pushConstants(layout_, vk::ShaderStageFlagBits::eFragment, 0,
+                                 sizeof(constants), &constants);
     const std::array sets{frame_set, set_};
     command_buffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout_,
                                       0, sets, {});

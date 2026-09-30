@@ -670,6 +670,107 @@ void set_window_title(std::string_view title) {
     static_cast<void>(SDL_SetWindowTitle(window, owned.c_str()));
 }
 
+namespace {
+
+DisplayMode& current_display_mode() {
+    static DisplayMode mode = DisplayMode::Windowed;
+    return mode;
+}
+
+DisplaySize& requested_render_resolution() {
+    static DisplaySize size{};
+    return size;
+}
+
+bool covers_desktop(SDL_Window* window, DisplayMode mode, DisplaySize size) {
+    if (mode != DisplayMode::Borderless) {
+        return false;
+    }
+    const SDL_DisplayMode* desktop =
+        SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
+    return desktop != nullptr && size.width >= desktop->w &&
+           size.height >= desktop->h;
+}
+
+void center_on_display(SDL_Window* window) {
+    static_cast<void>(SDL_SetWindowPosition(
+        window, SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(window)),
+        SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(window))));
+    static_cast<void>(SDL_SyncWindow(window));
+}
+
+} // namespace
+
+bool set_display_mode(DisplayMode mode, DisplaySize size) {
+    SDL_Window* window = state().window;
+    if (window == nullptr) {
+        return false;
+    }
+    bool applied = SDL_SetWindowFullscreen(window, false);
+    static_cast<void>(SDL_SyncWindow(window));
+    if (mode == DisplayMode::Fullscreen || covers_desktop(window, mode, size)) {
+        applied = SDL_SetWindowFullscreenMode(window, nullptr) && applied;
+        applied = SDL_SetWindowFullscreen(window, true) && applied;
+    } else {
+        if (size.width <= 0 || size.height <= 0) {
+            return false;
+        }
+        applied =
+            SDL_SetWindowBordered(window, mode == DisplayMode::Windowed) &&
+            applied;
+        static_cast<void>(SDL_SyncWindow(window));
+        constexpr int attempts = 4;
+        for (int attempt = 0; attempt < attempts; ++attempt) {
+            applied =
+                SDL_SetWindowSize(window, size.width, size.height) && applied;
+            static_cast<void>(SDL_SyncWindow(window));
+            int width{};
+            int height{};
+            if (SDL_GetWindowSizeInPixels(window, &width, &height) &&
+                width == size.width && height == size.height) {
+                break;
+            }
+        }
+        center_on_display(window);
+    }
+    static_cast<void>(SDL_SyncWindow(window));
+    if (applied) {
+        current_display_mode() = mode;
+    }
+    return applied;
+}
+
+DisplayMode display_mode() noexcept {
+    return current_display_mode();
+}
+
+void set_render_resolution(DisplaySize size) {
+    requested_render_resolution() = size;
+}
+
+DisplaySize render_resolution() noexcept {
+    return requested_render_resolution();
+}
+
+DisplaySize window_size() noexcept {
+    SDL_Window* window = state().window;
+    DisplaySize size{};
+    if (window != nullptr) {
+        static_cast<void>(
+            SDL_GetWindowSizeInPixels(window, &size.width, &size.height));
+    }
+    return size;
+}
+
+DisplaySize desktop_size() noexcept {
+    SDL_Window* window = state().window;
+    const SDL_DisplayID display = window != nullptr
+                                      ? SDL_GetDisplayForWindow(window)
+                                      : SDL_GetPrimaryDisplay();
+    const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(display);
+    return mode != nullptr ? DisplaySize{mode->w, mode->h} : DisplaySize{};
+}
+
 float display_scale() noexcept {
     SDL_Window* window = state().window;
     if (window == nullptr) {

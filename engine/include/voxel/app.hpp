@@ -54,6 +54,7 @@ class App {
     [[nodiscard]] virtual bool plays_audio() const;
     [[nodiscard]] virtual bool plays_animation() const;
     [[nodiscard]] virtual bool plays_particles() const;
+    [[nodiscard]] virtual bool wants_exit() const;
 };
 
 } // namespace voxel

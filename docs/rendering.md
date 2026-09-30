@@ -461,6 +461,21 @@ pass stores, so a pixel that has just lost its history is blurred harder and a
 converged one keeps its contact shadows sharp. Because visibility is bounded,
 the same thresholds hold in any scene.
 
+## Presentation
+
+The offscreen passes, the G-buffer and the history targets are all sized by the
+render extent, which is the window's size unless `set_render_resolution` asks
+for another (see [Desktop](api/desktop.md)). The composite pass is the only one
+that writes the swapchain: it draws a fullscreen triangle into the largest
+rectangle of the window that has the render extent's aspect ratio, centred, and
+samples the tonemapped result with a bilinear filter of four taps, or one tap
+when the rectangle is the window and the sizes match. The swapchain is cleared
+black first, so the rest of the window is bars. The user interface and Dear
+ImGui draw afterwards at the window's own resolution. When the render extent
+differs from the window's, the offscreen passes use their own depth image and the
+swapchain pass a cleared one of its own; a screenshot captures what was
+presented, bars included.
+
 ## Composite
 
 Visibility is upsampled per pixel from the 3x3 half-resolution samples around

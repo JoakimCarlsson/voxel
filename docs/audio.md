@@ -167,7 +167,7 @@ user-editable DSP graph is outside the scope of this module.
 
 ## Profiling it
 
-`make benchmark` includes `voxel_audio_benchmark`, which runs representative
+`make micro-benchmark` includes `voxel_audio_benchmark`, which runs representative
 outdoor, indoor and crowded scenes and reports per-frame coordination cost,
 audible against virtualised voice counts, rays actually cast per frame and
 dropped commands, then times the mixer alone against real time. It is where an

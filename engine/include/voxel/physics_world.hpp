@@ -32,6 +32,7 @@ struct PhysicsSettings {
     bool contact_recycling_enabled{true};
     bool continuous_enabled{true};
     std::uint32_t worker_threads{0};
+    std::uint32_t simd_lanes{0};
 };
 
 struct PhysicsDebug {
@@ -50,6 +51,7 @@ struct PhysicsStats {
     std::uint32_t islands{};
     std::uint32_t recycled_contacts{};
     std::uint32_t contact_colors{};
+    std::uint32_t solver_lanes{};
     std::uint32_t overflow_contacts{};
 };
 

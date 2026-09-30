@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -380,6 +381,11 @@ void RendererVulkan::request_resize() noexcept {
     resize_requested_ = true;
 }
 
+void RendererVulkan::set_vsync(bool enabled) noexcept {
+    vsync_ = enabled;
+    resize_requested_ = true;
+}
+
 void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
     const auto capabilities =
         physical_device_.getSurfaceCapabilitiesKHR(surface_);
@@ -421,6 +427,18 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
         return;
     }
 
+    vk::PresentModeKHR present_mode = vk::PresentModeKHR::eFifo;
+    if (!vsync_) {
+        const auto modes = physical_device_.getSurfacePresentModesKHR(surface_);
+        for (const auto wanted :
+             {vk::PresentModeKHR::eImmediate, vk::PresentModeKHR::eMailbox}) {
+            if (std::ranges::find(modes, wanted) != modes.end()) {
+                present_mode = wanted;
+                break;
+            }
+        }
+    }
+
     const vk::SwapchainCreateInfoKHR info{
         {},
         surface_,
@@ -435,7 +453,7 @@ void RendererVulkan::create_swapchain(int pixel_width, int pixel_height) {
         nullptr,
         capabilities.currentTransform,
         choose_composite_alpha(capabilities.supportedCompositeAlpha),
-        vk::PresentModeKHR::eFifo,
+        present_mode,
         true,
         {}};
     swapchain_ = device_.createSwapchainKHR(info);
@@ -504,6 +522,82 @@ void RendererVulkan::create_offscreen_target() {
     resize_requested_ = false;
 }
 
+void RendererVulkan::set_render_extent(vk::Extent2D extent) noexcept {
+    requested_render_extent_ = extent;
+}
+
+vk::Extent2D RendererVulkan::effective_render_extent() const noexcept {
+    if (headless_ || requested_render_extent_.width == 0 ||
+        requested_render_extent_.height == 0) {
+        return swapchain_extent_;
+    }
+    return requested_render_extent_;
+}
+
+vk::Rect2D RendererVulkan::present_rect(vk::Extent2D render) const noexcept {
+    const float scale = std::min(static_cast<float>(swapchain_extent_.width) /
+                                     static_cast<float>(render.width),
+                                 static_cast<float>(swapchain_extent_.height) /
+                                     static_cast<float>(render.height));
+    const auto width = static_cast<std::uint32_t>(
+        std::lround(static_cast<float>(render.width) * scale));
+    const auto height = static_cast<std::uint32_t>(
+        std::lround(static_cast<float>(render.height) * scale));
+    const auto clamped_width = std::min(width, swapchain_extent_.width);
+    const auto clamped_height = std::min(height, swapchain_extent_.height);
+    return vk::Rect2D{{static_cast<std::int32_t>(
+                           (swapchain_extent_.width - clamped_width) / 2),
+                       static_cast<std::int32_t>(
+                           (swapchain_extent_.height - clamped_height) / 2)},
+                      {clamped_width, clamped_height}};
+}
+
+void RendererVulkan::create_scene_depth(vk::Extent2D extent) {
+    const VkImageCreateInfo image_info =
+        vk::ImageCreateInfo{{},
+                            vk::ImageType::e2D,
+                            depth_format,
+                            vk::Extent3D{extent.width, extent.height, 1},
+                            1,
+                            1,
+                            vk::SampleCountFlagBits::e1,
+                            vk::ImageTiling::eOptimal,
+                            vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                            vk::SharingMode::eExclusive,
+                            0,
+                            nullptr,
+                            vk::ImageLayout::eUndefined};
+    VmaAllocationCreateInfo allocation_info{};
+    allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
+    require(vmaCreateImage(allocator_, &image_info, &allocation_info,
+                           &scene_depth_image_, &scene_depth_allocation_,
+                           nullptr),
+            "Could not create the Vulkan scene depth attachment");
+    scene_depth_view_ = device_.createImageView(vk::ImageViewCreateInfo{
+        {},
+        vk::Image{scene_depth_image_},
+        vk::ImageViewType::e2D,
+        depth_format,
+        {},
+        vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0,
+                                  1}});
+    scene_depth_extent_ = extent;
+}
+
+void RendererVulkan::destroy_scene_depth() noexcept {
+    if (device_ && scene_depth_view_) {
+        device_.destroyImageView(scene_depth_view_);
+    }
+    scene_depth_view_ = nullptr;
+    if (allocator_ != nullptr && scene_depth_image_ != nullptr) {
+        vmaDestroyImage(allocator_, scene_depth_image_,
+                        scene_depth_allocation_);
+    }
+    scene_depth_image_ = nullptr;
+    scene_depth_allocation_ = nullptr;
+    scene_depth_extent_ = vk::Extent2D{};
+}
+
 void RendererVulkan::create_depth_attachment(vk::Extent2D extent) {
     const VkImageCreateInfo image_info =
         vk::ImageCreateInfo{{},
@@ -548,6 +642,7 @@ void RendererVulkan::destroy_swapchain() noexcept {
         color_image_ = nullptr;
         color_allocation_ = nullptr;
     }
+    destroy_scene_depth();
     if (device_ && depth_view_) {
         device_.destroyImageView(depth_view_);
     }
@@ -673,6 +768,23 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
         vkResetCommandBuffer(static_cast<VkCommandBuffer>(command_buffer_), 0),
         "Could not reset the Vulkan command buffer");
 
+    const vk::Extent2D render_extent = effective_render_extent();
+    const bool scaled = render_extent != swapchain_extent_;
+    if (scaled &&
+        (scene_depth_extent_ != render_extent || !scene_depth_view_)) {
+        device_.waitIdle();
+        destroy_scene_depth();
+        create_scene_depth(render_extent);
+    } else if (!scaled && scene_depth_view_) {
+        device_.waitIdle();
+        destroy_scene_depth();
+    }
+    const vk::ImageView offscreen_depth =
+        scaled ? scene_depth_view_ : depth_view_;
+    const vk::Image offscreen_depth_image =
+        scaled ? vk::Image{scene_depth_image_} : vk::Image{depth_image_};
+    const vk::Rect2D present = present_rect(render_extent);
+
     const vk::CommandBufferBeginInfo begin_info{
         vk::CommandBufferUsageFlagBits::eOneTimeSubmit};
     command_buffer_.begin(begin_info);
@@ -712,37 +824,58 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
             vk::ImageLayout::eDepthAttachmentOptimal,
             VK_QUEUE_FAMILY_IGNORED,
             VK_QUEUE_FAMILY_IGNORED,
-            vk::Image{depth_image_},
+            offscreen_depth_image,
             depth_range};
         command_buffer_.pipelineBarrier(
             vk::PipelineStageFlagBits::eTopOfPipe,
             vk::PipelineStageFlagBits::eEarlyFragmentTests |
                 vk::PipelineStageFlagBits::eLateFragmentTests,
             {}, {}, {}, to_depth);
-
-        const bool has_offscreen = static_cast<bool>(passes.record_offscreen);
-        if (has_offscreen) {
-            passes.record_offscreen(OffscreenContext{
-                command_buffer_, swapchain_extent_, depth_view_, depth_format,
-                gpu_profiler_.get()});
-            const vk::ImageMemoryBarrier depth_reuse{
-                vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+        if (scaled) {
+            const vk::ImageMemoryBarrier to_present_depth{
+                {},
                 vk::AccessFlagBits::eDepthStencilAttachmentRead |
                     vk::AccessFlagBits::eDepthStencilAttachmentWrite,
-                vk::ImageLayout::eDepthAttachmentOptimal,
+                vk::ImageLayout::eUndefined,
                 vk::ImageLayout::eDepthAttachmentOptimal,
                 VK_QUEUE_FAMILY_IGNORED,
                 VK_QUEUE_FAMILY_IGNORED,
                 vk::Image{depth_image_},
                 depth_range};
             command_buffer_.pipelineBarrier(
-                vk::PipelineStageFlagBits::eLateFragmentTests,
+                vk::PipelineStageFlagBits::eTopOfPipe,
                 vk::PipelineStageFlagBits::eEarlyFragmentTests |
                     vk::PipelineStageFlagBits::eLateFragmentTests,
-                {}, {}, {}, depth_reuse);
+                {}, {}, {}, to_present_depth);
         }
 
-        const vk::ClearValue clear_value{vk::ClearColorValue{clear_color}};
+        const bool has_offscreen = static_cast<bool>(passes.record_offscreen);
+        if (has_offscreen) {
+            passes.record_offscreen(OffscreenContext{
+                command_buffer_, render_extent, offscreen_depth, depth_format,
+                gpu_profiler_.get()});
+            if (!scaled) {
+                const vk::ImageMemoryBarrier depth_reuse{
+                    vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+                    vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                        vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+                    vk::ImageLayout::eDepthAttachmentOptimal,
+                    vk::ImageLayout::eDepthAttachmentOptimal,
+                    VK_QUEUE_FAMILY_IGNORED,
+                    VK_QUEUE_FAMILY_IGNORED,
+                    vk::Image{depth_image_},
+                    depth_range};
+                command_buffer_.pipelineBarrier(
+                    vk::PipelineStageFlagBits::eLateFragmentTests,
+                    vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                        vk::PipelineStageFlagBits::eLateFragmentTests,
+                    {}, {}, {}, depth_reuse);
+            }
+        }
+
+        const std::array<float, 4> bars{0.0F, 0.0F, 0.0F, 1.0F};
+        const vk::ClearValue clear_value{
+            vk::ClearColorValue{scaled ? bars : clear_color}};
         const vk::RenderingAttachmentInfo color_attachment{
             swapchain_views_[image_index],
             vk::ImageLayout::eColorAttachmentOptimal,
@@ -760,8 +893,8 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
             vk::ResolveModeFlagBits::eNone,
             {},
             vk::ImageLayout::eUndefined,
-            has_offscreen ? vk::AttachmentLoadOp::eLoad
-                          : vk::AttachmentLoadOp::eClear,
+            (has_offscreen && !scaled) ? vk::AttachmentLoadOp::eLoad
+                                       : vk::AttachmentLoadOp::eClear,
             vk::AttachmentStoreOp::eDontCare,
             depth_clear};
         const vk::RenderingInfo rendering_info{
@@ -776,8 +909,8 @@ void RendererVulkan::draw(int pixel_width, int pixel_height,
         command_buffer_.beginRendering(rendering_info);
         if (passes.record_scene) {
             passes.record_scene(RecordContext{
-                command_buffer_, swapchain_extent_, swapchain_format_,
-                depth_format, gpu_profiler_.get()});
+                command_buffer_, swapchain_extent_, render_extent, present,
+                swapchain_format_, depth_format, gpu_profiler_.get()});
         }
         if (passes.record_overlay) {
             VOXEL_PROFILE_GPU_ZONE(

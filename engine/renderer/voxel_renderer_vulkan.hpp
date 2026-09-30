@@ -65,6 +65,11 @@ class ComputePassVulkan final {
     std::uint32_t push_constant_bytes_{};
 };
 
+struct PresentConstants {
+    float origin[2];
+    float size[2];
+};
+
 class CompositePassVulkan final {
   public:
     CompositePassVulkan(vk::Device device,
