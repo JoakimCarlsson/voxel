@@ -1,5 +1,9 @@
 #include "core/task_pool.hpp"
 
+#include "core/profiling.hpp"
+
+#include <string>
+
 namespace voxel {
 
 namespace {
@@ -32,6 +36,8 @@ TaskPool::~TaskPool() {
 }
 
 void TaskPool::worker_loop(std::uint32_t index) {
+    const std::string thread_name = "physics worker " + std::to_string(index);
+    profile_thread_name(thread_name);
     std::uint32_t seen = 0;
     for (;;) {
         int spins = 0;
@@ -46,7 +52,10 @@ void TaskPool::worker_loop(std::uint32_t index) {
         if (stopping_.load(std::memory_order_acquire)) {
             return;
         }
-        call_(data_, index);
+        {
+            VOXEL_PROFILE_ZONE("worker job");
+            call_(data_, index);
+        }
         finished_.fetch_add(1, std::memory_order_release);
     }
 }

@@ -57,6 +57,17 @@ void raise_window();
 [[nodiscard]] std::uintptr_t window_handle() noexcept;
 void request_quit();
 void set_window_title(std::string_view title);
+
+enum class DisplayMode : std::uint8_t { Windowed, Borderless, Fullscreen };
+
+struct DisplaySize {
+    int width{};
+    int height{};
+};
+
+bool set_display_mode(DisplayMode mode, DisplaySize size);
+[[nodiscard]] DisplayMode display_mode() noexcept;
+[[nodiscard]] DisplaySize desktop_size() noexcept;
 [[nodiscard]] float display_scale() noexcept;
 
 [[nodiscard]] std::filesystem::path

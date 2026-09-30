@@ -23,6 +23,10 @@ bool Scenario::controls_camera() const {
     return false;
 }
 
+std::uint32_t Scenario::stage_count() const {
+    return 0;
+}
+
 double Scenario::growth() const {
     return std::numbers::sqrt2;
 }
@@ -41,6 +45,8 @@ std::vector<std::unique_ptr<Scenario>> make_scenarios() {
     result.push_back(make_lights());
     result.push_back(make_smoke());
     result.push_back(make_terrain());
+    result.push_back(make_clouds());
+    result.push_back(make_weather());
     result.push_back(make_sparse());
     result.push_back(make_churn());
     result.push_back(make_bullets());
@@ -57,8 +63,9 @@ std::unique_ptr<Scenario> make_scenario(std::string_view name) {
 }
 
 std::vector<std::string_view> scenario_names() {
-    return {"pile",       "rain", "sparse", "barrage", "bullets", "churn",
-            "demolition", "city", "lights", "smoke",   "terrain"};
+    return {"pile",    "rain",       "sparse", "barrage", "bullets",
+            "churn",   "demolition", "city",   "lights",  "smoke",
+            "terrain", "clouds",     "weather"};
 }
 
 } // namespace voxel::bench

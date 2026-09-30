@@ -120,7 +120,9 @@ void JobPool::worker() {
 ```
 
 The engine names its own audio thread `audio`, so the mixer's `audio callback`
-and `mix` zones appear under it.
+and `mix` zones appear under it. The physics thread pool's workers are named
+`physics worker N` and record one `worker job` zone per dispatch, which includes
+any time the worker spends spinning at a stage barrier.
 
 ## The capture file
 

@@ -6,12 +6,59 @@ produces is how much load a scene can hold inside a frame budget, so an
 engine change can be compared with the one before it.
 
 ```sh
-make benchmark                                  # every scenario, in a window
-make benchmark ARGS="--scenario rain"           # one scenario
-make benchmark ARGS="--headless --scenario pile"
+make benchmark                                  # opens the launcher
+make benchmark ARGS="--run"                     # skip the launcher, run everything
+make benchmark ARGS="--headless --scenario pile"  # no window, for scripts and agents
 make benchmark 1440p                            # 720p, 1080p, 1440p, 2160p or 4k
 make build TARGET=benchmark                 # Debug build, for lint
 ```
+
+## The launcher
+
+With a window and no `--run`, the tool opens a launcher in the window before it
+measures anything. It is built from the engine's own `voxel::ui` controls, the
+same tree a game uses, and it edits one settings struct, `BenchmarkSettings`,
+which is also what the command line fills in, so a person and an agent set
+exactly the same things:
+
+| Setting | In the launcher | On the command line |
+| --- | --- | --- |
+| Scenarios | check boxes, with All, Physics, Rendering and None | `--scenario names`, `all`, `physics` or `rendering` |
+| Mode | Score, Thread scaling or Display sweep | `--mode score\|threads\|display` |
+| Physics threads, solver width | choice rows | `--threads`, `--lanes` |
+| Frame budget, stage length, repeats | choice rows | `--budget-ms`, `--stage-frames`, `--repeat` |
+| Sleeping, continuous collision | check boxes | `--no-sleep`, `--no-continuous` |
+| Window mode and resolution | choice rows: windowed, borderless, fullscreen; 720p, 1080p, 1440p, 2160p, native | `--display`, `--width`, `--height` |
+| Display sweep | the window modes and resolutions to try | `--sweep-modes`, `--sweep-resolutions` |
+| Baseline | a text field | `--baseline` |
+
+Run starts the measurement, and the results screen offers Run again, which goes
+back to the launcher with the same settings, and Exit. The launcher keeps the
+settings of the last run in the per-user configuration directory and starts from
+them next time. The output directory is fixed for a process and shown
+read-only; set it with `--out`. `--vsync` and `--headless` are command line
+only, because they decide how the window and renderer are created.
+
+An agent uses the command line. `--print-settings` prints the effective
+settings as JSON and exits, `--save-settings file` writes them and carries on,
+and `--settings file` loads them, with any other flag applied on top. The file
+has `format` `voxel.benchmark.settings` and `version` 1; another version is
+rejected with a message naming both. A run started with `--headless`,
+`--run` or `--settings` never reads the launcher's saved settings, so it does
+not depend on what a person last chose.
+
+## Display modes
+
+The display settings measure the same scenes as a window, a borderless window
+and a fullscreen display, at different resolutions. `Display sweep` mode runs the
+selected scenarios once for every ticked window mode and resolution pair in a
+single process. Between two configurations the tool changes the running window
+with `voxel::set_display_mode`, waits about a second for the swapchain to
+follow, and continues. The result is a table with one column per configuration
+and `sweep.json` next to it. A fullscreen entry switches the display to the
+closest video mode the display offers to the resolution, so run it when you
+can afford the display changing. A display sweep needs a window and is refused
+with `--headless`.
 
 ## How a run works
 
@@ -51,6 +98,8 @@ will move when that limit does.
 | `city` | buildings | Static brick buildings with glass windows on concrete ground, growing outward from the centre, under a physical sky, clouds and sun shadows. Stresses grid count, voxel cells and the world volume, which covers 102.4 m; buildings past it fall back to the slower index. Stops at 9216 buildings. |
 | `lights` | lights | A fixed district of 144 buildings in fog, lit by shadow-casting point lights and, for every fourth unit, spot lights. Stresses the light clusters, lighting, visibility and fog passes. |
 | `smoke` | emitters | Volumetric smoke plumes on a lattice. Stresses the particle simulation and the particle pass. |
+| `clouds` | fps | The same 144 building district under the physical sky, held for one stage each at no clouds, few, scattered, broken, overcast, heavy, and heavy with the sun's cloud shadows off. A fixed-load scenario: it does not ramp, it reports the frame time of every setting and its score is the frames per second of the slowest. |
+| `weather` | fps | The same district held for one stage each in clear, cloudy, overcast, drizzle, rain, storm, snow and blizzard, with the clouds' coverage, density and type, fog, wind, wet, puddled and snowy surfaces, rain and snow particle fields following the camera, and lightning flashes in the storm. The presets and numbers are those of the materials test project. Also fixed-load, scored by the slowest condition. |
 | `terrain` | m/s | A camera flies at a set speed, 22 m above the ground, around a loop over a landscape of 40 by 40 chunks (512 m) of grass, dirt, rock and snow. The whole world is generated before the run starts and is not timed. During the flight only the chunking is measured: chunks of 128 by 128 voxels (12.8 m) within 8 chunks are seeded into the scene as voxel grids ahead of the camera and destroyed behind it, and the world volume follows the camera. The load is the flight speed. Today every batch of new chunks stalls the frame for hundreds of milliseconds, mostly the renderer re-uploading the world, so the score is a modest speed. |
 
 The physics scenarios add awake bodies and debris; `city`, `lights`, `smoke` and
@@ -88,8 +137,8 @@ scenario reached its cap, extrapolates linearly from its last stage. That load
 is divided by a fixed reference load and multiplied by 1000, so 1000 points
 means the reference machine. The physics score is the geometric mean of `pile`,
 `rain`, `sparse`, `churn`, `barrage`, `bullets` and `demolition`, the rendering
-score that of `city`, `lights`, `smoke` and `terrain`, and the overall score the
-geometric mean of all eleven. `benchmark-results/summary.json` holds them with
+score that of `city`, `lights`, `smoke`, `terrain`, `clouds` and `weather`, and the overall score the
+geometric mean of all thirteen. `benchmark-results/summary.json` holds them with
 each scenario's load and points.
 
 The reference loads are in `benchmark/src/scoring.cpp`. They were measured on an
@@ -102,9 +151,73 @@ timings. Change the reference loads deliberately, and note the machine, when the
 engine gets faster or a scenario changes, since the change moves every score.
 
 
+## Comparing runs
+
+To see what a change did, keep the results of a run, change the code, and run
+again against them:
+
+```sh
+make benchmark ARGS="--headless --repeat 3 --out benchmark-results/before"
+# ... change the engine ...
+make benchmark ARGS="--headless --repeat 3 --baseline benchmark-results/before --out benchmark-results/after"
+```
+
+After the score summary the tool prints, per scenario, the load before and now,
+the change, the noise band and a verdict of better, worse or same. Every
+scenario whose verdict is not the same then gets its stage at the largest load
+both runs reached: the frame and GPU time before and now, and the four zones
+whose time changed most, so it shows which part of the step got faster or
+slower. The fixed-load scenarios list the conditions whose frame time moved by
+10% or more. The results screen shows the change beside each scenario, green
+when it is better than the noise and red when it is worse. `comparison.json`
+holds the table. The baseline must be another directory than `--out`; a
+difference in resolution, threads, lanes, stage length, budget or CPU is
+reported as a warning above the table.
+
+`--repeat N` runs the whole list N times in the same window. The score of a
+scenario is the median run and the summary shows the spread between the best and
+the worst run. A change smaller than the larger of 3% and half of either run's
+spread counts as noise. Each run writes `<scenario>-r<N>.json`, and
+`<scenario>.json` is the median one. Use at least three repeats for changes that
+are meant to be a few percent.
+
+`summary.json` records the commit (with a `+` when the working tree had changes),
+the date, the CPU, and the settings of the run, so a saved directory says what it
+measured.
+
+## Analysis
+
+After each scenario's table the tool prints an analysis of its last stage, which
+is the one that failed the budget or the largest one that ran, and stores the
+same figures under `analysis` in `<scenario>.json`. It is where to look for what
+to improve:
+
+- **bound**: `GPU-bound` when the GPU takes at least 80% of the frame,
+  `CPU-bound` at 50% or less, otherwise balanced, with the time spent waiting
+  for the GPU.
+- **CPU time**: the six heaviest zones by self time, each with its share of the
+  frame and a growth exponent from a fit over every stage: `n^1.0` scales
+  linearly with the load, `n^2` quadratically, and a value near 0 does not
+  grow. A heavy zone with a high exponent is what limits the score at higher
+  loads.
+- **GPU passes**: the six heaviest passes with their share.
+- **workers**: the time the physics worker threads spend inside jobs, summed
+  over the threads. It includes spinning at stage barriers, so a large figure
+  next to a slow solve means the workers are waiting, not working.
+- **hitches**: the percentage of frames over the budget, the frames more than
+  three times the median, and the worst frame with the zone that dominated it.
+  The score uses the mean, so this is where rare stalls show.
+- **memory**: peak resident memory, GPU memory in use and allocations per
+  frame.
+- **physics**: awake bodies, contacts, solver colours, the contacts that found
+  no free colour and were solved serially, and islands.
+
+The headline, such as `CPU-bound: solve contacts 63%`, is shown beside each
+scenario on the results screen and stored in `summary.json`.
+
 ## Thread scaling
 
-`--threads-sweep` answers how much the worker threads buy. It gives every
+`--mode threads` answers how much the worker threads buy. It gives every
 physics scenario the same ramp at 1, 2, 4 and 8 threads and reports the load
 each reached. A speedup close to 1 means the scenario's cost is not in the
 threaded part of the step: `pile` is dominated by per-body loops in
@@ -148,7 +261,12 @@ stage.
 
 | Argument | Meaning |
 | --- | --- |
-| `--scenario <names\|all>` | One scenario name, a comma separated list such as `pile,rain`, or `all`, the default. Every scenario runs in the same window, one after another; the scene is emptied between them. |
+| `--scenario <names>` | One scenario name, a comma separated list such as `pile,rain`, `all`, `physics` or `rendering`. Every scenario runs in the same window, one after another; the scene is emptied between them. |
+| `--run` | Start without the launcher. |
+| `--settings <file>`, `--save-settings <file>`, `--print-settings` | Load, write or print the settings as JSON; see the launcher. |
+| `--mode <score\|threads\|display>` | What to run: the score, a thread sweep or a display sweep. |
+| `--display <windowed\|borderless\|fullscreen>` | The window mode of a score or thread run. |
+| `--sweep-modes <modes>`, `--sweep-resolutions <WxH,...>` | What a display sweep tries, for example `windowed,fullscreen` and `1920x1080,2560x1440`. |
 | `--headless` | No window. |
 | `--vsync` | Present in FIFO order instead of as fast as possible. |
 | `--width`, `--height` | Render size. 1600 by 900 when neither is given. `make benchmark 1080p` passes them for you; an explicit `--width` in `ARGS` wins. |
@@ -156,9 +274,12 @@ stage.
 | `--stage-frames <n>` | Frames per stage. |
 | `--max-stages <n>` | Stage cap. |
 | `--threads <n>` | Physics worker threads, counting the calling thread. `0`, the default, lets the engine choose. |
+| `--repeat <n>` | Run the list n times and score the median; see Comparing runs. |
+| `--baseline <dir>` | Compare with the results in another directory. |
+| `--threads-sweep`, `--display-sweep` | Shorthands for `--mode threads` and `--mode display`. |
 | `--threads-sweep` | Run every selected scenario at 1, 2, 4 and 8 threads in the same window and show a scaling table instead of a score: the load reached at each thread count and the speedup from one thread to eight. Without `--scenario` it runs the physics scenarios only, since threads do not change the rendering ones. `sweep.json` holds the table and `<scenario>-t<N>.json` each run. |
 | `--lanes <4\|8>` | Force the four-wide or eight-wide solver path. `0`, the default, picks the widest the CPU supports. The report shows the width the solver used. |
 | `--no-sleep` | Turn sleeping off, so settled bodies stay in the solver. |
 | `--no-continuous` | Turn continuous collision off. |
 | `--out <dir>` | Where captures and reports go. |
-| `--list` | Prints the scenario names. |
+| `--list` | Prints each scenario with its kind and unit. |

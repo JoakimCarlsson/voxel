@@ -16,10 +16,12 @@ struct ResultsHeading {
 
 void build_results_screen(ui::Ui& ui, const std::vector<ScoreEntry>& entries,
                           const ResultsHeading& heading,
+                          std::function<void()> on_again,
                           std::function<void()> on_exit);
 
-void build_sweep_screen(ui::Ui& ui, const std::vector<SweepRow>& rows,
+void build_sweep_screen(ui::Ui& ui, const SweepTable& table,
                         const ResultsHeading& heading,
+                        std::function<void()> on_again,
                         std::function<void()> on_exit);
 
 } // namespace voxel::bench

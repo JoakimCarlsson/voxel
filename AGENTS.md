@@ -17,9 +17,10 @@ make build # Configure and build the editor without running it
 make build TARGET=engine # Configure and build only the standalone engine
 make build TARGET=cli # Configure and build the command-line front end
 make build TARGET=benchmark # Configure and build the benchmark tool
-make benchmark ARGS="--scenario rain" # Build the benchmark in Release and run it in a window
+make benchmark # Build the benchmark in Release and open its launcher
 make benchmark 1440p # Run the benchmark at 720p, 1080p, 1440p, 2160p or 4k
-make benchmark ARGS="--threads-sweep" # Show how the physics scenarios scale from 1 to 8 threads
+make benchmark ARGS="--repeat 3 --baseline benchmark-results/before --out benchmark-results/after" # Compare with an earlier run
+make benchmark ARGS="--headless --mode threads" # Show how the physics scenarios scale from 1 to 8 threads
 make micro-benchmark # Run the headless engine micro-benchmarks
 make env   # Build the CLI and put it on the PATH
 make profile # Configure and run a Tracy-instrumented RelWithDebInfo build
@@ -83,8 +84,8 @@ cli/
   CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
 
 benchmark/
-  src/scenarios/          The load scenarios: crate field (pile, rain, sparse), churn, barrage, bullets, demolition, city, lights, smoke, terrain
-  src/                    Suite runner, results screen, scoring, report writer, the terrain generator and the voxel_benchmark entry point
+  src/scenarios/          The load scenarios: crate field (pile, rain, sparse), churn, barrage, bullets, demolition, city, lights, smoke, terrain, clouds, weather
+  src/                    Suite runner, launcher and results screens, settings, scoring, report writer, the terrain generator and the voxel_benchmark entry point
   CMakeLists.txt          Standalone project for voxel_benchmark
 ```
 

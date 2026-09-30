@@ -670,6 +670,60 @@ void set_window_title(std::string_view title) {
     static_cast<void>(SDL_SetWindowTitle(window, owned.c_str()));
 }
 
+namespace {
+
+DisplayMode& current_display_mode() {
+    static DisplayMode mode = DisplayMode::Windowed;
+    return mode;
+}
+
+} // namespace
+
+bool set_display_mode(DisplayMode mode, DisplaySize size) {
+    SDL_Window* window = state().window;
+    if (window == nullptr || size.width <= 0 || size.height <= 0) {
+        return false;
+    }
+    bool applied = SDL_SetWindowFullscreen(window, false);
+    applied = SDL_SetWindowBordered(window, mode == DisplayMode::Windowed) &&
+              applied;
+    switch (mode) {
+    case DisplayMode::Windowed:
+    case DisplayMode::Borderless:
+        applied = SDL_SetWindowSize(window, size.width, size.height) && applied;
+        break;
+    case DisplayMode::Fullscreen: {
+        SDL_DisplayMode chosen{};
+        const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+        if (SDL_GetClosestFullscreenDisplayMode(display, size.width,
+                                                size.height, 0.0F, true,
+                                                &chosen)) {
+            applied = SDL_SetWindowFullscreenMode(window, &chosen) && applied;
+        }
+        applied = SDL_SetWindowFullscreen(window, true) && applied;
+        break;
+    }
+    }
+    static_cast<void>(SDL_SyncWindow(window));
+    if (applied) {
+        current_display_mode() = mode;
+    }
+    return applied;
+}
+
+DisplayMode display_mode() noexcept {
+    return current_display_mode();
+}
+
+DisplaySize desktop_size() noexcept {
+    SDL_Window* window = state().window;
+    const SDL_DisplayID display =
+        window != nullptr ? SDL_GetDisplayForWindow(window)
+                          : SDL_GetPrimaryDisplay();
+    const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(display);
+    return mode != nullptr ? DisplaySize{mode->w, mode->h} : DisplaySize{};
+}
+
 float display_scale() noexcept {
     SDL_Window* window = state().window;
     if (window == nullptr) {

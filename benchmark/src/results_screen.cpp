@@ -1,6 +1,8 @@
 #include "results_screen.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <voxel/ui_button.hpp>
 #include <voxel/ui_container.hpp>
@@ -17,9 +19,45 @@ constexpr ui::Color4 accent_color{1.0F, 0.72F, 0.25F, 1.0F};
 constexpr float bar_full_points = 2000.0F;
 
 std::string points_text(double points) {
+    if (points <= 0.0) {
+        return "-";
+    }
     char text[32];
     std::snprintf(text, sizeof text, "%.0f", points);
     return text;
+}
+
+std::string change_text(const ScoreEntry& entry) {
+    if (!entry.has_change) {
+        return "";
+    }
+    char text[32];
+    std::snprintf(text, sizeof text, "%+.1f%%", entry.change_percent);
+    return text;
+}
+
+ui::Color4 change_color(const ScoreEntry& entry) {
+    const double noise = std::max(3.0, 0.5 * entry.spread_percent);
+    if (!entry.has_change || std::abs(entry.change_percent) <= noise) {
+        return caption_color;
+    }
+    return entry.change_percent > 0.0 ? ui::Color4{0.45F, 0.9F, 0.5F, 1.0F}
+                                      : ui::Color4{1.0F, 0.45F, 0.4F, 1.0F};
+}
+
+void add_buttons(ui::Control& column, std::function<void()> on_again,
+                 std::function<void()> on_exit) {
+    auto& row = column.add<ui::HBoxContainer>();
+    row.set_h_size_flags(ui::SizeFlags::ShrinkCenter);
+    row.add_constant_override("separation", 14.0F);
+    if (on_again) {
+        auto& again = row.add<ui::Button>("Run again");
+        again.set_custom_minimum_size({160.0F, 40.0F});
+        again.on_pressed = std::move(on_again);
+    }
+    auto& exit = row.add<ui::Button>("Exit");
+    exit.set_custom_minimum_size({160.0F, 40.0F});
+    exit.on_pressed = std::move(on_exit);
 }
 
 ui::Label& add_label(ui::Control& parent, std::string text, float size,
@@ -43,7 +81,7 @@ void add_score_block(ui::Control& row, const std::string& caption,
 void add_scenario_rows(ui::Control& parent,
                        const std::vector<ScoreEntry>& entries) {
     auto& grid = parent.add<ui::GridContainer>();
-    grid.set_columns(3);
+    grid.set_columns(5);
     grid.add_constant_override("h_separation", 18.0F);
     grid.add_constant_override("v_separation", 6.0F);
     for (const ScoreEntry& entry : entries) {
@@ -58,6 +96,8 @@ void add_scenario_rows(ui::Control& parent,
             add_label(grid, points_text(entry.points), 18.0F, accent_color);
         points.set_horizontal_alignment(ui::HorizontalAlignment::Right);
         points.set_custom_minimum_size({80.0F, 0.0F});
+        add_label(grid, entry.bottleneck, 15.0F, caption_color);
+        add_label(grid, change_text(entry), 16.0F, change_color(entry));
     }
 }
 
@@ -65,6 +105,7 @@ void add_scenario_rows(ui::Control& parent,
 
 void build_results_screen(ui::Ui& ui, const std::vector<ScoreEntry>& entries,
                           const ResultsHeading& heading,
+                          std::function<void()> on_again,
                           std::function<void()> on_exit) {
     const ScoreSummary summary = summarize_scores(entries);
     auto& center = ui.add<ui::CenterContainer>();
@@ -93,14 +134,12 @@ void build_results_screen(ui::Ui& ui, const std::vector<ScoreEntry>& entries,
 
     auto& settings = add_label(column, heading.settings, 16.0F, caption_color);
     settings.set_horizontal_alignment(ui::HorizontalAlignment::Center);
-    auto& exit = column.add<ui::Button>("Exit");
-    exit.set_h_size_flags(ui::SizeFlags::ShrinkCenter);
-    exit.set_custom_minimum_size({160.0F, 40.0F});
-    exit.on_pressed = std::move(on_exit);
+    add_buttons(column, std::move(on_again), std::move(on_exit));
 }
 
-void build_sweep_screen(ui::Ui& ui, const std::vector<SweepRow>& rows,
+void build_sweep_screen(ui::Ui& ui, const SweepTable& table,
                         const ResultsHeading& heading,
+                        std::function<void()> on_again,
                         std::function<void()> on_exit) {
     auto& center = ui.add<ui::CenterContainer>();
     center.set_anchors_and_offsets_preset(ui::LayoutPreset::FullRect);
@@ -110,23 +149,26 @@ void build_sweep_screen(ui::Ui& ui, const std::vector<SweepRow>& rows,
                                 {40.0F, 32.0F, 40.0F, 32.0F}));
     auto& column = panel.add<ui::VBoxContainer>();
     column.add_constant_override("separation", 14.0F);
-    auto& title = add_label(column, "THREAD SCALING", 34.0F, title_color);
+    std::string heading_text = table.title;
+    std::ranges::transform(heading_text, heading_text.begin(), [](char c) {
+        return static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    });
+    auto& title = add_label(column, heading_text, 34.0F, title_color);
     title.set_horizontal_alignment(ui::HorizontalAlignment::Center);
 
     auto& grid = column.add<ui::GridContainer>();
-    grid.set_columns(static_cast<std::uint32_t>(sweep_thread_counts.size()) +
-                     2);
+    grid.set_columns(static_cast<std::uint32_t>(table.columns.size()) + 2);
     grid.add_constant_override("h_separation", 22.0F);
     grid.add_constant_override("v_separation", 8.0F);
     add_label(grid, "scenario", 18.0F, caption_color);
-    for (const std::uint32_t threads : sweep_thread_counts) {
-        auto& head = add_label(grid, std::to_string(threads) + " threads",
-                               18.0F, caption_color);
+    for (const std::string& name : table.columns) {
+        auto& head = add_label(grid, name, 16.0F, caption_color);
         head.set_horizontal_alignment(ui::HorizontalAlignment::Right);
     }
-    auto& speed_head = add_label(grid, "speedup", 18.0F, caption_color);
-    speed_head.set_horizontal_alignment(ui::HorizontalAlignment::Right);
-    for (const SweepRow& row : rows) {
+    auto& ratio_head =
+        add_label(grid, table.ratio_header, 18.0F, caption_color);
+    ratio_head.set_horizontal_alignment(ui::HorizontalAlignment::Right);
+    for (const SweepRow& row : table.rows) {
         add_label(grid, row.scenario, 20.0F, title_color);
         for (const double units : row.units) {
             char text[32];
@@ -136,19 +178,16 @@ void build_sweep_screen(ui::Ui& ui, const std::vector<SweepRow>& rows,
         }
         const double first = row.units.empty() ? 0.0 : row.units.front();
         const double last = row.units.empty() ? 0.0 : row.units.back();
-        char speed[32];
-        std::snprintf(speed, sizeof speed, "%.2fx",
+        char ratio[32];
+        std::snprintf(ratio, sizeof ratio, "%.2fx",
                       first > 0.0 ? last / first : 0.0);
-        auto& cell = add_label(grid, speed, 22.0F, accent_color);
+        auto& cell = add_label(grid, ratio, 22.0F, accent_color);
         cell.set_horizontal_alignment(ui::HorizontalAlignment::Right);
     }
 
     auto& settings = add_label(column, heading.settings, 16.0F, caption_color);
     settings.set_horizontal_alignment(ui::HorizontalAlignment::Center);
-    auto& exit = column.add<ui::Button>("Exit");
-    exit.set_h_size_flags(ui::SizeFlags::ShrinkCenter);
-    exit.set_custom_minimum_size({160.0F, 40.0F});
-    exit.on_pressed = std::move(on_exit);
+    add_buttons(column, std::move(on_again), std::move(on_exit));
 }
 
 } // namespace voxel::bench

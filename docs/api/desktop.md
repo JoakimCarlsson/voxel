@@ -94,6 +94,11 @@ empty string when the clipboard holds no text.
 void raise_window();
 void request_quit();
 void set_window_title(std::string_view title);
+enum class DisplayMode : std::uint8_t { Windowed, Borderless, Fullscreen };
+struct DisplaySize { int width{}; int height{}; };
+bool set_display_mode(DisplayMode mode, DisplaySize size);
+[[nodiscard]] DisplayMode display_mode() noexcept;
+[[nodiscard]] DisplaySize desktop_size() noexcept;
 [[nodiscard]] float display_scale() noexcept;
 ```
 
@@ -106,7 +111,14 @@ handed to a child process through [`WindowConfig::embed_handle`](window.md). `re
 window had been closed: the current frame finishes, then `run` returns 0.
 `raise_window` brings the window to the front, which is what an editor does
 when something asks it to show itself rather than start a second copy.
-`display_scale` is the system scale factor of the display the window is on, and
+`set_display_mode` changes the running window: `Windowed` is a bordered window of
+the given size, `Borderless` the same without a border, and `Fullscreen` takes
+the display over at the closest video mode the display offers to the size. It
+returns false when there is no window or the platform refused, and
+`display_mode` is the last mode it applied. The renderer follows the resulting
+resize on its own, but a frame or two pass before the swapchain matches, so an
+application that measures should wait. `desktop_size` is the resolution of the
+display the window is on. `display_scale` is the system scale factor of the display the window is on, and
 is 1 when there is no window.
 
 ## Embedding another process

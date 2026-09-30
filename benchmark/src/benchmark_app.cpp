@@ -1,13 +1,17 @@
 #include "benchmark_app.hpp"
 
+#include "analysis.hpp"
+#include "launcher_screen.hpp"
 #include "results_screen.hpp"
 #include "scenarios/staging.hpp"
 #include "scenes.hpp"
 #include "scoring.hpp"
+#include "suite_report.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <voxel/desktop.hpp>
 #include <voxel/ui_container.hpp>
 
@@ -17,6 +21,7 @@ namespace {
 
 constexpr std::uint64_t intro_frames = 45;
 constexpr std::uint64_t between_frames = 60;
+constexpr std::uint64_t settle_frames = 75;
 
 double state_checksum(const Scene& scene) {
     double checksum{};
@@ -40,18 +45,55 @@ std::uint32_t units_at_level(const Scenario& scenario, std::uint32_t level) {
         std::lround(static_cast<double>(scenario.first_units()) * scale));
 }
 
-BenchmarkApp::BenchmarkApp(std::vector<RunSpec> runs, BenchmarkOptions options,
-                           bool interactive, bool sweep)
-    : runs_{std::move(runs)}, options_{options}, interactive_{interactive},
-      sweep_{sweep} {}
+BenchmarkApp::BenchmarkApp(Launch launch)
+    : launch_{std::move(launch)}, settings_{launch_.settings},
+      current_display_{launch_.initial_display} {}
 
 void BenchmarkApp::start(const AppContext& context) {
-    add_camera_and_sun(context.scene);
-    auto& margin = context.ui.add<ui::MarginContainer>();
+    if (launch_.show_launcher) {
+        show_menu(context);
+    } else {
+        begin_suite(context);
+    }
+}
+
+void BenchmarkApp::create_hud(ui::Ui& ui) {
+    ui.root().clear_children();
+    auto& margin = ui.add<ui::MarginContainer>();
     margin.set_anchors_and_offsets_preset(ui::LayoutPreset::FullRect);
     margin.add_constant_override("margin_left", 16.0F);
     margin.add_constant_override("margin_top", 16.0F);
     hud_ = &margin.add<ui::Label>();
+}
+
+void BenchmarkApp::show_backdrop(const AppContext& context) {
+    Scene& scene = context.scene;
+    clear_scene(scene);
+    static_cast<void>(add_camera_and_sun(scene));
+    scene.environment().set_background_mode(BackgroundMode::Sky);
+    scene.camera(scene.current_camera())
+        .look_at_from({0.0F, 12.0F, 40.0F}, {0.0F, 12.0F, 0.0F});
+}
+
+void BenchmarkApp::show_menu(const AppContext& context) {
+    show_backdrop(context);
+    context.ui.root().clear_children();
+    hud_ = nullptr;
+    build_launcher(context.ui, settings_,
+                   {[this] { run_requested_ = true; }, [] { request_quit(); }});
+    phase_ = Phase::Menu;
+}
+
+void BenchmarkApp::begin_suite(const AppContext& context) {
+    runs_ = make_runs(settings_);
+    options_ = make_options(settings_);
+    options_.capture = launch_.capture;
+    results_.clear();
+    index_ = 0;
+    show_backdrop(context);
+    create_hud(context.ui);
+    phase_ = Phase::Intro;
+    phase_frames_ = 0;
 }
 
 void BenchmarkApp::update(const AppContext& context, const FrameInfo& frame) {
@@ -64,9 +106,21 @@ void BenchmarkApp::update(const AppContext& context, const FrameInfo& frame) {
     last_frame_ = now;
     have_last_frame_ = true;
     switch (phase_) {
+    case Phase::Menu:
+        if (run_requested_) {
+            run_requested_ = false;
+            static_cast<void>(save_settings(user_settings_path(), settings_));
+            begin_suite(context);
+        }
+        break;
+    case Phase::Settle:
+        set_hud("Switching display\n" + display_label(current_display_));
+        if (++phase_frames_ >= settle_frames) {
+            begin_scenario(context);
+        }
+        break;
     case Phase::Intro:
-        set_hud("VOXEL BENCHMARK\n" + std::to_string(runs_.size()) +
-                " scenarios");
+        set_hud("VOXEL BENCHMARK\n" + std::to_string(runs_.size()) + " runs");
         if (++phase_frames_ >= intro_frames) {
             begin_scenario(context);
         }
@@ -75,16 +129,17 @@ void BenchmarkApp::update(const AppContext& context, const FrameInfo& frame) {
         run_frame(context, frame, frame_ms);
         break;
     case Phase::Between:
-        set_hud("Next: " + runs_[index_].scenario +
-                (sweep_
-                     ? "  " + std::to_string(runs_[index_].threads) + " threads"
-                     : std::string{}));
+        set_hud("Next: " + runs_[index_].scenario);
         if (++phase_frames_ >= between_frames) {
             begin_scenario(context);
         }
         break;
     case Phase::Results:
-        finished_ = !interactive_;
+        if (again_requested_) {
+            again_requested_ = false;
+            show_menu(context);
+        }
+        finished_ = !launch_.interactive;
         break;
     }
 }
@@ -101,16 +156,18 @@ bool BenchmarkApp::wants_exit() const {
     return finished_;
 }
 
-const std::vector<ScenarioResult>& BenchmarkApp::results() const noexcept {
-    return results_;
-}
-
-bool BenchmarkApp::completed() const noexcept {
-    return phase_ == Phase::Results;
-}
-
 void BenchmarkApp::begin_scenario(const AppContext& context) {
     Scene& scene = context.scene;
+    if (!launch_.headless && runs_[index_].display != current_display_) {
+        current_display_ = runs_[index_].display;
+        static_cast<void>(
+            set_display_mode(current_display_.mode,
+                             {static_cast<int>(current_display_.width),
+                              static_cast<int>(current_display_.height)}));
+        phase_ = Phase::Settle;
+        phase_frames_ = 0;
+        return;
+    }
     scenario_ = make_scenario(runs_[index_].scenario);
     clear_scene(scene);
     PhysicsSettings settings{};
@@ -142,9 +199,12 @@ void BenchmarkApp::run_frame(const AppContext& context, const FrameInfo& frame,
         finish_stage(context.scene);
         frames_in_stage_ = 0;
         ++level_;
-        const bool done =
-            !stages_.back().passed || level_ >= options_.max_stages ||
-            units_at_level(*scenario_, level_) > scenario_->last_units();
+        const bool fixed = scenario_->stage_count() > 0;
+        const bool done = fixed ? level_ >= scenario_->stage_count()
+                                : !stages_.back().passed ||
+                                      level_ >= options_.max_stages ||
+                                      units_at_level(*scenario_, level_) >
+                                          scenario_->last_units();
         if (done) {
             finish_scenario();
             if (index_ < runs_.size()) {
@@ -163,7 +223,9 @@ void BenchmarkApp::run_frame(const AppContext& context, const FrameInfo& frame,
 }
 
 void BenchmarkApp::begin_stage(Scene& scene, std::uint64_t frame_index) {
-    const std::uint32_t target = units_at_level(*scenario_, level_);
+    const std::uint32_t target = scenario_->stage_count() > 0
+                                     ? level_ + 1
+                                     : units_at_level(*scenario_, level_);
     scenario_->raise(scene, {units_, target});
     units_ = target;
     samples_.clear();
@@ -205,12 +267,17 @@ void BenchmarkApp::finish_scenario() {
     ScenarioResult result{};
     result.name = std::string{scenario_->name()};
     result.threads = runs_[index_].threads;
+    result.repeat = runs_[index_].repeat;
+    result.display = runs_[index_].display;
     result.unit = std::string{scenario_->unit()};
     result.stages = stages_;
     for (const StageRecord& stage : stages_) {
         result.score = stage.passed ? stage.units : result.score;
     }
-    result.units = interpolated_units(stages_, options_.budget_ms);
+    result.fixed = scenario_->stage_count() > 0;
+    result.units = result.fixed
+                       ? fixed_units(stages_)
+                       : interpolated_units(stages_, options_.budget_ms);
     result.points = points_for(result.name, result.units);
     result.solver_lanes = solver_lanes_;
     results_.push_back(std::move(result));
@@ -218,30 +285,31 @@ void BenchmarkApp::finish_scenario() {
 }
 
 void BenchmarkApp::show_results(const AppContext& context) {
-    Scene& scene = context.scene;
-    clear_scene(scene);
-    static_cast<void>(add_camera_and_sun(scene));
-    scene.environment().set_background_mode(BackgroundMode::Sky);
-    scene.camera(scene.current_camera())
-        .look_at_from({0.0F, 12.0F, 40.0F}, {0.0F, 12.0F, 0.0F});
-    hud_->set_text("");
-    char settings[128];
-    std::snprintf(settings, sizeof settings, "%.0f x %.0f  |  budget %.2f ms",
-                  context.ui.root().size().x, context.ui.root().size().y,
+    show_backdrop(context);
+    context.ui.root().clear_children();
+    hud_ = nullptr;
+    const SuiteOutcome outcome = write_suite_reports(
+        settings_, results_, launch_.capture, launch_.headless);
+    if (!outcome.message.empty()) {
+        std::fprintf(stderr, "%s\n", outcome.message.c_str());
+    }
+    char settings[160];
+    std::snprintf(settings, sizeof settings, "%s  |  budget %.2f ms",
+                  settings_.mode == RunMode::DisplaySweep
+                      ? "several displays"
+                      : display_label(current_display_).c_str(),
                   options_.budget_ms);
-    if (sweep_) {
-        build_sweep_screen(context.ui, sweep_rows(results_), {settings},
+    std::function<void()> again;
+    if (launch_.interactive) {
+        again = [this] { again_requested_ = true; };
+    }
+    if (outcome.mode == RunMode::Score) {
+        build_results_screen(context.ui, outcome.entries, {settings}, again,
+                             [] { request_quit(); });
+    } else {
+        build_sweep_screen(context.ui, outcome.table, {settings}, again,
                            [] { request_quit(); });
-        phase_ = Phase::Results;
-        return;
     }
-    std::vector<ScoreEntry> entries;
-    entries.reserve(results_.size());
-    for (const ScenarioResult& result : results_) {
-        entries.push_back({result.name, result.units, result.points});
-    }
-    build_results_screen(context.ui, entries, {settings},
-                         [] { request_quit(); });
     phase_ = Phase::Results;
 }
 
@@ -256,18 +324,25 @@ void BenchmarkApp::aim_camera(Scene& scene, double elapsed_seconds) const {
 }
 
 void BenchmarkApp::set_hud(const std::string& text) {
+    if (hud_ == nullptr) {
+        return;
+    }
     hud_->set_text(text);
 }
 
 void BenchmarkApp::update_hud(const Scene& scene, double frame_ms) {
+    if (hud_ == nullptr) {
+        return;
+    }
     char text[320];
     std::snprintf(text, sizeof text,
-                  "[%zu/%zu] %s   %u threads\nlevel %u   %u %s\n%.2f ms   "
+                  "[%zu/%zu] %s   %u threads   %s\nlevel %u   %u %s\n%.2f ms   "
                   "budget %.2f ms\nvoxel bodies %zu   awake %u",
                   index_ + 1, runs_.size(),
                   std::string{scenario_->name()}.c_str(), runs_[index_].threads,
-                  level_, units_, std::string{scenario_->unit()}.c_str(),
-                  frame_ms, options_.budget_ms, scene.voxel_bodies().size(),
+                  display_label(runs_[index_].display).c_str(), level_, units_,
+                  std::string{scenario_->unit()}.c_str(), frame_ms,
+                  options_.budget_ms, scene.voxel_bodies().size(),
                   scene.physics().stats().awake_bodies);
     hud_->set_text(text);
 }

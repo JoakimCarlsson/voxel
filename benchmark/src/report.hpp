@@ -1,5 +1,6 @@
 #pragma once
 
+#include "analysis.hpp"
 #include "benchmark_app.hpp"
 
 #include <filesystem>
@@ -20,9 +21,10 @@ struct ReportContext {
     std::uint32_t solver_lanes{};
     std::filesystem::path output;
     std::string file_suffix;
+    bool fixed{};
 };
 
-void write_report(const ReportContext& base, const ProfileCapture& capture,
-                  const ScenarioResult& result);
+Analysis write_report(const ReportContext& base, const ProfileCapture& capture,
+                      const ScenarioResult& result);
 
 } // namespace voxel::bench

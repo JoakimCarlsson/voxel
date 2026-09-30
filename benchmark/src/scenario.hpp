@@ -29,6 +29,7 @@ class Scenario {
     [[nodiscard]] virtual std::string_view unit() const = 0;
     [[nodiscard]] virtual std::uint32_t first_units() const = 0;
     [[nodiscard]] virtual double growth() const;
+    [[nodiscard]] virtual std::uint32_t stage_count() const;
     [[nodiscard]] virtual std::uint32_t last_units() const;
     [[nodiscard]] virtual bool controls_camera() const;
     [[nodiscard]] virtual std::uint64_t warmup_frames() const;
@@ -53,6 +54,8 @@ std::unique_ptr<Scenario> make_city();
 std::unique_ptr<Scenario> make_lights();
 std::unique_ptr<Scenario> make_smoke();
 std::unique_ptr<Scenario> make_terrain();
+std::unique_ptr<Scenario> make_clouds();
+std::unique_ptr<Scenario> make_weather();
 std::unique_ptr<Scenario> make_sparse();
 std::unique_ptr<Scenario> make_churn();
 

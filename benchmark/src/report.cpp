@@ -54,13 +54,7 @@ double counter_mean(const ProfileSummary& summary, std::string_view name) {
 }
 
 StageMetrics measure(const ProfileCapture& capture, const StageRecord& stage) {
-    std::size_t first = capture.frames.size();
-    for (std::size_t slot = 0; slot < capture.frames.size(); ++slot) {
-        if (capture.frames[slot].index == stage.first_frame) {
-            first = slot;
-            break;
-        }
-    }
+    const std::size_t first = find_stage_slot(capture, stage);
     StageMetrics metrics{};
     if (first == capture.frames.size()) {
         return metrics;
@@ -108,8 +102,8 @@ StageMetrics measure(const ProfileCapture& capture, const StageRecord& stage) {
 
 void print_table(const ReportContext& context,
                  const std::vector<StageRecord>& stages,
-                 const std::vector<StageMetrics>& metrics,
-                 std::uint32_t score) {
+                 const std::vector<StageMetrics>& metrics, std::uint32_t score,
+                 const ScenarioResult& result) {
     std::printf("\n%s (%s)\n", std::string{context.scenario}.c_str(),
                 std::string{context.unit}.c_str());
     std::printf("%7s %9s %8s %8s %8s %8s %8s %8s %8s %8s %8s %8s %10s\n",
@@ -118,11 +112,12 @@ void print_table(const ReportContext& context,
     for (std::size_t i = 0; i < stages.size(); ++i) {
         const StageMetrics& m = metrics[i];
         std::printf("%7u %9u %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.0f "
-                    "%8.0f %8.0f %10.0f\n",
+                    "%8.0f %8.0f %10.0f  %s\n",
                     stages[i].level, stages[i].units, m.frame.mean_ms,
                     m.frame.p95_ms, m.gpu.mean_ms, m.physics_ms,
                     m.destruction_ms, m.colliders_ms, m.render_frame_ms,
-                    m.awake_bodies, m.grids, m.lights, m.voxel_cells);
+                    m.awake_bodies, m.grids, m.lights, m.voxel_cells,
+                    stages[i].note.c_str());
     }
     if (!metrics.empty()) {
         std::printf("heaviest GPU passes at level %u (ms):",
@@ -143,13 +138,18 @@ void print_table(const ReportContext& context,
                     stages.back().checksum, context.options.threads,
                     context.solver_lanes);
     }
+    if (result.fixed) {
+        std::printf("score: %.1f fps at the slowest condition\n", result.units);
+        return;
+    }
     std::printf("score: %u %s within %.2f ms\n", score,
                 std::string{context.unit}.c_str(), context.options.budget_ms);
 }
 
 void write_json(const ReportContext& context,
                 const std::vector<StageRecord>& stages,
-                const std::vector<StageMetrics>& metrics, std::uint32_t score) {
+                const std::vector<StageMetrics>& metrics, std::uint32_t score,
+                const Analysis& analysis) {
     std::filesystem::create_directories(context.output);
     const std::filesystem::path path =
         context.output /
@@ -161,13 +161,15 @@ void write_json(const ReportContext& context,
     }
     std::fprintf(file,
                  "{\n  \"scenario\": \"%s\",\n  \"unit\": \"%s\",\n  "
+                 "\"fixed\": %s,\n  "
                  "\"budget_ms\": %.3f,\n  \"stage_frames\": %u,\n  "
                  "\"width\": %u,\n  \"height\": %u,\n  \"headless\": %s,\n  "
                  "\"vsync\": %s,\n  \"threads\": %u,\n  \"lanes\": %u,\n  "
                  "\"solver_lanes\": %u,\n  \"sleeping\": %s,\n  "
                  "\"continuous\": %s,\n  \"score\": %u,\n  \"stages\": [\n",
                  std::string{context.scenario}.c_str(),
-                 std::string{context.unit}.c_str(), context.options.budget_ms,
+                 std::string{context.unit}.c_str(),
+                 context.fixed ? "true" : "false", context.options.budget_ms,
                  context.options.stage_frames, context.width, context.height,
                  context.headless ? "true" : "false",
                  context.vsync ? "true" : "false", context.options.threads,
@@ -210,26 +212,32 @@ void write_json(const ReportContext& context,
         }
         std::fprintf(file, "]}%s\n", i + 1 < stages.size() ? "," : "");
     }
-    std::fprintf(file, "  ]\n}\n");
+    std::fprintf(file, "  ],\n  \"analysis\": %s\n}\n",
+                 analysis_json(analysis).c_str());
     std::fclose(file);
     std::printf("wrote %s\n", path.string().c_str());
 }
 
 } // namespace
 
-void write_report(const ReportContext& base, const ProfileCapture& capture,
-                  const ScenarioResult& result) {
+Analysis write_report(const ReportContext& base, const ProfileCapture& capture,
+                      const ScenarioResult& result) {
     ReportContext context = base;
     context.scenario = result.name;
     context.unit = result.unit;
     context.solver_lanes = result.solver_lanes;
+    context.fixed = result.fixed;
     std::vector<StageMetrics> metrics;
     metrics.reserve(result.stages.size());
     for (const StageRecord& stage : result.stages) {
         metrics.push_back(measure(capture, stage));
     }
-    print_table(context, result.stages, metrics, result.score);
-    write_json(context, result.stages, metrics, result.score);
+    const Analysis analysis =
+        analyse(capture, result, context.options.budget_ms);
+    print_table(context, result.stages, metrics, result.score, result);
+    print_analysis(analysis, result.unit);
+    write_json(context, result.stages, metrics, result.score, analysis);
+    return analysis;
 }
 
 } // namespace voxel::bench

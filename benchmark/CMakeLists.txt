@@ -17,18 +17,28 @@ endif()
 
 add_executable(voxel_benchmark
     src/main.cpp
+    src/analysis.cpp
+    src/arguments.cpp
     src/benchmark_app.cpp
+    src/comparison.cpp
+    src/json_reader.cpp
+    src/launcher_screen.cpp
+    src/metadata.cpp
     src/report.cpp
     src/results_screen.cpp
     src/scenes.cpp
     src/scoring.cpp
+    src/settings.cpp
+    src/suite_report.cpp
     src/sweep.cpp
     src/terrain.cpp
     src/scenario.cpp
+    src/scenarios/atmosphere.cpp
     src/scenarios/barrage.cpp
     src/scenarios/bullets.cpp
     src/scenarios/churn.cpp
     src/scenarios/city.cpp
+    src/scenarios/clouds.cpp
     src/scenarios/crate_field.cpp
     src/scenarios/demolition.cpp
     src/scenarios/district.cpp
@@ -36,6 +46,7 @@ add_executable(voxel_benchmark
     src/scenarios/smoke.cpp
     src/scenarios/staging.cpp
     src/scenarios/terrain.cpp
+    src/scenarios/weather.cpp
 )
 target_include_directories(voxel_benchmark PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src")

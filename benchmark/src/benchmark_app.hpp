@@ -1,9 +1,12 @@
 #pragma once
 
 #include "scenario.hpp"
+#include "settings.hpp"
+#include "types.hpp"
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,53 +15,21 @@
 
 namespace voxel::bench {
 
-struct BenchmarkOptions {
-    double budget_ms{1000.0 / 60.0};
-    std::uint32_t stage_frames{300};
-    std::uint32_t max_stages{24};
-    std::uint32_t threads{};
-    std::uint32_t lanes{};
-    bool sleeping{true};
-    bool continuous{true};
-};
-
-struct StageRecord {
-    std::uint32_t level{};
-    std::uint32_t units{};
-    std::uint64_t first_frame{};
-    std::uint64_t frames{};
-    double wall_mean_ms{};
-    double wall_p95_ms{};
-    double wall_max_ms{};
-    bool passed{};
-    bool valid{true};
-    double checksum{};
-    std::string note;
-};
-
-struct RunSpec {
-    std::string scenario;
-    std::uint32_t threads{};
-};
-
-struct ScenarioResult {
-    std::string name;
-    std::uint32_t threads{};
-    std::string unit;
-    std::vector<StageRecord> stages;
-    std::uint32_t score{};
-    double units{};
-    double points{};
-    std::uint32_t solver_lanes{};
-};
-
 [[nodiscard]] std::uint32_t units_at_level(const Scenario& scenario,
                                            std::uint32_t level);
 
 class BenchmarkApp final : public App {
   public:
-    BenchmarkApp(std::vector<RunSpec> runs, BenchmarkOptions options,
-                 bool interactive, bool sweep);
+    struct Launch {
+        BenchmarkSettings settings;
+        bool interactive{};
+        bool show_launcher{};
+        bool headless{};
+        std::filesystem::path capture;
+        DisplayConfig initial_display;
+    };
+
+    explicit BenchmarkApp(Launch launch);
 
     void start(const AppContext& context) override;
     void update(const AppContext& context, const FrameInfo& frame) override;
@@ -66,12 +37,18 @@ class BenchmarkApp final : public App {
     [[nodiscard]] bool plays_animation() const override;
     [[nodiscard]] bool wants_exit() const override;
 
-    [[nodiscard]] const std::vector<ScenarioResult>& results() const noexcept;
-    [[nodiscard]] bool completed() const noexcept;
-
   private:
-    enum class Phase : std::uint8_t { Intro, Running, Between, Results };
+    enum class Phase : std::uint8_t {
+        Menu,
+        Settle,
+        Intro,
+        Running,
+        Between,
+        Results
+    };
 
+    void show_menu(const AppContext& context);
+    void begin_suite(const AppContext& context);
     void begin_scenario(const AppContext& context);
     void run_frame(const AppContext& context, const FrameInfo& frame,
                    double frame_ms);
@@ -79,14 +56,17 @@ class BenchmarkApp final : public App {
     void finish_stage(const Scene& scene);
     void finish_scenario();
     void show_results(const AppContext& context);
+    void show_backdrop(const AppContext& context);
+    void create_hud(ui::Ui& ui);
     void aim_camera(Scene& scene, double elapsed_seconds) const;
     void set_hud(const std::string& text);
     void update_hud(const Scene& scene, double frame_ms);
 
+    Launch launch_;
+    BenchmarkSettings settings_;
     std::vector<RunSpec> runs_;
     BenchmarkOptions options_;
-    bool interactive_{};
-    bool sweep_{};
+    DisplayConfig current_display_;
     Phase phase_{Phase::Intro};
     std::uint64_t phase_frames_{};
     std::size_t index_{};
@@ -100,6 +80,8 @@ class BenchmarkApp final : public App {
     std::chrono::steady_clock::time_point last_frame_{};
     bool have_last_frame_{};
     bool finished_{};
+    bool run_requested_{};
+    bool again_requested_{};
     std::uint32_t solver_lanes_{};
     ui::Label* hud_{};
 };
