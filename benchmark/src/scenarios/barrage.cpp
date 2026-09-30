@@ -39,15 +39,17 @@ class Barrage final : public Scenario {
             const std::uint32_t slot = index % projectiles_per_wall;
             const float z = static_cast<float>(wall) * wall_pitch;
             if (slot == 0) {
-                add_slab(scene, {-0.5F, -0.2F, z - 4.0F},
-                         {max_grid_voxels, 2, 80}, MaterialType::Unbreakable,
-                         VoxelBodyKind::Static);
+                add_arena(scene, {{-0.5F, 0.0F, z - 4.0F},
+                                  max_grid_voxels,
+                                  80,
+                                  2,
+                                  MaterialType::Unbreakable});
                 add_masonry_wall(scene, {0.0F, 0.0F, z}, wall_width,
                                  wall_height, wall_depth);
             }
             add_projectile(scene,
                            {0.6F + 0.58F * static_cast<float>(slot),
-                            0.5F + 5.0F * fraction(slot, 0.618F), z + 3.0F},
+                            0.5F + 5.0F * fraction(slot, 0.618F), z + 3.5F},
                            3, MaterialType::HeavyMetal, {0.0F, 0.0F, -15.0F});
         }
     }

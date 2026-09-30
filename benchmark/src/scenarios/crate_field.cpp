@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <string>
+#include <vector>
 #include <voxel/scene_debug.hpp>
 
 namespace voxel::bench {
@@ -27,7 +29,20 @@ struct FieldSpec {
 
 class CrateField final : public Scenario {
   public:
-    explicit CrateField(FieldSpec spec) : spec_{spec} {}
+    explicit CrateField(FieldSpec spec)
+        : spec_{spec}, order_(columns_per_slab) {
+        std::iota(order_.begin(), order_.end(), 0U);
+        constexpr float middle = 0.5F * static_cast<float>(side - 1);
+        const auto distance = [](std::uint32_t cell) {
+            const std::uint32_t row = cell / side;
+            const float dx = static_cast<float>(cell % side) - middle;
+            const float dz = static_cast<float>(row) - middle;
+            return dx * dx + dz * dz;
+        };
+        std::ranges::stable_sort(order_, [&](std::uint32_t a, std::uint32_t b) {
+            return distance(a) < distance(b);
+        });
+    }
 
     [[nodiscard]] std::string_view name() const override {
         return spec_.name;
@@ -49,28 +64,33 @@ class CrateField final : public Scenario {
 
     void raise(Scene& scene, UnitRange range) override {
         const float pitch = spec_.crate_half_extent * 2.0F + 0.2F;
+        const float margin =
+            0.5F * (static_cast<float>(max_grid_voxels) * 0.1F -
+                    static_cast<float>(side) * pitch);
         for (std::uint32_t index = range.from; index < range.to; ++index) {
             const std::uint32_t slab = index / crates_per_slab;
             if (index % crates_per_slab == 0) {
-                add_slab(scene,
-                         {static_cast<float>(slab) * slab_pitch, -0.3F, 0.0F},
-                         {max_grid_voxels, 3, max_grid_voxels},
-                         spec_.slab_material, VoxelBodyKind::Static);
+                add_arena(scene,
+                          {{static_cast<float>(slab) * slab_pitch, 0.0F, 0.0F},
+                           max_grid_voxels,
+                           max_grid_voxels,
+                           3,
+                           spec_.slab_material});
             }
             const std::uint32_t column =
-                (index % crates_per_slab) / column_height;
+                order_[(index % crates_per_slab) / column_height];
             const std::uint32_t row = column / side;
             const std::uint32_t level = index % column_height;
             CrateSpawn spawn{};
             spawn.half_extent = spec_.crate_half_extent;
             spawn.count = 1;
-            spawn.base = {static_cast<float>(slab) * slab_pitch + 1.0F +
+            spawn.base = {static_cast<float>(slab) * slab_pitch + margin +
                               pitch * static_cast<float>(column % side) +
                               0.03F * static_cast<float>(column % 3),
                           spec_.drop_height + (spec_.crate_half_extent * 2.0F +
                                                spec_.stack_gap) *
                                                   static_cast<float>(level),
-                          1.0F + pitch * static_cast<float>(row) +
+                          margin + pitch * static_cast<float>(row) +
                               0.02F * static_cast<float>(column % 5)};
             static_cast<void>(spawn_debug_crates(scene, spawn));
         }
@@ -87,6 +107,7 @@ class CrateField final : public Scenario {
 
   private:
     FieldSpec spec_;
+    std::vector<std::uint32_t> order_;
 };
 
 } // namespace

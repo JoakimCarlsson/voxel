@@ -27,6 +27,33 @@ VoxelBodyHandle add_slab(Scene& scene, Vec3 origin, GridDims dims,
     return body;
 }
 
+void add_arena(Scene& scene, const ArenaSpec& spec) {
+    constexpr std::uint32_t rim_thickness = 2;
+    constexpr std::uint32_t rim_height = 25;
+    const float voxel = VoxelGrid::voxel_size_meters;
+    const float rim = static_cast<float>(rim_thickness) * voxel;
+    const float width = static_cast<float>(spec.voxels_x) * voxel;
+    const float depth = static_cast<float>(spec.voxels_z) * voxel;
+    add_slab(scene,
+             {spec.corner.x, -static_cast<float>(spec.floor_thickness) * voxel,
+              spec.corner.z},
+             {spec.voxels_x, spec.floor_thickness, spec.voxels_z}, spec.floor,
+             VoxelBodyKind::Static);
+    const auto rim_wall = [&](Vec3 at, GridDims dims) {
+        add_slab(scene, at, dims, MaterialType::Unbreakable,
+                 VoxelBodyKind::Static);
+    };
+    const std::uint32_t along_x = spec.voxels_x + 2 * rim_thickness;
+    rim_wall({spec.corner.x - rim, 0.0F, spec.corner.z - rim},
+             {along_x, rim_height, rim_thickness});
+    rim_wall({spec.corner.x - rim, 0.0F, spec.corner.z + depth},
+             {along_x, rim_height, rim_thickness});
+    rim_wall({spec.corner.x - rim, 0.0F, spec.corner.z},
+             {rim_thickness, rim_height, spec.voxels_z});
+    rim_wall({spec.corner.x + width, 0.0F, spec.corner.z},
+             {rim_thickness, rim_height, spec.voxels_z});
+}
+
 VoxelBodyHandle add_masonry_wall(Scene& scene, Vec3 origin, std::uint32_t width,
                                  std::uint32_t height, std::uint32_t depth) {
     constexpr MaterialId mortar = material_band_first(MaterialType::Plaster);

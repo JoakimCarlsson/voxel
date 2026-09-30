@@ -9,6 +9,7 @@ engine change can be compared with the one before it.
 make benchmark                                  # every scenario, in a window
 make benchmark ARGS="--scenario rain"           # one scenario
 make benchmark ARGS="--headless --scenario pile"
+make benchmark 1440p                            # 720p, 1080p, 1440p, 2160p or 4k
 make build TARGET=benchmark                 # Debug build, for lint
 ```
 
@@ -71,7 +72,7 @@ heaviest CPU zones by self time at the last stage.
 | `--scenario <name\|all>` | One scenario, or every one in turn, each in its own process. The default is `all`. |
 | `--headless` | No window. |
 | `--vsync` | Present in FIFO order instead of as fast as possible. |
-| `--width`, `--height` | Render size. 1600 by 900 when neither is given. |
+| `--width`, `--height` | Render size. 1600 by 900 when neither is given. `make benchmark 1080p` passes them for you; an explicit `--width` in `ARGS` wins. |
 | `--budget-ms <ms>` | Frame budget a stage must meet. |
 | `--stage-frames <n>` | Frames per stage. |
 | `--max-stages <n>` | Stage cap. |
