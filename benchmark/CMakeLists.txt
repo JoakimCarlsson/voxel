@@ -21,8 +21,12 @@ add_executable(voxel_benchmark
     src/report.cpp
     src/scenario.cpp
     src/scenarios/barrage.cpp
+    src/scenarios/city.cpp
     src/scenarios/crate_field.cpp
     src/scenarios/demolition.cpp
+    src/scenarios/district.cpp
+    src/scenarios/lights.cpp
+    src/scenarios/smoke.cpp
     src/scenarios/staging.cpp
 )
 target_include_directories(voxel_benchmark PRIVATE

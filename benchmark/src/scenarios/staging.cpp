@@ -1,6 +1,8 @@
 #include "scenarios/staging.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <voxel/material.hpp>
 
 namespace voxel::bench {
@@ -88,6 +90,49 @@ RigidBodyHandle add_projectile(Scene& scene, Vec3 origin,
     const RigidBodyHandle rigid = scene.voxel_body_rigid_body(body);
     scene.rigid_body(rigid).set_linear_velocity(velocity);
     return rigid;
+}
+
+std::vector<std::uint32_t> centre_out_order(std::uint32_t side) {
+    std::vector<std::uint32_t> order(static_cast<std::size_t>(side) * side);
+    std::iota(order.begin(), order.end(), 0U);
+    const float middle = 0.5F * static_cast<float>(side - 1);
+    const auto distance = [&](std::uint32_t cell) {
+        const std::uint32_t row = cell / side;
+        const float dx = static_cast<float>(cell % side) - middle;
+        const float dz = static_cast<float>(row) - middle;
+        return dx * dx + dz * dz;
+    };
+    std::ranges::stable_sort(order, [&](std::uint32_t a, std::uint32_t b) {
+        return distance(a) < distance(b);
+    });
+    return order;
+}
+
+void add_ground_tile(Scene& scene, Vec3 corner) {
+    add_slab(scene, {corner.x, -0.2F, corner.z},
+             {max_grid_voxels, 2, max_grid_voxels}, MaterialType::Concrete,
+             VoxelBodyKind::Static);
+}
+
+VoxelBodyHandle add_building(Scene& scene, Vec3 origin, std::uint32_t width,
+                             std::uint32_t height, std::uint32_t depth) {
+    constexpr MaterialId brick = material_band_first(MaterialType::Brick);
+    constexpr MaterialId glass = material_band_first(MaterialType::Glass);
+    constexpr MaterialId roof = material_band_first(MaterialType::Concrete);
+    Transform transform{};
+    transform.origin = origin;
+    const VoxelBodyHandle body = scene.create_voxel_body(VoxelBodyConfig{
+        GridDims{width, height, depth}, transform, VoxelBodyKind::Static, 0});
+    VoxelGrid& grid = scene.voxel_grid(scene.voxel_body_grid(body));
+    grid.fill({{0, 0, 0}, {width - 1, height - 1, depth - 1}}, brick);
+    grid.fill({{0, height - 2, 0}, {width - 1, height - 1, depth - 1}}, roof);
+    for (std::uint32_t y = 6; y + 6 < height; y += 8) {
+        for (std::uint32_t x = 4; x + 6 < width; x += 8) {
+            grid.fill({{x, y, 0}, {x + 3, y + 3, 0}}, glass);
+            grid.fill({{x, y, depth - 1}, {x + 3, y + 3, depth - 1}}, glass);
+        }
+    }
+    return body;
 }
 
 float fraction(std::uint32_t index, float step) {

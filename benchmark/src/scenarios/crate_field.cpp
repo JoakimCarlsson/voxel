@@ -29,19 +29,8 @@ struct FieldSpec {
 
 class CrateField final : public Scenario {
   public:
-    explicit CrateField(FieldSpec spec)
-        : spec_{spec}, order_(columns_per_slab) {
-        std::iota(order_.begin(), order_.end(), 0U);
-        constexpr float middle = 0.5F * static_cast<float>(side - 1);
-        const auto distance = [](std::uint32_t cell) {
-            const std::uint32_t row = cell / side;
-            const float dx = static_cast<float>(cell % side) - middle;
-            const float dz = static_cast<float>(row) - middle;
-            return dx * dx + dz * dz;
-        };
-        std::ranges::stable_sort(order_, [&](std::uint32_t a, std::uint32_t b) {
-            return distance(a) < distance(b);
-        });
+    explicit CrateField(FieldSpec spec) : spec_{spec} {
+        order_ = centre_out_order(side);
     }
 
     [[nodiscard]] std::string_view name() const override {

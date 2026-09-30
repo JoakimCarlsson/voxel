@@ -26,6 +26,7 @@ class Scenario {
     [[nodiscard]] virtual std::string_view name() const = 0;
     [[nodiscard]] virtual std::string_view unit() const = 0;
     [[nodiscard]] virtual std::uint32_t first_units() const = 0;
+    [[nodiscard]] virtual std::uint32_t last_units() const;
     virtual void build(Scene& scene) = 0;
     virtual void raise(Scene& scene, UnitRange range) = 0;
     [[nodiscard]] virtual CameraShot shot(std::uint32_t units) const = 0;
@@ -39,5 +40,8 @@ std::unique_ptr<Scenario> make_barrage();
 std::unique_ptr<Scenario> make_rain();
 std::unique_ptr<Scenario> make_pile();
 std::unique_ptr<Scenario> make_demolition();
+std::unique_ptr<Scenario> make_city();
+std::unique_ptr<Scenario> make_lights();
+std::unique_ptr<Scenario> make_smoke();
 
 } // namespace voxel::bench

@@ -46,7 +46,9 @@ void BenchmarkApp::update(const AppContext& context, const FrameInfo& frame) {
         finish_stage();
         frames_in_stage_ = 0;
         ++level_;
-        finished_ = !stages_.back().passed || level_ >= options_.max_stages;
+        finished_ = !stages_.back().passed || level_ >= options_.max_stages ||
+                    units_at_level(scenario_.first_units(), level_) >
+                        scenario_.last_units();
     }
     aim_camera(context.scene, frame.elapsed_seconds);
     update_hud(context.scene, frame_ms);

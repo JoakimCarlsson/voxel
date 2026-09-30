@@ -28,7 +28,9 @@ struct StageMetrics {
     double contacts{};
     double grids{};
     double voxel_cells{};
+    double lights{};
     std::vector<ZoneCost> top_zones;
+    std::vector<ZoneCost> top_passes;
 };
 
 double zone_ms(const ProfileSummary& summary, std::string_view name,
@@ -78,6 +80,7 @@ StageMetrics measure(const ProfileCapture& capture, const StageRecord& stage) {
     metrics.contacts = counter_mean(summary, "physics/contacts");
     metrics.grids = counter_mean(summary, "render/grids");
     metrics.voxel_cells = counter_mean(summary, "render/voxel cells");
+    metrics.lights = counter_mean(summary, "render/lights");
     std::vector<ZoneCost> costs;
     for (const ProfileStatistic& zone : summary.zones) {
         if (zone.track == ProfileTrack::Cpu && zone.depth > 0) {
@@ -89,6 +92,17 @@ StageMetrics measure(const ProfileCapture& capture, const StageRecord& stage) {
     });
     costs.resize(std::min<std::size_t>(costs.size(), top_zone_count));
     metrics.top_zones = std::move(costs);
+    std::vector<ZoneCost> passes;
+    for (const ProfileStatistic& zone : summary.zones) {
+        if (zone.track == ProfileTrack::Gpu && zone.depth == 1) {
+            passes.push_back({zone.name, zone.mean_ms});
+        }
+    }
+    std::ranges::sort(passes, [](const ZoneCost& a, const ZoneCost& b) {
+        return a.self_ms > b.self_ms;
+    });
+    passes.resize(std::min<std::size_t>(passes.size(), top_zone_count));
+    metrics.top_passes = std::move(passes);
     return metrics;
 }
 
@@ -98,19 +112,25 @@ void print_table(const ReportContext& context,
                  std::uint32_t score) {
     std::printf("\n%s (%s)\n", std::string{context.scenario}.c_str(),
                 std::string{context.unit}.c_str());
-    std::printf("%7s %9s %8s %8s %8s %8s %8s %8s %8s %8s %8s\n", "level",
-                "units", "frame", "p95", "gpu", "physics", "destroy",
-                "collider", "build", "awake", "grids");
+    std::printf("%7s %9s %8s %8s %8s %8s %8s %8s %8s %8s %8s %8s %10s\n",
+                "level", "units", "frame", "p95", "gpu", "physics", "destroy",
+                "collider", "build", "awake", "grids", "lights", "cells");
     for (std::size_t i = 0; i < stages.size(); ++i) {
         const StageMetrics& m = metrics[i];
         std::printf("%7u %9u %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.0f "
-                    "%8.0f\n",
+                    "%8.0f %8.0f %10.0f\n",
                     stages[i].level, stages[i].units, m.frame.mean_ms,
                     m.frame.p95_ms, m.gpu.mean_ms, m.physics_ms,
                     m.destruction_ms, m.colliders_ms, m.render_frame_ms,
-                    m.awake_bodies, m.grids);
+                    m.awake_bodies, m.grids, m.lights, m.voxel_cells);
     }
     if (!metrics.empty()) {
+        std::printf("heaviest GPU passes at level %u (ms):",
+                    stages.back().level);
+        for (const ZoneCost& pass : metrics.back().top_passes) {
+            std::printf("  %s %.2f", pass.name.c_str(), pass.self_ms);
+        }
+        std::printf("\n");
         std::printf("heaviest CPU zones at level %u (self ms):",
                     stages.back().level);
         for (const ZoneCost& zone : metrics.back().top_zones) {
@@ -145,29 +165,36 @@ void write_json(const ReportContext& context,
                  context.vsync ? "true" : "false", score);
     for (std::size_t i = 0; i < stages.size(); ++i) {
         const StageMetrics& m = metrics[i];
-        std::fprintf(
-            file,
-            "    {\"level\": %u, \"units\": %u, \"passed\": %s, "
-            "\"wall_mean_ms\": %.4f, \"wall_p95_ms\": %.4f, "
-            "\"wall_max_ms\": %.4f, \"frame_mean_ms\": %.4f, "
-            "\"frame_p95_ms\": %.4f, \"frame_p99_ms\": %.4f, "
-            "\"frame_max_ms\": %.4f, \"gpu_mean_ms\": %.4f, "
-            "\"gpu_p95_ms\": %.4f, \"physics_ms\": %.4f, "
-            "\"destruction_ms\": %.4f, \"colliders_ms\": %.4f, "
-            "\"build_render_frame_ms\": %.4f, \"awake_bodies\": %.1f, "
-            "\"contacts\": %.1f, \"grids\": %.1f, \"voxel_cells\": %.1f",
-            stages[i].level, stages[i].units,
-            stages[i].passed ? "true" : "false", stages[i].wall_mean_ms,
-            stages[i].wall_p95_ms, stages[i].wall_max_ms, m.frame.mean_ms,
-            m.frame.p95_ms, m.frame.p99_ms, m.frame.max_ms, m.gpu.mean_ms,
-            m.gpu.p95_ms, m.physics_ms, m.destruction_ms, m.colliders_ms,
-            m.render_frame_ms, m.awake_bodies, m.contacts, m.grids,
-            m.voxel_cells);
+        std::fprintf(file,
+                     "    {\"level\": %u, \"units\": %u, \"passed\": %s, "
+                     "\"wall_mean_ms\": %.4f, \"wall_p95_ms\": %.4f, "
+                     "\"wall_max_ms\": %.4f, \"frame_mean_ms\": %.4f, "
+                     "\"frame_p95_ms\": %.4f, \"frame_p99_ms\": %.4f, "
+                     "\"frame_max_ms\": %.4f, \"gpu_mean_ms\": %.4f, "
+                     "\"gpu_p95_ms\": %.4f, \"physics_ms\": %.4f, "
+                     "\"destruction_ms\": %.4f, \"colliders_ms\": %.4f, "
+                     "\"build_render_frame_ms\": %.4f, \"awake_bodies\": %.1f, "
+                     "\"contacts\": %.1f, \"grids\": %.1f, \"lights\": %.1f, "
+                     "\"voxel_cells\": %.1f",
+                     stages[i].level, stages[i].units,
+                     stages[i].passed ? "true" : "false",
+                     stages[i].wall_mean_ms, stages[i].wall_p95_ms,
+                     stages[i].wall_max_ms, m.frame.mean_ms, m.frame.p95_ms,
+                     m.frame.p99_ms, m.frame.max_ms, m.gpu.mean_ms,
+                     m.gpu.p95_ms, m.physics_ms, m.destruction_ms,
+                     m.colliders_ms, m.render_frame_ms, m.awake_bodies,
+                     m.contacts, m.grids, m.lights, m.voxel_cells);
         std::fprintf(file, ", \"top_zones\": [");
         for (std::size_t z = 0; z < m.top_zones.size(); ++z) {
             std::fprintf(file, "%s{\"name\": \"%s\", \"self_ms\": %.4f}",
                          z == 0 ? "" : ", ", m.top_zones[z].name.c_str(),
                          m.top_zones[z].self_ms);
+        }
+        std::fprintf(file, "], \"top_gpu_passes\": [");
+        for (std::size_t z = 0; z < m.top_passes.size(); ++z) {
+            std::fprintf(file, "%s{\"name\": \"%s\", \"ms\": %.4f}",
+                         z == 0 ? "" : ", ", m.top_passes[z].name.c_str(),
+                         m.top_passes[z].self_ms);
         }
         std::fprintf(file, "]}%s\n", i + 1 < stages.size() ? "," : "");
     }
