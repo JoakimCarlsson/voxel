@@ -11,6 +11,7 @@ namespace {
 
 constexpr std::int32_t box_margin = 1;
 
+/** @brief True when the boxes overlap or touch on every axis. */
 [[nodiscard]] bool overlaps(const CellBox& a, const CellBox& b) noexcept {
     for (std::size_t axis = 0; axis < 3; ++axis) {
         if (a.max[axis] < b.min[axis] || b.max[axis] < a.min[axis]) {
@@ -20,6 +21,7 @@ constexpr std::int32_t box_margin = 1;
     return true;
 }
 
+/** @brief Smallest box containing both boxes. */
 [[nodiscard]] CellBox united(const CellBox& a, const CellBox& b) noexcept {
     CellBox box{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -29,21 +31,26 @@ constexpr std::int32_t box_margin = 1;
     return box;
 }
 
+/** @brief Total cell count of the volume. */
 [[nodiscard]] std::uint64_t volume_cells(const RenderWorldVolume& volume) {
     return std::uint64_t{volume.dims.x} * volume.dims.y * volume.dims.z;
 }
 
+/** @brief An update that requests rebuilding the whole volume. */
 [[nodiscard]] WorldVolumeUpdate full_rebuild() {
     WorldVolumeUpdate update{};
     update.rebuild = true;
     return update;
 }
 
+/** World-space low and high corners of a grid's bounds. */
 struct GridBounds {
     Vec3 low{};
     Vec3 high{};
 };
 
+/** @brief Axis-aligned world bounds of the grid's transformed box, from its
+ * origin and scaled basis edges. */
 [[nodiscard]] GridBounds grid_bounds(const GridRecord& record) noexcept {
     const float voxel = VoxelGrid::voxel_size_meters;
     const std::array<Vec3, 3> edges{
@@ -62,6 +69,8 @@ struct GridBounds {
     return bounds;
 }
 
+/** Extent of one grid on one axis within the fallback index: lower and upper
+ * bounds, index origin and cell count. */
 struct AxisSpan {
     float lower{};
     float upper{};

@@ -8,8 +8,14 @@
 
 namespace voxel {
 
+/**
+ * Voxel palette index; 0 is empty and ranges map to material types.
+ */
 using MaterialId = std::uint8_t;
 
+/**
+ * Physical material families, selected by palette band.
+ */
 enum class MaterialType : std::uint8_t {
     Empty,
     Unphysical,
@@ -29,8 +35,14 @@ enum class MaterialType : std::uint8_t {
     Unbreakable,
 };
 
+/**
+ * Number of material types.
+ */
 inline constexpr std::size_t material_type_count = 16;
 
+/**
+ * Physical and shading properties of a palette entry.
+ */
 struct Material {
     Color color{};
     float density{1000.0F};
@@ -44,11 +56,17 @@ struct Material {
     float transmission{};
 };
 
+/**
+ * A palette range ending at last (inclusive) that belongs to a material type.
+ */
 struct MaterialBand {
     MaterialId last{};
     MaterialType type{MaterialType::Empty};
 };
 
+/**
+ * Palette bands in ascending order; each begins after the previous one ends.
+ */
 inline constexpr std::array<MaterialBand, 15> material_bands{{
     {8, MaterialType::Unphysical},
     {16, MaterialType::Foliage},
@@ -67,6 +85,9 @@ inline constexpr std::array<MaterialBand, 15> material_bands{{
     {255, MaterialType::Unbreakable},
 }};
 
+/**
+ * @brief Returns the material type of a palette id; 0 is Empty.
+ */
 [[nodiscard]] constexpr MaterialType material_type(MaterialId id) noexcept {
     if (id == 0) {
         return MaterialType::Empty;
@@ -79,11 +100,17 @@ inline constexpr std::array<MaterialBand, 15> material_bands{{
     return MaterialType::Unbreakable;
 }
 
+/**
+ * @brief Reports whether an id is neither Empty nor Unphysical.
+ */
 [[nodiscard]] constexpr bool material_is_solid(MaterialId id) noexcept {
     const MaterialType type = material_type(id);
     return type != MaterialType::Empty && type != MaterialType::Unphysical;
 }
 
+/**
+ * @brief Returns the default properties of a material type.
+ */
 [[nodiscard]] constexpr Material material_preset(MaterialType type) noexcept {
     constexpr float infinite = std::numeric_limits<float>::infinity();
     switch (type) {
@@ -244,10 +271,16 @@ inline constexpr std::array<MaterialBand, 15> material_bands{{
                     .metallic = 0.0F};
 }
 
+/**
+ * @brief Returns the default properties of the type an id belongs to.
+ */
 [[nodiscard]] constexpr Material default_material(MaterialId id) noexcept {
     return material_preset(material_type(id));
 }
 
+/**
+ * @brief Returns the lower-case display name of a material type.
+ */
 [[nodiscard]] constexpr const char*
 material_type_name(MaterialType type) noexcept {
     switch (type) {
@@ -287,6 +320,10 @@ material_type_name(MaterialType type) noexcept {
     return "unbreakable";
 }
 
+/**
+ * @brief Returns the first palette id of a type's band, or 0 if the type has no
+ * band.
+ */
 [[nodiscard]] constexpr MaterialId
 material_band_first(MaterialType type) noexcept {
     MaterialId first = 1;

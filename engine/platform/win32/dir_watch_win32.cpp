@@ -23,6 +23,8 @@ constexpr DWORD notify_filter = FILE_NOTIFY_CHANGE_FILE_NAME |
                                 FILE_NOTIFY_CHANGE_DIR_NAME |
                                 FILE_NOTIFY_CHANGE_LAST_WRITE;
 
+/** @brief Maps a Win32 file action to a change kind; renames become created or
+ * removed. */
 [[nodiscard]] RawChangeKind kind_of(DWORD action) noexcept {
     switch (action) {
     case FILE_ACTION_ADDED:
@@ -37,6 +39,8 @@ constexpr DWORD notify_filter = FILE_NOTIFY_CHANGE_FILE_NAME |
     return RawChangeKind::Modified;
 }
 
+/** @brief Converts a UTF-16 notification name to a UTF-8 path with forward
+ * slashes. */
 [[nodiscard]] std::string relative_of(const wchar_t* name, DWORD bytes) {
     const int characters = static_cast<int>(bytes / sizeof(wchar_t));
     if (characters <= 0) {
@@ -54,8 +58,13 @@ constexpr DWORD notify_filter = FILE_NOTIFY_CHANGE_FILE_NAME |
     return value;
 }
 
+/** DirWatch backed by ReadDirectoryChangesW and a worker thread. */
 class DirWatchWin32 final : public DirWatch {
   public:
+    /**
+     * @brief Opens the directory and starts the worker thread.
+     * Leaves the watcher inactive if the directory or events cannot be opened.
+     */
     DirWatchWin32(const std::filesystem::path& root,
                   const DirWatchFilter& filter)
         : filter_{filter}, root_{root} {
@@ -79,6 +88,7 @@ class DirWatchWin32 final : public DirWatch {
         worker_ = std::thread{[this]() { run_guarded(); }};
     }
 
+    /** @brief Stops the worker thread and closes all handles. */
     ~DirWatchWin32() override {
         if (stop_ != nullptr) {
             static_cast<void>(SetEvent(stop_));
@@ -89,10 +99,13 @@ class DirWatchWin32 final : public DirWatch {
         close();
     }
 
+    /** @brief Reports whether the worker is still running. */
     [[nodiscard]] bool active() const noexcept override {
         return active_.load(std::memory_order_relaxed);
     }
 
+    /** @brief Moves queued changes to out; after a loss emits a single Overflow
+     * change instead. */
     void drain(std::vector<RawChange>& out) override {
         if (lost_.exchange(false, std::memory_order_relaxed)) {
             const std::lock_guard<std::mutex> lock{mutex_};
@@ -108,6 +121,8 @@ class DirWatchWin32 final : public DirWatch {
     }
 
   private:
+    /** @brief Runs the worker loop, flagging a loss if it throws, and marks the
+     * watcher inactive afterwards. */
     void run_guarded() noexcept {
         try {
             run();
@@ -117,6 +132,7 @@ class DirWatchWin32 final : public DirWatch {
         active_.store(false, std::memory_order_relaxed);
     }
 
+    /** @brief Closes the directory and event handles. */
     void close() noexcept {
         if (directory_ != INVALID_HANDLE_VALUE) {
             static_cast<void>(CloseHandle(directory_));
@@ -132,6 +148,8 @@ class DirWatchWin32 final : public DirWatch {
         }
     }
 
+    /** @brief Appends a parsed batch to the pending queue, flagging a loss if
+     * the queue would overflow. */
     void publish(std::vector<RawChange>& batch) {
         const std::lock_guard<std::mutex> lock{mutex_};
         if (pending_.size() + batch.size() > max_pending_changes) {
@@ -146,10 +164,15 @@ class DirWatchWin32 final : public DirWatch {
         batch.clear();
     }
 
+    /** @brief Flags that changes were lost. */
     void report_overflow() noexcept {
         lost_.store(true, std::memory_order_relaxed);
     }
 
+    /**
+     * @brief Starts an asynchronous directory read.
+     * @return True if the read was queued.
+     */
     [[nodiscard]] bool arm(OVERLAPPED& overlapped) noexcept {
         static_cast<void>(ResetEvent(ready_));
         overlapped = OVERLAPPED{};
@@ -160,6 +183,11 @@ class DirWatchWin32 final : public DirWatch {
                    notify_filter, nullptr, &overlapped, nullptr) != FALSE;
     }
 
+    /**
+     * @brief Decodes notification records from the parse buffer into a batch.
+     * @param produced Number of valid bytes in the buffer.
+     * @param batch Receives the changes accepted by the filter.
+     */
     void parse_batch(DWORD produced, std::vector<RawChange>& batch) {
         const auto* cursor = reinterpret_cast<const std::byte*>(parse_.data());
         DWORD consumed = 0;
@@ -182,11 +210,14 @@ class DirWatchWin32 final : public DirWatch {
         }
     }
 
+    /** @brief Reports whether the watched root still exists as a directory. */
     [[nodiscard]] bool root_present() const {
         std::error_code failure;
         return std::filesystem::is_directory(root_, failure);
     }
 
+    /** @brief Worker loop: waits for notifications or stop, and publishes
+     * parsed batches. */
     void run() {
         OVERLAPPED overlapped{};
         if (!arm(overlapped)) {

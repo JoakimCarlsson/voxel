@@ -7,6 +7,7 @@
 namespace voxel::editor {
 namespace {
 
+/** @brief Menu labels and shortcut text of every action with a binding. */
 constexpr std::array<ActionBinding, 43> bindings{{
     {EditorAction::NewScene, "New Scene", "Ctrl+N"},
     {EditorAction::NewPrefab, "New Prefab", nullptr},

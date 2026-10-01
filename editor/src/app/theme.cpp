@@ -13,6 +13,10 @@ namespace {
 
 bool icons_loaded = false;
 
+/**
+ * @brief Converts an sRGB channel in 0 through 255 to linear light.
+ * @param channel Encoded channel value.
+ */
 [[nodiscard]] float to_linear(std::uint32_t channel) noexcept {
     const float encoded = static_cast<float>(channel) / 255.0F;
     if (encoded <= 0.04045F) {
@@ -21,6 +25,10 @@ bool icons_loaded = false;
     return std::pow((encoded + 0.055F) / 1.055F, 2.4F);
 }
 
+/**
+ * @brief Packs a 0xRRGGBB sRGB color into an opaque color in linear space.
+ * @param value Color as 0xRRGGBB.
+ */
 [[nodiscard]] ImU32 rgb(std::uint32_t value) noexcept {
     const auto encode = [](float linear) {
         return static_cast<std::uint32_t>(
@@ -31,6 +39,11 @@ bool icons_loaded = false;
                     encode(to_linear(value & 0xFFU)), 255);
 }
 
+/**
+ * @brief Replaces the alpha channel of a packed color.
+ * @param color Packed color.
+ * @param alpha New alpha in 0 through 255.
+ */
 [[nodiscard]] ImU32 with_alpha(ImU32 color, int alpha) noexcept {
     return (color & 0x00FFFFFFU) |
            (static_cast<ImU32>(alpha & 0xFF) << IM_COL32_A_SHIFT);
@@ -68,6 +81,11 @@ constexpr std::array<const char*, 6> font_candidates{
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
 };
 
+/**
+ * @brief Sets one color slot of the active style.
+ * @param slot Style color slot.
+ * @param color Packed color.
+ */
 void set_color(ImGuiCol slot, ImU32 color) {
     ImGui::GetStyle().Colors[slot] = ImGui::ColorConvertU32ToFloat4(color);
 }
@@ -179,8 +197,12 @@ void apply_theme(float scale, AccentColor accent) {
 
 namespace {
 
-// Merges the icon font into whatever interface font was just added, so a glyph
-// is drawn by writing its code point inline with ordinary text.
+/**
+ * @brief Merges the icon font into the interface font just added, so a glyph is
+ * drawn by writing its code point inline with ordinary text; does nothing when
+ * the font file is missing.
+ * @param pixels Font size in pixels.
+ */
 void merge_icon_font(float pixels) {
     std::error_code failure;
     const std::filesystem::path font =
@@ -190,8 +212,6 @@ void merge_icon_font(float pixels) {
     }
     ImFontConfig config;
     config.MergeMode = true;
-    // Icons are drawn in line with text, so they are given a common advance
-    // and nudged onto the text baseline rather than the ascender.
     config.GlyphMinAdvanceX = pixels;
     config.GlyphOffset = ImVec2{0.0F, std::round(pixels * 0.15F)};
     icons_loaded = ImGui::GetIO().Fonts->AddFontFromFileTTF(

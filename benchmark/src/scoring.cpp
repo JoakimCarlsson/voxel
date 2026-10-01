@@ -13,6 +13,7 @@ namespace {
 
 constexpr double points_at_reference = 1000.0;
 
+/** The reference load and category of a scenario. */
 struct Reference {
     std::string_view scenario;
     double units;
@@ -35,6 +36,7 @@ constexpr std::array<Reference, 13> references{{
     {"weather", 372.0, true},
 }};
 
+/** Finds the reference of a scenario, or returns null. */
 const Reference* find_reference(std::string_view scenario) {
     for (const Reference& reference : references) {
         if (reference.scenario == scenario) {
@@ -44,6 +46,7 @@ const Reference* find_reference(std::string_view scenario) {
     return nullptr;
 }
 
+/** Returns the geometric mean of the values; zero when empty. */
 double geometric_mean(const std::vector<double>& values) {
     if (values.empty()) {
         return 0.0;

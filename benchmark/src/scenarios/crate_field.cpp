@@ -18,6 +18,7 @@ constexpr std::uint32_t columns_per_slab = side * side;
 constexpr std::uint32_t crates_per_slab = columns_per_slab * column_height;
 constexpr float slab_pitch = 27.0F;
 
+/** The crate size, drop and slab of one crate field scenario. */
 struct FieldSpec {
     const char* name{};
     float crate_half_extent{};
@@ -28,30 +29,43 @@ struct FieldSpec {
     std::uint32_t drops_per_raise{};
 };
 
+/**
+ * Fills slabs with columns of crates, and optionally drops towers on each
+ * raise.
+ */
 class CrateField final : public Scenario {
   public:
+    /** Creates the field from its specification. */
     explicit CrateField(FieldSpec spec) : spec_{spec} {
         order_ = centre_out_order(side);
     }
 
+    /** Returns the scenario name from the specification. */
     [[nodiscard]] std::string_view name() const override {
         return spec_.name;
     }
 
+    /** Returns the load unit, "crates". */
     [[nodiscard]] std::string_view unit() const override {
         return "crates";
     }
 
+    /** Returns the load of the first stage from the specification. */
     [[nodiscard]] std::uint32_t first_units() const override {
         return spec_.first_units;
     }
 
+    /** Configures destruction and adds the camera and sun. */
     void build(Scene& scene) override {
         scene.destruction_settings().minimum_impact_speed = 4.0F;
         scene.destruction_settings().maximum_damage_radius = 0.25F;
         add_camera_and_sun(scene);
     }
 
+    /**
+     * Adds crates column by column from the centre of each slab, a new arena
+     * per slab, then drops towers.
+     */
     void raise(Scene& scene, UnitRange range) override {
         const float pitch = spec_.crate_half_extent * 2.0F + 0.2F;
         const float margin =
@@ -87,6 +101,7 @@ class CrateField final : public Scenario {
         drop_towers(scene, range.to);
     }
 
+    /** Frames all the slabs. */
     [[nodiscard]] CameraShot shot(std::uint32_t units) const override {
         const std::uint32_t slabs =
             std::max(1U, (units + crates_per_slab - 1) / crates_per_slab);
@@ -97,6 +112,7 @@ class CrateField final : public Scenario {
     }
 
   private:
+    /** Drops the specified number of three crate towers over the slab. */
     void drop_towers(Scene& scene, std::uint32_t seed) const {
         for (std::uint32_t drop = 0; drop < spec_.drops_per_raise; ++drop) {
             CrateSpawn spawn{};

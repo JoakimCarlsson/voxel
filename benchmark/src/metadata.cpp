@@ -17,6 +17,10 @@ namespace voxel::bench {
 
 namespace {
 
+/**
+ * Runs git in a directory and returns its trimmed output, or an empty string
+ * when it cannot start.
+ */
 std::string git_output(const std::string& directory,
                        std::vector<std::string> arguments) {
     ProcessConfig config;
@@ -43,6 +47,7 @@ std::string git_output(const std::string& directory,
     return result;
 }
 
+/** Returns the CPU model name from /proc/cpuinfo, or "unknown". */
 std::string cpu_model() {
     std::ifstream file{"/proc/cpuinfo"};
     std::string line;
@@ -55,6 +60,7 @@ std::string cpu_model() {
     return "unknown";
 }
 
+/** Escapes quotes and backslashes for a JSON string. */
 std::string quoted(const std::string& text) {
     std::string result;
     for (const char c : text) {
@@ -66,6 +72,9 @@ std::string quoted(const std::string& text) {
     return result;
 }
 
+/**
+ * Appends "name before -> after" to the text when the values differ.
+ */
 void note_difference(std::string& text, std::string_view name, double before,
                      double after) {
     if (std::abs(before - after) > 0.01) {

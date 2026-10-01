@@ -20,28 +20,44 @@ constexpr float wall_height = 6.0F;
 constexpr float start_z = 8.0F;
 constexpr float layer_pitch = 0.3F;
 
+/**
+ * Fires a lattice of fast projectiles at a thin wall and counts those that get
+ * through.
+ */
 class Bullets final : public Scenario {
   public:
+    /** Returns the scenario name, "bullets". */
     [[nodiscard]] std::string_view name() const override {
         return "bullets";
     }
 
+    /** Returns the load unit, "projectiles". */
     [[nodiscard]] std::string_view unit() const override {
         return "projectiles";
     }
 
+    /** Returns the load of the first stage: 1. */
     [[nodiscard]] std::uint32_t first_units() const override {
         return 1;
     }
 
+    /** Returns the load growth per level: 2.0. */
     [[nodiscard]] double growth() const override {
         return 2.0;
     }
 
+    /**
+     * Returns the largest load the scenario ramps to: one wave per layer, up to
+     * the maximum number of layers.
+     */
     [[nodiscard]] std::uint32_t last_units() const override {
         return wave_cells * max_layers;
     }
 
+    /**
+     * Adds the arena and a frictionless unbreakable wall with destruction
+     * disabled.
+     */
     void build(Scene& scene) override {
         scene.destruction_settings().enabled = false;
         add_camera_and_sun(scene);
@@ -60,6 +76,10 @@ class Bullets final : public Scenario {
             .set_material(id, material);
     }
 
+    /**
+     * Replaces all projectiles with a wave of the new size, layered behind one
+     * another.
+     */
     void raise(Scene& scene, UnitRange range) override {
         for (const EntityHandle entity : entities_) {
             scene.destroy_entity(entity);
@@ -87,6 +107,7 @@ class Bullets final : public Scenario {
         }
     }
 
+    /** Counts projectiles that crossed the wall below its top. */
     void tick(Scene& scene, std::uint64_t) override {
         for (std::size_t i = 0; i < bodies_.size(); ++i) {
             const Vec3 at = scene.rigid_body(bodies_[i]).position();
@@ -100,14 +121,17 @@ class Bullets final : public Scenario {
         }
     }
 
+    /** Returns the number of projectiles that went through the wall. */
     [[nodiscard]] std::uint32_t through_wall(const Scene&) const {
         return through_count_;
     }
 
+    /** Accepts a stage only when no projectile went through the wall. */
     [[nodiscard]] bool acceptable(const Scene& scene) const override {
         return through_wall(scene) == 0;
     }
 
+    /** Reports how many projectiles went through the wall. */
     [[nodiscard]] std::string verdict(const Scene& scene) const override {
         char text[64];
         std::snprintf(text, sizeof text, "%u of %zu went through the wall",
@@ -115,6 +139,7 @@ class Bullets final : public Scenario {
         return text;
     }
 
+    /** Looks at the wall from the firing side. */
     [[nodiscard]] CameraShot shot(std::uint32_t) const override {
         return {{12.5F, 3.0F, 14.0F}, 24.0F, 10.0F, 3.14159265F};
     }

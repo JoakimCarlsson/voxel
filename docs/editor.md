@@ -6,13 +6,13 @@ Every engine subsystem gets its authoring surface on top of that one view: a
 panel for its values and gizmos in the viewport for its spatial properties.
 
 `engine/` is the library and `editor/` is the program built on it. The
-dependency direction is `editor -> public engine API`, never the reverse. The
-editor does not link `game/` and knows nothing about it.
+dependency direction is `editor -> authoring -> public engine API`, never the
+reverse. The editor links no game and knows nothing about one.
 
 ## Running it
 
 ```sh
-make editor                 # Build and start the editor
+make run                    # Build and start the editor
 make build TARGET=editor    # Build the editor without running it
 ./build/editor/voxel_editor path/to/project
 ```
@@ -173,7 +173,7 @@ The bottom three layers hold most of the logic that can be wrong and none of
 them needs a window, so they live outside the editor entirely, in the
 `voxel_authoring` library under `authoring/`, and are tested headlessly in
 `editor/tests/`, the same way `voxel`, `physics` and `core` are. The
-[CLI](../cli.md) links the same library, which is what makes an agent's edit
+[CLI](cli.md) links the same library, which is what makes an agent's edit
 and a menu's edit the same `Command` applied to the same `Document`.
 
 ```text
@@ -181,6 +181,8 @@ authoring/
   src/
     document/       document, command, history, selection, document editing
     preview/        document to Scene, authoring camera
+    json/           the JSON value type for documents and the session protocol
+    session/        the session protocol an attached editor serves
 
 editor/
   src/
@@ -189,9 +191,12 @@ editor/
     viewport/       viewport, ray picking, tool dispatch, transform gizmo
     panels/         hierarchy, inspector, project, console, property rows, search
     subsystems/     one folder per engine subsystem being authored
+      animation/
       audio/
       camera/
       light/
+      particles/
+      ui/
       voxel/
     run/            launching the game
   tests/

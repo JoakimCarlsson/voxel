@@ -34,11 +34,14 @@ wakes whatever it touched.
 | Method | Notes |
 | --- | --- |
 | `std::optional<RayCastHit> ray_cast(const RayCastQuery&)` | Synchronizes changed shapes and transforms, then returns the closest box hit. |
+| `std::optional<ShapeCastHit> shape_cast(const ShapeCastQuery&)` | Sweeps a box along a translation and returns the first box it touches. |
+| `std::size_t shape_overlap(const ShapeOverlapQuery&, std::span<ShapeOverlapContact> out)` | Writes the penetrating contacts of a box held in place and returns how many. |
 
 Ray casting is an immediate, side-effect-free query over the current body
 state. It is non-const because synchronizing the internal broadphase updates
 its acceleration structures. See [Ray cast](ray-cast.md) for the request,
-result and initial-overlap contracts.
+result and initial-overlap contracts, and [Shape cast](shape-cast.md) for the
+box sweep and overlap queries.
 
 ## Contact events
 
@@ -149,7 +152,8 @@ scene.physics().set_settings(settings);
 ## Debug bodies
 
 Spawning test bodies is the game's job, not the engine's: `spawn_debug_crates`
-and `spawn_debug_crate_pyramid` in `<voxel/scene_debug.hpp>` build them.
+and `spawn_debug_crate_pyramid` in `<voxel/scene_debug.hpp>` build them. See
+[Scene debug](../scene/scene-debug.md).
 
 Spawned crates are real voxel bodies: each gets its own voxel grid sized from
 the half extent slider, a matching box collider and a colour of its own, so it
@@ -158,5 +162,5 @@ most 64 grids, so past that a spawned crate still simulates but stops being
 drawn; the panel shows the grid count against the limit and warns when it is
 crossed.
 
-See also: [Ray cast](ray-cast.md), [Rigid body](rigid-body.md), [Static body](static-body.md),
+See also: [Ray cast](ray-cast.md), [Shape cast](shape-cast.md), [Rigid body](rigid-body.md), [Static body](static-body.md),
 [Scene](../scene/scene.md), [Physics](../../physics.md).

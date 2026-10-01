@@ -22,6 +22,11 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Parents the window to a foreign native window so it embeds in a host.
+ * @param window The SDL window to reparent.
+ * @param owner Native handle of the host window; 0 leaves the window alone.
+ */
 void adopt_embed_owner(SDL_Window* window, std::uintptr_t owner) {
 #if defined(_WIN32)
     if (owner == 0) {
@@ -71,6 +76,8 @@ void adopt_embed_owner(SDL_Window* window, std::uintptr_t owner) {
 #endif
 }
 
+/** @brief Prefers the X11 video driver when embedding, unless the user chose
+ * one. */
 void prefer_embedding_driver(const WindowConfig& config) {
 #if defined(VOXEL_X11)
     if (!config.embed_host && config.embed_handle == 0) {
@@ -86,6 +93,7 @@ void prefer_embedding_driver(const WindowConfig& config) {
 #endif
 }
 
+/** @brief Builds the SDL window flags for a window configuration. */
 SDL_WindowFlags window_flags(const WindowConfig& config) {
     SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (config.resizable) {

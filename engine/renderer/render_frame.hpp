@@ -16,11 +16,13 @@
 
 namespace voxel {
 
+/** Size of a render target in pixels. */
 struct Extent {
     std::uint32_t width{};
     std::uint32_t height{};
 };
 
+/** Camera pose, projection and clip data captured for one frame. */
 struct RenderCamera {
     Vec3 position{};
     Vec3 right{};
@@ -32,8 +34,10 @@ struct RenderCamera {
     bool orthographic{};
 };
 
+/** Kinds of light the renderer shades. */
 enum class LightKind : std::uint8_t { Directional, Point, Spot };
 
+/** A light's pose, color and shadowing flags for one frame. */
 struct RenderLight {
     LightKind kind{};
     Vec3 position{};
@@ -52,6 +56,8 @@ struct RenderLight {
     bool in_sky{};
 };
 
+/** Sky, ambient, fog, cloud, exposure and post-processing settings for one
+ * frame. */
 struct RenderEnvironment {
     BackgroundMode background_mode{};
     Color background{};
@@ -87,17 +93,20 @@ struct RenderEnvironment {
     std::shared_ptr<const Image> cloud_weather_map;
 };
 
+/** A voxel grid and its handle, referenced by pointer into scene storage. */
 struct RenderGrid {
     VoxelGridHandle handle{};
     const VoxelGrid* grid{};
 };
 
+/** Placement and dimensions of the optional world cell volume. */
 struct RenderWorldVolume {
     bool enabled{};
     Vec3 origin{};
     WorldVolumeDims dims{};
 };
 
+/** Shared appearance and shading settings for a set of particles. */
 struct RenderParticleStyle {
     ParticleSprite sprite{};
     ParticleBillboard billboard{};
@@ -118,6 +127,7 @@ struct RenderParticleStyle {
     bool cast_shadows{};
 };
 
+/** One particle's state for a frame, referencing a style by index. */
 struct RenderParticle {
     Vec3 position{};
     float size{};
@@ -130,6 +140,7 @@ struct RenderParticle {
     float age{};
 };
 
+/** Sub-particle burst spawned on impact, with its lifetime curves. */
 struct RenderParticleImpact {
     std::uint32_t count{};
     RenderParticleStyle style{};
@@ -142,6 +153,8 @@ struct RenderParticleImpact {
     std::array<float, particle_impact_samples> scale{};
 };
 
+/** A stateless field of particles around a center, with palette and impact
+ * settings. */
 struct RenderParticleField {
     ParticleField field{};
     RenderParticleStyle style{};
@@ -156,6 +169,8 @@ struct RenderParticleField {
     RenderParticleImpact impact{};
 };
 
+/** Per-frame snapshot of everything the renderer draws; points into scene
+ * storage rather than copying it. */
 struct RenderFrame {
     std::optional<RenderCamera> camera;
     RenderWorldVolume world_volume{};

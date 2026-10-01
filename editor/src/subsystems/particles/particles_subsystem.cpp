@@ -20,6 +20,13 @@ namespace {
 
 constexpr float direction_length = 0.6F;
 
+/**
+ * @brief Finds the live scene emitter previewing an entity.
+ * @param context Editor state providing the scene and preview mapping.
+ * @param entity Authored entity.
+ * @return The emitter, or null when there is no scene, preview entity or
+ * emitter.
+ */
 [[nodiscard]] ParticleEmitter* preview_emitter(EditorContext& context,
                                                Guid entity) {
     if (context.scene == nullptr) {
@@ -37,6 +44,12 @@ constexpr float direction_length = 0.6F;
     return &context.scene->particles().emitter(emitter);
 }
 
+/**
+ * @brief Loads the effect asset referenced by an emitter component.
+ * @param context Editor state providing the asset library.
+ * @param component Emitter component.
+ * @return The effect, or null when the reference is missing or fails to load.
+ */
 [[nodiscard]] const ParticleEffectAsset*
 effect_of(EditorContext& context, const ComponentRecord& component) {
     const AssetReference reference = property_asset(component, "effect");
@@ -51,6 +64,14 @@ effect_of(EditorContext& context, const ComponentRecord& component) {
     }
 }
 
+/**
+ * @brief Draws an emission shape as circles, a box or a point, scaled by the
+ * entity's average scale.
+ * @param draw Gizmo drawing helper.
+ * @param global Global transform of the emitter entity.
+ * @param emission Emission shape and size.
+ * @param stroke Line colour and thickness.
+ */
 void draw_shape(const GizmoDraw& draw, const Transform& global,
                 const ParticleEmission& emission, GizmoStroke stroke) {
     const Vec3 center = transform_point(global, emission.offset);
@@ -94,12 +115,21 @@ void draw_shape(const GizmoDraw& draw, const Transform& global,
     }
 }
 
+/** Inspector for particle emitter components, with live alive counts and
+ * restart and burst controls. */
 class ParticleEmitterInspector final : public InspectorContribution {
   public:
+    /** @brief Returns the particle emitter component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::particle_emitter;
     }
 
+    /**
+     * @brief Draws the schema rows with the preview particle count, then the
+     * Edit effect, Restart and Burst buttons.
+     * @param context Editor state.
+     * @param target Entity and component inspected.
+     */
     void inspect(EditorContext& context,
                  const ComponentTarget& target) override {
         EntityEdit edit{context, target.entity};
@@ -170,12 +200,25 @@ class ParticleEmitterInspector final : public InspectorContribution {
     }
 };
 
+/** Viewport gizmo showing an emitter's marker and, when selected, its field box
+ * or emission shape, direction, spread and particle bounds. */
 class ParticleEmitterGizmo final : public GizmoContribution {
   public:
+    /** @brief Returns the particle emitter component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::particle_emitter;
     }
 
+    /**
+     * @brief Draws the marker, labels a missing effect and, when selected, the
+     * field box or emission shape, direction arrow, spread cone and live
+     * particle bounds.
+     * @param draw Gizmo drawing helper.
+     * @param context Editor state.
+     * @param entity Entity owning the component.
+     * @param component Emitter component.
+     * @param selected Whether the entity is selected.
+     */
     void draw(const GizmoDraw& draw, EditorContext& context, Guid entity,
               const ComponentRecord& component, bool selected) const override {
         const Document* document = context.document();

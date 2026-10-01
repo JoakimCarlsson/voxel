@@ -58,12 +58,16 @@ engine/
   ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
+  benchmarks/             Headless transform and audio micro-benchmarks
+  templates/              Project and behaviour file templates
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
 authoring/
   src/document/           Document, command, history, selection, document editing
   src/preview/            Document to Scene, authoring camera
+  src/json/               JSON reading and writing for the documents and the session protocol
+  src/session/            The session protocol an attached editor serves
   CMakeLists.txt          Standalone project for the voxel_authoring library
 
 editor/
@@ -90,7 +94,7 @@ benchmark/
 ```
 
 The editor is described in [docs/editor.md](docs/editor.md), the CLI in
-[cli.md](cli.md) and the benchmark in [docs/benchmark.md](docs/benchmark.md). List editor and CLI sources explicitly in their
+[docs/cli.md](docs/cli.md) and the benchmark in [docs/benchmark.md](docs/benchmark.md). List editor and CLI sources explicitly in their
 `CMakeLists.txt`; they are not globbed.
 
 The benchmark is a tool, not a game: it links only the public engine API,
@@ -193,9 +197,11 @@ process, so no game code is ever loaded into the editor. A project without a
 ## Conventions
 
 - Use C++23 without compiler extensions.
-- **Write no comments in code**, not even documentation comments. The only
-  permitted comment is the `} // namespace` closer clang-format emits.
-  Contracts belong in names, types, tests and [docs](docs/).
+- **Document every function** with a Doxygen-style comment (`@brief`, plus
+  `@param`, `@return` and `@throws` where they carry information), once, at its
+  declaration, or at its definition when it exists only in a `.cpp`. Function
+  bodies contain no comments. The `} // namespace` closer clang-format emits is
+  the only other permitted comment.
 - Format first-party C++ with the repository `.clang-format`. Clang-tidy runs
   during normal builds when installed; fix its diagnostics rather than
   disabling checks locally.
@@ -205,9 +211,6 @@ process, so no game code is ever loaded into the editor. A project without a
   over exposing ownership or backend details.
 - Compile with warnings enabled. Suppress warnings only around third-party
   code, with the smallest possible scope.
-- Units, axes, depth convention and light units are in
-  [docs/conventions.md](docs/conventions.md). Follow them rather than inventing
-  a local convention.
 
 ## Documentation
 
@@ -221,7 +224,6 @@ change. Adding a public type means adding a page and linking it from
 | [docs/editor.md](docs/editor.md) | What the editor is, its layers, projects, and adding a subsystem |
 | [docs/architecture.md](docs/architecture.md) | Layers, dependency direction, lifetime and error rules |
 | [docs/rendering.md](docs/rendering.md) | Render passes, G-buffer, denoiser, GPU layouts, shaders |
-| [docs/conventions.md](docs/conventions.md) | Units, handedness, light units, code conventions |
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
 | [docs/animation.md](docs/animation.md) | Clips, tracks, players, blending and animation events |
 | [docs/audio.md](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |

@@ -21,8 +21,12 @@ constexpr ui::Color4 caption_color{0.62F, 0.68F, 0.78F, 1.0F};
 constexpr ui::Color4 accent_color{1.0F, 0.72F, 0.25F, 1.0F};
 constexpr float label_width = 170.0F;
 
+/**
+ * A shared callback that updates the status line and the Run button.
+ */
 using Refresh = std::shared_ptr<std::function<void()>>;
 
+/** Adds a label with a font size and color. */
 ui::Label& add_label(ui::Control& parent, std::string text, float size,
                      ui::Color4 color) {
     auto& label = parent.add<ui::Label>(std::move(text));
@@ -31,6 +35,7 @@ ui::Label& add_label(ui::Control& parent, std::string text, float size,
     return label;
 }
 
+/** Adds a row that starts with a caption. */
 ui::HBoxContainer& add_row(ui::Control& parent, const std::string& caption) {
     auto& row = parent.add<ui::HBoxContainer>();
     row.add_constant_override("separation", 6.0F);
@@ -40,6 +45,11 @@ ui::HBoxContainer& add_row(ui::Control& parent, const std::string& caption) {
 }
 
 template <typename T>
+/**
+ * Adds a row of mutually exclusive toggle buttons, one per option.
+ * @param is_selected Tells whether an option is the current one.
+ * @param select Called with the option the user picks.
+ */
 void add_choice(ui::Control& parent, const std::string& caption,
                 std::vector<std::pair<std::string, T>> options,
                 const std::function<bool(const T&)>& is_selected,
@@ -73,6 +83,9 @@ void add_choice(ui::Control& parent, const std::string& caption,
     }
 }
 
+/**
+ * Adds a check box that reports changes and refreshes the status line.
+ */
 ui::CheckBox& add_check(ui::Control& parent, const std::string& text,
                         bool initial, std::function<void(bool)> changed,
                         const Refresh& refresh) {
@@ -86,10 +99,15 @@ ui::CheckBox& add_check(ui::Control& parent, const std::string& text,
     return box;
 }
 
+/** Returns a size as "WIDTHxHEIGHT". */
 std::string resolution_name(DisplaySize size) {
     return std::to_string(size.width) + "x" + std::to_string(size.height);
 }
 
+/**
+ * Adds the column of scenario check boxes for one category and records each
+ * box.
+ */
 void build_scenario_column(
     ui::Control& parent, BenchmarkSettings& settings, bool rendering,
     const Refresh& refresh,
@@ -124,6 +142,10 @@ void build_scenario_column(
     }
 }
 
+/**
+ * Selects exactly the scenarios the predicate accepts and updates their check
+ * boxes.
+ */
 void select_scenarios(BenchmarkSettings& settings,
                       std::vector<std::pair<std::string, ui::CheckBox*>>& boxes,
                       const std::function<bool(const std::string&)>& wanted) {

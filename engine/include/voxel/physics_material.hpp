@@ -2,6 +2,9 @@
 
 namespace voxel {
 
+/**
+ * Surface and mass properties of a physics shape.
+ */
 struct PhysicsMaterial {
     float density{1000.0F};
     float friction{0.6F};

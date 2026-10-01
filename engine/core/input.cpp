@@ -6,8 +6,15 @@
 namespace voxel {
 namespace {
 
+/** The live Input instance that Input::get returns, or null. */
 Input* active_input{};
 
+/**
+ * @brief Validates a binding or action strength.
+ * @param strength Strength to check.
+ * @return The strength unchanged.
+ * @throws std::invalid_argument When it is not finite or outside 0 to 1.
+ */
 float checked_strength(float strength) {
     if (!std::isfinite(strength) || strength < 0.0F || strength > 1.0F) {
         throw std::invalid_argument{"input strength must be between 0 and 1"};

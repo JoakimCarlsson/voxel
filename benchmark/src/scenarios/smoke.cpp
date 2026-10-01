@@ -14,6 +14,7 @@ constexpr std::uint32_t plume_lattice = 64;
 constexpr float plume_pitch = 4.0F;
 constexpr float tile_size = 25.0F;
 
+/** Returns the volumetric smoke effect. */
 ParticleEffectAsset smoke_effect() {
     ParticleEffectAsset effect;
     effect.amount = 96;
@@ -30,27 +31,36 @@ ParticleEffectAsset smoke_effect() {
     return effect;
 }
 
+/** Volumetric smoke plumes on a lattice, one emitter per unit. */
 class Smoke final : public Scenario {
   public:
+    /** Prepares the order in which lattice cells are filled. */
     Smoke() : order_{centre_out_order(plume_lattice)} {}
 
+    /** Returns the scenario name, "smoke". */
     [[nodiscard]] std::string_view name() const override {
         return "smoke";
     }
 
+    /** Returns the load unit, "emitters". */
     [[nodiscard]] std::string_view unit() const override {
         return "emitters";
     }
 
+    /** Returns the load of the first stage: 4. */
     [[nodiscard]] std::uint32_t first_units() const override {
         return 4;
     }
 
+    /** Adds the camera and sun and registers the smoke effect. */
     void build(Scene& scene) override {
         add_camera_and_sun(scene);
         effect_ = scene.particles().add_effect(smoke_effect());
     }
 
+    /**
+     * Adds an emitter per unit, and the ground tile under it when it is new.
+     */
     void raise(Scene& scene, UnitRange range) override {
         for (std::uint32_t index = range.from; index < range.to; ++index) {
             const std::uint32_t cell = order_[index % order_.size()];
@@ -80,6 +90,7 @@ class Smoke final : public Scenario {
         }
     }
 
+    /** Frames the field of plumes. */
     [[nodiscard]] CameraShot shot(std::uint32_t units) const override {
         const float extent =
             std::min(std::sqrt(static_cast<float>(std::max(units, 1U))),

@@ -134,4 +134,4 @@ second one glows.
 
 See also: [Voxel grid](voxel-grid.md), [Voxel body](voxel-body.md),
 [Physics material](../physics/physics-material.md),
-[Rendering](../../rendering.md), [Conventions](../../conventions.md).
+[Rendering](../../rendering.md).

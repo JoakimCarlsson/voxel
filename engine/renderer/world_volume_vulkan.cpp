@@ -23,13 +23,18 @@ namespace voxel {
 
 namespace {
 
+/** Compute workgroup edge length, in cells, used by the volume passes. */
 constexpr std::uint32_t volume_group_size = 4;
 
+/** @brief Returns the number of workgroups of the given size needed to cover
+ * total cells. */
 [[nodiscard]] std::uint32_t groups(std::uint32_t total,
                                    std::uint32_t size) noexcept {
     return (total + size - 1) / size;
 }
 
+/** @brief Returns the box in the next coarser level, rounding the minimum down
+ * and the maximum up. */
 [[nodiscard]] CellBox coarser(const CellBox& box) noexcept {
     CellBox result{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -39,6 +44,7 @@ constexpr std::uint32_t volume_group_size = 4;
     return result;
 }
 
+/** @brief Returns the box covering the entire extent. */
 [[nodiscard]] CellBox whole(vk::Extent3D extent) noexcept {
     return CellBox{{0, 0, 0},
                    {static_cast<std::int32_t>(extent.width),
@@ -46,6 +52,7 @@ constexpr std::uint32_t volume_group_size = 4;
                     static_cast<std::int32_t>(extent.depth)}};
 }
 
+/** @brief Returns the per-axis size of the box. */
 [[nodiscard]] std::array<std::uint32_t, 3>
 box_size(const CellBox& box) noexcept {
     return {static_cast<std::uint32_t>(box.max[0] - box.min[0]),
@@ -53,6 +60,7 @@ box_size(const CellBox& box) noexcept {
             static_cast<std::uint32_t>(box.max[2] - box.min[2])};
 }
 
+/** @brief Returns the extent halved per axis, never below one. */
 [[nodiscard]] vk::Extent3D half(vk::Extent3D extent) noexcept {
     return vk::Extent3D{std::max(extent.width / 2, 1U),
                         std::max(extent.height / 2, 1U),

@@ -12,12 +12,14 @@ namespace voxel::solver {
 inline constexpr std::uint32_t max_points = 4;
 inline constexpr std::uint32_t null_index = 0xFFFFFFFFU;
 
+/** Three-component vector whose components are scalars or SIMD lanes. */
 template <class F> struct V3 {
     F x{};
     F y{};
     F z{};
 };
 
+/** Quaternion whose components are scalars or SIMD lanes. */
 template <class F> struct Q4 {
     F x{};
     F y{};
@@ -25,6 +27,7 @@ template <class F> struct Q4 {
     F w{};
 };
 
+/** Symmetric 3x3 matrix stored as its six unique components. */
 template <class F> struct Sym3 {
     F xx{};
     F xy{};
@@ -34,31 +37,67 @@ template <class F> struct Sym3 {
     F zz{};
 };
 
+/**
+ * @brief Adds two vectors.
+ * @param a Left operand.
+ * @param b Right operand.
+ * @return Component-wise sum.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE V3<F> operator+(V3<F> a, V3<F> b) noexcept {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
 }
 
+/**
+ * @brief Subtracts two vectors.
+ * @param a Left operand.
+ * @param b Right operand.
+ * @return Component-wise difference.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE V3<F> operator-(V3<F> a, V3<F> b) noexcept {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
 
+/**
+ * @brief Scales a vector.
+ * @param a Vector.
+ * @param s Scale factor.
+ * @return Scaled vector.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE V3<F> operator*(V3<F> a, F s) noexcept {
     return {a.x * s, a.y * s, a.z * s};
 }
 
+/**
+ * @brief Computes the dot product.
+ * @param a Left operand.
+ * @param b Right operand.
+ * @return Dot product.
+ */
 template <class F> [[nodiscard]] VOXEL_INLINE F dot(V3<F> a, V3<F> b) noexcept {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
+/**
+ * @brief Computes the cross product.
+ * @param a Left operand.
+ * @param b Right operand.
+ * @return Cross product a x b.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE V3<F> cross(V3<F> a, V3<F> b) noexcept {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z,
             a.x * b.y - a.y * b.x};
 }
 
+/**
+ * @brief Multiplies a symmetric matrix by a vector.
+ * @param m Matrix.
+ * @param v Vector.
+ * @return The product m v.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE V3<F> multiply(const Sym3<F>& m, V3<F> v) noexcept {
     return {m.xx * v.x + m.xy * v.y + m.xz * v.z,
@@ -66,6 +105,12 @@ template <class F>
             m.xz * v.x + m.yz * v.y + m.zz * v.z};
 }
 
+/**
+ * @brief Rotates a vector by a unit quaternion.
+ * @param q Unit quaternion.
+ * @param v Vector.
+ * @return The rotated vector.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE V3<F> rotate(const Q4<F>& q, V3<F> v) noexcept {
     const V3<F> axis{q.x, q.y, q.z};
@@ -73,14 +118,26 @@ template <class F>
     return v + t * q.w + cross(axis, t);
 }
 
+/**
+ * @brief Packs a symmetric Basis into six components.
+ * @param m Symmetric matrix; only its upper triangle is read.
+ * @return The packed matrix.
+ */
 [[nodiscard]] inline Sym3<float> sym_from_basis(const Basis& m) noexcept {
     return {m.x.x, m.x.y, m.x.z, m.y.y, m.y.z, m.z.z};
 }
 
+/**
+ * @brief Expands a packed symmetric matrix into a Basis.
+ * @param m Packed matrix.
+ * @return The full matrix.
+ */
 [[nodiscard]] inline Basis basis_from_sym(const Sym3<float>& m) noexcept {
     return {{m.xx, m.xy, m.xz}, {m.xy, m.yy, m.yz}, {m.xz, m.yz, m.zz}};
 }
 
+/** Per-body velocities and accumulated pose delta, padded to 64 bytes for lane
+ * loads. */
 struct alignas(16) BodyState {
     Vec3 velocity{};
     float pad_velocity{};
@@ -93,6 +150,8 @@ struct alignas(16) BodyState {
 
 static_assert(sizeof(BodyState) == 64);
 
+/** Solver data of one contact point: anchors, effective mass, impulses and
+ * lever arm. */
 template <class F> struct PointConstraint {
     V3<F> anchor_a{};
     V3<F> anchor_b{};
@@ -105,6 +164,8 @@ template <class F> struct PointConstraint {
     F lever_arm{};
 };
 
+/** Solver data of one contact manifold: bodies, mass properties, softness,
+ * friction and up to four points. */
 template <class F> struct ContactConstraint {
     std::array<std::uint32_t, simd::width_of<F>> body_a{};
     std::array<std::uint32_t, simd::width_of<F>> body_b{};
@@ -137,12 +198,24 @@ template <class F> struct ContactConstraint {
     V3<F> rolling_impulse{};
 };
 
+/**
+ * @brief Applies a callable to each component pair of two vectors.
+ * @param a First vector.
+ * @param b Second vector.
+ * @param fn Callable taking one component of each.
+ */
 template <class A, class B, class Fn> void zip_vec(V3<A>& a, V3<B>& b, Fn& fn) {
     fn(a.x, b.x);
     fn(a.y, b.y);
     fn(a.z, b.z);
 }
 
+/**
+ * @brief Applies a callable to each component pair of two symmetric matrices.
+ * @param a First matrix.
+ * @param b Second matrix.
+ * @param fn Callable taking one component of each.
+ */
 template <class A, class B, class Fn>
 void zip_sym(Sym3<A>& a, Sym3<B>& b, Fn& fn) {
     fn(a.xx, b.xx);
@@ -153,6 +226,13 @@ void zip_sym(Sym3<A>& a, Sym3<B>& b, Fn& fn) {
     fn(a.zz, b.zz);
 }
 
+/**
+ * @brief Applies a callable to every value field of two constraints, in the
+ * same order.
+ * @param a First constraint.
+ * @param b Second constraint.
+ * @param fn Callable taking one field of each; indices and counts are skipped.
+ */
 template <class A, class B, class Fn>
 void zip_constraint_values(ContactConstraint<A>& a, ContactConstraint<B>& b,
                            Fn&& fn) {

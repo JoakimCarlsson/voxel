@@ -17,6 +17,7 @@
 namespace voxel::editor {
 namespace {
 
+/** @brief Returns the storage for the pending resource request. */
 std::string& requested() {
     static std::string wanted;
     return wanted;

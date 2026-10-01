@@ -29,36 +29,66 @@ constexpr float aabb_margin_fraction = 0.125F;
 
 constexpr std::size_t max_overlap_candidates = 64;
 
+/**
+ * @brief Tells whether every component of a vector is finite.
+ * @param v Vector to test.
+ * @return True when no component is NaN or infinite.
+ */
 [[nodiscard]] bool is_finite(Vec3 v) noexcept {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
+/**
+ * @brief Tells whether every axis of a basis is finite.
+ * @param basis Basis to test.
+ * @return True when no component is NaN or infinite.
+ */
 [[nodiscard]] bool is_finite(const Basis& basis) noexcept {
     return is_finite(basis.x) && is_finite(basis.y) && is_finite(basis.z);
 }
 
+/**
+ * @brief Tells whether query half extents are finite and at least the minimum
+ * box size.
+ * @param half_extents Extents to test.
+ * @return True when usable for a query.
+ */
 [[nodiscard]] bool valid_query_extents(Vec3 half_extents) noexcept {
     return is_finite(half_extents) && half_extents.x >= min_box_half_extent &&
            half_extents.y >= min_box_half_extent &&
            half_extents.z >= min_box_half_extent;
 }
 
+/**
+ * @brief Computes how far a proxy fat box extends beyond its tight box.
+ * @param shape Box the proxy represents.
+ * @return Margin capped at max_aabb_margin and proportional to the box size.
+ */
 [[nodiscard]] float shape_margin(const BoxShape& shape) noexcept {
     const float extent = std::max(
         {shape.half_extents.x, shape.half_extents.y, shape.half_extents.z});
     return std::min(max_aabb_margin, aabb_margin_fraction * 2.0F * extent);
 }
 
+/** Scope guard that adds its lifetime in milliseconds to a sink. */
 class SectionTimer {
   public:
+    /**
+     * @brief Starts timing.
+     * @param sink Accumulator that receives the elapsed milliseconds on
+     * destruction.
+     */
     explicit SectionTimer(double& sink) noexcept
         : sink_(sink), start_(std::chrono::steady_clock::now()) {}
+    /** @brief Adds the elapsed milliseconds to the sink. */
     ~SectionTimer() {
         sink_ += std::chrono::duration<double, std::milli>(
                      std::chrono::steady_clock::now() - start_)
                      .count();
     }
+    /** @brief Timers are not copyable. */
     SectionTimer(const SectionTimer&) = delete;
+    /** @brief Timers are not copy assignable. */
     SectionTimer& operator=(const SectionTimer&) = delete;
 
   private:

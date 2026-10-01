@@ -15,8 +15,10 @@ constexpr double minimum_fit_ms = 0.05;
 constexpr double spike_factor = 3.0;
 constexpr double spike_floor_ms = 2.0;
 
+/** Milliseconds per zone name. */
 using ZoneTable = std::map<std::string, double>;
 
+/** Sums the self time of nested CPU zones by name. */
 ZoneTable cpu_self_ms(const ProfileSummary& summary) {
     ZoneTable table;
     for (const ProfileStatistic& zone : summary.zones) {
@@ -27,6 +29,7 @@ ZoneTable cpu_self_ms(const ProfileSummary& summary) {
     return table;
 }
 
+/** Sums the mean time of top-level GPU passes by name. */
 ZoneTable gpu_pass_ms(const ProfileSummary& summary) {
     ZoneTable table;
     for (const ProfileStatistic& zone : summary.zones) {
@@ -37,6 +40,8 @@ ZoneTable gpu_pass_ms(const ProfileSummary& summary) {
     return table;
 }
 
+/** Averages the per-frame time spent in root worker zones over a span of
+ * frames. */
 double worker_jobs(const ProfileCapture& capture, std::size_t first,
                    std::size_t count) {
     double total{};
@@ -51,6 +56,7 @@ double worker_jobs(const ProfileCapture& capture, std::size_t first,
     return frames > 0 ? total / static_cast<double>(frames) : 0.0;
 }
 
+/** Finds a counter statistic by name, or returns null. */
 const ProfileCounterStatistic* find_counter(const ProfileSummary& summary,
                                             std::string_view name) {
     for (const ProfileCounterStatistic& counter : summary.counters) {
@@ -61,21 +67,26 @@ const ProfileCounterStatistic* find_counter(const ProfileSummary& summary,
     return nullptr;
 }
 
+/** Returns the mean of a named counter, or zero when it is absent. */
 double counter_mean(const ProfileSummary& summary, std::string_view name) {
     const ProfileCounterStatistic* counter = find_counter(summary, name);
     return counter != nullptr ? counter->mean : 0.0;
 }
 
+/** Returns the maximum of a named counter, or zero when it is absent. */
 double counter_max(const ProfileSummary& summary, std::string_view name) {
     const ProfileCounterStatistic* counter = find_counter(summary, name);
     return counter != nullptr ? counter->max : 0.0;
 }
 
+/** A fitted power-law exponent and whether the fit was possible. */
 struct Fit {
     double exponent{};
     bool valid{};
 };
 
+/** Fits time against load as a power law by least squares in log space; needs
+ * three usable points. */
 Fit power_fit(const std::vector<std::pair<double, double>>& points) {
     std::vector<std::pair<double, double>> usable;
     for (const auto& [units, ms] : points) {
@@ -103,6 +114,11 @@ Fit power_fit(const std::vector<std::pair<double, double>>& points) {
     return variance > 1e-9 ? Fit{covariance / variance, true} : Fit{};
 }
 
+/**
+ * Ranks zones by time, descending, and attaches each one's share and growth
+ * exponent.
+ * @param skip The zone name left out of the ranking.
+ */
 std::vector<ZoneTrend> rank(
     const ZoneTable& last, double frame_ms,
     const std::map<std::string, std::vector<std::pair<double, double>>>& series,
@@ -131,6 +147,7 @@ std::vector<ZoneTrend> rank(
     return trends;
 }
 
+/** Finds the zone with the largest self time in a frame. */
 WorstFrame worst_zone_in(const ProfileCapture& capture,
                          const ProfileFrame& frame) {
     std::vector<double> self(frame.cpu.size());
@@ -152,6 +169,7 @@ WorstFrame worst_zone_in(const ProfileCapture& capture,
     return worst;
 }
 
+/** Builds the one-line summary naming the bound and its largest zone. */
 std::string headline_for(const Analysis& analysis) {
     char text[96];
     const std::vector<ZoneTrend>& list =
@@ -342,6 +360,7 @@ void print_analysis(const Analysis& analysis, const std::string& unit) {
 
 namespace {
 
+/** Serialises zone trends as a JSON array. */
 std::string trend_json(const std::vector<ZoneTrend>& trends) {
     std::string text = "[";
     for (std::size_t i = 0; i < trends.size(); ++i) {

@@ -12,6 +12,7 @@
 namespace voxel::cli {
 namespace {
 
+/** @brief One row of a diff. */
 struct Change {
     std::string change;
     std::string address;
@@ -20,6 +21,11 @@ struct Change {
     std::string after;
 };
 
+/**
+ * @brief Appends a change as a row.
+ * @param out The array of rows.
+ * @param change The change.
+ */
 void add_change(Value& out, Change change) {
     Value row = Value::object();
     row.set("change", std::move(change.change));
@@ -30,6 +36,13 @@ void add_change(Value& out, Change change) {
     out.push(std::move(row));
 }
 
+/**
+ * @brief Names a property for display, falling back to type.key when it is
+ * unregistered.
+ * @param registry The component types.
+ * @param type The component type key.
+ * @param key The property key.
+ */
 [[nodiscard]] std::string property_label(const ComponentRegistry& registry,
                                          const std::string& type,
                                          const std::string& key) {
@@ -42,6 +55,15 @@ void add_change(Value& out, Change change) {
     return found->label + " " + property->label;
 }
 
+/**
+ * @brief Appends the component additions, removals and property changes of one
+ * entity.
+ * @param out The array of rows.
+ * @param registry The component types.
+ * @param address The entity address.
+ * @param before The earlier entity.
+ * @param after The later entity.
+ */
 void diff_components(Value& out, const ComponentRegistry& registry,
                      const std::string& address, const EntityRecord& before,
                      const EntityRecord& after) {
@@ -95,10 +117,19 @@ void diff_components(Value& out, const ComponentRegistry& registry,
     }
 }
 
+/** @brief Names an override by its entity and property. */
 [[nodiscard]] std::string override_key(const PropertyOverride& value) {
     return to_string(value.entity) + " " + value.property;
 }
 
+/**
+ * @brief Appends the override additions, removals and changes of one prefab
+ * instance.
+ * @param out The array of rows.
+ * @param address The instance address.
+ * @param before The earlier instance.
+ * @param after The later instance.
+ */
 void diff_overrides(Value& out, const std::string& address,
                     const PrefabInstanceRecord& before,
                     const PrefabInstanceRecord& after) {
@@ -131,6 +162,15 @@ void diff_overrides(Value& out, const std::string& address,
     }
 }
 
+/**
+ * @brief Appends the changes of one node present in both versions.
+ * @param out The array of rows.
+ * @param registry The component types.
+ * @param relative The document path.
+ * @param before The earlier version.
+ * @param after The later version.
+ * @param node The node identity.
+ */
 void diff_node(Value& out, const ComponentRegistry& registry,
                const std::string& relative, const EntityDocument& before,
                const EntityDocument& after, Guid node) {

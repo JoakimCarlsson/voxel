@@ -18,9 +18,17 @@
 namespace voxel {
 namespace {
 
+/**
+ * Directory names the project tree never lists or watches.
+ */
 constexpr std::array<std::string_view, 7> ignored_names{
     "build", ".git", ".voxel-editor", ".vs", ".idea", "out", ".cache"};
 
+/**
+ * @brief Lowercases text with the C locale ctype.
+ * @param value Text to convert.
+ * @return The lowercase text.
+ */
 [[nodiscard]] std::string lowered(std::string_view value) {
     std::string result;
     result.reserve(value.size());
@@ -31,16 +39,31 @@ constexpr std::array<std::string_view, 7> ignored_names{
     return result;
 }
 
+/**
+ * @brief Tests whether a path is a metadata sidecar.
+ * @param path Path to test.
+ * @return True when the extension is ".meta" in any case.
+ */
 [[nodiscard]] bool is_meta_path(const std::filesystem::path& path) {
     return lowered(path.extension().string()) == ".meta";
 }
 
+/**
+ * @brief Computes a path relative to a root with forward slashes.
+ * @param root Base directory.
+ * @param path Path under the root.
+ * @return The relative path, empty when it cannot be computed.
+ */
 [[nodiscard]] std::string relative_of(const std::filesystem::path& root,
                                       const std::filesystem::path& path) {
     std::error_code failure;
     return std::filesystem::relative(path, root, failure).generic_string();
 }
 
+/**
+ * @brief Sorts entries by relative path.
+ * @param entries Entries to sort in place.
+ */
 void sort_entries(std::vector<ProjectEntry>& entries) {
     std::ranges::sort(entries,
                       [](const ProjectEntry& a, const ProjectEntry& b) {
@@ -48,6 +71,12 @@ void sort_entries(std::vector<ProjectEntry>& entries) {
                       });
 }
 
+/**
+ * @brief Tests whether a relative path lies strictly inside a folder.
+ * @param relative Path to test.
+ * @param folder Folder path.
+ * @return True when the path is a descendant of the folder.
+ */
 [[nodiscard]] bool under(std::string_view relative, std::string_view folder) {
     return relative.size() > folder.size() && relative.starts_with(folder) &&
            relative[folder.size()] == '/';
@@ -202,6 +231,10 @@ ProjectResult remove_project_entry(const std::filesystem::path& path) {
     return {true, path.filename().string()};
 }
 
+/**
+ * Holds the project root, the listed files and folders, the directory watch and
+ * the change coalescer.
+ */
 struct ProjectTree::Impl {
     std::filesystem::path root;
     std::vector<ProjectEntry> files;
@@ -210,10 +243,30 @@ struct ProjectTree::Impl {
     ChangeCoalescer coalescer;
     std::vector<RawChange> scratch;
 
+    /**
+     * @brief Rebuilds the file and folder lists from disk, skipping ignored
+     * directories and metadata sidecars.
+     */
     void scan();
+    /**
+     * @brief Applies a coalesced change to the lists and fills in its final
+     * kind and entry kind.
+     * @param change Change to apply; it becomes Removed when the path no longer
+     * exists.
+     */
     void apply(TreeChange& change);
+    /**
+     * @brief Adds a file or folder to the lists unless it is already known or
+     * is a sidecar.
+     * @param absolute Absolute path.
+     * @param relative Path relative to the root.
+     */
     void insert(const std::filesystem::path& absolute,
                 const std::string& relative);
+    /**
+     * @brief Removes an entry and everything beneath it from the lists.
+     * @param relative Path relative to the root.
+     */
     void erase(const std::string& relative);
 };
 

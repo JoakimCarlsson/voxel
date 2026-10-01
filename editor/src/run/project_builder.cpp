@@ -40,6 +40,11 @@ float ProjectBuilder::fraction() const noexcept {
 
 namespace {
 
+/**
+ * @brief Finds the last ninja `[done/total]` marker in a chunk of output.
+ * @param chunk Output text.
+ * @return The counts, or nullopt when there is no valid marker.
+ */
 [[nodiscard]] std::optional<std::pair<int, int>>
 last_ninja_progress(std::string_view chunk) {
     std::optional<std::pair<int, int>> found;

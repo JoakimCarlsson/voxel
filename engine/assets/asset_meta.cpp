@@ -14,10 +14,24 @@
 namespace voxel {
 namespace {
 
+/**
+ * Version written to every metadata sidecar.
+ */
 constexpr double meta_format_version = 1;
+/**
+ * Extension appended to an asset path to name its metadata sidecar.
+ */
 constexpr const char* meta_extension = ".meta";
+/**
+ * Extension of the move journal records.
+ */
 constexpr const char* journal_extension = ".move";
 
+/**
+ * @brief Lowercases ASCII letters.
+ * @param value Text to convert.
+ * @return The converted text.
+ */
 [[nodiscard]] std::string lowered(std::string value) {
     std::ranges::transform(value, value.begin(), [](char character) {
         return static_cast<char>(character >= 'A' && character <= 'Z'
@@ -27,6 +41,12 @@ constexpr const char* journal_extension = ".move";
     return value;
 }
 
+/**
+ * @brief Computes a path relative to a root with forward slashes.
+ * @param root Base directory.
+ * @param path Path under the root.
+ * @return The relative path, empty when it cannot be computed.
+ */
 [[nodiscard]] std::string relative_of(const std::filesystem::path& root,
                                       const std::filesystem::path& path) {
     std::error_code failed;

@@ -16,6 +16,10 @@ constexpr int circle_segments = 48;
 constexpr int cone_segments = 32;
 constexpr int major_grid_step = 10;
 
+/**
+ * @brief Returns a unit vector perpendicular to an axis.
+ * @param axis Axis direction.
+ */
 [[nodiscard]] Vec3 any_perpendicular(Vec3 axis) noexcept {
     const Vec3 reference =
         std::fabs(axis.y) < 0.9F ? world_up : Vec3{1.0F, 0.0F, 0.0F};

@@ -13,20 +13,29 @@ constexpr std::uint32_t ops_interval = 15;
 constexpr std::uint32_t crates_per_op_batch = 240;
 constexpr float arena_metres = 25.0F;
 
+/**
+ * Drops crates and applies random operations to them while a platform moves.
+ */
 class Churn final : public Scenario {
   public:
+    /** Returns the scenario name, "churn". */
     [[nodiscard]] std::string_view name() const override {
         return "churn";
     }
 
+    /** Returns the load unit, "crates". */
     [[nodiscard]] std::string_view unit() const override {
         return "crates";
     }
 
+    /** Returns the load of the first stage: 240. */
     [[nodiscard]] std::uint32_t first_units() const override {
         return 240;
     }
 
+    /**
+     * Adds the arena and a kinematic platform with destruction disabled.
+     */
     void build(Scene& scene) override {
         scene.destruction_settings().enabled = false;
         add_camera_and_sun(scene);
@@ -42,6 +51,7 @@ class Churn final : public Scenario {
         scene.static_body(platform_).set_kinematic(true);
     }
 
+    /** Adds crates in random stacks. */
     void raise(Scene& scene, UnitRange range) override {
         units_ = range.to;
         for (std::uint32_t added = range.from; added < range.to;) {
@@ -56,6 +66,10 @@ class Churn final : public Scenario {
         }
     }
 
+    /**
+     * Moves the platform and applies a number of random operations on a fixed
+     * interval.
+     */
     void tick(Scene& scene, std::uint64_t frame) override {
         scene.static_body(platform_).set_position(
             {12.5F + uniform(-0.05F, 0.05F) +
@@ -70,11 +84,13 @@ class Churn final : public Scenario {
         }
     }
 
+    /** Looks at the centre of the arena. */
     [[nodiscard]] CameraShot shot(std::uint32_t) const override {
         return {{12.5F, 1.0F, 12.5F}, 22.0F, 14.0F};
     }
 
   private:
+    /** Advances the xorshift generator and returns its state. */
     [[nodiscard]] std::uint32_t next() {
         state_ ^= state_ << 13U;
         state_ ^= state_ >> 17U;
@@ -82,15 +98,18 @@ class Churn final : public Scenario {
         return state_;
     }
 
+    /** Returns a random float in [low, high). */
     [[nodiscard]] float uniform(float low, float high) {
         const float unit = static_cast<float>(next() >> 8U) / 16777216.0F;
         return low + (high - low) * unit;
     }
 
+    /** Returns a random integer below the count. */
     [[nodiscard]] std::uint32_t pick(std::uint32_t count) {
         return next() % count;
     }
 
+    /** Adds a crate at a position and tracks it. */
     void add_crate(Scene& scene, Vec3 at) {
         CrateSpawn spawn{};
         spawn.half_extent = 0.5F;
@@ -101,6 +120,10 @@ class Churn final : public Scenario {
         }
     }
 
+    /**
+     * Applies a random operation to a random crate: impulse, destroy, respawn,
+     * toggle simulation, sleep, toggle can-sleep, teleport or wake.
+     */
     void apply_random_op(Scene& scene) {
         const std::uint32_t index =
             pick(static_cast<std::uint32_t>(crates_.size()));

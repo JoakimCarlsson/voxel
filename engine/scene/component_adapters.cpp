@@ -15,6 +15,12 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Builds a property descriptor whose type and default come from a value.
+ * @param key Property key.
+ * @param label Display label.
+ * @param value Default value, which also sets the property type.
+ */
 [[nodiscard]] PropertyDescriptor scalar(std::string key, std::string label,
                                         PropertyValue value) {
     PropertyDescriptor descriptor;
@@ -25,12 +31,20 @@ namespace {
     return descriptor;
 }
 
+/** Limits and drag step of a numeric property. */
 struct Range {
     float minimum{};
     float maximum{};
     float step{0.01F};
 };
 
+/**
+ * @brief Builds a float property descriptor with a range.
+ * @param key Property key.
+ * @param label Display label.
+ * @param value Default value.
+ * @param range Minimum, maximum and step.
+ */
 [[nodiscard]] PropertyDescriptor number(std::string key, std::string label,
                                         float value, Range range) {
     PropertyDescriptor descriptor =
@@ -41,6 +55,13 @@ struct Range {
     return descriptor;
 }
 
+/**
+ * @brief Builds an enum property descriptor.
+ * @param key Property key.
+ * @param label Display label.
+ * @param options Selectable options.
+ * @param value Key of the default option.
+ */
 [[nodiscard]] PropertyDescriptor choice(std::string key, std::string label,
                                         std::vector<PropertyEnumOption> options,
                                         std::string value) {
@@ -50,6 +71,15 @@ struct Range {
     return descriptor;
 }
 
+/**
+ * @brief Finds the object of a voxel model that a component record selects, or
+ * the first object if none is named.
+ * @param assets Library the model is loaded from.
+ * @param record Record with the asset and object properties.
+ * @return The selected object.
+ * @throws std::runtime_error If the named object is missing or the model has no
+ * objects.
+ */
 [[nodiscard]] const VoxObject& resolve_object(AssetLibrary& assets,
                                               const ComponentRecord& record) {
     const AssetReference reference = property_asset(record, "asset");
@@ -71,11 +101,23 @@ struct Range {
     return model.objects().front();
 }
 
+/**
+ * @brief Copies a model's palette and an object's cells into a grid.
+ * @param grid Grid to fill.
+ * @param model Model that owns the palette.
+ * @param object Object that owns the cells.
+ */
 void paint(VoxelGrid& grid, const VoxModel& model, const VoxObject& object) {
     grid.set_palette(model.palette());
     grid.set_cells(object.cells);
 }
 
+/**
+ * @brief Fills a grid from the object a voxel model record selects.
+ * @param context Component context with the scene and assets.
+ * @param model_record Voxel model record that names the asset and object.
+ * @param grid Grid to fill.
+ */
 void fill_from_asset(const ComponentContext& context,
                      const ComponentRecord& model_record,
                      VoxelGridHandle grid) {
@@ -85,6 +127,8 @@ void fill_from_asset(const ComponentContext& context,
     paint(context.scene.voxel_grid(grid), model, object);
 }
 
+/** Adapter that realizes a voxel model as a voxel grid, unless a voxel body
+ * supplies it. */
 class VoxelModelAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -119,6 +163,8 @@ class VoxelModelAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes a voxel body from the voxel model on the same entity.
+ */
 class VoxelBodyAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -158,6 +204,7 @@ class VoxelBodyAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes and updates a camera. */
 class CameraAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -198,6 +245,7 @@ class CameraAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes and updates a directional light. */
 class DirectionalLightAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -231,6 +279,7 @@ class DirectionalLightAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes and updates a point light. */
 class PointLightAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -260,6 +309,7 @@ class PointLightAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes and updates a spot light. */
 class SpotLightAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -292,6 +342,8 @@ class SpotLightAdapter final : public ComponentAdapter {
     }
 };
 
+/** Describes the voxel model component type: its key, label, properties and
+ * dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor voxel_model_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::voxel_model};
@@ -303,6 +355,8 @@ class SpotLightAdapter final : public ComponentAdapter {
     return type;
 }
 
+/** Describes the voxel body component type: its key, label, properties and
+ * dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor voxel_body_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::voxel_body};
@@ -324,6 +378,8 @@ class SpotLightAdapter final : public ComponentAdapter {
     return type;
 }
 
+/** Describes the camera component type: its key, label, properties and
+ * dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor camera_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::camera};
@@ -353,6 +409,11 @@ class SpotLightAdapter final : public ComponentAdapter {
     return type;
 }
 
+/**
+ * @brief Marks the other light component types as conflicting with a light
+ * type.
+ * @param type Light type to update.
+ */
 void add_light_exclusions(ComponentTypeDescriptor& type) {
     for (const std::string_view other :
          {component_keys::directional_light, component_keys::point_light,
@@ -363,6 +424,8 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     }
 }
 
+/** Describes the directional light component type: its key, label, properties
+ * and dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor directional_light_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::directional_light};
@@ -380,6 +443,8 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     return type;
 }
 
+/** Describes the point light component type: its key, label, properties and
+ * dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor point_light_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::point_light};
@@ -397,6 +462,8 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     return type;
 }
 
+/** Describes the spot light component type: its key, label, properties and
+ * dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor spot_light_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::spot_light};
@@ -418,12 +485,19 @@ void add_light_exclusions(ComponentTypeDescriptor& type) {
     return type;
 }
 
+/**
+ * @brief Reads the audio bus a record names.
+ * @param record Record with a bus property.
+ * @param fallback Bus name used when the property is empty.
+ * @return Id of the bus.
+ */
 [[nodiscard]] AudioBusId bus_of(const ComponentRecord& record,
                                 std::string_view fallback) {
     const std::string name = property_string(record, "bus", std::string{});
     return audio_bus_id(name.empty() ? std::string{fallback} : name);
 }
 
+/** Adapter that realizes and updates an audio source. */
 class AudioSourceAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -487,6 +561,7 @@ class AudioSourceAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes and updates an audio listener. */
 class AudioListenerAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -517,6 +592,7 @@ class AudioListenerAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes and updates an audio zone. */
 class AudioZoneAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -570,6 +646,7 @@ class AudioZoneAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes and updates an animation player and its clips. */
 class AnimationPlayerAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -628,6 +705,7 @@ class AnimationPlayerAdapter final : public ComponentAdapter {
     }
 };
 
+/** Adapter that realizes and updates a particle emitter. */
 class ParticleEmitterAdapter final : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -674,6 +752,7 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
     }
 };
 
+/** @brief Returns the built-in audio buses as enum options. */
 [[nodiscard]] std::vector<PropertyEnumOption> bus_options() {
     return {PropertyEnumOption{std::string{audio_buses::master}, "Master"},
             PropertyEnumOption{std::string{audio_buses::music}, "Music"},
@@ -682,6 +761,8 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
             PropertyEnumOption{std::string{audio_buses::ui}, "Interface"}};
 }
 
+/** Describes the audio source component type: its key, label, properties and
+ * dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor audio_source_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::audio_source};
@@ -729,6 +810,8 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
     return type;
 }
 
+/** Describes the audio listener component type: its key, label, properties and
+ * dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor audio_listener_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::audio_listener};
@@ -740,6 +823,8 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
     return type;
 }
 
+/** Describes the audio zone component type: its key, label, properties and
+ * dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor audio_zone_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::audio_zone};
@@ -775,6 +860,8 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
     return type;
 }
 
+/** Describes the animation player component type: its key, label, properties
+ * and dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor animation_player_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::animation_player};
@@ -798,6 +885,8 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
     return type;
 }
 
+/** Describes the particle emitter component type: its key, label, properties
+ * and dependency rules. */
 [[nodiscard]] ComponentTypeDescriptor particle_emitter_type() {
     ComponentTypeDescriptor type;
     type.key = std::string{component_keys::particle_emitter};

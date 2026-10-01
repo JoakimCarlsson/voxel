@@ -22,10 +22,21 @@ constexpr float checker_size = 6.0F;
 
 constexpr ImU32 faint_alpha = 150U;
 
+/**
+ * @brief Replaces the alpha of a colour with a fixed low value.
+ * @param color Packed colour.
+ * @return The translucent colour.
+ */
 [[nodiscard]] constexpr ImU32 faint(ImU32 color) {
     return (color & ~IM_COL32_A_MASK) | (faint_alpha << IM_COL32_A_SHIFT);
 }
 
+/**
+ * @brief Converts a particle colour to a packed colour with components clamped
+ * to 0 to 1.
+ * @param value Colour and alpha.
+ * @return The packed colour.
+ */
 [[nodiscard]] ImU32 to_color(const ParticleColor& value) {
     return ImGui::GetColorU32(ImVec4{std::clamp(value.color.r, 0.0F, 1.0F),
                                      std::clamp(value.color.g, 0.0F, 1.0F),
@@ -33,11 +44,17 @@ constexpr ImU32 faint_alpha = 150U;
                                      std::clamp(value.alpha, 0.0F, 1.0F)});
 }
 
+/** The screen rectangle of a curve editor and the value range it shows. */
 struct CurveCanvas {
     ImVec2 min{};
     ImVec2 size{};
     CurveRange range{};
 
+    /**
+     * @brief Converts a curve point to screen coordinates.
+     * @param point Offset and value.
+     * @return The position in pixels.
+     */
     [[nodiscard]] ImVec2 to_screen(ParticleCurvePoint point) const {
         const float span = std::max(range.high - range.low, 1e-6F);
         return ImVec2{min.x + (point.offset * size.x),
@@ -45,6 +62,12 @@ struct CurveCanvas {
                           (((point.value - range.low) / span) * size.y)};
     }
 
+    /**
+     * @brief Converts screen coordinates to a curve point clamped to the canvas
+     * range.
+     * @param screen Position in pixels.
+     * @return Offset and value.
+     */
     [[nodiscard]] ParticleCurvePoint to_point(ImVec2 screen) const {
         const float span = std::max(range.high - range.low, 1e-6F);
         return ParticleCurvePoint{
@@ -56,6 +79,13 @@ struct CurveCanvas {
     }
 };
 
+/**
+ * @brief Finds the curve point within picking distance of the mouse.
+ * @param curve Curve searched.
+ * @param canvas Canvas mapping points to the screen.
+ * @param mouse Mouse position.
+ * @return The index of the nearest point, or -1 when none is close enough.
+ */
 [[nodiscard]] int nearest_point(const ParticleCurve& curve,
                                 const CurveCanvas& canvas, ImVec2 mouse) {
     int found = no_drag;
@@ -73,6 +103,13 @@ struct CurveCanvas {
     return found;
 }
 
+/**
+ * @brief Draws the curve editor background, grid, sampled curve and points.
+ * @param list Draw list receiving the shapes.
+ * @param curve Curve drawn.
+ * @param canvas Canvas mapping points to the screen.
+ * @param hovered Index of the point highlighted, or -1.
+ */
 void draw_curve(ImDrawList* list, const ParticleCurve& curve,
                 const CurveCanvas& canvas, int hovered) {
     const ImVec2 max{canvas.min.x + canvas.size.x,
@@ -113,6 +150,13 @@ void draw_curve(ImDrawList* list, const ParticleCurve& curve,
     list->AddRect(canvas.min, max, palette().border, 3.0F);
 }
 
+/**
+ * @brief Fills a rectangle with a checkerboard, as a backdrop for translucent
+ * colours.
+ * @param list Draw list receiving the shapes.
+ * @param min Top-left corner.
+ * @param max Bottom-right corner.
+ */
 void draw_checker(ImDrawList* list, ImVec2 min, ImVec2 max) {
     list->AddRectFilled(min, max, IM_COL32(150, 150, 150, 255));
     const auto columns =
@@ -133,6 +177,14 @@ void draw_checker(ImDrawList* list, ImVec2 min, ImVec2 max) {
     }
 }
 
+/**
+ * @brief Draws a gradient bar over a checkerboard, one blended quad per span
+ * between stops.
+ * @param list Draw list receiving the shapes.
+ * @param gradient Gradient drawn; an empty one is drawn white.
+ * @param min Top-left corner.
+ * @param max Bottom-right corner.
+ */
 void draw_gradient(ImDrawList* list, const ParticleGradient& gradient,
                    ImVec2 min, ImVec2 max) {
     draw_checker(list, min, max);

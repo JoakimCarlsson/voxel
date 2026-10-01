@@ -41,6 +41,12 @@ constexpr std::array required_device_extensions{
 constexpr const char* portability_subset_extension =
     "VK_KHR_portability_subset";
 
+/**
+ * @brief Throws if a Vulkan call did not succeed.
+ * @param result The result to check.
+ * @param message Text for the exception, followed by the result code.
+ * @throws std::runtime_error If result is not VK_SUCCESS.
+ */
 void require(VkResult result, const char* message) {
     if (result != VK_SUCCESS) {
         throw std::runtime_error{std::string{message} + " (VkResult " +
@@ -48,6 +54,8 @@ void require(VkResult result, const char* message) {
     }
 }
 
+/** @brief Validation layer callback: logs the message through SDL and never
+ * aborts the call. */
 VKAPI_ATTR vk::Bool32 VKAPI_CALL
 debug_callback(vk::DebugUtilsMessageSeverityFlagBitsEXT severity,
                vk::DebugUtilsMessageTypeFlagsEXT,
@@ -60,6 +68,7 @@ debug_callback(vk::DebugUtilsMessageSeverityFlagBitsEXT severity,
     return vk::False;
 }
 
+/** @brief Reports whether the instance layer is available. */
 bool has_layer(const char* wanted) {
     const auto layers = vk::enumerateInstanceLayerProperties();
     return std::ranges::any_of(layers, [wanted](const auto& layer) {
@@ -67,6 +76,7 @@ bool has_layer(const char* wanted) {
     });
 }
 
+/** @brief Reports whether the instance extension is available. */
 bool has_instance_extension(const char* wanted) {
     const auto extensions = vk::enumerateInstanceExtensionProperties();
     return std::ranges::any_of(extensions, [wanted](const auto& extension) {
@@ -75,6 +85,7 @@ bool has_instance_extension(const char* wanted) {
 }
 
 vk::PhysicalDeviceVulkan13Features
+/** @brief Queries the Vulkan 1.3 features a physical device supports. */
 supported_features13(vk::PhysicalDevice device) {
     return device
         .getFeatures2<vk::PhysicalDeviceFeatures2,
@@ -82,6 +93,7 @@ supported_features13(vk::PhysicalDevice device) {
         .get<vk::PhysicalDeviceVulkan13Features>();
 }
 
+/** @brief Reports whether a physical device supports the extension. */
 bool has_device_extension(vk::PhysicalDevice device, const char* wanted) {
     const auto extensions = device.enumerateDeviceExtensionProperties();
     return std::ranges::any_of(extensions, [wanted](const auto& extension) {
@@ -89,6 +101,7 @@ bool has_device_extension(vk::PhysicalDevice device, const char* wanted) {
     });
 }
 
+/** @brief Returns the first graphics queue family index of a device, if any. */
 std::optional<std::uint32_t> graphics_family(vk::PhysicalDevice device) {
     const auto families = device.getQueueFamilyProperties();
     for (std::uint32_t index = 0; index < families.size(); ++index) {
@@ -99,6 +112,8 @@ std::optional<std::uint32_t> graphics_family(vk::PhysicalDevice device) {
     return std::nullopt;
 }
 
+/** @brief Returns the first graphics queue family that can also present to the
+ * surface, if any. */
 std::optional<std::uint32_t> graphics_present_family(vk::PhysicalDevice device,
                                                      vk::SurfaceKHR surface) {
     const auto families = device.getQueueFamilyProperties();
@@ -111,8 +126,13 @@ std::optional<std::uint32_t> graphics_present_family(vk::PhysicalDevice device,
     return std::nullopt;
 }
 
-vk::CompositeAlphaFlagBitsKHR
-choose_composite_alpha(vk::CompositeAlphaFlagsKHR supported) {
+vk::
+    CompositeAlphaFlagBitsKHR
+    /**
+     * @brief Picks the preferred supported composite alpha mode.
+     * @throws std::runtime_error If none of the candidate modes is supported.
+     */
+    choose_composite_alpha(vk::CompositeAlphaFlagsKHR supported) {
     constexpr std::array choices{
         vk::CompositeAlphaFlagBitsKHR::eOpaque,
         vk::CompositeAlphaFlagBitsKHR::ePreMultiplied,

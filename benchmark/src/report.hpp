@@ -10,6 +10,9 @@
 
 namespace voxel::bench {
 
+/**
+ * What a scenario report needs to know about the run besides its stages.
+ */
 struct ReportContext {
     std::string_view scenario;
     std::string_view unit;
@@ -27,6 +30,14 @@ struct ReportContext {
     bool fixed{};
 };
 
+/**
+ * Prints the stage table and analysis of a scenario and writes its JSON report.
+ * @param base The run context; its scenario, unit and solver lanes come from
+ * the result.
+ * @param capture The recorded profile.
+ * @param result The scenario result to report.
+ * @return The analysis of the result.
+ */
 Analysis write_report(const ReportContext& base, const ProfileCapture& capture,
                       const ScenarioResult& result);
 

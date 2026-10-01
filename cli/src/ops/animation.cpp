@@ -18,12 +18,21 @@
 namespace voxel::cli {
 namespace {
 
+/** @brief An animation clip file together with its loaded contents. */
 struct OpenClip {
     std::string relative;
     std::filesystem::path absolute;
     AnimationClipAsset clip;
 };
 
+/**
+ * @brief Locates and loads an animation clip.
+ * @param context The command context.
+ * @param wanted A project-relative path or asset identity.
+ * @param open Receives the paths and the clip.
+ * @return The failure when the file is missing, is not an animation or cannot
+ * be read, or an empty optional.
+ */
 [[nodiscard]] std::optional<Failure>
 open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     AssetFile file;
@@ -51,6 +60,12 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     return std::nullopt;
 }
 
+/**
+ * @brief Saves an animation clip with a backup and refreshes the asset index.
+ * @param context The command context.
+ * @param open The clip to save.
+ * @return A write failure, or an empty optional on success.
+ */
 [[nodiscard]] std::optional<Failure> write_clip(Context& context,
                                                 const OpenClip& open) {
     ensure_project_state_directory(context.root());
@@ -69,6 +84,13 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     return std::nullopt;
 }
 
+/**
+ * @brief Parses a zero-based index that must be below a count.
+ * @param text The index text.
+ * @param count The number of items.
+ * @param index Receives the index.
+ * @return False when the text is not a number or is out of range.
+ */
 [[nodiscard]] bool read_index(std::string_view text, std::size_t count,
                               std::size_t& index) {
     std::size_t parsed = 0;
@@ -81,6 +103,12 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     return true;
 }
 
+/**
+ * @brief Parses a whole string as a time or angle in a float.
+ * @param text The text.
+ * @param seconds Receives the number.
+ * @return False when the text is not entirely a number.
+ */
 [[nodiscard]] bool read_seconds(std::string_view text, float& seconds) {
     const std::string copy{text};
     char* end = nullptr;
@@ -92,6 +120,9 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     return true;
 }
 
+/**
+ * @brief Describes a key: time, value in the track's kind, transition and ease.
+ */
 [[nodiscard]] Value key_row(const AnimationTrack& track,
                             const AnimationKey& key) {
     Value row = Value::object();
@@ -117,6 +148,11 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     return row;
 }
 
+/**
+ * @brief Describes a track with its settings and keys.
+ * @param track The track.
+ * @param index The track's position in the clip.
+ */
 [[nodiscard]] Value track_row(const AnimationTrack& track, std::size_t index) {
     Value row = Value::object();
     row.set("track", static_cast<std::int64_t>(index));
@@ -134,6 +170,7 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     return row;
 }
 
+/** @brief Describes a clip with its markers and tracks. */
 [[nodiscard]] Value clip_fields(const AnimationClipAsset& clip) {
     Value out = Value::object();
     out.set("name", clip.name);
@@ -156,6 +193,14 @@ open_clip(Context& context, std::string_view wanted, OpenClip& open) {
     return out;
 }
 
+/**
+ * @brief Parses a key's value according to its track kind: a vector, an axis
+ * and angle, a flag or an event name.
+ * @param track The track the key belongs to.
+ * @param text The value text.
+ * @param key Receives the value.
+ * @return False when the text does not fit the track kind.
+ */
 [[nodiscard]] bool read_key_value(const AnimationTrack& track,
                                   std::string_view text, AnimationKey& key) {
     switch (track.kind) {

@@ -11,6 +11,11 @@
 namespace voxel::authoring {
 namespace {
 
+/**
+ * @brief Appends a quoted, escaped JSON string.
+ * @param out Buffer to append to.
+ * @param text Text to escape.
+ */
 void write_escaped(std::string& out, std::string_view text) {
     out.push_back('"');
     for (const char character : text) {
@@ -45,6 +50,10 @@ void write_escaped(std::string& out, std::string_view text) {
     out.push_back('"');
 }
 
+/**
+ * @brief Formats a double, keeping a trailing .0 on whole values.
+ * @param value Number to format.
+ */
 [[nodiscard]] std::string number_text(double value) {
     std::array<char, 40> buffer{};
     const bool whole = value == std::floor(value) && std::abs(value) < 1e15;
@@ -53,6 +62,13 @@ void write_escaped(std::string& out, std::string_view text) {
     return std::string{buffer.data(), static_cast<std::size_t>(written)};
 }
 
+/**
+ * @brief Appends the JSON for a value, recursing into arrays and objects.
+ * @param out Buffer to append to.
+ * @param value Value to write.
+ * @param pretty Whether to indent and break lines.
+ * @param depth Current nesting depth.
+ */
 void write_value(std::string& out, const Value& value, bool pretty, int depth) {
     const std::string pad =
         pretty ? std::string(static_cast<std::size_t>((depth + 1) * 2), ' ')
@@ -134,10 +150,19 @@ void write_value(std::string& out, const Value& value, bool pretty, int depth) {
     }
 }
 
+/** @brief Recursive-descent JSON parser over a string view. */
 class Parser final {
   public:
+    /**
+     * @brief Creates a parser over the source, which must outlive it.
+     * @param source JSON text.
+     */
     explicit Parser(std::string_view source) : source_{source} {}
 
+    /**
+     * @brief Parses one value and requires only whitespace after it.
+     * @return The value, or nullopt on error.
+     */
     [[nodiscard]] std::optional<Value> parse() {
         skip();
         std::optional<Value> value = parse_value();
@@ -152,6 +177,7 @@ class Parser final {
     }
 
   private:
+    /** @brief Advances past whitespace. */
     void skip() {
         while (at_ < source_.size() &&
                (source_[at_] == ' ' || source_[at_] == '\t' ||
@@ -160,6 +186,11 @@ class Parser final {
         }
     }
 
+    /**
+     * @brief Advances past one expected character if it is next.
+     * @param expected Character to match.
+     * @return True when it was consumed.
+     */
     [[nodiscard]] bool consume(char expected) {
         if (at_ < source_.size() && source_[at_] == expected) {
             ++at_;
@@ -168,6 +199,11 @@ class Parser final {
         return false;
     }
 
+    /**
+     * @brief Advances past an expected word if it is next.
+     * @param text Word to match.
+     * @return True when it was consumed.
+     */
     [[nodiscard]] bool literal(std::string_view text) {
         if (source_.compare(at_, text.size(), text) != 0) {
             return false;
@@ -176,6 +212,11 @@ class Parser final {
         return true;
     }
 
+    /**
+     * @brief Parses a quoted string, decoding escapes (unicode escapes up to
+     * U+FFFF).
+     * @return The decoded text, or nullopt when malformed.
+     */
     [[nodiscard]] std::optional<std::string> parse_string() {
         if (!consume('"')) {
             return std::nullopt;
@@ -243,6 +284,7 @@ class Parser final {
         return out;
     }
 
+    /** @brief Parses an object body after its opening brace. */
     [[nodiscard]] std::optional<Value> parse_object() {
         Value result = Value::object();
         skip();
@@ -276,6 +318,7 @@ class Parser final {
         }
     }
 
+    /** @brief Parses an array body after its opening bracket. */
     [[nodiscard]] std::optional<Value> parse_array() {
         Value result = Value::array();
         skip();
@@ -300,6 +343,8 @@ class Parser final {
         }
     }
 
+    /** @brief Parses an integer, or a float when it has a fraction or exponent.
+     */
     [[nodiscard]] std::optional<Value> parse_number() {
         const std::size_t start = at_;
         while (at_ < source_.size() &&
@@ -326,6 +371,7 @@ class Parser final {
         return Value::number(std::strtod(text.c_str(), nullptr));
     }
 
+    /** @brief Parses any value, dispatching on its first character. */
     [[nodiscard]] std::optional<Value> parse_value() {
         if (at_ >= source_.size()) {
             return std::nullopt;

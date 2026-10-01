@@ -5,10 +5,13 @@
 namespace voxel::ui {
 namespace {
 
+/** @brief Reports whether @p value is a UTF-8 continuation byte. */
 bool is_continuation(char value) {
     return (static_cast<unsigned char>(value) & 0xC0U) == 0x80U;
 }
 
+/** @brief Counts the characters shown before byte @p index, one per code point
+ * when @p secret masks the text, otherwise the clamped byte index. */
 std::size_t displayed_length(std::string_view text, std::size_t index,
                              bool secret) {
     const std::size_t limit = std::min(index, text.size());

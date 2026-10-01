@@ -16,6 +16,11 @@ constexpr std::uint32_t maximum_extent = 4096;
 constexpr std::uint32_t padding = 1;
 constexpr std::uint32_t white_extent = 4;
 
+/**
+ * @brief Returns the cached stb font info for @p font, initialising it when the
+ * data changed.
+ * @return Null when @p font is empty or invalid.
+ */
 [[nodiscard]] const stbtt_fontinfo*
 info_of(const std::vector<std::uint8_t>& font) {
     static thread_local stbtt_fontinfo cached{};

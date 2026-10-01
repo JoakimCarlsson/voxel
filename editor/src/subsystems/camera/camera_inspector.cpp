@@ -16,12 +16,23 @@ namespace {
 
 constexpr float gizmo_depth = 1.5F;
 
+/** Viewport gizmo drawing a camera's frustum outline at a fixed depth. */
 class CameraGizmo final : public GizmoContribution {
   public:
+    /** @brief Returns the camera component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::camera;
     }
 
+    /**
+     * @brief Draws the camera marker, a frustum rectangle sized by field of
+     * view or orthographic size, and labels the current camera.
+     * @param draw Gizmo drawing helper.
+     * @param context Editor state.
+     * @param entity Entity owning the component.
+     * @param component Component drawn.
+     * @param selected Whether the entity is selected.
+     */
     void draw(const GizmoDraw& draw, EditorContext& context, Guid entity,
               const ComponentRecord& component, bool selected) const override {
         const Document* document = context.document();

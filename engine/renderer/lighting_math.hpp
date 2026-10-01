@@ -6,12 +6,18 @@
 
 namespace voxel {
 
+/** Scale and offset that map a cosine angle onto the spot cone ramp. */
 struct SpotCone {
     float scale{};
     float offset{1.0F};
 };
 
 [[nodiscard]] constexpr float
+/**
+ * @brief Inverse square falloff multiplied by a smooth window that reaches zero at the light range.
+ * @param distance_squared Squared distance to the light.
+ * @param inverse_range_squared One over the squared light range.
+ */
 windowed_inverse_square(float distance_squared,
                         float inverse_range_squared) noexcept {
     const float factor = distance_squared * inverse_range_squared;
@@ -19,6 +25,8 @@ windowed_inverse_square(float distance_squared,
     return window * window / std::max(distance_squared, 1e-4F);
 }
 
+/** @brief Squared, clamped linear ramp of the cosine angle between the outer
+ * and inner cone edges. */
 [[nodiscard]] constexpr float spot_cone(float cos_angle,
                                         SpotCone cone) noexcept {
     const float ramp =
@@ -26,6 +34,8 @@ windowed_inverse_square(float distance_squared,
     return ramp * ramp;
 }
 
+/** @brief Builds the cone ramp from the outer angle in degrees and the fraction
+ * of it that blends to the inner edge. */
 [[nodiscard]] inline SpotCone make_spot_cone(float angle_degrees,
                                              float blend) noexcept {
     const float cos_outer = std::cos(radians(angle_degrees));

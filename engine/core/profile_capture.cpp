@@ -21,10 +21,20 @@ constexpr int cpu_thread = 1;
 constexpr int gpu_thread = 2;
 constexpr int worker_thread = 3;
 
+/**
+ * @brief Reads a JSON number as an unsigned index.
+ * @param value Numeric JSON value.
+ * @return The number truncated to an index.
+ */
 [[nodiscard]] std::uint32_t as_index(const json::Value& value) {
     return static_cast<std::uint32_t>(value.as_number());
 }
 
+/**
+ * @brief Decodes a JSON array of [name, parent, begin, duration] zones.
+ * @param array Array value; null or non-array yields no zones.
+ * @return The decoded zones; short entries are skipped.
+ */
 [[nodiscard]] std::vector<ProfileZone> read_zones(const json::Value* array) {
     std::vector<ProfileZone> zones;
     if (array == nullptr || !array->is(json::Kind::Array)) {
@@ -44,6 +54,11 @@ constexpr int worker_thread = 3;
     return zones;
 }
 
+/**
+ * @brief Decodes a JSON array of [name, value] counters.
+ * @param array Array value; null or non-array yields no counters.
+ * @return The decoded counters; short entries are skipped.
+ */
 [[nodiscard]] std::vector<ProfileCounter>
 read_counters(const json::Value* array) {
     std::vector<ProfileCounter> counters;
@@ -62,6 +77,12 @@ read_counters(const json::Value* array) {
     return counters;
 }
 
+/**
+ * @brief Decodes one frame record.
+ * @param value Frame record object.
+ * @param index Frame number to assign.
+ * @return The frame, with absent fields defaulted.
+ */
 [[nodiscard]] ProfileFrame read_frame(const json::Value& value,
                                       std::uint64_t index) {
     ProfileFrame entry;
@@ -76,6 +97,12 @@ read_counters(const json::Value* array) {
     return entry;
 }
 
+/**
+ * @brief Picks a quantile by nearest rank.
+ * @param sorted Values in ascending order.
+ * @param quantile Quantile from 0 to 1.
+ * @return The selected value, or zero when empty.
+ */
 [[nodiscard]] double nearest_rank(const std::vector<double>& sorted,
                                   double quantile) {
     if (sorted.empty()) {
@@ -86,6 +113,11 @@ read_counters(const json::Value* array) {
     return sorted[std::min(rank, sorted.size() - 1)];
 }
 
+/**
+ * @brief Summarises samples as mean, deviation, percentiles and maximum.
+ * @param values Samples in milliseconds, in any order.
+ * @return The distribution; all zero when there are no samples.
+ */
 [[nodiscard]] ProfileDistribution distribution(std::vector<double> values) {
     ProfileDistribution result;
     if (values.empty()) {
@@ -112,6 +144,7 @@ read_counters(const json::Value* array) {
     return result;
 }
 
+/** Per-frame totals for one zone path in the call tree. */
 struct PathAccumulator {
     std::uint32_t name{};
     std::int64_t parent{-1};
@@ -123,10 +156,22 @@ struct PathAccumulator {
     std::vector<std::size_t> children;
 };
 
+/** The call-tree paths seen across a range of frames and their timings. */
 class PathTable final {
   public:
+    /**
+     * @brief Creates an empty table.
+     * @param frames Number of frames per-path series are sized for.
+     */
     explicit PathTable(std::size_t frames) : frames_{frames} {}
 
+    /**
+     * @brief Finds or creates the path for a zone under a parent path.
+     * @param track Track the zone belongs to.
+     * @param parent Parent path index, or -1 for a root.
+     * @param name Zone name id.
+     * @return The path index.
+     */
     [[nodiscard]] std::size_t resolve(ProfileTrack track, std::int64_t parent,
                                       std::uint32_t name) {
         const std::uint64_t key =
@@ -154,6 +199,12 @@ class PathTable final {
         return index;
     }
 
+    /**
+     * @brief Adds one frame's zones to their paths.
+     * @param track Track the zones belong to.
+     * @param zones Zones of the frame; parents must precede children.
+     * @param frame Frame slot in the per-path series.
+     */
     void accumulate(ProfileTrack track, std::span<const ProfileZone> zones,
                     std::size_t frame) {
         resolved_.assign(zones.size(), 0);
@@ -180,6 +231,12 @@ class PathTable final {
         }
     }
 
+    /**
+     * @brief Computes statistics for every path.
+     * @param capture Capture providing name text.
+     * @return Statistics in depth-first order, tracks first and heavier paths
+     * first.
+     */
     [[nodiscard]] std::vector<ProfileStatistic>
     statistics(const ProfileCapture& capture) {
         std::vector<ProfileStatistic> output(paths_.size());
@@ -233,6 +290,11 @@ class PathTable final {
     }
 
   private:
+    /**
+     * @brief Averages a path's total time over its frames.
+     * @param index Path index.
+     * @return Mean milliseconds, or zero when there are no frames.
+     */
     [[nodiscard]] double mean(std::size_t index) const {
         const std::vector<double>& total = paths_[index].total;
         double sum = 0.0;
@@ -249,6 +311,12 @@ class PathTable final {
     std::unordered_map<std::uint64_t, std::size_t> lookup_;
 };
 
+/**
+ * @brief Aggregates counters over the selected frames.
+ * @param capture Capture providing frames and names.
+ * @param selected Indices of the frames to include.
+ * @return Mean, minimum, maximum and last value per counter, sorted by name.
+ */
 [[nodiscard]] std::vector<ProfileCounterStatistic>
 counter_statistics(const ProfileCapture& capture,
                    std::span<const std::size_t> selected) {
@@ -288,11 +356,26 @@ counter_statistics(const ProfileCapture& capture,
     return output;
 }
 
+/**
+ * @brief Appends a millisecond value as microseconds for a trace file.
+ * @param out String appended to.
+ * @param milliseconds Value to convert and format.
+ */
 void append_microseconds(std::string& out, double milliseconds) {
     append_fixed(out, milliseconds * microseconds_per_millisecond,
                  trace_precision);
 }
 
+/**
+ * @brief Appends zones as Chrome trace complete events.
+ * @param out String appended to.
+ * @param zones Zones to emit; those with unknown names are skipped.
+ * @param thread Trace thread id.
+ * @param quoted Pre-quoted JSON name literals by name id.
+ * @param frame_begin_ms Frame start added to each zone's begin time.
+ * @param first In and out flag that suppresses the leading comma for the first
+ * event.
+ */
 void append_trace_zones(std::string& out, std::span<const ProfileZone> zones,
                         int thread, const std::vector<std::string>& quoted,
                         double frame_begin_ms, bool& first) {

@@ -20,6 +20,12 @@ namespace {
 
 constexpr float marker_half_extent = 0.1F;
 
+/**
+ * @brief Measures one component, treating an adapter failure as no extent.
+ * @param adapter Adapter of the component type.
+ * @param assets Asset library used to measure assets.
+ * @param record Component to measure.
+ */
 [[nodiscard]] std::optional<Aabb>
 component_bounds(const ComponentAdapter& adapter, AssetLibrary& assets,
                  const ComponentRecord& record) {
@@ -30,6 +36,14 @@ component_bounds(const ComponentAdapter& adapter, AssetLibrary& assets,
     }
 }
 
+/**
+ * @brief Measures a prefab's content in its own space, recursing into nested
+ * prefabs up to eight levels and falling back to the marker box on failure.
+ * @param registry Component registry.
+ * @param assets Asset library.
+ * @param reference Prefab to measure.
+ * @param depth Current nesting depth.
+ */
 [[nodiscard]] Aabb prefab_bounds(const ComponentRegistry& registry,
                                  AssetLibrary& assets,
                                  const AssetReference& reference,
@@ -384,6 +398,13 @@ EntityRecord vox_entity(const ComponentRegistry& registry, std::string name,
     return entity;
 }
 
+/**
+ * @brief Creates an entity with an audio source component referring to a
+ * resource.
+ * @param registry Component registry.
+ * @param name Entity name.
+ * @param resource Audio asset.
+ */
 EntityRecord audio_entity(const ComponentRegistry& registry, std::string name,
                           const AssetReference& resource) {
     EntityRecord entity = make_entity(std::move(name));
@@ -398,6 +419,13 @@ EntityRecord audio_entity(const ComponentRegistry& registry, std::string name,
     return entity;
 }
 
+/**
+ * @brief Creates an entity with a particle emitter component referring to an
+ * effect.
+ * @param registry Component registry.
+ * @param name Entity name.
+ * @param effect Particle effect asset.
+ */
 EntityRecord particles_entity(const ComponentRegistry& registry,
                               std::string name, const AssetReference& effect) {
     EntityRecord entity = make_entity(std::move(name));
@@ -839,8 +867,6 @@ void reset_component(Document& document, const ComponentRegistry& registry,
         if (type == nullptr) {
             return;
         }
-        // Keep the component's own identity; only its values go back to the
-        // descriptor's defaults.
         ComponentRecord fresh = make_component(*type);
         fresh.id = part.id;
         fresh.enabled = part.enabled;
@@ -874,8 +900,6 @@ void move_component(Document& document, const ComponentTarget& target,
     if (from == to) {
         return;
     }
-    // Rotating the span between the two positions moves the component without
-    // copying it out of the vector first.
     if (to > from) {
         std::rotate(begin + from, begin + from + 1, begin + to + 1);
     } else {

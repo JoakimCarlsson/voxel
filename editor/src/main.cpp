@@ -9,6 +9,12 @@
 
 namespace {
 
+/**
+ * @brief Finds the project directory on the command line.
+ * @param argc Argument count.
+ * @param argv Arguments.
+ * @return The first argument not starting with a dash, or an empty path.
+ */
 [[nodiscard]] std::filesystem::path project_argument(int argc, char** argv) {
     const std::span<char*> values{argv, static_cast<std::size_t>(argc)};
     for (std::size_t index = 1; index < values.size(); ++index) {
@@ -22,6 +28,12 @@ namespace {
 
 } // namespace
 
+/**
+ * @brief Starts the editor in a maximized window and runs it until it exits.
+ * @param argc Argument count.
+ * @param argv Arguments; the first non-option one names the project to open.
+ * @return The run exit code, or 1 when an exception escapes.
+ */
 int main(int argc, char** argv) {
     try {
         voxel::editor::EditorApp app{project_argument(argc, argv)};

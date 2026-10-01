@@ -12,6 +12,10 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Returns the name of an entry kind.
+ * @param kind The kind.
+ */
 [[nodiscard]] std::string kind_key(EntryKind kind) {
     switch (kind) {
     case EntryKind::Folder:
@@ -42,6 +46,11 @@ namespace {
     return "other";
 }
 
+/**
+ * @brief Searches text for a substring, ignoring case.
+ * @param text The text to search.
+ * @param needle The substring; an empty one always matches.
+ */
 [[nodiscard]] bool contains(std::string_view text, std::string_view needle) {
     if (needle.empty()) {
         return true;
@@ -54,6 +63,11 @@ namespace {
     return !found.empty();
 }
 
+/**
+ * @brief Adds an audio clip's format and measured properties, or the error.
+ * @param out The object to fill.
+ * @param absolute The clip file.
+ */
 void describe_audio_clip(Value& out, const std::filesystem::path& absolute) {
     out.set("audio_format",
             std::string{audio_format_key(audio_format_of(absolute))});
@@ -71,6 +85,12 @@ void describe_audio_clip(Value& out, const std::filesystem::path& absolute) {
     }
 }
 
+/**
+ * @brief Adds an animation clip's name, duration, tracks and validation
+ * problems, or the error.
+ * @param out The object to fill.
+ * @param absolute The clip file.
+ */
 void describe_animation_clip(Value& out,
                              const std::filesystem::path& absolute) {
     try {
@@ -97,6 +117,13 @@ void describe_animation_clip(Value& out,
     }
 }
 
+/**
+ * @brief Adds an audio resource's selection settings, entries and validation
+ * problems, or the error.
+ * @param out The object to fill.
+ * @param context The command context, used to resolve clip paths.
+ * @param absolute The resource file.
+ */
 void describe_audio_resource(Value& out, Context& context,
                              const std::filesystem::path& absolute) {
     try {
@@ -132,11 +159,21 @@ void describe_audio_resource(Value& out, Context& context,
     }
 }
 
+/**
+ * @brief The substring and kind that asset rows must match; empty values match
+ * all.
+ */
 struct AssetFilter {
     std::string needle;
     std::string kind;
 };
 
+/**
+ * @brief Lists the project's assets that match a filter.
+ * @param context The command context.
+ * @param filter The filter.
+ * @return An array of rows with path, asset and kind.
+ */
 [[nodiscard]] Value asset_rows(Context& context, const AssetFilter& filter) {
     Value out = Value::array();
     for (const AssetIndexEntry& entry : context.assets().index().entries()) {

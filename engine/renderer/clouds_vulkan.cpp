@@ -30,14 +30,18 @@ constexpr vk::Format shadow_format = vk::Format::eR16Sfloat;
 constexpr std::uint32_t sampled_bindings = 3;
 constexpr std::uint32_t target_bindings = 2;
 
+/** Which noise texture the noise shader generates. */
 enum class NoiseMode : std::uint8_t { Shape, Detail, Weather };
 
+/** Push constants for the noise shader: mode and texture size. */
 struct NoiseConstants {
     std::uint32_t mode{};
     std::uint32_t size{};
     std::array<std::uint32_t, 2> padding{};
 };
 
+/** @brief Records a compute-to-compute and fragment barrier for an image that
+ * stays in the general layout. */
 void barrier_general(vk::CommandBuffer command_buffer, VkImage image,
                      vk::AccessFlags src_access, vk::AccessFlags dst_access) {
     image_barrier(command_buffer,

@@ -13,10 +13,12 @@ namespace voxel {
 
 namespace {
 
+/** @brief Returns the color's channels as a vector. */
 [[nodiscard]] constexpr Vec3 to_vec3(Color color) noexcept {
     return Vec3{color.r, color.g, color.b};
 }
 
+/** @brief Returns the Halton sequence value for the index in the given base. */
 [[nodiscard]] float halton(std::uint32_t index, std::uint32_t base) noexcept {
     float result = 0.0F;
     float scale = 1.0F;
@@ -28,6 +30,8 @@ namespace {
     return result;
 }
 
+/** @brief Returns the sub-pixel jitter in clip units for the frame, cycling
+ * through eight Halton samples; zero for an empty extent. */
 [[nodiscard]] Vec2 frame_jitter(std::uint32_t frame_index,
                                 Extent extent) noexcept {
     if (extent.width == 0 || extent.height == 0) {
@@ -39,6 +43,7 @@ namespace {
         (halton(sample, 3U) - 0.5F) * 2.0F / static_cast<float>(extent.height)};
 }
 
+/** @brief Returns the projection offset by the jitter in clip space. */
 [[nodiscard]] Mat4 jitter_projection(Mat4 projection, Vec2 jitter) noexcept {
     for (std::size_t column = 0; column < 4; ++column) {
         projection.m[column * 4] += jitter.x * projection.m[column * 4 + 3];
@@ -47,6 +52,8 @@ namespace {
     return projection;
 }
 
+/** @brief Returns the frame's jitter, or zero without a camera or with
+ * anti-aliasing disabled. */
 [[nodiscard]] Vec2 frame_jitter_of(const RenderFrame& frame,
                                    const FrameHistory& history) noexcept {
     return frame.camera && frame.environment.taa_enabled
@@ -54,19 +61,23 @@ namespace {
                : Vec2{};
 }
 
+/** @brief Returns true for directional lights that are part of the sky. */
 [[nodiscard]] bool is_sky_light(const RenderLight& light) noexcept {
     return light.kind == LightKind::Directional && light.in_sky;
 }
 
+/** Up to the maximum number of sky lights gathered from a frame. */
 struct SkyLights {
     std::array<SkyLight, max_sky_lights> lights{};
     std::size_t count{};
 
+    /** @brief Returns the populated lights. */
     [[nodiscard]] std::span<const SkyLight> view() const noexcept {
         return std::span{lights}.first(count);
     }
 };
 
+/** @brief Collects up to the maximum number of sky lights from the frame. */
 [[nodiscard]] SkyLights sky_lights_of(const RenderFrame& frame) noexcept {
     SkyLights result{};
     for (const RenderLight& light : frame.lights) {
@@ -77,6 +88,8 @@ struct SkyLights {
     return result;
 }
 
+/** @brief Writes the sky, star and atmosphere fields and the sky light arrays.
+ */
 void write_sky(FrameUniforms& uniforms, const RenderFrame& frame) noexcept {
     const RenderEnvironment& environment = frame.environment;
     uniforms.sky_model = static_cast<std::uint32_t>(environment.sky_model);
@@ -111,6 +124,8 @@ void write_sky(FrameUniforms& uniforms, const RenderFrame& frame) noexcept {
     }
 }
 
+/** @brief Writes the cloud fields and cloud shadow direction; leaves them zero
+ * when clouds are disabled. */
 void write_clouds(FrameUniforms& uniforms, const RenderFrame& frame,
                   const FrameHistory& history) noexcept {
     const Clouds& clouds = frame.environment.clouds;
@@ -147,6 +162,7 @@ void write_clouds(FrameUniforms& uniforms, const RenderFrame& frame,
     }
 }
 
+/** @brief Writes the wind, surface weather, cover map and lightning fields. */
 void write_weather(FrameUniforms& uniforms, const RenderFrame& frame) noexcept {
     const Weather& weather = frame.weather;
     const SurfaceWeather& surface = weather.surface();

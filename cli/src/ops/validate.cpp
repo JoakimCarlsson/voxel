@@ -19,12 +19,18 @@
 namespace voxel::cli {
 namespace {
 
+/** @brief One finding of project validation. */
 struct Problem {
     std::string severity;
     std::string message;
     std::string address;
 };
 
+/**
+ * @brief Appends a problem as a row.
+ * @param out The array of rows.
+ * @param problem The problem.
+ */
 void add_problem(Value& out, Problem problem) {
     Value row = Value::object();
     row.set("severity", std::move(problem.severity));
@@ -33,12 +39,21 @@ void add_problem(Value& out, Problem problem) {
     out.push(std::move(row));
 }
 
+/** @brief The document, entity and component a property belongs to. */
 struct PropertySite {
     std::string relative;
     Guid entity{};
     std::string component;
 };
 
+/**
+ * @brief Reports an asset or entity reference that points at nothing.
+ * @param out The array of rows.
+ * @param context The command context.
+ * @param document The document holding the property.
+ * @param site The property's owner.
+ * @param entry The property.
+ */
 void check_property(Value& out, Context& context,
                     const EntityDocument& document, const PropertySite& site,
                     const PropertyEntry& entry) {
@@ -67,6 +82,14 @@ void check_property(Value& out, Context& context,
     }
 }
 
+/**
+ * @brief Reports a prefab instance whose prefab is missing or whose overrides
+ * no longer match it.
+ * @param out The array of rows.
+ * @param context The command context.
+ * @param relative The document path.
+ * @param instance The prefab instance.
+ */
 void check_instance(Value& out, Context& context, const std::string& relative,
                     const PrefabInstanceRecord& instance) {
     const std::string source_path =
@@ -96,6 +119,13 @@ void check_instance(Value& out, Context& context, const std::string& relative,
     }
 }
 
+/**
+ * @brief Validates a scene, prefab or interface: structure, domain diagnostics,
+ * references and prefab instances.
+ * @param out The array of rows.
+ * @param context The command context.
+ * @param relative The document path.
+ */
 void check_document(Value& out, Context& context, const std::string& relative) {
     Failure failure;
     const OpenDocument* open = open_document(context, relative, failure);
@@ -140,6 +170,11 @@ void check_document(Value& out, Context& context, const std::string& relative) {
     }
 }
 
+/**
+ * @brief Reports the validation problems of an animation clip file.
+ * @param out The array of rows.
+ * @param entry The file.
+ */
 void check_animation_clip(Value& out, const ProjectEntry& entry) {
     try {
         const AnimationClipAsset clip = load_animation_clip(entry.absolute);
@@ -152,6 +187,13 @@ void check_animation_clip(Value& out, const ProjectEntry& entry) {
     }
 }
 
+/**
+ * @brief Reports the validation problems of a particle effect file and a
+ * missing sub emitter effect.
+ * @param out The array of rows.
+ * @param context The command context.
+ * @param entry The file.
+ */
 void check_particle_effect(Value& out, Context& context,
                            const ProjectEntry& entry) {
     try {
@@ -174,6 +216,13 @@ void check_particle_effect(Value& out, Context& context,
     }
 }
 
+/**
+ * @brief Reports the validation problems of an audio resource file and entries
+ * with missing clips.
+ * @param out The array of rows.
+ * @param context The command context.
+ * @param entry The file.
+ */
 void check_audio_resource(Value& out, Context& context,
                           const ProjectEntry& entry) {
     try {
@@ -199,6 +248,11 @@ void check_audio_resource(Value& out, Context& context,
     }
 }
 
+/**
+ * @brief Reports an audio clip that cannot be decoded or has no samples.
+ * @param out The array of rows.
+ * @param entry The file.
+ */
 void check_audio_clip(Value& out, const ProjectEntry& entry) {
     if (!audio_decoding_available(audio_format_of(entry.absolute))) {
         add_problem(out, Problem{"warning",
@@ -217,6 +271,12 @@ void check_audio_clip(Value& out, const ProjectEntry& entry) {
     }
 }
 
+/**
+ * @brief Reports assets without a .meta sidecar and sidecars whose asset is
+ * gone.
+ * @param out The array of rows.
+ * @param tree The scanned project files.
+ */
 void check_sidecars(Value& out, const ProjectTree& tree) {
     std::error_code problem;
     for (const ProjectEntry& entry : tree.files()) {

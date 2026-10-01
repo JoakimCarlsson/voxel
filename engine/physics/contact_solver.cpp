@@ -28,6 +28,8 @@ constexpr std::uint32_t contacts_per_block = 16;
 constexpr std::uint32_t bodies_per_block = 256;
 constexpr float max_rotation_per_step = 0.25F * std::numbers::pi_v<float>;
 
+/** Velocity, angular velocity and accumulated pose delta of one body, held
+ * lane-wise. */
 template <class F> struct BodyRefs {
     V3<F> velocity{};
     V3<F> angular_velocity{};
@@ -35,24 +37,35 @@ template <class F> struct BodyRefs {
     Q4<F> delta_rotation{};
 };
 
+/** The two bodies touched by a constraint. */
 template <class F> struct BodyPair {
     BodyRefs<F> a{};
     BodyRefs<F> b{};
 };
 
+/** Contact anchors relative to the centres of body A and body B. */
 template <class F> struct AnchorPair {
     V3<F> a{};
     V3<F> b{};
 };
 
+/** Accumulated normal impulse and twist limit that cap the friction of a
+ * contact. */
 template <class F> struct FrictionBudget {
     F normal_impulse{};
     F twist_limit{};
 };
 
+/** Body slot index per lane of a constraint bundle. */
 template <class F>
 using LaneIndices = std::array<std::uint32_t, simd::width_of<F>>;
 
+/**
+ * @brief Loads the solver state of the bodies named by each lane.
+ * @param states Body state array indexed by slot.
+ * @param index Body slot for every lane.
+ * @return The bodies' velocities and pose deltas transposed to lane-wise form.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE BodyRefs<F>
 gather(const BodyState* states, const LaneIndices<F>& index) noexcept {
@@ -98,6 +111,14 @@ gather(const BodyState* states, const LaneIndices<F>& index) noexcept {
     }
 }
 
+/**
+ * @brief Stores velocities back to the body states, skipping read-only bodies.
+ * @param states Body state array indexed by slot.
+ * @param writable Slots at or above this value are static or dummy and are
+ * never written.
+ * @param index Body slot for every lane.
+ * @param body Lane-wise velocities to store.
+ */
 template <class F>
 VOXEL_INLINE void scatter(BodyState* states, std::uint32_t writable,
                           const LaneIndices<F>& index,
@@ -129,12 +150,25 @@ VOXEL_INLINE void scatter(BodyState* states, std::uint32_t writable,
     }
 }
 
+/**
+ * @brief Gathers both bodies of a constraint.
+ * @param states Body state array indexed by slot.
+ * @param c Constraint naming the body slots.
+ * @return The gathered pair.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE BodyPair<F>
 gather_pair(const BodyState* states, const ContactConstraint<F>& c) noexcept {
     return {gather<F>(states, c.body_a), gather<F>(states, c.body_b)};
 }
 
+/**
+ * @brief Scatters both bodies of a constraint back to the body states.
+ * @param states Body state array indexed by slot.
+ * @param writable First slot that is not writable.
+ * @param c Constraint naming the body slots.
+ * @param bodies Lane-wise velocities to store.
+ */
 template <class F>
 VOXEL_INLINE void scatter_pair(BodyState* states, std::uint32_t writable,
                                const ContactConstraint<F>& c,
@@ -143,12 +177,24 @@ VOXEL_INLINE void scatter_pair(BodyState* states, std::uint32_t writable,
     scatter<F>(states, writable, c.body_b, bodies.b);
 }
 
+/**
+ * @brief Extracts the two anchors of a constraint point.
+ * @param p Constraint point.
+ * @return Anchors relative to body A and body B.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE AnchorPair<F>
 point_anchors(const solver::PointConstraint<F>& p) noexcept {
     return {p.anchor_a, p.anchor_b};
 }
 
+/**
+ * @brief Applies an equal and opposite impulse at a contact anchor.
+ * @param c Constraint holding the inverse masses and inertias.
+ * @param bodies Bodies whose velocities are updated.
+ * @param r Anchors relative to each body's centre.
+ * @param impulse Impulse applied to body B and negated for body A.
+ */
 template <class F>
 VOXEL_INLINE void apply_impulse(const ContactConstraint<F>& c,
                                 BodyPair<F>& bodies, const AnchorPair<F>& r,
@@ -163,6 +209,12 @@ VOXEL_INLINE void apply_impulse(const ContactConstraint<F>& c,
         b.angular_velocity + multiply(c.inverse_inertia_b, cross(r.b, impulse));
 }
 
+/**
+ * @brief Applies an equal and opposite angular impulse.
+ * @param c Constraint holding the inverse inertias.
+ * @param bodies Bodies whose angular velocities are updated.
+ * @param impulse Angular impulse applied to body B and negated for body A.
+ */
 template <class F>
 VOXEL_INLINE void apply_angular(const ContactConstraint<F>& c,
                                 BodyPair<F>& bodies, V3<F> impulse) noexcept {
@@ -172,6 +224,14 @@ VOXEL_INLINE void apply_angular(const ContactConstraint<F>& c,
         bodies.b.angular_velocity + multiply(c.inverse_inertia_b, impulse);
 }
 
+/**
+ * @brief Measures the relative anchor velocity of B against A along a
+ * direction.
+ * @param bodies Bodies whose velocities are read.
+ * @param r Anchors relative to each body's centre.
+ * @param direction Direction to project onto.
+ * @return Relative velocity component along direction.
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE F relative_velocity_along(const BodyPair<F>& bodies,
                                                      const AnchorPair<F>& r,
@@ -181,11 +241,24 @@ template <class F>
     return dot(vb - va, direction);
 }
 
+/**
+ * @brief Clamps a value into a range.
+ * @param x Value to clamp.
+ * @param low Lower bound.
+ * @param high Upper bound.
+ * @return x limited to [low, high].
+ */
 template <class F>
 [[nodiscard]] VOXEL_INLINE F clamp_between(F x, F low, F high) noexcept {
     return simd::min(simd::max(x, low), high);
 }
 
+/**
+ * @brief Applies the impulses accumulated in the previous step to the bodies.
+ * @param c Constraint carrying the cached impulses.
+ * @param states Body state array indexed by slot.
+ * @param writable First slot that is not writable.
+ */
 template <class F>
 VOXEL_INLINE void warm_start_constraint(ContactConstraint<F>& c,
                                         BodyState* states,
@@ -204,6 +277,12 @@ VOXEL_INLINE void warm_start_constraint(ContactConstraint<F>& c,
     scatter_pair(states, writable, c, bodies);
 }
 
+/**
+ * @brief Solves tangential, twist and rolling friction for one constraint.
+ * @param c Constraint whose accumulated friction impulses are updated.
+ * @param bodies Bodies whose velocities are updated.
+ * @param budget Normal impulse and twist limit bounding the friction impulses.
+ */
 template <class F>
 VOXEL_INLINE void solve_friction(ContactConstraint<F>& c, BodyPair<F>& bodies,
                                  const FrictionBudget<F>& budget) noexcept {
@@ -255,6 +334,16 @@ VOXEL_INLINE void solve_friction(ContactConstraint<F>& c, BodyPair<F>& bodies,
     apply_angular(c, bodies, rolling_delta);
 }
 
+/**
+ * @brief Solves the normal constraint of every point, and friction when
+ * relaxing.
+ * @tparam use_bias True for the soft biased pass, false for the relax pass that
+ * also solves friction.
+ * @param c Constraint to solve.
+ * @param states Body state array indexed by slot.
+ * @param writable First slot that is not writable.
+ * @param context Step parameters.
+ */
 template <class F, bool use_bias>
 VOXEL_INLINE void solve_constraint(ContactConstraint<F>& c, BodyState* states,
                                    std::uint32_t writable,
@@ -311,6 +400,14 @@ VOXEL_INLINE void solve_constraint(ContactConstraint<F>& c, BodyState* states,
     scatter_pair(states, writable, c, bodies);
 }
 
+/**
+ * @brief Applies restitution to points that approached faster than the
+ * threshold.
+ * @param c Constraint to solve; lanes without restitution are untouched.
+ * @param states Body state array indexed by slot.
+ * @param writable First slot that is not writable.
+ * @param context Step parameters.
+ */
 template <class F>
 VOXEL_INLINE void
 restitution_constraint(ContactConstraint<F>& c, BodyState* states,
@@ -345,6 +442,12 @@ restitution_constraint(ContactConstraint<F>& c, BodyState* states,
     scatter_pair(states, writable, c, bodies);
 }
 
+/**
+ * @brief Writes the solved impulses of every occupied lane back to its contact.
+ * @param c Solved constraint or bundle.
+ * @param contacts Contacts indexed by the lanes' contact index; null lanes are
+ * skipped.
+ */
 template <class F>
 void store_lanes(const ContactConstraint<F>& c, std::span<Contact> contacts) {
     for (std::size_t lane = 0; lane < simd::width_of<F>; ++lane) {
@@ -372,6 +475,11 @@ void store_lanes(const ContactConstraint<F>& c, std::span<Contact> contacts) {
     }
 }
 
+/**
+ * @brief Builds a unit vector perpendicular to a unit vector.
+ * @param n Unit vector.
+ * @return A unit vector perpendicular to n.
+ */
 [[nodiscard]] Vec3 perpendicular(Vec3 n) noexcept {
     if (std::fabs(n.x) > 0.57735F) {
         return normalize(Vec3{n.y, -n.x, 0.0F});
@@ -379,10 +487,16 @@ void store_lanes(const ContactConstraint<F>& c, std::span<Contact> contacts) {
     return normalize(Vec3{0.0F, n.z, -n.y});
 }
 
+/**
+ * @brief Converts a Vec3 to the scalar solver vector.
+ * @param v Vector to convert.
+ * @return The same components as a V3<float>.
+ */
 [[nodiscard]] V3<float> pack(Vec3 v) noexcept {
     return {v.x, v.y, v.z};
 }
 
+/** Scalar view of one body used while preparing constraints. */
 struct PrepBody {
     Vec3 velocity{};
     Vec3 angular_velocity{};
@@ -391,6 +505,16 @@ struct PrepBody {
     Vec3 center{};
 };
 
+/**
+ * @brief Computes the effective mass along a direction at two anchors.
+ * @param a First body.
+ * @param b Second body.
+ * @param ra Anchor relative to a's centre.
+ * @param rb Anchor relative to b's centre.
+ * @param direction Constraint direction.
+ * @return Inverse of the combined inverse mass, or zero when both bodies are
+ * immovable.
+ */
 [[nodiscard]] float effective_mass(const PrepBody& a, const PrepBody& b,
                                    Vec3 ra, Vec3 rb, Vec3 direction) noexcept {
     const Vec3 rna = cross(ra, direction);
@@ -401,11 +525,21 @@ struct PrepBody {
     return k > 0.0F ? 1.0F / k : 0.0F;
 }
 
+/** Contact anchors relative to the centres of body A and body B. */
 struct PrepAnchors {
     Vec3 a{};
     Vec3 b{};
 };
 
+/**
+ * @brief Computes the relative anchor velocity of B against A along a
+ * direction.
+ * @param a First body.
+ * @param b Second body.
+ * @param r Anchors relative to each body's centre.
+ * @param direction Direction to project onto.
+ * @return Relative velocity component along direction.
+ */
 [[nodiscard]] float prep_relative_velocity(const PrepBody& a, const PrepBody& b,
                                            const PrepAnchors& r,
                                            Vec3 direction) noexcept {
@@ -414,6 +548,7 @@ struct PrepAnchors {
     return dot(vb - va, direction);
 }
 
+/** Tangent basis and tuning needed to prepare the friction of a contact. */
 struct FrictionSetup {
     Vec3 tangent1{};
     Vec3 tangent2{};
@@ -421,6 +556,16 @@ struct FrictionSetup {
     float speculative{};
 };
 
+/**
+ * @brief Computes friction anchors, lever arms and tangent, twist and rolling
+ * masses.
+ * @param c Constraint whose points already hold their anchors; friction fields
+ * are filled in.
+ * @param manifold Contact manifold the constraint was built from.
+ * @param a First body.
+ * @param b Second body.
+ * @param setup Tangent basis, rolling resistance and speculative distance.
+ */
 void prepare_friction(ContactConstraint<float>& c, const Manifold& manifold,
                       const PrepBody& a, const PrepBody& b,
                       const FrictionSetup& setup) noexcept {

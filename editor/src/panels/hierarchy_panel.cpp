@@ -32,14 +32,15 @@ constexpr float gap_height = 6.0F;
 constexpr float badge_radius = 4.0F;
 constexpr const char* type_query_prefix = "t:";
 
+/** A visible tree row: its node, parent and position among its siblings. */
 struct Row {
     Guid id{};
     Guid parent{};
     std::size_t index{};
 };
 
-// A drop resolved during the draw. Applying it immediately would reorder the
-// tree halfway through walking it, so it is held until the walk is done.
+/** A drop resolved during the draw. Applying it immediately would reorder the
+ * tree halfway through walking it, so it is held until the walk is done. */
 struct PendingDrop {
     std::vector<Guid> nodes;
     std::string asset;
@@ -48,6 +49,8 @@ struct PendingDrop {
     bool wanted{false};
 };
 
+/** The panel's persistent state: visible rows, drag, drop and expansion
+ * bookkeeping, filter text and rename field. */
 struct HierarchyState {
     std::vector<Row> rows;
     std::vector<Guid> dragged;
@@ -63,17 +66,26 @@ struct HierarchyState {
     bool rename_focus{false};
 };
 
+/** @brief Returns the panel's persistent state. */
 [[nodiscard]] HierarchyState& state() {
     static HierarchyState value;
     return value;
 }
 
+/** The icon glyph and colour that stand for a node in its row. */
 struct Badge {
     const char* glyph{VOXEL_ICON_ENTITY};
     ImU32 color{};
 };
 
-// What a node is, read off its components: Unity's per-type row icon.
+/**
+ * @brief Picks a node's row icon from what it is, read off its components.
+ * @param context Editor state providing the component registry.
+ * @param document Document holding the node.
+ * @param node Node described.
+ * @return The icon of the first registered component type, a prefab or
+ * interface icon for instances, or the plain entity icon.
+ */
 [[nodiscard]] Badge node_badge(const EditorContext& context,
                                const EntityDocument& document,
                                const NodeRef& node) {
@@ -103,8 +115,11 @@ struct Badge {
     return Badge{VOXEL_ICON_COMPONENT, palette().text_secondary};
 }
 
-// Without the icon font a filled dot still separates the kinds by colour, so a
-// build that could not fetch it stays usable.
+/**
+ * @brief Draws a row icon, or a filled dot of the same colour when the icon
+ * font is unavailable.
+ * @param badge Glyph and colour.
+ */
 void draw_badge(const Badge& badge) {
     if (icons_available()) {
         ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(badge.color));
@@ -120,6 +135,14 @@ void draw_badge(const Badge& badge) {
         badge_radius, badge.color);
 }
 
+/**
+ * @brief Tells whether a node has a component whose label or key matches a
+ * query.
+ * @param context Editor state providing the component registry.
+ * @param document Document holding the node.
+ * @param node Node tested; an instance matches the word "prefab".
+ * @param query Text matched as a subsequence.
+ */
 [[nodiscard]] bool matches_type(const EditorContext& context,
                                 const EntityDocument& document, Guid node,
                                 std::string_view query) {
@@ -138,6 +161,14 @@ void draw_badge(const Badge& badge) {
         });
 }
 
+/**
+ * @brief Tells whether a node passes the filter text.
+ * @param context Editor state providing the component registry.
+ * @param document Document holding the node.
+ * @param node Node tested.
+ * @param query Filter; a `t:` prefix matches component types, anything else
+ * matches the node name.
+ */
 [[nodiscard]] bool matches_filter(const EditorContext& context,
                                   const EntityDocument& document, Guid node,
                                   std::string_view query) {
@@ -149,6 +180,11 @@ void draw_badge(const Badge& badge) {
     return matches_query(query, node_name(document, node));
 }
 
+/**
+ * @brief Tells whether a node and all of its ancestors are active.
+ * @param document Document holding the node.
+ * @param node Node tested.
+ */
 [[nodiscard]] bool inherited_active(const EntityDocument& document, Guid node) {
     for (Guid walk = node; walk.valid(); walk = node_parent(document, walk)) {
         if (!node_active(document, walk)) {
@@ -158,6 +194,13 @@ void draw_badge(const Badge& badge) {
     return true;
 }
 
+/**
+ * @brief Selects every visible row from an anchor to a target, inclusive.
+ * @param document Document whose selection changes.
+ * @param anchor First row of the range.
+ * @param target Last row of the range; selected alone when either row is not
+ * visible.
+ */
 void select_range(Document& document, Guid anchor, Guid target) {
     const std::vector<Row>& rows = state().rows;
     auto begin = std::ranges::find(rows, anchor, &Row::id);
@@ -176,6 +219,12 @@ void select_range(Document& document, Guid anchor, Guid target) {
     document.selection().add(target);
 }
 
+/**
+ * @brief Moves the selection up or down the visible rows.
+ * @param document Document whose selection changes.
+ * @param delta Rows to move, clamped to the list.
+ * @param extend True to add the row to the selection instead of replacing it.
+ */
 void move_selection(Document& document, std::ptrdiff_t delta, bool extend) {
     const std::vector<Row>& rows = state().rows;
     if (rows.empty()) {
@@ -195,14 +244,25 @@ void move_selection(Document& document, std::ptrdiff_t delta, bool extend) {
     }
 }
 
+/**
+ * @brief Queues opening or closing a node and all its descendants on the next
+ * draw.
+ * @param document Document holding the nodes.
+ * @param root Top of the subtree.
+ * @param open True to open, false to close.
+ */
 void open_subtree(const EntityDocument& document, Guid root, bool open) {
     for (const NodeRef& node : subtree_nodes(document, root)) {
         state().pending_open.emplace_back(node.id, open);
     }
 }
 
-// Nodes carried by a drag: the whole selection when the grabbed row is part of
-// it, otherwise just that row, matching Unity's multi-select drag.
+/**
+ * @brief Lists the nodes carried by a drag: the whole selection when the
+ * grabbed row is part of it, otherwise just that row.
+ * @param document Document providing the selection.
+ * @param grabbed Row the drag began on.
+ */
 [[nodiscard]] std::vector<Guid> drag_nodes(const Document& document,
                                            Guid grabbed) {
     if (!document.selection().contains(grabbed)) {
@@ -212,6 +272,13 @@ void open_subtree(const EntityDocument& document, Guid root, bool open) {
     return std::vector<Guid>{nodes.begin(), nodes.end()};
 }
 
+/**
+ * @brief Starts a drag from the last row item, recording the dragged nodes and
+ * drawing their preview.
+ * @param document Document providing the selection.
+ * @param node Row dragged.
+ * @param label Text shown when a single node is dragged.
+ */
 void begin_node_drag(Document& document, Guid node, std::string_view label) {
     if (!ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
         return;
@@ -226,8 +293,12 @@ void begin_node_drag(Document& document, Guid node, std::string_view label) {
     ImGui::EndDragDropSource();
 }
 
-// Accepts both a hierarchy drag and a Project panel asset drag. `index` past
-// the end of the parent's children appends.
+/**
+ * @brief Accepts a hierarchy drag or a Project panel asset drag on the last
+ * item and holds it as the pending drop.
+ * @param parent Node that receives the drop.
+ * @param index Child position; an index past the end appends.
+ */
 void accept_drop(Guid parent, std::size_t index) {
     if (!ImGui::BeginDragDropTarget()) {
         return;
@@ -248,6 +319,12 @@ void accept_drop(Guid parent, std::size_t index) {
     ImGui::EndDragDropTarget();
 }
 
+/**
+ * @brief Applies and clears the pending drop, instantiating a dropped asset or
+ * moving dragged nodes.
+ * @param context Editor state providing assets and the console.
+ * @param document Document modified.
+ */
 void apply_drop(EditorContext& context, Document& document) {
     const PendingDrop drop = std::exchange(state().drop, PendingDrop{});
     if (!drop.wanted) {
@@ -269,6 +346,10 @@ void apply_drop(EditorContext& context, Document& document) {
     move_nodes(document, drop.nodes, drop.parent, drop.index);
 }
 
+/**
+ * @brief Applies and clears a pending active-state toggle.
+ * @param document Document modified.
+ */
 void apply_toggle(Document& document) {
     const Guid node = std::exchange(state().toggled, Guid{});
     if (!has_node(document.content(), node)) {
@@ -278,9 +359,12 @@ void apply_toggle(Document& document) {
     set_nodes_active(document, one, !node_active(document.content(), node));
 }
 
-// A thin strip straddling the top edge of a row. It is only submitted while a
-// drag is running, so it never steals a click, and its small area makes Dear
-// ImGui prefer it over the row behind it.
+/**
+ * @brief Draws a thin drop strip straddling the top edge of a row, only while a
+ * drag runs so it never steals a click and is preferred over the row behind it.
+ * @param parent Node that receives the drop.
+ * @param index Child position of the drop.
+ */
 void drop_gap(Guid parent, std::size_t index) {
     if (ImGui::GetDragDropPayload() == nullptr) {
         return;
@@ -295,6 +379,12 @@ void drop_gap(Guid parent, std::size_t index) {
     ImGui::SetCursorPos(cursor);
 }
 
+/**
+ * @brief Draws the eye button at the right edge of a row; clicking queues an
+ * active toggle.
+ * @param node Row the button belongs to.
+ * @param active Current active state.
+ */
 void draw_active_toggle(Guid node, bool active) {
     const char* glyph = active ? VOXEL_ICON_EYE : VOXEL_ICON_EYE_OFF;
     const bool drawn = icons_available();
@@ -326,6 +416,11 @@ void draw_active_toggle(Guid node, bool active) {
     ImGui::PopID();
 }
 
+/**
+ * @brief Draws the context menu items acting on the selection.
+ * @param context Editor state receiving the requested actions.
+ * @param document Document providing the selection.
+ */
 void draw_edit_menu(EditorContext& context, const Document& document) {
     const auto item = [&context](EditorAction action, bool enabled) {
         if (ImGui::MenuItem(action_label(action), action_shortcut(action),
@@ -355,9 +450,25 @@ void draw_edit_menu(EditorContext& context, const Document& document) {
     item(EditorAction::SaveSelectionAsPrefab, has_selection);
 }
 
+/**
+ * @brief Draws a node's tree row, with selection, rename, drag and drop,
+ * context menu and, when open, its children.
+ * @param context Editor state.
+ * @param document Document drawn.
+ * @param node Node drawn.
+ * @param index Position among its siblings.
+ * @param filter Filter text passed to the children.
+ */
 void draw_node(EditorContext& context, Document& document, const NodeRef& node,
                std::size_t index, std::string_view filter);
 
+/**
+ * @brief Draws all children of a node followed by a trailing drop strip.
+ * @param context Editor state.
+ * @param document Document drawn.
+ * @param parent Node whose children are drawn; empty for the document root.
+ * @param filter Filter text passed to each child.
+ */
 void draw_children(EditorContext& context, Document& document, Guid parent,
                    std::string_view filter) {
     const std::vector<NodeRef> children =
@@ -370,6 +481,15 @@ void draw_children(EditorContext& context, Document& document, Guid parent,
     drop_gap(parent, children.size());
 }
 
+/**
+ * @brief Draws a row's icon and, unless it is being renamed, its name dimmed
+ * when inactive and highlighted for prefab instances.
+ * @param context Editor state.
+ * @param document Document providing the name.
+ * @param node Row drawn.
+ * @param renaming True while the rename field replaces the name.
+ * @param active Inherited active state.
+ */
 void draw_row_label(EditorContext& context, const Document& document,
                     const NodeRef& node, bool renaming, bool active) {
     const std::string label{node_name(document.content(), node.id)};
@@ -389,6 +509,12 @@ void draw_row_label(EditorContext& context, const Document& document,
     ImGui::PopStyleColor();
 }
 
+/**
+ * @brief Draws the inline rename field and commits the rename when it is
+ * confirmed or loses focus.
+ * @param document Document modified.
+ * @param node Node renamed.
+ */
 void draw_rename_field(Document& document, Guid node) {
     if (state().rename_focus) {
         std::snprintf(state().name.data(), state().name.size(), "%s",
@@ -408,6 +534,12 @@ void draw_rename_field(Document& document, Guid node) {
     }
 }
 
+/**
+ * @brief Applies a click on the last item to the selection: shift selects a
+ * range, control toggles, otherwise replaces.
+ * @param document Document whose selection changes.
+ * @param node Row clicked.
+ */
 void handle_row_click(Document& document, Guid node) {
     if (!ImGui::IsItemClicked() || ImGui::IsItemToggledOpen()) {
         return;
@@ -494,7 +626,12 @@ void draw_node(EditorContext& context, Document& document, const NodeRef& node,
     ImGui::PopID();
 }
 
-// While a filter is active Unity drops the tree and lists matches flat.
+/**
+ * @brief Lists the nodes matching the filter as a flat list instead of a tree.
+ * @param context Editor state.
+ * @param document Document drawn.
+ * @param filter Non-empty filter text.
+ */
 void draw_matches(EditorContext& context, Document& document,
                   std::string_view filter) {
     for (const NodeRef& node : node_order(document.content())) {
@@ -535,6 +672,14 @@ void draw_matches(EditorContext& context, Document& document,
     }
 }
 
+/**
+ * @brief Handles tree keyboard navigation while the panel is focused: arrows
+ * move and expand, H toggles active and Escape clears the selection.
+ * @param context Editor state receiving requested actions.
+ * @param document Document whose selection changes.
+ * @param game_running True while the game runs, which keeps Escape from
+ * clearing the selection.
+ */
 void poll_tree_keys(EditorContext& context, Document& document,
                     bool game_running) {
     if (state().rename_node.valid() || ImGui::GetIO().WantTextInput) {
@@ -567,6 +712,10 @@ void poll_tree_keys(EditorContext& context, Document& document,
     }
 }
 
+/**
+ * @brief Draws the Create menu button and the filter field.
+ * @param context Editor state.
+ */
 void draw_toolbar(EditorContext& context) {
     if (ImGui::Button(icons_available() ? VOXEL_ICON_PLUS "  Create"
                                         : "+ Create")) {
@@ -585,6 +734,13 @@ void draw_toolbar(EditorContext& context) {
                              state().filter.data(), state().filter.size());
 }
 
+/**
+ * @brief Draws the framed document root row with its menu and drop target, and
+ * the tree below it.
+ * @param context Editor state.
+ * @param document Document drawn.
+ * @param filter Filter text passed to the children.
+ */
 void draw_root_row(EditorContext& context, Document& document,
                    std::string_view filter) {
     const ImGuiTreeNodeFlags flags =

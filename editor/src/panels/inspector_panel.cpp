@@ -24,8 +24,8 @@ namespace {
 
 constexpr const char* component_payload = "voxel.editor.component";
 
-// Deferred so a header command never edits the component list that the header
-// loop is walking.
+/** A component header command, deferred so it never edits the component list
+ * that the header loop is walking. */
 enum class ComponentCommand : std::uint8_t {
     None,
     Enable,
@@ -39,6 +39,8 @@ enum class ComponentCommand : std::uint8_t {
     Paste,
 };
 
+/** The panel's persistent state: the last message, copied component, pending
+ * command and drag. */
 struct InspectorState {
     std::string message;
     std::optional<ComponentRecord> clipboard;
@@ -48,11 +50,18 @@ struct InspectorState {
     Guid drag_to{};
 };
 
+/** @brief Returns the panel's persistent state. */
 [[nodiscard]] InspectorState& state() {
     static InspectorState value;
     return value;
 }
 
+/**
+ * @brief Draws the name, active flag and identifier of an entity, tracking
+ * edits as undo entries.
+ * @param context Editor state.
+ * @param node Entity inspected.
+ */
 void draw_identity(EditorContext& context, Guid node) {
     EntityEdit edit{context, node};
     if (!edit.valid() || !begin_property_table("identity")) {
@@ -66,6 +75,12 @@ void draw_identity(EditorContext& context, Guid node) {
     end_property_table();
 }
 
+/**
+ * @brief Draws the position and rotation of an entity under a collapsible
+ * header.
+ * @param context Editor state.
+ * @param node Entity inspected.
+ */
 void draw_transform(EditorContext& context, Guid node) {
     if (!ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
         return;
@@ -86,6 +101,13 @@ void draw_transform(EditorContext& context, Guid node) {
     end_property_table();
 }
 
+/**
+ * @brief Draws schema-driven rows for every property of a component, showing
+ * mismatched types as unavailable and filling missing values from the defaults.
+ * @param context Editor state.
+ * @param target Entity and component drawn.
+ * @param type Schema of the component.
+ */
 void draw_generic_component(EditorContext& context,
                             const ComponentTarget& target,
                             const ComponentTypeDescriptor& type) {
@@ -122,6 +144,11 @@ void draw_generic_component(EditorContext& context,
     end_property_table();
 }
 
+/**
+ * @brief Draws the read-only type, schema version and property keys of a
+ * component whose schema is not registered.
+ * @param component Component shown.
+ */
 void draw_unavailable_component(const ComponentRecord& component) {
     if (!begin_property_table(component.type.c_str())) {
         return;
@@ -136,6 +163,13 @@ void draw_unavailable_component(const ComponentRecord& component) {
     end_property_table();
 }
 
+/**
+ * @brief Removes a component as one undo entry, reporting a refusal in the
+ * panel message.
+ * @param context Editor state.
+ * @param target Entity and component removed.
+ * @param with_dependents True to remove the components that depend on it too.
+ */
 void remove_component(EditorContext& context, const ComponentTarget& target,
                       bool with_dependents) {
     Document* document = context.document();
@@ -158,6 +192,13 @@ void remove_component(EditorContext& context, const ComponentTarget& target,
         *record, edit.entity, "Remove Component", DocumentChange::Structure));
 }
 
+/**
+ * @brief Adds a component and its prerequisites as one undo entry, reporting a
+ * refusal in the panel message.
+ * @param context Editor state.
+ * @param node Entity receiving the component.
+ * @param type Type added.
+ */
 void add_component(EditorContext& context, Guid node,
                    const ComponentTypeDescriptor& type) {
     Document* document = context.document();
@@ -179,11 +220,26 @@ void add_component(EditorContext& context, Guid node,
         *record, edit.entity, "Add Component", DocumentChange::Structure));
 }
 
+/**
+ * @brief Defers a component command until the header loop ends.
+ * @param command Command to run.
+ * @param target Entity and component it acts on.
+ */
 void request(ComponentCommand command, const ComponentTarget& target) {
     state().command = command;
     state().target = target;
 }
 
+/**
+ * @brief Draws the component menu: reset, remove, reorder, copy and paste
+ * values; each item requests a deferred command.
+ * @param target Entity and component the menu acts on.
+ * @param component Component record, whose type decides whether pasting is
+ * possible.
+ * @param type Schema, or null when unavailable.
+ * @param first True when the component is first, disabling Move Up.
+ * @param last True when the component is last, disabling Move Down.
+ */
 void draw_component_menu(const ComponentTarget& target,
                          const ComponentRecord& component,
                          const ComponentTypeDescriptor* type, bool first,
@@ -216,8 +272,17 @@ void draw_component_menu(const ComponentTarget& target,
          pasteable);
 }
 
-// The header carries what Unity's does: a foldout, an enable box, the type
-// icon and name, and the type's own menu on the right.
+/**
+ * @brief Draws a component header with a foldout, enable box, type icon and
+ * name and the type's own menu on the right; it is also a drag source and
+ * target for reordering.
+ * @param target Entity and component drawn.
+ * @param component Component record.
+ * @param type Schema, or null when unavailable.
+ * @param first True when the component is first.
+ * @param last True when the component is last.
+ * @return True when the header is expanded.
+ */
 [[nodiscard]] bool draw_component_header(const ComponentTarget& target,
                                          const ComponentRecord& component,
                                          const ComponentTypeDescriptor* type,
@@ -281,6 +346,10 @@ void draw_component_menu(const ComponentTarget& target,
     return open;
 }
 
+/**
+ * @brief Runs and clears the deferred component command.
+ * @param context Editor state.
+ */
 void run_component_command(EditorContext& context) {
     Document* document = context.document();
     const ComponentCommand command =
@@ -335,6 +404,11 @@ void run_component_command(EditorContext& context) {
     }
 }
 
+/**
+ * @brief Applies and clears a completed header drag by moving the component to
+ * the drop position.
+ * @param context Editor state.
+ */
 void run_component_drag(EditorContext& context) {
     Document* document = context.document();
     const Guid from = std::exchange(state().drag_from, Guid{});
@@ -358,6 +432,12 @@ void run_component_drag(EditorContext& context) {
                    index(onto) - index(from));
 }
 
+/**
+ * @brief Draws every component of an entity with its inspector or generic rows,
+ * then the Add Component menu and any message.
+ * @param context Editor state.
+ * @param node Entity inspected.
+ */
 void draw_components(EditorContext& context, Guid node) {
     Document* document = context.document();
     const EntityRecord* record = find_entity(document->content(), node);
@@ -415,6 +495,14 @@ void draw_components(EditorContext& context, Guid node) {
     }
 }
 
+/**
+ * @brief Records a property override on a prefab instance.
+ * @param context Editor state.
+ * @param node Instance overridden.
+ * @param target Entity and component inside the prefab.
+ * @param property Property key.
+ * @param value Overriding value.
+ */
 void set_override(EditorContext& context, Guid node,
                   const ComponentTarget& target, const std::string& property,
                   const PropertyValue& value) {
@@ -423,6 +511,13 @@ void set_override(EditorContext& context, Guid node,
     }
 }
 
+/**
+ * @brief Removes a property override from a prefab instance.
+ * @param context Editor state.
+ * @param node Instance modified.
+ * @param target Entity and component inside the prefab.
+ * @param property Property key.
+ */
 void clear_override(EditorContext& context, Guid node,
                     const ComponentTarget& target,
                     const std::string& property) {
@@ -431,6 +526,13 @@ void clear_override(EditorContext& context, Guid node,
     }
 }
 
+/**
+ * @brief Finds an override of a property on an instance.
+ * @param instance Instance searched.
+ * @param target Entity and component inside the prefab.
+ * @param property Property key.
+ * @return The override, or null when the property is not overridden.
+ */
 [[nodiscard]] const PropertyOverride*
 find_override(const PrefabInstanceRecord& instance,
               const ComponentTarget& target, const std::string& property) {
@@ -443,6 +545,14 @@ find_override(const PrefabInstanceRecord& instance,
     return nullptr;
 }
 
+/**
+ * @brief Lists overrides that no longer match the prefab, each with a Remove
+ * button.
+ * @param context Editor state.
+ * @param node Instance inspected.
+ * @param instance Instance record.
+ * @param source Prefab the instance was made from.
+ */
 void draw_orphaned_overrides(EditorContext& context, Guid node,
                              const PrefabInstanceRecord& instance,
                              const PrefabAsset& source) {
@@ -470,6 +580,12 @@ void draw_orphaned_overrides(EditorContext& context, Guid node,
     }
 }
 
+/**
+ * @brief Draws the prefab's component properties of an instance with overridden
+ * ones marked and revertable.
+ * @param context Editor state.
+ * @param node Instance inspected.
+ */
 void draw_overrides(EditorContext& context, Guid node) {
     Document* document = context.document();
     const PrefabInstanceRecord* instance =
@@ -546,6 +662,12 @@ void draw_overrides(EditorContext& context, Guid node) {
     }
 }
 
+/**
+ * @brief Draws a prefab instance: name, active flag, prefab path, placement and
+ * overrides.
+ * @param context Editor state.
+ * @param node Instance inspected.
+ */
 void draw_instance(EditorContext& context, Guid node) {
     InstanceEdit edit{context, node};
     if (!edit.valid()) {
@@ -580,6 +702,11 @@ void draw_instance(EditorContext& context, Guid node) {
     draw_overrides(context, node);
 }
 
+/**
+ * @brief Draws the sky model and its parameters.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_sky_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> sky_models{"gradient", "physical"};
     bool changed = false;
@@ -608,6 +735,12 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the background mode and colour, plus the sky settings when the
+ * sky is used.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_background_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> background_modes{"color", "sky"};
     bool changed = false;
@@ -628,6 +761,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the ambient light source, colour and energy.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_ambient_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> ambient_sources{"color", "sky"};
     bool changed = false;
@@ -646,6 +784,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the ambient occlusion switch and its parameters.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_occlusion_settings(EnvironmentSettings& environment) {
     bool changed = property_checkbox("Enabled", environment.ambient_occlusion);
     if (environment.ambient_occlusion) {
@@ -659,6 +802,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the soft shadow switch and softness.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_shadow_settings(EnvironmentSettings& environment) {
     bool changed =
         property_checkbox("Soft shadows", environment.soft_shadows_enabled);
@@ -669,6 +817,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the temporal anti-aliasing switch and history weight.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_taa_settings(EnvironmentSettings& environment) {
     bool changed = property_checkbox("Enabled", environment.taa_enabled);
     if (environment.taa_enabled) {
@@ -679,6 +832,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the bloom switch, threshold and intensity.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_bloom_settings(EnvironmentSettings& environment) {
     bool changed = property_checkbox("Enabled", environment.bloom_enabled);
     if (environment.bloom_enabled) {
@@ -690,6 +848,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the exposure mode and parameters and the tone mapper.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_exposure_settings(EnvironmentSettings& environment) {
     constexpr std::array<const char*, 2> tonemappers{"linear", "aces"};
     constexpr std::array<const char*, 2> exposure_modes{"manual", "auto"};
@@ -722,6 +885,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the fog switch and parameters.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_fog_settings(EnvironmentSettings& environment) {
     Fog& fog = environment.fog;
     bool changed = property_checkbox("Enabled", fog.enabled);
@@ -741,6 +909,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the cloud switch and parameters.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_cloud_settings(EnvironmentSettings& environment) {
     Clouds& clouds = environment.clouds;
     bool changed = property_checkbox("Enabled", clouds.enabled);
@@ -785,6 +958,11 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws the physical atmosphere parameters.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_atmosphere_settings(EnvironmentSettings& environment) {
     Atmosphere& atmosphere = environment.atmosphere;
     bool changed = property_float("Planet radius", atmosphere.planet_radius,
@@ -807,6 +985,15 @@ void draw_instance(EditorContext& context, Guid node) {
     return changed;
 }
 
+/**
+ * @brief Draws a collapsible group of environment settings in its own property
+ * table.
+ * @param label Group title.
+ * @param environment Edited settings.
+ * @param draw_properties Draws the group's rows and reports whether a value
+ * changed.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool
 draw_graphics_section(const char* label, EnvironmentSettings& environment,
                       bool (*draw_properties)(EnvironmentSettings&)) {
@@ -822,6 +1009,12 @@ draw_graphics_section(const char* label, EnvironmentSettings& environment,
     return changed;
 }
 
+/**
+ * @brief Draws the graphics settings groups; the atmosphere group appears only
+ * with the physical sky.
+ * @param environment Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_environment(EnvironmentSettings& environment) {
     if (!ImGui::TreeNodeEx("Graphics Settings",
                            ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -851,6 +1044,15 @@ draw_graphics_section(const char* label, EnvironmentSettings& environment,
     return changed;
 }
 
+/**
+ * @brief Draws a collapsible group of physics settings in its own property
+ * table.
+ * @param label Group title.
+ * @param physics Edited settings.
+ * @param draw_properties Draws the group's rows and reports whether a value
+ * changed.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool
 draw_physics_section(const char* label, PhysicsSettings& physics,
                      bool (*draw_properties)(PhysicsSettings&)) {
@@ -866,6 +1068,11 @@ draw_physics_section(const char* label, PhysicsSettings& physics,
     return changed;
 }
 
+/**
+ * @brief Draws gravity, step, substep and continuous collision settings.
+ * @param physics Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_simulation_settings(PhysicsSettings& physics) {
     bool changed = false;
     changed |= property_vector("Gravity", physics.gravity, 0.05F);
@@ -879,6 +1086,11 @@ draw_physics_section(const char* label, PhysicsSettings& physics,
     return changed;
 }
 
+/**
+ * @brief Draws contact solver settings.
+ * @param physics Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_contact_settings(PhysicsSettings& physics) {
     bool changed = false;
     changed |= property_float("Contact hertz", physics.contact_hertz, 0.5F,
@@ -895,6 +1107,11 @@ draw_physics_section(const char* label, PhysicsSettings& physics,
     return changed;
 }
 
+/**
+ * @brief Draws sleeping switch, thresholds and delay.
+ * @param physics Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_sleeping_settings(PhysicsSettings& physics) {
     bool changed = false;
     changed |= property_checkbox("Sleeping", physics.sleeping_enabled);
@@ -909,6 +1126,11 @@ draw_physics_section(const char* label, PhysicsSettings& physics,
     return changed;
 }
 
+/**
+ * @brief Draws the physics settings groups.
+ * @param physics Edited settings.
+ * @return True when a value changed.
+ */
 [[nodiscard]] bool draw_physics(PhysicsSettings& physics) {
     if (!ImGui::TreeNodeEx("Physics Settings",
                            ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -924,6 +1146,11 @@ draw_physics_section(const char* label, PhysicsSettings& physics,
     return changed;
 }
 
+/**
+ * @brief Draws the scene settings of an open scene document and applies a
+ * change as one undo entry.
+ * @param context Editor state.
+ */
 void draw_settings(EditorContext& context) {
     Document* document = context.document();
     if (document == nullptr || document->kind() != DocumentKind::Scene) {

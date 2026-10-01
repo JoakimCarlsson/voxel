@@ -67,6 +67,11 @@ names one.
 Popups hit-test and draw above the rest of the tree, newest last, and a click
 outside one closes it when `Popup::set_close_on_outside_click` allows.
 
+`focused()` and `hovered()` return the control holding keyboard focus and the one
+under the pointer, `control_at(position)` hit-tests a point, `has_open_popup()`
+reports the popup stack, and `canvas()`, `theme()`, `viewport_size()`,
+`viewport_rect()` and `interactive()` read back what was set.
+
 `forget` clears hover, focus and popup pointers into a control and its
 descendants. Removing, hiding or destroying a control calls it, so no stale
 pointer survives a tree edit.

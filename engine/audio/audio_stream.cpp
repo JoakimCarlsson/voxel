@@ -12,6 +12,11 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Reads a little-endian 32-bit value.
+ * @param bytes Four bytes.
+ * @return The value.
+ */
 [[nodiscard]] std::uint32_t read_u32(const std::array<std::byte, 4>& bytes) {
     std::uint32_t value = 0;
     for (std::size_t index = 0; index < 4; ++index) {
@@ -22,8 +27,17 @@ namespace {
     return value;
 }
 
+/**
+ * Streams a PCM or IEEE float WAV file from disk.
+ */
 class WavStream final : public AudioStream {
   public:
+    /**
+     * @brief Opens and parses a WAV file.
+     * @param path File to open.
+     * @throws std::runtime_error When the file cannot be opened or is not a
+     * usable WAV.
+     */
     explicit WavStream(const std::filesystem::path& path)
         : file_{path, std::ios::binary} {
         if (!file_) {
@@ -32,10 +46,19 @@ class WavStream final : public AudioStream {
         parse(path);
     }
 
+    /**
+     * @brief Format of the file.
+     * @return The stream info.
+     */
     [[nodiscard]] const AudioClipInfo& info() const noexcept override {
         return info_;
     }
 
+    /**
+     * @brief Decodes the next frames to float.
+     * @param interleaved Output buffer.
+     * @return Frames decoded; 0 at the end.
+     */
     [[nodiscard]] std::size_t read(std::span<float> interleaved) override {
         const std::size_t wanted = interleaved.size() / info_.channels;
         const auto remaining =
@@ -56,6 +79,10 @@ class WavStream final : public AudioStream {
         return samples / info_.channels;
     }
 
+    /**
+     * @brief Moves the read position, clamped to the file.
+     * @param frame Target frame.
+     */
     void seek(std::int64_t frame) override {
         const std::int64_t wanted =
             std::clamp<std::int64_t>(frame, 0, info_.frames.value);
@@ -68,6 +95,13 @@ class WavStream final : public AudioStream {
     }
 
   private:
+    /**
+     * @brief Reads the RIFF chunks, fills the stream info and seeks to the
+     * start.
+     * @param path File path used in error messages.
+     * @throws std::runtime_error When the header is missing, incomplete or of
+     * an unsupported format.
+     */
     void parse(const std::filesystem::path& path) {
         std::array<std::byte, 4> tag{};
         std::array<std::byte, 4> size_bytes{};
@@ -142,6 +176,11 @@ class WavStream final : public AudioStream {
         seek(0);
     }
 
+    /**
+     * @brief Converts one sample in the scratch buffer to float.
+     * @param offset Byte offset of the sample.
+     * @return The sample in [-1, 1].
+     */
     [[nodiscard]] float decode(std::size_t offset) const {
         if (floating_) {
             float value = 0.0F;

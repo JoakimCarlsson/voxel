@@ -8,11 +8,20 @@
 namespace voxel::cli {
 namespace {
 
+/** @brief An open document and an entity inside it. */
 struct EntitySite {
     OpenDocument* open{};
     Guid node{};
 };
 
+/**
+ * @brief Opens the document and resolves the entity an address names.
+ * @param context The command context.
+ * @param text The entity address.
+ * @param found Receives the document and entity.
+ * @return The failure when the address is malformed, the document cannot be
+ * opened or the entity is missing, or an empty optional.
+ */
 [[nodiscard]] std::optional<Failure>
 locate(Context& context, std::string_view text, EntitySite& found) {
     Address address;
@@ -31,6 +40,12 @@ locate(Context& context, std::string_view text, EntitySite& found) {
     return resolve_node(*found.open, address, found.node);
 }
 
+/**
+ * @brief Finds an entity's component by identity or by type key.
+ * @param entity The entity.
+ * @param key A component identity or a type key.
+ * @return The component, or null when none matches.
+ */
 [[nodiscard]] const ComponentRecord* component_of(const EntityRecord& entity,
                                                   std::string_view key) {
     if (const std::optional<Guid> identity = guid_from_string(key);

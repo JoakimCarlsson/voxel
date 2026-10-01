@@ -42,6 +42,25 @@ propagates to every ancestor and marks the layout dirty. Anything that changes
 a control's measured size — a label's text, a theme constant, a new child —
 calls it.
 
+| Type | Values |
+| --- | --- |
+| `Side` | `Left`, `Top`, `Right`, `Bottom` |
+| `LayoutPreset` | `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`, `CenterLeft`, `CenterTop`, `CenterRight`, `CenterBottom`, `Center`, `LeftWide`, `TopWide`, `RightWide`, `BottomWide`, `VCenterWide`, `HCenterWide`, `FullRect` |
+| `GrowDirection` | `Begin`, `End`, `Both` |
+| `SizeFlags` | `None`, `Fill`, `Expand`, `ShrinkCenter`, `ShrinkEnd`, `ExpandFill`; combine with `|` and test with `has_flag` |
+| `MouseFilter` | `Stop`, `Pass`, `Ignore` |
+| `FocusMode` | `None`, `Click`, `All` |
+| `EventKind` | `MouseMotion`, `MouseButton`, `MouseWheel`, `Key`, `Text` |
+
+`anchor_begin` and `anchor_end` are the constants 0 and 1. `set_anchor(side,
+value, keep_offset)` and `set_offset(side, value)` write one side, and
+`set_anchors_preset`, `set_offsets_preset` and `set_anchors_and_offsets_preset`
+write all four. `set_position`, `set_size` and `set_rect` write the rectangle
+through the anchors, and `global_position` and `global_rect` read it in
+interface space. `Event` carries `kind`, the viewport-space `position`, the
+`local` position, `relative` motion, `wheel`, `button`, `key`, `pressed`,
+`repeat`, the `shift`, `control` and `alt` modifiers and, for `Text`, `text`.
+
 ## Containers take over
 
 Inside a [container](ui-container.md), anchors and offsets are ignored: the

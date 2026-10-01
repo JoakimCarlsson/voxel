@@ -13,16 +13,20 @@ namespace {
 
 constexpr std::uint32_t max_textures = 256;
 
+/** Colour and depth attachment formats the interface pipeline renders to. */
 struct PipelineFormats {
     vk::Format color{vk::Format::eUndefined};
     vk::Format depth{vk::Format::eUndefined};
 };
 
+/** Vertex push constants mapping pixel coordinates to clip space. */
 struct ScreenPush {
     float scale[2]{};
     float translate[2]{};
 };
 
+/** @brief Creates the interface pipeline: alpha blended triangles, no culling
+ * or depth, dynamic viewport and scissor; throws on failure. */
 [[nodiscard]] vk::Pipeline create_ui_pipeline(vk::Device device,
                                               vk::PipelineLayout layout,
                                               PipelineFormats formats) {

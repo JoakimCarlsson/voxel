@@ -9,12 +9,23 @@
 namespace voxel::json {
 namespace {
 
+/** Spaces per nesting level in written JSON. */
 constexpr std::size_t indent_width = 2;
 
+/** A recursive descent JSON parser over a string view. */
 class Parser final {
   public:
+    /**
+     * @brief Creates a parser over the source.
+     * @param source Text to parse; must outlive the parser.
+     */
     explicit Parser(std::string_view source) noexcept : source_{source} {}
 
+    /**
+     * @brief Parses the whole source as one value.
+     * @return The root value.
+     * @throws std::runtime_error On malformed input or trailing content.
+     */
     [[nodiscard]] Value run() {
         skip_space();
         Value value = parse_value(0);
@@ -26,11 +37,17 @@ class Parser final {
     }
 
   private:
+    /**
+     * @brief Throws a parse error naming the current byte offset.
+     * @param reason Description of the problem.
+     * @throws std::runtime_error Always.
+     */
     [[noreturn]] void fail(const std::string& reason) const {
         throw std::runtime_error{"json at byte " + std::to_string(offset_) +
                                  ": " + reason};
     }
 
+    /** @brief Advances past JSON whitespace. */
     void skip_space() {
         while (offset_ < source_.size()) {
             const char character = source_[offset_];
@@ -43,6 +60,10 @@ class Parser final {
         }
     }
 
+    /**
+     * @brief Returns the current character without consuming it.
+     * @throws std::runtime_error At the end of input.
+     */
     [[nodiscard]] char peek() const {
         if (offset_ >= source_.size()) {
             fail("unexpected end of input");
@@ -50,6 +71,11 @@ class Parser final {
         return source_[offset_];
     }
 
+    /**
+     * @brief Consumes the given character.
+     * @param character Required character.
+     * @throws std::runtime_error If the current character differs.
+     */
     void expect(char character) {
         if (peek() != character) {
             fail(std::string{"expected "} + character);
@@ -57,6 +83,11 @@ class Parser final {
         ++offset_;
     }
 
+    /**
+     * @brief Consumes a keyword when the input continues with it.
+     * @param word Keyword to match.
+     * @return True when it matched and was consumed.
+     */
     [[nodiscard]] bool literal(std::string_view word) {
         if (source_.substr(offset_, word.size()) != word) {
             return false;
@@ -65,6 +96,12 @@ class Parser final {
         return true;
     }
 
+    /**
+     * @brief Parses any value at the current position.
+     * @param depth Current nesting depth.
+     * @return The value.
+     * @throws std::runtime_error On bad syntax or depth over 128.
+     */
     [[nodiscard]] Value parse_value(std::size_t depth) {
         if (depth > 128) {
             fail("nested too deeply");
@@ -97,6 +134,11 @@ class Parser final {
         return Value::number(parse_number());
     }
 
+    /**
+     * @brief Parses an object.
+     * @param depth Current nesting depth.
+     * @return The object value.
+     */
     [[nodiscard]] Value parse_object(std::size_t depth) {
         expect('{');
         Value result = Value::object();
@@ -122,6 +164,11 @@ class Parser final {
         }
     }
 
+    /**
+     * @brief Parses an array.
+     * @param depth Current nesting depth.
+     * @return The array value.
+     */
     [[nodiscard]] Value parse_array(std::size_t depth) {
         expect('[');
         Value result = Value::array();
@@ -143,6 +190,10 @@ class Parser final {
         }
     }
 
+    /**
+     * @brief Parses a quoted string and decodes its escapes.
+     * @return The decoded string.
+     */
     [[nodiscard]] std::string parse_string() {
         expect('"');
         std::string result;
@@ -192,6 +243,10 @@ class Parser final {
         }
     }
 
+    /**
+     * @brief Decodes the four hex digits of a unicode escape to UTF-8.
+     * @return The UTF-8 bytes; surrogate pairs are not combined.
+     */
     [[nodiscard]] std::string parse_escape_unit() {
         if (offset_ + 4 > source_.size()) {
             fail("short unicode escape");
@@ -224,6 +279,11 @@ class Parser final {
         return out;
     }
 
+    /**
+     * @brief Parses a number token.
+     * @return The number.
+     * @throws std::runtime_error If no valid number is present.
+     */
     [[nodiscard]] double parse_number() {
         const std::size_t start = offset_;
         if (offset_ < source_.size() && source_[offset_] == '-') {
@@ -255,6 +315,11 @@ class Parser final {
     std::size_t offset_{};
 };
 
+/**
+ * @brief Appends a quoted, escaped string.
+ * @param out Output text.
+ * @param text String to write.
+ */
 void write_string(std::string& out, const std::string& text) {
     out.push_back('"');
     for (const char character : text) {
@@ -290,6 +355,12 @@ void write_string(std::string& out, const std::string& text) {
     out.push_back('"');
 }
 
+/**
+ * @brief Appends a number, as an integer when it is whole and below 1e15,
+ * otherwise with nine significant digits.
+ * @param out Output text.
+ * @param value Number to write.
+ */
 void write_number(std::string& out, double value) {
     if (value == std::floor(value) && std::fabs(value) < 1e15) {
         out += std::to_string(static_cast<long long>(value));
@@ -302,10 +373,21 @@ void write_number(std::string& out, double value) {
 
 void write_value(std::string& out, const Value& value, std::size_t depth);
 
+/**
+ * @brief Appends indentation for a nesting level.
+ * @param out Output text.
+ * @param depth Nesting level.
+ */
 void write_indent(std::string& out, std::size_t depth) {
     out.append(depth * indent_width, ' ');
 }
 
+/**
+ * @brief Appends a value as indented JSON.
+ * @param out Output text.
+ * @param value Value to write.
+ * @param depth Current nesting level.
+ */
 void write_value(std::string& out, const Value& value, std::size_t depth) {
     switch (value.kind()) {
     case Kind::Null:

@@ -8,6 +8,7 @@
 
 namespace voxel::bench {
 
+/** A window mode and size. */
 struct DisplayConfig {
     DisplayMode mode{DisplayMode::Windowed};
     std::uint32_t width{1600};
@@ -17,6 +18,7 @@ struct DisplayConfig {
     operator==(const DisplayConfig&) const noexcept = default;
 };
 
+/** The measurement options of a suite. */
 struct BenchmarkOptions {
     double budget_ms{1000.0 / 60.0};
     std::uint32_t stage_frames{300};
@@ -30,6 +32,7 @@ struct BenchmarkOptions {
     std::filesystem::path baseline;
 };
 
+/** The measured result of one stage. */
 struct StageRecord {
     std::uint32_t level{};
     std::uint32_t units{};
@@ -44,6 +47,7 @@ struct StageRecord {
     std::string note;
 };
 
+/** One scenario run to perform. */
 struct RunSpec {
     std::string scenario;
     std::uint32_t threads{};
@@ -51,6 +55,7 @@ struct RunSpec {
     DisplayConfig display;
 };
 
+/** The stages and score of one finished run. */
 struct ScenarioResult {
     std::string name;
     std::uint32_t threads{};

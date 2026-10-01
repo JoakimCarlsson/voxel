@@ -30,7 +30,7 @@ A component type with no adapter is authored data: the runtime treats it as a
 | `void remove(Scene& scene, EntityHandle entity) const` | |
 | `std::optional<Aabb> local_bounds(AssetLibrary& assets, const ComponentRecord& record) const` | Optional. Used for picking, framing and selection boxes. Returns `std::nullopt` by default. |
 
-`VoxelModel` and `VoxelBody` cooperate through `owner`: with a body present the
+`voxel.model` and `voxel.body` cooperate through `owner`: with a body present the
 model adapter creates nothing, because the body owns the one grid; without it
 the model owns a bare grid.
 

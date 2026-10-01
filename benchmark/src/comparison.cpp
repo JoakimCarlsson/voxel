@@ -17,6 +17,7 @@ constexpr double zone_report_floor_ms = 0.05;
 constexpr std::size_t zones_listed = 4;
 constexpr double stage_report_percent = 10.0;
 
+/** Reads run metadata from its JSON object. */
 RunMetadata metadata_from(const JsonValue& meta) {
     RunMetadata metadata;
     metadata.commit = meta.string_or("commit", "");
@@ -34,11 +35,13 @@ RunMetadata metadata_from(const JsonValue& meta) {
     return metadata;
 }
 
+/** Returns the percentage change below which two scores count as the same. */
 double noise_percent(const ScoreEntry& now, const ScoreEntry& before) {
     return std::max({minimum_noise_percent, 0.5 * now.spread_percent,
                      0.5 * before.spread_percent});
 }
 
+/** Finds the entry of a scenario, or returns null. */
 const ScoreEntry* find_entry(const std::vector<ScoreEntry>& entries,
                              const std::string& scenario) {
     for (const ScoreEntry& entry : entries) {
@@ -49,6 +52,7 @@ const ScoreEntry* find_entry(const std::vector<ScoreEntry>& entries,
     return nullptr;
 }
 
+/** Returns the lowercase name of a verdict. */
 const char* verdict_text(Verdict verdict) {
     switch (verdict) {
     case Verdict::Better:
@@ -60,10 +64,13 @@ const char* verdict_text(Verdict verdict) {
     }
 }
 
+/** Returns the percentage change from a value to another; zero when the start
+ * is zero. */
 double percent_change(double before, double after) {
     return before > 1e-9 ? 100.0 * (after - before) / before : 0.0;
 }
 
+/** Finds the stage of a scenario report with a given load, or returns null. */
 const JsonValue* stage_with_units(const JsonValue& scenario, double units) {
     const JsonValue* stages = scenario.find("stages");
     if (stages == nullptr) {
@@ -77,11 +84,13 @@ const JsonValue* stage_with_units(const JsonValue& scenario, double units) {
     return nullptr;
 }
 
+/** The baseline and current reports of one scenario. */
 struct RunPair {
     const JsonValue* before{};
     const JsonValue* now{};
 };
 
+/** Returns the largest load that both runs measured, or -1 when none. */
 double largest_shared_units(const RunPair& runs) {
     double best = -1.0;
     const JsonValue* stages = runs.now->find("stages");
@@ -97,6 +106,7 @@ double largest_shared_units(const RunPair& runs) {
     return best;
 }
 
+/** Reads a stage's top zones as self time by name. */
 std::map<std::string, double> zone_table(const JsonValue& stage) {
     std::map<std::string, double> table;
     const JsonValue* zones = stage.find("top_zones");
@@ -108,6 +118,8 @@ std::map<std::string, double> zone_table(const JsonValue& stage) {
     return table;
 }
 
+/** Prints the frame time change of a stage and the zones that changed the most.
+ */
 void print_stage_change(const std::string& label, const JsonValue& before,
                         const JsonValue& now) {
     std::printf(
@@ -144,6 +156,8 @@ void print_stage_change(const std::string& label, const JsonValue& before,
     }
 }
 
+/** Prints the stage changes of a scenario between the baseline and the current
+ * run. */
 void print_scenario_detail(const std::string& scenario,
                            const Baseline& baseline,
                            const std::filesystem::path& current) {

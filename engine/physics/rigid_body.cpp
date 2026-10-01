@@ -9,6 +9,11 @@ namespace voxel {
 
 namespace {
 
+/**
+ * @brief Raises a box half extents to the minimum supported size.
+ * @param shape Box to clamp.
+ * @return Copy with every half extent at least min_box_half_extent.
+ */
 [[nodiscard]] BoxShape clamped(const BoxShape& shape) noexcept {
     BoxShape result = shape;
     result.half_extents =

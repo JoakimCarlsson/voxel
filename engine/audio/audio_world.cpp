@@ -19,6 +19,9 @@ namespace {
 constexpr std::uint32_t bus_capacity = 32;
 constexpr float minimum_audible_gain = 0.0005F;
 
+/**
+ * One registered clip with its stream state and outstanding voice count.
+ */
 struct ClipSlot {
     std::shared_ptr<AudioClip> clip;
     AudioClipInfo info{};
@@ -28,6 +31,9 @@ struct ClipSlot {
     bool doomed{};
 };
 
+/**
+ * A resource asset, the clips behind its entries and its variation selector.
+ */
 struct ResourceSlot {
     AudioResourceAsset asset;
     std::vector<AudioClipHandle> clips;
@@ -35,6 +41,9 @@ struct ResourceSlot {
     bool single{};
 };
 
+/**
+ * Live state of one playback, bound to a mixer voice while audible.
+ */
 struct PlaybackSlot {
     AudioSourceHandle source{};
     AudioClipHandle clip{};
@@ -67,16 +76,29 @@ struct PlaybackSlot {
     bool has_ring{};
 };
 
+/**
+ * Ownership record for one mixer voice.
+ */
 struct VoiceSlot {
     AudioPlaybackHandle owner{};
     bool used{};
 };
 
+/**
+ * Time step and duration of a smoothing ramp.
+ */
 struct Ramp {
     float delta{};
     float seconds{};
 };
 
+/**
+ * @brief Moves a value toward a target over a ramp.
+ * @param current Present value.
+ * @param target Value to approach.
+ * @param ramp Elapsed step and total ramp seconds.
+ * @return The target when the ramp is empty, else the next interpolated value.
+ */
 [[nodiscard]] float smoothed(float current, float target,
                              const Ramp& ramp) noexcept {
     if (ramp.seconds <= 0.0F || ramp.delta <= 0.0F) {
@@ -236,6 +258,9 @@ void AudioBus::set_reverb_send(float send) noexcept {
     settings_.reverb_send = std::clamp(send, 0.0F, 1.0F);
 }
 
+/**
+ * Private state of an AudioWorld: stores, buses, voices, streams and the mixer.
+ */
 struct AudioWorld::Impl {
     AudioWorldConfig config{};
     AudioBackendKind backend{AudioBackendKind::Null};
@@ -286,6 +311,12 @@ struct AudioWorld::Impl {
     std::unique_ptr<Mixer> mixer;
     std::unique_ptr<audio_driver::Device> device;
 
+    /**
+     * @brief Applies config defaults, opens the device if asked, and creates
+     * the mixer, stream rings and builtin buses.
+     * @param requested Configuration; zero or too-small fields are raised to
+     * defaults.
+     */
     explicit Impl(const AudioWorldConfig& requested) : config{requested} {
         if (config.sample_rate == 0) {
             config.sample_rate = audio_default_sample_rate;
@@ -328,10 +359,17 @@ struct AudioWorld::Impl {
         }
     }
 
+    /**
+     * @brief Closes the audio device before the mixer is destroyed.
+     */
     ~Impl() {
         device.reset();
     }
 
+    /**
+     * @brief Opens the configured output device, falling back to the default
+     * device, then to the null backend with a diagnostic.
+     */
     void open_device() {
         if (!audio_driver::device_available()) {
             diagnostic = "this build has no audio device backend";
@@ -358,8 +396,17 @@ struct AudioWorld::Impl {
         config.sample_rate = device->sample_rate();
     }
 
+    /**
+     * @brief Marks the backend as Device once a device is open.
+     */
     void start_device();
 
+    /**
+     * @brief Device callback that renders mixer output into the device buffer.
+     * @param user The Impl that owns the mixer.
+     * @param output Interleaved output samples.
+     * @param frames Number of frames requested.
+     */
     static void render_trampoline(void* user, float* output,
                                   std::uint32_t frames) {
         auto* self = static_cast<Impl*>(user);
@@ -370,6 +417,12 @@ struct AudioWorld::Impl {
             output, static_cast<std::size_t>(frames) * audio_channel_count}));
     }
 
+    /**
+     * @brief Creates a bus, or returns the existing one with the same name.
+     * @param name Bus name, hashed to its id.
+     * @return The bus id.
+     * @throws std::runtime_error When the bus capacity is exhausted.
+     */
     [[nodiscard]] AudioBusId add_bus(std::string name) {
         const AudioBusId id = audio_bus_id(name);
         for (const AudioBus& existing : bus_storage) {
@@ -386,6 +439,11 @@ struct AudioWorld::Impl {
         return id;
     }
 
+    /**
+     * @brief Looks up a bus by name.
+     * @param name Bus name.
+     * @return The bus id, or an empty id when absent.
+     */
     [[nodiscard]] AudioBusId find_bus(std::string_view name) const noexcept {
         const AudioBusId id = audio_bus_id(name);
         for (const AudioBus& entry : bus_storage) {
@@ -396,6 +454,11 @@ struct AudioWorld::Impl {
         return {};
     }
 
+    /**
+     * @brief Mixer index of a bus.
+     * @param id Bus id.
+     * @return The index, or 0 when the bus is unknown.
+     */
     [[nodiscard]] std::uint32_t bus_index(AudioBusId id) const noexcept {
         for (std::size_t index = 0; index < bus_storage.size(); ++index) {
             if (bus_storage[index].id() == id) {
@@ -405,6 +468,11 @@ struct AudioWorld::Impl {
         return 0;
     }
 
+    /**
+     * @brief Finds a bus object by id.
+     * @param id Bus id.
+     * @return The bus, or nullptr when absent.
+     */
     [[nodiscard]] AudioBus* find_bus_storage(AudioBusId id) noexcept {
         for (AudioBus& bus : bus_storage) {
             if (bus.id() == id) {
@@ -414,15 +482,29 @@ struct AudioWorld::Impl {
         return nullptr;
     }
 
+    /**
+     * @brief Decoded clip data behind a handle.
+     * @param handle Clip handle.
+     * @return The clip, or nullptr for an unknown or streaming clip.
+     */
     [[nodiscard]] const AudioClip* clip_pointer(AudioClipHandle handle) const {
         const ClipSlot* slot = clips.find(handle);
         return slot == nullptr ? nullptr : slot->clip.get();
     }
 
+    /**
+     * @brief Clip slot behind a handle.
+     * @param handle Clip handle.
+     * @return The slot, or nullptr when unknown.
+     */
     [[nodiscard]] const ClipSlot* clip_slot(AudioClipHandle handle) const {
         return clips.find(handle);
     }
 
+    /**
+     * @brief Reserves a free stream ring.
+     * @return The ring index, or the ring count when none is free.
+     */
     [[nodiscard]] std::size_t claim_ring() {
         for (std::size_t index = 0; index < ring_busy.size(); ++index) {
             if (!ring_busy[index]) {
@@ -433,6 +515,10 @@ struct AudioWorld::Impl {
         return ring_busy.size();
     }
 
+    /**
+     * @brief Marks the stream ring as free again.
+     * @param ring Ring to release.
+     */
     void return_ring(const StreamRing* ring) {
         for (std::size_t index = 0; index < rings.size(); ++index) {
             if (rings[index].get() == ring) {
@@ -442,6 +528,11 @@ struct AudioWorld::Impl {
         }
     }
 
+    /**
+     * @brief Fills the playback's stream ring from its decoder, looping or
+     * marking it exhausted at the end.
+     * @param playback Playback that owns the ring.
+     */
     void pump(PlaybackSlot& playback) {
         if (!playback.has_ring || playback.stream == nullptr ||
             playback.ring >= rings.size()) {
@@ -479,12 +570,21 @@ struct AudioWorld::Impl {
         }
     }
 
+    /**
+     * @brief Counts one more voice using the clip.
+     * @param handle Clip handle.
+     */
     void retain(AudioClipHandle handle) {
         if (ClipSlot* slot = clips.find(handle); slot != nullptr) {
             ++slot->outstanding;
         }
     }
 
+    /**
+     * @brief Drops one voice's use of the clip and erases the clip if it was
+     * destroyed and is now unused.
+     * @param handle Clip handle.
+     */
     void release(AudioClipHandle handle) {
         ClipSlot* slot = clips.find(handle);
         if (slot == nullptr) {
@@ -498,6 +598,13 @@ struct AudioWorld::Impl {
         }
     }
 
+    /**
+     * @brief Chooses the clip a resource plays.
+     * @param handle Resource handle.
+     * @param selection Receives the chosen entry and its variation.
+     * @return The clip, or an empty handle when the resource has none or
+     * nothing was selected.
+     */
     [[nodiscard]] AudioClipHandle clip_of(AudioResourceHandle handle,
                                           AudioSelection& selection) {
         ResourceSlot* slot = resources.find(handle);
@@ -515,12 +622,21 @@ struct AudioWorld::Impl {
         return slot->clips[selection.entry];
     }
 
+    /**
+     * @brief Submits a command to the mixer and counts it as dropped when the
+     * queue is full.
+     * @param command Command to submit.
+     */
     void push(const MixerCommand& command) {
         if (!mixer->submit(command)) {
             ++stats.dropped_commands;
         }
     }
 
+    /**
+     * @brief Stops the playback's mixer voice and frees the voice slot.
+     * @param playback Playback whose voice to stop.
+     */
     void stop_voice(PlaybackSlot& playback) {
         if (!playback.has_voice) {
             return;
@@ -537,6 +653,14 @@ struct AudioWorld::Impl {
         playback.has_voice = false;
     }
 
+    /**
+     * @brief Starts a mixer voice for a playback, opening a stream ring when
+     * the clip streams.
+     * @param playback Playback to start.
+     * @param handle Handle of that playback, recorded as voice owner.
+     * @param voice Free voice index to use.
+     * @return False when the clip is missing or no stream could be opened.
+     */
     bool start_voice(PlaybackSlot& playback, AudioPlaybackHandle handle,
                      std::uint32_t voice) {
         const ClipSlot* slot = clip_slot(playback.clip);
@@ -580,6 +704,14 @@ struct AudioWorld::Impl {
         return true;
     }
 
+    /**
+     * @brief Opens a decoder and ring for a streaming playback and primes the
+     * ring.
+     * @param playback Playback to attach the stream to.
+     * @param slot Streaming clip slot.
+     * @return False when the playback already has a ring, none is free, or the
+     * file cannot be opened.
+     */
     [[nodiscard]] bool open_stream_for(PlaybackSlot& playback,
                                        const ClipSlot& slot) {
         if (playback.has_ring) {
@@ -604,11 +736,19 @@ struct AudioWorld::Impl {
         return true;
     }
 
+    /**
+     * @brief Detaches and destroys the playback's stream.
+     * @param playback Playback to detach.
+     */
     void forget_stream(PlaybackSlot& playback) {
         playback.has_ring = false;
         playback.stream.reset();
     }
 
+    /**
+     * @brief Sends every bus's settings to the mixer, combined with the active
+     * mix overlay and environment damping.
+     */
     void publish_buses() {
         for (std::size_t index = 0; index < bus_storage.size(); ++index) {
             MixerCommand command;
@@ -636,6 +776,10 @@ struct AudioWorld::Impl {
         buses_dirty = false;
     }
 
+    /**
+     * @brief Advances the running mix blend and marks buses dirty.
+     * @param delta Elapsed seconds.
+     */
     void advance_mix(float delta) {
         if (!mix_running) {
             return;
@@ -653,10 +797,17 @@ struct AudioWorld::Impl {
         }
     }
 
+    /**
+     * @brief Master gain of the current mix.
+     * @return Non-negative gain.
+     */
     [[nodiscard]] float mix_master() const noexcept {
         return std::max(mix_now.master_gain, 0.0F);
     }
 
+    /**
+     * @brief Sends the environment's reverb to the mixer when it changed.
+     */
     void publish_reverb() {
         AudioReverb wanted = environment.reverb;
         if (wanted == published_reverb) {
@@ -669,6 +820,12 @@ struct AudioWorld::Impl {
         push(command);
     }
 
+    /**
+     * @brief Blends the zones around the listener into a target environment and
+     * smooths the current one toward it.
+     * @param delta Elapsed seconds.
+     * @param listener_position Listener world position.
+     */
     void evaluate_environment(float delta, Vec3 listener_position) {
         AudioEnvironment target = default_environment;
         std::vector<std::pair<std::int32_t, float>> ordered;
@@ -741,6 +898,12 @@ struct AudioWorld::Impl {
         }
     }
 
+    /**
+     * @brief Updates a source's velocity from its movement, or keeps a supplied
+     * velocity for this frame.
+     * @param source Source to update.
+     * @param delta Elapsed seconds.
+     */
     void refresh_velocity(AudioSource& source, float delta) {
         if (source.velocity_supplied_) {
             source.velocity_supplied_ = false;
@@ -759,6 +922,12 @@ struct AudioWorld::Impl {
         source.has_previous_ = true;
     }
 
+    /**
+     * @brief Updates a listener's velocity from its movement, or keeps a
+     * supplied velocity for this frame.
+     * @param listener Listener to update.
+     * @param delta Elapsed seconds.
+     */
     void refresh_velocity(AudioListener& listener, float delta) {
         if (listener.velocity_supplied_) {
             listener.velocity_supplied_ = false;
@@ -777,10 +946,18 @@ struct AudioWorld::Impl {
         listener.has_previous_ = true;
     }
 
+    /**
+     * @brief The active listener.
+     * @return The listener, or nullptr when none is active.
+     */
     [[nodiscard]] const AudioListener* current_listener() const noexcept {
         return listeners.find(active);
     }
 
+    /**
+     * @brief Handles mixer events: releases clips and rings and frees voices,
+     * flagging finished playbacks.
+     */
     void drain_events() {
         MixerEvent event;
         while (mixer->take_event(event)) {
@@ -816,6 +993,10 @@ struct AudioWorld::Impl {
         }
     }
 
+    /**
+     * @brief Destroys finished playbacks, records them in finished, and
+     * rebuilds the ordered live list.
+     */
     void reap() {
         finished.clear();
         std::vector<AudioPlaybackHandle> doomed;
@@ -844,6 +1025,11 @@ struct AudioWorld::Impl {
                           });
     }
 
+    /**
+     * @brief Picks the audible obstruction-enabled sources to test this frame,
+     * rotating through them within the query budget.
+     * @param listener_position Listener world position.
+     */
     void schedule_queries(Vec3 listener_position) {
         queries.clear();
         if (!obstruction.enabled) {

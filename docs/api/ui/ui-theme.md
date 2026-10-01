@@ -7,7 +7,10 @@
 A `Theme` maps a control type and an item name to a value. Four item kinds
 exist: styleboxes, colours, constants and font sizes. Widgets never hardcode an
 appearance; they ask for a named item and the lookup chain in
-[Control](ui-control.md) answers it.
+[Control](ui-control.md) answers it. `Theme` stores each kind with
+`set_stylebox`, `set_color`, `set_constant` and `set_font_size`, reads them back
+as pointers that are null when absent, and `has_type` and `clear` inspect and
+empty it.
 
 ```cpp
 auto theme = std::make_shared<voxel::ui::Theme>();

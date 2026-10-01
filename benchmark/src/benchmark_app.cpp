@@ -23,6 +23,7 @@ constexpr std::uint64_t intro_frames = 45;
 constexpr std::uint64_t between_frames = 60;
 constexpr std::uint64_t settle_frames = 75;
 
+/** Sums a position and rotation weighted checksum over all rigid bodies. */
 double state_checksum(const Scene& scene) {
     double checksum{};
     for (const RigidBodyHandle handle : scene.rigid_bodies()) {

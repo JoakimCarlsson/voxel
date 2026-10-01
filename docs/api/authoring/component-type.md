@@ -69,8 +69,21 @@ keeps the existing adapter or factory unless a new one is supplied.
 ## Built-in keys
 
 `component_keys::voxel_model`, `voxel_body`, `camera`, `directional_light`,
-`point_light`, `spot_light`, `particle_emitter`. `voxel_body` requires
-`voxel_model`; the three light types exclude each other.
+`point_light`, `spot_light`, `audio_source`, `audio_listener`, `audio_zone`,
+`animation_player`, `particle_emitter`, and the interface types `ui_panel`,
+`ui_label`, `ui_texture_rect`, `ui_progress_bar`, `ui_slider`, `ui_button`,
+`ui_check_box`, `ui_line_edit`, `ui_box_container`, `ui_margin_container`,
+`ui_center_container`, `ui_grid_container`, `ui_panel_container`,
+`ui_scroll_container` and `ui_tab_container`. `voxel_body` requires
+`voxel_model`; the three light types exclude each other, and so do the
+interface types, since an entity is one control.
+`component_categories::user_interface` is the `Interface` category those types
+share.
+
+| Function | Notes |
+| --- | --- |
+| `bool is_ui_component(const ComponentRegistry&, std::string_view type) noexcept` | Whether the registered type belongs to the interface category. |
+| `bool is_ui_container(std::string_view type) noexcept` | Whether the key is one of the container types. |
 
 ## Example
 

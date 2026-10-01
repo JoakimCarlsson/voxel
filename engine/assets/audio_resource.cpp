@@ -12,8 +12,16 @@
 namespace voxel {
 namespace {
 
+/**
+ * Value of the `format` member that identifies an audio selection resource.
+ */
 constexpr const char* audio_resource_format = "voxel.audio";
 
+/**
+ * @brief Encodes an audio range as an object with minimum and maximum.
+ * @param range Range to encode.
+ * @return The object value.
+ */
 [[nodiscard]] json::Value write_range(const AudioRange& range) {
     json::Value result = json::Value::object();
     result.set("minimum", json::Value::number(range.minimum));
@@ -21,6 +29,12 @@ constexpr const char* audio_resource_format = "voxel.audio";
     return result;
 }
 
+/**
+ * @brief Decodes an audio range, defaulting absent bounds to one and ordering
+ * them.
+ * @param source Object value, may be null.
+ * @return The range; a null value gives a default range.
+ */
 [[nodiscard]] AudioRange read_range(const json::Value* source) {
     AudioRange range{};
     if (source == nullptr) {
@@ -34,6 +48,12 @@ constexpr const char* audio_resource_format = "voxel.audio";
     return range;
 }
 
+/**
+ * @brief Verifies the format name and version of an audio resource document.
+ * @param document Parsed document.
+ * @throws std::runtime_error Naming the format or version found and the one
+ * required.
+ */
 void expect_format(const json::Value& document) {
     const std::string found = document.string_or("format", {});
     if (found != audio_resource_format) {

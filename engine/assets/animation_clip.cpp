@@ -17,6 +17,11 @@ namespace {
 
 constexpr const char* animation_clip_format = "voxel.animation";
 
+/**
+ * @brief Checks that a document is a supported voxel.animation clip.
+ * @param document Parsed clip document.
+ * @throws std::runtime_error When the format name or version does not match.
+ */
 void expect_format(const json::Value& document) {
     const std::string found = document.string_or("format", {});
     if (found != animation_clip_format) {
@@ -33,6 +38,12 @@ void expect_format(const json::Value& document) {
     }
 }
 
+/**
+ * @brief Finds the first key strictly after a time.
+ * @param track Track whose keys are sorted by time.
+ * @param time Time in seconds.
+ * @return Index of the first key later than time, or the key count if none.
+ */
 [[nodiscard]] std::size_t upper_key(const AnimationTrack& track,
                                     float time) noexcept {
     std::size_t index = 0;
@@ -42,12 +53,20 @@ void expect_format(const json::Value& document) {
     return index;
 }
 
+/** The pair of keys surrounding a sample time and the eased blend between them.
+ */
 struct KeySpan {
     std::size_t before{};
     std::size_t after{};
     float blend{};
 };
 
+/**
+ * @brief Evaluates the ease-in form of a transition curve.
+ * @param transition Curve family.
+ * @param t Normalised time in [0, 1].
+ * @return Eased value.
+ */
 [[nodiscard]] float ease_in_curve(AnimationTransition transition,
                                   float t) noexcept {
     switch (transition) {
@@ -71,11 +90,24 @@ struct KeySpan {
     return t;
 }
 
+/**
+ * @brief Evaluates the ease-out form of a transition curve as the mirror of
+ * ease-in.
+ * @param transition Curve family.
+ * @param t Normalised time in [0, 1].
+ * @return Eased value.
+ */
 [[nodiscard]] float ease_out_curve(AnimationTransition transition,
                                    float t) noexcept {
     return 1.0F - ease_in_curve(transition, 1.0F - t);
 }
 
+/**
+ * @brief Flips a quaternion onto the same hemisphere as a reference.
+ * @param reference Quaternion to align against.
+ * @param value Quaternion to align.
+ * @return value, negated when its dot with reference is negative.
+ */
 [[nodiscard]] Quat aligned(Quat reference, Quat value) noexcept {
     if (dot(reference, value) < 0.0F) {
         return Quat{-value.x, -value.y, -value.z, -value.w};
@@ -83,6 +115,15 @@ struct KeySpan {
     return value;
 }
 
+/**
+ * @brief Evaluates a Catmull-Rom spline segment for one component.
+ * @param before Control value preceding start.
+ * @param start Value at t = 0.
+ * @param end Value at t = 1.
+ * @param after Control value following end.
+ * @param t Normalised position in the segment.
+ * @return Interpolated value.
+ */
 [[nodiscard]] float catmull_rom(float before, float start, float end,
                                 float after, float t) noexcept {
     const float t2 = t * t;
@@ -93,6 +134,13 @@ struct KeySpan {
              ((-before + (3.0F * start) - (3.0F * end) + after) * t3)));
 }
 
+/**
+ * @brief Steps from a key index to a neighbouring key, clamped to the track.
+ * @param track Track holding the keys.
+ * @param index Starting key index.
+ * @param step Signed offset.
+ * @return Clamped index of the neighbouring key.
+ */
 [[nodiscard]] std::size_t neighbour(const AnimationTrack& track,
                                     std::size_t index, int step) noexcept {
     const auto count = static_cast<std::ptrdiff_t>(track.keys.size());
@@ -101,6 +149,13 @@ struct KeySpan {
         std::clamp<std::ptrdiff_t>(wanted, 0, count > 0 ? count - 1 : 0));
 }
 
+/**
+ * @brief Locates the keys surrounding a time and the eased blend between them.
+ * @param track Track to sample.
+ * @param time Time in seconds.
+ * @return The span, or nullopt when the track has no keys. Times outside the
+ * keys clamp to the first or last key.
+ */
 [[nodiscard]] std::optional<KeySpan> span_at(const AnimationTrack& track,
                                              float time) noexcept {
     if (track.keys.empty()) {

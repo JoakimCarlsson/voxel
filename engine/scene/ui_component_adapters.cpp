@@ -18,6 +18,12 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Builds a property descriptor whose type and default come from a value.
+ * @param key Property key.
+ * @param label Display label.
+ * @param value Default value, which also sets the property type.
+ */
 [[nodiscard]] PropertyDescriptor scalar(std::string key, std::string label,
                                         PropertyValue value) {
     PropertyDescriptor descriptor;
@@ -28,12 +34,20 @@ namespace {
     return descriptor;
 }
 
+/** Limits and drag step of a numeric property. */
 struct Span {
     float minimum{};
     float maximum{};
     float step{0.01F};
 };
 
+/**
+ * @brief Builds a float property descriptor with a range.
+ * @param key Property key.
+ * @param label Display label.
+ * @param value Default value.
+ * @param span Minimum, maximum and step.
+ */
 [[nodiscard]] PropertyDescriptor number(std::string key, std::string label,
                                         float value, Span span) {
     PropertyDescriptor descriptor =
@@ -44,6 +58,13 @@ struct Span {
     return descriptor;
 }
 
+/**
+ * @brief Builds an enum property descriptor.
+ * @param key Property key.
+ * @param label Display label.
+ * @param options Selectable options.
+ * @param value Key of the default option.
+ */
 [[nodiscard]] PropertyDescriptor choice(std::string key, std::string label,
                                         std::vector<PropertyEnumOption> options,
                                         std::string value) {
@@ -53,6 +74,8 @@ struct Span {
     return descriptor;
 }
 
+/** @brief Returns the anchor presets as enum options, led by the custom entry.
+ */
 [[nodiscard]] std::vector<PropertyEnumOption> preset_options() {
     return {{"custom", "Custom"},
             {"top_left", "Top left"},
@@ -73,8 +96,14 @@ struct Span {
             {"full_rect", "Full rect"}};
 }
 
-[[nodiscard]] std::optional<ui::LayoutPreset>
-preset_from(std::string_view key) {
+[[nodiscard]] std::
+    optional<ui::LayoutPreset>
+    /**
+     * @brief Maps a preset key to its layout preset.
+     * @param key Preset key.
+     * @return The preset, or nothing for the custom or an unknown key.
+     */
+    preset_from(std::string_view key) {
     static const std::vector<std::pair<std::string_view, ui::LayoutPreset>>
         table{{"top_left", ui::LayoutPreset::TopLeft},
               {"top_right", ui::LayoutPreset::TopRight},
@@ -97,6 +126,7 @@ preset_from(std::string_view key) {
     return found == table.end() ? std::nullopt : std::optional{found->second};
 }
 
+/** @brief Returns the sizing behaviours as enum options. */
 [[nodiscard]] std::vector<PropertyEnumOption> size_flag_options() {
     return {{"fill", "Fill"},
             {"expand_fill", "Expand and fill"},
@@ -105,6 +135,11 @@ preset_from(std::string_view key) {
             {"shrink_end", "Shrink to end"}};
 }
 
+/**
+ * @brief Maps a sizing key to its size flags.
+ * @param key Sizing key.
+ * @return The flags, defaulting to fill for an unknown key.
+ */
 [[nodiscard]] ui::SizeFlags size_flags_from(std::string_view key) {
     if (key == "expand_fill") {
         return ui::SizeFlags::ExpandFill;
@@ -121,6 +156,10 @@ preset_from(std::string_view key) {
     return ui::SizeFlags::Fill;
 }
 
+/**
+ * @brief Maps a mouse filter key to its value, defaulting to stop.
+ * @param key Mouse filter key.
+ */
 [[nodiscard]] ui::MouseFilter mouse_filter_from(std::string_view key) {
     if (key == "pass") {
         return ui::MouseFilter::Pass;
@@ -131,6 +170,10 @@ preset_from(std::string_view key) {
     return ui::MouseFilter::Stop;
 }
 
+/**
+ * @brief Maps a focus mode key to its value, defaulting to none.
+ * @param key Focus mode key.
+ */
 [[nodiscard]] ui::FocusMode focus_mode_from(std::string_view key) {
     if (key == "click") {
         return ui::FocusMode::Click;
@@ -141,6 +184,10 @@ preset_from(std::string_view key) {
     return ui::FocusMode::None;
 }
 
+/**
+ * @brief Maps an alignment key to a horizontal alignment, defaulting to left.
+ * @param key Alignment key.
+ */
 [[nodiscard]] ui::HorizontalAlignment horizontal_from(std::string_view key) {
     if (key == "center") {
         return ui::HorizontalAlignment::Center;
@@ -151,6 +198,10 @@ preset_from(std::string_view key) {
     return ui::HorizontalAlignment::Left;
 }
 
+/**
+ * @brief Maps an alignment key to a vertical alignment, defaulting to top.
+ * @param key Alignment key.
+ */
 [[nodiscard]] ui::VerticalAlignment vertical_from(std::string_view key) {
     if (key == "center") {
         return ui::VerticalAlignment::Center;
@@ -161,6 +212,11 @@ preset_from(std::string_view key) {
     return ui::VerticalAlignment::Top;
 }
 
+/**
+ * @brief Appends the layout, visibility, input and modulate properties shared
+ * by every control type.
+ * @param type Type that receives the properties.
+ */
 void add_layout_properties(ComponentTypeDescriptor& type) {
     type.properties.push_back(
         choice("preset", "Anchors preset", preset_options(), "custom"));
@@ -207,6 +263,12 @@ void add_layout_properties(ComponentTypeDescriptor& type) {
         scalar("theme_type", "Theme variation", make_string(std::string{})));
 }
 
+/**
+ * @brief Applies the shared layout, visibility, input and modulate properties
+ * of a record to a control.
+ * @param control Control to update.
+ * @param record Record that holds the properties.
+ */
 void apply_layout(ui::Control& control, const ComponentRecord& record) {
     const std::string preset = property_string(record, "preset", "custom");
     if (const std::optional<ui::LayoutPreset> layout = preset_from(preset);
@@ -247,6 +309,12 @@ void apply_layout(ui::Control& control, const ComponentRecord& record) {
     control.set_theme_type_variation(property_string(record, "theme_type"));
 }
 
+/**
+ * @brief Overrides the font size of a control when the record sets a positive
+ * size.
+ * @param control Control to update.
+ * @param record Record that holds the font size.
+ */
 void apply_font_size(ui::Control& control, const ComponentRecord& record) {
     const float size = property_float(record, "font_size");
     if (size > 0.0F) {
@@ -254,6 +322,8 @@ void apply_font_size(ui::Control& control, const ComponentRecord& record) {
     }
 }
 
+/** Base adapter that attaches a control of type T to the entity and applies the
+ * shared layout plus widget-specific properties. */
 template <typename T> class UiAdapter : public ComponentAdapter {
   public:
     void create(const ComponentContext& context) const override {
@@ -283,15 +353,22 @@ template <typename T> class UiAdapter : public ComponentAdapter {
     }
 
   protected:
+    /**
+     * @brief Applies the widget-specific properties of a record.
+     * @param control Control to update.
+     * @param record Record that holds the properties.
+     */
     virtual void apply_widget(T& control,
                               const ComponentRecord& record) const = 0;
 };
 
+/** Adapter that applies the authored properties of a panel. */
 class PanelAdapter final : public UiAdapter<ui::Panel> {
   protected:
     void apply_widget(ui::Panel&, const ComponentRecord&) const override {}
 };
 
+/** Adapter that applies the authored properties of a label. */
 class LabelAdapter final : public UiAdapter<ui::Label> {
   protected:
     void apply_widget(ui::Label& control,
@@ -310,6 +387,7 @@ class LabelAdapter final : public UiAdapter<ui::Label> {
     }
 };
 
+/** Adapter that applies the authored properties of a progress bar. */
 class ProgressBarAdapter final : public UiAdapter<ui::ProgressBar> {
   protected:
     void apply_widget(ui::ProgressBar& control,
@@ -333,6 +411,7 @@ class ProgressBarAdapter final : public UiAdapter<ui::ProgressBar> {
     }
 };
 
+/** Adapter that applies the authored properties of a slider. */
 class SliderAdapter final : public UiAdapter<ui::Slider> {
   protected:
     void apply_widget(ui::Slider& control,
@@ -345,6 +424,7 @@ class SliderAdapter final : public UiAdapter<ui::Slider> {
     }
 };
 
+/** Adapter that applies the authored properties of a button. */
 class ButtonAdapter final : public UiAdapter<ui::Button> {
   protected:
     void apply_widget(ui::Button& control,
@@ -359,6 +439,7 @@ class ButtonAdapter final : public UiAdapter<ui::Button> {
     }
 };
 
+/** Adapter that applies the authored properties of a check box. */
 class CheckBoxAdapter final : public UiAdapter<ui::CheckBox> {
   protected:
     void apply_widget(ui::CheckBox& control,
@@ -370,6 +451,7 @@ class CheckBoxAdapter final : public UiAdapter<ui::CheckBox> {
     }
 };
 
+/** Adapter that applies the authored properties of a line edit. */
 class LineEditAdapter final : public UiAdapter<ui::LineEdit> {
   protected:
     void apply_widget(ui::LineEdit& control,
@@ -384,6 +466,7 @@ class LineEditAdapter final : public UiAdapter<ui::LineEdit> {
     }
 };
 
+/** Adapter that applies the authored properties of a box container. */
 class BoxContainerAdapter final : public UiAdapter<ui::BoxContainer> {
   protected:
     void apply_widget(ui::BoxContainer& control,
@@ -396,6 +479,7 @@ class BoxContainerAdapter final : public UiAdapter<ui::BoxContainer> {
     }
 };
 
+/** Adapter that applies the authored properties of a margin container. */
 class MarginContainerAdapter final : public UiAdapter<ui::MarginContainer> {
   protected:
     void apply_widget(ui::MarginContainer& control,
@@ -411,18 +495,21 @@ class MarginContainerAdapter final : public UiAdapter<ui::MarginContainer> {
     }
 };
 
+/** Adapter that applies the authored properties of a center container. */
 class CenterContainerAdapter final : public UiAdapter<ui::CenterContainer> {
   protected:
     void apply_widget(ui::CenterContainer&,
                       const ComponentRecord&) const override {}
 };
 
+/** Adapter that applies the authored properties of a panel container. */
 class PanelContainerAdapter final : public UiAdapter<ui::PanelContainer> {
   protected:
     void apply_widget(ui::PanelContainer&,
                       const ComponentRecord&) const override {}
 };
 
+/** Adapter that applies the authored properties of a grid container. */
 class GridContainerAdapter final : public UiAdapter<ui::GridContainer> {
   protected:
     void apply_widget(ui::GridContainer& control,
@@ -436,6 +523,7 @@ class GridContainerAdapter final : public UiAdapter<ui::GridContainer> {
     }
 };
 
+/** Adapter that applies the authored properties of a scroll container. */
 class ScrollContainerAdapter final : public UiAdapter<ui::ScrollContainer> {
   protected:
     void apply_widget(ui::ScrollContainer& control,
@@ -447,6 +535,7 @@ class ScrollContainerAdapter final : public UiAdapter<ui::ScrollContainer> {
     }
 };
 
+/** Adapter that applies the authored properties of a tab container. */
 class TabContainerAdapter final : public UiAdapter<ui::TabContainer> {
   protected:
     void apply_widget(ui::TabContainer& control,
@@ -462,6 +551,12 @@ class TabContainerAdapter final : public UiAdapter<ui::TabContainer> {
     }
 };
 
+/**
+ * @brief Builds a ui component type with the shared layout properties.
+ * @param key Component type key.
+ * @param label Display label.
+ * @return Type in the Interface category.
+ */
 [[nodiscard]] ComponentTypeDescriptor widget_type(std::string_view key,
                                                   std::string label) {
     ComponentTypeDescriptor type;

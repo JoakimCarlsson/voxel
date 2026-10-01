@@ -12,11 +12,13 @@ namespace {
 
 constexpr std::size_t top_zone_count = 8;
 
+/** The time one named zone or pass costs. */
 struct ZoneCost {
     std::string name;
     double self_ms{};
 };
 
+/** Profile measurements of one stage. */
 struct StageMetrics {
     ProfileDistribution frame{};
     ProfileDistribution gpu{};
@@ -33,6 +35,7 @@ struct StageMetrics {
     std::vector<ZoneCost> top_passes;
 };
 
+/** Sums the mean time of the zones with a name on a track. */
 double zone_ms(const ProfileSummary& summary, std::string_view name,
                ProfileTrack track) {
     double total{};
@@ -44,6 +47,7 @@ double zone_ms(const ProfileSummary& summary, std::string_view name,
     return total;
 }
 
+/** Returns the mean of a named counter, or zero when it is absent. */
 double counter_mean(const ProfileSummary& summary, std::string_view name) {
     for (const ProfileCounterStatistic& counter : summary.counters) {
         if (counter.name == name) {
@@ -53,6 +57,9 @@ double counter_mean(const ProfileSummary& summary, std::string_view name) {
     return 0.0;
 }
 
+/**
+ * Measures a stage from the capture; empty when the stage is not in it.
+ */
 StageMetrics measure(const ProfileCapture& capture, const StageRecord& stage) {
     const std::size_t first = find_stage_slot(capture, stage);
     StageMetrics metrics{};
@@ -100,6 +107,7 @@ StageMetrics measure(const ProfileCapture& capture, const StageRecord& stage) {
     return metrics;
 }
 
+/** Prints the per-stage table, heaviest zones, checksum and score. */
 void print_table(const ReportContext& context,
                  const std::vector<StageRecord>& stages,
                  const std::vector<StageMetrics>& metrics, std::uint32_t score,
@@ -146,6 +154,9 @@ void print_table(const ReportContext& context,
                 std::string{context.unit}.c_str(), context.options.budget_ms);
 }
 
+/**
+ * Writes the scenario report as a JSON file in the output directory.
+ */
 void write_json(const ReportContext& context,
                 const std::vector<StageRecord>& stages,
                 const std::vector<StageMetrics>& metrics, std::uint32_t score,

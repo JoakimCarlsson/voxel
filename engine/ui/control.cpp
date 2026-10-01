@@ -10,6 +10,14 @@ namespace {
 constexpr std::size_t max_type_depth = 8;
 
 template <typename Value, typename Lookup>
+/**
+ * @brief Looks up a theme item for a control, trying its type variation and
+ * theme types up each base chain. Searches the control's own theme and its
+ * ancestors' themes before the Ui fallback theme.
+ * @param lookup Callable taking a Theme and ThemeKey that returns a pointer to
+ * the item or null.
+ * @return The first matching item, or null.
+ */
 const Value* find_in_themes(const Control& control, std::string_view name,
                             Lookup lookup) {
     std::vector<std::string_view> types;

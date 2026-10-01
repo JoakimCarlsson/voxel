@@ -29,6 +29,10 @@ constexpr const char* prefab_extension = ".prefab";
 constexpr const char* vox_extension = ".vox";
 constexpr float status_bar_padding = 4.0F;
 
+/**
+ * @brief Returns the text with ASCII letters lowercased.
+ * @param value Text to convert.
+ */
 [[nodiscard]] std::string lowered(std::string value) {
     std::ranges::transform(value, value.begin(), [](char character) {
         return static_cast<char>(
@@ -37,10 +41,20 @@ constexpr float status_bar_padding = 4.0F;
     return value;
 }
 
+/**
+ * @brief Removes the selected nodes as one undo entry.
+ * @param document Document to edit.
+ * @param name Undo menu label.
+ */
 void remove_selection(Document& document, std::string name) {
     remove_nodes(document, document.selection().nodes(), std::move(name));
 }
 
+/**
+ * @brief Replaces the selection with the given nodes.
+ * @param document Document whose selection changes.
+ * @param nodes Nodes to select.
+ */
 void select_nodes(Document& document, std::span<const Guid> nodes) {
     document.selection().clear();
     for (const Guid node : nodes) {

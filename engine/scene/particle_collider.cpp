@@ -8,6 +8,11 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Computes the world-space bounds of a grid by transforming its corners.
+ * @param grid Grid to measure.
+ * @return Axis-aligned bounds in world space.
+ */
 [[nodiscard]] Aabb world_bounds(const VoxelGrid& grid) noexcept {
     const GridDims dims = grid.dims();
     const float size = VoxelGrid::voxel_size_meters;
@@ -26,10 +31,20 @@ namespace {
     return bounds;
 }
 
+/**
+ * @brief Selects a vector component by axis index.
+ * @param value Vector to read.
+ * @param axis 0 for x, 1 for y, otherwise z.
+ */
 [[nodiscard]] float component(Vec3 value, int axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
 }
 
+/**
+ * @brief Returns whether a grid cell holds a solid material.
+ * @param grid Grid to read.
+ * @param cell Cell coordinates, which must be inside the grid.
+ */
 [[nodiscard]] bool solid(const VoxelGrid& grid, std::array<int, 3> cell) {
     return material_is_solid(
         grid.at(VoxelCoord{static_cast<std::uint32_t>(cell[0]),

@@ -11,6 +11,11 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Lists an entity's component type keys separated by spaces.
+ * @param document The document.
+ * @param node The entity identity.
+ */
 [[nodiscard]] std::string component_summary(const EntityDocument& document,
                                             Guid node) {
     const EntityRecord* entity = find_entity(document, node);
@@ -27,6 +32,12 @@ namespace {
     return text;
 }
 
+/**
+ * @brief Builds the tree nodes of a node's children, recursively.
+ * @param document The document.
+ * @param relative The document path used in addresses.
+ * @param parent The parent node, or an invalid identity for the roots.
+ */
 [[nodiscard]] Value tree_nodes(const EntityDocument& document,
                                std::string_view relative, Guid parent) {
     Value out = Value::array();
@@ -44,6 +55,13 @@ namespace {
     return out;
 }
 
+/**
+ * @brief Collects the structural, audio, animation and particle diagnostics of
+ * a document as rows.
+ * @param document The document.
+ * @param relative The document path used in addresses.
+ * @param registry The component types.
+ */
 [[nodiscard]] Value diagnostic_rows(const EntityDocument& document,
                                     std::string_view relative,
                                     const ComponentRegistry& registry) {

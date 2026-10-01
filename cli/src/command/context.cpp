@@ -10,6 +10,11 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Reads an environment variable.
+ * @param name The variable name.
+ * @return The value, or an empty string when unset.
+ */
 [[nodiscard]] std::string from_environment(const char* name) {
     const char* value = std::getenv(name);
     return value == nullptr ? std::string{} : std::string{value};
@@ -47,6 +52,7 @@ std::filesystem::path find_project_root(const std::filesystem::path& from) {
     }
 }
 
+/** @brief The private state of a Context. */
 struct Context::Impl {
     Listener listener;
     ComponentRegistry registry;

@@ -7,12 +7,24 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Describes a required positional argument.
+ * @param name The argument name.
+ * @param type The value type.
+ * @param description The help text.
+ */
 [[nodiscard]] ArgumentSpec required(std::string name, ArgumentType type,
                                     std::string description) {
     return ArgumentSpec{std::move(name), type, std::move(description), true,
                         false};
 }
 
+/**
+ * @brief Describes an optional positional argument.
+ * @param name The argument name.
+ * @param type The value type.
+ * @param description The help text.
+ */
 [[nodiscard]] ArgumentSpec optional_argument(std::string name,
                                              ArgumentType type,
                                              std::string description) {
@@ -20,12 +32,24 @@ namespace {
                         false};
 }
 
+/**
+ * @brief Describes an optional argument that may repeat.
+ * @param name The argument name.
+ * @param type The value type.
+ * @param description The help text.
+ */
 [[nodiscard]] ArgumentSpec many(std::string name, ArgumentType type,
                                 std::string description) {
     return ArgumentSpec{std::move(name), type, std::move(description), false,
                         true};
 }
 
+/**
+ * @brief Describes an option that takes a value.
+ * @param name The option name without dashes.
+ * @param type The value type.
+ * @param description The help text.
+ */
 [[nodiscard]] OptionSpec value_option(std::string name, ArgumentType type,
                                       std::string description) {
     OptionSpec option;
@@ -35,6 +59,12 @@ namespace {
     return option;
 }
 
+/**
+ * @brief Describes an option whose value is one of a fixed set.
+ * @param name The option name without dashes.
+ * @param description The help text.
+ * @param accepted The accepted values.
+ */
 [[nodiscard]] OptionSpec choice_option(std::string name,
                                        std::string description,
                                        std::vector<std::string> accepted) {
@@ -44,6 +74,11 @@ namespace {
     return option;
 }
 
+/**
+ * @brief Describes an option that takes no value.
+ * @param name The option name without dashes.
+ * @param description The help text.
+ */
 [[nodiscard]] OptionSpec flag_option(std::string name,
                                      std::string description) {
     OptionSpec option;
@@ -54,6 +89,7 @@ namespace {
     return option;
 }
 
+/** @brief Builds the table of every command. */
 [[nodiscard]] std::vector<CommandSpec> build_table() {
     std::vector<CommandSpec> table;
 
@@ -825,6 +861,7 @@ namespace {
     return table;
 }
 
+/** @brief Builds the options accepted by every command. */
 [[nodiscard]] std::vector<OptionSpec> build_global_options() {
     std::vector<OptionSpec> options;
     OptionSpec format =

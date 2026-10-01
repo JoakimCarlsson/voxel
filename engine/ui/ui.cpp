@@ -8,6 +8,7 @@
 namespace voxel::ui {
 namespace {
 
+/** @brief Reports whether @p key moves focus between controls. */
 bool is_navigation_key(Key key) {
     return key == Key::tab || key == Key::left || key == Key::right ||
            key == Key::up || key == Key::down;

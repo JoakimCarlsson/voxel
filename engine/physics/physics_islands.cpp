@@ -485,6 +485,13 @@ void PhysicsWorld::Impl::finalize_sleep(StepTime time, PhysicsStats& stats) {
 
 namespace {
 
+/**
+ * @brief Aborts the process with a diagnostic when a validation condition
+ * fails.
+ * @param condition Condition that must hold.
+ * @param what Text of the condition.
+ * @param line Source line of the check.
+ */
 void require(bool condition, const char* what, int line) {
     if (!condition) {
         std::fprintf(stderr, "physics validation failed at line %d: %s\n", line,

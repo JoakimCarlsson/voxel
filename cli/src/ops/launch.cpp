@@ -16,6 +16,11 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Finds the editor executable beside the running one or in a sibling
+ * build directory.
+ * @return The path, or the bare executable name for a PATH lookup.
+ */
 [[nodiscard]] std::filesystem::path find_editor() {
     const std::filesystem::path directory = executable_path().parent_path();
     std::error_code problem;
@@ -37,6 +42,12 @@ namespace {
     return std::filesystem::path{name};
 }
 
+/**
+ * @brief Emits a chunk of child output as an event.
+ * @param context The command context.
+ * @param stage The event name.
+ * @param chunk The output text.
+ */
 void stream(Context& context, const std::string& stage,
             std::string_view chunk) {
     Value event = Value::object();
@@ -45,6 +56,12 @@ void stream(Context& context, const std::string& stage,
     context.emit(event);
 }
 
+/**
+ * @brief Checks that the project's game executable exists.
+ * @param binary The game executable path.
+ * @return A failure result when it is not named or not built, or an empty
+ * optional.
+ */
 [[nodiscard]] std::optional<OpResult>
 unbuilt_game(const std::filesystem::path& binary) {
     if (binary.empty()) {
@@ -61,6 +78,10 @@ unbuilt_game(const std::filesystem::path& binary) {
     return std::nullopt;
 }
 
+/**
+ * @brief Maps a child process exit code to a voxel exit code.
+ * @param exit_code The child's exit code.
+ */
 [[nodiscard]] ExitCode code_for(int exit_code) {
     switch (exit_code) {
     case 0:

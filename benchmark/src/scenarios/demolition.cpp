@@ -15,26 +15,34 @@ constexpr std::uint32_t tower_depth = 4;
 constexpr std::uint32_t tower_height = 100;
 constexpr std::uint32_t hammers_per_tower = 4;
 
+/** Masonry towers, each hit by heavy projectiles. */
 class Demolition final : public Scenario {
   public:
+    /** Returns the scenario name, "demolition". */
     [[nodiscard]] std::string_view name() const override {
         return "demolition";
     }
 
+    /** Returns the load unit, "towers". */
     [[nodiscard]] std::string_view unit() const override {
         return "towers";
     }
 
+    /** Returns the load of the first stage: 4. */
     [[nodiscard]] std::uint32_t first_units() const override {
         return 4;
     }
 
+    /** Configures destruction and adds the camera and sun. */
     void build(Scene& scene) override {
         scene.destruction_settings().minimum_impact_speed = 4.0F;
         scene.destruction_settings().maximum_damage_radius = 0.6F;
         add_camera_and_sun(scene);
     }
 
+    /**
+     * Adds towers, with a new arena per row, and the hammers aimed at each.
+     */
     void raise(Scene& scene, UnitRange range) override {
         for (std::uint32_t index = range.from; index < range.to; ++index) {
             const std::uint32_t row = index / towers_per_row;
@@ -61,6 +69,7 @@ class Demolition final : public Scenario {
         }
     }
 
+    /** Frames all the rows. */
     [[nodiscard]] CameraShot shot(std::uint32_t units) const override {
         const std::uint32_t rows =
             std::max(1U, (units + towers_per_row - 1) / towers_per_row);

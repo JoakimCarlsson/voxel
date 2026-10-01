@@ -4,14 +4,23 @@
 
 namespace voxel {
 
+/** @brief A generational index naming an object of a kind. */
 template <class Tag> struct Handle {
     std::uint32_t index{};
     std::uint32_t generation{};
 
+    /**
+     * @brief Tells whether the handle was issued.
+     * @return True when the generation is nonzero.
+     */
     [[nodiscard]] constexpr bool valid() const noexcept {
         return generation != 0;
     }
 
+    /**
+     * @brief Compares handles.
+     * @return True when index and generation are equal.
+     */
     [[nodiscard]] constexpr bool
     operator==(const Handle&) const noexcept = default;
 };

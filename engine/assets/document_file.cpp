@@ -16,6 +16,12 @@ constexpr const char* scene_format = "voxel.scene";
 constexpr const char* prefab_format = "voxel.prefab";
 constexpr const char* ui_format = "voxel.ui";
 
+/**
+ * @brief Serialises a component record.
+ * @param component Component to write.
+ * @return JSON object with id, type, schema version, enabled flag and ordered
+ * properties.
+ */
 [[nodiscard]] json::Value write_component(const ComponentRecord& component) {
     json::Value properties = json::Value::array();
     for (const PropertyEntry& entry : component.properties) {
@@ -35,6 +41,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Parses a component record, defaulting missing fields.
+ * @param source JSON object written by write_component.
+ * @return The component record.
+ */
 [[nodiscard]] ComponentRecord read_component(const json::Value& source) {
     ComponentRecord result{};
     result.id = read_guid(source, "id");
@@ -52,6 +63,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Serialises an entity record with its transform, groups and components.
+ * @param entity Entity to write.
+ * @return JSON object for the entity.
+ */
 [[nodiscard]] json::Value write_entity(const EntityRecord& entity) {
     json::Value groups = json::Value::array();
     for (const std::string& group : entity.groups) {
@@ -73,6 +89,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Parses an entity record, defaulting missing fields.
+ * @param source JSON object written by write_entity.
+ * @return The entity record.
+ */
 [[nodiscard]] EntityRecord read_entity(const json::Value& source) {
     EntityRecord result{};
     result.id = read_guid(source, "id");
@@ -96,6 +117,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Serialises a prefab property override.
+ * @param value Override to write.
+ * @return JSON object naming the entity, component, property and typed value.
+ */
 [[nodiscard]] json::Value write_override(const PropertyOverride& value) {
     json::Value property = write_property_value(value.value);
     json::Value result = json::Value::object();
@@ -107,6 +133,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Parses a prefab property override.
+ * @param source JSON object written by write_override.
+ * @return The override.
+ */
 [[nodiscard]] PropertyOverride read_override(const json::Value& source) {
     PropertyOverride result{};
     result.entity = read_guid(source, "entity");
@@ -116,6 +147,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Serialises a prefab instance with its overrides.
+ * @param instance Instance to write.
+ * @return JSON object for the instance.
+ */
 [[nodiscard]] json::Value write_instance(const PrefabInstanceRecord& instance) {
     json::Value overrides = json::Value::array();
     for (const PropertyOverride& value : instance.overrides) {
@@ -133,6 +169,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Parses a prefab instance record.
+ * @param source JSON object written by write_instance.
+ * @return The instance record.
+ */
 [[nodiscard]] PrefabInstanceRecord read_instance(const json::Value& source) {
     PrefabInstanceRecord result{};
     result.id = read_guid(source, "id");
@@ -151,6 +192,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Serialises the entities and prefab instances of a document.
+ * @param document Document to write.
+ * @return JSON object holding the entities and instances arrays.
+ */
 [[nodiscard]] json::Value write_document(const EntityDocument& document) {
     json::Value entities = json::Value::array();
     for (const EntityRecord& entity : document.entities) {
@@ -166,6 +212,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Parses the entities and prefab instances of a document.
+ * @param source JSON object holding the entities and instances arrays.
+ * @return The document; missing arrays yield empty lists.
+ */
 [[nodiscard]] EntityDocument read_document(const json::Value& source) {
     EntityDocument result;
     if (const json::Value* entities = source.find("entities");
@@ -183,26 +234,56 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Names a background mode for serialisation.
+ * @param mode Background mode.
+ * @return "sky" or "color".
+ */
 [[nodiscard]] const char* background_key(BackgroundMode mode) noexcept {
     return mode == BackgroundMode::Sky ? "sky" : "color";
 }
 
+/**
+ * @brief Names an ambient source for serialisation.
+ * @param source Ambient source.
+ * @return "sky" or "color".
+ */
 [[nodiscard]] const char* ambient_key(AmbientSource source) noexcept {
     return source == AmbientSource::Sky ? "sky" : "color";
 }
 
+/**
+ * @brief Names a tonemapper for serialisation.
+ * @param value Tonemapper.
+ * @return "aces" or "linear".
+ */
 [[nodiscard]] const char* tonemapper_key(Tonemapper value) noexcept {
     return value == Tonemapper::Aces ? "aces" : "linear";
 }
 
+/**
+ * @brief Names a sky model for serialisation.
+ * @param model Sky model.
+ * @return "physical" or "gradient".
+ */
 [[nodiscard]] const char* sky_model_key(SkyModel model) noexcept {
     return model == SkyModel::Physical ? "physical" : "gradient";
 }
 
+/**
+ * @brief Names an exposure mode for serialisation.
+ * @param mode Exposure mode.
+ * @return "auto" or "manual".
+ */
 [[nodiscard]] const char* exposure_mode_key(ExposureMode mode) noexcept {
     return mode == ExposureMode::Auto ? "auto" : "manual";
 }
 
+/**
+ * @brief Serialises auto exposure settings.
+ * @param settings Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_auto_exposure(const AutoExposure& settings) {
     json::Value result = json::Value::object();
     result.set("minimum", json::Value::number(settings.minimum));
@@ -212,6 +293,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Parses auto exposure settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings, with absent fields left at their defaults.
+ */
 [[nodiscard]] AutoExposure read_auto_exposure(const json::Value* source) {
     AutoExposure settings{};
     if (source == nullptr) {
@@ -227,6 +313,11 @@ constexpr const char* ui_format = "voxel.ui";
     return settings;
 }
 
+/**
+ * @brief Serialises fog settings.
+ * @param fog Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_fog(const Fog& fog) {
     json::Value result = json::Value::object();
     result.set("enabled", json::Value::boolean(fog.enabled));
@@ -240,6 +331,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Parses fog settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings, with absent fields left at their defaults.
+ */
 [[nodiscard]] Fog read_fog(const json::Value* source) {
     Fog fog{};
     if (source == nullptr) {
@@ -261,6 +357,11 @@ constexpr const char* ui_format = "voxel.ui";
     return fog;
 }
 
+/**
+ * @brief Serialises cloud settings.
+ * @param clouds Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_clouds(const Clouds& clouds) {
     json::Value result = json::Value::object();
     result.set("enabled", json::Value::boolean(clouds.enabled));
@@ -287,6 +388,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Serialises atmosphere settings.
+ * @param atmosphere Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_atmosphere(const Atmosphere& atmosphere) {
     json::Value result = json::Value::object();
     result.set("planet_radius", json::Value::number(atmosphere.planet_radius));
@@ -301,6 +407,11 @@ constexpr const char* ui_format = "voxel.ui";
     return result;
 }
 
+/**
+ * @brief Parses atmosphere settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings, with absent fields left at their defaults.
+ */
 [[nodiscard]] Atmosphere read_atmosphere(const json::Value* source) {
     Atmosphere atmosphere{};
     if (source == nullptr) {
@@ -325,6 +436,11 @@ constexpr const char* ui_format = "voxel.ui";
     return atmosphere;
 }
 
+/**
+ * @brief Parses cloud settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings, with absent fields left at their defaults.
+ */
 [[nodiscard]] Clouds read_clouds(const json::Value* source) {
     Clouds clouds{};
     if (source == nullptr) {
@@ -359,6 +475,11 @@ constexpr const char* ui_format = "voxel.ui";
     return clouds;
 }
 
+/**
+ * @brief Serialises environment settings including fog, clouds and atmosphere.
+ * @param settings Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value
 write_environment(const EnvironmentSettings& settings) {
     json::Value result = json::Value::object();
@@ -409,6 +530,12 @@ write_environment(const EnvironmentSettings& settings) {
     return result;
 }
 
+/**
+ * @brief Parses environment settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings, with absent fields replaced by their documented
+ * defaults.
+ */
 [[nodiscard]] EnvironmentSettings read_environment(const json::Value* source) {
     EnvironmentSettings settings{};
     if (source == nullptr) {
@@ -475,6 +602,11 @@ write_environment(const EnvironmentSettings& settings) {
     return settings;
 }
 
+/**
+ * @brief Serialises scene acoustics.
+ * @param settings Settings to write.
+ * @return JSON object with reverb, damping and ambient gain.
+ */
 [[nodiscard]] json::Value write_acoustics(const AudioEnvironment& settings) {
     json::Value result = json::Value::object();
     result.set("reverb_send", json::Value::number(settings.reverb.send));
@@ -487,6 +619,11 @@ write_environment(const EnvironmentSettings& settings) {
     return result;
 }
 
+/**
+ * @brief Parses scene acoustics.
+ * @param source JSON object, or null for defaults.
+ * @return The audio environment.
+ */
 [[nodiscard]] AudioEnvironment read_acoustics(const json::Value* source) {
     AudioEnvironment settings{};
     if (source == nullptr) {
@@ -505,6 +642,11 @@ write_environment(const EnvironmentSettings& settings) {
     return settings;
 }
 
+/**
+ * @brief Serialises destruction settings.
+ * @param settings Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value
 write_destruction(const DestructionSettings& settings) {
     json::Value result = json::Value::object();
@@ -518,6 +660,11 @@ write_destruction(const DestructionSettings& settings) {
     return result;
 }
 
+/**
+ * @brief Parses destruction settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings.
+ */
 [[nodiscard]] DestructionSettings read_destruction(const json::Value* source) {
     DestructionSettings settings{};
     if (source == nullptr) {
@@ -533,6 +680,11 @@ write_destruction(const DestructionSettings& settings) {
     return settings;
 }
 
+/**
+ * @brief Serialises physics settings.
+ * @param settings Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_physics(const PhysicsSettings& settings) {
     json::Value result = json::Value::object();
     result.set("gravity", write_vec3(settings.gravity));
@@ -561,6 +713,11 @@ write_destruction(const DestructionSettings& settings) {
     return result;
 }
 
+/**
+ * @brief Parses physics settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings, with absent fields left at their defaults.
+ */
 [[nodiscard]] PhysicsSettings read_physics(const json::Value* source) {
     PhysicsSettings settings{};
     if (source == nullptr) {
@@ -602,6 +759,13 @@ write_destruction(const DestructionSettings& settings) {
     return settings;
 }
 
+/**
+ * @brief Checks that a document has the expected format name and version.
+ * @param document Parsed document.
+ * @param format Required format name.
+ * @param version Required format version.
+ * @throws std::runtime_error When the format or version differs.
+ */
 void expect_format(const json::Value& document, const char* format,
                    std::uint32_t version) {
     const std::string found = document.string_or("format", {});
@@ -619,6 +783,14 @@ void expect_format(const json::Value& document, const char* format,
     }
 }
 
+/**
+ * @brief Writes a document file and its identity sidecar.
+ * @param path Document path.
+ * @param text Serialised document.
+ * @param id Identity to save, or an invalid Guid to keep or create one.
+ * @param backup_directory Directory receiving a backup of the replaced file.
+ * @return The asset identity stored in the sidecar.
+ */
 [[nodiscard]] Guid persist(const std::filesystem::path& path,
                            const std::string& text, Guid id,
                            const std::filesystem::path& backup_directory) {
@@ -630,6 +802,11 @@ void expect_format(const json::Value& document, const char* format,
     return ensure_asset_meta(path).id;
 }
 
+/**
+ * @brief Reads the identity of an asset from its sidecar.
+ * @param path Asset path.
+ * @return The stored Guid, or an invalid Guid when there is no sidecar.
+ */
 [[nodiscard]] Guid identity_of(const std::filesystem::path& path) {
     const std::optional<AssetMeta> meta = load_asset_meta(path);
     return meta.has_value() ? meta->id : Guid{};

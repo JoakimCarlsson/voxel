@@ -25,6 +25,8 @@ class Viewport;
 struct ProjectState;
 struct UserSettings;
 
+/** @brief The editor state handed to panels and subsystems each frame:
+ * documents, services, selection of tools and the current scene. */
 struct EditorContext {
     DocumentList& documents;
     AssetLibrary& assets;
@@ -45,6 +47,7 @@ struct EditorContext {
     const std::filesystem::path& project_root;
     Scene* scene{};
 
+    /** @brief Returns the current document, or nullptr when none is open. */
     [[nodiscard]] Document* document() const noexcept {
         return documents.current();
     }

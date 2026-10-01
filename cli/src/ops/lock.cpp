@@ -25,6 +25,12 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Creates a file that must not exist and writes text into it.
+ * @param path The file to create.
+ * @param text The contents.
+ * @return False when the file exists or cannot be written.
+ */
 [[nodiscard]] bool create_exclusive(const std::filesystem::path& path,
                                     const std::string& text) {
 #ifdef _WIN32
@@ -51,6 +57,11 @@ namespace {
 #endif
 }
 
+/**
+ * @brief Reads the process identifier stored in a lock file.
+ * @param path The lock file.
+ * @return The identifier, or zero when the file is missing or malformed.
+ */
 [[nodiscard]] std::uint64_t read_owner(const std::filesystem::path& path) {
     std::ifstream stream{path, std::ios::binary};
     if (!stream) {

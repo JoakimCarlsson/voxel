@@ -24,10 +24,16 @@ namespace {
 
 constexpr std::uintptr_t no_handle = static_cast<std::uintptr_t>(-1);
 
+/**
+ * @brief Converts the stored handle value to the native socket type.
+ * @param handle Stored handle.
+ */
 [[nodiscard]] SocketHandle native(std::uintptr_t handle) noexcept {
     return static_cast<SocketHandle>(handle);
 }
 
+/** @brief Initializes the socket library once per process; a no-op outside
+ * Windows. */
 void start_sockets() {
 #ifdef _WIN32
     static const bool started = [] {
@@ -38,6 +44,10 @@ void start_sockets() {
 #endif
 }
 
+/**
+ * @brief Closes a native socket handle, ignoring the no-handle sentinel.
+ * @param handle Stored handle.
+ */
 void close_handle(std::uintptr_t handle) {
     if (handle == no_handle) {
         return;
@@ -49,6 +59,10 @@ void close_handle(std::uintptr_t handle) {
 #endif
 }
 
+/**
+ * @brief Puts a native socket into non-blocking mode.
+ * @param handle Stored handle.
+ */
 void set_non_blocking(std::uintptr_t handle) {
 #ifdef _WIN32
     u_long mode = 1;
@@ -59,6 +73,8 @@ void set_non_blocking(std::uintptr_t handle) {
 #endif
 }
 
+/** @brief Tells whether the last socket error means the operation would block.
+ */
 [[nodiscard]] bool would_block() {
 #ifdef _WIN32
     return WSAGetLastError() == WSAEWOULDBLOCK;
@@ -67,6 +83,7 @@ void set_non_blocking(std::uintptr_t handle) {
 #endif
 }
 
+/** @brief Describes the last socket error as text. */
 [[nodiscard]] std::string last_error() {
 #ifdef _WIN32
     return "socket error " + std::to_string(WSAGetLastError());

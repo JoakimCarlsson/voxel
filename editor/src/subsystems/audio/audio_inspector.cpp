@@ -21,12 +21,20 @@
 namespace voxel::editor {
 namespace {
 
+/** What a source gizmo shows: selected, missing its resource, or muted. */
 struct SourceState {
     bool selected{};
     bool missing{};
     bool muted{};
 };
 
+/**
+ * @brief Picks the gizmo colour of an audio source.
+ * @param component Source component.
+ * @param state Selection, missing resource and mute flags.
+ * @return Error colour when missing, disabled colour when disabled or muted,
+ * otherwise accent when selected or secondary.
+ */
 [[nodiscard]] ImU32 source_color(const ComponentRecord& component,
                                  const SourceState& state) {
     if (state.missing) {
@@ -38,6 +46,15 @@ struct SourceState {
     return state.selected ? palette().accent : palette().text_secondary;
 }
 
+/**
+ * @brief Draws one schema-driven row per property present on a component and
+ * tracks edits.
+ * @param context Editor state.
+ * @param edit Entity edit receiving changes.
+ * @param record Component whose values are edited.
+ * @param type Schema listing the properties.
+ * @param name Undo entry name.
+ */
 void generic_rows(EditorContext& context, EntityEdit& edit,
                   ComponentRecord& record, const ComponentTypeDescriptor& type,
                   const char* name) {
@@ -57,12 +74,20 @@ void generic_rows(EditorContext& context, EntityEdit& edit,
     }
 }
 
+/** Inspector for audio source components, with preview controls. */
 class AudioSourceInspector final : public InspectorContribution {
   public:
+    /** @brief Returns the audio source component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::audio_source;
     }
 
+    /**
+     * @brief Draws the source properties, the resolved asset path and preview,
+     * stop and mute controls.
+     * @param context Editor state.
+     * @param target Entity and component inspected.
+     */
     void inspect(EditorContext& context,
                  const ComponentTarget& target) override {
         EntityEdit edit{context, target.entity};
@@ -102,12 +127,19 @@ class AudioSourceInspector final : public InspectorContribution {
     }
 };
 
+/** Inspector for audio listener components. */
 class AudioListenerInspector final : public InspectorContribution {
   public:
+    /** @brief Returns the audio listener component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::audio_listener;
     }
 
+    /**
+     * @brief Draws the listener properties.
+     * @param context Editor state.
+     * @param target Entity and component inspected.
+     */
     void inspect(EditorContext& context,
                  const ComponentTarget& target) override {
         EntityEdit edit{context, target.entity};
@@ -124,12 +156,19 @@ class AudioListenerInspector final : public InspectorContribution {
     }
 };
 
+/** Inspector for audio zone components. */
 class AudioZoneInspector final : public InspectorContribution {
   public:
+    /** @brief Returns the audio zone component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::audio_zone;
     }
 
+    /**
+     * @brief Draws the zone properties and its size in metres.
+     * @param context Editor state.
+     * @param target Entity and component inspected.
+     */
     void inspect(EditorContext& context,
                  const ComponentTarget& target) override {
         EntityEdit edit{context, target.entity};
@@ -151,12 +190,24 @@ class AudioZoneInspector final : public InspectorContribution {
     }
 };
 
+/** Viewport gizmo showing an audio source's position, facing, distance rings
+ * and cone. */
 class AudioSourceGizmo final : public GizmoContribution {
   public:
+    /** @brief Returns the audio source component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::audio_source;
     }
 
+    /**
+     * @brief Draws the marker, direction, minimum and maximum distance rings
+     * and cone angles; labels missing, disabled, muted and 2D sources.
+     * @param draw Gizmo drawing helper.
+     * @param context Editor state.
+     * @param entity Entity owning the component.
+     * @param component Source component.
+     * @param selected Whether the entity is selected.
+     */
     void draw(const GizmoDraw& draw, EditorContext& context, Guid entity,
               const ComponentRecord& component, bool selected) const override {
         const Document* document = context.document();
@@ -226,12 +277,23 @@ class AudioSourceGizmo final : public GizmoContribution {
     }
 };
 
+/** Viewport gizmo showing an audio listener's position and orientation. */
 class AudioListenerGizmo final : public GizmoContribution {
   public:
+    /** @brief Returns the audio listener component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::audio_listener;
     }
 
+    /**
+     * @brief Draws the listener marker, ear ring, forward arrow and up line,
+     * labelling an inactive listener when selected.
+     * @param draw Gizmo drawing helper.
+     * @param context Editor state.
+     * @param entity Entity owning the component.
+     * @param component Listener component.
+     * @param selected Whether the entity is selected.
+     */
     void draw(const GizmoDraw& draw, EditorContext& context, Guid entity,
               const ComponentRecord& component, bool selected) const override {
         const Document* document = context.document();
@@ -259,12 +321,24 @@ class AudioListenerGizmo final : public GizmoContribution {
     }
 };
 
+/** Viewport gizmo showing an audio zone's box, its transition margin and, when
+ * selected, a floor fill. */
 class AudioZoneGizmo final : public GizmoContribution {
   public:
+    /** @brief Returns the audio zone component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::audio_zone;
     }
 
+    /**
+     * @brief Draws the zone box, the outer transition box and, when selected, a
+     * translucent floor.
+     * @param draw Gizmo drawing helper.
+     * @param context Editor state.
+     * @param entity Entity owning the component.
+     * @param component Zone component.
+     * @param selected Whether the entity is selected.
+     */
     void draw(const GizmoDraw& draw, EditorContext& context, Guid entity,
               const ComponentRecord& component, bool selected) const override {
         const Document* document = context.document();
@@ -310,18 +384,27 @@ class AudioZoneGizmo final : public GizmoContribution {
     }
 };
 
+/** Keeps the audio preview mixer in step with the editor frame, project and
+ * open document. */
 class AudioFrame final : public FrameContribution {
   public:
+    /**
+     * @brief Ducks the preview while the game runs and advances the mixer.
+     * @param context Editor state.
+     * @param frame Frame timing.
+     */
     void update(EditorContext& context, const FrameInfo& frame) override {
         AudioPreview& preview = audio_preview();
         preview.set_ducked(context.launcher.running());
         preview.update(frame.delta_seconds);
     }
 
+    /** @brief Releases the preview audio world when the project changes. */
     void project_changed() override {
         audio_preview().forget();
     }
 
+    /** @brief Stops preview playback when a document closes. */
     void document_closed() override {
         audio_preview().stop();
     }

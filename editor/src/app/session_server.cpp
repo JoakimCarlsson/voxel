@@ -20,6 +20,7 @@ namespace {
 
 using authoring::Value;
 
+/** @brief Returns the operating system id of this process. */
 [[nodiscard]] std::uint64_t own_process_id() {
 #ifdef _WIN32
     return static_cast<std::uint64_t>(GetCurrentProcessId());
@@ -28,6 +29,10 @@ using authoring::Value;
 #endif
 }
 
+/**
+ * @brief Builds a failure reply.
+ * @param message Reason shown to the client.
+ */
 [[nodiscard]] Value refuse(std::string message) {
     Value out = Value::object();
     out.set("ok", false);
@@ -35,6 +40,10 @@ using authoring::Value;
     return out;
 }
 
+/**
+ * @brief Builds a success reply.
+ * @param result Payload for the client.
+ */
 [[nodiscard]] Value accept(Value result) {
     Value out = Value::object();
     out.set("ok", true);
@@ -42,6 +51,12 @@ using authoring::Value;
     return out;
 }
 
+/**
+ * @brief Reads a string field of a request.
+ * @param request Request object.
+ * @param key Field name.
+ * @return The text, or an empty string when the field is absent.
+ */
 [[nodiscard]] std::string text_of(const Value& request, std::string_view key) {
     const Value* found = request.find(key);
     return found == nullptr ? std::string{} : found->as_text();

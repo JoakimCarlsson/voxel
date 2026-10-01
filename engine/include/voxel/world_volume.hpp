@@ -7,34 +7,45 @@
 
 namespace voxel {
 
+/** @brief World volume extent in voxels per axis. */
 struct WorldVolumeDims {
     std::uint32_t x{};
     std::uint32_t y{};
     std::uint32_t z{};
 };
 
+/** @brief The aligned voxel region that the world occupies. */
 class WorldVolume final {
   public:
     static constexpr std::uint32_t alignment = 8;
     static constexpr std::uint32_t max_dim = 1024;
 
+    /** @brief Enables or disables the volume. */
     void set_enabled(bool enabled) noexcept {
         enabled_ = enabled;
     }
+    /** @brief Reports whether the volume is enabled. */
     [[nodiscard]] bool enabled() const noexcept {
         return enabled_;
     }
 
+    /** @brief Sets the world position of the volume corner. */
     void set_origin(Vec3 origin) noexcept {
         origin_ = origin;
     }
+    /** @brief Returns the world position of the volume corner. */
     [[nodiscard]] Vec3 origin() const noexcept {
         return origin_;
     }
 
+    /**
+     * @brief Sets the extent in meters, converted to aligned voxel dimensions.
+     */
     void set_size(Vec3 size) noexcept;
+    /** @brief Returns the extent in meters. */
     [[nodiscard]] Vec3 size() const noexcept;
 
+    /** @brief Returns the extent in voxels. */
     [[nodiscard]] WorldVolumeDims dims() const noexcept {
         return dims_;
     }

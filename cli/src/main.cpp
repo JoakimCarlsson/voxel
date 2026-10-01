@@ -19,10 +19,16 @@
 
 namespace {
 
+/** @brief Reports whether standard output is a terminal. */
 [[nodiscard]] bool stdout_is_terminal() {
     return VOXEL_ISATTY(VOXEL_FILENO(stdout)) != 0;
 }
 
+/**
+ * @brief Writes text to a stream and flushes it.
+ * @param stream The destination.
+ * @param text The text; nothing happens when empty.
+ */
 void write_to(std::FILE* stream, const std::string& text) {
     if (text.empty()) {
         return;
@@ -31,6 +37,12 @@ void write_to(std::FILE* stream, const std::string& text) {
     std::fflush(stream);
 }
 
+/**
+ * @brief Runs the command line and prints events, the result and any failure.
+ * @param argc The argument count.
+ * @param argv The arguments.
+ * @return The exit code.
+ */
 [[nodiscard]] int run(int argc, char** argv) {
     using namespace voxel::cli;
 
@@ -68,6 +80,13 @@ void write_to(std::FILE* stream, const std::string& text) {
 
 } // namespace
 
+/**
+ * @brief Runs the command line, turning an escaped exception into a general
+ * failure.
+ * @param argc The argument count.
+ * @param argv The arguments.
+ * @return The exit code.
+ */
 int main(int argc, char** argv) {
     try {
         return run(argc, argv);

@@ -14,6 +14,9 @@ name.set_max_length(24);
 name.on_text_submitted = [this](const std::string& value) { join(value); };
 ```
 
+`set_caret`, `select_all`, `deselect` and `has_selection` drive the caret and
+selection from code.
+
 Typed characters arrive as `EventKind::Text` events carrying UTF-8, so input
 methods and non-Latin keyboards work. Caret movement steps over whole UTF-8
 sequences rather than bytes, which is why `caret()` is a byte index into

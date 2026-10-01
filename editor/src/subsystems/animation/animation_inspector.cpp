@@ -17,6 +17,13 @@
 namespace voxel::editor {
 namespace {
 
+/**
+ * @brief Reads the display name of an animation clip asset.
+ * @param context Editor state providing the asset library.
+ * @param reference Clip reference.
+ * @return The clip name, or empty when the reference cannot be resolved or
+ * loaded.
+ */
 [[nodiscard]] std::string clip_name(EditorContext& context,
                                     const AssetReference& reference) {
     const std::string path =
@@ -33,12 +40,21 @@ namespace {
     }
 }
 
+/** Inspector for animation player components, listing their clips with edit
+ * buttons. */
 class AnimationPlayerInspector final : public InspectorContribution {
   public:
+    /** @brief Returns the animation player component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::animation_player;
     }
 
+    /**
+     * @brief Draws the schema rows and the clip list; Edit opens a clip in the
+     * Animation panel.
+     * @param context Editor state.
+     * @param target Entity and component inspected.
+     */
     void inspect(EditorContext& context,
                  const ComponentTarget& target) override {
         EntityEdit edit{context, target.entity};

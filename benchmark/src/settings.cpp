@@ -12,6 +12,7 @@ namespace voxel::bench {
 
 namespace {
 
+/** Maps a window mode name to its mode. */
 std::optional<DisplayMode> mode_from_name(const std::string& name) {
     if (name == "windowed") {
         return DisplayMode::Windowed;
@@ -25,6 +26,7 @@ std::optional<DisplayMode> mode_from_name(const std::string& name) {
     return std::nullopt;
 }
 
+/** Maps a stored run mode name to its mode; display sweeps are never stored. */
 std::optional<RunMode> run_mode_from_name(const std::string& name) {
     if (name == "score") {
         return RunMode::Score;
@@ -35,6 +37,8 @@ std::optional<RunMode> run_mode_from_name(const std::string& name) {
     return std::nullopt;
 }
 
+/** Returns the text as a JSON string literal with quotes and backslashes
+ * escaped. */
 std::string quoted(const std::string& text) {
     std::string result = "\"";
     for (const char c : text) {

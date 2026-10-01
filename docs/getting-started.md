@@ -47,27 +47,32 @@ adds `vulkaninfo --summary`, which must list a MoltenVK device before the
 engine can run.
 
 Homebrew's validation layer manifest names its library without a path, so
-`make run` runs the game with `DYLD_LIBRARY_PATH` set to the directory holding
+`make run` runs the editor with `DYLD_LIBRARY_PATH` set to the directory holding
 the Vulkan loader. Launching the binary directly instead leaves the layer
 unloadable; the engine then logs a warning and continues without validation.
 
 ## Commands
 
 ```sh
-make run                 # Configure, build, and start the game
-make build               # Configure and build the game without running it
+make run                 # Configure, build, and start the editor
+make debug               # Configure, build, and start a debug editor
+make build               # Configure and build the editor without running it
 make build TARGET=engine # Configure and build only the standalone engine
+make build TARGET=cli    # Configure and build the command-line front end
+make build TARGET=benchmark # Configure and build the benchmark tool
+make profile             # Configure and run a Tracy-instrumented build
 make fmt                 # Format all first-party C++ files
 make lint                # Check formatting and run clang-tidy
 ```
 
-`make build` accepts exactly `TARGET=editor` (the default) and
-`TARGET=engine`.
+`make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine`,
+`TARGET=authoring`, `TARGET=cli` and `TARGET=benchmark`.
 
 Run the headless tests after `make build`:
 
 ```sh
-ctest --test-dir build/debug --output-on-failure
+ctest --test-dir build/editor --output-on-failure
+ctest --test-dir build/cli --output-on-failure
 ```
 
 ## Build options
@@ -112,48 +117,15 @@ frame and the dropped-command count, which stays at zero while the bounded
 main-to-audio queue keeps up. It closes by timing the mixer alone, as a
 percentage of real time for a 1024-frame block.
 
-The executables are `build/release/engine/voxel_transform_benchmark` and
-`build/release/engine/voxel_audio_benchmark` (`.exe` on Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
+The executables are `build/engine-release/voxel_transform_benchmark` and
+`build/engine-release/voxel_audio_benchmark` (`.exe` on Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
 optimization. Run benchmarks without concurrent builds or profiling tools
 for useful timing comparisons. The benchmark opens no window or graphics
 device, though configuring the engine still requires its normal dependencies.
 
-## Demo controls
-
-`make run` starts the demo scene described in the [README](../README.md).
-
-| Input | Effect |
-| --- | --- |
-| Right mouse drag | Pan the orbit camera |
-| Middle mouse drag | Orbit the camera |
-| Mouse wheel | Zoom |
-| Left mouse | Push the body under the pointer with an impulse |
-| Space | Throw a cube from the pointer |
-| F | Drop a staggered row of five unbreakable cubes |
-| G | Stack six unbreakable cubes on the floor |
-| I | Toggle render-pose interpolation |
-| X | Queue the entity under the pointer for destruction |
-| R | Reset the target cubes |
-| T | Toggle the `Targets` branch active |
-
-Space, F and G exist to compare interpolated and uninterpolated motion on the
-same frame budget: a thrown cube crossing the view, a row of cubes falling from
-different heights, and a stack settling. Hold I down for a moment on either
-side of the toggle. With interpolation off,
-motion steps once per fixed step and reads as a stutter whenever the render
-rate is not a multiple of the physics rate; with it on, the same bodies move
-smoothly while the solver, the collider wireframes and every ray cast stay
-exactly where the last step left them.
-
-The three starting cubes are children of a `Targets` entity and are members of
-the `targets` group. T flips that one parent's `active` flag, so the whole
-branch stops rendering and simulating in place and comes back exactly as it
-was.
-[Entity](api/scene/entity.md) has the rules this demonstrates.
-
 ## Profiling
 
-A `make run` binary carries enough debug overhead, sanitizers and validation
+A `make debug` binary carries enough debug overhead, sanitizers and validation
 layers that its timings say nothing about release performance.
 
 Tracy instrumentation is compiled out by default, so a normal `make run` build
@@ -166,21 +138,22 @@ make profile
 which is the equivalent of:
 
 ```sh
-cmake -S . -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+cmake -S editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
-    -DVOXEL_BUILD_TESTS=OFF
-cmake --build build/profile --target run
+    -DVOXEL_EDITOR_BUILD_TESTS=OFF
+cmake --build build/profile --target run_editor
 ```
 
 Start the Tracy 0.14.1 profiler UI and connect to the running game. With
 `VOXEL_PROFILER_ON_DEMAND` left on, the client records nothing until the
-profiler connects, and the overlay reports `Tracy connected` once it does.
+profiler connects.
 
 The CPU zones follow the frame loop: `frame`, `events`, `update`, `ui`,
 `RendererVulkan::draw` and, inside it, `present wait`, `acquire`, `record` and
 `submit`. The GPU zones follow the passes described in
-[Rendering](rendering.md): `primary`, `lighting`, `temporal`, `atrous` and
-`composite`, all nested under a per-frame `frame` zone.
+[Rendering](rendering.md): `primary`, `lighting`, `visibility`, `temporal`,
+`atrous`, `fog` and `composite` among others, all nested under a per-frame
+`frame` zone. [Profiling](profiling.md) lists them all.
 
 ## Building the engine independently
 
@@ -248,9 +221,6 @@ int main() {
 The grid is 8 by 4 by 8 voxels, so at 0.1 m per voxel it spans 0.8 m on the
 horizontal axes. Material 0 is empty, so only the material 1 floor is solid.
 
-The editor is a larger version of the same shape, adding marker
-voxels, a point light, a spot light and environment settings.
-
 A game that the editor opens usually builds nothing in code at all: it
 registers its [behaviour types](api/scene/behavior.md) and lets `run` load the
 scene named by `--scene`, which the editor passes when it launches the game.
@@ -287,4 +257,3 @@ an empty `scenes/main.scene`.
   code moves each frame.
 - [Authoring](authoring.md) explains entities, components, scenes, prefabs and
   the behaviour lifecycle.
-- [Conventions](conventions.md) explains the units and axes the API assumes.

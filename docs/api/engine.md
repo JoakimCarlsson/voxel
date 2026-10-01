@@ -46,7 +46,7 @@ scene objects past the end of `run`.
 | `std::filesystem::path startup_scene` | Relative to the asset root. Empty starts with an empty scene. |
 | `std::filesystem::path screenshot` | Empty writes nothing. Otherwise one frame is copied out of the renderer's colour attachment and written there as a PNG. |
 | `std::uint64_t screenshot_frame` | The frame to capture after, which gives the scene time to load and settle. |
-| `bool quit_after_screenshot` | Leaves the frame loop once the file is written, which is what makes the capture usable from a script. |
+| `bool quit_after_screenshot` | True by default. Leaves the frame loop once the file is written, which is what makes the capture usable from a script. |
 | `std::uint64_t max_frames` | Zero runs until the window closes. Otherwise the loop ends after that many frames, whether or not anything was captured. |
 | `std::filesystem::path profile` | Empty records nothing. Otherwise the startup record and every frame's CPU, GPU and worker zones and counters are written there as a `.vprof` capture, flushed a frame at a time. A path that cannot be opened is a startup failure. See [Profiling](../profiling.md). |
 | `std::uint64_t profile_warmup` | Frames at the start to mark as warm-up: recorded, but left out of summaries, because they pay for pipeline creation and the first world build. |
@@ -82,7 +82,7 @@ turns true.
 Fills `RunOptions` from the arguments the editor and [the CLI](../cli.md) pass
 when they launch a game: `--project`, `--scene`, `--screenshot`, `--after`,
 `--frames`, `--headless`, `--no-vsync`, `--fixed-frame-time`, `--width`,
-`--height`, `--wid`, `--profile` and `--profile-warmup`. Unknown arguments
+`--height`, `--wid`, `--profile` and `--profile-warmup`. `--width` and `--height` default to 1280 and 720, not the `WindowConfig` defaults. Unknown arguments
 are ignored, so a game is free to read its own alongside these. The project
 template's `main` calls it and then overrides what it cares about, such as the
 window title.

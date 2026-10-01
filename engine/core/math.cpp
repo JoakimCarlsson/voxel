@@ -5,6 +5,12 @@ namespace voxel {
 
 namespace {
 
+/**
+ * @brief Maps a matrix column and row to an index in column-major storage.
+ * @param column Column, 0 to 3.
+ * @param row Row, 0 to 3.
+ * @return Offset into Mat4::m.
+ */
 [[nodiscard]] constexpr std::size_t at(int column, int row) noexcept {
     return static_cast<std::size_t>(column) * 4 + static_cast<std::size_t>(row);
 }

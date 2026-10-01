@@ -8,6 +8,8 @@
 
 namespace voxel::ui {
 
+/** How the UI shader interprets a vertex: textured quad, rounded SDF fill,
+ * rounded SDF outline or glyph coverage. */
 enum class DrawMode : std::uint8_t {
     Textured = 0,
     RoundedFill = 1,
@@ -15,6 +17,8 @@ enum class DrawMode : std::uint8_t {
     Glyph = 3,
 };
 
+/** One UI vertex carrying position, atlas UV, the SDF rectangle and a packed
+ * RGBA color. */
 struct DrawVertex {
     Vec2 position{};
     Vec2 uv{};
@@ -26,6 +30,7 @@ struct DrawVertex {
     std::uint32_t mode{};
 };
 
+/** A run of indices drawn with one texture under one clip rectangle. */
 struct DrawCommand {
     std::uint32_t first_index{};
     std::uint32_t index_count{};
@@ -33,15 +38,22 @@ struct DrawCommand {
     TextureId texture{no_texture};
 };
 
+/** The vertices, indices and commands a DrawCanvas emits for one frame. */
 struct DrawData {
     std::vector<DrawVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<DrawCommand> commands;
 
+    /** @brief Empties vertices, indices and commands. */
     void clear();
+    /**
+     * @brief Reports whether nothing would be drawn.
+     * @return True when there are no indices.
+     */
     [[nodiscard]] bool empty() const noexcept;
 };
 
+/** Parameters of one axis-aligned quad passed to DrawCanvas::quad. */
 struct QuadDesc {
     Rect2 rect{};
     Rect2 uv{};
@@ -51,12 +63,19 @@ struct QuadDesc {
     float stroke{};
 };
 
+/** Canvas implementation that records DrawData using a FontAtlas. */
 class DrawCanvas : public Canvas {
   public:
+    /** @brief Creates a canvas that rasterises text through @p font, which must
+     * outlive it. */
     explicit DrawCanvas(FontAtlas& font);
 
+    /** @brief Discards the previous frame's data and starts recording against
+     * @p viewport. */
     void begin(const Rect2& viewport);
+    /** @brief Returns the data recorded since the last begin. */
     [[nodiscard]] const DrawData& data() const noexcept;
+    /** @brief Returns the font atlas used for text. */
     [[nodiscard]] FontAtlas& font() noexcept;
 
     void push_clip(const Rect2& rect) override;
@@ -76,8 +95,14 @@ class DrawCanvas : public Canvas {
     [[nodiscard]] FontMetrics metrics(float font_size) const override;
 
   private:
+    /** @brief Ensures the last command matches the current clip and @p texture,
+     * starting a new command when it does not. */
     void use(TextureId texture);
+    /** @brief Appends one quad described by @p desc, skipping it when empty,
+     * transparent or fully clipped. */
     void quad(const QuadDesc& desc);
+    /** @brief Returns the innermost clip rectangle, or the viewport when none
+     * is pushed. */
     [[nodiscard]] Rect2 clip() const noexcept;
 
     FontAtlas* font_{};

@@ -6,6 +6,7 @@ namespace voxel {
 
 namespace {
 
+/** Limits applied by the light setters. */
 constexpr float min_range = 0.001F;
 constexpr float max_range = 4096.0F;
 constexpr float max_size = 100.0F;

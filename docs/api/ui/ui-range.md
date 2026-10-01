@@ -15,7 +15,7 @@ callback, and only when the clamped value actually moves.
 ## ProgressBar
 
 A read-only bar: the `background` stylebox with the `fill` stylebox drawn over
-`ratio` of it. `FillMode` picks the direction — `BeginToEnd`, `EndToBegin`,
+`ratio` of it. `set_fill_mode` and `FillMode` pick the direction — `BeginToEnd`, `EndToBegin`,
 `TopToBottom` or `BottomToTop`. `set_show_percentage` draws the rounded
 percentage centred in the bar.
 

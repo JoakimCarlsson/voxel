@@ -41,23 +41,43 @@ namespace {
 constexpr float max_delta_seconds = 0.25F;
 constexpr float headless_step_seconds = 1.0F / 60.0F;
 
+/**
+ * @brief Tests for a request to quit.
+ * @param event Event to test.
+ * @return True for a quit or window close request.
+ */
 bool is_close_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_QUIT ||
            event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED;
 }
 
+/**
+ * @brief Tests for an event that changes the drawable size.
+ * @param event Event to test.
+ * @return True for a resize, pixel size change or restore.
+ */
 bool is_resize_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
            event.type == SDL_EVENT_WINDOW_RESIZED ||
            event.type == SDL_EVENT_WINDOW_RESTORED;
 }
 
+/**
+ * @brief Tests for an event that stops the window being visible.
+ * @param event Event to test.
+ * @return True for minimize, hide or occlude.
+ */
 bool is_suspend_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_WINDOW_MINIMIZED ||
            event.type == SDL_EVENT_WINDOW_HIDDEN ||
            event.type == SDL_EVENT_WINDOW_OCCLUDED;
 }
 
+/**
+ * @brief Tests for an event that makes the window visible again.
+ * @param event Event to test.
+ * @return True for restore, show or expose.
+ */
 bool is_resume_event(const SDL_Event& event) {
     return event.type == SDL_EVENT_WINDOW_RESTORED ||
            event.type == SDL_EVENT_WINDOW_SHOWN ||
@@ -66,6 +86,12 @@ bool is_resume_event(const SDL_Event& event) {
 
 using Clock = std::chrono::steady_clock;
 
+/**
+ * @brief Measures the span between two time points.
+ * @param from Start time.
+ * @param to End time.
+ * @return Seconds from start to end.
+ */
 [[nodiscard]] double seconds_between(Clock::time_point from,
                                      Clock::time_point to) noexcept {
     return std::chrono::duration<double>(to - from).count();
@@ -73,6 +99,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr double bytes_per_megabyte = 1024.0 * 1024.0;
 
+/** Per-frame values the counters need that the scene does not hold. */
 struct FrameCounts {
     std::size_t queued_entities{};
     std::size_t recent_changes{};
@@ -80,6 +107,11 @@ struct FrameCounts {
     const ui::DrawData* ui_draw{};
 };
 
+/**
+ * @brief Counts a control and all its descendants.
+ * @param control Subtree root.
+ * @return Number of controls in the subtree.
+ */
 [[nodiscard]] std::size_t count_controls(const ui::Control& control) {
     std::size_t count = 1;
     for (const std::unique_ptr<ui::Control>& child : control.children()) {
@@ -88,6 +120,10 @@ struct FrameCounts {
     return count;
 }
 
+/**
+ * @brief Records audio statistics as profile counters.
+ * @param scene Scene whose audio world is read.
+ */
 void record_audio_counters(Scene& scene) {
     const AudioStats& audio = scene.audio().stats();
     profile_counter("audio/sources", static_cast<double>(audio.sources));
@@ -102,6 +138,10 @@ void record_audio_counters(Scene& scene) {
                     static_cast<double>(audio.obstruction_queries));
 }
 
+/**
+ * @brief Records animation player counts as profile counters.
+ * @param scene Scene whose animation world is read.
+ */
 void record_animation_counters(Scene& scene) {
     AnimationWorld& animations = scene.animations();
     const std::span<const AnimationPlayerHandle> players = animations.players();
@@ -113,6 +153,10 @@ void record_animation_counters(Scene& scene) {
     profile_counter("animation/playing", static_cast<double>(playing));
 }
 
+/**
+ * @brief Records particle statistics as profile counters.
+ * @param scene Scene whose particle world is read.
+ */
 void record_particle_counters(Scene& scene) {
     const ParticleStats& particles = scene.particles().stats();
     profile_counter("particles/emitters",
@@ -122,6 +166,11 @@ void record_particle_counters(Scene& scene) {
                     static_cast<double>(particles.collisions));
 }
 
+/**
+ * @brief Records control and draw statistics as profile counters.
+ * @param scene Scene whose control tree is counted.
+ * @param draw Draw data of the frame, or null to skip draw counters.
+ */
 void record_ui_counters(Scene& scene, const ui::DrawData* draw) {
     profile_counter("ui/controls",
                     static_cast<double>(count_controls(scene.ui().root())));
@@ -133,6 +182,11 @@ void record_ui_counters(Scene& scene, const ui::DrawData* draw) {
     }
 }
 
+/**
+ * @brief Records resident memory and allocation deltas as profile counters.
+ * @param previous Allocation totals at the last call; updated to the current
+ * totals.
+ */
 void record_memory_counters(AllocationTotals& previous) {
     const std::uint64_t resident = resident_memory_bytes();
     if (resident != 0) {
@@ -152,6 +206,15 @@ void record_memory_counters(AllocationTotals& previous) {
     previous = totals;
 }
 
+/**
+ * @brief Records every per-frame profile counter when a profile is recording.
+ * @param scene Scene the counters describe.
+ * @param frame Render frame built for this frame.
+ * @param counts Queued destroys, recent changes, physics steps and UI draw
+ * data.
+ * @param allocations Allocation totals at the last call; updated even when not
+ * recording.
+ */
 void record_frame_counters(Scene& scene, const RenderFrame& frame,
                            const FrameCounts& counts,
                            AllocationTotals& allocations) {
@@ -214,14 +277,20 @@ void record_frame_counters(Scene& scene, const RenderFrame& frame,
                     static_cast<double>(transforms.interpolated));
 }
 
+/** Owns an optional frame profiler and binds it as the active one. */
 class ProfilerSession final {
   public:
+    /**
+     * @brief Starts a capture when a path is given.
+     * @param output Capture path; empty disables profiling.
+     */
     explicit ProfilerSession(const std::filesystem::path& output) {
         if (!output.empty()) {
             profiler_.emplace(output);
             set_active_profiler(&*profiler_);
         }
     }
+    /** @brief Unbinds the active profiler. */
     ~ProfilerSession() {
         set_active_profiler(nullptr);
     }
@@ -231,21 +300,33 @@ class ProfilerSession final {
     ProfilerSession(ProfilerSession&&) = delete;
     ProfilerSession& operator=(ProfilerSession&&) = delete;
 
+    /** @brief Opens the startup frame when profiling. */
     void begin_startup() {
         if (profiler_.has_value()) {
             profiler_->begin_startup();
         }
     }
+    /**
+     * @brief Opens a frame when profiling.
+     * @param index Frame number.
+     * @param warmup_frames Frames below this index are flagged as warmup.
+     */
     void begin_frame(std::uint64_t index, std::uint64_t warmup_frames) {
         if (profiler_.has_value()) {
             profiler_->begin_frame(index, index < warmup_frames);
         }
     }
+    /** @brief Closes the open frame when profiling. */
     void end_frame() {
         if (profiler_.has_value()) {
             profiler_->end_frame();
         }
     }
+    /**
+     * @brief Collects pending GPU results and closes the capture when
+     * profiling.
+     * @param renderer Renderer holding the outstanding GPU profile data.
+     */
     void finish(RendererVulkan& renderer) {
         if (profiler_.has_value()) {
             renderer.finish_profile();
@@ -263,6 +344,12 @@ int run(App& app) {
     return run(app, WindowConfig{});
 }
 
+/**
+ * @brief Finds the value following a flag.
+ * @param arguments Command line, whose first entry is the program name.
+ * @param name Flag to look for.
+ * @return The next argument, or empty when the flag is absent or last.
+ */
 [[nodiscard]] std::string_view argument(std::span<char* const> arguments,
                                         std::string_view name) {
     for (std::size_t index = 1; index + 1 < arguments.size(); ++index) {
@@ -273,6 +360,12 @@ int run(App& app) {
     return {};
 }
 
+/**
+ * @brief Tests whether a flag is present.
+ * @param arguments Command line, whose first entry is the program name.
+ * @param name Flag to look for.
+ * @return True when any argument equals the flag.
+ */
 [[nodiscard]] bool has_argument(std::span<char* const> arguments,
                                 std::string_view name) {
     for (std::size_t index = 1; index < arguments.size(); ++index) {
@@ -283,6 +376,13 @@ int run(App& app) {
     return false;
 }
 
+/**
+ * @brief Reads an unsigned decimal value following a flag.
+ * @param arguments Command line, whose first entry is the program name.
+ * @param name Flag to look for.
+ * @param fallback Value returned when the flag has no value.
+ * @return The parsed value, or the fallback.
+ */
 [[nodiscard]] std::uint64_t number(std::span<char* const> arguments,
                                    std::string_view name,
                                    std::uint64_t fallback) {

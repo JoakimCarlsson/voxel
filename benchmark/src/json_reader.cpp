@@ -9,10 +9,13 @@ namespace voxel::bench {
 
 namespace {
 
+/** A recursive descent parser over a text view. */
 class Parser {
   public:
+    /** Creates a parser over the text. */
     explicit Parser(std::string_view text) : text_{text} {}
 
+    /** Parses one value that must span the whole text. */
     std::optional<JsonValue> parse() {
         std::optional<JsonValue> value = value_at();
         skip();
@@ -20,6 +23,7 @@ class Parser {
     }
 
   private:
+    /** Advances past whitespace. */
     void skip() {
         while (position_ < text_.size() &&
                std::isspace(static_cast<unsigned char>(text_[position_])) !=
@@ -28,6 +32,10 @@ class Parser {
         }
     }
 
+    /**
+     * Skips whitespace and advances past the expected character when it is
+     * next.
+     */
     bool consume(char expected) {
         skip();
         if (position_ < text_.size() && text_[position_] == expected) {
@@ -37,6 +45,7 @@ class Parser {
         return false;
     }
 
+    /** Advances past a keyword when the text continues with it. */
     bool literal(std::string_view word) {
         if (text_.substr(position_, word.size()) == word) {
             position_ += word.size();
@@ -45,6 +54,9 @@ class Parser {
         return false;
     }
 
+    /**
+     * Parses a quoted string, keeping the character after each backslash as is.
+     */
     std::optional<std::string> string_at() {
         if (!consume('"')) {
             return std::nullopt;
@@ -60,6 +72,7 @@ class Parser {
         return consume('"') ? std::optional<std::string>{result} : std::nullopt;
     }
 
+    /** Parses the value at the current position. */
     std::optional<JsonValue> value_at() {
         skip();
         if (position_ >= text_.size()) {
@@ -102,6 +115,7 @@ class Parser {
         return value;
     }
 
+    /** Parses an object. */
     std::optional<JsonValue> object_at() {
         JsonValue value;
         value.kind = JsonValue::Kind::Object;
@@ -126,6 +140,7 @@ class Parser {
                             : std::nullopt;
     }
 
+    /** Parses an array. */
     std::optional<JsonValue> array_at() {
         JsonValue value;
         value.kind = JsonValue::Kind::Array;

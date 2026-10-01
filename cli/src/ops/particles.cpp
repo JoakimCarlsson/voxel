@@ -20,11 +20,20 @@
 namespace voxel::cli {
 namespace {
 
+/** @brief A particle effect file together with its loaded contents. */
 struct OpenEffect {
     AssetFile file;
     ParticleEffectAsset effect;
 };
 
+/**
+ * @brief Locates and loads a particle effect.
+ * @param context The command context.
+ * @param wanted A project-relative path or asset identity.
+ * @param open Receives the file and the effect.
+ * @return The failure when the file is missing, is not a particle effect or
+ * cannot be read, or an empty optional.
+ */
 [[nodiscard]] std::optional<Failure>
 open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     if (std::optional<Failure> failure = locate_asset_file(
@@ -47,6 +56,12 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return std::nullopt;
 }
 
+/**
+ * @brief Saves a particle effect with a backup and refreshes the asset index.
+ * @param context The command context.
+ * @param open The effect to save.
+ * @return A write failure, or an empty optional on success.
+ */
 [[nodiscard]] std::optional<Failure> write_effect(Context& context,
                                                   const OpenEffect& open) {
     ensure_project_state_directory(context.root());
@@ -65,11 +80,16 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return std::nullopt;
 }
 
+/** @brief Converts an effect to its JSON object form. */
 [[nodiscard]] Value effect_value(const ParticleEffectAsset& effect) {
     std::optional<Value> parsed = read_json(write_particle_effect_text(effect));
     return parsed.has_value() ? std::move(*parsed) : Value::object();
 }
 
+/**
+ * @brief Describes an open effect: path, identity, contents and validation
+ * problems.
+ */
 [[nodiscard]] Value effect_fields(const OpenEffect& open) {
     Value out = Value::object();
     out.set("path", open.file.relative);
@@ -83,6 +103,10 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return out;
 }
 
+/**
+ * @brief Splits a dotted key into its parts.
+ * @param path The key, such as draw.sprite.
+ */
 [[nodiscard]] std::vector<std::string_view> split_path(std::string_view path) {
     std::vector<std::string_view> parts;
     std::size_t start = 0;
@@ -99,6 +123,11 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return parts;
 }
 
+/**
+ * @brief Parses a whole string as a number.
+ * @return The number, or an empty optional when the text is not entirely a
+ * number.
+ */
 [[nodiscard]] std::optional<double> read_number(std::string_view text) {
     const std::string copy{text};
     char* end = nullptr;
@@ -109,6 +138,10 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return parsed;
 }
 
+/**
+ * @brief Parses comma-separated numbers into an array.
+ * @return The array, or an empty optional when any part is not a number.
+ */
 [[nodiscard]] std::optional<Value> read_number_list(std::string_view text) {
     Value list = Value::array();
     std::size_t start = 0;
@@ -130,6 +163,13 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return list;
 }
 
+/**
+ * @brief Parses text as a value of the same kind as an existing one; text
+ * starting with [ or { is read as JSON.
+ * @param current The value being replaced.
+ * @param text The new value as text.
+ * @return The value, or an empty optional when the text does not fit the kind.
+ */
 [[nodiscard]] std::optional<Value> read_like(const Value& current,
                                              std::string_view text) {
     if (!text.empty() && (text.front() == '[' || text.front() == '{')) {
@@ -161,12 +201,23 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return std::nullopt;
 }
 
+/**
+ * @brief Reports whether a value is an object holding exactly an asset identity
+ * and a path.
+ */
 [[nodiscard]] bool is_asset_reference(const Value& value) {
     return value.kind() == ValueKind::Object &&
            value.find("asset") != nullptr && value.find("path") != nullptr &&
            value.size() == 2;
 }
 
+/**
+ * @brief Builds an asset reference value from a project path, or an empty one
+ * for none.
+ * @param index The asset index.
+ * @param text A project-relative path, none or empty.
+ * @return The reference, or an empty optional when the path is not an asset.
+ */
 [[nodiscard]] std::optional<Value> read_reference(const AssetIndex& index,
                                                   std::string_view text) {
     if (text.empty() || text == "none") {
@@ -185,6 +236,16 @@ open_effect(Context& context, std::string_view wanted, OpenEffect& open) {
     return reference;
 }
 
+/**
+ * @brief Applies a key=value assignment to the effect's JSON object, addressing
+ * nested keys with dots.
+ * @param root The effect object.
+ * @param assignment The assignment text.
+ * @param relative The effect path used in failures.
+ * @param index The asset index, used for asset reference values.
+ * @return A usage or validation failure for a malformed assignment, an unknown
+ * key or an unreadable value, or an empty optional.
+ */
 [[nodiscard]] std::optional<Failure> assign(Value& root,
                                             std::string_view assignment,
                                             const std::string& relative,

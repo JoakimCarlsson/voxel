@@ -28,7 +28,7 @@ What the engine does:
 - Steps rigid-body physics at a fixed 60 Hz from a frame-time accumulator,
   before `App::update`, and copies body transforms to attached voxel grids.
   The physics layer is described in [Physics](physics.md).
-- Renders through six passes, described in [Rendering](rendering.md).
+- Renders through the passes described in [Rendering](rendering.md).
 - Hosts a Dear ImGui context whose draw data is recorded after the composite,
   for the editor to draw into. The engine draws no Dear ImGui of its own, so a
   game shows no debug interface.
@@ -50,42 +50,64 @@ What the engine does:
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  assets/                 Vox model reading, the authored record model, JSON scene and prefab files, asset metadata, the asset library
+  assets/                 Vox model reading, the authored record model, JSON scene, prefab and animation files, asset metadata, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
-  scene/                  Camera, lights, Scene, realisation, the behaviour runtime, and the per-frame RenderFrame snapshot
+  scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, animation players, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
-  vfx/                    Particle emitters, their headless simulation, ParticleWorld
+  vfx/                    Particle emitters, their headless simulation and ParticleWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                HLSL sources and includes compiled to SPIR-V by dxc
   platform/sdl/           Window creation and native event handling through SDL3
+  platform/win32/         Native directory watching and process memory
+  platform/linux/         Process memory
+  platform/null/          Directory watching and process memory where a platform has no backend
   drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
-  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends
+  ui/                     The game-facing control tree: layout, theme, widgets, input routing
+  ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
+  ui/font/                stb_truetype glyph rasterisation and the packed atlas
+  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
+  benchmarks/             Headless transform and audio micro-benchmarks
+  templates/              Project and behaviour file templates
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
 authoring/
   src/document/           Document, command, history, selection, document editing
   src/preview/            Document to Scene, authoring camera
+  src/json/               JSON reading and writing for the documents and the session protocol
+  src/session/            The session protocol an attached editor serves
   CMakeLists.txt          Standalone project for the voxel_authoring library
 
 editor/
-  src/                    The editor
+  src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
+  src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
+  src/panels/             Hierarchy, inspector, project, console, property rows, search
+  src/subsystems/         One folder per engine subsystem being authored
+  src/run/                Launching the game as a separate process
   tests/                  Headless editor tests (voxel_editor_tests, CTest)
-  CMakeLists.txt          Standalone project for voxel_editor
+  CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
 
 cli/
-  src/                    The command-line front end
+  src/command/            Command table, parsing, dispatch, help
+  src/output/             Human, json, ndjson and tsv writers, exit codes
+  src/session/            Discovery of and attachment to a running editor
+  src/ops/                One file per noun: project, scene, prefab, entity, component, asset, schema
   tests/                  Headless CLI tests (voxel_cli_tests, CTest)
   CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
+
+benchmark/
+  src/scenarios/          The load scenarios: crate field (pile, rain, sparse), churn, barrage, bullets, demolition, city, lights, smoke, terrain, clouds, weather
+  src/                    Suite runner, launcher and results screens, settings, scoring, report writer, the terrain generator and the voxel_benchmark entry point
+  CMakeLists.txt          Standalone project for voxel_benchmark
 ```
 
 Keep the engine's project declaration, C++23 requirement, options, dependency
 setup, warnings, sanitizers and static-analysis integration inside
 `engine/CMakeLists.txt`. The root CMake project is only a workspace that
-composes the four; each builds on its own.
+composes the five; each builds on its own.
 
 `authoring/` is the headless document and command layer both front ends share.
 It is not engine, because it is authoring tooling over the engine, and it is

@@ -32,6 +32,13 @@ constexpr std::array<std::string_view, side_count> anchor_keys{
 constexpr std::array<std::string_view, side_count> offset_keys{
     "offset_left", "offset_top", "offset_right", "offset_bottom"};
 
+/**
+ * @brief Picks the parent extent that a side's anchor scales.
+ * @param parent_size Size of the parent.
+ * @param side Side index; left and right use the width, top and bottom the
+ * height.
+ * @return The extent along that side's axis.
+ */
 [[nodiscard]] float axis_size(Vec2 parent_size, std::size_t side) noexcept {
     return side % 2 == 0 ? parent_size.x : parent_size.y;
 }

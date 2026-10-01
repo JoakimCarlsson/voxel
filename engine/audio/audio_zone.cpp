@@ -5,6 +5,11 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Length of a basis axis, used to undo its scale.
+ * @param axis Basis axis vector.
+ * @return The axis length, or 1 when it is near zero.
+ */
 [[nodiscard]] float axis_extent(Vec3 axis) noexcept {
     const float size = length(axis);
     return size <= 1e-6F ? 1.0F : size;

@@ -12,6 +12,11 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Splits text into lines, trimming trailing spaces and carriage returns
+ * and dropping empty lines.
+ * @param text The text to split.
+ */
 [[nodiscard]] std::vector<std::string> lines_of(const std::string& text) {
     std::vector<std::string> lines;
     std::size_t start = 0;
@@ -32,11 +37,16 @@ namespace {
     return lines;
 }
 
+/**
+ * @brief Reports whether a path is a scene, prefab or interface.
+ * @param path The path.
+ */
 [[nodiscard]] bool is_document(std::string_view path) noexcept {
     return path.ends_with(".scene") || path.ends_with(".prefab") ||
            path.ends_with(".ui");
 }
 
+/** @brief Builds the failure for a project outside a git work tree. */
 [[nodiscard]] Failure no_git() {
     return Failure{ExitCode::Operation,
                    "no_git",
@@ -45,17 +55,30 @@ namespace {
                    {}};
 }
 
+/**
+ * @brief Appends every row of one array to another.
+ * @param out The destination array.
+ * @param rows The rows to append.
+ */
 void append(Value& out, const Value& rows) {
     for (const Value& row : rows.items()) {
         out.push(row);
     }
 }
 
+/** @brief A document and the git revision to compare it against. */
 struct Comparison {
     std::string relative;
     std::string revision;
 };
 
+/**
+ * @brief Diffs a document's committed revision against its current content.
+ * @param context The command context.
+ * @param what The document and revision.
+ * @param out Receives the change rows.
+ * @return The failure when either side cannot be read, or an empty optional.
+ */
 [[nodiscard]] std::optional<Failure>
 compare_revision(Context& context, const Comparison& what, Value& out) {
     const std::string prefix = git_prefix(context.root());

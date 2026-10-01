@@ -7,6 +7,9 @@ namespace voxel::bench {
 
 namespace {
 
+/**
+ * Returns the thread count or display label that heads a result's column.
+ */
 std::string column_label(const ScenarioResult& result, RunMode mode) {
     return mode == RunMode::ThreadSweep
                ? std::to_string(result.threads) + " threads"

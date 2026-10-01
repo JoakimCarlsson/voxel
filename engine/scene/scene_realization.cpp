@@ -9,14 +9,22 @@
 namespace voxel {
 namespace {
 
+/** Deepest nesting of prefab instances that realization follows. */
 constexpr std::size_t max_instance_depth = 32;
 
+/** State shared while realizing one document into a scene. */
 struct Builder {
     const RealizeInput& input;
     Realization& out;
     bool activate_camera{false};
     std::vector<EntityHandle> created;
 
+    /**
+     * @brief Creates an entity in the scene and remembers it as created by this
+     * build.
+     * @param config Configuration of the entity.
+     * @return Handle of the new entity.
+     */
     [[nodiscard]] EntityHandle create(EntityConfig config) {
         const EntityHandle handle =
             input.scene.create_entity(std::move(config));
@@ -25,10 +33,31 @@ struct Builder {
     }
 };
 
+/**
+ * @brief Realizes the entities and nested prefab instances of a document under
+ * a root.
+ * @param builder Realization state.
+ * @param document Document to realize.
+ * @param root Entity that top-level records are parented to.
+ * @param path Prefab instance path of the document.
+ * @param instance Instance whose overrides apply, or nullptr for the top-level
+ * document.
+ * @param depth Current prefab nesting depth.
+ * @throws std::runtime_error If prefab instances nest deeper than the limit.
+ */
 void build(Builder& builder, const EntityDocument& document, EntityHandle root,
            const std::vector<Guid>& path, const PrefabInstanceRecord* instance,
            std::size_t depth);
 
+/**
+ * @brief Creates the enabled components of a record on its entity through their
+ * adapters. Unavailable types add a diagnostic, and types with no adapter are
+ * collected as behaviours.
+ * @param builder Realization state.
+ * @param record Entity record being realized.
+ * @param handle Entity the components are attached to.
+ * @param path Prefab instance path of the record.
+ */
 void realize_components(Builder& builder, const EntityRecord& record,
                         EntityHandle handle, const std::vector<Guid>& path) {
     for (const ComponentRecord& component : record.components) {

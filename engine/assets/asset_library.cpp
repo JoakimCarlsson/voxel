@@ -11,6 +11,13 @@ namespace voxel {
 
 namespace {
 
+/**
+ * @brief Converts an asset path into a cache key relative to the root.
+ * @param path Asset path; backslashes become slashes and leading slashes are
+ * removed.
+ * @return The normalised key.
+ * @throws std::invalid_argument If the path is empty or contains "..".
+ */
 [[nodiscard]] std::string normalized(std::string_view path) {
     std::string result;
     result.reserve(path.size());
@@ -31,6 +38,10 @@ namespace {
 
 } // namespace
 
+/**
+ * Holds the asset index and one cache of loaded assets per asset kind, keyed by
+ * normalised path.
+ */
 struct AssetLibrary::Impl {
     AssetIndex index;
     std::unordered_map<std::string, std::unique_ptr<VoxModel>> vox_models;

@@ -9,16 +9,25 @@
 namespace voxel::audio_driver {
 namespace {
 
+/** Streaming decoder over a file. */
 class MiniaudioStream final : public AudioStream {
   public:
+    /** Creates a closed stream. */
     MiniaudioStream() = default;
 
+    /** Releases the decoder when open. */
     ~MiniaudioStream() override {
         if (open_) {
             ma_decoder_uninit(&decoder_);
         }
     }
 
+    /**
+     * @brief Opens a file for decoding as float samples.
+     * @param path File to open.
+     * @param format Format recorded in the stream info.
+     * @return True on success.
+     */
     [[nodiscard]] bool open(const std::filesystem::path& path,
                             AudioFormat format) {
         ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
@@ -38,10 +47,19 @@ class MiniaudioStream final : public AudioStream {
         return true;
     }
 
+    /**
+     * @brief Reports the stream layout.
+     * @return Format, channels, rate and length.
+     */
     [[nodiscard]] const AudioClipInfo& info() const noexcept override {
         return info_;
     }
 
+    /**
+     * @brief Reads interleaved frames.
+     * @param interleaved Destination buffer.
+     * @return Frames read, or zero on error or when closed.
+     */
     [[nodiscard]] std::size_t read(std::span<float> interleaved) override {
         if (!open_ || info_.channels == 0) {
             return 0;
@@ -56,6 +74,10 @@ class MiniaudioStream final : public AudioStream {
         return static_cast<std::size_t>(read);
     }
 
+    /**
+     * @brief Moves the read position.
+     * @param frame Target frame; negative values clamp to zero.
+     */
     void seek(std::int64_t frame) override {
         if (open_) {
             static_cast<void>(ma_decoder_seek_to_pcm_frame(

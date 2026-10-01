@@ -29,8 +29,7 @@ one into live geometry is the job of a
 ## Conversions applied on import
 
 MagicaVoxel and the engine disagree about several things, and the reader
-resolves each one. The details and their rationale are in
-[Conventions](../../conventions.md).
+resolves each one.
 
 | Difference | Resolution |
 | --- | --- |
@@ -98,4 +97,4 @@ whole document.
 See also: [Entity document](../authoring/entity-document.md),
 [Scene realisation](../scene/scene-realization.md),
 [Asset library](../asset-library.md), [Voxel grid](voxel-grid.md),
-[Material](material.md), [Conventions](../../conventions.md).
+[Material](material.md).

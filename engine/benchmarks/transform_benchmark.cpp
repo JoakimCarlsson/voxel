@@ -9,17 +9,21 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+/** @brief Returns an otherwise identity transform at @p origin. */
 [[nodiscard]] voxel::Transform translation(voxel::Vec3 origin) {
     voxel::Transform result{};
     result.origin = origin;
     return result;
 }
 
+/** @brief Returns the milliseconds elapsed since @p start. */
 [[nodiscard]] double milliseconds_since(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start)
         .count();
 }
 
+/** @brief Computes an entity's global transform by recursively composing
+ * parents without any caching. */
 [[nodiscard]] voxel::Transform naive_global(const voxel::Scene& scene,
                                             voxel::EntityHandle entity) {
     const voxel::Entity& value = scene.entity(entity);
@@ -29,6 +33,8 @@ using Clock = std::chrono::steady_clock;
     return naive_global(scene, value.parent()) * value.transform();
 }
 
+/** @brief Accumulates the uncached global origin of @p entity and all
+ * descendants into @p sink. */
 void naive_propagate(const voxel::Scene& scene, voxel::EntityHandle entity,
                      voxel::Vec3& sink) {
     sink = sink + naive_global(scene, entity).origin;
@@ -37,12 +43,14 @@ void naive_propagate(const voxel::Scene& scene, voxel::EntityHandle entity,
     }
 }
 
+/** Entities of a benchmark hierarchy with its root and deepest or last leaf. */
 struct Hierarchy {
     std::vector<voxel::EntityHandle> entities;
     voxel::EntityHandle root{};
     voxel::EntityHandle leaf{};
 };
 
+/** @brief Creates a single chain of @p depth linked entities. */
 [[nodiscard]] Hierarchy build_chain(voxel::Scene& scene, std::size_t depth) {
     Hierarchy result{};
     voxel::EntityHandle parent{};
@@ -57,11 +65,14 @@ struct Hierarchy {
     return result;
 }
 
+/** Branching width and depth of a fan hierarchy. */
 struct FanShape {
     std::size_t width{};
     std::size_t depth{};
 };
 
+/** @brief Creates a tree where every entity has @p shape.width children for @p
+ * shape.depth levels. */
 [[nodiscard]] Hierarchy build_fan(voxel::Scene& scene, FanShape shape) {
     Hierarchy result{};
     result.root = scene.create_entity({"Fan"});
@@ -84,6 +95,8 @@ struct FanShape {
     return result;
 }
 
+/** @brief Prints one hierarchy result line with timings and transform
+ * statistics. */
 void report(const char* name, std::size_t entities, double cached_ms,
             double naive_ms, double settled_ms, double query_ms,
             const voxel::TransformStats& stats) {
@@ -96,6 +109,8 @@ void report(const char* name, std::size_t entities, double cached_ms,
                 static_cast<unsigned long long>(stats.synchronized));
 }
 
+/** @brief Compares cached resolution against naive recomputation for @p
+ * iterations root moves, then times settled resolves and leaf queries. */
 void run_hierarchy(const char* name, voxel::Scene& scene,
                    const Hierarchy& hierarchy, int iterations) {
     scene.resolve_transforms();
@@ -140,6 +155,8 @@ void run_hierarchy(const char* name, voxel::Scene& scene,
     }
 }
 
+/** @brief Times @p steps physics steps over dynamic cubes and the transform
+ * interpolation pass, and prints the totals. */
 void run_interpolation(int steps) {
     voxel::Scene scene;
     const auto floor = scene.create_static_body();
@@ -190,6 +207,8 @@ void run_interpolation(int steps) {
 
 } // namespace
 
+/** @brief Runs the chain, fan and interpolation benchmarks, returning nonzero
+ * when an exception escapes. */
 int main() {
     try {
         for (int repeat = 0; repeat < 3; ++repeat) {

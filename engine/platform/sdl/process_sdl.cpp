@@ -16,6 +16,8 @@ constexpr std::size_t read_chunk = 4096;
 
 } // namespace
 
+/** Private state of a child process: handle, captured output and the reader
+ * thread. */
 struct Process::Impl {
     SDL_Process* process{};
     std::string error;

@@ -11,6 +11,14 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Finds or loads the audio clip of an asset, streaming it when its
+ * policy asks for that.
+ * @param audio World that owns the clips.
+ * @param assets Library the clip is loaded from.
+ * @param reference Asset to load.
+ * @return Handle of the clip, or an invalid handle if the reference is empty.
+ */
 [[nodiscard]] AudioClipHandle clip_handle(AudioWorld& audio,
                                           AssetLibrary& assets,
                                           const AssetReference& reference) {
@@ -34,6 +42,10 @@ namespace {
     return loaded;
 }
 
+/**
+ * @brief Returns whether a name is one of the built-in audio buses.
+ * @param name Bus name to test.
+ */
 [[nodiscard]] bool known_audio_bus(std::string_view name) {
     const std::array<std::string_view, 5> known{
         audio_buses::master, audio_buses::music, audio_buses::effects,

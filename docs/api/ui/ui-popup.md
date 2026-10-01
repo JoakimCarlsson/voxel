@@ -36,7 +36,8 @@ menu.popup_at(input.mouse_position());
 
 `PopupItem` carries the label, an optional shortcut hint drawn right-aligned, a
 disabled flag, and the checkable and checked flags. `add_separator` inserts a
-rule that is never hovered or selected.
+rule that is never hovered or selected. `clear_items`, `set_item_disabled`,
+`set_item_checked`, `item_checked` and `item_count` edit and read the list.
 
 The minimum size is the widest item plus the panel margins, so the menu sizes
 itself to its content when it opens. Selecting an item toggles it when

@@ -26,11 +26,14 @@ constexpr float ruler_height = 26.0F;
 constexpr float key_radius = 5.5F;
 constexpr float minimum_visible_seconds = 0.25F;
 
+/** @brief Returns the storage for the pending clip request. */
 std::string& requested() {
     static std::string wanted;
     return wanted;
 }
 
+/** @brief Returns the storage for the pointer to the panel's visibility flag.
+ */
 bool*& panel_visible() {
     static bool* flag = nullptr;
     return flag;
@@ -48,6 +51,12 @@ constexpr std::array<const char*, 4> ease_labels{"In", "Out", "In-out",
 constexpr std::array<float, 8> tick_choices{0.05F, 0.1F, 0.25F, 0.5F,
                                             1.0F,  2.0F, 5.0F,  10.0F};
 
+/**
+ * @brief Picks the smallest ruler tick interval that is at least 56 pixels
+ * wide.
+ * @param pixels_per_second Current timeline scale.
+ * @return The interval in seconds.
+ */
 [[nodiscard]] float tick_spacing(float pixels_per_second) {
     for (const float choice : tick_choices) {
         if (choice * pixels_per_second >= 56.0F) {
@@ -57,11 +66,19 @@ constexpr std::array<float, 8> tick_choices{0.05F, 0.1F, 0.25F, 0.5F,
     return tick_choices.back();
 }
 
+/** Fill and outline colours of a key marker. */
 struct DiamondStyle {
     ImU32 fill{};
     ImU32 outline{};
 };
 
+/**
+ * @brief Draws a filled, outlined diamond.
+ * @param list Draw list receiving the shape.
+ * @param centre Centre of the diamond.
+ * @param radius Distance from the centre to each point.
+ * @param style Fill and outline colours.
+ */
 void draw_diamond(ImDrawList* list, ImVec2 centre, float radius,
                   DiamondStyle style) {
     const std::array<ImVec2, 4> points{ImVec2{centre.x, centre.y - radius},
@@ -74,6 +91,11 @@ void draw_diamond(ImDrawList* list, ImVec2 centre, float radius,
                       style.outline, ImDrawFlags_Closed, 1.5F);
 }
 
+/**
+ * @brief Picks the colour of a track kind.
+ * @param kind Track kind.
+ * @return The theme colour; events use the warning colour.
+ */
 [[nodiscard]] ImU32 track_color(AnimationTrackKind kind) {
     switch (kind) {
     case AnimationTrackKind::Position:
@@ -90,6 +112,11 @@ void draw_diamond(ImDrawList* list, ImVec2 centre, float radius,
     return palette().warning;
 }
 
+/**
+ * @brief Formats a time with two decimals.
+ * @param seconds Time in seconds.
+ * @return The formatted text.
+ */
 [[nodiscard]] std::string time_text(float seconds) {
     std::array<char, 32> text{};
     std::snprintf(text.data(), text.size(), "%.2f",
@@ -97,6 +124,11 @@ void draw_diamond(ImDrawList* list, ImVec2 centre, float radius,
     return std::string{text.data()};
 }
 
+/**
+ * @brief Returns the primary selected node of the open document.
+ * @param context Editor state.
+ * @return The node, or an empty identifier without a document.
+ */
 [[nodiscard]] Guid selected_node(EditorContext& context) {
     const Document* document = context.document();
     return document == nullptr ? Guid{} : document->selection().primary();

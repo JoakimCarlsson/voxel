@@ -6,12 +6,19 @@ namespace voxel {
 
 namespace {
 
+/** Limits applied by the camera setters and unprojection. */
 constexpr float min_fov_degrees = 1.0F;
 constexpr float max_fov_degrees = 179.0F;
 constexpr float min_size = 0.001F;
 constexpr float min_z_near = 0.001F;
 constexpr float unproject_epsilon = 1e-6F;
 
+/**
+ * @brief Gram-Schmidt orthonormalizes a basis, keeping its x axis direction and
+ * the plane of x and y.
+ * @param basis Basis to correct.
+ * @return Right-handed orthonormal basis.
+ */
 [[nodiscard]] Basis orthonormalized(const Basis& basis) noexcept {
     const Vec3 x = normalize(basis.x);
     const Vec3 y = normalize(basis.y - x * dot(basis.y, x));
@@ -19,6 +26,12 @@ constexpr float unproject_epsilon = 1e-6F;
     return Basis{x, y, z};
 }
 
+/**
+ * @brief Converts a horizontal field of view to a vertical one.
+ * @param fov_x_degrees Horizontal field of view in degrees.
+ * @param aspect Width divided by height.
+ * @return Vertical field of view in degrees.
+ */
 [[nodiscard]] float fov_y_from_fov_x(float fov_x_degrees,
                                      float aspect) noexcept {
     return degrees(2.0F *

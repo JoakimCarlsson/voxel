@@ -18,6 +18,7 @@ constexpr std::uint32_t snow_line = 190;
 constexpr std::uint32_t beach_line = 40;
 constexpr float steep_slope = 1.1F;
 
+/** Hashes a grid point and a seed to an integer. */
 [[nodiscard]] std::uint32_t hash(std::uint32_t x, std::uint32_t z,
                                  std::uint32_t seed) noexcept {
     std::uint32_t h = x * 374761393U + z * 668265263U + seed * 2246822519U;
@@ -25,10 +26,12 @@ constexpr float steep_slope = 1.1F;
     return h ^ (h >> 16U);
 }
 
+/** Returns the smoothstep of t. */
 [[nodiscard]] float smooth(float t) noexcept {
     return t * t * (3.0F - 2.0F * t);
 }
 
+/** Returns the smoothstep of a value between a low and a high bound. */
 [[nodiscard]] float smooth_range(float low, float high, float value) noexcept {
     return smooth(std::clamp((value - low) / (high - low), 0.0F, 1.0F));
 }

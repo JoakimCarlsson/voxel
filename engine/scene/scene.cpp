@@ -21,6 +21,7 @@ namespace voxel {
 
 namespace {
 
+/** Grid, physics body and destruction bookkeeping of one voxel body. */
 struct VoxelBodyState {
     VoxelGridHandle grid{};
     RigidBodyHandle rigid{};
@@ -31,18 +32,36 @@ struct VoxelBodyState {
     std::uint64_t created_step{};
 };
 
+/** Physics steps after creation during which a body is treated as settling. */
 inline constexpr std::uint64_t destruction_settle_steps = 8;
+/** Squared speed below which a body no longer moves particles. */
 inline constexpr float particle_mover_rest_speed_squared = 0.05F * 0.05F;
 
+/**
+ * @brief Returns whether a voxel body kind is simulated as a rigid body.
+ * @param kind Body kind.
+ */
 [[nodiscard]] constexpr bool is_dynamic(VoxelBodyKind kind) noexcept {
     return kind == VoxelBodyKind::Dynamic;
 }
 
+/**
+ * @brief Converts cell coordinates to a linear index in x-major, then y, then z
+ * order.
+ * @param dims Grid dimensions.
+ * @param coord Cell coordinates inside the grid.
+ */
 [[nodiscard]] std::size_t cell_index(GridDims dims, VoxelCoord coord) noexcept {
     return coord.x + static_cast<std::size_t>(dims.x) *
                          (coord.y + static_cast<std::size_t>(dims.y) * coord.z);
 }
 
+/**
+ * @brief Converts a linear cell index back to coordinates; the inverse of
+ * cell_index.
+ * @param dims Grid dimensions.
+ * @param index Linear cell index.
+ */
 [[nodiscard]] VoxelCoord cell_coord(GridDims dims, std::size_t index) noexcept {
     const auto x = static_cast<std::uint32_t>(index % dims.x);
     index /= dims.x;
@@ -50,6 +69,11 @@ inline constexpr float particle_mover_rest_speed_squared = 0.05F * 0.05F;
     return {x, y, static_cast<std::uint32_t>(index / dims.y)};
 }
 
+/**
+ * @brief Converts a voxel material to a physics material with density,
+ * friction, restitution and rolling resistance clamped to valid ranges.
+ * @param material Voxel material.
+ */
 [[nodiscard]] PhysicsMaterial physics_material(const Material& material) {
     return {std::max(material.density, 0.001F),
             std::max(material.friction, 0.0F),
@@ -58,6 +82,12 @@ inline constexpr float particle_mover_rest_speed_squared = 0.05F * 0.05F;
 }
 
 template <class Body>
+/**
+ * @brief Replaces a body's shapes with boxes that greedily cover the grid's
+ * solid cells of equal material.
+ * @param body Rigid or static body that receives the boxes.
+ * @param grid Grid to cover.
+ */
 void build_voxel_colliders(Body& body, const VoxelGrid& grid) {
     body.clear_shapes();
     const GridDims dims = grid.dims();
@@ -138,6 +168,8 @@ void build_voxel_colliders(Body& body, const VoxelGrid& grid) {
 
 } // namespace
 
+/** State of a scene: entities, components, the physics, audio, animation and
+ * particle worlds, transform caches and the change log. */
 struct Scene::Impl {
     SlotMap<Entity, EntityTag> entities;
     ui::Ui interface;
@@ -154,6 +186,7 @@ struct Scene::Impl {
     ParticleWorld particles;
     GridParticleCollider particle_collider;
     std::vector<ParticleMover> particle_movers;
+    /** Pose that animation wrote for an entity during the current update. */
     struct PosedEntity {
         EntityHandle entity{};
         Vec3 position{};
@@ -209,26 +242,105 @@ struct Scene::Impl {
     Weather weather{};
     WorldVolume world_volume{};
 
+    /** @brief Rebuilds the colliders of every voxel body whose grid changed
+     * since they were last built. */
     void synchronize_voxel_colliders();
+    /**
+     * @brief Advances the destruction step: turns this step's impacts into
+     * damage, breaks voxels, and splits bodies into pieces. Records the voxel
+     * body splits and breaks and fills the destruction statistics.
+     */
     void process_destruction();
+    /** @brief Re-establishes the owner entity and component handles of every
+     * voxel body and its physics body. */
     void synchronize_voxel_owners();
+    /**
+     * @brief Copies simulated rigid body poses into their owning entities and
+     * records them for interpolation. Bodies without an entity write to their
+     * grid directly.
+     */
     void apply_body_transforms();
+    /**
+     * @brief Returns the global transform of an entity, resolving stale
+     * ancestors on the way.
+     * @param entity Entity to resolve.
+     * @return The global transform, or the identity if the entity is not live.
+     */
     [[nodiscard]] Transform resolve_global(EntityHandle entity) noexcept;
+    /**
+     * @brief Marks an entity and all its descendants stale and pending
+     * synchronization.
+     * @param entity Root of the subtree.
+     */
     void mark_subtree(EntityHandle entity) noexcept;
+    /**
+     * @brief Marks an entity's subtree stale and queues the entity as a dirty
+     * root unless it is already pending.
+     * @param entity Entity whose transform changed.
+     */
     void invalidate_transform(EntityHandle entity);
+    /**
+     * @brief Writes a global transform to every transform-consuming component
+     * of an entity.
+     * @param entity Entity that owns the components.
+     * @param global Global transform to write.
+     * @param physics_bodies Whether rigid and static bodies are written as well
+     * as render and audio consumers.
+     */
     void synchronize_consumers(EntityHandle entity, const Transform& global,
                                bool physics_bodies) noexcept;
+    /**
+     * @brief Resolves and writes the transforms of an entity and its
+     * descendants, clearing their pending flags.
+     * @param entity Root of the subtree.
+     * @param physics_bodies Whether physics bodies receive the transforms.
+     */
     void synchronize_subtree(EntityHandle entity, bool physics_bodies) noexcept;
+    /** @brief Synchronizes every subtree queued as a dirty root, in entity
+     * index order. */
     void resolve_transforms() noexcept;
+    /** @brief Publishes the transform counters gathered since the last call and
+     * resets them. */
     void publish_transform_stats() noexcept;
+    /**
+     * @brief Writes a global transform and its descendants' derived transforms
+     * to render consumers only.
+     * @param entity Root of the subtree.
+     * @param global Global transform of the root.
+     */
     void write_render_subtree(EntityHandle entity,
                               const Transform& global) noexcept;
+    /** @brief Rewrites render consumers of rigid body owners with their
+     * resolved, non-interpolated transforms. */
     void restore_render_transforms();
+    /**
+     * @brief Writes render transforms of simulated rigid bodies interpolated
+     * between their last two poses. When interpolation is disabled it only
+     * restores the resolved transforms once.
+     * @param alpha Fraction between the previous and current pose, clamped to
+     * [0, 1].
+     */
     void apply_interpolation(float alpha);
+    /** @brief Returns the rigid bodies sorted by handle index for deterministic
+     * iteration. */
     [[nodiscard]] std::span<const RigidBodyHandle> ordered_rigid_bodies();
+    /**
+     * @brief Applies an entity's activity in the hierarchy to its bodies and
+     * particle emitter.
+     * @param entity Entity whose components are updated.
+     * @param active_in_hierarchy Whether the entity and all its ancestors are
+     * active.
+     */
     void apply_active(EntityHandle entity, bool active_in_hierarchy);
+    /**
+     * @brief Recomputes activity in the hierarchy for an entity and its
+     * descendants, recording changes.
+     * @param entity Entity to refresh.
+     * @param parent_active Whether the parent is active in the hierarchy.
+     */
     void refresh_active(EntityHandle entity, bool parent_active);
 
+    /** @brief Returns the entities that have no parent. */
     [[nodiscard]] std::vector<EntityHandle> root_entities() const {
         std::vector<EntityHandle> roots;
         for (const EntityHandle handle : entities.handles()) {
@@ -238,12 +350,36 @@ struct Scene::Impl {
         }
         return roots;
     }
+    /**
+     * @brief Removes an entity from every group, dropping groups left empty.
+     * @param entity Entity to remove.
+     */
     void leave_all_groups(EntityHandle entity);
+    /**
+     * @brief Adds an entity to a named group, creating the group if needed.
+     * @param entity Entity to add.
+     * @param group Group name.
+     * @throws std::invalid_argument If the name is empty.
+     */
     void join_group(EntityHandle entity, std::string_view group);
+    /**
+     * @brief Copies the groups and activity of one entity to another.
+     * @param source Entity to copy from.
+     * @param target Entity that receives the state.
+     */
     void inherit_entity_state(EntityHandle source, EntityHandle target);
+    /**
+     * @brief Reapplies an entity's current activity to its components.
+     * @param entity Entity to refresh.
+     */
     void refresh_component_active(EntityHandle entity);
 
     [[nodiscard]] std::size_t
+    /**
+     * @brief Finds the index of a group by name.
+     * @param group Group name.
+     * @return The index in the sorted group list, or its size if absent.
+     */
     find_group(std::string_view group) const noexcept {
         const auto position = std::ranges::lower_bound(group_names, group);
         if (position == group_names.end() || *position != group) {
@@ -253,21 +389,42 @@ struct Scene::Impl {
             std::distance(group_names.begin(), position));
     }
 
+    /**
+     * @brief Appends a numbered entry to the change log.
+     * @param kind What changed.
+     * @param entity Entity concerned.
+     * @param related Second entity concerned, if any.
+     * @param component Component concerned, if any.
+     */
     void record(SceneChangeKind kind, EntityHandle entity, EntityHandle related,
                 SceneComponentRef component) {
         changes.push_back(
             SceneChange{++change_sequence, kind, entity, related, component});
     }
 
+    /**
+     * @brief Logs the creation of an entity.
+     * @param entity Entity created.
+     */
     void record_created(EntityHandle entity) {
         record(SceneChangeKind::EntityCreated, entity, {}, {});
     }
 
+    /**
+     * @brief Logs the destruction of an entity.
+     * @param entity Entity destroyed.
+     */
     void record_destroyed(EntityHandle entity) {
         record(SceneChangeKind::EntityDestroyed, entity, {}, {});
     }
 
     template <class Tag>
+    /**
+     * @brief Logs the attachment of a component to an entity.
+     * @param entity Owner of the component.
+     * @param kind Component kind.
+     * @param handle Component handle.
+     */
     void record_attached(EntityHandle entity, SceneComponentKind kind,
                          Handle<Tag> handle) {
         record(SceneChangeKind::ComponentAttached, entity, {},
@@ -275,18 +432,35 @@ struct Scene::Impl {
     }
 
     template <class Tag>
+    /**
+     * @brief Logs the removal of a component from an entity.
+     * @param entity Owner of the component.
+     * @param kind Component kind.
+     * @param handle Component handle.
+     */
     void record_removed(EntityHandle entity, SceneComponentKind kind,
                         Handle<Tag> handle) {
         record(SceneChangeKind::ComponentRemoved, entity, {},
                component_ref(kind, handle));
     }
 
+    /**
+     * @brief Stores a voxel body split and logs it.
+     * @param split Split that happened.
+     */
     void push_split(const VoxelBodySplit& split) {
         voxel_body_splits.push_back(split);
         record(SceneChangeKind::VoxelBodySplit, split.source, split.piece,
                component_ref(SceneComponentKind::VoxelBody, split.body));
     }
 
+    /**
+     * @brief Logs the removal of a voxel body and the grid and physics body
+     * that belong to it.
+     * @param owner Entity that owned the body.
+     * @param state State of the body.
+     * @param handle Handle of the voxel body.
+     */
     void remove_voxel_body_components(EntityHandle owner,
                                       const VoxelBodyState& state,
                                       VoxelBodyHandle handle) {
@@ -300,6 +474,11 @@ struct Scene::Impl {
         record_removed(owner, SceneComponentKind::VoxelGrid, state.grid);
     }
 
+    /**
+     * @brief Returns an owner if it is still a live entity.
+     * @param owner Entity to check.
+     * @return The owner, or an invalid handle.
+     */
     [[nodiscard]] EntityHandle live_owner(EntityHandle owner) const noexcept {
         return entities.contains(owner) ? owner : EntityHandle{};
     }
@@ -307,12 +486,23 @@ struct Scene::Impl {
 
 namespace {
 
+/**
+ * @brief Throws when a component slot is already occupied.
+ * @param occupied Whether the slot is occupied.
+ * @param message Message of the exception.
+ * @throws std::invalid_argument If occupied.
+ */
 void require_unattached(bool occupied, const char* message) {
     if (occupied) {
         throw std::invalid_argument{message};
     }
 }
 
+/**
+ * @brief Requires that an entity has no voxel, rigid or static body.
+ * @param components Components of the entity.
+ * @throws std::invalid_argument If a body is attached.
+ */
 void require_free_physics_body(const EntityComponents& components) {
     require_unattached(components.voxel_body.valid(),
                        "Entity already has a voxel body");
@@ -322,6 +512,11 @@ void require_free_physics_body(const EntityComponents& components) {
                        "Entity already has a static body");
 }
 
+/**
+ * @brief Requires that an entity has no voxel body or voxel grid.
+ * @param components Components of the entity.
+ * @throws std::invalid_argument If either is attached.
+ */
 void require_free_voxel_grid(const EntityComponents& components) {
     require_unattached(components.voxel_body.valid(),
                        "Entity already has a voxel body");
@@ -329,6 +524,13 @@ void require_free_voxel_grid(const EntityComponents& components) {
                        "Entity already has a voxel grid");
 }
 
+/**
+ * @brief Creates an entity and registers it in the component table, transform
+ * cache and change log.
+ * @param impl Scene state.
+ * @param config Configuration of the entity.
+ * @return Handle of the new entity.
+ */
 [[nodiscard]] EntityHandle emplace_entity(auto& impl, EntityConfig config) {
     const EntityHandle handle = impl.entities.emplace(std::move(config));
     impl.entity_components.add(handle);
@@ -337,6 +539,11 @@ void require_free_voxel_grid(const EntityComponents& components) {
     return handle;
 }
 
+/**
+ * @brief Clears the voxel body, grid, rigid body and static body handles of a
+ * component set.
+ * @param components Component set to clear.
+ */
 void detach_voxel_body(EntityComponents& components) noexcept {
     components.voxel_body = {};
     components.voxel_grid = {};
@@ -344,6 +551,12 @@ void detach_voxel_body(EntityComponents& components) noexcept {
     components.static_body = {};
 }
 
+/**
+ * @brief Stores the physics body of a voxel body state as the entity's rigid or
+ * static body, clearing the other.
+ * @param components Component set to update.
+ * @param state Voxel body state.
+ */
 void attach_body_slot(EntityComponents& components, const auto& state) {
     if (state.rigid.valid()) {
         components.rigid_body = state.rigid;
@@ -354,6 +567,8 @@ void attach_body_slot(EntityComponents& components, const auto& state) {
     }
 }
 
+/** Connected group of solid cells found when a grid splits, with its bounds and
+ * whether it is anchored. */
 struct Component {
     std::vector<std::size_t> cells;
     VoxelCoord min{};
@@ -361,17 +576,34 @@ struct Component {
     bool anchored{};
 };
 
-[[nodiscard]] std::vector<VoxelBodyHandle>
-ordered_voxel_bodies(const auto& impl) {
+[[nodiscard]] std::
+    vector<VoxelBodyHandle>
+    /**
+     * @brief Returns the voxel bodies sorted by handle index for deterministic
+     * iteration.
+     * @param impl Scene state.
+     */
+    ordered_voxel_bodies(const auto& impl) {
     std::vector<VoxelBodyHandle> result(impl.voxel_bodies.handles().begin(),
                                         impl.voxel_bodies.handles().end());
     std::ranges::sort(result, {}, &VoxelBodyHandle::index);
     return result;
 }
 
-[[nodiscard]] std::vector<Component>
-connected_components(const VoxelGrid& grid, const std::vector<bool>& selected,
-                     std::int32_t anchor_below) {
+[[nodiscard]] std::
+    vector<Component>
+    /**
+     * @brief Finds the face-connected groups of selected cells with a
+     * breadth-first search.
+     * @param grid Grid that defines the dimensions.
+     * @param selected One flag per cell saying whether it is part of a group.
+     * @param anchor_below Cells at or below this layer anchor their group;
+     * negative anchors none.
+     * @return The groups in order of their first cell.
+     */
+    connected_components(const VoxelGrid& grid,
+                         const std::vector<bool>& selected,
+                         std::int32_t anchor_below) {
     const GridDims dims = grid.dims();
     std::vector<bool> visited(selected.size());
     std::vector<Component> result;
@@ -435,6 +667,11 @@ connected_components(const VoxelGrid& grid, const std::vector<bool>& selected,
     return result;
 }
 
+/**
+ * @brief Reads the current transform of a voxel body's physics body.
+ * @param impl Scene state.
+ * @param state State of the voxel body.
+ */
 [[nodiscard]] Transform state_transform(const auto& impl,
                                         const VoxelBodyState& state) {
     if (is_dynamic(state.kind)) {
@@ -443,11 +680,22 @@ connected_components(const VoxelGrid& grid, const std::vector<bool>& selected,
     return impl.physics.static_body(state.fixed).transform();
 }
 
+/** Linear and angular velocity handed to a new physics body. */
 struct MotionState {
     Vec3 linear{};
     Vec3 angular{};
 };
 
+/**
+ * @brief Replaces the physics body of a voxel body to give it another kind,
+ * keeping its pose and velocity. Does nothing if the kind is unchanged.
+ * @param impl Scene state.
+ * @param state State of the voxel body.
+ * @param owner Entity that owns the body.
+ * @param kind New kind.
+ * @param transform Pose of the new body.
+ * @param motion Velocities of the new body when it is dynamic.
+ */
 void set_state_kind(auto& impl, VoxelBodyState& state, EntityHandle owner,
                     VoxelBodyKind kind, Transform transform,
                     const MotionState& motion) {
@@ -498,6 +746,21 @@ void set_state_kind(auto& impl, VoxelBodyState& state, EntityHandle owner,
 }
 
 [[nodiscard]] VoxelBodyHandle
+/**
+ * @brief Creates a new voxel body, grid and entity for a connected group of cells split off a source body.
+ * The piece inherits the source entity's groups and activity.
+ * @param impl Scene state.
+ * @param source Entity of the source body.
+ * @param source_dims Dimensions of the source grid.
+ * @param palette Palette copied to the piece.
+ * @param source_cells Cells of the source grid.
+ * @param component Group of cells that forms the piece.
+ * @param kind Kind of the new body.
+ * @param anchor_below Anchor layer of the source body.
+ * @param source_transform Transform of the source grid.
+ * @param motion Velocities of the new body when it is dynamic.
+ * @return Handle of the new voxel body.
+ */
 create_piece(auto& impl, EntityHandle source, GridDims source_dims,
              const std::array<Material, VoxelGrid::palette_size>& palette,
              std::span<const MaterialId> source_cells,

@@ -69,16 +69,21 @@
 
 namespace voxel::editor {
 
-// The Private Use Area span the glyphs above fall in.
+/** @brief The first and last code points of the Private Use Area span the icon
+ * glyphs fall in. */
 inline constexpr unsigned int icon_range_first = 0xE061;
 inline constexpr unsigned int icon_range_last = 0xE3E8;
 
-// True once the icon font has been merged into the interface font's atlas.
+/** @brief Tells whether the icon font has been merged into the interface font's
+ * atlas. */
 [[nodiscard]] bool icons_available() noexcept;
 
-// The glyph when the font loaded and an empty string when it did not, so a
-// call site can concatenate unconditionally and fall back to text alone
-// rather than to a row of replacement boxes.
+/**
+ * @brief Returns the glyph when the icon font loaded and an empty string
+ * otherwise, so a call site can concatenate unconditionally and fall back to
+ * text alone.
+ * @param glyph One of the VOXEL_ICON glyph strings.
+ */
 [[nodiscard]] const char* icon(const char* glyph) noexcept;
 
 } // namespace voxel::editor

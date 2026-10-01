@@ -6,6 +6,14 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Sends a request to the editor session and returns its reply as a
+ * result.
+ * @param context The command context.
+ * @param request The request object.
+ * @param shape The layout of the reply.
+ * @return The reply, or a NoSession failure.
+ */
 [[nodiscard]] OpResult forward(Context& context, const Value& request,
                                Shape shape) {
     Failure failure;

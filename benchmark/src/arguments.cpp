@@ -12,8 +12,10 @@ namespace voxel::bench {
 
 namespace {
 
+/** The command line arguments as a span. */
 using Arguments = std::span<char*>;
 
+/** Returns the argument following a named option, or null when absent. */
 const char* option_value(Arguments arguments, std::string_view name) {
     for (std::size_t i = 1; i + 1 < arguments.size(); ++i) {
         if (name == arguments[i]) {
@@ -23,6 +25,7 @@ const char* option_value(Arguments arguments, std::string_view name) {
     return nullptr;
 }
 
+/** Reports whether a named flag is present. */
 bool has_flag(Arguments arguments, std::string_view name) {
     for (std::size_t i = 1; i < arguments.size(); ++i) {
         if (name == arguments[i]) {
@@ -32,6 +35,7 @@ bool has_flag(Arguments arguments, std::string_view name) {
     return false;
 }
 
+/** Splits text on a separator character. */
 std::vector<std::string> split(std::string_view text, char separator) {
     std::vector<std::string> parts;
     while (!text.empty()) {
@@ -43,6 +47,7 @@ std::vector<std::string> split(std::string_view text, char separator) {
     return parts;
 }
 
+/** Maps a window mode name to its mode. */
 std::optional<DisplayMode> mode_named(const std::string& name) {
     if (name == "windowed") {
         return DisplayMode::Windowed;
@@ -56,6 +61,7 @@ std::optional<DisplayMode> mode_named(const std::string& name) {
     return std::nullopt;
 }
 
+/** Applies the numeric options to the settings; always returns true. */
 bool apply_numbers(Arguments arguments, BenchmarkSettings& s) {
     const auto number = [&](std::string_view name, double& value) {
         if (const char* text = option_value(arguments, name)) {
@@ -77,6 +83,10 @@ bool apply_numbers(Arguments arguments, BenchmarkSettings& s) {
     return true;
 }
 
+/**
+ * Applies the scenario, window mode and resolution options.
+ * @return An error message, or an empty string on success.
+ */
 std::string apply_lists(Arguments arguments, BenchmarkSettings& s) {
     if (const char* text = option_value(arguments, "--scenario")) {
         const std::string_view value = text;

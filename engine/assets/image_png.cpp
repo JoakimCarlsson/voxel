@@ -11,9 +11,16 @@
 namespace voxel {
 namespace {
 
+/** Largest payload of one stored deflate block. */
 constexpr std::size_t stored_block_limit = 65535;
+/** Modulus of the Adler-32 checksum. */
 constexpr std::uint32_t adler_modulus = 65521;
 
+/**
+ * @brief Appends a 32-bit value in big-endian order.
+ * @param out Output bytes.
+ * @param value Value to append.
+ */
 void push_be32(std::string& out, std::uint32_t value) {
     out.push_back(static_cast<char>((value >> 24) & 0xFF));
     out.push_back(static_cast<char>((value >> 16) & 0xFF));
@@ -21,6 +28,10 @@ void push_be32(std::string& out, std::uint32_t value) {
     out.push_back(static_cast<char>(value & 0xFF));
 }
 
+/**
+ * @brief Returns the lazily built CRC-32 lookup table.
+ * @return The 256-entry table.
+ */
 [[nodiscard]] const std::array<std::uint32_t, 256>& crc_table() {
     static const std::array<std::uint32_t, 256> table = [] {
         std::array<std::uint32_t, 256> values{};
@@ -37,6 +48,11 @@ void push_be32(std::string& out, std::uint32_t value) {
     return table;
 }
 
+/**
+ * @brief Computes the CRC-32 of bytes.
+ * @param bytes Input bytes.
+ * @return The checksum.
+ */
 [[nodiscard]] std::uint32_t crc32_of(std::string_view bytes) {
     std::uint32_t value = 0xFFFFFFFFU;
     for (const char character : bytes) {
@@ -46,6 +62,11 @@ void push_be32(std::string& out, std::uint32_t value) {
     return value ^ 0xFFFFFFFFU;
 }
 
+/**
+ * @brief Computes the Adler-32 checksum of bytes.
+ * @param bytes Input bytes.
+ * @return The checksum.
+ */
 [[nodiscard]] std::uint32_t adler32_of(std::string_view bytes) {
     std::uint32_t low = 1;
     std::uint32_t high = 0;
@@ -56,6 +77,12 @@ void push_be32(std::string& out, std::uint32_t value) {
     return (high << 16) | low;
 }
 
+/**
+ * @brief Appends a PNG chunk with its length and CRC.
+ * @param out Output bytes.
+ * @param name Four-character chunk type.
+ * @param content Chunk payload.
+ */
 void push_chunk(std::string& out, const char (&name)[5],
                 std::string_view content) {
     push_be32(out, static_cast<std::uint32_t>(content.size()));
@@ -65,6 +92,11 @@ void push_chunk(std::string& out, const char (&name)[5],
     push_be32(out, crc32_of(std::string_view{out}.substr(start)));
 }
 
+/**
+ * @brief Wraps bytes in a zlib stream of uncompressed deflate blocks.
+ * @param raw Bytes to wrap.
+ * @return The zlib stream with its Adler-32 trailer.
+ */
 [[nodiscard]] std::string deflate_stored(std::string_view raw) {
     std::string out;
     out.push_back(static_cast<char>(0x78));

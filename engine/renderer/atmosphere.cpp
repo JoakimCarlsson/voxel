@@ -15,25 +15,31 @@ constexpr int ambient_directions = 32;
 constexpr float ambient_sky_weight = 0.75F;
 constexpr float inverse_pi = std::numbers::inv_pi_v<float>;
 
+/** Ray march settings: step count and the atmosphere being marched. */
 struct March {
     int steps{};
     const AtmosphereParameters* atmosphere{};
 };
 
+/** Relative Rayleigh, Mie and ozone densities at one altitude. */
 struct Density {
     float rayleigh{};
     float mie{};
     float ozone{};
 };
 
+/** @brief Component-wise product of two vectors. */
 [[nodiscard]] Vec3 multiply(Vec3 a, Vec3 b) noexcept {
     return Vec3{a.x * b.x, a.y * b.y, a.z * b.z};
 }
 
+/** @brief Component-wise exponential. */
 [[nodiscard]] Vec3 exp_of(Vec3 a) noexcept {
     return Vec3{std::exp(a.x), std::exp(a.y), std::exp(a.z)};
 }
 
+/** @brief Densities at an altitude: exponential falloff for Rayleigh and Mie, a
+ * triangular profile for ozone. */
 [[nodiscard]] Density density_at(const AtmosphereParameters& atmosphere,
                                  float altitude_km) noexcept {
     return Density{std::exp(-altitude_km / atmosphere.rayleigh_height_km),
@@ -43,6 +49,8 @@ struct Density {
                                              atmosphere_ozone_half_width_km)};
 }
 
+/** @brief Total extinction coefficient for the given densities, with Mie scaled
+ * by haze. */
 [[nodiscard]] Vec3 extinction_of(const AtmosphereParameters& atmosphere,
                                  const Density& density) noexcept {
     const float mie = atmosphere.mie_extinction * atmosphere.haze * density.mie;
@@ -50,6 +58,7 @@ struct Density {
            atmosphere.ozone * density.ozone;
 }
 
+/** @brief Extinction at a point given relative to the planet centre. */
 [[nodiscard]] Vec3 extinction_at(const AtmosphereParameters& atmosphere,
                                  Vec3 point) noexcept {
     return extinction_of(
@@ -57,6 +66,12 @@ struct Density {
         density_at(atmosphere, length(point) - atmosphere.ground_km));
 }
 
+/**
+ * @brief Distance along the ray to the planet surface, or -1 when the ray
+ * points up or misses.
+ * @param radius Distance of the origin from the planet centre.
+ * @param mu Cosine of the ray's angle from the local zenith.
+ */
 [[nodiscard]] float ground_distance(const AtmosphereParameters& atmosphere,
                                     float radius, float mu) noexcept {
     if (mu >= 0.0F) {
@@ -72,6 +87,8 @@ struct Density {
     return -projected - std::sqrt(discriminant);
 }
 
+/** @brief Distance along the ray to the top of the atmosphere, never negative.
+ */
 [[nodiscard]] float top_distance(const AtmosphereParameters& atmosphere,
                                  float radius, float mu) noexcept {
     const float projected = radius * mu;
@@ -81,6 +98,7 @@ struct Density {
     return std::max(-projected + std::sqrt(std::max(discriminant, 0.0F)), 0.0F);
 }
 
+/** @brief Integrates extinction along a segment with midpoint steps. */
 [[nodiscard]] Vec3 optical_depth(Vec3 origin, Vec3 direction, float distance,
                                  const March& march) noexcept {
     const float step = distance / static_cast<float>(march.steps);
@@ -93,6 +111,8 @@ struct Density {
     return depth;
 }
 
+/** @brief Transmittance from a point to the top of the atmosphere along a
+ * direction; zero when the ground blocks it. */
 [[nodiscard]] Vec3 transmittance_from(Vec3 origin, Vec3 direction,
                                       const March& march) noexcept {
     const float radius = length(origin);
@@ -104,10 +124,13 @@ struct Density {
         origin, direction, top_distance(*march.atmosphere, radius, mu), march));
 }
 
+/** @brief Rayleigh phase function for the cosine of the scattering angle. */
 [[nodiscard]] float rayleigh_phase(float mu) noexcept {
     return 3.0F / (16.0F * std::numbers::pi_v<float>)*(1.0F + mu * mu);
 }
 
+/** @brief Cornette-Shanks Mie phase function for the cosine of the scattering
+ * angle and anisotropy g. */
 [[nodiscard]] float mie_phase(float mu, float g) noexcept {
     const float g2 = g * g;
     const float denominator = 1.0F + g2 - 2.0F * g * mu;
@@ -116,11 +139,14 @@ struct Density {
            ((2.0F + g2) * denominator * std::sqrt(denominator));
 }
 
+/** @brief Viewer position above the planet centre on the +Y axis. */
 [[nodiscard]] Vec3
 view_origin(const AtmosphereParameters& atmosphere) noexcept {
     return Vec3{0.0F, atmosphere.ground_km + atmosphere.altitude_km, 0.0F};
 }
 
+/** @brief Irradiance on an upward-facing ground normal at a point, summed over
+ * lights attenuated by atmospheric transmittance. */
 [[nodiscard]] Vec3
 ground_irradiance(const AtmosphereParameters& atmosphere, Vec3 point,
                   std::span<const SkyLight> lights) noexcept {

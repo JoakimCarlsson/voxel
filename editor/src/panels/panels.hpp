@@ -9,9 +9,15 @@ namespace voxel::editor {
 
 struct EditorContext;
 
-// The icon glyph standing for a component type, so the hierarchy row and the
-// inspector header agree on what a camera or a light looks like. A null type
-// is one with no registered schema.
+/**
+ * @brief Returns the icon glyph standing for a component type.
+ *
+ * The hierarchy row and the inspector header share it, so both agree on what a
+ * camera or a light looks like.
+ *
+ * @param type Component type, or null for one with no registered schema.
+ * @return The glyph text.
+ */
 [[nodiscard]] const char* component_glyph(const ComponentTypeDescriptor* type);
 
 void request_hierarchy_rename(Guid node);

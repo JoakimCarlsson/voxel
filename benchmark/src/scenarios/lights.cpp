@@ -14,22 +14,28 @@ constexpr std::array<Color, 4> palette{
     Color{1.0F, 0.75F, 0.45F}, Color{0.5F, 0.7F, 1.0F}, Color{1.0F, 0.4F, 0.4F},
     Color{0.6F, 1.0F, 0.6F}};
 
+/** Adds shadowed point and spot lights over a lit district. */
 class Lights final : public Scenario {
   public:
+    /** Prepares the order in which lattice cells are lit. */
     Lights() : order_{centre_out_order(light_lattice)} {}
 
+    /** Returns the scenario name, "lights". */
     [[nodiscard]] std::string_view name() const override {
         return "lights";
     }
 
+    /** Returns the load unit, "lights". */
     [[nodiscard]] std::string_view unit() const override {
         return "lights";
     }
 
+    /** Returns the load of the first stage: 8. */
     [[nodiscard]] std::uint32_t first_units() const override {
         return 8;
     }
 
+    /** Adds the district and a light fog. */
     void build(Scene& scene) override {
         add_camera_and_sun(scene);
         district_.configure_world(scene);
@@ -43,6 +49,10 @@ class Lights final : public Scenario {
         environment.set_fog(fog);
     }
 
+    /**
+     * Adds a light per unit at a jittered lattice position; every fourth is a
+     * spot light.
+     */
     void raise(Scene& scene, UnitRange range) override {
         const std::uint32_t lattice_cells = light_lattice * light_lattice;
         for (std::uint32_t index = range.from; index < range.to; ++index) {
@@ -80,6 +90,7 @@ class Lights final : public Scenario {
         }
     }
 
+    /** Frames the lit district. */
     [[nodiscard]] CameraShot shot(std::uint32_t) const override {
         const float extent = District::extent_for(lit_buildings);
         return {

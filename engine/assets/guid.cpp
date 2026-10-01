@@ -5,13 +5,23 @@
 namespace voxel {
 namespace {
 
+/** Number of hexadecimal characters in a Guid's text form. */
 constexpr std::size_t guid_text_length = 32;
 
+/**
+ * @brief Returns the thread-local random generator used for Guids.
+ * @return The generator.
+ */
 [[nodiscard]] std::mt19937_64& engine() {
     static thread_local std::mt19937_64 generator{std::random_device{}()};
     return generator;
 }
 
+/**
+ * @brief Converts a hexadecimal digit.
+ * @param character Digit character, either case.
+ * @return The digit value, or nullopt for a non-hex character.
+ */
 [[nodiscard]] std::optional<std::uint64_t> hex_value(char character) noexcept {
     if (character >= '0' && character <= '9') {
         return static_cast<std::uint64_t>(character - '0');
@@ -25,6 +35,11 @@ constexpr std::size_t guid_text_length = 32;
     return std::nullopt;
 }
 
+/**
+ * @brief Appends a value as 16 lowercase hexadecimal digits.
+ * @param out Output text.
+ * @param value Value to append.
+ */
 void append_hex(std::string& out, std::uint64_t value) {
     constexpr std::array<char, 16> digits{'0', '1', '2', '3', '4', '5',
                                           '6', '7', '8', '9', 'a', 'b',

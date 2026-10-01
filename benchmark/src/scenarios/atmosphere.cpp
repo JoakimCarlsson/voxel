@@ -13,6 +13,7 @@ constexpr float wind_heading = 0.349066F;
 constexpr Color fog_colour{0.66F, 0.69F, 0.72F};
 constexpr std::uint64_t strike_period = 90;
 
+/** Returns the field particle effect of rain or snow. */
 ParticleEffectAsset precipitation(bool snow) {
     ParticleEffectAsset effect;
     effect.amount = 16;
@@ -41,6 +42,7 @@ ParticleEffectAsset precipitation(bool snow) {
     return effect;
 }
 
+/** Adds a disabled emitter for rain or snow. */
 ParticleEmitterHandle add_emitter(Scene& scene, bool snow) {
     const ParticleEffectHandle effect =
         scene.particles().add_effect(precipitation(snow));
@@ -50,6 +52,7 @@ ParticleEmitterHandle add_emitter(Scene& scene, bool snow) {
     return handle;
 }
 
+/** Enables an emitter at an amount ratio and moves it to a position. */
 void drive(Scene& scene, ParticleEmitterHandle handle, float amount,
            Vec3 position) {
     ParticleEmitter& emitter = scene.particles().emitter(handle);

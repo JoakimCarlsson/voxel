@@ -8,6 +8,8 @@
 namespace voxel::ui {
 namespace {
 
+/** @brief Packs a color into 8-bit RGBA, red in the lowest byte, clamping each
+ * channel to [0, 1]. */
 [[nodiscard]] std::uint32_t packed(Color4 color) {
     const auto channel = [](float value) {
         return static_cast<std::uint32_t>(

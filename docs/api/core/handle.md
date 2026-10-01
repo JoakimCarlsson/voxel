@@ -31,6 +31,7 @@ are declared, never defined.
 
 | Alias | Refers to |
 | --- | --- |
+| `EntityHandle` | [`Entity`](../scene/entity.md) |
 | `CameraHandle` | [`Camera`](../scene/camera.md) |
 | `VoxelGridHandle` | [`VoxelGrid`](../voxel/voxel-grid.md) |
 | `DirectionalLightHandle` | [`DirectionalLight`](../scene/light.md) |
@@ -45,6 +46,8 @@ are declared, never defined.
 | `AudioListenerHandle` | [`AudioListener`](../audio/audio-world.md) |
 | `AudioPlaybackHandle` | One playback voice |
 | `AudioZoneHandle` | [`AudioZone`](../audio/audio-zone.md) |
+| `AnimationClipHandle` | [An animation clip](../scene/animation-clip.md) loaded into an `AnimationWorld` |
+| `AnimationPlayerHandle` | [`AnimationPlayer`](../scene/animation.md) |
 | `ParticleEffectHandle` | [A particle effect](../scene/particle-effect.md) loaded into a `ParticleWorld` |
 | `ParticleEmitterHandle` | [`ParticleEmitter`](../scene/particles.md) |
 

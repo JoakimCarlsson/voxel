@@ -12,11 +12,14 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+/** @brief Returns the milliseconds elapsed since @p start. */
 [[nodiscard]] double milliseconds_since(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start)
         .count();
 }
 
+/** Size of an audio benchmark scene: source, zone and wall counts and
+ * obstruction queries per frame. */
 struct SceneShape {
     const char* name;
     std::size_t sources;
@@ -25,6 +28,8 @@ struct SceneShape {
     std::uint32_t queries_per_frame;
 };
 
+/** @brief Creates a mono 48 kHz clip of @p frames frames at constant amplitude.
+ */
 [[nodiscard]] voxel::AudioClip tone(std::int64_t frames) {
     voxel::AudioClipInfo info;
     info.sample_rate = 48000;
@@ -34,6 +39,8 @@ struct SceneShape {
         info, std::vector<float>(static_cast<std::size_t>(frames), 0.25F)};
 }
 
+/** @brief Populates @p scene with the audio sources, zones and wall bodies
+ * described by @p shape. */
 void build(voxel::Scene& scene, const SceneShape& shape) {
     voxel::AudioWorldConfig config;
     config.backend = voxel::AudioBackendKind::Null;
@@ -101,6 +108,8 @@ void build(voxel::Scene& scene, const SceneShape& shape) {
     scene.resolve_transforms();
 }
 
+/** @brief Times @p frames frames of transform resolution, obstruction casts and
+ * audio update on a @p shape scene and prints the result. */
 void run(const SceneShape& shape, std::size_t frames) {
     voxel::Scene scene;
     build(scene, shape);
@@ -126,6 +135,8 @@ void run(const SceneShape& shape, std::size_t frames) {
         stats.dropped_commands);
 }
 
+/** @brief Times @p blocks renders of 1024-frame mix blocks and prints the cost
+ * as a share of real time. */
 void run_mix(std::size_t blocks) {
     voxel::Scene scene;
     build(scene, SceneShape{"mix", 32, 4, 8, 8});
@@ -146,6 +157,8 @@ void run_mix(std::size_t blocks) {
 
 } // namespace
 
+/** @brief Runs each audio scene shape and the mix benchmark, returning nonzero
+ * when an exception escapes. */
 int main() {
     try {
         for (int repeat = 0; repeat < 3; ++repeat) {

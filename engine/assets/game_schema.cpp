@@ -11,10 +11,19 @@
 namespace voxel {
 namespace {
 
+/**
+ * Value of the `format` member that identifies a game schema document.
+ */
 constexpr const char* schema_format = "voxel.game_schema";
 
-[[nodiscard]] json::Value
-write_property_descriptor(const PropertyDescriptor& property) {
+[[nodiscard]] json::
+    Value
+    /**
+     * @brief Encodes a property descriptor as a JSON object.
+     * @param property Descriptor to encode.
+     * @return The object value.
+     */
+    write_property_descriptor(const PropertyDescriptor& property) {
     json::Value options = json::Value::array();
     for (const PropertyEnumOption& option : property.options) {
         json::Value entry = json::Value::object();
@@ -39,6 +48,12 @@ write_property_descriptor(const PropertyDescriptor& property) {
 }
 
 [[nodiscard]] PropertyDescriptor
+/**
+ * @brief Decodes a property descriptor, defaulting absent members.
+ * @param source Object value.
+ * @return The descriptor.
+ * @throws std::runtime_error On an unknown property type key.
+ */
 read_property_descriptor(const json::Value& source) {
     PropertyDescriptor property;
     property.key = source.string_or("key", {});
@@ -64,6 +79,11 @@ read_property_descriptor(const json::Value& source) {
     return property;
 }
 
+/**
+ * @brief Encodes strings as a JSON array.
+ * @param values Strings to encode.
+ * @return The array value.
+ */
 [[nodiscard]] json::Value strings(const std::vector<std::string>& values) {
     json::Value result = json::Value::array();
     for (const std::string& value : values) {
@@ -72,6 +92,11 @@ read_property_descriptor(const json::Value& source) {
     return result;
 }
 
+/**
+ * @brief Decodes a JSON array of strings.
+ * @param value Array value, may be null.
+ * @return The strings; empty when absent or not an array.
+ */
 [[nodiscard]] std::vector<std::string> read_strings(const json::Value* value) {
     std::vector<std::string> result;
     if (value == nullptr || !value->is(json::Kind::Array)) {
@@ -83,6 +108,11 @@ read_property_descriptor(const json::Value& source) {
     return result;
 }
 
+/**
+ * @brief Encodes a component type descriptor as a JSON object.
+ * @param type Descriptor to encode.
+ * @return The object value.
+ */
 [[nodiscard]] json::Value write_type(const ComponentTypeDescriptor& type) {
     json::Value properties = json::Value::array();
     for (const PropertyDescriptor& property : type.properties) {
@@ -101,6 +131,11 @@ read_property_descriptor(const json::Value& source) {
     return result;
 }
 
+/**
+ * @brief Decodes a component type descriptor, marking it as game sourced.
+ * @param source Object value.
+ * @return The descriptor.
+ */
 [[nodiscard]] ComponentTypeDescriptor read_type(const json::Value& source) {
     ComponentTypeDescriptor type;
     type.key = source.string_or("key", {});

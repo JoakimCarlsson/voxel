@@ -32,15 +32,25 @@ constexpr double slow_frame_ms = 1000.0 / 30.0;
 constexpr double summary_interval_seconds = 0.5;
 constexpr double live_frame_interval_seconds = 0.5;
 
+/** A zone name in the merged zone tree, with the indices of its child nodes. */
 struct LayoutNode {
     std::uint32_t name{};
     std::vector<std::size_t> children;
 };
 
+/** A tree of zone names merged across calls, so repeated zones of a frame share
+ * one row. */
 class ZoneLayout final {
   public:
+    /** @brief Creates a layout holding only the root node. */
     ZoneLayout() : nodes_(1) {}
 
+    /**
+     * @brief Finds or adds the child of a node named like a zone.
+     * @param parent Parent node index.
+     * @param zone Zone supplying the name.
+     * @return The child node index.
+     */
     [[nodiscard]] std::size_t child(std::size_t parent,
                                     const ProfileZone& zone) {
         for (const std::size_t existing : nodes_[parent].children) {
@@ -55,6 +65,13 @@ class ZoneLayout final {
     }
 
     [[nodiscard]] std::vector<std::size_t>
+    /**
+     * @brief Assigns each zone of a frame to a layout node, adding nodes as
+     * needed.
+     * @param zones Zones in recording order; a parent precedes its children.
+     * @return The node index of each zone; zones without a valid parent sit
+     * under the root.
+     */
     place(std::span<const ProfileZone> zones) {
         std::vector<std::size_t> placed(zones.size(), 0);
         for (std::size_t index = 0; index < zones.size(); ++index) {
@@ -68,12 +85,15 @@ class ZoneLayout final {
         return placed;
     }
 
+    /** @brief Returns a node by index. */
     [[nodiscard]] const LayoutNode& node(std::size_t index) const {
         return nodes_[index];
     }
+    /** @brief Returns the node count, including the root. */
     [[nodiscard]] std::size_t size() const noexcept {
         return nodes_.size();
     }
+    /** @brief Resets the layout to only the root node. */
     void clear() {
         nodes_.assign(1, LayoutNode{});
     }
@@ -82,6 +102,8 @@ class ZoneLayout final {
     std::vector<LayoutNode> nodes_;
 };
 
+/** The panel's persistent state: selected and live frames, zone layouts, pause
+ * flag, cached summary and filter. */
 struct ProfilerView {
     std::optional<std::uint64_t> selected;
     std::optional<std::uint64_t> live;
@@ -97,11 +119,17 @@ struct ProfilerView {
     ImGuiTextFilter filter;
 };
 
+/** @brief Returns the panel's persistent state. */
 [[nodiscard]] ProfilerView& view() {
     static ProfilerView state;
     return state;
 }
 
+/**
+ * @brief Colours a frame by budget: error beyond 30 fps, warning beyond 60 fps,
+ * otherwise accent.
+ * @param milliseconds Frame duration.
+ */
 [[nodiscard]] ImU32 frame_color(double milliseconds) {
     if (milliseconds > slow_frame_ms) {
         return palette().error;
@@ -112,6 +140,10 @@ struct ProfilerView {
     return palette().accent;
 }
 
+/**
+ * @brief Derives a stable colour from a zone name.
+ * @param name Zone name hashed to a hue.
+ */
 [[nodiscard]] ImU32 zone_color(std::string_view name) {
     const std::size_t hash = std::hash<std::string_view>{}(name);
     constexpr std::size_t hue_steps = 360;
@@ -120,12 +152,22 @@ struct ProfilerView {
     return ImColor::HSV(hue, 0.45F, 0.70F);
 }
 
+/**
+ * @brief Draws text in the secondary text colour.
+ * @param text Text drawn.
+ */
 void secondary_text(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, to_vec4(palette().text_secondary));
     ImGui::TextUnformatted(text);
     ImGui::PopStyleColor();
 }
 
+/**
+ * @brief Looks up a frame by its index.
+ * @param capture Capture searched.
+ * @param index Frame index.
+ * @return The frame, or null when it is not in the capture.
+ */
 [[nodiscard]] const ProfileFrame* find_frame(const ProfileCapture& capture,
                                              std::uint64_t index) {
     const auto found =
@@ -133,6 +175,13 @@ void secondary_text(const char* text) {
     return found == capture.frames.end() ? nullptr : &*found;
 }
 
+/**
+ * @brief Chooses the frame the detail tabs show: the selected one, else a live
+ * frame refreshed twice a second.
+ * @param capture Capture read.
+ * @param state Panel state; a selection that no longer exists is cleared.
+ * @return The frame, or null when the capture has none.
+ */
 [[nodiscard]] const ProfileFrame* shown_frame(const ProfileCapture& capture,
                                               ProfilerView& state) {
     if (capture.frames.empty()) {
@@ -157,6 +206,12 @@ void secondary_text(const char* text) {
     return live;
 }
 
+/**
+ * @brief Recomputes the statistics summary when the capture changed, at most
+ * twice a second while following and not while paused.
+ * @param feed Profile source.
+ * @param state Panel state receiving the summary.
+ */
 void refresh_summary(const ProfileFeed& feed, ProfilerView& state) {
     const double now = ImGui::GetTime();
     const bool stale = state.summary_revision != feed.revision();
@@ -170,6 +225,12 @@ void refresh_summary(const ProfileFeed& feed, ProfilerView& state) {
     state.summary_time = now;
 }
 
+/**
+ * @brief Shows a file dialog and loads the chosen `.vprof` capture into the
+ * feed.
+ * @param feed Feed that loads the file; it must outlive the dialog.
+ * @param directory Directory the dialog starts in.
+ */
 void open_capture(ProfileFeed& feed, const std::filesystem::path& directory) {
     FileDialog dialog;
     dialog.title = "Open Profile Capture";
@@ -188,6 +249,12 @@ void open_capture(ProfileFeed& feed, const std::filesystem::path& directory) {
         });
 }
 
+/**
+ * @brief Shows a save dialog and copies the feed's capture file to the chosen
+ * path, logging the outcome.
+ * @param feed Feed whose file is copied.
+ * @param console Console receiving the result; it must outlive the dialog.
+ */
 void save_capture(const ProfileFeed& feed, ConsoleLog& console) {
     const std::filesystem::path& source = feed.path();
     FileDialog dialog;
@@ -217,6 +284,13 @@ void save_capture(const ProfileFeed& feed, ConsoleLog& console) {
         });
 }
 
+/**
+ * @brief Draws the pause, open, save, clear, profile-on-play and latest
+ * controls, the capture description and any feed error.
+ * @param context Editor state.
+ * @param feed Profile source.
+ * @param state Panel state.
+ */
 void draw_toolbar(EditorContext& context, ProfileFeed& feed,
                   ProfilerView& state) {
     if (feed.following()) {
@@ -266,11 +340,21 @@ void draw_toolbar(EditorContext& context, ProfileFeed& feed,
     }
 }
 
+/**
+ * @brief Converts a frame duration to a rate.
+ * @param milliseconds Frame duration.
+ * @return Frames per second, 0 for a non-positive duration.
+ */
 [[nodiscard]] double frames_per_second(double milliseconds) {
     constexpr double milliseconds_per_second = 1000.0;
     return milliseconds > 0.0 ? milliseconds_per_second / milliseconds : 0.0;
 }
 
+/**
+ * @brief Draws the frame rate, 1% low and the CPU and GPU time percentiles on
+ * one line.
+ * @param summary Statistics of the capture.
+ */
 void draw_distribution_line(const ProfileSummary& summary) {
     const ProfileDistribution& cpu = summary.frame;
     const ProfileDistribution& gpu = summary.gpu;
@@ -284,6 +368,13 @@ void draw_distribution_line(const ProfileSummary& summary) {
                 gpu.p95_ms, gpu.p99_ms, gpu.max_ms);
 }
 
+/**
+ * @brief Draws a bar graph of recent frame times with a GPU line and the 60 and
+ * 30 fps budgets, selecting a frame on click.
+ * @param capture Capture read.
+ * @param state Panel state receiving the selection.
+ * @param summary Statistics used to scale the graph.
+ */
 void draw_frame_graph(const ProfileCapture& capture, ProfilerView& state,
                       const ProfileSummary& summary) {
     const float width = ImGui::GetContentRegionAvail().x;
@@ -344,6 +435,11 @@ void draw_frame_graph(const ProfileCapture& capture, ProfilerView& state,
     }
 }
 
+/**
+ * @brief Computes the nesting depth of each zone.
+ * @param zones Zones in recording order.
+ * @return The depth of each zone, 0 for those without a valid parent.
+ */
 [[nodiscard]] std::vector<int> zone_depths(std::span<const ProfileZone> zones) {
     std::vector<int> depths(zones.size(), 0);
     for (std::size_t index = 0; index < zones.size(); ++index) {
@@ -355,12 +451,15 @@ void draw_frame_graph(const ProfileCapture& capture, ProfilerView& state,
     return depths;
 }
 
+/** Accumulated time and call count of a layout node within one frame. */
 struct NodeTiming {
     double total_ms{};
     double child_ms{};
     int calls{};
 };
 
+/** Everything needed to draw a zone table: the capture, the layout, per-node
+ * timings and the frame time. */
 struct ZoneTree {
     const ProfileCapture& capture;
     const ZoneLayout& layout;
@@ -368,6 +467,12 @@ struct ZoneTree {
     double frame_ms{};
 };
 
+/**
+ * @brief Draws the table rows of a node's children recursively, with total,
+ * self, share and call columns.
+ * @param tree Capture, layout and timings.
+ * @param node Node whose children are drawn.
+ */
 void draw_zone_rows(const ZoneTree& tree, std::size_t node) {
     for (const std::size_t index : tree.layout.node(node).children) {
         const LayoutNode& entry = tree.layout.node(index);
@@ -402,6 +507,15 @@ void draw_zone_rows(const ZoneTree& tree, std::size_t node) {
     }
 }
 
+/**
+ * @brief Draws a table of the zones of one frame, merged by name and nested by
+ * parent.
+ * @param id ImGui table identifier.
+ * @param capture Capture providing names.
+ * @param layout Layout updated with the frame's zones.
+ * @param zones Zones of the frame.
+ * @param frame_ms Duration the share column is relative to.
+ */
 void draw_zone_table(const char* id, const ProfileCapture& capture,
                      ZoneLayout& layout, std::span<const ProfileZone> zones,
                      double frame_ms) {
@@ -438,6 +552,12 @@ void draw_zone_table(const char* id, const ProfileCapture& capture,
     ImGui::EndTable();
 }
 
+/**
+ * @brief Draws the CPU, GPU and other-thread zone tables of a frame.
+ * @param capture Capture providing names.
+ * @param frame Frame shown.
+ * @param state Panel state holding the layouts.
+ */
 void draw_frame_tab(const ProfileCapture& capture, const ProfileFrame& frame,
                     ProfilerView& state) {
     ImGui::Text("Frame %llu: CPU %.3f ms, GPU %.3f ms",
@@ -459,6 +579,12 @@ void draw_frame_tab(const ProfileCapture& capture, const ProfileFrame& frame,
     ImGui::EndChild();
 }
 
+/**
+ * @brief Draws the startup duration, the first frame time and the startup zone
+ * table.
+ * @param capture Capture read.
+ * @param state Panel state holding the layout.
+ */
 void draw_startup_tab(const ProfileCapture& capture, ProfilerView& state) {
     if (!capture.startup.has_value()) {
         secondary_text("This capture has no startup record.");
@@ -481,6 +607,16 @@ void draw_startup_tab(const ProfileCapture& capture, ProfilerView& state) {
     ImGui::EndChild();
 }
 
+/**
+ * @brief Draws zones as nested bars scaled to a time span, labelled when wide
+ * enough, with a tooltip on hover.
+ * @param capture Capture providing names.
+ * @param zones Zones drawn.
+ * @param span_ms Duration mapped to the full width.
+ * @param origin Top-left corner in pixels.
+ * @param width Width in pixels.
+ * @return The height used, 0 when nothing is drawn.
+ */
 float draw_flame(const ProfileCapture& capture,
                  std::span<const ProfileZone> zones, double span_ms,
                  ImVec2 origin, float width) {
@@ -525,6 +661,11 @@ float draw_flame(const ProfileCapture& capture,
     return static_cast<float>(rows) * timeline_row_height;
 }
 
+/**
+ * @brief Draws the CPU and GPU flame graphs of a frame.
+ * @param capture Capture providing names.
+ * @param frame Frame shown.
+ */
 void draw_timeline_tab(const ProfileCapture& capture,
                        const ProfileFrame& frame) {
     if (!ImGui::BeginChild("timeline", ImVec2{0.0F, 0.0F}, ImGuiChildFlags_None,
@@ -545,6 +686,10 @@ void draw_timeline_tab(const ProfileCapture& capture,
     ImGui::EndChild();
 }
 
+/**
+ * @brief Returns the heading of a profile track.
+ * @param track Track named.
+ */
 [[nodiscard]] const char* track_label(ProfileTrack track) {
     switch (track) {
     case ProfileTrack::Cpu:
@@ -557,6 +702,10 @@ void draw_timeline_tab(const ProfileCapture& capture,
     return "Other threads";
 }
 
+/**
+ * @brief Draws the filterable statistics table of every zone, grouped by track.
+ * @param state Panel state holding the summary and filter.
+ */
 void draw_summary_tab(ProfilerView& state) {
     state.filter.Draw("Filter", ImGui::GetFontSize() * 16.0F);
     constexpr ImGuiTableFlags flags =
@@ -606,17 +755,34 @@ void draw_summary_tab(ProfilerView& state) {
     ImGui::EndTable();
 }
 
+/**
+ * @brief Returns the part of a counter name before the first slash.
+ * @param name Counter name.
+ * @return The group, or "other" when the name has no slash.
+ */
 [[nodiscard]] std::string_view counter_group(std::string_view name) {
     const std::size_t slash = name.find('/');
     return slash == std::string_view::npos ? std::string_view{"other"}
                                            : name.substr(0, slash);
 }
 
+/**
+ * @brief Returns the part of a counter name after the first slash.
+ * @param name Counter name.
+ * @return The label, or the whole name when it has no slash.
+ */
 [[nodiscard]] std::string_view counter_label(std::string_view name) {
     const std::size_t slash = name.find('/');
     return slash == std::string_view::npos ? name : name.substr(slash + 1);
 }
 
+/**
+ * @brief Draws one counter row with its value in the shown frame and its mean,
+ * minimum and maximum.
+ * @param capture Capture providing names.
+ * @param frame Frame whose value is shown.
+ * @param counter Statistics of the counter.
+ */
 void draw_counter_row(const ProfileCapture& capture, const ProfileFrame& frame,
                       const ProfileCounterStatistic& counter) {
     ImGui::TableNextRow();
@@ -639,6 +805,12 @@ void draw_counter_row(const ProfileCapture& capture, const ProfileFrame& frame,
     }
 }
 
+/**
+ * @brief Draws the counters table, grouped by name prefix.
+ * @param capture Capture providing names.
+ * @param frame Frame whose values are shown.
+ * @param state Panel state holding the summary.
+ */
 void draw_counters_tab(const ProfileCapture& capture, const ProfileFrame& frame,
                        const ProfilerView& state) {
     constexpr ImGuiTableFlags flags =

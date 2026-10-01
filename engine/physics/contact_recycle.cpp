@@ -7,19 +7,44 @@ namespace voxel {
 
 namespace {
 
+/**
+ * @brief Transforms a world point into a pose's local space.
+ * @param pose Box pose.
+ * @param world World-space point.
+ * @return Local-space point.
+ */
 [[nodiscard]] Vec3 to_local(const BoxPose& pose, Vec3 world) noexcept {
     return transposed(pose.basis) * (world - pose.center);
 }
 
+/**
+ * @brief Transforms a local point into world space.
+ * @param pose Box pose.
+ * @param local Local-space point.
+ * @return World-space point.
+ */
 [[nodiscard]] Vec3 to_world(const BoxPose& pose, Vec3 local) noexcept {
     return pose.center + pose.basis * local;
 }
 
+/**
+ * @brief Computes a cross product with every term added, as used for a
+ * conservative arc bound.
+ * @param a Left operand.
+ * @param b Right operand.
+ * @return Cross product with additive terms.
+ */
 [[nodiscard]] Vec3 modified_cross(Vec3 a, Vec3 b) noexcept {
     return {a.y * b.z + a.z * b.y, a.z * b.x + a.x * b.z,
             a.x * b.y + a.y * b.x};
 }
 
+/**
+ * @brief Measures how close two orientations are.
+ * @param current Current rotation.
+ * @param cached Cached rotation.
+ * @return Squared dot product, one when identical.
+ */
 [[nodiscard]] float rotation_closeness(Quat current, Quat cached) noexcept {
     const float cosine = dot(current, cached);
     return cosine * cosine;

@@ -5,7 +5,8 @@
 ```
 
 Shows one child at a time with a tab strip above it. Every non-top-level child
-is a page, in order; `set_tab_title` names the tab at an index.
+is a page, in order; `set_tab_title` names the tab at an index and
+`tab_count` reports how many pages there are.
 
 ```cpp
 auto& tabs = window.add<voxel::ui::TabContainer>();

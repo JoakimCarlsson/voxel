@@ -11,6 +11,12 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Wraps a position into [0, length).
+ * @param position Position in seconds, possibly negative or past the end.
+ * @param length Length of the range; zero is returned for a non-positive
+ * length.
+ */
 [[nodiscard]] float wrapped_position(float position, float length) noexcept {
     if (length <= 0.0F) {
         return 0.0F;
@@ -379,7 +385,11 @@ bool AnimationPlayer::finished() const noexcept {
     return finished_;
 }
 
+/** State of an animation world: its clips, players and the scratch used while
+ * sampling. */
 struct AnimationWorld::Impl {
+    /** A player with the samples, event triggers and status changes of its
+     * latest advance. */
     struct PlayerState {
         AnimationPlayer player;
         std::vector<AnimationSample> samples;
@@ -387,11 +397,13 @@ struct AnimationWorld::Impl {
         std::vector<AnimationStatusChange> status;
     };
 
+    /** Time to sample a track at and the weight of that sample in the blend. */
     struct Contribution {
         float time{};
         float weight{};
     };
 
+    /** Weighted blend of every sample that targets one property. */
     struct Accumulator {
         std::string target;
         AnimationTrackKind kind{AnimationTrackKind::Position};
@@ -408,20 +420,81 @@ struct AnimationWorld::Impl {
     std::vector<AnimationPlayerHandle> finished;
     std::vector<Accumulator> accumulators;
 
+    /**
+     * @brief Advances one player by a time step, then rebuilds its samples,
+     * triggers and status changes. Handles sections, looping, blends, pose
+     * capture, root motion, and chaining to the next or queued clip.
+     * @param state Player to advance.
+     * @param delta Time step in seconds.
+     */
     void advance_player(PlayerState& state, float delta);
     [[nodiscard]] AnimationSection
+    /**
+     * @brief Resolves the section a player wants into clamped times for a clip.
+     * @param player Player that holds the wanted section.
+     * @param asset Clip the section applies to.
+     * @return The section; inactive and covering the whole clip if none is
+     * wanted.
+     */
     resolve_section(AnimationPlayer& player,
                     const AnimationClipAsset& asset) const;
+    /**
+     * @brief Finds or creates the accumulator of a property.
+     * @param target Target the property belongs to.
+     * @param kind Kind of track the property is animated by.
+     * @return The accumulator, which stays valid until the next one is created.
+     */
     Accumulator& accumulator(std::string_view target, AnimationTrackKind kind);
+    /**
+     * @brief Adds a weighted position or scale sample of a track.
+     * @param track Track to sample.
+     * @param at Time and weight of the sample.
+     */
     void accumulate_vector(const AnimationTrack& track, Contribution at);
+    /**
+     * @brief Blends a rotation sample of a track into its accumulator by
+     * spherical interpolation.
+     * @param track Track to sample.
+     * @param at Time and weight of the sample.
+     */
     void accumulate_rotation(const AnimationTrack& track, Contribution at);
+    /**
+     * @brief Takes a flag sample of a track when it outweighs those accumulated
+     * so far.
+     * @param track Track to sample.
+     * @param at Time and weight of the sample.
+     */
     void accumulate_flag(const AnimationTrack& track, Contribution at);
+    /**
+     * @brief Accumulates every enabled track of a playback at its position.
+     * @param playback Playback to sample.
+     * @param skip_target Target whose tracks are left to root motion, except
+     * active tracks; empty to skip none.
+     * @param weight Blend weight; nothing is sampled when it is not positive.
+     */
     void sample_playback(const AnimationPlayer::Playback& playback,
                          std::string_view skip_target, float weight);
+    /**
+     * @brief Accumulates a captured pose.
+     * @param capture Captured pose to blend out from.
+     * @param weight Blend weight; nothing is accumulated when it is not
+     * positive.
+     */
     void sample_capture(const AnimationPlayer::Capture& capture, float weight);
+    /**
+     * @brief Computes the root motion of the root target over a range and adds
+     * it to the player's running total.
+     * @param player Player that receives the motion.
+     * @param asset Clip being played.
+     * @param range Time range that was traversed.
+     */
     void collect_root_motion(AnimationPlayer& player,
                              const AnimationClipAsset& asset,
                              const AnimationRange& range);
+    /**
+     * @brief Converts the accumulators into the player's output samples.
+     * @param state Player that receives the samples.
+     */
     void emit(PlayerState& state);
 };
 

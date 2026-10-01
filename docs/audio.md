@@ -184,4 +184,4 @@ See also: [Audio world](api/audio/audio-world.md),
 [Audio zones](api/audio/audio-zone.md),
 [Audio resources](api/audio/audio-resource.md),
 [Scene audio](api/scene/scene-audio.md), [Architecture](architecture.md),
-[Authoring](authoring.md), [Conventions](conventions.md).
+[Authoring](authoring.md).

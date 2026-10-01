@@ -7,6 +7,10 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Removes trailing newlines, carriage returns and spaces.
+ * @param text The text to trim.
+ */
 [[nodiscard]] std::string_view trimmed(std::string_view text) noexcept {
     while (!text.empty() &&
            (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) {

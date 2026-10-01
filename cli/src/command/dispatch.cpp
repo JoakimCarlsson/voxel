@@ -9,6 +9,13 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Finds an option by name among a command's options and the global
+ * options.
+ * @param command The command, or null to search only the global options.
+ * @param name The option name without dashes.
+ * @return The option, or null when unknown.
+ */
 [[nodiscard]] const OptionSpec* find_option(const CommandSpec* command,
                                             std::string_view name) {
     if (command != nullptr) {
@@ -26,6 +33,10 @@ namespace {
     return nullptr;
 }
 
+/**
+ * @brief Lists a noun's verbs separated by commas.
+ * @param noun The command group.
+ */
 [[nodiscard]] std::string known_verbs(std::string_view noun) {
     std::string text;
     for (const CommandSpec* entry : commands_for(noun)) {
@@ -40,6 +51,14 @@ namespace {
     return text;
 }
 
+/**
+ * @brief Splits tokens into positional arguments and validated options.
+ * @param command The command being parsed.
+ * @param tokens The tokens after the command name.
+ * @param call Receives the arguments and options.
+ * @return A usage failure for an unknown option, a missing value or a value
+ * outside the accepted choices.
+ */
 [[nodiscard]] std::optional<Failure>
 read_options(const CommandSpec& command, std::span<const std::string> tokens,
              Invocation& call) {
@@ -105,6 +124,13 @@ read_options(const CommandSpec& command, std::span<const std::string> tokens,
     return std::nullopt;
 }
 
+/**
+ * @brief Checks the positional argument count against the command's
+ * specification.
+ * @param command The command.
+ * @param call The parsed invocation.
+ * @return A usage failure when arguments are missing or surplus.
+ */
 [[nodiscard]] std::optional<Failure> check_arity(const CommandSpec& command,
                                                  const Invocation& call) {
     std::size_t required = 0;
@@ -135,6 +161,13 @@ read_options(const CommandSpec& command, std::span<const std::string> tokens,
     return std::nullopt;
 }
 
+/**
+ * @brief Fills the options from the environment and the global flags of a call.
+ * @param options Receives the format, dry-run, attach, color and session
+ * settings.
+ * @param call The parsed invocation.
+ * @param interactive Whether standard output is a terminal.
+ */
 void apply_global_options(Options& options, const Invocation& call,
                           bool interactive) {
     const Environment environment = read_environment();

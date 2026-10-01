@@ -8,6 +8,11 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Normalises a vector.
+ * @param value Vector to normalise.
+ * @return The unit vector, or nullopt when its length is near zero.
+ */
 [[nodiscard]] std::optional<Vec3> unit(Vec3 value) noexcept {
     const float size = length(value);
     if (size <= 1e-6F) {

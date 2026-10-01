@@ -12,6 +12,10 @@ namespace voxel {
 
 namespace {
 
+/**
+ * @brief Computes width over height, or one for an empty extent.
+ * @param extent Target size.
+ */
 [[nodiscard]] float aspect_ratio(Extent extent) noexcept {
     if (extent.width == 0 || extent.height == 0) {
         return 1.0F;
@@ -19,6 +23,12 @@ namespace {
     return static_cast<float>(extent.width) / static_cast<float>(extent.height);
 }
 
+/**
+ * @brief Converts a scene camera to its render description.
+ * @param camera Camera to convert.
+ * @param aspect Width divided by height of the target.
+ * @return Camera pose, near plane and Vulkan-corrected view projection.
+ */
 [[nodiscard]] RenderCamera make_render_camera(const Camera& camera,
                                               float aspect) noexcept {
     const Transform transform = camera.camera_transform();
@@ -37,6 +47,12 @@ namespace {
     return result;
 }
 
+/**
+ * @brief Fills the render light fields shared by every light kind.
+ * @param light Light to read.
+ * @param kind Kind to assign.
+ * @return Render light with kind-specific fields left at their defaults.
+ */
 [[nodiscard]] RenderLight common_light(const Light& light,
                                        LightKind kind) noexcept {
     RenderLight result{};
@@ -51,6 +67,12 @@ namespace {
     return result;
 }
 
+/**
+ * @brief Appends a directional light, with sky and scene lighting set from its
+ * sky mode.
+ * @param lights Render lights to append to.
+ * @param light Light to convert.
+ */
 void append_directional(std::vector<RenderLight>& lights,
                         const DirectionalLight& light) {
     RenderLight result = common_light(light, LightKind::Directional);
@@ -61,6 +83,11 @@ void append_directional(std::vector<RenderLight>& lights,
     lights.push_back(result);
 }
 
+/**
+ * @brief Appends a point light.
+ * @param lights Render lights to append to.
+ * @param light Light to convert.
+ */
 void append_point(std::vector<RenderLight>& lights, const PointLight& light) {
     RenderLight result = common_light(light, LightKind::Point);
     result.range = light.range();
@@ -68,6 +95,11 @@ void append_point(std::vector<RenderLight>& lights, const PointLight& light) {
     lights.push_back(result);
 }
 
+/**
+ * @brief Appends a spot light.
+ * @param lights Render lights to append to.
+ * @param light Light to convert.
+ */
 void append_spot(std::vector<RenderLight>& lights, const SpotLight& light) {
     RenderLight result = common_light(light, LightKind::Spot);
     result.range = light.range();
@@ -78,6 +110,11 @@ void append_spot(std::vector<RenderLight>& lights, const SpotLight& light) {
 }
 
 [[nodiscard]] RenderParticleStyle
+/**
+ * @brief Converts particle draw settings to a render style.
+ * @param draw Draw settings of an effect.
+ * @return Render style with the same values.
+ */
 make_particle_style(const ParticleDraw& draw) noexcept {
     RenderParticleStyle style{};
     style.sprite = draw.sprite;
@@ -100,12 +137,22 @@ make_particle_style(const ParticleDraw& draw) noexcept {
     return style;
 }
 
+/** Space that particles are simulated in, with the scale applied to their
+ * sizes. */
 struct ParticleSpace {
     Transform transform{};
     float size_scale{1.0F};
     bool local{};
 };
 
+/**
+ * @brief Appends the active, visible particles to the frame, transformed out of
+ * local space if required.
+ * @param frame Frame to append to.
+ * @param particles Particles to convert.
+ * @param style Index of the style in the frame's style list.
+ * @param space Space the particles are simulated in.
+ */
 void append_particles(RenderFrame& frame, std::span<const Particle> particles,
                       std::uint32_t style, const ParticleSpace& space) {
     for (const Particle& particle : particles) {
@@ -131,6 +178,12 @@ void append_particles(RenderFrame& frame, std::span<const Particle> particles,
     }
 }
 
+/**
+ * @brief Computes the brightness factor of a flickering particle light.
+ * @param light Light settings.
+ * @param seconds Emitter time in seconds.
+ * @return Factor in [1 - flicker, 1]; one when the light does not flicker.
+ */
 [[nodiscard]] float flicker_of(const ParticleLight& light,
                                float seconds) noexcept {
     const float amount = light.flicker;
@@ -143,6 +196,14 @@ void append_particles(RenderFrame& frame, std::span<const Particle> particles,
     return 1.0F - (amount * (0.5F + (0.5F * wave)));
 }
 
+/**
+ * @brief Appends a point light at the alpha-weighted centre of an emitter's
+ * particles. Nothing is appended when no particle is visible.
+ * @param frame Frame to append to.
+ * @param effect Effect that defines the light.
+ * @param emitter Emitter whose particles place and scale the light.
+ * @param space Space the particles are simulated in.
+ */
 void append_particle_light(RenderFrame& frame,
                            const ParticleEffectAsset& effect,
                            const ParticleEmitter& emitter,
@@ -176,10 +237,20 @@ void append_particle_light(RenderFrame& frame,
     frame.lights.push_back(out);
 }
 
+/**
+ * @brief Multiplies two colors per channel.
+ * @param a First color.
+ * @param b Second color.
+ */
 [[nodiscard]] Color multiply(Color a, Color b) noexcept {
     return Color{a.r * b.r, a.g * b.g, a.b * b.b};
 }
 
+/**
+ * @brief Samples the initial color ramp of an effect into the field palette.
+ * @param effect Effect that holds the ramp.
+ * @param out Field that receives the palette.
+ */
 void bake_palette(const ParticleEffectAsset& effect, RenderParticleField& out) {
     for (std::size_t sample = 0; sample < particle_field_ramp_samples;
          ++sample) {
@@ -195,6 +266,12 @@ void bake_palette(const ParticleEffectAsset& effect, RenderParticleField& out) {
     }
 }
 
+/**
+ * @brief Bakes the color, alpha and scale over life of a sub effect into an
+ * impact description.
+ * @param sub Effect spawned on impact.
+ * @param out Impact that receives the baked curves.
+ */
 void bake_impact(const ParticleEffectAsset& sub, RenderParticleImpact& out) {
     out.style = make_particle_style(sub.draw);
     out.lifetime = std::max(sub.lifetime, 0.01F);
@@ -219,6 +296,14 @@ void bake_impact(const ParticleEffectAsset& sub, RenderParticleImpact& out) {
     }
 }
 
+/**
+ * @brief Appends a field particle effect when its emitter emits and the field
+ * has particles.
+ * @param frame Frame to append to.
+ * @param world World that owns the effects.
+ * @param emitter Emitter of the field.
+ * @param effect Effect with field settings.
+ */
 void append_field(RenderFrame& frame, const ParticleWorld& world,
                   const ParticleEmitter& emitter,
                   const ParticleEffectAsset& effect) {
@@ -250,6 +335,12 @@ void append_field(RenderFrame& frame, const ParticleWorld& world,
     frame.particle_fields.push_back(out);
 }
 
+/**
+ * @brief Appends the particles, styles and light of one emitter, or its field.
+ * @param frame Frame to append to.
+ * @param world World that owns the effects.
+ * @param emitter Emitter to convert.
+ */
 void append_emitter(RenderFrame& frame, const ParticleWorld& world,
                     const ParticleEmitter& emitter) {
     if (!world.has_effect(emitter.effect())) {
@@ -285,6 +376,10 @@ void append_emitter(RenderFrame& frame, const ParticleWorld& world,
 }
 
 [[nodiscard]] RenderEnvironment
+/**
+ * @brief Copies the environment settings into their render description.
+ * @param environment Scene environment.
+ */
 make_render_environment(const Environment& environment) noexcept {
     RenderEnvironment result{};
     result.background_mode = environment.background_mode();
@@ -322,6 +417,12 @@ make_render_environment(const Environment& environment) noexcept {
     return result;
 }
 
+/**
+ * @brief Attenuates sky directional lights by atmospheric transmittance and
+ * stops those fully blocked from lighting the scene. Does nothing unless the
+ * sky model is physical.
+ * @param frame Frame whose lights are updated.
+ */
 void apply_atmosphere(RenderFrame& frame) noexcept {
     if (frame.environment.sky_model != SkyModel::Physical) {
         return;
@@ -340,6 +441,12 @@ void apply_atmosphere(RenderFrame& frame) noexcept {
     }
 }
 
+/**
+ * @brief Marks the brightest sky directional light that casts cloud shadows as
+ * the cloud shadow light. Does nothing when clouds or their shadows are
+ * disabled.
+ * @param frame Frame whose lights are updated.
+ */
 void choose_cloud_shadow_light(RenderFrame& frame) noexcept {
     if (!frame.environment.clouds.enabled ||
         frame.environment.clouds.shadow <= 0.0F) {

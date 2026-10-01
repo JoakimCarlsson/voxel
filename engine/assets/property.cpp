@@ -7,11 +7,13 @@
 namespace voxel {
 namespace {
 
+/** Pairs a property type with its serialised key. */
 struct TypeName {
     PropertyType type{};
     std::string_view key;
 };
 
+/** Every property type with its key; the table drives both key lookups. */
 constexpr std::array<TypeName, 13> type_names{
     TypeName{PropertyType::Bool, "bool"},
     TypeName{PropertyType::Int, "int"},

@@ -11,6 +11,10 @@ namespace {
 
 constexpr std::string_view list_separator = "|";
 
+/**
+ * @brief Strips spaces, tabs and carriage returns from both ends.
+ * @param value Text to trim.
+ */
 [[nodiscard]] std::string_view trim(std::string_view value) noexcept {
     while (!value.empty() && (value.front() == ' ' || value.front() == '\t' ||
                               value.front() == '\r')) {

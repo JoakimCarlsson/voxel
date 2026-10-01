@@ -42,6 +42,15 @@ OpResult project_init(Context& context, const Invocation& call) {
 
 namespace {
 
+/**
+ * @brief Creates a new document asset at the path in the first argument.
+ * @param context The command context.
+ * @param call The invocation.
+ * @param kind The kind of document to create.
+ * @param command The command's name reported in the result.
+ * @return The path and asset identity, or a failure when the file exists or
+ * cannot be created.
+ */
 [[nodiscard]] OpResult new_document(Context& context, const Invocation& call,
                                     DocumentAssetKind kind,
                                     const char* command) {

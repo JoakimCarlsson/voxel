@@ -27,6 +27,13 @@ constexpr std::array<GameResolution, 7> resolutions{{
     {"4K UHD (3840x2160)", GameFit::Resolution, 3840, 2160},
 }};
 
+/**
+ * @brief Draws two lines of text centred on a point.
+ * @param list Draw list to add to.
+ * @param centre Centre of the text block.
+ * @param first First line, drawn in the secondary color.
+ * @param second Second line, drawn in the disabled color.
+ */
 void centred_text(ImDrawList* list, ImVec2 centre, const char* first,
                   const char* second) {
     const ImVec2 first_size = ImGui::CalcTextSize(first);

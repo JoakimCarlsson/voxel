@@ -27,7 +27,11 @@ invert.on_toggled = [this](bool on) { settings.invert_look = on; };
 ```
 
 `on_pressed` fires on activation; `on_toggled` fires with the new value
-whenever a toggle button changes, including from `set_pressed`.
+whenever a toggle button changes, including from `set_pressed`. `BaseButton`
+also has `set_disabled`, `set_toggle_mode`, `held()` and `state()`, a
+`ButtonState` of `Normal`, `Hover`, `Pressed` or `Disabled`; `Button` and
+`CheckBox` add `set_text`, and `Button` adds `set_icon` and
+`set_horizontal_alignment`.
 
 ## Button
 

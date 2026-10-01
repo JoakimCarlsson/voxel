@@ -215,7 +215,7 @@ which application answers.
 ## Example
 
 ```cpp
-void MyApp::update(voxel::Scene&, const voxel::FrameInfo&) {
+void MyApp::update(const voxel::AppContext&, const voxel::FrameInfo&) {
     if (open_requested_) {
         open_requested_ = false;
         voxel::FileDialog dialog;

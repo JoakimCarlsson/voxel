@@ -11,6 +11,11 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Splits a line into tokens at spaces and tabs, keeping double-quoted
+ * text together.
+ * @param line The line.
+ */
 [[nodiscard]] std::vector<std::string> split_line(std::string_view line) {
     std::vector<std::string> tokens;
     std::string current;
@@ -39,6 +44,10 @@ namespace {
     return tokens;
 }
 
+/**
+ * @brief Removes leading and trailing spaces, tabs and carriage returns.
+ * @param text The text to trim.
+ */
 [[nodiscard]] std::string_view trimmed(std::string_view text) noexcept {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t' ||
                              text.front() == '\r')) {

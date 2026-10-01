@@ -11,6 +11,8 @@ namespace voxel {
 
 inline constexpr std::uint32_t max_sky_lights = 4;
 
+/** Per-frame uniform block shared with the shaders; field offsets are asserted
+ * below. */
 struct alignas(16) FrameUniforms {
     Mat4 view_projection{};
     Mat4 prev_view_projection{};
@@ -209,6 +211,8 @@ static_assert(offsetof(FrameUniforms, tile_count_x) == 352);
 static_assert(offsetof(FrameUniforms, transmissive_grid_count) == 360);
 static_assert(offsetof(FrameUniforms, fallback_grid_count) == 364);
 
+/** GPU layout of a light with precomputed radiance, inverse squared range and
+ * spot cone. */
 struct alignas(16) GpuLight {
     Vec3 position{};
     std::uint32_t kind{};
@@ -221,6 +225,7 @@ struct alignas(16) GpuLight {
     float source_radius{};
     std::uint32_t flags{};
 
+    /** @brief Compares every field for equality. */
     [[nodiscard]] constexpr bool
     operator==(const GpuLight&) const noexcept = default;
 };
@@ -251,6 +256,8 @@ inline constexpr float cover_map_below = 96.0F;
 inline constexpr float cover_map_range = 192.0F;
 inline constexpr float cover_map_floor = -1.0e4F;
 
+/** GPU table entry locating a grid's voxels and palette and holding its
+ * transform basis. */
 struct alignas(16) GridRecord {
     Vec3 origin{};
     std::uint32_t voxel_word_offset{};
@@ -272,6 +279,7 @@ static_assert(offsetof(GridRecord, basis_x) == 32);
 static_assert(offsetof(GridRecord, basis_y) == 48);
 static_assert(offsetof(GridRecord, basis_z) == 64);
 
+/** GPU layout of one palette material. */
 struct alignas(16) GpuPaletteEntry {
     Color color{};
     float emissive{};
@@ -292,11 +300,15 @@ inline constexpr std::uint32_t palette_entry_vec4s =
 
 static_assert(palette_entry_vec4s == 2);
 
+/** @brief Converts a material to its GPU layout, clamping emissive, roughness,
+ * metallic and transmission to valid ranges. */
 [[nodiscard]] GpuPaletteEntry
 make_gpu_palette_entry(const Material& material) noexcept;
 
 inline constexpr std::uint32_t default_history_limit = 32;
 
+/** State carried between frames for temporal effects: previous camera, frame
+ * counter, exposure and cloud motion. */
 struct FrameHistory {
     Mat4 view_projection{identity()};
     Vec3 camera_position{};
@@ -311,34 +323,68 @@ struct FrameHistory {
 inline constexpr std::uint32_t light_tile_size = 8;
 inline constexpr std::uint32_t ambient_occlusion_rays = 2;
 
+/** @brief Returns the average radiance of the gradient sky, weighting the
+ * horizon double, scaled by the sky energy. */
 [[nodiscard]] Vec3 sky_ambient(const RenderEnvironment& environment) noexcept;
+/** @brief Returns the ambient radiance from the environment color or sky,
+ * dimmed by cloud coverage. */
 [[nodiscard]] Vec3 ambient_radiance(const RenderFrame& frame) noexcept;
+/** @brief Returns the adapted auto exposure multiplier, or one when exposure is
+ * not automatic or not yet adapted. */
 [[nodiscard]] float auto_exposure_factor(const RenderEnvironment& environment,
                                          const FrameHistory& history) noexcept;
+/** @brief Returns the cloud offset moved by the wind over the frame's delta
+ * time; unchanged when clouds are disabled. */
 [[nodiscard]] Vec3 advance_cloud_offset(Vec3 offset,
                                         const RenderFrame& frame) noexcept;
+/** @brief Returns the cloud shadow map origin on the ground plane, snapped to
+ * texels around the camera. */
 [[nodiscard]] Vec2 cloud_shadow_origin(const RenderFrame& frame) noexcept;
+/** @brief Returns the cover map side length, large enough for the weather
+ * setting and all cover-stopped particle fields, clamped to the allowed range.
+ */
 [[nodiscard]] float cover_map_extent(const RenderFrame& frame) noexcept;
+/** @brief Returns the cover map origin on the ground plane, snapped to texels
+ * around the camera. */
 [[nodiscard]] Vec2 cover_map_origin(const RenderFrame& frame) noexcept;
+/** @brief Returns the cover map's lowest height, snapped below the camera. */
 [[nodiscard]] float cover_map_base(const RenderFrame& frame) noexcept;
+/** @brief Returns the highest point of the world volume and all grids, or the
+ * floor value when the scene has none. */
 [[nodiscard]] float cover_map_ceiling(const RenderFrame& frame) noexcept;
+/** @brief Returns true when any particle field stops at cover. */
 [[nodiscard]] bool particles_use_cover(const RenderFrame& frame) noexcept;
+/** @brief Returns true when any particle field, impact or particle uses the
+ * sharp layer. */
 [[nodiscard]] bool particles_are_sharp(const RenderFrame& frame) noexcept;
+/** @brief Returns the weather pass flags: surface wetness or snow, sharp
+ * particles, and cover map need. */
 [[nodiscard]] std::uint32_t weather_flags(const RenderFrame& frame) noexcept;
 
+/** @brief Returns the camera view projection with the temporal anti-aliasing
+ * jitter applied, or identity without a camera. */
 [[nodiscard]] Mat4
 jittered_view_projection(const RenderFrame& frame,
                          const FrameHistory& history) noexcept;
+/** A metered average log luminance and the time elapsed since the last sample.
+ */
 struct ExposureSample {
     float average_log_luminance{};
     float delta_seconds{};
 };
 
+/** @brief Moves the exposure toward the metered target, clamped to the
+ * settings, blending exponentially by speed and elapsed time; snaps to the
+ * target when no exposure exists yet. */
 [[nodiscard]] float adapt_exposure(float current, const ExposureSample& sample,
                                    const AutoExposure& settings) noexcept;
+/** @brief Builds the frame uniform block from the frame, history and grid
+ * count; particle volume and grid index fields are left for the caller. */
 [[nodiscard]] FrameUniforms
 make_frame_uniforms(const RenderFrame& frame, const FrameHistory& history,
                     std::uint32_t grid_count) noexcept;
+/** @brief Converts a light to its GPU layout, folding energy and transmittance
+ * into radiance and deriving the spot cone. */
 [[nodiscard]] GpuLight make_gpu_light(const RenderLight& light) noexcept;
 
 } // namespace voxel

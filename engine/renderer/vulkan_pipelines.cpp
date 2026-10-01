@@ -11,6 +11,7 @@ namespace voxel {
 
 namespace {
 
+/** @brief Creates a shader module from SPIR-V words. */
 [[nodiscard]] vk::ShaderModule
 create_module(vk::Device device, std::span<const std::uint32_t> spirv) {
     return device.createShaderModule(vk::ShaderModuleCreateInfo{

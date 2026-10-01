@@ -12,6 +12,11 @@ namespace {
 
 constexpr float parallel_epsilon = 1e-6F;
 
+/**
+ * @brief Returns one component of a vector.
+ * @param value Vector to read.
+ * @param axis 0 for x, 1 for y, anything else for z.
+ */
 [[nodiscard]] float component(Vec3 value, int axis) noexcept {
     if (axis == 0) {
         return value.x;

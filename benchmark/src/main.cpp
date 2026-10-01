@@ -10,6 +10,7 @@
 
 namespace {
 
+/** Reports whether a named flag is on the command line. */
 bool has_argument(int argc, char** argv, std::string_view name) {
     for (int i = 1; i < argc; ++i) {
         if (name == argv[i]) {
@@ -19,6 +20,9 @@ bool has_argument(int argc, char** argv, std::string_view name) {
     return false;
 }
 
+/**
+ * Returns the defaults, or the saved settings when the launcher will be shown.
+ */
 voxel::bench::BenchmarkSettings starting_settings(int argc, char** argv) {
     voxel::bench::BenchmarkSettings settings = voxel::bench::default_settings();
     const bool shows_launcher = !has_argument(argc, argv, "--headless") &&
@@ -34,6 +38,10 @@ voxel::bench::BenchmarkSettings starting_settings(int argc, char** argv) {
     return settings;
 }
 
+/**
+ * Returns the display the window is created with; fullscreen starts at
+ * 1280x720.
+ */
 voxel::bench::DisplayConfig
 created_window(const voxel::bench::BenchmarkSettings& settings) {
     const std::vector<voxel::bench::DisplayConfig> configs =
@@ -51,6 +59,9 @@ created_window(const voxel::bench::BenchmarkSettings& settings) {
     return created;
 }
 
+/**
+ * Builds the engine run options from the command line and the created window.
+ */
 voxel::RunOptions run_options_for(int argc, char** argv,
                                   const voxel::bench::CommandLine& line,
                                   const voxel::bench::DisplayConfig& created) {
@@ -67,6 +78,10 @@ voxel::RunOptions run_options_for(int argc, char** argv,
 
 } // namespace
 
+/**
+ * Runs the benchmark; returns 0 on success and 2 for invalid arguments or
+ * settings.
+ */
 int main(int argc, char** argv) {
     const voxel::bench::CommandLine line = voxel::bench::parse_command_line(
         argc, argv, starting_settings(argc, argv));

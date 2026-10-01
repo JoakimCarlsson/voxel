@@ -17,6 +17,7 @@ inline constexpr float particle_volume_min_cell = 0.05F;
 inline constexpr std::uint32_t particle_style_self_shadow = 1U;
 inline constexpr std::uint32_t particle_style_receive_shadows = 2U;
 
+/** GPU layout of one particle; matches the particle shaders. */
 struct alignas(16) GpuParticle {
     Vec3 position{};
     float size{};
@@ -40,6 +41,7 @@ static_assert(offsetof(GpuParticle, style) == 48);
 static_assert(offsetof(GpuParticle, seed) == 52);
 static_assert(offsetof(GpuParticle, age) == 56);
 
+/** GPU layout of a particle style; matches the particle shaders. */
 struct alignas(16) GpuParticleStyle {
     std::uint32_t sprite{};
     std::uint32_t billboard{};
@@ -63,6 +65,8 @@ static_assert(offsetof(GpuParticleStyle, density) == 32);
 static_assert(offsetof(GpuParticleStyle, flags) == 36);
 static_assert(offsetof(GpuParticleStyle, ambient_share) == 40);
 
+/** GPU layout of per-particle lighting as four-wide red, green and blue rows.
+ */
 struct alignas(16) GpuParticleLighting {
     std::array<float, 4> red{};
     std::array<float, 4> green{};
@@ -71,6 +75,8 @@ struct alignas(16) GpuParticleLighting {
 
 static_assert(sizeof(GpuParticleLighting) == 48);
 
+/** GPU layout of a particle field with its palette and impact settings; matches
+ * the particle shaders. */
 struct alignas(16) GpuParticleField {
     Vec3 center{};
     std::uint32_t seed{};
@@ -141,6 +147,7 @@ inline constexpr std::uint32_t particle_field_flag_cover_stop = 2U;
 inline constexpr std::uint32_t particle_field_flag_analytic = 4U;
 inline constexpr std::uint32_t particle_layer_count = 2;
 
+/** Push constants for the particle passes. */
 struct ParticlePush {
     std::uint32_t count{};
     std::array<std::uint32_t, 3> pad{};
@@ -148,6 +155,8 @@ struct ParticlePush {
 
 static_assert(sizeof(ParticlePush) == 16);
 
+/** Coarse density grid splatted from volumetric particles, used for shadowing.
+ */
 struct ParticleVolume {
     Vec3 origin{};
     float cell_size{};
@@ -155,27 +164,34 @@ struct ParticleVolume {
     std::vector<float> density;
     bool casts_shadows{};
 
+    /** @brief Returns true when the volume holds no density cells. */
     [[nodiscard]] bool empty() const noexcept {
         return density.empty();
     }
 };
 
+/** One draw of a particle field's drops or impacts, in vertices. */
 struct ParticleFieldDraw {
     std::uint32_t field{};
     std::uint32_t vertices{};
 };
 
+/** The slice of sorted particles and the field draws belonging to one layer. */
 struct ParticleLayerBatch {
     std::uint32_t first{};
     std::uint32_t count{};
     std::vector<ParticleFieldDraw> drops;
     std::vector<ParticleFieldDraw> impacts;
 
+    /** @brief Returns true when the layer has no particles and no field draws.
+     */
     [[nodiscard]] bool empty() const noexcept {
         return count == 0 && drops.empty() && impacts.empty();
     }
 };
 
+/** Sorted GPU particles, styles, fields and density volume built from a frame.
+ */
 struct ParticleBatch {
     std::vector<GpuParticle> particles;
     std::vector<GpuParticleStyle> styles;
@@ -183,21 +199,33 @@ struct ParticleBatch {
     std::array<ParticleLayerBatch, particle_layer_count> layers;
     ParticleVolume volume;
 
+    /** @brief Returns the batch for the given layer. */
     [[nodiscard]] ParticleLayerBatch& layer(ParticleLayer which) noexcept {
         return layers[static_cast<std::size_t>(which)];
     }
+    /** @brief Returns the batch for the given layer. */
     [[nodiscard]] const ParticleLayerBatch&
     layer(ParticleLayer which) const noexcept {
         return layers[static_cast<std::size_t>(which)];
     }
 };
 
+/** @brief Converts a render style to its GPU layout, packing the shadow flags.
+ */
 [[nodiscard]] GpuParticleStyle
 make_gpu_particle_style(const RenderParticleStyle& style) noexcept;
+/** @brief Converts a particle field, its palette and its optional impact burst
+ * to the GPU layout. */
 [[nodiscard]] GpuParticleField
 make_gpu_particle_field(const RenderParticleField& source) noexcept;
+/** @brief Rebuilds the density volume from the frame's shadow-casting
+ * volumetric particles; leaves it empty when there are none. */
 void build_particle_volume(const RenderFrame& frame, ParticleVolume& volume);
+/** @brief Rebuilds the batch from the frame: field draws per layer, styles,
+ * particles sorted far to near and capped at the render limit, then the density
+ * volume. Leaves the batch empty without a camera. */
 void build_particle_batch(const RenderFrame& frame, ParticleBatch& batch);
+/** @brief Returns push constants holding the batch's particle count. */
 [[nodiscard]] ParticlePush
 make_particle_push(const ParticleBatch& batch) noexcept;
 

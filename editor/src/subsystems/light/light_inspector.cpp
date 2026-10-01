@@ -13,14 +13,29 @@
 namespace voxel::editor {
 namespace {
 
+/** Viewport gizmo for one light type, tinted with the light colour. */
 class LightGizmo final : public GizmoContribution {
   public:
+    /**
+     * @brief Creates a gizmo for one light component type.
+     * @param type Component key of the light type; it must outlive the gizmo.
+     */
     explicit LightGizmo(std::string_view type) : type_{type} {}
 
+    /** @brief Returns the light component key this gizmo draws. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return type_;
     }
 
+    /**
+     * @brief Draws a marker plus a direction line for directional lights, a
+     * cone for spot lights or range rings for point lights.
+     * @param draw Gizmo drawing helper.
+     * @param context Editor state.
+     * @param entity Entity owning the component.
+     * @param component Component drawn.
+     * @param selected Whether the entity is selected.
+     */
     void draw(const GizmoDraw& draw, EditorContext& context, Guid entity,
               const ComponentRecord& component, bool selected) const override {
         const Document* document = context.document();

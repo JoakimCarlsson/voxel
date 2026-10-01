@@ -5,6 +5,7 @@
 
 namespace voxel::bench {
 
+/** Describes where and how a benchmark run was made. */
 struct RunMetadata {
     std::string commit;
     bool dirty{};
@@ -20,8 +21,17 @@ struct RunMetadata {
     bool headless{};
 };
 
+/**
+ * Collects the commit, working tree state, date and CPU; settings fields are
+ * left for the caller.
+ */
 [[nodiscard]] RunMetadata collect_metadata();
+/** Serialises the metadata as a JSON object. */
 [[nodiscard]] std::string metadata_json(const RunMetadata& metadata);
+/**
+ * Describes the settings and CPU that differ between two runs; empty when they
+ * match.
+ */
 [[nodiscard]] std::string metadata_differences(const RunMetadata& baseline,
                                                const RunMetadata& current);
 

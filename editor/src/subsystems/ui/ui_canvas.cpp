@@ -42,8 +42,11 @@ constexpr int guide_alpha = 150;
 constexpr int grid_alpha = 40;
 constexpr int safe_alpha = 70;
 
+/** The left, top, right and bottom edge positions of a rectangle. */
 using Edges = std::array<float, side_count>;
 
+/** A grab point on the selected control: its body, an edge or corner, or one of
+ * its anchors. */
 enum class Handle : std::uint8_t {
     None,
     Body,
@@ -61,31 +64,56 @@ enum class Handle : std::uint8_t {
     AnchorBottom,
 };
 
+/**
+ * @brief Tells whether dragging a handle moves the left edge.
+ * @param handle Handle dragged.
+ */
 [[nodiscard]] bool moves_left(Handle handle) noexcept {
     return handle == Handle::Left || handle == Handle::TopLeft ||
            handle == Handle::BottomLeft;
 }
 
+/**
+ * @brief Tells whether dragging a handle moves the right edge.
+ * @param handle Handle dragged.
+ */
 [[nodiscard]] bool moves_right(Handle handle) noexcept {
     return handle == Handle::Right || handle == Handle::TopRight ||
            handle == Handle::BottomRight;
 }
 
+/**
+ * @brief Tells whether dragging a handle moves the top edge.
+ * @param handle Handle dragged.
+ */
 [[nodiscard]] bool moves_top(Handle handle) noexcept {
     return handle == Handle::Top || handle == Handle::TopLeft ||
            handle == Handle::TopRight;
 }
 
+/**
+ * @brief Tells whether dragging a handle moves the bottom edge.
+ * @param handle Handle dragged.
+ */
 [[nodiscard]] bool moves_bottom(Handle handle) noexcept {
     return handle == Handle::Bottom || handle == Handle::BottomLeft ||
            handle == Handle::BottomRight;
 }
 
+/**
+ * @brief Tells whether a handle is one of the four anchor handles.
+ * @param handle Handle tested.
+ */
 [[nodiscard]] bool is_anchor(Handle handle) noexcept {
     return handle == Handle::AnchorLeft || handle == Handle::AnchorTop ||
            handle == Handle::AnchorRight || handle == Handle::AnchorBottom;
 }
 
+/**
+ * @brief Maps an anchor handle to its side index.
+ * @param handle Anchor handle; any other value maps to the bottom side.
+ * @return One of the `side_*` indices.
+ */
 [[nodiscard]] std::size_t anchor_side(Handle handle) noexcept {
     if (handle == Handle::AnchorLeft) {
         return side_left;
@@ -99,6 +127,11 @@ enum class Handle : std::uint8_t {
     return side_bottom;
 }
 
+/**
+ * @brief Picks the mouse cursor shown over a handle.
+ * @param handle Handle hovered.
+ * @return A resize cursor for edges and corners, otherwise the arrow.
+ */
 [[nodiscard]] ImGuiMouseCursor cursor_for(Handle handle) noexcept {
     if (handle == Handle::Left || handle == Handle::Right) {
         return ImGuiMouseCursor_ResizeEW;
@@ -115,20 +148,43 @@ enum class Handle : std::uint8_t {
     return ImGuiMouseCursor_Arrow;
 }
 
+/**
+ * @brief Converts an engine vector to an ImGui vector.
+ * @param value Vector converted.
+ */
 [[nodiscard]] ImVec2 at(Vec2 value) noexcept {
     return ImVec2{value.x, value.y};
 }
 
+/**
+ * @brief Replaces the alpha of a packed colour.
+ * @param color Packed colour.
+ * @param alpha New alpha, 0 to 255.
+ * @return The adjusted colour.
+ */
 [[nodiscard]] ImU32 faded(ImU32 color, int alpha) noexcept {
     return (color & 0x00FFFFFFU) |
            (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
 }
 
+/**
+ * @brief Tells whether the pointer is within grabbing distance of a screen
+ * point on both axes.
+ * @param pointer Pointer position in pixels.
+ * @param target Point tested in pixels.
+ */
 [[nodiscard]] bool near_point(Vec2 pointer, Vec2 target) noexcept {
     return std::fabs(pointer.x - target.x) <= grab_pixels &&
            std::fabs(pointer.y - target.y) <= grab_pixels;
 }
 
+/**
+ * @brief Maps each realized UI control of the scene to the authored node it
+ * came from.
+ * @param scene Scene holding the controls.
+ * @param preview Mapping between scene entities and authored nodes.
+ * @return The control to node map; controls without a node are omitted.
+ */
 [[nodiscard]] std::unordered_map<const ui::Control*, Guid>
 control_nodes(const Scene& scene, const authoring::Preview& preview) {
     std::unordered_map<const ui::Control*, Guid> nodes;
@@ -145,11 +201,21 @@ control_nodes(const Scene& scene, const authoring::Preview& preview) {
     return nodes;
 }
 
+/** The control found under the pointer and its area. */
 struct Hit {
     ui::Control* control{};
     float area{};
 };
 
+/**
+ * @brief Finds the smallest visible, authored control containing a point,
+ * searching a control and its descendants.
+ * @param control Root of the search.
+ * @param pointer Point tested in screen space.
+ * @param nodes Authored controls; others are skipped.
+ * @param best Updated with the smallest containing control, later siblings
+ * winning ties.
+ */
 void hit_test(ui::Control& control, Vec2 pointer,
               const std::unordered_map<const ui::Control*, Guid>& nodes,
               Hit& best) {
@@ -168,6 +234,14 @@ void hit_test(ui::Control& control, Vec2 pointer,
     }
 }
 
+/**
+ * @brief Finds the UI component of a node.
+ * @param document Document searched.
+ * @param registry Component registry deciding which types are UI components.
+ * @param node Node to inspect.
+ * @return The first UI component, or null when the node or component is
+ * missing.
+ */
 [[nodiscard]] const ComponentRecord*
 ui_component(const EntityDocument& document, const ComponentRegistry& registry,
              Guid node) {
@@ -183,6 +257,12 @@ ui_component(const EntityDocument& document, const ComponentRegistry& registry,
     return nullptr;
 }
 
+/**
+ * @brief Tells whether a node's parent is a UI container, which then lays the
+ * node out.
+ * @param document Document searched.
+ * @param node Node tested.
+ */
 [[nodiscard]] bool container_owned(const EntityDocument& document, Guid node) {
     const EntityRecord* parent =
         find_entity(document, node_parent(document, node));
@@ -195,6 +275,18 @@ ui_component(const EntityDocument& document, const ComponentRegistry& registry,
                                });
 }
 
+/**
+ * @brief Gathers the edge positions of authored controls as snapping targets,
+ * in reference units.
+ * @param control Root of the search.
+ * @param nodes Authored controls; others contribute nothing.
+ * @param skip Control excluded together with its descendants, normally the one
+ * being dragged.
+ * @param area Letterboxed screen area of the interface.
+ * @param scale Screen pixels per reference unit.
+ * @param horizontal Receives left, centre and right positions.
+ * @param vertical Receives top, centre and bottom positions.
+ */
 void collect_candidates(
     const ui::Control& control,
     const std::unordered_map<const ui::Control*, Guid>& nodes,
@@ -215,32 +307,58 @@ void collect_candidates(
     }
 }
 
+/** Viewport overlay for editing UI controls: the frame, rulers, grid, guides,
+ * selection handles and toolbar, with drag, resize, anchor and guide
+ * interaction. */
 class UiCanvas final : public OverlayContribution {
   public:
+    /**
+     * @brief Draws the overlay and handles pointer input for one frame.
+     * @param context Editor state.
+     * @param input Pointer state in the viewport.
+     * @return True when the overlay consumes the pointer, so the viewport must
+     * not act on it.
+     */
     bool update(EditorContext& context, const OverlayInput& input) override;
 
   private:
+    /** Where the interface appears on screen: the panel, the letterboxed area,
+     * the reference resolution and the scale between them. */
     struct Geometry {
         Rect2 area{};
         Rect2 panel{};
         Vec2 reference{};
         float scale{1.0F};
 
+        /** @brief Returns the y coordinate of the top ruler, kept inside the
+         * panel. */
         [[nodiscard]] float ruler_top() const noexcept {
             return std::max(area.top() - ruler_thickness, panel.top());
         }
+        /** @brief Returns the x coordinate of the left ruler, kept inside the
+         * panel. */
         [[nodiscard]] float ruler_left() const noexcept {
             return std::max(area.left() - ruler_thickness, panel.left());
         }
 
+        /**
+         * @brief Converts a position in reference units to screen pixels.
+         * @param value Position in reference units.
+         */
         [[nodiscard]] Vec2 to_screen(Vec2 value) const noexcept {
             return area.position + (value * scale);
         }
+        /**
+         * @brief Converts a screen position to reference units.
+         * @param value Position in pixels.
+         */
         [[nodiscard]] Vec2 to_reference(Vec2 value) const noexcept {
             return (value - area.position) * (1.0F / scale);
         }
     };
 
+    /** The selected node and the control state needed to draw and drag it, in
+     * reference units. */
     struct Selected {
         Guid node{};
         Guid component{};
@@ -253,36 +371,143 @@ class UiCanvas final : public OverlayContribution {
         bool movable{false};
     };
 
+    /**
+     * @brief Splits a rectangle into its four edge positions.
+     * @param rect Rectangle converted.
+     */
     [[nodiscard]] static Edges rect_edges(const Rect2& rect) noexcept;
+    /**
+     * @brief Finds where an anchor handle sits: on the parent edge for its
+     * side, centred between the other two anchors.
+     * @param selected Selected control.
+     * @param side Side index.
+     * @return The position in reference units.
+     */
     [[nodiscard]] static Vec2 anchor_point(const Selected& selected,
                                            std::size_t side) noexcept;
+    /**
+     * @brief Builds a rectangle from four edge positions.
+     * @param edges Left, top, right and bottom positions.
+     */
     [[nodiscard]] static Rect2 rect_of_edges(const Edges& edges) noexcept;
+    /**
+     * @brief Describes the primary selected node for the overlay.
+     * @param context Editor state.
+     * @param geometry Interface placement on screen.
+     * @param scene Scene holding the realized controls.
+     * @return The selection; `editable` requires a UI component and `movable`
+     * that no container lays the node out.
+     */
     [[nodiscard]] static Selected resolve(const EditorContext& context,
                                           const Geometry& geometry,
                                           const Scene& scene);
 
+    /**
+     * @brief Draws the interface border, the safe area and, when enabled, the
+     * grid.
+     * @param context Editor state providing the settings.
+     * @param geometry Interface placement on screen.
+     * @param list Draw list receiving the shapes.
+     */
     void draw_frame(const EditorContext& context, const Geometry& geometry,
                     ImDrawList* list) const;
+    /**
+     * @brief Draws the top and left rulers with tick marks every 50 reference
+     * units.
+     * @param geometry Interface placement on screen.
+     * @param list Draw list receiving the shapes.
+     */
     void draw_rulers(const Geometry& geometry, ImDrawList* list) const;
+    /**
+     * @brief Draws the saved guides of the open document and the guide being
+     * dragged.
+     * @param context Editor state providing the saved guides.
+     * @param geometry Interface placement on screen.
+     * @param list Draw list receiving the lines.
+     */
     void draw_guides(const EditorContext& context, const Geometry& geometry,
                      ImDrawList* list) const;
+    /**
+     * @brief Draws the selection outline, its eight resize handles and its four
+     * anchor handles.
+     * @param geometry Interface placement on screen.
+     * @param selected Selected control; nothing is drawn unless it is editable.
+     * @param list Draw list receiving the shapes.
+     */
     void draw_selection(const Geometry& geometry, const Selected& selected,
                         ImDrawList* list) const;
+    /**
+     * @brief Draws the lines of the guides a drag is currently snapped to.
+     * @param geometry Interface placement on screen.
+     * @param list Draw list receiving the lines.
+     */
     void draw_alignment(const Geometry& geometry, ImDrawList* list) const;
+    /**
+     * @brief Draws the floating toolbar with ruler, grid and snap switches, Add
+     * Widget, Preset and Clear Guides, plus a notice for container-laid-out or
+     * instanced interfaces.
+     * @param context Editor state.
+     * @param selected Selected control.
+     * @param instance Selected prefab instance, or an empty identifier.
+     */
     void draw_toolbar(EditorContext& context, const Selected& selected,
                       Guid instance);
 
+    /**
+     * @brief Finds the handle under the pointer, preferring anchors, then edges
+     * and corners, then the body.
+     * @param geometry Interface placement on screen.
+     * @param selected Selected control.
+     * @param pointer Pointer position in pixels.
+     * @return The handle, or `Handle::None`.
+     */
     [[nodiscard]] Handle pick_handle(const Geometry& geometry,
                                      const Selected& selected,
                                      Vec2 pointer) const;
+    /**
+     * @brief Starts a new guide from a ruler or picks up an existing guide near
+     * the pointer, which is removed until dropped.
+     * @param context Editor state.
+     * @param geometry Interface placement on screen.
+     * @param pointer Pointer position in pixels.
+     * @return True when a guide drag began.
+     */
     [[nodiscard]] bool begin_guide(EditorContext& context,
                                    const Geometry& geometry, Vec2 pointer);
+    /**
+     * @brief Records the starting state of a control drag.
+     * @param selected Control dragged.
+     * @param handle Handle grabbed.
+     * @param pointer Pointer position in reference units.
+     * @param entity Authored entity, kept as the state to restore or undo to.
+     */
     void begin_drag(const Selected& selected, Handle handle, Vec2 pointer,
                     const EntityRecord& entity);
+    /**
+     * @brief Updates the dragged guide or control from the pointer, snapping to
+     * guides and the grid, and previews the result in the document.
+     * @param context Editor state.
+     * @param geometry Interface placement on screen.
+     * @param input Pointer state.
+     * @param scene Scene holding the realized controls.
+     * @param skip Control excluded from snapping candidates.
+     */
     void drag(EditorContext& context, const Geometry& geometry,
               const OverlayInput& input, const Scene& scene,
               const ui::Control* skip);
+    /**
+     * @brief Ends a guide or control drag, committing it as one undo entry or
+     * restoring the previous state when cancelled or unmoved.
+     * @param context Editor state.
+     * @param cancelled True to discard the drag.
+     */
     void finish(EditorContext& context, bool cancelled);
+    /**
+     * @brief Applies a layout preset to the selected control as one undo entry.
+     * @param context Editor state.
+     * @param selected Selected control; ignored unless editable.
+     * @param choice Preset applied, keeping the control's current size.
+     */
     void apply_preset(EditorContext& context, const Selected& selected,
                       const PresetChoice& choice);
 

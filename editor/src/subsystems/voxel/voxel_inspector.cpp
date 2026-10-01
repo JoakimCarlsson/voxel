@@ -15,12 +15,20 @@
 namespace voxel::editor {
 namespace {
 
+/** Inspector for voxel model components, showing the model size in metres. */
 class VoxelModelInspector final : public InspectorContribution {
   public:
+    /** @brief Returns the voxel model component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::voxel_model;
     }
 
+    /**
+     * @brief Draws the schema rows, tracking each edit, and the read-only model
+     * size.
+     * @param context Editor state.
+     * @param target Entity and component inspected.
+     */
     void inspect(EditorContext& context,
                  const ComponentTarget& target) override {
         EntityEdit edit{context, target.entity};
@@ -55,12 +63,24 @@ class VoxelModelInspector final : public InspectorContribution {
     }
 };
 
+/** Viewport gizmo outlining the bounds of a selected voxel body, coloured by
+ * body mode. */
 class VoxelBodyGizmo final : public GizmoContribution {
   public:
+    /** @brief Returns the voxel body component key. */
     [[nodiscard]] std::string_view component_type() const noexcept override {
         return component_keys::voxel_body;
     }
 
+    /**
+     * @brief Draws the local bounds of a selected entity and, when anchored
+     * below a height, the anchored slab.
+     * @param draw Gizmo drawing helper.
+     * @param context Editor state.
+     * @param entity Entity owning the component.
+     * @param component Component drawn.
+     * @param selected Whether the entity is selected.
+     */
     void draw(const GizmoDraw& draw, EditorContext& context, Guid entity,
               const ComponentRecord& component, bool selected) const override {
         const Document* document = context.document();

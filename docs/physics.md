@@ -304,5 +304,4 @@ five seconds, bounce a cube with restitution 1 back above 90 % of its drop
 height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and
 check that islands sleep together and wake when something lands on them.
 
-See also: [Architecture](architecture.md), [Conventions](conventions.md),
-[Rendering](rendering.md).
+See also: [Architecture](architecture.md), [Rendering](rendering.md).

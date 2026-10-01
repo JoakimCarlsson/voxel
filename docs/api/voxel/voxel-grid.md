@@ -121,4 +121,4 @@ keeps the concrete band's density and strength without a `set_material` call.
 See also: [Material](material.md), [Vox model](vox-model.md),
 [Scene](../scene/scene.md),
 [Math](../core/math.md),
-[Voxel body](voxel-body.md), [Conventions](../../conventions.md).
+[Voxel body](voxel-body.md).

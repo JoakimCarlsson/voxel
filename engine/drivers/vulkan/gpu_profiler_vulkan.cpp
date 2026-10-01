@@ -18,6 +18,7 @@ constexpr vk::QueryPipelineStatisticFlags statistics_flags =
     vk::QueryPipelineStatisticFlagBits::eComputeShaderInvocations;
 constexpr double nanoseconds_per_millisecond = 1.0e6;
 
+/** @brief Returns a mask covering the valid low bits of a timestamp. */
 [[nodiscard]] std::uint64_t valid_bits_mask(std::uint32_t bits) noexcept {
     return bits >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
 }

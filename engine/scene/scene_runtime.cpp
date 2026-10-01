@@ -14,6 +14,8 @@
 namespace voxel {
 namespace {
 
+/** One live behaviour with the component it was created from and its lifecycle
+ * state. */
 struct BehaviorSlot {
     std::unique_ptr<Behavior> behavior;
     Guid component{};
@@ -23,9 +25,19 @@ struct BehaviorSlot {
     std::uint32_t profile_name{};
 };
 
+/** Pairs a profiler name with the profiler zone accumulating that behaviour
+ * type's time. */
 using BehaviorZone = std::pair<std::uint32_t, std::int32_t>;
 
 template <typename Active, typename Call>
+/**
+ * @brief Calls a function on every initialized behaviour that passes a filter,
+ * accumulating profiler time per behaviour type.
+ * @param slots Behaviours in execution order.
+ * @param zones Scratch list of profiler zones, reused between calls.
+ * @param active Predicate that selects the behaviours to call.
+ * @param call Function invoked with each selected behaviour.
+ */
 void run_behaviors(std::vector<BehaviorSlot>& slots,
                    std::vector<BehaviorZone>& zones, Active&& active,
                    Call&& call) {
@@ -60,6 +72,12 @@ void run_behaviors(std::vector<BehaviorSlot>& slots,
     }
 }
 
+/**
+ * @brief Orders behaviour slots by entity index, entity generation and
+ * component id.
+ * @param a First slot.
+ * @param b Second slot.
+ */
 [[nodiscard]] bool before(const BehaviorSlot& a, const BehaviorSlot& b) {
     if (a.entity.index != b.entity.index) {
         return a.entity.index < b.entity.index;
@@ -72,6 +90,8 @@ void run_behaviors(std::vector<BehaviorSlot>& slots,
 
 } // namespace
 
+/** State of a scene runtime: the loaded realization, behaviours, event queues
+ * and pending structural changes. */
 struct SceneRuntime::Impl {
     Scene& scene;
     AssetLibrary& assets;
@@ -98,10 +118,24 @@ struct SceneRuntime::Impl {
     std::uint64_t next_token{1};
     std::vector<BehaviorZone> behavior_zones;
 
+    /**
+     * @brief Creates the state for a scene.
+     * @param scene_in Scene the runtime drives.
+     * @param assets_in Library assets are loaded from.
+     * @param registry_in Registry of component types and behaviour factories.
+     */
     Impl(Scene& scene_in, AssetLibrary& assets_in,
          const ComponentRegistry& registry_in)
         : scene{scene_in}, assets{assets_in}, registry{registry_in} {}
 
+    /**
+     * @brief Resolves an entity reference against a local realization first,
+     * then the loaded scene.
+     * @param local Realization the reference was authored in.
+     * @param context Prefab instance path of the referencing record.
+     * @param reference Reference to resolve.
+     * @return The entity, or an invalid handle if unresolved.
+     */
     [[nodiscard]] EntityHandle resolve(const Realization& local,
                                        std::span<const Guid> context,
                                        const EntityReference& reference) const {
@@ -113,12 +147,20 @@ struct SceneRuntime::Impl {
         return resolve_entity_reference(realization, context, reference);
     }
 
+    /**
+     * @brief Removes a behaviour from every event subscriber list.
+     * @param behavior Behaviour to remove.
+     */
     void forget(Behavior* behavior) {
         std::erase(contact_subscribers, behavior);
         std::erase(destruction_subscribers, behavior);
         std::erase(animation_subscribers, behavior);
     }
 
+    /**
+     * @brief Disables, destroys and unsubscribes a behaviour.
+     * @param slot Slot of the behaviour; the slot itself stays in the list.
+     */
     void teardown(BehaviorSlot& slot) {
         Behavior& behavior = *slot.behavior;
         if (behavior.active_) {
@@ -129,6 +171,8 @@ struct SceneRuntime::Impl {
         forget(&behavior);
     }
 
+    /** @brief Tears down every behaviour in reverse creation order and clears
+     * the behaviours and subscribers. */
     void teardown_all() {
         for (auto slot = behaviors.rbegin(); slot != behaviors.rend(); ++slot) {
             teardown(*slot);
@@ -139,6 +183,15 @@ struct SceneRuntime::Impl {
         animation_subscribers.clear();
     }
 
+    /**
+     * @brief Constructs the behaviours of a realization, applies their authored
+     * properties and validates them. Missing factories and unresolved
+     * references are recorded as diagnostics.
+     * @param local Realization whose behaviours are constructed.
+     * @param owner Runtime that the behaviours report as theirs.
+     * @return Index in the behaviour list of the first behaviour added.
+     * @throws std::runtime_error If a behaviour rejects its authored data.
+     */
     [[nodiscard]] std::size_t construct(const Realization& local,
                                         SceneRuntime& owner) {
         const std::size_t first = behaviors.size();
@@ -218,6 +271,11 @@ struct SceneRuntime::Impl {
         return first;
     }
 
+    /**
+     * @brief Initializes the behaviours from an index onward, then refreshes
+     * activation.
+     * @param first Index of the first behaviour to initialize.
+     */
     void initialize_from(std::size_t first) {
         for (std::size_t index = first; index < behaviors.size(); ++index) {
             behaviors[index].behavior->initialized_ = true;
@@ -227,6 +285,10 @@ struct SceneRuntime::Impl {
         refresh_activation();
     }
 
+    /**
+     * @brief Tears down and removes the behaviours from an index onward.
+     * @param first Index of the first behaviour to discard.
+     */
     void discard_from(std::size_t first) {
         while (behaviors.size() > first) {
             teardown(behaviors.back());
@@ -234,6 +296,8 @@ struct SceneRuntime::Impl {
         }
     }
 
+    /** @brief Enables or disables each initialized behaviour to match its
+     * enabled flag and its entity's activity in the hierarchy. */
     void refresh_activation() {
         for (BehaviorSlot& slot : behaviors) {
             if (!slot.initialized) {
@@ -255,6 +319,12 @@ struct SceneRuntime::Impl {
         }
     }
 
+    /**
+     * @brief Finds the entity that owns a physics body.
+     * @param rigid Rigid body handle, possibly invalid.
+     * @param fixed Static body handle, possibly invalid.
+     * @return The owning entity, or an invalid handle if neither body is live.
+     */
     [[nodiscard]] EntityHandle entity_of(RigidBodyHandle rigid,
                                          StaticBodyHandle fixed) const {
         if (rigid.valid() && scene.has_rigid_body(rigid)) {
@@ -266,6 +336,8 @@ struct SceneRuntime::Impl {
         return {};
     }
 
+    /** @brief Gathers this step's physics contacts and voxel body splits into
+     * entity-level events. */
     void collect_events() {
         contacts.clear();
         for (const PhysicsContactEvent& source :
@@ -287,6 +359,8 @@ struct SceneRuntime::Impl {
         }
     }
 
+    /** @brief Delivers the collected animation events to the active animation
+     * subscribers. */
     void dispatch_animation_events() {
         const std::vector<Behavior*> targets = animation_subscribers;
         for (Behavior* behavior : targets) {
@@ -302,6 +376,8 @@ struct SceneRuntime::Impl {
         }
     }
 
+    /** @brief Delivers the collected contact and destruction events to the
+     * active subscribers. */
     void dispatch_events() {
         const std::vector<Behavior*> contact_targets = contact_subscribers;
         for (Behavior* behavior : contact_targets) {
@@ -324,6 +400,8 @@ struct SceneRuntime::Impl {
         }
     }
 
+    /** @brief Tears down and removes the behaviours whose entities are, or
+     * descend from, entities queued for destruction. */
     void drop_destroyed() {
         const std::span<const EntityHandle> queued =
             scene.queued_destroy_entities();

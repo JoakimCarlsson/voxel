@@ -7,6 +7,7 @@
 namespace voxel {
 namespace {
 
+/** @brief Copies the current shift, control and alt state into an event. */
 void apply_modifiers(ui::Event& event) {
     const SDL_Keymod modifiers = SDL_GetModState();
     event.shift = (modifiers & SDL_KMOD_SHIFT) != 0;

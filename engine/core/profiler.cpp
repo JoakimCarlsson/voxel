@@ -16,12 +16,17 @@ namespace {
 constexpr std::size_t max_zones_per_frame = 8192;
 constexpr int number_precision = 4;
 
+/** Process-wide table of interned profile names. */
 struct NameRegistry {
     std::mutex mutex;
     std::vector<std::string> names;
     std::unordered_map<std::string, std::uint32_t> ids;
 };
 
+/**
+ * @brief Gets the process-wide name registry.
+ * @return The lazily created registry.
+ */
 [[nodiscard]] NameRegistry& registry() {
     static NameRegistry instance;
     return instance;
@@ -31,10 +36,20 @@ thread_local FrameProfiler* active = nullptr;
 std::atomic<FrameProfiler*> shared{nullptr};
 constexpr std::int32_t worker_zone = -2;
 
+/**
+ * @brief Appends a millisecond value at the capture's fixed precision.
+ * @param out String appended to.
+ * @param value Value to format.
+ */
 void append_number(std::string& out, double value) {
     append_fixed(out, value, number_precision);
 }
 
+/**
+ * @brief Appends zones as a JSON array of [name, parent, begin, duration].
+ * @param out String appended to.
+ * @param zones Zones to encode.
+ */
 void append_zones(std::string& out, std::span<const ProfileZone> zones) {
     out.push_back('[');
     for (std::size_t index = 0; index < zones.size(); ++index) {
@@ -55,6 +70,11 @@ void append_zones(std::string& out, std::span<const ProfileZone> zones) {
     out.push_back(']');
 }
 
+/**
+ * @brief Appends counters as a JSON array of [name, value].
+ * @param out String appended to.
+ * @param counters Counters to encode.
+ */
 void append_counters(std::string& out,
                      std::span<const ProfileCounter> counters) {
     out.push_back('[');

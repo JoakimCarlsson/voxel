@@ -11,10 +11,19 @@ constexpr float prefix_bonus = 1.0F;
 constexpr float word_start_bonus = 0.5F;
 constexpr float length_penalty = 0.1F;
 
+/** @brief Lowercases one character without invoking undefined behaviour on
+ * negative `char`. */
 [[nodiscard]] char lowered(char value) noexcept {
     return static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
 }
 
+/**
+ * @brief Tells whether `index` begins a word in `target`.
+ * @param target Text inspected.
+ * @param index Position tested.
+ * @return True at the start or after a path separator, underscore, hyphen,
+ * space or dot.
+ */
 [[nodiscard]] bool is_word_start(std::string_view target,
                                  std::size_t index) noexcept {
     if (index == 0) {

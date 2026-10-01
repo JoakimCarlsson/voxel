@@ -11,8 +11,16 @@ namespace {
 
 constexpr std::int32_t max_depth = 4096;
 
+/** Maps each original identifier to its freshly generated replacement. */
 using GuidMap = std::unordered_map<Guid, Guid, GuidHash>;
 
+/**
+ * @brief Rewrites entity and component references in a property value through
+ * an identifier mapping.
+ * @param value Value edited in place; arrays are visited recursively.
+ * @param mapping Original-to-new identifiers; identifiers absent from it are
+ * left unchanged.
+ */
 void remap_value(PropertyValue& value, const GuidMap& mapping) {
     if (value.type == PropertyType::Array) {
         for (PropertyValue& item : value.items) {
@@ -42,6 +50,13 @@ void remap_value(PropertyValue& value, const GuidMap& mapping) {
     }
 }
 
+/**
+ * @brief Generates a new identifier for every entity, component and prefab
+ * instance of a document.
+ * @param document Source document.
+ * @param mapping Receives original-to-new identifier pairs; existing entries
+ * are kept.
+ */
 void collect_ids(const EntityDocument& document, GuidMap& mapping) {
     for (const EntityRecord& entity : document.entities) {
         mapping.emplace(entity.id, generate_guid());
@@ -54,16 +69,29 @@ void collect_ids(const EntityDocument& document, GuidMap& mapping) {
     }
 }
 
+/**
+ * @brief Looks up the replacement for an identifier.
+ * @param mapping Original-to-new identifiers.
+ * @param id Identifier to translate.
+ * @return The replacement, or id itself when it is unmapped.
+ */
 [[nodiscard]] Guid mapped(const GuidMap& mapping, Guid id) {
     const auto found = mapping.find(id);
     return found == mapping.end() ? id : found->second;
 }
 
+/** A child node paired with its sibling order, used for sorting. */
 struct OrderedNode {
     std::int32_t order{};
     NodeRef node{};
 };
 
+/**
+ * @brief Appends the children of a parent in sibling order.
+ * @param document Document to read.
+ * @param parent Parent identifier; an invalid Guid selects the roots.
+ * @param out Receives the entity and instance children, stably sorted by order.
+ */
 void append_children(const EntityDocument& document, Guid parent,
                      std::vector<NodeRef>& out) {
     std::vector<OrderedNode> children;
@@ -85,6 +113,12 @@ void append_children(const EntityDocument& document, Guid parent,
     }
 }
 
+/**
+ * @brief Finds the sibling order slot of a node.
+ * @param document Document to search.
+ * @param id Entity or prefab instance identifier.
+ * @return Pointer to the node's order, or null when the node does not exist.
+ */
 [[nodiscard]] std::int32_t* order_of(EntityDocument& document,
                                      Guid id) noexcept {
     if (EntityRecord* entity = find_entity(document, id)) {
@@ -96,6 +130,13 @@ void append_children(const EntityDocument& document, Guid parent,
     return nullptr;
 }
 
+/**
+ * @brief Appends the descendants of a parent in depth-first order.
+ * @param document Document to read.
+ * @param parent Parent identifier; an invalid Guid selects the roots.
+ * @param out Receives the descendants, each before its own children.
+ * @param depth Current depth; recursion stops beyond the maximum depth.
+ */
 void visit_depth_first(const EntityDocument& document, Guid parent,
                        std::vector<NodeRef>& out, std::int32_t depth) {
     if (depth > max_depth) {
@@ -109,6 +150,12 @@ void visit_depth_first(const EntityDocument& document, Guid parent,
     }
 }
 
+/**
+ * @brief Tests whether an identifier is in a list.
+ * @param values Identifiers to search.
+ * @param id Identifier to find.
+ * @return True when id is present.
+ */
 [[nodiscard]] bool contains(std::span<const Guid> values, Guid id) noexcept {
     return std::ranges::find(values, id) != values.end();
 }
@@ -785,6 +832,15 @@ bool can_add_component(const EntityRecord& entity,
 
 namespace {
 
+/**
+ * @brief Checks one component against its registered type.
+ * @param entity Entity owning the component.
+ * @param component Component to check.
+ * @param registry Registry of component types.
+ * @param out Receives diagnostics for an unavailable type, a schema version
+ * mismatch, unknown properties, wrongly typed values, and missing required or
+ * present conflicting components.
+ */
 void validate_component(const EntityRecord& entity,
                         const ComponentRecord& component,
                         const ComponentRegistry& registry,

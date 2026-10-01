@@ -8,8 +8,10 @@
 
 namespace voxel {
 
+/** @brief How a voxel body moves. */
 enum class VoxelBodyKind : std::uint8_t { Static, Dynamic, Kinematic };
 
+/** @brief Creation parameters for a voxel body. */
 struct VoxelBodyConfig {
     GridDims dims{};
     Transform transform{};
@@ -17,6 +19,7 @@ struct VoxelBodyConfig {
     std::int32_t anchor_below{-1};
 };
 
+/** @brief Tuning for impact-driven voxel destruction. */
 struct DestructionSettings {
     bool enabled{true};
     float minimum_impact_speed{2.0F};
@@ -24,6 +27,7 @@ struct DestructionSettings {
     float maximum_damage_radius{0.4F};
 };
 
+/** @brief Counters of destruction work in a step. */
 struct DestructionStats {
     std::uint32_t impacts{};
     std::uint32_t failed_voxels{};
@@ -32,6 +36,7 @@ struct DestructionStats {
 
 inline constexpr std::size_t voxel_break_limit = 4096;
 
+/** @brief A voxel that broke off a body. */
 struct VoxelBreak {
     EntityHandle entity{};
     VoxelBodyHandle body{};
@@ -41,6 +46,7 @@ struct VoxelBreak {
     Color color{};
 };
 
+/** @brief A piece separated from a voxel body. */
 struct VoxelBodySplit {
     EntityHandle source{};
     EntityHandle piece{};

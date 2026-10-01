@@ -8,6 +8,13 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Appends one health check row.
+ * @param out The array of rows.
+ * @param name The check name.
+ * @param ok Whether the check passed.
+ * @param detail The explanation.
+ */
 void check(Value& out, std::string name, bool ok, std::string detail) {
     Value row = Value::object();
     row.set("check", std::move(name));

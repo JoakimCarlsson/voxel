@@ -80,6 +80,12 @@ fetch_document(Context& context, const Located& located, Failure& failure) {
     }
 }
 
+/**
+ * @brief Sends a document's text to the attached editor as one undoable edit.
+ * @param context The command context, which must hold a session.
+ * @param open The document to send; its dirty flag is cleared on success.
+ * @return The failure, or an empty optional on success.
+ */
 [[nodiscard]] std::optional<Failure> send_document(Context& context,
                                                    OpenDocument& open) {
     Value request = Value::object();

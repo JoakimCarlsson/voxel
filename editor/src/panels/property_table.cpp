@@ -18,10 +18,20 @@ constexpr float label_column_ratio = 0.38F;
 constexpr std::size_t text_capacity = 256;
 constexpr const char* asset_payload = "voxel.editor.asset";
 
+/** @brief Returns the theme colours of the X, Y and Z axes. */
 constexpr std::array<ImU32, 3> axis_colors() noexcept {
     return {palette().axis_x, palette().axis_y, palette().axis_z};
 }
 
+/**
+ * @brief Draws one drag field outlined in the colour of its axis.
+ * @param id ImGui item identifier.
+ * @param axis Axis index, 0 to 2.
+ * @param value Edited component.
+ * @param speed Change per dragged pixel.
+ * @param format printf format used to display the value.
+ * @return True when the value changed.
+ */
 bool drag_axis(const char* id, int axis, float& value, float speed,
                const char* format) {
     ImGui::PushStyleColor(
@@ -33,6 +43,13 @@ bool drag_axis(const char* id, int axis, float& value, float speed,
     return changed;
 }
 
+/**
+ * @brief Builds the text shown for an asset reference.
+ * @param context Editor state providing the asset index.
+ * @param reference Reference to describe.
+ * @return The project path, "none" for an invalid reference, or "missing"
+ * followed by the last known path or identifier.
+ */
 [[nodiscard]] std::string reference_label(EditorContext& context,
                                           const AssetReference& reference) {
     if (!reference.asset.valid()) {
@@ -47,6 +64,14 @@ bool drag_axis(const char* id, int axis, float& value, float speed,
                : "missing " + reference.last_known_path;
 }
 
+/**
+ * @brief Draws an asset reference row that accepts dropped assets from the
+ * project panel.
+ * @param context Editor state providing the asset index.
+ * @param descriptor Schema entry for the property.
+ * @param value Edited value whose asset reference is replaced on drop.
+ * @return True when an asset was dropped.
+ */
 bool asset_row(EditorContext& context, const PropertyDescriptor& descriptor,
                PropertyValue& value) {
     property_label(descriptor.label.c_str());
@@ -71,6 +96,13 @@ bool asset_row(EditorContext& context, const PropertyDescriptor& descriptor,
     return changed;
 }
 
+/**
+ * @brief Draws a combo box choosing an entity of the open document, or none.
+ * @param context Editor state providing the document.
+ * @param descriptor Schema entry for the property.
+ * @param value Edited value whose entity reference is replaced on selection.
+ * @return True when the selection changed; false also when no document is open.
+ */
 bool entity_row(EditorContext& context, const PropertyDescriptor& descriptor,
                 PropertyValue& value) {
     const Document* document = context.document();
@@ -106,6 +138,13 @@ bool entity_row(EditorContext& context, const PropertyDescriptor& descriptor,
     return changed;
 }
 
+/**
+ * @brief Draws a combo box over the options of an enumerated property.
+ * @param descriptor Schema entry listing the options.
+ * @param value Edited value whose text holds the selected option key.
+ * @return True when the selection changed; false also when there are no
+ * options.
+ */
 bool enum_row(const PropertyDescriptor& descriptor, PropertyValue& value) {
     property_label(descriptor.label.c_str());
     std::vector<const char*> items;

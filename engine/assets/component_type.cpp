@@ -9,6 +9,8 @@
 namespace voxel {
 namespace {
 
+/** A registered component type with its optional adapter and behaviour factory.
+ */
 struct Entry {
     ComponentTypeDescriptor type;
     std::unique_ptr<ComponentAdapter> adapter;
@@ -27,10 +29,13 @@ ComponentTypeDescriptor::find_property(std::string_view key) const noexcept {
     return nullptr;
 }
 
+/** Storage for the registered entries and the descriptor list exposed by
+ * types(). */
 struct ComponentRegistry::Impl {
     std::vector<Entry> entries;
     std::vector<ComponentTypeDescriptor> descriptors;
 
+    /** @brief Rebuilds the descriptor list from the entries. */
     void refresh() {
         descriptors.clear();
         descriptors.reserve(entries.size());
@@ -39,6 +44,11 @@ struct ComponentRegistry::Impl {
         }
     }
 
+    /**
+     * @brief Finds an entry by component key.
+     * @param key Component type key.
+     * @return The entry, or nullptr when not registered.
+     */
     [[nodiscard]] Entry* find(std::string_view key) noexcept {
         for (Entry& entry : entries) {
             if (entry.type.key == key) {
@@ -48,6 +58,11 @@ struct ComponentRegistry::Impl {
         return nullptr;
     }
 
+    /**
+     * @brief Finds an entry by component key.
+     * @param key Component type key.
+     * @return The entry, or nullptr when not registered.
+     */
     [[nodiscard]] const Entry* find(std::string_view key) const noexcept {
         for (const Entry& entry : entries) {
             if (entry.type.key == key) {
@@ -57,6 +72,14 @@ struct ComponentRegistry::Impl {
         return nullptr;
     }
 
+    /**
+     * @brief Registers a type or replaces the descriptor of an existing one.
+     * @param type Descriptor to store.
+     * @param adapter Adapter to keep; a null adapter leaves an existing one
+     * unchanged.
+     * @param factory Behaviour factory to keep; an empty one leaves an existing
+     * one unchanged.
+     */
     void install(ComponentTypeDescriptor type,
                  std::unique_ptr<ComponentAdapter> adapter,
                  BehaviorFactory factory) {

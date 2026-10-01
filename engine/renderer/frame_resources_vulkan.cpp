@@ -24,6 +24,8 @@ constexpr std::uint32_t minimum_density_cells = 64;
 constexpr std::array<std::uint32_t, 6> ray_stat_words{};
 constexpr std::array<float, 2> empty_exposure_meter{};
 
+/** @brief Returns false when all eight corners of the grid's box lie outside
+ * one clip plane of the view projection. */
 [[nodiscard]] bool grid_intersects_view(const GridRecord& grid,
                                         const Mat4& view_projection) noexcept {
     const auto& m = view_projection.m;
@@ -59,11 +61,17 @@ constexpr std::array<float, 2> empty_exposure_meter{};
     return false;
 }
 
+/** @brief Combines two 32-bit words into one 64-bit value. */
 [[nodiscard]] std::uint64_t wide(std::uint32_t low, std::uint32_t high) {
     constexpr unsigned word_bits = 32U;
     return (static_cast<std::uint64_t>(high) << word_bits) | low;
 }
 
+/**
+ * @brief Recreates the buffer at least as large as required, growing
+ * geometrically; contents are discarded.
+ * @return True when the buffer was recreated.
+ */
 [[nodiscard]] bool grow_host_buffer(VmaAllocator_T* allocator,
                                     HostBuffer& buffer, VkDeviceSize required) {
     if (buffer.size >= required) {

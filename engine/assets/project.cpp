@@ -154,6 +154,12 @@ int main(int argc, char** argv) {
 }
 )SOURCE";
 
+/**
+ * @brief Replaces every occurrence of a token in a text.
+ * @param text Text edited in place.
+ * @param token Token to find; must not be empty.
+ * @param value Replacement; it is not rescanned for the token.
+ */
 void substitute(std::string& text, std::string_view token,
                 std::string_view value) {
     std::size_t at = text.find(token);
@@ -167,6 +173,12 @@ constexpr std::string_view source_glob =
     "file(GLOB VOXEL_GAME_SOURCES CONFIGURE_DEPENDS\n"
     "     \"${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp\")\n";
 
+/**
+ * @brief Splits a name into words at non-alphanumeric characters and
+ * lower-to-upper case boundaries.
+ * @param name Name such as "MyDoor" or "my_door".
+ * @return The words in order, with original casing.
+ */
 [[nodiscard]] std::vector<std::string> split_words(std::string_view name) {
     std::vector<std::string> words;
     std::string current;
@@ -196,6 +208,11 @@ constexpr std::string_view source_glob =
     return words;
 }
 
+/**
+ * @brief Lower-cases a string character by character.
+ * @param value Text to convert.
+ * @return Lower-case copy.
+ */
 [[nodiscard]] std::string lowered(std::string_view value) {
     std::string result;
     result.reserve(value.size());
@@ -206,6 +223,12 @@ constexpr std::string_view source_glob =
     return result;
 }
 
+/**
+ * @brief Turns a name into a valid CMake target identifier.
+ * @param name Arbitrary project name.
+ * @return The name with non-alphanumerics replaced by underscores, prefixed
+ * with 'p' when empty or starting with a digit.
+ */
 [[nodiscard]] std::string sanitized(std::string_view name) {
     std::string value;
     for (const char character : name) {
@@ -218,6 +241,12 @@ constexpr std::string_view source_glob =
     return value;
 }
 
+/**
+ * @brief Writes a binary file, creating its parent directories.
+ * @param path Destination path.
+ * @param text Contents to write.
+ * @return True when the whole text was written.
+ */
 bool write_file(const std::filesystem::path& path, std::string_view text) {
     std::error_code failure;
     std::filesystem::create_directories(path.parent_path(), failure);
@@ -229,6 +258,11 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     return stream.good();
 }
 
+/**
+ * @brief Reads a whole file as bytes.
+ * @param path File to read.
+ * @return The contents, or an empty string when the file cannot be opened.
+ */
 [[nodiscard]] std::string read_file(const std::filesystem::path& path) {
     std::ifstream stream{path, std::ios::binary};
     if (!stream) {
@@ -239,6 +273,11 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     return buffer.str();
 }
 
+/**
+ * @brief Strips spaces, tabs and carriage returns from both ends.
+ * @param value View to trim.
+ * @return Subview of value without the surrounding whitespace.
+ */
 [[nodiscard]] std::string_view trim(std::string_view value) noexcept {
     while (!value.empty() && (value.front() == ' ' || value.front() == '\t' ||
                               value.front() == '\r')) {
@@ -251,6 +290,11 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     return value;
 }
 
+/**
+ * @brief Locates the behaviour source template in the engine source tree.
+ * @return Template path, or an empty path when no engine source directory is
+ * compiled in.
+ */
 [[nodiscard]] std::filesystem::path behavior_template_path() {
     const std::filesystem::path engine{VOXEL_ENGINE_SOURCE_DIR};
     if (engine.empty()) {
@@ -259,6 +303,11 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     return engine / "templates" / "behavior.cpp.in";
 }
 
+/**
+ * @brief Locates the directory of behaviour recipe files.
+ * @return Recipe directory, or an empty path when no engine source directory is
+ * compiled in.
+ */
 [[nodiscard]] std::filesystem::path recipe_directory() {
     const std::filesystem::path engine{VOXEL_ENGINE_SOURCE_DIR};
     if (engine.empty()) {
@@ -267,8 +316,16 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     return engine / "templates" / "recipes";
 }
 
+/** Named text sections of a recipe file, keyed by heading. */
 using Sections = std::map<std::string, std::string>;
 
+/**
+ * @brief Splits a recipe file into sections introduced by lines starting with
+ * '#'.
+ * @param path Recipe file.
+ * @return Section bodies by heading, each trimmed of trailing blank space and
+ * ending in one newline; empty bodies stay empty.
+ */
 [[nodiscard]] Sections read_sections(const std::filesystem::path& path) {
     Sections sections;
     const std::string text = read_file(path);
@@ -316,12 +373,23 @@ using Sections = std::map<std::string, std::string>;
     return sections;
 }
 
+/**
+ * @brief Looks up a section body.
+ * @param sections Parsed sections.
+ * @param name Section heading.
+ * @return The body, or an empty string when the section is absent.
+ */
 [[nodiscard]] std::string section_of(const Sections& sections,
                                      std::string_view name) {
     const auto found = sections.find(std::string{name});
     return found == sections.end() ? std::string{} : found->second;
 }
 
+/**
+ * @brief Extracts the trimmed first line of a text.
+ * @param text Source text.
+ * @return The first line without surrounding whitespace.
+ */
 [[nodiscard]] std::string first_line(const std::string& text) {
     const std::size_t end = text.find('\n');
     return std::string{trim(end == std::string::npos
@@ -329,6 +397,11 @@ using Sections = std::map<std::string, std::string>;
                                 : std::string_view{text}.substr(0, end))};
 }
 
+/**
+ * @brief Appends a block to an accumulated text, separated by a blank line.
+ * @param all Accumulated text edited in place.
+ * @param body Block to append; an empty block is ignored.
+ */
 void spaced(std::string& all, const std::string& body) {
     if (body.empty()) {
         return;
@@ -339,6 +412,12 @@ void spaced(std::string& all, const std::string& body) {
     all += body;
 }
 
+/**
+ * @brief Renders a member function definition around a body.
+ * @param signature Function signature without braces.
+ * @param body Function body text.
+ * @return Indented definition, or an empty string when the body is empty.
+ */
 [[nodiscard]] std::string hook(std::string_view signature,
                                const std::string& body) {
     if (body.empty()) {
@@ -352,6 +431,14 @@ void spaced(std::string& all, const std::string& body) {
     return out;
 }
 
+/**
+ * @brief Makes sure a source file is part of the project's executable.
+ * @param root Project directory holding CMakeLists.txt.
+ * @param relative Source path relative to the project.
+ * @return True when the file is already covered by a glob or listing, or was
+ * added to add_executable; false when the list cannot be read, edited or
+ * written.
+ */
 [[nodiscard]] bool ensure_source_listed(const std::filesystem::path& root,
                                         const std::string& relative) {
     const std::filesystem::path lists = root / "CMakeLists.txt";
@@ -377,6 +464,14 @@ void spaced(std::string& all, const std::string& body) {
     return write_file(lists, text);
 }
 
+/**
+ * @brief Runs one build process, forwarding its output until it exits.
+ * @param config Process to launch.
+ * @param output Receiver for output chunks; may be empty.
+ * @param failure_message Message returned on failure.
+ * @return Success, or failure with the message (and the launch error when it
+ * did not start) when the exit code is nonzero.
+ */
 [[nodiscard]] ProjectResult run_step(const ProcessConfig& config,
                                      const ProjectOutput& output,
                                      std::string_view failure_message) {
@@ -435,6 +530,12 @@ bool is_project(const std::filesystem::path& root) {
 
 namespace {
 
+/**
+ * @brief Parses a positive pixel extent.
+ * @param value Decimal text.
+ * @param fallback Result when the text is not a positive integer.
+ * @return The parsed extent or fallback.
+ */
 [[nodiscard]] int to_extent(std::string_view value, int fallback) {
     int parsed = 0;
     const char* first = value.data();

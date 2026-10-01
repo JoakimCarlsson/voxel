@@ -103,4 +103,4 @@ scene.set_current_camera(handle);
 ```
 
 See also: [Projection](../core/projection.md), [Math](../core/math.md),
-[Scene](scene.md), [Conventions](../../conventions.md).
+[Scene](scene.md).

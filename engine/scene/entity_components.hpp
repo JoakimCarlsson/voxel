@@ -8,8 +8,15 @@
 
 namespace voxel {
 
+/** Generation-checked map from a component handle to the entity that owns it.
+ */
 template <class Tag> class ComponentOwners final {
   public:
+    /**
+     * @brief Records the owner of a component.
+     * @param handle Component handle.
+     * @param owner Entity that owns the component.
+     */
     void set(Handle<Tag> handle, EntityHandle owner) {
         if (entries_.size() <= handle.index) {
             entries_.resize(handle.index + 1);
@@ -17,6 +24,10 @@ template <class Tag> class ComponentOwners final {
         entries_[handle.index] = Entry{handle.generation, owner};
     }
 
+    /**
+     * @brief Forgets the owner of a component; stale handles are ignored.
+     * @param handle Component handle.
+     */
     void clear(Handle<Tag> handle) noexcept {
         if (handle.index < entries_.size() &&
             entries_[handle.index].generation == handle.generation) {
@@ -24,6 +35,11 @@ template <class Tag> class ComponentOwners final {
         }
     }
 
+    /**
+     * @brief Looks up the owner of a component.
+     * @param handle Component handle.
+     * @return The owning entity, or an invalid handle if unknown.
+     */
     [[nodiscard]] EntityHandle owner(Handle<Tag> handle) const noexcept {
         if (!handle.valid() || handle.index >= entries_.size() ||
             entries_[handle.index].generation != handle.generation) {
@@ -33,6 +49,7 @@ template <class Tag> class ComponentOwners final {
     }
 
   private:
+    /** An owner tagged with the component generation. */
     struct Entry {
         std::uint32_t generation{};
         EntityHandle owner{};
@@ -41,6 +58,7 @@ template <class Tag> class ComponentOwners final {
     std::vector<Entry> entries_;
 };
 
+/** Handles of the built-in components attached to one entity. */
 struct EntityComponents {
     CameraHandle camera{};
     VoxelGridHandle voxel_grid{};
@@ -58,8 +76,14 @@ struct EntityComponents {
     ui::Control* ui_control{};
 };
 
+/** Generation-checked table of per-entity component handles. */
 class EntityComponentTable final {
   public:
+    /**
+     * @brief Creates an empty component set for an entity, replacing any
+     * previous one.
+     * @param entity Entity to track.
+     */
     void add(EntityHandle entity) {
         if (slots_.size() <= entity.index) {
             slots_.resize(entity.index + 1);
@@ -67,6 +91,10 @@ class EntityComponentTable final {
         slots_[entity.index] = Slot{entity.generation, EntityComponents{}};
     }
 
+    /**
+     * @brief Drops the component set of an entity; stale handles are ignored.
+     * @param entity Entity to forget.
+     */
     void remove(EntityHandle entity) noexcept {
         if (entity.index < slots_.size() &&
             slots_[entity.index].generation == entity.generation) {
@@ -74,6 +102,11 @@ class EntityComponentTable final {
         }
     }
 
+    /**
+     * @brief Looks up the component set of an entity.
+     * @param entity Entity to look up.
+     * @return The set, or nullptr if the handle is not live.
+     */
     [[nodiscard]] EntityComponents* find(EntityHandle entity) noexcept {
         if (!live(entity)) {
             return nullptr;
@@ -81,6 +114,7 @@ class EntityComponentTable final {
         return &slots_[entity.index].components;
     }
 
+    /** @copydoc find(EntityHandle) */
     [[nodiscard]] const EntityComponents*
     find(EntityHandle entity) const noexcept {
         if (!live(entity)) {
@@ -89,6 +123,12 @@ class EntityComponentTable final {
         return &slots_[entity.index].components;
     }
 
+    /**
+     * @brief Looks up the component set of an entity.
+     * @param entity Entity to look up.
+     * @return The set.
+     * @throws std::out_of_range If the handle is not live.
+     */
     [[nodiscard]] EntityComponents& at(EntityHandle entity) {
         EntityComponents* found = find(entity);
         if (found == nullptr) {
@@ -97,6 +137,7 @@ class EntityComponentTable final {
         return *found;
     }
 
+    /** @copydoc at(EntityHandle) */
     [[nodiscard]] const EntityComponents& at(EntityHandle entity) const {
         const EntityComponents* found = find(entity);
         if (found == nullptr) {
@@ -106,11 +147,13 @@ class EntityComponentTable final {
     }
 
   private:
+    /** A component set tagged with the entity generation. */
     struct Slot {
         std::uint32_t generation{};
         EntityComponents components;
     };
 
+    /** @brief Returns whether the handle refers to a tracked entity. */
     [[nodiscard]] bool live(EntityHandle entity) const noexcept {
         return entity.valid() && entity.index < slots_.size() &&
                slots_[entity.index].generation == entity.generation;

@@ -85,8 +85,7 @@ A cone from `position` along `direction`.
 | `void set_angle(float degrees)` | `45` | Half-angle from the axis to the cone edge, clamped to [0.5, 89.9]. |
 | `void set_angle_blend(float)` | `1` | Fraction of the cone that fades, clamped to [0, 1]. 0 is a hard edge, 1 fades from the axis. |
 
-Falloff uses the windowed inverse square described in
-[Conventions](../../conventions.md); the cone ramps between
+Falloff uses the windowed inverse square; the cone ramps between
 `angle * (1 - blend)` and `angle`.
 
 ## Example
@@ -115,9 +114,10 @@ The engine ships no cycle. It is game code in `App::update`: rotate the
 directional light and animate the environment.
 
 ```cpp
-void update(voxel::Scene& scene, const voxel::FrameInfo& frame) override {
+void update(const voxel::AppContext& context,
+            const voxel::FrameInfo& frame) override {
     const float angle = static_cast<float>(frame.elapsed_seconds) * 0.1F;
-    scene.directional_light(sun_).set_direction(
+    context.scene.directional_light(sun_).set_direction(
         voxel::Vec3{std::cos(angle), -0.45F, std::sin(angle)});
 }
 ```
@@ -126,4 +126,4 @@ Moving a light drops the denoiser's history limit for that frame, so the image
 re-converges instead of smearing.
 
 See also: [Scene](scene.md), [Environment](environment.md),
-[Math](../core/math.md), [Conventions](../../conventions.md).
+[Math](../core/math.md).

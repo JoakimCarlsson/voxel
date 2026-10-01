@@ -779,6 +779,5 @@ every shader that does not read it.
 | `cloud_shadow.comp.hlsl` | Cloud shadow map from the brightest sky light |
 | `tonemap.hlsli` | ACES fit, and its hue-preserving use on the brightest channel |
 
-See [Conventions](conventions.md) for the coordinate, depth and light-unit
-conventions these passes assume, and [Architecture](architecture.md) for the
-recorder boundary the renderer plugs into.
+See [Architecture](architecture.md) for the recorder boundary the renderer
+plugs into.

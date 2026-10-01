@@ -11,8 +11,16 @@
 namespace voxel::editor {
 namespace {
 
+/** Keeps the scene's user interface non-interactive and laid out over the
+ * letterboxed viewport. */
 class UiPreview final : public FrameContribution {
   public:
+    /**
+     * @brief Sets the UI viewport rectangle from the viewport view and resolves
+     * the control hierarchy.
+     * @param context Editor state.
+     * @param frame Frame timing, unused.
+     */
     void update(EditorContext& context, const FrameInfo& frame) override {
         static_cast<void>(frame);
         if (context.scene == nullptr) {

@@ -37,6 +37,7 @@
 namespace voxel {
 namespace {
 
+/** @brief Builds a percent-encoded file:// URL for a path. */
 [[nodiscard]] std::string file_url(const std::filesystem::path& path) {
     std::error_code failure;
     const std::string text =
@@ -68,11 +69,14 @@ constexpr int minimum_embedded_extent = 8;
 #endif
 
 #if defined(_WIN32)
+/** Search state for finding a process's top-level window. */
 struct WindowSearch {
     DWORD process_id{};
     HWND found{};
 };
 
+/** A game process window parked over the editor, with its applied placement and
+ * clip. */
 struct EmbeddedWindow {
     std::uint64_t process_id{};
     HWND handle{};
@@ -83,6 +87,8 @@ struct EmbeddedWindow {
     bool clipped{};
 };
 
+/** @brief EnumWindows callback that stops at the first unowned window of the
+ * searched process. */
 BOOL CALLBACK match_process_window(HWND window, LPARAM parameter) {
     auto* search = std::bit_cast<WindowSearch*>(parameter);
     DWORD owner = 0;
@@ -95,10 +101,13 @@ BOOL CALLBACK match_process_window(HWND window, LPARAM parameter) {
 }
 #endif
 
+/** A finished dialog's callback and the paths it chose. */
 using DialogDelivery =
     std::pair<FileDialogResult, std::vector<std::filesystem::path>>;
 
 #if defined(VOXEL_X11)
+/** A game process window parked over the editor, with its applied placement and
+ * clip. */
 struct EmbeddedWindow {
     std::uint64_t process_id{};
     ::Window handle{};
@@ -110,6 +119,7 @@ struct EmbeddedWindow {
 };
 #endif
 
+/** Process-wide desktop integration state. */
 struct DesktopState {
     SDL_Window* window{};
     std::array<SDL_Cursor*, 9> cursors{};
@@ -120,11 +130,13 @@ struct DesktopState {
 #endif
 };
 
+/** @brief Returns the singleton desktop state. */
 DesktopState& state() {
     static DesktopState value;
     return value;
 }
 
+/** @brief Maps a cursor shape to the SDL system cursor. */
 SDL_SystemCursor system_cursor(CursorShape shape) noexcept {
     switch (shape) {
     case CursorShape::Arrow:
@@ -149,6 +161,8 @@ SDL_SystemCursor system_cursor(CursorShape shape) noexcept {
     return SDL_SYSTEM_CURSOR_NOT_ALLOWED;
 }
 
+/** Storage that keeps a file dialog's strings and filters alive until it
+ * finishes. */
 struct DialogRequest {
     FileDialogResult result;
     std::vector<SDL_DialogFileFilter> filters;
@@ -156,6 +170,8 @@ struct DialogRequest {
     std::string directory;
 };
 
+/** @brief SDL dialog callback: takes ownership of the request and queues its
+ * result for pump_file_dialogs. */
 void SDLCALL dialog_finished(void* userdata, const char* const* filelist, int) {
     const std::unique_ptr<DialogRequest> request{
         static_cast<DialogRequest*>(userdata)};
@@ -170,6 +186,10 @@ void SDLCALL dialog_finished(void* userdata, const char* const* filelist, int) {
     desktop.pending.emplace_back(request->result, std::move(paths));
 }
 
+/**
+ * @brief Copies a dialog description into an owned request.
+ * @return A heap request whose ownership passes to dialog_finished.
+ */
 [[nodiscard]] DialogRequest* make_request(const FileDialog& dialog,
                                           FileDialogResult result) {
     auto request = std::make_unique<DialogRequest>();
@@ -190,22 +210,26 @@ void SDLCALL dialog_finished(void* userdata, const char* const* filelist, int) {
     return request.release();
 }
 
+/** @brief Returns the dialog's start directory, or nullptr if none. */
 [[nodiscard]] const char* location(const DialogRequest& request) noexcept {
     return request.directory.empty() ? nullptr : request.directory.c_str();
 }
 
 [[nodiscard]] const SDL_DialogFileFilter*
+/** @brief Returns the dialog's SDL filters, or nullptr if none. */
 filters_of(const DialogRequest& request) noexcept {
     return request.filters.empty() ? nullptr : request.filters.data();
 }
 
 #if defined(_WIN32) || defined(VOXEL_X11)
+/** @brief Compares two rectangles field by field. */
 [[nodiscard]] bool same_rect(const WindowRect& a,
                              const WindowRect& b) noexcept {
     return a.x == b.x && a.y == b.y && a.width == b.width &&
            a.height == b.height;
 }
 
+/** @brief Compares applied cutouts with the wanted ones. */
 [[nodiscard]] bool same_cutouts(const std::vector<WindowRect>& applied,
                                 std::span<const WindowRect> wanted) noexcept {
     return std::ranges::equal(applied, wanted, same_rect);
@@ -213,6 +237,7 @@ filters_of(const DialogRequest& request) noexcept {
 #endif
 
 #if defined(_WIN32)
+/** @brief Returns the Win32 handle of an SDL window, or nullptr. */
 [[nodiscard]] HWND native_window(SDL_Window* window) noexcept {
     if (window == nullptr) {
         return nullptr;
@@ -222,6 +247,8 @@ filters_of(const DialogRequest& request) noexcept {
                                SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
 }
 
+/** @brief Finds or discovers the tracked top-level window of a process; drops
+ * stale entries. */
 [[nodiscard]] EmbeddedWindow* embedded_window(DesktopState& desktop,
                                               std::uint64_t process_id) {
     const auto found = std::ranges::find(desktop.embedded, process_id,
@@ -243,6 +270,8 @@ filters_of(const DialogRequest& request) noexcept {
     return &desktop.embedded.back();
 }
 
+/** @brief Clips the window to its rectangle minus the cutouts, or clears the
+ * clip when there are none. */
 void clip_embedded_window(EmbeddedWindow& target, const WindowRect& rect,
                           std::span<const WindowRect> cutouts) {
     if (cutouts.empty()) {
@@ -275,11 +304,13 @@ void clip_embedded_window(EmbeddedWindow& target, const WindowRect& rect,
 #endif
 
 #if defined(VOXEL_X11)
+/** @brief Reports whether SDL runs on the X11 video driver. */
 [[nodiscard]] bool x11_session() noexcept {
     const char* driver = SDL_GetCurrentVideoDriver();
     return driver != nullptr && std::string_view{driver} == "x11";
 }
 
+/** @brief Returns the X11 display of an SDL window, or nullptr off X11. */
 [[nodiscard]] Display* x11_display(SDL_Window* window) noexcept {
     if (window == nullptr || !x11_session()) {
         return nullptr;
@@ -289,6 +320,7 @@ void clip_embedded_window(EmbeddedWindow& target, const WindowRect& rect,
                                SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
 }
 
+/** @brief Returns the X11 window of an SDL window, or 0 off X11. */
 [[nodiscard]] ::Window x11_window(SDL_Window* window) noexcept {
     if (window == nullptr || !x11_session()) {
         return 0;
@@ -297,10 +329,12 @@ void clip_embedded_window(EmbeddedWindow& target, const WindowRect& rect,
         SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
 }
 
+/** @brief X error handler that ignores every error. */
 int discard_x_error(Display*, XErrorEvent*) {
     return 0;
 }
 
+/** Scope that silences X errors and restores the previous handler on exit. */
 class XErrorSilence {
   public:
     XErrorSilence() : previous_{XSetErrorHandler(discard_x_error)} {}
@@ -316,6 +350,7 @@ class XErrorSilence {
     XErrorHandler previous_{};
 };
 
+/** @brief Returns pixels per screen coordinate for a window, 1 if unknown. */
 [[nodiscard]] float pixel_ratio(SDL_Window* window) noexcept {
     int points = 0;
     int pixels = 0;
@@ -327,6 +362,7 @@ class XErrorSilence {
     return static_cast<float>(pixels) / static_cast<float>(points);
 }
 
+/** @brief Scales a rectangle's components by a factor, truncating. */
 [[nodiscard]] WindowRect scaled_rect(const WindowRect& rect,
                                      float scale) noexcept {
     return WindowRect{
@@ -336,6 +372,7 @@ class XErrorSilence {
         static_cast<int>(static_cast<float>(rect.height) * scale)};
 }
 
+/** @brief Reads _NET_WM_PID of an X window; 0 if absent. */
 [[nodiscard]] std::uint64_t window_process(Display* display, ::Window window) {
     const Atom name = XInternAtom(display, "_NET_WM_PID", 1);
     if (name == 0) {
@@ -359,6 +396,8 @@ class XErrorSilence {
     return static_cast<std::uint64_t>(value);
 }
 
+/** @brief Finds or discovers a child of the editor window owned by a process;
+ * drops stale entries. */
 [[nodiscard]] EmbeddedWindow* embedded_window(DesktopState& desktop,
                                               Display* display,
                                               std::uint64_t process_id) {
@@ -397,6 +436,7 @@ class XErrorSilence {
     return &desktop.embedded.back();
 }
 
+/** @brief Removes any shape clip from an embedded window. */
 void clear_clip(Display* display, EmbeddedWindow& target) {
     if (!target.clipped) {
         return;
@@ -405,6 +445,8 @@ void clear_clip(Display* display, EmbeddedWindow& target) {
     target.clipped = false;
 }
 
+/** @brief Clips the window to its rectangle minus the scaled cutouts, or clears
+ * the clip when there are none. */
 void clip_embedded_window(Display* display, EmbeddedWindow& target,
                           const WindowRect& rect,
                           std::span<const WindowRect> cutouts, float scale) {
@@ -672,16 +714,20 @@ void set_window_title(std::string_view title) {
 
 namespace {
 
+/** @brief Returns the storage for the last requested display mode. */
 DisplayMode& current_display_mode() {
     static DisplayMode mode = DisplayMode::Windowed;
     return mode;
 }
 
+/** @brief Returns the storage for the requested render resolution. */
 DisplaySize& requested_render_resolution() {
     static DisplaySize size{};
     return size;
 }
 
+/** @brief Reports whether a borderless window of this size spans the whole
+ * desktop. */
 bool covers_desktop(SDL_Window* window, DisplayMode mode, DisplaySize size) {
     if (mode != DisplayMode::Borderless) {
         return false;
@@ -692,6 +738,7 @@ bool covers_desktop(SDL_Window* window, DisplayMode mode, DisplaySize size) {
            size.height >= desktop->h;
 }
 
+/** @brief Centres the window on the display it occupies. */
 void center_on_display(SDL_Window* window) {
     static_cast<void>(SDL_SetWindowPosition(
         window, SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(window)),

@@ -4,6 +4,12 @@ namespace voxel {
 
 namespace {
 
+/**
+ * @brief Converts a world extent to a voxel count rounded up to the volume
+ * alignment and capped at the maximum.
+ * @param extent Size along one axis in meters.
+ * @return Aligned voxel count along that axis.
+ */
 [[nodiscard]] std::uint32_t axis_dims(float extent) noexcept {
     const float voxels = extent / VoxelGrid::voxel_size_meters;
     const auto rounded = static_cast<std::uint32_t>(

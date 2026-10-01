@@ -8,8 +8,7 @@ Small hand-rolled vector and matrix types. They exist rather than a third-party
 library so the public API carries no external types and the engine's
 conventions live in one place.
 
-Everything is right-handed with +Y up and measured in metres. See
-[Conventions](../../conventions.md).
+Everything is right-handed with +Y up and measured in metres.
 
 ## Vector and colour types
 
@@ -169,5 +168,4 @@ const voxel::Vec3 view_space =
     voxel::transform_point(voxel::inverse_orthonormal(transform), target);
 ```
 
-See also: [Projection](projection.md), [Camera](../scene/camera.md),
-[Conventions](../../conventions.md).
+See also: [Projection](projection.md), [Camera](../scene/camera.md).

@@ -24,6 +24,8 @@ constexpr float turbulence_reference_rate = 60.0F;
 constexpr float wind_response = 2.0F;
 constexpr std::uint32_t golden = 0x9E3779B9U;
 
+/** Salts that decorrelate the per-particle random streams drawn from one seed.
+ */
 enum Salt : std::uint8_t {
     salt_lifetime = 1,
     salt_ratio,
@@ -38,6 +40,7 @@ enum Salt : std::uint8_t {
     salt_parameter_base = 32,
 };
 
+/** @brief Mixes the bits of @p value into a well-distributed 32-bit hash. */
 [[nodiscard]] constexpr std::uint32_t mix_bits(std::uint32_t value) noexcept {
     value ^= value >> 16U;
     value *= 0x7FEB352DU;
@@ -47,16 +50,20 @@ enum Salt : std::uint8_t {
     return value;
 }
 
+/** @brief Returns a deterministic value in [0, 1) from @p seed and @p salt. */
 [[nodiscard]] constexpr float unit_random(std::uint32_t seed,
                                           std::uint32_t salt) noexcept {
     return static_cast<float>(mix_bits(seed ^ mix_bits(salt + golden)) >> 8U) /
            16777216.0F;
 }
 
+/** @brief Linearly interpolates from @p a to @p b by @p t. */
 [[nodiscard]] constexpr float mix_float(float a, float b, float t) noexcept {
     return a + ((b - a) * t);
 }
 
+/** @brief Picks the seeded random value between a parameter's minimum and
+ * maximum. */
 [[nodiscard]] float parameter_random(const ParticleParameter& parameter,
                                      std::uint32_t seed,
                                      ParticleParameterId id) noexcept {
@@ -65,6 +72,8 @@ enum Salt : std::uint8_t {
                                            static_cast<std::uint32_t>(id)));
 }
 
+/** @brief Returns an effect parameter for a particle at life @p offset: its
+ * seeded random value scaled by the parameter curve. */
 [[nodiscard]] float parameter_value(const ParticleEffectAsset& effect,
                                     ParticleParameterId id, std::uint32_t seed,
                                     float offset) noexcept {
@@ -73,11 +82,15 @@ enum Salt : std::uint8_t {
            sample_particle_curve(parameter.curve, offset);
 }
 
+/** @brief Normalises @p value, or returns @p fallback when it is nearly zero.
+ */
 [[nodiscard]] Vec3 safe_normalize(Vec3 value, Vec3 fallback) noexcept {
     const float size = length(value);
     return size > 1e-6F ? value / size : fallback;
 }
 
+/** @brief Returns a seeded point inside or on the emission shape, in emitter
+ * space. */
 [[nodiscard]] Vec3 shape_point(const ParticleEmission& emission,
                                std::uint32_t seed) noexcept {
     const float a = unit_random(seed, salt_shape_a);
@@ -121,6 +134,8 @@ enum Salt : std::uint8_t {
     return Vec3{};
 }
 
+/** @brief Returns a seeded unit launch direction within the effect's spread
+ * cone around its direction. */
 [[nodiscard]] Vec3 spread_direction(const ParticleEffectAsset& effect,
                                     std::uint32_t seed) noexcept {
     const float spread = radians(effect.spread_degrees);
@@ -142,6 +157,7 @@ enum Salt : std::uint8_t {
                           forward);
 }
 
+/** @brief Rotates the hue of @p color by @p turns of a full circle. */
 [[nodiscard]] Color rotate_hue(Color color, float turns) noexcept {
     if (turns == 0.0F) {
         return color;
@@ -160,11 +176,14 @@ enum Salt : std::uint8_t {
                  (color.r * b) + (color.g * c) + (color.b * a)};
 }
 
+/** A value noise sample and its analytic gradient. */
 struct NoiseSample {
     float value{};
     Vec3 gradient{};
 };
 
+/** @brief Returns the hashed lattice value in [-1, 1) at an integer grid point.
+ */
 [[nodiscard]] float lattice(std::int32_t x, std::int32_t y, std::int32_t z,
                             std::uint32_t salt) noexcept {
     const std::uint32_t hashed =
@@ -174,6 +193,8 @@ struct NoiseSample {
     return (static_cast<float>(hashed >> 8U) / 8388608.0F) - 1.0F;
 }
 
+/** @brief Samples smooth 3D value noise at @p point, returning its value and
+ * gradient. */
 [[nodiscard]] NoiseSample value_noise(Vec3 point, std::uint32_t salt) noexcept {
     const float fx = std::floor(point.x);
     const float fy = std::floor(point.y);
@@ -212,6 +233,8 @@ struct NoiseSample {
     return sample;
 }
 
+/** @brief Returns a divergence-free vector from the curl of three noise fields
+ * at @p point. */
 [[nodiscard]] Vec3 curl_noise(Vec3 point) noexcept {
     const Vec3 first = value_noise(point, 1U).gradient;
     const Vec3 second = value_noise(point, 2U).gradient;
@@ -219,12 +242,15 @@ struct NoiseSample {
     return Vec3{third.y - second.z, first.z - third.x, second.x - first.y};
 }
 
+/** A stored effect asset with its sub effect handle and version. */
 struct EffectSlot {
     ParticleEffectAsset asset;
     ParticleEffectHandle sub{};
     std::uint64_t version{};
 };
 
+/** Everything needed to spawn or advance particles of one emitter for one step.
+ */
 struct StepContext {
     const ParticleEffectAsset& effect;
     const ParticleCollider* collider{};
@@ -239,27 +265,35 @@ struct StepContext {
     Color tint{};
 };
 
+/** @brief Converts an emitter-local point to world space when the effect
+ * simulates locally, otherwise returns it unchanged. */
 [[nodiscard]] Vec3 world_point(const StepContext& context,
                                Vec3 point) noexcept {
     return context.local ? transform_point(context.to_world, point) : point;
 }
 
+/** @brief Rotates an emitter-local vector to world space when the effect
+ * simulates locally, otherwise returns it unchanged. */
 [[nodiscard]] Vec3 world_vector(const StepContext& context,
                                 Vec3 vector) noexcept {
     return context.local ? context.to_world.basis * vector : vector;
 }
 
+/** @brief Returns the mean of the basis scale along its three axes. */
 [[nodiscard]] float uniform_scale(const Basis& basis) noexcept {
     const Vec3 scale = basis_scale(basis);
     return (scale.x + scale.y + scale.z) / 3.0F;
 }
 
+/** @brief Returns @p basis with each axis normalised, removing scale. */
 [[nodiscard]] Basis rotation_of(const Basis& basis) noexcept {
     return Basis{safe_normalize(basis.x, Vec3{1.0F, 0.0F, 0.0F}),
                  safe_normalize(basis.y, Vec3{0.0F, 1.0F, 0.0F}),
                  safe_normalize(basis.z, Vec3{0.0F, 0.0F, 1.0F})};
 }
 
+/** @brief Updates a particle's color, size and angle from its age, ramps,
+ * curves and tint. */
 void apply_display(Particle& particle, const StepContext& context) noexcept {
     const ParticleEffectAsset& effect = context.effect;
     const float offset =
@@ -300,6 +334,10 @@ void apply_display(Particle& particle, const StepContext& context) noexcept {
                      particle.spin;
 }
 
+/**
+ * @brief Initialises @p particle from @p seed at the emission transform.
+ * @return False when the amount ratio culls the particle.
+ */
 [[nodiscard]] bool spawn(Particle& particle, std::uint32_t seed,
                          const StepContext& context) noexcept {
     const ParticleEffectAsset& effect = context.effect;
@@ -340,11 +378,14 @@ void apply_display(Particle& particle, const StepContext& context) noexcept {
     return true;
 }
 
+/** Position and velocity at which a sub emitter particle is born. */
 struct SubOrigin {
     Vec3 position{};
     Vec3 velocity{};
 };
 
+/** Result of integrating one particle: death, collision and the world position
+ * and velocity involved. */
 struct Outcome {
     bool died{};
     bool collided{};
@@ -352,6 +393,11 @@ struct Outcome {
     Vec3 velocity{};
 };
 
+/**
+ * @brief Advances a particle by @p step applying forces, wind, damping,
+ * turbulence, controlled velocity and collision.
+ * @return Whether the particle died or collided and where.
+ */
 [[nodiscard]] Outcome integrate(Particle& particle, float step,
                                 const StepContext& context) noexcept {
     const ParticleEffectAsset& effect = context.effect;
@@ -472,11 +518,13 @@ struct Outcome {
     return outcome;
 }
 
+/** A gas body index keyed by its spatial hash cell. */
 struct GasEntry {
     std::uint64_t key{};
     std::uint32_t index{};
 };
 
+/** A particle's world-space state while the gas solver runs. */
 struct GasBody {
     Particle* particle{};
     const ParticleGas* gas{};
@@ -487,6 +535,7 @@ struct GasBody {
     float step{};
 };
 
+/** Reusable buffers for the gas solver. */
 struct GasScratch {
     std::vector<GasBody> bodies;
     std::vector<GasEntry> entries;
@@ -500,6 +549,8 @@ constexpr std::uint64_t gas_key_mask = (std::uint64_t{1} << 21U) - 1U;
 constexpr float mover_reach = 1.5F;
 constexpr float mover_wake_rate = 6.0F;
 
+/** @brief Packs three integer cell coordinates into one 63-bit spatial hash
+ * key. */
 [[nodiscard]] std::uint64_t gas_key(std::int64_t x, std::int64_t y,
                                     std::int64_t z) noexcept {
     const auto pack = [](std::int64_t value) {
@@ -509,6 +560,8 @@ constexpr float mover_wake_rate = 6.0F;
     return pack(x) | (pack(y) << 21U) | (pack(z) << 42U);
 }
 
+/** @brief Returns the integer grid cell containing @p position for cell size @p
+ * reach. */
 [[nodiscard]] std::array<std::int64_t, 3> gas_cell(Vec3 position,
                                                    float reach) noexcept {
     return {static_cast<std::int64_t>(std::floor(position.x / reach)),
@@ -516,6 +569,8 @@ constexpr float mover_wake_rate = 6.0F;
             static_cast<std::int64_t>(std::floor(position.z / reach))};
 }
 
+/** @brief Returns the unit direction pushing @p self away from @p other, a
+ * seeded random one when they coincide. */
 [[nodiscard]] Vec3 separation(const GasBody& self, const GasBody& other,
                               Vec3 offset) noexcept {
     const float size = length(offset);
@@ -530,6 +585,8 @@ constexpr float mover_wake_rate = 6.0F;
                           world_up);
 }
 
+/** @brief Accumulates pairwise push, velocity blend and weight for overlapping
+ * gas bodies using a sorted spatial hash. */
 void accumulate_pressure(GasScratch& scratch) {
     float reach = 0.0F;
     for (const GasBody& body : scratch.bodies) {
@@ -583,6 +640,8 @@ void accumulate_pressure(GasScratch& scratch) {
     }
 }
 
+/** @brief Pushes a gas body with a moving box, adding surface velocity and
+ * moving it out when it penetrates. */
 void stir(GasBody& body, const ParticleMover& mover) {
     const Basis rotation =
         Basis{safe_normalize(mover.transform.basis.x, Vec3{1.0F, 0.0F, 0.0F}),
@@ -641,6 +700,8 @@ void stir(GasBody& body, const ParticleMover& mover) {
     }
 }
 
+/** @brief Applies pressure, viscosity and mover stirring to all gas bodies and
+ * writes the results back to their particles. */
 void resolve_gas(GasScratch& scratch, std::span<const ParticleMover> movers) {
     const std::size_t count = scratch.bodies.size();
     scratch.push.assign(count, Vec3{});
@@ -676,7 +737,14 @@ void resolve_gas(GasScratch& scratch, std::span<const ParticleMover> movers) {
 
 } // namespace
 
+/** Private state of ParticleWorld: effects, emitters, wind, per-step plans and
+ * gas scratch. */
 struct ParticleWorld::Impl {
+    /**
+     * @brief Finds the next inactive particle at the emit cursor and advances
+     * the cursor.
+     * @return Null when the pool is full.
+     */
     [[nodiscard]] static Particle*
     free_particle(ParticleEmitter& emitter) noexcept;
 
@@ -688,6 +756,8 @@ struct ParticleWorld::Impl {
     ParticleStats stats{};
     std::uint64_t next_version{};
 
+    /** One emitter's work for the current update: its effect slots, scaled time
+     * and the origin path. */
     struct Plan {
         ParticleEmitter* emitter{};
         EffectSlot* slot{};
@@ -699,22 +769,41 @@ struct ParticleWorld::Impl {
 
     std::vector<Plan> plans;
 
+    /**
+     * @brief Syncs an emitter with its effect, restarts it when needed and
+     * fills @p plan.
+     * @return False when the emitter has nothing to simulate this update.
+     */
     [[nodiscard]] bool prepare(ParticleEmitterHandle handle,
                                ParticleEmitter& emitter, float delta_seconds,
                                Plan& plan);
+    /** @brief Records the emitter's transform, counts live particles and tracks
+     * idle time. */
     static void finish(ParticleEmitter& emitter, float delta_seconds) noexcept;
+    /** @brief Collects the active particles of all gas effects in the plans
+     * into the gas scratch, with the time per substep. */
     void gather_gas(std::uint32_t steps);
+    /** @brief Advances a group of emitters in shared substeps, resolving gas
+     * between substeps. */
     void advance_group(std::span<const ParticleEmitterHandle> handles,
                        float delta_seconds, const ParticleCollider* collider,
                        std::span<const ParticleMover> movers);
+    /** @brief Clears an emitter's particles and timing, picks a new seed and
+     * runs the effect's preprocess steps. */
     void restart(ParticleEmitterHandle handle, ParticleEmitter& emitter,
                  const EffectSlot& slot, const EffectSlot* sub);
+    /** @brief Advances one emitter by @p step_seconds: integrates particles,
+     * emits new ones, then bursts and requested spawns. */
     void step(ParticleEmitter& emitter, const EffectSlot& slot,
               const EffectSlot* sub, float step_seconds, Vec3 origin,
               const ParticleCollider* collider);
+    /** @brief Spawns the parent effect's sub emitter particles at @p origin
+     * from the free sub particle slots. */
     void emit_sub(ParticleEmitter& emitter, const ParticleEffectAsset& parent,
                   const EffectSlot* sub, const SubOrigin& origin,
                   const ParticleCollider* collider);
+    /** @brief Counts a collision and spawns sub emitter particles according to
+     * the sub emitter mode. */
     void react(ParticleEmitter& emitter, const ParticleEffectAsset& parent,
                const EffectSlot* sub, Particle& particle,
                const Outcome& outcome, float step_seconds,

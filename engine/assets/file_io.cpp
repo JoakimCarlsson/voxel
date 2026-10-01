@@ -9,6 +9,10 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Produces a random hexadecimal string for temporary file names.
+ * @return A hexadecimal suffix.
+ */
 [[nodiscard]] std::string unique_suffix() {
     static thread_local std::mt19937_64 generator{std::random_device{}()};
     std::uniform_int_distribution<std::uint64_t> distribution;
@@ -17,6 +21,12 @@ namespace {
     return stream.str();
 }
 
+/**
+ * @brief Creates the parent directory of a path if it is missing.
+ * @param path File whose parent directory must exist.
+ * @throws std::runtime_error If the directory does not exist and cannot be
+ * created.
+ */
 void create_parent(const std::filesystem::path& path) {
     const std::filesystem::path parent = path.parent_path();
     if (parent.empty()) {

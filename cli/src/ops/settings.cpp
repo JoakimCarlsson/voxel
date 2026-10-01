@@ -9,6 +9,7 @@
 namespace voxel::cli {
 namespace {
 
+/** @brief The kind of value a scene setting holds. */
 enum class SettingType : std::uint8_t {
     Bool,
     Float,
@@ -20,12 +21,17 @@ enum class SettingType : std::uint8_t {
     Path
 };
 
+/**
+ * @brief A settable scene setting: its key, value kind and, for enumerations,
+ * the accepted values.
+ */
 struct SettingSpec {
     std::string_view key;
     SettingType type{SettingType::Float};
     std::vector<std::string_view> options;
 };
 
+/** @brief Returns every settable scene setting. */
 [[nodiscard]] const std::vector<SettingSpec>& setting_specs() {
     static const std::vector<SettingSpec> specs{
         {"environment.background_mode", SettingType::Enum, {"color", "sky"}},
@@ -122,6 +128,11 @@ struct SettingSpec {
     return specs;
 }
 
+/**
+ * @brief Finds a setting by key.
+ * @param key The dotted key, such as physics.gravity.
+ * @return The setting, or null when the key is unknown.
+ */
 [[nodiscard]] const SettingSpec* find_setting(std::string_view key) {
     for (const SettingSpec& spec : setting_specs()) {
         if (spec.key == key) {
@@ -131,6 +142,12 @@ struct SettingSpec {
     return nullptr;
 }
 
+/**
+ * @brief Returns the float field of the scene settings that a key names.
+ * @param settings The scene settings.
+ * @param key The setting key.
+ * @return The field, or null when the key is not a float setting.
+ */
 [[nodiscard]] float* float_of(SceneSettings& settings, std::string_view key) {
     EnvironmentSettings& environment = settings.environment;
     if (key == "environment.sky_energy") {
@@ -325,6 +342,12 @@ struct SettingSpec {
     return nullptr;
 }
 
+/**
+ * @brief Returns the boolean field of the scene settings that a key names.
+ * @param settings The scene settings.
+ * @param key The setting key.
+ * @return The field, or null when the key is not a boolean setting.
+ */
 [[nodiscard]] bool* bool_of(SceneSettings& settings, std::string_view key) {
     if (key == "environment.ambient_occlusion") {
         return &settings.environment.ambient_occlusion;
@@ -356,6 +379,12 @@ struct SettingSpec {
     return nullptr;
 }
 
+/**
+ * @brief Returns the count field of the scene settings that a key names.
+ * @param settings The scene settings.
+ * @param key The setting key.
+ * @return The field, or null when the key is not a count setting.
+ */
 [[nodiscard]] std::uint32_t* count_of(SceneSettings& settings,
                                       std::string_view key) {
     if (key == "physics.substeps") {
@@ -367,6 +396,12 @@ struct SettingSpec {
     return nullptr;
 }
 
+/**
+ * @brief Returns the color field of the scene settings that a key names.
+ * @param settings The scene settings.
+ * @param key The setting key.
+ * @return The field, or null when the key is not a color setting.
+ */
 [[nodiscard]] Color* color_of(SceneSettings& settings, std::string_view key) {
     EnvironmentSettings& environment = settings.environment;
     if (key == "environment.background") {
@@ -393,6 +428,12 @@ struct SettingSpec {
     return nullptr;
 }
 
+/**
+ * @brief Returns the vector field of the scene settings that a key names.
+ * @param settings The scene settings.
+ * @param key The setting key.
+ * @return The field, or null when the key is not a vector setting.
+ */
 [[nodiscard]] Vec3* vector_of(SceneSettings& settings, std::string_view key) {
     if (key == "environment.star_axis") {
         return &settings.environment.star_axis;
@@ -406,6 +447,11 @@ struct SettingSpec {
     return nullptr;
 }
 
+/**
+ * @brief Returns the current value of an enumeration setting as its key.
+ * @param settings The scene settings.
+ * @param key The setting key.
+ */
 [[nodiscard]] std::string enum_text(const SceneSettings& settings,
                                     std::string_view key) {
     const EnvironmentSettings& environment = settings.environment;
@@ -428,6 +474,12 @@ struct SettingSpec {
     return environment.tonemapper == Tonemapper::Aces ? "aces" : "linear";
 }
 
+/**
+ * @brief Sets an enumeration setting from its key.
+ * @param settings The scene settings.
+ * @param spec The setting.
+ * @param value The new value's key.
+ */
 void set_enum(SceneSettings& settings, const SettingSpec& spec,
               std::string_view value) {
     const std::string_view key = spec.key;
@@ -456,6 +508,7 @@ void set_enum(SceneSettings& settings, const SettingSpec& spec,
         value == "aces" ? Tonemapper::Aces : Tonemapper::Linear;
 }
 
+/** @brief Describes every scene setting as an object keyed by setting key. */
 [[nodiscard]] Value read_settings(const SceneSettings& settings) {
     Value out = Value::object();
     SceneSettings copy = settings;

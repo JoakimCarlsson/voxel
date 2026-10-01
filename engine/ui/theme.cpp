@@ -20,14 +20,19 @@ constexpr Color4 text_disabled{0.40F, 0.42F, 0.45F, 1.0F};
 constexpr float base_font_size = 16.0F;
 constexpr float base_radius = 4.0F;
 
+/** @brief Returns margins with the same @p amount on every side. */
 Margins uniform(float amount) {
     return Margins{amount, amount, amount, amount};
 }
 
+/** @brief Returns margins with @p horizontal on the left and right and @p
+ * vertical on top and bottom. */
 Margins padded(float horizontal, float vertical) {
     return Margins{horizontal, vertical, horizontal, vertical};
 }
 
+/** @brief Draws a nine-patch texture style stretched to @p rect, tinted by the
+ * style color and @p modulate. */
 void draw_nine_patch(Canvas& canvas, const StyleBox& style, const Rect2& rect,
                      Color4 modulate) {
     const Rect2 region = style.texture_region.size == Vec2{}

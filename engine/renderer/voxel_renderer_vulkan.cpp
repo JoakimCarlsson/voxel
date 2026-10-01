@@ -31,6 +31,7 @@ constexpr std::uint32_t fog_march_images = 3;
 constexpr std::uint32_t fog_resolve_images = 5;
 constexpr std::array<std::int32_t, 2> atrous_steps{1, 2};
 
+/** @brief Sets the viewport and scissor to cover the whole extent. */
 void set_viewport(vk::CommandBuffer command_buffer, vk::Extent2D extent) {
     command_buffer.setViewport(
         0, vk::Viewport{0.0F, 0.0F, static_cast<float>(extent.width),
@@ -38,6 +39,8 @@ void set_viewport(vk::CommandBuffer command_buffer, vk::Extent2D extent) {
     command_buffer.setScissor(0, vk::Rect2D{{0, 0}, extent});
 }
 
+/** @brief Appends the shadow and ambient occlusion ray and step counts as
+ * profile counters. */
 void record_ray_counters(const RayStats& stats,
                          std::vector<ProfileCounter>& counters) {
     static const ProfileName shadow_rays{"gpu/shadow rays"};

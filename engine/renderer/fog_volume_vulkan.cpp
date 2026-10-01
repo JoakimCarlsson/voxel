@@ -25,6 +25,8 @@ namespace {
 constexpr std::uint32_t group_size = 4;
 constexpr std::uint32_t max_cells_per_axis = 256;
 
+/** @brief Number of frames a full refresh is spread over, from the cell count
+ * and per-frame budget, clamped to the allowed phases. */
 std::uint32_t
 refresh_phases(const std::array<std::uint32_t, 3>& dims) noexcept {
     const std::uint64_t cells =

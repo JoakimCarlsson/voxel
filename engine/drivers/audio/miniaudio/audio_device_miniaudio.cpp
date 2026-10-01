@@ -8,17 +8,30 @@
 namespace voxel::audio_driver {
 namespace {
 
+/** Playback device backed by miniaudio. */
 class MiniaudioDevice final : public Device {
   public:
+    /**
+     * @brief Creates a closed device that renders through a callback.
+     * @param callback Render callback.
+     * @param user Value passed to the callback.
+     */
     MiniaudioDevice(RenderCallback callback, void* user)
         : callback_{callback}, user_{user} {}
 
+    /** Stops and releases the device when open. */
     ~MiniaudioDevice() override {
         if (started_) {
             ma_device_uninit(&device_);
         }
     }
 
+    /**
+     * @brief Opens and starts a stereo float playback device.
+     * @param request Requested rate.
+     * @param diagnostic Receives a message on failure.
+     * @return True on success.
+     */
     [[nodiscard]] bool open(const DeviceRequest& request,
                             std::string& diagnostic) {
         ma_device_config config =
@@ -42,15 +55,30 @@ class MiniaudioDevice final : public Device {
         return true;
     }
 
+    /**
+     * @brief Reports the rate the device runs at.
+     * @return Sample rate in hertz.
+     */
     [[nodiscard]] std::uint32_t sample_rate() const noexcept override {
         return rate_;
     }
 
+    /**
+     * @brief Reports the device name.
+     * @return Device name.
+     */
     [[nodiscard]] const std::string& name() const noexcept override {
         return name_;
     }
 
   private:
+    /**
+     * @brief Audio thread entry that names the thread, opens a profile zone and
+     * calls the render callback.
+     * @param device Device whose user data is the owning MiniaudioDevice.
+     * @param output Interleaved stereo float buffer to fill.
+     * @param frames Frames to render.
+     */
     static void data_callback(ma_device* device, void* output, const void*,
                               ma_uint32 frames) {
         auto* self = static_cast<MiniaudioDevice*>(device->pUserData);

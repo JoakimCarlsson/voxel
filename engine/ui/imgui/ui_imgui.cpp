@@ -13,6 +13,8 @@ namespace {
 
 constexpr std::uint32_t descriptor_pool_size = 64;
 
+/** @brief Logs an error for any Vulkan result Dear ImGui reports other than
+ * success or suboptimal. */
 void check_vulkan_result(VkResult result) {
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
         SDL_LogError(SDL_LOG_CATEGORY_GPU, "Dear ImGui reported VkResult %d",

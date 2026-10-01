@@ -16,11 +16,18 @@ namespace {
 
 constexpr const char* particle_effect_format = "voxel.particles";
 
+/** Pairs an enumerator with its serialised key. */
 template <class Enum> struct EnumName {
     Enum value;
     std::string_view key;
 };
 
+/**
+ * @brief Finds the serialised key of an enumerator.
+ * @param names Enumerator and key table.
+ * @param value Enumerator to name.
+ * @return The matching key, or the first table key when value is not listed.
+ */
 template <class Enum, std::size_t Count>
 [[nodiscard]] std::string_view
 key_of(const std::array<EnumName<Enum>, Count>& names, Enum value) noexcept {
@@ -32,6 +39,12 @@ key_of(const std::array<EnumName<Enum>, Count>& names, Enum value) noexcept {
     return names.front().key;
 }
 
+/**
+ * @brief Finds the enumerator for a serialised key.
+ * @param names Enumerator and key table.
+ * @param key Key to look up.
+ * @return The enumerator, or nullopt when the key is unknown.
+ */
 template <class Enum, std::size_t Count>
 [[nodiscard]] std::optional<Enum>
 value_of(const std::array<EnumName<Enum>, Count>& names,
@@ -44,6 +57,15 @@ value_of(const std::array<EnumName<Enum>, Count>& names,
     return std::nullopt;
 }
 
+/**
+ * @brief Reads an enumerator stored as a key string.
+ * @param source JSON object holding the field.
+ * @param field Field name.
+ * @param fallback Result when the field is absent.
+ * @param names Enumerator and key table.
+ * @return The parsed enumerator.
+ * @throws std::runtime_error When the field is present but not a known key.
+ */
 template <class Enum, std::size_t Count>
 [[nodiscard]] Enum read_enum(const json::Value& source, std::string_view field,
                              Enum fallback,
@@ -62,11 +84,20 @@ template <class Enum, std::size_t Count>
     return *parsed;
 }
 
+/** Default and upper limit for a count read from JSON. */
 struct CountRange {
     std::uint32_t fallback{};
     std::uint32_t limit{};
 };
 
+/**
+ * @brief Reads a non-negative integer count.
+ * @param source JSON object holding the field.
+ * @param field Field name.
+ * @param range Fallback for an absent field and the limit.
+ * @return The count; negative or non-numeric values give zero and values above
+ * the limit give limit + 1 so validation can reject them.
+ */
 [[nodiscard]] std::uint32_t count_of(const json::Value& source,
                                      std::string_view field, CountRange range) {
     const double value = source.number_or(field, range.fallback);
@@ -77,14 +108,27 @@ struct CountRange {
         std::min(value, static_cast<double>(range.limit) + 1.0));
 }
 
+/**
+ * @brief Tests that a value lies in a closed interval.
+ * @param value Value to test.
+ * @param low Lower bound.
+ * @param high Upper bound.
+ * @return True when low <= value <= high.
+ */
 [[nodiscard]] bool inside(float value, float low, float high) noexcept {
     return value >= low && value <= high;
 }
 
+/**
+ * @brief Tests that a value lies in [0, 1].
+ * @param value Value to test.
+ * @return True when the value is within the unit interval.
+ */
 [[nodiscard]] bool fraction(float value) noexcept {
     return value >= 0.0F && value <= 1.0F;
 }
 
+/** Serialised keys of the emission shapes. */
 constexpr std::array shape_names{
     EnumName<ParticleEmissionShape>{ParticleEmissionShape::Point, "point"},
     EnumName<ParticleEmissionShape>{ParticleEmissionShape::Sphere, "sphere"},
@@ -94,6 +138,7 @@ constexpr std::array shape_names{
     EnumName<ParticleEmissionShape>{ParticleEmissionShape::Ring, "ring"},
 };
 
+/** Serialised keys of the collision modes. */
 constexpr std::array collision_names{
     EnumName<ParticleCollisionMode>{ParticleCollisionMode::Disabled,
                                     "disabled"},
@@ -102,6 +147,7 @@ constexpr std::array collision_names{
                                     "hide_on_contact"},
 };
 
+/** Serialised keys of the sub emitter modes. */
 constexpr std::array sub_emitter_names{
     EnumName<ParticleSubEmitterMode>{ParticleSubEmitterMode::Disabled,
                                      "disabled"},
@@ -112,6 +158,7 @@ constexpr std::array sub_emitter_names{
                                      "at_collision"},
 };
 
+/** Serialised keys of the sprites. */
 constexpr std::array sprite_names{
     EnumName<ParticleSprite>{ParticleSprite::Soft, "soft"},
     EnumName<ParticleSprite>{ParticleSprite::Disc, "disc"},
@@ -121,12 +168,14 @@ constexpr std::array sprite_names{
     EnumName<ParticleSprite>{ParticleSprite::Ring, "ring"},
 };
 
+/** Serialised keys of the billboard modes. */
 constexpr std::array billboard_names{
     EnumName<ParticleBillboard>{ParticleBillboard::Camera, "camera"},
     EnumName<ParticleBillboard>{ParticleBillboard::Velocity, "velocity"},
     EnumName<ParticleBillboard>{ParticleBillboard::Horizontal, "horizontal"},
 };
 
+/** Serialised keys of the shading modes. */
 constexpr std::array shading_names{
     EnumName<ParticleShading>{ParticleShading::Unlit, "unlit"},
     EnumName<ParticleShading>{ParticleShading::Lit, "lit"},
@@ -134,21 +183,25 @@ constexpr std::array shading_names{
     EnumName<ParticleShading>{ParticleShading::Analytic, "analytic"},
 };
 
+/** Serialised keys of the render layers. */
 constexpr std::array layer_names{
     EnumName<ParticleLayer>{ParticleLayer::Scene, "scene"},
     EnumName<ParticleLayer>{ParticleLayer::Sharp, "sharp"},
 };
 
+/** Serialised keys of the field cover behaviours. */
 constexpr std::array field_cover_names{
     EnumName<ParticleFieldCover>{ParticleFieldCover::Ignore, "ignore"},
     EnumName<ParticleFieldCover>{ParticleFieldCover::Stop, "stop"},
 };
 
+/** Serialised keys of the blend modes. */
 constexpr std::array blend_names{
     EnumName<ParticleBlend>{ParticleBlend::Alpha, "alpha"},
     EnumName<ParticleBlend>{ParticleBlend::Additive, "additive"},
 };
 
+/** Serialised keys of the curve interpolation modes. */
 constexpr std::array interpolation_names{
     EnumName<ParticleCurveInterpolation>{ParticleCurveInterpolation::Linear,
                                          "linear"},
@@ -156,12 +209,15 @@ constexpr std::array interpolation_names{
                                          "smooth"},
 };
 
+/** Serialised key and display label of a particle parameter. */
 struct ParameterName {
     ParticleParameterId id;
     std::string_view key;
     std::string_view label;
 };
 
+/** Key and label of every particle parameter, indexed by ParticleParameterId.
+ */
 constexpr std::array<ParameterName, particle_parameter_count> parameter_names{{
     {ParticleParameterId::InitialVelocity, "initial_velocity",
      "Initial velocity"},
@@ -183,6 +239,11 @@ constexpr std::array<ParameterName, particle_parameter_count> parameter_names{{
      "Turbulence influence"},
 }};
 
+/**
+ * @brief Checks that a document is a supported voxel.particles effect.
+ * @param document Parsed effect document.
+ * @throws std::runtime_error When the format name or version does not match.
+ */
 void expect_format(const json::Value& document) {
     const std::string found = document.string_or("format", {});
     if (found != particle_effect_format) {
@@ -199,6 +260,11 @@ void expect_format(const json::Value& document) {
     }
 }
 
+/**
+ * @brief Serialises a curve.
+ * @param curve Curve to write.
+ * @return JSON object with the interpolation key and [offset, value] points.
+ */
 [[nodiscard]] json::Value write_curve(const ParticleCurve& curve) {
     json::Value points = json::Value::array();
     for (const ParticleCurvePoint& point : curve.points) {
@@ -215,6 +281,12 @@ void expect_format(const json::Value& document) {
     return result;
 }
 
+/**
+ * @brief Parses a curve and sorts its points by offset.
+ * @param source JSON object, or null for an empty curve.
+ * @return The curve.
+ * @throws std::runtime_error When the interpolation key is unknown.
+ */
 [[nodiscard]] ParticleCurve read_curve(const json::Value* source) {
     ParticleCurve curve;
     if (source == nullptr || !source->is(json::Kind::Object)) {
@@ -234,6 +306,11 @@ void expect_format(const json::Value& document) {
     return curve;
 }
 
+/**
+ * @brief Serialises a gradient.
+ * @param gradient Gradient to write.
+ * @return JSON array of stops with offset, color and alpha.
+ */
 [[nodiscard]] json::Value write_gradient(const ParticleGradient& gradient) {
     json::Value stops = json::Value::array();
     for (const ParticleGradientStop& stop : gradient.stops) {
@@ -246,6 +323,11 @@ void expect_format(const json::Value& document) {
     return stops;
 }
 
+/**
+ * @brief Parses a gradient and sorts its stops by offset.
+ * @param source JSON array of stops, or null for an empty gradient.
+ * @return The gradient.
+ */
 [[nodiscard]] ParticleGradient read_gradient(const json::Value* source) {
     ParticleGradient gradient;
     if (source == nullptr || !source->is(json::Kind::Array)) {
@@ -262,6 +344,11 @@ void expect_format(const json::Value& document) {
     return gradient;
 }
 
+/**
+ * @brief Serialises a randomised particle parameter.
+ * @param parameter Parameter to write.
+ * @return JSON object with minimum, maximum and curve.
+ */
 [[nodiscard]] json::Value write_parameter(const ParticleParameter& parameter) {
     json::Value result = json::Value::object();
     result.set("minimum", json::Value::number(parameter.minimum));
@@ -270,6 +357,13 @@ void expect_format(const json::Value& document) {
     return result;
 }
 
+/**
+ * @brief Parses a randomised particle parameter.
+ * @param source JSON object, or null to keep the base.
+ * @param base Value returned when source is absent and fallback for absent
+ * bounds.
+ * @return The parameter.
+ */
 [[nodiscard]] ParticleParameter read_parameter(const json::Value* source,
                                                const ParticleParameter& base) {
     if (source == nullptr || !source->is(json::Kind::Object)) {
@@ -284,17 +378,36 @@ void expect_format(const json::Value& document) {
     return parameter;
 }
 
+/**
+ * @brief Reads a numeric field as float.
+ * @param source JSON object holding the field.
+ * @param key Field name.
+ * @param fallback Result when the field is absent.
+ * @return The field value.
+ */
 [[nodiscard]] float number_of(const json::Value& source, std::string_view key,
                               float fallback) {
     return static_cast<float>(source.number_or(key, fallback));
 }
 
+/**
+ * @brief Reads a vector field.
+ * @param source JSON object holding the field.
+ * @param key Field name.
+ * @param fallback Result when the field is absent.
+ * @return The field value.
+ */
 [[nodiscard]] Vec3 vec3_of(const json::Value& source, std::string_view key,
                            Vec3 fallback) {
     const json::Value* value = source.find(key);
     return value != nullptr ? read_vec3(value) : fallback;
 }
 
+/**
+ * @brief Serialises the emission volume.
+ * @param emission Emission settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_emission(const ParticleEmission& emission) {
     json::Value result = json::Value::object();
     result.set("shape", json::Value::text(std::string{
@@ -310,6 +423,12 @@ void expect_format(const json::Value& document) {
     return result;
 }
 
+/**
+ * @brief Parses the emission volume.
+ * @param source JSON object, or null for defaults.
+ * @return The settings.
+ * @throws std::runtime_error When the shape key is unknown.
+ */
 [[nodiscard]] ParticleEmission read_emission(const json::Value* source) {
     ParticleEmission emission;
     if (source == nullptr) {
@@ -332,6 +451,11 @@ void expect_format(const json::Value& document) {
     return emission;
 }
 
+/**
+ * @brief Serialises turbulence settings.
+ * @param turbulence Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value
 write_turbulence(const ParticleTurbulence& turbulence) {
     json::Value result = json::Value::object();
@@ -343,6 +467,11 @@ write_turbulence(const ParticleTurbulence& turbulence) {
     return result;
 }
 
+/**
+ * @brief Parses turbulence settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings.
+ */
 [[nodiscard]] ParticleTurbulence read_turbulence(const json::Value* source) {
     ParticleTurbulence turbulence;
     if (source == nullptr) {
@@ -357,6 +486,11 @@ write_turbulence(const ParticleTurbulence& turbulence) {
     return turbulence;
 }
 
+/**
+ * @brief Serialises collision settings.
+ * @param collision Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_collision(const ParticleCollision& collision) {
     json::Value result = json::Value::object();
     result.set("mode", json::Value::text(std::string{
@@ -367,6 +501,12 @@ write_turbulence(const ParticleTurbulence& turbulence) {
     return result;
 }
 
+/**
+ * @brief Parses collision settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings.
+ * @throws std::runtime_error When the mode key is unknown.
+ */
 [[nodiscard]] ParticleCollision read_collision(const json::Value* source) {
     ParticleCollision collision;
     if (source == nullptr) {
@@ -380,6 +520,11 @@ write_turbulence(const ParticleTurbulence& turbulence) {
     return collision;
 }
 
+/**
+ * @brief Serialises sub emitter settings.
+ * @param sub_emitter Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value
 write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     json::Value result = json::Value::object();
@@ -393,6 +538,13 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return result;
 }
 
+/**
+ * @brief Parses sub emitter settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings; an out-of-range amount is kept over the limit so
+ * validation reports it.
+ * @throws std::runtime_error When the mode key is unknown.
+ */
 [[nodiscard]] ParticleSubEmitter read_sub_emitter(const json::Value* source) {
     ParticleSubEmitter sub_emitter;
     if (source == nullptr) {
@@ -409,6 +561,11 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return sub_emitter;
 }
 
+/**
+ * @brief Serialises drawing settings.
+ * @param draw Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_draw(const ParticleDraw& draw) {
     json::Value result = json::Value::object();
     result.set("sprite", json::Value::text(
@@ -437,6 +594,12 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return result;
 }
 
+/**
+ * @brief Parses drawing settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings.
+ * @throws std::runtime_error When an enumeration key is unknown.
+ */
 [[nodiscard]] ParticleDraw read_draw(const json::Value* source) {
     ParticleDraw draw;
     if (source == nullptr) {
@@ -471,6 +634,11 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return draw;
 }
 
+/**
+ * @brief Serialises particle field settings.
+ * @param field Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_field(const ParticleField& field) {
     json::Value result = json::Value::object();
     result.set("enabled", json::Value::boolean(field.enabled));
@@ -494,6 +662,12 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return result;
 }
 
+/**
+ * @brief Parses particle field settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings.
+ * @throws std::runtime_error When the cover key is unknown.
+ */
 [[nodiscard]] ParticleField read_field(const json::Value* source) {
     ParticleField field;
     if (source == nullptr) {
@@ -524,6 +698,11 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return field;
 }
 
+/**
+ * @brief Serialises gas settings.
+ * @param gas Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_gas(const ParticleGas& gas) {
     json::Value result = json::Value::object();
     result.set("enabled", json::Value::boolean(gas.enabled));
@@ -534,6 +713,11 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return result;
 }
 
+/**
+ * @brief Parses gas settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings.
+ */
 [[nodiscard]] ParticleGas read_gas(const json::Value* source) {
     ParticleGas gas;
     if (source == nullptr) {
@@ -547,6 +731,11 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return gas;
 }
 
+/**
+ * @brief Serialises particle light settings.
+ * @param light Settings to write.
+ * @return JSON object.
+ */
 [[nodiscard]] json::Value write_light(const ParticleLight& light) {
     json::Value result = json::Value::object();
     result.set("enabled", json::Value::boolean(light.enabled));
@@ -559,6 +748,11 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return result;
 }
 
+/**
+ * @brief Parses particle light settings.
+ * @param source JSON object, or null for defaults.
+ * @return The settings.
+ */
 [[nodiscard]] ParticleLight read_light(const json::Value* source) {
     ParticleLight light;
     if (source == nullptr) {
@@ -576,14 +770,30 @@ write_sub_emitter(const ParticleSubEmitter& sub_emitter) {
     return light;
 }
 
+/**
+ * @brief Applies the smoothstep curve.
+ * @param blend Normalised position in [0, 1].
+ * @return Smoothed position.
+ */
 [[nodiscard]] float smooth_blend(float blend) noexcept {
     return blend * blend * (3.0F - (2.0F * blend));
 }
 
+/**
+ * @brief Tests that a value is neither infinite nor NaN.
+ * @param value Value to test.
+ * @return True when the value is finite.
+ */
 [[nodiscard]] bool finite(float value) noexcept {
     return std::isfinite(value);
 }
 
+/**
+ * @brief Validates a curve's point count, offsets and values.
+ * @param curve Curve to check.
+ * @param name Name used in messages.
+ * @param problems Receives at most one message per kind of fault.
+ */
 void check_curve(const ParticleCurve& curve, std::string_view name,
                  std::vector<std::string>& problems) {
     if (curve.points.size() > particle_curve_max_points) {
@@ -604,6 +814,12 @@ void check_curve(const ParticleCurve& curve, std::string_view name,
     }
 }
 
+/**
+ * @brief Validates a gradient's stop count and offsets.
+ * @param gradient Gradient to check.
+ * @param name Name used in messages.
+ * @param problems Receives a message per kind of fault.
+ */
 void check_gradient(const ParticleGradient& gradient, std::string_view name,
                     std::vector<std::string>& problems) {
     if (gradient.stops.size() > particle_gradient_max_stops) {
@@ -620,6 +836,12 @@ void check_gradient(const ParticleGradient& gradient, std::string_view name,
     }
 }
 
+/**
+ * @brief Validates the field settings of an effect; a disabled field is not
+ * checked.
+ * @param effect Effect to check.
+ * @param problems Receives a message per violated limit.
+ */
 void check_field(const ParticleEffectAsset& effect,
                  std::vector<std::string>& problems) {
     const ParticleField& field = effect.field;

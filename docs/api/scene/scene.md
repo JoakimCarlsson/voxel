@@ -185,6 +185,23 @@ body. Because a voxel body owns those three slots on its entity, attaching it
 requires an entity with no voxel grid and no physics body, and a later voxel
 grid, rigid body, or static body on the same entity is rejected.
 
+| Method | Notes |
+| --- | --- |
+| `VoxelBodyHandle create_voxel_body(const VoxelBodyConfig&)` | Creates an entity named `VoxelBody<n>` at `config.transform` to own it. |
+| `VoxelBodyHandle create_voxel_body(EntityHandle, const VoxelBodyConfig&)` | Throws `std::invalid_argument` when the entity already has a voxel grid or physics body. |
+| `VoxelBodyHandle find_voxel_body(EntityHandle) const noexcept` | Default handle when the entity has none. |
+| `EntityHandle voxel_body_entity(VoxelBodyHandle) const` | |
+| `bool has_voxel_body(VoxelBodyHandle) const noexcept` | |
+| `void destroy_voxel_body(VoxelBodyHandle)` | |
+| `std::span<const VoxelBodyHandle> voxel_bodies() const noexcept` | |
+| `VoxelGridHandle voxel_body_grid(VoxelBodyHandle) const` | |
+| `VoxelBodyKind voxel_body_kind(VoxelBodyHandle) const` | |
+| `RigidBodyHandle voxel_body_rigid_body(VoxelBodyHandle) const`, `StaticBodyHandle voxel_body_static_body(VoxelBodyHandle) const` | Only the one that matches the kind is valid. |
+| `DestructionSettings& destruction_settings() noexcept` | Const overload available. |
+| `const DestructionStats& destruction_stats() const noexcept` | |
+| `std::span<const VoxelBodySplit> voxel_body_splits() const noexcept` | Splits of the latest step. |
+| `std::span<const VoxelBreak> voxel_breaks() const noexcept` | Failed voxels of the latest step. |
+
 Physics impacts automatically apply material stress. Failed voxels and every
 disconnected six-neighbor component become ordinary voxel bodies. Static
 components remain static only when they contain a cell at or below the
@@ -234,6 +251,22 @@ A body on an entity that is inactive in the hierarchy is not simulated: the
 scene clears `RigidBody::simulated` and `StaticBody::simulated` for it, and
 restores them when the entity becomes active again. See
 [Physics world](../physics/physics-world.md).
+
+## Audio objects
+
+| Method | Notes |
+| --- | --- |
+| `AudioSourceHandle create_audio_source(EntityHandle)` | One per entity; throws when the entity already has one. The source is configured through `audio()`. |
+| `AudioListenerHandle create_audio_listener(EntityHandle)` | As above. |
+| `AudioZoneHandle create_audio_zone(EntityHandle)` | As above. |
+| `find_audio_source`, `find_audio_listener`, `find_audio_zone` | Default handle when the entity has none. |
+| `audio_source_entity`, `audio_listener_entity`, `audio_zone_entity` | The owning entity. |
+| `destroy_audio_source`, `destroy_audio_listener`, `destroy_audio_zone` | Also happens when the entity is destroyed. |
+| `audio_sources()`, `audio_listeners()`, `audio_zones()` | Handle spans. |
+| `AudioWorld& audio() noexcept` | The mixer, voices and zones. Const overload available. |
+| `void configure_audio(const AudioWorldConfig&)` | Replaces the world; throws once the scene owns audio objects. |
+
+See [Audio world](../audio/audio-world.md) and [Scene audio](scene-audio.md).
 
 ## Animation players
 
@@ -307,10 +340,20 @@ Surface wetness and snow, wind, lightning and the cover map, all
 set by the game. See [Weather](weather.md). `advance_particles` passes its wind
 to the particle world.
 
+## World volume
+
+| Method | Notes |
+| --- | --- |
+| `WorldVolume& world_volume() noexcept` | Always present. Const overload available. |
+
+Where the renderer's occupancy volume sits and how large it is. See
+[World volume](world-volume.md).
+
 ## Example
 
 ```cpp
-void start(voxel::Scene& scene) override {
+void start(const voxel::AppContext& context) override {
+    voxel::Scene& scene = context.scene;
     const voxel::VoxelGridHandle grid_handle =
         scene.create_voxel_grid(voxel::GridDims{16, 8, 16});
     voxel::VoxelGrid& grid = scene.voxel_grid(grid_handle);
@@ -334,7 +377,7 @@ void start(voxel::Scene& scene) override {
 ```
 
 See also: [Camera](camera.md), [Light](light.md), [Scene change](scene-change.md),
-[Environment](environment.md), [Weather](weather.md), [Voxel grid](../voxel/voxel-grid.md),
+[Environment](environment.md), [Weather](weather.md), [World volume](world-volume.md), [Voxel grid](../voxel/voxel-grid.md),
 [Voxel body](../voxel/voxel-body.md),
 [Rigid body](../physics/rigid-body.md), [Static body](../physics/static-body.md),
 [Physics world](../physics/physics-world.md), [Handle](../core/handle.md).

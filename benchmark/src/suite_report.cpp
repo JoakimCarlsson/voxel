@@ -12,6 +12,9 @@ namespace voxel::bench {
 
 namespace {
 
+/**
+ * Returns the report file name suffix that tells the runs of a scenario apart.
+ */
 std::string file_suffix(const BenchmarkSettings& settings,
                         const ScenarioResult& result) {
     switch (effective_mode(settings)) {
@@ -25,11 +28,13 @@ std::string file_suffix(const BenchmarkSettings& settings,
     }
 }
 
+/** Replaces spaces with hyphens. */
 std::string file_safe(std::string text) {
     std::ranges::replace(text, ' ', '-');
     return text;
 }
 
+/** Collects the metadata and fills it from the settings. */
 RunMetadata metadata_for(const BenchmarkSettings& settings, bool headless) {
     RunMetadata metadata = collect_metadata();
     const std::vector<DisplayConfig> configs = display_configs(settings);

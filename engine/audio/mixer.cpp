@@ -13,11 +13,20 @@ constexpr std::size_t render_block_frames = 256;
 constexpr std::array<std::size_t, 4> comb_lengths{1557, 1617, 1491, 1422};
 constexpr std::array<std::size_t, 2> allpass_lengths{225, 341};
 
+/**
+ * Target value and maximum step for approach.
+ */
 struct Approach {
     float target{};
     float step{};
 };
 
+/**
+ * @brief Moves a value toward a target by at most one step.
+ * @param current Present value.
+ * @param to Target and step; a non-positive step jumps to the target.
+ * @return The next value.
+ */
 [[nodiscard]] float approach(float current, const Approach& to) noexcept {
     if (to.step <= 0.0F) {
         return to.target;
@@ -29,6 +38,13 @@ struct Approach {
     return current + (delta > 0.0F ? to.step : -to.step);
 }
 
+/**
+ * @brief Linearly interpolated mono sample at a fractional position, averaging
+ * all channels.
+ * @param clip Source clip.
+ * @param position Fractional frame position.
+ * @return The sample.
+ */
 [[nodiscard]] float clip_frame_mono(const AudioClip& clip,
                                     double position) noexcept {
     const auto index = static_cast<std::int64_t>(position);
@@ -44,11 +60,21 @@ struct Approach {
     return ((first * (1.0F - fraction)) + (second * fraction)) * scale;
 }
 
+/**
+ * Fractional frame position and channel within a clip.
+ */
 struct ClipCursor {
     double position{};
     std::uint32_t channel{};
 };
 
+/**
+ * @brief Linearly interpolated sample of one channel, clamped to the last
+ * channel.
+ * @param clip Source clip.
+ * @param cursor Fractional position and channel.
+ * @return The sample.
+ */
 [[nodiscard]] float clip_frame_channel(const AudioClip& clip,
                                        const ClipCursor& cursor) noexcept {
     const double position = cursor.position;

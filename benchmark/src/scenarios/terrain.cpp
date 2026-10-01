@@ -27,36 +27,53 @@ constexpr float fixed_step = 1.0F / 60.0F;
 constexpr float flight_height = 22.0F;
 constexpr float loop_radius = 150.0F;
 
+/** Packs a chunk coordinate into a map key. */
 [[nodiscard]] std::uint64_t chunk_key(ChunkCoord chunk) {
     return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(chunk.x))
             << 32U) |
            static_cast<std::uint32_t>(chunk.z);
 }
 
+/**
+ * Flies the camera in a loop over procedural terrain that is streamed in and
+ * out around it.
+ */
 class Terrain final : public Scenario {
   public:
+    /** Creates the scenario with the terrain generator. */
     Terrain() : generator_{terrain_seed} {}
 
+    /** Returns the scenario name, "terrain". */
     [[nodiscard]] std::string_view name() const override {
         return "terrain";
     }
 
+    /** Returns the load unit, "m/s". */
     [[nodiscard]] std::string_view unit() const override {
         return "m/s";
     }
 
+    /** Returns the load of the first stage: 2. */
     [[nodiscard]] std::uint32_t first_units() const override {
         return 2;
     }
 
+    /** Reports that the scenario moves the camera itself. */
     [[nodiscard]] bool controls_camera() const override {
         return true;
     }
 
+    /**
+     * Returns the frames at the start of a stage that are not measured: 30.
+     */
     [[nodiscard]] std::uint64_t warmup_frames() const override {
         return 30;
     }
 
+    /**
+     * Sets up the sky, generates the world, places the camera and streams the
+     * first chunks.
+     */
     void build(Scene& scene) override {
         const DirectionalLightHandle sun = add_camera_and_sun(scene);
         scene.directional_light(sun).set_direction({0.35F, -0.85F, 0.4F});
@@ -73,17 +90,26 @@ class Terrain final : public Scenario {
         stream(scene);
     }
 
+    /**
+     * Sets the flight speed to the stage load and resets the streamed chunk
+     * count.
+     */
     void raise(Scene&, UnitRange range) override {
         speed_ = static_cast<float>(range.to);
         streamed_this_stage_ = 0;
     }
 
+    /** Advances along the path, places the camera and streams chunks. */
     void tick(Scene& scene, std::uint64_t) override {
         distance_ += speed_ * fixed_step;
         place_camera(scene);
         stream(scene);
     }
 
+    /**
+     * Reports how many chunks streamed in during the stage and how many are
+     * resident.
+     */
     [[nodiscard]] std::string verdict(const Scene&) const override {
         char text[96];
         std::snprintf(text, sizeof text, "%u chunks streamed in, %zu resident",
@@ -91,27 +117,32 @@ class Terrain final : public Scenario {
         return text;
     }
 
+    /** Returns an unused default shot. */
     [[nodiscard]] CameraShot shot(std::uint32_t) const override {
         return {};
     }
 
   private:
+    /** A resident chunk and its grid. */
     struct LoadedChunk {
         ChunkCoord coord{};
         VoxelGridHandle grid{};
     };
 
+    /** Returns the point on the flight loop after a distance. */
     [[nodiscard]] static Vec3 path_at(float distance) {
         const float angle = distance / loop_radius;
         return {loop_radius * std::cos(angle), 0.0F,
                 loop_radius * std::sin(angle)};
     }
 
+    /** Reports whether a chunk lies inside the generated world. */
     [[nodiscard]] static bool in_world(ChunkCoord chunk) {
         return chunk.x >= -world_half_chunks && chunk.x < world_half_chunks &&
                chunk.z >= -world_half_chunks && chunk.z < world_half_chunks;
     }
 
+    /** Generates every chunk of the world across all hardware threads. */
     void generate_world() {
         world_.resize(static_cast<std::size_t>(world_chunks) * world_chunks);
         std::atomic<std::size_t> next{0};
@@ -135,6 +166,9 @@ class Terrain final : public Scenario {
         }
     }
 
+    /**
+     * Places the camera above the terrain and looks ahead along the path.
+     */
     void place_camera(Scene& scene) {
         const Vec3 ground = path_at(distance_);
         const float terrain_metres =
@@ -148,6 +182,7 @@ class Terrain final : public Scenario {
             .look_at_from(position_, {ahead.x, position_.y - 9.0F, ahead.z});
     }
 
+    /** Moves the world volume to the chunk around the camera. */
     void follow_world_volume(Scene& scene) const {
         const float span = 102.4F;
         const float snap = chunk_metres;
@@ -159,6 +194,7 @@ class Terrain final : public Scenario {
         }
     }
 
+    /** Unloads far chunks, loads near ones and moves the world volume. */
     void stream(Scene& scene) {
         const ChunkCoord centre{
             static_cast<std::int32_t>(std::floor(position_.x / chunk_metres)),
@@ -168,6 +204,7 @@ class Terrain final : public Scenario {
         follow_world_volume(scene);
     }
 
+    /** Destroys the chunks beyond the keep radius. */
     void unload_far(Scene& scene, ChunkCoord centre) {
         std::vector<std::uint64_t> stale;
         for (const auto& [key, chunk] : chunks_) {
@@ -183,6 +220,7 @@ class Terrain final : public Scenario {
         }
     }
 
+    /** Creates the missing chunks within the load radius, nearest first. */
     void load_near(Scene& scene, ChunkCoord centre) {
         std::vector<std::pair<std::int32_t, ChunkCoord>> missing;
         for (std::int32_t dz = -load_radius; dz <= load_radius; ++dz) {
@@ -203,6 +241,9 @@ class Terrain final : public Scenario {
         }
     }
 
+    /**
+     * Creates the grid of a generated chunk and fills it with its cells.
+     */
     [[nodiscard]] VoxelGridHandle seed_chunk(Scene& scene,
                                              ChunkCoord chunk) const {
         const std::int32_t column = chunk.x + world_half_chunks;

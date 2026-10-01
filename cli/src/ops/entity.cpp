@@ -8,6 +8,14 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Parses the first argument and the --parent option as addresses.
+ * @param call The invocation.
+ * @param primary Receives the first argument's address when given.
+ * @param parent Receives the --parent address when given.
+ * @return A usage failure when either address is malformed, or an empty
+ * optional.
+ */
 [[nodiscard]] std::optional<Failure>
 read_addresses(const Invocation& call, Address& primary, Address& parent) {
     if (!call.argument(0).empty() &&

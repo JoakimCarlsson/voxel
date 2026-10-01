@@ -19,10 +19,16 @@ namespace {
 constexpr double display_scale = 1000.0;
 constexpr double percent = 100.0;
 
+/** @brief Rounds a duration to three decimals. */
 [[nodiscard]] double rounded(double value) {
     return std::round(value * display_scale) / display_scale;
 }
 
+/**
+ * @brief Resolves a path against the working directory.
+ * @param context The command context.
+ * @param text An absolute or working-directory-relative path.
+ */
 [[nodiscard]] std::filesystem::path resolve(const Context& context,
                                             std::string_view text) {
     const std::filesystem::path path{std::string{text}};
@@ -31,6 +37,7 @@ constexpr double percent = 100.0;
                : (context.working_directory() / path).lexically_normal();
 }
 
+/** @brief Returns the name of a profile track. */
 [[nodiscard]] std::string_view track_name(ProfileTrack track) {
     switch (track) {
     case ProfileTrack::Cpu:
@@ -43,6 +50,16 @@ constexpr double percent = 100.0;
     return "worker";
 }
 
+/**
+ * @brief Loads a capture and summarizes it, skipping the leading frames given
+ * by --skip.
+ * @param context The command context.
+ * @param text The capture path.
+ * @param call The invocation.
+ * @param summary Receives the summary.
+ * @return A failure result when the capture is unreadable, or an empty optional
+ * on success.
+ */
 [[nodiscard]] std::optional<OpResult> load_summary(const Context& context,
                                                    std::string_view text,
                                                    const Invocation& call,
@@ -60,11 +77,22 @@ constexpr double percent = 100.0;
     }
 }
 
+/**
+ * @brief Converts a frame time to a frame rate.
+ * @param milliseconds The frame time; zero or less gives zero.
+ */
 [[nodiscard]] double frames_per_second(double milliseconds) {
     constexpr double milliseconds_per_second = 1000.0;
     return milliseconds > 0.0 ? milliseconds_per_second / milliseconds : 0.0;
 }
 
+/**
+ * @brief Describes a frame time distribution as a row with percentiles and
+ * frame rates.
+ * @param path The row label.
+ * @param values The distribution.
+ * @param frames The number of frames.
+ */
 [[nodiscard]] Value distribution_row(std::string_view path,
                                      const ProfileDistribution& values,
                                      std::size_t frames) {
@@ -84,11 +112,22 @@ constexpr double percent = 100.0;
     return row;
 }
 
+/**
+ * @brief Reports whether the --track option includes a track.
+ * @param call The invocation.
+ * @param track The track.
+ */
 [[nodiscard]] bool track_selected(const Invocation& call, ProfileTrack track) {
     const std::string wanted = call.option_or("track", "all");
     return wanted == "all" || wanted == track_name(track);
 }
 
+/**
+ * @brief Returns the statistic that the --sort option names; the mean by
+ * default.
+ * @param statistic The zone statistic.
+ * @param key The sort key.
+ */
 [[nodiscard]] double sort_key(const ProfileStatistic& statistic,
                               std::string_view key) {
     if (key == "self") {
@@ -106,6 +145,14 @@ constexpr double percent = 100.0;
     return statistic.mean_ms;
 }
 
+/**
+ * @brief Selects the zones of the chosen tracks, ordered by --sort and limited
+ * by --top.
+ * @param summary The capture summary.
+ * @param call The invocation.
+ * @return The zones in tree order, or sorted descending when a sort key is
+ * given.
+ */
 [[nodiscard]] std::vector<const ProfileStatistic*>
 ranked_zones(const ProfileSummary& summary, const Invocation& call) {
     std::vector<const ProfileStatistic*> zones;
@@ -129,6 +176,7 @@ ranked_zones(const ProfileSummary& summary, const Invocation& call) {
     return zones;
 }
 
+/** @brief The timing statistics of one zone used for comparison. */
 struct Timing {
     double mean_ms{};
     double p95_ms{};
@@ -136,6 +184,10 @@ struct Timing {
     double frames{};
 };
 
+/**
+ * @brief Collects the frame and every zone's timing, keyed by track and path.
+ * @param summary The capture summary.
+ */
 [[nodiscard]] std::map<std::string, Timing>
 timings_of(const ProfileSummary& summary) {
     std::map<std::string, Timing> timings;
@@ -151,23 +203,43 @@ timings_of(const ProfileSummary& summary) {
     return timings;
 }
 
+/**
+ * @brief The thresholds that decide whether a timing difference counts as a
+ * change.
+ */
 struct ChangeRule {
     double threshold_percent{};
     double floor_ms{};
     double sigma{};
 };
 
+/**
+ * @brief Returns the variance of the mean frame time, or zero without frames.
+ * @param timing The timing.
+ */
 [[nodiscard]] double standard_error(const Timing& timing) {
     return timing.frames > 0.0
                ? timing.stddev_ms * timing.stddev_ms / timing.frames
                : 0.0;
 }
 
+/**
+ * @brief Returns the difference that is within measurement noise.
+ * @param base The baseline timing.
+ * @param other The compared timing.
+ * @param rule The change rule supplying the sigma multiple.
+ */
 [[nodiscard]] double noise_band(const Timing& base, const Timing& other,
                                 const ChangeRule& rule) {
     return rule.sigma * std::sqrt(standard_error(base) + standard_error(other));
 }
 
+/**
+ * @brief Classifies a zone as new, gone, same, slower or faster.
+ * @param base The baseline timing, absent for a new zone.
+ * @param other The compared timing, absent for a removed zone.
+ * @param rule The change rule.
+ */
 [[nodiscard]] std::string verdict(const std::optional<Timing>& base,
                                   const std::optional<Timing>& other,
                                   const ChangeRule& rule) {
@@ -192,6 +264,11 @@ struct ChangeRule {
     return "same";
 }
 
+/**
+ * @brief Builds the slash-separated ancestor path of each zone.
+ * @param capture The capture holding the names.
+ * @param zones The zones in capture order, with parents before children.
+ */
 [[nodiscard]] std::vector<std::string>
 zone_paths(const ProfileCapture& capture, std::span<const ProfileZone> zones) {
     std::vector<std::string> paths(zones.size());
@@ -206,6 +283,14 @@ zone_paths(const ProfileCapture& capture, std::span<const ProfileZone> zones) {
     return paths;
 }
 
+/**
+ * @brief Appends one row per distinct zone path with its total time and call
+ * count.
+ * @param out The array of rows.
+ * @param capture The capture holding the names.
+ * @param section The section name of the rows.
+ * @param zones The zones.
+ */
 void push_zone_rows(Value& out, const ProfileCapture& capture,
                     std::string_view section,
                     std::span<const ProfileZone> zones) {

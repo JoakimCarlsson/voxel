@@ -9,6 +9,13 @@ namespace voxel {
 namespace {
 
 [[nodiscard]] ParticleEffectHandle
+/**
+ * @brief Finds or creates the effect that an effect's sub emitter spawns.
+ * @param particles World that owns the effects.
+ * @param assets Library the sub effect is loaded from.
+ * @param effect Effect whose sub emitter is resolved.
+ * @return Handle of the sub effect, or an invalid handle if there is none or it fails to load.
+ */
 resolve_sub_effect(ParticleWorld& particles, AssetLibrary& assets,
                    const ParticleEffectAsset& effect) {
     const ParticleSubEmitter& sub = effect.sub_emitter;

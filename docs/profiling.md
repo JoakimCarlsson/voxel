@@ -86,7 +86,7 @@ A game records when it is started with `--profile <path>`, which
 changes: the same binary, the same frame loop.
 
 ```sh
-./build/game --headless --scene scenes/main.scene --frames 660 \
+<game> --headless --scene scenes/main.scene --frames 660 \
     --profile capture.vprof --profile-warmup 60
 ```
 

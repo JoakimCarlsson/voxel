@@ -7,16 +7,22 @@
 namespace voxel {
 namespace {
 
+/** @brief Returns true for volumetric styles that self-shadow or cast shadows
+ * and have positive density. */
 [[nodiscard]] bool casts_volume(const RenderParticleStyle& style) noexcept {
     return style.shading == ParticleShading::Volumetric &&
            (style.self_shadow || style.cast_shadows) && style.density > 0.0F;
 }
 
+/** @brief Returns the cell count needed to span the extent, clamped to the
+ * volume's maximum dimension. */
 [[nodiscard]] std::uint32_t cells_along(float extent, float cell) noexcept {
     return std::clamp(static_cast<std::uint32_t>(std::ceil(extent / cell)) + 1U,
                       1U, particle_volume_max_dim);
 }
 
+/** @brief Adds a particle's squared-falloff density contribution to the cells
+ * within its radius. */
 void splat(ParticleVolume& volume, const RenderParticle& particle,
            float strength) {
     const float radius = particle.size * 0.5F;
@@ -63,6 +69,8 @@ void splat(ParticleVolume& volume, const RenderParticle& particle,
     }
 }
 
+/** @brief Maps a sprite to the field shader's shape index; unlisted sprites use
+ * zero. */
 [[nodiscard]] std::uint32_t field_shape(ParticleSprite sprite) noexcept {
     switch (sprite) {
     case ParticleSprite::Disc:
@@ -79,6 +87,8 @@ void splat(ParticleVolume& volume, const RenderParticle& particle,
     return 0U;
 }
 
+/** @brief Builds the field flag bits for additive blending, cover stopping and
+ * analytic shading. */
 [[nodiscard]] std::uint32_t field_style_flags(const RenderParticleStyle& style,
                                               bool cover_stop) noexcept {
     return (style.blend == ParticleBlend::Additive
@@ -90,6 +100,7 @@ void splat(ParticleVolume& volume, const RenderParticle& particle,
                 : 0U);
 }
 
+/** @brief Packs a color and alpha into a four-float row. */
 [[nodiscard]] std::array<float, 4> row(Color color, float alpha) noexcept {
     return {color.r, color.g, color.b, alpha};
 }

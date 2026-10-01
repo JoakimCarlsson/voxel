@@ -13,10 +13,24 @@ namespace voxel {
 
 namespace {
 
+/**
+ * Vox file format version 150.
+ */
 constexpr std::uint32_t supported_version_150 = 150;
+/**
+ * Vox file format version 200.
+ */
 constexpr std::uint32_t supported_version_200 = 200;
+/**
+ * Packed vox rotation byte that encodes the identity rotation.
+ */
 constexpr std::uint8_t identity_rotation_byte = 4;
 
+/**
+ * @brief Converts an 8-bit sRGB channel to a linear value.
+ * @param channel Channel in 0..255.
+ * @return The linear value in 0..1.
+ */
 [[nodiscard]] float srgb_to_linear(std::uint8_t channel) noexcept {
     const float value = static_cast<float>(channel) / 255.0F;
     if (value <= 0.04045F) {
@@ -25,8 +39,17 @@ constexpr std::uint8_t identity_rotation_byte = 4;
     return std::pow((value + 0.055F) / 1.055F, 2.4F);
 }
 
+/**
+ * Ordered key and value string pairs, as stored in vox chunks.
+ */
 using Dict = std::vector<std::pair<std::string, std::string>>;
 
+/**
+ * @brief Finds a value in a vox dictionary.
+ * @param dict Dictionary to search.
+ * @param key Key to find.
+ * @return The value, or nullptr when the key is absent.
+ */
 [[nodiscard]] const std::string* lookup(const Dict& dict,
                                         std::string_view key) noexcept {
     for (const auto& entry : dict) {
@@ -37,15 +60,29 @@ using Dict = std::vector<std::pair<std::string, std::string>>;
     return nullptr;
 }
 
+/**
+ * A bounds-checked little-endian reader over a byte span.
+ */
 class ByteReader final {
   public:
+    /**
+     * @brief Creates a reader at the start of the bytes.
+     * @param bytes Data to read; must outlive the reader.
+     */
     explicit ByteReader(std::span<const std::byte> bytes) noexcept
         : bytes_{bytes} {}
 
+    /**
+     * @brief Returns the number of unread bytes.
+     */
     [[nodiscard]] std::size_t remaining() const noexcept {
         return bytes_.size() - offset_;
     }
 
+    /**
+     * @brief Reads one byte.
+     * @throws std::runtime_error When the data ends.
+     */
     [[nodiscard]] std::uint8_t u8() {
         require(1);
         const auto value = static_cast<std::uint8_t>(bytes_[offset_]);
@@ -53,6 +90,10 @@ class ByteReader final {
         return value;
     }
 
+    /**
+     * @brief Reads a little-endian 32-bit unsigned integer.
+     * @throws std::runtime_error When the data ends.
+     */
     [[nodiscard]] std::uint32_t u32() {
         require(4);
         std::uint32_t value{};
@@ -61,10 +102,18 @@ class ByteReader final {
         return value;
     }
 
+    /**
+     * @brief Reads a little-endian 32-bit signed integer.
+     * @throws std::runtime_error When the data ends.
+     */
     [[nodiscard]] std::int32_t i32() {
         return static_cast<std::int32_t>(u32());
     }
 
+    /**
+     * @brief Reads a length-prefixed string.
+     * @throws std::runtime_error When the data ends.
+     */
     [[nodiscard]] std::string text() {
         const std::uint32_t length = u32();
         require(length);
@@ -76,6 +125,10 @@ class ByteReader final {
         return value;
     }
 
+    /**
+     * @brief Reads a count-prefixed dictionary of strings.
+     * @throws std::runtime_error When the data ends.
+     */
     [[nodiscard]] Dict dict() {
         const std::uint32_t count = u32();
         Dict result;
@@ -88,6 +141,12 @@ class ByteReader final {
         return result;
     }
 
+    /**
+     * @brief Consumes a block of bytes and returns a view of it.
+     * @param count Number of bytes.
+     * @return The view into the underlying data.
+     * @throws std::runtime_error When fewer bytes remain.
+     */
     [[nodiscard]] std::span<const std::byte> take(std::size_t count) {
         require(count);
         const std::span<const std::byte> value = bytes_.subspan(offset_, count);
@@ -95,12 +154,22 @@ class ByteReader final {
         return value;
     }
 
+    /**
+     * @brief Consumes bytes without reading them.
+     * @param count Number of bytes.
+     * @throws std::runtime_error When fewer bytes remain.
+     */
     void skip(std::size_t count) {
         require(count);
         offset_ += count;
     }
 
   private:
+    /**
+     * @brief Checks that enough bytes remain.
+     * @param count Bytes needed.
+     * @throws std::runtime_error When fewer bytes remain.
+     */
     void require(std::size_t count) const {
         if (remaining() < count) {
             throw std::runtime_error{"vox file ended in the middle of a chunk"};
@@ -111,6 +180,12 @@ class ByteReader final {
     std::size_t offset_{};
 };
 
+/**
+ * @brief Decodes a packed vox rotation byte into a signed permutation basis.
+ * @param packed Rotation byte: two column indices and three sign bits.
+ * @return The rotation basis.
+ * @throws std::runtime_error When the indices do not form a valid rotation.
+ */
 [[nodiscard]] Basis rotation_from_byte(std::uint8_t packed) {
     const auto first = static_cast<std::size_t>(packed & 0x3U);
     const auto second = static_cast<std::size_t>((packed >> 2U) & 0x3U);
@@ -132,11 +207,21 @@ class ByteReader final {
                  Vec3{rows[0][2], rows[1][2], rows[2][2]}};
 }
 
+/**
+ * @brief Returns the basis that maps vox axes (Z up) to engine axes (Y up).
+ * @return The change of basis.
+ */
 [[nodiscard]] Basis vox_to_engine_basis() noexcept {
     return Basis{Vec3{1.0F, 0.0F, 0.0F}, Vec3{0.0F, 0.0F, -1.0F},
                  Vec3{0.0F, 1.0F, 0.0F}};
 }
 
+/**
+ * @brief Parses a vox translation of three space-separated integers.
+ * @param value Attribute text.
+ * @return The translation.
+ * @throws std::runtime_error When fewer than three integers are present.
+ */
 [[nodiscard]] Vec3 parse_translation(const std::string& value) {
     Vec3 result{};
     std::array<float, 3> parsed{};
@@ -162,11 +247,18 @@ class ByteReader final {
     return result;
 }
 
+/**
+ * A model as stored in the file, in vox axes and cell order.
+ */
 struct RawModel {
     GridDims vox_dims{};
     std::vector<MaterialId> vox_cells;
 };
 
+/**
+ * A vox transform node: name, child node, rotation and translation of the first
+ * frame.
+ */
 struct TransformRecord {
     std::string name;
     std::int32_t child{-1};
@@ -174,14 +266,24 @@ struct TransformRecord {
     Vec3 translation{};
 };
 
+/**
+ * A vox group node and its child transform nodes.
+ */
 struct GroupRecord {
     std::vector<std::int32_t> children;
 };
 
+/**
+ * A vox shape node and the models it references.
+ */
 struct ShapeRecord {
     std::vector<std::int32_t> models;
 };
 
+/**
+ * The vox scene graph nodes keyed by node id, with the transform order and the
+ * set of referenced nodes.
+ */
 struct SceneGraph {
     std::unordered_map<std::int32_t, TransformRecord> transforms;
     std::unordered_map<std::int32_t, GroupRecord> groups;
@@ -190,6 +292,13 @@ struct SceneGraph {
     std::unordered_set<std::int32_t> referenced;
 };
 
+/**
+ * @brief Reads an nTRN chunk into the graph, using the first frame only.
+ * @param reader Chunk content.
+ * @param graph Graph to add the transform to.
+ * @throws std::runtime_error On a transform without frames or an invalid
+ * rotation or translation.
+ */
 void read_transform(ByteReader& reader, SceneGraph& graph) {
     const std::int32_t id = reader.i32();
     const Dict attributes = reader.dict();
@@ -223,6 +332,12 @@ void read_transform(ByteReader& reader, SceneGraph& graph) {
     graph.transforms.emplace(id, std::move(record));
 }
 
+/**
+ * @brief Reads an nGRP chunk into the graph.
+ * @param reader Chunk content.
+ * @param graph Graph to add the group to.
+ * @throws std::runtime_error On a negative child count.
+ */
 void read_group(ByteReader& reader, SceneGraph& graph) {
     const std::int32_t id = reader.i32();
     static_cast<void>(reader.dict());
@@ -240,6 +355,12 @@ void read_group(ByteReader& reader, SceneGraph& graph) {
     graph.groups.emplace(id, std::move(record));
 }
 
+/**
+ * @brief Reads an nSHP chunk into the graph.
+ * @param reader Chunk content.
+ * @param graph Graph to add the shape to.
+ * @throws std::runtime_error When the shape has no models.
+ */
 void read_shape(ByteReader& reader, SceneGraph& graph) {
     const std::int32_t id = reader.i32();
     static_cast<void>(reader.dict());
@@ -256,6 +377,13 @@ void read_shape(ByteReader& reader, SceneGraph& graph) {
     graph.shapes.emplace(id, std::move(record));
 }
 
+/**
+ * @brief Applies a MATL chunk to a palette entry; metal, glass and emissive
+ * types are recognised.
+ * @param palette Palette to modify.
+ * @param id Palette index; out of range ids are ignored.
+ * @param properties Material dictionary.
+ */
 void apply_material(std::array<Material, VoxelGrid::palette_size>& palette,
                     std::int32_t id, const Dict& properties) {
     if (id < 0 || static_cast<std::size_t>(id) >= palette.size()) {
@@ -292,11 +420,21 @@ void apply_material(std::array<Material, VoxelGrid::palette_size>& palette,
     }
 }
 
+/**
+ * The name and mirroring requested for an engine object.
+ */
 struct ObjectRequest {
     std::string name;
     bool mirrored{};
 };
 
+/**
+ * @brief Converts a raw model into an engine object, swapping vox Y and Z and
+ * optionally mirroring X.
+ * @param request Name and mirroring of the object.
+ * @param model Raw model to convert.
+ * @return The object.
+ */
 [[nodiscard]] VoxObject to_engine_object(const ObjectRequest& request,
                                          const RawModel& model) {
     const GridDims vox = model.vox_dims;
@@ -326,6 +464,14 @@ struct ObjectRequest {
     return object;
 }
 
+/**
+ * @brief Converts a vox pose into an engine transform in meters.
+ * @param rotation Vox rotation.
+ * @param translation Vox translation in voxels.
+ * @param vox_dims Dimensions of the placed model, or nullptr for a group; a
+ * model's origin is shifted from its centre pivot to its corner.
+ * @return The engine transform.
+ */
 [[nodiscard]] Transform placement_transform(const Basis& rotation,
                                             Vec3 translation,
                                             const GridDims* vox_dims) {
@@ -349,25 +495,50 @@ struct ObjectRequest {
     return result;
 }
 
+/**
+ * A graph node to visit with its parent placement index and nesting depth.
+ */
 struct WalkTarget {
     std::int32_t node{-1};
     std::int32_t parent{-1};
     std::size_t depth{};
 };
 
+/**
+ * An accumulated vox rotation and translation.
+ */
 struct WalkPose {
     Basis rotation{};
     Vec3 translation{};
 };
 
+/**
+ * Walks the vox scene graph and emits objects and placements in depth-first
+ * order.
+ */
 class GraphWalker final {
   public:
+    /**
+     * @brief Creates a walker that appends to the given outputs.
+     * @param graph Graph to walk.
+     * @param models Raw models referenced by shapes.
+     * @param objects Receives the engine objects.
+     * @param placements Receives the placements.
+     */
     GraphWalker(const SceneGraph& graph, const std::vector<RawModel>& models,
                 std::vector<VoxObject>& objects,
                 std::vector<VoxPlacement>& placements) noexcept
         : graph_{graph}, models_{models}, objects_{objects},
           placements_{placements} {}
 
+    /**
+     * @brief Visits a transform node, emitting a placement for a shape or group
+     * and recursing into group children.
+     * @param target Node, parent placement and depth.
+     * @param pose Accumulated pose of the parent.
+     * @throws std::runtime_error When nesting exceeds the depth limit or a
+     * shape references a missing model.
+     */
     void walk(const WalkTarget& target, const WalkPose& pose) {
         if (target.depth > max_depth) {
             throw std::runtime_error{"vox scene graph is nested too deeply"};
@@ -405,8 +576,20 @@ class GraphWalker final {
     }
 
   private:
+    /**
+     * Deepest nesting the walker accepts.
+     */
     static constexpr std::size_t max_depth = 256;
 
+    /**
+     * @brief Emits a placement for a shape node, mirroring the object when the
+     * pose has a negative determinant.
+     * @param record Transform node holding the shape.
+     * @param shape Shape node.
+     * @param parent Index of the parent placement.
+     * @param pose World pose of the transform.
+     * @throws std::runtime_error When the first model index is out of range.
+     */
     void emit_shape(const TransformRecord& record, const ShapeRecord& shape,
                     std::int32_t parent, const WalkPose& pose) {
         const std::int32_t model = shape.models.front();
@@ -433,6 +616,14 @@ class GraphWalker final {
         placements_.push_back(std::move(placement));
     }
 
+    /**
+     * @brief Returns the object for a model and mirroring, creating it on first
+     * use.
+     * @param model Model index.
+     * @param request Name and mirroring of the object.
+     * @param raw Raw model to convert.
+     * @return Index into the objects.
+     */
     [[nodiscard]] std::int32_t object_for(std::int32_t model,
                                           const ObjectRequest& request,
                                           const RawModel& raw) {

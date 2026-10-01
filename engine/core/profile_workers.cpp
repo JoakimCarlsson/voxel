@@ -11,6 +11,7 @@ namespace {
 
 constexpr std::uint32_t unnamed = std::numeric_limits<std::uint32_t>::max();
 
+/** The calling thread's cached stream and its remembered name. */
 struct LocalStream {
     std::uint64_t generation{};
     void* stream{};

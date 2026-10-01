@@ -11,21 +11,28 @@ std::uint32_t voxel_word_count(const VoxelGrid& grid) noexcept {
 
 namespace {
 
+/** @brief Number of cells of size 2^shift needed to cover the given voxel
+ * count. */
 [[nodiscard]] std::uint32_t cells_along(std::uint32_t voxels,
                                         std::uint32_t shift) noexcept {
     return (voxels + (1U << shift) - 1) >> shift;
 }
 
+/** @brief Number of 32-bit words needed to hold the given number of bits. */
 [[nodiscard]] std::uint32_t bit_words(std::uint64_t bits) noexcept {
     return static_cast<std::uint32_t>((bits + 31) / 32);
 }
 
+/** @brief Total cell count of one occupancy level for the given grid
+ * dimensions. */
 [[nodiscard]] std::uint64_t level_bits(GridDims dims,
                                        std::uint32_t shift) noexcept {
     return static_cast<std::uint64_t>(cells_along(dims.x, shift)) *
            cells_along(dims.y, shift) * cells_along(dims.z, shift);
 }
 
+/** @brief Reciprocal of the column's squared length, or zero for a degenerate
+ * column. */
 [[nodiscard]] float inverse_column(Vec3 column) noexcept {
     const float square = dot(column, column);
     return square > 0.0F ? 1.0F / square : 0.0F;

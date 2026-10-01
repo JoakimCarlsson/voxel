@@ -5,10 +5,12 @@
 namespace voxel {
 namespace {
 
+/** @brief Returns @p value modulo @p period, keeping its sign. */
 [[nodiscard]] float wrapped(float value, float period) noexcept {
     return std::fmod(value, period);
 }
 
+/** @brief Wraps an angle in radians into [0, two pi). */
 [[nodiscard]] float wrap_turns(float value) noexcept {
     const float result = std::fmod(value, particle_field_two_pi);
     return result < 0.0F ? result + particle_field_two_pi : result;

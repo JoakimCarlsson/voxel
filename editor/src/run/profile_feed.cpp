@@ -9,6 +9,12 @@
 namespace voxel::editor {
 namespace {
 
+/**
+ * @brief Reads a file from a byte offset to its end.
+ * @param path File to read.
+ * @param offset First byte to read.
+ * @throws std::runtime_error when the file cannot be opened.
+ */
 [[nodiscard]] std::string read_from(const std::filesystem::path& path,
                                     std::uintmax_t offset) {
     std::ifstream file{path, std::ios::binary};

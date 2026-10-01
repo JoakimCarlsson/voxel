@@ -23,6 +23,12 @@ constexpr float guide_meters = 1000.0F;
 constexpr int guide_alpha = 120;
 constexpr int hit_segments = 48;
 
+/**
+ * @brief Returns the distance from a point to a segment, in pixels.
+ * @param point Point to measure from.
+ * @param from Segment start.
+ * @param to Segment end.
+ */
 [[nodiscard]] float segment_distance(ImVec2 point, ImVec2 from,
                                      ImVec2 to) noexcept {
     const float dx = to.x - from.x;
@@ -41,6 +47,11 @@ constexpr int hit_segments = 48;
     return std::sqrt((cx * cx) + (cy * cy));
 }
 
+/**
+ * @brief Returns the unit vector of a basis axis.
+ * @param basis Basis to read.
+ * @param axis 0 for x, 1 for y, anything else for z.
+ */
 [[nodiscard]] Vec3 axis_vector(const Basis& basis, int axis) noexcept {
     if (axis == 0) {
         return normalize(basis.x);
@@ -51,6 +62,10 @@ constexpr int hit_segments = 48;
     return normalize(basis.z);
 }
 
+/**
+ * @brief Returns the palette color of an axis.
+ * @param axis 0 for x, 1 for y, anything else for z.
+ */
 [[nodiscard]] ImU32 axis_color(int axis) noexcept {
     if (axis == 0) {
         return palette().axis_x;
@@ -61,11 +76,21 @@ constexpr int hit_segments = 48;
     return palette().axis_z;
 }
 
+/**
+ * @brief Returns the translucent color of an axis guide line.
+ * @param axis 0 for x, 1 for y, anything else for z.
+ */
 [[nodiscard]] ImU32 guide_color(int axis) noexcept {
     return (axis_color(axis) & 0x00FFFFFFU) |
            (static_cast<ImU32>(guide_alpha) << IM_COL32_A_SHIFT);
 }
 
+/**
+ * @brief Returns the global rotation of a node's parent, or identity at the
+ * root.
+ * @param document Document holding the node.
+ * @param node Node whose parent is wanted.
+ */
 [[nodiscard]] Basis parent_basis(const EntityDocument& document,
                                  Guid node) noexcept {
     const Guid parent = node_parent(document, node);
@@ -75,12 +100,22 @@ constexpr int hit_segments = 48;
     return node_global_transform(document, parent).basis;
 }
 
+/**
+ * @brief Returns a unit vector in the plane with the given normal.
+ * @param normal Plane normal.
+ */
 [[nodiscard]] Vec3 plane_tangent(Vec3 normal) noexcept {
     return normalize(cross(normal, std::fabs(normal.y) < 0.9F
                                        ? world_up
                                        : Vec3{1.0F, 0.0F, 0.0F}));
 }
 
+/**
+ * @brief Returns the screen distance from the pointer to a projected circle.
+ * @param draw Drawing helper used to project.
+ * @param pointer Pointer position in pixels.
+ * @param circle World-space circle.
+ */
 [[nodiscard]] float circle_distance(const GizmoDraw& draw, ImVec2 pointer,
                                     const GizmoCircle& circle) noexcept {
     const Vec3 axis = normalize(circle.normal);
@@ -104,6 +139,13 @@ constexpr int hit_segments = 48;
     return best;
 }
 
+/**
+ * @brief Returns the angle of the ray's hit point around an origin within a
+ * plane.
+ * @param ray Pointer ray.
+ * @param origin Plane and angle origin.
+ * @param normal Plane normal.
+ */
 [[nodiscard]] float plane_angle(const PickRay& ray, Vec3 origin,
                                 Vec3 normal) noexcept {
     const std::optional<Vec3> point = ray_plane_point(ray, origin, normal);

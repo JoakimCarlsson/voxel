@@ -6,6 +6,11 @@
 namespace voxel {
 namespace {
 
+/**
+ * @brief Converts a raw event kind to a tree change kind.
+ * @param kind Raw event kind.
+ * @return The tree kind; Overflow maps to Modified.
+ */
 [[nodiscard]] TreeChangeKind translated(RawChangeKind kind) noexcept {
     switch (kind) {
     case RawChangeKind::Created:
@@ -19,6 +24,12 @@ namespace {
     return TreeChangeKind::Modified;
 }
 
+/**
+ * @brief Decides whether a newer change replaces the pending kind.
+ * @param previous Pending kind.
+ * @param next Newly arrived kind.
+ * @return False only when a Created path is merely Modified.
+ */
 [[nodiscard]] bool supersedes(TreeChangeKind previous,
                               TreeChangeKind next) noexcept {
     return previous != TreeChangeKind::Created ||

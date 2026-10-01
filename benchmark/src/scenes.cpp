@@ -7,6 +7,9 @@ namespace voxel::bench {
 namespace {
 
 template <typename Handle>
+/**
+ * Copies a span of handles so the scene can be mutated while iterating.
+ */
 std::vector<Handle> copy_of(std::span<const Handle> handles) {
     return {handles.begin(), handles.end()};
 }

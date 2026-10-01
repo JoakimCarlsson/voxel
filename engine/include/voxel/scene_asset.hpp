@@ -10,6 +10,7 @@
 
 namespace voxel {
 
+/** Authored environment, sky, exposure and post-processing settings. */
 struct EnvironmentSettings {
     BackgroundMode background_mode{BackgroundMode::Color};
     Color background{0.018F, 0.024F, 0.035F};
@@ -43,10 +44,12 @@ struct EnvironmentSettings {
     Clouds clouds{};
     Atmosphere atmosphere{};
 
+    /** @brief Compares every setting. */
     [[nodiscard]] bool
     operator==(const EnvironmentSettings&) const noexcept = default;
 };
 
+/** Authored scene-wide settings. */
 struct SceneSettings {
     EnvironmentSettings environment{};
     AudioEnvironment acoustics{};
@@ -54,6 +57,8 @@ struct SceneSettings {
     DestructionSettings destruction{};
     Guid starting_camera{};
 
+    /** @return True when every authored physics setting equals the other's,
+     * ignoring runtime-only ones such as thread count. */
     [[nodiscard]] bool
     same_physics(const PhysicsSettings& other) const noexcept {
         return physics.gravity == other.gravity &&
@@ -74,6 +79,8 @@ struct SceneSettings {
                physics.continuous_enabled == other.continuous_enabled;
     }
 
+    /** @brief Compares all authored settings, using same_physics for physics.
+     */
     [[nodiscard]] bool operator==(const SceneSettings& other) const noexcept {
         return environment == other.environment &&
                acoustics == other.acoustics && same_physics(other.physics) &&
@@ -88,30 +95,38 @@ struct SceneSettings {
     }
 };
 
+/** A scene document with its settings. */
 struct SceneAsset {
     Guid id{};
     EntityDocument content;
     SceneSettings settings{};
 
+    /** @brief Compares id, content and settings. */
     [[nodiscard]] bool operator==(const SceneAsset&) const noexcept = default;
 };
 
+/** A prefab document. */
 struct PrefabAsset {
     Guid id{};
     EntityDocument content;
 
+    /** @brief Compares id and content. */
     [[nodiscard]] bool operator==(const PrefabAsset&) const noexcept = default;
 };
 
+/** A user interface document. */
 struct UiAsset {
     Guid id{};
     EntityDocument content;
 
+    /** @brief Compares id and content. */
     [[nodiscard]] bool operator==(const UiAsset&) const noexcept = default;
 };
 
+/** @brief Copies every setting into the environment. */
 void apply_environment(const EnvironmentSettings& settings,
                        Environment& environment);
+/** @return The settings currently held by the environment. */
 [[nodiscard]] EnvironmentSettings
 environment_settings(const Environment& environment);
 

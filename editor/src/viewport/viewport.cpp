@@ -34,17 +34,33 @@ constexpr float origin_focus_extent = 1.0F;
 constexpr std::array<ImGuiKey, 3> constrain_keys{ImGuiKey_X, ImGuiKey_Y,
                                                  ImGuiKey_Z};
 
+/**
+ * @brief Replaces the alpha channel of a packed color.
+ * @param color Packed color.
+ * @param alpha New alpha in 0 through 255.
+ */
 [[nodiscard]] ImU32 faded(ImU32 color, int alpha) noexcept {
     return (color & 0x00FFFFFFU) |
            (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
 }
 
+/**
+ * @brief Converts a pointer position to normalized device coordinates of the
+ * view image.
+ * @param pointer Pointer position in pixels.
+ * @param view Viewport rectangles.
+ */
 [[nodiscard]] Vec2 to_ndc(ImVec2 pointer, const ViewportView& view) noexcept {
     const float x = ((pointer.x - view.image_min.x) / view.image_size.x);
     const float y = ((pointer.y - view.image_min.y) / view.image_size.y);
     return Vec2{(x * 2.0F) - 1.0F, 1.0F - (y * 2.0F)};
 }
 
+/**
+ * @brief Collects the active popups and tooltips that overlap the game surface.
+ * @param game Surface of the game.
+ * @return Rectangles in screen pixels, clipped to the surface.
+ */
 [[nodiscard]] std::vector<WindowRect> popup_cutouts(const GameSurface& game) {
     std::vector<WindowRect> cutouts;
     const ImGuiContext* context = ImGui::GetCurrentContext();
@@ -79,6 +95,12 @@ constexpr std::array<ImGuiKey, 3> constrain_keys{ImGuiKey_X, ImGuiKey_Y,
     return cutouts;
 }
 
+/**
+ * @brief Paints the window background around a rectangle on the background draw
+ * list, hiding the scene outside it.
+ * @param hole_min Top-left of the visible hole.
+ * @param hole_size Size of the hole.
+ */
 void mask_around(ImVec2 hole_min, ImVec2 hole_size) {
     const ImGuiViewport* main = ImGui::GetMainViewport();
     const ImVec2 top_left = main->Pos;
@@ -98,6 +120,13 @@ void mask_around(ImVec2 hole_min, ImVec2 hole_size) {
                         color);
 }
 
+/**
+ * @brief Draws the X, Y and Z axis gizmo, back to front.
+ * @param list Draw list to add to.
+ * @param camera Camera whose orientation is shown.
+ * @param centre Centre of the indicator in pixels.
+ * @param radius Length of an axis in pixels.
+ */
 void draw_axis_indicator(ImDrawList* list, const Camera& camera, ImVec2 centre,
                          float radius) {
     const std::array<Vec3, 3> axes{
@@ -129,6 +158,13 @@ void draw_axis_indicator(ImDrawList* list, const Camera& camera, ImVec2 centre,
     }
 }
 
+/**
+ * @brief Draws a button that is highlighted while selected.
+ * @param label Button label.
+ * @param selected Whether to highlight it.
+ * @param width Button width, or 0 for automatic.
+ * @return True when pressed.
+ */
 bool tool_button(const char* label, bool selected, float width = 0.0F) {
     ImGui::PushStyleColor(
         ImGuiCol_Button,

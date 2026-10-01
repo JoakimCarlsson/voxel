@@ -145,6 +145,12 @@ namespace voxel {
     return result;
 }
 
+/**
+ * @brief Encodes only the value part of a PropertyValue according to its type;
+ * arrays recurse.
+ * @param value The value to encode.
+ * @return The encoded body.
+ */
 [[nodiscard]] json::Value write_property_body(const PropertyValue& value) {
     switch (value.type) {
     case PropertyType::Bool:

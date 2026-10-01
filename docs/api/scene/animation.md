@@ -33,6 +33,11 @@ void play_section(std::string_view name, AnimationSectionRange range,
 void play_section_with_markers(std::string_view name,
                                AnimationMarkerRange markers,
                                AnimationPlay options = {});
+void play_section_backwards(std::string_view name, AnimationSectionRange range,
+                            float blend_seconds = animation_blend_from_default);
+void play_section_with_markers_backwards(
+    std::string_view name, AnimationMarkerRange markers,
+    float blend_seconds = animation_blend_from_default);
 void play_with_capture(std::string_view name = {}, float duration_seconds = -1.0F,
                        AnimationPlay options = {}, AnimationEasing easing = {});
 void queue(std::string name);
@@ -59,10 +64,15 @@ negative rate runs the clip backwards, which is all `play_backwards` sets up.
 | `assigned_clip()` | The clip `play()` with no name would replay |
 | `position()`, `length()` | Seconds into, and of, the current clip |
 | `playing_speed()` | The effective rate, zero when not playing |
+| `current_clip_handle()` | The handle of the clip being sampled |
 | `queued()` | The names waiting to play |
 | `next(from)` | What `set_next` scheduled after a clip |
 
 `set_enabled(false)` freezes a player: it neither advances nor writes poses.
+`set_autoplay(name)` stores the clip name that realization plays (`advance` itself does not),
+`set_speed_scale(scale)` multiplies every playback's rate, and
+`set_default_blend_seconds(seconds)` and `set_blend_seconds(from, to, seconds)`
+set the blend time used when `AnimationPlay::blend_seconds` is negative.
 
 ### Sections
 
@@ -125,6 +135,7 @@ AnimationClipHandle find_asset_clip(Guid asset) const noexcept;
 void bind_asset_clip(Guid asset, AnimationClipHandle handle);
 
 AnimationPlayerHandle create_player();
+bool has_player(AnimationPlayerHandle handle) const noexcept;
 AnimationPlayer& player(AnimationPlayerHandle handle);
 void destroy_player(AnimationPlayerHandle handle);
 

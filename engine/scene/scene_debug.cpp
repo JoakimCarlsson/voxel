@@ -6,22 +6,44 @@ namespace voxel {
 
 namespace {
 
+/**
+ * @brief Counts the voxels spanned by a crate of the given half extent, clamped
+ * to the grid limits.
+ * @param half_extent Half the crate edge length in meters.
+ * @return Voxel count along one edge.
+ */
 [[nodiscard]] std::uint32_t voxels_across(float half_extent) noexcept {
     const float span = 2.0F * half_extent / VoxelGrid::voxel_size_meters;
     const auto count = static_cast<std::uint32_t>(std::lround(span));
     return std::clamp(count, 1U, VoxelGrid::max_dim);
 }
 
+/**
+ * @brief Returns the edge length of a spawned crate in meters.
+ * @param spawn Crate spawn parameters.
+ */
 [[nodiscard]] float crate_size(const CrateSpawn& spawn) noexcept {
     return static_cast<float>(voxels_across(spawn.half_extent)) *
            VoxelGrid::voxel_size_meters;
 }
 
+/**
+ * @brief Returns the vertical distance between stacked crates, one voxel of gap
+ * included.
+ * @param spawn Crate spawn parameters.
+ */
 [[nodiscard]] float crate_pitch(const CrateSpawn& spawn) noexcept {
     return crate_size(spawn) + VoxelGrid::voxel_size_meters;
 }
 
 [[nodiscard]] RigidBodyHandle
+/**
+ * @brief Creates one dynamic voxel crate filled with the spawn material.
+ * @param scene Scene that receives the body.
+ * @param spawn Crate spawn parameters.
+ * @param anchor Bottom-center position of the crate.
+ * @return Rigid body of the new crate.
+ */
 create_crate(Scene& scene, const CrateSpawn& spawn, Vec3 anchor) {
     const std::uint32_t voxels = voxels_across(spawn.half_extent);
     const float half = 0.5F * crate_size(spawn);

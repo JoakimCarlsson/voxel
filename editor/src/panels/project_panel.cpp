@@ -37,6 +37,8 @@ constexpr std::size_t name_capacity = 128;
 constexpr const char* asset_payload = "voxel.editor.asset";
 constexpr float tree_width = 170.0F;
 
+/** The dialog the panel is showing: a creation prompt, a rename or a delete
+ * confirmation. */
 enum class Modal : std::uint8_t {
     None,
     NewFolder,
@@ -51,6 +53,8 @@ enum class Modal : std::uint8_t {
     Delete,
 };
 
+/** The panel's persistent state: current folder, selection, filter, dialog and
+ * name field. */
 struct PanelState {
     std::string folder;
     std::string selected;
@@ -63,11 +67,17 @@ struct PanelState {
     bool focus_name{false};
 };
 
+/** @brief Returns the panel's persistent state. */
 [[nodiscard]] PanelState& state() {
     static PanelState value;
     return value;
 }
 
+/**
+ * @brief Returns the folder part of a project-relative path.
+ * @param relative Project-relative path with forward slashes.
+ * @return The path before the last slash, empty at the project root.
+ */
 [[nodiscard]] std::string parent_of(std::string_view relative) {
     const std::size_t slash = relative.rfind('/');
     return slash == std::string_view::npos
@@ -75,6 +85,10 @@ struct PanelState {
                : std::string{relative.substr(0, slash)};
 }
 
+/**
+ * @brief Returns the final component of a project-relative path.
+ * @param relative Project-relative path with forward slashes.
+ */
 [[nodiscard]] std::string name_of(std::string_view relative) {
     const std::size_t slash = relative.rfind('/');
     return std::string{slash == std::string_view::npos
@@ -82,17 +96,32 @@ struct PanelState {
                            : relative.substr(slash + 1)};
 }
 
+/**
+ * @brief Joins a folder and a name into a project-relative path.
+ * @param folder Folder path, empty for the project root.
+ * @param name Final component.
+ */
 [[nodiscard]] std::string joined(std::string_view folder,
                                  std::string_view name) {
     return folder.empty() ? std::string{name}
                           : std::string{folder} + "/" + std::string{name};
 }
 
+/**
+ * @brief Resolves a project-relative path against the project root.
+ * @param context Editor state providing the project tree.
+ * @param relative Project-relative path.
+ */
 [[nodiscard]] std::filesystem::path absolute_of(EditorContext& context,
                                                 std::string_view relative) {
     return context.project_tree.root() / std::filesystem::path{relative};
 }
 
+/**
+ * @brief Fills the dialog's name field, truncating to its capacity, and asks
+ * for keyboard focus.
+ * @param value Text shown initially.
+ */
 void set_name(std::string_view value) {
     PanelState& panel = state();
     panel.name.fill('\0');
@@ -103,11 +132,17 @@ void set_name(std::string_view value) {
     panel.focus_name = true;
 }
 
+/** The target path and the initial name text of a dialog being opened. */
 struct ModalRequest {
     std::string_view target;
     std::string_view initial;
 };
 
+/**
+ * @brief Opens a dialog on the next frame, clearing any previous error.
+ * @param modal Dialog to show.
+ * @param request Target path and initial name.
+ */
 void begin_modal(Modal modal, const ModalRequest& request) {
     PanelState& panel = state();
     panel.modal = modal;
@@ -117,6 +152,10 @@ void begin_modal(Modal modal, const ModalRequest& request) {
     set_name(request.initial);
 }
 
+/**
+ * @brief Picks the icon of a project entry kind.
+ * @param kind Kind of entry.
+ */
 [[nodiscard]] const char* glyph_for(EntryKind kind) {
     switch (kind) {
     case EntryKind::Folder:
@@ -147,6 +186,10 @@ void begin_modal(Modal modal, const ModalRequest& request) {
     return VOXEL_ICON_FILE;
 }
 
+/**
+ * @brief Picks the colour of a project entry kind.
+ * @param kind Kind of entry.
+ */
 [[nodiscard]] ImU32 color_for(EntryKind kind) {
     switch (kind) {
     case EntryKind::Scene:
@@ -172,6 +215,12 @@ void begin_modal(Modal modal, const ModalRequest& request) {
     return palette().text_secondary;
 }
 
+/**
+ * @brief Adds an asset to the open document under the primary selection,
+ * logging the result.
+ * @param context Editor state.
+ * @param entry Asset to instantiate.
+ */
 void place(EditorContext& context, const ProjectEntry& entry) {
     Document* document = context.document();
     if (document == nullptr) {
@@ -188,6 +237,13 @@ void place(EditorContext& context, const ProjectEntry& entry) {
     context.console.info("Added " + entry.relative);
 }
 
+/**
+ * @brief Opens an entry according to its kind: documents and editors in their
+ * panels, models are placed, audio is previewed, others go to the system
+ * handler.
+ * @param context Editor state.
+ * @param entry Entry opened.
+ */
 void open_entry(EditorContext& context, const ProjectEntry& entry) {
     if (is_document_entry(entry.kind)) {
         context.actions.request(EditorAction::OpenDocument, entry.relative);
@@ -217,6 +273,13 @@ void open_entry(EditorContext& context, const ProjectEntry& entry) {
     }
 }
 
+/**
+ * @brief Moves an asset into a folder, journaling the move, then rescans the
+ * project.
+ * @param context Editor state.
+ * @param relative Project-relative path moved.
+ * @param folder Destination folder; nothing happens when it is the current one.
+ */
 void move_entry(EditorContext& context, std::string_view relative,
                 std::string_view folder) {
     if (parent_of(relative) == folder) {
@@ -237,6 +300,12 @@ void move_entry(EditorContext& context, std::string_view relative,
     context.console.info("Moved " + std::string{relative} + " to " + target);
 }
 
+/**
+ * @brief Copies an asset beside the original under the first free numbered
+ * name, then rescans the project.
+ * @param context Editor state.
+ * @param entry Entry duplicated.
+ */
 void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     const std::filesystem::path source = entry.absolute;
     const std::string stem = source.stem().string();
@@ -264,6 +333,12 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     context.console.success("Duplicated " + entry.relative);
 }
 
+/**
+ * @brief Creates a folder in the current folder.
+ * @param context Editor state.
+ * @param wanted Folder name.
+ * @return True on success; otherwise the dialog error is set.
+ */
 [[nodiscard]] bool commit_create_folder(EditorContext& context,
                                         std::string_view wanted) {
     if (wanted.empty()) {
@@ -282,6 +357,13 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     return true;
 }
 
+/**
+ * @brief Creates a document asset in the current folder and opens it.
+ * @param context Editor state.
+ * @param wanted Name, given the kind's extension when missing.
+ * @param kind Kind of document created.
+ * @return True on success; otherwise the dialog error is set.
+ */
 [[nodiscard]] bool commit_create_document(EditorContext& context,
                                           std::string_view wanted,
                                           DocumentAssetKind kind) {
@@ -327,6 +409,13 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     return true;
 }
 
+/**
+ * @brief Requests creation of a C++ behaviour.
+ * @param context Editor state receiving the action.
+ * @param wanted Behaviour name.
+ * @return True when requested; false with the dialog error set when the name is
+ * empty.
+ */
 [[nodiscard]] bool commit_create_behavior(EditorContext& context,
                                           std::string_view wanted) {
     if (wanted.empty()) {
@@ -337,6 +426,13 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     return true;
 }
 
+/**
+ * @brief Renames the dialog's target, journaling the move, then rescans the
+ * project.
+ * @param context Editor state.
+ * @param wanted New name; an empty or unchanged name does nothing.
+ * @return True on success; otherwise the dialog error is set.
+ */
 [[nodiscard]] bool commit_rename(EditorContext& context,
                                  std::string_view wanted) {
     const PanelState& panel = state();
@@ -359,6 +455,11 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     return true;
 }
 
+/**
+ * @brief Deletes the dialog's target and rescans the project.
+ * @param context Editor state.
+ * @return True on success; otherwise the dialog error is set.
+ */
 [[nodiscard]] bool commit_delete(EditorContext& context) {
     const PanelState& panel = state();
     const ProjectResult gone =
@@ -376,6 +477,12 @@ void duplicate_entry(EditorContext& context, const ProjectEntry& entry) {
     return true;
 }
 
+/**
+ * @brief Accepts an asset dragged onto the last item and moves it into a
+ * folder.
+ * @param context Editor state.
+ * @param folder Destination folder.
+ */
 void accept_folder_drop(EditorContext& context, std::string_view folder) {
     if (!ImGui::BeginDragDropTarget()) {
         return;
@@ -388,6 +495,11 @@ void accept_folder_drop(EditorContext& context, std::string_view folder) {
     ImGui::EndDragDropTarget();
 }
 
+/**
+ * @brief Draws the menu items that open the creation dialogs; the behaviour
+ * item needs an open project.
+ * @param context Editor state.
+ */
 void draw_create_menu(EditorContext& context) {
     if (ImGui::MenuItem("Folder")) {
         begin_modal(Modal::NewFolder, ModalRequest{{}, "New Folder"});
@@ -419,6 +531,12 @@ void draw_create_menu(EditorContext& context) {
     }
 }
 
+/**
+ * @brief Draws the context menu of a folder: create, rename, delete and show in
+ * the file manager.
+ * @param context Editor state.
+ * @param relative Project-relative folder path.
+ */
 void draw_folder_menu(EditorContext& context, const std::string& relative) {
     if (!ImGui::BeginPopupContextItem("folder_menu")) {
         return;
@@ -442,6 +560,12 @@ void draw_folder_menu(EditorContext& context, const std::string& relative) {
     ImGui::EndPopup();
 }
 
+/**
+ * @brief Draws the context menu of a file: open, add to document, rename,
+ * duplicate, delete and show in the file manager.
+ * @param context Editor state.
+ * @param entry File the menu acts on.
+ */
 void draw_file_menu(EditorContext& context, const ProjectEntry& entry) {
     if (!ImGui::BeginPopupContextItem("file_menu")) {
         return;
@@ -473,6 +597,12 @@ void draw_file_menu(EditorContext& context, const ProjectEntry& entry) {
     ImGui::EndPopup();
 }
 
+/**
+ * @brief Draws the folder tree below a folder recursively; clicking selects the
+ * folder and dropping moves assets into it.
+ * @param context Editor state.
+ * @param parent Folder whose children are drawn, empty for the root.
+ */
 void draw_tree(EditorContext& context, const std::string& parent) {
     for (const ProjectEntry& folder : context.project_tree.folders()) {
         if (parent_of(folder.relative) != parent) {
@@ -510,6 +640,13 @@ void draw_tree(EditorContext& context, const std::string& parent) {
     }
 }
 
+/**
+ * @brief Draws a file row that selects on click, opens on double-click, drags
+ * as an asset and has a context menu.
+ * @param context Editor state.
+ * @param entry File drawn.
+ * @param label Text shown beside the icon.
+ */
 void draw_file_row(EditorContext& context, const ProjectEntry& entry,
                    const std::string& label) {
     ImGui::PushID(entry.relative.c_str());
@@ -535,6 +672,12 @@ void draw_file_row(EditorContext& context, const ProjectEntry& entry,
     ImGui::PopID();
 }
 
+/**
+ * @brief Draws the current folder's subfolders and files, or every file
+ * matching a search ordered by score.
+ * @param context Editor state.
+ * @param query Search text; empty shows the current folder.
+ */
 void draw_contents(EditorContext& context, std::string_view query) {
     if (!query.empty()) {
         struct Scored {
@@ -587,6 +730,10 @@ void draw_contents(EditorContext& context, std::string_view query) {
     }
 }
 
+/**
+ * @brief Returns the title of a dialog.
+ * @param modal Dialog named.
+ */
 [[nodiscard]] const char* modal_title(Modal modal) {
     switch (modal) {
     case Modal::NewFolder:
@@ -615,6 +762,11 @@ void draw_contents(EditorContext& context, std::string_view query) {
     return "";
 }
 
+/**
+ * @brief Runs the action of the open dialog with the entered name.
+ * @param context Editor state.
+ * @return True when the dialog may close.
+ */
 [[nodiscard]] bool commit_modal(EditorContext& context) {
     const std::string wanted{state().name.data()};
     switch (state().modal) {
@@ -649,6 +801,11 @@ void draw_contents(EditorContext& context, std::string_view query) {
     return true;
 }
 
+/**
+ * @brief Draws the open dialog with its name field, error, OK and Cancel,
+ * closing it on success or cancel.
+ * @param context Editor state.
+ */
 void draw_modal(EditorContext& context) {
     PanelState& panel = state();
     if (panel.modal == Modal::None) {

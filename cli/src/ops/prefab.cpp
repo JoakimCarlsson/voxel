@@ -12,6 +12,15 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Opens the prefab a prefab instance was made from.
+ * @param context The command context.
+ * @param open The document holding the instance.
+ * @param node The instance identity.
+ * @param source Receives the prefab document.
+ * @return A usage failure when the node is not an instance or its prefab is
+ * missing, or an empty optional.
+ */
 [[nodiscard]] std::optional<Failure> instance_source(Context& context,
                                                      const OpenDocument& open,
                                                      Guid node,

@@ -16,6 +16,11 @@ namespace {
 
 constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
 
+/**
+ * @brief Lowercases ASCII letters.
+ * @param text Text to convert.
+ * @return The lowercased copy.
+ */
 [[nodiscard]] std::string lowered(std::string text) {
     for (char& character : text) {
         if (character >= 'A' && character <= 'Z') {
@@ -25,6 +30,13 @@ constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
     return text;
 }
 
+/**
+ * @brief Reads a little-endian 32-bit value.
+ * @param bytes Source bytes.
+ * @param offset Byte offset.
+ * @return The value.
+ * @throws std::runtime_error When the bytes end inside the value.
+ */
 [[nodiscard]] std::uint32_t read_u32(std::span<const std::byte> bytes,
                                      std::size_t offset) {
     if (offset + 4 > bytes.size()) {
@@ -39,6 +51,13 @@ constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
     return value;
 }
 
+/**
+ * @brief Reads a little-endian 16-bit value.
+ * @param bytes Source bytes.
+ * @param offset Byte offset.
+ * @return The value.
+ * @throws std::runtime_error When the bytes end inside the value.
+ */
 [[nodiscard]] std::uint16_t read_u16(std::span<const std::byte> bytes,
                                      std::size_t offset) {
     if (offset + 2 > bytes.size()) {
@@ -49,6 +68,13 @@ constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
         (static_cast<unsigned char>(bytes[offset + 1]) << 8u));
 }
 
+/**
+ * @brief Tests for a chunk tag at an offset.
+ * @param bytes Source bytes.
+ * @param offset Byte offset.
+ * @param tag Expected tag.
+ * @return True when the tag matches.
+ */
 [[nodiscard]] bool tag_is(std::span<const std::byte> bytes, std::size_t offset,
                           std::string_view tag) {
     if (offset + tag.size() > bytes.size()) {
@@ -62,12 +88,22 @@ constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
     return true;
 }
 
+/**
+ * Byte offset, bit depth and float flag of one PCM sample.
+ */
 struct PcmField {
     std::size_t offset{};
     std::uint16_t bits{};
     bool floating{};
 };
 
+/**
+ * @brief Decodes one PCM or float sample to float.
+ * @param bytes Source bytes.
+ * @param field Sample location and encoding.
+ * @return The sample in [-1, 1].
+ * @throws std::runtime_error For an unsupported width.
+ */
 [[nodiscard]] float sample_from_pcm(std::span<const std::byte> bytes,
                                     const PcmField& field) {
     const std::size_t offset = field.offset;
@@ -116,6 +152,12 @@ struct PcmField {
                              std::to_string(bits_per_sample)};
 }
 
+/**
+ * @brief Decodes a whole WAV file into a clip.
+ * @param bytes File contents.
+ * @return The decoded clip.
+ * @throws std::runtime_error When the data is not a usable PCM or float WAV.
+ */
 [[nodiscard]] AudioClip decode_wav(std::span<const std::byte> bytes) {
     if (bytes.size() < 12 || !tag_is(bytes, 0, "RIFF") ||
         !tag_is(bytes, 8, "WAVE")) {

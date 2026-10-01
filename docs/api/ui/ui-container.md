@@ -52,6 +52,6 @@ from the layout code.
 
 ## GridContainer
 
-Fills left to right, wrapping every `columns` children. Column widths and row
+Fills left to right, wrapping every `columns` children, which `set_columns` sets. Column widths and row
 heights are the maxima of the cells in them, separated by `h_separation` and
 `v_separation`; leftover space is shared evenly.

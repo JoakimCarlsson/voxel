@@ -5,6 +5,8 @@
 namespace voxel::ui {
 namespace {
 
+/** @brief Returns the offset that places @p used within @p available for a
+ * horizontal alignment. */
 float aligned_offset(HorizontalAlignment alignment, float available,
                      float used) {
     switch (alignment) {
@@ -18,6 +20,8 @@ float aligned_offset(HorizontalAlignment alignment, float available,
     return 0.0F;
 }
 
+/** @brief Returns the offset that places @p used within @p available for a
+ * vertical alignment. */
 float aligned_offset(VerticalAlignment alignment, float available, float used) {
     switch (alignment) {
     case VerticalAlignment::Top:

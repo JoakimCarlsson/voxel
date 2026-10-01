@@ -6,6 +6,10 @@
 namespace voxel::cli {
 namespace {
 
+/**
+ * @brief Escapes tabs and newlines in a cell and drops carriage returns.
+ * @param text The cell text.
+ */
 [[nodiscard]] std::string escaped_cell(std::string_view text) {
     std::string out;
     out.reserve(text.size());
@@ -23,6 +27,11 @@ namespace {
     return out;
 }
 
+/**
+ * @brief Collects the scalar column names of a table in first-seen order.
+ * @param table An array of row objects.
+ * @return The names, without columns that hold arrays or objects in any row.
+ */
 [[nodiscard]] std::vector<std::string> column_names(const Value& table) {
     std::vector<std::string> names;
     std::vector<std::string> nested;
@@ -44,13 +53,31 @@ namespace {
     return names;
 }
 
+/**
+ * @brief Reads a row's field as text.
+ * @param row The row object.
+ * @param name The field name.
+ * @return The scalar text, or an empty string when the field is missing.
+ */
 [[nodiscard]] std::string cell_of(const Value& row, const std::string& name) {
     const Value* found = row.find(name);
     return found == nullptr ? std::string{} : found->scalar_text();
 }
 
+/**
+ * @brief Appends an object's fields as aligned name and value lines.
+ * @param out The text to append to.
+ * @param value The object.
+ * @param indent The number of leading spaces.
+ */
 void human_fields(std::string& out, const Value& value, std::size_t indent);
 
+/**
+ * @brief Appends one field value, nesting objects and arrays below it.
+ * @param out The text to append to.
+ * @param value The value.
+ * @param indent The indentation of the field.
+ */
 void human_value(std::string& out, const Value& value, std::size_t indent) {
     if (value.kind() == ValueKind::Object) {
         out.push_back('\n');
@@ -104,6 +131,12 @@ constexpr std::string_view dim = "\x1b[2m";
 constexpr std::string_view red = "\x1b[31m";
 constexpr std::string_view plain = "\x1b[0m";
 
+/**
+ * @brief Appends a table with padded columns and a header, dimmed when colored.
+ * @param out The text to append to.
+ * @param table An array of row objects.
+ * @param color Whether to color the header.
+ */
 void human_table(std::string& out, const Value& table, bool color) {
     const std::vector<std::string> names = column_names(table);
     if (names.empty()) {
@@ -145,6 +178,12 @@ void human_table(std::string& out, const Value& table, bool color) {
     }
 }
 
+/**
+ * @brief Appends tree nodes with two spaces of indentation per depth.
+ * @param out The text to append to.
+ * @param nodes An array of nodes with label, detail and children.
+ * @param depth The depth of the nodes.
+ */
 void human_tree(std::string& out, const Value& nodes, std::size_t depth) {
     for (const Value& node : nodes.items()) {
         out += std::string(depth * 2, ' ');
@@ -163,6 +202,12 @@ void human_tree(std::string& out, const Value& nodes, std::size_t depth) {
     }
 }
 
+/**
+ * @brief Flattens tree nodes into rows with a depth column.
+ * @param nodes An array of nodes.
+ * @param depth The depth of the nodes.
+ * @param table Receives one row per node, parents before children.
+ */
 void flatten_tree(const Value& nodes, std::size_t depth, Value& table) {
     for (const Value& node : nodes.items()) {
         Value row = Value::object();
@@ -180,6 +225,11 @@ void flatten_tree(const Value& nodes, std::size_t depth, Value& table) {
     }
 }
 
+/**
+ * @brief Appends a table as tab-separated values with a header row.
+ * @param out The text to append to.
+ * @param table An array of row objects.
+ */
 void tsv_table(std::string& out, const Value& table) {
     const std::vector<std::string> names = column_names(table);
     for (std::size_t index = 0; index < names.size(); ++index) {

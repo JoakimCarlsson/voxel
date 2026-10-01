@@ -7,12 +7,15 @@
 namespace voxel::editor {
 namespace {
 
+/** @brief A key chord bound to an action; viewport-only chords are inactive
+ * while navigating. */
 struct Shortcut {
     EditorAction action{EditorAction::None};
     ImGuiKeyChord chord{};
     bool needs_viewport{false};
 };
 
+/** @brief Returns the table of keyboard shortcuts. */
 [[nodiscard]] std::array<Shortcut, 25> shortcuts() noexcept {
     return {{
         {EditorAction::NewScene, ImGuiMod_Ctrl | ImGuiKey_N, false},

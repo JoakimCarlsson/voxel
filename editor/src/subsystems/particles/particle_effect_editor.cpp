@@ -37,6 +37,7 @@ constexpr std::array<const char*, 2> layer_labels{"Scene", "Sharp"};
 constexpr std::array<const char*, 2> cover_labels{"Ignore", "Stop"};
 constexpr std::array<const char*, 2> blend_labels{"Alpha", "Additive"};
 
+/** @brief Returns the storage for the pending effect request. */
 std::string& requested() {
     static std::string wanted;
     return wanted;
@@ -44,12 +45,21 @@ std::string& requested() {
 
 constexpr const char* panel_title = "Particle Effect";
 
+/** @brief Returns the storage for the pointer to the panel's visibility flag.
+ */
 bool*& panel_visible() {
     static bool* visible = nullptr;
     return visible;
 }
 
 template <class Enum, std::size_t Count>
+/**
+ * @brief Draws a combo box row for an enum whose values index `labels`.
+ * @param label Row label.
+ * @param value Edited enum.
+ * @param labels Display text of each enumerator, in order.
+ * @return True when the selection changed.
+ */
 bool enum_combo(const char* label, Enum& value,
                 const std::array<const char*, Count>& labels) {
     int current = static_cast<int>(value);
@@ -60,6 +70,14 @@ bool enum_combo(const char* label, Enum& value,
     return true;
 }
 
+/**
+ * @brief Draws a drag-integer row for an amount, clamped to a range.
+ * @param label Row label.
+ * @param value Edited amount.
+ * @param low Minimum value.
+ * @param high Maximum value.
+ * @return True when the value changed.
+ */
 bool amount_row(const char* label, std::uint32_t& value, int low, int high) {
     property_label(label);
     ImGui::PushID(label);
@@ -72,6 +90,15 @@ bool amount_row(const char* label, std::uint32_t& value, int low, int high) {
     return changed;
 }
 
+/**
+ * @brief Draws a minimum and maximum pair with a button that expands a lifetime
+ * curve editor.
+ * @param label Row label.
+ * @param parameter Edited parameter; the pair stays ordered.
+ * @param speed Change per dragged pixel.
+ * @param range Value range of the curve editor.
+ * @return True when the range or curve changed.
+ */
 bool parameter_row(const char* label, ParticleParameter& parameter, float speed,
                    CurveRange range) {
     property_label(label);
@@ -121,16 +148,37 @@ bool parameter_row(const char* label, ParticleParameter& parameter, float speed,
     return changed;
 }
 
+/**
+ * @brief Draws a labelled curve editor row.
+ * @param label Row label.
+ * @param curve Edited curve.
+ * @param range Value range of the vertical axis.
+ * @return True when the curve changed.
+ */
 bool curve_row(const char* label, ParticleCurve& curve, CurveRange range) {
     property_label(label);
     return curve_editor(label, curve, range);
 }
 
+/**
+ * @brief Draws a labelled gradient editor row.
+ * @param label Row label.
+ * @param gradient Edited gradient.
+ * @return True when the gradient changed.
+ */
 bool gradient_row(const char* label, ParticleGradient& gradient) {
     property_label(label);
     return gradient_editor(label, gradient);
 }
 
+/**
+ * @brief Draws a reference to another particle effect, accepting dropped
+ * `.particles` assets and offering Clear.
+ * @param context Editor state providing the asset index.
+ * @param label Row label.
+ * @param reference Edited reference.
+ * @return True when the reference changed.
+ */
 bool effect_reference_row(EditorContext& context, const char* label,
                           AssetReference& reference) {
     property_label(label);
@@ -168,6 +216,12 @@ bool effect_reference_row(EditorContext& context, const char* label,
     return changed;
 }
 
+/**
+ * @brief Counts the live particles of every preview emitter playing an effect.
+ * @param context Editor state providing the scene.
+ * @param effect Identifier of the effect asset.
+ * @return The total alive count, zero without a scene or a registered effect.
+ */
 [[nodiscard]] std::uint32_t preview_alive(EditorContext& context, Guid effect) {
     if (context.scene == nullptr) {
         return 0;

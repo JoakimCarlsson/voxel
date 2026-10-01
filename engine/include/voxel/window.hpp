@@ -4,8 +4,10 @@
 
 namespace voxel {
 
+/** @brief How the window occupies the display. */
 enum class WindowMode : std::uint8_t { Windowed, Maximized, Fullscreen };
 
+/** @brief Creation parameters for the engine window. */
 struct WindowConfig {
     const char* title{"Voxel"};
     int width{1152};

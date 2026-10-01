@@ -4,8 +4,7 @@
 editor drives. It is not a scripting bridge and not a second authoring model:
 every mutation goes through the same `Command` objects the editor's menus
 issue, validated against the same `ComponentRegistry`, written by the same
-`save_scene` and `save_prefab`. The design and its reasoning are in
-[cli.md](../cli.md); this page is the reference.
+`save_scene` and `save_prefab`. This page is the reference.
 
 ```sh
 voxel scene tree Levels/arena.scene
@@ -262,4 +261,4 @@ edited, so the engine's API arrives as code rather than as documentation the
 CLI would have to carry and keep true.
 
 See also: [The editor](editor.md), [Authoring model](authoring.md),
-[Architecture](architecture.md), [the design](../cli.md).
+[Architecture](architecture.md).

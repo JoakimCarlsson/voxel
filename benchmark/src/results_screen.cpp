@@ -18,6 +18,7 @@ constexpr ui::Color4 caption_color{0.62F, 0.68F, 0.78F, 1.0F};
 constexpr ui::Color4 accent_color{1.0F, 0.72F, 0.25F, 1.0F};
 constexpr float bar_full_points = 2000.0F;
 
+/** Formats points as a whole number, or "-" when there are none. */
 std::string points_text(double points) {
     if (points <= 0.0) {
         return "-";
@@ -27,6 +28,7 @@ std::string points_text(double points) {
     return text;
 }
 
+/** Formats the change from the baseline, or nothing without one. */
 std::string change_text(const ScoreEntry& entry) {
     if (!entry.has_change) {
         return "";
@@ -36,6 +38,10 @@ std::string change_text(const ScoreEntry& entry) {
     return text;
 }
 
+/**
+ * Picks green, red or the caption color for a change beyond or within the
+ * noise.
+ */
 ui::Color4 change_color(const ScoreEntry& entry) {
     const double noise = std::max(3.0, 0.5 * entry.spread_percent);
     if (!entry.has_change || std::abs(entry.change_percent) <= noise) {
@@ -45,6 +51,7 @@ ui::Color4 change_color(const ScoreEntry& entry) {
                                       : ui::Color4{1.0F, 0.45F, 0.4F, 1.0F};
 }
 
+/** Adds the optional Run again button and the Exit button. */
 void add_buttons(ui::Control& column, std::function<void()> on_again,
                  std::function<void()> on_exit) {
     auto& row = column.add<ui::HBoxContainer>();
@@ -60,6 +67,7 @@ void add_buttons(ui::Control& column, std::function<void()> on_again,
     exit.on_pressed = std::move(on_exit);
 }
 
+/** Adds a label with a font size and color. */
 ui::Label& add_label(ui::Control& parent, std::string text, float size,
                      ui::Color4 color) {
     auto& label = parent.add<ui::Label>(std::move(text));
@@ -68,6 +76,7 @@ ui::Label& add_label(ui::Control& parent, std::string text, float size,
     return label;
 }
 
+/** Adds a captioned score to a row. */
 void add_score_block(ui::Control& row, const std::string& caption,
                      double points, float size) {
     auto& column = row.add<ui::VBoxContainer>();
@@ -78,6 +87,9 @@ void add_score_block(ui::Control& row, const std::string& caption,
     value.set_horizontal_alignment(ui::HorizontalAlignment::Center);
 }
 
+/**
+ * Adds a grid row per scenario with its bar, points, bottleneck and change.
+ */
 void add_scenario_rows(ui::Control& parent,
                        const std::vector<ScoreEntry>& entries) {
     auto& grid = parent.add<ui::GridContainer>();

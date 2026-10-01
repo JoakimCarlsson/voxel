@@ -10,6 +10,7 @@
 namespace voxel::cli {
 namespace {
 
+/** @brief Describes an argument as an object for the help listing. */
 [[nodiscard]] Value describe_argument(const ArgumentSpec& argument) {
     Value out = Value::object();
     out.set("name", argument.name);
@@ -20,6 +21,7 @@ namespace {
     return out;
 }
 
+/** @brief Describes an option as an object for the help listing. */
 [[nodiscard]] Value describe_option(const OptionSpec& option) {
     Value out = Value::object();
     out.set("name", "--" + option.name);
@@ -37,6 +39,10 @@ namespace {
     return out;
 }
 
+/**
+ * @brief Describes a command with its arguments and options for the help
+ * listing.
+ */
 [[nodiscard]] Value describe_command(const CommandSpec& command) {
     Value out = Value::object();
     out.set("command", command.name());

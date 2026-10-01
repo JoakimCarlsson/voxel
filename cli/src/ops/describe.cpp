@@ -13,6 +13,7 @@
 namespace voxel::cli {
 namespace {
 
+/** @brief Formats a float compactly. */
 [[nodiscard]] std::string number_text(float value) {
     std::array<char, 32> buffer{};
     const int written = std::snprintf(buffer.data(), buffer.size(), "%g",
@@ -20,6 +21,11 @@ namespace {
     return std::string{buffer.data(), static_cast<std::size_t>(written)};
 }
 
+/**
+ * @brief Splits text at a separator, keeping empty parts.
+ * @param text The text.
+ * @param separator The separator character.
+ */
 [[nodiscard]] std::vector<std::string_view> split(std::string_view text,
                                                   char separator) {
     std::vector<std::string_view> parts;
@@ -36,6 +42,10 @@ namespace {
     return parts;
 }
 
+/**
+ * @brief Removes leading and trailing spaces and tabs.
+ * @param text The text to trim.
+ */
 [[nodiscard]] std::string_view trimmed(std::string_view text) noexcept {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
         text.remove_prefix(1);
@@ -46,6 +56,12 @@ namespace {
     return text;
 }
 
+/**
+ * @brief Parses a whole string as a number.
+ * @param text The text; surrounding blanks are ignored.
+ * @param value Receives the number.
+ * @return False when the text is empty or not entirely a number.
+ */
 [[nodiscard]] bool read_float(std::string_view text, float& value) {
     const std::string_view clean = trimmed(text);
     if (clean.empty()) {
@@ -61,6 +77,12 @@ namespace {
     return true;
 }
 
+/**
+ * @brief Parses a whole string as an integer.
+ * @param text The text; surrounding blanks are ignored.
+ * @param value Receives the integer.
+ * @return False when the text is empty or not entirely an integer.
+ */
 [[nodiscard]] bool read_int(std::string_view text, std::int64_t& value) {
     const std::string_view clean = trimmed(text);
     if (clean.empty()) {
@@ -72,6 +94,12 @@ namespace {
            result.ptr == clean.data() + clean.size();
 }
 
+/**
+ * @brief Parses a color as #rrggbb or as three comma-separated channels.
+ * @param text The text.
+ * @param value Receives the color.
+ * @return False when the text is neither form.
+ */
 [[nodiscard]] bool read_color(std::string_view text, Color& value) {
     const std::string_view clean = trimmed(text);
     if (!clean.empty() && clean.front() == '#' && clean.size() == 7) {
@@ -94,6 +122,7 @@ namespace {
     return true;
 }
 
+/** @brief Names a property as component.key. */
 [[nodiscard]] std::string property_path(const PropertyTarget& target,
                                         const PropertyDescriptor& descriptor) {
     std::string path = target.component;
@@ -102,6 +131,9 @@ namespace {
     return path;
 }
 
+/**
+ * @brief Builds the validation failure for a number outside a property's range.
+ */
 [[nodiscard]] Failure out_of_range(const PropertyDescriptor& descriptor,
                                    const PropertyTarget& target) {
     std::string message = descriptor.label;
@@ -114,6 +146,13 @@ namespace {
                    property_path(target, descriptor)};
 }
 
+/**
+ * @brief Builds the validation failure for text that is not the expected kind
+ * of value.
+ * @param descriptor The property definition.
+ * @param target The component and address.
+ * @param what The description of the expected value.
+ */
 [[nodiscard]] Failure bad_value(const PropertyDescriptor& descriptor,
                                 const PropertyTarget& target,
                                 std::string_view what) {
