@@ -209,16 +209,11 @@ threshold. Damage application still runs in voxel-body handle order.
 
 Tracy zones distinguish collider synchronization, destruction, broadphase,
 narrowphase, contact preparation, warm starting, solving and island sleeping.
-`voxel_benchmark` measures the entire scene step under load; see
-[Benchmark](benchmark.md) for its scenarios and output.
 
 The step is deterministic, and its results do not depend on the thread count:
 every loop runs in handle order, no hash map order leaks into results, and
 work that runs in parallel is either independent per item or merged back in
 index order. `PhysicsSettings::worker_threads` sets the count.
-
-A 55-crate pyramid settles and sleeps in about 60 steps, one second of
-simulated time. `engine/tests/test_scene_debug.cpp` locks that in.
 
 ## Destruction
 
@@ -273,20 +268,6 @@ tree traversal order.
 The public result keeps rigid and static handles distinct. This lets a game
 apply an impulse only to a rigid result while using either kind for selection,
 surface placement or effects. See [Ray cast](api/physics/ray-cast.md).
-
-## Debug crates
-
-Crates spawned with `spawn_debug_crates` are ordinary voxel bodies, so they are part of
-the scene rather than debug ghosts. The renderer's 64-grid limit bounds how
-many can be drawn, not how many can be simulated: past the limit a crate keeps
-colliding and sleeping but is no longer rendered. Lifting that limit is the
-next piece of renderer work.
-
-Spawned crates use zero rolling resistance, including the material inherited
-by their broken pieces. Nonzero rolling resistance applies an angular brake
-at contacts and can hold small pieces on an edge even with sleeping disabled.
-Ordinary contact friction remains enabled so boxes can grip the floor while
-tipping onto a face.
 
 ## Conventions
 

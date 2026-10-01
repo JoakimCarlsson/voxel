@@ -165,14 +165,6 @@ real game, and the mixer boundary already carries the per-source direct gain,
 frequency damping and reverb send such a processor would need. A general
 user-editable DSP graph is outside the scope of this module.
 
-## Profiling it
-
-`make micro-benchmark` includes `voxel_audio_benchmark`, which runs representative
-outdoor, indoor and crowded scenes and reports per-frame coordination cost,
-audible against virtualised voice counts, rays actually cast per frame and
-dropped commands, then times the mixer alone against real time. It is where an
-obstruction budget or a voice budget should be argued from rather than guessed.
-
 ## Building it
 
 `VOXEL_ENABLE_AUDIO` is on by default and pins miniaudio, which decodes FLAC

@@ -16,23 +16,11 @@ else ifeq ($(TARGET),cli)
 BUILD_SOURCE := cli
 BUILD_DIRECTORY := build/cli
 BUILD_TARGET := voxel voxel_cli_tests
-else ifeq ($(TARGET),benchmark)
-BUILD_SOURCE := benchmark
-BUILD_DIRECTORY := build/benchmark
-BUILD_TARGET := voxel_benchmark
 else
-$(error TARGET must be 'engine', 'authoring', 'editor', 'cli' or 'benchmark')
+$(error TARGET must be 'engine', 'authoring', 'editor' or 'cli')
 endif
 
-RESOLUTIONS := 720p 1080p 1440p 2160p 4k
-RESOLUTION := $(firstword $(filter $(RESOLUTIONS),$(MAKECMDGOALS)))
-RESOLUTION_ARGS_720p := --width 1280 --height 720
-RESOLUTION_ARGS_1080p := --width 1920 --height 1080
-RESOLUTION_ARGS_1440p := --width 2560 --height 1440
-RESOLUTION_ARGS_2160p := --width 3840 --height 2160
-RESOLUTION_ARGS_4k := $(RESOLUTION_ARGS_2160p)
-
-.PHONY: run debug build profile micro-benchmark benchmark fmt lint env $(RESOLUTIONS)
+.PHONY: run debug build profile fmt lint env
 
 run:
 	cmake -S editor -B build/editor-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -52,21 +40,6 @@ profile:
 		-DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
 		-DVOXEL_EDITOR_BUILD_TESTS=OFF
 	cmake --build build/profile --target run_editor
-
-micro-benchmark:
-	cmake -S engine -B build/engine-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
-		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_BUILD_TESTS=OFF \
-		-DVOXEL_BUILD_BENCHMARKS=ON
-	cmake --build build/engine-release --target benchmark
-
-benchmark:
-	cmake -S benchmark -B build/benchmark-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
-		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_ENABLE_SANITIZERS=OFF -DVOXEL_BUILD_TESTS=OFF \
-		-DVOXEL_BENCHMARK_ARGUMENTS="$(ARGS) $(RESOLUTION_ARGS_$(RESOLUTION))"
-	cmake --build build/benchmark-release --target run_benchmark
-
-$(RESOLUTIONS):
-	@:
 
 env:
 	cmake -S cli -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release \

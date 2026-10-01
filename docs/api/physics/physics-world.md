@@ -149,18 +149,5 @@ settings.substeps = 6;
 scene.physics().set_settings(settings);
 ```
 
-## Debug bodies
-
-Spawning test bodies is the game's job, not the engine's: `spawn_debug_crates`
-and `spawn_debug_crate_pyramid` in `<voxel/scene_debug.hpp>` build them. See
-[Scene debug](../scene/scene-debug.md).
-
-Spawned crates are real voxel bodies: each gets its own voxel grid sized from
-the half extent slider, a matching box collider and a colour of its own, so it
-renders and simulates like anything else in the scene. The renderer draws at
-most 64 grids, so past that a spawned crate still simulates but stops being
-drawn; the panel shows the grid count against the limit and warns when it is
-crossed.
-
 See also: [Ray cast](ray-cast.md), [Shape cast](shape-cast.md), [Rigid body](rigid-body.md), [Static body](static-body.md),
 [Scene](../scene/scene.md), [Physics](../../physics.md).

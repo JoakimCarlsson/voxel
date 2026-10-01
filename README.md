@@ -46,15 +46,13 @@ make debug  # Build and start a debug editor
 make build  # Build the editor without running it
 make build TARGET=engine # Build only the standalone engine
 make build TARGET=cli # Build the command-line front end
-make build TARGET=benchmark # Build the benchmark tool
 make env    # Build the CLI and put it on the PATH
-make benchmark # Build and open the benchmark launcher
 make profile # Build and run with Tracy instrumentation
 make fmt    # Format first-party C++
 make lint   # Check formatting and run clang-tidy
 ```
 
-`make build` accepts `TARGET=editor` (the default), `engine`, `authoring`, `cli` and `benchmark`.
+`make build` accepts `TARGET=editor` (the default), `engine`, `authoring` and `cli`.
 
 The window hosts a Dear ImGui context for the editor; a game draws no Dear
 ImGui of its own. The engine is instrumented for the Tracy profiler, but that instrumentation is compiled out unless configured on,
@@ -111,7 +109,6 @@ Guides:
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
 | [User interface](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
 | [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
-| [Benchmark](docs/benchmark.md) | The `voxel_benchmark` tool: load ramps for physics, destruction and rendering, scores and reports |
 | [Profiling](docs/profiling.md) | CPU and GPU zones, counters, captures, the Profiler panel and `voxel profile` |
 
 API reference:
@@ -140,7 +137,6 @@ API reference:
 | [Animation clips](docs/api/scene/animation-clip.md) | `AnimationClipAsset`, `AnimationTrack`, `AnimationKey`, `AnimationTrackKind`, `AnimationInterpolation`, `AnimationLoopMode`, `AnimationRange`, `validate_animation_clip` and the file forms |
 | [Scene animation](docs/api/scene/scene-animation.md) | `animation_clip_handle`, `validate_animation_document` |
 | [World volume](docs/api/scene/world-volume.md) | `WorldVolume`, `WorldVolumeDims` |
-| [Scene debug](docs/api/scene/scene-debug.md) | `CrateSpawn`, `spawn_debug_crates`, `spawn_debug_crate_pyramid`, `destroy_debug_crate` |
 | [Particles](docs/api/scene/particles.md) | `ParticleWorld`, `ParticleEmitter`, `Particle`, `ParticleCollider`, `ParticleContact`, `ParticleStats` |
 | [Particle effects](docs/api/scene/particle-effect.md) | `ParticleEffectAsset`, `ParticleEmission`, `ParticleParameter`, `ParticleParameterId`, `ParticleCurve`, `ParticleGradient`, `ParticleColor`, `ParticleTurbulence`, `ParticleCollision`, `ParticleSubEmitter`, `ParticleDraw`, `validate_particle_effect` and the file forms |
 | [Scene particles](docs/api/scene/scene-particles.md) | `particle_effect_handle`, `reload_particle_effect`, `validate_particles_document` |

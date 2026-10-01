@@ -53,7 +53,6 @@ void test_atmosphere();
 void test_physics_math();
 void test_mass_properties();
 void test_broad_phase();
-void test_scene_debug();
 void test_box_collision();
 void test_physics_world();
 } // namespace voxel::test
@@ -104,7 +103,6 @@ int main() {
     voxel::test::test_physics_math();
     voxel::test::test_mass_properties();
     voxel::test::test_broad_phase();
-    voxel::test::test_scene_debug();
     voxel::test::test_box_collision();
     voxel::test::test_physics_world();
     voxel::test::test_ui_layout();

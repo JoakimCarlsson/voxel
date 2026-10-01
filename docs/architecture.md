@@ -69,7 +69,6 @@ engine/
   ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
-  benchmarks/             Headless transform and audio micro-benchmarks
   templates/              Project and behaviour file templates
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
@@ -97,11 +96,6 @@ cli/
   src/ops/                One file per noun: project, scene, prefab, entity, component, asset, schema
   tests/                  Headless CLI tests (voxel_cli_tests, CTest)
   CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
-
-benchmark/
-  src/scenarios/          The load scenarios: crate field (pile, rain, sparse), churn, barrage, bullets, demolition, city, lights, smoke, terrain, clouds, weather
-  src/                    Suite runner, launcher and results screens, settings, scoring, report writer, the terrain generator and the voxel_benchmark entry point
-  CMakeLists.txt          Standalone project for voxel_benchmark
 ```
 
 Keep the engine's project declaration, C++23 requirement, options, dependency

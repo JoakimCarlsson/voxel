@@ -59,14 +59,13 @@ make debug               # Configure, build, and start a debug editor
 make build               # Configure and build the editor without running it
 make build TARGET=engine # Configure and build only the standalone engine
 make build TARGET=cli    # Configure and build the command-line front end
-make build TARGET=benchmark # Configure and build the benchmark tool
 make profile             # Configure and run a Tracy-instrumented build
 make fmt                 # Format all first-party C++ files
 make lint                # Check formatting and run clang-tidy
 ```
 
 `make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine`,
-`TARGET=authoring`, `TARGET=cli` and `TARGET=benchmark`.
+`TARGET=authoring` and `TARGET=cli`.
 
 Run the headless tests after `make build`:
 
@@ -86,42 +85,9 @@ ctest --test-dir build/cli --output-on-failure
 | `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
 | `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
 | `VOXEL_BUILD_TESTS` | `ON` | Builds `voxel_engine_tests` |
-| `VOXEL_BUILD_BENCHMARKS` | `OFF` | Builds the headless `voxel_transform_benchmark` and `voxel_audio_benchmark` plus the `benchmark` run target |
 | `VOXEL_ENABLE_IPO` | `ON` | Enables interprocedural optimization for the engine in Release and RelWithDebInfo when the compiler supports it; Debug is unaffected |
 
 None of them change the signature of `voxel::run`.
-
-Run `make micro-benchmark` to build and run the headless transform and audio
-micro-benchmarks. Physics, destruction and rendering are measured by the
-[benchmark tool](benchmark.md), which replaced the physics micro-benchmark.
-
-The transform benchmark measures entity transform
-resolution. It builds a 512-deep chain and a 4161-entity fan two levels wide,
-and for each one reports, per 200 iterations: `cached_ms`, the cost of moving
-the root and calling `Scene::resolve_transforms`; `naive_ms`, the same work
-done by recomputing every descendant's global transform from the root, which is
-what the engine did before the transform cache; `settled_ms`, the cost of
-resolving when nothing is dirty; and `query_ms`, the cost of reading a leaf's
-global transform. It closes with 64 falling voxel bodies to separate
-`Scene::step_physics` from `Scene::apply_transform_interpolation`. The dirty,
-invalidated, resolved and synchronized counters come straight from
-`Scene::transform_stats`.
-
-A third executable profiles audio in representative scenes: outdoor with 64
-sources, indoor with 48 sources behind 24 walls and 12 acoustic zones, the same
-indoor scene with the obstruction budget raised from 8 rays a frame to 32, and
-a crowded scene of 256 sources against a 64-voice budget. Each line reports the
-per-frame cost of obstruction ray casts plus `AudioWorld::update`, how many
-voices were audible and how many were virtualised, the rays actually cast per
-frame and the dropped-command count, which stays at zero while the bounded
-main-to-audio queue keeps up. It closes by timing the mixer alone, as a
-percentage of real time for a 1024-frame block.
-
-The executables are `build/engine-release/voxel_transform_benchmark` and
-`build/engine-release/voxel_audio_benchmark` (`.exe` on Windows). `VOXEL_ENABLE_IPO=OFF` allows comparisons without link-time
-optimization. Run benchmarks without concurrent builds or profiling tools
-for useful timing comparisons. The benchmark opens no window or graphics
-device, though configuring the engine still requires its normal dependencies.
 
 ## Profiling
 
