@@ -95,13 +95,13 @@ using Run = OpResult (*)(Context&, const Invocation&);
  */
 struct CommandSpec {
     std::string noun;
-    std::string verb;
-    std::string summary;
+    std::string verb{};
+    std::string summary{};
     bool mutating{false};
     bool needs_project{true};
     bool streams{false};
-    std::vector<ArgumentSpec> arguments;
-    std::vector<OptionSpec> options;
+    std::vector<ArgumentSpec> arguments{};
+    std::vector<OptionSpec> options{};
     Run run{};
     SchemaPolicy schema{SchemaPolicy::Require};
 

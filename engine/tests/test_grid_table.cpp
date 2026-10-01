@@ -51,7 +51,7 @@ void test_grid_table() {
     scaled.set_transform(stretched);
     const std::vector<RenderGrid> stretched_grids{
         RenderGrid{VoxelGridHandle{3, 1}, &scaled}};
-    const GridRecord& record = build_grid_table(stretched_grids).records[0];
+    const GridRecord record = build_grid_table(stretched_grids).records[0];
     VOXEL_CHECK(approx(record.inverse_x, 0.25F));
     VOXEL_CHECK(approx(record.inverse_y, 0.0625F));
     VOXEL_CHECK(approx(record.inverse_z, 4.0F));

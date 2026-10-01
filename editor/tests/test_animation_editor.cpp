@@ -66,9 +66,13 @@ void test_animation_editor() {
     track.kind = AnimationTrackKind::Position;
     track.target = "head";
     static_cast<void>(
-        set_animation_key(track, AnimationKey{0.0F, Vec3{0.0F, 0.0F, 0.0F}}));
+        set_animation_key(track, AnimationKey{.time = 0.0F,
+                                              .vector = Vec3{0.0F, 0.0F, 0.0F},
+                                              .event = {}}));
     static_cast<void>(
-        set_animation_key(track, AnimationKey{1.0F, Vec3{0.0F, 1.0F, 0.0F}}));
+        set_animation_key(track, AnimationKey{.time = 1.0F,
+                                              .vector = Vec3{0.0F, 1.0F, 0.0F},
+                                              .event = {}}));
     clip.tracks.push_back(track);
     const Guid identity =
         save_animation_clip(clip, root / "anims" / "swing.anim");

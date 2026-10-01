@@ -17,8 +17,7 @@ enum class SettingType : std::uint8_t {
     Color,
     Vector,
     Enum,
-    Guid,
-    Path
+    Guid
 };
 
 /**

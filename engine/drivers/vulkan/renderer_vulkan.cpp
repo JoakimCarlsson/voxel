@@ -54,6 +54,7 @@ void require(VkResult result, const char* message) {
     }
 }
 
+#ifndef NDEBUG
 /** @brief Validation layer callback: logs the message through SDL and never
  * aborts the call. */
 VKAPI_ATTR vk::Bool32 VKAPI_CALL
@@ -75,6 +76,7 @@ bool has_layer(const char* wanted) {
         return std::strcmp(layer.layerName, wanted) == 0;
     });
 }
+#endif
 
 /** @brief Reports whether the instance extension is available. */
 bool has_instance_extension(const char* wanted) {

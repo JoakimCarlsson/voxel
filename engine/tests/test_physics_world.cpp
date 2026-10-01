@@ -151,7 +151,7 @@ void test_impulses_and_forces() {
 
 void test_drop_onto_floor() {
     PhysicsWorld world;
-    make_floor(world);
+    static_cast<void>(make_floor(world));
     const RigidBodyHandle cube = make_cube(world, Vec3{0.0F, 2.0F, 0.0F});
     step_seconds(world, 2.0F);
     const RigidBody& body = world.rigid_body(cube);
@@ -169,7 +169,7 @@ void test_drop_onto_floor() {
 
 void test_stack() {
     PhysicsWorld world;
-    make_floor(world);
+    static_cast<void>(make_floor(world));
     std::array<RigidBodyHandle, 5> cubes{};
     for (std::size_t i = 0; i < cubes.size(); ++i) {
         const float y = 0.5F + static_cast<float>(i) * 1.0F;
@@ -246,7 +246,7 @@ void test_friction_on_slope() {
 
 void test_sleeping() {
     PhysicsWorld world;
-    make_floor(world);
+    static_cast<void>(make_floor(world));
     const RigidBodyHandle cube = make_cube(world, Vec3{0.0F, 0.6F, 0.0F});
     step_seconds(world, 1.5F);
     VOXEL_CHECK(world.rigid_body(cube).sleeping());
@@ -298,7 +298,7 @@ void test_leaning_body_settles_before_sleep() {
 
 void test_island_sleep_and_wake() {
     PhysicsWorld world;
-    make_floor(world);
+    static_cast<void>(make_floor(world));
     std::array<RigidBodyHandle, 3> stack{};
     for (std::size_t i = 0; i < stack.size(); ++i) {
         stack[i] =
@@ -424,7 +424,7 @@ void test_kinematic_pose_is_visible_without_a_step() {
 
 void test_islands_and_sleep_velocity() {
     PhysicsWorld world;
-    make_floor(world);
+    static_cast<void>(make_floor(world));
     std::array<RigidBodyHandle, 3> left{};
     std::array<RigidBodyHandle, 2> right{};
     for (std::size_t i = 0; i < left.size(); ++i) {
@@ -456,7 +456,7 @@ void test_islands_and_sleep_velocity() {
     VOXEL_CHECK(falling.rigid_body(cube).island() == cube.index);
 
     PhysicsWorld resting;
-    make_floor(resting);
+    static_cast<void>(make_floor(resting));
     const RigidBodyHandle settled = make_cube(resting, Vec3{0.0F, 0.55F, 0.0F});
     step_seconds(resting, 2.0F);
     VOXEL_CHECK(resting.rigid_body(settled).sleeping());
@@ -502,7 +502,8 @@ void test_debug_settings() {
     VOXEL_CHECK(world.debug().single_steps == 0);
 
     world.debug().paused = true;
-    world.rigid_body(make_cube(world, Vec3{0.0F, 5.0F, 0.0F}));
+    static_cast<void>(
+        world.rigid_body(make_cube(world, Vec3{0.0F, 5.0F, 0.0F})));
     const std::uint64_t before = world.step_index();
     world.step();
     VOXEL_CHECK(world.step_index() == before + 1);

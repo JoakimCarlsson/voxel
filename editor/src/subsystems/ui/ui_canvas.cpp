@@ -386,11 +386,6 @@ class UiCanvas final : public OverlayContribution {
     [[nodiscard]] static Vec2 anchor_point(const Selected& selected,
                                            std::size_t side) noexcept;
     /**
-     * @brief Builds a rectangle from four edge positions.
-     * @param edges Left, top, right and bottom positions.
-     */
-    [[nodiscard]] static Rect2 rect_of_edges(const Edges& edges) noexcept;
-    /**
      * @brief Describes the primary selected node for the overlay.
      * @param context Editor state.
      * @param geometry Interface placement on screen.
@@ -536,12 +531,6 @@ class UiCanvas final : public OverlayContribution {
 
 Edges UiCanvas::rect_edges(const Rect2& rect) noexcept {
     return Edges{rect.left(), rect.top(), rect.right(), rect.bottom()};
-}
-
-Rect2 UiCanvas::rect_of_edges(const Edges& edges) noexcept {
-    return Rect2{Vec2{edges.at(side_left), edges.at(side_top)},
-                 Vec2{edges.at(side_right) - edges.at(side_left),
-                      edges.at(side_bottom) - edges.at(side_top)}};
 }
 
 UiCanvas::Selected UiCanvas::resolve(const EditorContext& context,

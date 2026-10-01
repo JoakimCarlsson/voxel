@@ -156,7 +156,7 @@ struct AnimationKey {
     Vec3 vector{};
     Quat rotation{};
     bool flag{true};
-    std::string event;
+    std::string event{};
     AnimationEasing easing{};
 
     /**

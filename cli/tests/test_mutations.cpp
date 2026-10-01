@@ -10,7 +10,7 @@
 namespace voxel::cli::test {
 namespace {
 
-[[nodiscard]] std::string address_of(const TempProject& project, Guid node) {
+[[nodiscard]] std::string address_of(const TempProject&, Guid node) {
     return "scenes/main.scene#" + to_string(node);
 }
 

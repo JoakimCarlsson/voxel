@@ -62,6 +62,7 @@ FetchContent_Declare(
     GIT_TAG release-3.4.16
     GIT_SHALLOW TRUE
 )
+set(CMAKE_POLICY_DEFAULT_CMP0219 OLD)
 FetchContent_MakeAvailable(SDL3)
 
 FetchContent_Declare(
@@ -99,6 +100,7 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
     GIT_TAG v3.4.0
     GIT_SHALLOW TRUE
+    SYSTEM
 )
 FetchContent_MakeAvailable(VMA)
 
