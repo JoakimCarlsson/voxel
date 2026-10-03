@@ -61,7 +61,7 @@ line. That is the gap to close.
 ### 2. Anchors
 
 - Draw the control's anchor points as handles, draggable independently of the
-  rectangle, the way Godot's canvas editor does.
+  rectangle.
 - A preset picker: the sixteen `LayoutPreset` values, applied as a single undo
   entry that writes both the anchors and the offsets.
 

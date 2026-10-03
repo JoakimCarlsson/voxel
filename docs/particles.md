@@ -1,10 +1,9 @@
 # Particles
 
-Particle effects follow Godot's `GPUParticles3D` and `ParticleProcessMaterial`
-closely enough that an effect built in one reads the same in the other: a fixed
+Particle effects are a fixed
 pool of particles, one emission cycle per lifetime, randomised parameters with
-optional curves over each particle's life, and the same order of operations
-each step. The difference is where they run. Here the simulation is on the CPU,
+optional curves over each particle's life, and a fixed order of operations
+each step. The simulation is on the CPU,
 in the headless `vfx/` layer, so it is deterministic, tested without a device,
 and collides with voxel grids exactly. Only lighting and drawing reach the GPU.
 
@@ -37,7 +36,7 @@ emitter, a second pool sized by the sub effect's `amount`.
 
 ## Emission timing
 
-Emission is phase-driven, as in Godot's `particles.glsl`. The emitter's phase
+Emission is phase-driven. The emitter's phase
 advances by `delta / lifetime` and wraps once per cycle. Particle *i* restarts
 when the phase crosses
 
@@ -67,8 +66,7 @@ exactly.
 
 A particle stores its seed, not its random values. Every randomised parameter
 is `lerp(minimum, maximum, rand(seed, parameter))` multiplied by the parameter's
-curve sampled at `age / lifetime`, recomputed each step, which is Godot's
-design and why a curve edited live changes particles already in flight. The
+curve sampled at `age / lifetime`, recomputed each step, which is why a curve edited live changes particles already in flight. The
 twelve parameters are listed in [particle effects](api/scene/particle-effect.md).
 An empty curve is the constant 1.
 
@@ -164,8 +162,7 @@ behaviour's `restart()` or `burst()` shows in the same frame, and before the
 user interface and the structural boundary. The simulation writes no entity,
 transform or body, so it adds no ordering constraint to the frame described in
 [Architecture](architecture.md). `App::plays_particles` switches it off, which
-the editor does not: particles preview live in the Scene panel, as they do in
-Godot's viewport, because nothing they do can change the document.
+the editor does not: particles preview live in the Scene panel, because nothing they do can change the document.
 
 ## Rendering
 
@@ -319,8 +316,8 @@ the same file with different numbers.
 
 ## Authoring
 
-The editor's Particle Effect panel edits a `.particles` asset in the groups
-Godot's inspector uses: Time, Emission shape, Direction and velocity, Animated
+The editor's Particle Effect panel edits a `.particles` asset in these groups:
+Time, Emission shape, Direction and velocity, Animated
 velocity, Accelerations, Display, Turbulence, Collision, Sub emitter and Draw,
 and above them a Field group that switches to field mode and replaces the
 groups that describe a simulation.

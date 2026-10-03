@@ -5,8 +5,8 @@
 ```
 
 A particle effect is a `.particles` asset: UTF-8 JSON with a `.meta` sidecar,
-written by the same writer as `.anim` and `.audio`. It is the counterpart of
-Godot's `ParticleProcessMaterial` together with the node settings that shape an
+written by the same writer as `.anim` and `.audio`. It holds the particle
+process settings together with the settings that shape an
 emission cycle and the draw settings. `particle_effect_format_version` is 1,
 and a file naming another version, or another `format`, is rejected rather
 than migrated. The behaviour it describes is in [Particles](../../particles.md).
@@ -84,8 +84,7 @@ area-uniform between the two radii, `ring_height` thick). Positions are in the
 emitter's space and take its scale.
 
 A particle leaves along `direction`, rotated by up to `spread_degrees` (a half
-angle, 0 to 180) and flattened into a fan by `flatness`, as Godot's
-`get_random_direction_from_spread` does. `inherit_velocity` adds that fraction
+angle, 0 to 180) and flattened into a fan by `flatness`. `inherit_velocity` adds that fraction
 of the emitter's own velocity.
 
 ## Parameters

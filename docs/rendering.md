@@ -93,8 +93,7 @@ bilinearly samples the half-resolution bloom image, adds it to the resolved HDR
 colour using the scene's intensity, and applies exposure and tonemapping.
 Bloom stays outside TAA history. Disabling it or setting intensity to zero
 skips the pyramid.
-The lower-resolution wide blur follows the performance approach described in
-[Unreal Engine's bloom documentation](https://dev.epicgames.com/documentation/unreal-engine/bloom-in-unreal-engine).
+The wide blur runs at a lower resolution.
 
 `Environment::shadow_softness()` scales the light disc sampled by the visibility
 pass. Zero, or disabling soft shadows, sends shadow rays toward the light's

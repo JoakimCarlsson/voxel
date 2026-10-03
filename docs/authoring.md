@@ -29,7 +29,7 @@ ordering and deterministic formatting, written by `engine/assets/json.cpp`. The
 first three share one record model, `EntityDocument`; a scene adds
 `SceneSettings`. Voxel
 payloads stay in `.vox` and audio samples stay in their own files. This is the
-repository's own format, not Unity's.
+repository's own format.
 
 `.meta` sidecars are committed project data, not editor preference, and live
 beside the asset. `.voxel-editor/` holds only disposable editor state:

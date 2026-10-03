@@ -58,8 +58,7 @@ never migrated.
 
 ## Playing
 
-`AnimationPlayer` is the control surface, modelled on Godot's node of the same
-name: `play`, `play_backwards`, `queue`, `pause`, `stop`, `seek`, `set_next`,
+`AnimationPlayer` is the control surface: `play`, `play_backwards`, `queue`, `pause`, `stop`, `seek`, `set_next`,
 `set_speed_scale`, `set_blend_seconds`. `play` takes a blend time; a blend keeps
 the outgoing clip alive with a falling weight, and both clips are sampled and
 mixed until it expires. Positions and scales sum by weight, rotations blend by

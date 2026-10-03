@@ -56,7 +56,7 @@ containers sum or max their children's, and the result is cached until
 therefore resizes the box that holds it.
 
 Layout runs once per frame in `Ui::update`, and only when something marked it
-dirty. Godot defers a sort through its message queue; this engine keeps a
+dirty. The engine keeps a
 single dirty flag and one ordered pass, which is deterministic and needs no
 queue.
 

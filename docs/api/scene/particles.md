@@ -48,7 +48,7 @@ one and reaches it through `Scene::particles()`. How a step runs is in
 | `set_seed` / `seed` | Zero draws a fresh seed on each restart; anything else replays exactly. |
 | `void restart() noexcept` | Clears the particles, starts a new cycle and turns emission on. |
 | `void burst(std::uint32_t count) noexcept` | Spawns `count` particles into free slots on the next step, outside the cycle and the amount ratio. |
-| `void emit(const ParticleSpawn& spawn)` | Spawns one particle on the next step at `spawn.position`, in the space the effect simulates in, with `spawn.velocity` added to the effect's own and its colour multiplied by `spawn.tint`. The effect's emission shape still scatters it about that point. The counterpart of Godot's `emit_particle`, and what a game uses to put debris where voxels broke. A spawn with no free slot is dropped. |
+| `void emit(const ParticleSpawn& spawn)` | Spawns one particle on the next step at `spawn.position`, in the space the effect simulates in, with `spawn.velocity` added to the effect's own and its colour multiplied by `spawn.tint`. The effect's emission shape still scatters it about that point. It is what a game uses to put debris where voxels broke. A spawn with no free slot is dropped. |
 | `void clear() noexcept` | Kills every particle without touching the cycle. |
 | `set_transform` / `teleport` / `transform` | The scene writes the entity's global transform. `teleport` also resets the velocity estimate, so nothing is inherited from the jump. |
 | `Vec3 velocity() const noexcept` | Estimated from the transform between advances; feeds `inherit_velocity`. |

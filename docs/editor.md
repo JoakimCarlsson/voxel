@@ -347,7 +347,7 @@ inspector and its gizmo. The Project panel opens a `.particles` effect in the
 panel on double-click, creates new ones from Create, and drags one into a
 document as an entity with a `voxel.particle_emitter` already pointing at it.
 
-The panel edits the effect in Godot's groups: Time, Emission shape, Direction
+The panel edits the effect in these groups: Time, Emission shape, Direction
 and velocity, Animated velocity, Accelerations, Display, Turbulence, Collision,
 Sub emitter and Draw. The Field group above them turns the effect into a
 [field](particles.md#field-effects) of rain, snow, dust or fireflies: with it
@@ -365,8 +365,7 @@ Every edit is pushed into the preview scene's `ParticleWorld` as it happens,
 so each emitter using the effect changes in the viewport before the file is
 saved, and Save, Revert and Ctrl+S work as in the other asset panels. Unlike
 animation and audio, particles do simulate in the editor: they write nothing
-back to the scene, so `App::plays_particles` stays true, the way Godot previews
-particles in its viewport. The inspector's Restart replays an emitter and Burst
+back to the scene, so `App::plays_particles` stays true. The inspector's Restart replays an emitter and Burst
 fires a whole amount at once, which is how a one-shot effect is looked at again.
 The gizmo draws the emission shape, the emission direction and spread cone, and
 a box around the live particles. The Light section turns an effect into a light
@@ -454,8 +453,7 @@ Hierarchy:
 The panel's **+ Create** button, the **Add** menu and a right-click all open
 the same Create menu; only the parent differs. From the button, the menu bar or
 the background the new node lands at the root, and from a right-click on a row
-it lands inside that row - which is the distinction Unity draws between its
-main menu and its hierarchy context menu. An interface component is the one
+it lands inside that row. An interface component is the one
 exception, and it takes its parent from the selection wherever the menu was
 opened: `creation_parent` walks up from the selected node to the nearest
 entity that already carries an interface component and parents the new widget
