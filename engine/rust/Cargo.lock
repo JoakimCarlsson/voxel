@@ -3,10 +3,19 @@
 version = 4
 
 [[package]]
+name = "voxel_animation"
+version = "0.1.0"
+dependencies = [
+ "voxel_math",
+ "voxel_slot",
+]
+
+[[package]]
 name = "voxel_audio"
 version = "0.1.0"
 dependencies = [
  "voxel_math",
+ "voxel_slot",
 ]
 
 [[package]]
@@ -17,10 +26,15 @@ version = "0.1.0"
 name = "voxel_native"
 version = "0.1.0"
 dependencies = [
+ "voxel_animation",
  "voxel_audio",
  "voxel_math",
  "voxel_vox",
 ]
+
+[[package]]
+name = "voxel_slot"
+version = "0.1.0"
 
 [[package]]
 name = "voxel_vox"

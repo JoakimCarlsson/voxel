@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["voxel_math", "voxel_vox", "voxel_audio", "voxel_native"]
+members = ["voxel_math", "voxel_vox", "voxel_audio", "voxel_native", "voxel_slot", "voxel_animation"]
 
 [workspace.package]
 version = "0.1.0"

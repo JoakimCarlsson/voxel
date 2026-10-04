@@ -1,10 +1,10 @@
 #include "assets/file_io.hpp"
 #include "assets/json.hpp"
 #include "assets/property_json.hpp"
+#include "scene/animation_bridge.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -39,143 +39,18 @@ void expect_format(const json::Value& document) {
 }
 
 /**
- * @brief Finds the first key strictly after a time.
- * @param track Track whose keys are sorted by time.
- * @param time Time in seconds.
- * @return Index of the first key later than time, or the key count if none.
+ * @brief Converts the keys of a track to their bridge layout.
+ * @param track Track to convert.
+ * @return The bridge keys, which carry no event names.
  */
-[[nodiscard]] std::size_t upper_key(const AnimationTrack& track,
-                                    float time) noexcept {
-    std::size_t index = 0;
-    while (index < track.keys.size() && track.keys[index].time <= time) {
-        ++index;
+[[nodiscard]] std::vector<VoxelAnimationKey>
+bridge_keys(const AnimationTrack& track) {
+    std::vector<VoxelAnimationKey> keys;
+    keys.reserve(track.keys.size());
+    for (const AnimationKey& key : track.keys) {
+        keys.push_back(animation_bridge_key(key));
     }
-    return index;
-}
-
-/** The pair of keys surrounding a sample time and the eased blend between them.
- */
-struct KeySpan {
-    std::size_t before{};
-    std::size_t after{};
-    float blend{};
-};
-
-/**
- * @brief Evaluates the ease-in form of a transition curve.
- * @param transition Curve family.
- * @param t Normalised time in [0, 1].
- * @return Eased value.
- */
-[[nodiscard]] float ease_in_curve(AnimationTransition transition,
-                                  float t) noexcept {
-    switch (transition) {
-    case AnimationTransition::Sine:
-        return 1.0F - std::cos(t * std::numbers::pi_v<float> * 0.5F);
-    case AnimationTransition::Quad:
-        return t * t;
-    case AnimationTransition::Cubic:
-        return t * t * t;
-    case AnimationTransition::Expo:
-        return t <= 0.0F ? 0.0F : std::pow(2.0F, 10.0F * (t - 1.0F));
-    case AnimationTransition::Circ:
-        return 1.0F - std::sqrt(std::max(1.0F - (t * t), 0.0F));
-    case AnimationTransition::Back: {
-        constexpr float overshoot = 1.70158F;
-        return t * t * (((overshoot + 1.0F) * t) - overshoot);
-    }
-    case AnimationTransition::Linear:
-        break;
-    }
-    return t;
-}
-
-/**
- * @brief Evaluates the ease-out form of a transition curve as the mirror of
- * ease-in.
- * @param transition Curve family.
- * @param t Normalised time in [0, 1].
- * @return Eased value.
- */
-[[nodiscard]] float ease_out_curve(AnimationTransition transition,
-                                   float t) noexcept {
-    return 1.0F - ease_in_curve(transition, 1.0F - t);
-}
-
-/**
- * @brief Flips a quaternion onto the same hemisphere as a reference.
- * @param reference Quaternion to align against.
- * @param value Quaternion to align.
- * @return value, negated when its dot with reference is negative.
- */
-[[nodiscard]] Quat aligned(Quat reference, Quat value) noexcept {
-    if (dot(reference, value) < 0.0F) {
-        return Quat{-value.x, -value.y, -value.z, -value.w};
-    }
-    return value;
-}
-
-/**
- * @brief Evaluates a Catmull-Rom spline segment for one component.
- * @param before Control value preceding start.
- * @param start Value at t = 0.
- * @param end Value at t = 1.
- * @param after Control value following end.
- * @param t Normalised position in the segment.
- * @return Interpolated value.
- */
-[[nodiscard]] float catmull_rom(float before, float start, float end,
-                                float after, float t) noexcept {
-    const float t2 = t * t;
-    const float t3 = t2 * t;
-    return 0.5F *
-           (((2.0F * start) + ((end - before) * t) +
-             (((2.0F * before) - (5.0F * start) + (4.0F * end) - after) * t2) +
-             ((-before + (3.0F * start) - (3.0F * end) + after) * t3)));
-}
-
-/**
- * @brief Steps from a key index to a neighbouring key, clamped to the track.
- * @param track Track holding the keys.
- * @param index Starting key index.
- * @param step Signed offset.
- * @return Clamped index of the neighbouring key.
- */
-[[nodiscard]] std::size_t neighbour(const AnimationTrack& track,
-                                    std::size_t index, int step) noexcept {
-    const auto count = static_cast<std::ptrdiff_t>(track.keys.size());
-    const auto wanted = static_cast<std::ptrdiff_t>(index) + step;
-    return static_cast<std::size_t>(
-        std::clamp<std::ptrdiff_t>(wanted, 0, count > 0 ? count - 1 : 0));
-}
-
-/**
- * @brief Locates the keys surrounding a time and the eased blend between them.
- * @param track Track to sample.
- * @param time Time in seconds.
- * @return The span, or nullopt when the track has no keys. Times outside the
- * keys clamp to the first or last key.
- */
-[[nodiscard]] std::optional<KeySpan> span_at(const AnimationTrack& track,
-                                             float time) noexcept {
-    if (track.keys.empty()) {
-        return std::nullopt;
-    }
-    const std::size_t next = upper_key(track, time);
-    if (next == 0) {
-        return KeySpan{0, 0, 0.0F};
-    }
-    if (next >= track.keys.size()) {
-        const std::size_t last = track.keys.size() - 1;
-        return KeySpan{last, last, 0.0F};
-    }
-    const float start = track.keys[next - 1].time;
-    const float end = track.keys[next].time;
-    const float width = end - start;
-    const float blend = width > 0.0F ? (time - start) / width : 0.0F;
-    return KeySpan{next - 1, next,
-                   animation_ease_curve(std::clamp(blend, 0.0F, 1.0F),
-                                        track.keys[next - 1].easing)};
+    return keys;
 }
 
 } // namespace
@@ -340,28 +215,9 @@ Vec3 animation_track_rest_vector(AnimationTrackKind kind) noexcept {
 }
 
 float animation_ease_curve(float blend, AnimationEasing easing) noexcept {
-    const float t = std::clamp(blend, 0.0F, 1.0F);
-    if (easing.transition == AnimationTransition::Linear) {
-        return t;
-    }
-    switch (easing.ease) {
-    case AnimationEase::In:
-        return ease_in_curve(easing.transition, t);
-    case AnimationEase::Out:
-        return ease_out_curve(easing.transition, t);
-    case AnimationEase::InOut:
-        return t < 0.5F
-                   ? ease_in_curve(easing.transition, t * 2.0F) * 0.5F
-                   : 0.5F +
-                         (ease_out_curve(easing.transition, (t * 2.0F) - 1.0F) *
-                          0.5F);
-    case AnimationEase::OutIn:
-        break;
-    }
-    return t < 0.5F
-               ? ease_out_curve(easing.transition, t * 2.0F) * 0.5F
-               : 0.5F + (ease_in_curve(easing.transition, (t * 2.0F) - 1.0F) *
-                         0.5F);
+    return voxel_animation_ease_curve(
+        blend, static_cast<std::uint32_t>(easing.transition),
+        static_cast<std::uint32_t>(easing.ease));
 }
 
 void sort_animation_markers(AnimationClipAsset& clip) {
@@ -440,98 +296,43 @@ bool erase_animation_key(AnimationTrack& track, float time) {
 
 Vec3 sample_animation_vector(const AnimationTrack& track, float time,
                              Vec3 fallback) noexcept {
-    const std::optional<KeySpan> span = span_at(track, time);
-    if (!span.has_value()) {
-        return fallback;
-    }
-    const Vec3 before = track.keys[span->before].vector;
-    if (track.interpolation == AnimationInterpolation::Nearest ||
-        span->before == span->after) {
-        return before;
-    }
-    const Vec3 after = track.keys[span->after].vector;
-    if (track.interpolation == AnimationInterpolation::Cubic) {
-        const Vec3 earlier =
-            track.keys[neighbour(track, span->before, -1)].vector;
-        const Vec3 later = track.keys[neighbour(track, span->after, 1)].vector;
-        return Vec3{
-            catmull_rom(earlier.x, before.x, after.x, later.x, span->blend),
-            catmull_rom(earlier.y, before.y, after.y, later.y, span->blend),
-            catmull_rom(earlier.z, before.z, after.z, later.z, span->blend)};
-    }
-    return lerp(before, after, span->blend);
+    const std::vector<VoxelAnimationKey> keys = bridge_keys(track);
+    const float rest[3] = {fallback.x, fallback.y, fallback.z};
+    float result[3] = {};
+    voxel_animation_sample_vector(
+        keys.data(), keys.size(),
+        static_cast<std::uint32_t>(track.interpolation), time, &rest, &result);
+    return Vec3{result[0], result[1], result[2]};
 }
 
 Quat sample_animation_rotation(const AnimationTrack& track, float time,
                                Quat fallback) noexcept {
-    const std::optional<KeySpan> span = span_at(track, time);
-    if (!span.has_value()) {
-        return fallback;
-    }
-    const Quat before = track.keys[span->before].rotation;
-    if (track.interpolation == AnimationInterpolation::Nearest ||
-        span->before == span->after) {
-        return before;
-    }
-    const Quat after = aligned(before, track.keys[span->after].rotation);
-    if (track.interpolation == AnimationInterpolation::Cubic) {
-        const Quat earlier = aligned(
-            before, track.keys[neighbour(track, span->before, -1)].rotation);
-        const Quat later = aligned(
-            after, track.keys[neighbour(track, span->after, 1)].rotation);
-        return normalize(Quat{
-            catmull_rom(earlier.x, before.x, after.x, later.x, span->blend),
-            catmull_rom(earlier.y, before.y, after.y, later.y, span->blend),
-            catmull_rom(earlier.z, before.z, after.z, later.z, span->blend),
-            catmull_rom(earlier.w, before.w, after.w, later.w, span->blend)});
-    }
-    return slerp(before, after, span->blend);
+    const std::vector<VoxelAnimationKey> keys = bridge_keys(track);
+    const float rest[4] = {fallback.x, fallback.y, fallback.z, fallback.w};
+    float result[4] = {};
+    voxel_animation_sample_rotation(
+        keys.data(), keys.size(),
+        static_cast<std::uint32_t>(track.interpolation), time, &rest, &result);
+    return Quat{result[0], result[1], result[2], result[3]};
 }
 
 bool sample_animation_flag(const AnimationTrack& track, float time,
                            bool fallback) noexcept {
-    const std::optional<KeySpan> span = span_at(track, time);
-    if (!span.has_value()) {
-        return fallback;
-    }
-    return track.keys[span->before].flag;
+    const std::vector<VoxelAnimationKey> keys = bridge_keys(track);
+    return voxel_animation_sample_flag(keys.data(), keys.size(), time,
+                                       fallback ? 1U : 0U) != 0;
 }
 
 std::vector<std::size_t> animation_keys_in_range(const AnimationTrack& track,
                                                  const AnimationRange& range) {
-    std::vector<std::size_t> found;
-    const auto forward = [&](float from, float to) {
-        for (std::size_t index = 0; index < track.keys.size(); ++index) {
-            const float at = track.keys[index].time;
-            if (at > from && at <= to) {
-                found.push_back(index);
-            }
-        }
-    };
-    const auto backward = [&](float from, float to) {
-        for (std::size_t index = track.keys.size(); index > 0; --index) {
-            const float at = track.keys[index - 1].time;
-            if (at < from && at >= to) {
-                found.push_back(index - 1);
-            }
-        }
-    };
-    if (!range.wrapped) {
-        if (range.to >= range.from) {
-            forward(range.from, range.to);
-        } else {
-            backward(range.from, range.to);
-        }
-        return found;
-    }
-    if (range.to < range.from) {
-        forward(range.from, range.high);
-        forward(range.low - 1.0F, range.to);
-        return found;
-    }
-    backward(range.from, range.low);
-    backward(range.high + 1.0F, range.to);
-    return found;
+    const std::vector<VoxelAnimationKey> keys = bridge_keys(track);
+    const VoxelAnimationRange raw{range.from, range.to, range.low, range.high,
+                                  range.wrapped ? 1U : 0U};
+    std::vector<std::uint64_t> found(voxel_animation_keys_in_range(
+        keys.data(), keys.size(), &raw, nullptr, 0));
+    found.resize(voxel_animation_keys_in_range(keys.data(), keys.size(), &raw,
+                                               found.data(), found.size()));
+    return std::vector<std::size_t>(found.begin(), found.end());
 }
 
 std::string write_animation_clip_text(const AnimationClipAsset& clip) {

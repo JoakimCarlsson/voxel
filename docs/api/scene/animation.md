@@ -9,6 +9,13 @@ reachable through `Scene::animations()`, the way it owns its `AudioWorld` and
 `PhysicsWorld`. The world samples; the scene resolves targets and writes poses.
 The clip file itself is [AnimationClipAsset](animation-clip.md).
 
+The world and its players live in the Rust `voxel_animation` crate;
+`AnimationWorld` copies each clip into it and keeps the authored
+`AnimationClipAsset` for `clip()`. An `AnimationPlayer` is a view of one player
+in that world, and a reference or span one of its readers returns, or that
+`samples`, `triggers` and `status_changes` return, is valid until the next call
+that changes that player.
+
 ## AnimationPlayer
 
 ```cpp

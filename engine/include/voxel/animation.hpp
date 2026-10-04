@@ -125,7 +125,7 @@ class AnimationPlayer final {
      * @param name Clip slot name.
      * @param clip Clip handle.
      */
-    void add_clip(std::string name, AnimationClipHandle clip);
+    void add_clip(const std::string& name, AnimationClipHandle clip);
     /**
      * @brief Removes the clip slot with a name.
      * @param name Clip slot name.
@@ -164,7 +164,7 @@ class AnimationPlayer final {
      * @brief Sets the clip played automatically on start.
      * @param name Clip slot name.
      */
-    void set_autoplay(std::string name);
+    void set_autoplay(const std::string& name);
     /**
      * @brief Returns the autoplay clip name.
      * @return Slot name, empty for none.
@@ -221,7 +221,7 @@ class AnimationPlayer final {
      * @param from Clip name that finishes.
      * @param to Clip name to play next.
      */
-    void set_next(std::string_view from, std::string to);
+    void set_next(std::string_view from, const std::string& to);
     /**
      * @brief Returns the clip chained after another.
      * @param from Clip name.
@@ -361,7 +361,7 @@ class AnimationPlayer final {
      * motion.
      * @param target Track target name.
      */
-    void set_root_motion_target(std::string target);
+    void set_root_motion_target(const std::string& target);
     /**
      * @brief Returns the root motion target.
      * @return Target name, empty for none.
@@ -384,7 +384,7 @@ class AnimationPlayer final {
      * @brief Queues a clip to play after the current one finishes.
      * @param name Clip slot name.
      */
-    void queue(std::string name);
+    void queue(const std::string& name);
     /** @brief Empties the clip queue. */
     void clear_queue();
     /**
@@ -444,44 +444,40 @@ class AnimationPlayer final {
   private:
     friend class AnimationWorld;
 
-    /** @brief Playback of one clip. */
-    struct Playback {
-        std::string name;
-        AnimationClipHandle clip{};
-        float position{};
-        float length{};
-        float speed{1.0F};
-        bool backwards{};
-    };
-
-    /** @brief An outgoing playback fading out. */
-    struct Blend {
-        Playback playback;
-        float seconds{};
-        float left{};
-    };
-
-    /** @brief A captured pose fading out. */
-    struct Capture {
-        std::vector<AnimationSample> samples;
-        float seconds{};
-        float left{};
-        AnimationEasing easing{};
-    };
-
-    /** @brief Blend time configured for a clip pair. */
-    struct BlendEntry {
-        std::string from;
-        std::string to;
-        float seconds{};
-    };
-
     /** @brief Clip chained after another. */
     struct NextEntry {
         std::string from;
         std::string to;
     };
 
+    /**
+     * @brief Creates the view of a player that lives in a world.
+     * @param world Token of the world that owns the player.
+     * @param handle Handle of the player in the world.
+     */
+    AnimationPlayer(std::uint64_t world, AnimationPlayerHandle handle);
+
+    /** @brief How many outputs the latest advance produced. */
+    struct OutputCounts {
+        std::uint32_t samples{};
+        std::uint32_t triggers{};
+        std::uint32_t status{};
+        std::uint32_t text{};
+    };
+
+    /**
+     * @brief Reads the player's state and, when they changed, its strings.
+     * @return The outputs waiting to be read.
+     */
+    OutputCounts sync();
+    /**
+     * @brief Reads the samples, triggers and status changes of the latest
+     * advance.
+     * @param counts How many of each to read.
+     */
+    void read_outputs(const OutputCounts& counts);
+    /** @brief Reads every string the player holds. */
+    void read_text();
     /**
      * @brief Finds a clip slot by name.
      * @param name Clip slot name.
@@ -491,38 +487,36 @@ class AnimationPlayer final {
     entry(std::string_view name) const noexcept;
 
     std::vector<AnimationClipEntry> clips_;
-    std::vector<BlendEntry> blend_times_;
     std::vector<NextEntry> next_;
     std::vector<std::string> queue_;
-    std::vector<Blend> blends_;
-    Capture capture_;
-    Playback current_;
+    std::vector<AnimationSample> samples_;
+    std::vector<AnimationTrigger> triggers_;
+    std::vector<AnimationStatusChange> status_;
     AnimationSection section_{};
     AnimationRootMotion root_motion_{};
     AnimationRootMotion root_motion_total_{};
-    AnimationEasing auto_capture_easing_{};
-    AnimationEasing capture_easing_wanted_{};
+    std::string current_;
     std::string assigned_;
     std::string autoplay_;
-    std::string section_from_marker_;
-    std::string section_to_marker_;
     std::string root_motion_target_;
-    float section_from_{-1.0F};
-    float section_to_{-1.0F};
+    std::vector<std::uint8_t> scratch_;
+    std::uint64_t world_{};
+    AnimationPlayerHandle handle_{};
+    AnimationClipHandle current_clip_{};
+    AnimationEasing auto_capture_easing_{};
     float speed_scale_{1.0F};
+    float playing_speed_{};
     float default_blend_seconds_{};
-    float capture_duration_{};
     float auto_capture_duration_{};
-    bool section_wanted_{};
-    bool section_by_marker_{};
-    bool auto_capture_{};
-    bool capture_pending_{};
+    float position_{};
+    float length_{};
+    std::uint32_t text_revision_{};
     bool enabled_{true};
     bool playing_{};
-    bool seeked_{};
-    bool seek_update_{};
-    bool started_{};
     bool finished_{};
+    bool capture_pending_{};
+    bool auto_capture_{};
+    bool section_wanted_{};
 };
 
 /** @brief Owns animation clips and players and advances them. */

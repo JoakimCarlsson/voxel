@@ -14,6 +14,7 @@ workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+voxel_animation = { version = "0.1.0", path = "../voxel_animation" }
 voxel_audio = { version = "0.1.0", path = "../voxel_audio" }
 voxel_math = { version = "0.1.0", path = "../voxel_math" }
 voxel_vox = { version = "0.1.0", path = "../voxel_vox" }

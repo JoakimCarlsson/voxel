@@ -44,6 +44,11 @@ impl Vec3 {
         )
     }
 
+    /// Interpolates from `self` to `other` as `self + (other - self) * t`.
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        self + (other - self) * t
+    }
+
     /// The Euclidean length.
     pub fn length(self) -> f32 {
         self.dot(self).sqrt()

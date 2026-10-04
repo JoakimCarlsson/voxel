@@ -5,11 +5,15 @@
 //! [`buffer::Buffer`]s, and allocates nothing for the caller to free. No
 //! standard library object, exception or pointer to Rust memory crosses it.
 
+mod animation;
+mod animation_sample;
+mod animation_types;
 mod audio;
 mod audio_clip;
 mod audio_types;
 mod audio_world;
 mod buffer;
+mod registry;
 mod status;
 mod vox;
 mod vox_layout;

@@ -109,7 +109,8 @@ bool animation_track_is_vector(AnimationTrackKind kind) noexcept;
 Vec3 animation_track_rest_vector(AnimationTrackKind kind) noexcept;
 ```
 
-An empty track samples as the fallback. Times outside the keyed range hold the
+The sampling functions marshal the track's keys to the Rust `voxel_animation`
+crate, which does the evaluation. An empty track samples as the fallback. Times outside the keyed range hold the
 nearest key. Rotations slerp; positions and scales lerp; flags step. `Cubic`
 interpolation runs a Catmull-Rom spline through the two neighbouring keys
 instead, clamping at the ends and renormalising rotations, so it overshoots

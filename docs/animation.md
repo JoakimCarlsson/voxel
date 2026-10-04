@@ -10,6 +10,18 @@ frame.
 Voxel models are rigid grids, so there is no skinning, no skeleton and no vertex
 weights. A track drives an entity transform, never a bone.
 
+## Where it lives
+
+Clip sampling, easing, players, blending, section handling, root motion, event
+firing and the chaining of the next or queued clip are the Rust crate
+`engine/rust/voxel_animation`, reached through `voxel_native`. The C++ side keeps
+what is C++ by nature: the `.anim` files and their JSON, the authoring helpers
+that edit an `AnimationClipAsset`, the asset-to-clip binding, and the scene
+integration. `AnimationWorld` and `AnimationPlayer` are thin facades: the state
+lives in Rust, and a player's readers return what the last call or advance left
+in it, so a reference they hand out stays valid until the next call that changes
+that player.
+
 ## Clips
 
 The file forms are in [animation clips](api/scene/animation-clip.md).
