@@ -33,7 +33,7 @@ Build options and requirements are in [docs/getting-started.md](docs/getting-sta
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  assets/                 Vox model reading, the authored record model, JSON scene, prefab and animation files, asset metadata, the asset library
+  assets/                 Vox model decoding over the Rust parser, the authored record model, JSON scene, prefab and animation files, asset metadata, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, animation players, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
@@ -53,6 +53,7 @@ engine/
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
   templates/              Project and behaviour file templates
+  rust/voxel_vox/         The Rust crate that parses .vox bytes, built by Cargo from engine/CMakeLists.txt
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -132,6 +133,13 @@ process, so no game code is ever loaded into the editor. A project without a
 - The renderer keeps one frame in flight, which is the only reason host writes
   and descriptor rebuilds during recording are safe. Any move to multiple
   frames in flight must revisit every host write.
+- Rust in the engine is a small library behind one C ABI function, and the
+  C++ side owns every allocation: Rust receives input bytes and fills buffers
+  C++ allocated, and no standard library object, exception or pointer to Rust
+  memory crosses it. `engine/rust/voxel_vox` is built by Cargo from
+  `engine/CMakeLists.txt` with no dependency outside the repository; its
+  `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` stay clean.
+  It documents every item, private ones included, as Rust code does throughout.
 - Keep the engine independently configurable and buildable without the root
   project or `editor/`. Its project declaration, C++23 requirement,
   options, dependencies, warnings, sanitizers and static analysis stay in

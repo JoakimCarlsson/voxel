@@ -50,7 +50,7 @@ What the engine does:
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  assets/                 Vox model reading, the authored record model, JSON scene, prefab and animation files, asset metadata, the asset library
+  assets/                 Vox model decoding over the Rust parser, the authored record model, JSON scene, prefab and animation files, asset metadata, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, animation players, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
@@ -70,6 +70,7 @@ engine/
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
   templates/              Project and behaviour file templates
+  rust/voxel_vox/         The Rust crate that parses .vox bytes, built by Cargo from engine/CMakeLists.txt
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 

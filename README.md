@@ -31,6 +31,7 @@ The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVox
 - CMake 3.25 or newer
 - Ninja
 - A C++23 compiler
+- Rust 1.88 or newer with `cargo`
 - clang-format, clang-tidy and run-clang-tidy
 - GNU Make
 - A Vulkan 1.3 driver and `dxc`: the Vulkan SDK, which ships `dxc` on Windows,

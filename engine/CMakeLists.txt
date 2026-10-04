@@ -46,6 +46,51 @@ function(voxel_enable_clang_tidy target)
     endif()
 endfunction()
 
+find_program(VOXEL_CARGO NAMES cargo
+    HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin"
+          "$ENV{USERPROFILE}/.cargo/bin"
+    REQUIRED)
+
+set(VOXEL_VOX_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/voxel_vox")
+set(VOXEL_VOX_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust")
+set(VOXEL_VOX_RUST_PROFILE_DIR "$<IF:$<CONFIG:Debug>,debug,release>")
+if(MSVC)
+    set(VOXEL_VOX_RUST_LIBRARY_NAME voxel_vox.lib)
+else()
+    set(VOXEL_VOX_RUST_LIBRARY_NAME libvoxel_vox.a)
+endif()
+set(VOXEL_VOX_RUST_LIBRARY
+    "${VOXEL_VOX_RUST_TARGET_DIR}/${VOXEL_VOX_RUST_PROFILE_DIR}/${VOXEL_VOX_RUST_LIBRARY_NAME}")
+file(GLOB_RECURSE VOXEL_VOX_RUST_SOURCES CONFIGURE_DEPENDS
+    "${VOXEL_VOX_RUST_DIR}/src/*.rs")
+
+add_custom_target(voxel_vox_rust
+    COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${VOXEL_VOX_RUST_TARGET_DIR}"
+            ${VOXEL_CARGO} build --locked $<IF:$<CONFIG:Debug>,--profile=dev,--profile=release>
+            --manifest-path "${VOXEL_VOX_RUST_DIR}/Cargo.toml"
+    BYPRODUCTS "${VOXEL_VOX_RUST_LIBRARY}"
+    SOURCES "${VOXEL_VOX_RUST_DIR}/Cargo.toml" ${VOXEL_VOX_RUST_SOURCES}
+    COMMENT "cargo build voxel_vox"
+    VERBATIM
+)
+
+add_library(voxel_vox STATIC IMPORTED GLOBAL)
+set_target_properties(voxel_vox PROPERTIES
+    IMPORTED_LOCATION
+        "${VOXEL_VOX_RUST_TARGET_DIR}/release/${VOXEL_VOX_RUST_LIBRARY_NAME}"
+    IMPORTED_LOCATION_DEBUG
+        "${VOXEL_VOX_RUST_TARGET_DIR}/debug/${VOXEL_VOX_RUST_LIBRARY_NAME}")
+add_dependencies(voxel_vox voxel_vox_rust)
+if(WIN32)
+    set_property(TARGET voxel_vox PROPERTY INTERFACE_LINK_LIBRARIES
+        advapi32 bcrypt kernel32 ntdll userenv ws2_32)
+elseif(APPLE)
+    set_property(TARGET voxel_vox PROPERTY INTERFACE_LINK_LIBRARIES System)
+else()
+    set_property(TARGET voxel_vox PROPERTY INTERFACE_LINK_LIBRARIES
+        ${CMAKE_DL_LIBS} m pthread)
+endif()
+
 include(FetchContent)
 
 find_package(Vulkan REQUIRED COMPONENTS dxc)
@@ -395,7 +440,7 @@ target_include_directories(voxel_engine
 
 target_compile_features(voxel_engine PUBLIC cxx_std_23)
 set_target_properties(voxel_engine PROPERTIES CXX_EXTENSIONS OFF)
-target_link_libraries(voxel_engine PRIVATE voxel_stb)
+target_link_libraries(voxel_engine PRIVATE voxel_stb voxel_vox)
 target_link_libraries(voxel_engine
     PRIVATE
         SDL3::SDL3-static
