@@ -1,0 +1,19 @@
+[package]
+name = "voxel_native"
+description = "The one static library the C++ engine links: the C ABI over the Rust crates."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+voxel_audio = { version = "0.1.0", path = "../voxel_audio" }
+voxel_math = { version = "0.1.0", path = "../voxel_math" }
+voxel_vox = { version = "0.1.0", path = "../voxel_vox" }

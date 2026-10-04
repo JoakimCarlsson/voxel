@@ -6,11 +6,8 @@
 //! crossing is [`ffi`], which fills buffers the caller allocated.
 
 mod bytes;
-mod encode;
 mod error;
-mod ffi;
 mod graph;
-mod math;
 mod model;
 mod number;
 mod palette;

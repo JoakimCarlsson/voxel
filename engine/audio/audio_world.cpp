@@ -1,14 +1,16 @@
+#include "audio/audio_bridge.hpp"
+#include "audio/audio_decode.hpp"
 #include "audio/audio_device.hpp"
 #include "audio/audio_stream.hpp"
-#include "audio/mixer.hpp"
-#include "audio/spatial.hpp"
 #include "core/slot_map.hpp"
 
 #include <algorithm>
-#include <cmath>
+#include <array>
+#include <atomic>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <voxel/audio_world.hpp>
@@ -17,95 +19,227 @@ namespace voxel {
 namespace {
 
 constexpr std::uint32_t bus_capacity = 32;
-constexpr float minimum_audible_gain = 0.0005F;
 
 /**
- * One registered clip with its stream state and outstanding voice count.
+ * Number of clip descriptions kept alive so that references returned by
+ * AudioWorld::clip_info stay valid across a few calls.
  */
-struct ClipSlot {
-    std::shared_ptr<AudioClip> clip;
-    AudioClipInfo info{};
-    std::filesystem::path path;
-    bool streaming{};
-    std::int32_t outstanding{};
-    bool doomed{};
-};
+constexpr std::size_t clip_info_cache_size = 8;
 
 /**
- * A resource asset, the clips behind its entries and its variation selector.
+ * @brief Converts a handle to the bridge layout.
+ * @param handle Handle to convert.
+ * @return The bridge handle.
  */
-struct ResourceSlot {
-    AudioResourceAsset asset;
-    std::vector<AudioClipHandle> clips;
-    AudioSelector selector;
-    bool single{};
-};
+template <class Tag>
+[[nodiscard]] VoxelAudioHandle to_bridge(Handle<Tag> handle) noexcept {
+    return VoxelAudioHandle{handle.index, handle.generation};
+}
 
 /**
- * Live state of one playback, bound to a mixer voice while audible.
+ * @brief Converts a bridge handle back to a typed handle.
+ * @param handle Bridge handle.
+ * @return The typed handle.
  */
-struct PlaybackSlot {
-    AudioSourceHandle source{};
-    AudioClipHandle clip{};
-    AudioBusId bus{};
-    std::uint32_t voice{};
-    std::uint32_t generation{};
-    bool one_shot{};
-    bool looping{};
-    bool paused{};
-    bool finished{};
-    bool virtualized{};
-    bool has_voice{};
-    bool spatial{true};
-    bool doppler{};
-    float doppler_scale{1.0F};
-    float gain{1.0F};
-    float pitch{1.0F};
-    float reverb_send{};
-    std::int32_t priority{};
-    AudioFrames start{};
-    AudioAttenuation attenuation{};
-    AudioCone cone{};
-    Transform transform{};
-    Vec3 velocity{};
-    double position{};
-    float audibility{};
-    VoiceParameters parameters{};
-    std::unique_ptr<AudioStream> stream;
-    std::size_t ring{};
-    bool has_ring{};
-};
+template <class Handle_>
+[[nodiscard]] Handle_ from_bridge(VoxelAudioHandle handle) noexcept {
+    return Handle_{handle.index, handle.generation};
+}
 
 /**
- * Ownership record for one mixer voice.
+ * @brief Converts a vector to the bridge layout.
+ * @param value Vector to convert.
+ * @param target Receives the three components.
  */
-struct VoiceSlot {
-    AudioPlaybackHandle owner{};
-    bool used{};
-};
+void copy_vector(Vec3 value, float (&target)[3]) noexcept {
+    target[0] = value.x;
+    target[1] = value.y;
+    target[2] = value.z;
+}
 
 /**
- * Time step and duration of a smoothing ramp.
+ * @brief Reads a vector from the bridge layout.
+ * @param source Three components.
+ * @return The vector.
  */
-struct Ramp {
-    float delta{};
-    float seconds{};
-};
+[[nodiscard]] Vec3 read_vector(const float (&source)[3]) noexcept {
+    return Vec3{source[0], source[1], source[2]};
+}
 
 /**
- * @brief Moves a value toward a target over a ramp.
- * @param current Present value.
- * @param target Value to approach.
- * @param ramp Elapsed step and total ramp seconds.
- * @return The target when the ramp is empty, else the next interpolated value.
+ * @brief Converts a transform to the bridge layout.
+ * @param transform Transform to convert.
+ * @return The bridge transform.
  */
-[[nodiscard]] float smoothed(float current, float target,
-                             const Ramp& ramp) noexcept {
-    if (ramp.seconds <= 0.0F || ramp.delta <= 0.0F) {
-        return target;
+[[nodiscard]] VoxelAudioTransform
+to_bridge(const Transform& transform) noexcept {
+    VoxelAudioTransform result{};
+    copy_vector(transform.basis.x, result.basis[0]);
+    copy_vector(transform.basis.y, result.basis[1]);
+    copy_vector(transform.basis.z, result.basis[2]);
+    copy_vector(transform.origin, result.origin);
+    return result;
+}
+
+/**
+ * @brief Converts an environment to the bridge layout.
+ * @param environment Environment to convert.
+ * @return The bridge environment.
+ */
+[[nodiscard]] VoxelAudioEnvironment
+to_bridge(const AudioEnvironment& environment) noexcept {
+    return VoxelAudioEnvironment{
+        environment.reverb.send, environment.reverb.decay_seconds,
+        environment.reverb.damping, environment.high_frequency_damping,
+        environment.ambient_gain};
+}
+
+/**
+ * @brief Converts an environment from the bridge layout.
+ * @param environment Bridge environment.
+ * @return The environment.
+ */
+[[nodiscard]] AudioEnvironment
+from_bridge(const VoxelAudioEnvironment& environment) noexcept {
+    AudioEnvironment result;
+    result.reverb.send = environment.reverb_send;
+    result.reverb.decay_seconds = environment.reverb_decay_seconds;
+    result.reverb.damping = environment.reverb_damping;
+    result.high_frequency_damping = environment.high_frequency_damping;
+    result.ambient_gain = environment.ambient_gain;
+    return result;
+}
+
+/**
+ * @brief Converts an attenuation and cone to the bridge layout.
+ * @param attenuation Distance model.
+ * @param cone Directional cone.
+ * @return The bridge shaping.
+ */
+[[nodiscard]] VoxelAudioShaping to_bridge(const AudioAttenuation& attenuation,
+                                          const AudioCone& cone) noexcept {
+    VoxelAudioShaping shaping{};
+    switch (attenuation.rolloff) {
+    case AudioRolloff::Linear:
+        shaping.rolloff = 1;
+        break;
+    case AudioRolloff::None:
+        shaping.rolloff = 2;
+        break;
+    case AudioRolloff::InverseDistance:
+        shaping.rolloff = 0;
+        break;
     }
-    const float step = std::clamp(ramp.delta / ramp.seconds, 0.0F, 1.0F);
-    return current + ((target - current) * step);
+    shaping.minimum_distance = attenuation.minimum_distance;
+    shaping.maximum_distance = attenuation.maximum_distance;
+    shaping.cone_inner_degrees = cone.inner_degrees;
+    shaping.cone_outer_degrees = cone.outer_degrees;
+    shaping.cone_outer_gain = cone.outer_gain;
+    return shaping;
+}
+
+/**
+ * @brief Converts a clip description to the bridge layout.
+ * @param info Description to convert.
+ * @return The bridge description.
+ */
+[[nodiscard]] VoxelAudioClipInfo to_bridge(const AudioClipInfo& info) noexcept {
+    VoxelAudioClipInfo result{};
+    result.format = static_cast<std::uint32_t>(info.format);
+    result.sample_rate = info.sample_rate;
+    result.channels = info.channels;
+    result.frames = info.frames.value;
+    result.policy = static_cast<std::uint32_t>(info.policy);
+    return result;
+}
+
+/**
+ * @brief Converts a clip description from the bridge layout.
+ * @param info Bridge description.
+ * @return The description.
+ */
+[[nodiscard]] AudioClipInfo
+from_bridge(const VoxelAudioClipInfo& info) noexcept {
+    AudioClipInfo result;
+    result.format = static_cast<AudioFormat>(info.format);
+    result.sample_rate = info.sample_rate;
+    result.channels = info.channels;
+    result.frames = AudioFrames{info.frames};
+    result.policy = static_cast<AudioStreamPolicy>(info.policy);
+    return result;
+}
+
+/**
+ * @brief Packs flags into a bit mask.
+ * @param flags Flags in bit order.
+ * @return The mask.
+ */
+[[nodiscard]] std::uint32_t pack(std::initializer_list<bool> flags) noexcept {
+    std::uint32_t mask = 0;
+    std::uint32_t bit = 0;
+    for (const bool flag : flags) {
+        mask |= (flag ? 1U : 0U) << bit;
+        ++bit;
+    }
+    return mask;
+}
+
+/**
+ * @brief Converts a mix to the bridge layout.
+ * @param mix Mix to convert.
+ * @param storage Receives the overlays the result points to.
+ * @return The bridge mix, valid while storage and mix live.
+ */
+[[nodiscard]] VoxelAudioMix to_bridge(const AudioMix& mix,
+                                      std::vector<VoxelAudioMixBus>& storage) {
+    storage.clear();
+    for (const AudioMixBus& entry : mix.buses) {
+        storage.push_back(VoxelAudioMixBus{entry.bus.value, entry.gain,
+                                           entry.low_pass, entry.reverb_send});
+    }
+    VoxelAudioMix result{};
+    result.name = reinterpret_cast<const std::uint8_t*>(mix.name.data());
+    result.name_length = mix.name.size();
+    result.master_gain = mix.master_gain;
+    result.buses = storage.data();
+    result.bus_count = storage.size();
+    return result;
+}
+
+/**
+ * @brief Reads a mix out of Rust, growing the buffers when they were too small.
+ * @param fill Function that fills a VoxelAudioMixOut; it must give the same
+ * answer when called twice in a row.
+ * @return The mix.
+ */
+template <class Fill> [[nodiscard]] AudioMix read_mix(const Fill& fill) {
+    std::string name(32, '\0');
+    std::vector<VoxelAudioMixBus> buses(8);
+    VoxelAudioMixOut out{};
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        out.name = reinterpret_cast<std::uint8_t*>(name.data());
+        out.name_capacity = name.size();
+        out.buses = buses.data();
+        out.bus_capacity = buses.size();
+        fill(&out);
+        if (out.name_length <= name.size() && out.bus_count <= buses.size()) {
+            break;
+        }
+        name.assign(out.name_length, '\0');
+        buses.assign(out.bus_count, VoxelAudioMixBus{});
+    }
+    AudioMix mix;
+    mix.name = name.substr(0, out.name_length);
+    mix.master_gain = out.master_gain;
+    for (std::size_t index = 0; index < out.bus_count; ++index) {
+        AudioMixBus entry;
+        entry.bus = AudioBusId{buses[index].bus};
+        entry.gain = buses[index].gain;
+        entry.low_pass = buses[index].low_pass;
+        entry.reverb_send = buses[index].reverb_send;
+        mix.buses.push_back(entry);
+    }
+    return mix;
 }
 
 } // namespace
@@ -212,38 +346,13 @@ void AudioMix::set(AudioBusId bus, const AudioMixBus& settings) {
 }
 
 AudioMix blend(const AudioMix& from, const AudioMix& to, float weight) {
-    const float t = std::clamp(weight, 0.0F, 1.0F);
-    AudioMix result;
-    result.name = t >= 0.5F ? to.name : from.name;
-    result.master_gain =
-        from.master_gain + ((to.master_gain - from.master_gain) * t);
-    for (const AudioMixBus& entry : from.buses) {
-        const AudioMixBus* other = to.find(entry.bus);
-        const AudioMixBus wanted =
-            other != nullptr ? *other : AudioMixBus{entry.bus};
-        AudioMixBus mixed;
-        mixed.bus = entry.bus;
-        mixed.gain = entry.gain + ((wanted.gain - entry.gain) * t);
-        mixed.low_pass =
-            entry.low_pass + ((wanted.low_pass - entry.low_pass) * t);
-        mixed.reverb_send =
-            entry.reverb_send + ((wanted.reverb_send - entry.reverb_send) * t);
-        result.buses.push_back(mixed);
-    }
-    for (const AudioMixBus& entry : to.buses) {
-        if (from.find(entry.bus) != nullptr) {
-            continue;
-        }
-        const AudioMixBus rest{entry.bus};
-        AudioMixBus mixed;
-        mixed.bus = entry.bus;
-        mixed.gain = rest.gain + ((entry.gain - rest.gain) * t);
-        mixed.low_pass = rest.low_pass + ((entry.low_pass - rest.low_pass) * t);
-        mixed.reverb_send =
-            rest.reverb_send + ((entry.reverb_send - rest.reverb_send) * t);
-        result.buses.push_back(mixed);
-    }
-    return result;
+    std::vector<VoxelAudioMixBus> from_storage;
+    std::vector<VoxelAudioMixBus> to_storage;
+    const VoxelAudioMix source = to_bridge(from, from_storage);
+    const VoxelAudioMix target = to_bridge(to, to_storage);
+    return read_mix([&](VoxelAudioMixOut* out) {
+        voxel_audio_mix_blend(&source, &target, weight, out);
+    });
 }
 
 void AudioBus::set_gain(float gain) noexcept {
@@ -259,92 +368,83 @@ void AudioBus::set_reverb_send(float send) noexcept {
 }
 
 /**
- * Private state of an AudioWorld: stores, buses, voices, streams and the mixer.
+ * Private state of an AudioWorld: the authored sources, listeners, zones and
+ * buses, the output device, and the token of the Rust world that does the
+ * rest.
  */
 struct AudioWorld::Impl {
     AudioWorldConfig config{};
     AudioBackendKind backend{AudioBackendKind::Null};
     std::string diagnostic;
 
-    SlotMap<ClipSlot, AudioClipTag> clips;
-    SlotMap<ResourceSlot, AudioResourceTag> resources;
     SlotMap<AudioSource, AudioSourceTag> sources;
     SlotMap<AudioListener, AudioListenerTag> listeners;
     SlotMap<AudioZone, AudioZoneTag> zones;
-    SlotMap<PlaybackSlot, AudioPlaybackTag> playbacks;
 
     std::vector<AudioBus> bus_storage;
     std::vector<AudioBusId> bus_ids;
     AudioBusId master{};
     AudioListenerHandle active{};
-
-    std::vector<VoiceSlot> voices;
-    std::vector<std::unique_ptr<StreamRing>> rings;
-    std::vector<bool> ring_busy;
-    std::vector<float> stream_scratch;
-    std::uint32_t next_generation{1};
+    bool buses_dirty{true};
 
     AudioEnvironment default_environment{};
-    AudioEnvironment environment{};
     AudioObstructionSettings obstruction{};
-    std::vector<AudioObstructionQuery> queries;
-    std::size_t query_cursor{};
 
     std::vector<std::pair<Guid, AudioClipHandle>> asset_clips;
     std::vector<std::pair<Guid, AudioResourceHandle>> asset_resources;
-    std::vector<AudioPlaybackHandle> finished;
-    std::vector<AudioPlaybackHandle> live;
-    std::vector<AudioSourceHandle> source_handles;
 
-    AudioStats stats{};
-    float master_gain{1.0F};
-    bool suspended{};
-    bool buses_dirty{true};
-    AudioReverb published_reverb{};
-    AudioMix mix_from{};
-    AudioMix mix_to{};
-    AudioMix mix_now{};
-    float mix_seconds{};
-    float mix_elapsed{};
-    bool mix_running{};
-
-    std::unique_ptr<Mixer> mixer;
+    std::atomic<std::uint64_t> world{0};
     std::unique_ptr<audio_driver::Device> device;
 
+    std::unordered_map<std::uint64_t, std::unique_ptr<AudioStream>> streams;
+    std::uint64_t next_stream{1};
+
+    std::array<AudioClipInfo, clip_info_cache_size> clip_info_cache{};
+    std::size_t clip_info_next{};
+    AudioStats stats_cache{};
+    AudioEnvironment environment_cache{};
+    AudioMix mix_now_cache;
+    AudioMix mix_target_cache;
+    std::vector<AudioClipHandle> clip_list;
+    std::vector<AudioResourceHandle> resource_list;
+    std::vector<AudioPlaybackHandle> playback_list;
+    std::vector<AudioPlaybackHandle> finished_list;
+    std::vector<AudioObstructionQuery> query_list;
+
     /**
-     * @brief Applies config defaults, opens the device if asked, and creates
-     * the mixer, stream rings and builtin buses.
+     * @brief Opens the device if asked, creates the Rust world and the builtin
+     * buses.
      * @param requested Configuration; zero or too-small fields are raised to
-     * defaults.
+     * defaults by the Rust world.
      */
     explicit Impl(const AudioWorldConfig& requested) : config{requested} {
-        if (config.sample_rate == 0) {
-            config.sample_rate = audio_default_sample_rate;
-        }
-        if (config.voice_budget == 0) {
-            config.voice_budget = audio_default_voice_budget;
-        }
-        if (config.command_capacity < 16) {
-            config.command_capacity = 16;
-        }
         backend = config.backend;
         if (backend == AudioBackendKind::Device) {
             open_device();
         }
-        mixer = std::make_unique<Mixer>(
-            MixerConfig{config.sample_rate, config.voice_budget, bus_capacity,
-                        config.command_capacity, config.ramp_seconds});
-        voices.resize(config.voice_budget);
-        if (config.stream_buffer_frames < 1024) {
-            config.stream_buffer_frames = 1024;
+        VoxelAudioWorldConfig wanted{};
+        wanted.backend = static_cast<std::uint32_t>(backend);
+        wanted.sample_rate = config.sample_rate;
+        wanted.voice_budget = config.voice_budget;
+        wanted.command_capacity = config.command_capacity;
+        wanted.stream_voices = config.stream_voices;
+        wanted.stream_buffer_frames = config.stream_buffer_frames;
+        wanted.ramp_seconds = config.ramp_seconds;
+        const VoxelAudioStreamCallbacks callbacks{
+            this, &Impl::open_stream, &Impl::read_stream, &Impl::seek_stream,
+            &Impl::close_stream};
+        VoxelAudioWorldConfig normalized{};
+        const std::uint64_t created =
+            voxel_audio_world_create(&wanted, &callbacks, &normalized);
+        if (created == 0) {
+            throw std::runtime_error{"the audio world could not be created"};
         }
-        rings.reserve(config.stream_voices);
-        for (std::uint32_t index = 0; index < config.stream_voices; ++index) {
-            rings.push_back(std::make_unique<StreamRing>());
-        }
-        ring_busy.assign(config.stream_voices, false);
-        stream_scratch.resize(
-            static_cast<std::size_t>(config.stream_buffer_frames) * 2);
+        config.sample_rate = normalized.sample_rate;
+        config.voice_budget = normalized.voice_budget;
+        config.command_capacity = normalized.command_capacity;
+        config.stream_voices = normalized.stream_voices;
+        config.stream_buffer_frames = normalized.stream_buffer_frames;
+        world.store(created, std::memory_order_release);
         for (const std::string_view name :
              {audio_buses::master, audio_buses::music, audio_buses::effects,
               audio_buses::ambient, audio_buses::ui}) {
@@ -353,18 +453,19 @@ struct AudioWorld::Impl {
                 master = id;
             }
         }
-        environment = default_environment;
-        if (device != nullptr) {
-            start_device();
-        }
     }
 
     /**
-     * @brief Closes the audio device before the mixer is destroyed.
+     * @brief Closes the audio device, then destroys the Rust world it rendered
+     * from.
      */
     ~Impl() {
         device.reset();
+        voxel_audio_world_destroy(world.load(std::memory_order_acquire));
     }
+
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
 
     /**
      * @brief Opens the configured output device, falling back to the default
@@ -397,24 +498,117 @@ struct AudioWorld::Impl {
     }
 
     /**
-     * @brief Marks the backend as Device once a device is open.
-     */
-    void start_device();
-
-    /**
-     * @brief Device callback that renders mixer output into the device buffer.
-     * @param user The Impl that owns the mixer.
+     * @brief Device callback that renders the mixer into the device buffer.
+     * @param user The Impl that owns the world.
      * @param output Interleaved output samples.
      * @param frames Number of frames requested.
      */
     static void render_trampoline(void* user, float* output,
                                   std::uint32_t frames) {
         auto* self = static_cast<Impl*>(user);
-        if (self == nullptr || self->mixer == nullptr) {
+        if (self == nullptr) {
             return;
         }
-        static_cast<void>(self->mixer->render(std::span<float>{
-            output, static_cast<std::size_t>(frames) * audio_channel_count}));
+        const std::uint64_t token = self->world.load(std::memory_order_acquire);
+        if (token == 0) {
+            return;
+        }
+        static_cast<void>(
+            voxel_audio_world_render_device(token, output, frames));
+    }
+
+    /**
+     * @brief Opens a file for the Rust world to stream, for formats Rust does
+     * not decode itself.
+     * @param user The Impl that owns the streams.
+     * @param path File path bytes.
+     * @param length Number of path bytes.
+     * @param info Receives the stream description.
+     * @return A nonzero stream token, or zero when the file cannot be opened.
+     */
+    static std::uint64_t open_stream(void* user, const std::uint8_t* path,
+                                     std::size_t length,
+                                     VoxelAudioClipInfo* info) noexcept {
+        auto* self = static_cast<Impl*>(user);
+        try {
+            const std::filesystem::path file{std::u8string_view{
+                reinterpret_cast<const char8_t*>(path), length}};
+            std::unique_ptr<AudioStream> opened =
+                audio_driver::open_stream(file, audio_format_of(file));
+            if (opened == nullptr) {
+                return 0;
+            }
+            *info = to_bridge(opened->info());
+            const std::uint64_t token = self->next_stream++;
+            self->streams.emplace(token, std::move(opened));
+            return token;
+        } catch (...) {
+            return 0;
+        }
+    }
+
+    /**
+     * @brief Decodes frames of a stream opened by open_stream.
+     * @param user The Impl that owns the streams.
+     * @param token Stream token.
+     * @param out Receives interleaved frames.
+     * @param frames Frames wanted.
+     * @return The frames decoded.
+     */
+    static std::size_t read_stream(void* user, std::uint64_t token, float* out,
+                                   std::size_t frames) noexcept {
+        auto* self = static_cast<Impl*>(user);
+        try {
+            const auto found = self->streams.find(token);
+            if (found == self->streams.end()) {
+                return 0;
+            }
+            const std::size_t channels = found->second->info().channels;
+            return found->second->read(
+                std::span<float>{out, frames * channels});
+        } catch (...) {
+            return 0;
+        }
+    }
+
+    /**
+     * @brief Moves the read position of a stream opened by open_stream.
+     * @param user The Impl that owns the streams.
+     * @param request Stream token and target frame.
+     */
+    static void seek_stream(void* user,
+                            const VoxelAudioStreamSeek* request) noexcept {
+        auto* self = static_cast<Impl*>(user);
+        try {
+            const auto found = self->streams.find(request->token);
+            if (found != self->streams.end()) {
+                found->second->seek(request->frame);
+            }
+        } catch (...) {
+            return;
+        }
+    }
+
+    /**
+     * @brief Closes a stream opened by open_stream.
+     * @param user The Impl that owns the streams.
+     * @param token Stream token.
+     */
+    static void close_stream(void* user, std::uint64_t token) noexcept {
+        auto* self = static_cast<Impl*>(user);
+        try {
+            self->streams.erase(token);
+        } catch (...) {
+            return;
+        }
+    }
+
+    /**
+     * @brief The Rust world's token.
+     * @return The nonzero token.
+     */
+    [[nodiscard]] std::uint64_t token() const noexcept {
+        return world.load(std::memory_order_acquire);
     }
 
     /**
@@ -455,20 +649,6 @@ struct AudioWorld::Impl {
     }
 
     /**
-     * @brief Mixer index of a bus.
-     * @param id Bus id.
-     * @return The index, or 0 when the bus is unknown.
-     */
-    [[nodiscard]] std::uint32_t bus_index(AudioBusId id) const noexcept {
-        for (std::size_t index = 0; index < bus_storage.size(); ++index) {
-            if (bus_storage[index].id() == id) {
-                return static_cast<std::uint32_t>(index);
-            }
-        }
-        return 0;
-    }
-
-    /**
      * @brief Finds a bus object by id.
      * @param id Bus id.
      * @return The bus, or nullptr when absent.
@@ -483,618 +663,138 @@ struct AudioWorld::Impl {
     }
 
     /**
-     * @brief Decoded clip data behind a handle.
-     * @param handle Clip handle.
-     * @return The clip, or nullptr for an unknown or streaming clip.
+     * @brief Lists handles of a kind out of Rust.
+     * @param kind 0 clips, 1 resources, 2 playbacks, 3 finished playbacks.
+     * @param target Receives the handles.
      */
-    [[nodiscard]] const AudioClip* clip_pointer(AudioClipHandle handle) const {
-        const ClipSlot* slot = clips.find(handle);
-        return slot == nullptr ? nullptr : slot->clip.get();
-    }
-
-    /**
-     * @brief Clip slot behind a handle.
-     * @param handle Clip handle.
-     * @return The slot, or nullptr when unknown.
-     */
-    [[nodiscard]] const ClipSlot* clip_slot(AudioClipHandle handle) const {
-        return clips.find(handle);
-    }
-
-    /**
-     * @brief Reserves a free stream ring.
-     * @return The ring index, or the ring count when none is free.
-     */
-    [[nodiscard]] std::size_t claim_ring() {
-        for (std::size_t index = 0; index < ring_busy.size(); ++index) {
-            if (!ring_busy[index]) {
-                ring_busy[index] = true;
-                return index;
-            }
+    template <class HandleType>
+    void list(std::uint32_t kind, std::vector<HandleType>& target) const {
+        std::vector<VoxelAudioHandle> raw(16);
+        std::size_t count =
+            voxel_audio_world_list(token(), kind, raw.data(), raw.size());
+        if (count > raw.size()) {
+            raw.resize(count);
+            count =
+                voxel_audio_world_list(token(), kind, raw.data(), raw.size());
         }
-        return ring_busy.size();
-    }
-
-    /**
-     * @brief Marks the stream ring as free again.
-     * @param ring Ring to release.
-     */
-    void return_ring(const StreamRing* ring) {
-        for (std::size_t index = 0; index < rings.size(); ++index) {
-            if (rings[index].get() == ring) {
-                ring_busy[index] = false;
-                return;
-            }
+        target.clear();
+        for (std::size_t index = 0; index < count && index < raw.size();
+             ++index) {
+            target.push_back(from_bridge<HandleType>(raw[index]));
         }
     }
 
     /**
-     * @brief Fills the playback's stream ring from its decoder, looping or
-     * marking it exhausted at the end.
-     * @param playback Playback that owns the ring.
+     * @brief Builds the snapshot of everything an update reads and runs it.
+     * @param delta Seconds since the last update.
      */
-    void pump(PlaybackSlot& playback) {
-        if (!playback.has_ring || playback.stream == nullptr ||
-            playback.ring >= rings.size()) {
-            return;
-        }
-        StreamRing& ring = *rings[playback.ring];
-        const std::uint32_t channels = ring.channels();
-        while (true) {
-            const std::size_t room = ring.writable_frames();
-            if (room == 0) {
-                break;
-            }
-            const std::size_t wanted =
-                std::min(room, stream_scratch.size() / channels);
-            if (wanted == 0) {
-                break;
-            }
-            const std::span<float> block{stream_scratch.data(),
-                                         wanted * channels};
-            const std::size_t read = playback.stream->read(block);
-            if (read > 0) {
-                ring.write(block.first(read * channels));
-            }
-            if (read < wanted) {
-                if (playback.looping) {
-                    playback.stream->seek(0);
-                    if (read == 0) {
-                        break;
-                    }
-                    continue;
-                }
-                ring.set_exhausted(true);
-                break;
-            }
-        }
-    }
-
-    /**
-     * @brief Counts one more voice using the clip.
-     * @param handle Clip handle.
-     */
-    void retain(AudioClipHandle handle) {
-        if (ClipSlot* slot = clips.find(handle); slot != nullptr) {
-            ++slot->outstanding;
-        }
-    }
-
-    /**
-     * @brief Drops one voice's use of the clip and erases the clip if it was
-     * destroyed and is now unused.
-     * @param handle Clip handle.
-     */
-    void release(AudioClipHandle handle) {
-        ClipSlot* slot = clips.find(handle);
-        if (slot == nullptr) {
-            return;
-        }
-        if (slot->outstanding > 0) {
-            --slot->outstanding;
-        }
-        if (slot->doomed && slot->outstanding == 0) {
-            clips.erase(handle);
-        }
-    }
-
-    /**
-     * @brief Chooses the clip a resource plays.
-     * @param handle Resource handle.
-     * @param selection Receives the chosen entry and its variation.
-     * @return The clip, or an empty handle when the resource has none or
-     * nothing was selected.
-     */
-    [[nodiscard]] AudioClipHandle clip_of(AudioResourceHandle handle,
-                                          AudioSelection& selection) {
-        ResourceSlot* slot = resources.find(handle);
-        if (slot == nullptr || slot->clips.empty()) {
-            return {};
-        }
-        if (slot->single) {
-            selection = AudioSelection{0, 1.0F, 1.0F};
-            return slot->clips.front();
-        }
-        selection = slot->selector.select(slot->asset);
-        if (!selection.valid() || selection.entry >= slot->clips.size()) {
-            return {};
-        }
-        return slot->clips[selection.entry];
-    }
-
-    /**
-     * @brief Submits a command to the mixer and counts it as dropped when the
-     * queue is full.
-     * @param command Command to submit.
-     */
-    void push(const MixerCommand& command) {
-        if (!mixer->submit(command)) {
-            ++stats.dropped_commands;
-        }
-    }
-
-    /**
-     * @brief Stops the playback's mixer voice and frees the voice slot.
-     * @param playback Playback whose voice to stop.
-     */
-    void stop_voice(PlaybackSlot& playback) {
-        if (!playback.has_voice) {
-            return;
-        }
-        MixerCommand command;
-        command.kind = MixerCommandKind::Stop;
-        command.voice = playback.voice;
-        command.generation = playback.generation;
-        push(command);
-        if (playback.voice < voices.size()) {
-            voices[playback.voice].used = false;
-            voices[playback.voice].owner = AudioPlaybackHandle{};
-        }
-        playback.has_voice = false;
-    }
-
-    /**
-     * @brief Starts a mixer voice for a playback, opening a stream ring when
-     * the clip streams.
-     * @param playback Playback to start.
-     * @param handle Handle of that playback, recorded as voice owner.
-     * @param voice Free voice index to use.
-     * @return False when the clip is missing or no stream could be opened.
-     */
-    bool start_voice(PlaybackSlot& playback, AudioPlaybackHandle handle,
-                     std::uint32_t voice) {
-        const ClipSlot* slot = clip_slot(playback.clip);
-        if (slot == nullptr) {
-            return false;
-        }
-        const AudioClip* clip = slot->clip.get();
-        StreamRing* ring = nullptr;
-        if (slot->streaming) {
-            if (!open_stream_for(playback, *slot)) {
-                return false;
-            }
-            ring = rings[playback.ring].get();
-        } else if (clip == nullptr) {
-            return false;
-        }
-        playback.voice = voice;
-        playback.generation = next_generation++;
-        playback.has_voice = true;
-        playback.virtualized = false;
-        voices[voice].used = true;
-        voices[voice].owner = handle;
-
-        MixerCommand command;
-        command.kind = MixerCommandKind::Start;
-        command.voice = voice;
-        command.generation = playback.generation;
-        command.bus = bus_index(playback.bus);
-        command.clip = clip;
-        command.ring = ring;
-        command.source_rate =
-            clip != nullptr ? clip->sample_rate() : slot->info.sample_rate;
-        command.looping = playback.looping;
-        command.start_frame = playback.start.value;
-        command.offset = static_cast<std::int64_t>(playback.position);
-        command.parameters = playback.parameters;
-        if (clip != nullptr) {
-            retain(playback.clip);
-        }
-        push(command);
-        return true;
-    }
-
-    /**
-     * @brief Opens a decoder and ring for a streaming playback and primes the
-     * ring.
-     * @param playback Playback to attach the stream to.
-     * @param slot Streaming clip slot.
-     * @return False when the playback already has a ring, none is free, or the
-     * file cannot be opened.
-     */
-    [[nodiscard]] bool open_stream_for(PlaybackSlot& playback,
-                                       const ClipSlot& slot) {
-        if (playback.has_ring) {
-            return false;
-        }
-        const std::size_t index = claim_ring();
-        if (index >= rings.size()) {
-            return false;
-        }
-        try {
-            playback.stream = open_audio_stream(slot.path);
-        } catch (const std::exception&) {
-            ring_busy[index] = false;
-            return false;
-        }
-        playback.stream->seek(static_cast<std::int64_t>(playback.position));
-        playback.ring = index;
-        playback.has_ring = true;
-        rings[index]->configure(StreamShape{playback.stream->info().channels,
-                                            config.stream_buffer_frames});
-        pump(playback);
-        return true;
-    }
-
-    /**
-     * @brief Detaches and destroys the playback's stream.
-     * @param playback Playback to detach.
-     */
-    void forget_stream(PlaybackSlot& playback) {
-        playback.has_ring = false;
-        playback.stream.reset();
-    }
-
-    /**
-     * @brief Sends every bus's settings to the mixer, combined with the active
-     * mix overlay and environment damping.
-     */
-    void publish_buses() {
-        for (std::size_t index = 0; index < bus_storage.size(); ++index) {
-            MixerCommand command;
-            command.kind = MixerCommandKind::Bus;
-            command.bus = static_cast<std::uint32_t>(index);
-            command.bus_settings = bus_storage[index].settings();
-            if (const AudioMixBus* overlay =
-                    mix_now.find(bus_storage[index].id());
-                overlay != nullptr) {
-                command.bus_settings.gain *= std::max(overlay->gain, 0.0F);
-                command.bus_settings.low_pass =
-                    std::min(command.bus_settings.low_pass,
-                             std::clamp(overlay->low_pass, 0.0F, 1.0F));
-                command.bus_settings.reverb_send = std::clamp(
-                    command.bus_settings.reverb_send + overlay->reverb_send,
-                    0.0F, 1.0F);
-            }
-            if (bus_storage[index].id() != master) {
-                command.bus_settings.low_pass =
-                    std::min(command.bus_settings.low_pass,
-                             1.0F - environment.high_frequency_damping);
-            }
-            push(command);
-        }
-        buses_dirty = false;
-    }
-
-    /**
-     * @brief Advances the running mix blend and marks buses dirty.
-     * @param delta Elapsed seconds.
-     */
-    void advance_mix(float delta) {
-        if (!mix_running) {
-            return;
-        }
-        mix_elapsed += delta;
-        const float weight =
-            mix_seconds <= 0.0F
-                ? 1.0F
-                : std::clamp(mix_elapsed / mix_seconds, 0.0F, 1.0F);
-        mix_now = blend(mix_from, mix_to, weight);
-        buses_dirty = true;
-        if (weight >= 1.0F) {
-            mix_now = mix_to;
-            mix_running = false;
-        }
-    }
-
-    /**
-     * @brief Master gain of the current mix.
-     * @return Non-negative gain.
-     */
-    [[nodiscard]] float mix_master() const noexcept {
-        return std::max(mix_now.master_gain, 0.0F);
-    }
-
-    /**
-     * @brief Sends the environment's reverb to the mixer when it changed.
-     */
-    void publish_reverb() {
-        AudioReverb wanted = environment.reverb;
-        if (wanted == published_reverb) {
-            return;
-        }
-        published_reverb = wanted;
-        MixerCommand command;
-        command.kind = MixerCommandKind::Reverb;
-        command.reverb = wanted;
-        push(command);
-    }
-
-    /**
-     * @brief Blends the zones around the listener into a target environment and
-     * smooths the current one toward it.
-     * @param delta Elapsed seconds.
-     * @param listener_position Listener world position.
-     */
-    void evaluate_environment(float delta, Vec3 listener_position) {
-        AudioEnvironment target = default_environment;
-        std::vector<std::pair<std::int32_t, float>> ordered;
-        float transition = 0.0F;
-        std::int32_t exclusive_priority = 0;
-        bool has_exclusive = false;
-        for (const AudioZoneHandle handle : zones.handles()) {
-            const AudioZone& zone = zones.at(handle);
-            if (!zone.enabled() || !zone.settings().exclusive) {
-                continue;
-            }
-            const float weight = zone.weight_at(listener_position);
-            if (weight <= 0.0F) {
-                continue;
-            }
-            if (!has_exclusive ||
-                zone.settings().priority > exclusive_priority) {
-                has_exclusive = true;
-                exclusive_priority = zone.settings().priority;
-            }
-        }
-        std::vector<AudioZoneHandle> handles{zones.handles().begin(),
-                                             zones.handles().end()};
-        std::ranges::sort(handles, [this](AudioZoneHandle a,
-                                          AudioZoneHandle b) {
-            const AudioZone& first = zones.at(a);
-            const AudioZone& second = zones.at(b);
-            if (first.settings().priority != second.settings().priority) {
-                return first.settings().priority < second.settings().priority;
-            }
-            if (a.index != b.index) {
-                return a.index < b.index;
-            }
-            return a.generation < b.generation;
-        });
-        for (const AudioZoneHandle handle : handles) {
-            const AudioZone& zone = zones.at(handle);
-            if (!zone.enabled()) {
-                continue;
-            }
-            if (has_exclusive && !zone.settings().exclusive &&
-                exclusive_priority > zone.settings().priority) {
-                continue;
-            }
-            const float weight = zone.weight_at(listener_position);
-            if (weight <= 0.0F) {
-                continue;
-            }
-            target = blend(target, zone.settings().environment, weight);
-            transition =
-                std::max(transition, zone.settings().transition_seconds);
-        }
-        const float previous_damping = environment.high_frequency_damping;
-        const Ramp ramp{delta, transition};
-        environment.reverb.send =
-            smoothed(environment.reverb.send, target.reverb.send, ramp);
-        environment.reverb.decay_seconds =
-            smoothed(environment.reverb.decay_seconds,
-                     target.reverb.decay_seconds, ramp);
-        environment.reverb.damping =
-            smoothed(environment.reverb.damping, target.reverb.damping, ramp);
-        environment.high_frequency_damping =
-            smoothed(environment.high_frequency_damping,
-                     target.high_frequency_damping, ramp);
-        environment.ambient_gain =
-            smoothed(environment.ambient_gain, target.ambient_gain, ramp);
-        if (std::fabs(previous_damping - environment.high_frequency_damping) >
-            1e-4F) {
-            buses_dirty = true;
-        }
-    }
-
-    /**
-     * @brief Updates a source's velocity from its movement, or keeps a supplied
-     * velocity for this frame.
-     * @param source Source to update.
-     * @param delta Elapsed seconds.
-     */
-    void refresh_velocity(AudioSource& source, float delta) {
-        if (source.velocity_supplied_) {
-            source.velocity_supplied_ = false;
-            source.previous_transform_ = source.transform_;
-            source.has_previous_ = true;
-            return;
-        }
-        if (source.has_previous_ && delta > 0.0F) {
-            source.velocity_ =
-                (source.transform_.origin - source.previous_transform_.origin) /
-                delta;
-        } else {
-            source.velocity_ = Vec3{};
-        }
-        source.previous_transform_ = source.transform_;
-        source.has_previous_ = true;
-    }
-
-    /**
-     * @brief Updates a listener's velocity from its movement, or keeps a
-     * supplied velocity for this frame.
-     * @param listener Listener to update.
-     * @param delta Elapsed seconds.
-     */
-    void refresh_velocity(AudioListener& listener, float delta) {
-        if (listener.velocity_supplied_) {
-            listener.velocity_supplied_ = false;
-            listener.previous_transform_ = listener.transform_;
-            listener.has_previous_ = true;
-            return;
-        }
-        if (listener.has_previous_ && delta > 0.0F) {
-            listener.velocity_ = (listener.transform_.origin -
-                                  listener.previous_transform_.origin) /
-                                 delta;
-        } else {
-            listener.velocity_ = Vec3{};
-        }
-        listener.previous_transform_ = listener.transform_;
-        listener.has_previous_ = true;
-    }
-
-    /**
-     * @brief The active listener.
-     * @return The listener, or nullptr when none is active.
-     */
-    [[nodiscard]] const AudioListener* current_listener() const noexcept {
-        return listeners.find(active);
-    }
-
-    /**
-     * @brief Handles mixer events: releases clips and rings and frees voices,
-     * flagging finished playbacks.
-     */
-    void drain_events() {
-        MixerEvent event;
-        while (mixer->take_event(event)) {
-            if (event.clip != nullptr) {
-                for (const AudioClipHandle handle : clips.handles()) {
-                    if (clip_pointer(handle) == event.clip) {
-                        release(handle);
-                        break;
-                    }
-                }
-            }
-            if (event.ring != nullptr) {
-                return_ring(event.ring);
-            }
-            if (event.voice >= voices.size()) {
-                continue;
-            }
-            const AudioPlaybackHandle owner = voices[event.voice].owner;
-            PlaybackSlot* playback = playbacks.find(owner);
-            if (playback == nullptr ||
-                playback->generation != event.generation) {
-                continue;
-            }
-            voices[event.voice].used = false;
-            voices[event.voice].owner = AudioPlaybackHandle{};
-            playback->has_voice = false;
-            if (event.ring != nullptr) {
-                forget_stream(*playback);
-            }
-            if (event.kind == MixerEventKind::Finished) {
-                playback->finished = true;
-            }
-        }
-    }
-
-    /**
-     * @brief Destroys finished playbacks, records them in finished, and
-     * rebuilds the ordered live list.
-     */
-    void reap() {
-        finished.clear();
-        std::vector<AudioPlaybackHandle> doomed;
-        for (const AudioPlaybackHandle handle : playbacks.handles()) {
-            const PlaybackSlot& playback = playbacks.at(handle);
-            if (playback.finished) {
-                doomed.push_back(handle);
-            }
-        }
-        for (const AudioPlaybackHandle handle : doomed) {
-            PlaybackSlot& playback = playbacks.at(handle);
-            stop_voice(playback);
-            playback.stream.reset();
-            playback.has_ring = false;
-            release(playback.clip);
-            finished.push_back(handle);
-            playbacks.erase(handle);
-        }
-        live.assign(playbacks.handles().begin(), playbacks.handles().end());
-        std::ranges::sort(live,
-                          [](AudioPlaybackHandle a, AudioPlaybackHandle b) {
-                              if (a.index != b.index) {
-                                  return a.index < b.index;
-                              }
-                              return a.generation < b.generation;
-                          });
-    }
-
-    /**
-     * @brief Picks the audible obstruction-enabled sources to test this frame,
-     * rotating through them within the query budget.
-     * @param listener_position Listener world position.
-     */
-    void schedule_queries(Vec3 listener_position) {
-        queries.clear();
-        if (!obstruction.enabled) {
-            return;
-        }
-        std::vector<std::pair<float, AudioSourceHandle>> candidates;
+    void update(float delta) {
+        std::vector<VoxelAudioSourceInput> source_input;
         for (const AudioSourceHandle handle : sources.handles()) {
             const AudioSource& source = sources.at(handle);
-            if (!source.enabled_ || !source.spatial_ ||
-                !source.occlusion_enabled_) {
-                continue;
-            }
-            float audibility = 0.0F;
-            for (const AudioPlaybackHandle playback_handle : live) {
-                const PlaybackSlot& playback = playbacks.at(playback_handle);
-                if (playback.source == handle) {
-                    audibility = std::max(audibility, playback.audibility);
-                }
-            }
-            if (audibility <= minimum_audible_gain) {
-                continue;
-            }
-            const float distance =
-                length(source.transform_.origin - listener_position);
-            if (distance > obstruction.maximum_distance) {
-                continue;
-            }
-            const float score =
-                audibility + static_cast<float>(source.priority_) * 0.01F;
-            candidates.emplace_back(score, handle);
+            VoxelAudioSourceInput entry{};
+            entry.handle = to_bridge(handle);
+            entry.shaping = to_bridge(source.attenuation_, source.cone_);
+            entry.transform = to_bridge(source.transform_);
+            copy_vector(source.previous_transform_.origin,
+                        entry.previous_origin);
+            copy_vector(source.velocity_, entry.velocity);
+            entry.bus = source.bus_.value;
+            entry.priority = source.priority_;
+            entry.doppler_scale = source.doppler_scale_;
+            entry.obstruction = source.obstruction_;
+            entry.smoothed_obstruction = source.smoothed_obstruction_;
+            entry.flags =
+                pack({source.enabled_, source.looping_, source.spatial_,
+                      source.doppler_, source.occlusion_enabled_,
+                      source.velocity_supplied_, source.has_previous_});
+            source_input.push_back(entry);
         }
-        std::ranges::sort(candidates, [](const auto& a, const auto& b) {
-            if (a.first != b.first) {
-                return a.first > b.first;
-            }
-            if (a.second.index != b.second.index) {
-                return a.second.index < b.second.index;
-            }
-            return a.second.generation < b.second.generation;
-        });
-        if (candidates.empty()) {
-            query_cursor = 0;
-            return;
+        std::vector<VoxelAudioListenerInput> listener_input;
+        for (const AudioListenerHandle handle : listeners.handles()) {
+            const AudioListener& listener = listeners.at(handle);
+            VoxelAudioListenerInput entry{};
+            entry.handle = to_bridge(handle);
+            entry.transform = to_bridge(listener.transform_);
+            copy_vector(listener.previous_transform_.origin,
+                        entry.previous_origin);
+            copy_vector(listener.velocity_, entry.velocity);
+            entry.gain = listener.gain_;
+            entry.flags = pack({listener.enabled_, listener.velocity_supplied_,
+                                listener.has_previous_});
+            listener_input.push_back(entry);
         }
-        const std::size_t budget = std::min<std::size_t>(
-            obstruction.queries_per_frame, candidates.size());
-        for (std::size_t offset = 0; offset < budget; ++offset) {
-            const std::size_t index =
-                (query_cursor + offset) % candidates.size();
-            const AudioSourceHandle handle = candidates[index].second;
-            queries.push_back(
-                AudioObstructionQuery{handle, listener_position,
-                                      sources.at(handle).transform_.origin});
+        std::vector<VoxelAudioZoneInput> zone_input;
+        for (const AudioZoneHandle handle : zones.handles()) {
+            const AudioZone& zone = zones.at(handle);
+            const AudioZoneSettings& settings = zone.settings();
+            VoxelAudioZoneInput entry{};
+            entry.handle = to_bridge(handle);
+            entry.transform = to_bridge(zone.transform());
+            copy_vector(settings.half_extents, entry.half_extents);
+            entry.environment = to_bridge(settings.environment);
+            entry.transition_distance = settings.transition_distance;
+            entry.transition_seconds = settings.transition_seconds;
+            entry.priority = settings.priority;
+            entry.flags = pack({zone.enabled(), settings.exclusive});
+            zone_input.push_back(entry);
         }
-        query_cursor = (query_cursor + budget) % candidates.size();
-        stats.obstruction_queries = queries.size();
+        std::vector<VoxelAudioBusInput> bus_input;
+        for (const AudioBus& bus : bus_storage) {
+            const AudioBusSettings& settings = bus.settings();
+            bus_input.push_back(VoxelAudioBusInput{
+                bus.id().value, settings.gain, settings.low_pass,
+                settings.reverb_send, settings.muted ? 1U : 0U});
+        }
+
+        VoxelAudioUpdateInput input{};
+        input.delta = delta;
+        input.buses_dirty = buses_dirty ? 1U : 0U;
+        input.sources = source_input.data();
+        input.source_count = source_input.size();
+        input.listeners = listener_input.data();
+        input.listener_count = listener_input.size();
+        input.zones = zone_input.data();
+        input.zone_count = zone_input.size();
+        input.buses = bus_input.data();
+        input.bus_count = bus_input.size();
+        input.active_listener = to_bridge(active);
+        input.default_environment = to_bridge(default_environment);
+        input.obstruction = VoxelAudioObstructionSettings{
+            obstruction.enabled ? 1U : 0U, obstruction.queries_per_frame,
+            obstruction.maximum_distance,  obstruction.attack_seconds,
+            obstruction.release_seconds,   obstruction.direct_gain,
+            obstruction.low_pass};
+
+        std::vector<VoxelAudioSourceOutput> source_output(source_input.size());
+        std::vector<VoxelAudioListenerOutput> listener_output(
+            listener_input.size());
+        voxel_audio_world_update(token(), &input, source_output.data(),
+                                 listener_output.data());
+        buses_dirty = false;
+
+        std::size_t index = 0;
+        for (const AudioSourceHandle handle : sources.handles()) {
+            AudioSource& source = sources.at(handle);
+            source.velocity_ = read_vector(source_output[index].velocity);
+            source.smoothed_obstruction_ =
+                source_output[index].smoothed_obstruction;
+            source.previous_transform_ = source.transform_;
+            source.has_previous_ = true;
+            source.velocity_supplied_ = false;
+            ++index;
+        }
+        index = 0;
+        for (const AudioListenerHandle handle : listeners.handles()) {
+            AudioListener& listener = listeners.at(handle);
+            listener.velocity_ = read_vector(listener_output[index].velocity);
+            listener.previous_transform_ = listener.transform_;
+            listener.has_previous_ = true;
+            listener.velocity_supplied_ = false;
+            ++index;
+        }
     }
 };
-
-void AudioWorld::Impl::start_device() {
-    if (device == nullptr) {
-        return;
-    }
-    backend = AudioBackendKind::Device;
-}
 
 AudioWorld::AudioWorld() : AudioWorld{AudioWorldConfig{}} {}
 
@@ -1124,114 +824,133 @@ std::uint32_t AudioWorld::sample_rate() const noexcept {
 }
 
 AudioFrames AudioWorld::clock() const noexcept {
-    return AudioFrames{impl_->mixer->clock()};
+    return AudioFrames{voxel_audio_world_clock(impl_->token())};
 }
 
 const AudioStats& AudioWorld::stats() const noexcept {
-    return impl_->stats;
+    VoxelAudioStats raw{};
+    voxel_audio_world_stats(impl_->token(), &raw);
+    AudioStats& cache = impl_->stats_cache;
+    cache.sources = raw.sources;
+    cache.voices = raw.voices;
+    cache.audible_voices = raw.audible_voices;
+    cache.virtual_voices = raw.virtual_voices;
+    cache.stolen_voices = raw.stolen_voices;
+    cache.dropped_commands = raw.dropped_commands;
+    cache.obstruction_queries = raw.obstruction_queries;
+    cache.rendered_frames = raw.rendered_frames;
+    return cache;
 }
 
-AudioClipHandle AudioWorld::add_clip(AudioClip clip) {
-    ClipSlot slot;
-    slot.info = clip.info();
-    slot.clip = std::make_shared<AudioClip>(std::move(clip));
-    slot.info.frames = slot.clip->frames();
-    return impl_->clips.emplace(std::move(slot));
+AudioClipHandle AudioWorld::add_clip(const AudioClip& clip) {
+    const VoxelAudioClipInfo info = to_bridge(clip.info());
+    const std::span<const float> samples = clip.samples();
+    return from_bridge<AudioClipHandle>(voxel_audio_world_add_clip(
+        impl_->token(), &info, samples.data(), samples.size()));
 }
 
-AudioClipHandle AudioWorld::add_streaming_clip(std::filesystem::path path) {
-    const std::unique_ptr<AudioStream> stream = open_audio_stream(path);
-    ClipSlot slot;
-    slot.info = stream->info();
-    slot.info.policy = AudioStreamPolicy::Stream;
-    slot.path = std::move(path);
-    slot.streaming = true;
-    return impl_->clips.emplace(std::move(slot));
+AudioClipHandle
+AudioWorld::add_streaming_clip(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    std::string message(256, '\0');
+    VoxelAudioBuffer buffer{reinterpret_cast<std::uint8_t*>(message.data()),
+                            message.size(), 0};
+    VoxelAudioHandle handle{};
+    VoxelAudioClipInfo info{};
+    const std::int32_t status = voxel_audio_world_add_streaming_clip(
+        impl_->token(), reinterpret_cast<const std::uint8_t*>(text.data()),
+        text.size(), &handle, &info, &buffer);
+    if (status != 0) {
+        message.resize(std::min(buffer.length, message.size()));
+        throw std::runtime_error{message};
+    }
+    return from_bridge<AudioClipHandle>(handle);
 }
 
 bool AudioWorld::clip_streams(AudioClipHandle handle) const noexcept {
-    const ClipSlot* slot = impl_->clips.find(handle);
-    return slot != nullptr && slot->streaming;
+    return voxel_audio_world_clip_streams(impl_->token(), to_bridge(handle)) !=
+           0;
 }
 
 bool AudioWorld::has_clip(AudioClipHandle handle) const noexcept {
-    const ClipSlot* slot = impl_->clips.find(handle);
-    return slot != nullptr && !slot->doomed;
+    return voxel_audio_world_has_clip(impl_->token(), to_bridge(handle)) != 0;
 }
 
 const AudioClipInfo& AudioWorld::clip_info(AudioClipHandle handle) const {
-    const ClipSlot* slot = impl_->clips.find(handle);
-    if (slot == nullptr) {
+    VoxelAudioClipInfo raw{};
+    if (voxel_audio_world_clip_info(impl_->token(), to_bridge(handle), &raw) ==
+        0) {
         throw std::out_of_range{"no audio clip for this handle"};
     }
-    return slot->info;
+    AudioClipInfo& slot = impl_->clip_info_cache[impl_->clip_info_next];
+    impl_->clip_info_next = (impl_->clip_info_next + 1) % clip_info_cache_size;
+    slot = from_bridge(raw);
+    return slot;
 }
 
 void AudioWorld::destroy_clip(AudioClipHandle handle) {
-    ClipSlot* slot = impl_->clips.find(handle);
-    if (slot == nullptr) {
-        return;
-    }
-    for (const AudioPlaybackHandle playback : impl_->playbacks.handles()) {
-        if (impl_->playbacks.at(playback).clip == handle) {
-            stop(playback);
-        }
-    }
-    slot->doomed = true;
-    if (slot->outstanding == 0) {
-        impl_->clips.erase(handle);
-    }
+    voxel_audio_world_destroy_clip(impl_->token(), to_bridge(handle));
 }
 
 std::span<const AudioClipHandle> AudioWorld::clips() const noexcept {
-    return impl_->clips.handles();
+    impl_->list(0, impl_->clip_list);
+    return impl_->clip_list;
 }
 
 AudioResourceHandle
-AudioWorld::add_resource(AudioResourceAsset asset,
+AudioWorld::add_resource(const AudioResourceAsset& asset,
                          std::span<const AudioClipHandle> clips) {
-    ResourceSlot slot;
-    slot.asset = std::move(asset);
-    slot.clips.assign(clips.begin(), clips.end());
-    slot.clips.resize(slot.asset.entries.size());
-    slot.selector = AudioSelector{0x243F6A8885A308D3ull};
-    return impl_->resources.emplace(std::move(slot));
+    std::vector<VoxelAudioEntry> entries;
+    entries.reserve(asset.entries.size());
+    for (const AudioResourceEntry& entry : asset.entries) {
+        entries.push_back(VoxelAudioEntry{entry.weight, entry.gain});
+    }
+    VoxelAudioResourceShape shape{};
+    shape.mode = static_cast<std::uint32_t>(asset.mode);
+    shape.avoid_recent = asset.avoid_recent;
+    shape.gain_minimum = asset.gain.minimum;
+    shape.gain_maximum = asset.gain.maximum;
+    shape.pitch_minimum = asset.pitch.minimum;
+    shape.pitch_maximum = asset.pitch.maximum;
+    shape.entries = entries.data();
+    shape.entry_count = entries.size();
+    std::vector<VoxelAudioHandle> raw;
+    for (const AudioClipHandle clip : clips) {
+        raw.push_back(to_bridge(clip));
+    }
+    return from_bridge<AudioResourceHandle>(voxel_audio_world_add_resource(
+        impl_->token(), &shape, raw.data(), raw.size()));
 }
 
 AudioResourceHandle AudioWorld::add_clip_resource(AudioClipHandle clip) {
-    ResourceSlot slot;
-    slot.single = true;
-    slot.clips.push_back(clip);
-    AudioResourceEntry entry;
-    slot.asset.entries.push_back(entry);
-    return impl_->resources.emplace(std::move(slot));
+    return from_bridge<AudioResourceHandle>(
+        voxel_audio_world_add_clip_resource(impl_->token(), to_bridge(clip)));
 }
 
 bool AudioWorld::has_resource(AudioResourceHandle handle) const noexcept {
-    return impl_->resources.contains(handle);
+    return voxel_audio_world_has_resource(impl_->token(), to_bridge(handle)) !=
+           0;
 }
 
 void AudioWorld::destroy_resource(AudioResourceHandle handle) {
-    if (impl_->resources.contains(handle)) {
-        impl_->resources.erase(handle);
-    }
+    voxel_audio_world_destroy_resource(impl_->token(), to_bridge(handle));
 }
 
 std::span<const AudioResourceHandle> AudioWorld::resources() const noexcept {
-    return impl_->resources.handles();
+    impl_->list(1, impl_->resource_list);
+    return impl_->resource_list;
 }
 
 AudioClipHandle AudioWorld::resource_clip(AudioResourceHandle handle) const {
-    const ResourceSlot* slot = impl_->resources.find(handle);
-    if (slot == nullptr || slot->clips.empty()) {
-        return {};
-    }
-    return slot->clips.front();
+    return from_bridge<AudioClipHandle>(
+        voxel_audio_world_resource_clip(impl_->token(), to_bridge(handle)));
 }
 
 AudioClipHandle AudioWorld::find_asset_clip(Guid asset) const noexcept {
     for (const std::pair<Guid, AudioClipHandle>& entry : impl_->asset_clips) {
-        if (entry.first == asset && impl_->clips.contains(entry.second)) {
+        if (entry.first == asset &&
+            voxel_audio_world_clip_exists(impl_->token(),
+                                          to_bridge(entry.second)) != 0) {
             return entry.second;
         }
     }
@@ -1251,7 +970,7 @@ void AudioWorld::bind_asset_clip(Guid asset, AudioClipHandle handle) {
 AudioResourceHandle AudioWorld::find_asset_resource(Guid asset) const noexcept {
     for (const std::pair<Guid, AudioResourceHandle>& entry :
          impl_->asset_resources) {
-        if (entry.first == asset && impl_->resources.contains(entry.second)) {
+        if (entry.first == asset && has_resource(entry.second)) {
             return entry.second;
         }
     }
@@ -1273,13 +992,7 @@ AudioBusId AudioWorld::create_bus(std::string name) {
 }
 
 AudioBusId AudioWorld::find_bus(std::string_view name) const noexcept {
-    const AudioBusId id = audio_bus_id(name);
-    for (const AudioBus& bus : impl_->bus_storage) {
-        if (bus.id() == id) {
-            return id;
-        }
-    }
-    return {};
+    return impl_->find_bus(name);
 }
 
 bool AudioWorld::has_bus(AudioBusId id) const noexcept {
@@ -1395,7 +1108,7 @@ AudioListenerHandle AudioWorld::active_listener() const noexcept {
 }
 
 const AudioListener* AudioWorld::find_active_listener() const noexcept {
-    return impl_->current_listener();
+    return impl_->listeners.find(impl_->active);
 }
 
 AudioZoneHandle AudioWorld::create_zone() {
@@ -1433,11 +1146,15 @@ const AudioEnvironment& AudioWorld::default_environment() const noexcept {
 }
 
 const AudioEnvironment& AudioWorld::environment() const noexcept {
-    return impl_->environment;
+    VoxelAudioEnvironment raw{};
+    voxel_audio_world_environment(impl_->token(), &raw);
+    impl_->environment_cache = from_bridge(raw);
+    return impl_->environment_cache;
 }
 
 void AudioWorld::reset_environment() {
-    impl_->environment = impl_->default_environment;
+    const VoxelAudioEnvironment raw = to_bridge(impl_->default_environment);
+    voxel_audio_world_reset_environment(impl_->token(), &raw);
     impl_->buses_dirty = true;
 }
 
@@ -1452,7 +1169,22 @@ AudioWorld::obstruction_settings() const noexcept {
 
 std::span<const AudioObstructionQuery>
 AudioWorld::obstruction_queries() const noexcept {
-    return impl_->queries;
+    std::vector<VoxelAudioQuery> raw(16);
+    std::size_t count =
+        voxel_audio_world_queries(impl_->token(), raw.data(), raw.size());
+    if (count > raw.size()) {
+        raw.resize(count);
+        count =
+            voxel_audio_world_queries(impl_->token(), raw.data(), raw.size());
+    }
+    impl_->query_list.clear();
+    for (std::size_t index = 0; index < count && index < raw.size(); ++index) {
+        impl_->query_list.push_back(AudioObstructionQuery{
+            from_bridge<AudioSourceHandle>(raw[index].source),
+            read_vector(raw[index].listener),
+            read_vector(raw[index].position)});
+    }
+    return impl_->query_list;
 }
 
 void AudioWorld::set_obstruction(AudioSourceHandle handle, float obstruction) {
@@ -1467,466 +1199,135 @@ AudioPlaybackHandle AudioWorld::play(AudioSourceHandle handle) {
 
 AudioPlaybackHandle AudioWorld::play_scheduled(AudioSourceHandle handle,
                                                AudioFrames start) {
-    AudioSource* source = impl_->sources.find(handle);
+    const AudioSource* source = impl_->sources.find(handle);
     if (source == nullptr || !source->enabled_) {
         return {};
     }
-    AudioSelection selection{};
-    const AudioClipHandle clip = impl_->clip_of(source->resource_, selection);
-    if (!clip.valid() || impl_->clip_slot(clip) == nullptr) {
-        return {};
-    }
-    PlaybackSlot playback;
-    playback.source = handle;
-    playback.clip = clip;
-    playback.bus = source->bus_.valid() ? source->bus_ : impl_->master;
-    playback.looping = source->looping_;
-    playback.spatial = source->spatial_;
-    playback.doppler = source->doppler_;
-    playback.doppler_scale = source->doppler_scale_;
-    playback.gain = source->gain_ * selection.gain;
-    playback.pitch = source->pitch_ * selection.pitch;
-    playback.priority = source->priority_;
-    playback.reverb_send = source->reverb_send_;
-    playback.attenuation = source->attenuation_;
-    playback.cone = source->cone_;
-    playback.transform = source->transform_;
-    playback.start = start;
-    impl_->retain(clip);
-    return impl_->playbacks.emplace(std::move(playback));
+    VoxelAudioSourcePlay play{};
+    play.source = to_bridge(handle);
+    play.resource = to_bridge(source->resource_);
+    play.shaping = to_bridge(source->attenuation_, source->cone_);
+    play.transform = to_bridge(source->transform_);
+    play.bus = source->bus_.value;
+    play.priority = source->priority_;
+    play.doppler_scale = source->doppler_scale_;
+    play.gain = source->gain_;
+    play.pitch = source->pitch_;
+    play.reverb_send = source->reverb_send_;
+    play.flags = pack({source->looping_, source->spatial_, source->doppler_});
+    return from_bridge<AudioPlaybackHandle>(
+        voxel_audio_world_play_source(impl_->token(), &play, start.value));
 }
 
 AudioPlaybackHandle AudioWorld::play_one_shot(const AudioOneShot& shot) {
-    AudioSelection selection{};
-    const AudioClipHandle clip = impl_->clip_of(shot.resource, selection);
-    if (!clip.valid() || impl_->clip_slot(clip) == nullptr) {
-        return {};
-    }
-    PlaybackSlot playback;
-    playback.clip = clip;
-    playback.bus = shot.bus.valid() ? shot.bus : impl_->master;
-    playback.one_shot = true;
-    playback.spatial = shot.spatial;
-    playback.gain = std::max(shot.gain, 0.0F) * selection.gain;
-    playback.pitch = std::clamp(shot.pitch, 0.01F, 8.0F) * selection.pitch;
-    playback.priority = shot.priority;
-    playback.reverb_send = std::clamp(shot.reverb_send, 0.0F, 1.0F);
-    playback.attenuation = shot.attenuation;
-    playback.transform.origin = shot.position;
-    playback.velocity = shot.velocity;
-    impl_->retain(clip);
-    return impl_->playbacks.emplace(std::move(playback));
+    VoxelAudioOneShot play{};
+    play.resource = to_bridge(shot.resource);
+    copy_vector(shot.position, play.position);
+    copy_vector(shot.velocity, play.velocity);
+    play.shaping = to_bridge(shot.attenuation, AudioCone{});
+    play.bus = shot.bus.value;
+    play.priority = shot.priority;
+    play.gain = shot.gain;
+    play.pitch = shot.pitch;
+    play.reverb_send = shot.reverb_send;
+    play.spatial = shot.spatial ? 1U : 0U;
+    return from_bridge<AudioPlaybackHandle>(
+        voxel_audio_world_play_one_shot(impl_->token(), &play));
 }
 
 void AudioWorld::pause(AudioPlaybackHandle handle) {
-    PlaybackSlot* playback = impl_->playbacks.find(handle);
-    if (playback == nullptr || playback->paused) {
-        return;
-    }
-    playback->paused = true;
-    if (playback->has_voice) {
-        MixerCommand command;
-        command.kind = MixerCommandKind::Pause;
-        command.voice = playback->voice;
-        command.generation = playback->generation;
-        impl_->push(command);
-    }
+    voxel_audio_world_pause(impl_->token(), to_bridge(handle));
 }
 
 void AudioWorld::resume(AudioPlaybackHandle handle) {
-    PlaybackSlot* playback = impl_->playbacks.find(handle);
-    if (playback == nullptr || !playback->paused) {
-        return;
-    }
-    playback->paused = false;
-    if (playback->has_voice) {
-        MixerCommand command;
-        command.kind = MixerCommandKind::Resume;
-        command.voice = playback->voice;
-        command.generation = playback->generation;
-        impl_->push(command);
-    }
+    voxel_audio_world_resume(impl_->token(), to_bridge(handle));
 }
 
 void AudioWorld::stop(AudioPlaybackHandle handle) {
-    PlaybackSlot* playback = impl_->playbacks.find(handle);
-    if (playback == nullptr) {
-        return;
-    }
-    playback->finished = true;
+    voxel_audio_world_stop(impl_->token(), to_bridge(handle));
 }
 
 void AudioWorld::stop_source(AudioSourceHandle handle) {
-    for (const AudioPlaybackHandle playback : impl_->playbacks.handles()) {
-        if (impl_->playbacks.at(playback).source == handle) {
-            stop(playback);
-        }
-    }
+    voxel_audio_world_stop_source(impl_->token(), to_bridge(handle));
 }
 
 void AudioWorld::stop_all() {
-    for (const AudioPlaybackHandle playback : impl_->playbacks.handles()) {
-        stop(playback);
-    }
+    voxel_audio_world_stop_all(impl_->token());
 }
 
 AudioPlaybackStatus
 AudioWorld::status(AudioPlaybackHandle handle) const noexcept {
-    const PlaybackSlot* playback = impl_->playbacks.find(handle);
+    VoxelAudioStatus raw{};
+    voxel_audio_world_status(impl_->token(), to_bridge(handle), &raw);
     AudioPlaybackStatus result;
-    if (playback == nullptr) {
-        result.state =
-            std::ranges::find(impl_->finished, handle) != impl_->finished.end()
-                ? AudioPlaybackState::Finished
-                : AudioPlaybackState::Invalid;
-        return result;
-    }
-    if (playback->finished) {
-        result.state = AudioPlaybackState::Finished;
-    } else if (playback->paused) {
-        result.state = AudioPlaybackState::Paused;
-    } else {
-        result.state = AudioPlaybackState::Playing;
-    }
-    result.virtualized = playback->virtualized;
-    result.position =
-        AudioFrames{static_cast<std::int64_t>(playback->position)};
+    result.state = static_cast<AudioPlaybackState>(raw.state);
+    result.virtualized = raw.virtualized != 0;
+    result.position = AudioFrames{raw.position};
     return result;
 }
 
 std::span<const AudioPlaybackHandle> AudioWorld::playbacks() const noexcept {
-    return impl_->playbacks.handles();
+    impl_->list(2, impl_->playback_list);
+    return impl_->playback_list;
 }
 
 std::span<const AudioPlaybackHandle> AudioWorld::finished() const noexcept {
-    return impl_->finished;
+    impl_->list(3, impl_->finished_list);
+    return impl_->finished_list;
 }
 
 void AudioWorld::set_mix(const AudioMix& mix, float seconds) {
-    impl_->mix_from = impl_->mix_now;
-    impl_->mix_to = mix;
-    impl_->mix_seconds = std::max(seconds, 0.0F);
-    impl_->mix_elapsed = 0.0F;
-    impl_->mix_running = true;
-    if (impl_->mix_seconds <= 0.0F) {
-        impl_->mix_now = impl_->mix_to;
-        impl_->mix_running = false;
-        impl_->buses_dirty = true;
-    }
+    std::vector<VoxelAudioMixBus> storage;
+    const VoxelAudioMix raw = to_bridge(mix, storage);
+    voxel_audio_world_set_mix(impl_->token(), &raw, seconds);
 }
 
 void AudioWorld::clear_mix(float seconds) {
-    AudioMix rest;
-    for (const AudioMixBus& entry : impl_->mix_now.buses) {
-        rest.set(entry.bus, AudioMixBus{entry.bus});
-    }
-    set_mix(rest, seconds);
+    voxel_audio_world_clear_mix(impl_->token(), seconds);
 }
 
 const AudioMix& AudioWorld::mix() const noexcept {
-    return impl_->mix_now;
+    impl_->mix_now_cache = read_mix([this](VoxelAudioMixOut* out) {
+        voxel_audio_world_mix(impl_->token(), 0, out);
+    });
+    return impl_->mix_now_cache;
 }
 
 const AudioMix& AudioWorld::target_mix() const noexcept {
-    return impl_->mix_to;
+    impl_->mix_target_cache = read_mix([this](VoxelAudioMixOut* out) {
+        voxel_audio_world_mix(impl_->token(), 1, out);
+    });
+    return impl_->mix_target_cache;
 }
 
 bool AudioWorld::mixing() const noexcept {
-    return impl_->mix_running;
+    return voxel_audio_world_mixing(impl_->token()) != 0;
 }
 
 void AudioWorld::set_master_gain(float gain) {
-    impl_->master_gain = std::max(gain, 0.0F);
+    voxel_audio_world_set_master_gain(impl_->token(), gain);
 }
 
 float AudioWorld::master_gain() const noexcept {
-    return impl_->master_gain;
+    return voxel_audio_world_master_gain(impl_->token());
 }
 
 void AudioWorld::set_suspended(bool suspended) {
-    impl_->suspended = suspended;
+    voxel_audio_world_set_suspended(impl_->token(), suspended ? 1U : 0U);
 }
 
 bool AudioWorld::suspended() const noexcept {
-    return impl_->suspended;
+    return voxel_audio_world_suspended(impl_->token()) != 0;
 }
 
 void AudioWorld::update(float delta_seconds) {
-    Impl& state = *impl_;
-    const float delta = std::max(delta_seconds, 0.0F);
-
-    state.drain_events();
-    state.reap();
-
-    for (const AudioSourceHandle handle : state.sources.handles()) {
-        AudioSource& source = state.sources.at(handle);
-        state.refresh_velocity(source, delta);
-        const float target = source.obstruction_;
-        const float seconds = target > source.smoothed_obstruction_
-                                  ? state.obstruction.attack_seconds
-                                  : state.obstruction.release_seconds;
-        source.smoothed_obstruction_ = smoothed(source.smoothed_obstruction_,
-                                                target, Ramp{delta, seconds});
-    }
-
-    AudioListener* listener = state.listeners.find(state.active);
-    Vec3 listener_position{};
-    if (listener != nullptr) {
-        state.refresh_velocity(*listener, delta);
-        listener_position = listener->transform_.origin;
-    }
-    for (const AudioListenerHandle handle : state.listeners.handles()) {
-        if (handle != state.active) {
-            state.refresh_velocity(state.listeners.at(handle), delta);
-        }
-    }
-
-    state.advance_mix(delta);
-    state.evaluate_environment(delta, listener_position);
-
-    const float listener_gain =
-        listener != nullptr && listener->enabled_ ? listener->gain_ : 0.0F;
-    const auto rate = static_cast<double>(state.config.sample_rate);
-
-    for (const AudioPlaybackHandle handle : state.live) {
-        PlaybackSlot& playback = state.playbacks.at(handle);
-        const AudioSource* source = state.sources.find(playback.source);
-        if (playback.source.valid() && source == nullptr) {
-            playback.finished = true;
-            continue;
-        }
-        if (source != nullptr) {
-            playback.transform = source->transform_;
-            playback.velocity = source->velocity_;
-            playback.bus = source->bus_.valid() ? source->bus_ : state.master;
-            playback.looping = source->looping_;
-            playback.spatial = source->spatial_;
-            playback.doppler = source->doppler_;
-            playback.doppler_scale = source->doppler_scale_;
-            playback.priority = source->priority_;
-            playback.attenuation = source->attenuation_;
-            playback.cone = source->cone_;
-        }
-        const ClipSlot* slot = state.clip_slot(playback.clip);
-        if (slot == nullptr) {
-            playback.finished = true;
-            continue;
-        }
-
-        VoiceParameters parameters;
-        parameters.spatial = playback.spatial;
-        float gain = playback.gain * listener_gain;
-        float rate_scale = playback.pitch;
-        if (playback.spatial && listener != nullptr) {
-            SpatialInput input;
-            input.listener_position = listener->transform_.origin;
-            input.listener_forward = listener->forward();
-            input.listener_up = listener->up();
-            input.listener_right = listener->right();
-            input.listener_velocity = listener->velocity_;
-            input.source_position = playback.transform.origin;
-            input.source_forward = -playback.transform.basis.z;
-            input.source_velocity = playback.velocity;
-            input.attenuation = playback.attenuation;
-            input.cone = playback.cone;
-            input.doppler = playback.doppler;
-            input.doppler_scale = playback.doppler_scale;
-            const SpatialResult spatial = spatialize(input);
-            parameters.gain_left = spatial.gain_left * gain;
-            parameters.gain_right = spatial.gain_right * gain;
-            rate_scale *= spatial.rate;
-            gain *= spatial.gain;
-        } else {
-            parameters.gain_left = gain;
-            parameters.gain_right = gain;
-        }
-
-        const float obstruction =
-            source != nullptr && source->occlusion_enabled_
-                ? source->smoothed_obstruction_
-                : 0.0F;
-        if (obstruction > 0.0F) {
-            const float direct =
-                1.0F - (obstruction * (1.0F - state.obstruction.direct_gain));
-            parameters.gain_left *= direct;
-            parameters.gain_right *= direct;
-            gain *= direct;
-        }
-        if (!state.bus_storage.empty() &&
-            playback.bus == state.find_bus(audio_buses::ambient)) {
-            const float ambient =
-                std::max(state.environment.ambient_gain, 0.0F);
-            parameters.gain_left *= ambient;
-            parameters.gain_right *= ambient;
-            gain *= ambient;
-        }
-
-        parameters.rate = std::clamp(rate_scale, 0.01F, 8.0F);
-        parameters.low_pass = std::clamp(
-            1.0F - (obstruction * (1.0F - state.obstruction.low_pass)), 0.02F,
-            1.0F);
-        parameters.reverb_send = std::clamp(
-            playback.reverb_send + state.environment.reverb.send, 0.0F, 1.0F);
-        playback.parameters = parameters;
-        playback.audibility = std::max(0.0F, gain);
-    }
-
-    std::vector<AudioPlaybackHandle> wanted;
-    for (const AudioPlaybackHandle handle : state.live) {
-        const PlaybackSlot& playback = state.playbacks.at(handle);
-        if (!playback.finished) {
-            wanted.push_back(handle);
-        }
-    }
-    std::ranges::sort(wanted,
-                      [&state](AudioPlaybackHandle a, AudioPlaybackHandle b) {
-                          const PlaybackSlot& first = state.playbacks.at(a);
-                          const PlaybackSlot& second = state.playbacks.at(b);
-                          if (first.priority != second.priority) {
-                              return first.priority > second.priority;
-                          }
-                          if (first.audibility != second.audibility) {
-                              return first.audibility > second.audibility;
-                          }
-                          if (a.index != b.index) {
-                              return a.index < b.index;
-                          }
-                          return a.generation < b.generation;
-                      });
-
-    const std::size_t budget = state.voices.size();
-    std::size_t promoted = 0;
-    for (const AudioPlaybackHandle handle : wanted) {
-        PlaybackSlot& playback = state.playbacks.at(handle);
-        if (promoted < budget) {
-            ++promoted;
-            continue;
-        }
-        if (playback.has_voice) {
-            state.stop_voice(playback);
-            ++state.stats.stolen_voices;
-        }
-        playback.virtualized = true;
-    }
-    promoted = 0;
-    for (const AudioPlaybackHandle handle : wanted) {
-        if (promoted >= budget) {
-            break;
-        }
-        ++promoted;
-        PlaybackSlot& playback = state.playbacks.at(handle);
-        if (playback.has_voice) {
-            MixerCommand command;
-            command.kind = MixerCommandKind::Update;
-            command.voice = playback.voice;
-            command.generation = playback.generation;
-            command.bus = state.bus_index(playback.bus);
-            command.looping = playback.looping;
-            command.parameters = playback.parameters;
-            state.push(command);
-            continue;
-        }
-        std::uint32_t free_voice = static_cast<std::uint32_t>(budget);
-        for (std::uint32_t index = 0; index < budget; ++index) {
-            if (!state.voices[index].used) {
-                free_voice = index;
-                break;
-            }
-        }
-        if (free_voice >= budget) {
-            playback.virtualized = true;
-            continue;
-        }
-        if (!state.start_voice(playback, handle, free_voice)) {
-            playback.virtualized = true;
-            continue;
-        }
-        if (playback.paused) {
-            MixerCommand command;
-            command.kind = MixerCommandKind::Pause;
-            command.voice = playback.voice;
-            command.generation = playback.generation;
-            state.push(command);
-        }
-    }
-
-    for (const AudioPlaybackHandle handle : state.live) {
-        PlaybackSlot& playback = state.playbacks.at(handle);
-        if (playback.finished) {
-            continue;
-        }
-        if (playback.has_ring && !playback.paused && !state.suspended) {
-            state.pump(playback);
-        }
-        if (playback.paused || state.suspended) {
-            continue;
-        }
-        const ClipSlot* slot = state.clip_slot(playback.clip);
-        if (slot == nullptr) {
-            continue;
-        }
-        const double advance =
-            static_cast<double>(delta) * rate *
-            static_cast<double>(playback.parameters.rate) *
-            (static_cast<double>(slot->info.sample_rate) / rate);
-        playback.position += advance;
-        const auto frames = static_cast<double>(slot->info.frames.value);
-        if (frames > 0.0 && playback.position >= frames) {
-            if (playback.looping) {
-                playback.position = std::fmod(playback.position, frames);
-            } else if (playback.virtualized) {
-                playback.finished = true;
-            } else {
-                playback.position = frames;
-            }
-        }
-    }
-
-    {
-        MixerCommand command;
-        command.kind = MixerCommandKind::Master;
-        command.master_gain =
-            state.suspended ? 0.0F : state.master_gain * state.mix_master();
-        state.push(command);
-    }
-    {
-        MixerCommand command;
-        command.kind = MixerCommandKind::Suspend;
-        command.flag = state.suspended;
-        state.push(command);
-    }
-    if (state.buses_dirty) {
-        state.publish_buses();
-    }
-    state.publish_reverb();
-
-    state.schedule_queries(listener_position);
-
-    state.stats.sources = state.sources.size();
-    state.stats.voices = state.playbacks.size();
-    state.stats.virtual_voices = 0;
-    state.stats.audible_voices = 0;
-    for (const AudioPlaybackHandle handle : state.playbacks.handles()) {
-        const PlaybackSlot& playback = state.playbacks.at(handle);
-        if (playback.virtualized) {
-            ++state.stats.virtual_voices;
-        } else if (playback.audibility > minimum_audible_gain) {
-            ++state.stats.audible_voices;
-        }
-    }
-
-    if (state.backend == AudioBackendKind::Null && delta > 0.0F) {
-        state.mixer->advance(
-            static_cast<std::size_t>(static_cast<double>(delta) * rate));
-    }
-    state.stats.rendered_frames = state.mixer->rendered_frames();
-    state.drain_events();
+    impl_->update(delta_seconds);
 }
 
 std::size_t AudioWorld::render(std::span<float> interleaved_stereo) {
-    const std::size_t frames = impl_->mixer->render(interleaved_stereo);
-    impl_->stats.rendered_frames = impl_->mixer->rendered_frames();
-    return frames;
+    return voxel_audio_world_render(impl_->token(), interleaved_stereo.data(),
+                                    interleaved_stereo.size() /
+                                        audio_channel_count);
 }
 
 } // namespace voxel

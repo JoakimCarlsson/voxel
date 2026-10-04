@@ -1,6 +1,7 @@
 #include "assets/file_io.hpp"
 #include "assets/json.hpp"
 #include "assets/property_json.hpp"
+#include "audio/audio_bridge.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -163,18 +164,6 @@ Guid save_audio_resource(const AudioResourceAsset& asset,
     return ensure_asset_meta(path).id;
 }
 
-std::uint64_t AudioSelector::next() noexcept {
-    state_ += 0x9E3779B97F4A7C15ull;
-    std::uint64_t value = state_;
-    value = (value ^ (value >> 30u)) * 0xBF58476D1CE4E5B9ull;
-    value = (value ^ (value >> 27u)) * 0x94D049BB133111EBull;
-    return value ^ (value >> 31u);
-}
-
-float AudioSelector::unit() noexcept {
-    return static_cast<float>(next() >> 40u) / 16777216.0F;
-}
-
 void AudioSelector::reset() noexcept {
     cursor_ = 0;
     recent_.clear();
@@ -182,95 +171,49 @@ void AudioSelector::reset() noexcept {
 }
 
 AudioSelection AudioSelector::select(const AudioResourceAsset& asset) {
+    std::vector<VoxelAudioEntry> entries;
+    entries.reserve(asset.entries.size());
+    for (const AudioResourceEntry& entry : asset.entries) {
+        entries.push_back(VoxelAudioEntry{entry.weight, entry.gain});
+    }
+    VoxelAudioResourceShape shape{};
+    shape.mode = static_cast<std::uint32_t>(asset.mode);
+    shape.avoid_recent = asset.avoid_recent;
+    shape.gain_minimum = asset.gain.minimum;
+    shape.gain_maximum = asset.gain.maximum;
+    shape.pitch_minimum = asset.pitch.minimum;
+    shape.pitch_maximum = asset.pitch.maximum;
+    shape.entries = entries.data();
+    shape.entry_count = entries.size();
+
+    const std::size_t room = asset.entries.size() + 1;
+    std::vector<std::uint64_t> recent(std::max(recent_.size(), room));
+    std::vector<std::uint64_t> bag(std::max(bag_.size(), room));
+    std::ranges::copy(recent_, recent.begin());
+    std::ranges::copy(bag_, bag.begin());
+    VoxelAudioSelector selector{};
+    selector.state = state_;
+    selector.cursor = cursor_;
+    selector.recent = recent.data();
+    selector.recent_length = recent_.size();
+    selector.recent_capacity = recent.size();
+    selector.bag = bag.data();
+    selector.bag_length = bag_.size();
+    selector.bag_capacity = bag.size();
+    VoxelAudioSelection chosen{};
+    voxel_audio_select(&selector, &shape, &chosen);
+
+    state_ = selector.state;
+    cursor_ = static_cast<std::size_t>(selector.cursor);
+    recent_.assign(recent.begin(),
+                   recent.begin() +
+                       static_cast<std::ptrdiff_t>(selector.recent_length));
+    bag_.assign(bag.begin(),
+                bag.begin() + static_cast<std::ptrdiff_t>(selector.bag_length));
     AudioSelection selection;
-    const std::size_t count = asset.entries.size();
-    if (count == 0) {
-        selection.gain = -1.0F;
-        return selection;
-    }
-    const std::size_t avoid =
-        std::min<std::size_t>(asset.avoid_recent, count > 1 ? count - 1 : 0);
-
-    std::size_t chosen = 0;
-    switch (asset.mode) {
-    case AudioSelectionMode::Sequential:
-        chosen = cursor_ % count;
-        cursor_ = (cursor_ + 1) % count;
-        break;
-    case AudioSelectionMode::Shuffle: {
-        if (bag_.empty()) {
-            bag_.resize(count);
-            for (std::size_t index = 0; index < count; ++index) {
-                bag_[index] = index;
-            }
-            for (std::size_t index = count; index > 1; --index) {
-                const std::size_t swap =
-                    static_cast<std::size_t>(next() % index);
-                std::swap(bag_[index - 1], bag_[swap]);
-            }
-            if (!recent_.empty() && count > 1 &&
-                bag_.back() == recent_.back()) {
-                std::swap(bag_.back(), bag_.front());
-            }
-        }
-        chosen = bag_.back();
-        bag_.pop_back();
-        break;
-    }
-    case AudioSelectionMode::Random: {
-        float total = 0.0F;
-        for (std::size_t index = 0; index < count; ++index) {
-            if (std::ranges::find(recent_, index) == recent_.end()) {
-                total += std::max(asset.entries[index].weight, 0.0F);
-            }
-        }
-        if (total <= 0.0F) {
-            recent_.clear();
-            for (const AudioResourceEntry& entry : asset.entries) {
-                total += std::max(entry.weight, 0.0F);
-            }
-        }
-        if (total <= 0.0F) {
-            chosen = static_cast<std::size_t>(next() % count);
-            break;
-        }
-        float ticket = unit() * total;
-        chosen = count - 1;
-        for (std::size_t index = 0; index < count; ++index) {
-            if (std::ranges::find(recent_, index) != recent_.end()) {
-                continue;
-            }
-            ticket -= std::max(asset.entries[index].weight, 0.0F);
-            if (ticket <= 0.0F) {
-                chosen = index;
-                break;
-            }
-        }
-        break;
-    }
-    }
-
-    if (avoid > 0) {
-        std::erase(recent_, chosen);
-        recent_.push_back(chosen);
-        while (recent_.size() > avoid) {
-            recent_.erase(recent_.begin());
-        }
-    }
-
-    const AudioResourceEntry& entry = asset.entries[chosen];
-    selection.entry = chosen;
-    selection.gain =
-        std::max(entry.gain, 0.0F) *
-        (asset.gain.fixed()
-             ? asset.gain.minimum
-             : asset.gain.minimum +
-                   (unit() * (asset.gain.maximum - asset.gain.minimum)));
-    selection.pitch =
-        asset.pitch.fixed()
-            ? asset.pitch.minimum
-            : asset.pitch.minimum +
-                  (unit() * (asset.pitch.maximum - asset.pitch.minimum));
+    selection.entry = static_cast<std::size_t>(chosen.entry);
+    selection.gain = chosen.gain;
+    selection.pitch = chosen.pitch;
     return selection;
 }
 

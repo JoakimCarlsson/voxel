@@ -55,7 +55,7 @@ engine/
   scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, animation players, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
-  audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
+  audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
   vfx/                    Particle emitters, their headless simulation and ParticleWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                HLSL sources and includes compiled to SPIR-V by dxc
@@ -70,7 +70,7 @@ engine/
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
   templates/              Project and behaviour file templates
-  rust/voxel_vox/         The Rust crate that parses .vox bytes, built by Cargo from engine/CMakeLists.txt
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 

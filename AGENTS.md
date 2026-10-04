@@ -38,7 +38,7 @@ engine/
   scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, animation players, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
-  audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
+  audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
   vfx/                    Particle emitters, their headless simulation and ParticleWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
   shaders/                HLSL sources and includes compiled to SPIR-V by dxc
@@ -53,7 +53,7 @@ engine/
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
   templates/              Project and behaviour file templates
-  rust/voxel_vox/         The Rust crate that parses .vox bytes, built by Cargo from engine/CMakeLists.txt
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -133,13 +133,15 @@ process, so no game code is ever loaded into the editor. A project without a
 - The renderer keeps one frame in flight, which is the only reason host writes
   and descriptor rebuilds during recording are safe. Any move to multiple
   frames in flight must revisit every host write.
-- Rust in the engine is a small library behind one C ABI function, and the
-  C++ side owns every allocation: Rust receives input bytes and fills buffers
-  C++ allocated, and no standard library object, exception or pointer to Rust
-  memory crosses it. `engine/rust/voxel_vox` is built by Cargo from
-  `engine/CMakeLists.txt` with no dependency outside the repository; its
-  `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` stay clean.
-  It documents every item, private ones included, as Rust code does throughout.
+- Rust in the engine is a Cargo workspace in `engine/rust`, linked as the one
+  static library `voxel_native`, which is the only crate with a C ABI. The C++
+  side owns every allocation: Rust receives inputs and fills structs and
+  buffers C++ allocated, and no standard library object, exception or pointer
+  to Rust memory crosses it. The workspace is built by Cargo from
+  `engine/CMakeLists.txt` with no dependency outside the repository;
+  `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets -- -D warnings` stay clean, and every
+  item is documented, private ones included.
 - Keep the engine independently configurable and buildable without the root
   project or `editor/`. Its project declaration, C++23 requirement,
   options, dependencies, warnings, sanitizers and static analysis stay in

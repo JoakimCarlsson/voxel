@@ -1,4 +1,3 @@
-#include "audio/audio_stream.hpp"
 #include "tests/check.hpp"
 
 #include <algorithm>
@@ -72,48 +71,13 @@ write_wav(const char* name, std::uint32_t frames, std::uint16_t channels) {
 
 void test_audio_stream() {
     const std::filesystem::path path = write_wav("music.wav", 624000, 1);
-    const std::unique_ptr<AudioStream> stream = open_audio_stream(path);
-    VOXEL_CHECK(stream->info().channels == 1);
-    VOXEL_CHECK(stream->info().sample_rate == 48000);
-    VOXEL_CHECK(stream->info().frames.value == 624000);
-    VOXEL_CHECK(stream->info().policy == AudioStreamPolicy::Automatic);
-    VOXEL_CHECK(
-        resolved_stream_policy(AudioStreamPolicy::Automatic, stream->info()) ==
-        AudioStreamPolicy::Stream);
-
-    std::vector<float> block(1024, 0.0F);
-    VOXEL_CHECK(stream->read(block) == 1024);
-    VOXEL_CHECK(approx(block[0], 0.5F, 1e-3F));
-    stream->seek(623000);
-    VOXEL_CHECK(stream->read(block) == 1000);
-    VOXEL_CHECK(stream->read(block) == 0);
-    stream->seek(0);
-    VOXEL_CHECK(stream->read(block) == 1024);
-
     const AudioClipInfo header = read_audio_clip_info(path);
+    VOXEL_CHECK(header.channels == 1);
+    VOXEL_CHECK(header.sample_rate == 48000);
     VOXEL_CHECK(header.frames.value == 624000);
-
-    StreamRing ring;
-    ring.configure(StreamShape{1, 8});
-    VOXEL_CHECK(ring.channels() == 1);
-    VOXEL_CHECK(ring.readable_frames() == 0);
-    VOXEL_CHECK(ring.writable_frames() == 8);
-    const std::vector<float> three{0.25F, 0.5F, 0.75F};
-    ring.write(three);
-    VOXEL_CHECK(ring.readable_frames() == 3);
-    VOXEL_CHECK(ring.writable_frames() == 5);
-    StereoSample frame{};
-    VOXEL_CHECK(ring.read_frame(frame));
-    VOXEL_CHECK(approx(frame.left, 0.25F));
-    VOXEL_CHECK(approx(frame.right, 0.25F));
-    VOXEL_CHECK(ring.read_frame(frame));
-    VOXEL_CHECK(ring.read_frame(frame));
-    VOXEL_CHECK(!ring.read_frame(frame));
-    VOXEL_CHECK(!ring.exhausted());
-    ring.set_exhausted(true);
-    VOXEL_CHECK(ring.exhausted());
-    ring.reset();
-    VOXEL_CHECK(!ring.exhausted());
+    VOXEL_CHECK(header.policy == AudioStreamPolicy::Automatic);
+    VOXEL_CHECK(resolved_stream_policy(AudioStreamPolicy::Automatic, header) ==
+                AudioStreamPolicy::Stream);
 
     AudioWorldConfig config;
     config.backend = AudioBackendKind::Offline;

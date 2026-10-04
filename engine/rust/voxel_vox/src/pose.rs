@@ -2,9 +2,9 @@
 //! engine axes (Y up, meters).
 
 use crate::error::Error;
-use crate::math::{Basis, Transform, Vec3};
 use crate::model::Dims;
 use crate::number;
+use voxel_math::{Basis, Transform, Vec3};
 
 /// The packed rotation byte that encodes the identity.
 pub(crate) const IDENTITY_ROTATION_BYTE: u8 = 4;

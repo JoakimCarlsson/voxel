@@ -13,7 +13,7 @@ extern "C" {
 
 /**
  * A caller-owned byte buffer that Rust writes into. Mirrors `Buffer` in
- * `engine/rust/voxel_vox/src/ffi.rs`.
+ * `engine/rust/voxel_native/src/ffi/buffer.rs`.
  */
 struct VoxelVoxBuffer {
     /** First byte; may be null when capacity is zero. */
@@ -25,7 +25,8 @@ struct VoxelVoxBuffer {
 };
 
 /**
- * Outcomes of voxel_vox_parse. Mirror `Status` in the Rust crate.
+ * Outcomes of voxel_vox_parse. Mirror `Status` in the Rust crate
+ * (`ffi/status.rs`).
  */
 inline constexpr std::int32_t voxel_vox_ok = 0;
 inline constexpr std::int32_t voxel_vox_buffer_too_small = 1;
@@ -34,7 +35,7 @@ inline constexpr std::int32_t voxel_vox_out_of_range = 4;
 
 /**
  * @brief Parses vox bytes into the flat layout documented in
- * `engine/rust/voxel_vox/src/encode.rs`.
+ * `engine/rust/voxel_native/src/ffi/vox_layout.rs`.
  * @param bytes The whole file; may be null when length is zero.
  * @param length Size of bytes.
  * @param output Receives the encoded model. On voxel_vox_ok its length is the

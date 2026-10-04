@@ -160,17 +160,6 @@ class AudioSelector final {
     }
 
   private:
-    /**
-     * @brief Advances the generator.
-     * @return Next 64-bit random value.
-     */
-    [[nodiscard]] std::uint64_t next() noexcept;
-    /**
-     * @brief Draws a random value.
-     * @return Value in 0..1.
-     */
-    [[nodiscard]] float unit() noexcept;
-
     std::uint64_t state_{0x9E3779B97F4A7C15ull};
     std::size_t cursor_{};
     std::vector<std::size_t> recent_;

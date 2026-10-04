@@ -1,0 +1,15 @@
+//! The C ABI of the engine's Rust code.
+//!
+//! Ownership never crosses the boundary. The caller owns every input and every
+//! output; this side reads inputs, writes into caller-allocated structs and
+//! [`buffer::Buffer`]s, and allocates nothing for the caller to free. No
+//! standard library object, exception or pointer to Rust memory crosses it.
+
+mod audio;
+mod audio_clip;
+mod audio_types;
+mod audio_world;
+mod buffer;
+mod status;
+mod vox;
+mod vox_layout;

@@ -5,7 +5,7 @@
 - CMake 3.25 or newer
 - Ninja
 - A C++23 compiler
-- Rust 1.88 or newer with `cargo`, for the `.vox` parser in `engine/rust/voxel_vox`
+- Rust 1.88 or newer with `cargo`, for the Rust crates in `engine/rust`
 - clang-format, clang-tidy and run-clang-tidy
 - GNU Make
 - A Vulkan 1.3 driver and `dxc`

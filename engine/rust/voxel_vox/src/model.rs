@@ -1,6 +1,6 @@
 //! The parsed form of a `.vox` file, in engine axes and engine units.
 
-use crate::math::Transform;
+use voxel_math::Transform;
 
 /// A voxel extent along each axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub struct Placement {
     /// The `_name` of the transform node; may be empty.
     pub name: Vec<u8>,
     /// The absolute pose in meters.
-    pub(crate) transform: Transform,
+    pub transform: Transform,
     /// The index of the parent placement, or `-1` for a root.
     pub parent: i32,
     /// The index of the object, or `-1` for a group.

@@ -33,7 +33,8 @@ scene audio coordination and acoustic environment
 
 | Directory | Holds |
 | --- | --- |
-| `engine/audio/` | The reusable subsystem: clips, the mixer, spatial maths, zones, the world |
+| `engine/audio/` | The C++ face of the subsystem: the world's authored sources, listeners, zones and buses, the clip class, the output device and the non-WAV decoders |
+| `engine/rust/voxel_audio/` | The Rust crate behind it: WAV decoding and streaming, the mixer, reverb, spatialisation, zones, mix blending, resource selection and the world's update, reached through `voxel_native` |
 | `engine/drivers/audio/miniaudio/` | The device and decoder driver, built by `VOXEL_ENABLE_AUDIO` |
 | `engine/drivers/audio/null/` | The silent driver that stands in when audio is off |
 | `engine/scene/scene_audio.cpp` | The scene seam: asset resolution, obstruction rays, per-frame submission |

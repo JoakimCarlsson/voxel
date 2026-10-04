@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::bytes::Reader;
 use crate::error::Error;
-use crate::math::{Basis, Vec3};
 use crate::pose;
+use voxel_math::{Basis, Vec3};
 
 /// A transform node: its name, child node, and the rotation and translation of
 /// its first frame.

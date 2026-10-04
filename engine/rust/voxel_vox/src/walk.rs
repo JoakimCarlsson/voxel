@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use crate::error::Error;
 use crate::graph::{Graph, TransformNode};
-use crate::math::{Basis, Vec3};
 use crate::model::{Dims, Object, Placement};
 use crate::pose::{VOXEL_SIZE_METERS, placement_transform};
+use voxel_math::{Basis, Vec3};
 
 /// The deepest nesting the walk accepts.
 const MAX_DEPTH: usize = 256;

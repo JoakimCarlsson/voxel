@@ -52,7 +52,7 @@ plays silence rather than stuttering or blocking.
 
 | Method | Notes |
 | --- | --- |
-| `add_clip(AudioClip)` | Takes ownership and returns an `AudioClipHandle`. |
+| `add_clip(const AudioClip&)` | Copies the clip into the world and returns an `AudioClipHandle`. |
 | `add_streaming_clip(path)` | Reads the header and keeps the path. Each voice on it decodes into its own bounded ring instead of holding the whole file. Throws if the file cannot be opened or this build cannot stream its format. |
 | `clip_streams(handle)` | Whether that clip streams. |
 | `has_clip`, `clip_info`, `clips` | `clip_info` throws for a dead handle. |

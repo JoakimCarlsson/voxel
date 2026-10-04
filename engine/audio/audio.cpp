@@ -1,41 +1,21 @@
-#include <algorithm>
-#include <cmath>
+#include "audio/audio_bridge.hpp"
+
 #include <voxel/audio.hpp>
 
 namespace voxel {
-namespace {
-
-constexpr std::uint32_t fnv_offset = 2166136261u;
-constexpr std::uint32_t fnv_prime = 16777619u;
-
-} // namespace
-
 AudioFrames audio_frames_from_seconds(double seconds,
                                       std::uint32_t sample_rate) {
-    if (seconds <= 0.0 || sample_rate == 0) {
-        return AudioFrames{};
-    }
-    return AudioFrames{static_cast<std::int64_t>(
-        std::llround(seconds * static_cast<double>(sample_rate)))};
+    return AudioFrames{voxel_audio_frames_from_seconds(seconds, sample_rate)};
 }
 
 double audio_seconds_from_frames(AudioFrames frames,
                                  std::uint32_t sample_rate) {
-    if (sample_rate == 0) {
-        return 0.0;
-    }
-    return static_cast<double>(frames.value) / static_cast<double>(sample_rate);
+    return voxel_audio_seconds_from_frames(frames.value, sample_rate);
 }
 
 AudioBusId audio_bus_id(std::string_view name) noexcept {
-    std::uint32_t hash = fnv_offset;
-    for (const char character : name) {
-        hash ^= static_cast<std::uint32_t>(static_cast<unsigned char>(
-            character >= 'A' && character <= 'Z' ? character + ('a' - 'A')
-                                                 : character));
-        hash *= fnv_prime;
-    }
-    return AudioBusId{hash == 0 ? fnv_prime : hash};
+    return AudioBusId{voxel_audio_bus_id(
+        reinterpret_cast<const std::uint8_t*>(name.data()), name.size())};
 }
 
 std::string_view audio_rolloff_key(AudioRolloff rolloff) noexcept {
@@ -83,17 +63,11 @@ AudioStreamPolicy audio_stream_policy_from_key(std::string_view key) noexcept {
 }
 
 float audio_decibels_to_gain(float decibels) noexcept {
-    if (decibels <= -80.0F) {
-        return 0.0F;
-    }
-    return std::pow(10.0F, decibels / 20.0F);
+    return voxel_audio_decibels_to_gain(decibels);
 }
 
 float audio_gain_to_decibels(float gain) noexcept {
-    if (gain <= 0.0F) {
-        return -80.0F;
-    }
-    return std::max(-80.0F, 20.0F * std::log10(gain));
+    return voxel_audio_gain_to_decibels(gain);
 }
 
 } // namespace voxel

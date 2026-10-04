@@ -610,14 +610,14 @@ class AudioWorld final {
      * @param clip Clip to store.
      * @return Clip handle.
      */
-    [[nodiscard]] AudioClipHandle add_clip(AudioClip clip);
+    [[nodiscard]] AudioClipHandle add_clip(const AudioClip& clip);
     /**
      * @brief Registers a clip streamed from a file.
      * @param path Audio file path.
      * @return Clip handle.
      */
     [[nodiscard]] AudioClipHandle
-    add_streaming_clip(std::filesystem::path path);
+    add_streaming_clip(const std::filesystem::path& path);
     /**
      * @brief Tells whether a clip streams.
      * @param handle Clip handle.
@@ -654,7 +654,7 @@ class AudioWorld final {
      * @return Resource handle.
      */
     [[nodiscard]] AudioResourceHandle
-    add_resource(AudioResourceAsset asset,
+    add_resource(const AudioResourceAsset& asset,
                  std::span<const AudioClipHandle> clips);
     /**
      * @brief Registers a resource that plays one clip.

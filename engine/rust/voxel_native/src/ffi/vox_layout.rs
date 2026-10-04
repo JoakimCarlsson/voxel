@@ -12,9 +12,8 @@
 //!    `f32` (basis columns x, y, z, then the origin), an `i32` parent and an
 //!    `i32` object.
 
-use crate::error::Error;
-use crate::math::Vec3;
-use crate::model::{MaterialFields, Model};
+use voxel_math::Vec3;
+use voxel_vox::{Error, MaterialFields, Model};
 
 /// Mask bit of the metallic field.
 const METALLIC: u32 = 1;
@@ -86,7 +85,7 @@ fn put_fields(out: &mut Vec<u8>, fields: &MaterialFields) {
 /// # Errors
 ///
 /// Fails when a count or length does not fit in a `u32`.
-pub(crate) fn encode(model: &Model) -> Result<Vec<u8>, Error> {
+pub(super) fn encode(model: &Model) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     put_len(&mut out, model.colors.len())?;
     for color in &model.colors {

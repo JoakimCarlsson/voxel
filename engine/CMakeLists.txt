@@ -51,43 +51,43 @@ find_program(VOXEL_CARGO NAMES cargo
           "$ENV{USERPROFILE}/.cargo/bin"
     REQUIRED)
 
-set(VOXEL_VOX_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/voxel_vox")
-set(VOXEL_VOX_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust")
-set(VOXEL_VOX_RUST_PROFILE_DIR "$<IF:$<CONFIG:Debug>,debug,release>")
+set(VOXEL_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+set(VOXEL_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust")
+set(VOXEL_RUST_PROFILE_DIR "$<IF:$<CONFIG:Debug>,debug,release>")
 if(MSVC)
-    set(VOXEL_VOX_RUST_LIBRARY_NAME voxel_vox.lib)
+    set(VOXEL_RUST_LIBRARY_NAME voxel_native.lib)
 else()
-    set(VOXEL_VOX_RUST_LIBRARY_NAME libvoxel_vox.a)
+    set(VOXEL_RUST_LIBRARY_NAME libvoxel_native.a)
 endif()
-set(VOXEL_VOX_RUST_LIBRARY
-    "${VOXEL_VOX_RUST_TARGET_DIR}/${VOXEL_VOX_RUST_PROFILE_DIR}/${VOXEL_VOX_RUST_LIBRARY_NAME}")
-file(GLOB_RECURSE VOXEL_VOX_RUST_SOURCES CONFIGURE_DEPENDS
-    "${VOXEL_VOX_RUST_DIR}/src/*.rs")
+set(VOXEL_RUST_LIBRARY
+    "${VOXEL_RUST_TARGET_DIR}/${VOXEL_RUST_PROFILE_DIR}/${VOXEL_RUST_LIBRARY_NAME}")
+file(GLOB_RECURSE VOXEL_RUST_SOURCES CONFIGURE_DEPENDS
+    "${VOXEL_RUST_DIR}/*/src/*.rs")
 
-add_custom_target(voxel_vox_rust
-    COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${VOXEL_VOX_RUST_TARGET_DIR}"
+add_custom_target(voxel_rust
+    COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${VOXEL_RUST_TARGET_DIR}"
             ${VOXEL_CARGO} build --locked $<IF:$<CONFIG:Debug>,--profile=dev,--profile=release>
-            --manifest-path "${VOXEL_VOX_RUST_DIR}/Cargo.toml"
-    BYPRODUCTS "${VOXEL_VOX_RUST_LIBRARY}"
-    SOURCES "${VOXEL_VOX_RUST_DIR}/Cargo.toml" ${VOXEL_VOX_RUST_SOURCES}
-    COMMENT "cargo build voxel_vox"
+            --package voxel_native --manifest-path "${VOXEL_RUST_DIR}/Cargo.toml"
+    BYPRODUCTS "${VOXEL_RUST_LIBRARY}"
+    SOURCES "${VOXEL_RUST_DIR}/Cargo.toml" ${VOXEL_RUST_SOURCES}
+    COMMENT "cargo build voxel_native"
     VERBATIM
 )
 
-add_library(voxel_vox STATIC IMPORTED GLOBAL)
-set_target_properties(voxel_vox PROPERTIES
+add_library(voxel_native STATIC IMPORTED GLOBAL)
+set_target_properties(voxel_native PROPERTIES
     IMPORTED_LOCATION
-        "${VOXEL_VOX_RUST_TARGET_DIR}/release/${VOXEL_VOX_RUST_LIBRARY_NAME}"
+        "${VOXEL_RUST_TARGET_DIR}/release/${VOXEL_RUST_LIBRARY_NAME}"
     IMPORTED_LOCATION_DEBUG
-        "${VOXEL_VOX_RUST_TARGET_DIR}/debug/${VOXEL_VOX_RUST_LIBRARY_NAME}")
-add_dependencies(voxel_vox voxel_vox_rust)
+        "${VOXEL_RUST_TARGET_DIR}/debug/${VOXEL_RUST_LIBRARY_NAME}")
+add_dependencies(voxel_native voxel_rust)
 if(WIN32)
-    set_property(TARGET voxel_vox PROPERTY INTERFACE_LINK_LIBRARIES
+    set_property(TARGET voxel_native PROPERTY INTERFACE_LINK_LIBRARIES
         advapi32 bcrypt kernel32 ntdll userenv ws2_32)
 elseif(APPLE)
-    set_property(TARGET voxel_vox PROPERTY INTERFACE_LINK_LIBRARIES System)
+    set_property(TARGET voxel_native PROPERTY INTERFACE_LINK_LIBRARIES System)
 else()
-    set_property(TARGET voxel_vox PROPERTY INTERFACE_LINK_LIBRARIES
+    set_property(TARGET voxel_native PROPERTY INTERFACE_LINK_LIBRARIES
         ${CMAKE_DL_LIBS} m pthread)
 endif()
 
@@ -241,11 +241,8 @@ add_library(voxel_engine STATIC
     assets/vox_reader.cpp
     audio/audio.cpp
     audio/audio_clip.cpp
-    audio/audio_stream.cpp
     audio/audio_world.cpp
     audio/audio_zone.cpp
-    audio/mixer.cpp
-    audio/spatial.cpp
     core/app.cpp
     core/task_pool.cpp
     core/engine.cpp
@@ -440,7 +437,7 @@ target_include_directories(voxel_engine
 
 target_compile_features(voxel_engine PUBLIC cxx_std_23)
 set_target_properties(voxel_engine PROPERTIES CXX_EXTENSIONS OFF)
-target_link_libraries(voxel_engine PRIVATE voxel_stb voxel_vox)
+target_link_libraries(voxel_engine PRIVATE voxel_stb voxel_native)
 target_link_libraries(voxel_engine
     PRIVATE
         SDL3::SDL3-static
@@ -525,13 +522,11 @@ if(VOXEL_BUILD_TESTS)
         tests/test_asset_meta.cpp
         tests/test_audio_authoring.cpp
         tests/test_audio_clip.cpp
-        tests/test_audio_mixer.cpp
         tests/test_animation.cpp
         tests/test_particles.cpp
         tests/test_particle_field.cpp
         tests/test_audio_resource.cpp
         tests/test_audio_stream.cpp
-        tests/test_audio_spatial.cpp
         tests/test_audio_world.cpp
         tests/test_audio_zone.cpp
         tests/test_scene_audio.cpp
@@ -561,4 +556,9 @@ if(VOXEL_BUILD_TESTS)
         target_compile_options(voxel_engine_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME voxel_engine_tests COMMAND voxel_engine_tests)
+    add_test(NAME voxel_rust_tests
+        COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${VOXEL_RUST_TARGET_DIR}"
+                ${VOXEL_CARGO} test --workspace --locked
+                --profile=$<IF:$<CONFIG:Debug>,dev,release>
+                --manifest-path "${VOXEL_RUST_DIR}/Cargo.toml")
 endif()

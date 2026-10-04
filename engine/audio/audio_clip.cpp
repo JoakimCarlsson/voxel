@@ -1,12 +1,11 @@
 #include "assets/file_io.hpp"
+#include "audio/audio_bridge.hpp"
 #include "audio/audio_decode.hpp"
 #include "audio/audio_stream.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <cstring>
-#include <numbers>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <voxel/audio_clip.hpp>
@@ -15,6 +14,11 @@ namespace voxel {
 namespace {
 
 constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
+
+/**
+ * Bytes reserved for an error description from the Rust audio code.
+ */
+constexpr std::size_t message_capacity = 256;
 
 /**
  * @brief Lowercases ASCII letters.
@@ -31,188 +35,57 @@ constexpr std::array<std::string_view, 3> extensions{".wav", ".flac", ".mp3"};
 }
 
 /**
- * @brief Reads a little-endian 32-bit value.
- * @param bytes Source bytes.
- * @param offset Byte offset.
- * @return The value.
- * @throws std::runtime_error When the bytes end inside the value.
+ * @brief Converts a clip description from the bridge layout.
+ * @param info Bridge description.
+ * @return The description.
  */
-[[nodiscard]] std::uint32_t read_u32(std::span<const std::byte> bytes,
-                                     std::size_t offset) {
-    if (offset + 4 > bytes.size()) {
-        throw std::runtime_error{"the audio file ends inside a header"};
-    }
-    std::uint32_t value = 0;
-    for (std::size_t index = 0; index < 4; ++index) {
-        value |= static_cast<std::uint32_t>(
-                     static_cast<unsigned char>(bytes[offset + index]))
-                 << (8u * index);
-    }
-    return value;
+[[nodiscard]] AudioClipInfo
+from_bridge(const VoxelAudioClipInfo& info) noexcept {
+    AudioClipInfo result;
+    result.format = static_cast<AudioFormat>(info.format);
+    result.sample_rate = info.sample_rate;
+    result.channels = info.channels;
+    result.frames = AudioFrames{info.frames};
+    result.policy = static_cast<AudioStreamPolicy>(info.policy);
+    return result;
 }
 
 /**
- * @brief Reads a little-endian 16-bit value.
- * @param bytes Source bytes.
- * @param offset Byte offset.
- * @return The value.
- * @throws std::runtime_error When the bytes end inside the value.
+ * @brief Throws the failure Rust described.
+ * @param message Buffer Rust wrote its description into.
+ * @param storage The text behind the buffer.
+ * @throws std::runtime_error Always.
  */
-[[nodiscard]] std::uint16_t read_u16(std::span<const std::byte> bytes,
-                                     std::size_t offset) {
-    if (offset + 2 > bytes.size()) {
-        throw std::runtime_error{"the audio file ends inside a header"};
-    }
-    return static_cast<std::uint16_t>(
-        static_cast<unsigned char>(bytes[offset]) |
-        (static_cast<unsigned char>(bytes[offset + 1]) << 8u));
+[[noreturn]] void throw_failure(const VoxelAudioBuffer& message,
+                                std::string& storage) {
+    storage.resize(std::min(message.length, storage.size()));
+    throw std::runtime_error{storage};
 }
 
 /**
- * @brief Tests for a chunk tag at an offset.
- * @param bytes Source bytes.
- * @param offset Byte offset.
- * @param tag Expected tag.
- * @return True when the tag matches.
- */
-[[nodiscard]] bool tag_is(std::span<const std::byte> bytes, std::size_t offset,
-                          std::string_view tag) {
-    if (offset + tag.size() > bytes.size()) {
-        return false;
-    }
-    for (std::size_t index = 0; index < tag.size(); ++index) {
-        if (static_cast<char>(bytes[offset + index]) != tag[index]) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/**
- * Byte offset, bit depth and float flag of one PCM sample.
- */
-struct PcmField {
-    std::size_t offset{};
-    std::uint16_t bits{};
-    bool floating{};
-};
-
-/**
- * @brief Decodes one PCM or float sample to float.
- * @param bytes Source bytes.
- * @param field Sample location and encoding.
- * @return The sample in [-1, 1].
- * @throws std::runtime_error For an unsupported width.
- */
-[[nodiscard]] float sample_from_pcm(std::span<const std::byte> bytes,
-                                    const PcmField& field) {
-    const std::size_t offset = field.offset;
-    const std::uint16_t bits_per_sample = field.bits;
-    if (field.floating) {
-        if (bits_per_sample == 32) {
-            float value = 0.0F;
-            std::memcpy(&value, bytes.data() + offset, sizeof(value));
-            return value;
-        }
-        double value = 0.0;
-        std::memcpy(&value, bytes.data() + offset, sizeof(value));
-        return static_cast<float>(value);
-    }
-    switch (bits_per_sample) {
-    case 8:
-        return (static_cast<float>(static_cast<unsigned char>(bytes[offset])) -
-                128.0F) /
-               128.0F;
-    case 16: {
-        const auto value = static_cast<std::int16_t>(read_u16(bytes, offset));
-        return static_cast<float>(value) / 32768.0F;
-    }
-    case 24: {
-        std::int32_t value = static_cast<std::int32_t>(
-                                 static_cast<unsigned char>(bytes[offset])) |
-                             (static_cast<std::int32_t>(
-                                  static_cast<unsigned char>(bytes[offset + 1]))
-                              << 8) |
-                             (static_cast<std::int32_t>(
-                                  static_cast<unsigned char>(bytes[offset + 2]))
-                              << 16);
-        if ((value & 0x00800000) != 0) {
-            value |= static_cast<std::int32_t>(0xFF000000u);
-        }
-        return static_cast<float>(value) / 8388608.0F;
-    }
-    case 32: {
-        const auto value = static_cast<std::int32_t>(read_u32(bytes, offset));
-        return static_cast<float>(value) / 2147483648.0F;
-    }
-    default:
-        break;
-    }
-    throw std::runtime_error{"unsupported WAV sample width " +
-                             std::to_string(bits_per_sample)};
-}
-
-/**
- * @brief Decodes a whole WAV file into a clip.
+ * @brief Decodes a whole WAV file in Rust.
  * @param bytes File contents.
  * @return The decoded clip.
  * @throws std::runtime_error When the data is not a usable PCM or float WAV.
  */
 [[nodiscard]] AudioClip decode_wav(std::span<const std::byte> bytes) {
-    if (bytes.size() < 12 || !tag_is(bytes, 0, "RIFF") ||
-        !tag_is(bytes, 8, "WAVE")) {
-        throw std::runtime_error{"the file is not a RIFF/WAVE stream"};
+    const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.data());
+    std::string text(message_capacity, '\0');
+    VoxelAudioBuffer message{reinterpret_cast<std::uint8_t*>(text.data()),
+                             text.size(), 0};
+    VoxelAudioClipInfo info{};
+    if (voxel_audio_wav_probe(data, bytes.size(), &info, &message) != 0) {
+        throw_failure(message, text);
     }
-    std::uint16_t format_tag = 0;
-    std::uint16_t channels = 0;
-    std::uint32_t sample_rate = 0;
-    std::uint16_t bits_per_sample = 0;
-    std::size_t data_offset = 0;
-    std::size_t data_size = 0;
-    std::size_t cursor = 12;
-    while (cursor + 8 <= bytes.size()) {
-        const std::uint32_t size = read_u32(bytes, cursor + 4);
-        const std::size_t body = cursor + 8;
-        if (tag_is(bytes, cursor, "fmt ")) {
-            format_tag = read_u16(bytes, body);
-            channels = read_u16(bytes, body + 2);
-            sample_rate = read_u32(bytes, body + 4);
-            bits_per_sample = read_u16(bytes, body + 14);
-            if (format_tag == 0xFFFE && size >= 40) {
-                format_tag = read_u16(bytes, body + 24);
-            }
-        } else if (tag_is(bytes, cursor, "data")) {
-            data_offset = body;
-            data_size = std::min<std::size_t>(size, bytes.size() - body);
-        }
-        cursor = body + size + (size % 2);
+    std::vector<float> samples(static_cast<std::size_t>(info.frames) *
+                               info.channels);
+    std::size_t count = 0;
+    if (voxel_audio_wav_decode(data, bytes.size(), samples.data(),
+                               samples.size(), &count, &info, &message) != 0) {
+        throw_failure(message, text);
     }
-    if (channels == 0 || sample_rate == 0 || bits_per_sample == 0 ||
-        data_size == 0) {
-        throw std::runtime_error{"the WAV stream has no usable fmt/data pair"};
-    }
-    if (format_tag != 1 && format_tag != 3) {
-        throw std::runtime_error{"only PCM and IEEE float WAV are supported"};
-    }
-    const bool floating = format_tag == 3;
-    const std::size_t stride = bits_per_sample / 8u;
-    const std::size_t total = data_size / stride;
-    const std::size_t frames = total / channels;
-
-    std::vector<float> samples(frames * channels);
-    for (std::size_t index = 0; index < samples.size(); ++index) {
-        samples[index] =
-            sample_from_pcm(bytes, PcmField{data_offset + (index * stride),
-                                            bits_per_sample, floating});
-    }
-
-    AudioClipInfo info;
-    info.format = AudioFormat::Wav;
-    info.sample_rate = sample_rate;
-    info.channels = channels;
-    info.frames = AudioFrames{static_cast<std::int64_t>(frames)};
-    info.policy = AudioStreamPolicy::Decompressed;
-    return AudioClip{info, std::move(samples)};
+    samples.resize(std::min(count, samples.size()));
+    return AudioClip{from_bridge(info), std::move(samples)};
 }
 
 } // namespace
@@ -314,20 +187,45 @@ AudioClip load_audio_clip(const std::filesystem::path& path) {
 }
 
 AudioClipInfo read_audio_clip_info(const std::filesystem::path& path) {
-    const std::unique_ptr<AudioStream> stream = open_audio_stream(path);
+    const AudioFormat format = audio_format_of(path);
+    if (format == AudioFormat::Unknown) {
+        throw std::runtime_error{"unsupported audio file " +
+                                 path.generic_string()};
+    }
+    if (format == AudioFormat::Wav) {
+        const std::u8string text = path.u8string();
+        std::string storage(message_capacity, '\0');
+        VoxelAudioBuffer message{
+            reinterpret_cast<std::uint8_t*>(storage.data()), storage.size(), 0};
+        VoxelAudioClipInfo info{};
+        if (voxel_audio_wav_stream_info(
+                reinterpret_cast<const std::uint8_t*>(text.data()), text.size(),
+                &info, &message) != 0) {
+            throw_failure(message, storage);
+        }
+        return from_bridge(info);
+    }
+    const std::unique_ptr<AudioStream> stream =
+        audio_driver::open_stream(path, format);
+    if (stream == nullptr) {
+        throw std::runtime_error{
+            "this build cannot stream " +
+            std::string{audio_format_key(format)} +
+            ": configure the engine with VOXEL_ENABLE_AUDIO=ON"};
+    }
     return stream->info();
 }
 
 AudioStreamPolicy resolved_stream_policy(AudioStreamPolicy requested,
                                          const AudioClipInfo& info) {
-    if (requested != AudioStreamPolicy::Automatic) {
-        return requested;
-    }
-    if (info.duration_seconds() >= audio_stream_threshold_seconds ||
-        info.byte_size() >= audio_stream_threshold_bytes) {
-        return AudioStreamPolicy::Stream;
-    }
-    return AudioStreamPolicy::Decompressed;
+    VoxelAudioClipInfo raw{};
+    raw.format = static_cast<std::uint32_t>(info.format);
+    raw.sample_rate = info.sample_rate;
+    raw.channels = info.channels;
+    raw.frames = info.frames.value;
+    raw.policy = static_cast<std::uint32_t>(info.policy);
+    return static_cast<AudioStreamPolicy>(voxel_audio_resolved_stream_policy(
+        static_cast<std::uint32_t>(requested), &raw));
 }
 
 bool audio_decoding_available(AudioFormat format) noexcept {
@@ -338,28 +236,17 @@ bool audio_decoding_available(AudioFormat format) noexcept {
 }
 
 AudioClip make_audio_tone(const AudioTone& tone) {
-    const std::uint32_t rate =
-        tone.sample_rate == 0 ? audio_default_sample_rate : tone.sample_rate;
-    const std::uint32_t count = tone.channels == 0 ? 1 : tone.channels;
-    const auto frames = static_cast<std::int64_t>(std::max(0.0, tone.seconds) *
-                                                  static_cast<double>(rate));
-    std::vector<float> samples(static_cast<std::size_t>(frames) * count);
-    const double step = 2.0 * std::numbers::pi *
-                        static_cast<double>(tone.frequency_hz) /
-                        static_cast<double>(rate);
-    for (std::int64_t frame = 0; frame < frames; ++frame) {
-        const auto value =
-            static_cast<float>(std::sin(step * static_cast<double>(frame)));
-        for (std::uint32_t channel = 0; channel < count; ++channel) {
-            samples[static_cast<std::size_t>(frame) * count + channel] = value;
-        }
-    }
-    AudioClipInfo info;
-    info.format = AudioFormat::Wav;
-    info.sample_rate = rate;
-    info.channels = count;
-    info.frames = AudioFrames{frames};
-    return AudioClip{info, std::move(samples)};
+    VoxelAudioTone request{};
+    request.frequency_hz = tone.frequency_hz;
+    request.channels = tone.channels;
+    request.sample_rate = tone.sample_rate;
+    request.seconds = tone.seconds;
+    VoxelAudioClipInfo info{};
+    std::size_t count = 0;
+    voxel_audio_tone(&request, nullptr, 0, &count, &info);
+    std::vector<float> samples(count);
+    voxel_audio_tone(&request, samples.data(), samples.size(), &count, &info);
+    return AudioClip{from_bridge(info), std::move(samples)};
 }
 
 } // namespace voxel
