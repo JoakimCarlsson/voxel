@@ -13,7 +13,7 @@ project browser.
 
 Watching is the engine's job, not the editor's. The tree is scanned once when
 the root is set and then kept current from native notifications
-(`ReadDirectoryChangesW` today), so a model edited in another application
+(inotify, `ReadDirectoryChangesW` or FSEvents, through the Rust `notify` crate), so a model edited in another application
 reloads while the editor is visible rather than on the next focus change.
 Where no backend exists `watching()` is false and the caller falls back to
 calling `rescan()` itself.

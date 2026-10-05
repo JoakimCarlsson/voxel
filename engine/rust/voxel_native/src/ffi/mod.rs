@@ -20,6 +20,7 @@ mod entities;
 mod grid;
 mod physics;
 mod physics_types;
+mod platform;
 mod registry;
 mod render;
 mod render_frame;

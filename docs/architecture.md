@@ -60,9 +60,7 @@ engine/
   vfx/                    Particle emitters, their headless simulation and ParticleWorld
   renderer/               RenderFrame types, the CPU atmosphere, the C ABI bridges of the frame and the interface draw data, and the Renderer facade over the Rust renderer
   platform/window/        The Window facade over the Rust window crate: events, input and interface event translation, the desktop calls, processes and embedding
-  platform/win32/         Native directory watching and process memory
-  platform/linux/         Process memory
-  platform/null/          Directory watching and process memory where a platform has no backend
+  platform/rust/          The directory watching and process memory facades over the Rust platform crate
   drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them
   ui/                     The game-facing control tree: layout, theme, widgets, input routing
   ui/draw_list.cpp        The backend-agnostic draw data the control tree emits

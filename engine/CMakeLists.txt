@@ -195,6 +195,8 @@ add_library(voxel_engine STATIC
     physics/physics_world.cpp
     physics/rigid_body.cpp
     physics/static_body.cpp
+    platform/rust/dir_watch_rust.cpp
+    platform/rust/process_memory_rust.cpp
     platform/window/desktop_window.cpp
     platform/window/imgui_events_window.cpp
     platform/window/input_window.cpp
@@ -245,17 +247,6 @@ add_library(voxel_engine STATIC
     voxel/grid_bridge.cpp
     voxel/voxel_grid.cpp
 )
-if(WIN32)
-    target_sources(voxel_engine PRIVATE platform/win32/dir_watch_win32.cpp
-        platform/win32/process_memory_win32.cpp)
-else()
-    target_sources(voxel_engine PRIVATE platform/null/dir_watch_null.cpp)
-endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(voxel_engine PRIVATE platform/linux/process_memory_linux.cpp)
-elseif(NOT WIN32)
-    target_sources(voxel_engine PRIVATE platform/null/process_memory_null.cpp)
-endif()
 if(VOXEL_ENABLE_AUDIO)
     target_sources(voxel_engine PRIVATE
         drivers/audio/rust/audio_decode_rust.cpp
