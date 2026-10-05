@@ -1281,8 +1281,8 @@ void Scene::destroy_entity(EntityHandle handle) {
     if (components.particle_emitter.valid()) {
         destroy_particle_emitter(components.particle_emitter);
     }
-    if (components.ui_control != nullptr) {
-        detach_ui_control(handle);
+    if (components.ui_node) {
+        detach_ui_node(handle);
     }
     impl_->entity_components.remove(handle);
     impl_->entities.remove(handle);
@@ -2313,56 +2313,55 @@ const ui::Ui& Scene::ui() const noexcept {
     return impl_->interface;
 }
 
-void Scene::attach_ui_control(EntityHandle entity,
-                              std::unique_ptr<ui::Control> control) {
+ui::Node Scene::attach_ui_node(EntityHandle entity,
+                               std::string_view component) {
     static_cast<void>(impl_->entities.at(entity));
     EntityComponents& components = impl_->entity_components.at(entity);
-    require_unattached(components.ui_control != nullptr,
+    require_unattached(static_cast<bool>(components.ui_node),
                        "Entity already has a user interface control");
-    components.ui_control =
-        &impl_->interface.root().add_child(std::move(control));
+    const ui::Node made = impl_->interface.create_component(component);
+    if (!made) {
+        throw std::runtime_error{"Component type is not a user interface "
+                                 "control"};
+    }
+    components.ui_node = made;
     impl_->ui_entities.push_back(entity);
+    return made;
 }
 
-ui::Control* Scene::find_ui_control(EntityHandle entity) const noexcept {
+ui::Node Scene::find_ui_node(EntityHandle entity) const noexcept {
     const EntityComponents* components = impl_->entity_components.find(entity);
-    return components != nullptr ? components->ui_control : nullptr;
+    return components != nullptr ? components->ui_node : ui::Node{};
 }
 
-void Scene::detach_ui_control(EntityHandle entity) {
+void Scene::detach_ui_node(EntityHandle entity) {
     EntityComponents* components = impl_->entity_components.find(entity);
-    if (components == nullptr || components->ui_control == nullptr) {
+    if (components == nullptr || !components->ui_node) {
         return;
     }
-    ui::Control* control = components->ui_control;
-    components->ui_control = nullptr;
+    const ui::Node node = components->ui_node;
+    components->ui_node = ui::Node{};
     std::erase(impl_->ui_entities, entity);
-    if (ui::Control* parent = control->parent(); parent != nullptr) {
-        static_cast<void>(parent->take_child(*control));
-    }
+    node.destroy();
 }
 
 void Scene::resolve_ui_hierarchy() {
     for (const EntityHandle entity : impl_->ui_entities) {
-        ui::Control* control = find_ui_control(entity);
-        if (control == nullptr) {
+        const ui::Node node = find_ui_node(entity);
+        if (!node) {
             continue;
         }
-        ui::Control* target = &impl_->interface.root();
+        ui::Node target = impl_->interface.root();
         EntityHandle ancestor = impl_->entities.at(entity).parent_;
         while (ancestor.valid()) {
-            if (ui::Control* owner = find_ui_control(ancestor);
-                owner != nullptr) {
+            if (const ui::Node owner = find_ui_node(ancestor); owner) {
                 target = owner;
                 break;
             }
             ancestor = impl_->entities.at(ancestor).parent_;
         }
-        if (control->parent() == target) {
-            continue;
-        }
-        if (ui::Control* parent = control->parent(); parent != nullptr) {
-            target->add_child(parent->take_child(*control));
+        if (node.parent() != target) {
+            node.set_parent(target);
         }
     }
 }

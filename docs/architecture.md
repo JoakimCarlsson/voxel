@@ -62,12 +62,10 @@ engine/
   platform/window/        The Window facade over the Rust window crate: events, input and interface event translation, the desktop calls, processes and embedding
   platform/rust/          The directory watching and process memory facades over the Rust platform crate
   drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them
-  ui/                     The game-facing control tree: layout, theme, widgets, input routing
-  ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
-  ui/font/                stb_truetype glyph rasterisation and the packed atlas
+  ui/                     The Node, Ui and Theme handles to the Rust control tree and the bridge to it (`ui_native`)
   ui/imgui/               Dear ImGui context, its platform side over the Window and its bridge to the Rust Dear ImGui pass, for the editor
   templates/              Project and behaviour file templates
-  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, drawn and measured through a painter the caller backs with its canvas, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -216,8 +214,11 @@ core
   device, swapchain, passes and synchronisation all live in `voxel_render`;
   `Renderer` is the C++ owner of one, by token. Scene objects never cross the
   boundary.
-- **ui** owns the game interface and the Dear ImGui context. It may use
-  `platform` and `renderer`; neither may depend on it.
+- **ui** owns the game interface and the Dear ImGui context. The control tree
+  itself (layout, themes, widgets, routing) lives in the Rust crate
+  `engine/rust/voxel_ui`; `Node`, `Ui` and `Theme` are handles to it, which
+  `ui/ui_native.hpp` reaches through one call, and the callbacks stay in C++.
+  It may use `platform` and `renderer`; neither may depend on it.
 
 `core/debug_lines.hpp` holds the line-vertex builder that physics fills and
 the renderer draws, which is why it sits in `core` rather than in either.

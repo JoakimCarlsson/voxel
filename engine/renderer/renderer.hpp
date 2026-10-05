@@ -2,7 +2,6 @@
 
 #include "renderer/render_frame.hpp"
 #include "renderer/render_frame_bridge.hpp"
-#include "ui/draw_list.hpp"
 
 #include <array>
 #include <cstdint>
@@ -65,16 +64,6 @@ class Renderer final {
      */
     [[nodiscard]] bool take_capture(Image& out) const;
     /**
-     * @brief Uploads the interface draw data, and the font atlas when it
-     * changed, for the next draw to show over the world.
-     * @param data Draw data of the control tree.
-     * @param font Atlas the draw data's glyphs sample.
-     * @param width Target width in pixels.
-     * @param height Target height in pixels.
-     */
-    void submit_ui(const ui::DrawData& data, ui::FontAtlas& font,
-                   std::uint32_t width, std::uint32_t height) const;
-    /**
      * @brief Draws, captures when asked and presents one frame, and files the
      * GPU zones of profiled frames that have come back with the profiler.
      * @param pixel_width Drawable width in pixels.
@@ -98,22 +87,6 @@ class Renderer final {
 
     std::uint64_t token_{};
     RenderFrameWire wire_;
-};
-
-/** A draw canvas whose textures live in a Renderer's interface pass. */
-class UiCanvas final : public ui::DrawCanvas {
-  public:
-    /** @brief Creates a canvas drawing with the font atlas and backed by the
-     * renderer, which must outlive it. */
-    UiCanvas(ui::FontAtlas& font, Renderer& renderer);
-
-    /** @brief Uploads the image as an interface texture of the renderer. */
-    [[nodiscard]] ui::TextureId create_texture(const Image& image) override;
-    /** @brief Releases an interface texture of the renderer. */
-    void destroy_texture(ui::TextureId texture) override;
-
-  private:
-    Renderer* renderer_{};
 };
 
 } // namespace voxel

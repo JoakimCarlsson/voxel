@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <vector>
 #include <voxel/handle.hpp>
-#include <voxel/ui_control.hpp>
+#include <voxel/ui_node.hpp>
 
 namespace voxel {
 
@@ -73,7 +73,7 @@ struct EntityComponents {
     AudioZoneHandle audio_zone{};
     AnimationPlayerHandle animation_player{};
     ParticleEmitterHandle particle_emitter{};
-    ui::Control* ui_control{};
+    ui::Node ui_node{};
 };
 
 /** Generation-checked table of per-entity component handles. */

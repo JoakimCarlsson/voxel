@@ -1,33 +1,13 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <voxel/ui_canvas.hpp>
+#include <voxel/ui_types.hpp>
 
 namespace voxel::ui {
-
-/** @brief Transparent string hash that allows string_view lookups. */
-struct StringHash {
-    using is_transparent = void;
-
-    /** @brief Hashes a string view. */
-    [[nodiscard]] std::size_t
-    operator()(std::string_view value) const noexcept {
-        return std::hash<std::string_view>{}(value);
-    }
-};
-
-/**
- * @brief String-keyed hash map that accepts string_view lookups without
- * allocating.
- */
-template <typename T>
-using StringMap =
-    std::unordered_map<std::string, T, StringHash, std::equal_to<>>;
 
 /** @brief Per-side distances. */
 struct Margins {
@@ -82,13 +62,6 @@ struct StyleBox {
      * @param rect Outer rectangle.
      */
     [[nodiscard]] Rect2 content_rect(const Rect2& rect) const noexcept;
-    /**
-     * @brief Draws the style into a rectangle.
-     * @param canvas Target canvas.
-     * @param rect Area to draw, grown by the expand margins.
-     * @param modulate Color multiplied with the style colors.
-     */
-    void draw(Canvas& canvas, const Rect2& rect, Color4 modulate) const;
 };
 
 /**
@@ -105,14 +78,30 @@ struct StyleBox {
  */
 [[nodiscard]] StyleBox empty_style(Margins content = {});
 
+/** @brief Selects the built-in dark theme when constructing a Theme. */
+struct BuiltinTheme {};
+
 /**
  * @brief Style boxes, colors, constants and font sizes grouped by type with
- * type inheritance.
+ * type inheritance. The items live in the Rust control tree, so lookups
+ * answer by value.
  */
 class Theme {
   public:
+    /** @brief Creates a theme with no types. */
+    Theme();
+    /** @brief Creates the built-in dark theme. */
+    explicit Theme(BuiltinTheme builtin);
+    /** @brief Releases the theme on the Rust side. */
+    ~Theme();
+
+    /** @brief Themes are not copyable. */
+    Theme(const Theme&) = delete;
+    /** @brief Themes are not copyable. */
+    Theme& operator=(const Theme&) = delete;
+
     /** @brief Sets a style box for a type and name. */
-    void set_stylebox(ThemeKey key, StyleBox value);
+    void set_stylebox(ThemeKey key, const StyleBox& value);
     /** @brief Sets a color for a type and name. */
     void set_color(ThemeKey key, Color4 value);
     /** @brief Sets a constant for a type and name. */
@@ -127,29 +116,27 @@ class Theme {
 
     /**
      * @brief Looks up a style box.
-     * @return The entry, or nullptr when absent.
+     * @return The entry, or an empty optional when absent.
      */
-    [[nodiscard]] const StyleBox* stylebox(ThemeKey key) const;
+    [[nodiscard]] std::optional<StyleBox> stylebox(ThemeKey key) const;
     /**
      * @brief Looks up a color.
-     * @return The entry, or nullptr when absent.
+     * @return The entry, or an empty optional when absent.
      */
-    [[nodiscard]] const Color4* color(ThemeKey key) const;
+    [[nodiscard]] std::optional<Color4> color(ThemeKey key) const;
     /**
      * @brief Looks up a constant.
-     * @return The entry, or nullptr when absent.
+     * @return The entry, or an empty optional when absent.
      */
-    [[nodiscard]] const float* constant(ThemeKey key) const;
+    [[nodiscard]] std::optional<float> constant(ThemeKey key) const;
     /**
      * @brief Looks up a font size.
-     * @return The entry, or nullptr when absent.
+     * @return The entry, or an empty optional when absent.
      */
-    [[nodiscard]] const float* font_size(ThemeKey key) const;
-    /**
-     * @brief Returns the base type of a type, or an empty view when it has
-     * none.
-     */
-    [[nodiscard]] std::string_view type_base(std::string_view type) const;
+    [[nodiscard]] std::optional<float> font_size(ThemeKey key) const;
+    /** @brief Returns the base type of a type, or an empty string when it has
+     * none. */
+    [[nodiscard]] std::string type_base(std::string_view type) const;
 
     /** @brief Reports whether the theme has entries for a type. */
     [[nodiscard]] bool has_type(std::string_view type) const;
@@ -157,20 +144,10 @@ class Theme {
     void clear();
 
   private:
-    struct TypeEntry {
-        std::string base;
-        StringMap<StyleBox> styleboxes;
-        StringMap<Color4> colors;
-        StringMap<float> constants;
-        StringMap<float> font_sizes;
-    };
+    friend class Node;
+    friend class Ui;
 
-    /** @brief Returns the entry for a type, or nullptr. */
-    [[nodiscard]] const TypeEntry* find(std::string_view type) const;
-    /** @brief Returns the entry for a type, creating it when absent. */
-    [[nodiscard]] TypeEntry& entry(std::string_view type);
-
-    StringMap<TypeEntry> types_;
+    std::uint64_t id_{};
 };
 
 /** @brief Creates the built-in dark theme. */

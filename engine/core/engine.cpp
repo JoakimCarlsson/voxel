@@ -141,7 +141,7 @@ struct FrameCounts {
     std::size_t queued_entities{};
     std::size_t recent_changes{};
     std::uint32_t physics_steps{};
-    const ui::DrawData* ui_draw{};
+    std::optional<ui::DrawStats> ui_draw;
 };
 
 /**
@@ -149,10 +149,10 @@ struct FrameCounts {
  * @param control Subtree root.
  * @return Number of controls in the subtree.
  */
-[[nodiscard]] std::size_t count_controls(const ui::Control& control) {
+[[nodiscard]] std::size_t count_controls(ui::Node control) {
     std::size_t count = 1;
-    for (const std::unique_ptr<ui::Control>& child : control.children()) {
-        count += count_controls(*child);
+    for (const ui::Node child : control.children()) {
+        count += count_controls(child);
     }
     return count;
 }
@@ -206,16 +206,16 @@ void record_particle_counters(Scene& scene) {
 /**
  * @brief Records control and draw statistics as profile counters.
  * @param scene Scene whose control tree is counted.
- * @param draw Draw data of the frame, or null to skip draw counters.
+ * @param draw Draw statistics of the frame, or empty to skip draw counters.
  */
-void record_ui_counters(Scene& scene, const ui::DrawData* draw) {
+void record_ui_counters(Scene& scene,
+                        const std::optional<ui::DrawStats>& draw) {
     profile_counter("ui/controls",
                     static_cast<double>(count_controls(scene.ui().root())));
-    if (draw != nullptr) {
+    if (draw.has_value()) {
         profile_counter("ui/draw commands",
-                        static_cast<double>(draw->commands.size()));
-        profile_counter("ui/vertices",
-                        static_cast<double>(draw->vertices.size()));
+                        static_cast<double>(draw->commands));
+        profile_counter("ui/vertices", static_cast<double>(draw->vertices));
     }
 }
 
@@ -433,15 +433,6 @@ int run(App& app, const RunOptions& options) {
         std::optional<Window> window;
         std::optional<Renderer> renderer;
         std::optional<UiImgui> ui;
-        ui::FontAtlas ui_font;
-        {
-            VOXEL_PROFILE_ZONE("font");
-            if (const std::filesystem::path face = ui::find_system_font();
-                !face.empty()) {
-                static_cast<void>(ui_font.load(face));
-            }
-        }
-        std::optional<UiCanvas> ui_canvas;
         if (headless) {
             VOXEL_PROFILE_ZONE("renderer");
             renderer.emplace(static_cast<std::uint32_t>(window_config.width),
@@ -458,7 +449,6 @@ int run(App& app, const RunOptions& options) {
         if (!headless) {
             VOXEL_PROFILE_ZONE("user interface");
             ui.emplace(*window, *renderer);
-            ui_canvas.emplace(ui_font, *renderer);
             bind_desktop_window(&*window);
             app.configure_ui();
         }
@@ -468,8 +458,8 @@ int run(App& app, const RunOptions& options) {
         Input input{input_map};
         Scene scene;
         ui::Ui& ui_system = scene.ui();
-        if (ui_canvas.has_value()) {
-            ui_system.set_canvas(&*ui_canvas);
+        if (!headless) {
+            ui_system.enable_drawing(true);
         }
         AssetLibrary assets = [&options] {
             VOXEL_PROFILE_ZONE("asset library");
@@ -702,7 +692,6 @@ int run(App& app, const RunOptions& options) {
 
             if (!headless) {
                 VOXEL_PROFILE_ZONE("ui");
-                ui_canvas->begin(ui_system.viewport_rect());
                 ui_system.draw();
                 ui->end_frame();
             }
@@ -732,8 +721,9 @@ int run(App& app, const RunOptions& options) {
                 return built;
             }();
             const Color background = frame.environment.background;
-            counts.ui_draw =
-                ui_canvas.has_value() ? &ui_canvas->data() : nullptr;
+            if (!headless) {
+                counts.ui_draw = ui_system.draw_stats();
+            }
             record_frame_counters(scene, frame, counts, allocations);
 
             if (!headless) {
@@ -742,8 +732,8 @@ int run(App& app, const RunOptions& options) {
                     static_cast<std::uint32_t>(pixel_width);
                 const auto overlay_height =
                     static_cast<std::uint32_t>(pixel_height);
-                renderer->submit_ui(ui_canvas->data(), ui_font, overlay_width,
-                                    overlay_height);
+                ui_system.present(renderer->token(), overlay_width,
+                                  overlay_height);
                 ui->submit(overlay_width, overlay_height);
             }
             const bool wants_capture =

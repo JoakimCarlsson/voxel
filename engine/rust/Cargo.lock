@@ -2538,6 +2538,7 @@ dependencies = [
  "voxel_platform",
  "voxel_render",
  "voxel_scene",
+ "voxel_ui",
  "voxel_vox",
  "voxel_window",
 ]
@@ -2586,6 +2587,14 @@ version = "0.1.0"
 [[package]]
 name = "voxel_tasks"
 version = "0.1.0"
+
+[[package]]
+name = "voxel_ui"
+version = "0.1.0"
+dependencies = [
+ "voxel_math",
+ "voxel_slot",
+]
 
 [[package]]
 name = "voxel_vox"

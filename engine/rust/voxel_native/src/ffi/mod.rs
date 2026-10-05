@@ -30,6 +30,7 @@ mod registry;
 mod render;
 mod render_frame;
 mod status;
+mod ui;
 mod ui_wire;
 mod vox;
 mod vox_layout;

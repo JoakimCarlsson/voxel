@@ -185,17 +185,17 @@ enum class Handle : std::uint8_t {
  * @param preview Mapping between scene entities and authored nodes.
  * @return The control to node map; controls without a node are omitted.
  */
-[[nodiscard]] std::unordered_map<const ui::Control*, Guid>
+[[nodiscard]] std::unordered_map<std::uint64_t, Guid>
 control_nodes(const Scene& scene, const authoring::Preview& preview) {
-    std::unordered_map<const ui::Control*, Guid> nodes;
+    std::unordered_map<std::uint64_t, Guid> nodes;
     for (const EntityHandle entity : scene.entities()) {
-        const ui::Control* control = scene.find_ui_control(entity);
-        if (control == nullptr) {
+        const ui::Node control = scene.find_ui_node(entity);
+        if (!control) {
             continue;
         }
         const Guid node = preview.node_for(entity);
         if (node.valid()) {
-            nodes.emplace(control, node);
+            nodes.emplace(control.id(), node);
         }
     }
     return nodes;
@@ -203,7 +203,7 @@ control_nodes(const Scene& scene, const authoring::Preview& preview) {
 
 /** The control found under the pointer and its area. */
 struct Hit {
-    ui::Control* control{};
+    ui::Node control{};
     float area{};
 };
 
@@ -216,21 +216,20 @@ struct Hit {
  * @param best Updated with the smallest containing control, later siblings
  * winning ties.
  */
-void hit_test(ui::Control& control, Vec2 pointer,
-              const std::unordered_map<const ui::Control*, Guid>& nodes,
-              Hit& best) {
+void hit_test(ui::Node control, Vec2 pointer,
+              const std::unordered_map<std::uint64_t, Guid>& nodes, Hit& best) {
     if (!control.visible()) {
         return;
     }
     const Rect2 rect = control.global_rect();
-    if (rect.contains(pointer) && nodes.contains(&control)) {
+    if (rect.contains(pointer) && nodes.contains(control.id())) {
         const float area = rect.size.x * rect.size.y;
-        if (best.control == nullptr || area <= best.area) {
-            best = Hit{&control, area};
+        if (!best.control || area <= best.area) {
+            best = Hit{control, area};
         }
     }
-    for (const std::unique_ptr<ui::Control>& child : control.children()) {
-        hit_test(*child, pointer, nodes, best);
+    for (const ui::Node child : control.children()) {
+        hit_test(child, pointer, nodes, best);
     }
 }
 
@@ -287,22 +286,22 @@ ui_component(const EntityDocument& document, const ComponentRegistry& registry,
  * @param horizontal Receives left, centre and right positions.
  * @param vertical Receives top, centre and bottom positions.
  */
-void collect_candidates(
-    const ui::Control& control,
-    const std::unordered_map<const ui::Control*, Guid>& nodes,
-    const ui::Control* skip, const Rect2& area, float scale,
-    std::vector<float>& horizontal, std::vector<float>& vertical) {
-    if (&control == skip) {
+void collect_candidates(ui::Node control,
+                        const std::unordered_map<std::uint64_t, Guid>& nodes,
+                        ui::Node skip, const Rect2& area, float scale,
+                        std::vector<float>& horizontal,
+                        std::vector<float>& vertical) {
+    if (control == skip) {
         return;
     }
-    if (nodes.contains(&control)) {
+    if (nodes.contains(control.id())) {
         const Rect2 screen = control.global_rect();
         gather_edges(Rect2{(screen.position - area.position) * (1.0F / scale),
                            screen.size * (1.0F / scale)},
                      horizontal, vertical);
     }
-    for (const std::unique_ptr<ui::Control>& child : control.children()) {
-        collect_candidates(*child, nodes, skip, area, scale, horizontal,
+    for (const ui::Node child : control.children()) {
+        collect_candidates(child, nodes, skip, area, scale, horizontal,
                            vertical);
     }
 }
@@ -362,7 +361,7 @@ class UiCanvas final : public OverlayContribution {
     struct Selected {
         Guid node{};
         Guid component{};
-        ui::Control* control{};
+        ui::Node control{};
         Rect2 local{};
         Vec2 parent_origin{};
         Vec2 parent_size{};
@@ -488,8 +487,7 @@ class UiCanvas final : public OverlayContribution {
      * @param skip Control excluded from snapping candidates.
      */
     void drag(EditorContext& context, const Geometry& geometry,
-              const OverlayInput& input, const Scene& scene,
-              const ui::Control* skip);
+              const OverlayInput& input, const Scene& scene, ui::Node skip);
     /**
      * @brief Ends a guide or control drag, committing it as one undo entry or
      * restoring the previous state when cancelled or unmoved.
@@ -559,16 +557,15 @@ UiCanvas::Selected UiCanvas::resolve(const EditorContext& context,
     selected.layout = layout_of(*record);
 
     const EntityHandle entity = context.preview.entity_for(node);
-    selected.control = entity.valid() ? scene.find_ui_control(entity) : nullptr;
-    if (selected.control != nullptr) {
+    selected.control = entity.valid() ? scene.find_ui_node(entity) : ui::Node{};
+    if (selected.control) {
         const float inverse = 1.0F / geometry.scale;
-        selected.local = Rect2{selected.control->position() * inverse,
-                               selected.control->size() * inverse};
-        if (const ui::Control* parent = selected.control->parent();
-            parent != nullptr) {
+        selected.local = Rect2{selected.control.position() * inverse,
+                               selected.control.size() * inverse};
+        if (const ui::Node parent = selected.control.parent(); parent) {
             selected.parent_origin =
-                geometry.to_reference(parent->global_position());
-            selected.parent_size = parent->size() * inverse;
+                geometry.to_reference(parent.global_position());
+            selected.parent_size = parent.size() * inverse;
         }
     } else {
         selected.local = rect_of(selected.layout, selected.parent_size);
@@ -842,7 +839,7 @@ void UiCanvas::begin_drag(const Selected& selected, Handle handle, Vec2 pointer,
 
 void UiCanvas::drag(EditorContext& context, const Geometry& geometry,
                     const OverlayInput& input, const Scene& scene,
-                    const ui::Control* skip) {
+                    ui::Node skip) {
     snapped_x_ = false;
     snapped_y_ = false;
     const Vec2 pointer = geometry.to_reference(input.pointer);
@@ -1206,13 +1203,13 @@ bool UiCanvas::update(EditorContext& context, const OverlayInput& input) {
         }
     }
 
-    const std::unordered_map<const ui::Control*, Guid> nodes =
+    const std::unordered_map<std::uint64_t, Guid> nodes =
         control_nodes(scene, context.preview);
     Hit hit;
     if (input.hovered && geometry.area.contains(input.pointer)) {
         hit_test(scene.ui().root(), input.pointer, nodes, hit);
     }
-    ui::Control* under = hit.control;
+    ui::Node under = hit.control;
 
     if (input.pressed) {
         if (begin_guide(context, geometry, input.pointer)) {
@@ -1223,10 +1220,9 @@ bool UiCanvas::update(EditorContext& context, const OverlayInput& input) {
         target.movable = selected.movable;
         target.on_handle = handle != Handle::None;
         target.on_edge = target.on_handle && handle != Handle::Body;
-        target.over_descendant = under != nullptr &&
-                                 selected.control != nullptr &&
+        target.over_descendant = under && selected.control &&
                                  under != selected.control &&
-                                 selected.control->is_ancestor_of(*under);
+                                 selected.control.is_ancestor_of(under);
         if (begins_drag(target)) {
             if (const EntityRecord* record =
                     find_entity(content, selected.node);
@@ -1237,8 +1233,8 @@ bool UiCanvas::update(EditorContext& context, const OverlayInput& input) {
                 return true;
             }
         }
-        if (under != nullptr) {
-            const Guid node = nodes.at(under);
+        if (under) {
+            const Guid node = nodes.at(under.id());
             if (input.control) {
                 document->selection().toggle(node);
             } else {
@@ -1252,7 +1248,7 @@ bool UiCanvas::update(EditorContext& context, const OverlayInput& input) {
         consumed_ = input.down;
         return true;
     }
-    return handle != Handle::None || under != nullptr;
+    return handle != Handle::None || static_cast<bool>(under);
 }
 
 } // namespace

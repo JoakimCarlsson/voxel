@@ -33,9 +33,7 @@ use voxel_window::Window;
 use super::buffer::Buffer;
 use super::registry::Registry;
 use super::render_frame::{RenderFrameC, frame_from_wire};
-use super::ui_wire::{
-    ImguiFrameC, UiFrameC, bytes, imgui_texture_format, with_imgui_frame, with_ui_frame,
-};
+use super::ui_wire::{ImguiFrameC, bytes, imgui_texture_format, with_imgui_frame};
 use super::window::window;
 
 /// The call succeeded.
@@ -712,85 +710,52 @@ pub unsafe extern "C" fn voxel_renderer_take_profile(
     })
 }
 
-/// Replaces the font atlas of the interface pass with a `width` by `height`
-/// RGBA image of `length` bytes.
-///
-/// # Safety
-///
-/// `pixels` must be null or readable for `length` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn voxel_ui_set_atlas(
-    renderer: u64,
-    width: u32,
-    height: u32,
-    pixels: *const u8,
-    length: u64,
+/// Hands the renderer the interface a tree recorded: its atlas when that changed
+/// and its vertices, indices and commands, which the next frame draws over the
+/// world. The status is zero on success.
+pub(super) fn present_interface(
+    token: u64,
+    size: (u32, u32),
+    atlas: Option<(u32, &[u8])>,
+    vertices: &[voxel_ui::drawlist::Vertex],
+    indices: &[u32],
+    commands: &[voxel_ui::drawlist::Command],
 ) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let rgba = unsafe { bytes(pixels, length) };
-    with_renderer(renderer, |renderer| {
-        if renderer.ui.set_atlas(&renderer.gpu, width, height, rgba) {
-            STATUS_OK
-        } else {
-            STATUS_REFUSED
+    let vertices: Vec<voxel_render::UiVertex> = vertices
+        .iter()
+        .map(|vertex| voxel_render::UiVertex {
+            position: vertex.position,
+            uv: vertex.uv,
+            rect_center: vertex.rect_center,
+            rect_half: vertex.rect_half,
+            color: vertex.color,
+            radius: vertex.radius,
+            stroke: vertex.stroke,
+            mode: vertex.mode,
+        })
+        .collect();
+    let commands: Vec<voxel_render::UiCommand> = commands
+        .iter()
+        .map(|command| voxel_render::UiCommand {
+            first_index: command.first_index,
+            index_count: command.index_count,
+            clip: command.clip,
+            texture: command.texture,
+        })
+        .collect();
+    with_renderer(token, |renderer| {
+        if let Some((extent, pixels)) = atlas {
+            renderer.ui.set_atlas(&renderer.gpu, extent, extent, pixels);
         }
-    })
-}
-
-/// Uploads an RGBA image as an interface texture and writes its nonzero id.
-///
-/// # Safety
-///
-/// `pixels` must be null or readable for `length` bytes, and `id` valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn voxel_ui_create_texture(
-    renderer: u64,
-    width: u32,
-    height: u32,
-    pixels: *const u8,
-    length: u64,
-    id: *mut u64,
-) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (rgba, Some(id)) = (unsafe { bytes(pixels, length) }, unsafe { id.as_mut() }) else {
-        return STATUS_NULL_ARGUMENT;
-    };
-    with_renderer(renderer, |renderer| {
-        *id = renderer
-            .ui
-            .create_texture(&renderer.gpu, width, height, rgba);
-        if *id == 0 { STATUS_REFUSED } else { STATUS_OK }
-    })
-}
-
-/// Releases an interface texture; unknown ids are ignored.
-#[unsafe(no_mangle)]
-pub extern "C" fn voxel_ui_destroy_texture(renderer: u64, id: u64) -> i32 {
-    with_renderer(renderer, |renderer| {
-        renderer.ui.destroy_texture(id);
-        STATUS_OK
-    })
-}
-
-/// Uploads the control tree's draw data, which the next frame draws over the
-/// world.
-///
-/// # Safety
-///
-/// `frame` must be valid and its arrays readable for their counts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn voxel_ui_submit(renderer: u64, frame: *const UiFrameC) -> i32 {
-    // SAFETY: the caller guarantees `frame` is valid.
-    let Some(frame) = (unsafe { frame.as_ref() }) else {
-        return STATUS_NULL_ARGUMENT;
-    };
-    with_renderer(renderer, |renderer| {
-        // SAFETY: the caller guarantees the arrays of `frame`.
-        unsafe {
-            with_ui_frame(frame, |size, data| {
-                renderer.ui.prepare(&renderer.gpu, size, data);
-            });
-        }
+        renderer.ui.prepare(
+            &renderer.gpu,
+            size,
+            &voxel_render::UiDrawData {
+                vertices: &vertices,
+                indices,
+                commands: &commands,
+            },
+        );
         renderer.ui_ready = true;
         STATUS_OK
     })

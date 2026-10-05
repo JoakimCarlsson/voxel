@@ -11,28 +11,51 @@ fit together.
 
 ## The tree
 
-`Ui` owns a root `Control` sized to the viewport every frame. Everything else
-is a `Control` under it, owned by its parent through `std::unique_ptr`, so a
-tree is destroyed by destroying its root and no handle can dangle.
+`Ui` owns a root control sized to the viewport every frame. Everything else is a
+control under it, named by a [`Node`](api/ui/ui-node.md) handle; a control is
+removed, with its subtree, by `Node::destroy`, and no handle can dangle.
 
 ```cpp
 void start(const voxel::AppContext& context) override {
-    auto& margin = context.ui.add<voxel::ui::MarginContainer>();
+    const voxel::ui::Node margin =
+        context.ui.add(voxel::ui::Kind::MarginContainer);
     margin.set_anchors_and_offsets_preset(voxel::ui::LayoutPreset::FullRect);
     margin.add_constant_override("margin_left", 24.0F);
     margin.add_constant_override("margin_bottom", 24.0F);
 
-    auto& column = margin.add<voxel::ui::VBoxContainer>();
+    const voxel::ui::Node column = margin.add(voxel::ui::Kind::VBoxContainer);
     column.set_v_size_flags(voxel::ui::SizeFlags::ShrinkEnd);
 
-    health_ = &column.add<voxel::ui::ProgressBar>();
-    health_->set_custom_minimum_size({240.0F, 18.0F});
-    ammo_ = &column.add<voxel::ui::Label>();
+    health_ = column.add(voxel::ui::Kind::ProgressBar);
+    health_.set_custom_minimum_size({240.0F, 18.0F});
+    ammo_ = column.add(voxel::ui::Kind::Label);
 }
 ```
 
-The game keeps raw pointers to the controls it updates and writes to them from
+The game keeps the handles to the controls it updates and writes to them from
 `update`. Nothing is rebuilt per frame.
+
+## Where it lives
+
+The control tree is the Rust crate `engine/rust/voxel_ui`. Every control of every
+interface sits in one arena there and is named by a generational handle, and the
+layout, theme lookup, widget behaviour, input routing and drawing all run in
+Rust. The C++ side is only the binding a C++ game or the engine calls it
+through: `Node` is a copyable handle to a control, `Ui` and `Theme` are handles
+to an interface and a theme, and `ui/ui_native.hpp` is the one boundary, a single
+`voxel_ui_call` that takes an operation and a request.
+
+Nothing in the tree is a C++ type, and a control is not subclassed: a kind of
+control is one the engine provides, and a game customises one with properties,
+themes, overrides and callbacks. What happens to a control while a call runs (a
+button pressed, a value changed, a control resized, focus moved) waits in the
+tree as a notification, and the bridge raises the matching callback once the call
+has returned, in the order the events happened. A callback therefore never runs
+inside the tree, and may call back into it.
+
+Drawing is Rust too. The tree records vertices, indices and commands into a draw
+list with a glyph atlas rasterised from a TrueType font by the crate itself, and
+`Ui::present` hands the result to the renderer's interface pass.
 
 ## Layout
 
@@ -45,12 +68,12 @@ solver, and it is why a control anchored to the bottom-right stays there
 through every resize without a resize handler. `LayoutPreset` writes the common
 anchor and offset sets.
 
-A control inside a [container](api/ui/ui-container.md) is placed by the
+A control inside a [container](api/ui/ui-node.md) is placed by the
 container, and its anchors are ignored. `SizeFlags` says what it does with the
 slot it is given: fill it, expand into the leftover space in proportion to
 `stretch_ratio`, or sit at its minimum size against one end.
 
-Minimum sizes flow the other way. Each control reports `get_minimum_size`,
+Minimum sizes flow the other way. Each control measures what it holds,
 containers sum or max their children's, and the result is cached until
 `update_minimum_size` invalidates it up the chain. Changing a label's text
 therefore resizes the box that holds it.
@@ -62,34 +85,27 @@ queue.
 
 ## Drawing
 
-`Ui::draw` walks the tree in order and calls `Control::draw` with the
-[`Canvas`](api/ui/ui-canvas.md). Controls draw in local coordinates; the walk
-pushes each control's position onto the canvas offset stack as it descends.
-Nothing is retained between frames — the tree is the retained state, and the
-draw calls are rebuilt from it.
+`Ui::draw` walks the tree in order and each kind of control draws itself in its
+own coordinates; the walk translates by each control's position as it descends.
+Nothing is retained between frames: the tree is the retained state, and the draw
+data is rebuilt from it. `Ui::present` hands it to the renderer, whose interface
+pass replays it through `ui.wgsl` in the overlay pass: one pipeline, alpha
+blended, scissor per command. No Dear ImGui is involved: that stays the editor's
+surface, drawn after the interface so its panels sit on top.
 
-The shipping backend is the engine's own 2D pass. `DrawCanvas` turns those
-calls into one vertex and index buffer plus a list of draw commands, each with
-a clip rectangle and a texture, and the renderer's interface pass replays it
-through `ui.wgsl` in the overlay pass: one pipeline, alpha blended, scissor per
-command. No Dear ImGui is involved — that stays the
-editor's surface, drawn after the interface so its panels sit on top.
+Rounded rectangles and their borders are not tessellated. The vertex carries the
+rectangle's centre, half extents, corner radius and stroke width, and the
+fragment shader evaluates a rounded-box signed distance field and antialiases it
+with `fwidth`. That is why corners stay clean at any size and why a border costs
+the same four vertices as a fill.
 
-Rounded rectangles and their borders are not tessellated. The vertex carries
-the rectangle's centre, half extents, corner radius and stroke width, and the
-fragment shader evaluates a rounded-box signed distance field and antialiases
-it with `fwidth`. That is why corners stay clean at any size and why a border
-costs the same four vertices as a fill.
-
-Text is TrueType. `FontAtlas` rasterises glyphs with stb_truetype on demand,
-packs them into a growing RGBA atlas keyed by codepoint and size, and hands
-back UVs and metrics; `measure_text` and `metrics` read from the same cache, so
-layout and drawing never disagree. The engine loads a system font at startup
-and falls back to fixed metrics when it finds none.
-
-`NullCanvas` answers measurement with fixed metrics and discards draw calls, so
-a `Ui` works with no window and no device. That is what makes layout, theming
-and input routing testable headlessly.
+Text is TrueType. The crate reads the font itself (the character map, the
+outlines, the metrics and the kerning), rasterises glyphs on demand into a
+growing RGBA atlas keyed by code point and size, and measures and draws from the
+same cache, so layout and drawing never disagree. The engine loads a system font
+when it enables drawing and falls back to fixed metrics when it finds none. A
+`Ui` that never enabled drawing measures with fixed metrics and records nothing,
+so layout, theming and input routing are testable headlessly.
 
 ## Theming
 
@@ -138,7 +154,7 @@ also drive the player.
 
 ## Popups
 
-A `Popup` sets `top_level`, so its parent neither positions nor draws it. The
+A popup is top level, so its parent neither positions nor draws it. The
 `Ui` keeps a stack of open popups, lays each out at its own minimum size, and
 draws and hit-tests them above the rest of the tree. A click outside closes the
 ones that allow it, and escape closes the newest. The popup stays a child of
@@ -161,11 +177,11 @@ carries the layout properties as well as its own: the anchors preset, the four
 anchors and offsets, the minimum size, the size flags, visibility, the mouse
 filter, the focus mode, the modulate colour and the theme variation.
 
-Entity parentage is control parentage. `Scene::attach_ui_control` parks a
+Entity parentage is control parentage. `Scene::attach_ui_node` parks a
 control under the interface root when its adapter creates it, and
 `Scene::resolve_ui_hierarchy` re-parents each one under its nearest ancestor
 entity that has a control. That pass is shared and carries no per-component
-switches; a new widget is one adapter and nothing else.
+switches; a new widget is one kind of control in the Rust crate and one component type, and the one adapter every ui component shares applies the record's properties through `Ui::apply_record`.
 
 A `.ui` is placed into a scene the way a prefab is: as an instance.
 
@@ -196,7 +212,7 @@ realize_document(input, asset.content, voxel::RealizeConfig{"Menu"});
 Either way the game binds to it by name and writes to it each frame:
 
 ```cpp
-speed_ = dynamic_cast<voxel::ui::Label*>(context.ui.root().find("Speed"));
+speed_ = context.ui.root().find("Speed");
 ```
 
 Adapters copy the entity's name onto its control, so the name in the hierarchy
@@ -245,7 +261,7 @@ keeps the size it was authored with. A press that does not travel far enough
 to be a drag writes nothing at all, so clicking a control to select it leaves
 the document untouched.
 
-A control laid out by a [container](api/ui/ui-container.md) is not dragged:
+A control laid out by a [container](api/ui/ui-node.md) is not dragged:
 the container owns the rectangle, so moving it would be undone by the next
 layout. The canvas says so rather than pretending, and the control is still
 selected, outlined and resizable through the container's own properties.

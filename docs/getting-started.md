@@ -15,7 +15,7 @@ The renderer is wgpu and the window winit, both Rust crates built by Cargo with
 the rest of `engine/rust`; the first build downloads them and the other crates
 `Cargo.lock` pins. Shaders are WGSL inside the `voxel_render` crate and compiled
 by wgpu when a pipeline is built, so no shader compiler or graphics SDK is
-needed. The first configure downloads the pinned stb and Dear ImGui
+needed. The first configure downloads the pinned Dear ImGui
 sources into `.fetchcontent-cache`.
 
 `WGPU_BACKEND` (`vulkan`, `dx12`, `metal`) limits the backends wgpu may pick.

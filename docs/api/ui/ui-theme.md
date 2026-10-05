@@ -7,10 +7,12 @@
 A `Theme` maps a control type and an item name to a value. Four item kinds
 exist: styleboxes, colours, constants and font sizes. Widgets never hardcode an
 appearance; they ask for a named item and the lookup chain in
-[Control](ui-control.md) answers it. `Theme` stores each kind with
+[Node](ui-node.md) answers it. `Theme` stores each kind with
 `set_stylebox`, `set_color`, `set_constant` and `set_font_size`, reads them back
-as pointers that are null when absent, and `has_type` and `clear` inspect and
-empty it.
+as `std::optional` values that are empty when absent, and `has_type` and
+`clear` inspect and empty it. The items live in the Rust control tree, so a
+lookup answers by value and `type_base` returns a `std::string`; a `Theme` is
+not copyable, and a control that was given one keeps it alive.
 
 ```cpp
 auto theme = std::make_shared<voxel::ui::Theme>();
@@ -28,7 +30,7 @@ engine falls back to, with entries for every built-in widget.
 
 ## StyleBox
 
-A `StyleBox` is the drawable background behind a widget state. `StyleBoxKind`
+A `StyleBox` is the background behind a widget state; the control tree draws it. `StyleBoxKind`
 selects the form:
 
 | Kind | Draws |

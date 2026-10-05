@@ -171,18 +171,10 @@ API reference:
 | [Physics material](docs/api/physics/physics-material.md) | `PhysicsMaterial` |
 | [Physics world](docs/api/physics/physics-world.md) | `PhysicsWorld`, `PhysicsSettings`, `PhysicsStats`, `PhysicsContactEvent` |
 | [Ray cast](docs/api/physics/ray-cast.md) | `RayCastQuery`, `RayCastHit` |
-| [Ui](docs/api/ui/ui.md) | `Ui`, `Event`, `EventKind` |
-| [Control](docs/api/ui/ui-control.md) | `Control`, `LayoutPreset`, `SizeFlags`, `GrowDirection`, `MouseFilter`, `FocusMode`, `Side` |
-| [Canvas](docs/api/ui/ui-canvas.md) | `Canvas`, `NullCanvas`, `Color4`, `TextureId`, `Stroke`, `Segment`, `FontMetrics` |
+| [Ui](docs/api/ui/ui.md) | `Ui`, `Record`, `DrawStats`, `Event`, `EventKind` |
+| [Node](docs/api/ui/ui-node.md) | `Node`, `Kind`, `LayoutPreset`, `SizeFlags`, `GrowDirection`, `MouseFilter`, `FocusMode`, `Side` |
+| [Ui types](docs/api/ui/ui-types.md) | `Color4`, `TextureId`, `with_alpha`, `modulated` |
 | [Theme](docs/api/ui/ui-theme.md) | `Theme`, `ThemeKey`, `StyleBox`, `StyleBoxKind`, `Margins`, `flat_style`, `empty_style`, `default_theme` |
-| [Containers](docs/api/ui/ui-container.md) | `Container`, `BoxContainer`, `VBoxContainer`, `HBoxContainer`, `MarginContainer`, `CenterContainer`, `PanelContainer`, `GridContainer`, `GridMetrics` |
-| [Widgets](docs/api/ui/ui-widgets.md) | `Panel`, `Label`, `TextureRect`, `HorizontalAlignment`, `VerticalAlignment`, `StretchMode` |
-| [Ranges](docs/api/ui/ui-range.md) | `Range`, `ProgressBar`, `Slider`, `ScrollBar`, `FillMode` |
-| [Buttons](docs/api/ui/ui-button.md) | `BaseButton`, `Button`, `CheckBox`, `ButtonState` |
-| [Line edit](docs/api/ui/ui-line-edit.md) | `LineEdit` |
-| [Scroll container](docs/api/ui/ui-scroll-container.md) | `ScrollContainer` |
-| [Tab container](docs/api/ui/ui-tab-container.md) | `TabContainer` |
-| [Popups](docs/api/ui/ui-popup.md) | `Popup`, `PopupMenu`, `PopupItem` |
 | [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Rect2`, `Color`, `Mat4`, `Basis`, `Quat`, `Transform`, `Pose`, `Aabb`, `ClipRange` |
 | [Projection](docs/api/core/projection.md) | `Projection` |
 | [Handle](docs/api/core/handle.md) | `Handle` and the public handle aliases |

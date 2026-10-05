@@ -7,13 +7,7 @@
 #include <vector>
 #include <voxel/component_adapter.hpp>
 #include <voxel/scene.hpp>
-#include <voxel/ui_button.hpp>
-#include <voxel/ui_container.hpp>
-#include <voxel/ui_line_edit.hpp>
-#include <voxel/ui_range.hpp>
-#include <voxel/ui_scroll_container.hpp>
-#include <voxel/ui_tab_container.hpp>
-#include <voxel/ui_widgets.hpp>
+#include <voxel/ui.hpp>
 
 namespace voxel {
 namespace {
@@ -96,36 +90,6 @@ struct Span {
             {"full_rect", "Full rect"}};
 }
 
-[[nodiscard]] std::
-    optional<ui::LayoutPreset>
-    /**
-     * @brief Maps a preset key to its layout preset.
-     * @param key Preset key.
-     * @return The preset, or nothing for the custom or an unknown key.
-     */
-    preset_from(std::string_view key) {
-    static const std::vector<std::pair<std::string_view, ui::LayoutPreset>>
-        table{{"top_left", ui::LayoutPreset::TopLeft},
-              {"top_right", ui::LayoutPreset::TopRight},
-              {"bottom_left", ui::LayoutPreset::BottomLeft},
-              {"bottom_right", ui::LayoutPreset::BottomRight},
-              {"center_left", ui::LayoutPreset::CenterLeft},
-              {"center_top", ui::LayoutPreset::CenterTop},
-              {"center_right", ui::LayoutPreset::CenterRight},
-              {"center_bottom", ui::LayoutPreset::CenterBottom},
-              {"center", ui::LayoutPreset::Center},
-              {"left_wide", ui::LayoutPreset::LeftWide},
-              {"top_wide", ui::LayoutPreset::TopWide},
-              {"right_wide", ui::LayoutPreset::RightWide},
-              {"bottom_wide", ui::LayoutPreset::BottomWide},
-              {"vcenter_wide", ui::LayoutPreset::VCenterWide},
-              {"hcenter_wide", ui::LayoutPreset::HCenterWide},
-              {"full_rect", ui::LayoutPreset::FullRect}};
-    const auto found = std::ranges::find_if(
-        table, [key](const auto& entry) { return entry.first == key; });
-    return found == table.end() ? std::nullopt : std::optional{found->second};
-}
-
 /** @brief Returns the sizing behaviours as enum options. */
 [[nodiscard]] std::vector<PropertyEnumOption> size_flag_options() {
     return {{"fill", "Fill"},
@@ -133,83 +97,6 @@ struct Span {
             {"shrink_begin", "Shrink to begin"},
             {"shrink_center", "Shrink to centre"},
             {"shrink_end", "Shrink to end"}};
-}
-
-/**
- * @brief Maps a sizing key to its size flags.
- * @param key Sizing key.
- * @return The flags, defaulting to fill for an unknown key.
- */
-[[nodiscard]] ui::SizeFlags size_flags_from(std::string_view key) {
-    if (key == "expand_fill") {
-        return ui::SizeFlags::ExpandFill;
-    }
-    if (key == "shrink_center") {
-        return ui::SizeFlags::ShrinkCenter;
-    }
-    if (key == "shrink_end") {
-        return ui::SizeFlags::ShrinkEnd;
-    }
-    if (key == "shrink_begin") {
-        return ui::SizeFlags::None;
-    }
-    return ui::SizeFlags::Fill;
-}
-
-/**
- * @brief Maps a mouse filter key to its value, defaulting to stop.
- * @param key Mouse filter key.
- */
-[[nodiscard]] ui::MouseFilter mouse_filter_from(std::string_view key) {
-    if (key == "pass") {
-        return ui::MouseFilter::Pass;
-    }
-    if (key == "ignore") {
-        return ui::MouseFilter::Ignore;
-    }
-    return ui::MouseFilter::Stop;
-}
-
-/**
- * @brief Maps a focus mode key to its value, defaulting to none.
- * @param key Focus mode key.
- */
-[[nodiscard]] ui::FocusMode focus_mode_from(std::string_view key) {
-    if (key == "click") {
-        return ui::FocusMode::Click;
-    }
-    if (key == "all") {
-        return ui::FocusMode::All;
-    }
-    return ui::FocusMode::None;
-}
-
-/**
- * @brief Maps an alignment key to a horizontal alignment, defaulting to left.
- * @param key Alignment key.
- */
-[[nodiscard]] ui::HorizontalAlignment horizontal_from(std::string_view key) {
-    if (key == "center") {
-        return ui::HorizontalAlignment::Center;
-    }
-    if (key == "right") {
-        return ui::HorizontalAlignment::Right;
-    }
-    return ui::HorizontalAlignment::Left;
-}
-
-/**
- * @brief Maps an alignment key to a vertical alignment, defaulting to top.
- * @param key Alignment key.
- */
-[[nodiscard]] ui::VerticalAlignment vertical_from(std::string_view key) {
-    if (key == "center") {
-        return ui::VerticalAlignment::Center;
-    }
-    if (key == "bottom") {
-        return ui::VerticalAlignment::Bottom;
-    }
-    return ui::VerticalAlignment::Top;
 }
 
 /**
@@ -264,291 +151,83 @@ void add_layout_properties(ComponentTypeDescriptor& type) {
 }
 
 /**
- * @brief Applies the shared layout, visibility, input and modulate properties
- * of a record to a control.
- * @param control Control to update.
+ * @brief Converts the properties of an authored record to the form the control
+ * tree applies.
  * @param record Record that holds the properties.
  */
-void apply_layout(ui::Control& control, const ComponentRecord& record) {
-    const std::string preset = property_string(record, "preset", "custom");
-    if (const std::optional<ui::LayoutPreset> layout = preset_from(preset);
-        layout.has_value()) {
-        control.set_anchors_preset(*layout, false);
-    } else {
-        control.set_anchor(ui::Side::Left,
-                           property_float(record, "anchor_left"), false);
-        control.set_anchor(ui::Side::Top, property_float(record, "anchor_top"),
-                           false);
-        control.set_anchor(ui::Side::Right,
-                           property_float(record, "anchor_right"), false);
-        control.set_anchor(ui::Side::Bottom,
-                           property_float(record, "anchor_bottom"), false);
+[[nodiscard]] ui::Record ui_record_of(const ComponentRecord& record) {
+    ui::Record result;
+    for (const PropertyEntry& entry : record.properties) {
+        const PropertyValue& value = entry.value;
+        switch (value.type) {
+        case PropertyType::Bool:
+            result.add_number(entry.key, value.boolean ? 1.0 : 0.0);
+            break;
+        case PropertyType::Int:
+            result.add_number(entry.key, static_cast<double>(value.integer));
+            break;
+        case PropertyType::Float:
+            result.add_number(entry.key, static_cast<double>(value.number));
+            break;
+        case PropertyType::String:
+        case PropertyType::Enum:
+            result.add_text({entry.key, value.text});
+            break;
+        case PropertyType::Color:
+            result.add_color(entry.key, ui::Color4{value.color.r, value.color.g,
+                                                   value.color.b, 1.0F});
+            break;
+        case PropertyType::Array: {
+            std::vector<std::string> items;
+            items.reserve(value.items.size());
+            for (const PropertyValue& item : value.items) {
+                items.push_back(item.text);
+            }
+            result.add_list(entry.key, items);
+            break;
+        }
+        default:
+            break;
+        }
     }
-    control.set_offset(ui::Side::Left, property_float(record, "offset_left"));
-    control.set_offset(ui::Side::Top, property_float(record, "offset_top"));
-    control.set_offset(ui::Side::Right, property_float(record, "offset_right"));
-    control.set_offset(ui::Side::Bottom,
-                       property_float(record, "offset_bottom"));
-    control.set_custom_minimum_size({property_float(record, "min_width"),
-                                     property_float(record, "min_height")});
-    control.set_h_size_flags(
-        size_flags_from(property_string(record, "h_size_flags", "fill")));
-    control.set_v_size_flags(
-        size_flags_from(property_string(record, "v_size_flags", "fill")));
-    control.set_stretch_ratio(property_float(record, "stretch_ratio", 1.0F));
-    control.set_visible(property_bool(record, "visible", true));
-    control.set_clip_contents(property_bool(record, "clip_contents", false));
-    control.set_mouse_filter(
-        mouse_filter_from(property_string(record, "mouse_filter", "stop")));
-    control.set_focus_mode(
-        focus_mode_from(property_string(record, "focus_mode", "none")));
-    const Color tint =
-        property_color(record, "modulate", Color{1.0F, 1.0F, 1.0F});
-    control.set_modulate(ui::Color4{tint.r, tint.g, tint.b,
-                                    property_float(record, "opacity", 1.0F)});
-    control.set_theme_type_variation(property_string(record, "theme_type"));
+    return result;
 }
 
-/**
- * @brief Overrides the font size of a control when the record sets a positive
- * size.
- * @param control Control to update.
- * @param record Record that holds the font size.
- */
-void apply_font_size(ui::Control& control, const ComponentRecord& record) {
-    const float size = property_float(record, "font_size");
-    if (size > 0.0F) {
-        control.add_font_size_override("font_size", size);
-    }
-}
-
-/** Base adapter that attaches a control of type T to the entity and applies the
- * shared layout plus widget-specific properties. */
-template <typename T> class UiAdapter : public ComponentAdapter {
+/** Adapter that realizes a component record as a control of the control tree,
+ * which applies the properties. */
+class UiAdapter final : public ComponentAdapter {
   public:
+    /**
+     * @brief Creates an adapter for one component type.
+     * @param key The component type key.
+     */
+    explicit UiAdapter(std::string_view key) : key_{key} {}
+
     void create(const ComponentContext& context) const override {
-        if (context.scene.find_ui_control(context.entity) != nullptr) {
+        if (context.scene.find_ui_node(context.entity)) {
             return;
         }
-        context.scene.attach_ui_control(context.entity, std::make_unique<T>());
-        if (ui::Control* made = context.scene.find_ui_control(context.entity);
-            made != nullptr) {
-            made->set_name(context.owner.name);
-        }
+        const ui::Node made =
+            context.scene.attach_ui_node(context.entity, key_);
+        made.set_name(context.owner.name);
         apply(context);
     }
 
     void apply(const ComponentContext& context) const override {
-        ui::Control* control = context.scene.find_ui_control(context.entity);
-        auto* widget = dynamic_cast<T*>(control);
-        if (widget == nullptr) {
+        const ui::Node control = context.scene.find_ui_node(context.entity);
+        if (!control) {
             return;
         }
-        apply_layout(*widget, context.record);
-        apply_widget(*widget, context.record);
+        context.scene.ui().apply_record(control, key_,
+                                        ui_record_of(context.record));
     }
 
     void remove(Scene& scene, EntityHandle entity) const override {
-        scene.detach_ui_control(entity);
+        scene.detach_ui_node(entity);
     }
 
-  protected:
-    /**
-     * @brief Applies the widget-specific properties of a record.
-     * @param control Control to update.
-     * @param record Record that holds the properties.
-     */
-    virtual void apply_widget(T& control,
-                              const ComponentRecord& record) const = 0;
-};
-
-/** Adapter that applies the authored properties of a panel. */
-class PanelAdapter final : public UiAdapter<ui::Panel> {
-  protected:
-    void apply_widget(ui::Panel&, const ComponentRecord&) const override {}
-};
-
-/** Adapter that applies the authored properties of a label. */
-class LabelAdapter final : public UiAdapter<ui::Label> {
-  protected:
-    void apply_widget(ui::Label& control,
-                      const ComponentRecord& record) const override {
-        control.set_text(property_string(record, "text"));
-        control.set_horizontal_alignment(
-            horizontal_from(property_string(record, "align", "left")));
-        control.set_vertical_alignment(
-            vertical_from(property_string(record, "valign", "top")));
-        apply_font_size(control, record);
-        if (property_bool(record, "override_color", false)) {
-            const Color color = property_color(record, "color");
-            control.add_color_override(
-                "font_color", ui::Color4{color.r, color.g, color.b, 1.0F});
-        }
-    }
-};
-
-/** Adapter that applies the authored properties of a progress bar. */
-class ProgressBarAdapter final : public UiAdapter<ui::ProgressBar> {
-  protected:
-    void apply_widget(ui::ProgressBar& control,
-                      const ComponentRecord& record) const override {
-        control.set_minimum(property_float(record, "minimum"));
-        control.set_maximum(property_float(record, "maximum", 100.0F));
-        control.set_value(property_float(record, "value"));
-        const std::string fill =
-            property_string(record, "fill_mode", "begin_to_end");
-        if (fill == "end_to_begin") {
-            control.set_fill_mode(ui::FillMode::EndToBegin);
-        } else if (fill == "top_to_bottom") {
-            control.set_fill_mode(ui::FillMode::TopToBottom);
-        } else if (fill == "bottom_to_top") {
-            control.set_fill_mode(ui::FillMode::BottomToTop);
-        } else {
-            control.set_fill_mode(ui::FillMode::BeginToEnd);
-        }
-        control.set_show_percentage(
-            property_bool(record, "show_percentage", true));
-    }
-};
-
-/** Adapter that applies the authored properties of a slider. */
-class SliderAdapter final : public UiAdapter<ui::Slider> {
-  protected:
-    void apply_widget(ui::Slider& control,
-                      const ComponentRecord& record) const override {
-        control.set_vertical(property_bool(record, "vertical", false));
-        control.set_minimum(property_float(record, "minimum"));
-        control.set_maximum(property_float(record, "maximum", 100.0F));
-        control.set_step(property_float(record, "step", 1.0F));
-        control.set_value(property_float(record, "value"));
-    }
-};
-
-/** Adapter that applies the authored properties of a button. */
-class ButtonAdapter final : public UiAdapter<ui::Button> {
-  protected:
-    void apply_widget(ui::Button& control,
-                      const ComponentRecord& record) const override {
-        control.set_text(property_string(record, "text"));
-        control.set_disabled(property_bool(record, "disabled", false));
-        control.set_toggle_mode(property_bool(record, "toggle_mode", false));
-        control.set_pressed(property_bool(record, "pressed", false));
-        control.set_horizontal_alignment(
-            horizontal_from(property_string(record, "align", "center")));
-        apply_font_size(control, record);
-    }
-};
-
-/** Adapter that applies the authored properties of a check box. */
-class CheckBoxAdapter final : public UiAdapter<ui::CheckBox> {
-  protected:
-    void apply_widget(ui::CheckBox& control,
-                      const ComponentRecord& record) const override {
-        control.set_text(property_string(record, "text"));
-        control.set_disabled(property_bool(record, "disabled", false));
-        control.set_pressed(property_bool(record, "pressed", false));
-        apply_font_size(control, record);
-    }
-};
-
-/** Adapter that applies the authored properties of a line edit. */
-class LineEditAdapter final : public UiAdapter<ui::LineEdit> {
-  protected:
-    void apply_widget(ui::LineEdit& control,
-                      const ComponentRecord& record) const override {
-        control.set_text(property_string(record, "text"));
-        control.set_placeholder(property_string(record, "placeholder"));
-        control.set_editable(property_bool(record, "editable", true));
-        control.set_secret(property_bool(record, "secret", false));
-        control.set_max_length(
-            static_cast<std::size_t>(property_int(record, "max_length")));
-        apply_font_size(control, record);
-    }
-};
-
-/** Adapter that applies the authored properties of a box container. */
-class BoxContainerAdapter final : public UiAdapter<ui::BoxContainer> {
-  protected:
-    void apply_widget(ui::BoxContainer& control,
-                      const ComponentRecord& record) const override {
-        control.set_vertical(property_bool(record, "vertical", true));
-        const float separation = property_float(record, "separation", -1.0F);
-        if (separation >= 0.0F) {
-            control.add_constant_override("separation", separation);
-        }
-    }
-};
-
-/** Adapter that applies the authored properties of a margin container. */
-class MarginContainerAdapter final : public UiAdapter<ui::MarginContainer> {
-  protected:
-    void apply_widget(ui::MarginContainer& control,
-                      const ComponentRecord& record) const override {
-        control.add_constant_override("margin_left",
-                                      property_float(record, "margin_left"));
-        control.add_constant_override("margin_top",
-                                      property_float(record, "margin_top"));
-        control.add_constant_override("margin_right",
-                                      property_float(record, "margin_right"));
-        control.add_constant_override("margin_bottom",
-                                      property_float(record, "margin_bottom"));
-    }
-};
-
-/** Adapter that applies the authored properties of a center container. */
-class CenterContainerAdapter final : public UiAdapter<ui::CenterContainer> {
-  protected:
-    void apply_widget(ui::CenterContainer&,
-                      const ComponentRecord&) const override {}
-};
-
-/** Adapter that applies the authored properties of a panel container. */
-class PanelContainerAdapter final : public UiAdapter<ui::PanelContainer> {
-  protected:
-    void apply_widget(ui::PanelContainer&,
-                      const ComponentRecord&) const override {}
-};
-
-/** Adapter that applies the authored properties of a grid container. */
-class GridContainerAdapter final : public UiAdapter<ui::GridContainer> {
-  protected:
-    void apply_widget(ui::GridContainer& control,
-                      const ComponentRecord& record) const override {
-        control.set_columns(
-            static_cast<std::uint32_t>(property_int(record, "columns", 1)));
-        control.add_constant_override("h_separation",
-                                      property_float(record, "h_separation"));
-        control.add_constant_override("v_separation",
-                                      property_float(record, "v_separation"));
-    }
-};
-
-/** Adapter that applies the authored properties of a scroll container. */
-class ScrollContainerAdapter final : public UiAdapter<ui::ScrollContainer> {
-  protected:
-    void apply_widget(ui::ScrollContainer& control,
-                      const ComponentRecord& record) const override {
-        control.set_horizontal_scroll_enabled(
-            property_bool(record, "horizontal", true));
-        control.set_vertical_scroll_enabled(
-            property_bool(record, "vertical", true));
-    }
-};
-
-/** Adapter that applies the authored properties of a tab container. */
-class TabContainerAdapter final : public UiAdapter<ui::TabContainer> {
-  protected:
-    void apply_widget(ui::TabContainer& control,
-                      const ComponentRecord& record) const override {
-        if (const PropertyValue* titles = record.find("tabs");
-            titles != nullptr) {
-            for (std::size_t index = 0; index < titles->items.size(); ++index) {
-                control.set_tab_title(index, titles->items[index].text);
-            }
-        }
-        control.set_current_tab(
-            static_cast<std::size_t>(property_int(record, "current")));
-    }
+  private:
+    std::string key_;
 };
 
 /**
@@ -725,24 +404,9 @@ void register_ui_component_types(ComponentRegistry& registry) {
         }
     }
 
-    std::vector<std::unique_ptr<ComponentAdapter>> adapters;
-    adapters.push_back(std::make_unique<PanelAdapter>());
-    adapters.push_back(std::make_unique<LabelAdapter>());
-    adapters.push_back(std::make_unique<ProgressBarAdapter>());
-    adapters.push_back(std::make_unique<SliderAdapter>());
-    adapters.push_back(std::make_unique<ButtonAdapter>());
-    adapters.push_back(std::make_unique<CheckBoxAdapter>());
-    adapters.push_back(std::make_unique<LineEditAdapter>());
-    adapters.push_back(std::make_unique<BoxContainerAdapter>());
-    adapters.push_back(std::make_unique<MarginContainerAdapter>());
-    adapters.push_back(std::make_unique<CenterContainerAdapter>());
-    adapters.push_back(std::make_unique<PanelContainerAdapter>());
-    adapters.push_back(std::make_unique<GridContainerAdapter>());
-    adapters.push_back(std::make_unique<ScrollContainerAdapter>());
-    adapters.push_back(std::make_unique<TabContainerAdapter>());
-
     for (std::size_t index = 0; index < types.size(); ++index) {
-        registry.add(std::move(types[index]), std::move(adapters[index]));
+        const std::string key = types[index].key;
+        registry.add(std::move(types[index]), std::make_unique<UiAdapter>(key));
     }
 }
 

@@ -1,16 +1,14 @@
 #include "tests/check.hpp"
 
 #include <voxel/ui.hpp>
-#include <voxel/ui_button.hpp>
-#include <voxel/ui_container.hpp>
-#include <voxel/ui_widgets.hpp>
 
 namespace voxel::test {
 
 void test_ui_theme() {
     {
         ui::Ui interface;
-        auto& button = interface.add<ui::Button>("Play");
+        const ui::Node button = interface.add(ui::Kind::Button);
+        button.set_text("Play");
         VOXEL_CHECK(button.theme_stylebox("normal").kind ==
                     ui::StyleBoxKind::Flat);
         VOXEL_CHECK(button.theme_font_size("font_size") > 0.0F);
@@ -18,7 +16,8 @@ void test_ui_theme() {
 
     {
         ui::Ui interface;
-        auto& button = interface.add<ui::Button>("Play");
+        const ui::Node button = interface.add(ui::Kind::Button);
+        button.set_text("Play");
         button.add_color_override("font_color", ui::Color4{1.0F, 0.0F, 0.0F});
         VOXEL_CHECK(approx(button.theme_color("font_color").r, 1.0F));
         VOXEL_CHECK(approx(button.theme_color("font_color").g, 0.0F));
@@ -30,9 +29,9 @@ void test_ui_theme() {
         ui::Ui interface;
         auto theme = std::make_shared<ui::Theme>();
         theme->set_constant({"BoxContainer", "separation"}, 21.0F);
-        auto& root = interface.add<ui::VBoxContainer>();
+        const ui::Node root = interface.add(ui::Kind::VBoxContainer);
         root.set_theme(theme);
-        auto& nested = root.add<ui::VBoxContainer>();
+        const ui::Node nested = root.add(ui::Kind::VBoxContainer);
         VOXEL_CHECK(approx(nested.theme_constant("separation"), 21.0F));
         VOXEL_CHECK(approx(root.theme_constant("separation"), 21.0F));
     }
@@ -43,7 +42,8 @@ void test_ui_theme() {
         theme->set_type_base({"DangerButton", "Button"});
         theme->set_color({"DangerButton", "font_color"},
                          ui::Color4{1.0F, 0.2F, 0.2F});
-        auto& button = interface.add<ui::Button>("Delete");
+        const ui::Node button = interface.add(ui::Kind::Button);
+        button.set_text("Delete");
         button.set_theme(theme);
         button.set_theme_type_variation("DangerButton");
         VOXEL_CHECK(approx(button.theme_color("font_color").g, 0.2F));
@@ -63,7 +63,8 @@ void test_ui_theme() {
 
     {
         ui::Ui interface;
-        auto& label = interface.add<ui::Label>("hello");
+        const ui::Node label = interface.add(ui::Kind::Label);
+        label.set_text("hello");
         const Vec2 minimum = label.combined_minimum_size();
         VOXEL_CHECK(minimum.x > 0.0F);
         VOXEL_CHECK(minimum.y > 0.0F);
@@ -74,7 +75,8 @@ void test_ui_theme() {
     {
         ui::Ui interface;
         interface.set_theme(std::make_shared<ui::Theme>());
-        auto& label = interface.add<ui::Label>("x");
+        const ui::Node label = interface.add(ui::Kind::Label);
+        label.set_text("x");
         VOXEL_CHECK(approx(label.theme_constant("line_spacing"), 0.0F));
     }
 }

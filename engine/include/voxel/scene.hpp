@@ -599,16 +599,19 @@ class Scene final {
     /** @return The user interface control tree. */
     [[nodiscard]] const ui::Ui& ui() const noexcept;
     /**
-     * @brief Adds a control under the interface root and binds it to an entity.
-     * @throws std::runtime_error When the entity already has a control.
+     * @brief Makes a control for a component type under the interface root and
+     * binds it to an entity.
+     * @param entity The entity.
+     * @param component The component type key.
+     * @return The control.
+     * @throws std::runtime_error When the entity already has a control or the
+     * type is not a control.
      */
-    void attach_ui_control(EntityHandle entity,
-                           std::unique_ptr<ui::Control> control);
-    /** @return The entity's control, or null when it has none. */
-    [[nodiscard]] ui::Control*
-    find_ui_control(EntityHandle entity) const noexcept;
+    ui::Node attach_ui_node(EntityHandle entity, std::string_view component);
+    /** @return The entity's control, or an empty handle when it has none. */
+    [[nodiscard]] ui::Node find_ui_node(EntityHandle entity) const noexcept;
     /** @brief Removes the entity's control; does nothing when it has none. */
-    void detach_ui_control(EntityHandle entity);
+    void detach_ui_node(EntityHandle entity);
     /** @brief Reparents controls to follow entity parentage. */
     void resolve_ui_hierarchy();
 

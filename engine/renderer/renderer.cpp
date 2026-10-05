@@ -4,7 +4,6 @@
 #include "core/profiling.hpp"
 #include "platform/window/window.hpp"
 #include "renderer/render_bridge.hpp"
-#include "renderer/ui_bridge.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -142,13 +141,6 @@ bool Renderer::take_capture(Image& out) const {
     return true;
 }
 
-void Renderer::submit_ui(const ui::DrawData& data, ui::FontAtlas& font,
-                         std::uint32_t width, std::uint32_t height) const {
-    VOXEL_PROFILE_FUNCTION;
-    static_cast<void>(ui_sync_atlas(token_, font));
-    static_cast<void>(ui_submit_draw_data(token_, data, width, height));
-}
-
 void Renderer::draw(int pixel_width, int pixel_height,
                     std::array<float, 4> clear_color,
                     const RenderFrame& frame) {
@@ -252,17 +244,6 @@ void Renderer::collect_profiles() const {
         }
         profile_submit_gpu(header.frame, gpu, values);
     }
-}
-
-UiCanvas::UiCanvas(ui::FontAtlas& font, Renderer& renderer)
-    : ui::DrawCanvas{font}, renderer_{&renderer} {}
-
-ui::TextureId UiCanvas::create_texture(const Image& image) {
-    return ui_create_texture(renderer_->token(), image);
-}
-
-void UiCanvas::destroy_texture(ui::TextureId texture) {
-    ui_destroy_texture(renderer_->token(), texture);
 }
 
 } // namespace voxel

@@ -1,6 +1,6 @@
-//! The `repr(C)` structs of the interface and Dear ImGui draw data, and their
-//! conversion to the `voxel_render` types. Every struct mirrors one in
-//! `engine/renderer/ui_bridge.hpp` or `engine/ui/imgui/imgui_bridge.hpp`.
+//! The `repr(C)` structs of the Dear ImGui draw data, and their conversion to the
+//! `voxel_render` types. Every struct mirrors one in
+//! `engine/ui/imgui/imgui_bridge.hpp`.
 //!
 //! The caller owns every array the pointers name and keeps them alive for the
 //! duration of the call. Flags and sizes are `u32`, never `bool` or `usize`.
@@ -14,45 +14,7 @@ use std::mem::size_of;
 
 use voxel_render::{
     ImguiCommand, ImguiDrawData, ImguiIndices, ImguiList, ImguiTextureFormat, ImguiVertex,
-    UiCommand, UiDrawData, UiVertex,
 };
-
-/// Mirrors `VoxelUiCommand`: a run of indices under one clip and texture.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct UiCommandC {
-    /// Texture id, or zero for the font atlas.
-    pub texture: u64,
-    /// Clip rectangle as left, top, right, bottom in pixels.
-    pub clip: [f32; 4],
-    /// First index of the run.
-    pub first_index: u32,
-    /// Number of indices in the run.
-    pub index_count: u32,
-}
-
-/// Mirrors `VoxelUiFrame`: the draw data of the control tree for one frame.
-#[repr(C)]
-pub struct UiFrameC {
-    /// `ui::DrawVertex` array, 48 bytes each.
-    pub vertices: *const UiVertex,
-    /// 32-bit triangle list indices.
-    pub indices: *const u32,
-    /// The commands.
-    pub commands: *const UiCommandC,
-    /// Number of vertices.
-    pub vertex_count: u32,
-    /// Number of indices.
-    pub index_count: u32,
-    /// Number of commands.
-    pub command_count: u32,
-    /// Target width in pixels.
-    pub width: u32,
-    /// Target height in pixels.
-    pub height: u32,
-    /// Zero.
-    pub reserved: u32,
-}
 
 /// Mirrors `VoxelImguiCommand`: one `ImDrawCmd` that draws triangles.
 #[repr(C)]
@@ -112,9 +74,6 @@ pub struct ImguiFrameC {
     pub reserved: u32,
 }
 
-const _: () = assert!(size_of::<UiVertex>() == 48);
-const _: () = assert!(size_of::<UiCommandC>() == 32);
-const _: () = assert!(size_of::<UiFrameC>() == 48);
 const _: () = assert!(size_of::<ImguiVertex>() == 20);
 const _: () = assert!(size_of::<ImguiCommandC>() == 40);
 const _: () = assert!(size_of::<ImguiListC>() == 40);
@@ -147,43 +106,6 @@ pub(super) unsafe fn bytes<'a>(pointer: *const u8, length: u64) -> &'a [u8] {
     };
     // SAFETY: forwarded from the caller's guarantee.
     unsafe { view(pointer, length) }
-}
-
-/// Runs `draw` with the interface draw data `frame` describes.
-///
-/// # Safety
-///
-/// Every nonnull pointer of `frame` must satisfy the contract of its count and
-/// stay valid for the call.
-pub(super) unsafe fn with_ui_frame<R>(
-    frame: &UiFrameC,
-    draw: impl FnOnce((u32, u32), &UiDrawData<'_>) -> R,
-) -> R {
-    // SAFETY: the caller guarantees the arrays of `frame`.
-    let (vertices, indices, wire) = unsafe {
-        (
-            view(frame.vertices, frame.vertex_count),
-            view(frame.indices, frame.index_count),
-            view(frame.commands, frame.command_count),
-        )
-    };
-    let commands: Vec<UiCommand> = wire
-        .iter()
-        .map(|command| UiCommand {
-            first_index: command.first_index,
-            index_count: command.index_count,
-            clip: command.clip,
-            texture: command.texture,
-        })
-        .collect();
-    draw(
-        (frame.width, frame.height),
-        &UiDrawData {
-            vertices,
-            indices,
-            commands: &commands,
-        },
-    )
 }
 
 /// Runs `draw` with the Dear ImGui draw data `frame` describes, or returns

@@ -216,10 +216,10 @@ are not fogged twice and fog stays HDR like the rest of the image.
 render pass and before Dear ImGui's `ImguiPass`, so a game's interface sits
 over the scene and the editor's panels sit over both.
 
-`DrawCanvas` produces one vertex buffer, one 32-bit index buffer and a list of
-draw commands, each carrying a clip rectangle and a texture. `Renderer::submit_ui`
-hands them over through `voxel_ui_submit`, which uploads both buffers, growing
-them when a frame needs more, and resolves each clip against the target; the
+The control tree's draw list (`voxel_ui::drawlist`) produces one vertex buffer,
+one 32-bit index buffer and a list of draw commands, each carrying a clip
+rectangle and a texture. `Ui::present` hands them over inside `voxel_native`,
+which uploads both buffers, growing them when a frame needs more, and resolves each clip against the target; the
 next draw issues one `draw_indexed` per command with the clip applied as a
 scissor. There is one pipeline: alpha blended with premultiplied output, no
 depth test or write, the screen transform in a 16-byte uniform at group 1 and
@@ -233,10 +233,10 @@ from the rectangle's centre, half extents and radius, antialiased with
 extra geometry, which is why the quad is grown by a pixel and a half before it
 is emitted.
 
-Glyphs are rasterised by `FontAtlas` with stb_truetype, cached per codepoint
-and size, and packed into an RGBA atlas that doubles when it fills; a white
-block in its corner is what untextured geometry samples. The atlas is
-re-uploaded through `voxel_ui_set_atlas` only on the frames that baked something new.
+Glyphs are rasterised by the `voxel_ui` crate's own TrueType reader, cached per
+codepoint and size, and packed into an RGBA atlas that doubles when it fills; a
+white block in its corner is what untextured geometry samples. The atlas is
+re-uploaded only on the frames that baked something new.
 
 ## Render targets
 

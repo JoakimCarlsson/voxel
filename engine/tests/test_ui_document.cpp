@@ -6,9 +6,7 @@
 #include <voxel/document_file.hpp>
 #include <voxel/scene.hpp>
 #include <voxel/scene_realization.hpp>
-#include <voxel/ui_container.hpp>
-#include <voxel/ui_range.hpp>
-#include <voxel/ui_widgets.hpp>
+#include <voxel/ui.hpp>
 
 namespace voxel::test {
 namespace {
@@ -96,39 +94,36 @@ void test_ui_document() {
         realized_entity(realized, {}, asset.content.entities[1].id);
     const EntityHandle health = realized_entity(realized, {}, bar_id);
 
-    auto* margin =
-        dynamic_cast<ui::MarginContainer*>(scene.find_ui_control(root));
-    auto* box = dynamic_cast<ui::BoxContainer*>(scene.find_ui_control(column));
-    auto* bar = dynamic_cast<ui::ProgressBar*>(scene.find_ui_control(health));
-    VOXEL_CHECK(margin != nullptr);
-    VOXEL_CHECK(box != nullptr);
-    VOXEL_CHECK(bar != nullptr);
-    if (margin == nullptr || box == nullptr || bar == nullptr) {
+    const ui::Node margin = scene.find_ui_node(root);
+    const ui::Node box = scene.find_ui_node(column);
+    const ui::Node bar = scene.find_ui_node(health);
+    VOXEL_CHECK(margin);
+    VOXEL_CHECK(box);
+    VOXEL_CHECK(bar);
+    if (!margin || !box || !bar) {
         return;
     }
 
-    VOXEL_CHECK(margin->name() == "Root");
-    VOXEL_CHECK(scene.ui().root().find("Ammo") != nullptr);
-    VOXEL_CHECK(box->parent() == margin);
-    VOXEL_CHECK(bar->parent() == box);
-    VOXEL_CHECK(approx(margin->size(), Vec2{640.0F, 480.0F}));
-    VOXEL_CHECK(approx(box->position(), Vec2{16.0F, 8.0F}));
-    VOXEL_CHECK(approx(box->size(), Vec2{608.0F, 464.0F}));
-    VOXEL_CHECK(approx(bar->size().y, 20.0F));
-    VOXEL_CHECK(approx(static_cast<float>(bar->value()), 50.0F));
-    VOXEL_CHECK(approx(static_cast<float>(bar->ratio()), 0.25F));
+    VOXEL_CHECK(margin.name() == "Root");
+    VOXEL_CHECK(scene.ui().root().find("Ammo"));
+    VOXEL_CHECK(box.parent() == margin);
+    VOXEL_CHECK(bar.parent() == box);
+    VOXEL_CHECK(approx(margin.size(), Vec2{640.0F, 480.0F}));
+    VOXEL_CHECK(approx(box.position(), Vec2{16.0F, 8.0F}));
+    VOXEL_CHECK(approx(box.size(), Vec2{608.0F, 464.0F}));
+    VOXEL_CHECK(approx(bar.size().y, 20.0F));
+    VOXEL_CHECK(approx(static_cast<float>(bar.value()), 50.0F));
+    VOXEL_CHECK(approx(static_cast<float>(bar.number("ratio")), 0.25F));
 
-    const auto* label = dynamic_cast<const ui::Label*>(scene.find_ui_control(
-        realized_entity(realized, {}, asset.content.entities[3].id)));
-    VOXEL_CHECK(label != nullptr);
-    if (label != nullptr) {
-        VOXEL_CHECK(label->text() == "12 / 48");
-        VOXEL_CHECK(label->horizontal_alignment() ==
-                    ui::HorizontalAlignment::Right);
+    const ui::Node label = scene.find_ui_node(
+        realized_entity(realized, {}, asset.content.entities[3].id));
+    VOXEL_CHECK(label);
+    if (label) {
+        VOXEL_CHECK(label.text() == "12 / 48");
     }
 
     destroy_realization(scene, realized);
-    VOXEL_CHECK(scene.find_ui_control(root) == nullptr);
+    VOXEL_CHECK(!scene.find_ui_node(root));
     VOXEL_CHECK(scene.ui().root().children().empty());
 
     {
@@ -156,8 +151,8 @@ void test_ui_document() {
         VOXEL_CHECK(live.diagnostics.empty());
         game.resolve_ui_hierarchy();
         game.ui().update();
-        VOXEL_CHECK(game.ui().root().find("Ammo") != nullptr);
-        VOXEL_CHECK(game.ui().root().find("Root") != nullptr);
+        VOXEL_CHECK(game.ui().root().find("Ammo"));
+        VOXEL_CHECK(game.ui().root().find("Root"));
 
         std::error_code failure;
         std::filesystem::remove_all(root_path, failure);

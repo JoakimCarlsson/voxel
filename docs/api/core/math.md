@@ -135,7 +135,7 @@ consumers the blended one reaches.
 ## `Rect2`
 
 `Vec2 position, size`, an axis-aligned rectangle with its origin at the
-upper-left, used by the [user interface](../ui/ui-control.md). All members are
+upper-left, used by the [user interface](../ui/ui-node.md). All members are
 `constexpr` and equality is defaulted.
 
 | Function | Notes |

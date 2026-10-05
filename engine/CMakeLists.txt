@@ -100,25 +100,6 @@ endif()
 
 include(FetchContent)
 
-FetchContent_Declare(
-    Stb
-    GIT_REPOSITORY https://github.com/nothings/stb.git
-    GIT_TAG f0569113c93ad095470c54bf34a17b36646bbbb5
-    GIT_SHALLOW FALSE
-)
-FetchContent_MakeAvailable(Stb)
-
-add_library(voxel_stb STATIC ui/font/stb_impl.cpp)
-target_include_directories(voxel_stb SYSTEM PUBLIC ${stb_SOURCE_DIR})
-target_include_directories(voxel_stb PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_features(voxel_stb PUBLIC cxx_std_23)
-set_target_properties(voxel_stb PROPERTIES CXX_EXTENSIONS OFF)
-if(MSVC)
-    target_compile_options(voxel_stb PRIVATE /w)
-else()
-    target_compile_options(voxel_stb PRIVATE -w)
-endif()
-
 if(VOXEL_ENABLE_IMGUI)
     FetchContent_Declare(
         ImGui
@@ -208,7 +189,6 @@ add_library(voxel_engine STATIC
     renderer/depth_correction.cpp
     renderer/render_frame_bridge.cpp
     renderer/renderer.cpp
-    renderer/ui_bridge.cpp
     scene/camera.cpp
     scene/entity.cpp
     scene/entity_world.cpp
@@ -227,20 +207,10 @@ add_library(voxel_engine STATIC
     scene/scene_audio.cpp
     scene/scene_particles.cpp
     scene/ui_component_adapters.cpp
-    ui/button.cpp
-    ui/canvas.cpp
-    ui/draw_list.cpp
-    ui/font/font_atlas.cpp
-    ui/container.cpp
-    ui/control.cpp
-    ui/line_edit.cpp
-    ui/popup.cpp
-    ui/range.cpp
-    ui/scroll_container.cpp
-    ui/tab_container.cpp
+    ui/node.cpp
+    ui/ui_native.cpp
     ui/theme.cpp
     ui/ui.cpp
-    ui/widgets.cpp
     ui/imgui/imgui_bridge.cpp
     ui/imgui/ui_imgui.cpp
     vfx/particle_field.cpp
@@ -274,7 +244,7 @@ target_include_directories(voxel_engine
 
 target_compile_features(voxel_engine PUBLIC cxx_std_23)
 set_target_properties(voxel_engine PROPERTIES CXX_EXTENSIONS OFF)
-target_link_libraries(voxel_engine PRIVATE voxel_stb voxel_native)
+target_link_libraries(voxel_engine PRIVATE voxel_native)
 
 find_package(Threads REQUIRED)
 target_link_libraries(voxel_engine PRIVATE Threads::Threads)

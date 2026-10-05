@@ -8,7 +8,7 @@
 #include <vector>
 #include <voxel/entity_document.hpp>
 #include <voxel/math.hpp>
-#include <voxel/ui_control.hpp>
+#include <voxel/ui_node.hpp>
 
 namespace voxel::editor {
 

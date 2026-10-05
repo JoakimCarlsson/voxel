@@ -28,5 +28,6 @@ voxel_platform = { version = "0.1.0", path = "../voxel_platform" }
 voxel_physics = { version = "0.1.0", path = "../voxel_physics" }
 voxel_render = { version = "0.1.0", path = "../voxel_render" }
 voxel_scene = { version = "0.1.0", path = "../voxel_scene" }
+voxel_ui = { version = "0.1.0", path = "../voxel_ui" }
 voxel_vox = { version = "0.1.0", path = "../voxel_vox" }
 voxel_window = { version = "0.1.0", path = "../voxel_window" }
