@@ -37,7 +37,7 @@ The game keeps the handles to the controls it updates and writes to them from
 
 ## Where it lives
 
-The control tree is the Rust crate `engine/rust/voxel_ui`. Every control of every
+The control tree is the Rust crate `crates/voxel_ui`. Every control of every
 interface sits in one arena there and is named by a generational handle, and the
 layout, theme lookup, widget behaviour, input routing and drawing all run in
 Rust. The C++ side is only the binding a C++ game or the engine calls it

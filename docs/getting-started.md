@@ -5,14 +5,14 @@
 - CMake 3.25 or newer
 - Ninja
 - A C++23 compiler
-- Rust 1.88 or newer with `cargo`, for the Rust crates in `engine/rust`
+- Rust 1.88 or newer with `cargo`, for the Rust workspace at the repository root
 - clang-format, clang-tidy and run-clang-tidy
 - GNU Make
 - A GPU driver wgpu can use: Vulkan on Linux and Windows, DirectX 12 as the
   fallback on Windows, Metal on macOS
 
 The renderer is wgpu and the window winit, both Rust crates built by Cargo with
-the rest of `engine/rust`; the first build downloads them and the other crates
+the rest of the workspace in `crates/`; the first build downloads them and the other crates
 `Cargo.lock` pins. Shaders are WGSL inside the `voxel_render` crate and compiled
 by wgpu when a pipeline is built, so no shader compiler or graphics SDK is
 needed. The first configure downloads the pinned Dear ImGui
@@ -49,6 +49,8 @@ ship.
 ## Commands
 
 ```sh
+cargo build --workspace  # Build the Rust workspace at the repository root
+cargo test --workspace   # Run the Rust crate tests
 make run                 # Configure, build, and start the editor
 make debug               # Configure, build, and start a debug editor
 make build               # Configure and build the editor without running it
@@ -100,7 +102,7 @@ make profile
 which is the equivalent of:
 
 ```sh
-cmake -S editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+cmake -S cpp/editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
     -DVOXEL_EDITOR_BUILD_TESTS=OFF
 cmake --build build/profile --target run_editor
@@ -119,11 +121,12 @@ zones are written to `.vprof` captures, not to Tracy; they follow the passes des
 
 ## Building the engine independently
 
-The engine is a standalone CMake project and does not require the game or the
-root workspace:
+The engine is a standalone CMake project under `cpp/engine` and does not
+require the game or the root CMake project. It finds the Cargo workspace two
+directories above it:
 
 ```sh
-cmake -S engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake -S cpp/engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/engine --target voxel_engine
 ```
 

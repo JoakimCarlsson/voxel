@@ -16,7 +16,7 @@ const STATE_DIRECTORY_NAME: &str = ".voxel-editor";
 const SCHEMA_NAME: &str = "voxel_schema.json";
 
 /// The source of the game a new project starts from.
-const PLAYER_SOURCE: &str = include_str!("../../../templates/player.cpp.in");
+const PLAYER_SOURCE: &str = include_str!("../../../cpp/engine/templates/player.cpp.in");
 
 /// The CMake glob that gathers a game's sources.
 const SOURCE_GLOB: &str = "file(GLOB VOXEL_GAME_SOURCES CONFIGURE_DEPENDS\n     \"${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp\")\n";

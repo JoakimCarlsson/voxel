@@ -13,7 +13,7 @@ happens inside a step.
 
 ## Implementation
 
-The simulation is the Rust crate `voxel_physics` in `engine/rust`, linked into
+The simulation is the Rust crate `voxel_physics` in `crates/`, linked into
 the engine through the `voxel_native` static library like the other Rust
 crates; the worker pool it steps on is the crate `voxel_tasks`. Rust owns the
 bodies, the broadphase, the contacts, the constraint graph, the islands, the
@@ -22,11 +22,11 @@ destruction: reading impacts and applying a fracture to bodies stays in
 `Scene`, while the stress, the failure of voxels and the splitting of a grid are
 the Rust crate `voxel_grid`.
 
-`engine/physics` is the thin C++ facade over it and keeps the public API of
+`cpp/engine/physics` is the thin C++ facade over it and keeps the public API of
 `PhysicsWorld`, `RigidBody`, `StaticBody` and the query types exactly as games
 and the editor use them. A world is named by a nonzero token and the C ABI in
-`engine/physics/physics_bridge.hpp` mirrors the calls in
-`engine/rust/voxel_native/src/ffi/physics.rs`. C++ owns every allocation; no
+`cpp/engine/physics/physics_bridge.hpp` mirrors the calls in
+`crates/voxel_native/src/ffi/physics.rs`. C++ owns every allocation; no
 Rust type, panic or pointer to Rust memory crosses it. A failure comes back as
 a status that the facade turns into the exception the C++ engine always threw:
 `std::out_of_range` for a handle that is not live or a shape index outside the
@@ -308,7 +308,7 @@ What the failures leave behind is decided by connectivity, never per voxel:
   in it.
 
 The stress field, the flood fills and the pieces are computed by the Rust crate
-`voxel_grid` behind `engine/voxel/grid_bridge.hpp`. `Scene` turns each impact
+`voxel_grid` behind `cpp/engine/voxel/grid_bridge.hpp`. `Scene` turns each impact
 into a call that adds its stress to the grid's `GridDamage`, asks `GridFracture`
 what failed and which components held, and then creates the bodies, entities
 and handles for the pieces it takes from the fracture.
@@ -346,8 +346,8 @@ from the first shape to the second.
 
 ## Verifying
 
-`cargo test --workspace` in `engine/rust` runs the crate's own tests.
-The headless tests in `engine/tests/test_physics_world.cpp` drop a cube onto
+`cargo test --workspace` at the repository root runs the crate's own tests.
+The headless tests in `cpp/engine/tests/test_physics_world.cpp` drop a cube onto
 a floor and check it rests within the linear slop, hold a five-cube stack for
 five seconds, bounce a cube with restitution 1 back above 90 % of its drop
 height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and

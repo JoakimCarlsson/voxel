@@ -3,7 +3,7 @@
 Voxel owns the model — clips, playback handles, sources, listeners, buses,
 acoustic zones and occlusion policy — and drives a private Rust backend
 beneath it, `voxel_audio_device`, for decoding and device output. No cpal, symphonia or winit type appears
-under `engine/include/voxel`, and no Steam Audio handle or bake format appears
+under `cpp/engine/include/voxel`, and no Steam Audio handle or bake format appears
 anywhere: the boundary is shaped so an optional propagation processor can
 arrive later without changing an authored component or the playback API.
 
@@ -33,13 +33,13 @@ scene audio coordination and acoustic environment
 
 | Directory | Holds |
 | --- | --- |
-| `engine/audio/` | The C++ face of the subsystem: the world's authored sources, listeners, zones and buses, the clip class, the output device and the non-WAV decoders |
-| `engine/rust/voxel_audio/` | The Rust crate behind it: WAV decoding and streaming, the mixer, reverb, spatialisation, zones, mix blending, resource selection and the world's update, reached through `voxel_native` |
-| `engine/drivers/audio/rust/` | The device and decoder facades over `voxel_audio_device`, built by `VOXEL_ENABLE_AUDIO` |
-| `engine/drivers/audio/null/` | The silent driver that stands in when audio is off |
-| `engine/scene/scene_audio.cpp` | The scene seam: asset resolution, obstruction rays, per-frame submission |
-| `engine/assets/audio_resource.cpp` | The `.audio` selection resource file |
-| `editor/src/subsystems/audio/` | Inspectors, gizmos, preview and the selection-resource editor |
+| `cpp/engine/audio/` | The C++ face of the subsystem: the world's authored sources, listeners, zones and buses, the clip class, the output device and the non-WAV decoders |
+| `crates/voxel_audio/` | The Rust crate behind it: WAV decoding and streaming, the mixer, reverb, spatialisation, zones, mix blending, resource selection and the world's update, reached through `voxel_native` |
+| `cpp/engine/drivers/audio/rust/` | The device and decoder facades over `voxel_audio_device`, built by `VOXEL_ENABLE_AUDIO` |
+| `cpp/engine/drivers/audio/null/` | The silent driver that stands in when audio is off |
+| `cpp/engine/scene/scene_audio.cpp` | The scene seam: asset resolution, obstruction rays, per-frame submission |
+| `cpp/engine/assets/audio_resource.cpp` | The `.audio` selection resource file |
+| `cpp/editor/src/subsystems/audio/` | Inspectors, gizmos, preview and the selection-resource editor |
 
 The audio implementation does not know about `Scene`, the editor, authored
 component records or gameplay rules. Headless operation opens no device:

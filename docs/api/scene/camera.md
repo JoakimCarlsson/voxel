@@ -47,7 +47,7 @@ Getters: `projection_mode`, `fov_degrees`, `size`, `clip_range`, `z_near`,
 `z_far`, `keep_aspect`.
 
 Setters clamp rather than throwing, because the public layer has no logging.
-The clamps are pinned by `engine/tests/test_camera.cpp`.
+The clamps are pinned by `cpp/engine/tests/test_camera.cpp`.
 
 ## Placement
 

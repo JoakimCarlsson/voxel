@@ -5,7 +5,7 @@ edited while it runs. Whatever changes, the result is visible immediately.
 Every engine subsystem gets its authoring surface on top of that one view: a
 panel for its values and gizmos in the viewport for its spatial properties.
 
-`engine/` is the library and `editor/` is the program built on it. The
+`cpp/engine/` is the library and `cpp/editor/` is the program built on it. The
 dependency direction is `editor -> authoring -> public engine API`, never the
 reverse. The editor links no game and knows nothing about one.
 
@@ -171,20 +171,20 @@ document        the edited data, its path and dirty state
 
 The bottom three layers hold most of the logic that can be wrong and none of
 them needs a window, so they live outside the editor entirely, in the
-`voxel_authoring` library under `authoring/`, and are tested headlessly in
-`editor/tests/`, the same way `voxel`, `physics` and `core` are. The
+`voxel_authoring` library under `cpp/authoring/`, and are tested headlessly in
+`cpp/editor/tests/`, the same way `voxel`, `physics` and `core` are. The
 [CLI](cli.md) links the same library, which is what makes an agent's edit
 and a menu's edit the same `Command` applied to the same `Document`.
 
 ```text
-authoring/
+cpp/authoring/
   src/
     document/       document, command, history, selection, document editing
     preview/        document to Scene, authoring camera
     json/           the JSON value type for documents and the session protocol
     session/        the session protocol an attached editor serves
 
-editor/
+cpp/editor/
   src/
     main.cpp
     app/            editor app, panel registry, actions, shortcuts, settings, theme
@@ -384,7 +384,7 @@ the selection with its resize and anchor handles, snaps drags to a grid, to
 the other controls and to guides pulled out of its rulers, and writes every
 gesture as one undo entry through `SetEntityCommand`. `ui_layout.cpp` holds
 the arithmetic — anchors to offsets, presets, snapping — with no ImGui and no
-scene in it, which is what makes it testable in `editor/tests/`. Guides live
+scene in it, which is what makes it testable in `cpp/editor/tests/`. Guides live
 in the per-project editor state, never in the `.ui` document. The whole
 surface is described in [ui.md](ui.md#the-canvas).
 

@@ -12,10 +12,11 @@ through `voxel::App`. Geometry is authored in MagicaVoxel and composed into scen
 entities that carry components, with reusable hierarchies saved as prefabs and
 gameplay written as compiled C++ behaviour components.
 
-The repository is the tool. `engine/` is the library a game links: the runtime
+The repository is the tool. The Rust workspace is at the root, with its crates in
+`crates/`; the C++ projects live under `cpp/`. `cpp/engine/` is the library a game links: the runtime
 and the authored data model it loads, entities, components, scenes and prefabs
-included. `authoring/` is the editing layer over it, undo history and the
-session protocol, which no game links. `editor/` and `cli/` are the two
+included. `cpp/authoring/` is the editing layer over it, undo history and the
+session protocol, which no game links. `cpp/editor/` and `cpp/cli/` are the two
 programs built on both: the one a person drives and the one an agent drives.
 
 A game is not part of this repository. A game is a
@@ -50,6 +51,7 @@ make env    # Build the CLI and put it on the PATH
 make profile # Build and run with Tracy instrumentation
 make fmt    # Format first-party C++
 make lint   # Check formatting and run clang-tidy
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings  # Rust checks at the root
 ```
 
 `make build` accepts `TARGET=editor` (the default), `engine`, `authoring` and `cli`.
@@ -61,7 +63,7 @@ which `make profile` does. See
 
 The first configure downloads pinned stb and Dear ImGui sources,
 plus Tracy when profiling is enabled, and the first build lets Cargo fetch the
-Rust crates `engine/rust/Cargo.lock` pins, wgpu and winit among them. The WGSL
+Rust crates `Cargo.lock` pins, wgpu and winit among them. The WGSL
 shaders live in the `voxel_render` crate and are compiled by wgpu when the
 renderer builds its pipelines.
 
@@ -82,14 +84,14 @@ The engine is a standalone CMake project and does not require the game or root
 workspace:
 
 ```sh
-cmake -S engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake -S cpp/engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/engine --target voxel_engine
 ```
 
 The editor is standalone in the same way, and pulls in the engine itself:
 
 ```sh
-cmake -S editor -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake -S cpp/editor -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/editor --target voxel_editor
 ```
 

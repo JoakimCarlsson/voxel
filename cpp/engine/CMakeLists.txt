@@ -51,7 +51,7 @@ find_program(VOXEL_CARGO NAMES cargo
           "$ENV{USERPROFILE}/.cargo/bin"
     REQUIRED)
 
-set(VOXEL_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+get_filename_component(VOXEL_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(VOXEL_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust")
 set(VOXEL_RUST_PROFILE_DIR "$<IF:$<CONFIG:Debug>,debug,release>")
 if(MSVC)
@@ -62,7 +62,7 @@ endif()
 set(VOXEL_RUST_LIBRARY
     "${VOXEL_RUST_TARGET_DIR}/${VOXEL_RUST_PROFILE_DIR}/${VOXEL_RUST_LIBRARY_NAME}")
 file(GLOB_RECURSE VOXEL_RUST_SOURCES CONFIGURE_DEPENDS
-    "${VOXEL_RUST_DIR}/*/src/*.rs")
+    "${VOXEL_RUST_DIR}/crates/*/src/*.rs")
 
 add_custom_target(voxel_rust
     COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${VOXEL_RUST_TARGET_DIR}"

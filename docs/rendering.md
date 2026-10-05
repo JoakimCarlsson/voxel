@@ -7,7 +7,7 @@ ambient-occlusion rays at every other pixel on each axis. Only the visibility
 those rays measure is noisy, so only that is denoised, at the same half
 resolution, before the composite upsamples it and multiplies it back in.
 
-The renderer is the Rust crate `engine/rust/voxel_render`, built on wgpu with
+The renderer is the Rust crate `crates/voxel_render`, built on wgpu with
 shaders in WGSL. Everything here is internal. Games see only the
 [Scene](api/scene/scene.md) and [Environment](api/scene/environment.md).
 
@@ -601,16 +601,16 @@ transmittance.
 and unattenuated radiance, separately from the light buffer. On the host,
 `build_render_frame` multiplies each sky light's scene radiance by the same
 atmosphere's transmittance from the camera's height towards it, through the
-facade in `engine/renderer/atmosphere.cpp` over
+facade in `cpp/engine/renderer/atmosphere.cpp` over
 `AtmosphereParameters::sun_transmittance` in `atmosphere.rs`, faded over its
 disc as it crosses the horizon, and drops its scene lighting when that reaches zero, and
 `FrameUniforms::new` averages the physical sky over 32 directions with
 `AtmosphereParameters::ambient` in `atmosphere.rs` for the sky ambient. The
 CPU model, which exists once in Rust, and `atmosphere.wgsl` share their
-constants; `engine/tests/test_atmosphere.cpp` checks it through the facade. The
+constants; `cpp/engine/tests/test_atmosphere.cpp` checks it through the facade. The
 Vulkan depth correction that `build_render_frame` applies to the camera's view
 projection is `voxel_math::projection::vulkan_depth_correction`, reached
-through `engine/renderer/depth_correction.cpp`.
+through `cpp/engine/renderer/depth_correction.cpp`.
 
 In `Auto` exposure mode, `exposure.wgsl` averages the log luminance
 of a 64x64 grid of samples of the resolved HDR colour in one workgroup and
@@ -787,7 +787,7 @@ and the cloud march all read.
 
 ## Shaders
 
-Sources live in `engine/rust/voxel_render/src/shaders`, written in WGSL and
+Sources live in `crates/voxel_render/src/shaders`, written in WGSL and
 embedded in the library with `include_str!`, so there is no runtime file
 loading and no build-time shader compiler. WGSL has no includes: a pipeline's
 shader is the concatenation of shared parts, `frame.wgsl` first, that

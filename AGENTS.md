@@ -20,61 +20,75 @@ make env   # Build the CLI and put it on the PATH
 make profile # Configure and run a Tracy-instrumented RelWithDebInfo build
 make fmt   # Format all first-party C++ files
 make lint  # Check formatting and run clang-tidy
+cargo fmt --all --check                            # Rust formatting
+cargo clippy --workspace --all-targets -- -D warnings  # Rust lints
+cargo test --workspace                             # Rust crate tests
 ctest --test-dir build/editor --output-on-failure  # Headless tests
 ctest --test-dir build/cli --output-on-failure     # Headless CLI tests
 ```
 
 `make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine`,
 `TARGET=authoring` and `TARGET=cli`.
+Cargo commands run at the repository root, which is the Cargo workspace; the CMake
+builds drive Cargo for `voxel_native` into their own build directory.
 Build options and requirements are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Repository structure
 
 ```text
-engine/
-  include/voxel/          Public engine headers available to games
-  assets/                 Vox model decoding over the Rust parser, the AssetLibrary whose cache bookkeeping and reference resolution run in Rust over typed values kept in C++, the PNG writer facade over the Rust encoder, the authored record model, the JSON scene, prefab, interface, animation, particle and audio files, the game schema and the project file read and written by the Rust document crate, asset metadata, the asset library, and the facades of the Rust project crate: the project tree, the asset index, project scaffolding, behaviour sources and build steps
-  core/                   Engine startup and the host the Rust frame loop calls back into, over the Rust core crate, the facades of the Rust profiler and input crates, math, projection, slot map
-  scene/                  Camera, lights, Scene, the EntityWorld facade over the Rust scene crate, realization, the behaviour runtime, the AnimationWorld facade over the Rust animation crate, and the per-frame RenderFrame snapshot
-  voxel/                  The VoxelGrid facade over the Rust grid crate: the C ABI bridge, a read copy of the cells and palette, and the damage and fracture handles destruction uses
-  physics/                The PhysicsWorld, RigidBody and StaticBody facade over the Rust physics crate: C++ mirrors of the bodies, the C ABI bridge, and the impact samples destruction reads
-  audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
-  vfx/                    Particle emitters, their headless simulation and ParticleWorld
-  renderer/               RenderFrame types, the facades of the Rust CPU atmosphere and the Vulkan depth correction, the C ABI bridges of the frame and the interface draw data, and the Renderer facade over the Rust renderer
-  platform/window/        The Window facade over the Rust window crate: events, input and interface event translation, the desktop calls, processes and embedding
-  platform/rust/          The directory watching and process memory facades over the Rust platform crate
-  drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them
-  ui/                     The Node, Ui and Theme handles to the Rust control tree and the bridge to it (`ui_native`)
-  ui/imgui/               Dear ImGui context, its platform side over the Window and its bridge to the Rust Dear ImGui pass, for the editor
-  templates/              Project and behaviour file templates
-  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: WAV decoding, mixer, spatialisation, zones, world), voxel_diagnostic (interned profile names, the frame recorder, worker zone streams, the `.vprof` capture reader, statistics and trace export), voxel_input (action maps and the keyboard and mouse state they read), voxel_core (command line run options, frame timing, fixed-step planning and the frame loop, which owns the order of a frame's phases and calls the C++ host for each step that touches the window, scene, renderer or application), voxel_platform (directory watching on notify and process memory, with a null backend where a platform has none), voxel_audio_device (the cpal output device and the Symphonia FLAC, MP3 and Ogg Vorbis decoders), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_project (the project listing and its watch, the asset index, the slot and loading bookkeeping of the asset library's cache, creating and deleting project files, new-project scaffolding, behaviour sources and build steps), voxel_image (the PNG encoder), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache; the behaviour runtime: execution order, activation, event subscriptions, spawn requests and the callbacks that drive the behaviours' lifecycle; the table of voxel bodies, their colliders and the destruction pass of the physics step; the realization walk of an authored document; the assembly of the render frame; and the geometry of cameras, lights and the world volume), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, a TrueType reader and glyph atlas, and the draw list the renderer's interface pass replays, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
-  tests/                  Headless engine tests (voxel_engine_tests, CTest)
-  CMakeLists.txt          Standalone project for the voxel_engine library
+Cargo.toml                Cargo workspace root: members are crates/*; Cargo.lock, rustfmt.toml and clippy.toml sit beside it
+crates/                   The Cargo workspace members, built by cpp/engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: WAV decoding, mixer, spatialisation, zones, world), voxel_diagnostic (interned profile names, the frame recorder, worker zone streams, the `.vprof` capture reader, statistics and trace export), voxel_input (action maps and the keyboard and mouse state they read), voxel_core (command line run options, frame timing, fixed-step planning and the frame loop, which owns the order of a frame's phases and calls the C++ host for each step that touches the window, scene, renderer or application), voxel_platform (directory watching on notify and process memory, with a null backend where a platform has none), voxel_audio_device (the cpal output device and the Symphonia FLAC, MP3 and Ogg Vorbis decoders), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_project (the project listing and its watch, the asset index, the slot and loading bookkeeping of the asset library's cache, creating and deleting project files, new-project scaffolding, behaviour sources and build steps), voxel_image (the PNG encoder), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache; the behaviour runtime: execution order, activation, event subscriptions, spawn requests and the callbacks that drive the behaviours' lifecycle; the table of voxel bodies, their colliders and the destruction pass of the physics step; the realization walk of an authored document; the assembly of the render frame; and the geometry of cameras, lights and the world volume), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, a TrueType reader and glyph atlas, and the draw list the renderer's interface pass replays, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
 
-authoring/
-  src/document/           Document, command, history, selection, document editing
-  src/preview/            Document to Scene, authoring camera
-  src/json/               JSON reading and writing for the documents and the session protocol
-  src/session/            The session protocol an attached editor serves
-  CMakeLists.txt          Standalone project for the voxel_authoring library
+cpp/
+  engine/
+    include/voxel/          Public engine headers available to games
+    assets/                 Vox model decoding over the Rust parser, the AssetLibrary whose cache bookkeeping and reference resolution run in Rust over typed values kept in C++, the PNG writer facade over the Rust encoder, the authored record model, the JSON scene, prefab, interface, animation, particle and audio files, the game schema and the project file read and written by the Rust document crate, asset metadata, the asset library, and the facades of the Rust project crate: the project tree, the asset index, project scaffolding, behaviour sources and build steps
+    core/                   Engine startup and the host the Rust frame loop calls back into, over the Rust core crate, the facades of the Rust profiler and input crates, math, projection, slot map
+    scene/                  Camera, lights, Scene, the EntityWorld facade over the Rust scene crate, realization, the behaviour runtime, the AnimationWorld facade over the Rust animation crate, and the per-frame RenderFrame snapshot
+    voxel/                  The VoxelGrid facade over the Rust grid crate: the C ABI bridge, a read copy of the cells and palette, and the damage and fracture handles destruction uses
+    physics/                The PhysicsWorld, RigidBody and StaticBody facade over the Rust physics crate: C++ mirrors of the bodies, the C ABI bridge, and the impact samples destruction reads
+    audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
+    vfx/                    Particle emitters, their headless simulation and ParticleWorld
+    renderer/               RenderFrame types, the facades of the Rust CPU atmosphere and the Vulkan depth correction, the C ABI bridges of the frame and the interface draw data, and the Renderer facade over the Rust renderer
+    platform/window/        The Window facade over the Rust window crate: events, input and interface event translation, the desktop calls, processes and embedding
+    platform/rust/          The directory watching and process memory facades over the Rust platform crate
+    drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them
+    ui/                     The Node, Ui and Theme handles to the Rust control tree and the bridge to it (`ui_native`)
+    ui/imgui/               Dear ImGui context, its platform side over the Window and its bridge to the Rust Dear ImGui pass, for the editor
+    templates/              Project and behaviour file templates
+    tests/                  Headless engine tests (voxel_engine_tests, CTest)
+    CMakeLists.txt          Standalone project for the voxel_engine library
 
-editor/
-  src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
-  src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
-  src/panels/             Hierarchy, inspector, project, console, property rows, search
-  src/subsystems/         One folder per engine subsystem being authored
-  src/run/                Launching the game as a separate process
-  tests/                  Headless editor tests (voxel_editor_tests, CTest)
-  CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
+  authoring/
+    src/document/           Document, command, history, selection, document editing
+    src/preview/            Document to Scene, authoring camera
+    src/json/               JSON reading and writing for the documents and the session protocol
+    src/session/            The session protocol an attached editor serves
+    CMakeLists.txt          Standalone project for the voxel_authoring library
 
-cli/
-  src/command/            Command table, parsing, dispatch, help
-  src/output/             Human, json, ndjson and tsv writers, exit codes
-  src/session/            Discovery of and attachment to a running editor
-  src/ops/                One file per noun: project, scene, prefab, entity, component, asset, schema
-  tests/                  Headless CLI tests (voxel_cli_tests, CTest)
-  CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
+  editor/
+    src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
+    src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
+    src/panels/             Hierarchy, inspector, project, console, property rows, search
+    src/subsystems/         One folder per engine subsystem being authored
+    src/run/                Launching the game as a separate process
+    tests/                  Headless editor tests (voxel_editor_tests, CTest)
+    CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
+
+  cli/
+    src/command/            Command table, parsing, dispatch, help
+    src/output/             Human, json, ndjson and tsv writers, exit codes
+    src/session/            Discovery of and attachment to a running editor
+    src/ops/                One file per noun: project, scene, prefab, entity, component, asset, schema
+    tests/                  Headless CLI tests (voxel_cli_tests, CTest)
+    CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
 ```
+
+Rust is the primary structure: the workspace and its crates sit at the root, and
+`cpp/` is the compatibility tree of C++ projects that link `voxel_native` while
+C++ callers remain. Future Rust authoring, CLI and editor crates are siblings of
+the engine crates in `crates/`. Workspace membership is not dependency: no engine
+crate depends on an authoring, CLI or editor crate, and a game never does.
 
 The editor is described in [docs/editor.md](docs/editor.md), and the CLI in
 [docs/cli.md](docs/cli.md). List editor and CLI sources explicitly in their
@@ -95,7 +109,7 @@ process, so no game code is ever loaded into the editor. A project without a
   not know about a higher one. Adding a dependency upward, or between unrelated
   subsystems, is an architectural change. The layers are described in
   [docs/architecture.md](docs/architecture.md).
-- Public headers live under `engine/include/voxel` and include only the
+- Public headers live under `cpp/engine/include/voxel` and include only the
   standard library and each other. Internal headers stay beside their
   subsystem. winit, wgpu, cpal and symphonia types must never appear in the public API.
 - The `Renderer` and `Window` facades and their bridges are an internal
@@ -106,10 +120,10 @@ process, so no game code is ever loaded into the editor. A project without a
   deterministic whatever its thread count: iterate in handle order, never in
   hash map order, and merge parallel work in index order. The simulation lives in
   the Rust crate `voxel_physics`, which keeps the operand order of every float
-  expression and never fuses a multiply with an add; `engine/physics` is only
+  expression and never fuses a multiply with an add; `cpp/engine/physics` is only
   the facade whose bodies mirror Rust state. The voxel grid lives in the Rust
   crate `voxel_grid`, together with the stress, fracture and splitting of
-  destruction; `engine/voxel` is the facade whose read copy of the cells and
+  destruction; `cpp/engine/voxel` is the facade whose read copy of the cells and
   palette is refreshed from Rust, and `voxel_physics` never owns a grid.
   Destruction's orchestration stays in `scene.cpp`, which reads the step's
   impact samples and applies each fracture to bodies, entities and handles.
@@ -136,12 +150,12 @@ process, so no game code is ever loaded into the editor. A project without a
   the one before, which is what the exposure meter, the GPU profile and the
   frame's own readbacks rely on. Any move to multiple frames in flight must
   revisit them.
-- Rust in the engine is a Cargo workspace in `engine/rust`, linked as the one
+- Rust in the engine is a Cargo workspace at the repository root with its crates in `crates/`, linked as the one
   static library `voxel_native`, which is the only crate with a C ABI. The C++
   side owns every allocation: Rust receives inputs and fills structs and
   buffers C++ allocated, and no standard library object, exception or pointer
   to Rust memory crosses it. The workspace is built by Cargo from
-  `engine/CMakeLists.txt`. Crates from crates.io are allowed where a crate
+  `cpp/engine/CMakeLists.txt`. Crates from crates.io are allowed where a crate
   needs them, chiefly wgpu and winit and the crates around them (cpal, symphonia, bytemuck,
   pollster, raw-window-handle, arboard, rfd, x11rb, windows-sys, open, dirs),
   pinned by `Cargo.lock`; nothing else is fetched. Shaders are WGSL inside
@@ -150,11 +164,11 @@ process, so no game code is ever loaded into the editor. A project without a
   `cargo clippy --workspace --all-targets -- -D warnings` stay clean, and every
   item is documented, private ones included.
 - Keep the engine independently configurable and buildable without the root
-  project or `editor/`. Its project declaration, C++23 requirement,
+  project or `cpp/editor/`. Its project declaration, C++23 requirement,
   options, dependencies, warnings, sanitizers and static analysis stay in
-  `engine/CMakeLists.txt`. The authoring library, the editor and the CLI are
-  standalone the same way: configuring `editor/` or `cli/` alone pulls
-  `authoring/`, and through it the engine, in as a subdirectory.
+  `cpp/engine/CMakeLists.txt`. The authoring library, the editor and the CLI are
+  standalone the same way: configuring `cpp/editor/` or `cpp/cli/` alone pulls
+  `cpp/authoring/`, and through it the engine, in as a subdirectory.
 - There is exactly one Dear ImGui context and one window, and the engine
   creates both. An application never creates a context or vendors its own copy
   of Dear ImGui; it configures the engine's through `App::configure_ui`. The
@@ -162,10 +176,10 @@ process, so no game code is ever loaded into the editor. A project without a
 - Editor layers depend downwards only: panels -> viewport -> preview ->
   commands -> document. Panels read state and issue commands; they never mutate
   the document directly. `document/` and `preview/` stay headless and tested,
-  and live in `authoring/`, the library both the editor and the CLI link. The
+  and live in `cpp/authoring/`, the library both the editor and the CLI link. The
   CLI never links the editor and the editor never links the CLI.
 - Adding support for a new engine subsystem in the editor means adding one
-  folder under `editor/src/subsystems/` and registering it in
+  folder under `cpp/editor/src/subsystems/` and registering it in
   `register_builtin_subsystems`. It never means editing `viewport/` or
   `document/`; when it does, the contribution interfaces are wrong.
 - Authored data is entities with component records, identified by persistent

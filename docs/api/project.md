@@ -101,7 +101,7 @@ See also: [Project tree](project-tree.md), [Behavior](scene/behavior.md),
 ## Recipes
 
 `BehaviorRequest::recipes` names capabilities to scaffold over. Each is a file
-under `engine/templates/recipes` divided into sections — `summary`, `includes`,
+under `cpp/engine/templates/recipes` divided into sections — `summary`, `includes`,
 `properties`, `apply_property`, `fields`, `helpers`, `members`, `initialize`,
 `update`, `fixed_update` — and `behavior_source` merges the sections of every
 named recipe into the one behaviour: includes are unioned and sorted, the

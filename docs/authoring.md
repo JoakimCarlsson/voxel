@@ -27,14 +27,14 @@ rules it sits inside are in [architecture.md](architecture.md).
 `.scene`, `.prefab`, `.ui`, `.anim`, `.particles` and `.audio` are UTF-8 JSON
 with stable field ordering and deterministic formatting, as is the exported game
 schema. `project.voxel` is a plain `key = value` file.
-The Rust crate `engine/rust/voxel_document`, reached through `voxel_native`,
+The Rust crate `crates/voxel_document`, reached through `voxel_native`,
 parses and writes the JSON, reads and writes each file, validates documents
 against the registered component types, resolves prefab overrides, inserts
 fragments under fresh identifiers, reads and writes `.meta` sidecars, replaces
 files atomically and scans a project for assets. The C++ side keeps the value
 types (`EntityDocument`, `SceneSettings`, `AnimationClipAsset`,
 `ParticleEffectAsset` and the rest), the cheap queries and edits over them, and the component registry with its
-adapters, and crosses the boundary through `engine/assets/document_bridge.hpp`,
+adapters, and crosses the boundary through `cpp/engine/assets/document_bridge.hpp`,
 which encodes a request, calls `voxel_document_call` once and decodes the
 answer. A file whose text is not UTF-8 is rejected with the byte offset.
 The first three share one record model, `EntityDocument`; a scene adds

@@ -9,7 +9,7 @@ option(VOXEL_EDITOR_BUILD_TESTS "Build the headless editor tests" ON)
 if(NOT TARGET voxel::authoring)
     if(NOT DEFINED FETCHCONTENT_BASE_DIR)
         get_filename_component(VOXEL_FETCHCONTENT_CACHE
-            "${CMAKE_CURRENT_SOURCE_DIR}/../.fetchcontent-cache" ABSOLUTE)
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../.fetchcontent-cache" ABSOLUTE)
         set(FETCHCONTENT_BASE_DIR "${VOXEL_FETCHCONTENT_CACHE}"
             CACHE PATH "Shared FetchContent dependency cache")
     endif()

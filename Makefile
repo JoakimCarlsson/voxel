@@ -23,26 +23,26 @@ endif
 .PHONY: run debug build profile fmt lint env
 
 run:
-	cmake -S editor -B build/editor-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+	cmake -S cpp/editor -B build/editor-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
 		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_EDITOR_BUILD_TESTS=OFF
 	cmake --build build/editor-release --target run_editor
 
 debug:
-	cmake -S editor -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Debug
+	cmake -S cpp/editor -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Debug
 	cmake --build build/editor --target run_editor
 
 build:
-	cmake -S $(BUILD_SOURCE) -B $(BUILD_DIRECTORY) -G Ninja -DCMAKE_BUILD_TYPE=Debug
+	cmake -S cpp/$(BUILD_SOURCE) -B $(BUILD_DIRECTORY) -G Ninja -DCMAKE_BUILD_TYPE=Debug
 	cmake --build $(BUILD_DIRECTORY) --target $(BUILD_TARGET)
 
 profile:
-	cmake -S editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+	cmake -S cpp/editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
 		-DVOXEL_EDITOR_BUILD_TESTS=OFF
 	cmake --build build/profile --target run_editor
 
 env:
-	cmake -S cli -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release \
+	cmake -S cpp/cli -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release \
 		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_CLI_BUILD_TESTS=OFF
 	cmake --build build/cli --target voxel
 	cmake -P cmake/env.cmake

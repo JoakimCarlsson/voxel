@@ -14,7 +14,7 @@ weights. A track drives an entity transform, never a bone.
 
 Clip sampling, easing, players, blending, section handling, root motion, event
 firing and the chaining of the next or queued clip are the Rust crate
-`engine/rust/voxel_animation`, reached through `voxel_native`. The C++ side keeps
+`crates/voxel_animation`, reached through `voxel_native`. The C++ side keeps
 what is C++ by nature: the `.anim` files and their JSON, the authoring helpers
 that edit an `AnimationClipAsset`, the asset-to-clip binding, and the scene
 integration. `AnimationWorld` and `AnimationPlayer` are thin facades: the state

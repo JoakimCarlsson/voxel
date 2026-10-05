@@ -7,14 +7,14 @@ endif()
 get_filename_component(VOXEL_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 file(GLOB_RECURSE VOXEL_FORMAT_FILES
     LIST_DIRECTORIES FALSE
-    "${VOXEL_ROOT}/engine/*.cpp"
-    "${VOXEL_ROOT}/engine/*.hpp"
-    "${VOXEL_ROOT}/authoring/*.cpp"
-    "${VOXEL_ROOT}/authoring/*.hpp"
-    "${VOXEL_ROOT}/editor/*.cpp"
-    "${VOXEL_ROOT}/editor/*.hpp"
-    "${VOXEL_ROOT}/cli/*.cpp"
-    "${VOXEL_ROOT}/cli/*.hpp"
+    "${VOXEL_ROOT}/cpp/engine/*.cpp"
+    "${VOXEL_ROOT}/cpp/engine/*.hpp"
+    "${VOXEL_ROOT}/cpp/authoring/*.cpp"
+    "${VOXEL_ROOT}/cpp/authoring/*.hpp"
+    "${VOXEL_ROOT}/cpp/editor/*.cpp"
+    "${VOXEL_ROOT}/cpp/editor/*.hpp"
+    "${VOXEL_ROOT}/cpp/cli/*.cpp"
+    "${VOXEL_ROOT}/cpp/cli/*.hpp"
 )
 list(SORT VOXEL_FORMAT_FILES)
 
