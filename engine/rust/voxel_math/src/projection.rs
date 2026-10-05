@@ -49,6 +49,16 @@ pub fn orthographic(size: f32, aspect: f32, clip: ClipRange) -> Mat4 {
     matrix
 }
 
+/// The matrix that converts an OpenGL-style clip space projection to Vulkan's:
+/// it flips Y and remaps depth from [-1, 1] to [0, 1].
+pub fn vulkan_depth_correction() -> Mat4 {
+    let mut correction = Mat4::IDENTITY;
+    correction.m[5] = -1.0;
+    correction.m[10] = -0.5;
+    correction.m[14] = 0.5;
+    correction
+}
+
 /// Whether the projection has no perspective divide.
 pub fn is_orthographic(matrix: &Mat4) -> bool {
     matrix.m[11] == 0.0

@@ -8,6 +8,7 @@
 mod animation;
 mod animation_sample;
 mod animation_types;
+mod atmosphere;
 mod audio;
 mod audio_clip;
 mod audio_device;

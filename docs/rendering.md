@@ -599,13 +599,17 @@ transmittance.
 `FrameUniforms` carries up to four sky lights, their direction, angular radius
 and unattenuated radiance, separately from the light buffer. On the host,
 `build_render_frame` multiplies each sky light's scene radiance by the same
-atmosphere's transmittance from the camera's height towards it, through
-`engine/renderer/atmosphere.cpp`, faded over its disc as it crosses the
-horizon, and drops its scene lighting when that reaches zero, and
+atmosphere's transmittance from the camera's height towards it, through the
+facade in `engine/renderer/atmosphere.cpp` over
+`AtmosphereParameters::sun_transmittance` in `atmosphere.rs`, faded over its
+disc as it crosses the horizon, and drops its scene lighting when that reaches zero, and
 `FrameUniforms::new` averages the physical sky over 32 directions with
-`AtmosphereParameters::ambient` in `atmosphere.rs` for the sky ambient. The two
-CPU models and `atmosphere.wgsl` share their constants;
-`engine/tests/test_atmosphere.cpp` checks the C++ one.
+`AtmosphereParameters::ambient` in `atmosphere.rs` for the sky ambient. The
+CPU model, which exists once in Rust, and `atmosphere.wgsl` share their
+constants; `engine/tests/test_atmosphere.cpp` checks it through the facade. The
+Vulkan depth correction that `build_render_frame` applies to the camera's view
+projection is `voxel_math::projection::vulkan_depth_correction`, reached
+through `engine/renderer/depth_correction.cpp`.
 
 In `Auto` exposure mode, `exposure.wgsl` averages the log luminance
 of a 64x64 grid of samples of the resolved HDR colour in one workgroup and

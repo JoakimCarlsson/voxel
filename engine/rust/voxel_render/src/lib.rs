@@ -1,6 +1,6 @@
 //! The wgpu renderer.
 
-mod atmosphere;
+pub mod atmosphere;
 mod cell_index;
 mod clouds;
 mod destination;

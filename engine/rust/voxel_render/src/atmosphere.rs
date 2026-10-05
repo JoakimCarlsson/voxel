@@ -1,10 +1,12 @@
-//! The sky model on the CPU: the atmosphere parameters the frame block carries
-//! and the ambient light averaged over the physical sky, in the operation order
-//! of the C++ renderer's `atmosphere.cpp`.
+//! The sky model on the CPU: the atmosphere parameters the frame block carries,
+//! the transmittance towards a light, the sky radiance and the ambient light
+//! averaged over the physical sky, in the operation order of the C++ model this
+//! replaced. The C++ facade reaches it through `voxel_native`.
 
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, cpp_clamp, cpp_max};
 
-use crate::frame::{Light, RenderFrame};
+use crate::frame::{Atmosphere, Light, RenderFrame};
+use crate::math::Color;
 
 /// Planet radius of the default atmosphere in kilometres.
 pub const GROUND_KM: f32 = 6360.0;
@@ -51,6 +53,12 @@ const VIEW_STEPS: i32 = 16;
 /// Steps of a ray towards a light.
 const LIGHT_STEPS: i32 = 6;
 
+/// Steps of the transmittance from the viewer.
+const TRANSMITTANCE_STEPS: i32 = 32;
+
+/// Smallest angular radius a light fades over, in radians.
+const MIN_FADE_RADIUS: f32 = 0.01;
+
 /// Directions the sky ambient averages.
 const AMBIENT_DIRECTIONS: i32 = 32;
 
@@ -62,6 +70,7 @@ const INVERSE_PI: f32 = std::f32::consts::FRAC_1_PI;
 
 /// A directional light as the sky model sees it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct SkyLight {
     /// Direction toward the light.
     pub direction: Vec3,
@@ -74,16 +83,28 @@ pub struct SkyLight {
 impl SkyLight {
     /// Converts a frame light, its direction turned toward the light.
     pub fn of(light: &Light) -> Self {
+        Self::from_parts(
+            light.direction,
+            light.color,
+            light.energy,
+            light.source_radius,
+        )
+    }
+
+    /// Converts a light's direction of travel, colour, energy and tangent of
+    /// its angular radius, its direction turned toward the light.
+    pub fn from_parts(direction: Vec3, color: Color, energy: f32, source_radius: f32) -> Self {
         Self {
-            direction: -light.direction,
-            radiance: light.color.to_vec3() * light.energy,
-            angular_radius: light.source_radius.atan(),
+            direction: -direction,
+            radiance: color.to_vec3() * energy,
+            angular_radius: source_radius.atan(),
         }
     }
 }
 
 /// Planet, scattering and viewer parameters of the sky model, in kilometres.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct AtmosphereParameters {
     /// Viewer altitude.
     pub altitude_km: f32,
@@ -161,12 +182,21 @@ impl AtmosphereParameters {
     /// ground colour, and the camera's altitude.
     pub fn of_frame(frame: &RenderFrame<'_>) -> Self {
         let environment = &frame.environment;
-        let authored = &environment.atmosphere;
-        let ground = environment.sky_ground;
+        Self::from_parts(
+            frame.camera.map_or(0.0, |camera| camera.position.y),
+            environment.sky_haze,
+            environment.sky_ground,
+            &environment.atmosphere,
+        )
+    }
+
+    /// Builds the parameters from the camera's height in metres, the haze, the
+    /// ground colour and the authored atmosphere.
+    pub fn from_parts(camera_height: f32, haze: f32, ground: Color, authored: &Atmosphere) -> Self {
         let ground_km = authored.planet_radius * 0.001;
         Self {
-            altitude_km: altitude_km(frame.camera.map_or(0.0, |camera| camera.position.y)),
-            haze: environment.sky_haze,
+            altitude_km: altitude_km(camera_height),
+            haze,
             ground_albedo: Vec3::new(ground.r, ground.g, ground.b),
             ground_km,
             top_km: ground_km + authored.height * 0.001,
@@ -181,6 +211,31 @@ impl AtmosphereParameters {
             ozone: OZONE_ABSORPTION * authored.ozone,
             ..Self::default()
         }
+    }
+
+    /// Transmittance along a direction from the viewer to the top of the
+    /// atmosphere; zero when the ray hits the ground.
+    pub fn transmittance(&self, direction: Vec3) -> Vec3 {
+        self.transmittance_from(
+            self.view_origin(),
+            direction.normalize(),
+            TRANSMITTANCE_STEPS,
+        )
+    }
+
+    /// Transmittance toward a light, smoothly faded to zero as the light sinks
+    /// below the horizon by its angular radius.
+    pub fn sun_transmittance(&self, light: &SkyLight) -> Vec3 {
+        let radius = cpp_max(light.angular_radius, MIN_FADE_RADIUS);
+        let elevation = cpp_clamp(light.direction.y, -1.0, 1.0);
+        let t = cpp_clamp((elevation + radius) / (2.0 * radius), 0.0, 1.0);
+        let coverage = t * t * (3.0 - 2.0 * t);
+        if coverage <= 0.0 {
+            return Vec3::ZERO;
+        }
+        let mut direction = light.direction;
+        direction.y = cpp_max(direction.y, 0.0);
+        self.transmittance(direction) * coverage
     }
 
     /// Densities at an altitude: exponential falloff for Rayleigh and Mie, a

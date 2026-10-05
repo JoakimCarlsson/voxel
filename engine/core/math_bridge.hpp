@@ -22,6 +22,9 @@ void voxel_projection_perspective(float fov_y_degrees, float aspect,
 /** @brief Builds an orthographic projection. */
 void voxel_projection_orthographic(float size, float aspect, float z_near,
                                    float z_far, float* out);
+/** @brief Writes the matrix that converts an OpenGL-style clip space projection
+ * to Vulkan's. */
+void voxel_projection_vulkan_depth_correction(float* out);
 /** @brief Reports whether a projection has no perspective divide. */
 std::uint32_t voxel_projection_is_orthographic(const float* matrix);
 /** @brief Returns a projection's near plane distance. */

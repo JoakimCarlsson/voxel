@@ -40,7 +40,7 @@ engine/
   physics/                The PhysicsWorld, RigidBody and StaticBody facade over the Rust physics crate: C++ mirrors of the bodies, the C ABI bridge, and the impact samples destruction reads
   audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
   vfx/                    Particle emitters, their headless simulation and ParticleWorld
-  renderer/               RenderFrame types, the CPU atmosphere, the C ABI bridges of the frame and the interface draw data, and the Renderer facade over the Rust renderer
+  renderer/               RenderFrame types, the facades of the Rust CPU atmosphere and the Vulkan depth correction, the C ABI bridges of the frame and the interface draw data, and the Renderer facade over the Rust renderer
   platform/window/        The Window facade over the Rust window crate: events, input and interface event translation, the desktop calls, processes and embedding
   platform/rust/          The directory watching and process memory facades over the Rust platform crate
   drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them

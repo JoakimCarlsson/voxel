@@ -178,3 +178,15 @@ pub unsafe extern "C" fn voxel_projection_half_extents(matrix: *const f32, out: 
         out.copy_from_nonoverlapping(extents.as_ptr(), 2);
     }
 }
+
+/// Writes the matrix that converts an OpenGL-style clip space projection to
+/// Vulkan's.
+///
+/// # Safety
+///
+/// `out` must be writable for 16 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voxel_projection_vulkan_depth_correction(out: *mut f32) {
+    // SAFETY: the caller guarantees `out` is writable for 16 floats.
+    unsafe { write(out, &projection::vulkan_depth_correction()) };
+}
