@@ -82,7 +82,7 @@ pub struct ClipInfoC {
 }
 
 /// The format of a code; anything unknown is unknown.
-fn format_of(code: u32) -> Format {
+pub fn format_of(code: u32) -> Format {
     match code {
         1 => Format::Wav,
         2 => Format::Flac,

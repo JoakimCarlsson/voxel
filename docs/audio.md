@@ -1,8 +1,8 @@
 # Audio
 
 Voxel owns the model — clips, playback handles, sources, listeners, buses,
-acoustic zones and occlusion policy — and drives a private miniaudio backend
-beneath it for decoding and device output. No miniaudio or winit type appears
+acoustic zones and occlusion policy — and drives a private Rust backend
+beneath it, `voxel_audio_device`, for decoding and device output. No cpal, symphonia or winit type appears
 under `engine/include/voxel`, and no Steam Audio handle or bake format appears
 anywhere: the boundary is shaped so an optional propagation processor can
 arrive later without changing an authored component or the playback API.
@@ -26,7 +26,7 @@ scene audio coordination and acoustic environment
             |
  audio mixer model and command boundary
             |
-   private miniaudio implementation
+   private Rust device and decoders
             |
       operating-system device
 ```
@@ -35,7 +35,7 @@ scene audio coordination and acoustic environment
 | --- | --- |
 | `engine/audio/` | The C++ face of the subsystem: the world's authored sources, listeners, zones and buses, the clip class, the output device and the non-WAV decoders |
 | `engine/rust/voxel_audio/` | The Rust crate behind it: WAV decoding and streaming, the mixer, reverb, spatialisation, zones, mix blending, resource selection and the world's update, reached through `voxel_native` |
-| `engine/drivers/audio/miniaudio/` | The device and decoder driver, built by `VOXEL_ENABLE_AUDIO` |
+| `engine/drivers/audio/rust/` | The device and decoder facades over `voxel_audio_device`, built by `VOXEL_ENABLE_AUDIO` |
 | `engine/drivers/audio/null/` | The silent driver that stands in when audio is off |
 | `engine/scene/scene_audio.cpp` | The scene seam: asset resolution, obstruction rays, per-frame submission |
 | `engine/assets/audio_resource.cpp` | The `.audio` selection resource file |
@@ -44,7 +44,7 @@ scene audio coordination and acoustic environment
 The audio implementation does not know about `Scene`, the editor, authored
 component records or gameplay rules. Headless operation opens no device:
 `AudioBackendKind::Null` and `AudioBackendKind::Offline` keep every test
-runnable without a window, a device or the miniaudio dependency.
+runnable without a window, a device or the audio device crate.
 
 ## The frame
 
@@ -111,7 +111,7 @@ a game adds, and a mix names them by identifier.
 
 ## Space
 
-Voxel and miniaudio share a right-handed world with `+Y` up and local `-Z`
+Voxel and the audio device share a right-handed world with `+Y` up and local `-Z`
 forward, so poses go straight from resolved entity transforms with no axis
 conversion. Distances are metres. A spatial source has a position and optional
 velocity, inverse, linear or no distance rolloff between a minimum and maximum
@@ -168,8 +168,8 @@ user-editable DSP graph is outside the scope of this module.
 
 ## Building it
 
-`VOXEL_ENABLE_AUDIO` is on by default and pins miniaudio, which decodes FLAC
-and MP3 and opens the output device. With it off the engine still builds, still
+`VOXEL_ENABLE_AUDIO` is on by default and builds `voxel_audio_device`, which
+decodes FLAC and MP3 with Symphonia and opens the output device with cpal. With it off the engine still builds, still
 decodes WAV, and still mixes — into memory rather than into a device. See
 [Getting started](getting-started.md) for the option table.
 

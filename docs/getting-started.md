@@ -15,7 +15,7 @@ The renderer is wgpu and the window winit, both Rust crates built by Cargo with
 the rest of `engine/rust`; the first build downloads them and the other crates
 `Cargo.lock` pins. Shaders are WGSL inside the `voxel_render` crate and compiled
 by wgpu when a pipeline is built, so no shader compiler or graphics SDK is
-needed. The first configure downloads the pinned stb, Dear ImGui and miniaudio
+needed. The first configure downloads the pinned stb and Dear ImGui
 sources into `.fetchcontent-cache`.
 
 `WGPU_BACKEND` (`vulkan`, `dx12`, `metal`) limits the backends wgpu may pick.
@@ -76,7 +76,7 @@ ctest --test-dir build/cli --output-on-failure
 | `VOXEL_ENABLE_SANITIZERS` | `ON` | AddressSanitizer in Debug builds |
 | `VOXEL_ENABLE_CLANG_TIDY` | `ON` | Runs clang-tidy while compiling first-party C++ |
 | `VOXEL_ENABLE_IMGUI` | `ON` | Builds the Dear ImGui interface; `OFF` compiles it out |
-| `VOXEL_ENABLE_AUDIO` | `ON` | Builds the miniaudio device and FLAC/MP3 decoder; `OFF` still reads WAV and still mixes, into memory rather than a device |
+| `VOXEL_ENABLE_AUDIO` | `ON` | Builds the cpal output device and the FLAC/MP3 decoders facade (needs ALSA headers on Linux); `OFF` still reads WAV and still mixes, into memory rather than a device |
 | `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
 | `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
 | `VOXEL_BUILD_TESTS` | `ON` | Builds `voxel_engine_tests` |

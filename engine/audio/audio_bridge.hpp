@@ -527,6 +527,43 @@ void voxel_audio_select(VoxelAudioSelector* selector,
                         const VoxelAudioResourceShape* shape,
                         VoxelAudioSelection* selection);
 
+/** @brief Fills interleaved stereo float frames on the audio thread. */
+using VoxelAudioDeviceRender = void (*)(void* user, float* output,
+                                        std::uint32_t frames);
+/**
+ * @brief Opens and starts an output device; zero on failure with message set.
+ * @param rate Receives the rate the device runs at.
+ * @param device_name Receives the device name.
+ */
+std::uint64_t voxel_audio_device_open(const std::uint8_t* name,
+                                      std::size_t name_length,
+                                      std::uint32_t sample_rate,
+                                      VoxelAudioDeviceRender render, void* user,
+                                      std::uint32_t* rate,
+                                      VoxelAudioBuffer* device_name,
+                                      VoxelAudioBuffer* message);
+/** @brief Stops and closes a device; no callback runs after it returns. */
+void voxel_audio_device_close(std::uint64_t device);
+/** @brief Decodes a whole file; a token for the samples, or zero. */
+std::uint64_t voxel_audio_decode(const std::uint8_t* data, std::size_t length,
+                                 std::uint32_t format, VoxelAudioClipInfo* info,
+                                 VoxelAudioBuffer* message);
+/** @brief Copies out and releases decoded samples; returns the count held. */
+std::size_t voxel_audio_decoded_take(std::uint64_t clip, float* samples,
+                                     std::size_t capacity);
+/** @brief Opens a file for streaming decode; a token, or zero. */
+std::uint64_t voxel_audio_decoder_open(const std::uint8_t* path,
+                                       std::size_t length, std::uint32_t format,
+                                       VoxelAudioClipInfo* info,
+                                       VoxelAudioBuffer* message);
+/** @brief Decodes into out, which holds samples floats; returns frames. */
+std::size_t voxel_audio_decoder_read(std::uint64_t stream, float* out,
+                                     std::size_t samples);
+/** @brief Moves a stream's read position. */
+void voxel_audio_decoder_seek(std::uint64_t stream, std::int64_t frame);
+/** @brief Closes a streaming decoder. */
+void voxel_audio_decoder_close(std::uint64_t stream);
+
 } // extern "C"
 
 static_assert(sizeof(VoxelAudioHandle) == 8);

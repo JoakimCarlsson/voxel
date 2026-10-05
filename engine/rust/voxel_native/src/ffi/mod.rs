@@ -10,6 +10,7 @@ mod animation_sample;
 mod animation_types;
 mod audio;
 mod audio_clip;
+mod audio_device;
 mod audio_types;
 mod audio_world;
 mod buffer;

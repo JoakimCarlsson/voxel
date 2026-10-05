@@ -45,13 +45,13 @@ engine/
   platform/win32/         Native directory watching and process memory
   platform/linux/         Process memory
   platform/null/          Directory watching and process memory where a platform has no backend
-  drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
+  drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them
   ui/                     The game-facing control tree: layout, theme, widgets, input routing
   ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context, its platform side over the Window and its bridge to the Rust Dear ImGui pass, for the editor
   templates/              Project and behaviour file templates
-  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: WAV decoding, mixer, spatialisation, zones, world), voxel_audio_device (the cpal output device and the Symphonia FLAC, MP3 and Ogg Vorbis decoders), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -101,7 +101,7 @@ process, so no game code is ever loaded into the editor. A project without a
   [docs/architecture.md](docs/architecture.md).
 - Public headers live under `engine/include/voxel` and include only the
   standard library and each other. Internal headers stay beside their
-  subsystem. winit, wgpu and miniaudio types must never appear in the public API.
+  subsystem. winit, wgpu, cpal and symphonia types must never appear in the public API.
 - The `Renderer` and `Window` facades and their bridges are an internal
   boundary. They must not reach the public API.
 - `voxel`, `physics`, `audio`, `vfx` and `core` stay usable without a window or
@@ -146,7 +146,7 @@ process, so no game code is ever loaded into the editor. A project without a
   buffers C++ allocated, and no standard library object, exception or pointer
   to Rust memory crosses it. The workspace is built by Cargo from
   `engine/CMakeLists.txt`. Crates from crates.io are allowed where a crate
-  needs them, chiefly wgpu and winit and the crates around them (bytemuck,
+  needs them, chiefly wgpu and winit and the crates around them (cpal, symphonia, bytemuck,
   pollster, raw-window-handle, arboard, rfd, x11rb, windows-sys, open, dirs),
   pinned by `Cargo.lock`; nothing else is fetched. Shaders are WGSL inside
   `voxel_render`, joined from shared parts when a pipeline is built.

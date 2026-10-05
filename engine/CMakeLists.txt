@@ -17,7 +17,7 @@ option(VOXEL_PROFILER_ON_DEMAND
 option(VOXEL_BUILD_TESTS
     "Build the headless engine tests" ON)
 option(VOXEL_ENABLE_AUDIO
-    "Build the miniaudio device and decoder backend" ON)
+    "Build the audio output device and the FLAC and MP3 decoders" ON)
 option(VOXEL_ENABLE_IPO
     "Optimize across engine translation units in release builds" ON)
 
@@ -91,10 +91,11 @@ elseif(APPLE)
         System objc "-framework Foundation" "-framework AppKit"
         "-framework CoreFoundation" "-framework CoreGraphics"
         "-framework CoreVideo" "-framework QuartzCore" "-framework Metal"
-        "-framework IOKit" "-framework UniformTypeIdentifiers")
+        "-framework IOKit" "-framework UniformTypeIdentifiers"
+        "-framework CoreAudio" "-framework AudioToolbox")
 else()
     set_property(TARGET voxel_native PROPERTY INTERFACE_LINK_LIBRARIES
-        ${CMAKE_DL_LIBS} m pthread rt util)
+        ${CMAKE_DL_LIBS} m pthread rt util asound)
 endif()
 
 include(FetchContent)
@@ -140,30 +141,6 @@ if(VOXEL_ENABLE_IMGUI)
         target_compile_options(voxel_imgui PRIVATE /w)
     else()
         target_compile_options(voxel_imgui PRIVATE -w)
-    endif()
-endif()
-
-if(VOXEL_ENABLE_AUDIO)
-    FetchContent_Declare(
-        MiniAudio
-        GIT_REPOSITORY https://github.com/mackron/miniaudio.git
-        GIT_TAG 0.11.25
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(MiniAudio)
-
-    add_library(voxel_miniaudio STATIC
-        drivers/audio/miniaudio/miniaudio_impl.c)
-    target_include_directories(voxel_miniaudio SYSTEM PUBLIC
-        ${miniaudio_SOURCE_DIR})
-    if(MSVC)
-        target_compile_options(voxel_miniaudio PRIVATE /w)
-    else()
-        target_compile_options(voxel_miniaudio PRIVATE -w)
-    endif()
-    if(UNIX AND NOT APPLE)
-        find_package(Threads REQUIRED)
-        target_link_libraries(voxel_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
     endif()
 endif()
 
@@ -281,8 +258,8 @@ elseif(NOT WIN32)
 endif()
 if(VOXEL_ENABLE_AUDIO)
     target_sources(voxel_engine PRIVATE
-        drivers/audio/miniaudio/audio_decode_miniaudio.cpp
-        drivers/audio/miniaudio/audio_device_miniaudio.cpp)
+        drivers/audio/rust/audio_decode_rust.cpp
+        drivers/audio/rust/audio_device_rust.cpp)
 else()
     target_sources(voxel_engine PRIVATE
         drivers/audio/null/audio_decode_null.cpp
@@ -320,7 +297,6 @@ if(VOXEL_ENABLE_IMGUI)
 endif()
 
 if(VOXEL_ENABLE_AUDIO)
-    target_link_libraries(voxel_engine PRIVATE voxel_miniaudio)
     target_compile_definitions(voxel_engine PUBLIC VOXEL_AUDIO)
 endif()
 
@@ -402,6 +378,8 @@ if(VOXEL_BUILD_TESTS)
         target_compile_options(voxel_engine_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME voxel_engine_tests COMMAND voxel_engine_tests)
+    set_tests_properties(voxel_engine_tests PROPERTIES ENVIRONMENT
+        "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp")
     add_test(NAME voxel_rust_tests
         COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${VOXEL_RUST_TARGET_DIR}"
                 ${VOXEL_CARGO} test --workspace --locked

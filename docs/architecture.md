@@ -63,7 +63,7 @@ engine/
   platform/win32/         Native directory watching and process memory
   platform/linux/         Process memory
   platform/null/          Directory watching and process memory where a platform has no backend
-  drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
+  drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them
   ui/                     The game-facing control tree: layout, theme, widgets, input routing
   ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
@@ -118,7 +118,7 @@ cli    -> authoring -> public engine API
 
 Dependencies never point the other way. Public headers belong under
 `engine/include/voxel`; internal headers stay beside their subsystem. winit,
-wgpu and miniaudio types must not appear in the public API, and no C++ header
+wgpu, cpal and symphonia types must not appear in the public API, and no C++ header
 names them at all: they stay behind the C ABI in `voxel_native`.
 
 ## Layers
@@ -190,11 +190,12 @@ core
   about `Scene` or the renderer. `scene` copies live particles into the
   `RenderFrame` and `renderer` sorts, lights and draws them. See
   [Particles](particles.md).
-- **drivers/audio** owns miniaudio. It decodes FLAC and MP3 and opens the
-  output device behind the narrow `audio_driver` interface in
+- **drivers/audio** is the C++ side of the Rust crate `voxel_audio_device`, which
+  decodes FLAC and MP3 with Symphonia and opens the output device with cpal,
+  behind the narrow `audio_driver` interface in
   `audio/audio_device.hpp` and `audio/audio_decode.hpp`. `VOXEL_ENABLE_AUDIO`
   chooses it; without it the null driver reports no device and no decoder and
-  the engine still builds, still reads WAV and still mixes. No miniaudio type
+  the engine still builds, still reads WAV and still mixes. No cpal or symphonia type
   reaches a public header.
 - **scene** owns `Camera`, the light types, `Environment`, `Scene`, the
   voxel-body coordinator, the component adapters that realise authored records,

@@ -16,7 +16,7 @@ tree should treat it as audio at all. `audio_extensions()` lists the three
 extensions so a panel or a file dialog does not hard-code them.
 
 WAV decodes in the engine itself, so a build without the audio backend still
-loads and mixes it. FLAC and MP3 need the miniaudio driver, which
+loads and mixes it. FLAC and MP3 need the Rust decoder driver, which
 `VOXEL_ENABLE_AUDIO` builds; `audio_decoding_available(format)` reports which
 formats this build can read. Ogg Vorbis and Opus are deferred until the project
 picks its shipping format.

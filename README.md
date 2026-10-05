@@ -59,7 +59,7 @@ ImGui of its own. The engine is instrumented for the Tracy profiler, but that in
 which `make profile` does. See
 [docs/getting-started.md](docs/getting-started.md).
 
-The first configure downloads pinned stb, Dear ImGui and miniaudio sources,
+The first configure downloads pinned stb and Dear ImGui sources,
 plus Tracy when profiling is enabled, and the first build lets Cargo fetch the
 Rust crates `engine/rust/Cargo.lock` pins, wgpu and winit among them. The WGSL
 shaders live in the `voxel_render` crate and are compiled by wgpu when the
