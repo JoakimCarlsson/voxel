@@ -1,5 +1,6 @@
 #include <utility>
 #include <voxel/behavior.hpp>
+#include <voxel/scene_runtime.hpp>
 
 namespace voxel {
 
@@ -55,6 +56,9 @@ bool Behavior::enabled() const noexcept {
 
 void Behavior::set_enabled(bool enabled) noexcept {
     enabled_ = enabled;
+    if (runtime_ != nullptr) {
+        runtime_->set_slot_enabled(slot_, enabled);
+    }
 }
 
 BehaviorRegistrar::BehaviorRegistrar(ComponentTypeDescriptor type,

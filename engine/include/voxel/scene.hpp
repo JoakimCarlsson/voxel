@@ -661,6 +661,8 @@ class Scene final {
     [[nodiscard]] const WorldVolume& world_volume() const noexcept;
 
   private:
+    friend std::uint64_t entity_world_token(const Scene& scene) noexcept;
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

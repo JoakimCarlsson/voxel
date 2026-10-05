@@ -5,6 +5,7 @@
 #include "scene/entity_transforms.hpp"
 #include "scene/entity_world.hpp"
 #include "scene/particle_collider.hpp"
+#include "scene/scene_internal.hpp"
 #include "voxel/grid_bridge.hpp"
 
 #include <algorithm>
@@ -1111,6 +1112,10 @@ void Scene::Impl::process_destruction() {
             ++destruction_stats.bodies_created;
         }
     }
+}
+
+std::uint64_t entity_world_token(const Scene& scene) noexcept {
+    return scene.impl_->entities.token();
 }
 
 Scene::Scene() : impl_{std::make_unique<Impl>()} {}

@@ -58,6 +58,12 @@ fn with_entry<R>(token: u64, fallback: R, action: impl FnOnce(&mut Entry) -> R) 
     catch_unwind(AssertUnwindSafe(|| action(&mut entry))).unwrap_or(fallback)
 }
 
+/// Runs `action` on the entity world a token names; `fallback` when there is
+/// none or the action panics.
+pub(super) fn with_world<R>(token: u64, fallback: R, action: impl FnOnce(&World) -> R) -> R {
+    with_entry(token, fallback, |entry| action(&entry.world))
+}
+
 /// The status of a refusal.
 const fn status_of(error: Error) -> i32 {
     let class = match error.kind() {

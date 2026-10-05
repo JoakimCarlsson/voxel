@@ -51,6 +51,9 @@ class EntityWorld final {
     EntityWorld(const EntityWorld&) = delete;
     EntityWorld& operator=(const EntityWorld&) = delete;
 
+    /** @return The token naming the world in Rust. */
+    [[nodiscard]] std::uint64_t token() const noexcept;
+
     /**
      * @brief Tests whether a handle names a live entity.
      * @param handle Handle to test.

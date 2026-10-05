@@ -31,6 +31,7 @@ mod project;
 mod registry;
 mod render;
 mod render_frame;
+mod runtime;
 mod status;
 mod ui;
 mod ui_wire;

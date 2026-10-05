@@ -194,6 +194,10 @@ EntityWorld::EntityWorld() : world_{voxel_entities_world_create()} {
     }
 }
 
+std::uint64_t EntityWorld::token() const noexcept {
+    return world_;
+}
+
 EntityWorld::~EntityWorld() {
     if (world_ != 0) {
         voxel_entities_world_destroy(world_);

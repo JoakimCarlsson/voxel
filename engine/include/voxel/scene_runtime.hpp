@@ -154,6 +154,11 @@ class SceneRuntime final {
     [[nodiscard]] bool playing_particles() const noexcept;
 
   private:
+    friend class Behavior;
+
+    /** @brief Tells the runtime that a behaviour was enabled or disabled. */
+    void set_slot_enabled(std::uint64_t slot, bool enabled) noexcept;
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

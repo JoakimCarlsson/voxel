@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <voxel/component_type.hpp>
@@ -130,6 +131,7 @@ class Behavior {
     SceneRuntime* runtime_{};
     EntityHandle entity_{};
     Guid component_{};
+    std::uint64_t slot_{};
     bool enabled_{true};
     bool initialized_{false};
     bool active_{false};
