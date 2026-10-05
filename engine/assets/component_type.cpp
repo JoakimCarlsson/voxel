@@ -1,3 +1,5 @@
+#include "assets/document_bridge.hpp"
+
 #include <algorithm>
 #include <string>
 #include <unordered_map>
@@ -157,37 +159,9 @@ void ComponentRegistry::remove_source(ComponentSource source) {
 }
 
 std::string ComponentRegistry::fingerprint() const {
-    std::vector<std::string> lines;
-    lines.reserve(impl_->entries.size());
-    for (const Entry& entry : impl_->entries) {
-        std::string line = entry.type.key + ":" +
-                           std::to_string(entry.type.schema_version) + ":" +
-                           (entry.type.allow_multiple ? "m" : "s");
-        for (const PropertyDescriptor& property : entry.type.properties) {
-            line += "|" + property.key + "=" +
-                    std::string{property_type_key(property.type)};
-            for (const PropertyEnumOption& option : property.options) {
-                line += "," + option.key;
-            }
-        }
-        lines.push_back(std::move(line));
-    }
-    std::ranges::sort(lines);
-    std::uint64_t hash = 1469598103934665603ULL;
-    for (const std::string& line : lines) {
-        for (const char character : line) {
-            hash ^= static_cast<std::uint64_t>(
-                static_cast<unsigned char>(character));
-            hash *= 1099511628211ULL;
-        }
-        hash ^= '\n';
-        hash *= 1099511628211ULL;
-    }
-    std::string text;
-    for (int shift = 60; shift >= 0; shift -= 4) {
-        text.push_back("0123456789abcdef"[(hash >> shift) & 0xFULL]);
-    }
-    return text;
+    ByteWriter request;
+    put_component_types(request, impl_->descriptors);
+    return answer_text(document_call(DocumentOp::Fingerprint, request));
 }
 
 bool is_ui_component(const ComponentRegistry& registry,

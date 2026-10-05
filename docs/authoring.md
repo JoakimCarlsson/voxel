@@ -24,12 +24,22 @@ rules it sits inside are in [architecture.md](architecture.md).
 | `<name>.wav`, `.flac`, `.mp3` | Audio samples | Referenced directly, or through a `.audio` resource |
 | `<asset>.meta` | The asset's identity | Everything that resolves a reference |
 
-`.scene`, `.prefab`, `.ui` and `.audio` are UTF-8 JSON with stable field
-ordering and deterministic formatting, written by `engine/assets/json.cpp`. The
-first three share one record model, `EntityDocument`; a scene adds
-`SceneSettings`. Voxel
-payloads stay in `.vox` and audio samples stay in their own files. This is the
-repository's own format.
+`.scene`, `.prefab`, `.ui`, `.anim`, `.particles` and `.audio` are UTF-8 JSON
+with stable field ordering and deterministic formatting, as is the exported game
+schema. `project.voxel` is a plain `key = value` file.
+The Rust crate `engine/rust/voxel_document`, reached through `voxel_native`,
+parses and writes the JSON, reads and writes each file, validates documents
+against the registered component types, resolves prefab overrides, inserts
+fragments under fresh identifiers, reads and writes `.meta` sidecars, replaces
+files atomically and scans a project for assets. The C++ side keeps the value
+types (`EntityDocument`, `SceneSettings`, `AnimationClipAsset`,
+`ParticleEffectAsset` and the rest), the cheap queries and edits over them, and the component registry with its
+adapters, and crosses the boundary through `engine/assets/document_bridge.hpp`,
+which encodes a request, calls `voxel_document_call` once and decodes the
+answer. A file whose text is not UTF-8 is rejected with the byte offset.
+The first three share one record model, `EntityDocument`; a scene adds
+`SceneSettings`. Voxel payloads stay in `.vox` and audio samples stay in their
+own files. This is the repository's own format.
 
 `.meta` sidecars are committed project data, not editor preference, and live
 beside the asset. `.voxel-editor/` holds only disposable editor state:

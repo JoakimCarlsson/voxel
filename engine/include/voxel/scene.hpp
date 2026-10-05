@@ -90,7 +90,7 @@ class Scene final {
      * @brief Renames an entity.
      * @throws std::invalid_argument When the name is empty.
      */
-    void set_entity_name(EntityHandle handle, std::string name);
+    void set_entity_name(EntityHandle handle, const std::string& name);
     /** @brief Sets the local transform and marks the subtree dirty. */
     void set_entity_transform(EntityHandle handle, const Transform& transform);
     /** @brief Sets the local transform that gives the entity the requested

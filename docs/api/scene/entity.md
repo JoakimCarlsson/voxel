@@ -35,6 +35,13 @@ Global transforms are cached and recomputed only where the hierarchy changed;
 Destroying an entity recursively destroys its descendants and all attached
 scene components. Handles are generational and become invalid after removal.
 
+The hierarchy, the groups, the destroy queue and the cache of global transforms
+live in the Rust `voxel_scene` crate. The `Entity` returned by `Scene::entity`,
+the span returned by `Scene::entities`, `Scene::group_entities`,
+`Scene::group_names` and `Scene::queued_destroy_entities` are read-only copies
+that `Scene` refreshes after every call that changes what they show, so each
+stays valid until the next call that does.
+
 `Scene::queue_destroy_entity` is the form to use while the scene is running. It
 records the handle and nothing more, so the entity stays live, visible and
 simulated until `Scene::flush_destroy_queue` runs at the single frame boundary

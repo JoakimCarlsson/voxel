@@ -225,6 +225,7 @@ add_library(voxel_engine STATIC
     assets/asset_meta.cpp
     assets/audio_resource.cpp
     assets/component_type.cpp
+    assets/document_bridge.cpp
     assets/document_file.cpp
     assets/entity_document.cpp
     assets/file_io.cpp
@@ -237,7 +238,6 @@ add_library(voxel_engine STATIC
     assets/project.cpp
     assets/project_tree.cpp
     assets/property.cpp
-    assets/property_json.cpp
     assets/vox_reader.cpp
     audio/audio.cpp
     audio/audio_clip.cpp
@@ -293,6 +293,7 @@ add_library(voxel_engine STATIC
     renderer/world_volume_vulkan.cpp
       scene/camera.cpp
       scene/entity.cpp
+    scene/entity_world.cpp
     scene/animation.cpp
     scene/behavior.cpp
     scene/component_adapters.cpp

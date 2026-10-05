@@ -3,6 +3,7 @@
 #include "physics/physics_world_impl.hpp"
 #include "scene/entity_components.hpp"
 #include "scene/entity_transforms.hpp"
+#include "scene/entity_world.hpp"
 #include "scene/particle_collider.hpp"
 
 #include <algorithm>
@@ -171,7 +172,7 @@ void build_voxel_colliders(Body& body, const VoxelGrid& grid) {
 /** State of a scene: entities, components, the physics, audio, animation and
  * particle worlds, transform caches and the change log. */
 struct Scene::Impl {
-    SlotMap<Entity, EntityTag> entities;
+    EntityWorld entities;
     ui::Ui interface;
     std::vector<EntityHandle> ui_entities;
     SlotMap<Camera, CameraTag> cameras;
@@ -206,16 +207,9 @@ struct Scene::Impl {
     std::vector<VoxelBodyHandle> static_owners;
     std::vector<std::size_t> damage_indices;
     EntityComponentTable entity_components;
-    TransformCache transforms;
     RigidPoseTable poses;
-    std::vector<EntityHandle> dirty_roots;
-    std::vector<EntityHandle> resolve_scratch;
     std::vector<RigidBodyHandle> ordered_rigid;
     TransformStats transform_stats{};
-    std::size_t dirty_roots_seen{};
-    std::uint64_t invalidated_transforms{};
-    std::uint64_t resolved_transforms{};
-    std::uint64_t synchronized_transforms{};
     bool interpolation_enabled{true};
     bool interpolation_applied{};
     ComponentOwners<CameraTag> camera_owners;
@@ -231,9 +225,6 @@ struct Scene::Impl {
     ComponentOwners<ParticleEmitterTag> particle_emitter_owners;
     ComponentOwners<AudioListenerTag> audio_listener_owners;
     ComponentOwners<AudioZoneTag> audio_zone_owners;
-    std::vector<EntityHandle> destroy_queue;
-    std::vector<std::string> group_names;
-    std::vector<std::vector<EntityHandle>> group_members;
     std::vector<SceneChange> changes;
     std::uint64_t change_sequence{};
     std::uint64_t generated_name{};
@@ -261,25 +252,6 @@ struct Scene::Impl {
      */
     void apply_body_transforms();
     /**
-     * @brief Returns the global transform of an entity, resolving stale
-     * ancestors on the way.
-     * @param entity Entity to resolve.
-     * @return The global transform, or the identity if the entity is not live.
-     */
-    [[nodiscard]] Transform resolve_global(EntityHandle entity) noexcept;
-    /**
-     * @brief Marks an entity and all its descendants stale and pending
-     * synchronization.
-     * @param entity Root of the subtree.
-     */
-    void mark_subtree(EntityHandle entity) noexcept;
-    /**
-     * @brief Marks an entity's subtree stale and queues the entity as a dirty
-     * root unless it is already pending.
-     * @param entity Entity whose transform changed.
-     */
-    void invalidate_transform(EntityHandle entity);
-    /**
      * @brief Writes a global transform to every transform-consuming component
      * of an entity.
      * @param entity Entity that owns the components.
@@ -289,13 +261,6 @@ struct Scene::Impl {
      */
     void synchronize_consumers(EntityHandle entity, const Transform& global,
                                bool physics_bodies) noexcept;
-    /**
-     * @brief Resolves and writes the transforms of an entity and its
-     * descendants, clearing their pending flags.
-     * @param entity Root of the subtree.
-     * @param physics_bodies Whether physics bodies receive the transforms.
-     */
-    void synchronize_subtree(EntityHandle entity, bool physics_bodies) noexcept;
     /** @brief Synchronizes every subtree queued as a dirty root, in entity
      * index order. */
     void resolve_transforms() noexcept;
@@ -333,35 +298,10 @@ struct Scene::Impl {
      */
     void apply_active(EntityHandle entity, bool active_in_hierarchy);
     /**
-     * @brief Recomputes activity in the hierarchy for an entity and its
-     * descendants, recording changes.
-     * @param entity Entity to refresh.
-     * @param parent_active Whether the parent is active in the hierarchy.
+     * @brief Applies and records the changes of activity in the hierarchy that
+     * the entity world made since they were last applied.
      */
-    void refresh_active(EntityHandle entity, bool parent_active);
-
-    /** @brief Returns the entities that have no parent. */
-    [[nodiscard]] std::vector<EntityHandle> root_entities() const {
-        std::vector<EntityHandle> roots;
-        for (const EntityHandle handle : entities.handles()) {
-            if (!entities.at(handle).parent_.valid()) {
-                roots.push_back(handle);
-            }
-        }
-        return roots;
-    }
-    /**
-     * @brief Removes an entity from every group, dropping groups left empty.
-     * @param entity Entity to remove.
-     */
-    void leave_all_groups(EntityHandle entity);
-    /**
-     * @brief Adds an entity to a named group, creating the group if needed.
-     * @param entity Entity to add.
-     * @param group Group name.
-     * @throws std::invalid_argument If the name is empty.
-     */
-    void join_group(EntityHandle entity, std::string_view group);
+    void apply_activity_changes();
     /**
      * @brief Copies the groups and activity of one entity to another.
      * @param source Entity to copy from.
@@ -373,21 +313,6 @@ struct Scene::Impl {
      * @param entity Entity to refresh.
      */
     void refresh_component_active(EntityHandle entity);
-
-    [[nodiscard]] std::size_t
-    /**
-     * @brief Finds the index of a group by name.
-     * @param group Group name.
-     * @return The index in the sorted group list, or its size if absent.
-     */
-    find_group(std::string_view group) const noexcept {
-        const auto position = std::ranges::lower_bound(group_names, group);
-        if (position == group_names.end() || *position != group) {
-            return group_names.size();
-        }
-        return static_cast<std::size_t>(
-            std::distance(group_names.begin(), position));
-    }
 
     /**
      * @brief Appends a numbered entry to the change log.
@@ -525,16 +450,15 @@ void require_free_voxel_grid(const EntityComponents& components) {
 }
 
 /**
- * @brief Creates an entity and registers it in the component table, transform
- * cache and change log.
+ * @brief Creates an entity and registers it in the component table and change
+ * log.
  * @param impl Scene state.
  * @param config Configuration of the entity.
  * @return Handle of the new entity.
  */
 [[nodiscard]] EntityHandle emplace_entity(auto& impl, EntityConfig config) {
-    const EntityHandle handle = impl.entities.emplace(std::move(config));
+    const EntityHandle handle = impl.entities.create(std::move(config));
     impl.entity_components.add(handle);
-    impl.transforms.add(handle);
     impl.record_created(handle);
     return handle;
 }
@@ -856,43 +780,11 @@ void Scene::Impl::apply_active(EntityHandle entity, bool active_in_hierarchy) {
     }
 }
 
-void Scene::Impl::refresh_active(EntityHandle entity, bool parent_active) {
-    Entity& value = entities.at(entity);
-    const bool active = parent_active && value.active_;
-    if (value.active_in_hierarchy_ == active) {
-        return;
+void Scene::Impl::apply_activity_changes() {
+    for (const ActivityChange& change : entities.take_activity_changes()) {
+        apply_active(change.entity, change.active);
+        record(SceneChangeKind::EntityActiveChanged, change.entity, {}, {});
     }
-    value.active_in_hierarchy_ = active;
-    apply_active(entity, active);
-    record(SceneChangeKind::EntityActiveChanged, entity, {}, {});
-    const std::vector<EntityHandle> children = value.children_;
-    for (const EntityHandle child : children) {
-        refresh_active(child, active);
-    }
-}
-
-void Scene::Impl::join_group(EntityHandle entity, std::string_view group) {
-    if (group.empty()) {
-        throw std::invalid_argument{"Group name must not be empty"};
-    }
-    Entity& value = entities.at(entity);
-    const auto member = std::ranges::lower_bound(value.groups_, group);
-    if (member != value.groups_.end() && *member == group) {
-        return;
-    }
-    value.groups_.insert(member, std::string{group});
-    const auto position = std::ranges::lower_bound(group_names, group);
-    const auto index = std::distance(group_names.begin(), position);
-    if (position == group_names.end() || *position != group) {
-        group_names.insert(position, std::string{group});
-        group_members.insert(group_members.begin() + index,
-                             std::vector<EntityHandle>{});
-    }
-    std::vector<EntityHandle>& members =
-        group_members[static_cast<std::size_t>(index)];
-    members.insert(std::ranges::lower_bound(members, entity.index, {},
-                                            &EntityHandle::index),
-                   entity);
 }
 
 void Scene::Impl::refresh_component_active(EntityHandle entity) {
@@ -903,34 +795,8 @@ void Scene::Impl::refresh_component_active(EntityHandle entity) {
 
 void Scene::Impl::inherit_entity_state(EntityHandle source,
                                        EntityHandle target) {
-    if (source == target || !entities.contains(source)) {
-        return;
-    }
-    const std::vector<std::string> groups = entities.at(source).groups_;
-    const bool active = entities.at(source).active_in_hierarchy_;
-    for (const std::string& group : groups) {
-        join_group(target, group);
-    }
-    entities.at(target).active_ = active;
-    refresh_active(target, true);
-}
-
-void Scene::Impl::leave_all_groups(EntityHandle entity) {
-    Entity& value = entities.at(entity);
-    for (const std::string& group : value.groups_) {
-        const std::size_t index = find_group(group);
-        if (index == group_names.size()) {
-            continue;
-        }
-        std::erase(group_members[index], entity);
-        if (group_members[index].empty()) {
-            group_names.erase(group_names.begin() +
-                              static_cast<std::ptrdiff_t>(index));
-            group_members.erase(group_members.begin() +
-                                static_cast<std::ptrdiff_t>(index));
-        }
-    }
-    value.groups_.clear();
+    entities.inherit_state(source, target);
+    apply_activity_changes();
 }
 
 std::span<const RigidBodyHandle> Scene::Impl::ordered_rigid_bodies() {
@@ -938,52 +804,6 @@ std::span<const RigidBodyHandle> Scene::Impl::ordered_rigid_bodies() {
     ordered_rigid.assign(handles.begin(), handles.end());
     std::ranges::sort(ordered_rigid, {}, &RigidBodyHandle::index);
     return ordered_rigid;
-}
-
-Transform Scene::Impl::resolve_global(EntityHandle entity) noexcept {
-    const TransformSlot* slot = transforms.find(entity);
-    const Entity* value = entities.find(entity);
-    if (slot == nullptr || value == nullptr) {
-        return Transform{};
-    }
-    if (!slot->stale) {
-        return slot->global;
-    }
-    const Transform global =
-        value->parent_.valid()
-            ? resolve_global(value->parent_) * value->transform_
-            : value->transform_;
-    TransformSlot* target = transforms.find(entity);
-    target->global = global;
-    target->stale = false;
-    ++resolved_transforms;
-    return global;
-}
-
-void Scene::Impl::mark_subtree(EntityHandle entity) noexcept {
-    TransformSlot* slot = transforms.find(entity);
-    const Entity* value = entities.find(entity);
-    if (slot == nullptr || value == nullptr) {
-        return;
-    }
-    slot->stale = true;
-    slot->pending = true;
-    ++invalidated_transforms;
-    const std::span<const EntityHandle> children = value->children_;
-    for (const EntityHandle child : children) {
-        mark_subtree(child);
-    }
-}
-
-void Scene::Impl::invalidate_transform(EntityHandle entity) {
-    const TransformSlot* slot = transforms.find(entity);
-    if (slot == nullptr) {
-        return;
-    }
-    if (!slot->pending) {
-        dirty_roots.push_back(entity);
-    }
-    mark_subtree(entity);
 }
 
 void Scene::Impl::synchronize_consumers(EntityHandle entity,
@@ -1037,66 +857,31 @@ void Scene::Impl::synchronize_consumers(EntityHandle entity,
     }
 }
 
-void Scene::Impl::synchronize_subtree(EntityHandle entity,
-                                      bool physics_bodies) noexcept {
-    const Entity* value = entities.find(entity);
-    if (value == nullptr) {
-        return;
-    }
-    synchronize_consumers(entity, resolve_global(entity), physics_bodies);
-    ++synchronized_transforms;
-    if (TransformSlot* slot = transforms.find(entity); slot != nullptr) {
-        slot->pending = false;
-    }
-    const std::span<const EntityHandle> children = value->children_;
-    for (const EntityHandle child : children) {
-        synchronize_subtree(child, physics_bodies);
-    }
-}
-
 void Scene::Impl::resolve_transforms() noexcept {
-    if (dirty_roots.empty()) {
+    const std::span<const ResolvedTransform> resolved =
+        entities.resolve_transforms();
+    if (resolved.empty()) {
         return;
     }
     VOXEL_PROFILE_ZONE("resolve transforms");
-    resolve_scratch.swap(dirty_roots);
-    dirty_roots.clear();
-    std::ranges::sort(resolve_scratch, {}, &EntityHandle::index);
-    dirty_roots_seen += resolve_scratch.size();
-    for (const EntityHandle root : resolve_scratch) {
-        const TransformSlot* slot = transforms.find(root);
-        if (slot == nullptr || !slot->pending) {
-            continue;
-        }
-        synchronize_subtree(root, true);
+    for (const ResolvedTransform& item : resolved) {
+        synchronize_consumers(item.entity, item.global, true);
     }
-    resolve_scratch.clear();
 }
 
 void Scene::Impl::publish_transform_stats() noexcept {
-    transform_stats.dirty = dirty_roots_seen;
-    transform_stats.invalidated = invalidated_transforms;
-    transform_stats.resolved = resolved_transforms;
-    transform_stats.synchronized = synchronized_transforms;
-    dirty_roots_seen = 0;
-    invalidated_transforms = 0;
-    resolved_transforms = 0;
-    synchronized_transforms = 0;
+    const TransformWork work = entities.take_transform_work();
+    transform_stats.dirty = static_cast<std::size_t>(work.dirty);
+    transform_stats.invalidated = work.invalidated;
+    transform_stats.resolved = work.resolved;
+    transform_stats.synchronized = work.synchronized;
 }
 
 void Scene::Impl::write_render_subtree(EntityHandle entity,
                                        const Transform& global) noexcept {
-    const Entity* value = entities.find(entity);
-    if (value == nullptr) {
-        return;
-    }
-    synchronize_consumers(entity, global, false);
-    const std::span<const EntityHandle> children = value->children_;
-    for (const EntityHandle child : children) {
-        const Entity* child_value = entities.find(child);
-        if (child_value != nullptr) {
-            write_render_subtree(child, global * child_value->transform_);
-        }
+    for (const ResolvedTransform& item :
+         entities.render_subtree(entity, global)) {
+        synchronize_consumers(item.entity, item.global, false);
     }
 }
 
@@ -1104,7 +889,7 @@ void Scene::Impl::restore_render_transforms() {
     for (const RigidBodyHandle handle : ordered_rigid_bodies()) {
         const EntityHandle owner = rigid_body_owners.owner(handle);
         if (entities.contains(owner)) {
-            write_render_subtree(owner, resolve_global(owner));
+            write_render_subtree(owner, entities.resolve_global(owner));
             continue;
         }
         const RigidBody& body = physics.rigid_body(handle);
@@ -1167,16 +952,10 @@ void Scene::Impl::apply_body_transforms() {
             }
             continue;
         }
-        Entity& entity = entities.at(owner);
-        entity.transform_ =
-            entity.parent_.valid()
-                ? inverse_orthonormal(resolve_global(entity.parent_)) * global
-                : global;
-        mark_subtree(owner);
-        TransformSlot* slot = transforms.find(owner);
-        slot->global = global;
-        slot->stale = false;
-        synchronize_subtree(owner, false);
+        for (const ResolvedTransform& item :
+             entities.apply_body_pose(owner, global)) {
+            synchronize_consumers(item.entity, item.global, false);
+        }
     }
 }
 
@@ -1548,17 +1327,8 @@ Scene::Scene(Scene&&) noexcept = default;
 Scene& Scene::operator=(Scene&&) noexcept = default;
 
 EntityHandle Scene::create_entity(EntityConfig config) {
-    if (config.parent.valid() && !impl_->entities.contains(config.parent)) {
-        throw std::out_of_range{"Entity parent is not live"};
-    }
     const EntityHandle handle = emplace_entity(*impl_, std::move(config));
-    const EntityHandle parent = impl_->entities.at(handle).parent_;
-    if (parent.valid()) {
-        impl_->entities.at(parent).children_.push_back(handle);
-    }
-    impl_->refresh_active(handle,
-                          !parent.valid() ||
-                              impl_->entities.at(parent).active_in_hierarchy_);
+    impl_->apply_activity_changes();
     return handle;
 }
 
@@ -1579,8 +1349,7 @@ std::span<const EntityHandle> Scene::entities() const noexcept {
 }
 
 Transform Scene::entity_global_transform(EntityHandle handle) const {
-    static_cast<void>(impl_->entities.at(handle));
-    return impl_->resolve_global(handle);
+    return impl_->entities.global_transform(handle);
 }
 
 void Scene::resolve_transforms() {
@@ -1604,72 +1373,29 @@ const TransformStats& Scene::transform_stats() const noexcept {
     return impl_->transform_stats;
 }
 
-void Scene::set_entity_name(EntityHandle handle, std::string name) {
-    if (name.empty()) {
-        throw std::invalid_argument{"Entity name must not be empty"};
-    }
-    impl_->entities.at(handle).name_ = std::move(name);
+void Scene::set_entity_name(EntityHandle handle, const std::string& name) {
+    impl_->entities.set_name(handle, name);
 }
 
 void Scene::set_entity_transform(EntityHandle handle,
                                  const Transform& transform) {
-    impl_->entities.at(handle).transform_ = transform;
-    impl_->invalidate_transform(handle);
+    impl_->entities.set_transform(handle, transform);
 }
 
 void Scene::set_entity_global_transform(EntityHandle handle,
                                         const Transform& transform) {
-    const EntityHandle parent = impl_->entities.at(handle).parent_;
-    set_entity_transform(
-        handle,
-        parent.valid()
-            ? inverse_orthonormal(entity_global_transform(parent)) * transform
-            : transform);
+    impl_->entities.set_global_transform(handle, transform);
 }
 
 void Scene::reparent_entity(EntityHandle handle, EntityHandle parent,
                             bool keep_global) {
-    if (handle == parent || (parent.valid() && !has_entity(parent))) {
-        throw std::invalid_argument{"Entity parent is invalid"};
-    }
-    for (EntityHandle ancestor = parent; ancestor.valid();
-         ancestor = impl_->entities.at(ancestor).parent_) {
-        if (ancestor == handle) {
-            throw std::invalid_argument{
-                "Entity hierarchy cannot contain a cycle"};
-        }
-    }
-    Entity& value = impl_->entities.at(handle);
-    const Transform global = entity_global_transform(handle);
-    if (value.parent_.valid()) {
-        auto& children = impl_->entities.at(value.parent_).children_;
-        std::erase(children, handle);
-    }
-    value.parent_ = parent;
-    if (parent.valid()) {
-        Entity& new_parent = impl_->entities.at(parent);
-        new_parent.children_.push_back(handle);
-    }
-    impl_->refresh_active(handle,
-                          !parent.valid() ||
-                              impl_->entities.at(parent).active_in_hierarchy_);
-    if (keep_global) {
-        set_entity_global_transform(handle, global);
-    } else {
-        set_entity_transform(handle, value.transform_);
-    }
+    impl_->entities.reparent(handle, parent, keep_global);
+    impl_->apply_activity_changes();
 }
 
 void Scene::set_entity_active(EntityHandle handle, bool active) {
-    Entity& value = impl_->entities.at(handle);
-    if (value.active_ == active) {
-        return;
-    }
-    value.active_ = active;
-    const EntityHandle parent = value.parent_;
-    impl_->refresh_active(handle,
-                          !parent.valid() ||
-                              impl_->entities.at(parent).active_in_hierarchy_);
+    impl_->entities.set_active(handle, active);
+    impl_->apply_activity_changes();
 }
 
 bool Scene::is_entity_active(EntityHandle handle) const noexcept {
@@ -1683,28 +1409,12 @@ bool Scene::is_entity_active_in_hierarchy(EntityHandle handle) const noexcept {
 }
 
 void Scene::add_entity_to_group(EntityHandle handle, std::string_view group) {
-    impl_->join_group(handle, group);
+    impl_->entities.join_group(handle, group);
 }
 
 void Scene::remove_entity_from_group(EntityHandle handle,
                                      std::string_view group) {
-    Entity& value = impl_->entities.at(handle);
-    const auto member = std::ranges::lower_bound(value.groups_, group);
-    if (member == value.groups_.end() || *member != group) {
-        return;
-    }
-    value.groups_.erase(member);
-    const std::size_t index = impl_->find_group(group);
-    if (index == impl_->group_names.size()) {
-        return;
-    }
-    std::erase(impl_->group_members[index], handle);
-    if (impl_->group_members[index].empty()) {
-        impl_->group_names.erase(impl_->group_names.begin() +
-                                 static_cast<std::ptrdiff_t>(index));
-        impl_->group_members.erase(impl_->group_members.begin() +
-                                   static_cast<std::ptrdiff_t>(index));
-    }
+    impl_->entities.leave_group(handle, group);
 }
 
 bool Scene::entity_in_group(EntityHandle handle,
@@ -1719,44 +1429,16 @@ bool Scene::entity_in_group(EntityHandle handle,
 
 std::span<const EntityHandle>
 Scene::group_entities(std::string_view group) const noexcept {
-    const std::size_t index = impl_->find_group(group);
-    if (index == impl_->group_names.size()) {
-        return {};
-    }
-    return impl_->group_members[index];
+    return impl_->entities.group_entities(group);
 }
 
 std::span<const std::string> Scene::group_names() const noexcept {
-    return impl_->group_names;
+    return impl_->entities.group_names();
 }
 
 EntityHandle Scene::find_entity(EntityHandle root,
                                 std::string_view path) const {
-    EntityHandle current = root;
-    while (!path.empty()) {
-        const std::size_t separator = path.find('/');
-        const std::string_view part = path.substr(0, separator);
-        if (part.empty()) {
-            return {};
-        }
-        EntityHandle found{};
-        const std::vector<EntityHandle> candidates =
-            current.valid() ? impl_->entities.at(current).children_
-                            : impl_->root_entities();
-        for (const EntityHandle child : candidates) {
-            if (impl_->entities.at(child).name_ == part) {
-                found = child;
-                break;
-            }
-        }
-        if (!found.valid()) {
-            return {};
-        }
-        current = found;
-        path = separator == std::string_view::npos ? std::string_view{}
-                                                   : path.substr(separator + 1);
-    }
-    return current;
+    return impl_->entities.find_path(root, path);
 }
 
 void Scene::destroy_entity(EntityHandle handle) {
@@ -1807,43 +1489,29 @@ void Scene::destroy_entity(EntityHandle handle) {
     if (components.ui_control != nullptr) {
         detach_ui_control(handle);
     }
-    impl_->leave_all_groups(handle);
-    Entity& value = impl_->entities.at(handle);
-    if (value.parent_.valid()) {
-        std::erase(impl_->entities.at(value.parent_).children_, handle);
-    }
     impl_->entity_components.remove(handle);
-    impl_->transforms.remove(handle);
-    impl_->entities.erase(handle);
+    impl_->entities.remove(handle);
     impl_->record_destroyed(handle);
 }
 
 void Scene::queue_destroy_entity(EntityHandle handle) {
-    static_cast<void>(impl_->entities.at(handle));
-    if (std::ranges::find(impl_->destroy_queue, handle) !=
-        impl_->destroy_queue.end()) {
-        return;
+    if (impl_->entities.queue_destroy(handle)) {
+        impl_->record(SceneChangeKind::EntityDestroyQueued, handle, {}, {});
     }
-    impl_->destroy_queue.push_back(handle);
-    impl_->record(SceneChangeKind::EntityDestroyQueued, handle, {}, {});
 }
 
 bool Scene::is_destroy_queued(EntityHandle handle) const noexcept {
-    return handle.valid() && std::ranges::find(impl_->destroy_queue, handle) !=
-                                 impl_->destroy_queue.end();
+    return impl_->entities.is_destroy_queued(handle);
 }
 
 std::span<const EntityHandle> Scene::queued_destroy_entities() const noexcept {
-    return impl_->destroy_queue;
+    return impl_->entities.destroy_queue();
 }
 
 void Scene::flush_destroy_queue() {
     VOXEL_PROFILE_ZONE("flush destroy queue");
     impl_->changes.clear();
-    std::vector<EntityHandle> pending;
-    pending.swap(impl_->destroy_queue);
-    std::ranges::sort(pending, {}, &EntityHandle::index);
-    for (const EntityHandle handle : pending) {
+    for (const EntityHandle handle : impl_->entities.take_destroy_queue()) {
         if (impl_->entities.contains(handle)) {
             destroy_entity(handle);
         }

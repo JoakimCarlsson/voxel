@@ -1,8 +1,8 @@
+#include "assets/document_bridge.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <voxel/entity_document.hpp>
 
@@ -10,75 +10,6 @@ namespace voxel {
 namespace {
 
 constexpr std::int32_t max_depth = 4096;
-
-/** Maps each original identifier to its freshly generated replacement. */
-using GuidMap = std::unordered_map<Guid, Guid, GuidHash>;
-
-/**
- * @brief Rewrites entity and component references in a property value through
- * an identifier mapping.
- * @param value Value edited in place; arrays are visited recursively.
- * @param mapping Original-to-new identifiers; identifiers absent from it are
- * left unchanged.
- */
-void remap_value(PropertyValue& value, const GuidMap& mapping) {
-    if (value.type == PropertyType::Array) {
-        for (PropertyValue& item : value.items) {
-            remap_value(item, mapping);
-        }
-        return;
-    }
-    if (value.type != PropertyType::EntityRef &&
-        value.type != PropertyType::ComponentRef) {
-        return;
-    }
-    for (Guid& instance : value.entity.instances) {
-        const auto found = mapping.find(instance);
-        if (found != mapping.end()) {
-            instance = found->second;
-        }
-    }
-    const auto entity = mapping.find(value.entity.entity);
-    if (entity != mapping.end()) {
-        value.entity.entity = entity->second;
-    }
-    if (value.type == PropertyType::ComponentRef) {
-        const auto component = mapping.find(value.component);
-        if (component != mapping.end()) {
-            value.component = component->second;
-        }
-    }
-}
-
-/**
- * @brief Generates a new identifier for every entity, component and prefab
- * instance of a document.
- * @param document Source document.
- * @param mapping Receives original-to-new identifier pairs; existing entries
- * are kept.
- */
-void collect_ids(const EntityDocument& document, GuidMap& mapping) {
-    for (const EntityRecord& entity : document.entities) {
-        mapping.emplace(entity.id, generate_guid());
-        for (const ComponentRecord& component : entity.components) {
-            mapping.emplace(component.id, generate_guid());
-        }
-    }
-    for (const PrefabInstanceRecord& instance : document.instances) {
-        mapping.emplace(instance.id, generate_guid());
-    }
-}
-
-/**
- * @brief Looks up the replacement for an identifier.
- * @param mapping Original-to-new identifiers.
- * @param id Identifier to translate.
- * @return The replacement, or id itself when it is unmapped.
- */
-[[nodiscard]] Guid mapped(const GuidMap& mapping, Guid id) {
-    const auto found = mapping.find(id);
-    return found == mapping.end() ? id : found->second;
-}
 
 /** A child node paired with its sibling order, used for sorting. */
 struct OrderedNode {
@@ -586,40 +517,19 @@ EntityDocument extracted_nodes(const EntityDocument& document,
 
 std::vector<Guid> inserted_document(EntityDocument& document,
                                     const EntityDocument& source, Guid parent) {
-    GuidMap mapping;
-    collect_ids(source, mapping);
+    ByteWriter request;
+    put_document(request, document);
+    put_document(request, source);
+    request.guid(parent);
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::Insert, request);
+    ByteReader reader{answer};
+    document = get_document(reader);
     std::vector<Guid> roots;
-    std::int32_t order = next_sibling_order(document, parent);
-
-    for (const EntityRecord& entity : source.entities) {
-        EntityRecord copy = entity;
-        copy.id = mapped(mapping, entity.id);
-        copy.parent =
-            entity.parent.valid() ? mapped(mapping, entity.parent) : parent;
-        if (!entity.parent.valid()) {
-            copy.name = unique_node_name(document, copy.name);
-            copy.order = order++;
-            roots.push_back(copy.id);
-        }
-        for (ComponentRecord& component : copy.components) {
-            component.id = mapped(mapping, component.id);
-            for (PropertyEntry& property : component.properties) {
-                remap_value(property.value, mapping);
-            }
-        }
-        document.entities.push_back(std::move(copy));
-    }
-    for (const PrefabInstanceRecord& instance : source.instances) {
-        PrefabInstanceRecord copy = instance;
-        copy.id = mapped(mapping, instance.id);
-        copy.parent =
-            instance.parent.valid() ? mapped(mapping, instance.parent) : parent;
-        if (!instance.parent.valid()) {
-            copy.name = unique_node_name(document, copy.name);
-            copy.order = order++;
-            roots.push_back(copy.id);
-        }
-        document.instances.push_back(std::move(copy));
+    const std::size_t count = reader.count();
+    roots.reserve(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        roots.push_back(reader.guid());
     }
     return roots;
 }
@@ -668,13 +578,13 @@ EntityRecord effective_entity(const EntityRecord& source,
 
 EntityDocument effective_document(const EntityDocument& source,
                                   const PrefabInstanceRecord& instance) {
-    EntityDocument result;
-    result.instances = source.instances;
-    result.entities.reserve(source.entities.size());
-    for (const EntityRecord& entity : source.entities) {
-        result.entities.push_back(effective_entity(entity, &instance));
-    }
-    return result;
+    ByteWriter request;
+    put_document(request, source);
+    put_instance(request, instance);
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::Effective, request);
+    ByteReader reader{answer};
+    return get_document(reader);
 }
 
 EntityRecord make_entity(std::string name) {
@@ -830,138 +740,25 @@ bool can_add_component(const EntityRecord& entity,
     return true;
 }
 
-namespace {
-
-/**
- * @brief Checks one component against its registered type.
- * @param entity Entity owning the component.
- * @param component Component to check.
- * @param registry Registry of component types.
- * @param out Receives diagnostics for an unavailable type, a schema version
- * mismatch, unknown properties, wrongly typed values, and missing required or
- * present conflicting components.
- */
-void validate_component(const EntityRecord& entity,
-                        const ComponentRecord& component,
-                        const ComponentRegistry& registry,
-                        std::vector<DocumentDiagnostic>& out) {
-    const ComponentTypeDescriptor* type = registry.find(component.type);
-    if (type == nullptr) {
-        out.push_back(DocumentDiagnostic{
-            DiagnosticSeverity::Warning,
-            "component type " + component.type +
-                " is unavailable; its data is preserved but inert",
-            entity.id, component.id});
-        return;
-    }
-    if (type->schema_version != component.schema_version) {
-        out.push_back(DocumentDiagnostic{
-            DiagnosticSeverity::Error,
-            "component " + component.type + " has schema version " +
-                std::to_string(component.schema_version) + " but " +
-                std::to_string(type->schema_version) + " is required",
-            entity.id, component.id});
-    }
-    for (const PropertyEntry& entry : component.properties) {
-        const PropertyDescriptor* property = type->find_property(entry.key);
-        if (property == nullptr) {
-            out.push_back(DocumentDiagnostic{
-                DiagnosticSeverity::Warning,
-                "property " + entry.key + " is not part of " + component.type,
-                entity.id, component.id});
-            continue;
-        }
-        if (property->type != entry.value.type) {
-            out.push_back(DocumentDiagnostic{DiagnosticSeverity::Error,
-                                             "property " + entry.key + " of " +
-                                                 component.type +
-                                                 " has the wrong value type",
-                                             entity.id, component.id});
-        }
-    }
-    for (const std::string& required : type->required_types) {
-        if (entity.find_component(required) == nullptr) {
-            out.push_back(DocumentDiagnostic{DiagnosticSeverity::Error,
-                                             component.type + " requires " +
-                                                 required +
-                                                 " on the same entity",
-                                             entity.id, component.id});
-        }
-    }
-    for (const std::string& conflict : type->conflicting_types) {
-        if (entity.find_component(conflict) != nullptr) {
-            out.push_back(DocumentDiagnostic{
-                DiagnosticSeverity::Error,
-                component.type + " cannot be combined with " + conflict,
-                entity.id, component.id});
-        }
-    }
-}
-
-} // namespace
-
 std::vector<DocumentDiagnostic>
 validate_document(const EntityDocument& document,
                   const ComponentRegistry& registry) {
+    ByteWriter request;
+    put_document(request, document);
+    put_component_types(request, registry.types());
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::Validate, request);
+    ByteReader reader{answer};
     std::vector<DocumentDiagnostic> out;
-    std::unordered_set<Guid, GuidHash> seen;
-
-    const auto claim = [&seen, &out](Guid id, const std::string& what,
-                                     Guid owner) {
-        if (!id.valid()) {
-            out.push_back(DocumentDiagnostic{DiagnosticSeverity::Error,
-                                             what + " has no identifier", owner,
-                                             Guid{}});
-            return;
-        }
-        if (!seen.insert(id).second) {
-            out.push_back(DocumentDiagnostic{
-                DiagnosticSeverity::Error,
-                what + " reuses identifier " + to_string(id), owner, Guid{}});
-        }
-    };
-
-    for (const EntityRecord& entity : document.entities) {
-        claim(entity.id, "entity " + entity.name, entity.id);
-        for (const ComponentRecord& component : entity.components) {
-            claim(component.id, "component " + component.type, entity.id);
-        }
-    }
-    for (const PrefabInstanceRecord& instance : document.instances) {
-        claim(instance.id, "prefab instance " + instance.name, instance.id);
-    }
-
-    for (const EntityRecord& entity : document.entities) {
-        if (entity.parent.valid() && !has_node(document, entity.parent)) {
-            out.push_back(DocumentDiagnostic{DiagnosticSeverity::Error,
-                                             "entity " + entity.name +
-                                                 " has a missing parent",
-                                             entity.id, Guid{}});
-        }
-        if (node_depth(document, entity.id) >= max_depth) {
-            out.push_back(DocumentDiagnostic{DiagnosticSeverity::Error,
-                                             "entity " + entity.name +
-                                                 " is part of a parent cycle",
-                                             entity.id, Guid{}});
-        }
-        for (const ComponentRecord& component : entity.components) {
-            validate_component(entity, component, registry, out);
-        }
-    }
-    for (const PrefabInstanceRecord& instance : document.instances) {
-        if (instance.parent.valid() && !has_node(document, instance.parent)) {
-            out.push_back(DocumentDiagnostic{
-                DiagnosticSeverity::Error,
-                "prefab instance " + instance.name + " has a missing parent",
-                instance.id, Guid{}});
-        }
-        if (!instance.prefab.asset.valid()) {
-            out.push_back(
-                DocumentDiagnostic{DiagnosticSeverity::Error,
-                                   "prefab instance " + instance.name +
-                                       " does not reference a prefab asset",
-                                   instance.id, Guid{}});
-        }
+    const std::size_t count = reader.count();
+    out.reserve(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        DocumentDiagnostic diagnostic;
+        diagnostic.severity = static_cast<DiagnosticSeverity>(reader.u8());
+        diagnostic.message = reader.string();
+        diagnostic.entity = reader.guid();
+        diagnostic.component = reader.guid();
+        out.push_back(std::move(diagnostic));
     }
     return out;
 }

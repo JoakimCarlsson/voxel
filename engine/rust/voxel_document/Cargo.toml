@@ -1,0 +1,16 @@
+[package]
+name = "voxel_document"
+description = "Authored documents: JSON, identifiers, properties, entity records, the scene, prefab and UI file formats and asset metadata."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+voxel_math = { version = "0.1.0", path = "../voxel_math" }
+voxel_animation = { version = "0.1.0", path = "../voxel_animation" }
+voxel_audio = { version = "0.1.0", path = "../voxel_audio" }

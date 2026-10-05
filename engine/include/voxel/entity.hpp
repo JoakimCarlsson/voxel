@@ -75,6 +75,7 @@ class Entity final {
 
   private:
     friend class Scene;
+    friend class EntityWorld;
 
     std::string name_;
     Transform transform_{};

@@ -1,42 +1,14 @@
-#include "assets/file_io.hpp"
-#include "assets/json.hpp"
-#include "assets/property_json.hpp"
+#include "assets/document_bridge.hpp"
 #include "scene/animation_bridge.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <voxel/animation_clip.hpp>
-#include <voxel/asset_meta.hpp>
 
 namespace voxel {
 namespace {
-
-constexpr const char* animation_clip_format = "voxel.animation";
-
-/**
- * @brief Checks that a document is a supported voxel.animation clip.
- * @param document Parsed clip document.
- * @throws std::runtime_error When the format name or version does not match.
- */
-void expect_format(const json::Value& document) {
-    const std::string found = document.string_or("format", {});
-    if (found != animation_clip_format) {
-        throw std::runtime_error{"not a voxel.animation clip (found \"" +
-                                 found + "\")"};
-    }
-    const auto version =
-        static_cast<std::uint32_t>(document.number_or("format_version", 0));
-    if (version != animation_clip_format_version) {
-        throw std::runtime_error{
-            "voxel.animation format version " + std::to_string(version) +
-            " is not supported; version " +
-            std::to_string(animation_clip_format_version) + " is required"};
-    }
-}
 
 /**
  * @brief Converts the keys of a track to their bridge layout.
@@ -336,228 +308,55 @@ std::vector<std::size_t> animation_keys_in_range(const AnimationTrack& track,
 }
 
 std::string write_animation_clip_text(const AnimationClipAsset& clip) {
-    json::Value tracks = json::Value::array();
-    for (const AnimationTrack& track : clip.tracks) {
-        json::Value keys = json::Value::array();
-        for (const AnimationKey& key : track.keys) {
-            json::Value row = json::Value::object();
-            row.set("time", json::Value::number(key.time));
-            switch (track.kind) {
-            case AnimationTrackKind::Position:
-            case AnimationTrackKind::Scale:
-                row.set("value", write_vec3(key.vector));
-                break;
-            case AnimationTrackKind::Rotation:
-                row.set("value", write_quat(key.rotation));
-                break;
-            case AnimationTrackKind::Active:
-                row.set("value", json::Value::boolean(key.flag));
-                break;
-            case AnimationTrackKind::Event:
-                row.set("event", json::Value::text(key.event));
-                break;
-            }
-            if (key.easing != AnimationEasing{}) {
-                row.set("transition",
-                        json::Value::text(std::string{
-                            animation_transition_key(key.easing.transition)}));
-                row.set("ease", json::Value::text(std::string{
-                                    animation_ease_key(key.easing.ease)}));
-            }
-            keys.push(std::move(row));
-        }
-        json::Value row = json::Value::object();
-        row.set("kind", json::Value::text(
-                            std::string{animation_track_kind_key(track.kind)}));
-        row.set("target", json::Value::text(track.target));
-        row.set("interpolation",
-                json::Value::text(std::string{
-                    animation_interpolation_key(track.interpolation)}));
-        row.set("enabled", json::Value::boolean(track.enabled));
-        row.set("keys", std::move(keys));
-        tracks.push(std::move(row));
-    }
-    json::Value document = json::Value::object();
-    document.set("format", json::Value::text(animation_clip_format));
-    document.set("format_version",
-                 json::Value::number(animation_clip_format_version));
-    document.set("name", json::Value::text(clip.name));
-    document.set("duration_seconds",
-                 json::Value::number(clip.duration_seconds));
-    document.set("loop", json::Value::text(
-                             std::string{animation_loop_mode_key(clip.loop)}));
-    document.set("step_seconds", json::Value::number(clip.step_seconds));
-    json::Value markers = json::Value::array();
-    for (const AnimationMarker& marker : clip.markers) {
-        json::Value row = json::Value::object();
-        row.set("name", json::Value::text(marker.name));
-        row.set("time", json::Value::number(marker.time));
-        markers.push(std::move(row));
-    }
-    document.set("markers", std::move(markers));
-    document.set("tracks", std::move(tracks));
-    return json::write(document);
+    ByteWriter request;
+    request.u8(static_cast<std::uint8_t>(DocumentFormat::AnimationClip));
+    put_animation_clip(request, clip);
+    return answer_text(document_call(DocumentOp::WriteText, request));
 }
 
 AnimationClipAsset read_animation_clip_text(std::string_view source) {
-    const json::Value document = json::parse(source);
-    expect_format(document);
-    AnimationClipAsset clip;
-    clip.name = document.string_or("name", {});
-    clip.duration_seconds =
-        static_cast<float>(document.number_or("duration_seconds", 1.0));
-    clip.loop =
-        animation_loop_mode_from_key(document.string_or("loop", "none"));
-    clip.step_seconds = static_cast<float>(document.number_or(
-        "step_seconds", static_cast<double>(animation_default_step_seconds)));
-    const json::Value* markers = document.find("markers");
-    if (markers != nullptr && markers->is(json::Kind::Array)) {
-        for (const json::Value& row : markers->items()) {
-            clip.markers.push_back(AnimationMarker{
-                row.string_or("name", {}),
-                static_cast<float>(row.number_or("time", 0.0))});
-        }
-        sort_animation_markers(clip);
-    }
-    const json::Value* tracks = document.find("tracks");
-    if (tracks == nullptr || !tracks->is(json::Kind::Array)) {
-        return clip;
-    }
-    for (const json::Value& row : tracks->items()) {
-        AnimationTrack track;
-        track.kind =
-            animation_track_kind_from_key(row.string_or("kind", "position"));
-        track.target = row.string_or("target", {});
-        track.interpolation = animation_interpolation_from_key(
-            row.string_or("interpolation", "linear"));
-        track.enabled = row.bool_or("enabled", true);
-        const json::Value* keys = row.find("keys");
-        if (keys != nullptr && keys->is(json::Kind::Array)) {
-            for (const json::Value& entry : keys->items()) {
-                AnimationKey key;
-                key.time = static_cast<float>(entry.number_or("time", 0.0));
-                switch (track.kind) {
-                case AnimationTrackKind::Position:
-                case AnimationTrackKind::Scale:
-                    key.vector = read_vec3(entry.find("value"));
-                    break;
-                case AnimationTrackKind::Rotation:
-                    key.rotation = read_quat(entry.find("value"));
-                    break;
-                case AnimationTrackKind::Active:
-                    key.flag = entry.bool_or("value", true);
-                    break;
-                case AnimationTrackKind::Event:
-                    key.event = entry.string_or("event", {});
-                    break;
-                }
-                key.easing.transition = animation_transition_from_key(
-                    entry.string_or("transition", "linear"));
-                key.easing.ease =
-                    animation_ease_from_key(entry.string_or("ease", "in_out"));
-                track.keys.push_back(std::move(key));
-            }
-        }
-        sort_animation_keys(track);
-        clip.tracks.push_back(std::move(track));
-    }
-    return clip;
+    ByteWriter request;
+    request.u8(static_cast<std::uint8_t>(DocumentFormat::AnimationClip));
+    request.string(source);
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::ReadText, request);
+    ByteReader reader{answer};
+    return get_animation_clip(reader);
 }
 
 AnimationClipAsset load_animation_clip(const std::filesystem::path& path) {
-    AnimationClipAsset clip = read_animation_clip_text(read_text_file(path));
-    const std::optional<AssetMeta> meta = load_asset_meta(path);
-    clip.id = meta.has_value() ? meta->id : Guid{};
-    if (clip.name.empty()) {
-        clip.name = path.stem().string();
-    }
-    return clip;
+    ByteWriter request;
+    request.u8(static_cast<std::uint8_t>(DocumentFormat::AnimationClip));
+    request.string(path_text(path));
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::Load, request);
+    ByteReader reader{answer};
+    return get_animation_clip(reader);
 }
 
 Guid save_animation_clip(const AnimationClipAsset& clip,
                          const std::filesystem::path& path,
                          const std::filesystem::path& backup_directory) {
-    replace_text_file(path, write_animation_clip_text(clip), backup_directory);
-    if (clip.id.valid()) {
-        save_asset_meta(path, AssetMeta{clip.id});
-        return clip.id;
-    }
-    return ensure_asset_meta(path).id;
+    ByteWriter request;
+    request.u8(static_cast<std::uint8_t>(DocumentFormat::AnimationClip));
+    put_animation_clip(request, clip);
+    request.string(path_text(path));
+    request.string(path_text(backup_directory));
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::Save, request);
+    ByteReader reader{answer};
+    return reader.guid();
 }
 
 std::vector<std::string>
 validate_animation_clip(const AnimationClipAsset& clip) {
-    std::vector<std::string> problems;
-    if (clip.name.empty()) {
-        problems.emplace_back("the clip has no name");
-    }
-    if (clip.duration_seconds <= 0.0F) {
-        problems.emplace_back("the clip duration is not positive");
-    }
-    if (clip.step_seconds <= 0.0F) {
-        problems.emplace_back("the clip step is not positive");
-    }
-    if (clip.tracks.empty()) {
-        problems.emplace_back("the clip has no tracks");
-    }
-    for (std::size_t index = 0; index < clip.markers.size(); ++index) {
-        const AnimationMarker& marker = clip.markers[index];
-        if (marker.name.empty()) {
-            problems.emplace_back("a marker has no name");
-        }
-        if (marker.time < 0.0F || marker.time > clip.duration_seconds) {
-            problems.push_back("marker " + marker.name +
-                               " is outside the duration");
-        }
-        for (std::size_t other = index + 1; other < clip.markers.size();
-             ++other) {
-            if (clip.markers[other].name == marker.name) {
-                problems.push_back("marker " + marker.name + " is named twice");
-                break;
-            }
-        }
-    }
-    for (std::size_t index = 0; index < clip.tracks.size(); ++index) {
-        const AnimationTrack& track = clip.tracks[index];
-        const std::string where = "track " + std::to_string(index);
-        if (track.keys.empty()) {
-            problems.push_back(where + " has no keys");
-        }
-        for (const AnimationKey& key : track.keys) {
-            if (key.time < 0.0F || key.time > clip.duration_seconds) {
-                problems.push_back(where + " has a key outside the duration");
-                break;
-            }
-        }
-        if (track.kind == AnimationTrackKind::Scale) {
-            for (const AnimationKey& key : track.keys) {
-                if (key.vector.x == 0.0F || key.vector.y == 0.0F ||
-                    key.vector.z == 0.0F) {
-                    problems.push_back(where + " has a zero scale key");
-                    break;
-                }
-            }
-        }
-        if (track.kind == AnimationTrackKind::Event) {
-            for (const AnimationKey& key : track.keys) {
-                if (key.event.empty()) {
-                    problems.push_back(where + " has an unnamed event key");
-                    break;
-                }
-            }
-        }
-        for (std::size_t other = index + 1; other < clip.tracks.size();
-             ++other) {
-            if (clip.tracks[other].kind == track.kind &&
-                clip.tracks[other].target == track.target &&
-                track.kind != AnimationTrackKind::Event) {
-                problems.push_back(where + " duplicates track " +
-                                   std::to_string(other));
-                break;
-            }
-        }
-    }
-    return problems;
+    ByteWriter request;
+    request.u8(static_cast<std::uint8_t>(DocumentFormat::AnimationClip));
+    put_animation_clip(request, clip);
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::ValidateAsset, request);
+    ByteReader reader{answer};
+    return get_strings(reader);
 }
 
 } // namespace voxel

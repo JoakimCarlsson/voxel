@@ -1,5 +1,5 @@
+#include "assets/document_bridge.hpp"
 #include "assets/file_io.hpp"
-#include "assets/json.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -15,18 +15,9 @@ namespace voxel {
 namespace {
 
 /**
- * Version written to every metadata sidecar.
- */
-constexpr double meta_format_version = 1;
-/**
  * Extension appended to an asset path to name its metadata sidecar.
  */
 constexpr const char* meta_extension = ".meta";
-/**
- * Extension of the move journal records.
- */
-constexpr const char* journal_extension = ".move";
-
 /**
  * @brief Lowercases ASCII letters.
  * @param value Text to convert.
@@ -42,15 +33,15 @@ constexpr const char* journal_extension = ".move";
 }
 
 /**
- * @brief Computes a path relative to a root with forward slashes.
- * @param root Base directory.
- * @param path Path under the root.
- * @return The relative path, empty when it cannot be computed.
+ * @brief Reads the asset identity and audio policy of an answer.
+ * @param in Answer being read.
+ * @return The sidecar contents.
  */
-[[nodiscard]] std::string relative_of(const std::filesystem::path& root,
-                                      const std::filesystem::path& path) {
-    std::error_code failed;
-    return std::filesystem::relative(path, root, failed).generic_string();
+[[nodiscard]] AssetMeta get_meta(ByteReader& in) {
+    AssetMeta meta;
+    meta.id = in.guid();
+    meta.audio_policy = static_cast<AudioStreamPolicy>(in.u8());
+    return meta;
 }
 
 } // namespace
@@ -69,42 +60,35 @@ bool is_asset_path(const std::filesystem::path& asset) {
 }
 
 std::optional<AssetMeta> load_asset_meta(const std::filesystem::path& asset) {
-    const std::filesystem::path path = asset_meta_path(asset);
-    std::error_code failed;
-    if (!std::filesystem::exists(path, failed)) {
+    ByteWriter request;
+    request.string(path_text(asset));
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::MetaLoad, request);
+    ByteReader reader{answer};
+    if (!reader.boolean()) {
         return std::nullopt;
     }
-    const json::Value document = json::parse(read_text_file(path));
-    const std::optional<Guid> id =
-        guid_from_string(document.string_or("id", {}));
-    if (!id.has_value()) {
-        throw std::runtime_error{"asset metadata " + path.string() +
-                                 " has no usable identifier"};
-    }
-    return AssetMeta{*id, audio_stream_policy_from_key(
-                              document.string_or("audio_policy", "automatic"))};
+    return get_meta(reader);
 }
 
 void save_asset_meta(const std::filesystem::path& asset,
                      const AssetMeta& meta) {
-    json::Value document = json::Value::object();
-    document.set("format_version", json::Value::number(meta_format_version));
-    document.set("id", json::Value::text(to_string(meta.id)));
-    if (is_audio_extension(asset)) {
-        document.set("audio_policy",
-                     json::Value::text(std::string{
-                         audio_stream_policy_key(meta.audio_policy)}));
-    }
-    replace_text_file(asset_meta_path(asset), json::write(document), {});
+    ByteWriter request;
+    request.string(path_text(asset));
+    request.guid(meta.id);
+    request.u8(static_cast<std::uint8_t>(meta.audio_policy));
+    request.boolean(is_audio_extension(asset));
+    static_cast<void>(document_call(DocumentOp::MetaSave, request));
 }
 
 AssetMeta ensure_asset_meta(const std::filesystem::path& asset) {
-    if (const std::optional<AssetMeta> existing = load_asset_meta(asset)) {
-        return *existing;
-    }
-    const AssetMeta meta{generate_guid(), AudioStreamPolicy::Automatic};
-    save_asset_meta(asset, meta);
-    return meta;
+    ByteWriter request;
+    request.string(path_text(asset));
+    request.boolean(is_audio_extension(asset));
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::MetaEnsure, request);
+    ByteReader reader{answer};
+    return get_meta(reader);
 }
 
 void AssetIndex::set_root(std::filesystem::path root) {
@@ -120,40 +104,37 @@ const std::filesystem::path& AssetIndex::root() const noexcept {
 void AssetIndex::scan() {
     entries_.clear();
     duplicates_.clear();
-    std::error_code failed;
-    if (root_.empty() || !std::filesystem::is_directory(root_, failed)) {
-        return;
+    std::vector<std::string_view> extensions{
+        ".vox",
+        ".scene",
+        ".prefab",
+        ".ui",
+        audio_resource_extension,
+        animation_clip_extension,
+        particle_effect_extension,
+    };
+    for (const std::string_view extension : audio_extensions()) {
+        extensions.push_back(extension);
     }
-    for (std::filesystem::recursive_directory_iterator
-             iterator{root_,
-                      std::filesystem::directory_options::
-                          skip_permission_denied,
-                      failed},
-         end;
-         iterator != end; iterator.increment(failed)) {
-        if (failed) {
-            break;
-        }
-        const std::filesystem::path& path = iterator->path();
-        if (path.filename().string().front() == '.') {
-            if (iterator->is_directory(failed)) {
-                iterator.disable_recursion_pending();
-            }
-            continue;
-        }
-        if (!iterator->is_regular_file(failed) || !is_asset_path(path)) {
-            continue;
-        }
-        std::optional<AssetMeta> meta;
-        try {
-            meta = load_asset_meta(path);
-        } catch (const std::exception&) {
-            meta = std::nullopt;
-        }
-        if (!meta.has_value()) {
-            continue;
-        }
-        add(meta->id, relative_of(root_, path));
+    ByteWriter request;
+    request.string(path_text(root_));
+    request.count(extensions.size());
+    for (const std::string_view extension : extensions) {
+        request.string(extension);
+    }
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::Scan, request);
+    ByteReader reader{answer};
+    const std::size_t entries = reader.count();
+    for (std::size_t index = 0; index < entries; ++index) {
+        AssetIndexEntry entry;
+        entry.id = reader.guid();
+        entry.relative = reader.string();
+        entries_.push_back(std::move(entry));
+    }
+    const std::size_t duplicates = reader.count();
+    for (std::size_t index = 0; index < duplicates; ++index) {
+        duplicates_.push_back(reader.string());
     }
 }
 
@@ -209,104 +190,45 @@ std::span<const std::string> AssetIndex::duplicates() const noexcept {
 }
 
 bool move_asset(const AssetMove& move, std::string& error) {
-    std::error_code failed;
-    if (!std::filesystem::exists(move.from, failed)) {
-        error = "no such asset " + move.from.string();
+    ByteWriter request;
+    request.string(path_text(move.from));
+    request.string(path_text(move.to));
+    request.string(path_text(move.journal_directory));
+    try {
+        static_cast<void>(document_call(DocumentOp::Move, request));
+    } catch (const std::exception& problem) {
+        error = problem.what();
         return false;
     }
-    if (std::filesystem::exists(move.to, failed)) {
-        error = move.to.string() + " already exists";
-        return false;
-    }
-    std::filesystem::path journal;
-    if (!move.journal_directory.empty()) {
-        std::filesystem::create_directories(move.journal_directory, failed);
-        journal = move.journal_directory /
-                  (move.from.filename().string() + journal_extension);
-        json::Value record = json::Value::object();
-        record.set("from", json::Value::text(move.from.generic_string()));
-        record.set("to", json::Value::text(move.to.generic_string()));
-        try {
-            write_text_file(journal, json::write(record));
-        } catch (const std::exception& problem) {
-            error = problem.what();
-            return false;
-        }
-    }
-
-    std::filesystem::rename(move.from, move.to, failed);
-    if (failed) {
-        error =
-            "could not move " + move.from.string() + ": " + failed.message();
-        std::error_code removed;
-        std::filesystem::remove(journal, removed);
-        return false;
-    }
-    const std::filesystem::path meta_from = asset_meta_path(move.from);
-    if (std::filesystem::exists(meta_from, failed)) {
-        std::filesystem::rename(meta_from, asset_meta_path(move.to), failed);
-        if (failed) {
-            error = "moved " + move.from.string() +
-                    " but could not move its metadata: " + failed.message();
-            return false;
-        }
-    }
-    std::error_code removed;
-    std::filesystem::remove(journal, removed);
     error.clear();
     return true;
 }
 
 Guid duplicate_asset(const std::filesystem::path& from,
                      const std::filesystem::path& to, std::string& error) {
-    std::error_code failed;
-    std::filesystem::copy_file(from, to, failed);
-    if (failed) {
-        error = "could not copy " + from.string() + ": " + failed.message();
-        return Guid{};
-    }
-    const AssetMeta meta{generate_guid(), AudioStreamPolicy::Automatic};
+    ByteWriter request;
+    request.string(path_text(from));
+    request.string(path_text(to));
+    request.boolean(is_audio_extension(to));
     try {
-        save_asset_meta(to, meta);
+        const std::vector<std::uint8_t> answer =
+            document_call(DocumentOp::Duplicate, request);
+        ByteReader reader{answer};
+        error.clear();
+        return reader.guid();
     } catch (const std::exception& problem) {
         error = problem.what();
         return Guid{};
     }
-    error.clear();
-    return meta.id;
 }
 
 void recover_asset_moves(const std::filesystem::path& journal_directory) {
-    std::error_code failed;
-    if (journal_directory.empty() ||
-        !std::filesystem::is_directory(journal_directory, failed)) {
+    if (journal_directory.empty()) {
         return;
     }
-    for (const std::filesystem::directory_entry& entry :
-         std::filesystem::directory_iterator{journal_directory, failed}) {
-        if (entry.path().extension() != journal_extension) {
-            continue;
-        }
-        try {
-            const json::Value record =
-                json::parse(read_text_file(entry.path()));
-            const std::filesystem::path from{record.string_or("from", {})};
-            const std::filesystem::path to{record.string_or("to", {})};
-            if (std::filesystem::exists(to, failed)) {
-                const std::filesystem::path meta_from = asset_meta_path(from);
-                if (std::filesystem::exists(meta_from, failed)) {
-                    std::filesystem::rename(meta_from, asset_meta_path(to),
-                                            failed);
-                }
-            }
-        } catch (const std::exception&) {
-            std::error_code discarded;
-            std::filesystem::remove(entry.path(), discarded);
-            continue;
-        }
-        std::error_code removed;
-        std::filesystem::remove(entry.path(), removed);
-    }
+    ByteWriter request;
+    request.string(path_text(journal_directory));
+    static_cast<void>(document_call(DocumentOp::Recover, request));
 }
 
 } // namespace voxel

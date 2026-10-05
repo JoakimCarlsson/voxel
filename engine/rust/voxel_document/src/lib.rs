@@ -1,0 +1,69 @@
+//! The authored data of the engine: JSON, identifiers, typed properties, entity
+//! and prefab records, the component schemas documents are checked against, the
+//! scene, prefab and interface file formats, and the asset metadata sidecars.
+//!
+//! Nothing here knows a window, a device or a C++ object. Files are read and
+//! written as text, and every failure is a message the C++ side raises.
+
+mod audio_file;
+mod clip_file;
+mod files;
+mod format;
+mod game_schema;
+mod guid;
+mod json;
+mod ops;
+mod particle_file;
+mod project_file;
+mod property;
+mod property_json;
+mod records;
+mod schema;
+mod settings;
+
+pub use audio_file::{
+    AUDIO_RESOURCE_FORMAT_VERSION, AudioEntry, AudioResource, read_audio_text, validate_audio,
+    write_audio_text,
+};
+pub use clip_file::{
+    CLIP_FORMAT_VERSION, ClipAsset, DEFAULT_STEP_SECONDS, read_clip_text, validate_clip,
+    write_clip_text,
+};
+pub use files::{
+    AssetMeta, AssetScan, AudioPolicy, IndexedAsset, duplicate_asset, ensure_asset_meta,
+    load_asset_meta, meta_path, move_asset, read_text_file, recover_asset_moves, replace_file,
+    save_asset_meta, scan_assets, write_file,
+};
+pub use format::{
+    EntityAsset, FormatKind, PREFAB_FORMAT_VERSION, SCENE_FORMAT_VERSION, SceneAsset,
+    UI_FORMAT_VERSION, read_entity_text, read_scene_text, write_entity_text, write_scene_text,
+};
+pub use game_schema::{
+    GameSchema, SCHEMA_PROTOCOL_VERSION, executable_identity, read_game_schema, write_game_schema,
+};
+pub use guid::Guid;
+pub use json::{Value, parse as parse_json, write as write_json};
+pub use ops::{MAX_DEPTH, effective_entity, find_override};
+pub use particle_file::{
+    Billboard, Blend, Collision, CollisionMode, Curve, CurveInterpolation, CurvePoint, Draw,
+    Emission, EmissionShape, Field, FieldCover, Gas, Gradient, GradientStop, Layer, Light,
+    PARAMETER_COUNT, PARAMETER_KEYS, PARTICLE_FORMAT_VERSION, Parameter, ParticleColor,
+    ParticleEffect, Shading, Sprite, SubEmitter, SubEmitterMode, Turbulence, read_particle_text,
+    validate_particle, write_particle_text,
+};
+pub use project_file::{ProjectSettings, read_project_text, write_project_text};
+pub use property::{
+    AssetReference, Color, EntityReference, PropertyEntry, PropertyType, PropertyValue,
+};
+pub use records::{
+    ComponentRecord, EntityDocument, EntityRecord, PrefabInstanceRecord, PropertyOverride,
+};
+pub use schema::{
+    ComponentSchema, ComponentSource, Diagnostic, EnumOption, PropertySchema, SchemaSet, Severity,
+    has_errors, validate_document,
+};
+pub use settings::{
+    Acoustics, AmbientSource, Atmosphere, AutoExposure, BackgroundMode, Clouds,
+    DestructionSettings, EnvironmentSettings, ExposureMode, Fog, PhysicsSettings, SceneSettings,
+    SkyModel, Tonemapper,
+};

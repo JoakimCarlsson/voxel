@@ -1,439 +1,98 @@
 #include "assets/json.hpp"
 
-#include <array>
-#include <cmath>
-#include <cstdio>
+#include "assets/document_bridge.hpp"
+
 #include <stdexcept>
 #include <utility>
 
 namespace voxel::json {
 namespace {
 
-/** Spaces per nesting level in written JSON. */
-constexpr std::size_t indent_width = 2;
-
-/** A recursive descent JSON parser over a string view. */
-class Parser final {
-  public:
-    /**
-     * @brief Creates a parser over the source.
-     * @param source Text to parse; must outlive the parser.
-     */
-    explicit Parser(std::string_view source) noexcept : source_{source} {}
-
-    /**
-     * @brief Parses the whole source as one value.
-     * @return The root value.
-     * @throws std::runtime_error On malformed input or trailing content.
-     */
-    [[nodiscard]] Value run() {
-        skip_space();
-        Value value = parse_value(0);
-        skip_space();
-        if (offset_ != source_.size()) {
-            fail("trailing content");
-        }
-        return value;
-    }
-
-  private:
-    /**
-     * @brief Throws a parse error naming the current byte offset.
-     * @param reason Description of the problem.
-     * @throws std::runtime_error Always.
-     */
-    [[noreturn]] void fail(const std::string& reason) const {
-        throw std::runtime_error{"json at byte " + std::to_string(offset_) +
-                                 ": " + reason};
-    }
-
-    /** @brief Advances past JSON whitespace. */
-    void skip_space() {
-        while (offset_ < source_.size()) {
-            const char character = source_[offset_];
-            if (character == ' ' || character == '\t' || character == '\n' ||
-                character == '\r') {
-                ++offset_;
-                continue;
-            }
-            break;
-        }
-    }
-
-    /**
-     * @brief Returns the current character without consuming it.
-     * @throws std::runtime_error At the end of input.
-     */
-    [[nodiscard]] char peek() const {
-        if (offset_ >= source_.size()) {
-            fail("unexpected end of input");
-        }
-        return source_[offset_];
-    }
-
-    /**
-     * @brief Consumes the given character.
-     * @param character Required character.
-     * @throws std::runtime_error If the current character differs.
-     */
-    void expect(char character) {
-        if (peek() != character) {
-            fail(std::string{"expected "} + character);
-        }
-        ++offset_;
-    }
-
-    /**
-     * @brief Consumes a keyword when the input continues with it.
-     * @param word Keyword to match.
-     * @return True when it matched and was consumed.
-     */
-    [[nodiscard]] bool literal(std::string_view word) {
-        if (source_.substr(offset_, word.size()) != word) {
-            return false;
-        }
-        offset_ += word.size();
-        return true;
-    }
-
-    /**
-     * @brief Parses any value at the current position.
-     * @param depth Current nesting depth.
-     * @return The value.
-     * @throws std::runtime_error On bad syntax or depth over 128.
-     */
-    [[nodiscard]] Value parse_value(std::size_t depth) {
-        if (depth > 128) {
-            fail("nested too deeply");
-        }
-        switch (peek()) {
-        case '{':
-            return parse_object(depth);
-        case '[':
-            return parse_array(depth);
-        case '"':
-            return Value::text(parse_string());
-        case 't':
-            if (literal("true")) {
-                return Value::boolean(true);
-            }
-            fail("invalid literal");
-        case 'f':
-            if (literal("false")) {
-                return Value::boolean(false);
-            }
-            fail("invalid literal");
-        case 'n':
-            if (literal("null")) {
-                return Value{};
-            }
-            fail("invalid literal");
-        default:
-            break;
-        }
-        return Value::number(parse_number());
-    }
-
-    /**
-     * @brief Parses an object.
-     * @param depth Current nesting depth.
-     * @return The object value.
-     */
-    [[nodiscard]] Value parse_object(std::size_t depth) {
-        expect('{');
-        Value result = Value::object();
-        skip_space();
-        if (peek() == '}') {
-            ++offset_;
-            return result;
-        }
-        while (true) {
-            skip_space();
-            std::string key = parse_string();
-            skip_space();
-            expect(':');
-            skip_space();
-            result.set(std::move(key), parse_value(depth + 1));
-            skip_space();
-            if (peek() == ',') {
-                ++offset_;
-                continue;
-            }
-            expect('}');
-            return result;
-        }
-    }
-
-    /**
-     * @brief Parses an array.
-     * @param depth Current nesting depth.
-     * @return The array value.
-     */
-    [[nodiscard]] Value parse_array(std::size_t depth) {
-        expect('[');
-        Value result = Value::array();
-        skip_space();
-        if (peek() == ']') {
-            ++offset_;
-            return result;
-        }
-        while (true) {
-            skip_space();
-            result.push(parse_value(depth + 1));
-            skip_space();
-            if (peek() == ',') {
-                ++offset_;
-                continue;
-            }
-            expect(']');
-            return result;
-        }
-    }
-
-    /**
-     * @brief Parses a quoted string and decodes its escapes.
-     * @return The decoded string.
-     */
-    [[nodiscard]] std::string parse_string() {
-        expect('"');
-        std::string result;
-        while (true) {
-            if (offset_ >= source_.size()) {
-                fail("unterminated string");
-            }
-            const char character = source_[offset_++];
-            if (character == '"') {
-                return result;
-            }
-            if (character != '\\') {
-                result.push_back(character);
-                continue;
-            }
-            if (offset_ >= source_.size()) {
-                fail("unterminated escape");
-            }
-            const char escape = source_[offset_++];
-            switch (escape) {
-            case '"':
-            case '\\':
-            case '/':
-                result.push_back(escape);
-                break;
-            case 'b':
-                result.push_back('\b');
-                break;
-            case 'f':
-                result.push_back('\f');
-                break;
-            case 'n':
-                result.push_back('\n');
-                break;
-            case 'r':
-                result.push_back('\r');
-                break;
-            case 't':
-                result.push_back('\t');
-                break;
-            case 'u':
-                result.append(parse_escape_unit());
-                break;
-            default:
-                fail("unknown escape");
-            }
-        }
-    }
-
-    /**
-     * @brief Decodes the four hex digits of a unicode escape to UTF-8.
-     * @return The UTF-8 bytes; surrogate pairs are not combined.
-     */
-    [[nodiscard]] std::string parse_escape_unit() {
-        if (offset_ + 4 > source_.size()) {
-            fail("short unicode escape");
-        }
-        std::uint32_t code = 0;
-        for (std::size_t index = 0; index < 4; ++index) {
-            const char digit = source_[offset_++];
-            code <<= 4U;
-            if (digit >= '0' && digit <= '9') {
-                code |= static_cast<std::uint32_t>(digit - '0');
-            } else if (digit >= 'a' && digit <= 'f') {
-                code |= static_cast<std::uint32_t>(digit - 'a') + 10U;
-            } else if (digit >= 'A' && digit <= 'F') {
-                code |= static_cast<std::uint32_t>(digit - 'A') + 10U;
-            } else {
-                fail("invalid unicode escape");
-            }
-        }
-        std::string out;
-        if (code < 0x80U) {
-            out.push_back(static_cast<char>(code));
-        } else if (code < 0x800U) {
-            out.push_back(static_cast<char>(0xC0U | (code >> 6U)));
-            out.push_back(static_cast<char>(0x80U | (code & 0x3FU)));
-        } else {
-            out.push_back(static_cast<char>(0xE0U | (code >> 12U)));
-            out.push_back(static_cast<char>(0x80U | ((code >> 6U) & 0x3FU)));
-            out.push_back(static_cast<char>(0x80U | (code & 0x3FU)));
-        }
-        return out;
-    }
-
-    /**
-     * @brief Parses a number token.
-     * @return The number.
-     * @throws std::runtime_error If no valid number is present.
-     */
-    [[nodiscard]] double parse_number() {
-        const std::size_t start = offset_;
-        if (offset_ < source_.size() && source_[offset_] == '-') {
-            ++offset_;
-        }
-        while (offset_ < source_.size()) {
-            const char character = source_[offset_];
-            const bool numeric = (character >= '0' && character <= '9') ||
-                                 character == '.' || character == 'e' ||
-                                 character == 'E' || character == '+' ||
-                                 character == '-';
-            if (!numeric) {
-                break;
-            }
-            ++offset_;
-        }
-        if (offset_ == start) {
-            fail("expected a value");
-        }
-        const std::string text{source_.substr(start, offset_ - start)};
-        try {
-            return std::stod(text);
-        } catch (const std::exception&) {
-            fail("invalid number " + text);
-        }
-    }
-
-    std::string_view source_;
-    std::size_t offset_{};
-};
+/** Wire tag of each JSON kind; mirrors `document_layout.rs`. */
+constexpr std::uint8_t tag_null = 0;
+constexpr std::uint8_t tag_bool = 1;
+constexpr std::uint8_t tag_number = 2;
+constexpr std::uint8_t tag_string = 3;
+constexpr std::uint8_t tag_array = 4;
+constexpr std::uint8_t tag_object = 5;
 
 /**
- * @brief Appends a quoted, escaped string.
- * @param out Output text.
- * @param text String to write.
+ * @brief Appends a value in the wire layout of the Rust JSON writer.
+ * @param out Request being built.
+ * @param value Value to append.
  */
-void write_string(std::string& out, const std::string& text) {
-    out.push_back('"');
-    for (const char character : text) {
-        switch (character) {
-        case '"':
-            out += "\\\"";
-            break;
-        case '\\':
-            out += "\\\\";
-            break;
-        case '\n':
-            out += "\\n";
-            break;
-        case '\r':
-            out += "\\r";
-            break;
-        case '\t':
-            out += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(character) < 0x20U) {
-                std::array<char, 8> buffer{};
-                std::snprintf(buffer.data(), buffer.size(), "\\u%04x",
-                              static_cast<unsigned>(
-                                  static_cast<unsigned char>(character)));
-                out += buffer.data();
-            } else {
-                out.push_back(character);
-            }
-            break;
-        }
-    }
-    out.push_back('"');
-}
-
-/**
- * @brief Appends a number, as an integer when it is whole and below 1e15,
- * otherwise with nine significant digits.
- * @param out Output text.
- * @param value Number to write.
- */
-void write_number(std::string& out, double value) {
-    if (value == std::floor(value) && std::fabs(value) < 1e15) {
-        out += std::to_string(static_cast<long long>(value));
-        return;
-    }
-    std::array<char, 40> buffer{};
-    std::snprintf(buffer.data(), buffer.size(), "%.9g", value);
-    out += buffer.data();
-}
-
-void write_value(std::string& out, const Value& value, std::size_t depth);
-
-/**
- * @brief Appends indentation for a nesting level.
- * @param out Output text.
- * @param depth Nesting level.
- */
-void write_indent(std::string& out, std::size_t depth) {
-    out.append(depth * indent_width, ' ');
-}
-
-/**
- * @brief Appends a value as indented JSON.
- * @param out Output text.
- * @param value Value to write.
- * @param depth Current nesting level.
- */
-void write_value(std::string& out, const Value& value, std::size_t depth) {
+void put_value(ByteWriter& out, const Value& value) {
     switch (value.kind()) {
     case Kind::Null:
-        out += "null";
+        out.u8(tag_null);
         return;
     case Kind::Bool:
-        out += value.as_bool() ? "true" : "false";
+        out.u8(tag_bool);
+        out.boolean(value.as_bool());
         return;
     case Kind::Number:
-        write_number(out, value.as_number());
+        out.u8(tag_number);
+        out.f64(value.as_number());
         return;
     case Kind::String:
-        write_string(out, value.as_string());
+        out.u8(tag_string);
+        out.string(value.as_string());
         return;
-    case Kind::Array: {
-        if (value.items().empty()) {
-            out += "[]";
-            return;
+    case Kind::Array:
+        out.u8(tag_array);
+        out.count(value.items().size());
+        for (const Value& item : value.items()) {
+            put_value(out, item);
         }
-        out += "[\n";
-        for (std::size_t index = 0; index < value.items().size(); ++index) {
-            write_indent(out, depth + 1);
-            write_value(out, value.items()[index], depth + 1);
-            out += index + 1 < value.items().size() ? ",\n" : "\n";
-        }
-        write_indent(out, depth);
-        out += "]";
         return;
-    }
     case Kind::Object:
         break;
     }
-    if (value.members().empty()) {
-        out += "{}";
-        return;
+    out.u8(tag_object);
+    out.count(value.members().size());
+    for (const std::pair<std::string, Value>& member : value.members()) {
+        out.string(member.first);
+        put_value(out, member.second);
     }
-    out += "{\n";
-    for (std::size_t index = 0; index < value.members().size(); ++index) {
-        write_indent(out, depth + 1);
-        write_string(out, value.members()[index].first);
-        out += ": ";
-        write_value(out, value.members()[index].second, depth + 1);
-        out += index + 1 < value.members().size() ? ",\n" : "\n";
+}
+
+/**
+ * @brief Reads a value in the wire layout of the Rust JSON parser.
+ * @param in Answer being read.
+ * @return The value.
+ * @throws std::runtime_error When the answer is malformed.
+ */
+[[nodiscard]] Value get_value(ByteReader& in) {
+    switch (in.u8()) {
+    case tag_null:
+        return Value{};
+    case tag_bool:
+        return Value::boolean(in.boolean());
+    case tag_number:
+        return Value::number(in.f64());
+    case tag_string:
+        return Value::text(in.string());
+    case tag_array: {
+        Value result = Value::array();
+        const std::size_t count = in.count();
+        for (std::size_t index = 0; index < count; ++index) {
+            result.push(get_value(in));
+        }
+        return result;
     }
-    write_indent(out, depth);
-    out += "}";
+    case tag_object: {
+        Value result = Value::object();
+        const std::size_t count = in.count();
+        for (std::size_t index = 0; index < count; ++index) {
+            std::string key = in.string();
+            result.set(std::move(key), get_value(in));
+        }
+        return result;
+    }
+    default:
+        break;
+    }
+    throw std::runtime_error{"json answer has an unknown tag"};
 }
 
 } // namespace
@@ -539,14 +198,21 @@ std::string Value::string_or(std::string_view key, std::string fallback) const {
 }
 
 Value parse(std::string_view source) {
-    return Parser{source}.run();
+    ByteWriter request;
+    request.string(source);
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::JsonParse, request);
+    ByteReader reader{answer};
+    return get_value(reader);
 }
 
 std::string write(const Value& value) {
-    std::string out;
-    write_value(out, value, 0);
-    out.push_back('\n');
-    return out;
+    ByteWriter request;
+    put_value(request, value);
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::JsonWrite, request);
+    return std::string{reinterpret_cast<const char*>(answer.data()),
+                       answer.size()};
 }
 
 } // namespace voxel::json

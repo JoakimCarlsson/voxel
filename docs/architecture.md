@@ -50,9 +50,9 @@ What the engine does:
 ```text
 engine/
   include/voxel/          Public engine headers available to games
-  assets/                 Vox model decoding over the Rust parser, the authored record model, JSON scene, prefab and animation files, asset metadata, the asset library
+  assets/                 Vox model decoding over the Rust parser, the authored record model, the JSON scene, prefab, interface, animation, particle and audio files, the game schema and the project file read and written by the Rust document crate, asset metadata, the asset library
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
-  scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, the AnimationWorld facade over the Rust animation crate, and the per-frame RenderFrame snapshot
+  scene/                  Camera, lights, Scene, the EntityWorld facade over the Rust scene crate, realization, the behaviour runtime, the AnimationWorld facade over the Rust animation crate, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
   physics/                Rigid bodies, box collision, contact solver, islands
   audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
@@ -70,7 +70,7 @@ engine/
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
   templates/              Project and behaviour file templates
-  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_slot (generational handles) and voxel_native (the C ABI)
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_slot (generational handles) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -194,8 +194,10 @@ core
   and the `SceneRuntime` that owns behaviours, the spawn queue, scene
   transitions and event delivery. It owns the `PhysicsWorld`, rebuilds voxel colliders,
   consumes solver impacts, splits disconnected voxel components, and copies
-  body transforms into attached grids in `step_physics`. It also owns the
-  entity transform cache and the per-body pose history in
+  body transforms into attached grids in `step_physics`. The entity hierarchy,
+  the groups, the destroy queue and the cache of global transforms live in the
+  Rust crate `engine/rust/voxel_scene`, reached through the `EntityWorld`
+  facade in `scene/entity_world.hpp`; the per-body pose history stays in
   `scene/entity_transforms.hpp`. It also owns
   `build_render_frame`, which snapshots the scene into
   the driver-neutral `RenderFrame` declared in `renderer/`. `scene` may include
@@ -248,6 +250,20 @@ interpolation has run, and audio submission must not mutate the scene. It reads
 resolved poses, casts its budgeted obstruction rays and publishes a mixer
 snapshot; the device callback then consumes that snapshot on its own thread
 without allocating, locking an unbounded mutex or touching `Scene`.
+
+## Where the entities live
+
+`EntityWorld` is a facade in the style of `AnimationWorld`: the state is in
+Rust and the `Entity` records, the live list, the group index and the destroy
+queue that `Scene` hands out are read-only copies, refreshed after every call
+that changes them. A reference to an `Entity` or a span over a list therefore
+stays valid until the next call that changes what it shows. What the Rust side
+decides that a component owner must act on, a change of an entity's activity in
+the hierarchy or a global transform to write to its consumers, comes back as an
+ordered list that `Scene` applies, so the order in which the components are
+touched is the order they always were. `Scene` keeps the component pools, the
+owner tables, the physics, audio, animation and particle worlds and the change
+log, and records the entity-level changes from those lists.
 
 ## The transform resolution boundary
 

@@ -1,6 +1,7 @@
+#include "assets/document_bridge.hpp"
+
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -528,82 +529,23 @@ bool is_project(const std::filesystem::path& root) {
     return std::filesystem::exists(project_settings_path(root), failure);
 }
 
-namespace {
-
-/**
- * @brief Parses a positive pixel extent.
- * @param value Decimal text.
- * @param fallback Result when the text is not a positive integer.
- * @return The parsed extent or fallback.
- */
-[[nodiscard]] int to_extent(std::string_view value, int fallback) {
-    int parsed = 0;
-    const char* first = value.data();
-    const char* last = first + value.size();
-    const std::from_chars_result read = std::from_chars(first, last, parsed);
-    return read.ec == std::errc{} && parsed > 0 ? parsed : fallback;
-}
-
-} // namespace
-
 ProjectSettings load_project(const std::filesystem::path& root) {
-    ProjectSettings settings;
-    settings.name = root.filename().string();
-    const std::string text = read_file(project_settings_path(root));
-    std::size_t start = 0;
-    while (start < text.size()) {
-        std::size_t end = text.find('\n', start);
-        if (end == std::string::npos) {
-            end = text.size();
-        }
-        const std::string_view line =
-            trim(std::string_view{text}.substr(start, end - start));
-        start = end + 1;
-        if (line.empty() || line.front() == '#') {
-            continue;
-        }
-        const std::size_t equals = line.find('=');
-        if (equals == std::string_view::npos) {
-            continue;
-        }
-        const std::string_view key = trim(line.substr(0, equals));
-        const std::string_view value = trim(line.substr(equals + 1));
-        if (key == "name") {
-            settings.name = value;
-        } else if (key == "game_executable") {
-            settings.game_executable = value;
-        } else if (key == "game_arguments") {
-            settings.game_arguments = value;
-        } else if (key == "asset_root") {
-            settings.asset_root = value.empty() ? "." : value;
-        } else if (key == "startup_scene") {
-            settings.startup_scene = value;
-        } else if (key == "viewport_width") {
-            settings.viewport_width = to_extent(value, 1280);
-        } else if (key == "viewport_height") {
-            settings.viewport_height = to_extent(value, 720);
-        }
-    }
-    if (settings.name.empty()) {
-        settings.name = root.filename().string();
-    }
-    return settings;
+    ByteWriter request;
+    request.string(root.filename().string());
+    request.string(read_file(project_settings_path(root)));
+    const std::vector<std::uint8_t> answer =
+        document_call(DocumentOp::ProjectRead, request);
+    ByteReader reader{answer};
+    return get_project_settings(reader);
 }
 
 bool save_project(const std::filesystem::path& root,
                   const ProjectSettings& settings) {
-    std::string text;
-    text += "asset_root = " + settings.asset_root.generic_string() + "\n";
-    text += "game_arguments = " + settings.game_arguments + "\n";
-    text +=
-        "game_executable = " + settings.game_executable.generic_string() + "\n";
-    text += "name = " + settings.name + "\n";
-    text += "startup_scene = " + settings.startup_scene.generic_string() + "\n";
-    text +=
-        "viewport_height = " + std::to_string(settings.viewport_height) + "\n";
-    text +=
-        "viewport_width = " + std::to_string(settings.viewport_width) + "\n";
-    return write_file(project_settings_path(root), text);
+    ByteWriter request;
+    put_project_settings(request, settings);
+    return write_file(
+        project_settings_path(root),
+        answer_text(document_call(DocumentOp::ProjectWrite, request)));
 }
 
 std::filesystem::path project_binary(const std::filesystem::path& root,

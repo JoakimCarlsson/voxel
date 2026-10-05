@@ -7,68 +7,6 @@
 
 namespace voxel {
 
-/** Cached global transform of one entity with its dirty flags. */
-struct TransformSlot {
-    Transform global{};
-    bool stale{true};
-    bool pending{};
-};
-
-/** Generation-checked cache of global transforms indexed by entity handle. */
-class TransformCache final {
-  public:
-    /**
-     * @brief Creates a stale slot for an entity, replacing any previous one.
-     * @param entity Entity to track.
-     */
-    void add(EntityHandle entity) {
-        if (slots_.size() <= entity.index) {
-            slots_.resize(entity.index + 1);
-        }
-        slots_[entity.index] = Entry{entity.generation, TransformSlot{}};
-    }
-
-    /**
-     * @brief Drops the slot of an entity; stale handles are ignored.
-     * @param entity Entity to forget.
-     */
-    void remove(EntityHandle entity) noexcept {
-        if (live(entity)) {
-            slots_[entity.index] = Entry{};
-        }
-    }
-
-    /**
-     * @brief Looks up the slot of an entity.
-     * @param entity Entity to look up.
-     * @return The slot, or nullptr if the handle is not live.
-     */
-    [[nodiscard]] TransformSlot* find(EntityHandle entity) noexcept {
-        return live(entity) ? &slots_[entity.index].slot : nullptr;
-    }
-
-    /** @copydoc find(EntityHandle) */
-    [[nodiscard]] const TransformSlot*
-    find(EntityHandle entity) const noexcept {
-        return live(entity) ? &slots_[entity.index].slot : nullptr;
-    }
-
-  private:
-    /** A slot tagged with the generation of the entity it belongs to. */
-    struct Entry {
-        std::uint32_t generation{};
-        TransformSlot slot{};
-    };
-
-    /** @brief Returns whether the handle refers to a tracked entity. */
-    [[nodiscard]] bool live(EntityHandle entity) const noexcept {
-        return entity.valid() && entity.index < slots_.size() &&
-               slots_[entity.index].generation == entity.generation;
-    }
-
-    std::vector<Entry> slots_;
-};
-
 /** The previous and current pose of a rigid body, for interpolation. */
 struct RigidPose {
     Pose previous{};

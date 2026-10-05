@@ -63,3 +63,28 @@ pub struct Transform {
     /// The position.
     pub origin: Vec3,
 }
+
+impl Transform {
+    /// The identity transform.
+    pub const IDENTITY: Self = Self {
+        basis: Basis::IDENTITY,
+        origin: Vec3::new(0.0, 0.0, 0.0),
+    };
+
+    /// Composes two transforms; the result applies `other` first, then `self`.
+    pub fn compose(&self, other: &Self) -> Self {
+        Self {
+            basis: self.basis.compose(&other.basis),
+            origin: self.basis.apply(other.origin) + self.origin,
+        }
+    }
+
+    /// The inverse of a transform whose basis is orthonormal.
+    pub fn inverse_orthonormal(&self) -> Self {
+        let basis = self.basis.transposed();
+        Self {
+            basis,
+            origin: -basis.apply(self.origin),
+        }
+    }
+}
