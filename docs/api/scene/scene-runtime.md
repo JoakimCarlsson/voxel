@@ -9,7 +9,7 @@ spawn queue, the scene transition queue and the [event](engine-events.md)
 delivery. The engine's frame loop creates one alongside the `Scene` and passes
 both to the application through `AppContext`.
 
-The editor never simulates, so its runtime holds nothing: no game code is
+The editor never simulates and builds no runtime: no game code is
 loaded into the editor process.
 
 ## Construction
@@ -78,7 +78,7 @@ or frame's buffers for code that prefers to poll.
 `update` advances the scene's animation players and delivers their event keys
 and their started and finished notifications before any behaviour's `update`, so a behaviour reacting to an event sees the
 pose that fired it. `set_animating(bool)` gates that pass; the engine sets it
-from `App::plays_animation`, and the editor turns it off.
+from `App::plays_animation`.
 
 ## Particles
 

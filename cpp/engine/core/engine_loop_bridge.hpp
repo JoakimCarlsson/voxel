@@ -44,7 +44,6 @@ enum class VoxelLoopOp : std::uint8_t {
     runtime_fixed_update = 19,
     step_physics = 20,
     physics_events = 21,
-    ui_begin = 22,
     game_update = 23,
     runtime_update = 24,
     ui_layout = 25,

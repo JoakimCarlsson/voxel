@@ -11,7 +11,7 @@ namespace voxel {
 /*
  * The boundary to the Rust renderer. A renderer is named by a nonzero token,
  * never a pointer; the device, the swapchain or offscreen image, the world
- * passes, the interface pass and the Dear ImGui pass stay in Rust. Every call
+ * passes and the interface pass stay in Rust. Every call
  * takes scalars or pointers to caller-owned memory that Rust reads or fills
  * during the call and never keeps; variable-sized results come back through
  * caller-sized buffers. The structs mirror those in

@@ -19,8 +19,23 @@ it out as the plain structs of the C ABI, and `Renderer::draw` hands it to
 `voxel_renderer_draw` once per frame. On the Rust side
 `WorldRenderer::render_to` uploads the frame and records every world pass into
 one command encoder, ending with the tone map into the output rectangle;
-`draw_overlays` then draws the interface and Dear ImGui over the same image in
+`draw_overlays` then draws the interface over the same image in
 one render pass, before the frame is captured, when asked, and presented.
+
+A Rust host skips the C ABI. `voxel_render::Renderer` owns the `Gpu`, the
+swapchain of a window or an offscreen image, the `WorldRenderer` and the `UiPass`,
+and `Renderer::draw` takes one `FrameDraw`: the `RenderFrame` (or none, to draw
+only a backdrop and the interface), what lies under the world (`Backdrop`),
+the `PresentRect` of the target the world goes into, debug lines, and the
+window's drawable size. The C ABI of `voxel_native` is a layer of tokens over
+the same type, so the game and the editor draw through one code path. The
+editor renders its Scene view at the size of the viewport's rectangle straight
+into the window's image with `placed`, then draws the interface over the whole
+target, so its panels and popups cover the world where they overlap it and the
+dock's central node is left open. `Renderer::headless` makes an offscreen
+target with no window, and `request_capture` and `take_capture` read a drawn
+frame back as tightly packed RGBA8, which is what `voxel_editor --capture`
+writes to a PNG.
 
 `build_render_frame` only collects grids, lights and a current camera whose
 owning entity is active in the hierarchy, so an inactive branch of the scene
@@ -72,7 +87,7 @@ rays run from visible surfaces rather than from every grid.
 | 5j | Sharp particles | Vertex and fragment, own render pass, only while a particle effect draws in the `sharp` layer | Particle buffers, field records, cover map, depth, group 0 | Sharp layer radiance and transmittance |
 | 6 | Tone map | Fragment, output render pass, inside the present rectangle | Current colour history, bloom, sharp layer, group 0 | Output colour |
 | 7 | Debug lines | Vertex and fragment, the tone map's render pass | Line segments, G-buffer position, group 0 | Output colour |
-| 8 | User interface and Dear ImGui | Vertex and fragment, one overlay render pass | Interface and Dear ImGui draw data, their textures | Output colour |
+| 8 | User interface | Vertex and fragment, one overlay render pass | Interface draw data, its textures | Output colour |
 
 The temporal pass writes the filter input into filter B, and the à-trous
 iterations use step sizes 1 and 2 and ping-pong
@@ -80,7 +95,7 @@ iterations use step sizes 1 and 2 and ping-pong
 together in one image, so the denoiser is one chain whatever the material.
 
 The full resolution HDR composite is accumulated before exposure and tone
-mapping, while the game interface and editor UI are drawn after tone mapping.
+mapping, while the interface is drawn after tone mapping.
 When `Environment::taa_enabled()` is true, the camera projection and ray
 origins use the same eight sample Halton jitter sequence, covering subpixel
 positions over successive frames. The TAA pass
@@ -214,8 +229,10 @@ are not fogged twice and fog stays HDR like the rest of the image.
 ## User interface pass
 
 `UiPass` draws the [control tree](ui.md) after the tone map, in the overlay
-render pass and before Dear ImGui's `ImguiPass`, so a game's interface sits
-over the scene and the editor's panels sit over both.
+render pass. A game's interface sits over the scene; the editor's interface is
+drawn through the same pass, from `voxel_gui` draw data, over the whole target.
+The editor's viewport is the scene rendered into a rectangle of that target,
+and its panels are painted around and over it.
 
 The control tree's draw list (`voxel_ui::drawlist`) produces one vertex buffer,
 one 32-bit index buffer and a list of draw commands, each carrying a clip
@@ -529,7 +546,7 @@ fullscreen triangle with the viewport and scissor set to it, sampling the
 tonemapped result with a bilinear filter of four taps, or one tap when the
 rectangle is the whole target and the sizes match. The target is cleared black
 first when the sizes differ, so the rest of it is bars, and to the frame's clear
-colour otherwise. The user interface and Dear ImGui draw afterwards at the
+colour otherwise. The user interface draws afterwards at the
 target's own resolution. A capture copies the target after the overlays and
 before the present, so it holds what was presented, bars and overlays
 included; a swapchain that cannot be copied from yields an empty capture.
@@ -860,7 +877,6 @@ world volume and grid traversal steps for it.
 | `cloud_resolve.wgsl` | Temporal accumulation of the clouds |
 | `cloud_shadow_pass.wgsl` | Cloud shadow map from the brightest sky light |
 | `ui.wgsl` | The interface pass: textured quads, glyphs and rounded fills and strokes |
-| `imgui.wgsl` | The Dear ImGui pass |
 
 See [Architecture](architecture.md) for where the renderer sits between the
 engine and the Rust crate.

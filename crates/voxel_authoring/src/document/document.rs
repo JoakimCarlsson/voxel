@@ -177,11 +177,12 @@ impl Document {
     /// The file name, or an Untitled name when there is no path.
     pub fn title(&self) -> String {
         if self.path.as_os_str().is_empty() {
-            return if self.kind == DocumentKind::Scene {
-                "Untitled Scene".to_owned()
-            } else {
-                "Untitled Prefab".to_owned()
-            };
+            return match self.kind {
+                DocumentKind::Scene => "Untitled Scene",
+                DocumentKind::Prefab => "Untitled Prefab",
+                DocumentKind::Ui => "Untitled Interface",
+            }
+            .to_owned();
         }
         self.path
             .file_name()

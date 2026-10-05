@@ -47,11 +47,12 @@ pub use guid::Guid;
 pub use json::{Value, parse as parse_json, write as write_json};
 pub use ops::{MAX_DEPTH, effective_entity, find_override};
 pub use particle_file::{
-    Billboard, Blend, Collision, CollisionMode, Curve, CurveInterpolation, CurvePoint, Draw,
-    Emission, EmissionShape, Field, FieldCover, Gas, Gradient, GradientStop, Layer, Light,
-    PARAMETER_COUNT, PARAMETER_KEYS, PARTICLE_FORMAT_VERSION, Parameter, ParticleColor,
-    ParticleEffect, Shading, Sprite, SubEmitter, SubEmitterMode, Turbulence, read_particle_text,
-    validate_particle, write_particle_text,
+    Billboard, Blend, CURVE_MAX_POINTS, Collision, CollisionMode, Curve, CurveInterpolation,
+    CurvePoint, Draw, Emission, EmissionShape, FIELD_MAX_DENSITY, Field, FieldCover,
+    GRADIENT_MAX_STOPS, Gas, Gradient, GradientStop, Layer, Light, MAX_AMOUNT, PARAMETER_COUNT,
+    PARAMETER_KEYS, PARTICLE_FORMAT_VERSION, Parameter, ParticleColor, ParticleEffect,
+    SUB_EMITTER_MAX_AMOUNT, Shading, Sprite, SubEmitter, SubEmitterMode, Turbulence,
+    read_particle_text, validate_particle, write_particle_text,
 };
 pub use project_file::{ProjectSettings, read_project_text, write_project_text};
 pub use property::{

@@ -30,6 +30,8 @@ pub struct Font {
     descent: i32,
     /// The gap between lines in font units.
     line_gap: i32,
+    /// How many font units make one em.
+    units_per_em: i32,
 }
 
 /// One point of an outline in font units.
@@ -85,6 +87,7 @@ impl Font {
             ascent: 0,
             descent: 0,
             line_gap: 0,
+            units_per_em: 1000,
         };
         let cmap = font.table(base, b"cmap")?;
         font.loca = font.table(base, b"loca")?;
@@ -98,6 +101,7 @@ impl Font {
             font.glyph_count = u32::from(be16(&font.data, maxp + 4));
         }
         font.long_loca = be16(&font.data, head + 50) != 0;
+        font.units_per_em = i32::from(be16(&font.data, head + 18)).max(1);
         font.ascent = i32::from(be16s(&font.data, hhea + 4));
         font.descent = i32::from(be16s(&font.data, hhea + 6));
         font.line_gap = i32::from(be16s(&font.data, hhea + 8));
@@ -137,6 +141,11 @@ impl Font {
     /// The ascent, descent and line gap in font units.
     pub fn vertical_metrics(&self) -> (i32, i32, i32) {
         (self.ascent, self.descent, self.line_gap)
+    }
+
+    /// How many font units make one em.
+    pub fn units_per_em(&self) -> i32 {
+        self.units_per_em
     }
 
     /// The scale that makes the ascent and descent `pixels` tall.

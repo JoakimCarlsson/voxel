@@ -1,6 +1,6 @@
 [package]
 name = "voxel_render"
-description = "The wgpu renderer: device, swapchain, the voxel world passes, the 2D interface pass, the Dear ImGui pass and headless capture."
+description = "The wgpu renderer: device, swapchain, the voxel world passes, the 2D interface pass and headless capture."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

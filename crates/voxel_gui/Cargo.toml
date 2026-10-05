@@ -1,0 +1,20 @@
+[package]
+name = "voxel_gui"
+description = "The editor UI toolkit: composable elements, layout, input routing, docking and widgets, drawn into a voxel_ui draw list without a window or device."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck = "1.25.2"
+voxel_ui = { version = "0.1.0", path = "../voxel_ui" }
+voxel_window = { version = "0.1.0", path = "../voxel_window" }
+
+[dev-dependencies]
+voxel_image = { version = "0.1.0", path = "../voxel_image" }
+voxel_render = { version = "0.1.0", path = "../voxel_render" }

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
+use bytemuck::{Pod, Zeroable};
 use voxel_math::cpp_max;
 
 use crate::geometry::{Color, Rect, Vec2};
@@ -26,7 +27,8 @@ const SDF_BLEED: f32 = 1.5;
 pub mod mode {
     /// A textured quad.
     pub const TEXTURED: u32 = 0;
-    /// A rounded rectangle, filled.
+    /// A rounded rectangle, filled, with per-corner radii and an optional
+    /// border of its own colour inside the edge.
     pub const ROUNDED_FILL: u32 = 1;
     /// A rounded rectangle's outline.
     pub const ROUNDED_STROKE: u32 = 2;
@@ -34,9 +36,10 @@ pub mod mode {
     pub const GLYPH: u32 = 3;
 }
 
-/// One vertex of the interface.
+/// One vertex of the interface, 64 bytes with no padding so a slice of them
+/// casts to the renderer's vertex of the same layout.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Vertex {
     /// The position in pixels.
     pub position: [f32; 2],
@@ -48,10 +51,15 @@ pub struct Vertex {
     pub rect_half: [f32; 2],
     /// The tint, red in the lowest byte.
     pub color: u32,
-    /// The corner radius.
-    pub radius: f32,
-    /// The outline width.
+    /// The corner radii clockwise from the top left: top left, top right,
+    /// bottom right, bottom left.
+    pub radii: [f32; 4],
+    /// The border width: the outline of [`mode::ROUNDED_STROKE`], or the border
+    /// of [`mode::ROUNDED_FILL`] when above zero.
     pub stroke: f32,
+    /// The colour of the border of [`mode::ROUNDED_FILL`], red in the lowest
+    /// byte.
+    pub border_color: u32,
     /// A value of [`mode`].
     pub mode: u32,
 }
@@ -71,15 +79,50 @@ pub struct Command {
 
 /// One rasterised glyph.
 #[derive(Clone, Copy, Debug)]
-struct Glyph {
-    /// The region of the atlas.
-    uv: Rect,
-    /// The offset of the bitmap from the pen.
-    offset: Vec2,
-    /// The size of the bitmap.
-    size: Vec2,
-    /// How far the pen moves.
-    advance: f32,
+pub struct Glyph {
+    /// The region of the atlas, normalised.
+    pub uv: Rect,
+    /// The offset of the bitmap from the pen at the baseline, down.
+    pub offset: Vec2,
+    /// The size of the bitmap in pixels.
+    pub size: Vec2,
+    /// How far the pen moves in pixels.
+    pub advance: f32,
+}
+
+/// One font of the atlas with its vertical metrics in font units.
+struct Face {
+    /// The parsed font.
+    font: Font,
+    /// The ascent in font units.
+    ascent: f32,
+    /// The descent in font units.
+    descent: f32,
+    /// The line gap in font units.
+    line_gap: f32,
+}
+
+impl Face {
+    /// Wraps a parsed font with its metrics.
+    fn new(font: Font) -> Self {
+        let (ascent, descent, gap) = font.vertical_metrics();
+        Self {
+            font,
+            ascent: ascent as f32,
+            descent: descent as f32,
+            line_gap: gap as f32,
+        }
+    }
+
+    /// The vertical metrics at a pixel height.
+    fn metrics(&self, size: f32) -> FontMetrics {
+        let scale = self.font.scale_for_pixel_height(size);
+        FontMetrics {
+            ascent: self.ascent * scale,
+            descent: -self.descent * scale,
+            line_height: (self.ascent - self.descent + self.line_gap) * scale,
+        }
+    }
 }
 
 /// The decoded code points of UTF-8, skipping invalid lead bytes and stopping
@@ -113,16 +156,17 @@ pub fn decode_utf8(text: &[u8]) -> Vec<u32> {
     out
 }
 
-/// A growing RGBA glyph atlas.
+/// A growing RGBA glyph atlas holding glyphs of one or more fonts.
 pub struct Atlas {
-    /// The font glyphs come from.
-    font: Option<Font>,
+    /// The fonts glyphs come from; the first is the one [`Atlas::load`] sets.
+    faces: Vec<Face>,
     /// The width and height.
     extent: u32,
     /// The RGBA pixels.
     pixels: Vec<u8>,
-    /// The glyphs rasterised so far, by code point and size in quarter pixels.
-    glyphs: HashMap<(u32, u32), Glyph>,
+    /// The glyphs rasterised so far, by font, code point and size in quarter
+    /// pixels.
+    glyphs: HashMap<(usize, u32, u32), Glyph>,
     /// The x of the next glyph on the shelf.
     pen_x: u32,
     /// The y of the shelf.
@@ -131,29 +175,28 @@ pub struct Atlas {
     row_height: u32,
     /// Whether the pixels changed since they were last taken.
     dirty: bool,
-    /// The ascent in font units.
-    ascent: f32,
-    /// The descent in font units.
-    descent: f32,
-    /// The line gap in font units.
-    line_gap: f32,
 }
 
 impl Atlas {
     /// An atlas holding only the white block solid fills sample.
     pub fn new() -> Self {
+        Self::with_extent(INITIAL_EXTENT)
+    }
+
+    /// An atlas of `extent` pixels a side, clamped to the supported range,
+    /// holding only the white block solid fills sample. A large start keeps the
+    /// atlas from growing, which moves every glyph, while a frame is recorded.
+    pub fn with_extent(extent: u32) -> Self {
+        let extent = extent.clamp(INITIAL_EXTENT, MAXIMUM_EXTENT);
         let mut atlas = Self {
-            font: None,
-            extent: INITIAL_EXTENT,
-            pixels: vec![0; (INITIAL_EXTENT * INITIAL_EXTENT * 4) as usize],
+            faces: Vec::new(),
+            extent,
+            pixels: vec![0; (extent * extent * 4) as usize],
             glyphs: HashMap::new(),
             pen_x: 0,
             pen_y: 0,
             row_height: 0,
             dirty: true,
-            ascent: 0.0,
-            descent: 0.0,
-            line_gap: 0.0,
         };
         if let Some((x, y)) = atlas.reserve(WHITE_EXTENT, WHITE_EXTENT) {
             for row in 0..WHITE_EXTENT {
@@ -166,40 +209,64 @@ impl Atlas {
         atlas
     }
 
-    /// Loads a font, forgetting the glyphs of the last one; false when the
-    /// bytes are not a usable font.
+    /// Loads a font as the first one, forgetting every glyph; false when the
+    /// bytes are not a usable font. Fonts added after it are kept.
     pub fn load(&mut self, bytes: Vec<u8>) -> bool {
         let Some(font) = Font::parse(bytes) else {
             return false;
         };
-        let (ascent, descent, gap) = font.vertical_metrics();
-        self.ascent = ascent as f32;
-        self.descent = descent as f32;
-        self.line_gap = gap as f32;
-        self.font = Some(font);
-        self.glyphs.clear();
+        let face = Face::new(font);
+        if self.faces.is_empty() {
+            self.faces.push(face);
+        } else {
+            self.faces[0] = face;
+        }
+        self.glyphs.retain(|key, _| key.0 != 0);
         true
+    }
+
+    /// Adds a font and returns its index, or `None` when the bytes are not a
+    /// usable font.
+    pub fn add_font(&mut self, bytes: Vec<u8>) -> Option<usize> {
+        let font = Font::parse(bytes)?;
+        self.faces.push(Face::new(font));
+        Some(self.faces.len() - 1)
+    }
+
+    /// How many fonts are loaded.
+    pub fn font_count(&self) -> usize {
+        self.faces.len()
+    }
+
+    /// The pixel height at which a font's em is `em` pixels, which is what
+    /// [`Atlas::glyph_in`] and [`Atlas::face_in`] take as a size.
+    pub fn pixel_height_for_em(&self, font: usize, em: f32) -> f32 {
+        let Some(face) = self.faces.get(font) else {
+            return em;
+        };
+        em * (face.ascent - face.descent) / face.font.units_per_em() as f32
     }
 
     /// Whether a font is loaded.
     pub fn loaded(&self) -> bool {
-        self.font.is_some()
+        !self.faces.is_empty()
     }
 
     /// The vertical metrics at a size, or an estimate with no font.
     pub fn face(&self, size: f32) -> FontMetrics {
-        let Some(font) = &self.font else {
-            return FontMetrics {
+        self.face_in(0, size)
+    }
+
+    /// The vertical metrics of a font at a pixel height, or an estimate when
+    /// the font does not exist.
+    pub fn face_in(&self, font: usize, size: f32) -> FontMetrics {
+        match self.faces.get(font) {
+            Some(face) => face.metrics(size),
+            None => FontMetrics {
                 ascent: size * 0.8,
                 descent: size * 0.2,
                 line_height: size * 1.25,
-            };
-        };
-        let scale = font.scale_for_pixel_height(size);
-        FontMetrics {
-            ascent: self.ascent * scale,
-            descent: -self.descent * scale,
-            line_height: (self.ascent - self.descent + self.line_gap) * scale,
+            },
         }
     }
 
@@ -242,18 +309,25 @@ impl Atlas {
 
     /// The glyph for a code point at a size, rasterised on first use.
     fn glyph(&mut self, code: u32, size: f32) -> Option<Glyph> {
-        if self.font.is_none() || size <= 0.0 {
+        self.glyph_in(0, code, size)
+    }
+
+    /// The glyph of a font for a code point at a pixel height, rasterised on
+    /// first use; `None` when the font does not exist or the atlas is full. A
+    /// code point the font lacks gives the font's missing glyph.
+    pub fn glyph_in(&mut self, font: usize, code: u32, size: f32) -> Option<Glyph> {
+        if size <= 0.0 {
             return None;
         }
-        let key = (code, (size * 4.0).round() as u32);
+        let key = (font, code, (size * 4.0).round() as u32);
         if let Some(found) = self.glyphs.get(&key) {
             return Some(*found);
         }
-        let font = self.font.as_ref()?;
-        let scale = font.scale_for_pixel_height(size);
-        let index = font.glyph_index(code);
-        let (advance, _) = font.glyph_metrics(index);
-        let bitmap = font.rasterize(index, scale);
+        let face = self.faces.get(font)?;
+        let scale = face.font.scale_for_pixel_height(size);
+        let index = face.font.glyph_index(code);
+        let (advance, _) = face.font.glyph_metrics(index);
+        let bitmap = face.font.rasterize(index, scale);
         let mut made = Glyph {
             uv: Rect::default(),
             offset: Vec2::default(),
@@ -287,26 +361,34 @@ impl Atlas {
         Some(made)
     }
 
+    /// The kerning between two code points of a font at a pixel height, in
+    /// pixels.
+    pub fn kerning_in(&self, font: usize, first: u32, second: u32, size: f32) -> f32 {
+        let Some(face) = self.faces.get(font) else {
+            return 0.0;
+        };
+        let scale = face.font.scale_for_pixel_height(size);
+        let pair = face
+            .font
+            .kern_advance(face.font.glyph_index(first), face.font.glyph_index(second));
+        pair as f32 * scale
+    }
+
     /// The width of text, kerning included, and the line height at a size.
     pub fn measure(&mut self, text: &[u8], size: f32) -> Vec2 {
         let metrics = self.face(size);
-        if self.font.is_none() {
+        if self.faces.is_empty() {
             return Vec2::new(text.len() as f32 * size * 0.5, metrics.line_height);
         }
         let codes = decode_utf8(text);
-        let scale = self
-            .font
-            .as_ref()
-            .map_or(0.0, |font| font.scale_for_pixel_height(size));
         let mut width = 0.0_f32;
         for (index, code) in codes.iter().enumerate() {
             let Some(entry) = self.glyph(*code, size) else {
                 continue;
             };
             width += entry.advance;
-            if let (Some(font), Some(next)) = (&self.font, codes.get(index + 1)) {
-                let kern = font.kern_advance(font.glyph_index(*code), font.glyph_index(*next));
-                width += kern as f32 * scale;
+            if let Some(next) = codes.get(index + 1) {
+                width += self.kerning_in(0, *code, *next, size);
             }
         }
         Vec2::new(width, metrics.line_height)
@@ -457,8 +539,9 @@ impl Recording {
                 rect_center: [centre.x, centre.y],
                 rect_half: [half.x, half.y],
                 color: tint,
-                radius: quad.radius,
+                radii: [quad.radius; 4],
                 stroke: quad.stroke,
+                border_color: 0,
                 mode: quad.mode,
             });
         }

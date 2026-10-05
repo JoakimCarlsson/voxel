@@ -69,7 +69,7 @@ The GPU tree is one `frame` zone around the world passes, holding
 `fog march` and `fog resolve` inside it), `clouds`, `particles`,
 `reflections`, `composite hdr`, `taa`, `exposure meter`, `bloom`,
 `sharp particles` and `composite`, each present only in frames that run it.
-The interface and Dear ImGui overlay is not timed. Shadows and
+The interface overlay is not timed. Shadows and
 ambient occlusion are traced inside the visibility shader, so their time is
 part of `visibility`: a dispatch cannot be divided by timestamps. While a frame is
 recorded the shader counts its shadow and occlusion rays and the traversal

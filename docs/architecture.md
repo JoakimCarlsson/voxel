@@ -31,9 +31,8 @@ What the engine does:
   before `App::update`, and copies body transforms to attached voxel grids.
   The physics layer is described in [Physics](physics.md).
 - Renders through the passes described in [Rendering](rendering.md).
-- Hosts a Dear ImGui context whose draw data is drawn after the composite and
-  the game interface, for the editor to draw into. The engine draws no Dear ImGui of its own, so a
-  game shows no debug interface.
+- Draws no debug interface of its own, so a game shows none. The editor is a
+  separate program that drives `voxel_render::Renderer` itself.
 - Replaces the global `operator new` and `operator delete` with counting
   wrappers over `malloc`, except under AddressSanitizer, so a profile can show
   allocations per frame.
@@ -50,7 +49,7 @@ What the engine does:
 
 ```text
 Cargo.toml                Cargo workspace root: members are crates/*; Cargo.lock, rustfmt.toml and clippy.toml sit beside it
-crates/                   The Cargo workspace members, built by cpp/engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_project (the project listing and its watch, the asset index, the slot and loading bookkeeping of the asset library's cache, creating and deleting project files, new-project scaffolding, behaviour sources and build steps), voxel_authoring (open documents with their history and selection, commands, the editing rules over components, prefab overrides and nodes, the component registry and the session protocol), voxel_cli (the `voxel` binary: command table, parsing, dispatch, output formats and the commands), voxel_image (the PNG encoder), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache, and the behaviour runtime's bookkeeping: execution order, activation, event subscriptions and spawn requests), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, drawn and measured through a painter the caller backs with its canvas, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
+crates/                   The Cargo workspace members; cpp/engine/CMakeLists.txt links the engine's crates into one static library, voxel_native. The crates: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: WAV decoding, mixer, spatialisation, zones, world), voxel_diagnostic (interned profile names, the frame recorder, worker zone streams, the `.vprof` capture reader, statistics and trace export), voxel_input (action maps and the keyboard and mouse state they read), voxel_core (command line run options, frame timing, fixed-step planning and the frame loop, which owns the order of a frame's phases and calls the C++ host for each step that touches the window, scene, renderer or application), voxel_platform (directory watching on notify and process memory, with a null backend where a platform has none), voxel_audio_device (the cpal output device and the Symphonia FLAC, MP3 and Ogg Vorbis decoders), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_project (the project listing and its watch, the asset index, the slot and loading bookkeeping of the asset library's cache, creating and deleting project files, new-project scaffolding, behaviour sources and build steps), voxel_authoring (open documents with their history and selection, commands, the editing rules over components, prefab overrides and nodes, the component registry and the session protocol), voxel_cli (the `voxel` binary: command table, parsing, dispatch, output formats and the commands), voxel_image (the PNG encoder), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache; the behaviour runtime: execution order, activation, event subscriptions, spawn requests and the callbacks that drive the behaviours' lifecycle; the table of voxel bodies, their colliders and the destruction pass of the physics step; the realization walk of an authored document; the assembly of the render frame; and the geometry of cameras, lights and the world volume), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the game's control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, a TrueType reader and glyph atlas, and the draw list the renderer's interface pass replays, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the `Renderer` facade that owns a device, a window or offscreen target, the world passes and the interface pass), voxel_gui (the editor's UI toolkit: elements, flex layout, input routing, text editing, the dock, menus, popups and the editor controls, drawn into a `voxel_ui` draw list with no window or device), voxel_particles (the headless, deterministic particle simulation: emitters, effects, weather fields and the collision trait), voxel_assets (the typed asset library: vox models with their material bands, prefabs, clips, particle effects and audio resources over the project's asset cache), voxel_stage (the live scene the editor previews: component stores and adapters, realization of documents, node bounds, particle stepping and the assembly of the render frame), voxel_editor (the editor: the `voxel_editor` binary and library, on voxel_gui, voxel_authoring, voxel_stage and the renderer) and voxel_native (the C ABI)
 
 cpp/
   engine/
@@ -67,41 +66,28 @@ cpp/
     platform/rust/          The directory watching and process memory facades over the Rust platform crate
     drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them
     ui/                     The Node, Ui and Theme handles to the Rust control tree and the bridge to it (`ui_native`)
-    ui/imgui/               Dear ImGui context, its platform side over the Window and its bridge to the Rust Dear ImGui pass, for the editor
     templates/              Project and behaviour file templates
     tests/                  Headless engine tests (voxel_engine_tests, CTest)
     CMakeLists.txt          Standalone project for the voxel_engine library
-
-  editor/
-    src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
-    src/authoring/          Thin C++ adapters over voxel_authoring: Document, commands, document editing and the list of open documents, through the temporary C ABI in `voxel_native`
-    src/preview/            Document to Scene, authoring camera and bounds, editor only
-    src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
-    src/panels/             Hierarchy, inspector, project, console, property rows, search
-    src/subsystems/         One folder per engine subsystem being authored
-    src/run/                Launching the game as a separate process
-    tests/                  Headless editor tests (voxel_editor_tests, CTest)
-    CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
 ```
 
 Keep the engine's project declaration, C++23 requirement, options, dependency
 setup, warnings, sanitizers and static-analysis integration inside
 `cpp/engine/CMakeLists.txt`. The root CMake project is only a workspace that
-composes the C++ projects under `cpp/` (the engine and the editor); each builds
-on its own.
+composes the C++ project under `cpp/` (the engine); it builds on its own.
+The editor and the CLI are Cargo crates with no CMake.
 
 The Cargo workspace is the repository root, and every Rust crate is a member of
 `crates/*`, so engine crates and the `voxel_authoring` and `voxel_cli` crates
 are siblings. Membership does not imply dependency: the dependency direction
 below holds between crates as it does between the C++ projects. `voxel_native`
-stays the one crate with a C ABI while C++ callers remain, and it carries the
-temporary C ABI over `voxel_authoring` that the C++ editor calls.
+stays the one crate with a C ABI while C++ callers remain, and it carries no
+ABI over `voxel_authoring`.
 
 `crates/voxel_authoring` is the headless document and command layer both front
 ends share. It is not engine, because it is authoring tooling over the engine,
 and it is not editor, because the CLI uses it without a window. The `voxel_cli`
-crate depends on it directly; the C++ editor reaches it through thin adapters in
-`cpp/editor/src/authoring/` over a temporary C ABI in `voxel_native`. Neither
+and `voxel_editor` crates depend on it directly. Neither
 front end re-implements an edit on an entity document, and neither links the
 other. The built-in component schemas live in Rust, in
 `crates/voxel_document/src/builtin_schema.rs`; the C++ engine registers its
@@ -111,8 +97,8 @@ adapters against them by key.
 
 ```text
 game   -> public engine API -> engine implementation -> platform/rendering drivers
-editor (C++)       -> thin adapters -> voxel_authoring -> engine crates
-voxel_cli (Rust)   -> voxel_authoring -> engine crates
+voxel_editor       -> voxel_authoring -> engine crates
+voxel_cli          -> voxel_authoring -> engine crates
 ```
 
 Dependencies never point the other way. Public headers belong under
@@ -246,7 +232,7 @@ core
   device, swapchain, passes and synchronisation all live in `voxel_render`;
   `Renderer` is the C++ owner of one, by token. Scene objects never cross the
   boundary.
-- **ui** owns the game interface and the Dear ImGui context. The control tree
+- **ui** owns the game interface. The control tree
   itself (layout, themes, widgets, routing) lives in the Rust crate
   `crates/voxel_ui`; `Node`, `Ui` and `Theme` are handles to it, which
   `ui/ui_native.hpp` reaches through one call, and the callbacks stay in C++.
@@ -398,21 +384,29 @@ previous window of `Scene::changes()`. Both contracts are in
 
 `Renderer` (`renderer/renderer.hpp`) owns one Rust renderer through the C ABI
 in `renderer/render_bridge.hpp`, which mirrors
-`crates/voxel_native/src/ffi/render.rs`. The interface and Dear ImGui
-draw data cross through `renderer/ui_bridge.hpp` and
-`ui/imgui/imgui_bridge.hpp`, the frame through
+`crates/voxel_native/src/ffi/render.rs`. The interface draw data
+crosses through `renderer/ui_bridge.hpp`, the frame through
 `renderer/render_frame_bridge.hpp`. Each frame the loop hands over, in order:
 
 | Call | What crosses | What Rust does |
 | --- | --- | --- |
 | `Renderer::submit_ui` | The interface draw data and, when it changed, the glyph atlas | Uploads the geometry for the next draw |
-| `UiImgui::submit` | Dear ImGui's texture requests and draw lists | Creates, updates and destroys textures, uploads the geometry |
-| `Renderer::draw` | The `RenderFrame`, the drawable size, the clear colour and whether the frame is profiled | Acquires the swapchain image, renders the world at the frame's extent into the present rectangle, draws the interface and then Dear ImGui over it in one pass, reads it back when a capture was asked for and presents |
+| `Renderer::draw` | The `RenderFrame`, the drawable size, the clear colour and whether the frame is profiled | Acquires the swapchain image, renders the world at the frame's extent into the present rectangle, draws the interface over it in one pass, reads it back when a capture was asked for and presents |
 
 Rust reads every pointer only during the call and keeps nothing of C++'s, and
 C++ never sees a wgpu object. An outdated or lost swapchain skips the frame
 and is configured again for the next one. These are internal boundaries and
 must not reach the public API.
+
+`voxel_render::Renderer` is the Rust-native owner of all of this: a device, the
+swapchain of a window or an offscreen image, the world passes and the interface
+pass. `ffi/render.rs` in `voxel_native` is a thin layer of tokens over it for the
+C++ engine, and a Rust host drives it directly. The editor does: its
+`FrameDraw` names the world frame, the rectangle of the target the world goes
+into (`placed`), debug lines, and the interface draw data, and `Renderer::draw`
+renders the world at the frame's extent into that rectangle and the interface
+over the whole target. `Renderer::headless` has no window, and a capture reads
+the finished frame back as RGBA, which is how the editor takes its screenshots.
 
 A profiled frame is drawn with timestamps around each pass. Before the next
 profiled frame is drawn the renderer waits for the one before and keeps its
@@ -423,8 +417,7 @@ buffers and hands to the recorder under a `frame` root.
 
 - Resource ownership is explicit and deterministic. Prefer RAII and make
   partial initialization safe.
-- Destroy in dependency order: Dear ImGui's textures and context before the
-  renderer, the renderer, which waits for the GPU, before the window.
+- Destroy in dependency order: the renderer, which waits for the GPU, before the window.
 - Swapchain size comes from drawable pixel dimensions, not logical window size.
 - Never create or recreate a swapchain for a zero-sized surface. Suspend work
   while minimized and retry after the surface becomes valid.

@@ -732,8 +732,11 @@ fn copy_draw(world: &World, call: &UiCallC, result: &mut UiResultC) {
                     raw.extend_from_slice(&value.to_ne_bytes());
                 }
                 raw.extend_from_slice(&vertex.color.to_ne_bytes());
-                raw.extend_from_slice(&vertex.radius.to_ne_bytes());
+                for radius in vertex.radii {
+                    raw.extend_from_slice(&radius.to_ne_bytes());
+                }
                 raw.extend_from_slice(&vertex.stroke.to_ne_bytes());
+                raw.extend_from_slice(&vertex.border_color.to_ne_bytes());
                 raw.extend_from_slice(&vertex.mode.to_ne_bytes());
             }
         }

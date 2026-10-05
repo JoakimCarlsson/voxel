@@ -18,7 +18,6 @@ bytemuck = "1.25.2"
 voxel_animation = { version = "0.1.0", path = "../voxel_animation" }
 voxel_audio = { version = "0.1.0", path = "../voxel_audio" }
 voxel_audio_device = { version = "0.1.0", path = "../voxel_audio_device" }
-voxel_authoring = { version = "0.1.0", path = "../voxel_authoring" }
 voxel_document = { version = "0.1.0", path = "../voxel_document" }
 voxel_grid = { version = "0.1.0", path = "../voxel_grid" }
 voxel_core = { version = "0.1.0", path = "../voxel_core" }

@@ -109,27 +109,20 @@ The interface a game implements. `run` calls into it; it never calls back into
 | Member | Meaning |
 | --- | --- |
 | `virtual void configure_input(InputMap& input_map)` | Called once before `start`. Add named bindings here. The default implementation does nothing. |
-| `virtual void configure_ui()` | Called once after the Dear ImGui context and its backends exist and before the first frame. The app owns how the interface looks and behaves from here: configuration flags, the settings file path, fonts, style and palette. Guard the body with `VOXEL_IMGUI`; the default implementation does nothing, which leaves the engine's keyboard-navigation-only dark defaults with no settings file. |
 | `virtual void start(const AppContext& context) = 0` | Called once before the first frame. Create cameras, voxel grids and lights here, and set the current camera. |
 | `virtual void fixed_update(const AppContext& context, const FixedFrameInfo& frame)` | Called once per fixed physics step, before `update`. The default implementation does nothing. |
 | `virtual void update(const AppContext& context, const FrameInfo& frame) = 0` | Called once per rendered frame, after input polling and physics steps and before the frame is drawn. Input is available through `Input::get()`. |
 | `virtual void file_dropped(const FileDrop& drop)` | Called once per file dropped onto the window from the desktop, while events are being drained. See [`FileDrop`](desktop.md). The default implementation does nothing. |
-| `virtual bool simulates_physics() const` | Whether the engine runs fixed physics steps at all. Returns true by default. An editor returns false, which skips the whole fixed-step block: no `fixed_update`, no `Scene::step_physics`, and the accumulator stays at zero so nothing discharges in a burst when it is turned back on. |
-| `virtual bool plays_animation() const` | Whether authored animation runs. Returns true by default, which advances every animation player once per frame inside `SceneRuntime::update` and delivers its events. An editor returns false: clips stay inert authored data and the editor scrubs them itself. |
-| `virtual bool plays_particles() const` | Whether particle emitters simulate. Returns true by default, which advances every emitter once per frame inside `SceneRuntime::update`, after the behaviours. The editor keeps the default: particles write nothing back to the scene, so they preview live in the Scene panel. |
-| `virtual bool plays_audio() const` | Whether the scene's audio is heard. Returns true by default, which opens an output device and submits source, listener and zone state every frame. An editor returns false: no device is opened, the scene's audio world is suspended and `submit_scene_audio` is skipped, so authored sources sit inert the way authored physics bodies do and anything the editor auditions is its own. |
+| `virtual bool simulates_physics() const` | Whether the engine runs fixed physics steps at all. Returns true by default. A tool that previews a scene without playing it returns false, which skips the whole fixed-step block: no `fixed_update`, no `Scene::step_physics`, and the accumulator stays at zero so nothing discharges in a burst when it is turned back on. |
+| `virtual bool plays_animation() const` | Whether authored animation runs. Returns true by default, which advances every animation player once per frame inside `SceneRuntime::update` and delivers its events. A previewing tool returns false: clips stay inert authored data and the tool scrubs them itself. |
+| `virtual bool plays_particles() const` | Whether particle emitters simulate. Returns true by default, which advances every emitter once per frame inside `SceneRuntime::update`, after the behaviours. A previewing tool keeps the default: particles write nothing back to the scene, so they preview live. |
+| `virtual bool plays_audio() const` | Whether the scene's audio is heard. Returns true by default, which opens an output device and submits source, listener and zone state every frame. A previewing tool returns false: no device is opened, the scene's audio world is suspended and `submit_scene_audio` is skipped, so authored sources sit inert the way authored physics bodies do and anything the tool auditions is its own. |
 | `virtual bool wants_exit() const` | Checked at the end of every frame; returning true leaves the frame loop the way closing the window does, which is the only way to end a headless run whose length the app decides. Returns false by default. |
 | `virtual ~App()` | Defaulted. |
 
 `App` is not copyable. Neither method is called while the window is minimized
 or its surface is zero-sized, so `update` never runs for a frame that is not
 drawn.
-
-There is exactly one Dear ImGui context and one window, and the engine creates
-both, because the Dear ImGui pass draws with the renderer's device into its
-swapchain and the platform side reads the window's events, size and cursor. An app
-must not create a context of its own; it configures the engine's through
-`configure_ui`.
 
 A scene with no current camera renders the background only. Lights, grids and
 environment settings applied in `update` take effect the same frame.

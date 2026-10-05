@@ -6,7 +6,7 @@ use crate::device::{Gpu, RenderError};
 ///
 /// The swapchain format is an sRGB one whenever the surface offers it, as the
 /// C++ renderer chose `B8G8R8A8_SRGB`: the tone map then leaves the encoding
-/// to the hardware, and the interface and Dear ImGui passes write their
+/// to the hardware, and the interface pass writes their
 /// colours into it exactly as they did there. The images can be copied from,
 /// when the surface allows it, so a frame can be captured.
 pub struct Surface {

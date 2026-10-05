@@ -1,8 +1,7 @@
 //! The passes a frame draws besides the world: clearing a target the world
-//! does not cover, and the interface and Dear ImGui overlays drawn over it.
+//! does not cover, and the interface overlay drawn over it.
 
 use crate::device::Gpu;
-use crate::imgui_pass::ImguiPass;
 use crate::ui_pass::UiPass;
 
 /// Clears `view` to `color`.
@@ -28,18 +27,12 @@ pub fn clear_view(gpu: &Gpu, view: &wgpu::TextureView, color: wgpu::Color) {
     gpu.queue.submit([encoder.finish()]);
 }
 
-/// Draws the prepared interface and then the prepared Dear ImGui frame over
-/// `view` in one pass, keeping what it holds. Either may be left out; with
-/// neither, nothing is recorded.
-pub fn draw_overlays(
-    gpu: &Gpu,
-    view: &wgpu::TextureView,
-    ui: Option<&UiPass>,
-    imgui: Option<&ImguiPass>,
-) {
-    if ui.is_none() && imgui.is_none() {
+/// Draws the prepared interface over `view` in one pass, keeping what it
+/// holds. With no interface, nothing is recorded.
+pub fn draw_overlays(gpu: &Gpu, view: &wgpu::TextureView, ui: Option<&UiPass>) {
+    let Some(ui) = ui else {
         return;
-    }
+    };
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -59,12 +52,7 @@ pub fn draw_overlays(
             })],
             ..Default::default()
         });
-        if let Some(ui) = ui {
-            ui.render(&mut pass);
-        }
-        if let Some(imgui) = imgui {
-            imgui.render(&mut pass);
-        }
+        ui.render(&mut pass);
     }
     gpu.queue.submit([encoder.finish()]);
 }

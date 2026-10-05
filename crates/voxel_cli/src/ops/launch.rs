@@ -144,8 +144,8 @@ fn find_editor() -> PathBuf {
             .unwrap_or_default();
         let candidates = [
             directory.join(EDITOR_NAME),
-            sibling.join("editor").join(EDITOR_NAME),
-            sibling.join("editor-release").join(EDITOR_NAME),
+            sibling.join("debug").join(EDITOR_NAME),
+            sibling.join("release").join(EDITOR_NAME),
         ];
         for candidate in candidates {
             if candidate.exists() {

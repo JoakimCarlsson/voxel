@@ -2,12 +2,29 @@
 
 The engine draws one retained control tree over the rendered scene. It is the
 same machinery whether a game wants a crosshair and a health bar or a full
-options menu, and it is independent of the editor: the editor's panels are Dear
-ImGui and stay that way, while a game's interface is built from `voxel::ui`
-controls.
+options menu, and it is independent of the editor: the editor's panels are
+built with `voxel_gui`, its own toolkit, while a game's interface is built from
+`voxel::ui` controls.
 
 The public API is under [`docs/api/ui`](api/ui/). This page is how the pieces
 fit together.
+
+## Game UI and editor UI
+
+Two toolkits share one interface pass, and they are not merged.
+
+| Crate | Is for | Shape |
+| --- | --- | --- |
+| `voxel_ui` | A game's interface and the preview of an interface document | A retained control tree in an arena, owned by the scene, built in code or authored as a `.ui` document |
+| `voxel_gui` | The editor's panels, menus, dock and dialogs | An element tree rebuilt every frame from the editor's state, generic over a message type, with the dock, text editing and the editor controls |
+
+`voxel_gui` depends on `voxel_ui` for its draw list, glyph atlas and TrueType
+reader, and on `voxel_window` for plain-data events. `voxel_ui` knows nothing of
+`voxel_gui`, and a game never links it. The editor uses `voxel_ui` for one
+thing, the interface document being authored, which `voxel_stage` realizes into
+a control tree and the Scene view draws inside a letterboxed rectangle. A
+reusable editor control belongs in `voxel_gui`, and a control a game could use
+belongs here; neither grows the other's widgets.
 
 ## The tree
 
@@ -90,14 +107,18 @@ own coordinates; the walk translates by each control's position as it descends.
 Nothing is retained between frames: the tree is the retained state, and the draw
 data is rebuilt from it. `Ui::present` hands it to the renderer, whose interface
 pass replays it through `ui.wgsl` in the overlay pass: one pipeline, alpha
-blended, scissor per command. No Dear ImGui is involved: that stays the editor's
-surface, drawn after the interface so its panels sit on top.
+blended, scissor per command. The editor's `voxel_gui` is a separate toolkit that
+writes the same vertex layout into a `voxel_ui` draw list, so the one pass draws
+both; the editor's panels are drawn in that pass over everything else.
 
 Rounded rectangles and their borders are not tessellated. The vertex carries the
-rectangle's centre, half extents, corner radius and stroke width, and the
-fragment shader evaluates a rounded-box signed distance field and antialiases it
-with `fwidth`. That is why corners stay clean at any size and why a border costs
-the same four vertices as a fill.
+rectangle's centre, half extents, four corner radii (top left, top right, bottom
+right, bottom left), stroke width and border colour, and the fragment shader
+evaluates a rounded-box signed distance field and antialiases it with `fwidth`.
+That is why corners stay clean at any size and why a border costs the same four
+vertices as a fill. A rounded fill with a stroke width above zero draws its
+border inside the edge in the border colour in the same quad; the game's
+painter, which has one radius per rectangle, writes it into all four corners.
 
 Text is TrueType. The crate reads the font itself (the character map, the
 outlines, the metrics and the kerning), rasterises glyphs on demand into a

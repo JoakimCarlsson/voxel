@@ -7,12 +7,17 @@
 //! grids of their own. It knows nothing of bodies, entities or the physics step:
 //! the caller applies what it reports.
 
+mod bands;
 mod damage;
 mod error;
 mod fracture;
 mod grid;
 mod material;
 
+pub use bands::{
+    MATERIAL_BANDS, MATERIAL_TYPE_COUNT, MaterialBand, MaterialType, default_material,
+    material_band_first, material_is_solid, material_preset, material_type, material_type_name,
+};
 pub use damage::{Damage, ImpactParams};
 pub use error::Error;
 pub use fracture::{Component, FailedCell, Fracture, Group};

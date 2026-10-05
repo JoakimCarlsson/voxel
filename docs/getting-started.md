@@ -15,8 +15,8 @@ The renderer is wgpu and the window winit, both Rust crates built by Cargo with
 the rest of the workspace in `crates/`; the first build downloads them and the other crates
 `Cargo.lock` pins. Shaders are WGSL inside the `voxel_render` crate and compiled
 by wgpu when a pipeline is built, so no shader compiler or graphics SDK is
-needed. The first configure downloads the pinned Dear ImGui
-sources into `.fetchcontent-cache`.
+needed. The first engine configure downloads the pinned stb sources
+into `.fetchcontent-cache`.
 
 `WGPU_BACKEND` (`vulkan`, `dx12`, `metal`) limits the backends wgpu may pick.
 `WGPU_VALIDATION=1` turns on wgpu's validation and, on Vulkan, the Khronos
@@ -27,7 +27,7 @@ validation layer when it is installed.
 winit opens a Wayland or an X11 window, loading the client libraries at run
 time, and wgpu loads the Vulkan loader the same way, so nothing beyond the
 driver has to be installed to build. Hosting another process's window inside
-the editor's Game panel needs X11; with `WindowConfig::embed_host` set the
+the editor's Game tab needs X11; with `WindowConfig::embed_host` set the
 editor asks winit for its X11 backend whenever `DISPLAY` is set, through
 XWayland on a Wayland desktop.
 
@@ -51,24 +51,31 @@ ship.
 ```sh
 cargo build --workspace  # Build the Rust workspace at the repository root
 cargo test --workspace   # Run the Rust crate tests
-make run                 # Configure, build, and start the editor
-make debug               # Configure, build, and start a debug editor
-make build               # Configure and build the editor without running it
-make build TARGET=engine # Configure and build only the standalone engine
+make run                 # Build and start the editor (cargo run --release -p voxel_editor)
+make debug               # Build and start a debug editor
+make build               # Build the editor without running it
+make build TARGET=engine # Configure and build only the standalone C++ engine
 make build TARGET=cli    # Build the command-line front end with cargo
-make profile             # Configure and run a Tracy-instrumented build
-make fmt                 # Format all first-party C++ files
+make env                 # Build the CLI and the editor and put target/release on the PATH
+make profile             # Configure and build the engine with Tracy instrumentation
+make fmt                 # Format all first-party Rust and C++ files
 make lint                # Check formatting, run clang-tidy, rustfmt and clippy
 ```
 
 `make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine` and `TARGET=cli`.
 
-Run the headless tests after `make build`:
+Run the headless tests:
 
 ```sh
-ctest --test-dir build/editor --output-on-failure
+cargo test -p voxel_editor
 cargo test -p voxel_cli
+make build TARGET=engine
+ctest --test-dir build/engine --output-on-failure
 ```
+
+The editor can also render itself without a window, for a look on a machine with
+no display: `voxel_editor <project> --capture out.png --frames 6 --size 1600x900`.
+The options are in [the editor guide](editor.md#running-it).
 
 ## Build options
 
@@ -76,7 +83,6 @@ cargo test -p voxel_cli
 | --- | --- | --- |
 | `VOXEL_ENABLE_SANITIZERS` | `ON` | AddressSanitizer in Debug builds |
 | `VOXEL_ENABLE_CLANG_TIDY` | `ON` | Runs clang-tidy while compiling first-party C++ |
-| `VOXEL_ENABLE_IMGUI` | `ON` | Builds the Dear ImGui interface; `OFF` compiles it out |
 | `VOXEL_ENABLE_AUDIO` | `ON` | Builds the cpal output device and the FLAC/MP3 decoders facade (needs ALSA headers on Linux); `OFF` still reads WAV and still mixes, into memory rather than a device |
 | `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
 | `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
@@ -91,8 +97,8 @@ A `make debug` binary carries enough debug overhead, sanitizers and an
 unoptimised Rust renderer that its timings say nothing about release
 performance.
 
-Tracy instrumentation is compiled out by default, so a normal `make run` build
-emits no traces. Build and run an instrumented binary with:
+Tracy instrumentation is compiled out by default, so a normal build emits no
+traces. Build the engine with it using:
 
 ```sh
 make profile
@@ -101,13 +107,12 @@ make profile
 which is the equivalent of:
 
 ```sh
-cmake -S cpp/editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
-    -DVOXEL_EDITOR_BUILD_TESTS=OFF
-cmake --build build/profile --target run_editor
+cmake -S cpp/engine -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF
+cmake --build build/profile --target voxel_engine
 ```
 
-Start the Tracy 0.14.1 profiler UI and connect to the running game. With
+Link a game against that engine and run it. Start the 0.14.1 profiler UI and connect to the running game. With
 `VOXEL_PROFILER_ON_DEMAND` left on, the client records nothing until the
 profiler connects.
 

@@ -23,7 +23,6 @@ endif()
 file(GLOB_RECURSE VOXEL_TIDY_FILES
     LIST_DIRECTORIES FALSE
     "${VOXEL_ROOT}/cpp/engine/*.cpp"
-    "${VOXEL_ROOT}/cpp/editor/*.cpp"
 )
 list(SORT VOXEL_TIDY_FILES)
 

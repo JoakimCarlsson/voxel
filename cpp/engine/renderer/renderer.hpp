@@ -13,7 +13,7 @@ class Window;
 
 /**
  * The renderer: the Rust wgpu device, the swapchain of a window or an
- * offscreen image when headless, and the world, interface and Dear ImGui
+ * offscreen image when headless, and the world and interface
  * passes, drawn one frame at a time. It owns the Rust renderer its token
  * names and destroys it on destruction.
  */
@@ -43,7 +43,7 @@ class Renderer final {
     Renderer& operator=(Renderer&&) = delete;
 
     /** @brief Returns the token the Rust renderer is known by, which the
-     * interface and Dear ImGui bridges take. */
+     * interface bridge takes. */
     [[nodiscard]] std::uint64_t token() const noexcept;
     /** @brief Selects vsync for the swapchain. Ignored when headless. */
     void set_vsync(bool enabled) const noexcept;

@@ -1,6 +1,6 @@
 # Voxel Engine
 
-A C++23 voxel game engine and the editor built on it. Keep the engine
+A C++23 voxel game engine and the Rust editor built on it. Keep the engine
 reusable: engine code must never depend on the editor, or contain
 game-specific rules, content, controls or scenes.
 
@@ -11,34 +11,36 @@ detail belongs there, not here.
 ## Commands
 
 ```sh
-make run   # Configure, build, and start the editor
-make debug # Configure, build, and start a debug editor
-make build # Configure and build the editor without running it
-make build TARGET=engine # Configure and build only the standalone engine
+make run   # Build and start the editor (cargo run --release -p voxel_editor)
+make debug # Build and start a debug editor
+make build # Build the editor without running it
+make build TARGET=engine # Configure and build only the standalone C++ engine
 make build TARGET=cli # Build the command-line front end with cargo (target/debug/voxel)
-make env   # Build the CLI with cargo --release and put target/release on the PATH
-make profile # Configure and run a Tracy-instrumented RelWithDebInfo build
-make fmt   # Format all first-party C++ files
+make env   # Build the CLI and the editor with cargo --release and put target/release on the PATH
+make profile # Configure and build the engine with Tracy instrumentation
+make fmt   # Format all first-party Rust and C++ files
 make lint  # Check formatting, run clang-tidy, rustfmt and clippy
 cargo fmt --all --check                            # Rust formatting
 cargo clippy --workspace --all-targets -- -D warnings  # Rust lints
 cargo test --workspace                             # Rust crate tests
+cargo test -p voxel_editor                         # Headless editor tests
 cargo build -p voxel_cli                           # The `voxel` command line
 cargo test -p voxel_cli                            # Headless CLI tests
-ctest --test-dir build/editor --output-on-failure  # Headless tests
+ctest --test-dir build/engine --output-on-failure  # Headless C++ engine tests
 ```
 
 `make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine`
 and `TARGET=cli`.
-Cargo commands run at the repository root, which is the Cargo workspace; the CMake
-builds drive Cargo for `voxel_native` into their own build directory.
+Cargo commands run at the repository root, which is the Cargo workspace. The editor
+and the CLI are Cargo crates with no CMake; the CMake build of `cpp/engine`
+drives Cargo for `voxel_native` into its own build directory.
 Build options and requirements are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Repository structure
 
 ```text
 Cargo.toml                Cargo workspace root: members are crates/*; Cargo.lock, rustfmt.toml and clippy.toml sit beside it
-crates/                   The Cargo workspace members, built by cpp/engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: WAV decoding, mixer, spatialisation, zones, world), voxel_diagnostic (interned profile names, the frame recorder, worker zone streams, the `.vprof` capture reader, statistics and trace export), voxel_input (action maps and the keyboard and mouse state they read), voxel_core (command line run options, frame timing, fixed-step planning and the frame loop, which owns the order of a frame's phases and calls the C++ host for each step that touches the window, scene, renderer or application), voxel_platform (directory watching on notify and process memory, with a null backend where a platform has none), voxel_audio_device (the cpal output device and the Symphonia FLAC, MP3 and Ogg Vorbis decoders), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_project (the project listing and its watch, the asset index, the slot and loading bookkeeping of the asset library's cache, creating and deleting project files, new-project scaffolding, behaviour sources and build steps), voxel_authoring (open documents with their history and selection, commands, the editing rules over components, prefab overrides and nodes, the component registry and the session protocol), voxel_cli (the `voxel` binary: command table, parsing, dispatch, output formats and the commands), voxel_image (the PNG encoder), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache; the behaviour runtime: execution order, activation, event subscriptions, spawn requests and the callbacks that drive the behaviours' lifecycle; the table of voxel bodies, their colliders and the destruction pass of the physics step; the realization walk of an authored document; the assembly of the render frame; and the geometry of cameras, lights and the world volume), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, a TrueType reader and glyph atlas, and the draw list the renderer's interface pass replays, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
+crates/                   The Cargo workspace members; cpp/engine/CMakeLists.txt links the engine's crates into one static library, voxel_native. The crates: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: WAV decoding, mixer, spatialisation, zones, world), voxel_diagnostic (interned profile names, the frame recorder, worker zone streams, the `.vprof` capture reader, statistics and trace export), voxel_input (action maps and the keyboard and mouse state they read), voxel_core (command line run options, frame timing, fixed-step planning and the frame loop, which owns the order of a frame's phases and calls the C++ host for each step that touches the window, scene, renderer or application), voxel_platform (directory watching on notify and process memory, with a null backend where a platform has none), voxel_audio_device (the cpal output device and the Symphonia FLAC, MP3 and Ogg Vorbis decoders), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_project (the project listing and its watch, the asset index, the slot and loading bookkeeping of the asset library's cache, creating and deleting project files, new-project scaffolding, behaviour sources and build steps), voxel_authoring (open documents with their history and selection, commands, the editing rules over components, prefab overrides and nodes, the component registry and the session protocol), voxel_cli (the `voxel` binary: command table, parsing, dispatch, output formats and the commands), voxel_image (the PNG encoder), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache; the behaviour runtime: execution order, activation, event subscriptions, spawn requests and the callbacks that drive the behaviours' lifecycle; the table of voxel bodies, their colliders and the destruction pass of the physics step; the realization walk of an authored document; the assembly of the render frame; and the geometry of cameras, lights and the world volume), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the game's control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, a TrueType reader and glyph atlas, and the draw list the renderer's interface pass replays, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the `Renderer` facade that owns a device, a window or offscreen target, the world passes and the interface pass), voxel_gui (the editor's UI toolkit: elements, flex layout, input routing, text editing, the dock, menus, popups and the editor controls, drawn into a `voxel_ui` draw list with no window or device), voxel_particles (the headless, deterministic particle simulation: emitters, effects, weather fields and the collision trait), voxel_assets (the typed asset library: vox models with their material bands, prefabs, clips, particle effects and audio resources over the project's asset cache), voxel_stage (the live scene the editor previews: component stores and adapters, realization of documents, node bounds, particle stepping and the assembly of the render frame), voxel_editor (the editor: the `voxel_editor` binary and library, on voxel_gui, voxel_authoring, voxel_stage and the renderer) and voxel_native (the C ABI)
 
 cpp/
   engine/
@@ -55,37 +57,24 @@ cpp/
     platform/rust/          The directory watching and process memory facades over the Rust platform crate
     drivers/audio/          The facades over the Rust audio device and decoders, and the silent driver that replaces them
     ui/                     The Node, Ui and Theme handles to the Rust control tree and the bridge to it (`ui_native`)
-    ui/imgui/               Dear ImGui context, its platform side over the Window and its bridge to the Rust Dear ImGui pass, for the editor
     templates/              Project and behaviour file templates
     tests/                  Headless engine tests (voxel_engine_tests, CTest)
     CMakeLists.txt          Standalone project for the voxel_engine library
-
-  editor/
-    src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
-    src/authoring/          Thin C++ adapters over voxel_authoring: Document, commands, document editing and the list of open documents, through a temporary C ABI in voxel_native
-    src/preview/            Document to Scene, authoring camera and bounds, editor only
-    src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
-    src/panels/             Hierarchy, inspector, project, console, property rows, search
-    src/subsystems/         One folder per engine subsystem being authored
-    src/run/                Launching the game as a separate process
-    tests/                  Headless editor tests (voxel_editor_tests, CTest)
-    CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
 ```
 
 Rust is the primary structure: the workspace and its crates sit at the root, and
-`cpp/` is the compatibility tree of C++ projects that link `voxel_native` while
-C++ callers remain. `voxel_authoring` and `voxel_cli` are siblings of the engine
-crates in `crates/`; the editor remains C++. Workspace membership is not
-dependency: no engine crate depends on `voxel_authoring`, `voxel_cli` or the
-editor, `voxel_authoring` depends only on engine crates, `voxel_cli` depends on
-`voxel_authoring` and engine crates, and a game never depends on any of them.
-The editor reaches `voxel_authoring` through thin adapters in
-`cpp/editor/src/authoring/` over a temporary C ABI in `crates/voxel_native`,
-which `voxel_authoring` never depends on.
+`cpp/` is the compatibility tree of the C++ engine that links `voxel_native`
+while C++ callers remain. `voxel_authoring`, `voxel_cli` and `voxel_editor` are
+siblings of the engine crates in `crates/`. Workspace membership is not
+dependency: no engine crate depends on `voxel_authoring`, `voxel_cli`,
+`voxel_gui` or `voxel_editor`, `voxel_authoring` depends only on engine crates,
+`voxel_cli` depends on `voxel_authoring` and engine crates, `voxel_editor`
+depends on `voxel_authoring`, `voxel_gui`, `voxel_stage` and engine crates,
+and a game never depends on any of them. `voxel_native` depends on none of
+the three programs.
 
 The editor is described in [docs/editor.md](docs/editor.md), and the CLI in
-[docs/cli.md](docs/cli.md). List editor sources explicitly in its
-`CMakeLists.txt`; they are not globbed.
+[docs/cli.md](docs/cli.md).
 
 No game lives in this repository. A game is a **project**: a directory of vox
 models, prefabs and scenes, plus its own CMake project that links the engine,
@@ -97,7 +86,7 @@ process, so no game code is ever loaded into the editor. A project without a
 ## Rules
 
 - The dependency direction is always
-  `editor -> editor adapters -> voxel_authoring -> engine crates` and
+  `editor -> voxel_authoring -> engine crates` and
   `voxel_cli -> voxel_authoring -> engine crates`, beside
   `game -> public engine API -> engine implementation -> platform/rendering drivers`,
   and never the reverse. The engine must not know about the editor. A higher layer may use a lower one; a lower layer must
@@ -159,27 +148,34 @@ process, so no game code is ever loaded into the editor. A project without a
   `cargo clippy --workspace --all-targets -- -D warnings` stay clean, and every
   item is documented, private ones included.
 - Keep the engine independently configurable and buildable without the root
-  project or `cpp/editor/`. Its project declaration, C++23 requirement,
-  options, dependencies, warnings, sanitizers and static analysis stay in
-  `cpp/engine/CMakeLists.txt`. The editor is standalone the same way:
-  configuring `cpp/editor/` alone pulls the engine in as a subdirectory. The CLI
-  is a Cargo crate and builds with `cargo build -p voxel_cli`, with no CMake.
-- There is exactly one Dear ImGui context and one window, and the engine
-  creates both. An application never creates a context or vendors its own copy
-  of Dear ImGui; it configures the engine's through `App::configure_ui`. The
-  engine draws no Dear ImGui of its own, so a game shows no debug interface.
+  project. Its project declaration, C++23 requirement, options, dependencies,
+  warnings, sanitizers and static analysis stay in `cpp/engine/CMakeLists.txt`.
+  The editor and the CLI are Cargo crates and build with
+  `cargo build -p voxel_editor` and `cargo build -p voxel_cli`, with no CMake.
+- The editor's interface is `voxel_gui`. Reusable controls (layout, text
+  fields, drag values, sliders, combos, trees, tables, tabs, menus, the dock,
+  popups, drag and drop, the canvas painter) belong in `voxel_gui`, which has no
+  window or device and knows nothing of documents; widgets that know the
+  editor's data (property rows over schemas, asset slots, the timeline, curve
+  and gradient editors) belong in `voxel_editor`, built from `voxel_gui`
+  primitives. `voxel_ui` stays the game's control tree, and the editor uses it
+  only to preview an interface document; the two are never merged and the game
+  never links `voxel_gui`. The editor runs its own loop on `voxel_window` and
+  draws through `voxel_render::Renderer`; the engine hosts no editor
+  interface, so a game shows no debug interface.
 - Editor layers depend downwards only: panels -> viewport -> preview ->
-  commands -> document. Panels read state and issue commands; they never mutate
-  the document directly. The document, commands, history and selection live
-  in the Rust crate `voxel_authoring`, headless and tested, which both the
-  editor and the CLI use; `preview/` is editor-only code in
-  `cpp/editor/src/preview/`. The CLI never depends on the editor and the editor
-  never links the CLI. The editor's C ABI to `voxel_authoring` is temporary and
-  stays in `crates/voxel_native/src/ffi/authoring*.rs`.
+  commands -> document. Panels read state and send `voxel_authoring` commands;
+  they never mutate the document directly. The document, commands, history and
+  selection live in the Rust crate `voxel_authoring`, headless and tested,
+  which both the editor and the CLI use, and the editor calls it directly with
+  no adapter or C ABI between them; `preview/` is editor-only code in
+  `crates/voxel_editor/src/preview/` over `voxel_stage`. The CLI never depends
+  on the editor and the editor never links the CLI.
 - Adding support for a new engine subsystem in the editor means adding one
-  folder under `cpp/editor/src/subsystems/` and registering it in
-  `register_builtin_subsystems`. It never means editing `viewport/` or
-  `document/`; when it does, the contribution interfaces are wrong.
+  folder under `crates/voxel_editor/src/subsystems/` and registering it in
+  `register_builtin_subsystems` in `crates/voxel_editor/src/app/subsystem.rs`.
+  It never means editing `viewport/` or `document/`; when it does, the
+  contribution interfaces are wrong.
 - Authored data is entities with component records, identified by persistent
   `Guid`s, in versioned JSON `.scene` and `.prefab` documents with committed
   `.meta` sidecars. Component types are registered with their schema, defaults,
@@ -196,8 +192,8 @@ process, so no game code is ever loaded into the editor. A project without a
   which is not committed.
 - A game's user interface is the `voxel::ui` control tree, owned by the
   `Scene`, which lives in the Rust crate `voxel_ui` and draws itself into draw
-  data that the engine's own 2D pass replays: `ui.wgsl` in `voxel_render`, one
-  pipeline and a glyph atlas the crate rasterises. Dear ImGui stays the editor's surface, never a
+  data that the renderer's interface pass replays: `ui.wgsl` in `voxel_render`, one
+  pipeline and a glyph atlas the crate rasterises. `voxel_gui` stays the editor's surface, never a
   game's: a widget must never name a graphics backend, and the
   control tree stays laid out, themed and routed without a window or a
   device. It is built in code or authored as a `.ui`
@@ -236,7 +232,7 @@ change. Adding a public type means adding a page and linking it from
 | Document | Contents |
 | --- | --- |
 | [docs/getting-started.md](docs/getting-started.md) | Requirements, build options, a minimal game |
-| [docs/editor.md](docs/editor.md) | What the editor is, its layers, projects, and adding a subsystem |
+| [docs/editor.md](docs/editor.md) | What the editor is, its layers, panels, dock, toolkit boundary, projects, and adding a subsystem |
 | [docs/architecture.md](docs/architecture.md) | Layers, dependency direction, lifetime and error rules |
 | [docs/rendering.md](docs/rendering.md) | Render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [docs/physics.md](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
@@ -244,7 +240,7 @@ change. Adding a public type means adding a page and linking it from
 | [docs/audio.md](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [docs/particles.md](docs/particles.md) | Particle effects and emitters, emission timing, collision, sub emitters, lighting and volumetric smoke |
 | [docs/authoring.md](docs/authoring.md) | Entities, components, scenes, prefabs, identity, saving, behaviour lifecycle |
-| [docs/ui.md](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
+| [docs/ui.md](docs/ui.md) | The game's control tree, anchors, containers, themes, drawing and input routing, and where `voxel_gui` begins |
 | [docs/cli.md](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 | [docs/profiling.md](docs/profiling.md) | CPU and GPU zones, counters, `.vprof` captures, the Profiler panel, `voxel profile` |
 | [docs/api/](docs/api/) | Reference for every public type |
@@ -254,8 +250,9 @@ change. Adding a public type means adding a page and linking it from
 Build and run with `make run`, then open a project directory: any folder with a
 `project.voxel` file beside its `.vox` models, `.prefab` hierarchies and
 `.scene` levels. The editor opens with the hierarchy and the project on the
-left, the inspector on the right, the console along the bottom and the viewport
-between them, drawn over the live scene.
+left, the inspector on the right, the console, animation and profiler tabs
+along the bottom and the viewport between them, the live scene drawn into the
+open middle of the dock.
 
 The project panel browses the project's folders and every file in them, not
 only assets. Double-click a model to add an entity with a voxel model
@@ -268,18 +265,15 @@ pulls in its prerequisites as a single undo entry. Ctrl+Z undoes one whole drag,
 not a frame of it, and the tab title's asterisk clears on save. Editing a `.vox`
 file in another program reloads it in the editor without switching windows.
 
-Nothing simulates while authoring: give an entity a dynamic voxel body and it
-stays exactly where it is placed, because `App::simulates_physics` is false for
-the editor and the fixed-step block is skipped entirely. Nothing sounds either:
-`App::plays_audio` is false, so the editor opens no output device for the scene
-and an authored audio source is inert until the game runs. Preview playback in
-the inspector and the Project panel is the editor's own mixer. Nothing animates
-either: `App::plays_animation` is false, so authored clips stay data and the
-Animation panel scrubs them by hand. Particles are the exception: they write
-nothing back to the scene, so `App::plays_particles` stays true and a
-`voxel.particle_emitter` previews live in the viewport, updating as its
-`.particles` effect is edited in the Particle Effect panel. Game behaviours are
-inert authored data in the editor; no game code runs in its process.
+Nothing simulates while authoring: `voxel_stage` keeps physics, audio and
+animation components as inert data, so a dynamic voxel body stays exactly where
+it is placed, an authored audio source makes no sound and a clip only moves
+entities when the Animation panel scrubs it. Preview playback in the inspector
+and the Project panel is the editor's own mixer. Particles are the exception:
+they write nothing back to the document, so a `voxel.particle_emitter` previews
+live in the viewport, updating as its `.particles` effect is edited in the
+Particle Effect panel. Game behaviours are inert authored data in the editor;
+no game code runs in its process.
 
 Play is Save and Play: it saves the selected scene and any dirty prefab
 documents, then launches the program named by the project's `game_executable`
@@ -287,16 +281,24 @@ as a separate process in the asset root, passing `--scene <path>`,
 with its output drained into the console panel. Cancelling a save, or any save
 failure, cancels Play. Build and Play builds the project, re-exports its game
 schema through `--voxel-export-schema` and then launches; plain Play refuses
-when the exported schema does not match the built executable. On Windows, and on Linux under X11, that process's window is parked over the Game panel,
-so it appears inside the editor while remaining its own process: it keeps its
-own swapchain, a crash there leaves the editor and its unsaved work intact, and
-switching back to the Scene panel hides it without stopping it. Switching
-between the Scene and Game panels must not flicker, and the editor stays usable
+when the exported schema does not match the built executable. On Windows, and on Linux under X11, that process's window is parked over the Game tab, so it
+appears inside the editor while remaining its own process: it keeps its own
+swapchain, a crash there leaves the editor and its unsaved work intact, and
+switching back to the Scene tab hides it without stopping it. Switching
+between the Scene and Game tabs must not flicker, and the editor stays usable
 throughout. Stop ends the process and the console reports its exit code.
 
 Resize the window repeatedly, minimize and restore it, Alt-Tab away and back,
-then close it. The process must exit cleanly with no AddressSanitizer report and
-no wgpu validation errors.
+then close it. The process must exit cleanly with no wgpu validation errors.
+
+Check a rendering or interface change without a display or a pointer by
+capturing it headlessly, then read the PNG:
+`cargo run -p voxel_editor -- <project> --capture out.png --frames 6 --size 1600x900`
+renders the editor offscreen. `--scene`, `--select`, `--tool`, `--game-tab`,
+`--effect`, `--clip`, `--show settings|project|quit` and `--scale` open a scene,
+select a node, pick a tool, show the Game tab, open a particle effect or a
+clip, open a dialog and set the display scale. Write captures to a git-ignored
+`build/` directory, never to `/tmp`.
 
 Build the CLI with `make build TARGET=cli` (`cargo build -p voxel_cli`) and check it against a project:
 `voxel help`, `voxel scene tree <scene>` and `voxel component types` read,
@@ -306,14 +308,12 @@ Build the CLI with `make build TARGET=cli` (`cargo build -p voxel_cli`) and chec
 viewport and undo stack instead of on disk; **Project, Allow attached
 sessions** turns that off and the status bar says so.
 
-Run `ctest --test-dir build/editor --output-on-failure` after `make build`,
-`cargo test --workspace`, and
-`make lint` before finishing. Introduce focused tests alongside new testable
-systems, keep them runnable without a window or graphics device, and still do a
-validation-enabled run for rendering changes: a headless game run with
-`WGPU_BACKEND=vulkan WGPU_VALIDATION=1` turns on wgpu's checks, which panic
-on any error, and the Vulkan validation layer.
+Run `cargo test --workspace` (`cargo test -p voxel_editor` for the editor alone),
+`ctest --test-dir build/engine --output-on-failure` after
+`make build TARGET=engine`, and `make lint` before finishing. Introduce
+focused tests alongside new testable systems, keep them runnable without a
+window or graphics device, and still do a validation-enabled run for rendering
+changes: a headless game run with `WGPU_BACKEND=vulkan WGPU_VALIDATION=1` turns
+on wgpu's checks, which panic on any error, and the Vulkan validation layer.
 
-The editor owns the whole Dear ImGui surface; the engine draws none of its own.
-`make profile` builds with Tracy
-instrumentation.
+`make profile` builds the engine with Tracy instrumentation.

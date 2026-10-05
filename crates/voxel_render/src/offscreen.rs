@@ -12,7 +12,8 @@ const BYTES_PER_PIXEL: u32 = 4;
 /// The format offscreen targets are rendered in.
 pub const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-/// A texture to render into without a window, and read back afterwards.
+/// A texture to render into without a window, and read back or sample
+/// afterwards, for instance through [`UiPass::register_view`](crate::UiPass::register_view).
 pub struct OffscreenTarget {
     /// The texture rendered into.
     texture: wgpu::Texture,
@@ -39,7 +40,9 @@ impl OffscreenTarget {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: OFFSCREEN_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

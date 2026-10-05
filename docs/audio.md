@@ -39,7 +39,7 @@ scene audio coordination and acoustic environment
 | `cpp/engine/drivers/audio/null/` | The silent driver that stands in when audio is off |
 | `cpp/engine/scene/scene_audio.cpp` | The scene seam: asset resolution, obstruction rays, per-frame submission |
 | `cpp/engine/assets/audio_resource.cpp` | The `.audio` selection resource file |
-| `cpp/editor/src/subsystems/audio/` | Inspectors, gizmos, preview and the selection-resource editor |
+| `crates/voxel_editor/src/subsystems/audio/` | Inspectors, gizmos, preview and the selection-resource editor |
 
 The audio implementation does not know about `Scene`, the editor, authored
 component records or gameplay rules. Headless operation opens no device:
@@ -56,9 +56,9 @@ way it feeds cameras and lights. Submission never mutates the scene.
 
 `App::plays_audio` is the opt-out, alongside `App::simulates_physics`. A game
 leaves it true, which opens a device and submits every frame. The editor
-returns false: no device is opened, the scene's audio world is suspended and
-submission is skipped, so an authored source sits inert in a document the way
-an authored physics body does. Anything the editor makes audible is its own
+never opens a device for its scene: `voxel_stage` keeps authored sources as
+data, so an authored source sits inert in a document the way an authored physics
+body does. Anything the editor makes audible is its own
 preview mixer, never the scene's.
 
 Creation, destruction, play, pause, stop and parameter updates all happen on

@@ -19,7 +19,7 @@ voxel project build
 ```sh
 cargo build -p voxel_cli   # target/debug/voxel; `make build TARGET=cli` runs the same
 cargo test -p voxel_cli
-make env                   # build it with --release and put target/release on the PATH, idempotently
+make env                   # build voxel and voxel_editor with --release and put target/release on the PATH, idempotently
 ```
 
 `make env` appends to `~/.profile`, `~/.bashrc` and `~/.zshrc` behind a
@@ -87,7 +87,7 @@ Every mutating command prints the address of what it created or changed.
 | `voxel behavior new --with <recipes>` | Scaffold it over working examples of the engine capabilities it needs. |
 | `voxel behavior recipes` | The capabilities `--with` can start from, and what each one does. |
 | `voxel schema export\|show\|diff` | Game schema, and whether it matches the built executable. |
-| `voxel open` | Launch the editor on this project, or report the one already on it. |
+| `voxel open` | Launch the editor (`voxel_editor`, found beside the `voxel` binary or on the `PATH`) on this project, or report the one already on it. |
 | `voxel run` | Launch the game as a separate process and stream its output. |
 | `voxel run --screenshot <path>` | Write one rendered frame and leave, for checking what a scene looks like without a human at the window. |
 | `voxel run --frames <n>` | Run for `n` frames and quit, for a repeatable run that ends by itself. |

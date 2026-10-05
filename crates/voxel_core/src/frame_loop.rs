@@ -90,15 +90,13 @@ pub enum Op {
     StepPhysics = 20,
     /// Delivers the step's physics events.
     PhysicsEvents = 21,
-    /// Starts the interface frame.
-    UiBegin = 22,
     /// Runs the application's update.
     GameUpdate = 23,
     /// Runs the behaviours', animations' and particles' update.
     RuntimeUpdate = 24,
     /// Resolves the interface hierarchy and lays the interface out.
     UiLayout = 25,
-    /// Draws the interface and ends its frame.
+    /// Draws the interface.
     UiDraw = 26,
     /// Notes the queued destroys and recent changes the counters report.
     SnapshotCounts = 27,
@@ -253,8 +251,6 @@ struct ZoneNames {
     physics_step: u32,
     /// The step's physics events.
     physics_events: u32,
-    /// Starting the interface frame.
-    ui_begin: u32,
     /// The update phase.
     update: u32,
     /// The application's update.
@@ -285,7 +281,6 @@ impl ZoneNames {
             game_fixed_update: names::intern("game fixed update"),
             physics_step: names::intern("physics step"),
             physics_events: names::intern("physics events"),
-            ui_begin: names::intern("ui begin"),
             update: names::intern("update"),
             game_update: names::intern("game update"),
             ui_layout: names::intern("ui layout"),
@@ -669,10 +664,6 @@ fn run_frame(
         ..Io::default()
     };
     run_physics(host, zones, clock, &mut frame)?;
-    if !config.headless {
-        let _zone = Zone::open(zones.ui_begin);
-        call(host, Op::UiBegin)?;
-    }
     run_update(host, zones, &mut frame)?;
     if !config.headless {
         let _zone = Zone::open(zones.ui);

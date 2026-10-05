@@ -5,23 +5,56 @@ edited while it runs. Whatever changes, the result is visible immediately.
 Every engine subsystem gets its authoring surface on top of that one view: a
 panel for its values and gizmos in the viewport for its spatial properties.
 
-`cpp/engine/` is the library and `cpp/editor/` is the program built on it. The
-dependency direction is `editor -> authoring -> public engine API`, never the
-reverse. The editor links no game and knows nothing about one.
+The editor is the Rust crate `crates/voxel_editor`, a library and the
+`voxel_editor` binary. It is built on its own UI toolkit, `voxel_gui`, and on the
+engine's Rust crates: `voxel_authoring` for documents and commands,
+`voxel_stage` for the live scene, `voxel_assets` and `voxel_particles` beneath
+it, and `voxel_render::Renderer` and `voxel_window` for the device and the
+window. It runs its own frame loop on `voxel_window`. The dependency direction
+is `editor -> authoring -> engine crates`, never the reverse. The editor links
+no game and knows nothing about one.
 
 ## Running it
 
 ```sh
-make run                    # Build and start the editor
-make build TARGET=editor    # Build the editor without running it
-./build/editor/voxel_editor path/to/project
+make run                    # Build and start the editor (cargo run --release -p voxel_editor)
+make debug                  # Build and start a debug editor
+make build                  # Build the editor without running it
+make env                    # Put voxel and voxel_editor from target/release on the PATH
+voxel_editor path/to/project
 ```
 
+With no project argument the editor reopens the last one. `voxel open` from the
+[CLI](cli.md) starts it on a project.
+
+The editor can also draw without a window, which is how its interface is
+checked on a machine with no display and no pointer. A capture renders
+offscreen, writes a PNG and exits:
+
+```sh
+voxel_editor path/to/project --capture out.png --frames 6 --size 1600x900
+```
+
+| Option | Effect |
+| --- | --- |
+| `--capture <png>` | Render offscreen and write the last frame to a PNG instead of opening a window |
+| `--frames <n>` | Frames to run before the capture, 4 by default |
+| `--size <W>x<H>` | Size of the target in pixels, 1600x900 by default |
+| `--scale <factor>` | Display scale factor of the run, 1 by default |
+| `--scene <path>` | Scene to open, relative to the asset root or absolute |
+| `--select <name>` | Select the node with that name once the scene is open |
+| `--tool <name>` | Tool to start with: `select`, `move` or `rotate` |
+| `--game-tab` | Show the Game tab instead of the Scene tab |
+| `--effect <path>` | Open a particle effect in the Particle Effect panel |
+| `--clip <path>` | Open an animation clip in the Animation panel |
+| `--show <dialog>` | Open `settings`, `project` or `quit` before the capture |
+| `--project <path>` | The project, as an alternative to the first bare argument |
+
 The editor and a game are connected by files, not code. The editor writes
-`.scene` and `.prefab` files; the game reads them through the same engine
-loaders, and realises them through the same code path the editor's preview
-uses. There is no export step and no editor-specific runtime, which is what
-makes the editor's view trustworthy.
+`.scene` and `.prefab` files; the game reads them through the same loaders, and
+realises them through the same walk, `voxel_scene::realize_document`, that the
+editor's preview uses. There is no export step and no editor-specific runtime,
+which is what makes the editor's view trustworthy.
 
 ## Projects
 
@@ -34,11 +67,12 @@ keeps it.
 | `<project>/project.voxel` | Project settings: name, asset root, startup scene, the game executable to launch and its arguments. | Yes |
 | `<project>/**/*.meta` | One committed sidecar per `.vox`, `.scene` and `.prefab`, holding that asset's identity. | Yes |
 | `<project>/.voxel-editor/` | Per-project editor state: which documents were open, which was current, previous versions of saved files and asset-move journals. Carries its own `.gitignore`. | No |
-| The per-user configuration directory | The editor's own settings and its dock layout. | Not in the project at all |
+| The per-user configuration directory | The editor's own settings (`editor.ini`) and its dock layout (`layout.json`). | Not in the project at all |
 
 Nothing the editor owns for its own sake is written into a project's source
 tree, because that is what turns a second person on the project into a merge
 conflict on every commit. The per-user directory comes from
+`voxel_window::preference_directory`, the Rust side of
 [`voxel::preference_directory`](api/desktop.md).
 
 Assets reload when they change on disk, while the editor is running. The
@@ -78,9 +112,9 @@ camera. TAA can be disabled or given less history; the soft-shadow toggle and
 softness scale affect shadow rays across the scene while each light keeps its
 own authored size.
 
-The live `Scene` it displays is produced from that document by
-[`realize_document`](api/scene/scene-realization.md) - the same function the
-game uses - and is disposable.
+The live `Stage` it displays is produced from that document by
+[`realize_document`](api/scene/scene-realization.md) - the same walk the
+game uses, through the stage's adapters - and is disposable.
 
 Edits flow one way: change the document, and the view follows. The view is
 never the source of truth.
@@ -91,7 +125,7 @@ visible as the thing that contains them rather than as a tab strip of its own.
 Undo history is per document and carries its own saved version, so the unsaved
 marker is per document and undo applies to whatever is current. One deliberate
 limit: live documents own voxel grids and their GPU residency, so only the
-current document has a preview scene; the others are their data alone until
+current document has a preview stage; the others are their data alone until
 they become current.
 
 ## Running the game
@@ -128,10 +162,10 @@ sessions.
 | 16:9, 16:10 | That ratio, letterboxed and centred |
 | Full HD, WXGA, QHD, 4K UHD | That resolution, fitted and centred |
 
-Because the scene is composited behind the whole window and the centre panel
-is pass-through, the Game tab paints an opaque backdrop over the entire panel,
-its toolbar strip included. Without it the scene shows through around the
-game.
+Because the renderer draws the scene into the open middle of the window and the
+central dock node is pass-through, the Game tab paints an opaque backdrop over
+the entire node, its toolbar strip included. Without it the scene shows through
+around the game.
 
 Placing a real window over the panel needs a window system that lets one
 process host another's window: on Linux that is X11, so the editor opens on the
@@ -158,11 +192,11 @@ As** keeps a capture and **Open** loads one, including those written by
 Dependencies point down. Nothing below knows about anything above it.
 
 ```text
-panels          interface only; read state, issue commands, never mutate
+panels          interface only; read state, send commands, never mutate
    |
 viewport        camera, ray picking, tool dispatch, gizmos
    |
-preview         document -> live Scene, identity to entity mapping
+preview         document -> live Stage, identity to entity mapping
    |
 commands        mutations on the document, with undo
    |
@@ -170,15 +204,13 @@ document        the edited data, its path and dirty state
 ```
 
 The bottom three layers hold most of the logic that can be wrong and none of
-them needs a window, so they live outside the editor entirely, in the
-Rust crate `crates/voxel_authoring`, which the editor reaches through thin C++
-adapters in `cpp/editor/src/authoring/` over a temporary C ABI in
-`voxel_native`. They are tested headlessly in `cpp/editor/tests/` and in the
-crate, the same way `voxel`, `physics` and `core` are. The [CLI](cli.md) uses the
-same crate directly, which is what makes an agent's edit and a menu's edit the
-same command applied to the same document. Preview, which builds a live `Scene`
-from a document, and the authoring camera stay in the editor, in
-`cpp/editor/src/preview/`.
+them needs a window, so they live outside the editor, in the Rust crate
+`crates/voxel_authoring`, which the editor calls directly. It is tested
+headlessly in the crate, the same way `voxel`, `physics` and `core` are. The
+[CLI](cli.md) uses the same crate, which is what makes an agent's edit and a
+menu's edit the same command applied to the same document. Preview, which
+builds a live `Stage` from a document, and the authoring camera stay in the
+editor, in `crates/voxel_editor/src/preview/`, over `voxel_stage`.
 
 ```text
 crates/voxel_authoring/
@@ -187,14 +219,15 @@ crates/voxel_authoring/
     registry/       the component schemas of the engine and of a project's game
     session/        the session file, discovery and protocol an attached editor serves
 
-cpp/editor/
+crates/voxel_editor/
   src/
-    main.cpp
-    app/            editor app, panel registry, actions, shortcuts, settings, theme
-    authoring/      thin adapters over voxel_authoring and its temporary C ABI
-    preview/        document to Scene, authoring camera, bounds
-    viewport/       viewport, ray picking, tool dispatch, transform gizmo
-    panels/         hierarchy, inspector, project, console, property rows, search
+    main.rs         the binary: parses the options, runs a window or a capture
+    app/            application, messages, state, host loop, layout, menus, dialogs,
+                    actions, shortcuts, settings, theme, project workflows, session
+    preview/        document to Stage, authoring camera
+    viewport/       scene and game views, picking, navigation, gizmo drawing, transform gizmo
+    panels/         hierarchy, inspector, project, console, profiler, animation,
+                    the panel registry, property rows, search
     subsystems/     one folder per engine subsystem being authored
       animation/
       audio/
@@ -203,12 +236,79 @@ cpp/editor/
       particles/
       ui/
       voxel/
-    run/            launching the game
-  tests/
+    run/            launching and building the game, feeding its profile capture
+
+crates/voxel_gui/         the toolkit, see "The toolkit boundary"
+crates/voxel_stage/       the live scene the preview realizes into
+crates/voxel_assets/      the typed asset library the stage loads models and effects from
+crates/voxel_particles/   the particle simulation the stage steps
 ```
+
+Tests sit beside the code as `#[test]` modules and run headless with
+`cargo test -p voxel_editor`.
 
 The horizontal folders are bounded: a document layer that is per-feature is
 not a document layer. Everything unbounded lives under `subsystems/`.
+
+### How a frame runs
+
+`app::host` owns the loop. It feeds window events to the toolkit's `Gui` and to
+the viewport, applies the messages the interface returns to `EditorState`,
+builds the next interface from the state, then asks the `Renderer` to draw the
+stage into the rectangle the viewport leaves open and the interface over it.
+`app::message::Message` is the one enum of the application; each panel nests a
+`Message` of its own in `panels::Message`, and a panel added by a subsystem
+sends `panels::Message::Custom`, so panels are written without editing a
+shared enum. Panels build their elements from `&EditorState` and never hold the
+document: they send `voxel_authoring` commands through `EditorContext`, and a
+gesture such as dragging a value previews with `Document::preview_*` and
+commits as one undo entry.
+
+### Panels and the dock
+
+A panel is a `PanelEntry` in the `PanelRegistry`: an id, a title, an icon, a
+slot (`Left`, `Right` or `Bottom`), a `view` function from the editor state to
+elements, optionally an `update` for its own payloads, and optionally a
+visibility setting that the View menu toggles. The built-in panels are
+Hierarchy, Project, Inspector, Console, Profiler and Animation; the Particle
+Effect panel and the audio selection-resource panel are added by their
+subsystems. Panels in one slot share a tab group.
+
+The panels sit in the toolkit's dock, a tree of splits and tab groups. The
+default arrangement is the hierarchy above the project on the left, the
+inspector on the right and the console, animation and profiler tabbed along the
+bottom, around a central node that is left open. Panels can be dragged to
+another group, split off, tabbed together and closed; **View, Reset Layout**
+puts the default back.
+
+### Layout persistence
+
+The dock serialises to JSON in `layout.json` in the per-user configuration
+directory and is rewritten whenever it changes. On start the saved arrangement
+is loaded and reconciled with the panels the program has: a panel it lacks
+joins the tabs of a panel in its slot, and one the program no longer has is
+dropped. An unreadable file is reported in the console and the default is used.
+The visibility toggles in the settings (`editor.ini`) open and close the panels
+they govern.
+
+### The toolkit boundary
+
+The editor's interface is `voxel_gui`, a toolkit with no window and no device.
+A screen is a function from the application's state to a tree of elements,
+rebuilt every frame and generic over the application's message type; painting
+registers the regions that take clicks, drags, wheel, keys, focus and drops, and
+the `Gui` driver routes window events to them and returns messages. It draws into
+a `voxel_ui` draw list that `voxel_render::UiPass` replays.
+
+| Lives in | What |
+| --- | --- |
+| `voxel_gui` | Reusable controls with no knowledge of documents: flex layout, text, scroll areas, splits, popups and tooltips, buttons, checkboxes, text fields, drag values, sliders, combos, colour edits, tabs, trees, tables, menus, drag and drop with typed payloads, the dock, the canvas painter, the theme and the Inter and Lucide fonts |
+| `voxel_editor` | Widgets that know the editor's data: property rows over component schemas, asset slots, the animation timeline, curve and gradient editors, the frame graph, and every panel |
+| `voxel_ui` | The game's control tree. The editor uses it only to preview an interface document inside the Scene view |
+
+A control that two panels could use belongs in `voxel_gui`; one that reads a
+schema, a document or a stage belongs in `voxel_editor`. The game never links
+`voxel_gui`.
 
 ## Attached sessions
 
@@ -232,66 +332,52 @@ expose are wrong.
 
 ### Contribution interfaces
 
-Five interfaces carry that, all in `app/subsystem.hpp`. The first two claim a
+Five interfaces carry that, all in `app/subsystem.rs`. The first two claim a
 component type by its stable key, so nothing dispatches on an enumeration:
 
 | Interface | Responsibility |
 | --- | --- |
-| `InspectorContribution` | Draw a specialised inspector for that component type and emit commands. Optional: a type with no contribution is drawn by the generic inspector from its registered properties. |
-| `GizmoContribution` | Draw handles in the viewport for that component type. |
-| `PanelContribution` | Own a dockable panel. The app registers it with the panel registry without knowing what it is; the audio subsystem uses one for the `.audio` selection-resource editor. |
+| `InspectorContribution` | Return the rows of a specialised inspector for that component type. They are built with a `RowContext` bound to the document, so every edit is a command. Optional: a type with no contribution is drawn by the generic inspector from its registered properties. |
+| `GizmoContribution` | Draw handles in the viewport for that component type into a `GizmoSink`. |
+| `PanelEntry` | Own a dockable panel, added with `SubsystemRegistry::add_panel`. The app installs it in the panel registry without knowing what it is; the audio subsystem uses one for the `.audio` selection-resource editor and the particle subsystem for the Particle Effect panel. |
 | `FrameContribution` | Run once a frame, and hear that the project changed or a document closed. The audio subsystem uses one to advance its preview mixer, duck it while the game runs and stop it on those two events. |
-| `OverlayContribution` | Draw over the Scene view and take the pointer there. It is handed a pointer position in screen pixels with the press, drag, release and cancel state, and returns whether it used the pointer. |
+| `OverlayContribution` | Take the pointer over the Scene view. It is handed a pointer position in window pixels with the press, drag, release and cancel state, and returns whether it used the pointer. |
 
 `OverlayContribution` exists because a subsystem can be two-dimensional.
 `GizmoContribution` draws through `GizmoDraw`, which projects world points
 through the camera, and picking in `viewport/` casts a ray against node bounds:
 both are 3D by construction, and an interface control has neither a world
 position nor a volume. Without a 2D interface, a canvas editor would have to
-live in `viewport/` and know what a control is — exactly the coupling the rule
-above forbids. So the viewport runs the overlays first and skips the transform
-gizmo and the 3D pick for that frame when one reports that it used the pointer,
-and it knows nothing about what any of them drew.
+live in `viewport/` and know what a control is, which is exactly the coupling
+the rule above forbids. So the viewport runs the overlays first and skips the
+transform gizmo and the 3D pick for that frame when one reports that it used the
+pointer, and it knows nothing about what any of them drew.
 
-```cpp
-class ParticleInspector final : public InspectorContribution {
-  public:
-    std::string_view component_type() const noexcept override {
-        return "voxel.particles";
-    }
-
-    void inspect(EditorContext& context,
-                 const ComponentTarget& target) override {
-        EntityEdit edit{context, target.entity};
-        ComponentRecord* record = edit.component(target.component);
-        if (record == nullptr || !begin_property_table("particles")) {
-            return;
-        }
-        float rate = property_float(*record, "rate", 1.0F);
-        if (property_float("Rate", rate, 0.1F, 0.0F, 10000.0F)) {
-            record->set("rate", make_float(rate));
-        }
-        edit.track("Emission rate");
-        end_property_table();
-    }
-};
+```rust
+pub fn register(registry: &mut SubsystemRegistry) {
+    registry.add_inspector(Box::new(AudioSourceInspector));
+    registry.add_gizmo(Rc::new(AudioSourceGizmo));
+}
 ```
 
-`EntityEdit::track` applies the gizmo handle protocol to every property
-widget: read the value, a drag sets it live on the document so the preview
-follows, and release commits one undo entry covering the whole drag. The
-transform gizmo in `viewport/` does the same thing with the pointer instead of
-a slider.
+Then add `audio::register(registry);` to `register_builtin_subsystems` in
+`crates/voxel_editor/src/app/subsystem.rs`, the one place that names the
+subsystems.
+
+Property rows edit through the document with the gesture protocol: read the
+value, a drag sets it live on the document so the preview follows, and release
+commits one undo entry covering the whole drag. The transform gizmo in
+`viewport/` does the same thing with the pointer instead of a slider.
 
 ### Audio preview
 
 Nothing in a document sounds while authoring, for the same reason nothing
-simulates: `EditorApp::plays_audio` is false, so the engine opens no device for
-the editor's scene and skips audio submission entirely. An authored source with
+simulates: `voxel_stage` keeps audio sources, listeners and zones as data, so no
+device is opened for the editor's scene. An authored source with
 autoplay is inert data here.
 
 `subsystems/audio/` owns everything audible in the editor. Its preview mixer is
-a second `AudioWorld` that belongs to the editor alone: it never simulates
+a second audio world that belongs to the editor alone: it never simulates
 game-triggered playback, it has an explicit mute toggle, it ducks when the game
 process starts so two independent mixers do not compete, and it stops when a
 document closes or the project changes. Preview playback is never serialised.
@@ -342,7 +428,7 @@ is drawn as a labelled line across the timeline. A marker is what
 Playing or scrubbing poses the clip's entities in the preview scene so the
 viewport shows the motion; the authored document is untouched and the poses are
 put back when playback stops or another clip is opened. Nothing simulates on its
-own: `App::plays_animation` is false for the editor, so an authored clip is
+own: the stage never runs animation players, so an authored clip is
 inert until the game runs, exactly as authored bodies and audio sources are.
 
 ### Particle effects
@@ -366,11 +452,11 @@ replace them all. Colour ramps are gradient bars edited the same way, with the
 selected stop's colour and alpha below. A sub emitter's effect is dropped onto
 its row from the Project panel.
 
-Every edit is pushed into the preview scene's `ParticleWorld` as it happens,
+Every edit is pushed into the stage's `ParticleWorld` as it happens,
 so each emitter using the effect changes in the viewport before the file is
 saved, and Save, Revert and Ctrl+S work as in the other asset panels. Unlike
 animation and audio, particles do simulate in the editor: they write nothing
-back to the scene, so `App::plays_particles` stays true. The inspector's Restart replays an emitter and Burst
+back to the scene, so the stage steps them every frame. The inspector's Restart replays an emitter and Burst
 fires a whole amount at once, which is how a one-shot effect is looked at again.
 The gizmo draws the emission shape, the emission direction and spread cone, and
 a box around the live particles. The Light section turns an effect into a light
@@ -380,17 +466,16 @@ like smoke, so a cloud fills the space it is released in.
 ### Interface canvas
 
 `subsystems/ui/` owns both the preview and the canvas it is authored on. The
-preview is a `FrameContribution` that points the scene's `Ui` at a letterboxed
-rectangle the size of the project's reference resolution inside the Scene
-panel and holds it inert with `Ui::set_interactive(false)`, so an authored
-button is selected rather than pressed. The canvas is the
-`OverlayContribution` beside it: it hit-tests controls to select them, draws
-the selection with its resize and anchor handles, snaps drags to a grid, to
-the other controls and to guides pulled out of its rulers, and writes every
-gesture as one undo entry through `SetEntityCommand`. `ui_layout.cpp` holds
-the arithmetic — anchors to offsets, presets, snapping — with no ImGui and no
-scene in it, which is what makes it testable in `cpp/editor/tests/`. Guides live
-in the per-project editor state, never in the `.ui` document. The whole
+preview is a `FrameContribution` that points the stage's interface at a
+letterboxed rectangle the size of the project's reference resolution inside the
+Scene view and holds it inert, so an authored button is selected rather than
+pressed. The canvas is the `OverlayContribution` beside it: it hit-tests
+controls to select them, draws the selection with its resize and anchor handles,
+snaps drags to a grid, to the other controls and to guides pulled out of its
+rulers, and writes every gesture as one undo entry. `subsystems/ui/layout.rs`
+holds the arithmetic (anchors to offsets, presets, snapping) with no toolkit and
+no stage in it, which is what makes it testable with plain `#[test]`s. Guides
+live in the per-project editor state, never in the `.ui` document. The whole
 surface is described in [ui.md](ui.md#the-canvas).
 
 ## Authoring is data; triggering stays in C++
@@ -412,7 +497,7 @@ The Scene view keeps no toolbar strip of its own: the tools float over the
 viewport, a column at its top left and the display toggles at its bottom left,
 so the view runs edge to edge. An orientation indicator in the top right shows
 which way the camera faces.
-Dear ImGui persists whatever the user rearranges, so this is a starting layout
+The dock persists whatever the user rearranges, so this is a starting layout
 rather than a fixed one, and **View, Reset Layout** restores it.
 
 | Shortcut | Action |
@@ -426,7 +511,7 @@ rather than a fixed one, and **View, Reset Layout** restores it.
 | `Ctrl+Shift+N` / `Alt+Shift+N` | Create an empty node at the root, or under the selection |
 | `Ctrl+Shift+G` | Group the selection under a new empty parent |
 | `F2` | Rename the selected node |
-| `Q` / `W` / `E` | Select, move, rotate tool |
+| `Q` / `W` / `E` / `R` | Select, move, rotate tool (`R` also rotates) |
 | `T` | Toggle local and world space |
 | `F` / `O` | Frame the selection, frame the origin |
 | `Ctrl+B` / `Ctrl+F5` | Build the project, build and play |
@@ -519,40 +604,26 @@ Viewport navigation:
 | Wheel while right-drag is held | Set the fly speed |
 | Left-click, `Ctrl`+left-click | Pick, add to the selection |
 
-The editor uses Dear ImGui rather than an engine-native widget toolkit.
-Building one would mean docking, trees, property grids, multi-column tables,
-drag and drop, scroll containers and modal dialogs first, blocking the editor
-behind a UI system whose requirements are not yet known. This decides nothing
-about game UI: the engine can grow a runtime UI for players independently.
+The display scale is read from the window and can be overridden in the editor's
+settings together with the font size and the accent colour; the toolkit lays
+out in logical pixels and applies the scale when it writes vertices.
 
-The editor owns the whole surface: the engine draws no Dear ImGui of its own,
-and the editor configures the engine's single Dear ImGui context
-in `configure_ui` — docking, a settings path for the layout, a system interface
-font and its own palette. Sizes are multiplied by the display scale, which is
-read from the system once at startup and can be overridden in the editor's own
-settings.
-
-Icons are glyphs, not images. The interface font is whatever the system
-provides; the [Lucide](https://lucide.dev) icon font is fetched and pinned by
-CMake the way every other dependency is, copied beside the executable, and
-merged into the same atlas, so an icon is drawn by writing its code point in
-line with text and scales with the display scale on its own. `app/icons.hpp`
-names each glyph after its upstream icon, so one can be swapped by looking the
-name up in the font's `codepoints.json`. A build that could not fetch the font
-still runs: `icons_available()` is false, `icon()` yields an empty string, and
-every surface falls back to text, or in the hierarchy to a coloured dot.
+Icons are glyphs, not images. The interface font is Inter and the icon font is
+[Lucide](https://lucide.dev), both embedded in `voxel_gui` with their licences
+(`crates/voxel_gui/assets/`), so an icon is drawn by writing its constant from
+`voxel_gui::icons` in line with text and scales with the display scale on its
+own. `app/icons.rs` maps the editor's own concepts (a light, a model, a prefab)
+to those glyphs.
 
 ## Known gaps
 
-**A viewport that lives in a panel.** The engine composites the scene to the
-swapchain at window size. A viewport inside a panel needs the engine to render
-a scene into an offscreen target of arbitrary size and hand back something the
-interface can draw; the offscreen pass exists but its size is tied to the
-window. Until that is exposed the interface is built over a full-screen render
-with a pass-through central dock node, and the difference is confined to
-`ViewportView`, which already separates where the image is from where input is
-accepted. Render to texture is worth exposing on its own merits — games want
-it for mirrors, cameras, portals and minimaps.
+**One preview stage.** Live documents own voxel grids and their GPU residency,
+so only the current document is realized into the stage. Switching documents
+realizes the other one again.
+
+**Hosting the game needs X11 or Windows.** The Game tab parks the game's own
+window over its area. Under Wayland without XWayland the game still runs and its
+output is still captured, but its window opens beside the editor.
 
 ## Inspector
 

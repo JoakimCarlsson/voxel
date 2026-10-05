@@ -8,8 +8,6 @@ option(VOXEL_ENABLE_SANITIZERS
     "Enable AddressSanitizer in Debug builds" ON)
 option(VOXEL_ENABLE_CLANG_TIDY
     "Run clang-tidy while compiling first-party C++" ON)
-option(VOXEL_ENABLE_IMGUI
-    "Build the Dear ImGui debug and menu user interface" ON)
 option(VOXEL_ENABLE_PROFILER
     "Instrument the engine for the Tracy profiler" OFF)
 option(VOXEL_PROFILER_ON_DEMAND
@@ -100,31 +98,6 @@ endif()
 
 include(FetchContent)
 
-if(VOXEL_ENABLE_IMGUI)
-    FetchContent_Declare(
-        ImGui
-        GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG v1.92.9b-docking
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(ImGui)
-
-    add_library(voxel_imgui STATIC
-        ${imgui_SOURCE_DIR}/imgui.cpp
-        ${imgui_SOURCE_DIR}/imgui_draw.cpp
-        ${imgui_SOURCE_DIR}/imgui_tables.cpp
-        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-    )
-    target_include_directories(voxel_imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
-    target_compile_features(voxel_imgui PUBLIC cxx_std_23)
-    set_target_properties(voxel_imgui PROPERTIES CXX_EXTENSIONS OFF)
-    if(MSVC)
-        target_compile_options(voxel_imgui PRIVATE /w)
-    else()
-        target_compile_options(voxel_imgui PRIVATE -w)
-    endif()
-endif()
-
 if(VOXEL_ENABLE_PROFILER)
     set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
     set(TRACY_STATIC ON CACHE BOOL "" FORCE)
@@ -180,7 +153,6 @@ add_library(voxel_engine STATIC
     platform/rust/dir_watch_rust.cpp
     platform/rust/process_memory_rust.cpp
     platform/window/desktop_window.cpp
-    platform/window/imgui_events_window.cpp
     platform/window/input_window.cpp
     platform/window/process_native.cpp
     platform/window/ui_events_window.cpp
@@ -210,8 +182,6 @@ add_library(voxel_engine STATIC
     ui/ui_native.cpp
     ui/theme.cpp
     ui/ui.cpp
-    ui/imgui/imgui_bridge.cpp
-    ui/imgui/ui_imgui.cpp
     vfx/particle_field.cpp
     vfx/particles.cpp
     voxel/grid_bridge.cpp
@@ -251,11 +221,6 @@ target_link_libraries(voxel_engine PRIVATE Threads::Threads)
 target_compile_definitions(voxel_engine PRIVATE
     VOXEL_BUILD_TYPE_NAME="$<CONFIG>"
     VOXEL_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-
-if(VOXEL_ENABLE_IMGUI)
-    target_link_libraries(voxel_engine PUBLIC voxel_imgui)
-    target_compile_definitions(voxel_engine PUBLIC VOXEL_IMGUI)
-endif()
 
 if(VOXEL_ENABLE_AUDIO)
     target_compile_definitions(voxel_engine PUBLIC VOXEL_AUDIO)

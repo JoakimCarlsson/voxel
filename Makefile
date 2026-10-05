@@ -1,49 +1,40 @@
 TARGET ?= editor
 
 ifeq ($(TARGET),engine)
-BUILD_SOURCE := engine
 BUILD_DIRECTORY := build/engine
-BUILD_TARGET := voxel_engine
-else ifeq ($(TARGET),editor)
-BUILD_SOURCE := editor
-BUILD_DIRECTORY := build/editor
-BUILD_TARGET := voxel_editor voxel_editor_tests
-else ifeq ($(TARGET),cli)
-BUILD_SOURCE := cli
-else
+else ifneq ($(filter $(TARGET),editor cli),$(TARGET))
 $(error TARGET must be 'engine', 'editor' or 'cli')
 endif
 
 .PHONY: run debug build profile fmt lint env
 
 run:
-	cmake -S cpp/editor -B build/editor-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
-		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_EDITOR_BUILD_TESTS=OFF
-	cmake --build build/editor-release --target run_editor
+	cargo run --release -p voxel_editor
 
 debug:
-	cmake -S cpp/editor -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Debug
-	cmake --build build/editor --target run_editor
+	cargo run -p voxel_editor
 
 build:
-ifeq ($(BUILD_SOURCE),cli)
+ifeq ($(TARGET),engine)
+	cmake -S cpp/engine -B $(BUILD_DIRECTORY) -G Ninja -DCMAKE_BUILD_TYPE=Debug
+	cmake --build $(BUILD_DIRECTORY) --target voxel_engine
+else ifeq ($(TARGET),cli)
 	cargo build -p voxel_cli
 else
-	cmake -S cpp/$(BUILD_SOURCE) -B $(BUILD_DIRECTORY) -G Ninja -DCMAKE_BUILD_TYPE=Debug
-	cmake --build $(BUILD_DIRECTORY) --target $(BUILD_TARGET)
+	cargo build -p voxel_editor
 endif
 
 profile:
-	cmake -S cpp/editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-		-DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
-		-DVOXEL_EDITOR_BUILD_TESTS=OFF
-	cmake --build build/profile --target run_editor
+	cmake -S cpp/engine -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF
+	cmake --build build/profile --target voxel_engine
 
 env:
-	cargo build --release -p voxel_cli
+	cargo build --release -p voxel_cli -p voxel_editor
 	cmake -P cmake/env.cmake
 
 fmt:
+	cargo fmt --all
 	cmake -DVOXEL_FORMAT_CHECK=OFF -P cmake/format.cmake
 
 lint:

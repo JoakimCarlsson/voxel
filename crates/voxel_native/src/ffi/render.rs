@@ -1,13 +1,12 @@
 //! The renderer calls: a renderer is named by a nonzero integer, never a
 //! pointer, and the device, the swapchain or offscreen target, the world
-//! renderer, the interface pass and the Dear ImGui pass stay in Rust.
+//! renderer, and the interface pass stay in Rust.
 //!
 //! A renderer draws one frame per [`voxel_renderer_draw`]: the world at the
 //! render extent into the rectangle of the target that fits it, then the
-//! interface and the Dear ImGui draw data last handed over, then the frame is
-//! captured when asked and presented. The interface and Dear ImGui calls take
-//! the renderer token first; their draw data is uploaded when it is handed over
-//! and drawn by the next frame only.
+//! interface draw data last handed over, then the frame is captured when asked
+//! and presented. The interface calls take the renderer token first; their draw
+//! data is uploaded when it is handed over and drawn by the next frame only.
 //!
 //! Every pointer argument is to memory the caller owns, read or written during
 //! the call and never kept. Variable-sized results come back through
@@ -19,21 +18,15 @@
     reason = "this module is where the caller's raw pointers become slices and references"
 )]
 
-use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
-use voxel_render::{
-    Gpu, GpuProfile, ImguiPass, OFFSCREEN_FORMAT, OffscreenTarget, Output, PresentRect, Surface,
-    TextureBlock, UiPass, WorldRenderer, clear_view, draw_overlays, read_texture_rgba8, wgpu,
-};
-use voxel_window::Window;
+use voxel_render::{Backdrop, DrawOutcome, FrameDraw, Renderer, UiDrawData, wgpu};
 
 use super::buffer::Buffer;
 use super::registry::Registry;
 use super::render_frame::{RenderFrameC, frame_from_wire};
-use super::ui_wire::{ImguiFrameC, bytes, imgui_texture_format, with_imgui_frame};
 use super::window::window;
 
 /// The call succeeded.
@@ -44,10 +37,6 @@ const STATUS_READY: i32 = 1;
 
 /// The renderer could not be created; the message buffer says why.
 const STATUS_CREATE_FAILED: i32 = 2;
-
-/// The request was refused: a texture that does not fit, an unknown format or
-/// draw data that cannot be read.
-const STATUS_REFUSED: i32 = 3;
 
 /// A buffer is too small; the result is kept and the sizes needed are written.
 const STATUS_BUFFER_TOO_SMALL: i32 = 4;
@@ -130,230 +119,41 @@ const _: () = {
     assert!(size_of::<CounterC>() == 16);
 };
 
-/// What a renderer draws into.
-enum Target {
-    /// A window's swapchain; the window is kept alive while it is presented to.
-    Window {
-        /// The swapchain.
-        surface: Surface,
-        /// The window the surface was made for.
-        _window: Arc<Window>,
-    },
-    /// An offscreen image, when headless.
-    Offscreen(OffscreenTarget),
-}
-
-/// A captured frame.
-struct Capture {
-    /// Width in pixels.
-    width: u32,
-    /// Height in pixels.
-    height: u32,
-    /// Tightly packed RGBA8.
-    pixels: Vec<u8>,
-}
-
-/// A renderer and the state its calls share between frames.
-struct Renderer {
-    /// The device.
-    gpu: Gpu,
-    /// Where frames go.
-    target: Target,
-    /// The world passes.
-    world: WorldRenderer,
-    /// The control tree's pass.
-    ui: UiPass,
-    /// The Dear ImGui pass.
-    imgui: ImguiPass,
-    /// The requested render resolution; zero follows the target.
-    render_extent: (u32, u32),
-    /// Whether the swapchain is to be configured again before the next frame.
-    resize_requested: bool,
-    /// Whether the next drawn frame is to be read back.
-    capture_requested: bool,
-    /// The frame read back, until it is taken.
-    capture: Option<Capture>,
-    /// Whether interface draw data was handed over since the last frame.
-    ui_ready: bool,
-    /// Whether Dear ImGui draw data was handed over since the last frame.
-    imgui_ready: bool,
-    /// Profiles read back and not yet taken, oldest first.
-    profiles: VecDeque<GpuProfile>,
-}
-
 /// Every renderer.
 static RENDERERS: Registry<Mutex<Renderer>> = Registry::new();
 
-impl Renderer {
-    /// Builds the passes for a device and its target.
-    fn new(gpu: Gpu, target: Target) -> Self {
-        let format = match &target {
-            Target::Window { surface, .. } => surface.format(),
-            Target::Offscreen(_) => OFFSCREEN_FORMAT,
-        };
-        Self {
-            world: WorldRenderer::new(&gpu, format),
-            ui: UiPass::new(&gpu, format),
-            imgui: ImguiPass::new(&gpu, format),
-            gpu,
-            target,
-            render_extent: (0, 0),
-            resize_requested: false,
-            capture_requested: false,
-            capture: None,
-            ui_ready: false,
-            imgui_ready: false,
-            profiles: VecDeque::new(),
-        }
+/// Draws one frame as `draw` describes. The status is the wire frame's when it
+/// could not be read, in which case only the clear colour and the overlays are
+/// drawn.
+fn draw_frame(renderer: &mut Renderer, draw: &DrawC) -> i32 {
+    let clear = wgpu::Color {
+        r: f64::from(draw.clear[0]),
+        g: f64::from(draw.clear[1]),
+        b: f64::from(draw.clear[2]),
+        a: f64::from(draw.clear[3]),
+    };
+    let pixels = (draw.pixel_width, draw.pixel_height);
+    let profile = (draw.profiled != 0).then_some(draw.profile_frame);
+    // SAFETY: the caller guarantees `frame` is null or a valid frame.
+    let wire = unsafe { draw.frame.as_ref() };
+    // SAFETY: the caller guarantees the arrays the frame points to.
+    let converted = wire.map(|wire| unsafe { frame_from_wire(wire) });
+    let (frame, status) = match converted {
+        Some(Ok(frame)) => (Some(frame), STATUS_OK),
+        Some(Err(error)) => (None, error.status()),
+        None => (None, STATUS_OK),
+    };
+    let mut request = match &frame {
+        Some(frame) => FrameDraw::world(frame, pixels),
+        None => FrameDraw::clear(clear, pixels),
     }
-
-    /// The size of the target, after configuring the swapchain for a window
-    /// of `pixels` when it was asked for or the size changed. `None` when the
-    /// window has no area to draw into.
-    fn prepare_target(&mut self, pixels: (u32, u32)) -> Option<(u32, u32)> {
-        match &mut self.target {
-            Target::Window { surface, .. } => {
-                if pixels.0 == 0 || pixels.1 == 0 {
-                    return None;
-                }
-                if self.resize_requested || surface.size() != pixels {
-                    surface.resize(&self.gpu, pixels.0, pixels.1);
-                    self.resize_requested = false;
-                }
-                Some(surface.size())
-            }
-            Target::Offscreen(target) => Some(target.size()),
-        }
+    .on(Backdrop::Clear(clear));
+    if let Some(number) = profile {
+        request = request.profiled(number);
     }
-
-    /// The resolution the world is rendered at in a target of `size`: the
-    /// requested one in a window, else the target's own.
-    fn effective_extent(&self, size: (u32, u32)) -> (u32, u32) {
-        match self.target {
-            Target::Window { .. } if self.render_extent.0 > 0 && self.render_extent.1 > 0 => {
-                self.render_extent
-            }
-            _ => size,
-        }
-    }
-
-    /// Draws one frame: the world, the overlays, the capture and the present,
-    /// after waiting for the GPU to finish the frame before, so one frame is
-    /// in flight.
-    fn draw(&mut self, draw: &DrawC) -> i32 {
-        let Some(size) = self.prepare_target((draw.pixel_width, draw.pixel_height)) else {
-            return STATUS_OK;
-        };
-        self.gpu.wait_idle();
-        let profiled = draw.profiled != 0;
-        if profiled {
-            self.profiles.extend(self.world.finish_profile(&self.gpu));
-        }
-        let surface_frame = match &mut self.target {
-            Target::Window { surface, .. } => match surface.acquire(&self.gpu) {
-                Some(frame) => Some(frame),
-                None => return STATUS_OK,
-            },
-            Target::Offscreen(_) => None,
-        };
-        if surface_frame
-            .as_ref()
-            .is_some_and(|frame| frame.suboptimal())
-        {
-            self.resize_requested = true;
-        }
-        let view = match (&surface_frame, &self.target) {
-            (Some(frame), _) => frame.view().clone(),
-            (None, Target::Offscreen(target)) => target.view().clone(),
-            (None, Target::Window { .. }) => return STATUS_OK,
-        };
-        let status = self.record(draw, &view, size, profiled);
-        if self.capture_requested {
-            self.capture_requested = false;
-            let pixels = match (&surface_frame, &self.target) {
-                (Some(frame), Target::Window { surface, .. }) if surface.can_capture() => {
-                    read_texture_rgba8(&self.gpu, frame.texture()).ok()
-                }
-                (None, Target::Offscreen(target)) => target.read_rgba8(&self.gpu).ok(),
-                _ => None,
-            };
-            self.capture = Some(match pixels {
-                Some(pixels) => Capture {
-                    width: size.0,
-                    height: size.1,
-                    pixels,
-                },
-                None => Capture {
-                    width: 0,
-                    height: 0,
-                    pixels: Vec::new(),
-                },
-            });
-        }
-        if let (Some(frame), Target::Window { surface, .. }) = (surface_frame, &self.target) {
-            surface.present(&self.gpu, frame);
-        }
-        status
-    }
-
-    /// Records the world into `view`, which is `size` pixels, then the
-    /// overlays handed over since the last frame.
-    fn record(
-        &mut self,
-        draw: &DrawC,
-        view: &wgpu::TextureView,
-        size: (u32, u32),
-        profiled: bool,
-    ) -> i32 {
-        let extent = self.effective_extent(size);
-        let rect = PresentRect::fitted(size, extent);
-        let scaled = extent != size;
-        let clear = if scaled {
-            wgpu::Color::BLACK
-        } else {
-            wgpu::Color {
-                r: f64::from(draw.clear[0]),
-                g: f64::from(draw.clear[1]),
-                b: f64::from(draw.clear[2]),
-                a: f64::from(draw.clear[3]),
-            }
-        };
-        let mut status = STATUS_OK;
-        // SAFETY: the caller guarantees `frame` is null or a valid frame.
-        match unsafe { draw.frame.as_ref() } {
-            Some(wire) => {
-                // SAFETY: the caller guarantees the arrays the frame points to.
-                match unsafe { frame_from_wire(wire) } {
-                    Ok(frame) => {
-                        let mut output = Output::new(view, size).placed(rect).cleared_to(clear);
-                        if profiled {
-                            output = output.profiled(draw.profile_frame);
-                        }
-                        self.world.render_to(&self.gpu, &frame, output);
-                    }
-                    Err(error) => {
-                        status = error.status();
-                        self.clear(view, clear);
-                    }
-                }
-            }
-            None => self.clear(view, clear),
-        }
-        self.record_overlays(view);
-        status
-    }
-
-    /// Clears `view` to `color`.
-    fn clear(&self, view: &wgpu::TextureView, color: wgpu::Color) {
-        clear_view(&self.gpu, view, color);
-    }
-
-    /// Draws the interface and then Dear ImGui over `view`, each only when its
-    /// draw data was handed over since the last frame.
-    fn record_overlays(&mut self, view: &wgpu::TextureView) {
-        let ui = std::mem::take(&mut self.ui_ready).then_some(&self.ui);
-        let imgui = std::mem::take(&mut self.imgui_ready).then_some(&self.imgui);
-        draw_overlays(&self.gpu, view, ui, imgui);
+    match renderer.draw(&request) {
+        DrawOutcome::Drawn => status,
+        DrawOutcome::Skipped => STATUS_OK,
     }
 }
 
@@ -420,15 +220,7 @@ pub unsafe extern "C" fn voxel_renderer_create_window(
     // SAFETY: forwarded from the caller's guarantee.
     unsafe {
         create(token, message, || {
-            let (gpu, surface) =
-                Gpu::for_window(Arc::clone(&target), width, height).map_err(|e| e.to_string())?;
-            Ok(Renderer::new(
-                gpu,
-                Target::Window {
-                    surface,
-                    _window: target,
-                },
-            ))
+            Renderer::for_window(target, width, height).map_err(|e| e.to_string())
         })
     }
 }
@@ -450,9 +242,7 @@ pub unsafe extern "C" fn voxel_renderer_create_headless(
     // SAFETY: forwarded from the caller's guarantee.
     unsafe {
         create(token, message, || {
-            let gpu = Gpu::headless().map_err(|e| e.to_string())?;
-            let target = OffscreenTarget::new(&gpu, width, height);
-            Ok(Renderer::new(gpu, Target::Offscreen(target)))
+            Renderer::headless(width, height).map_err(|e| e.to_string())
         })
     }
 }
@@ -460,10 +250,6 @@ pub unsafe extern "C" fn voxel_renderer_create_headless(
 /// Destroys a renderer after the GPU has finished its work.
 #[unsafe(no_mangle)]
 pub extern "C" fn voxel_renderer_destroy(token: u64) {
-    let _ = with_renderer(token, |renderer| {
-        renderer.gpu.wait_idle();
-        STATUS_OK
-    });
     RENDERERS.remove(token);
 }
 
@@ -471,9 +257,7 @@ pub extern "C" fn voxel_renderer_destroy(token: u64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn voxel_renderer_set_vsync(token: u64, enabled: u32) -> i32 {
     with_renderer(token, |renderer| {
-        if let Target::Window { surface, .. } = &mut renderer.target {
-            surface.set_vsync(&renderer.gpu, enabled != 0);
-        }
+        renderer.set_vsync(enabled != 0);
         STATUS_OK
     })
 }
@@ -483,7 +267,7 @@ pub extern "C" fn voxel_renderer_set_vsync(token: u64, enabled: u32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn voxel_renderer_set_render_extent(token: u64, width: u32, height: u32) -> i32 {
     with_renderer(token, |renderer| {
-        renderer.render_extent = (width, height);
+        renderer.set_render_extent(width, height);
         STATUS_OK
     })
 }
@@ -492,7 +276,7 @@ pub extern "C" fn voxel_renderer_set_render_extent(token: u64, width: u32, heigh
 #[unsafe(no_mangle)]
 pub extern "C" fn voxel_renderer_request_resize(token: u64) -> i32 {
     with_renderer(token, |renderer| {
-        renderer.resize_requested = true;
+        renderer.request_resize();
         STATUS_OK
     })
 }
@@ -501,7 +285,7 @@ pub extern "C" fn voxel_renderer_request_resize(token: u64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn voxel_renderer_request_capture(token: u64) -> i32 {
     with_renderer(token, |renderer| {
-        renderer.capture_requested = true;
+        renderer.request_capture();
         STATUS_OK
     })
 }
@@ -509,7 +293,7 @@ pub extern "C" fn voxel_renderer_request_capture(token: u64) -> i32 {
 /// Returns 1 while a capture is requested and not yet drawn, else 0.
 #[unsafe(no_mangle)]
 pub extern "C" fn voxel_renderer_capture_pending(token: u64) -> u32 {
-    let pending = with_renderer(token, |renderer| i32::from(renderer.capture_requested));
+    let pending = with_renderer(token, |renderer| i32::from(renderer.capture_pending()));
     u32::from(pending == 1)
 }
 
@@ -538,7 +322,7 @@ pub unsafe extern "C" fn voxel_renderer_take_capture(
         return STATUS_NULL_ARGUMENT;
     };
     with_renderer(token, |renderer| {
-        let Some(capture) = &renderer.capture else {
+        let Some(capture) = renderer.capture() else {
             return STATUS_OK;
         };
         *width = capture.width;
@@ -547,7 +331,7 @@ pub unsafe extern "C" fn voxel_renderer_take_capture(
         if !unsafe { pixels.fill(&capture.pixels) } {
             return STATUS_BUFFER_TOO_SMALL;
         }
-        renderer.capture = None;
+        drop(renderer.take_capture());
         STATUS_READY
     })
 }
@@ -565,7 +349,7 @@ pub unsafe extern "C" fn voxel_renderer_draw(token: u64, draw: *const DrawC) -> 
     let Some(draw) = (unsafe { draw.as_ref() }) else {
         return STATUS_NULL_ARGUMENT;
     };
-    with_renderer(token, |renderer| renderer.draw(draw))
+    with_renderer(token, |renderer| draw_frame(renderer, draw))
 }
 
 /// Waits for every profiled frame still in flight and keeps its profile to be
@@ -573,8 +357,7 @@ pub unsafe extern "C" fn voxel_renderer_draw(token: u64, draw: *const DrawC) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn voxel_renderer_finish_profile(token: u64) -> i32 {
     with_renderer(token, |renderer| {
-        let finished = renderer.world.finish_profile(&renderer.gpu);
-        renderer.profiles.extend(finished);
+        renderer.finish_profile();
         STATUS_OK
     })
 }
@@ -598,7 +381,7 @@ pub unsafe extern "C" fn voxel_renderer_memory(
     else {
         return STATUS_NULL_ARGUMENT;
     };
-    with_renderer(token, |renderer| match renderer.gpu.memory_usage() {
+    with_renderer(token, |renderer| match renderer.gpu().memory_usage() {
         Some((used, blocks)) => {
             *allocated = used;
             *reserved = blocks;
@@ -648,7 +431,7 @@ pub unsafe extern "C" fn voxel_renderer_take_profile(
         return STATUS_NULL_ARGUMENT;
     };
     with_renderer(token, |renderer| {
-        let Some(profile) = renderer.profiles.front() else {
+        let Some(profile) = renderer.profile() else {
             return STATUS_OK;
         };
         let mut text: Vec<u8> = Vec::new();
@@ -705,7 +488,7 @@ pub unsafe extern "C" fn voxel_renderer_take_profile(
             write_items(&zone_records, zones, zone_capacity);
             write_items(&counter_records, counters, counter_capacity);
         }
-        renderer.profiles.pop_front();
+        drop(renderer.take_profile());
         STATUS_READY
     })
 }
@@ -729,8 +512,9 @@ pub(super) fn present_interface(
             rect_center: vertex.rect_center,
             rect_half: vertex.rect_half,
             color: vertex.color,
-            radius: vertex.radius,
+            radii: vertex.radii,
             stroke: vertex.stroke,
+            border_color: vertex.border_color,
             mode: vertex.mode,
         })
         .collect();
@@ -745,127 +529,16 @@ pub(super) fn present_interface(
         .collect();
     with_renderer(token, |renderer| {
         if let Some((extent, pixels)) = atlas {
-            renderer.ui.set_atlas(&renderer.gpu, extent, extent, pixels);
+            renderer.set_ui_atlas(extent, extent, pixels);
         }
-        renderer.ui.prepare(
-            &renderer.gpu,
+        renderer.prepare_ui(
             size,
-            &voxel_render::UiDrawData {
+            &UiDrawData {
                 vertices: &vertices,
                 indices,
                 commands: &commands,
             },
         );
-        renderer.ui_ready = true;
-        STATUS_OK
-    })
-}
-
-/// Creates a Dear ImGui texture of `format` (0 RGBA32, 1 Alpha8) from all of
-/// `pixels` and writes its nonzero id.
-///
-/// # Safety
-///
-/// `pixels` must be null or readable for `length` bytes, and `id` valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn voxel_imgui_create_texture(
-    renderer: u64,
-    width: u32,
-    height: u32,
-    format: u32,
-    pixels: *const u8,
-    length: u64,
-    id: *mut u64,
-) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (texels, Some(id)) = (unsafe { bytes(pixels, length) }, unsafe { id.as_mut() }) else {
-        return STATUS_NULL_ARGUMENT;
-    };
-    let Some(format) = imgui_texture_format(format) else {
-        return STATUS_REFUSED;
-    };
-    with_renderer(renderer, |renderer| {
-        *id = renderer
-            .imgui
-            .create_texture(&renderer.gpu, width, height, format, texels);
-        if *id == 0 { STATUS_REFUSED } else { STATUS_OK }
-    })
-}
-
-/// Writes the box at `x`, `y` of `width` by `height` texels of a Dear ImGui
-/// texture from `pixels`, the whole texture's pixels in `format`.
-///
-/// # Safety
-///
-/// `pixels` must be null or readable for `length` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn voxel_imgui_update_texture(
-    renderer: u64,
-    id: u64,
-    format: u32,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    pixels: *const u8,
-    length: u64,
-) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let texels = unsafe { bytes(pixels, length) };
-    let Some(format) = imgui_texture_format(format) else {
-        return STATUS_REFUSED;
-    };
-    let block = TextureBlock {
-        x,
-        y,
-        width,
-        height,
-    };
-    with_renderer(renderer, |renderer| {
-        if renderer
-            .imgui
-            .update_texture(&renderer.gpu, id, format, block, texels)
-        {
-            STATUS_OK
-        } else {
-            STATUS_REFUSED
-        }
-    })
-}
-
-/// Releases a Dear ImGui texture; unknown ids are ignored.
-#[unsafe(no_mangle)]
-pub extern "C" fn voxel_imgui_destroy_texture(renderer: u64, id: u64) -> i32 {
-    with_renderer(renderer, |renderer| {
-        renderer.imgui.destroy_texture(id);
-        STATUS_OK
-    })
-}
-
-/// Uploads a Dear ImGui frame's draw data, which the next frame draws over the
-/// interface.
-///
-/// # Safety
-///
-/// `frame` must be valid and its lists and their arrays readable for their
-/// counts.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn voxel_imgui_submit(renderer: u64, frame: *const ImguiFrameC) -> i32 {
-    // SAFETY: the caller guarantees `frame` is valid.
-    let Some(frame) = (unsafe { frame.as_ref() }) else {
-        return STATUS_NULL_ARGUMENT;
-    };
-    with_renderer(renderer, |renderer| {
-        // SAFETY: the caller guarantees the lists and arrays of `frame`.
-        let prepared = unsafe {
-            with_imgui_frame(frame, |size, data| {
-                renderer.imgui.prepare(&renderer.gpu, size, data);
-            })
-        };
-        if prepared.is_none() {
-            return STATUS_REFUSED;
-        }
-        renderer.imgui_ready = true;
         STATUS_OK
     })
 }

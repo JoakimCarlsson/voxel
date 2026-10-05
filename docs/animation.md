@@ -118,8 +118,8 @@ void animation_event(const AnimationEvent& event) override {
 An event key is what makes a hit land when the hammer head visually connects
 rather than when the button was pressed.
 
-`App::plays_animation` gates the pass. The editor returns false: authored
-animation is inert while authoring, exactly as physics and audio are, and the
+`App::plays_animation` gates the pass. The editor never runs it: its `voxel_stage` keeps authored
+animation inert while authoring, exactly as physics and audio, and the
 Animation panel scrubs the clip instead.
 
 ## The component

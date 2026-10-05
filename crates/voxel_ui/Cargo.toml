@@ -11,5 +11,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
 voxel_math = { version = "0.1.0", path = "../voxel_math" }
 voxel_slot = { version = "0.1.0", path = "../voxel_slot" }

@@ -24,13 +24,13 @@ impl DocumentList {
         self.current
     }
 
-    /// Adds a new empty document and makes it current; every kind but scene
-    /// creates a prefab. Returns its index.
+    /// Adds a new empty document of a kind and makes it current. Returns its
+    /// index.
     pub fn create(&mut self, kind: DocumentKind) -> usize {
-        self.add(if kind == DocumentKind::Scene {
-            Document::scene(Default::default(), SceneAsset::default())
-        } else {
-            Document::prefab(Default::default(), EntityAsset::default())
+        self.add(match kind {
+            DocumentKind::Scene => Document::scene(Default::default(), SceneAsset::default()),
+            DocumentKind::Prefab => Document::prefab(Default::default(), EntityAsset::default()),
+            DocumentKind::Ui => Document::ui(Default::default(), EntityAsset::default()),
         })
     }
 
@@ -106,5 +106,25 @@ impl DocumentList {
     /// The open documents in tab order.
     pub fn documents(&self) -> &[Document] {
         &self.documents
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each kind creates a document of that kind with its own untitled name.
+    #[test]
+    fn creating_makes_a_document_of_the_kind() {
+        let mut list = DocumentList::default();
+        for (kind, title) in [
+            (DocumentKind::Scene, "Untitled Scene"),
+            (DocumentKind::Prefab, "Untitled Prefab"),
+            (DocumentKind::Ui, "Untitled Interface"),
+        ] {
+            let index = list.create(kind);
+            assert_eq!(list.at(index).map(Document::kind), Some(kind));
+            assert_eq!(list.at(index).map(Document::title).as_deref(), Some(title));
+        }
     }
 }

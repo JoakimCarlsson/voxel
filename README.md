@@ -1,6 +1,6 @@
 # Voxel
 
-A C++23 voxel game engine: a winit window backed by a wgpu swapchain that
+A C++23 voxel game engine and a Rust editor for it: a winit window backed by a wgpu swapchain that
 raymarches 10 cm voxels from a game-controlled camera, with traced soft
 shadows, ambient occlusion and a temporal denoiser, and a fixed-step
 rigid-body physics world with box colliders that voxel grids can be attached
@@ -13,12 +13,12 @@ entities that carry components, with reusable hierarchies saved as prefabs and
 gameplay written as compiled C++ behaviour components.
 
 The repository is the tool. The Rust workspace is at the root, with its crates in
-`crates/`; the C++ projects live under `cpp/`. `cpp/engine/` is the library a game links: the runtime
+`crates/`; the C++ engine lives under `cpp/`. `cpp/engine/` is the library a game links: the runtime
 and the authored data model it loads, entities, components, scenes and prefabs
 included. `crates/voxel_authoring` is the editing layer over it, undo history and the
-session protocol, which no game links. `cpp/editor/` and the `voxel_cli` crate
+session protocol, which no game links. The `voxel_editor` and `voxel_cli` crates
 are the two programs built on it: the one a person drives and the one an agent
-drives.
+drives. The editor is Rust end to end, on its own UI toolkit `voxel_gui`.
 
 A game is not part of this repository. A game is a
 **project**: a directory of vox models, prefabs and scenes plus its own CMake
@@ -43,26 +43,26 @@ The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVox
 ## Run
 
 ```sh
-make run    # Build and start the editor
+make run    # Build and start the editor (cargo run --release -p voxel_editor)
 make debug  # Build and start a debug editor
 make build  # Build the editor without running it
-make build TARGET=engine # Build only the standalone engine
+make build TARGET=engine # Build only the standalone C++ engine
 make build TARGET=cli # Build the command-line front end with cargo
-make env    # Build the CLI and put it on the PATH
-make profile # Build and run with Tracy instrumentation
-make fmt    # Format first-party C++
+make env    # Build the CLI and the editor and put them on the PATH
+make profile # Build the engine with Tracy instrumentation
+make fmt    # Format first-party Rust and C++
 make lint   # Check formatting, run clang-tidy, rustfmt and clippy
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings  # Rust checks at the root
 ```
 
 `make build` accepts `TARGET=editor` (the default), `engine` and `cli`.
 
-The window hosts a Dear ImGui context for the editor; a game draws no Dear
-ImGui of its own. The engine is instrumented for the Tracy profiler, but that instrumentation is compiled out unless configured on,
+The editor draws its own interface with `voxel_gui`; a game draws no debug
+interface of its own. The engine is instrumented for the Tracy profiler, but that instrumentation is compiled out unless configured on,
 which `make profile` does. See
 [docs/getting-started.md](docs/getting-started.md).
 
-The first configure downloads pinned stb and Dear ImGui sources,
+The first configure downloads pinned stb sources,
 plus Tracy when profiling is enabled, and the first build lets Cargo fetch the
 Rust crates `Cargo.lock` pins, wgpu and winit among them. The WGSL
 shaders live in the `voxel_render` crate and are compiled by wgpu when the
@@ -71,12 +71,15 @@ renderer builds its pipelines.
 ## Tests
 
 ```sh
-make build
-ctest --test-dir build/editor --output-on-failure
-cargo test -p voxel_cli
+cargo test --workspace
+cargo test -p voxel_editor
+make build TARGET=engine
+ctest --test-dir build/engine --output-on-failure
 ```
 
-The tests are headless and need no window or graphics device.
+The tests are headless and need no window or graphics device. The editor can
+also render itself offscreen for a look without a display:
+`voxel_editor <project> --capture out.png --frames 6 --size 1600x900`.
 
 ## Build the engine independently
 
@@ -88,11 +91,11 @@ cmake -S cpp/engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/engine --target voxel_engine
 ```
 
-The editor is standalone in the same way, and pulls in the engine itself:
+The editor and the CLI are Cargo crates and need no CMake:
 
 ```sh
-cmake -S cpp/editor -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/editor --target voxel_editor
+cargo build --release -p voxel_editor
+cargo build -p voxel_cli
 ```
 
 ## Documentation
@@ -102,7 +105,7 @@ Guides:
 | Page | Contents |
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Requirements, build options, a minimal game |
-| [Editor](docs/editor.md) | What the editor is, its layers, and how a subsystem plugs into it |
+| [Editor](docs/editor.md) | What the editor is, its layers, panels and dock, the toolkit boundary, and how a subsystem plugs into it |
 | [Architecture](docs/architecture.md) | Engine layers, dependency direction, lifetime and error rules |
 | [Rendering](docs/rendering.md) | The render passes, G-buffer, denoiser, GPU layouts, shaders |
 | [Physics](docs/physics.md) | Fixed step, solver, broadphase, islands and sleeping |
@@ -110,7 +113,7 @@ Guides:
 | [Particles](docs/particles.md) | Effects, emitters, emission timing, collision, sub emitters, lighting and volumetric smoke |
 | [Audio](docs/audio.md) | Clips, voices, buses, spatialisation, zones and obstruction |
 | [Authoring](docs/authoring.md) | Entities, components, scenes, prefabs, identity, behaviour lifecycle |
-| [User interface](docs/ui.md) | The control tree, anchors, containers, themes, drawing and input routing |
+| [User interface](docs/ui.md) | The game's control tree, anchors, containers, themes, drawing and input routing |
 | [Command line](docs/cli.md) | The `voxel` command: addressing, commands, output, exit codes, attached sessions |
 | [Profiling](docs/profiling.md) | CPU and GPU zones, counters, captures, the Profiler panel and `voxel profile` |
 

@@ -53,8 +53,6 @@ class App {
      * @param input_map Map to configure.
      */
     virtual void configure_input(InputMap& input_map);
-    /** @brief Configures the engine's user interface context. */
-    virtual void configure_ui();
     /**
      * @brief Called once after startup.
      * @param context Engine services.

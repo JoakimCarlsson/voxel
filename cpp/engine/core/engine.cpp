@@ -10,7 +10,6 @@
 #include "platform/window/window.hpp"
 #include "renderer/renderer.hpp"
 #include "scene/render_frame.hpp"
-#include "ui/imgui/ui_imgui.hpp"
 
 #include <algorithm>
 #include <array>
@@ -286,7 +285,6 @@ class FrameHost final {
         ProfilerSession& profiler;
         Window* window;
         Renderer& renderer;
-        UiImgui* ui;
         Input& input;
         Scene& scene;
         SceneRuntime& runtime;
@@ -360,23 +358,15 @@ class FrameHost final {
      * @param event The event.
      */
     void dispatch_event(const WindowEvent& event) {
-        UiImgui& ui = *parts_.ui;
         ui::Ui& ui_system = parts_.context.ui;
         Input& input = parts_.input;
-        ui.process_event(event);
-        const bool imgui_owns_mouse = ui.wants_mouse();
-        const bool imgui_owns_keyboard = ui.wants_keyboard();
-        if (!imgui_owns_mouse && !imgui_owns_keyboard) {
-            if (ui::Event translated; translate_ui_event(event, translated)) {
-                ui_system.push_event(std::move(translated));
-            }
+        if (ui::Event translated; translate_ui_event(event, translated)) {
+            ui_system.push_event(std::move(translated));
         }
         const bool ui_owns_mouse =
-            (imgui_owns_mouse || ui_system.wants_mouse()) &&
-            input.mouse_mode() == MouseMode::Visible;
+            ui_system.wants_mouse() && input.mouse_mode() == MouseMode::Visible;
         InputAccess::process_event(input, event, ui_owns_mouse,
-                                   imgui_owns_keyboard ||
-                                       ui_system.wants_keyboard());
+                                   ui_system.wants_keyboard());
         if (event.kind == WindowEventKind::file_dropped &&
             !event.text.empty()) {
             parts_.app.file_dropped(
@@ -460,10 +450,7 @@ class FrameHost final {
                 window.set_mouse_mode(static_cast<MouseMode>(io.value)));
             return true;
         case VoxelLoopOp::wants_text_input:
-            io.value =
-                ui_system.wants_keyboard() || parts_.ui->wants_text_input()
-                    ? 1U
-                    : 0U;
+            io.value = ui_system.wants_keyboard() ? 1U : 0U;
             return true;
         case VoxelLoopOp::set_text_input:
             window.set_text_input(io.value != 0);
@@ -549,12 +536,8 @@ class FrameHost final {
         Scene& scene = parts_.scene;
         ui::Ui& ui_system = parts_.context.ui;
         switch (op) {
-        case VoxelLoopOp::ui_begin:
-            parts_.ui->begin_frame();
-            return true;
         case VoxelLoopOp::ui_draw:
             ui_system.draw();
-            parts_.ui->end_frame();
             return true;
         case VoxelLoopOp::snapshot_counts:
             counts_ = FrameCounts{};
@@ -590,8 +573,6 @@ class FrameHost final {
         case VoxelLoopOp::submit_interface:
             ui_system.present(parts_.renderer.token(),
                               static_cast<std::uint32_t>(io.width),
-                              static_cast<std::uint32_t>(io.height));
-            parts_.ui->submit(static_cast<std::uint32_t>(io.width),
                               static_cast<std::uint32_t>(io.height));
             return true;
         default:
@@ -759,7 +740,6 @@ int run(App& app, const RunOptions& options) {
         const bool headless = options.headless;
         std::optional<Window> window;
         std::optional<Renderer> renderer;
-        std::optional<UiImgui> ui;
         if (headless) {
             VOXEL_PROFILE_ZONE("renderer");
             renderer.emplace(static_cast<std::uint32_t>(window_config.width),
@@ -775,9 +755,7 @@ int run(App& app, const RunOptions& options) {
         }
         if (!headless) {
             VOXEL_PROFILE_ZONE("user interface");
-            ui.emplace(*window, *renderer);
             bind_desktop_window(&*window);
-            app.configure_ui();
         }
 
         InputMap input_map;
@@ -833,8 +811,7 @@ int run(App& app, const RunOptions& options) {
         profiler.end_frame();
 
         FrameHost{{app, options, profiler, window ? &*window : nullptr,
-                   *renderer, ui ? &*ui : nullptr, input, scene, runtime,
-                   context}}
+                   *renderer, input, scene, runtime, context}}
             .run();
         return 0;
     } catch (const std::exception& error) {

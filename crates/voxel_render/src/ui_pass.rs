@@ -41,10 +41,13 @@ pub struct UiVertex {
     pub rect_half: [f32; 2],
     /// Tint packed as RGBA with red in the lowest byte.
     pub color: u32,
-    /// Corner radius in pixels.
-    pub radius: f32,
-    /// Outline width in pixels.
+    /// Corner radii in pixels: top left, top right, bottom right, bottom left.
+    pub radii: [f32; 4],
+    /// Outline width in pixels: the whole of a stroke, or the border inside a
+    /// rounded fill when above zero.
     pub stroke: f32,
+    /// Border colour of a rounded fill, packed like `color`.
+    pub border_color: u32,
     /// One of the [`mode`] values.
     pub mode: u32,
 }
@@ -152,14 +155,24 @@ impl UiPass {
                 shader_location: 4,
             },
             wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x2,
+                format: wgpu::VertexFormat::Float32x4,
                 offset: 36,
                 shader_location: 5,
             },
             wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Uint32,
-                offset: 44,
+                format: wgpu::VertexFormat::Float32,
+                offset: 52,
                 shader_location: 6,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Unorm8x4,
+                offset: 56,
+                shader_location: 7,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: 60,
+                shader_location: 8,
             },
         ];
         let premultiplied = wgpu::BlendComponent {
@@ -250,6 +263,36 @@ impl UiPass {
         let texture = SampledTexture::new(gpu, &self.texture_layout, &self.sampler, width, height);
         let length = width as usize * height as usize * 4;
         texture.write_all(gpu, &rgba[..length]);
+        let id = self.next_texture;
+        self.next_texture += 1;
+        self.textures.insert(id, texture);
+        id
+    }
+
+    /// Registers a view of a texture someone else owns as a texture the
+    /// interface can draw, and returns its id, or zero when a side is zero. The
+    /// view must be a filterable float 2D view of a texture with
+    /// `TEXTURE_BINDING` usage, and the owner keeps the texture alive for as
+    /// long as the id is drawn; the pass only samples it. The bytes are read as
+    /// they are stored, so an sRGB texture reaches the blend decoded to linear.
+    pub fn register_view(
+        &mut self,
+        gpu: &Gpu,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> u64 {
+        if width == 0 || height == 0 {
+            return 0;
+        }
+        let texture = SampledTexture::external(
+            gpu,
+            &self.texture_layout,
+            &self.sampler,
+            view,
+            width,
+            height,
+        );
         let id = self.next_texture;
         self.next_texture += 1;
         self.textures.insert(id, texture);

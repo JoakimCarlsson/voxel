@@ -1,0 +1,23 @@
+[package]
+name = "voxel_stage"
+description = "The live scene the editor previews: component stores, adapters, realization of documents and the assembly of the render frame."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+voxel_assets = { version = "0.1.0", path = "../voxel_assets" }
+voxel_authoring = { version = "0.1.0", path = "../voxel_authoring" }
+voxel_document = { version = "0.1.0", path = "../voxel_document" }
+voxel_grid = { version = "0.1.0", path = "../voxel_grid" }
+voxel_math = { version = "0.1.0", path = "../voxel_math" }
+voxel_particles = { version = "0.1.0", path = "../voxel_particles" }
+voxel_render = { version = "0.1.0", path = "../voxel_render" }
+voxel_scene = { version = "0.1.0", path = "../voxel_scene" }
+voxel_slot = { version = "0.1.0", path = "../voxel_slot" }
+voxel_ui = { version = "0.1.0", path = "../voxel_ui" }

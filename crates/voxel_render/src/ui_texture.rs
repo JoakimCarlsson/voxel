@@ -1,9 +1,9 @@
-//! The sampled RGBA textures the interface and Dear ImGui passes draw with, and
-//! the bind group layouts they share.
+//! The sampled RGBA textures the interface pass draws with, and
+//! the bind group layouts it uses.
 
 use crate::device::Gpu;
 
-/// The format of every interface and Dear ImGui texture: unsigned normalised
+/// The format of every interface texture: unsigned normalised
 /// RGBA with no sRGB decoding, so stored bytes reach the blend unchanged.
 pub(crate) const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -12,8 +12,9 @@ const BYTES_PER_TEXEL: u32 = 4;
 
 /// A sampled RGBA texture together with the bind group that samples it.
 pub(crate) struct SampledTexture {
-    /// The GPU texture.
-    texture: wgpu::Texture,
+    /// The GPU texture, or none when the view belongs to someone else and the
+    /// texels cannot be written.
+    texture: Option<wgpu::Texture>,
     /// Binds the texture and the shared sampler for the fragment stage.
     group: wgpu::BindGroup,
     /// Width in texels.
@@ -61,7 +62,40 @@ impl SampledTexture {
             ],
         });
         Self {
-            texture,
+            texture: Some(texture),
+            group,
+            width,
+            height,
+        }
+    }
+
+    /// Wraps a view of a texture someone else owns, which must be a filterable
+    /// float 2D view with `TEXTURE_BINDING` usage. Its texels cannot be written
+    /// through this value.
+    pub(crate) fn external(
+        gpu: &Gpu,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("external interface texture"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        Self {
+            texture: None,
             group,
             width,
             height,
@@ -96,9 +130,12 @@ impl SampledTexture {
         if !fits || pitch < block.width * BYTES_PER_TEXEL || (rgba.len() as u64) < needed {
             return false;
         }
+        let Some(texture) = &self.texture else {
+            return false;
+        };
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
+                texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: block.x,
@@ -139,8 +176,8 @@ impl SampledTexture {
 }
 
 /// A rectangle of texels inside a texture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextureBlock {
+#[derive(Clone, Copy)]
+pub(crate) struct TextureBlock {
     /// Left edge in texels.
     pub x: u32,
     /// Top edge in texels.
@@ -151,15 +188,7 @@ pub struct TextureBlock {
     pub height: u32,
 }
 
-/// Expands 8-bit coverage into white RGBA whose alpha is the coverage.
-pub fn expand_alpha8(coverage: &[u8]) -> Vec<u8> {
-    coverage
-        .iter()
-        .flat_map(|alpha| [u8::MAX, u8::MAX, u8::MAX, *alpha])
-        .collect()
-}
-
-/// The bind group layout of a texture and its sampler, used by both passes.
+/// The bind group layout of a texture and its sampler, used by the interface pass.
 pub(crate) fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("interface texture"),
@@ -184,7 +213,7 @@ pub(crate) fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// The linear, clamp-to-edge sampler both passes use.
+/// The linear, clamp-to-edge sampler the interface pass uses.
 pub(crate) fn texture_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("interface sampler"),

@@ -10,4 +10,3 @@ set(FETCHCONTENT_BASE_DIR "${CMAKE_SOURCE_DIR}/.fetchcontent-cache" CACHE PATH
 enable_testing()
 
 add_subdirectory(cpp/engine)
-add_subdirectory(cpp/editor)
