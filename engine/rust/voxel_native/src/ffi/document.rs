@@ -10,9 +10,7 @@
     reason = "this module is where the caller's raw pointers become slices"
 )]
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::slice;
 
 use voxel_document::{
     AssetMeta, AudioPolicy, AudioResource, ClipAsset, EntityAsset, FormatKind, GameSchema, Guid,
@@ -26,13 +24,13 @@ use voxel_document::{
 };
 
 use super::buffer::Buffer;
+use super::call;
 use super::document_layout::{
     get_audio, get_clip, get_document, get_entity_asset, get_game_schema, get_instance, get_json,
     get_particle, get_project, get_scene, get_schemas, put_audio, put_clip, put_diagnostics,
     put_document, put_entity_asset, put_game_schema, put_json, put_particle, put_project,
     put_scene, put_strings,
 };
-use super::status::Status;
 use super::wire::{Reader, Writer};
 
 /// Parses JSON text into the layout of a JSON value.
@@ -398,13 +396,10 @@ fn dispatch(op: u32, request: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Runs a document operation.
 ///
-/// Returns a [`Status`] as an `int32_t`. On `Ok`, `output.length` is the number
-/// of bytes written. On `BufferTooSmall`, `output.length` is the number needed
-/// and the caller repeats the call with a buffer that large; every operation
-/// with side effects answers in at most a few bytes, so a caller that starts
-/// with a buffer of 64 bytes or more never repeats one. On any other status,
-/// `message` holds a UTF-8 description, truncated to its capacity, and
-/// `message.length` is its full length.
+/// Returns a [`Status`](super::status::Status) as an `int32_t`; see
+/// [`call::answer`] for the buffer protocol. Every operation with side effects
+/// answers in at most a few bytes, so a caller that starts with a buffer of 64
+/// bytes or more never repeats one.
 ///
 /// # Safety
 ///
@@ -422,43 +417,10 @@ pub unsafe extern "C" fn voxel_document_call(
     output: *mut Buffer,
     message: *mut Buffer,
 ) -> i32 {
-    // SAFETY: the caller guarantees both pointers are valid and unaliased.
-    let (Some(output), Some(message)) = (unsafe { output.as_mut() }, unsafe { message.as_mut() })
-    else {
-        return Status::Internal as i32;
-    };
-    let request: &[u8] = if length == 0 {
-        &[]
-    } else if input.is_null() {
-        // SAFETY: the caller guarantees `message` is writable for its capacity.
-        return unsafe { fail(message, Status::Internal, "document input pointer is null") };
-    } else {
-        // SAFETY: the caller guarantees `input` is readable for `length` bytes.
-        unsafe { slice::from_raw_parts(input, length) }
-    };
-    match catch_unwind(AssertUnwindSafe(|| dispatch(op, request))) {
-        Ok(Ok(answer)) => {
-            // SAFETY: the caller guarantees `output` is writable for its capacity.
-            if unsafe { output.fill(&answer) } {
-                Status::Ok as i32
-            } else {
-                Status::BufferTooSmall as i32
-            }
-        }
-        // SAFETY: the caller guarantees `message` is writable for its capacity.
-        Ok(Err(text)) => unsafe { fail(message, Status::Runtime, &text) },
-        // SAFETY: the caller guarantees `message` is writable for its capacity.
-        Err(_) => unsafe { fail(message, Status::Internal, "document call panicked") },
+    // SAFETY: the caller's guarantees are exactly those `answer` requires.
+    unsafe {
+        call::answer("document", input, length, output, message, |request| {
+            dispatch(op, request)
+        })
     }
-}
-
-/// Reports a failure: writes its message, truncated, and returns its status.
-///
-/// # Safety
-///
-/// `message` must satisfy the contract of [`Buffer::fill`].
-unsafe fn fail(message: &mut Buffer, status: Status, text: &str) -> i32 {
-    // SAFETY: the caller guarantees `message` is writable for its capacity.
-    unsafe { message.fill(text.as_bytes()) };
-    status as i32
 }

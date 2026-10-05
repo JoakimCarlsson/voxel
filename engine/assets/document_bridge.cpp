@@ -586,6 +586,11 @@ std::string path_text(const std::filesystem::path& path) {
     return std::string{reinterpret_cast<const char*>(text.data()), text.size()};
 }
 
+std::filesystem::path path_from_text(std::string_view text) {
+    return std::filesystem::path{std::u8string{
+        reinterpret_cast<const char8_t*>(text.data()), text.size()}};
+}
+
 std::vector<std::uint8_t> document_call(DocumentOp op,
                                         const ByteWriter& request) {
     const std::vector<std::uint8_t>& bytes = request.bytes();

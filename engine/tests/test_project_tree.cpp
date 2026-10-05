@@ -1,4 +1,3 @@
-#include "assets/change_coalescer.hpp"
 #include "tests/check.hpp"
 
 #include <algorithm>
@@ -15,7 +14,9 @@
 namespace voxel::test {
 namespace {
 
-using Clock = ChangeCoalescer::Clock;
+using Clock = std::chrono::steady_clock;
+
+constexpr std::chrono::milliseconds change_quiet_window{150};
 
 [[nodiscard]] std::filesystem::path scratch_root() {
     std::error_code failure;
@@ -146,54 +147,6 @@ void test_operations(const std::filesystem::path& root) {
     VOXEL_CHECK(!std::filesystem::is_directory(root / "prefabs", failure));
 }
 
-void test_coalescer() {
-    const Clock::time_point base = Clock::time_point{} + std::chrono::hours{1};
-    const Clock::time_point settled = base + change_quiet_window;
-
-    ChangeCoalescer burst;
-    VOXEL_CHECK(burst.empty());
-    burst.push(RawChange{"a.vox", RawChangeKind::Modified}, base);
-    burst.push(RawChange{"a.vox", RawChangeKind::Modified}, base);
-    burst.push(RawChange{"a.vox", RawChangeKind::Modified}, base);
-    VOXEL_CHECK(!burst.empty());
-    VOXEL_CHECK(burst.take_ready(base).empty());
-    const std::vector<TreeChange> once = burst.take_ready(settled);
-    VOXEL_CHECK(once.size() == 1);
-    VOXEL_CHECK(once.front().relative == "a.vox");
-    VOXEL_CHECK(once.front().kind == TreeChangeKind::Modified);
-    VOXEL_CHECK(burst.empty());
-
-    ChangeCoalescer written;
-    written.push(RawChange{"b.vox", RawChangeKind::Created}, base);
-    written.push(RawChange{"b.vox", RawChangeKind::Modified}, base);
-    const std::vector<TreeChange> created = written.take_ready(settled);
-    VOXEL_CHECK(created.size() == 1);
-    VOXEL_CHECK(created.front().kind == TreeChangeKind::Created);
-
-    ChangeCoalescer temporary;
-    temporary.push(RawChange{"c.tmp", RawChangeKind::Created}, base);
-    temporary.push(RawChange{"c.tmp", RawChangeKind::Removed}, base);
-    VOXEL_CHECK(temporary.empty());
-    VOXEL_CHECK(temporary.take_ready(settled).empty());
-
-    ChangeCoalescer lost;
-    lost.push(RawChange{"d.vox", RawChangeKind::Modified}, base);
-    lost.push(RawChange{{}, RawChangeKind::Overflow}, base);
-    const std::vector<TreeChange> rescan = lost.take_ready(base);
-    VOXEL_CHECK(rescan.size() == 1);
-    VOXEL_CHECK(rescan.front().kind == TreeChangeKind::Rescanned);
-    VOXEL_CHECK(lost.empty());
-    VOXEL_CHECK(lost.take_ready(settled).empty());
-
-    ChangeCoalescer partial;
-    partial.push(RawChange{"e.vox", RawChangeKind::Modified}, base);
-    partial.push(RawChange{"f.vox", RawChangeKind::Modified}, settled);
-    const std::vector<TreeChange> first = partial.take_ready(settled);
-    VOXEL_CHECK(first.size() == 1);
-    VOXEL_CHECK(first.front().relative == "e.vox");
-    VOXEL_CHECK(!partial.empty());
-}
-
 [[nodiscard]] std::vector<TreeChange> drain_until(ProjectTree& tree,
                                                   std::string_view relative) {
     std::vector<TreeChange> seen;
@@ -246,7 +199,6 @@ void test_project_tree() {
     test_ignores();
     test_scan(root);
     test_operations(root);
-    test_coalescer();
     test_watcher(root);
     std::error_code failure;
     std::filesystem::remove_all(root, failure);

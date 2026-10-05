@@ -31,14 +31,17 @@ makes one file behave the same way everywhere it is played.
 ## `AssetIndex`
 
 Maps ids to paths by scanning the sidecars under a root. The index is
-disposable: it is rebuilt from source metadata, never trusted as a cache.
+disposable: it is rebuilt from source metadata, never trusted as a cache. The
+index lives in the Rust `voxel_project` crate; the C++ class holds its token and
+a read copy of the entries, refreshed after every call that changes them. It can
+be moved but not copied.
 
 | Method | Notes |
 | --- | --- |
 | `void set_root(std::filesystem::path root)` | Clears the index. |
 | `const std::filesystem::path& root() const noexcept` | |
 | `void scan()` | Walks the root, skipping dot-directories. Assets with no sidecar are ignored. |
-| `void add(Guid id, std::string relative)` | Registers an entry, recording a clash rather than overwriting. |
+| `void add(Guid id, const std::string& relative)` | Registers an entry, recording a clash rather than overwriting. |
 | `std::string path_for(Guid id) const` | Empty when unknown. |
 | `std::filesystem::path absolute_for(Guid id) const` | |
 | `Guid id_for(std::string_view relative) const noexcept` | |

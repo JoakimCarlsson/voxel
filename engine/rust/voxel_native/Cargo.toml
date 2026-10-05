@@ -25,6 +25,7 @@ voxel_diagnostic = { version = "0.1.0", path = "../voxel_diagnostic" }
 voxel_input = { version = "0.1.0", path = "../voxel_input" }
 voxel_math = { version = "0.1.0", path = "../voxel_math" }
 voxel_platform = { version = "0.1.0", path = "../voxel_platform" }
+voxel_project = { version = "0.1.0", path = "../voxel_project" }
 voxel_physics = { version = "0.1.0", path = "../voxel_physics" }
 voxel_render = { version = "0.1.0", path = "../voxel_render" }
 voxel_scene = { version = "0.1.0", path = "../voxel_scene" }

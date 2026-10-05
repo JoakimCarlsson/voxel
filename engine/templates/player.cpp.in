@@ -1,0 +1,127 @@
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <voxel/behavior.hpp>
+#include <voxel/component_type.hpp>
+#include <voxel/engine.hpp>
+#include <voxel/game_schema.hpp>
+
+namespace {
+
+class Door final : public voxel::Behavior {
+  public:
+    void apply_property(std::string_view key,
+                        const voxel::PropertyValue& value) override {
+        if (key == "open_speed") {
+            speed_ = value.number;
+        }
+    }
+
+    void apply_entity(std::string_view key,
+                      voxel::EntityHandle target) override {
+        if (key == "panel") {
+            panel_ = target;
+        }
+    }
+
+    [[nodiscard]] bool validate(std::string& error) const override {
+        if (!panel_.valid()) {
+            error = "the door has no panel";
+            return false;
+        }
+        return true;
+    }
+
+    void initialize() override {
+        closed_ = scene().entity(panel_).transform();
+    }
+
+    void update(const voxel::FrameInfo& frame) override {
+        if (!scene().has_entity(panel_)) {
+            return;
+        }
+        open_ = std::clamp(open_ + frame.delta_seconds * speed_, 0.0F, 1.0F);
+        voxel::Transform moved = closed_;
+        moved.origin = closed_.origin + voxel::Vec3{0.0F, open_, 0.0F};
+        scene().set_entity_transform(panel_, moved);
+    }
+
+  private:
+    float speed_{1.5F};
+    float open_{};
+    voxel::EntityHandle panel_{};
+    voxel::Transform closed_{};
+};
+
+void register_types(voxel::ComponentRegistry& registry) {
+    voxel::ComponentTypeDescriptor type;
+    type.key = "game.door";
+    type.label = "Door";
+
+    voxel::PropertyDescriptor speed;
+    speed.key = "open_speed";
+    speed.label = "Open speed";
+    speed.type = voxel::PropertyType::Float;
+    speed.default_value = voxel::make_float(1.5F);
+    speed.minimum = 0.0F;
+    speed.maximum = 10.0F;
+    speed.step = 0.05F;
+    type.properties.push_back(std::move(speed));
+
+    voxel::PropertyDescriptor panel;
+    panel.key = "panel";
+    panel.label = "Panel";
+    panel.type = voxel::PropertyType::EntityRef;
+    panel.default_value = voxel::make_entity_ref(voxel::EntityReference{});
+    type.properties.push_back(std::move(panel));
+
+    registry.add_behavior(std::move(type),
+                          [] { return std::make_unique<Door>(); });
+}
+
+class Game final : public voxel::App {
+  public:
+    void start(const voxel::AppContext&) override {}
+    void update(const voxel::AppContext&, const voxel::FrameInfo&) override {}
+};
+
+[[nodiscard]] std::string_view option(std::span<char*> arguments,
+                                      std::string_view name) {
+    for (std::size_t index = 1; index + 1 < arguments.size(); ++index) {
+        if (std::string_view{arguments[index]} == name) {
+            return arguments[index + 1];
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] bool schema_export_requested(std::span<char*> arguments) {
+    return !option(arguments, "--voxel-export-schema").empty();
+}
+
+[[nodiscard]] std::filesystem::path schema_path(std::span<char*> arguments) {
+    return std::filesystem::path{option(arguments, "--voxel-export-schema")};
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    register_types(voxel::component_registry());
+    const std::span<char*> arguments{argv, static_cast<std::size_t>(argc)};
+    if (schema_export_requested(arguments)) {
+        const std::string build =
+            voxel::executable_identity(std::filesystem::path{argv[0]});
+        voxel::save_game_schema(
+            voxel::export_game_schema(voxel::component_registry(), build),
+            schema_path(arguments));
+        return 0;
+    }
+    voxel::RunOptions options = voxel::parse_run_options(argc, argv);
+    options.window.title = "Game";
+    Game game;
+    return voxel::run(game, options);
+}

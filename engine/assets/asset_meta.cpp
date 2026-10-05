@@ -1,15 +1,12 @@
 #include "assets/document_bridge.hpp"
 #include "assets/file_io.hpp"
+#include "assets/project_bridge.hpp"
 
-#include <algorithm>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
-#include <voxel/animation_clip.hpp>
 #include <voxel/asset_meta.hpp>
 #include <voxel/audio_clip.hpp>
-#include <voxel/audio_resource.hpp>
-#include <voxel/particle_effect.hpp>
 
 namespace voxel {
 namespace {
@@ -18,20 +15,6 @@ namespace {
  * Extension appended to an asset path to name its metadata sidecar.
  */
 constexpr const char* meta_extension = ".meta";
-/**
- * @brief Lowercases ASCII letters.
- * @param value Text to convert.
- * @return The converted text.
- */
-[[nodiscard]] std::string lowered(std::string value) {
-    std::ranges::transform(value, value.begin(), [](char character) {
-        return static_cast<char>(character >= 'A' && character <= 'Z'
-                                     ? character - 'A' + 'a'
-                                     : character);
-    });
-    return value;
-}
-
 /**
  * @brief Reads the asset identity and audio policy of an answer.
  * @param in Answer being read.
@@ -51,12 +34,12 @@ std::filesystem::path asset_meta_path(const std::filesystem::path& asset) {
 }
 
 bool is_asset_path(const std::filesystem::path& asset) {
-    const std::string extension = lowered(asset.extension().string());
-    return extension == ".vox" || extension == ".scene" ||
-           extension == ".prefab" || extension == ".ui" ||
-           extension == audio_resource_extension ||
-           extension == animation_clip_extension ||
-           extension == particle_effect_extension || is_audio_extension(asset);
+    ByteWriter request;
+    request.string(path_text(asset));
+    const std::vector<std::uint8_t> answer =
+        project_call(ProjectOp::IsAsset, request);
+    ByteReader reader{answer};
+    return reader.boolean();
 }
 
 std::optional<AssetMeta> load_asset_meta(const std::filesystem::path& asset) {
@@ -91,39 +74,37 @@ AssetMeta ensure_asset_meta(const std::filesystem::path& asset) {
     return get_meta(reader);
 }
 
-void AssetIndex::set_root(std::filesystem::path root) {
-    root_ = std::move(root);
-    entries_.clear();
-    duplicates_.clear();
+AssetIndex::AssetIndex() : handle_{voxel_project_index_create()} {}
+
+AssetIndex::~AssetIndex() {
+    if (handle_ != 0) {
+        voxel_project_index_close(handle_);
+    }
 }
 
-const std::filesystem::path& AssetIndex::root() const noexcept {
-    return root_;
+AssetIndex::AssetIndex(AssetIndex&& other) noexcept
+    : handle_{std::exchange(other.handle_, 0)}, root_{std::move(other.root_)},
+      entries_{std::move(other.entries_)},
+      duplicates_{std::move(other.duplicates_)} {}
+
+AssetIndex& AssetIndex::operator=(AssetIndex&& other) noexcept {
+    if (this != &other) {
+        if (handle_ != 0) {
+            voxel_project_index_close(handle_);
+        }
+        handle_ = std::exchange(other.handle_, 0);
+        root_ = std::move(other.root_);
+        entries_ = std::move(other.entries_);
+        duplicates_ = std::move(other.duplicates_);
+    }
+    return *this;
 }
 
-void AssetIndex::scan() {
+void AssetIndex::refresh() {
     entries_.clear();
     duplicates_.clear();
-    std::vector<std::string_view> extensions{
-        ".vox",
-        ".scene",
-        ".prefab",
-        ".ui",
-        audio_resource_extension,
-        animation_clip_extension,
-        particle_effect_extension,
-    };
-    for (const std::string_view extension : audio_extensions()) {
-        extensions.push_back(extension);
-    }
-    ByteWriter request;
-    request.string(path_text(root_));
-    request.count(extensions.size());
-    for (const std::string_view extension : extensions) {
-        request.string(extension);
-    }
     const std::vector<std::uint8_t> answer =
-        document_call(DocumentOp::Scan, request);
+        project_call(ProjectOp::IndexListing, handle_, ByteWriter{});
     ByteReader reader{answer};
     const std::size_t entries = reader.count();
     for (std::size_t index = 0; index < entries; ++index) {
@@ -138,30 +119,39 @@ void AssetIndex::scan() {
     }
 }
 
-void AssetIndex::add(Guid id, std::string relative) {
-    if (!id.valid()) {
-        return;
-    }
-    for (AssetIndexEntry& entry : entries_) {
-        if (entry.id != id) {
-            continue;
-        }
-        if (entry.relative != relative) {
-            duplicates_.push_back(to_string(id) + " is used by " +
-                                  entry.relative + " and " + relative);
-        }
-        return;
-    }
-    entries_.push_back(AssetIndexEntry{id, std::move(relative)});
+void AssetIndex::set_root(std::filesystem::path root) {
+    ByteWriter request;
+    request.string(path_text(root));
+    static_cast<void>(project_call(ProjectOp::IndexSetRoot, handle_, request));
+    root_ = std::move(root);
+    refresh();
+}
+
+const std::filesystem::path& AssetIndex::root() const noexcept {
+    return root_;
+}
+
+void AssetIndex::scan() {
+    static_cast<void>(
+        project_call(ProjectOp::IndexScan, handle_, ByteWriter{}));
+    refresh();
+}
+
+void AssetIndex::add(Guid id, const std::string& relative) {
+    ByteWriter request;
+    request.guid(id);
+    request.string(relative);
+    static_cast<void>(project_call(ProjectOp::IndexAdd, handle_, request));
+    refresh();
 }
 
 std::string AssetIndex::path_for(Guid id) const {
-    for (const AssetIndexEntry& entry : entries_) {
-        if (entry.id == id) {
-            return entry.relative;
-        }
-    }
-    return {};
+    ByteWriter request;
+    request.guid(id);
+    const std::vector<std::uint8_t> answer =
+        project_call(ProjectOp::IndexPathFor, handle_, request);
+    ByteReader reader{answer};
+    return reader.string();
 }
 
 std::filesystem::path AssetIndex::absolute_for(Guid id) const {
@@ -173,12 +163,16 @@ std::filesystem::path AssetIndex::absolute_for(Guid id) const {
 }
 
 Guid AssetIndex::id_for(std::string_view relative) const noexcept {
-    for (const AssetIndexEntry& entry : entries_) {
-        if (entry.relative == relative) {
-            return entry.id;
-        }
+    try {
+        ByteWriter request;
+        request.string(relative);
+        const std::vector<std::uint8_t> answer =
+            project_call(ProjectOp::IndexIdFor, handle_, request);
+        ByteReader reader{answer};
+        return reader.guid();
+    } catch (const std::exception&) {
+        return Guid{};
     }
-    return Guid{};
 }
 
 std::span<const AssetIndexEntry> AssetIndex::entries() const noexcept {

@@ -85,7 +85,7 @@ pub struct AssetScan {
 }
 
 /// The system's description of a failure, without the numeric suffix Rust adds.
-fn describe(problem: &std::io::Error) -> String {
+pub fn describe_io_error(problem: &std::io::Error) -> String {
     let text = problem.to_string();
     match text.rfind(" (os error ") {
         Some(position) => text.get(..position).unwrap_or(&text).to_owned(),
@@ -154,7 +154,7 @@ pub fn replace_file(
             Err(format!(
                 "could not replace {}: {}",
                 path.display(),
-                describe(&problem)
+                describe_io_error(&problem)
             ))
         }
     }
@@ -313,7 +313,7 @@ pub fn move_asset(from: &Path, to: &Path, journal_directory: Option<&Path>) -> R
         return Err(format!(
             "could not move {}: {}",
             from.display(),
-            describe(&problem)
+            describe_io_error(&problem)
         ));
     }
     let meta_from = meta_path(from);
@@ -323,7 +323,7 @@ pub fn move_asset(from: &Path, to: &Path, journal_directory: Option<&Path>) -> R
         return Err(format!(
             "moved {} but could not move its metadata: {}",
             from.display(),
-            describe(&problem)
+            describe_io_error(&problem)
         ));
     }
     discard(&journal);

@@ -1,0 +1,15 @@
+[package]
+name = "voxel_project"
+description = "Projects and their assets: the file tree and its watch, the asset index, project scaffolding, behaviour sources and build steps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+voxel_document = { version = "0.1.0", path = "../voxel_document" }
+voxel_platform = { version = "0.1.0", path = "../voxel_platform" }

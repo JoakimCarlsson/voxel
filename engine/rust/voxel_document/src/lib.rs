@@ -30,9 +30,9 @@ pub use clip_file::{
     write_clip_text,
 };
 pub use files::{
-    AssetMeta, AssetScan, AudioPolicy, IndexedAsset, duplicate_asset, ensure_asset_meta,
-    load_asset_meta, meta_path, move_asset, read_text_file, recover_asset_moves, replace_file,
-    save_asset_meta, scan_assets, write_file,
+    AssetMeta, AssetScan, AudioPolicy, IndexedAsset, describe_io_error, duplicate_asset,
+    ensure_asset_meta, load_asset_meta, meta_path, move_asset, read_text_file, recover_asset_moves,
+    replace_file, save_asset_meta, scan_assets, write_file,
 };
 pub use format::{
     EntityAsset, FormatKind, PREFAB_FORMAT_VERSION, SCENE_FORMAT_VERSION, SceneAsset,

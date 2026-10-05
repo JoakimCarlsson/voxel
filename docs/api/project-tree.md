@@ -11,6 +11,10 @@ put in the project, including `src/*.cpp`, `CMakeLists.txt` and
 `project.voxel`, because a project browser that hides the source is not a
 project browser.
 
+The listing, the watch and the merging of its events live in the Rust
+`voxel_project` crate; `ProjectTree` holds the crate's tree by token and keeps a
+read copy of the listing, refreshed whenever a change is reported.
+
 Watching is the engine's job, not the editor's. The tree is scanned once when
 the root is set and then kept current from native notifications
 (inotify, `ReadDirectoryChangesW` or FSEvents, through the Rust `notify` crate), so a model edited in another application

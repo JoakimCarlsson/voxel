@@ -155,8 +155,8 @@ add_library(voxel_engine STATIC
     assets/guid.cpp
     assets/image_png.cpp
     assets/json.cpp
-    assets/change_coalescer.cpp
     assets/project.cpp
+    assets/project_bridge.cpp
     assets/project_tree.cpp
     assets/property.cpp
     assets/vox_reader.cpp

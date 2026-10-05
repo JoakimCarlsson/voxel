@@ -2536,6 +2536,7 @@ dependencies = [
  "voxel_math",
  "voxel_physics",
  "voxel_platform",
+ "voxel_project",
  "voxel_render",
  "voxel_scene",
  "voxel_ui",
@@ -2559,6 +2560,14 @@ dependencies = [
  "memory-stats",
  "notify",
  "rustix 1.1.5",
+]
+
+[[package]]
+name = "voxel_project"
+version = "0.1.0"
+dependencies = [
+ "voxel_document",
+ "voxel_platform",
 ]
 
 [[package]]

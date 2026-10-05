@@ -225,6 +225,13 @@ class ByteReader final {
 [[nodiscard]] std::string path_text(const std::filesystem::path& path);
 
 /**
+ * @brief Converts UTF-8 text from the Rust crate to a path.
+ * @param text The path as UTF-8.
+ * @return The path, empty for empty text.
+ */
+[[nodiscard]] std::filesystem::path path_from_text(std::string_view text);
+
+/**
  * @brief Runs an operation of the Rust document crate, growing the answer
  * buffer when the first one is too small.
  * @param op Operation to run.

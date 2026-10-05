@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -60,6 +61,20 @@ void save_asset_meta(const std::filesystem::path& asset, const AssetMeta& meta);
 /** @brief Maps asset identifiers to paths under a root. */
 class AssetIndex final {
   public:
+    /** @brief Creates an empty index with no root. */
+    AssetIndex();
+    /** @brief Releases the index. */
+    ~AssetIndex();
+
+    /** @brief Takes over another index's entries. */
+    AssetIndex(AssetIndex&& other) noexcept;
+    /** @brief Takes over another index's entries. */
+    AssetIndex& operator=(AssetIndex&& other) noexcept;
+    /** @brief Copying is disabled. */
+    AssetIndex(const AssetIndex&) = delete;
+    /** @brief Copy assignment is disabled. */
+    AssetIndex& operator=(const AssetIndex&) = delete;
+
     /**
      * @brief Sets the root directory.
      * @param root Root directory.
@@ -79,7 +94,7 @@ class AssetIndex final {
      * @param id Asset identifier.
      * @param relative Path relative to the root.
      */
-    void add(Guid id, std::string relative);
+    void add(Guid id, const std::string& relative);
 
     /**
      * @brief Finds the path of an identifier.
@@ -111,6 +126,11 @@ class AssetIndex final {
     [[nodiscard]] std::span<const std::string> duplicates() const noexcept;
 
   private:
+    /** @brief Copies the entries and duplicates of the index into the read
+     * copy. */
+    void refresh();
+
+    std::uint64_t handle_{};
     std::filesystem::path root_;
     std::vector<AssetIndexEntry> entries_;
     std::vector<std::string> duplicates_;
