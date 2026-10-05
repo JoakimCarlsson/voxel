@@ -1,9 +1,9 @@
 get_filename_component(VOXEL_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
-set(VOXEL_CLI_DIR "${VOXEL_ROOT}/build/cli")
+set(VOXEL_CLI_DIR "${VOXEL_ROOT}/target/release")
 
-if(NOT EXISTS "${VOXEL_CLI_DIR}")
+if(NOT EXISTS "${VOXEL_CLI_DIR}/voxel" AND NOT EXISTS "${VOXEL_CLI_DIR}/voxel.exe")
     message(FATAL_ERROR
-        "${VOXEL_CLI_DIR} does not exist: run make build TARGET=cli first")
+        "no voxel executable in ${VOXEL_CLI_DIR}: run make env to build it")
 endif()
 
 find_program(VOXEL_EXISTING voxel)

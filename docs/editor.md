@@ -171,23 +171,28 @@ document        the edited data, its path and dirty state
 
 The bottom three layers hold most of the logic that can be wrong and none of
 them needs a window, so they live outside the editor entirely, in the
-`voxel_authoring` library under `cpp/authoring/`, and are tested headlessly in
-`cpp/editor/tests/`, the same way `voxel`, `physics` and `core` are. The
-[CLI](cli.md) links the same library, which is what makes an agent's edit
-and a menu's edit the same `Command` applied to the same `Document`.
+Rust crate `crates/voxel_authoring`, which the editor reaches through thin C++
+adapters in `cpp/editor/src/authoring/` over a temporary C ABI in
+`voxel_native`. They are tested headlessly in `cpp/editor/tests/` and in the
+crate, the same way `voxel`, `physics` and `core` are. The [CLI](cli.md) uses the
+same crate directly, which is what makes an agent's edit and a menu's edit the
+same command applied to the same document. Preview, which builds a live `Scene`
+from a document, and the authoring camera stay in the editor, in
+`cpp/editor/src/preview/`.
 
 ```text
-cpp/authoring/
+crates/voxel_authoring/
   src/
     document/       document, command, history, selection, document editing
-    preview/        document to Scene, authoring camera
-    json/           the JSON value type for documents and the session protocol
-    session/        the session protocol an attached editor serves
+    registry/       the component schemas of the engine and of a project's game
+    session/        the session file, discovery and protocol an attached editor serves
 
 cpp/editor/
   src/
     main.cpp
     app/            editor app, panel registry, actions, shortcuts, settings, theme
+    authoring/      thin adapters over voxel_authoring and its temporary C ABI
+    preview/        document to Scene, authoring camera, bounds
     viewport/       viewport, ray picking, tool dispatch, transform gizmo
     panels/         hierarchy, inspector, project, console, property rows, search
     subsystems/     one folder per engine subsystem being authored

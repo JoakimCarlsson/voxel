@@ -109,7 +109,7 @@ raw pointers and no arbitrary object graphs.
 | `voxel.particle_emitter` | A particle effect, emitting, speed scale, amount ratio, tint and seed | One per entity; references a `.particles` asset |
 
 Each type declares a stable namespaced key, a schema version, stable property
-keys, defaults, multiplicity and dependency rules in `ComponentRegistry`. The
+keys, defaults, multiplicity and dependency rules in the component registry, whose built-in schemas are the Rust table in `crates/voxel_document/src/builtin_schema.rs`. The
 data and runtime layers validate those rules, not only the inspector.
 Registered defaults fill newly created components.
 

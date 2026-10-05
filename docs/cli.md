@@ -2,9 +2,10 @@
 
 `voxel` is the command-line front end onto the same documents and commands the
 editor drives. It is not a scripting bridge and not a second authoring model:
-every mutation goes through the same `Command` objects the editor's menus
-issue, validated against the same `ComponentRegistry`, written by the same
-`save_scene` and `save_prefab`. This page is the reference.
+every mutation goes through the same commands the editor's menus issue,
+validated against the same component schemas, and applied by the same Rust
+crate, `voxel_authoring`, which the `voxel_cli` crate calls directly. This page
+is the reference.
 
 ```sh
 voxel scene tree Levels/arena.scene
@@ -16,9 +17,9 @@ voxel project build
 ## Getting it on the PATH
 
 ```sh
-make build TARGET=cli
-ctest --test-dir build/cli --output-on-failure
-make env          # build it and put build/cli on the PATH, idempotently
+cargo build -p voxel_cli   # target/debug/voxel; `make build TARGET=cli` runs the same
+cargo test -p voxel_cli
+make env                   # build it with --release and put target/release on the PATH, idempotently
 ```
 
 `make env` appends to `~/.profile`, `~/.bashrc` and `~/.zshrc` behind a
@@ -33,7 +34,7 @@ running `cmd` picks the change up.
 directory until it finds a `project.voxel`, the way git finds `.git`.
 `VOXEL_PROJECT` overrides the walk. There is no project flag: `cd` is the flag.
 
-The registry it validates against is the built-in component types plus the
+The registry it validates against is the built-in component types, which live in `crates/voxel_document/src/builtin_schema.rs`, plus the
 project's exported [game schema](api/authoring/game-schema.md) when one is
 beside the game binary. A schema older than the executable is refused rather
 than used, with the same check that blocks Play, because an agent editing game
@@ -197,7 +198,7 @@ Environment: `VOXEL_PROJECT`, `VOXEL_FORMAT`, `VOXEL_SESSION`,
 ## Detached and attached
 
 **Detached** is the default. No editor is running; the CLI opens the documents
-it needs, applies commands, saves through `save_scene` and `save_prefab` with
+it needs, applies commands, saves through `voxel_document`'s scene and prefab writers with
 the project's `.voxel-editor/` backup directory, and exits. It refuses a save
 whose file moved underneath it, the same refusal the editor makes.
 
@@ -205,7 +206,7 @@ whose file moved underneath it, the same refusal the editor makes.
 endpoint in `<project>/.voxel-editor/session.json`; `voxel session list` finds
 it, and any command run with `--attach` reads and writes the editor's live
 documents instead of the files. The editor applies the result through
-`Document::apply` on the main thread where it already drains its action queue,
+its `Document::apply` on the main thread where it already drains its action queue,
 so the change is visible in the viewport on the next frame, is one labelled
 entry in the human's undo history that `Ctrl+Z` reverts, and leaves the
 document dirty for the human to save.
@@ -214,7 +215,7 @@ The transport is a loopback socket carrying one JSON request and one JSON
 response per command. It is not a shell and it evaluates nothing: the editor
 answers `hello`, `document`, `apply`, `undo`, `redo` and `history` and refuses
 everything else. The CLI sends the document it edited and the label to file it
-under; the editor never runs CLI code and the CLI never runs editor code.
+under; the editor never runs CLI code and the CLI never runs editor code. Both ends of the protocol are in `voxel_authoring`.
 
 **Project, Allow attached sessions** turns the endpoint off, and the status bar
 shows the session's name and how many edits it has served, so an agent can

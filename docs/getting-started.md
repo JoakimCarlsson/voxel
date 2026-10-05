@@ -55,20 +55,19 @@ make run                 # Configure, build, and start the editor
 make debug               # Configure, build, and start a debug editor
 make build               # Configure and build the editor without running it
 make build TARGET=engine # Configure and build only the standalone engine
-make build TARGET=cli    # Configure and build the command-line front end
+make build TARGET=cli    # Build the command-line front end with cargo
 make profile             # Configure and run a Tracy-instrumented build
 make fmt                 # Format all first-party C++ files
-make lint                # Check formatting and run clang-tidy
+make lint                # Check formatting, run clang-tidy, rustfmt and clippy
 ```
 
-`make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine`,
-`TARGET=authoring` and `TARGET=cli`.
+`make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine` and `TARGET=cli`.
 
 Run the headless tests after `make build`:
 
 ```sh
 ctest --test-dir build/editor --output-on-failure
-ctest --test-dir build/cli --output-on-failure
+cargo test -p voxel_cli
 ```
 
 ## Build options

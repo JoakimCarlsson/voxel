@@ -6,15 +6,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(VOXEL_EDITOR_BUILD_TESTS "Build the headless editor tests" ON)
 
-if(NOT TARGET voxel::authoring)
+if(NOT TARGET voxel::engine)
     if(NOT DEFINED FETCHCONTENT_BASE_DIR)
         get_filename_component(VOXEL_FETCHCONTENT_CACHE
             "${CMAKE_CURRENT_SOURCE_DIR}/../../.fetchcontent-cache" ABSOLUTE)
         set(FETCHCONTENT_BASE_DIR "${VOXEL_FETCHCONTENT_CACHE}"
             CACHE PATH "Shared FetchContent dependency cache")
     endif()
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../authoring"
-                     "${CMAKE_CURRENT_BINARY_DIR}/authoring")
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../engine"
+                     "${CMAKE_CURRENT_BINARY_DIR}/engine")
 endif()
 
 if(NOT VOXEL_ENABLE_IMGUI)
@@ -33,6 +33,11 @@ add_library(voxel_editor_lib STATIC
     src/app/shortcuts.cpp
     src/app/subsystem.cpp
     src/app/theme.cpp
+    src/authoring/bridge.cpp
+    src/authoring/command.cpp
+    src/authoring/document.cpp
+    src/authoring/document_edit.cpp
+    src/authoring/document_list.cpp
     src/panels/project_panel.cpp
     src/panels/console_panel.cpp
     src/panels/profiler_panel.cpp
@@ -40,6 +45,9 @@ add_library(voxel_editor_lib STATIC
     src/panels/inspector_panel.cpp
     src/panels/property_table.cpp
     src/panels/search.cpp
+    src/preview/bounds.cpp
+    src/preview/editor_camera.cpp
+    src/preview/preview.cpp
     src/run/game_launcher.cpp
     src/run/profile_feed.cpp
     src/run/project_builder.cpp
@@ -67,7 +75,9 @@ add_library(voxel_editor_lib STATIC
 add_library(voxel::editor_lib ALIAS voxel_editor_lib)
 target_include_directories(voxel_editor_lib PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(voxel_editor_lib PUBLIC voxel::authoring)
+target_include_directories(voxel_editor_lib PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../engine")
+target_link_libraries(voxel_editor_lib PUBLIC voxel::engine)
 target_compile_features(voxel_editor_lib PUBLIC cxx_std_23)
 set_target_properties(voxel_editor_lib PROPERTIES CXX_EXTENSIONS OFF)
 if(COMMAND voxel_enable_clang_tidy)

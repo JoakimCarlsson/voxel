@@ -14,13 +14,13 @@ use std::path::Path;
 
 use voxel_document::{
     AssetMeta, AudioPolicy, AudioResource, ClipAsset, EntityAsset, FormatKind, GameSchema, Guid,
-    ParticleEffect, SceneAsset, SchemaSet, duplicate_asset, ensure_asset_meta, executable_identity,
-    load_asset_meta, move_asset, parse_json, read_audio_text, read_clip_text, read_entity_text,
-    read_game_schema, read_particle_text, read_project_text, read_scene_text, read_text_file,
-    recover_asset_moves, replace_file, save_asset_meta, scan_assets, validate_audio, validate_clip,
-    validate_document, validate_particle, write_audio_text, write_clip_text, write_entity_text,
-    write_file, write_game_schema, write_json, write_particle_text, write_project_text,
-    write_scene_text,
+    ParticleEffect, SceneAsset, SchemaSet, builtin_schemas, duplicate_asset, ensure_asset_meta,
+    executable_identity, load_asset_meta, move_asset, parse_json, read_audio_text, read_clip_text,
+    read_entity_text, read_game_schema, read_particle_text, read_project_text, read_scene_text,
+    read_text_file, recover_asset_moves, replace_file, save_asset_meta, scan_assets,
+    validate_audio, validate_clip, validate_document, validate_particle, write_audio_text,
+    write_clip_text, write_entity_text, write_file, write_game_schema, write_json,
+    write_particle_text, write_project_text, write_scene_text,
 };
 
 use super::buffer::Buffer;
@@ -29,7 +29,7 @@ use super::document_layout::{
     get_audio, get_clip, get_document, get_entity_asset, get_game_schema, get_instance, get_json,
     get_particle, get_project, get_scene, get_schemas, put_audio, put_clip, put_diagnostics,
     put_document, put_entity_asset, put_game_schema, put_json, put_particle, put_project,
-    put_scene, put_strings,
+    put_scene, put_schemas, put_strings,
 };
 use super::wire::{Reader, Writer};
 
@@ -84,6 +84,8 @@ const OP_EXECUTABLE_IDENTITY: u32 = 23;
 const OP_PROJECT_READ: u32 = 24;
 /// Serialises a project file.
 const OP_PROJECT_WRITE: u32 = 25;
+/// Lists the engine's built-in component schemas in registration order.
+const OP_BUILTIN_SCHEMAS: u32 = 26;
 
 /// The wire code of a clip file.
 const KIND_CLIP: u8 = 3;
@@ -386,6 +388,7 @@ fn dispatch(op: u32, request: &[u8]) -> Result<Vec<u8>, String> {
             out.bytes
                 .extend_from_slice(write_project_text(&settings).as_bytes());
         }
+        OP_BUILTIN_SCHEMAS => put_schemas(&mut out, &builtin_schemas())?,
         _ => return Err(format!("unknown document operation {op}")),
     }
     if !input.finished() {

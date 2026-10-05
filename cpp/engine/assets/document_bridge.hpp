@@ -88,6 +88,7 @@ enum class DocumentOp : std::uint8_t {
     ExecutableIdentity = 23,
     ProjectRead = 24,
     ProjectWrite = 25,
+    BuiltinSchemas = 26,
 };
 
 /** Document file formats; mirror `FormatKind` in the Rust crate. */

@@ -6,6 +6,7 @@
 //! written as text, and every failure is a message the C++ side raises.
 
 mod audio_file;
+pub mod builtin_schema;
 mod clip_file;
 mod files;
 mod format;
@@ -25,6 +26,7 @@ pub use audio_file::{
     AUDIO_RESOURCE_FORMAT_VERSION, AudioEntry, AudioResource, read_audio_text, validate_audio,
     write_audio_text,
 };
+pub use builtin_schema::builtin_schemas;
 pub use clip_file::{
     CLIP_FORMAT_VERSION, ClipAsset, DEFAULT_STEP_SECONDS, read_clip_text, validate_clip,
     write_clip_text,

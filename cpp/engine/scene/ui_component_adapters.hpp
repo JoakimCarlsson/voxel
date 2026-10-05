@@ -1,13 +1,17 @@
 #pragma once
 
-#include <voxel/component_type.hpp>
+#include <memory>
+#include <string_view>
+#include <voxel/component_adapter.hpp>
 
 namespace voxel {
 
 /**
- * @brief Registers the component types that realize ui controls.
- * @param registry Registry that receives the ui component types.
+ * @brief Creates the adapter that realizes a component type as a ui control.
+ * @param key Component type key.
+ * @return The adapter.
  */
-void register_ui_component_types(ComponentRegistry& registry);
+[[nodiscard]] std::unique_ptr<ComponentAdapter>
+make_ui_adapter(std::string_view key);
 
 } // namespace voxel

@@ -50,7 +50,7 @@ What the engine does:
 
 ```text
 Cargo.toml                Cargo workspace root: members are crates/*; Cargo.lock, rustfmt.toml and clippy.toml sit beside it
-crates/                   The Cargo workspace members, built by cpp/engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_project (the project listing and its watch, the asset index, the slot and loading bookkeeping of the asset library's cache, creating and deleting project files, new-project scaffolding, behaviour sources and build steps), voxel_image (the PNG encoder), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache, and the behaviour runtime's bookkeeping: execution order, activation, event subscriptions and spawn requests), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, drawn and measured through a painter the caller backs with its canvas, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
+crates/                   The Cargo workspace members, built by cpp/engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_project (the project listing and its watch, the asset index, the slot and loading bookkeeping of the asset library's cache, creating and deleting project files, new-project scaffolding, behaviour sources and build steps), voxel_authoring (open documents with their history and selection, commands, the editing rules over components, prefab overrides and nodes, the component registry and the session protocol), voxel_cli (the `voxel` binary: command table, parsing, dispatch, output formats and the commands), voxel_image (the PNG encoder), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache, and the behaviour runtime's bookkeeping: execution order, activation, event subscriptions and spawn requests), voxel_grid (voxel grid storage and the stress, fracture and splitting of destruction), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_ui (the control tree: the controls of every interface in one arena, anchors, minimum sizes and the containers, themes and their lookup, the widgets and what they do with an event, hover, capture, focus and popups, drawn and measured through a painter the caller backs with its canvas, with the notifications each control raises), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
 
 cpp/
   engine/
@@ -72,53 +72,47 @@ cpp/
     tests/                  Headless engine tests (voxel_engine_tests, CTest)
     CMakeLists.txt          Standalone project for the voxel_engine library
 
-  authoring/
-    src/document/           Document, command, history, selection, document editing
-    src/preview/            Document to Scene, authoring camera
-    src/json/               JSON reading and writing for the documents and the session protocol
-    src/session/            The session protocol an attached editor serves
-    CMakeLists.txt          Standalone project for the voxel_authoring library
-
   editor/
     src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
+    src/authoring/          Thin C++ adapters over voxel_authoring: Document, commands, document editing and the list of open documents, through the temporary C ABI in `voxel_native`
+    src/preview/            Document to Scene, authoring camera and bounds, editor only
     src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
     src/panels/             Hierarchy, inspector, project, console, property rows, search
     src/subsystems/         One folder per engine subsystem being authored
     src/run/                Launching the game as a separate process
     tests/                  Headless editor tests (voxel_editor_tests, CTest)
     CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
-
-  cli/
-    src/command/            Command table, parsing, dispatch, help
-    src/output/             Human, json, ndjson and tsv writers, exit codes
-    src/session/            Discovery of and attachment to a running editor
-    src/ops/                One file per noun: project, scene, prefab, entity, component, asset, schema
-    tests/                  Headless CLI tests (voxel_cli_tests, CTest)
-    CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
 ```
 
 Keep the engine's project declaration, C++23 requirement, options, dependency
 setup, warnings, sanitizers and static-analysis integration inside
 `cpp/engine/CMakeLists.txt`. The root CMake project is only a workspace that
-composes the four C++ projects under `cpp/`; each builds on its own.
+composes the C++ projects under `cpp/` (the engine and the editor); each builds
+on its own.
 
 The Cargo workspace is the repository root, and every Rust crate is a member of
-`crates/*`, so engine crates and any future authoring, CLI and editor crates are
-siblings. Membership does not imply dependency: the dependency direction below
-holds between crates as it does between the C++ projects. `voxel_native` stays
-the one crate with a C ABI while C++ callers remain.
+`crates/*`, so engine crates and the `voxel_authoring` and `voxel_cli` crates
+are siblings. Membership does not imply dependency: the dependency direction
+below holds between crates as it does between the C++ projects. `voxel_native`
+stays the one crate with a C ABI while C++ callers remain, and it carries the
+temporary C ABI over `voxel_authoring` that the C++ editor calls.
 
-`cpp/authoring/` is the headless document and command layer both front ends share.
-It is not engine, because it is authoring tooling over the engine, and it is
-not editor, because the CLI uses it without a window. Neither front end
-re-implements an edit on an `EntityDocument`, and neither links the other.
+`crates/voxel_authoring` is the headless document and command layer both front
+ends share. It is not engine, because it is authoring tooling over the engine,
+and it is not editor, because the CLI uses it without a window. The `voxel_cli`
+crate depends on it directly; the C++ editor reaches it through thin adapters in
+`cpp/editor/src/authoring/` over a temporary C ABI in `voxel_native`. Neither
+front end re-implements an edit on an entity document, and neither links the
+other. The built-in component schemas live in Rust, in
+`crates/voxel_document/src/builtin_schema.rs`; the C++ engine registers its
+adapters against them by key.
 
 ## Dependency direction
 
 ```text
 game   -> public engine API -> engine implementation -> platform/rendering drivers
-editor -> authoring -> public engine API
-cli    -> authoring -> public engine API
+editor (C++)       -> thin adapters -> voxel_authoring -> engine crates
+voxel_cli (Rust)   -> voxel_authoring -> engine crates
 ```
 
 Dependencies never point the other way. Public headers belong under

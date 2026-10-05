@@ -64,7 +64,7 @@ keeps the existing adapter or factory unless a new one is supplied.
 | Function | Notes |
 | --- | --- |
 | `ComponentRegistry& component_registry()` | The process-wide registry, with the built-in types already registered. A game adds its behaviours to it before `run`. |
-| `void register_builtin_component_types(ComponentRegistry& registry)` | |
+| `void register_builtin_component_types(ComponentRegistry& registry)` | Registers the built-in types. Their descriptors are the Rust table in `crates/voxel_document/src/builtin_schema.rs`; C++ attaches the runtime adapter to each by key. |
 
 ## Built-in keys
 

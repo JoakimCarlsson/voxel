@@ -1,3 +1,4 @@
+#include "assets/document_bridge.hpp"
 #include "scene/ui_component_adapters.hpp"
 
 #include <memory>
@@ -14,62 +15,6 @@
 
 namespace voxel {
 namespace {
-
-/**
- * @brief Builds a property descriptor whose type and default come from a value.
- * @param key Property key.
- * @param label Display label.
- * @param value Default value, which also sets the property type.
- */
-[[nodiscard]] PropertyDescriptor scalar(std::string key, std::string label,
-                                        PropertyValue value) {
-    PropertyDescriptor descriptor;
-    descriptor.key = std::move(key);
-    descriptor.label = std::move(label);
-    descriptor.type = value.type;
-    descriptor.default_value = std::move(value);
-    return descriptor;
-}
-
-/** Limits and drag step of a numeric property. */
-struct Range {
-    float minimum{};
-    float maximum{};
-    float step{0.01F};
-};
-
-/**
- * @brief Builds a float property descriptor with a range.
- * @param key Property key.
- * @param label Display label.
- * @param value Default value.
- * @param range Minimum, maximum and step.
- */
-[[nodiscard]] PropertyDescriptor number(std::string key, std::string label,
-                                        float value, Range range) {
-    PropertyDescriptor descriptor =
-        scalar(std::move(key), std::move(label), make_float(value));
-    descriptor.minimum = range.minimum;
-    descriptor.maximum = range.maximum;
-    descriptor.step = range.step;
-    return descriptor;
-}
-
-/**
- * @brief Builds an enum property descriptor.
- * @param key Property key.
- * @param label Display label.
- * @param options Selectable options.
- * @param value Key of the default option.
- */
-[[nodiscard]] PropertyDescriptor choice(std::string key, std::string label,
-                                        std::vector<PropertyEnumOption> options,
-                                        std::string value) {
-    PropertyDescriptor descriptor =
-        scalar(std::move(key), std::move(label), make_enum(std::move(value)));
-    descriptor.options = std::move(options);
-    return descriptor;
-}
 
 /**
  * @brief Finds the object of a voxel model that a component record selects, or
@@ -341,150 +286,6 @@ class SpotLightAdapter final : public ComponentAdapter {
         }
     }
 };
-
-/** Describes the voxel model component type: its key, label, properties and
- * dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor voxel_model_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::voxel_model};
-    type.label = "Voxel Model";
-    type.category = "Voxel";
-    type.properties.push_back(
-        scalar("asset", "Model", make_asset_ref(AssetReference{})));
-    type.properties.push_back(scalar("object", "Object", make_string({})));
-    return type;
-}
-
-/** Describes the voxel body component type: its key, label, properties and
- * dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor voxel_body_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::voxel_body};
-    type.label = "Voxel Body";
-    type.category = "Voxel";
-    type.required_types.emplace_back(component_keys::voxel_model);
-    type.properties.push_back(
-        choice("mode", "Mode",
-               {PropertyEnumOption{"static", "Static"},
-                PropertyEnumOption{"dynamic", "Dynamic"},
-                PropertyEnumOption{"kinematic", "Kinematic"}},
-               "static"));
-    PropertyDescriptor anchor =
-        scalar("anchor_below", "Anchor below", make_int(-1));
-    anchor.minimum = -1.0F;
-    anchor.maximum = 255.0F;
-    anchor.step = 1.0F;
-    type.properties.push_back(std::move(anchor));
-    return type;
-}
-
-/** Describes the camera component type: its key, label, properties and
- * dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor camera_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::camera};
-    type.label = "Camera";
-    type.properties.push_back(
-        choice("projection", "Projection",
-               {PropertyEnumOption{"perspective", "Perspective"},
-                PropertyEnumOption{"orthographic", "Orthographic"}},
-               "perspective"));
-    type.properties.push_back(number("fov_degrees", "Field of view", 75.0F,
-                                     Range{1.0F, 179.0F, 0.25F}));
-    type.properties.push_back(
-        number("size", "Size", 1.0F, Range{0.01F, 1000.0F, 0.05F}));
-    type.properties.push_back(
-        number("z_near", "Near", 0.05F, Range{0.001F, 100.0F, 0.01F}));
-    type.properties.push_back(
-        number("z_far", "Far", 4000.0F, Range{0.01F, 100000.0F, 1.0F}));
-    type.properties.push_back(choice("keep_aspect", "Keep aspect",
-                                     {PropertyEnumOption{"width", "Width"},
-                                      PropertyEnumOption{"height", "Height"}},
-                                     "height"));
-    type.properties.push_back(
-        number("h_offset", "H offset", 0.0F, Range{-100.0F, 100.0F, 0.01F}));
-    type.properties.push_back(
-        number("v_offset", "V offset", 0.0F, Range{-100.0F, 100.0F, 0.01F}));
-    type.properties.push_back(scalar("current", "Current", make_bool(false)));
-    return type;
-}
-
-/**
- * @brief Marks the other light component types as conflicting with a light
- * type.
- * @param type Light type to update.
- */
-void add_light_exclusions(ComponentTypeDescriptor& type) {
-    for (const std::string_view other :
-         {component_keys::directional_light, component_keys::point_light,
-          component_keys::spot_light}) {
-        if (type.key != other) {
-            type.conflicting_types.emplace_back(other);
-        }
-    }
-}
-
-/** Describes the directional light component type: its key, label, properties
- * and dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor directional_light_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::directional_light};
-    type.label = "Directional Light";
-    type.category = "Light";
-    add_light_exclusions(type);
-    type.properties.push_back(scalar("color", "Colour", make_color(Color{})));
-    type.properties.push_back(
-        number("energy", "Energy", 1.0F, Range{0.0F, 1000.0F, 0.05F}));
-    type.properties.push_back(number("angular_size", "Angular size", 1.0F,
-                                     Range{0.0F, 30.0F, 0.01F}));
-    type.properties.push_back(scalar("shadow", "Shadow", make_bool(true)));
-    type.properties.push_back(
-        scalar("cloud_shadow", "Cloud shadow", make_bool(true)));
-    return type;
-}
-
-/** Describes the point light component type: its key, label, properties and
- * dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor point_light_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::point_light};
-    type.label = "Point Light";
-    type.category = "Light";
-    add_light_exclusions(type);
-    type.properties.push_back(scalar("color", "Colour", make_color(Color{})));
-    type.properties.push_back(
-        number("energy", "Energy", 1.0F, Range{0.0F, 1000.0F, 0.05F}));
-    type.properties.push_back(
-        number("range", "Range", 5.0F, Range{0.01F, 500.0F, 0.05F}));
-    type.properties.push_back(
-        number("size", "Size", 0.0F, Range{0.0F, 10.0F, 0.01F}));
-    type.properties.push_back(scalar("shadow", "Shadow", make_bool(true)));
-    return type;
-}
-
-/** Describes the spot light component type: its key, label, properties and
- * dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor spot_light_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::spot_light};
-    type.label = "Spot Light";
-    type.category = "Light";
-    add_light_exclusions(type);
-    type.properties.push_back(scalar("color", "Colour", make_color(Color{})));
-    type.properties.push_back(
-        number("energy", "Energy", 1.0F, Range{0.0F, 1000.0F, 0.05F}));
-    type.properties.push_back(
-        number("range", "Range", 5.0F, Range{0.01F, 500.0F, 0.05F}));
-    type.properties.push_back(
-        number("size", "Size", 0.0F, Range{0.0F, 10.0F, 0.01F}));
-    type.properties.push_back(
-        number("angle_degrees", "Angle", 45.0F, Range{1.0F, 89.0F, 0.25F}));
-    type.properties.push_back(
-        number("angle_blend", "Blend", 0.15F, Range{0.0F, 1.0F, 0.005F}));
-    type.properties.push_back(scalar("shadow", "Shadow", make_bool(true)));
-    return type;
-}
-
 /**
  * @brief Reads the audio bus a record names.
  * @param record Record with a bus property.
@@ -752,162 +553,6 @@ class ParticleEmitterAdapter final : public ComponentAdapter {
     }
 };
 
-/** @brief Returns the built-in audio buses as enum options. */
-[[nodiscard]] std::vector<PropertyEnumOption> bus_options() {
-    return {PropertyEnumOption{std::string{audio_buses::master}, "Master"},
-            PropertyEnumOption{std::string{audio_buses::music}, "Music"},
-            PropertyEnumOption{std::string{audio_buses::effects}, "Effects"},
-            PropertyEnumOption{std::string{audio_buses::ambient}, "Ambient"},
-            PropertyEnumOption{std::string{audio_buses::ui}, "Interface"}};
-}
-
-/** Describes the audio source component type: its key, label, properties and
- * dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor audio_source_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::audio_source};
-    type.label = "Audio Source";
-    type.category = "Audio";
-    type.properties.push_back(
-        scalar("resource", "Resource", make_asset_ref(AssetReference{})));
-    type.properties.push_back(scalar("autoplay", "Autoplay", make_bool(false)));
-    type.properties.push_back(scalar("loop", "Loop", make_bool(false)));
-    type.properties.push_back(scalar("spatial", "Spatial", make_bool(true)));
-    type.properties.push_back(
-        choice("bus", "Bus", bus_options(), std::string{audio_buses::effects}));
-    type.properties.push_back(
-        number("gain", "Gain", 1.0F, Range{0.0F, 4.0F, 0.01F}));
-    type.properties.push_back(
-        number("pitch", "Pitch", 1.0F, Range{0.01F, 8.0F, 0.01F}));
-    type.properties.push_back(number("minimum_distance", "Minimum distance",
-                                     1.0F, Range{0.01F, 1000.0F, 0.05F}));
-    type.properties.push_back(number("maximum_distance", "Maximum distance",
-                                     100.0F, Range{0.02F, 10000.0F, 0.5F}));
-    type.properties.push_back(
-        choice("attenuation", "Attenuation",
-               {PropertyEnumOption{"inverse", "Inverse distance"},
-                PropertyEnumOption{"linear", "Linear"},
-                PropertyEnumOption{"none", "None"}},
-               "inverse"));
-    type.properties.push_back(number("cone_inner_degrees", "Cone inner", 360.0F,
-                                     Range{0.0F, 360.0F, 1.0F}));
-    type.properties.push_back(number("cone_outer_degrees", "Cone outer", 360.0F,
-                                     Range{0.0F, 360.0F, 1.0F}));
-    type.properties.push_back(number("cone_outer_gain", "Cone outer gain", 0.0F,
-                                     Range{0.0F, 1.0F, 0.01F}));
-    type.properties.push_back(scalar("doppler", "Doppler", make_bool(false)));
-    type.properties.push_back(number("doppler_scale", "Doppler scale", 1.0F,
-                                     Range{0.0F, 10.0F, 0.05F}));
-    type.properties.push_back(
-        number("reverb_send", "Reverb send", 0.0F, Range{0.0F, 1.0F, 0.01F}));
-    PropertyDescriptor priority = scalar("priority", "Priority", make_int(0));
-    priority.minimum = -128.0F;
-    priority.maximum = 127.0F;
-    priority.step = 1.0F;
-    type.properties.push_back(std::move(priority));
-    type.properties.push_back(
-        scalar("occlusion", "Occlusion", make_bool(true)));
-    return type;
-}
-
-/** Describes the audio listener component type: its key, label, properties and
- * dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor audio_listener_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::audio_listener};
-    type.label = "Audio Listener";
-    type.category = "Audio";
-    type.properties.push_back(
-        number("gain", "Gain", 1.0F, Range{0.0F, 4.0F, 0.01F}));
-    type.properties.push_back(scalar("active", "Active", make_bool(true)));
-    return type;
-}
-
-/** Describes the audio zone component type: its key, label, properties and
- * dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor audio_zone_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::audio_zone};
-    type.label = "Audio Zone";
-    type.category = "Audio";
-    type.properties.push_back(scalar("half_extents", "Half extents",
-                                     make_vec3(Vec3{2.0F, 2.0F, 2.0F})));
-    PropertyDescriptor priority = scalar("priority", "Priority", make_int(0));
-    priority.minimum = -128.0F;
-    priority.maximum = 127.0F;
-    priority.step = 1.0F;
-    type.properties.push_back(std::move(priority));
-    type.properties.push_back(
-        scalar("exclusive", "Exclusive", make_bool(false)));
-    type.properties.push_back(number("transition_distance",
-                                     "Transition distance", 1.0F,
-                                     Range{0.01F, 100.0F, 0.05F}));
-    type.properties.push_back(number("transition_seconds", "Transition time",
-                                     0.35F, Range{0.0F, 10.0F, 0.01F}));
-    type.properties.push_back(
-        number("reverb_send", "Reverb send", 0.0F, Range{0.0F, 1.0F, 0.01F}));
-    type.properties.push_back(number("reverb_decay", "Reverb decay", 1.2F,
-                                     Range{0.05F, 12.0F, 0.05F}));
-    type.properties.push_back(number("reverb_damping", "Reverb damping", 0.5F,
-                                     Range{0.0F, 1.0F, 0.01F}));
-    type.properties.push_back(number("high_frequency_damping",
-                                     "High frequency damping", 0.0F,
-                                     Range{0.0F, 1.0F, 0.01F}));
-    type.properties.push_back(
-        number("ambient_gain", "Ambient gain", 1.0F, Range{0.0F, 4.0F, 0.01F}));
-    type.properties.push_back(
-        scalar("ambience", "Ambience", make_asset_ref(AssetReference{})));
-    return type;
-}
-
-/** Describes the animation player component type: its key, label, properties
- * and dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor animation_player_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::animation_player};
-    type.label = "Animation Player";
-    type.category = "Animation";
-    PropertyDescriptor clips =
-        scalar("clips", "Clips", make_array(std::vector<PropertyValue>{}));
-    clips.element_type = PropertyType::AssetRef;
-    clips.max_items = 32;
-    type.properties.push_back(std::move(clips));
-    type.properties.push_back(
-        scalar("autoplay", "Autoplay", make_string(std::string{})));
-    type.properties.push_back(
-        number("speed", "Speed", 1.0F, Range{-8.0F, 8.0F, 0.01F}));
-    type.properties.push_back(
-        number("blend", "Blend", 0.0F, Range{0.0F, 4.0F, 0.01F}));
-    type.properties.push_back(
-        number("capture", "Capture", 0.0F, Range{0.0F, 4.0F, 0.01F}));
-    type.properties.push_back(
-        scalar("root_motion", "Root motion", make_string(std::string{})));
-    return type;
-}
-
-/** Describes the particle emitter component type: its key, label, properties
- * and dependency rules. */
-[[nodiscard]] ComponentTypeDescriptor particle_emitter_type() {
-    ComponentTypeDescriptor type;
-    type.key = std::string{component_keys::particle_emitter};
-    type.label = "Particle Emitter";
-    type.category = "Effects";
-    type.properties.push_back(
-        scalar("effect", "Effect", make_asset_ref(AssetReference{})));
-    type.properties.push_back(scalar("emitting", "Emitting", make_bool(true)));
-    type.properties.push_back(
-        number("speed_scale", "Speed scale", 1.0F, Range{0.0F, 64.0F, 0.01F}));
-    type.properties.push_back(
-        number("amount_ratio", "Amount ratio", 1.0F, Range{0.0F, 1.0F, 0.01F}));
-    type.properties.push_back(scalar("tint", "Tint", make_color(Color{})));
-    PropertyDescriptor seed = scalar("seed", "Seed", make_int(0));
-    seed.minimum = 0.0F;
-    seed.maximum = 2147483647.0F;
-    seed.step = 1.0F;
-    type.properties.push_back(std::move(seed));
-    return type;
-}
-
 } // namespace
 
 std::optional<Aabb>
@@ -915,23 +560,68 @@ ComponentAdapter::local_bounds(AssetLibrary&, const ComponentRecord&) const {
     return std::nullopt;
 }
 
+namespace {
+
+/**
+ * @brief Creates the adapter that realizes a built-in component type.
+ * @param type Descriptor of the component type.
+ * @return The adapter, or null when the type is data only.
+ */
+[[nodiscard]] std::unique_ptr<ComponentAdapter>
+make_builtin_adapter(const ComponentTypeDescriptor& type) {
+    if (type.key == component_keys::voxel_model) {
+        return std::make_unique<VoxelModelAdapter>();
+    }
+    if (type.key == component_keys::voxel_body) {
+        return std::make_unique<VoxelBodyAdapter>();
+    }
+    if (type.key == component_keys::camera) {
+        return std::make_unique<CameraAdapter>();
+    }
+    if (type.key == component_keys::directional_light) {
+        return std::make_unique<DirectionalLightAdapter>();
+    }
+    if (type.key == component_keys::point_light) {
+        return std::make_unique<PointLightAdapter>();
+    }
+    if (type.key == component_keys::spot_light) {
+        return std::make_unique<SpotLightAdapter>();
+    }
+    if (type.key == component_keys::audio_source) {
+        return std::make_unique<AudioSourceAdapter>();
+    }
+    if (type.key == component_keys::audio_listener) {
+        return std::make_unique<AudioListenerAdapter>();
+    }
+    if (type.key == component_keys::audio_zone) {
+        return std::make_unique<AudioZoneAdapter>();
+    }
+    if (type.key == component_keys::animation_player) {
+        return std::make_unique<AnimationPlayerAdapter>();
+    }
+    if (type.key == component_keys::particle_emitter) {
+        return std::make_unique<ParticleEmitterAdapter>();
+    }
+    if (type.category == component_categories::user_interface) {
+        return make_ui_adapter(type.key);
+    }
+    return nullptr;
+}
+
+} // namespace
+
 void register_builtin_component_types(ComponentRegistry& registry) {
-    registry.add(voxel_model_type(), std::make_unique<VoxelModelAdapter>());
-    registry.add(voxel_body_type(), std::make_unique<VoxelBodyAdapter>());
-    registry.add(camera_type(), std::make_unique<CameraAdapter>());
-    registry.add(directional_light_type(),
-                 std::make_unique<DirectionalLightAdapter>());
-    registry.add(point_light_type(), std::make_unique<PointLightAdapter>());
-    registry.add(spot_light_type(), std::make_unique<SpotLightAdapter>());
-    registry.add(audio_source_type(), std::make_unique<AudioSourceAdapter>());
-    registry.add(audio_listener_type(),
-                 std::make_unique<AudioListenerAdapter>());
-    registry.add(audio_zone_type(), std::make_unique<AudioZoneAdapter>());
-    registry.add(animation_player_type(),
-                 std::make_unique<AnimationPlayerAdapter>());
-    registry.add(particle_emitter_type(),
-                 std::make_unique<ParticleEmitterAdapter>());
-    register_ui_component_types(registry);
+    const std::vector<std::uint8_t> bytes =
+        document_call(DocumentOp::BuiltinSchemas, ByteWriter{});
+    ByteReader answer{bytes};
+    for (ComponentTypeDescriptor& type : get_component_types(answer)) {
+        std::unique_ptr<ComponentAdapter> adapter = make_builtin_adapter(type);
+        if (adapter == nullptr) {
+            registry.add(std::move(type));
+        } else {
+            registry.add(std::move(type), std::move(adapter));
+        }
+    }
 }
 
 } // namespace voxel

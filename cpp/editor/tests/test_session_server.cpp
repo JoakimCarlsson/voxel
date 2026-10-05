@@ -4,6 +4,9 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <future>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <voxel/document_file.hpp>
@@ -11,8 +14,6 @@
 
 namespace voxel::editor::test {
 namespace {
-
-using authoring::Value;
 
 class TempProject final {
   public:
@@ -56,21 +57,77 @@ class TempProject final {
     Guid id_{};
 };
 
-[[nodiscard]] Value request_of(const std::string& what) {
-    Value request = Value::object();
-    request.set("request", what);
-    return request;
+/**
+ * @brief Quotes text as a JSON string.
+ * @param text Text to quote.
+ */
+[[nodiscard]] std::string quoted(const std::string& text) {
+    std::string out{"\""};
+    for (const char character : text) {
+        switch (character) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            out += character;
+        }
+    }
+    return out + "\"";
 }
 
-[[nodiscard]] const Value& result_of(const Value& reply) {
-    static const Value empty;
-    const Value* found = reply.find("result");
-    return found == nullptr ? empty : *found;
+/**
+ * @brief Builds a request that names no document.
+ * @param what Request name.
+ */
+[[nodiscard]] std::string request_of(const std::string& what) {
+    return "{\"request\":" + quoted(what) + "}";
 }
 
-[[nodiscard]] bool accepted(const Value& reply) {
-    const Value* ok = reply.find("ok");
-    return ok != nullptr && ok->as_bool();
+/**
+ * @brief Sends a request to the server over its socket while polling it.
+ * @param server Server to ask.
+ * @param documents Open documents the server edits.
+ * @param root Project asset root.
+ * @param console Console that reports activity.
+ * @param request The request as JSON text.
+ */
+[[nodiscard]] SessionReply ask(SessionServer& server,
+                               authoring::DocumentList& documents,
+                               const std::filesystem::path& root,
+                               ConsoleLog& console,
+                               const std::string& request) {
+    const std::uint16_t port = server.port();
+    std::future<SessionReply> reply =
+        std::async(std::launch::async,
+                   [&request, port] { return ask_session(port, request); });
+    while (reply.wait_for(std::chrono::milliseconds{1}) !=
+           std::future_status::ready) {
+        server.poll(documents, root, console);
+    }
+    return reply.get();
+}
+
+/**
+ * @brief Reads a whole file.
+ * @param path File to read.
+ */
+[[nodiscard]] std::string read_all(const std::filesystem::path& path) {
+    std::ifstream stream{path, std::ios::binary};
+    std::ostringstream text;
+    text << stream.rdbuf();
+    return text.str();
 }
 
 } // namespace
@@ -80,91 +137,80 @@ void test_session_server() {
     ConsoleLog console;
     SessionServer server;
     DocumentList documents;
+    const std::filesystem::path session_file =
+        project.root() / ".voxel-editor" / "session.json";
 
     server.start(project.root(), console);
     VOXEL_CHECK(server.listening());
     VOXEL_CHECK(server.port() != 0);
-    const std::optional<authoring::SessionInfo> advertised =
-        authoring::read_session(project.root());
-    VOXEL_CHECK(advertised.has_value());
-    VOXEL_CHECK(advertised.has_value() && advertised->port == server.port());
+    VOXEL_CHECK(read_all(session_file)
+                    .find("\"port\":" + std::to_string(server.port())) !=
+                std::string::npos);
 
-    const Value hello =
-        server.handle(documents, project.root(), request_of("hello"), console);
-    VOXEL_CHECK(accepted(hello));
-    VOXEL_CHECK(result_of(hello).find("name") != nullptr);
+    const auto accepted = [&](const std::string& request) {
+        return ask(server, documents, project.root(), console, request)
+            .accepted;
+    };
+    const auto answered = [&](const std::string& request) {
+        return ask(server, documents, project.root(), console, request);
+    };
 
-    Value fetch = request_of("document");
-    fetch.set("path", std::string{"scenes/main.scene"});
-    const Value document =
-        server.handle(documents, project.root(), fetch, console);
-    VOXEL_CHECK(accepted(document));
+    const SessionReply hello = answered(request_of("hello"));
+    VOXEL_CHECK(hello.accepted);
+    VOXEL_CHECK(hello.text.find("\"name\"") != std::string::npos);
+
+    const std::string document_request =
+        "{\"request\":\"document\",\"path\":\"scenes/main.scene\"}";
+    const SessionReply document = answered(document_request);
+    VOXEL_CHECK(document.accepted);
     VOXEL_CHECK(documents.size() == 1);
-    const Value* text = result_of(document).find("text");
-    VOXEL_CHECK(text != nullptr);
-    if (text == nullptr) {
-        return;
-    }
+    VOXEL_CHECK(document.text.find("\"kind\":\"scene\"") != std::string::npos);
 
-    SceneAsset edited = read_scene_text(text->as_text());
+    const std::filesystem::path scene_path =
+        project.root() / "scenes" / "main.scene";
+    SceneAsset edited = load_scene(scene_path);
     set_node_name(edited.content, project.entity(), "Renamed by an agent");
-    Value apply = request_of("apply");
-    apply.set("path", std::string{"scenes/main.scene"});
-    apply.set("label", std::string{"Rename"});
-    apply.set("text", write_scene_text(edited));
-    const Value applied =
-        server.handle(documents, project.root(), apply, console);
-    VOXEL_CHECK(accepted(applied));
+    const std::string apply =
+        "{\"request\":\"apply\",\"path\":\"scenes/main.scene\","
+        "\"label\":\"Rename\",\"text\":" +
+        quoted(write_scene_text(edited)) + "}";
+    VOXEL_CHECK(accepted(apply));
     VOXEL_CHECK(documents.current() != nullptr);
     VOXEL_CHECK(node_name(documents.current()->content(), project.entity()) ==
                 "Renamed by an agent");
     VOXEL_CHECK(documents.current()->modified());
     VOXEL_CHECK(documents.current()->history().can_undo());
     VOXEL_CHECK(documents.current()->history().undo_name() == "Rename");
-    VOXEL_CHECK(
-        node_name(load_scene(project.root() / "scenes" / "main.scene").content,
-                  project.entity()) == "Root");
+    VOXEL_CHECK(node_name(load_scene(scene_path).content, project.entity()) ==
+                "Root");
 
-    const Value focused =
-        server.handle(documents, project.root(), request_of("focus"), console);
-    VOXEL_CHECK(accepted(focused));
+    VOXEL_CHECK(accepted(request_of("focus")));
 
-    const Value history = server.handle(documents, project.root(),
-                                        request_of("history"), console);
-    VOXEL_CHECK(accepted(history));
-    VOXEL_CHECK(result_of(history).items().size() == 1);
+    const SessionReply history = answered(request_of("history"));
+    VOXEL_CHECK(history.accepted);
+    VOXEL_CHECK(history.text.find("\"depth\":1") != std::string::npos);
 
-    const Value undone =
-        server.handle(documents, project.root(), request_of("undo"), console);
-    VOXEL_CHECK(accepted(undone));
+    VOXEL_CHECK(accepted(request_of("undo")));
     VOXEL_CHECK(node_name(documents.current()->content(), project.entity()) ==
                 "Root");
 
-    const Value redone =
-        server.handle(documents, project.root(), request_of("redo"), console);
-    VOXEL_CHECK(accepted(redone));
+    VOXEL_CHECK(accepted(request_of("redo")));
     VOXEL_CHECK(node_name(documents.current()->content(), project.entity()) ==
                 "Renamed by an agent");
 
-    const Value again =
-        server.handle(documents, project.root(), request_of("redo"), console);
-    VOXEL_CHECK(!accepted(again));
+    VOXEL_CHECK(!accepted(request_of("redo")));
 
-    Value missing = request_of("document");
-    missing.set("path", std::string{"scenes/nothing.scene"});
-    VOXEL_CHECK(
-        !accepted(server.handle(documents, project.root(), missing, console)));
+    VOXEL_CHECK(!accepted(
+        "{\"request\":\"document\",\"path\":\"scenes/nothing.scene\"}"));
 
-    VOXEL_CHECK(!accepted(server.handle(documents, project.root(),
-                                        request_of("evaluate"), console)));
+    VOXEL_CHECK(!accepted(request_of("evaluate")));
 
     server.set_allowed(false);
-    VOXEL_CHECK(!accepted(server.handle(documents, project.root(),
-                                        request_of("hello"), console)));
+    VOXEL_CHECK(!accepted(request_of("hello")));
 
     server.stop();
     VOXEL_CHECK(!server.listening());
-    VOXEL_CHECK(!authoring::read_session(project.root()).has_value());
+    VOXEL_CHECK(!std::filesystem::exists(session_file));
 }
 
 } // namespace voxel::editor::test

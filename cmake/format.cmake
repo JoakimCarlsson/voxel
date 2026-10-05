@@ -9,12 +9,8 @@ file(GLOB_RECURSE VOXEL_FORMAT_FILES
     LIST_DIRECTORIES FALSE
     "${VOXEL_ROOT}/cpp/engine/*.cpp"
     "${VOXEL_ROOT}/cpp/engine/*.hpp"
-    "${VOXEL_ROOT}/cpp/authoring/*.cpp"
-    "${VOXEL_ROOT}/cpp/authoring/*.hpp"
     "${VOXEL_ROOT}/cpp/editor/*.cpp"
     "${VOXEL_ROOT}/cpp/editor/*.hpp"
-    "${VOXEL_ROOT}/cpp/cli/*.cpp"
-    "${VOXEL_ROOT}/cpp/cli/*.hpp"
 )
 list(SORT VOXEL_FORMAT_FILES)
 

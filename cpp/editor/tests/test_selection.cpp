@@ -2,13 +2,18 @@
 #include "tests/check.hpp"
 #include "tests/document_fixtures.hpp"
 
+#include <memory>
+#include <utility>
+
 namespace voxel::editor::test {
 
 void test_selection() {
     const TwoEntities made = two_entities();
     const Guid missing = generate_guid();
-
-    Selection selection;
+    SceneAsset asset;
+    asset.content = made.content;
+    Document document = Document::scene("selection.scene", std::move(asset));
+    Selection& selection = document.selection();
     VOXEL_CHECK(selection.empty());
     VOXEL_CHECK(!selection.primary().valid());
 
@@ -32,7 +37,11 @@ void test_selection() {
     selection.toggle(missing);
     VOXEL_CHECK(selection.contains(missing));
 
-    selection.retain_valid(made.content);
+    const EntityRecord original = *find_entity(document.content(), made.parent);
+    EntityRecord renamed = original;
+    renamed.name = "Renamed";
+    document.apply(std::make_unique<SetEntityCommand>(
+        original, renamed, "Rename", DocumentChange::Node));
     VOXEL_CHECK(!selection.contains(missing));
     VOXEL_CHECK(selection.contains(made.parent));
     VOXEL_CHECK(selection.primary() == made.parent);
@@ -46,7 +55,8 @@ void test_selection() {
     VOXEL_CHECK(selection.empty());
 
     selection.add(missing);
-    selection.retain_valid(EntityDocument{});
+    document.apply(
+        std::make_unique<ReplaceStateCommand>(DocumentState{}, "Clear"));
     VOXEL_CHECK(selection.empty());
     VOXEL_CHECK(!selection.primary().valid());
 }

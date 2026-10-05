@@ -2486,6 +2486,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel_authoring"
+version = "0.1.0"
+dependencies = [
+ "voxel_document",
+ "voxel_math",
+ "voxel_platform",
+ "voxel_project",
+]
+
+[[package]]
+name = "voxel_cli"
+version = "0.1.0"
+dependencies = [
+ "voxel_animation",
+ "voxel_audio",
+ "voxel_audio_device",
+ "voxel_authoring",
+ "voxel_diagnostic",
+ "voxel_document",
+ "voxel_math",
+ "voxel_project",
+]
+
+[[package]]
 name = "voxel_core"
 version = "0.1.0"
 dependencies = [
@@ -2535,6 +2559,7 @@ dependencies = [
  "voxel_animation",
  "voxel_audio",
  "voxel_audio_device",
+ "voxel_authoring",
  "voxel_core",
  "voxel_diagnostic",
  "voxel_document",

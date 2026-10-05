@@ -15,58 +15,67 @@ namespace {
     return copy;
 }
 
+[[nodiscard]] std::string_view name_of(const Document& document, Guid node) {
+    return find_entity(document.content(), node)->name;
+}
+
 } // namespace
 
 void test_history() {
     const TwoEntities made = two_entities();
-    DocumentState state{made.content, SceneSettings{}};
-    const EntityRecord original = *find_entity(state.content, made.parent);
-    History history;
+    SceneAsset asset;
+    asset.content = made.content;
+    Document document = Document::scene("history.scene", std::move(asset));
+    const EntityRecord original = *find_entity(document.content(), made.parent);
 
-    VOXEL_CHECK(!history.can_undo());
-    VOXEL_CHECK(!history.can_redo());
-    VOXEL_CHECK(history.saved());
+    VOXEL_CHECK(!document.history().can_undo());
+    VOXEL_CHECK(!document.history().can_redo());
+    VOXEL_CHECK(document.history().saved());
 
-    const HistoryStep first =
-        history.push(state, std::make_unique<SetEntityCommand>(
-                                original, renamed(original, "Renamed"),
-                                "Rename", DocumentChange::Node));
-    VOXEL_CHECK(first.applied);
-    VOXEL_CHECK(first.change == DocumentChange::Node);
-    VOXEL_CHECK(first.node == made.parent);
-    VOXEL_CHECK(find_entity(state.content, made.parent)->name == "Renamed");
-    VOXEL_CHECK(history.can_undo());
-    VOXEL_CHECK(!history.can_redo());
-    VOXEL_CHECK(!history.saved());
-    VOXEL_CHECK(history.undo_name() == "Rename");
+    document.apply(std::make_unique<SetEntityCommand>(
+        original, renamed(original, "Renamed"), "Rename",
+        DocumentChange::Node));
+    VOXEL_CHECK(document.take_change() == DocumentChange::Node);
+    VOXEL_CHECK(document.take_focus() == made.parent);
+    VOXEL_CHECK(name_of(document, made.parent) == "Renamed");
+    VOXEL_CHECK(document.history().can_undo());
+    VOXEL_CHECK(!document.history().can_redo());
+    VOXEL_CHECK(!document.history().saved());
+    VOXEL_CHECK(document.history().undo_name() == "Rename");
 
-    VOXEL_CHECK(history.undo(state).applied);
-    VOXEL_CHECK(find_entity(state.content, made.parent)->name == "Parent");
-    VOXEL_CHECK(history.can_redo());
-    VOXEL_CHECK(history.saved());
+    document.undo();
+    VOXEL_CHECK(name_of(document, made.parent) == "Parent");
+    VOXEL_CHECK(document.history().can_redo());
+    VOXEL_CHECK(document.history().saved());
+    VOXEL_CHECK(document.history().redo_name() == "Rename");
 
-    VOXEL_CHECK(history.redo(state).applied);
-    VOXEL_CHECK(find_entity(state.content, made.parent)->name == "Renamed");
-    history.mark_saved();
-    VOXEL_CHECK(history.saved());
+    document.redo();
+    VOXEL_CHECK(name_of(document, made.parent) == "Renamed");
+    document.mark_saved();
+    VOXEL_CHECK(document.history().saved());
 
-    VOXEL_CHECK(history.undo(state).applied);
-    VOXEL_CHECK(!history.saved());
+    document.undo();
+    VOXEL_CHECK(!document.history().saved());
 
-    static_cast<void>(
-        history.push(state, std::make_unique<SetEntityCommand>(
-                                original, renamed(original, "Other"),
-                                "Rename again", DocumentChange::Node)));
-    VOXEL_CHECK(!history.can_redo());
-    VOXEL_CHECK(history.depth() == 1);
+    document.apply(std::make_unique<SetEntityCommand>(
+        original, renamed(original, "Other"), "Rename again",
+        DocumentChange::Node));
+    VOXEL_CHECK(!document.history().can_redo());
+    VOXEL_CHECK(document.history().depth() == 1);
 
-    VOXEL_CHECK(!history.push(state, nullptr).applied);
-    history.clear();
-    VOXEL_CHECK(!history.can_undo());
-    VOXEL_CHECK(!history.can_redo());
-    VOXEL_CHECK(history.saved());
-    VOXEL_CHECK(!history.undo(state).applied);
-    VOXEL_CHECK(!history.redo(state).applied);
+    document.apply(nullptr);
+    VOXEL_CHECK(document.history().depth() == 1);
+
+    document.undo();
+    VOXEL_CHECK(!document.history().can_undo());
+    VOXEL_CHECK(document.history().depth() == 0);
+    document.undo();
+    VOXEL_CHECK(document.history().depth() == 0);
+    VOXEL_CHECK(name_of(document, made.parent) == "Parent");
+    document.redo();
+    document.redo();
+    VOXEL_CHECK(!document.history().can_redo());
+    VOXEL_CHECK(name_of(document, made.parent) == "Other");
 }
 
 } // namespace voxel::editor::test

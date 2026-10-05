@@ -1,10 +1,9 @@
 #pragma once
 
 #include "app/authoring.hpp"
-#include "session/session.hpp"
-#include "session/socket.hpp"
 
-#include "json/value.hpp"
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -12,12 +11,31 @@ namespace voxel::editor {
 
 class ConsoleLog;
 
+/** @brief What an attached session answered. */
+struct SessionReply {
+    bool accepted{false};
+    std::string text;
+};
+
+/**
+ * @brief Sends one request to the session listening on a loopback port and
+ * waits for its reply; the server must be polled meanwhile.
+ * @param port Port the session listens on.
+ * @param request The request as JSON text.
+ * @return Whether the session accepted it, then its result as one line of JSON
+ * or the reason it refused.
+ * @throws std::runtime_error When the request is not JSON.
+ */
+[[nodiscard]] SessionReply ask_session(std::uint16_t port,
+                                       const std::string& request);
+
 /** @brief Loopback server that lets the command line attach to the editor and
- * edit its open documents. */
+ * edit its open documents. The server lives in Rust and polls the list of open
+ * documents there; this class starts it, polls it and reports what it did. */
 class SessionServer final {
   public:
     /** @brief Creates a stopped server. */
-    SessionServer() = default;
+    SessionServer();
     /** @brief Stops the server. */
     ~SessionServer();
 
@@ -39,7 +57,7 @@ class SessionServer final {
      * @brief Sets whether attached edits are accepted.
      * @param allowed True to accept requests.
      */
-    void set_allowed(bool allowed) noexcept;
+    void set_allowed(bool allowed);
     /** @brief Tells whether attached edits are accepted. */
     [[nodiscard]] bool allowed() const noexcept;
     /** @brief Tells whether the server is listening. */
@@ -58,27 +76,19 @@ class SessionServer final {
      * @param asset_root Project asset root.
      * @param console Console that reports activity.
      */
-    void poll(DocumentList& documents, const std::filesystem::path& asset_root,
-              ConsoleLog& console);
-
-    /**
-     * @brief Executes one request against the open documents.
-     * @param documents Open documents.
-     * @param asset_root Project asset root.
-     * @param request Decoded request.
-     * @param console Console that reports activity.
-     * @return The response value.
-     */
-    [[nodiscard]] authoring::Value
-    handle(DocumentList& documents, const std::filesystem::path& asset_root,
-           const authoring::Value& request, ConsoleLog& console);
+    void poll(authoring::DocumentList& documents,
+              const std::filesystem::path& asset_root, ConsoleLog& console);
 
   private:
-    authoring::Listener listener_;
-    std::filesystem::path root_;
+    /** @brief Reads the server's state back from Rust. */
+    void refresh_state();
+
+    std::uint64_t server_{};
+    bool allowed_{true};
+    bool listening_{false};
+    std::uint16_t port_{};
     std::string name_;
     std::size_t served_{};
-    bool allowed_{true};
 };
 
 } // namespace voxel::editor

@@ -46,8 +46,8 @@ constexpr float status_bar_padding = 4.0F;
  * @param document Document to edit.
  * @param name Undo menu label.
  */
-void remove_selection(Document& document, std::string name) {
-    remove_nodes(document, document.selection().nodes(), std::move(name));
+void remove_selection(Document& document, const std::string& name) {
+    remove_nodes(document, document.selection().nodes(), name);
 }
 
 /**

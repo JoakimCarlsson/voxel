@@ -15,9 +15,10 @@ gameplay written as compiled C++ behaviour components.
 The repository is the tool. The Rust workspace is at the root, with its crates in
 `crates/`; the C++ projects live under `cpp/`. `cpp/engine/` is the library a game links: the runtime
 and the authored data model it loads, entities, components, scenes and prefabs
-included. `cpp/authoring/` is the editing layer over it, undo history and the
-session protocol, which no game links. `cpp/editor/` and `cpp/cli/` are the two
-programs built on both: the one a person drives and the one an agent drives.
+included. `crates/voxel_authoring` is the editing layer over it, undo history and the
+session protocol, which no game links. `cpp/editor/` and the `voxel_cli` crate
+are the two programs built on it: the one a person drives and the one an agent
+drives.
 
 A game is not part of this repository. A game is a
 **project**: a directory of vox models, prefabs and scenes plus its own CMake
@@ -46,15 +47,15 @@ make run    # Build and start the editor
 make debug  # Build and start a debug editor
 make build  # Build the editor without running it
 make build TARGET=engine # Build only the standalone engine
-make build TARGET=cli # Build the command-line front end
+make build TARGET=cli # Build the command-line front end with cargo
 make env    # Build the CLI and put it on the PATH
 make profile # Build and run with Tracy instrumentation
 make fmt    # Format first-party C++
-make lint   # Check formatting and run clang-tidy
+make lint   # Check formatting, run clang-tidy, rustfmt and clippy
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings  # Rust checks at the root
 ```
 
-`make build` accepts `TARGET=editor` (the default), `engine`, `authoring` and `cli`.
+`make build` accepts `TARGET=editor` (the default), `engine` and `cli`.
 
 The window hosts a Dear ImGui context for the editor; a game draws no Dear
 ImGui of its own. The engine is instrumented for the Tracy profiler, but that instrumentation is compiled out unless configured on,
@@ -72,8 +73,7 @@ renderer builds its pipelines.
 ```sh
 make build
 ctest --test-dir build/editor --output-on-failure
-make build TARGET=cli
-ctest --test-dir build/cli --output-on-failure
+cargo test -p voxel_cli
 ```
 
 The tests are headless and need no window or graphics device.

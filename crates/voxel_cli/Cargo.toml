@@ -1,0 +1,29 @@
+[package]
+name = "voxel_cli"
+description = "The voxel command-line front end."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "voxel_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "voxel"
+path = "src/main.rs"
+
+[dependencies]
+voxel_animation = { version = "0.1.0", path = "../voxel_animation" }
+voxel_audio = { version = "0.1.0", path = "../voxel_audio" }
+voxel_audio_device = { version = "0.1.0", path = "../voxel_audio_device" }
+voxel_authoring = { version = "0.1.0", path = "../voxel_authoring" }
+voxel_diagnostic = { version = "0.1.0", path = "../voxel_diagnostic" }
+voxel_document = { version = "0.1.0", path = "../voxel_document" }
+voxel_math = { version = "0.1.0", path = "../voxel_math" }
+voxel_project = { version = "0.1.0", path = "../voxel_project" }
