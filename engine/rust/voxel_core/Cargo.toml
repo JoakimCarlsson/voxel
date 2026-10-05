@@ -1,0 +1,13 @@
+[package]
+name = "voxel_core"
+description = "The engine loop's own logic: command line run options, frame timing and fixed-step planning."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

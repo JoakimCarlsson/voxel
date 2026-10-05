@@ -62,6 +62,13 @@ class ProfileCaptureReader final {
   public:
     /** @param frame_limit Maximum frames retained, 0 for unlimited. */
     explicit ProfileCaptureReader(std::size_t frame_limit = 0);
+    /** @brief Releases the parser. */
+    ~ProfileCaptureReader();
+
+    ProfileCaptureReader(const ProfileCaptureReader&) = delete;
+    ProfileCaptureReader& operator=(const ProfileCaptureReader&) = delete;
+    ProfileCaptureReader(ProfileCaptureReader&&) = delete;
+    ProfileCaptureReader& operator=(ProfileCaptureReader&&) = delete;
 
     /** @brief Appends text and parses every complete line; failures stop
      * parsing and set error(). */
@@ -83,13 +90,14 @@ class ProfileCaptureReader final {
     }
 
   private:
-    /** @brief Parses one capture line, the header first. */
-    void read_line(std::string_view line);
+    /** @brief Mirrors the changes the parser made into the capture and
+     * refreshes the error and header state. */
+    void sync();
 
     ProfileCapture capture_;
-    std::string pending_;
     std::string error_;
     std::size_t frame_limit_{};
+    std::uint64_t token_{};
     bool header_{false};
 };
 

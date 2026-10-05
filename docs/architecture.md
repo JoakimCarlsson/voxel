@@ -39,7 +39,7 @@ What the engine does:
   allocations per frame.
 - Records nested CPU zones, GPU timestamp zones, zones from other threads and
   per-frame counters into a `.vprof` capture when run with `--profile`, and emits the same zones to
-  Tracy in profiler builds. The recorder lives in `core/` and stays usable
+  Tracy in profiler builds. The recorder lives in the Rust crate `voxel_diagnostic`, behind facades in `core/`, and stays usable
   without a window or graphics device; the GPU half is the Rust world
   renderer's timestamp queries, whose zones `Renderer` hands to the recorder.
   See [Profiling](profiling.md).

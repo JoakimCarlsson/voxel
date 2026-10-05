@@ -1,6 +1,8 @@
-#include <algorithm>
-#include <cmath>
+#include "core/input_bridge.hpp"
+
+#include <array>
 #include <stdexcept>
+#include <utility>
 #include <voxel/input.hpp>
 
 namespace voxel {
@@ -9,77 +11,123 @@ namespace {
 /** The live Input instance that Input::get returns, or null. */
 Input* active_input{};
 
+constexpr auto key_count = static_cast<std::size_t>(Key::count);
+constexpr auto button_count = static_cast<std::size_t>(MouseButton::count);
+
 /**
- * @brief Validates a binding or action strength.
- * @param strength Strength to check.
- * @return The strength unchanged.
- * @throws std::invalid_argument When it is not finite or outside 0 to 1.
+ * @brief Views an action name as the bytes the bridge takes.
+ * @param action Action name.
+ * @return A pointer to its first byte.
  */
-float checked_strength(float strength) {
-    if (!std::isfinite(strength) || strength < 0.0F || strength > 1.0F) {
+[[nodiscard]] const std::uint8_t* bytes_of(std::string_view action) noexcept {
+    return reinterpret_cast<const std::uint8_t*>(action.data());
+}
+
+/**
+ * @brief Raises the exception a refused bridge status stands for.
+ * @param status Status the bridge returned; 0 does nothing.
+ * @throws std::invalid_argument For every other status.
+ */
+void check_status(std::uint32_t status) {
+    switch (status) {
+    case 0:
+        return;
+    case 1:
+        throw std::invalid_argument{"input action must not be empty"};
+    case 2:
+        throw std::invalid_argument{"invalid input key"};
+    case 3:
         throw std::invalid_argument{"input strength must be between 0 and 1"};
+    case 4:
+        throw std::invalid_argument{"invalid mouse button"};
+    default:
+        throw std::invalid_argument{"unknown input action"};
     }
-    return strength;
+}
+
+/**
+ * @brief Reads a vector the bridge writes as two floats.
+ * @param read Callable taking a float pointer.
+ * @return The vector.
+ */
+template <typename Read> [[nodiscard]] Vec2 read_vec2(Read&& read) noexcept {
+    std::array<float, 2> value{};
+    read(value.data());
+    return {value[0], value[1]};
 }
 
 } // namespace
 
-void InputMap::add_action(std::string action) {
-    if (action.empty()) {
-        throw std::invalid_argument{"input action must not be empty"};
+InputMap::InputMap()
+    : token_{voxel_input_map_create(key_count, button_count)} {}
+
+InputMap::InputMap(const InputMap& other)
+    : token_{voxel_input_map_clone(other.token_)} {}
+
+InputMap& InputMap::operator=(const InputMap& other) {
+    if (this != &other) {
+        voxel_input_map_assign(token_, other.token_);
     }
-    actions_.try_emplace(std::move(action));
+    return *this;
 }
 
-void InputMap::erase_action(std::string_view action) {
-    actions_.erase(std::string{action});
+InputMap::InputMap(InputMap&& other) noexcept
+    : token_{std::exchange(other.token_, 0)} {}
+
+InputMap& InputMap::operator=(InputMap&& other) noexcept {
+    if (this != &other) {
+        voxel_input_map_destroy(token_);
+        token_ = std::exchange(other.token_, 0);
+    }
+    return *this;
 }
 
-void InputMap::clear_bindings(std::string_view action) {
-    const auto found = actions_.find(std::string{action});
-    if (found != actions_.end()) {
-        found->second.clear();
-    }
+InputMap::~InputMap() {
+    voxel_input_map_destroy(token_);
 }
 
-void InputMap::bind_key(std::string_view action, Key key, float strength) {
-    if (key == Key::unknown || key == Key::count) {
-        throw std::invalid_argument{"invalid input key"};
-    }
-    add_action(std::string{action});
-    actions_.at(std::string{action})
-        .push_back(InputBinding{InputBinding::Type::key,
-                                static_cast<std::uint8_t>(key),
-                                checked_strength(strength)});
+void InputMap::add_action(std::string_view action) const {
+    check_status(
+        voxel_input_map_add_action(token_, bytes_of(action), action.size()));
+}
+
+void InputMap::erase_action(std::string_view action) const {
+    voxel_input_map_erase_action(token_, bytes_of(action), action.size());
+}
+
+void InputMap::clear_bindings(std::string_view action) const {
+    voxel_input_map_clear_bindings(token_, bytes_of(action), action.size());
+}
+
+void InputMap::bind_key(std::string_view action, Key key,
+                        float strength) const {
+    check_status(
+        voxel_input_map_bind_key(token_, bytes_of(action), action.size(),
+                                 static_cast<std::uint32_t>(key), strength));
 }
 
 void InputMap::bind_mouse_button(std::string_view action, MouseButton button,
-                                 float strength) {
-    if (button == MouseButton::count) {
-        throw std::invalid_argument{"invalid mouse button"};
-    }
-    add_action(std::string{action});
-    actions_.at(std::string{action})
-        .push_back(InputBinding{InputBinding::Type::mouse_button,
-                                static_cast<std::uint8_t>(button),
-                                checked_strength(strength)});
+                                 float strength) const {
+    check_status(voxel_input_map_bind_mouse_button(
+        token_, bytes_of(action), action.size(),
+        static_cast<std::uint32_t>(button), strength));
 }
 
 bool InputMap::has_action(std::string_view action) const {
-    return actions_.contains(std::string{action});
+    return voxel_input_map_has_action(token_, bytes_of(action),
+                                      action.size()) != 0;
 }
 
-Input::Input(const InputMap& map)
-    : map_{&map}, keys_(static_cast<std::size_t>(Key::count)),
-      mouse_buttons_(static_cast<std::size_t>(MouseButton::count)) {
+Input::Input(const InputMap& map) {
     if (active_input != nullptr) {
         throw std::logic_error{"only one input service may be active"};
     }
-    refresh_actions();
+    token_ = voxel_input_create(map.token_);
     active_input = this;
 }
 
 Input::~Input() {
+    voxel_input_destroy(token_);
     active_input = nullptr;
 }
 
@@ -95,26 +143,17 @@ bool Input::is_action_pressed(std::string_view action) const {
 }
 
 bool Input::is_action_just_pressed(std::string_view action) const {
-    const auto found = action_states_.find(std::string{action});
-    if (found == action_states_.end()) {
-        return false;
-    }
-    return in_fixed_step_ ? found->second.pressed_step == step_tick_
-                          : found->second.pressed_frame == frame_tick_;
+    return voxel_input_action_just_pressed(token_, bytes_of(action),
+                                           action.size()) != 0;
 }
 
 bool Input::is_action_just_released(std::string_view action) const {
-    const auto found = action_states_.find(std::string{action});
-    if (found == action_states_.end()) {
-        return false;
-    }
-    return in_fixed_step_ ? found->second.released_step == step_tick_
-                          : found->second.released_frame == frame_tick_;
+    return voxel_input_action_just_released(token_, bytes_of(action),
+                                            action.size()) != 0;
 }
 
 float Input::get_action_strength(std::string_view action) const {
-    const auto found = action_states_.find(std::string{action});
-    return found == action_states_.end() ? 0.0F : found->second.strength;
+    return voxel_input_action_strength(token_, bytes_of(action), action.size());
 }
 
 float Input::get_axis(std::string_view negative_action,
@@ -124,146 +163,100 @@ float Input::get_axis(std::string_view negative_action,
 }
 
 bool Input::is_key_pressed(Key key) const noexcept {
-    const auto index = static_cast<std::size_t>(key);
-    return index < keys_.size() && keys_[index];
+    return voxel_input_key_pressed(token_, static_cast<std::uint32_t>(key)) !=
+           0;
 }
 
 bool Input::is_mouse_button_pressed(MouseButton button) const noexcept {
-    const auto index = static_cast<std::size_t>(button);
-    return index < mouse_buttons_.size() && mouse_buttons_[index];
+    return voxel_input_mouse_button_pressed(
+               token_, static_cast<std::uint32_t>(button)) != 0;
 }
 
 Vec2 Input::mouse_position() const noexcept {
-    return mouse_position_;
+    return read_vec2(
+        [this](float* out) { voxel_input_mouse_position(token_, out); });
 }
 
 Vec2 Input::mouse_position_ndc() const noexcept {
-    if (!(viewport_size_.x > 0.0F) || !(viewport_size_.y > 0.0F)) {
-        return {};
-    }
-    return {2.0F * mouse_position_.x / viewport_size_.x - 1.0F,
-            1.0F - 2.0F * mouse_position_.y / viewport_size_.y};
+    return read_vec2(
+        [this](float* out) { voxel_input_mouse_position_ndc(token_, out); });
 }
+
 Vec2 Input::mouse_delta() const noexcept {
-    return mouse_delta_;
+    return read_vec2(
+        [this](float* out) { voxel_input_mouse_delta(token_, out); });
 }
+
 Vec2 Input::mouse_wheel() const noexcept {
-    return mouse_wheel_;
+    return read_vec2(
+        [this](float* out) { voxel_input_mouse_wheel(token_, out); });
 }
 
-void Input::action_press(std::string_view action, float strength) {
-    if (!map_->has_action(action)) {
-        throw std::invalid_argument{"unknown input action"};
-    }
-    action_states_[std::string{action}].injected_strength =
-        checked_strength(strength);
-    refresh_actions();
+void Input::action_press(std::string_view action, float strength) const {
+    check_status(voxel_input_action_press(token_, bytes_of(action),
+                                          action.size(), strength));
 }
 
-void Input::action_release(std::string_view action) {
-    const auto found = action_states_.find(std::string{action});
-    if (found != action_states_.end()) {
-        found->second.injected_strength = 0.0F;
-        refresh_actions();
-    }
+void Input::action_release(std::string_view action) const {
+    voxel_input_action_release(token_, bytes_of(action), action.size());
 }
 
-void Input::begin_frame() {
-    ++frame_tick_;
-    mouse_delta_ = {};
-    mouse_wheel_ = {};
+void Input::begin_frame() const {
+    voxel_input_begin_frame(token_);
 }
 
-void Input::begin_step() noexcept {
-    in_fixed_step_ = true;
+void Input::begin_step() const noexcept {
+    voxel_input_begin_step(token_);
 }
 
-void Input::end_step() noexcept {
-    in_fixed_step_ = false;
-    ++step_tick_;
+void Input::end_step() const noexcept {
+    voxel_input_end_step(token_);
 }
 
-void Input::set_key(Key key, bool pressed) {
-    const auto index = static_cast<std::size_t>(key);
-    if (index < keys_.size()) {
-        keys_[index] = pressed;
-        refresh_actions();
-    }
+void Input::set_key(Key key, bool pressed) const {
+    voxel_input_set_key(token_, static_cast<std::uint32_t>(key),
+                        pressed ? 1U : 0U);
 }
 
-void Input::set_mouse_button(MouseButton button, bool pressed) {
-    const auto index = static_cast<std::size_t>(button);
-    if (index < mouse_buttons_.size()) {
-        mouse_buttons_[index] = pressed;
-        refresh_actions();
-    }
+void Input::set_mouse_button(MouseButton button, bool pressed) const {
+    voxel_input_set_mouse_button(token_, static_cast<std::uint32_t>(button),
+                                 pressed ? 1U : 0U);
 }
 
-void Input::set_mouse_position(Vec2 position) {
-    mouse_position_ = position;
+void Input::set_mouse_position(Vec2 position) const {
+    voxel_input_set_mouse_position(token_, position.x, position.y);
 }
 
-void Input::set_mouse_mode(MouseMode mode) noexcept {
-    mouse_mode_ = mode;
+void Input::set_mouse_mode(MouseMode mode) const noexcept {
+    voxel_input_set_mouse_mode(token_, static_cast<std::uint32_t>(mode));
 }
 
 MouseMode Input::mouse_mode() const noexcept {
-    return mouse_mode_;
+    return static_cast<MouseMode>(voxel_input_mouse_mode(token_));
 }
 
-void Input::set_viewport_size(Vec2 size) noexcept {
-    viewport_size_ = size;
+void Input::set_viewport_size(Vec2 size) const noexcept {
+    voxel_input_set_viewport_size(token_, size.x, size.y);
 }
 
-void Input::add_mouse_delta(Vec2 delta) {
-    mouse_delta_.x += delta.x;
-    mouse_delta_.y += delta.y;
+void Input::add_mouse_delta(Vec2 delta) const {
+    voxel_input_add_mouse_delta(token_, delta.x, delta.y);
 }
 
-void Input::add_wheel(Vec2 delta) {
-    mouse_wheel_.x += delta.x;
-    mouse_wheel_.y += delta.y;
+void Input::add_wheel(Vec2 delta) const {
+    voxel_input_add_wheel(token_, delta.x, delta.y);
 }
 
-void Input::release_keys() {
-    std::ranges::fill(keys_, false);
-    refresh_actions();
+void Input::release_keys() const {
+    voxel_input_release_keys(token_);
 }
 
-void Input::release_mouse_buttons() {
-    std::ranges::fill(mouse_buttons_, false);
-    refresh_actions();
+void Input::release_mouse_buttons() const {
+    voxel_input_release_mouse_buttons(token_);
 }
 
-void Input::release_all() {
-    release_keys();
-    release_mouse_buttons();
-}
-
-void Input::refresh_actions() {
-    for (const auto& [name, bindings] : map_->actions_) {
-        ActionState& state = action_states_[name];
-        float strength = state.injected_strength;
-        for (const InputBinding& binding : bindings) {
-            bool pressed = false;
-            if (binding.type == InputBinding::Type::key) {
-                pressed = keys_[binding.code];
-            } else {
-                pressed = mouse_buttons_[binding.code];
-            }
-            if (pressed) {
-                strength = std::max(strength, binding.strength);
-            }
-        }
-        if (state.strength == 0.0F && strength > 0.0F) {
-            state.pressed_frame = frame_tick_;
-            state.pressed_step = step_tick_;
-        } else if (state.strength > 0.0F && strength == 0.0F) {
-            state.released_frame = frame_tick_;
-            state.released_step = step_tick_;
-        }
-        state.strength = strength;
-    }
+void Input::release_all() const {
+    voxel_input_release_all(token_);
 }
 
 } // namespace voxel

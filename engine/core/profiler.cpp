@@ -1,441 +1,153 @@
 #include "core/profiler.hpp"
 
-#include "assets/json.hpp"
+#include "core/profile_bridge.hpp"
+#include "core/profile_wire.hpp"
 
-#include <array>
-#include <atomic>
-#include <charconv>
-#include <mutex>
+#include <algorithm>
 #include <stdexcept>
-#include <unordered_map>
+#include <string>
 #include <voxel/profiler.hpp>
 
 namespace voxel {
 namespace {
 
-constexpr std::size_t max_zones_per_frame = 8192;
-constexpr int number_precision = 4;
-
-/** Process-wide table of interned profile names. */
-struct NameRegistry {
-    std::mutex mutex;
-    std::vector<std::string> names;
-    std::unordered_map<std::string, std::uint32_t> ids;
-};
+constexpr std::size_t message_capacity = 256;
 
 /**
- * @brief Gets the process-wide name registry.
- * @return The lazily created registry.
+ * @brief Views text as the bytes the bridge takes.
+ * @param text Text to view.
+ * @return A pointer to its first byte.
  */
-[[nodiscard]] NameRegistry& registry() {
-    static NameRegistry instance;
-    return instance;
-}
-
-thread_local FrameProfiler* active = nullptr;
-std::atomic<FrameProfiler*> shared{nullptr};
-constexpr std::int32_t worker_zone = -2;
-
-/**
- * @brief Appends a millisecond value at the capture's fixed precision.
- * @param out String appended to.
- * @param value Value to format.
- */
-void append_number(std::string& out, double value) {
-    append_fixed(out, value, number_precision);
-}
-
-/**
- * @brief Appends zones as a JSON array of [name, parent, begin, duration].
- * @param out String appended to.
- * @param zones Zones to encode.
- */
-void append_zones(std::string& out, std::span<const ProfileZone> zones) {
-    out.push_back('[');
-    for (std::size_t index = 0; index < zones.size(); ++index) {
-        const ProfileZone& zone = zones[index];
-        if (index != 0) {
-            out.push_back(',');
-        }
-        out.push_back('[');
-        append_integer(out, zone.name);
-        out.push_back(',');
-        append_integer(out, zone.parent);
-        out.push_back(',');
-        append_number(out, zone.begin_ms);
-        out.push_back(',');
-        append_number(out, zone.duration_ms);
-        out.push_back(']');
-    }
-    out.push_back(']');
-}
-
-/**
- * @brief Appends counters as a JSON array of [name, value].
- * @param out String appended to.
- * @param counters Counters to encode.
- */
-void append_counters(std::string& out,
-                     std::span<const ProfileCounter> counters) {
-    out.push_back('[');
-    for (std::size_t index = 0; index < counters.size(); ++index) {
-        if (index != 0) {
-            out.push_back(',');
-        }
-        out.push_back('[');
-        append_integer(out, counters[index].name);
-        out.push_back(',');
-        append_number(out, counters[index].value);
-        out.push_back(']');
-    }
-    out.push_back(']');
+[[nodiscard]] const std::uint8_t* bytes_of(std::string_view text) noexcept {
+    return reinterpret_cast<const std::uint8_t*>(text.data());
 }
 
 } // namespace
 
-void append_integer(std::string& out, std::int64_t value) {
-    std::array<char, 24> buffer{};
-    const auto result =
-        std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-    out.append(buffer.data(), result.ptr);
-}
-
-void append_fixed(std::string& out, double value, int precision) {
-    std::array<char, 64> buffer{};
-    const auto result =
-        std::to_chars(buffer.data(), buffer.data() + buffer.size(), value,
-                      std::chars_format::fixed, precision);
-    if (result.ec != std::errc{}) {
-        out.push_back('0');
-        return;
+FrameProfiler::FrameProfiler(const std::filesystem::path& output) {
+    const std::u8string path = output.u8string();
+    std::string storage(message_capacity, '\0');
+    VoxelProfileBuffer message{reinterpret_cast<std::uint8_t*>(storage.data()),
+                               storage.size(), 0};
+    token_ = voxel_profiler_create(
+        reinterpret_cast<const std::uint8_t*>(path.data()), path.size(),
+        &message);
+    if (token_ == 0) {
+        storage.resize(std::min(message.length, storage.size()));
+        throw std::runtime_error{storage};
     }
-    out.append(buffer.data(), result.ptr);
-}
-
-std::string quoted_json(std::string_view text) {
-    std::string quoted = json::write(json::Value::text(std::string{text}));
-    while (!quoted.empty() &&
-           (quoted.back() == '\n' || quoted.back() == '\r')) {
-        quoted.pop_back();
-    }
-    return quoted;
-}
-
-std::uint32_t intern_profile_name(std::string_view text) {
-    NameRegistry& names = registry();
-    const std::scoped_lock lock{names.mutex};
-    std::string key{text};
-    if (const auto found = names.ids.find(key); found != names.ids.end()) {
-        return found->second;
-    }
-    const auto id = static_cast<std::uint32_t>(names.names.size());
-    names.names.push_back(key);
-    names.ids.emplace(std::move(key), id);
-    return id;
-}
-
-std::vector<std::string> profile_names_from(std::size_t first) {
-    NameRegistry& names = registry();
-    const std::scoped_lock lock{names.mutex};
-    if (first >= names.names.size()) {
-        return {};
-    }
-    return {names.names.begin() + static_cast<std::ptrdiff_t>(first),
-            names.names.end()};
-}
-
-std::string profile_name_text(std::uint32_t id) {
-    NameRegistry& names = registry();
-    const std::scoped_lock lock{names.mutex};
-    return id < names.names.size() ? names.names[id] : std::string{};
-}
-
-FrameProfiler* active_profiler() noexcept {
-    return active;
-}
-
-FrameProfiler* recording_profiler() noexcept {
-    return active != nullptr && active->in_frame() ? active : nullptr;
-}
-
-void set_active_profiler(FrameProfiler* profiler) noexcept {
-    active = profiler;
-    shared.store(profiler, std::memory_order_release);
-}
-
-FrameProfiler::FrameProfiler(const std::filesystem::path& output)
-    : start_{Clock::now()}, workers_{start_} {
-    std::error_code failure;
-    if (output.has_parent_path()) {
-        std::filesystem::create_directories(output.parent_path(), failure);
-    }
-#ifdef _WIN32
-    file_ = _wfopen(output.c_str(), L"wb");
-#else
-    file_ = std::fopen(output.c_str(), "wb");
-#endif
-    if (file_ == nullptr) {
-        throw std::runtime_error{"Could not open the profile capture " +
-                                 output.string()};
-    }
-    line_ = "{\"format\":\"voxel-profile\",\"version\":";
-    append_integer(line_, profile_capture_version);
-    line_ += "}\n";
-    std::fwrite(line_.data(), 1, line_.size(), file_);
-    std::fflush(file_);
-    stack_.reserve(64);
-    frame_.cpu.reserve(256);
 }
 
 FrameProfiler::~FrameProfiler() {
-    finish();
+    voxel_profiler_destroy(token_);
 }
 
-void FrameProfiler::finish() {
-    if (file_ == nullptr) {
-        return;
-    }
-    in_frame_ = false;
-    if (shared.load(std::memory_order_acquire) == this) {
-        shared.store(nullptr, std::memory_order_release);
-    }
-    if (awaiting_gpu_.has_value()) {
-        write(*awaiting_gpu_, "frame");
-        awaiting_gpu_.reset();
-    }
-    std::fclose(file_);
-    file_ = nullptr;
+void FrameProfiler::begin_startup() const {
+    voxel_profiler_begin_startup(token_);
 }
 
-double FrameProfiler::now_ms() const noexcept {
-    return std::chrono::duration<double, std::milli>(Clock::now() -
-                                                     frame_start_)
-        .count();
+void FrameProfiler::begin_frame(std::uint64_t index, bool warmup) const {
+    voxel_profiler_begin_frame(token_, index, warmup ? 1U : 0U);
 }
 
-void FrameProfiler::begin_startup() {
-    open_frame(0);
-    startup_ = in_frame_;
+void FrameProfiler::end_frame() const {
+    voxel_profiler_end_frame(token_);
 }
 
-void FrameProfiler::begin_frame(std::uint64_t index, bool warmup) {
-    open_frame(index);
-    frame_.warmup = warmup;
+void FrameProfiler::finish() const {
+    voxel_profiler_finish(token_);
 }
 
-void FrameProfiler::open_frame(std::uint64_t index) {
-    frame_start_ = Clock::now();
-    frame_.index = index;
-    frame_.begin_ms =
-        std::chrono::duration<double, std::milli>(frame_start_ - start_)
-            .count();
-    frame_.duration_ms = 0.0;
-    frame_.cpu.clear();
-    frame_.gpu.clear();
-    frame_.counters.clear();
-    frame_.workers.clear();
-    frame_.warmup = false;
-    stack_.clear();
-    expects_gpu_ = false;
-    startup_ = false;
-    in_frame_ = file_ != nullptr;
+void FrameProfiler::bind() const {
+    voxel_profiler_bind(token_);
 }
 
-void FrameProfiler::end_frame() {
-    if (!in_frame_) {
-        return;
+void unbind_profiler() noexcept {
+    voxel_profiler_bind(0);
+}
+
+bool profiler_bound() noexcept {
+    return voxel_profile_bound() != 0;
+}
+
+std::uint64_t profile_frame_index() noexcept {
+    return voxel_profile_frame_index();
+}
+
+void profile_expect_gpu() noexcept {
+    voxel_profile_expect_gpu();
+}
+
+void profile_submit_gpu(std::uint64_t frame,
+                        const std::vector<ProfileZone>& zones,
+                        std::span<const ProfileCounter> counters) {
+    std::vector<VoxelProfileZone> bridge_zones;
+    bridge_zones.reserve(zones.size());
+    for (const ProfileZone& zone : zones) {
+        bridge_zones.push_back(VoxelProfileZone{
+            zone.name, zone.parent, zone.begin_ms, zone.duration_ms});
     }
-    in_frame_ = false;
-    frame_.duration_ms = now_ms();
-    frame_.workers = workers_.collect(frame_.begin_ms);
-    if (startup_) {
-        startup_ = false;
-        write(frame_, "startup");
-        return;
+    std::vector<VoxelProfileCounter> bridge_counters;
+    bridge_counters.reserve(counters.size());
+    for (const ProfileCounter& counter : counters) {
+        bridge_counters.push_back(
+            VoxelProfileCounter{counter.name, 0, counter.value});
     }
-    if (awaiting_gpu_.has_value()) {
-        write(*awaiting_gpu_, "frame");
-        awaiting_gpu_.reset();
-    }
-    if (expects_gpu_) {
-        awaiting_gpu_ = frame_;
-    } else {
-        write(frame_, "frame");
-    }
+    voxel_profile_submit_gpu(frame, bridge_zones.data(), bridge_zones.size(),
+                             bridge_counters.data(), bridge_counters.size());
 }
 
-std::int32_t FrameProfiler::begin_zone(std::uint32_t name) noexcept {
-    if (!in_frame_ || frame_.cpu.size() >= max_zones_per_frame) {
-        return -1;
-    }
-    const auto zone = static_cast<std::int32_t>(frame_.cpu.size());
-    frame_.cpu.push_back(
-        ProfileZone{name, stack_.empty() ? -1 : stack_.back(), now_ms(), 0.0});
-    stack_.push_back(zone);
-    return zone;
+std::int32_t profile_zone_begin(std::uint32_t name) noexcept {
+    return voxel_profile_scope_begin(name);
 }
 
-void FrameProfiler::end_zone(std::int32_t zone) noexcept {
-    if (!in_frame_ || stack_.empty() || stack_.back() != zone) {
-        return;
-    }
-    ProfileZone& entry = frame_.cpu[static_cast<std::size_t>(zone)];
-    entry.duration_ms = now_ms() - entry.begin_ms;
-    stack_.pop_back();
+void profile_zone_end(std::int32_t zone) noexcept {
+    voxel_profile_scope_end(zone);
 }
 
-void FrameProfiler::resume_zone(std::int32_t zone) noexcept {
-    if (in_frame_ && zone >= 0 &&
-        static_cast<std::size_t>(zone) < frame_.cpu.size()) {
-        stack_.push_back(zone);
-    }
+void profile_zone_resume(std::int32_t zone) noexcept {
+    voxel_profile_zone_resume(zone);
 }
 
-void FrameProfiler::suspend_zone(std::int32_t zone,
-                                 double elapsed_ms) noexcept {
-    if (!in_frame_ || stack_.empty() || stack_.back() != zone) {
-        return;
-    }
-    frame_.cpu[static_cast<std::size_t>(zone)].duration_ms += elapsed_ms;
-    stack_.pop_back();
+void profile_zone_suspend(std::int32_t zone, double elapsed_ms) noexcept {
+    voxel_profile_zone_suspend(zone, elapsed_ms);
 }
 
-void FrameProfiler::counter(std::uint32_t name, double value) {
-    if (in_frame_) {
-        frame_.counters.push_back(ProfileCounter{name, value});
-    }
+double profile_now_ms() noexcept {
+    return voxel_profile_now_ms();
 }
 
-bool FrameProfiler::begin_worker_zone(std::uint32_t name) noexcept {
-    if (file_ == nullptr) {
-        return false;
-    }
-    try {
-        workers_.begin(name);
-    } catch (...) {
-        return false;
-    }
-    return true;
-}
-
-void FrameProfiler::end_worker_zone() noexcept {
-    workers_.end();
-}
-
-void FrameProfiler::name_worker_thread(std::uint32_t name) {
-    workers_.name_current_thread(name);
-}
-
-void FrameProfiler::expect_gpu() noexcept {
-    expects_gpu_ = in_frame_;
-}
-
-void FrameProfiler::submit_gpu(std::uint64_t frame,
-                               std::vector<ProfileZone> zones,
-                               std::span<const ProfileCounter> counters) {
-    if (!awaiting_gpu_.has_value() || awaiting_gpu_->index != frame) {
-        return;
-    }
-    awaiting_gpu_->gpu = std::move(zones);
-    awaiting_gpu_->counters.insert(awaiting_gpu_->counters.end(),
-                                   counters.begin(), counters.end());
-    write(*awaiting_gpu_, "frame");
-    awaiting_gpu_.reset();
-}
-
-void FrameProfiler::write_new_names() {
-    const std::vector<std::string> added = profile_names_from(names_written_);
-    for (const std::string& name : added) {
-        line_ += "{\"name\":";
-        append_integer(line_, static_cast<std::int64_t>(names_written_));
-        line_ += ",\"text\":";
-        line_ += quoted_json(name);
-        line_ += "}\n";
-        ++names_written_;
-    }
-}
-
-void FrameProfiler::write(const ProfileFrame& frame, std::string_view kind) {
-    if (file_ == nullptr) {
-        return;
-    }
-    line_.clear();
-    write_new_names();
-    line_ += "{\"";
-    line_ += kind;
-    line_ += "\":";
-    append_integer(line_, static_cast<std::int64_t>(frame.index));
-    if (frame.warmup) {
-        line_ += ",\"warmup\":true";
-    }
-    line_ += ",\"begin\":";
-    append_number(line_, frame.begin_ms);
-    line_ += ",\"ms\":";
-    append_number(line_, frame.duration_ms);
-    line_ += ",\"cpu\":";
-    append_zones(line_, frame.cpu);
-    line_ += ",\"gpu\":";
-    append_zones(line_, frame.gpu);
-    line_ += ",\"workers\":";
-    append_zones(line_, frame.workers);
-    line_ += ",\"counters\":";
-    append_counters(line_, frame.counters);
-    line_ += "}\n";
-    std::fwrite(line_.data(), 1, line_.size(), file_);
-    std::fflush(file_);
+std::uint32_t intern_profile_name(std::string_view text) {
+    return voxel_profile_intern(bytes_of(text), text.size());
 }
 
 ProfileName::ProfileName(std::string_view text)
     : id_{intern_profile_name(text)} {}
 
-ProfileScope::ProfileScope(const ProfileName& name) noexcept {
-    if (FrameProfiler* profiler = active; profiler != nullptr) {
-        zone_ = profiler->begin_zone(name.id());
-        return;
-    }
-    if (FrameProfiler* profiler = shared.load(std::memory_order_acquire);
-        profiler != nullptr && profiler->begin_worker_zone(name.id())) {
-        zone_ = worker_zone;
-    }
-}
+ProfileScope::ProfileScope(const ProfileName& name) noexcept
+    : zone_{voxel_profile_scope_begin(name.id())} {}
 
 ProfileScope::~ProfileScope() {
-    if (zone_ == worker_zone) {
-        if (FrameProfiler* profiler = shared.load(std::memory_order_acquire);
-            profiler != nullptr) {
-            profiler->end_worker_zone();
-        }
-        return;
-    }
-    if (zone_ >= 0 && active != nullptr) {
-        active->end_zone(zone_);
+    if (zone_ != -1) {
+        voxel_profile_scope_end(zone_);
     }
 }
 
 void profile_thread_name(std::string_view name) {
-    const std::uint32_t id = intern_profile_name(name);
-    remember_worker_thread_name(id);
-    if (active == nullptr) {
-        if (FrameProfiler* profiler = shared.load(std::memory_order_acquire);
-            profiler != nullptr) {
-            profiler->name_worker_thread(id);
-        }
-    }
+    voxel_profile_thread_name(intern_profile_name(name));
 }
 
 bool profiling() noexcept {
-    return recording_profiler() != nullptr;
+    return voxel_profile_recording() != 0;
 }
 
 void profile_counter(const ProfileName& name, double value) {
-    if (FrameProfiler* profiler = recording_profiler(); profiler != nullptr) {
-        profiler->counter(name.id(), value);
-    }
+    voxel_profile_counter(name.id(), value);
 }
 
 void profile_counter(std::string_view name, double value) {
-    if (FrameProfiler* profiler = recording_profiler(); profiler != nullptr) {
-        profiler->counter(intern_profile_name(name), value);
+    if (profiling()) {
+        voxel_profile_counter(intern_profile_name(name), value);
     }
 }
 

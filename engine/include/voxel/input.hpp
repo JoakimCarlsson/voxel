@@ -1,11 +1,8 @@
 #pragma once
 
 #include <cstdint>
-#include <limits>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <vector>
 #include <voxel/math.hpp>
 
 namespace voxel {
@@ -105,36 +102,55 @@ enum class MouseButton : std::uint8_t {
 enum class MouseMode : std::uint8_t { Visible, Captured, Confined };
 
 /**
- * A single key or mouse button contributing strength to an action.
- */
-struct InputBinding {
-    enum class Type : std::uint8_t { key, mouse_button };
-    Type type{};
-    std::uint8_t code{};
-    float strength{1.0F};
-};
-
-/**
  * Named actions and the physical inputs bound to them.
  */
 class InputMap {
   public:
     /**
+     * @brief Creates a map with no actions.
+     */
+    InputMap();
+    /**
+     * @brief Copies another map's actions and bindings.
+     * @param other Map to copy.
+     */
+    InputMap(const InputMap& other);
+    /**
+     * @brief Replaces the actions and bindings with another map's.
+     * @param other Map to copy.
+     */
+    InputMap& operator=(const InputMap& other);
+    /**
+     * @brief Takes over another map's actions; the other is left empty.
+     * @param other Map to move from.
+     */
+    InputMap(InputMap&& other) noexcept;
+    /**
+     * @brief Takes over another map's actions; the other is left empty.
+     * @param other Map to move from.
+     */
+    InputMap& operator=(InputMap&& other) noexcept;
+    /**
+     * @brief Releases the actions.
+     */
+    ~InputMap();
+
+    /**
      * @brief Registers an action; does nothing if it already exists.
      * @param action Action name.
      * @throws std::invalid_argument If the name is empty.
      */
-    void add_action(std::string action);
+    void add_action(std::string_view action) const;
     /**
      * @brief Removes an action and all of its bindings.
      * @param action Action name.
      */
-    void erase_action(std::string_view action);
+    void erase_action(std::string_view action) const;
     /**
      * @brief Removes every binding of an action but keeps the action.
      * @param action Action name.
      */
-    void clear_bindings(std::string_view action);
+    void clear_bindings(std::string_view action) const;
     /**
      * @brief Binds a key to an action, creating the action if needed.
      * @param action Action name.
@@ -142,7 +158,8 @@ class InputMap {
      * @param strength Strength contributed while pressed, in [0, 1].
      * @throws std::invalid_argument If the key or strength is invalid.
      */
-    void bind_key(std::string_view action, Key key, float strength = 1.0F);
+    void bind_key(std::string_view action, Key key,
+                  float strength = 1.0F) const;
     /**
      * @brief Binds a mouse button to an action, creating the action if needed.
      * @param action Action name.
@@ -151,7 +168,7 @@ class InputMap {
      * @throws std::invalid_argument If the button or strength is invalid.
      */
     void bind_mouse_button(std::string_view action, MouseButton button,
-                           float strength = 1.0F);
+                           float strength = 1.0F) const;
     /**
      * @brief Reports whether an action is registered.
      * @param action Action name.
@@ -160,7 +177,7 @@ class InputMap {
 
   private:
     friend class Input;
-    std::unordered_map<std::string, std::vector<InputBinding>> actions_;
+    std::uint64_t token_{};
 };
 
 class InputAccess;
@@ -256,18 +273,18 @@ class Input {
      * @throws std::invalid_argument If the action is unknown or the strength
      * invalid.
      */
-    void action_press(std::string_view action, float strength = 1.0F);
+    void action_press(std::string_view action, float strength = 1.0F) const;
     /**
      * @brief Clears an action's injected strength.
      * @param action Action name.
      */
-    void action_release(std::string_view action);
+    void action_release(std::string_view action) const;
 
     /**
      * @brief Sets the requested mouse mode.
      * @param mode New mode.
      */
-    void set_mouse_mode(MouseMode mode) noexcept;
+    void set_mouse_mode(MouseMode mode) const noexcept;
     /**
      * @brief Returns the requested mouse mode.
      */
@@ -276,93 +293,65 @@ class Input {
   private:
     friend class InputAccess;
 
-    static constexpr std::uint64_t no_tick =
-        std::numeric_limits<std::uint64_t>::max();
-
-    struct ActionState {
-        float strength{};
-        float injected_strength{};
-        std::uint64_t pressed_frame{no_tick};
-        std::uint64_t pressed_step{no_tick};
-        std::uint64_t released_frame{no_tick};
-        std::uint64_t released_step{no_tick};
-    };
-
-    const InputMap* map_{};
-    std::unordered_map<std::string, ActionState> action_states_;
-    std::vector<bool> keys_;
-    std::vector<bool> mouse_buttons_;
-    Vec2 mouse_position_{};
-    Vec2 viewport_size_{};
-    Vec2 mouse_delta_{};
-    Vec2 mouse_wheel_{};
-    MouseMode mouse_mode_{MouseMode::Visible};
-    std::uint64_t frame_tick_{};
-    std::uint64_t step_tick_{};
-    bool in_fixed_step_{};
+    std::uint64_t token_{};
 
     /**
      * @brief Starts a frame, advancing the frame tick and clearing mouse delta
      * and wheel.
      */
-    void begin_frame();
+    void begin_frame() const;
     /**
      * @brief Marks the start of a fixed step.
      */
-    void begin_step() noexcept;
+    void begin_step() const noexcept;
     /**
      * @brief Marks the end of a fixed step and advances the step tick.
      */
-    void end_step() noexcept;
+    void end_step() const noexcept;
     /**
      * @brief Records a key state change and refreshes actions.
      * @param key Key that changed.
      * @param pressed New state.
      */
-    void set_key(Key key, bool pressed);
+    void set_key(Key key, bool pressed) const;
     /**
      * @brief Records a mouse button state change and refreshes actions.
      * @param button Button that changed.
      * @param pressed New state.
      */
-    void set_mouse_button(MouseButton button, bool pressed);
+    void set_mouse_button(MouseButton button, bool pressed) const;
     /**
      * @brief Records the cursor position.
      * @param position Position in viewport pixels.
      */
-    void set_mouse_position(Vec2 position);
+    void set_mouse_position(Vec2 position) const;
     /**
      * @brief Records the viewport size used for normalized coordinates.
      * @param size Size in pixels.
      */
-    void set_viewport_size(Vec2 size) noexcept;
+    void set_viewport_size(Vec2 size) const noexcept;
     /**
      * @brief Accumulates cursor movement for this frame.
      * @param delta Movement to add.
      */
-    void add_mouse_delta(Vec2 delta);
+    void add_mouse_delta(Vec2 delta) const;
     /**
      * @brief Accumulates wheel scroll for this frame.
      * @param delta Scroll to add.
      */
-    void add_wheel(Vec2 delta);
+    void add_wheel(Vec2 delta) const;
     /**
      * @brief Marks every key as released and refreshes actions.
      */
-    void release_keys();
+    void release_keys() const;
     /**
      * @brief Marks every mouse button as released and refreshes actions.
      */
-    void release_mouse_buttons();
+    void release_mouse_buttons() const;
     /**
      * @brief Releases all keys and mouse buttons.
      */
-    void release_all();
-    /**
-     * @brief Recomputes each action's strength and records press and release
-     * ticks.
-     */
-    void refresh_actions();
+    void release_all() const;
 };
 
 } // namespace voxel

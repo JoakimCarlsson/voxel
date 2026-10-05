@@ -41,8 +41,7 @@ template <typename Active, typename Call>
 void run_behaviors(std::vector<BehaviorSlot>& slots,
                    std::vector<BehaviorZone>& zones, Active&& active,
                    Call&& call) {
-    FrameProfiler* profiler = recording_profiler();
-    if (profiler == nullptr) {
+    if (!profiling()) {
         for (BehaviorSlot& slot : slots) {
             if (slot.initialized && active(*slot.behavior)) {
                 call(*slot.behavior);
@@ -59,16 +58,16 @@ void run_behaviors(std::vector<BehaviorSlot>& slots,
             std::ranges::find(zones, slot.profile_name, &BehaviorZone::first);
         std::int32_t zone = -1;
         if (found == zones.end()) {
-            zone = profiler->begin_zone(slot.profile_name);
-            profiler->end_zone(zone);
+            zone = profile_zone_begin(slot.profile_name);
+            profile_zone_end(zone);
             zones.emplace_back(slot.profile_name, zone);
         } else {
             zone = found->second;
         }
-        profiler->resume_zone(zone);
-        const double begin = profiler->now_ms();
+        profile_zone_resume(zone);
+        const double begin = profile_now_ms();
         call(*slot.behavior);
-        profiler->suspend_zone(zone, profiler->now_ms() - begin);
+        profile_zone_suspend(zone, profile_now_ms() - begin);
     }
 }
 

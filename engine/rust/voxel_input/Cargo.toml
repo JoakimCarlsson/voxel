@@ -1,0 +1,13 @@
+[package]
+name = "voxel_input"
+description = "Input actions, their bindings and the per-frame and per-fixed-step device state they are read from."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

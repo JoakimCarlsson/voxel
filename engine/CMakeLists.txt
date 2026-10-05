@@ -186,8 +186,9 @@ add_library(voxel_engine STATIC
     core/app.cpp
     core/engine.cpp
     core/allocation_counter.cpp
+    core/byte_stream.cpp
     core/profile_capture.cpp
-    core/profile_workers.cpp
+    core/profile_wire.cpp
     core/profiler.cpp
     core/math.cpp
     core/input.cpp

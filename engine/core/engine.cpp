@@ -1,4 +1,6 @@
 #include "core/allocation_counter.hpp"
+#include "core/byte_stream.hpp"
+#include "core/engine_loop_bridge.hpp"
 #include "core/profiler.hpp"
 #include "core/profiling.hpp"
 #include "platform/process_memory.hpp"
@@ -12,8 +14,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -34,9 +34,6 @@
 
 namespace voxel {
 namespace {
-
-constexpr float max_delta_seconds = 0.25F;
-constexpr float headless_step_seconds = 1.0F / 60.0F;
 
 /**
  * @brief Tests for a request to quit.
@@ -79,18 +76,63 @@ bool is_resume_event(const WindowEvent& event) {
            event.kind == WindowEventKind::exposed;
 }
 
-using Clock = std::chrono::steady_clock;
+/** Owns the Rust frame clock of the engine loop. */
+class LoopClock final {
+  public:
+    /**
+     * @brief Starts the clock.
+     * @param fixed True when every frame advances by a fixed delta.
+     */
+    explicit LoopClock(bool fixed)
+        : token_{voxel_frame_clock_create(fixed ? 1U : 0U)} {}
+    /** @brief Drops the clock. */
+    ~LoopClock() {
+        voxel_frame_clock_destroy(token_);
+    }
 
-/**
- * @brief Measures the span between two time points.
- * @param from Start time.
- * @param to End time.
- * @return Seconds from start to end.
- */
-[[nodiscard]] double seconds_between(Clock::time_point from,
-                                     Clock::time_point to) noexcept {
-    return std::chrono::duration<double>(to - from).count();
-}
+    LoopClock(const LoopClock&) = delete;
+    LoopClock& operator=(const LoopClock&) = delete;
+    LoopClock(LoopClock&&) = delete;
+    LoopClock& operator=(LoopClock&&) = delete;
+
+    /**
+     * @brief Begins a frame.
+     * @return The frame's delta, elapsed time and index.
+     */
+    [[nodiscard]] VoxelLoopFrameTiming begin_frame() const {
+        VoxelLoopFrameTiming timing{};
+        voxel_frame_clock_begin_frame(token_, &timing);
+        return timing;
+    }
+    /**
+     * @brief Counts the frames begun so far.
+     * @return The number of calls to begin_frame.
+     */
+    [[nodiscard]] std::uint64_t frames() const {
+        return voxel_frame_clock_frames(token_);
+    }
+    /**
+     * @brief Decides how many fixed steps a frame owes.
+     * @param delta_seconds Frame delta.
+     * @param step Fixed step length.
+     * @param max_steps Most steps one frame may run.
+     * @param mode 0 when nothing simulates, 1 when paused, 2 when running.
+     * @param single_steps Single steps requested while paused.
+     * @return The steps to run, single steps consumed and the interpolation
+     * alpha.
+     */
+    [[nodiscard]] VoxelLoopStepPlan
+    plan_steps(float delta_seconds, float step, std::uint32_t max_steps,
+               std::uint32_t mode, std::uint32_t single_steps) const {
+        VoxelLoopStepPlan plan{};
+        voxel_frame_clock_plan_steps(token_, delta_seconds, step, max_steps,
+                                     mode, single_steps, &plan);
+        return plan;
+    }
+
+  private:
+    std::uint64_t token_{};
+};
 
 constexpr double bytes_per_megabyte = 1024.0 * 1024.0;
 
@@ -282,12 +324,12 @@ class ProfilerSession final {
     explicit ProfilerSession(const std::filesystem::path& output) {
         if (!output.empty()) {
             profiler_.emplace(output);
-            set_active_profiler(&*profiler_);
+            profiler_->bind();
         }
     }
     /** @brief Unbinds the active profiler. */
     ~ProfilerSession() {
-        set_active_profiler(nullptr);
+        unbind_profiler();
     }
 
     ProfilerSession(const ProfilerSession&) = delete;
@@ -339,74 +381,39 @@ int run(App& app) {
     return run(app, WindowConfig{});
 }
 
-/**
- * @brief Finds the value following a flag.
- * @param arguments Command line, whose first entry is the program name.
- * @param name Flag to look for.
- * @return The next argument, or empty when the flag is absent or last.
- */
-[[nodiscard]] std::string_view argument(std::span<char* const> arguments,
-                                        std::string_view name) {
-    for (std::size_t index = 1; index + 1 < arguments.size(); ++index) {
-        if (std::string_view{arguments[index]} == name) {
-            return arguments[index + 1];
-        }
-    }
-    return {};
-}
-
-/**
- * @brief Tests whether a flag is present.
- * @param arguments Command line, whose first entry is the program name.
- * @param name Flag to look for.
- * @return True when any argument equals the flag.
- */
-[[nodiscard]] bool has_argument(std::span<char* const> arguments,
-                                std::string_view name) {
-    for (std::size_t index = 1; index < arguments.size(); ++index) {
-        if (std::string_view{arguments[index]} == name) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * @brief Reads an unsigned decimal value following a flag.
- * @param arguments Command line, whose first entry is the program name.
- * @param name Flag to look for.
- * @param fallback Value returned when the flag has no value.
- * @return The parsed value, or the fallback.
- */
-[[nodiscard]] std::uint64_t number(std::span<char* const> arguments,
-                                   std::string_view name,
-                                   std::uint64_t fallback) {
-    const std::string_view text = argument(arguments, name);
-    if (text.empty()) {
-        return fallback;
-    }
-    return std::strtoull(std::string{text}.c_str(), nullptr, 10);
-}
-
 RunOptions parse_run_options(int argc, char** argv) {
-    const std::span<char* const> arguments{argv,
-                                           static_cast<std::size_t>(argc)};
+    BinaryWriter arguments;
+    arguments.u32(static_cast<std::uint32_t>(argc));
+    for (const char* argument :
+         std::span<char* const>{argv, static_cast<std::size_t>(argc)}) {
+        arguments.text(argument);
+    }
+    const std::string& encoded = arguments.bytes();
+    std::uint32_t parsed = 0;
+    const std::string options_bytes =
+        sized_bytes<VoxelLoopBuffer>([&](VoxelLoopBuffer* buffer) {
+            parsed = voxel_run_options_parse(
+                reinterpret_cast<const std::uint8_t*>(encoded.data()),
+                encoded.size(), buffer);
+        });
+    if (parsed == 0) {
+        throw std::runtime_error{"The command line could not be parsed"};
+    }
+    BinaryReader in{options_bytes};
     RunOptions options;
-    options.project_root = argument(arguments, "--project");
-    options.startup_scene = argument(arguments, "--scene");
-    options.screenshot = argument(arguments, "--screenshot");
-    options.screenshot_frame = number(arguments, "--after", 0);
-    options.max_frames = number(arguments, "--frames", 0);
-    options.profile = argument(arguments, "--profile");
-    options.profile_warmup = number(arguments, "--profile-warmup", 0);
-    options.headless = has_argument(arguments, "--headless");
-    options.vsync = !has_argument(arguments, "--no-vsync");
-    options.fixed_frame_time = has_argument(arguments, "--fixed-frame-time");
-    options.window.embed_handle =
-        static_cast<std::uintptr_t>(number(arguments, "--wid", 0));
-    options.window.width = static_cast<int>(number(arguments, "--width", 1280));
-    options.window.height =
-        static_cast<int>(number(arguments, "--height", 720));
+    options.project_root = in.text();
+    options.startup_scene = in.text();
+    options.screenshot = in.text();
+    options.profile = in.text();
+    options.screenshot_frame = in.u64();
+    options.max_frames = in.u64();
+    options.profile_warmup = in.u64();
+    options.window.embed_handle = static_cast<std::uintptr_t>(in.u64());
+    options.window.width = in.i32();
+    options.window.height = in.i32();
+    options.headless = in.u8() != 0;
+    options.vsync = in.u8() != 0;
+    options.fixed_frame_time = in.u8() != 0;
     return options;
 }
 
@@ -508,13 +515,10 @@ int run(App& app, const RunOptions& options) {
         }
         profiler.end_frame();
 
-        const Clock::time_point start = Clock::now();
-        Clock::time_point previous = start;
-        std::uint64_t frame_index = 0;
+        const LoopClock clock{headless || options.fixed_frame_time};
         bool running = true;
         bool suspended = false;
 
-        float physics_accumulator = 0.0F;
         AllocationTotals allocations = allocation_totals();
         MouseMode applied_mouse_mode = MouseMode::Visible;
         bool text_input_enabled = false;
@@ -552,7 +556,7 @@ int run(App& app, const RunOptions& options) {
         };
 
         while (running) {
-            profiler.begin_frame(frame_index, options.profile_warmup);
+            profiler.begin_frame(clock.frames(), options.profile_warmup);
             InputAccess::begin_frame(input);
             WindowEvent event;
             if (!headless) {
@@ -626,22 +630,13 @@ int run(App& app, const RunOptions& options) {
                 }
             }
 
-            const Clock::time_point now = Clock::now();
+            const VoxelLoopFrameTiming timing = clock.begin_frame();
             FrameInfo info{};
-            if (headless || options.fixed_frame_time) {
-                info.delta_seconds = headless_step_seconds;
-                info.elapsed_seconds =
-                    static_cast<double>(frame_index) * headless_step_seconds;
-            } else {
-                info.elapsed_seconds = seconds_between(start, now);
-                info.delta_seconds =
-                    std::min(static_cast<float>(seconds_between(previous, now)),
-                             max_delta_seconds);
-            }
-            info.frame_index = frame_index++;
+            info.delta_seconds = timing.delta_seconds;
+            info.elapsed_seconds = timing.elapsed_seconds;
+            info.frame_index = timing.frame_index;
             info.aspect_ratio = static_cast<float>(render_width) /
                                 static_cast<float>(render_height);
-            previous = now;
 
             float physics_alpha = 1.0F;
             {
@@ -651,23 +646,14 @@ int run(App& app, const RunOptions& options) {
                 const PhysicsSettings& settings = physics.settings();
                 const float step = settings.fixed_step_seconds;
                 const bool simulating = app.simulates_physics();
-                std::uint32_t steps = 0;
-                if (!simulating) {
-                    physics_accumulator = 0.0F;
-                } else if (debug.paused) {
-                    physics_accumulator = 0.0F;
-                    steps = std::min(debug.single_steps,
-                                     settings.max_steps_per_frame);
-                    debug.single_steps -= steps;
-                } else {
-                    physics_accumulator += info.delta_seconds;
-                    const auto pending = static_cast<std::uint32_t>(
-                        std::floor(physics_accumulator / step));
-                    steps = std::min(pending, settings.max_steps_per_frame);
-                    physics_accumulator = std::min(
-                        physics_accumulator - static_cast<float>(steps) * step,
-                        step);
-                }
+                const std::uint32_t mode = !simulating    ? 0U
+                                           : debug.paused ? 1U
+                                                          : 2U;
+                const VoxelLoopStepPlan plan = clock.plan_steps(
+                    info.delta_seconds, step, settings.max_steps_per_frame,
+                    mode, debug.single_steps);
+                const std::uint32_t steps = plan.steps;
+                debug.single_steps -= plan.consumed_single_steps;
                 for (std::uint32_t i = 0; i < steps; ++i) {
                     VOXEL_PROFILE_ZONE("fixed step");
                     FixedFrameInfo fixed{};
@@ -691,10 +677,7 @@ int run(App& app, const RunOptions& options) {
                     }
                 }
                 info.physics_steps = steps;
-                physics_alpha =
-                    (!simulating || debug.paused)
-                        ? 1.0F
-                        : std::clamp(physics_accumulator / step, 0.0F, 1.0F);
+                physics_alpha = plan.alpha;
             }
 
             if (!headless) {
@@ -763,8 +746,9 @@ int run(App& app, const RunOptions& options) {
                                     overlay_height);
                 ui->submit(overlay_width, overlay_height);
             }
-            const bool wants_capture = !options.screenshot.empty() &&
-                                       frame_index > options.screenshot_frame;
+            const bool wants_capture =
+                !options.screenshot.empty() &&
+                clock.frames() > options.screenshot_frame;
             if (wants_capture && !renderer->capture_pending()) {
                 renderer->request_capture();
             }
@@ -793,7 +777,8 @@ int run(App& app, const RunOptions& options) {
 
             profiler.end_frame();
             VOXEL_PROFILE_FRAME_MARK;
-            if (options.max_frames != 0 && frame_index >= options.max_frames) {
+            if (options.max_frames != 0 &&
+                clock.frames() >= options.max_frames) {
                 running = false;
             }
             if (app.wants_exit()) {

@@ -153,7 +153,7 @@ void Renderer::draw(int pixel_width, int pixel_height,
                     std::array<float, 4> clear_color,
                     const RenderFrame& frame) {
     VOXEL_PROFILE_FUNCTION;
-    FrameProfiler* profiler = recording_profiler();
+    const bool recording = profiling();
     RenderBridgeDraw request{};
     {
         VOXEL_PROFILE_ZONE("bridge frame");
@@ -163,11 +163,11 @@ void Renderer::draw(int pixel_width, int pixel_height,
     request.pixel_width = static_cast<std::uint32_t>(std::max(pixel_width, 0));
     request.pixel_height =
         static_cast<std::uint32_t>(std::max(pixel_height, 0));
-    if (profiler != nullptr) {
+    if (recording) {
         record_memory_counters();
         request.profiled = 1;
-        request.profile_frame = profiler->frame_index();
-        profiler->expect_gpu();
+        request.profile_frame = profile_frame_index();
+        profile_expect_gpu();
     }
     const std::int32_t status = voxel_renderer_draw(token_, &request);
     collect_profiles();
@@ -222,8 +222,7 @@ void Renderer::collect_profiles() const {
         if (status != render_status_ready) {
             return;
         }
-        FrameProfiler* profiler = active_profiler();
-        if (profiler == nullptr) {
+        if (!profiler_bound()) {
             continue;
         }
         static const std::uint32_t frame_name = intern_profile_name("frame");
@@ -251,7 +250,7 @@ void Renderer::collect_profiles() const {
         if (header.zone_count == 0) {
             gpu.clear();
         }
-        profiler->submit_gpu(header.frame, std::move(gpu), values);
+        profile_submit_gpu(header.frame, gpu, values);
     }
 }
 

@@ -20,6 +20,9 @@ voxel_audio = { version = "0.1.0", path = "../voxel_audio" }
 voxel_audio_device = { version = "0.1.0", path = "../voxel_audio_device" }
 voxel_document = { version = "0.1.0", path = "../voxel_document" }
 voxel_grid = { version = "0.1.0", path = "../voxel_grid" }
+voxel_core = { version = "0.1.0", path = "../voxel_core" }
+voxel_diagnostic = { version = "0.1.0", path = "../voxel_diagnostic" }
+voxel_input = { version = "0.1.0", path = "../voxel_input" }
 voxel_math = { version = "0.1.0", path = "../voxel_math" }
 voxel_platform = { version = "0.1.0", path = "../voxel_platform" }
 voxel_physics = { version = "0.1.0", path = "../voxel_physics" }

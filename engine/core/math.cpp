@@ -1,96 +1,27 @@
-#include <cstddef>
+#include "core/math_bridge.hpp"
+
+#include <array>
 #include <voxel/math.hpp>
 
 namespace voxel {
 
-namespace {
-
-/**
- * @brief Maps a matrix column and row to an index in column-major storage.
- * @param column Column, 0 to 3.
- * @param row Row, 0 to 3.
- * @return Offset into Mat4::m.
- */
-[[nodiscard]] constexpr std::size_t at(int column, int row) noexcept {
-    return static_cast<std::size_t>(column) * 4 + static_cast<std::size_t>(row);
-}
-
-} // namespace
-
 Mat4 operator*(const Mat4& a, const Mat4& b) noexcept {
     Mat4 result{};
-    for (int column = 0; column < 4; ++column) {
-        for (int row = 0; row < 4; ++row) {
-            float sum = 0.0F;
-            for (int k = 0; k < 4; ++k) {
-                sum += a.m[at(k, row)] * b.m[at(column, k)];
-            }
-            result.m[at(column, row)] = sum;
-        }
-    }
+    voxel_mat4_multiply(a.m.data(), b.m.data(), result.m.data());
     return result;
 }
 
 Mat4 inverse(const Mat4& matrix) noexcept {
-    const auto& m = matrix.m;
-    std::array<float, 16> inv{};
-
-    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] +
-             m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
-    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] +
-             m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] +
-             m[12] * m[7] * m[10];
-    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] +
-             m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
-    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] +
-              m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] +
-              m[12] * m[6] * m[9];
-    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] +
-             m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] +
-             m[13] * m[3] * m[10];
-    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] +
-             m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
-    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] -
-             m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
-    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] +
-              m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
-    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] +
-             m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
-    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] -
-             m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
-    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] +
-              m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
-    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] -
-              m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
-    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] -
-             m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
-    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] +
-             m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
-    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] -
-              m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
-    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] +
-              m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
-
-    const float determinant =
-        m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
-    if (determinant == 0.0F) {
-        return identity();
-    }
-    const float scale = 1.0F / determinant;
     Mat4 result{};
-    for (std::size_t i = 0; i < 16; ++i) {
-        result.m[i] = inv[i] * scale;
-    }
+    voxel_mat4_inverse(matrix.m.data(), result.m.data());
     return result;
 }
 
 Vec3 transform_point(const Mat4& matrix, Vec3 point) noexcept {
-    const auto& m = matrix.m;
-    const float x = m[0] * point.x + m[4] * point.y + m[8] * point.z + m[12];
-    const float y = m[1] * point.x + m[5] * point.y + m[9] * point.z + m[13];
-    const float z = m[2] * point.x + m[6] * point.y + m[10] * point.z + m[14];
-    const float w = m[3] * point.x + m[7] * point.y + m[11] * point.z + m[15];
-    return Vec3{x, y, z} / w;
+    const std::array<float, 3> input{point.x, point.y, point.z};
+    std::array<float, 3> output{};
+    voxel_mat4_transform_point(matrix.m.data(), input.data(), output.data());
+    return {output[0], output[1], output[2]};
 }
 
 Basis inverse(const Basis& basis) noexcept {

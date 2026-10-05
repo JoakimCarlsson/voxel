@@ -65,6 +65,13 @@ impl Writer {
         Ok(())
     }
 
+    /// Appends a length-prefixed run of bytes.
+    pub(super) fn bytes(&mut self, content: &[u8]) -> Result<(), String> {
+        self.len(content.len())?;
+        self.bytes.extend_from_slice(content);
+        Ok(())
+    }
+
     /// Appends an identifier.
     pub(super) fn guid(&mut self, value: Guid) {
         self.u64(value.high);

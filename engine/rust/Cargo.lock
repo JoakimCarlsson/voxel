@@ -2486,6 +2486,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel_core"
+version = "0.1.0"
+
+[[package]]
+name = "voxel_diagnostic"
+version = "0.1.0"
+dependencies = [
+ "voxel_document",
+]
+
+[[package]]
 name = "voxel_document"
 version = "0.1.0"
 dependencies = [
@@ -2502,6 +2513,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel_input"
+version = "0.1.0"
+
+[[package]]
 name = "voxel_math"
 version = "0.1.0"
 
@@ -2513,8 +2528,11 @@ dependencies = [
  "voxel_animation",
  "voxel_audio",
  "voxel_audio_device",
+ "voxel_core",
+ "voxel_diagnostic",
  "voxel_document",
  "voxel_grid",
+ "voxel_input",
  "voxel_math",
  "voxel_physics",
  "voxel_platform",
