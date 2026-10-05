@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 #include <voxel/box_shape.hpp>
+#include <voxel/handle.hpp>
 #include <voxel/math.hpp>
 
 namespace voxel {
@@ -12,9 +13,19 @@ namespace voxel {
 /**
  * @brief A body of box shapes that never responds to forces, optionally driven
  * kinematically.
+ *
+ * The state lives in the Rust physics world; a body is the C++ mirror of it.
+ * Every setter writes through to the world and refreshes the mirror, and a step
+ * refreshes the derived velocities of kinematic bodies. A reference to a body
+ * stays valid until the body is destroyed.
  */
 class StaticBody final {
   public:
+    StaticBody(const StaticBody&) = delete;
+    StaticBody& operator=(const StaticBody&) = delete;
+    StaticBody(StaticBody&&) = delete;
+    StaticBody& operator=(StaticBody&&) = delete;
+
     /**
      * @brief Appends a box shape, raising its half extents to the minimum.
      * @return The index of the new shape.
@@ -102,30 +113,25 @@ class StaticBody final {
     }
 
   private:
-    friend struct PhysicsWorldAccess;
+    friend struct PhysicsBodyAccess;
 
     /**
-     * @brief Stores the pose and, unless a simulated kinematic move, resets
-     * stepped state and velocities.
+     * @brief Creates the mirror of a body that lives in a physics world.
+     * @param world Token of the world that owns the body.
+     * @param handle Handle of the body in that world.
      */
-    void set_pose(const Transform& transform, Quat rotation) noexcept;
-    /**
-     * @brief Derives velocities from the pose change since the previous step.
-     * @param inverse_step_seconds Reciprocal of the step duration.
-     */
-    void advance_kinematic(float inverse_step_seconds) noexcept;
+    StaticBody(std::uint64_t world, StaticBodyHandle handle) noexcept
+        : world_{world}, handle_{handle} {}
 
+    std::uint64_t world_{};
+    StaticBodyHandle handle_{};
     std::vector<BoxShape> shapes_;
     Transform transform_{};
     Quat rotation_{};
-    Vec3 stepped_position_{};
-    Quat stepped_rotation_{};
     Vec3 linear_velocity_{};
     Vec3 angular_velocity_{};
-    std::uint32_t shape_generation_{1};
     bool simulated_{true};
     bool kinematic_{};
-    bool teleport_{};
 };
 
 } // namespace voxel

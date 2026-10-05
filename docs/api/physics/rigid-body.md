@@ -13,6 +13,11 @@ Bodies are created with [`Scene::create_rigid_body`](../scene/scene.md) and
 addressed through `RigidBodyHandle`. A body with no shapes falls but collides
 with nothing.
 
+A `RigidBody` is the C++ mirror of a body in the simulation: every setter
+writes through and every getter reads the mirror, which the world refreshes
+after each step, query and destroy. A reference stays valid until the body is
+destroyed. The class cannot be copied, moved or constructed by a game.
+
 ## Shapes
 
 | Method | Notes |

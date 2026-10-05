@@ -54,7 +54,7 @@ engine/
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, the EntityWorld facade over the Rust scene crate, realization, the behaviour runtime, the AnimationWorld facade over the Rust animation crate, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
-  physics/                Rigid bodies, box collision, contact solver, islands
+  physics/                The PhysicsWorld, RigidBody and StaticBody facade over the Rust physics crate: C++ mirrors of the bodies, the C ABI bridge, and the impact samples destruction reads
   audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
   vfx/                    Particle emitters, their headless simulation and ParticleWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
@@ -70,7 +70,7 @@ engine/
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
   templates/              Project and behaviour file templates
-  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_slot (generational handles) and voxel_native (the C ABI)
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -163,11 +163,17 @@ core
   on `voxel`. The engine creates the `AssetLibrary` for the project root, so no
   filesystem root reaches `Scene`.
 - **physics** owns `RigidBody`, `StaticBody`, `BoxShape`, `PhysicsMaterial`
-  and `PhysicsWorld`, plus the internal broadphase, narrowphase, contact
-  solver and islands. It depends on `core` and, for `VoxelGridHandle` only, on
-  `voxel`. It is headless and deterministic, and `PhysicsWorldAccess` in
-  `physics/body_access.hpp` is the one friend that reaches private body state,
-  so the public headers expose nothing internal.
+  and `PhysicsWorld`. It is the facade over the Rust crate
+  `engine/rust/voxel_physics`, which holds the bodies, broadphase,
+  narrowphase, contacts, solver and islands, reached through the token-addressed
+  C ABI in `physics/physics_bridge.hpp` the way `audio` reaches its crate. The
+  facade's bodies are C++ mirrors of the Rust state that setters write through
+  and the world refreshes after every step, query and destroy, so a body
+  reference stays valid until its body is destroyed; `PhysicsBodyAccess` and
+  `PhysicsWorldInternal` in the bridge are the only friends, so the public
+  headers expose nothing internal. It depends on `core` and, for
+  `VoxelGridHandle` only, on `voxel`; the Rust side never sees a voxel grid.
+  It is headless and deterministic. See [Physics](physics.md#implementation).
 - **audio** owns `AudioClip`, the `.audio` selection resource's runtime side,
   the voices, buses, spatial maths, acoustic zones and obstruction policy, and
   the `AudioWorld` that holds them. It depends on `core` and `assets`, and it

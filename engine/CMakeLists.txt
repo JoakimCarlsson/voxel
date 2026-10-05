@@ -244,7 +244,6 @@ add_library(voxel_engine STATIC
     audio/audio_world.cpp
     audio/audio_zone.cpp
     core/app.cpp
-    core/task_pool.cpp
     core/engine.cpp
     core/allocation_counter.cpp
     core/profile_capture.cpp
@@ -255,20 +254,9 @@ add_library(voxel_engine STATIC
     core/projection.cpp
     drivers/vulkan/gpu_profiler_vulkan.cpp
     drivers/vulkan/renderer_vulkan.cpp
-    physics/aabb_tree.cpp
-    physics/box_collision.cpp
-    physics/broad_phase.cpp
-    physics/contact_recycle.cpp
-    physics/constraint_graph.cpp
-    physics/contact_solver.cpp
-    physics/physics_contacts.cpp
-    physics/physics_islands.cpp
     platform/sdl/desktop_sdl.cpp
     platform/sdl/input_sdl.cpp
-    physics/mass_properties.cpp
     physics/physics_world.cpp
-    physics/ray_cast.cpp
-    physics/shape_cast.cpp
     physics/rigid_body.cpp
     physics/static_body.cpp
     platform/sdl/process_sdl.cpp
@@ -505,8 +493,6 @@ if(VOXEL_BUILD_TESTS)
         tests/test_material.cpp
         tests/test_math.cpp
         tests/test_projection.cpp
-        tests/test_ray_cast.cpp
-        tests/test_shape_cast.cpp
         tests/test_scene.cpp
         tests/test_scene_changes.cpp
         tests/test_entity_components.cpp
@@ -537,9 +523,6 @@ if(VOXEL_BUILD_TESTS)
         tests/test_game_schema.cpp
         tests/test_voxel_destruction.cpp
         tests/test_physics_math.cpp
-        tests/test_mass_properties.cpp
-        tests/test_broad_phase.cpp
-        tests/test_box_collision.cpp
         tests/test_physics_world.cpp
         tests/test_ui_layout.cpp
         tests/test_ui_theme.cpp

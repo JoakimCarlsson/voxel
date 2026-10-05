@@ -1,9 +1,12 @@
 //! The 3x3 basis and the affine transform built on it.
 
+use std::ops::{Add, Mul, Sub};
+
 use crate::vec3::Vec3;
 
 /// A 3x3 matrix stored as its three columns.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Basis {
     /// The first column.
     pub x: Vec3,
@@ -53,10 +56,93 @@ impl Basis {
     pub fn determinant(&self) -> f32 {
         self.x.dot(self.y.cross(self.z))
     }
+
+    /// The identity basis scaled uniformly by `scale`, with the off-diagonal
+    /// entries positive zero.
+    pub fn scaled_identity(scale: f32) -> Self {
+        Self::new(
+            Vec3::new(scale, 0.0, 0.0),
+            Vec3::new(0.0, scale, 0.0),
+            Vec3::new(0.0, 0.0, scale),
+        )
+    }
+
+    /// The outer product `a * transpose(b)`, whose columns are `a * b.x`,
+    /// `a * b.y` and `a * b.z`.
+    pub fn outer(a: Vec3, b: Vec3) -> Self {
+        Self::new(a * b.x, a * b.y, a * b.z)
+    }
+
+    /// The inverse built from cross products and one reciprocal, or the
+    /// identity when the determinant is exactly zero.
+    pub fn inverse(&self) -> Self {
+        let r0 = self.y.cross(self.z);
+        let r1 = self.z.cross(self.x);
+        let r2 = self.x.cross(self.y);
+        let determinant = self.x.dot(r0);
+        if determinant == 0.0 {
+            return Self::IDENTITY;
+        }
+        let scale = 1.0 / determinant;
+        Self::new(r0 * scale, r1 * scale, r2 * scale).transposed()
+    }
+}
+
+impl Default for Basis {
+    /// The identity basis.
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Mul<Vec3> for Basis {
+    type Output = Vec3;
+
+    /// Transforms a vector as `x * v.x + y * v.y + z * v.z`.
+    fn mul(self, vector: Vec3) -> Vec3 {
+        self.apply(vector)
+    }
+}
+
+impl Mul<Basis> for Basis {
+    type Output = Basis;
+
+    /// Composes two bases; the result applies `other` first, then `self`.
+    fn mul(self, other: Basis) -> Basis {
+        self.compose(&other)
+    }
+}
+
+impl Mul<f32> for Basis {
+    type Output = Basis;
+
+    /// Scales every column.
+    fn mul(self, scalar: f32) -> Basis {
+        Basis::new(self.x * scalar, self.y * scalar, self.z * scalar)
+    }
+}
+
+impl Add for Basis {
+    type Output = Basis;
+
+    /// Adds column-wise.
+    fn add(self, other: Basis) -> Basis {
+        Basis::new(self.x + other.x, self.y + other.y, self.z + other.z)
+    }
+}
+
+impl Sub for Basis {
+    type Output = Basis;
+
+    /// Subtracts column-wise.
+    fn sub(self, other: Basis) -> Basis {
+        Basis::new(self.x - other.x, self.y - other.y, self.z - other.z)
+    }
 }
 
 /// An affine transform of a basis and an origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Transform {
     /// The rotation and mirroring.
     pub basis: Basis,
@@ -79,6 +165,16 @@ impl Transform {
         }
     }
 
+    /// Builds a transform from a basis and an origin.
+    pub const fn new(basis: Basis, origin: Vec3) -> Self {
+        Self { basis, origin }
+    }
+
+    /// Transforms a point as `basis * point + origin`.
+    pub fn transform_point(&self, point: Vec3) -> Vec3 {
+        self.basis.apply(point) + self.origin
+    }
+
     /// The inverse of a transform whose basis is orthonormal.
     pub fn inverse_orthonormal(&self) -> Self {
         let basis = self.basis.transposed();
@@ -86,5 +182,21 @@ impl Transform {
             basis,
             origin: -basis.apply(self.origin),
         }
+    }
+}
+
+impl Default for Transform {
+    /// The identity transform.
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Mul for Transform {
+    type Output = Transform;
+
+    /// Composes two transforms; the result applies `other` first, then `self`.
+    fn mul(self, other: Transform) -> Transform {
+        self.compose(&other)
     }
 }

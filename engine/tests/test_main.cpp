@@ -10,8 +10,6 @@ void test_ui_input();
 void test_ui_document();
 void test_math();
 void test_projection();
-void test_ray_cast();
-void test_shape_cast();
 void test_image();
 void test_material();
 void test_voxel_grid();
@@ -49,9 +47,6 @@ void test_grid_table();
 void test_voxel_constants();
 void test_atmosphere();
 void test_physics_math();
-void test_mass_properties();
-void test_broad_phase();
-void test_box_collision();
 void test_physics_world();
 } // namespace voxel::test
 
@@ -59,8 +54,6 @@ int main() {
     voxel::test::test_input();
     voxel::test::test_math();
     voxel::test::test_projection();
-    voxel::test::test_ray_cast();
-    voxel::test::test_shape_cast();
     voxel::test::test_image();
     voxel::test::test_material();
     voxel::test::test_voxel_grid();
@@ -97,9 +90,6 @@ int main() {
     voxel::test::test_voxel_constants();
     voxel::test::test_atmosphere();
     voxel::test::test_physics_math();
-    voxel::test::test_mass_properties();
-    voxel::test::test_broad_phase();
-    voxel::test::test_box_collision();
     voxel::test::test_physics_world();
     voxel::test::test_ui_layout();
     voxel::test::test_ui_theme();

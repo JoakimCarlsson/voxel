@@ -8,7 +8,9 @@ anything: physics, lighting, the world volume, behaviours or the draw.
 
 [Tracy](https://github.com/wolfpld/tracy) is still there for deep dives
 (`make profile`). Every zone below is also a Tracy zone, so the two never
-disagree about names.
+disagree about names, except the physics phases under `rigid body step` and the
+`physics worker N` streams: the Rust physics world reports those through a hook,
+so they appear in captures only.
 
 ## What is recorded
 

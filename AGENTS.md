@@ -37,7 +37,7 @@ engine/
   core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, the EntityWorld facade over the Rust scene crate, realization, the behaviour runtime, the AnimationWorld facade over the Rust animation crate, and the per-frame RenderFrame snapshot
   voxel/                  VoxelGrid storage
-  physics/                Rigid bodies, box collision, contact solver, islands
+  physics/                The PhysicsWorld, RigidBody and StaticBody facade over the Rust physics crate: C++ mirrors of the bodies, the C ABI bridge, and the impact samples destruction reads
   audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
   vfx/                    Particle emitters, their headless simulation and ParticleWorld
   renderer/               RenderFrame types, GPU layouts, render targets, passes
@@ -53,7 +53,7 @@ engine/
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
   ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
   templates/              Project and behaviour file templates
-  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_slot (generational handles) and voxel_native (the C ABI)
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -110,7 +110,11 @@ process, so no game code is ever loaded into the editor. A project without a
   graphics device, which is what keeps the tests headless. Audio opens no
   device unless asked: its null and offline backends mix into memory. `physics` is
   deterministic whatever its thread count: iterate in handle order, never in
-  hash map order, and merge parallel work in index order.
+  hash map order, and merge parallel work in index order. The simulation lives in
+  the Rust crate `voxel_physics`, which keeps the operand order of every float
+  expression and never fuses a multiply with an add; `engine/physics` is only
+  the facade whose bodies mirror Rust state. Rust never owns a voxel grid, and
+  destruction stays in `scene.cpp`, which reads the step's impact samples.
 - Initialization failures must clean up what was created, log a useful message
   and return a nonzero exit code.
 - `RenderFrame` points into the scene's storage instead of copying it, so

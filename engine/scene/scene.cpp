@@ -1,6 +1,6 @@
 #include "core/profiling.hpp"
 #include "core/slot_map.hpp"
-#include "physics/physics_world_impl.hpp"
+#include "physics/physics_bridge.hpp"
 #include "scene/entity_components.hpp"
 #include "scene/entity_transforms.hpp"
 #include "scene/entity_world.hpp"
@@ -1004,7 +1004,8 @@ void Scene::Impl::process_destruction() {
     if (!destruction_settings.enabled) {
         return;
     }
-    const auto& impacts = PhysicsWorldInternal::of(physics).impacts;
+    const std::span<const ImpactSample> impacts =
+        PhysicsWorldInternal::impacts(physics);
     if (std::ranges::none_of(impacts, [this](const ImpactSample& impact) {
             return impact.closing_speed >=
                    destruction_settings.minimum_impact_speed;

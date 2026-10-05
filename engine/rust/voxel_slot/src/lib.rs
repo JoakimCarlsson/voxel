@@ -1,6 +1,8 @@
 //! Generational handles and the slot map that issues them, with the issue and
 //! iteration order of the C++ engine's `SlotMap`.
 
+pub mod tagged;
+
 /// A reference to an object in a [`SlotMap`] that goes stale when the object is
 /// removed. A generation of zero is the invalid handle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

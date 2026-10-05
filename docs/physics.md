@@ -11,6 +11,52 @@ Everything a game touches is in the public API:
 and [Physics world](api/physics/physics-world.md). This page describes what
 happens inside a step.
 
+## Implementation
+
+The simulation is the Rust crate `voxel_physics` in `engine/rust`, linked into
+the engine through the `voxel_native` static library like the other Rust
+crates; the worker pool it steps on is the crate `voxel_tasks`. Rust owns the
+bodies, the broadphase, the contacts, the constraint graph, the islands, the
+solver and every spatial query. It never owns a voxel grid and knows nothing of
+destruction: reading impacts and splitting grids stays in `Scene`.
+
+`engine/physics` is the thin C++ facade over it and keeps the public API of
+`PhysicsWorld`, `RigidBody`, `StaticBody` and the query types exactly as games
+and the editor use them. A world is named by a nonzero token and the C ABI in
+`engine/physics/physics_bridge.hpp` mirrors the calls in
+`engine/rust/voxel_native/src/ffi/physics.rs`. C++ owns every allocation; no
+Rust type, panic or pointer to Rust memory crosses it. A failure comes back as
+a status that the facade turns into the exception the C++ engine always threw:
+`std::out_of_range` for a handle that is not live or a shape index outside the
+body, `std::invalid_argument` for a mass that is not positive.
+
+**Bodies are mirrors.** `RigidBody` and `StaticBody` hold the world token, their
+handle and a copy of everything their getters return: the shapes, the pose, the
+velocities, the mass properties, the flags, the island and the sleep velocity.
+Every setter calls into Rust and replaces the copy with the state the call
+returns, so a getter sees a setter at once. The solver, the continuous phase,
+sleeping and waking change bodies the caller never touched, so the Rust world
+records every body whose state may differ from what C++ last read: bodies the
+solver moved, bodies that fell asleep or woke, bodies whose logged edits were
+applied (which refreshes their mass), and bodies a wake of their island
+reached. After `step()`, after a query, and after a destroy, the facade takes
+that list and refreshes the mirror of each body on it, and the derived
+velocities of kinematic static bodies. Between those points a body changes only
+through its own setters. Mass, inertia and the island are therefore refreshed
+lazily, as they always were: a new shape changes `mass()` at the next step or
+query, not at once.
+
+The facade keeps each mirror at a fixed address until the body is destroyed, so
+a `RigidBody&` or `StaticBody&` stays valid while other bodies are created and
+destroyed, and moving a `PhysicsWorld` keeps every reference valid. `RigidBody`
+and `StaticBody` can no longer be copied or constructed by a game; they only
+exist inside a world. The impact samples that destruction reads are copied into
+the facade after each step and exposed to `Scene` through the internal
+`PhysicsWorldInternal::impacts`.
+
+Debug controls and the voxel grid a body is attached to are facade state, not
+Rust state; the world does not read `PhysicsDebug`, `Scene` does.
+
 ## Where collider materials come from
 
 A voxel body does not carry a `PhysicsMaterial` of its own. When its colliders
@@ -115,16 +161,20 @@ solve and one unbiased relax pass, rather than many iterations of one step.
 - **SIMD.** Each colour is packed into bundles of contacts stored one lane
   each. The warm start, both solves and restitution run on a whole bundle at
   once with the same arithmetic as the scalar overflow path, so a lane gives
-  the same bits as solving that contact alone, whatever the width. Bundles are
-  eight lanes wide with AVX2 and four wide otherwise. The width is chosen
-  when a step starts, from a CPU check, and the eight-wide kernels are
-  compiled for AVX2 on their own entry points so the rest of the engine still
-  runs on any x86-64 CPU. The four-wide path uses NEON intrinsics on AArch64,
-  the compiler's vector extensions elsewhere, and plain arrays where those are
-  missing. Because no path fuses multiplies and adds, every width and every
-  thread count produces the same results.
+  the same bits as solving that contact alone, whatever the width.
+  `PhysicsSettings::simd_lanes` picks the width: zero chooses eight lanes with
+  AVX2 and four otherwise, four and eight are honoured (eight only with AVX2),
+  and one runs the scalar kernels for every colour, which gives the same bits
+  and exists to check that. The width is chosen when a step starts, from a CPU
+  check, and the eight-wide kernels are compiled for AVX2 on their own entry
+  point so the rest of the engine still runs on any x86-64 CPU. The four-wide
+  path uses SSE2 on x86-64 and plain arrays elsewhere. No path fuses a
+  multiply with an add, so every width and every thread count produces the
+  same results.
 - **Threads.** Above 512 contacts, preparing constraints, packing bundles and
-  the solver stages run on a spinning pool of `worker_threads` threads. The
+  the solver stages run on a spinning pool of `worker_threads` threads (zero
+  picks the available parallelism, at most eight; one or fewer runs everything
+  on the calling thread). The
   solver's whole substep loop is one job: the calling thread steps through the
   stages and the others claim blocks of bundles within each, so a colour costs
   one atomic per block and no wake-up. The broadphase bounds check, pair
@@ -195,25 +245,32 @@ Contacts against static bodies are solved after contacts between two rigid
 bodies, so the ground gets the last word.
 
 After collision detection has finished waking bodies, each step builds compact
-active-body and active-contact lists with resolved body and delta pointers.
-Substeps reuse those lists. Warm starting retains contact order; separate index
-lists retain dynamic-first, static-last solving order. These pointers are valid
-only during the step, when body, contact and delta storage cannot change.
-Biased and relaxation passes are compiled separately, and rolling friction
-matrix inversion is skipped when rolling resistance is zero.
+active-body and active-contact lists addressed by index. Substeps reuse those
+lists. Warm starting retains contact order; separate index lists retain
+dynamic-first, static-last solving order. The lists are valid only during the
+step, when body, contact and delta storage cannot change. Biased and relaxation
+passes are compiled separately, and rolling friction matrix inversion is
+skipped when rolling resistance is zero.
 
 Destruction builds reusable, index-addressed owner lookup tables once per
 impact-processing step, validates handle generations, and indexes damage
 buffers directly. It skips this preparation when no impact meets the speed
 threshold. Damage application still runs in voxel-body handle order.
 
-Tracy zones distinguish collider synchronization, destruction, broadphase,
-narrowphase, contact preparation, warm starting, solving and island sleeping.
+Profiler zones distinguish collider synchronization, destruction, the step,
+pair updates, narrowphase, contact preparation, solving, continuous collision
+and contact events. The Rust world reports its phases through a hook the facade
+installs, so they appear in `.vprof` captures exactly as before, including the
+`physics worker N` streams and their `worker job` zones; the frame profiler is
+the only receiver, and the phase zones do not appear in Tracy builds.
 
-The step is deterministic, and its results do not depend on the thread count:
-every loop runs in handle order, no hash map order leaks into results, and
-work that runs in parallel is either independent per item or merged back in
-index order. `PhysicsSettings::worker_threads` sets the count.
+The step is deterministic, and its results do not depend on the thread count or
+the SIMD width: every loop runs in handle order, no hash map order leaks into
+results, and work that runs in parallel is either independent per item or
+merged back in index order. `PhysicsSettings::worker_threads` sets the count.
+Every float expression keeps the operand order and association of the C++
+implementation the Rust crate was ported from and never fuses a multiply with
+an add, so a step gives the same bits as that implementation did.
 
 ## Destruction
 
@@ -279,6 +336,7 @@ from the first shape to the second.
 
 ## Verifying
 
+`cargo test --workspace` in `engine/rust` runs the crate's own tests.
 The headless tests in `engine/tests/test_physics_world.cpp` drop a cube onto
 a floor and check it rests within the linear slop, hold a five-cube stack for
 five seconds, bounce a cube with restitution 1 back above 90 % of its drop

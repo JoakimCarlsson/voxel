@@ -11,7 +11,9 @@ and the solver settings, and advances all of it by one fixed step at a time.
 Exactly one exists per [Scene](../scene/scene.md), reached with
 `scene.physics()`. The engine loop steps it; a game normally only reads
 `settings()` and `stats()`, or adjusts gravity. `PhysicsWorld` is move-only
-and its storage is a pimpl.
+and its storage is a pimpl. The simulation itself runs in the Rust crate
+`voxel_physics`; this class is the C++ facade over it, described in
+[Physics](../../physics.md#implementation).
 
 ## Bodies
 
@@ -29,6 +31,14 @@ accessors are unordered. `Scene` forwards to them so a game can create bodies
 next to its grids and lights. Destroying a body removes its contacts and
 wakes whatever it touched.
 
+A `RigidBody&` or `StaticBody&` the world returns is a mirror of state held by
+the simulation. It stays valid until that body is destroyed, however many other
+bodies are created or destroyed meanwhile, and it survives moving the
+`PhysicsWorld`. The mirror of a body is refreshed by its own setters and, for
+every body a step, a query or a destroy changed, when that call returns, so a
+getter never reads stale state between calls. Bodies cannot be copied, moved
+or constructed outside a world.
+
 ## Queries
 
 | Method | Notes |
@@ -39,7 +49,8 @@ wakes whatever it touched.
 
 Ray casting is an immediate, side-effect-free query over the current body
 state. It is non-const because synchronizing the internal broadphase updates
-its acceleration structures. See [Ray cast](ray-cast.md) for the request,
+its acceleration structures, and because applying the changes the game made
+since the last step can refresh the mass, island and sleep state of bodies. See [Ray cast](ray-cast.md) for the request,
 result and initial-overlap contracts, and [Shape cast](shape-cast.md) for the
 box sweep and overlap queries.
 
@@ -98,7 +109,7 @@ gave you.
 | `bool sleeping_enabled` | `true` | |
 | `bool contact_recycling_enabled` | `true` | Skip the narrowphase for pairs that have barely moved and reuse the manifold, updating only the separation. |
 | `bool continuous_enabled` | `true` | Sweep bodies that moved more than half their smallest half extent against static shapes after the solve, and put them back at the time of impact so they cannot tunnel. |
-| `std::uint32_t simd_lanes` | `0` | Solver vector width. `0` picks the widest the CPU supports, `4` forces the four-wide path and `8` asks for the eight-wide one, which falls back to four where AVX2 is missing. Every width gives the same results, so this only changes speed. Like `worker_threads` it is not stored in scene files. |
+| `std::uint32_t simd_lanes` | `0` | Solver vector width. `0` picks the widest the CPU supports, `4` forces the four-wide path, `8` asks for the eight-wide one, which falls back to four where AVX2 is missing, and `1` runs the scalar kernels. Every width gives the same results, so this only changes speed. Like `worker_threads` it is not stored in scene files. |
 | `std::uint32_t worker_threads` | `0` | Threads the step may use, counting the calling thread. `0` picks the hardware thread count, at most 8. `1` runs everything on the calling thread. Steps with few contacts stay on the calling thread. |
 
 | Method | Notes |

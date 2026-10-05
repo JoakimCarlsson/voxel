@@ -13,6 +13,12 @@ Static bodies are created with
 `StaticBodyHandle`. They never collide with each other, and the broadphase
 never tests a static pair.
 
+A `StaticBody` is the C++ mirror of a body in the simulation: every setter
+writes through and every getter reads the mirror, which a step refreshes for
+kinematic bodies, whose velocities it derives. A reference stays valid until
+the body is destroyed. The class cannot be copied, moved or constructed by a
+game.
+
 ## Shapes
 
 | Method | Notes |

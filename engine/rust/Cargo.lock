@@ -39,8 +39,18 @@ dependencies = [
  "voxel_audio",
  "voxel_document",
  "voxel_math",
+ "voxel_physics",
  "voxel_scene",
  "voxel_vox",
+]
+
+[[package]]
+name = "voxel_physics"
+version = "0.1.0"
+dependencies = [
+ "voxel_math",
+ "voxel_slot",
+ "voxel_tasks",
 ]
 
 [[package]]
@@ -53,6 +63,10 @@ dependencies = [
 
 [[package]]
 name = "voxel_slot"
+version = "0.1.0"
+
+[[package]]
+name = "voxel_tasks"
 version = "0.1.0"
 
 [[package]]

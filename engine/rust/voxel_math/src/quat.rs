@@ -2,8 +2,12 @@
 
 use std::ops::Mul;
 
+use crate::basis::Basis;
+use crate::vec3::Vec3;
+
 /// A rotation quaternion; the default is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Quat {
     /// The x component.
     pub x: f32,
@@ -70,6 +74,103 @@ impl Quat {
             self.z * inverse,
             self.w * inverse,
         )
+    }
+
+    /// The quaternion scaled to unit length, or the identity when its length
+    /// is not above zero.
+    pub fn normalize(self) -> Self {
+        self.normalized()
+    }
+
+    /// Rotates a vector by this unit quaternion as
+    /// `v + t * w + cross(u, t)` with `u` the vector part and
+    /// `t = cross(u, v) * 2`.
+    pub fn rotate(self, vector: Vec3) -> Vec3 {
+        let u = Vec3::new(self.x, self.y, self.z);
+        let t = u.cross(vector) * 2.0;
+        vector + t * self.w + u.cross(t)
+    }
+
+    /// Builds a rotation about an axis, which need not be normalized, by an
+    /// angle in radians.
+    pub fn from_axis_angle(axis: Vec3, radians: f32) -> Self {
+        let half = radians * 0.5;
+        let n = axis.normalize() * half.sin();
+        Self::new(n.x, n.y, n.z, half.cos())
+    }
+
+    /// Converts a rotation basis to a unit quaternion with the C++ branch
+    /// order: positive trace first, then the largest diagonal entry.
+    pub fn from_basis(basis: Basis) -> Self {
+        let b = basis;
+        let trace = b.x.x + b.y.y + b.z.z;
+        let q = if trace > 0.0 {
+            let s = (trace + 1.0).sqrt() * 2.0;
+            Self::new(
+                (b.y.z - b.z.y) / s,
+                (b.z.x - b.x.z) / s,
+                (b.x.y - b.y.x) / s,
+                0.25 * s,
+            )
+        } else if b.x.x > b.y.y && b.x.x > b.z.z {
+            let s = (1.0 + b.x.x - b.y.y - b.z.z).sqrt() * 2.0;
+            Self::new(
+                0.25 * s,
+                (b.y.x + b.x.y) / s,
+                (b.z.x + b.x.z) / s,
+                (b.y.z - b.z.y) / s,
+            )
+        } else if b.y.y > b.z.z {
+            let s = (1.0 + b.y.y - b.x.x - b.z.z).sqrt() * 2.0;
+            Self::new(
+                (b.y.x + b.x.y) / s,
+                0.25 * s,
+                (b.z.y + b.y.z) / s,
+                (b.z.x - b.x.z) / s,
+            )
+        } else {
+            let s = (1.0 + b.z.z - b.x.x - b.y.y).sqrt() * 2.0;
+            Self::new(
+                (b.z.x + b.x.z) / s,
+                (b.z.y + b.y.z) / s,
+                0.25 * s,
+                (b.x.y - b.y.x) / s,
+            )
+        };
+        q.normalize()
+    }
+
+    /// Converts this unit quaternion to a rotation basis.
+    pub fn to_basis(self) -> Basis {
+        let xx = self.x * self.x;
+        let yy = self.y * self.y;
+        let zz = self.z * self.z;
+        let xy = self.x * self.y;
+        let xz = self.x * self.z;
+        let yz = self.y * self.z;
+        let wx = self.w * self.x;
+        let wy = self.w * self.y;
+        let wz = self.w * self.z;
+        Basis::new(
+            Vec3::new(1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz), 2.0 * (xz - wy)),
+            Vec3::new(2.0 * (xy - wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx)),
+            Vec3::new(2.0 * (xz + wy), 2.0 * (yz - wx), 1.0 - 2.0 * (xx + yy)),
+        )
+    }
+
+    /// Advances this rotation by a world-space axis-angle displacement in
+    /// radians: `normalize(q + 0.5 * (omega * q))` with `omega` the pure
+    /// quaternion of the displacement.
+    pub fn integrate(self, angular_delta: Vec3) -> Self {
+        let omega = Self::new(angular_delta.x, angular_delta.y, angular_delta.z, 0.0);
+        let derivative = omega * self;
+        Self::new(
+            self.x + 0.5 * derivative.x,
+            self.y + 0.5 * derivative.y,
+            self.z + 0.5 * derivative.z,
+            self.w + 0.5 * derivative.w,
+        )
+        .normalize()
     }
 
     /// Interpolates along the shorter arc from `self` to `other`.

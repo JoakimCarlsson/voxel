@@ -97,7 +97,7 @@ fn collect_root_motion(player: &mut Player, clip: &Clip, range: &Range) {
             } else {
                 last - first
             };
-            player.root_motion.position = player.root_motion.position + delta;
+            player.root_motion.position += delta;
         } else if track.kind == TrackKind::Rotation {
             let first = sample_rotation(keys, interpolation, range.from, Quat::IDENTITY);
             let last = sample_rotation(keys, interpolation, range.to, Quat::IDENTITY);
@@ -110,8 +110,7 @@ fn collect_root_motion(player: &mut Player, clip: &Clip, range: &Range) {
             player.root_motion.rotation = (player.root_motion.rotation * delta).normalized();
         }
     }
-    player.root_motion_total.position =
-        player.root_motion_total.position + player.root_motion.position;
+    player.root_motion_total.position += player.root_motion.position;
     player.root_motion_total.rotation =
         (player.root_motion_total.rotation * player.root_motion.rotation).normalized();
 }

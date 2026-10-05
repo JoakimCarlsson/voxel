@@ -16,6 +16,8 @@ mod buffer;
 mod document;
 mod document_layout;
 mod entities;
+mod physics;
+mod physics_types;
 mod registry;
 mod status;
 mod vox;

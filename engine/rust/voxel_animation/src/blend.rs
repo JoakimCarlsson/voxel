@@ -67,7 +67,7 @@ impl Blend {
             track.kind.rest_vector(),
         );
         if let Some(found) = self.accumulators.get_mut(index) {
-            found.vector = found.vector + (value * weight);
+            found.vector += value * weight;
             found.weight += weight;
         }
     }
@@ -140,7 +140,7 @@ impl Blend {
             let total = found.weight + weight;
             match sample.kind {
                 TrackKind::Position | TrackKind::Scale => {
-                    found.vector = found.vector + (sample.vector * weight);
+                    found.vector += sample.vector * weight;
                 }
                 TrackKind::Rotation => {
                     found.rotation = if found.weight <= 0.0 {

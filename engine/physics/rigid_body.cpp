@@ -1,49 +1,29 @@
-#include "physics/body_access.hpp"
-#include "physics/mass_properties.hpp"
+#include "physics/physics_bridge.hpp"
 
-#include <algorithm>
 #include <stdexcept>
 #include <voxel/rigid_body.hpp>
 
 namespace voxel {
 
-namespace {
-
-/**
- * @brief Raises a box half extents to the minimum supported size.
- * @param shape Box to clamp.
- * @return Copy with every half extent at least min_box_half_extent.
- */
-[[nodiscard]] BoxShape clamped(const BoxShape& shape) noexcept {
-    BoxShape result = shape;
-    result.half_extents =
-        max(result.half_extents, Vec3{min_box_half_extent, min_box_half_extent,
-                                      min_box_half_extent});
-    return result;
-}
-
-} // namespace
-
 ShapeIndex RigidBody::add_box(const BoxShape& shape) {
-    shapes_.push_back(clamped(shape));
-    ++shape_generation_;
-    wake();
-    return static_cast<ShapeIndex>(shapes_.size() - 1);
+    PhysicsRigidState state{};
+    ShapeIndex index{};
+    BoxShape stored{};
+    PhysicsBodyAccess::throw_if_failed(voxel_physics_rigid_add_box(
+        world_, handle_, &shape, &state, &index, &stored));
+    PhysicsBodyAccess::append_shape(*this, stored);
+    PhysicsBodyAccess::load(*this, state);
+    return index;
 }
 
 void RigidBody::remove_shape(ShapeIndex index) {
-    if (index >= shapes_.size()) {
-        throw std::out_of_range{"Shape index is outside the body"};
-    }
-    shapes_.erase(shapes_.begin() + static_cast<std::ptrdiff_t>(index));
-    ++shape_generation_;
-    wake();
+    PhysicsBodyAccess::edit(*this, voxel_physics_rigid_remove_shape, index);
+    PhysicsBodyAccess::erase_shape(*this, index);
 }
 
 void RigidBody::clear_shapes() noexcept {
-    shapes_.clear();
-    ++shape_generation_;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_clear_shapes);
+    PhysicsBodyAccess::clear_shapes(*this);
 }
 
 const BoxShape& RigidBody::box(ShapeIndex index) const {
@@ -54,32 +34,26 @@ const BoxShape& RigidBody::box(ShapeIndex index) const {
 }
 
 void RigidBody::set_transform(const Transform& transform) noexcept {
-    rotation_ = quat_from_basis(transform.basis);
-    transform_ = Transform{basis_from_quat(rotation_), transform.origin};
-    PhysicsWorldAccess::refresh_world_inertia(*this);
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_transform,
+                             transform);
 }
 
 void RigidBody::set_position(Vec3 position) noexcept {
-    transform_.origin = position;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_position, position);
 }
 
 void RigidBody::set_rotation(Quat rotation) noexcept {
-    rotation_ = normalize(rotation);
-    transform_.basis = basis_from_quat(rotation_);
-    PhysicsWorldAccess::refresh_world_inertia(*this);
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_rotation, rotation);
 }
 
 void RigidBody::set_linear_velocity(Vec3 velocity) noexcept {
-    linear_velocity_ = velocity;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_linear_velocity,
+                             velocity);
 }
 
 void RigidBody::set_angular_velocity(Vec3 velocity) noexcept {
-    angular_velocity_ = velocity;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_angular_velocity,
+                             velocity);
 }
 
 Vec3 RigidBody::velocity_at_position(Vec3 world_position) const noexcept {
@@ -88,155 +62,105 @@ Vec3 RigidBody::velocity_at_position(Vec3 world_position) const noexcept {
 }
 
 void RigidBody::set_mass(float kilograms) {
-    if (!(kilograms > 0.0F)) {
-        throw std::invalid_argument{"Rigid body mass must be positive"};
-    }
-    mass_override_ = kilograms;
-    mass_generation_ = 0;
-    wake();
+    PhysicsBodyAccess::edit(*this, voxel_physics_rigid_set_mass, kilograms);
 }
 
 void RigidBody::reset_mass_properties() noexcept {
-    mass_override_ = 0.0F;
-    mass_generation_ = 0;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_reset_mass_properties);
+}
+
+void RigidBody::set_gravity_scale(float scale) noexcept {
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_gravity_scale,
+                             scale);
 }
 
 void RigidBody::set_linear_damp(float damp) noexcept {
-    linear_damp_ = std::max(damp, 0.0F);
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_linear_damp, damp);
 }
 
 void RigidBody::set_angular_damp(float damp) noexcept {
-    angular_damp_ = std::max(damp, 0.0F);
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_angular_damp, damp);
 }
 
 void RigidBody::apply_central_impulse(Vec3 impulse) noexcept {
-    linear_velocity_ = linear_velocity_ + impulse * inverse_mass_;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_apply_central_impulse,
+                             impulse);
 }
 
 void RigidBody::apply_impulse(Vec3 impulse, Vec3 world_position) noexcept {
-    linear_velocity_ = linear_velocity_ + impulse * inverse_mass_;
-    angular_velocity_ =
-        angular_velocity_ +
-        inverse_inertia_world_ *
-            cross(world_position - world_center_of_mass(), impulse);
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_apply_impulse, impulse,
+                             world_position);
 }
 
 void RigidBody::apply_torque_impulse(Vec3 impulse) noexcept {
-    angular_velocity_ = angular_velocity_ + inverse_inertia_world_ * impulse;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_apply_torque_impulse,
+                             impulse);
 }
 
 void RigidBody::apply_central_force(Vec3 force) noexcept {
-    applied_force_ = applied_force_ + force;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_apply_central_force,
+                             force);
 }
 
 void RigidBody::apply_force(Vec3 force, Vec3 world_position) noexcept {
-    applied_force_ = applied_force_ + force;
-    applied_torque_ =
-        applied_torque_ + cross(world_position - world_center_of_mass(), force);
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_apply_force, force,
+                             world_position);
 }
 
 void RigidBody::apply_torque(Vec3 torque) noexcept {
-    applied_torque_ = applied_torque_ + torque;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_apply_torque, torque);
 }
 
 void RigidBody::set_constant_force(Vec3 force) noexcept {
-    constant_force_ = force;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_constant_force,
+                             force);
 }
 
 void RigidBody::set_constant_torque(Vec3 torque) noexcept {
-    constant_torque_ = torque;
-    wake();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_constant_torque,
+                             torque);
 }
 
 void RigidBody::set_simulated(bool simulated) noexcept {
-    if (simulated_ == simulated) {
-        return;
-    }
-    simulated_ = simulated;
-    ++shape_generation_;
-    notify();
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_simulated,
+                             simulated);
+}
+
+void RigidBody::set_bullet(bool bullet) noexcept {
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_bullet, bullet);
 }
 
 void RigidBody::set_can_sleep(bool can_sleep) noexcept {
-    can_sleep_ = can_sleep;
-    if (!can_sleep) {
-        wake();
-    }
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_can_sleep,
+                             can_sleep);
 }
 
 void RigidBody::set_sleeping(bool sleeping) noexcept {
-    if (sleeping) {
-        sleeping_ = true;
-        linear_velocity_ = Vec3{};
-        angular_velocity_ = Vec3{};
-        notify();
-    } else {
-        wake();
-    }
+    PhysicsBodyAccess::tweak(*this, voxel_physics_rigid_set_sleeping, sleeping);
 }
 
-void RigidBody::wake() noexcept {
-    sleeping_ = false;
-    sleep_time_ = 0.0F;
-    notify();
-}
-
-void RigidBody::notify() noexcept {
-    if (change_log_ != nullptr && !logged_) {
-        logged_ = true;
-        change_log_->push_back(slot_);
-    }
-}
-
-void PhysicsWorldAccess::refresh_mass_properties(RigidBody& body) {
-    if (body.mass_generation_ == body.shape_generation_) {
-        return;
-    }
-    const MassProperties properties = compute_mass_properties(body.shapes_);
-    body.collidable_ = properties.valid;
-    body.center_of_mass_ = properties.center;
-    body.min_extent_ = properties.min_extent;
-    body.max_extent_ = properties.max_extent;
-    if (body.mass_override_ > 0.0F) {
-        const float scale = body.mass_override_ / properties.mass;
-        body.mass_ = body.mass_override_;
-        body.inertia_ = properties.inertia * scale;
-    } else {
-        body.mass_ = properties.mass;
-        body.inertia_ = properties.inertia;
-    }
-    body.inverse_mass_ = 1.0F / body.mass_;
-    body.inverse_inertia_local_ = inverse(body.inertia_);
-    body.mass_generation_ = body.shape_generation_;
-    refresh_world_inertia(body);
-}
-
-void PhysicsWorldAccess::refresh_world_inertia(RigidBody& body) noexcept {
-    const Basis& rotation = body.transform_.basis;
-    body.inverse_inertia_world_ =
-        rotation * body.inverse_inertia_local_ * transposed(rotation);
-}
-
-void PhysicsWorldAccess::set_pose(RigidBody& body, Vec3 center_of_mass_world,
-                                  Quat rotation) noexcept {
-    body.rotation_ = rotation;
-    body.transform_.basis = basis_from_quat(rotation);
-    body.transform_.origin =
-        center_of_mass_world - body.transform_.basis * body.center_of_mass_;
-    refresh_world_inertia(body);
-}
-
-void PhysicsWorldAccess::clear_applied_forces(RigidBody& body) noexcept {
-    body.applied_force_ = Vec3{};
-    body.applied_torque_ = Vec3{};
+void PhysicsBodyAccess::load(RigidBody& body,
+                             const PhysicsRigidState& state) noexcept {
+    body.transform_ = state.transform;
+    body.rotation_ = state.rotation;
+    body.linear_velocity_ = state.linear_velocity;
+    body.angular_velocity_ = state.angular_velocity;
+    body.mass_ = state.mass;
+    body.inverse_mass_ = state.inverse_mass;
+    body.center_of_mass_ = state.center_of_mass;
+    body.inertia_ = state.inertia;
+    body.inverse_inertia_world_ = state.inverse_inertia_world;
+    body.simulated_ = (state.flags & rigid_flag_simulated) != 0;
+    body.can_sleep_ = (state.flags & rigid_flag_can_sleep) != 0;
+    body.bullet_ = (state.flags & rigid_flag_bullet) != 0;
+    body.sleeping_ = (state.flags & rigid_flag_sleeping) != 0;
+    body.island_ = state.island;
+    body.sleep_velocity_ = state.sleep_velocity;
+    body.gravity_scale_ = state.gravity_scale;
+    body.linear_damp_ = state.linear_damp;
+    body.angular_damp_ = state.angular_damp;
+    body.constant_force_ = state.constant_force;
+    body.constant_torque_ = state.constant_torque;
 }
 
 } // namespace voxel

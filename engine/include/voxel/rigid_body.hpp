@@ -10,9 +10,22 @@
 
 namespace voxel {
 
-/** A dynamic body made of box shapes with mass, velocity and sleep state. */
+/**
+ * A dynamic body made of box shapes with mass, velocity and sleep state.
+ *
+ * The simulation state lives in the Rust physics world; a body is the C++
+ * mirror of it. Every setter writes through to the world and refreshes the
+ * mirror, and the world refreshes the mirror of every body a step, a query or
+ * a destruction changed. A reference to a body stays valid until the body is
+ * destroyed, whatever else is created or destroyed meanwhile.
+ */
 class RigidBody final {
   public:
+    RigidBody(const RigidBody&) = delete;
+    RigidBody& operator=(const RigidBody&) = delete;
+    RigidBody(RigidBody&&) = delete;
+    RigidBody& operator=(RigidBody&&) = delete;
+
     /**
      * @brief Adds a box shape, clamping its half extents to a minimum, and
      * wakes the body.
@@ -109,9 +122,7 @@ class RigidBody final {
     }
 
     /** @brief Sets the multiplier applied to gravity. */
-    void set_gravity_scale(float scale) noexcept {
-        gravity_scale_ = scale;
-    }
+    void set_gravity_scale(float scale) noexcept;
     /** @return The gravity multiplier. */
     [[nodiscard]] float gravity_scale() const noexcept {
         return gravity_scale_;
@@ -177,9 +188,7 @@ class RigidBody final {
 
     /** @brief Enables or disables continuous collision detection for the body.
      */
-    void set_bullet(bool bullet) noexcept {
-        bullet_ = bullet;
-    }
+    void set_bullet(bool bullet) noexcept;
     /** @return True when continuous collision detection is enabled. */
     [[nodiscard]] bool bullet() const noexcept {
         return bullet_;
@@ -208,49 +217,40 @@ class RigidBody final {
     }
 
   private:
-    friend struct PhysicsWorldAccess;
+    friend struct PhysicsBodyAccess;
 
-    /** @brief Clears sleep state and records the body as changed. */
-    void wake() noexcept;
-    /** @brief Appends the body's slot to the change log once until it is
-     * consumed. */
-    void notify() noexcept;
+    /**
+     * @brief Creates the mirror of a body that lives in a physics world.
+     * @param world Token of the world that owns the body.
+     * @param handle Handle of the body in that world.
+     */
+    RigidBody(std::uint64_t world, RigidBodyHandle handle) noexcept
+        : world_{world}, handle_{handle} {}
 
+    std::uint64_t world_{};
+    RigidBodyHandle handle_{};
     std::vector<BoxShape> shapes_;
     Transform transform_{};
     Quat rotation_{};
     Vec3 linear_velocity_{};
     Vec3 angular_velocity_{};
-    Vec3 applied_force_{};
-    Vec3 applied_torque_{};
     Vec3 constant_force_{};
     Vec3 constant_torque_{};
-    float mass_override_{};
     float mass_{1.0F};
     float inverse_mass_{1.0F};
     Vec3 center_of_mass_{};
     Basis inertia_{};
-    Basis inverse_inertia_local_{};
     Basis inverse_inertia_world_{};
-    float min_extent_{};
-    Vec3 max_extent_{};
     float gravity_scale_{1.0F};
     float linear_damp_{};
     float angular_damp_{};
-    bool collidable_{};
     bool simulated_{true};
     bool can_sleep_{true};
     bool bullet_{};
     bool sleeping_{};
-    float sleep_time_{};
     float sleep_velocity_{};
     std::uint32_t island_{};
-    std::uint32_t shape_generation_{1};
-    std::uint32_t mass_generation_{};
     VoxelGridHandle voxel_grid_{};
-    std::vector<std::uint32_t>* change_log_{};
-    std::uint32_t slot_{};
-    bool logged_{};
 };
 
 } // namespace voxel

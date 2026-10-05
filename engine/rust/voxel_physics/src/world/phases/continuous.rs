@@ -1,0 +1,204 @@
+//! Continuous collision: fast bodies are swept against static shapes and
+//! retreat to their earliest time of impact; bullets also sweep against the
+//! other dynamic bodies, after the fast bodies have retreated.
+
+use crate::collision;
+use crate::collision::shape_cast;
+use crate::parallel::blocks;
+use crate::world;
+use std::ops::Range;
+
+use voxel_math::Vec3;
+
+use crate::body::WorldAccess;
+use crate::collision::{BoxPose, box_aabb, world_pose};
+use crate::contact::AWAKE_SET;
+
+/// Fraction of its smallest extent a body must travel in a step to be swept.
+const FAST_TRAVEL_FRACTION: f32 = 0.5;
+
+/// Active bodies per block in the first sweep.
+const SWEEP_GRAIN: usize = 64;
+
+/// Bullets per block in the bullet sweep.
+const BULLET_GRAIN: usize = 8;
+
+/// What the first sweep found in a block of active bodies.
+#[derive(Debug, Default)]
+struct SweepBlock {
+    /// Indices of the bullets that moved fast, in index order.
+    bullets: Vec<u32>,
+    /// Index and retreat fraction of the fast bodies that hit a static shape.
+    retreats: Vec<(u32, f32)>,
+}
+
+/// Returns the pose of a box at the start of its travel, given its end pose.
+fn start_pose(end: &BoxPose, travel: Vec3) -> BoxPose {
+    let mut start = *end;
+    start.center = end.center - travel;
+    start
+}
+
+impl world::World {
+    /// Moves an active body back along its travel to a fraction of it and
+    /// scales its recorded travel to match.
+    fn retreat(&mut self, index: usize, earliest: f32) {
+        let slot = self.active_slots[index] as usize;
+        let body = self.rigid_bodies.at_mut(self.bodies[slot].handle);
+        let delta = &mut self.deltas[index];
+        let correction = delta.position * (earliest - 1.0);
+        let center = body.world_center_of_mass() + correction;
+        let rotation = body.rotation();
+        WorldAccess::set_pose(body, center, rotation);
+        delta.position *= earliest;
+    }
+
+    /// Tells whether an active body travelled far enough to be swept.
+    fn travelled_fast(&self, index: usize) -> bool {
+        let body = self.active_body(index);
+        self.deltas[index].position.length() > FAST_TRAVEL_FRACTION * WorldAccess::min_extent(body)
+    }
+
+    /// Sweeps the boxes of an active body along its travel against the
+    /// static shapes and returns the earliest fraction of impact below
+    /// `earliest`, or `earliest` when nothing is hit first.
+    fn earliest_static_hit(
+        &self,
+        index: usize,
+        earliest: f32,
+        tolerances: &collision::Tolerances,
+    ) -> f32 {
+        let body = self.active_body(index);
+        let travel = self.deltas[index].position;
+        let shapes = self.shapes();
+        let margin = self.speculative_distance();
+        let mut earliest = earliest;
+        for shape in body.boxes() {
+            let end = world_pose(body.transform(), shape);
+            let start = start_pose(&end, travel);
+            let bounds = box_aabb(&start).merge(&box_aabb(&end)).grow(margin);
+            self.broad_phase.query_static(&bounds, |reference| {
+                let cast = shape_cast::against_box(
+                    &start,
+                    travel,
+                    &shapes.pose_of(*reference),
+                    tolerances,
+                    earliest,
+                );
+                if cast.hit && !cast.initial_overlap && cast.fraction < earliest {
+                    earliest = cast.fraction;
+                }
+                true
+            });
+        }
+        earliest
+    }
+
+    /// Sweeps a bullet against the static shapes and the other dynamic
+    /// bodies, each moved back by its own travel, and returns the earliest
+    /// fraction of impact.
+    fn earliest_bullet_hit(&self, index: usize, tolerances: &collision::Tolerances) -> f32 {
+        let body = self.active_body(index);
+        let own = self.bodies[self.active_slots[index] as usize].handle;
+        let travel = self.travel_snapshot[index];
+        let shapes = self.shapes();
+        let margin = self.speculative_distance();
+        let mut earliest = self.earliest_static_hit(index, 1.0, tolerances);
+        for shape in body.boxes() {
+            let end = world_pose(body.transform(), shape);
+            let start = start_pose(&end, travel);
+            let bounds = box_aabb(&start).merge(&box_aabb(&end)).grow(margin);
+            self.broad_phase.query_dynamic(&bounds, |reference| {
+                if reference.rigid == own {
+                    return true;
+                }
+                let other_slot = reference.rigid.index as usize;
+                let other_travel = if self.bodies[other_slot].set == AWAKE_SET {
+                    self.travel_snapshot[self.body_local[other_slot] as usize]
+                } else {
+                    Vec3::ZERO
+                };
+                let mut target = shapes.pose_of(*reference);
+                target.center -= other_travel;
+                let cast = shape_cast::against_box(
+                    &start,
+                    travel - other_travel,
+                    &target,
+                    tolerances,
+                    earliest,
+                );
+                if cast.hit && !cast.initial_overlap && cast.fraction < earliest {
+                    earliest = cast.fraction;
+                }
+                true
+            });
+        }
+        earliest
+    }
+
+    /// Sweeps the active bodies of a block: collects the bullets that moved
+    /// fast and, for the other fast bodies, the fraction they must retreat to.
+    fn sweep_block(&self, range: Range<usize>, tolerances: &collision::Tolerances) -> SweepBlock {
+        let mut block = SweepBlock::default();
+        for index in range {
+            if !self.travelled_fast(index) {
+                continue;
+            }
+            if self.active_body(index).bullet() {
+                block.bullets.push(index as u32);
+                continue;
+            }
+            let earliest = self.earliest_static_hit(index, 1.0, tolerances);
+            if earliest < 1.0 {
+                block.retreats.push((index as u32, earliest));
+            }
+        }
+        block
+    }
+
+    /// Retreats fast bodies, and bullets against dynamic bodies, to their
+    /// earliest time of impact. Blocks of active bodies are swept
+    /// independently, on the pool when there are at least two blocks of them.
+    /// A sweep reads only its own body and the static shapes, so the retreats
+    /// of the fast non-bullet bodies are applied afterwards in index order;
+    /// the bullets found in each block are collected and swept after all of
+    /// them, from the travel snapshot taken then.
+    pub(crate) fn apply_continuous(&mut self) {
+        let tolerances = self.tolerances();
+        let count = self.active_slots.len();
+        let sweeps = blocks::map(self.task_pool.as_ref(), count, SWEEP_GRAIN, |range| {
+            self.sweep_block(range, &tolerances)
+        });
+        self.bullet_indices.clear();
+        for sweep in sweeps {
+            self.bullet_indices.extend(sweep.bullets);
+            for (index, earliest) in sweep.retreats {
+                self.retreat(index as usize, earliest);
+            }
+        }
+        if self.bullet_indices.is_empty() {
+            return;
+        }
+        self.travel_snapshot.clear();
+        self.travel_snapshot
+            .extend(self.deltas.iter().map(|delta| delta.position));
+        let bullets = &self.bullet_indices;
+        let hit_blocks = blocks::map(
+            self.task_pool.as_ref(),
+            bullets.len(),
+            BULLET_GRAIN,
+            |range| {
+                bullets[range]
+                    .iter()
+                    .map(|&index| self.earliest_bullet_hit(index as usize, &tolerances))
+                    .collect::<Vec<f32>>()
+            },
+        );
+        let hits: Vec<f32> = hit_blocks.into_iter().flatten().collect();
+        for (k, &hit) in hits.iter().enumerate() {
+            if hit < 1.0 {
+                self.retreat(self.bullet_indices[k] as usize, hit);
+            }
+        }
+    }
+}

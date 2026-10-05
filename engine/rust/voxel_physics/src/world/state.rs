@@ -1,0 +1,493 @@
+//! The physics world: body storage, settings and the public accessors. The
+//! step and its phases live in the `world` module and its `phases`.
+
+use std::mem;
+use std::sync::Arc;
+
+use crate::body::RigidHandle;
+use crate::body::RigidTag;
+use crate::body::StaticHandle;
+use crate::body::StaticTag;
+use crate::collision;
+use crate::contact;
+use crate::solver;
+use crate::world;
+use voxel_math::{Vec3, cpp_max};
+use voxel_tasks::{Hook, Pool};
+
+use voxel_slot::tagged::{SlotMap, StaleHandle};
+
+use crate::body::{ChangeLog, Rigid, RigidState, Static};
+use crate::collision::BroadPhase;
+use crate::contact::{Impact, NULL_LINK};
+
+use crate::settings::Settings;
+use crate::solver::{BodyDelta, BodyInput, KinematicMotion};
+use crate::world::{BodyProxies, BodyRecord, Island, ShapeLookup, SleepingSet, destroy_proxies};
+
+/// Most threads the automatic thread count picks.
+const MAX_AUTOMATIC_THREADS: u32 = 8;
+
+/// Smallest fixed step the settings keep.
+const MIN_FIXED_STEP_SECONDS: f32 = 1e-5;
+
+/// A deterministic rigid body simulation of box shapes: bodies, broadphase,
+/// persistent contacts and islands, the soft step solver, sleeping and
+/// continuous collision.
+pub struct World {
+    /// Rigid bodies.
+    pub(crate) rigid_bodies: SlotMap<Rigid, RigidTag>,
+    /// Static and kinematic bodies.
+    pub(crate) static_bodies: SlotMap<Static, StaticTag>,
+    /// Active settings after clamping.
+    pub(crate) settings: Settings,
+    /// Counters of the last step.
+    pub(crate) stats: world::Stats,
+    /// Phase timings of the last step.
+    pub(crate) timings: world::Timings,
+    /// Pause and single-step controls.
+    pub(crate) debug: world::Debug,
+    /// Number of steps run.
+    pub(crate) step_index: u64,
+    /// Broadphase of all shapes.
+    pub(crate) broad_phase: BroadPhase,
+    /// Broadphase proxies of each rigid body slot.
+    pub(crate) rigid_proxies: Vec<BodyProxies>,
+    /// Broadphase proxies of each static body slot.
+    pub(crate) static_proxies: Vec<BodyProxies>,
+    /// Motion of each static body slot for the solver.
+    pub(crate) static_motions: Vec<KinematicMotion>,
+    /// Contact storage, lists and the constraint graph.
+    pub(crate) contacts: contact::Table,
+    /// Bookkeeping of each rigid body slot.
+    pub(crate) bodies: Vec<BodyRecord>,
+    /// Slots of the awake bodies.
+    pub(crate) awake_bodies: Vec<u32>,
+    /// Island slots, live or free.
+    pub(crate) islands: Vec<Island>,
+    /// Free island ids, reused last in first out.
+    pub(crate) free_islands: Vec<u32>,
+    /// Ids of the awake islands.
+    pub(crate) awake_islands: Vec<u32>,
+    /// Sleeping sets; index zero is the unused awake set.
+    pub(crate) sleeping_sets: Vec<SleepingSet>,
+    /// Free sleeping set ids, reused last in first out.
+    pub(crate) free_sets: Vec<u32>,
+    /// Number of live islands.
+    pub(crate) live_islands: u32,
+    /// Bodies in sleeping sets.
+    pub(crate) sleeping_body_count: u32,
+    /// Touching contacts in sleeping sets.
+    pub(crate) sleeping_touching: u32,
+    /// Manifold points of the touching contacts in sleeping sets.
+    pub(crate) sleeping_points: u32,
+    /// Island the next step splits, chosen by the last sleep pass.
+    pub(crate) split_island_id: u32,
+    /// Slots of bodies that changed since the world last looked.
+    pub(crate) change_log: ChangeLog,
+    /// Slots of bodies whose state changed since the mirror last took them.
+    pub(crate) changed_slots: Vec<u32>,
+    /// One flag per body slot: whether the slot is in `changed_slots`.
+    pub(crate) changed_flags: Vec<bool>,
+    /// Static bodies whose derived velocities changed since the mirror last
+    /// took them.
+    pub(crate) changed_statics: Vec<StaticHandle>,
+    /// One flag per island id: whether the island stays awake.
+    pub(crate) island_awake: Vec<u8>,
+    /// Encoded contact changes found by the narrowphase, sorted.
+    pub(crate) changed_ids: Vec<u32>,
+    /// Indices into the active bodies of the bullets that moved fast.
+    pub(crate) bullet_indices: Vec<u32>,
+    /// Travel of each active body at the start of the bullet phase.
+    pub(crate) travel_snapshot: Vec<Vec3>,
+    /// Ended events found while applying contact changes.
+    pub(crate) ended_events: Vec<contact::Event>,
+    /// Ids of the touching contacts, colour by colour.
+    pub(crate) touching_ids: Vec<u32>,
+    /// Impact samples of the last step.
+    pub(crate) impacts: Vec<Impact>,
+    /// Contact events of the last step.
+    pub(crate) contact_events: Vec<contact::Event>,
+    /// Pose change of each active body in the last solve.
+    pub(crate) deltas: Vec<BodyDelta>,
+    /// Slots of the bodies that took part in the last solve, in solver order.
+    pub(crate) active_slots: Vec<u32>,
+    /// Solver input of each active body.
+    pub(crate) body_inputs: Vec<BodyInput>,
+    /// Index in the active bodies of each rigid body slot.
+    pub(crate) body_local: Vec<u32>,
+    /// The contact solver.
+    pub(crate) contact_solver: solver::Solver,
+    /// Worker pool of the parallel phases, absent when they run on the caller.
+    pub(crate) task_pool: Option<Pool>,
+    /// Thread count the pool was created for.
+    pub(crate) task_pool_threads: u32,
+    /// Receiver of the profiler zones, if any.
+    pub(crate) hook: Option<Arc<dyn Hook>>,
+}
+
+impl Default for World {
+    /// Creates an empty world.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl World {
+    /// Creates an empty world with the default settings.
+    pub fn new() -> Self {
+        Self {
+            rigid_bodies: SlotMap::new(),
+            static_bodies: SlotMap::new(),
+            settings: Settings::default(),
+            stats: world::Stats::default(),
+            timings: world::Timings::default(),
+            debug: world::Debug::default(),
+            step_index: 0,
+            broad_phase: BroadPhase::new(),
+            rigid_proxies: Vec::new(),
+            static_proxies: Vec::new(),
+            static_motions: Vec::new(),
+            contacts: contact::Table::new(),
+            bodies: Vec::new(),
+            awake_bodies: Vec::new(),
+            islands: Vec::new(),
+            free_islands: Vec::new(),
+            awake_islands: Vec::new(),
+            sleeping_sets: vec![SleepingSet::default()],
+            free_sets: Vec::new(),
+            live_islands: 0,
+            sleeping_body_count: 0,
+            sleeping_touching: 0,
+            sleeping_points: 0,
+            split_island_id: NULL_LINK,
+            change_log: ChangeLog::new(),
+            changed_slots: Vec::new(),
+            changed_flags: Vec::new(),
+            changed_statics: Vec::new(),
+            island_awake: Vec::new(),
+            changed_ids: Vec::new(),
+            bullet_indices: Vec::new(),
+            travel_snapshot: Vec::new(),
+            ended_events: Vec::new(),
+            touching_ids: Vec::new(),
+            impacts: Vec::new(),
+            contact_events: Vec::new(),
+            deltas: Vec::new(),
+            active_slots: Vec::new(),
+            body_inputs: Vec::new(),
+            body_local: Vec::new(),
+            contact_solver: solver::Solver::new(),
+            task_pool: None,
+            task_pool_threads: 0,
+            hook: None,
+        }
+    }
+
+    /// Creates a rigid body and registers it with the world.
+    pub fn create_rigid_body(&mut self) -> RigidHandle {
+        self.create_body()
+    }
+
+    /// Returns a rigid body.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the handle is stale.
+    pub fn rigid_body(&self, handle: RigidHandle) -> &Rigid {
+        self.rigid_bodies.at(handle)
+    }
+
+    /// Returns a rigid body for modification.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the handle is stale.
+    pub fn rigid_body_mut(&mut self, handle: RigidHandle) -> &mut Rigid {
+        self.rigid_bodies.at_mut(handle)
+    }
+
+    /// Returns a rigid body, or `None` for a stale handle.
+    pub fn find_rigid_body(&self, handle: RigidHandle) -> Option<&Rigid> {
+        self.rigid_bodies.find(handle)
+    }
+
+    /// Tells whether a handle refers to a live rigid body.
+    pub fn has_rigid_body(&self, handle: RigidHandle) -> bool {
+        self.rigid_bodies.contains(handle)
+    }
+
+    /// Removes a rigid body together with its proxies and contacts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StaleHandle`] when the handle is not live.
+    pub fn destroy_rigid_body(&mut self, handle: RigidHandle) -> Result<(), StaleHandle> {
+        if !self.rigid_bodies.contains(handle) {
+            return Err(StaleHandle);
+        }
+        self.destroy_body(handle);
+        Ok(())
+    }
+
+    /// Lists the live rigid bodies in insertion-swap order.
+    pub fn rigid_bodies(&self) -> &[RigidHandle] {
+        self.rigid_bodies.handles()
+    }
+
+    /// Lists the live rigid bodies in ascending slot index order.
+    pub fn ordered_rigid_bodies(&self) -> Vec<RigidHandle> {
+        let mut handles = self.rigid_bodies.handles().to_vec();
+        handles.sort_by_key(|handle| handle.index);
+        handles
+    }
+
+    /// Reads the state of a rigid body as one plain record, or `None` for a
+    /// stale handle.
+    pub fn rigid_state(&self, handle: RigidHandle) -> Option<RigidState> {
+        self.rigid_bodies.find(handle).map(Rigid::state)
+    }
+
+    /// Records that the state of a body slot changed.
+    pub(crate) fn mark_changed(&mut self, slot: u32) {
+        let index = slot as usize;
+        if self.changed_flags.len() <= index {
+            self.changed_flags.resize(index + 1, false);
+        }
+        if !self.changed_flags[index] {
+            self.changed_flags[index] = true;
+            self.changed_slots.push(slot);
+        }
+    }
+
+    /// Takes the handles of the live rigid bodies whose state changed since
+    /// the last call, in ascending slot order. A body changes when its logged
+    /// edits are applied, when the solver or the continuous phase moves it,
+    /// when it falls asleep and when it wakes.
+    pub fn take_changed_bodies(&mut self) -> Vec<RigidHandle> {
+        let mut slots = mem::take(&mut self.changed_slots);
+        slots.sort_unstable();
+        let mut handles = Vec::with_capacity(slots.len());
+        for slot in slots {
+            self.changed_flags[slot as usize] = false;
+            if let Some(record) = self.bodies.get(slot as usize)
+                && record.alive
+            {
+                handles.push(record.handle);
+            }
+        }
+        handles
+    }
+
+    /// Takes the handles of the live static bodies whose state changed since
+    /// the last call, in ascending slot order. A static body changes during a
+    /// step only when it is kinematic and simulated, because the step derives
+    /// its velocities from its pose; every other change comes from an edit of
+    /// the body itself.
+    pub fn take_changed_statics(&mut self) -> Vec<StaticHandle> {
+        let mut handles = mem::take(&mut self.changed_statics);
+        handles.sort_unstable();
+        handles.dedup();
+        handles.retain(|handle| self.static_bodies.contains(*handle));
+        handles
+    }
+
+    /// Creates a static body.
+    pub fn create_static_body(&mut self) -> StaticHandle {
+        self.static_bodies.emplace(Static::new())
+    }
+
+    /// Returns a static body.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the handle is stale.
+    pub fn static_body(&self, handle: StaticHandle) -> &Static {
+        self.static_bodies.at(handle)
+    }
+
+    /// Returns a static body for modification.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the handle is stale.
+    pub fn static_body_mut(&mut self, handle: StaticHandle) -> &mut Static {
+        self.static_bodies.at_mut(handle)
+    }
+
+    /// Returns a static body, or `None` for a stale handle.
+    pub fn find_static_body(&self, handle: StaticHandle) -> Option<&Static> {
+        self.static_bodies.find(handle)
+    }
+
+    /// Tells whether a handle refers to a live static body.
+    pub fn has_static_body(&self, handle: StaticHandle) -> bool {
+        self.static_bodies.contains(handle)
+    }
+
+    /// Removes a static body together with its proxies and contacts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StaleHandle`] when the handle is not live.
+    pub fn destroy_static_body(&mut self, handle: StaticHandle) -> Result<(), StaleHandle> {
+        self.static_bodies.erase(handle)?;
+        self.remove_static_contacts(handle);
+        if let Some(entry) = self.static_proxies.get_mut(handle.index as usize) {
+            destroy_proxies(&mut self.broad_phase, entry);
+        }
+        Ok(())
+    }
+
+    /// Lists the live static bodies in insertion-swap order.
+    pub fn static_bodies(&self) -> &[StaticHandle] {
+        self.static_bodies.handles()
+    }
+
+    /// Lists the live static bodies in ascending slot index order.
+    pub fn ordered_static_bodies(&self) -> Vec<StaticHandle> {
+        let mut handles = self.static_bodies.handles().to_vec();
+        handles.sort_by_key(|handle| handle.index);
+        handles
+    }
+
+    /// Replaces the settings, raising the substeps and steps per frame to at
+    /// least one and the fixed step to at least ten microseconds.
+    pub fn set_settings(&mut self, settings: &Settings) {
+        self.settings = *settings;
+        self.settings.substeps = settings.substeps.max(1);
+        self.settings.max_steps_per_frame = settings.max_steps_per_frame.max(1);
+        self.settings.fixed_step_seconds =
+            cpp_max(settings.fixed_step_seconds, MIN_FIXED_STEP_SECONDS);
+        self.contact_solver.set_lane_preference(settings.simd_lanes);
+    }
+
+    /// Resolves the thread count of the settings: zero picks the available
+    /// parallelism, at most [`MAX_AUTOMATIC_THREADS`] and at least one.
+    fn resolved_thread_count(&self) -> u32 {
+        match self.settings.worker_threads {
+            0 => std::thread::available_parallelism()
+                .map_or(1, |count| count.get() as u32)
+                .clamp(1, MAX_AUTOMATIC_THREADS),
+            threads => threads,
+        }
+    }
+
+    /// Creates, replaces or drops the worker pool so that it matches the
+    /// thread count of the settings. One thread or fewer needs no pool.
+    pub(crate) fn sync_task_pool(&mut self) {
+        let threads = self.resolved_thread_count();
+        if threads <= 1 {
+            self.task_pool = None;
+            self.task_pool_threads = 0;
+        } else if self.task_pool.is_none() || self.task_pool_threads != threads {
+            self.task_pool = None;
+            self.task_pool = Some(match &self.hook {
+                Some(hook) => Pool::with_hook(threads, Arc::clone(hook)),
+                None => Pool::new(threads),
+            });
+            self.task_pool_threads = threads;
+        }
+    }
+
+    /// Installs or removes the receiver of the profiler zones. The worker pool
+    /// is recreated with it on the next step.
+    pub fn set_hook(&mut self, hook: Option<Arc<dyn Hook>>) {
+        self.contact_solver.set_hook(hook.clone());
+        self.hook = hook;
+        self.task_pool = None;
+        self.task_pool_threads = 0;
+    }
+
+    /// Runs a phase inside a profiler zone when a hook is installed.
+    pub(crate) fn zone<R>(&mut self, zone: u32, phase: impl FnOnce(&mut Self) -> R) -> R {
+        if let Some(hook) = &self.hook {
+            hook.zone_begin(zone);
+        }
+        let result = phase(self);
+        if let Some(hook) = &self.hook {
+            hook.zone_end();
+        }
+        result
+    }
+
+    /// Returns the active settings.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Sets the gravity.
+    pub fn set_gravity(&mut self, gravity: Vec3) {
+        self.settings.gravity = gravity;
+    }
+
+    /// Returns the gravity.
+    pub fn gravity(&self) -> Vec3 {
+        self.settings.gravity
+    }
+
+    /// Returns the pause and single-step controls.
+    pub fn debug(&self) -> &world::Debug {
+        &self.debug
+    }
+
+    /// Returns the pause and single-step controls for modification.
+    pub fn debug_mut(&mut self) -> &mut world::Debug {
+        &mut self.debug
+    }
+
+    /// Lists the contact events of the last step: ended events first, then
+    /// the touching contacts in constraint graph order, then the persisted
+    /// events of sleeping sets.
+    pub fn contact_events(&self) -> &[contact::Event] {
+        &self.contact_events
+    }
+
+    /// Lists the impact samples of the last step, one per touching manifold
+    /// point that carried an impulse, in constraint graph order.
+    pub fn impacts(&self) -> &[Impact] {
+        &self.impacts
+    }
+
+    /// Returns the counters of the last step.
+    pub fn stats(&self) -> &world::Stats {
+        &self.stats
+    }
+
+    /// Returns the phase timings of the last step.
+    pub fn timings(&self) -> &world::Timings {
+        &self.timings
+    }
+
+    /// Returns the number of steps run.
+    pub fn step_index(&self) -> u64 {
+        self.step_index
+    }
+
+    /// Returns the distance within which contacts are created before touching.
+    pub(crate) fn speculative_distance(&self) -> f32 {
+        4.0 * self.settings.linear_slop
+    }
+
+    /// Returns the collision tolerances of the current settings.
+    pub(crate) fn tolerances(&self) -> collision::Tolerances {
+        collision::Tolerances {
+            speculative_distance: self.speculative_distance(),
+            linear_slop: self.settings.linear_slop,
+        }
+    }
+
+    /// Returns a read-only view that resolves shape references.
+    pub(crate) fn shapes(&self) -> ShapeLookup<'_> {
+        ShapeLookup {
+            rigid_bodies: &self.rigid_bodies,
+            static_bodies: &self.static_bodies,
+        }
+    }
+
+    /// Returns the rigid body of an active body index.
+    pub(crate) fn active_body(&self, index: usize) -> &Rigid {
+        let slot = self.active_slots[index] as usize;
+        self.rigid_bodies.at(self.bodies[slot].handle)
+    }
+}

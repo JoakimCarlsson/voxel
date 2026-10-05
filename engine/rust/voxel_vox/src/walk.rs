@@ -182,7 +182,7 @@ impl<'a> Walker<'a> {
         let mirrored = transform.basis.determinant() < 0.0;
         if mirrored {
             let span = raw.dims.x as f32 * VOXEL_SIZE_METERS;
-            transform.origin = transform.origin + transform.basis.x * span;
+            transform.origin += transform.basis.x * span;
             transform.basis.x = -transform.basis.x;
         }
         let object = self.object_for(model, &node.name, mirrored, raw)?;

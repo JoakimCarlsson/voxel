@@ -1,0 +1,183 @@
+//! The fixed step and its phase order.
+
+use crate::contact;
+use crate::contact::graph;
+use crate::profile;
+use crate::solver;
+use crate::world;
+use std::time::Instant;
+
+use voxel_math::cpp_min;
+
+use crate::body::WorldAccess;
+use crate::contact::{AWAKE_SET, SoftnessParams, make_softness};
+
+use crate::solver::{BodyDelta, BodyInput};
+use crate::world::{StepTime, elapsed_ms};
+
+/// Largest contact frequency as a fraction of the substep rate.
+const MAX_CONTACT_HERTZ_FRACTION: f32 = 0.125;
+
+impl world::World {
+    /// Advances the simulation by one fixed step.
+    ///
+    /// The phases run in this order: body changes, static body sync and proxy
+    /// bounds; pair queries; narrowphase and touching changes; the pending
+    /// island split; the solver; continuous collision; contact events; sleep.
+    /// Statistics and the step index are updated last.
+    pub fn step(&mut self) {
+        self.sync_task_pool();
+        let settings = self.settings;
+        let dt = settings.fixed_step_seconds;
+        let time = StepTime {
+            dt,
+            inv_dt: 1.0 / dt,
+            h: dt / settings.substeps as f32,
+        };
+        let mut stats = world::Stats::default();
+        for &handle in self.static_bodies.handles() {
+            if self.static_bodies.at(handle).simulated() {
+                stats.static_bodies += 1;
+            }
+        }
+
+        self.timings = world::Timings::default();
+        let step_mark = Instant::now();
+        let mut mark = step_mark;
+        self.process_body_changes();
+        stats.awake_bodies = self.awake_bodies.len() as u32;
+        stats.sleeping_bodies = self.sleeping_body_count;
+        stats.inactive_bodies = (self.rigid_bodies.len() as u32)
+            .wrapping_sub(stats.awake_bodies + stats.sleeping_bodies);
+        self.sync_static_bodies(time);
+        self.refresh_proxy_bounds();
+        self.timings.broad_phase_ms = elapsed_ms(mark);
+
+        mark = Instant::now();
+        self.zone(profile::ZONE_UPDATE_PAIRS, Self::update_pairs);
+        self.timings.pairs_ms = elapsed_ms(mark);
+
+        mark = Instant::now();
+        self.zone(profile::ZONE_COLLIDE, |world| world.collide(&mut stats));
+        self.timings.collide_ms = elapsed_ms(mark);
+        self.split_pending_island();
+
+        self.solve_contacts(time, &mut stats);
+
+        let finish_mark = Instant::now();
+        if settings.continuous_enabled {
+            mark = Instant::now();
+            self.zone(profile::ZONE_CONTINUOUS, Self::apply_continuous);
+            self.timings.continuous_ms = elapsed_ms(mark);
+        }
+        self.zone(profile::ZONE_CONTACT_EVENTS, Self::collect_contact_events);
+        self.timings.finish_ms = elapsed_ms(finish_mark);
+
+        mark = Instant::now();
+        self.finalize_sleep(time, &mut stats);
+        self.timings.sleep_ms = elapsed_ms(mark);
+
+        for index in 0..self.active_slots.len() {
+            let handle = self.bodies[self.active_slots[index] as usize].handle;
+            WorldAccess::clear_applied_forces(self.rigid_bodies.at_mut(handle));
+        }
+
+        self.fill_contact_stats(&mut stats);
+        self.stats = stats;
+        self.step_index += 1;
+        self.timings.step_ms = elapsed_ms(step_mark);
+    }
+
+    /// Fills the pair, touching contact and contact point counters from the
+    /// contact tables, counting the points of touching contacts that are
+    /// still awake.
+    fn fill_contact_stats(&self, stats: &mut world::Stats) {
+        stats.broad_phase_pairs =
+            (self.contacts.contacts.len() - self.contacts.free_contacts.len()) as u32;
+        stats.touching_contacts = self.contacts.graph.size() as u32 + self.sleeping_touching;
+        stats.contact_points = self.sleeping_points;
+        for &id in &self.touching_ids {
+            let contact = &self.contacts.contacts[id as usize];
+            if contact.set == AWAKE_SET {
+                stats.contact_points += contact.manifold.point_count;
+            }
+        }
+    }
+
+    /// Builds the solver context of a step from the settings.
+    fn solver_context(&self, time: StepTime) -> solver::Context {
+        let settings = &self.settings;
+        let inv_h = 1.0 / time.h;
+        let contact_hertz = cpp_min(settings.contact_hertz, MAX_CONTACT_HERTZ_FRACTION * inv_h);
+        solver::Context {
+            dt: time.dt,
+            inv_dt: time.inv_dt,
+            h: time.h,
+            inv_h,
+            substeps: settings.substeps,
+            gravity: settings.gravity,
+            contact_softness: make_softness(&SoftnessParams {
+                hertz: contact_hertz,
+                damping_ratio: settings.contact_damping_ratio,
+                h: time.h,
+            }),
+            static_softness: make_softness(&SoftnessParams {
+                hertz: 2.0 * contact_hertz,
+                damping_ratio: 0.5 * settings.contact_damping_ratio,
+                h: time.h,
+            }),
+            push_out_speed: settings.contact_push_out_speed,
+            restitution_threshold: settings.restitution_threshold,
+            linear_slop: settings.linear_slop,
+        }
+    }
+
+    /// Lists the awake bodies as the solver's active bodies, solves every
+    /// touching contact and writes the solved velocities and poses back.
+    fn solve_contacts(&mut self, time: StepTime, stats: &mut world::Stats) {
+        let context = self.solver_context(time);
+        self.active_slots.clear();
+        self.active_slots.extend_from_slice(&self.awake_bodies);
+        self.body_local.resize(self.bodies.len(), 0);
+        self.body_inputs.clear();
+        for (index, &slot) in self.active_slots.iter().enumerate() {
+            let body = self.rigid_bodies.at(self.bodies[slot as usize].handle);
+            self.body_inputs.push(BodyInput::from_body(body));
+            self.body_local[slot as usize] = index as u32;
+        }
+        self.deltas.clear();
+        self.deltas
+            .resize(self.active_slots.len(), BodyDelta::default());
+
+        let contact::Table {
+            contacts, graph, ..
+        } = &mut self.contacts;
+        let colors: [&[u32]; graph::COLOR_COUNT as usize] =
+            std::array::from_fn(|color| graph.contacts(color as u32));
+        let mut inputs = solver::Inputs {
+            contacts: contacts.as_mut_slice(),
+            colors: &colors,
+            body_local: &self.body_local,
+            bodies: &self.body_inputs,
+            static_motions: &self.static_motions,
+            deltas: &mut self.deltas,
+            context,
+            pool: self.task_pool.as_ref(),
+        };
+        self.contact_solver.solve(&mut inputs);
+        stats.contact_colors = graph.used_colors();
+        stats.solver_lanes = self.contact_solver.lanes();
+        stats.overflow_contacts = graph.contacts(graph::OVERFLOW_COLOR).len() as u32;
+        self.timings.prepare_ms = self.contact_solver.timings().prepare_ms;
+        self.timings.solve_ms = self.contact_solver.timings().iterate_ms;
+        self.timings.store_ms = self.contact_solver.timings().store_ms;
+
+        for (index, &slot) in self.active_slots.iter().enumerate() {
+            let body = self.rigid_bodies.at_mut(self.bodies[slot as usize].handle);
+            self.contact_solver.write_back_body(index, body);
+        }
+        for index in 0..self.active_slots.len() {
+            self.mark_changed(self.active_slots[index]);
+        }
+    }
+}
