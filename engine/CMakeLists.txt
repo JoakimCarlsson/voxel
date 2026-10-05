@@ -83,44 +83,22 @@ set_target_properties(voxel_native PROPERTIES
 add_dependencies(voxel_native voxel_rust)
 if(WIN32)
     set_property(TARGET voxel_native PROPERTY INTERFACE_LINK_LIBRARIES
-        advapi32 bcrypt kernel32 ntdll userenv ws2_32)
+        advapi32 bcrypt kernel32 ntdll userenv ws2_32 user32 gdi32 ole32
+        oleaut32 shell32 comdlg32 dwmapi imm32 uxtheme propsys opengl32
+        d3d12 dxgi d3dcompiler)
 elseif(APPLE)
-    set_property(TARGET voxel_native PROPERTY INTERFACE_LINK_LIBRARIES System)
+    set_property(TARGET voxel_native PROPERTY INTERFACE_LINK_LIBRARIES
+        System objc "-framework Foundation" "-framework AppKit"
+        "-framework CoreFoundation" "-framework CoreGraphics"
+        "-framework CoreVideo" "-framework QuartzCore" "-framework Metal"
+        "-framework IOKit" "-framework UniformTypeIdentifiers")
 else()
     set_property(TARGET voxel_native PROPERTY INTERFACE_LINK_LIBRARIES
-        ${CMAKE_DL_LIBS} m pthread)
+        ${CMAKE_DL_LIBS} m pthread rt util)
 endif()
 
 include(FetchContent)
 
-find_package(Vulkan REQUIRED COMPONENTS dxc)
-
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-set(SDL_STATIC ON CACHE BOOL "" FORCE)
-set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
-set(SDL_TESTS OFF CACHE BOOL "" FORCE)
-set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
-
-FetchContent_Declare(
-    SDL3
-    GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-    GIT_TAG release-3.4.16
-    GIT_SHALLOW TRUE
-)
-set(CMAKE_POLICY_DEFAULT_CMP0219 OLD)
-FetchContent_MakeAvailable(SDL3)
-
-FetchContent_Declare(
-    VulkanHpp
-    GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Hpp.git
-    GIT_TAG v1.4.361
-    GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(VulkanHpp)
-
-set(VMA_BUILD_DOCUMENTATION OFF CACHE BOOL "" FORCE)
-set(VMA_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
-set(VMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     Stb
     GIT_REPOSITORY https://github.com/nothings/stb.git
@@ -140,15 +118,6 @@ else()
     target_compile_options(voxel_stb PRIVATE -w)
 endif()
 
-FetchContent_Declare(
-    VMA
-    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
-    GIT_TAG v3.4.0
-    GIT_SHALLOW TRUE
-    SYSTEM
-)
-FetchContent_MakeAvailable(VMA)
-
 if(VOXEL_ENABLE_IMGUI)
     FetchContent_Declare(
         ImGui
@@ -163,16 +132,10 @@ if(VOXEL_ENABLE_IMGUI)
         ${imgui_SOURCE_DIR}/imgui_draw.cpp
         ${imgui_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
     )
-    target_include_directories(voxel_imgui SYSTEM PUBLIC
-        ${imgui_SOURCE_DIR}
-        ${imgui_SOURCE_DIR}/backends
-    )
+    target_include_directories(voxel_imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
     target_compile_features(voxel_imgui PUBLIC cxx_std_23)
     set_target_properties(voxel_imgui PROPERTIES CXX_EXTENSIONS OFF)
-    target_link_libraries(voxel_imgui PUBLIC SDL3::SDL3-static Vulkan::Vulkan)
     if(MSVC)
         target_compile_options(voxel_imgui PRIVATE /w)
     else()
@@ -252,35 +215,22 @@ add_library(voxel_engine STATIC
     core/math.cpp
     core/input.cpp
     core/projection.cpp
-    drivers/vulkan/gpu_profiler_vulkan.cpp
-    drivers/vulkan/renderer_vulkan.cpp
-    platform/sdl/desktop_sdl.cpp
-    platform/sdl/input_sdl.cpp
     physics/physics_world.cpp
     physics/rigid_body.cpp
     physics/static_body.cpp
-    platform/sdl/process_sdl.cpp
-    platform/sdl/ui_events_sdl.cpp
-    platform/sdl/window_sdl.cpp
+    platform/window/desktop_window.cpp
+    platform/window/imgui_events_window.cpp
+    platform/window/input_window.cpp
+    platform/window/process_native.cpp
+    platform/window/ui_events_window.cpp
+    platform/window/window.cpp
     renderer/atmosphere.cpp
-    renderer/clouds_vulkan.cpp
-    renderer/cover_map_vulkan.cpp
     renderer/depth_correction.cpp
-    renderer/frame_resources_vulkan.cpp
-    renderer/grid_table.cpp
-    renderer/particle_batch.cpp
-    renderer/particle_pass_vulkan.cpp
-    renderer/fog_volume_vulkan.cpp
-    renderer/render_targets_vulkan.cpp
-    renderer/ui_renderer_vulkan.cpp
-    renderer/voxel_constants.cpp
-    renderer/voxel_renderer_vulkan.cpp
-    renderer/vulkan_buffers.cpp
-        renderer/vulkan_pipelines.cpp
-    renderer/world_volume_regions.cpp
-    renderer/world_volume_vulkan.cpp
-      scene/camera.cpp
-      scene/entity.cpp
+    renderer/render_frame_bridge.cpp
+    renderer/renderer.cpp
+    renderer/ui_bridge.cpp
+    scene/camera.cpp
+    scene/entity.cpp
     scene/entity_world.cpp
     scene/animation.cpp
     scene/behavior.cpp
@@ -311,6 +261,7 @@ add_library(voxel_engine STATIC
     ui/theme.cpp
     ui/ui.cpp
     ui/widgets.cpp
+    ui/imgui/imgui_bridge.cpp
     ui/imgui/ui_imgui.cpp
     vfx/particle_field.cpp
     vfx/particles.cpp
@@ -344,107 +295,19 @@ if(VOXEL_ENABLE_IPO AND VOXEL_IPO_SUPPORTED)
 endif()
 voxel_enable_clang_tidy(voxel_engine)
 
-set(VOXEL_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
-set(VOXEL_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/voxel_shaders")
-file(GLOB VOXEL_SHADER_INCLUDES "${VOXEL_SHADER_SOURCE_DIR}/*.hlsli")
-function(voxel_add_shader target source)
-    if(NOT source MATCHES "\\.(vert|frag|comp)\\.hlsl$")
-        message(FATAL_ERROR "${source} does not name a shader stage")
-    endif()
-    set(stage "${CMAKE_MATCH_1}")
-    if(stage STREQUAL "vert")
-        set(profile vs_6_0)
-    elseif(stage STREQUAL "frag")
-        set(profile ps_6_0)
-    else()
-        set(profile cs_6_0)
-    endif()
-    string(REGEX REPLACE "\\.hlsl$" "" stem "${source}")
-    set(input "${VOXEL_SHADER_SOURCE_DIR}/${source}")
-    set(spirv "${VOXEL_SHADER_OUTPUT_DIR}/${stem}.spv")
-    set(output "${VOXEL_SHADER_OUTPUT_DIR}/${stem}.inc")
-    add_custom_command(
-        OUTPUT "${output}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${VOXEL_SHADER_OUTPUT_DIR}"
-        COMMAND Vulkan::dxc_exe -spirv -fspv-target-env=vulkan1.3
-                -fvk-use-gl-layout -T ${profile} -E main -WX
-                -I "${VOXEL_SHADER_SOURCE_DIR}"
-                -Fo "${spirv}" "${input}"
-        COMMAND ${CMAKE_COMMAND}
-                -DSPIRV_INPUT=${spirv} -DSPIRV_OUTPUT=${output}
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv_to_inc.cmake"
-        DEPENDS "${input}" ${VOXEL_SHADER_INCLUDES}
-                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/spirv_to_inc.cmake"
-        COMMENT "dxc ${source}"
-        VERBATIM
-    )
-    target_sources(${target} PRIVATE "${output}")
-endfunction()
-voxel_add_shader(voxel_engine fullscreen.vert.hlsl)
-voxel_add_shader(voxel_engine grid_box.vert.hlsl)
-voxel_add_shader(voxel_engine primary.frag.hlsl)
-voxel_add_shader(voxel_engine primary_front.frag.hlsl)
-voxel_add_shader(voxel_engine lighting.comp.hlsl)
-voxel_add_shader(voxel_engine visibility.comp.hlsl)
-voxel_add_shader(voxel_engine temporal.comp.hlsl)
-voxel_add_shader(voxel_engine atrous.comp.hlsl)
-voxel_add_shader(voxel_engine composite.frag.hlsl)
-voxel_add_shader(voxel_engine composite.comp.hlsl)
-voxel_add_shader(voxel_engine bloom_down.comp.hlsl)
-voxel_add_shader(voxel_engine bloom_up.comp.hlsl)
-voxel_add_shader(voxel_engine taa.comp.hlsl)
-voxel_add_shader(voxel_engine exposure_meter.comp.hlsl)
-voxel_add_shader(voxel_engine cloud_noise.comp.hlsl)
-voxel_add_shader(voxel_engine cloud_shadow.comp.hlsl)
-voxel_add_shader(voxel_engine cloud_march.comp.hlsl)
-voxel_add_shader(voxel_engine cloud_resolve.comp.hlsl)
-voxel_add_shader(voxel_engine cover_map.comp.hlsl)
-voxel_add_shader(voxel_engine reflection.comp.hlsl)
-voxel_add_shader(voxel_engine particle_field.vert.hlsl)
-voxel_add_shader(voxel_engine particle_impact.vert.hlsl)
-voxel_add_shader(voxel_engine particle_field.frag.hlsl)
-voxel_add_shader(voxel_engine particle_light.comp.hlsl)
-voxel_add_shader(voxel_engine fog_shadow.comp.hlsl)
-voxel_add_shader(voxel_engine fog_march.comp.hlsl)
-voxel_add_shader(voxel_engine fog_resolve.comp.hlsl)
-voxel_add_shader(voxel_engine particle.vert.hlsl)
-voxel_add_shader(voxel_engine particle.frag.hlsl)
-voxel_add_shader(voxel_engine light_cluster.comp.hlsl)
-voxel_add_shader(voxel_engine world_build.comp.hlsl)
-voxel_add_shader(voxel_engine world_downsample.comp.hlsl)
-voxel_add_shader(voxel_engine world_gather.comp.hlsl)
-voxel_add_shader(voxel_engine ui.vert.hlsl)
-voxel_add_shader(voxel_engine ui.frag.hlsl)
-
 target_include_directories(voxel_engine
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
 target_compile_features(voxel_engine PUBLIC cxx_std_23)
 set_target_properties(voxel_engine PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(voxel_engine PRIVATE voxel_stb voxel_native)
-target_link_libraries(voxel_engine
-    PRIVATE
-        SDL3::SDL3-static
-        Vulkan::Vulkan
-        Vulkan::Hpp
-        GPUOpen::VulkanMemoryAllocator
-)
 
 find_package(Threads REQUIRED)
 target_link_libraries(voxel_engine PRIVATE Threads::Threads)
-
-if(UNIX AND NOT APPLE)
-    find_package(X11)
-    if(X11_FOUND AND X11_Xext_FOUND)
-        target_link_libraries(voxel_engine PRIVATE X11::X11 X11::Xext)
-        target_compile_definitions(voxel_engine PRIVATE VOXEL_X11)
-    endif()
-endif()
 
 target_compile_definitions(voxel_engine PRIVATE
     VOXEL_BUILD_TYPE_NAME="$<CONFIG>"
@@ -486,7 +349,6 @@ if(VOXEL_BUILD_TESTS)
     add_executable(voxel_engine_tests
         tests/test_main.cpp
         tests/test_camera.cpp
-        tests/test_grid_table.cpp
         tests/test_image.cpp
         tests/test_input.cpp
         tests/test_light.cpp
@@ -498,7 +360,6 @@ if(VOXEL_BUILD_TESTS)
         tests/test_entity_components.cpp
         tests/test_entity_active_groups.cpp
         tests/test_entity_transforms.cpp
-        tests/test_voxel_constants.cpp
         tests/test_atmosphere.cpp
         tests/test_voxel_grid.cpp
         tests/test_vox_model.cpp
@@ -531,7 +392,7 @@ if(VOXEL_BUILD_TESTS)
     )
     voxel_enable_clang_tidy(voxel_engine_tests)
     target_include_directories(voxel_engine_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(voxel_engine_tests PRIVATE voxel::engine SDL3::SDL3-static)
+    target_link_libraries(voxel_engine_tests PRIVATE voxel::engine)
     target_compile_features(voxel_engine_tests PRIVATE cxx_std_23)
     set_target_properties(voxel_engine_tests PROPERTIES CXX_EXTENSIONS OFF)
     if(MSVC)

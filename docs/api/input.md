@@ -6,7 +6,7 @@
 
 The input API separates game actions from physical devices. A game defines
 bindings in `App::configure_input`, then reads the engine-owned service through
-`Input::get()`. SDL types remain inside the platform backend.
+`Input::get()`. winit types remain inside the platform backend.
 
 ```cpp
 void configure_input(voxel::InputMap& map) override {

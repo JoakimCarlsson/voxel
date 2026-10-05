@@ -1,0 +1,312 @@
+// The per-frame block every world shader reads, and the helpers that turn a
+// grid record into transforms. Layout matches `FrameUniforms` in Rust.
+
+struct FrameUniforms {
+    view_projection: mat4x4<f32>,
+    prev_view_projection: mat4x4<f32>,
+    camera_position: vec3<f32>,
+    z_near: f32,
+    camera_right: vec3<f32>,
+    near_half_width: f32,
+    camera_up: vec3<f32>,
+    near_half_height: f32,
+    camera_forward: vec3<f32>,
+    orthographic: u32,
+    prev_camera_position: vec3<f32>,
+    frame_index: u32,
+    ambient: vec3<f32>,
+    light_count: u32,
+    sky_top: vec3<f32>,
+    sky_energy: f32,
+    sky_horizon: vec3<f32>,
+    exposure: f32,
+    sky_ground: vec3<f32>,
+    tonemapper: u32,
+    extent: vec2<u32>,
+    grid_count: u32,
+    history_limit: u32,
+    voxel_size: f32,
+    ao_distance: f32,
+    ao_rays: u32,
+    background_mode: u32,
+    background_color: vec3<f32>,
+    ao_intensity: f32,
+    world_origin: vec3<f32>,
+    fallback_base: u32,
+    world_dims: vec3<u32>,
+    density_base: u32,
+    tile_count_x: u32,
+    transmissive_base: u32,
+    transmissive_grid_count: u32,
+    fallback_grid_count: u32,
+    volume_origin: vec3<f32>,
+    volume_cell: f32,
+    volume_dims: vec3<u32>,
+    volume_shadows: u32,
+    fog_color: vec3<f32>,
+    fog_density: f32,
+    fog_height: f32,
+    fog_falloff: f32,
+    fog_anisotropy: f32,
+    fog_distance: f32,
+    fog_ambient: f32,
+    fog_enabled: u32,
+    jitter: vec2<f32>,
+    shadow_softness: f32,
+    taa_history_weight: f32,
+    taa_enabled: u32,
+    particles_enabled: u32,
+    bloom_enabled: u32,
+    bloom_threshold: f32,
+    bloom_intensity: f32,
+    bloom_pad: u32,
+    sky_model: u32,
+    sky_haze: f32,
+    star_energy: f32,
+    sky_light_count: u32,
+    star_rotation_cos: f32,
+    star_rotation_sin: f32,
+    sky_altitude: f32,
+    sky_pad: u32,
+    sky_light_direction: array<vec4<f32>, 4>,
+    sky_light_radiance: array<vec4<f32>, 4>,
+    star_axis: vec3<f32>,
+    star_pad: u32,
+    clouds_enabled: u32,
+    cloud_coverage: f32,
+    cloud_density: f32,
+    cloud_type: f32,
+    cloud_bottom: f32,
+    cloud_thickness: f32,
+    cloud_erosion: f32,
+    cloud_shadow_strength: f32,
+    cloud_offset: vec3<f32>,
+    cloud_shadow_extent: f32,
+    cloud_shadow_origin: vec2<f32>,
+    cloud_history_valid: u32,
+    cloud_shadow_enabled: u32,
+    cloud_shadow_direction: vec3<f32>,
+    cloud_pad: u32,
+    cloud_motion: vec3<f32>,
+    cloud_motion_pad: u32,
+    atmosphere_rayleigh: vec3<f32>,
+    atmosphere_rayleigh_height: f32,
+    atmosphere_ozone: vec3<f32>,
+    atmosphere_mie_scattering: f32,
+    atmosphere_ground: f32,
+    atmosphere_top: f32,
+    atmosphere_mie_height: f32,
+    atmosphere_mie_extinction: f32,
+    atmosphere_mie_g: f32,
+    cloud_shape_scale: f32,
+    cloud_detail_scale: f32,
+    cloud_weather_scale: f32,
+    cloud_extinction_scale: f32,
+    cloud_forward_g: f32,
+    cloud_back_g: f32,
+    cloud_back_weight: f32,
+    cloud_sun_scale: f32,
+    cloud_ambient_scale: f32,
+    cloud_look_pad: vec2<u32>,
+    weather_wind: vec3<f32>,
+    wetness: f32,
+    snow_color: vec3<f32>,
+    puddles: f32,
+    snow_amount: f32,
+    covered_wetness: f32,
+    cover_extent: f32,
+    cover_base: f32,
+    cover_origin: vec2<f32>,
+    cover_range: f32,
+    weather_flags: u32,
+    lightning_radiance: vec3<f32>,
+    cover_ceiling: f32,
+    world_offsets: vec4<u32>,
+    world_enabled: u32,
+    profile_rays: u32,
+    light_words: u32,
+    cluster_pad: u32,
+}
+
+struct Light {
+    position: vec3<f32>,
+    kind: u32,
+    direction: vec3<f32>,
+    range: f32,
+    radiance: vec3<f32>,
+    inv_range_sq: f32,
+    spot_scale: f32,
+    spot_offset: f32,
+    source_radius: f32,
+    flags: u32,
+}
+
+struct GridRecord {
+    origin: vec3<f32>,
+    voxel_word_offset: u32,
+    dims: vec3<u32>,
+    palette_offset: u32,
+    basis_x: vec3<f32>,
+    inverse_x: f32,
+    basis_y: vec3<f32>,
+    inverse_y: f32,
+    basis_z: vec3<f32>,
+    inverse_z: f32,
+}
+
+@group(0) @binding(0) var<uniform> frame: FrameUniforms;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+@group(0) @binding(2) var<storage, read> grids: array<GridRecord>;
+@group(0) @binding(3) var<storage, read> voxels: array<u32>;
+@group(0) @binding(4) var<storage, read> palettes: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> aux_words: array<u32>;
+
+@group(0) @binding(6) var cloud_shadow_map: texture_2d<f32>;
+@group(0) @binding(7) var cover_map: texture_2d<f32>;
+
+const KIND_DIRECTIONAL: u32 = 0u;
+const KIND_POINT: u32 = 1u;
+const KIND_SPOT: u32 = 2u;
+const FLAG_SHADOW: u32 = 1u;
+const FLAG_LIGHTS_SCENE: u32 = 2u;
+const FLAG_IN_SKY: u32 = 4u;
+const FLAG_CLOUD_SHADOW: u32 = 8u;
+const CLOUD_SHADOW_SIZE: u32 = 256u;
+const CLOUD_SCALE: u32 = 2u;
+const WEATHER_FLAG_SURFACE: u32 = 1u;
+const WEATHER_FLAG_SHARP: u32 = 2u;
+const WEATHER_FLAG_COVER: u32 = 4u;
+const BACKGROUND_SKY: u32 = 1u;
+const SKY_MODEL_PHYSICAL: u32 = 1u;
+const PALETTE_ENTRY_VEC4S: u32 = 2u;
+const NO_GRID: u32 = 0xFFFFFFFFu;
+const FALLBACK_HEADER_WORDS: u32 = 8u;
+const TONEMAPPER_ACES: u32 = 1u;
+const FOG_SCALE: u32 = 4u;
+const PI: f32 = 3.14159265358979;
+
+fn face_normal(face: u32) -> vec3<f32> {
+    var normal = vec3<f32>(0.0);
+    normal[face >> 1u] = select(-1.0, 1.0, (face & 1u) == 0u);
+    return normal;
+}
+
+fn grid_to_world(rec: GridRecord, v: vec3<f32>) -> vec3<f32> {
+    return rec.basis_x * v.x + rec.basis_y * v.y + rec.basis_z * v.z;
+}
+
+fn world_to_grid(rec: GridRecord, v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        dot(rec.basis_x, v) * rec.inverse_x,
+        dot(rec.basis_y, v) * rec.inverse_y,
+        dot(rec.basis_z, v) * rec.inverse_z,
+    );
+}
+
+fn grid_to_world_normal(rec: GridRecord, n: vec3<f32>) -> vec3<f32> {
+    return normalize(
+        rec.basis_x * rec.inverse_x * n.x
+        + rec.basis_y * rec.inverse_y * n.y
+        + rec.basis_z * rec.inverse_z * n.z
+    );
+}
+
+fn palette_color(palette_offset: u32, material: u32) -> vec4<f32> {
+    return palettes[(palette_offset + material) * PALETTE_ENTRY_VEC4S];
+}
+
+fn palette_surface(palette_offset: u32, material: u32) -> vec4<f32> {
+    return palettes[(palette_offset + material) * PALETTE_ENTRY_VEC4S + 1u];
+}
+
+fn encode_surface(grid: u32, face: u32) -> u32 {
+    return grid * 8u + face;
+}
+
+fn surface_face(surface: u32) -> u32 {
+    return surface & 7u;
+}
+
+fn surface_grid(surface: u32) -> u32 {
+    return surface >> 3u;
+}
+
+fn previous_position(position: vec3<f32>, surface: u32) -> vec3<f32> {
+    let index = surface_grid(surface);
+    let current = grids[index];
+    let previous = grids[frame.grid_count + index];
+    let local = world_to_grid(current, position - current.origin);
+    return previous.origin + grid_to_world(previous, local);
+}
+
+fn surface_normal(surface: u32) -> vec3<f32> {
+    return grid_to_world_normal(grids[surface_grid(surface)], face_normal(surface_face(surface)));
+}
+
+fn cloud_shadow_at(position: vec3<f32>) -> f32 {
+    let towards = frame.cloud_shadow_direction;
+    let ground = position - towards * (position.y / max(towards.y, 0.05));
+    let texel = (ground.xz - frame.cloud_shadow_origin) / frame.cloud_shadow_extent * f32(CLOUD_SHADOW_SIZE) - 0.5;
+    let base = vec2<i32>(floor(texel));
+    let f = texel - vec2<f32>(base);
+    let last = vec2<i32>(i32(CLOUD_SHADOW_SIZE) - 1);
+    let a = textureLoad(cloud_shadow_map, clamp(base, vec2<i32>(0), last), 0).x;
+    let b = textureLoad(cloud_shadow_map, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), last), 0).x;
+    let c = textureLoad(cloud_shadow_map, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), last), 0).x;
+    let d = textureLoad(cloud_shadow_map, clamp(base + vec2<i32>(1, 1), vec2<i32>(0), last), 0).x;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+fn visibility_extent() -> vec2<u32> {
+    return (frame.extent + 1u) / 2u;
+}
+
+fn representative_pixel(visibility_pixel: vec2<i32>) -> vec2<i32> {
+    return visibility_pixel * 2;
+}
+
+fn fog_extent() -> vec2<u32> {
+    return (frame.extent + (FOG_SCALE - 1u)) / FOG_SCALE;
+}
+
+fn fog_representative_pixel(fog_pixel: vec2<i32>) -> vec2<i32> {
+    return fog_pixel * i32(FOG_SCALE) + i32(FOG_SCALE / 2u);
+}
+
+struct Ray {
+    origin: vec3<f32>,
+    direction: vec3<f32>,
+}
+
+// The camera ray through `ndc`, with x to the right and y up, undoing the
+// projection jitter.
+fn camera_ray(ndc_in: vec2<f32>) -> Ray {
+    let ndc = ndc_in - vec2<f32>(frame.jitter.x, -frame.jitter.y);
+    let offset = frame.camera_right * (ndc.x * frame.near_half_width)
+        + frame.camera_up * (ndc.y * frame.near_half_height);
+    var ray: Ray;
+    if (frame.orthographic != 0u) {
+        ray.origin = frame.camera_position + offset;
+        ray.direction = frame.camera_forward;
+    } else {
+        ray.origin = frame.camera_position;
+        ray.direction = normalize(frame.camera_forward * frame.z_near + offset);
+    }
+    return ray;
+}
+
+// The camera ray through the centre of the pixel `px`.
+fn pixel_ray(px: vec2<i32>) -> Ray {
+    let ndc = (vec2<f32>(px) + 0.5) / vec2<f32>(frame.extent) * 2.0 - 1.0;
+    return camera_ray(vec2<f32>(ndc.x, -ndc.y));
+}
+
+fn luminance(color: vec3<f32>) -> f32 {
+    return dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+const REFLECTION_ROUGHNESS: f32 = 0.3;
+const WET_REFLECTANCE: f32 = 0.06;
+const REFLECTION_STRENGTH: f32 = 0.45;
+const COVER_MAP_SIZE: u32 = 256u;
+const NO_COVER_HEIGHT: f32 = -1.0e4;

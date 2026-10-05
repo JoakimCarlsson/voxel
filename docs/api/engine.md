@@ -16,7 +16,7 @@
 [[nodiscard]] int run(App& app, const RunOptions& options);
 ```
 
-Opens the window, creates the Vulkan device and renderer, constructs a `Scene`,
+Opens the window, creates the wgpu device and renderer, constructs a `Scene`,
 an [`AssetLibrary`](asset-library.md) rooted at the project directory and a
 [`SceneRuntime`](scene/scene-runtime.md), loads the startup scene when one is
 given, asks the app to configure its input map, calls `app.start(context)`
@@ -30,7 +30,7 @@ structural boundary where destruction and spawning are flushed, transform
 resolution, interpolation and the draw.
 
 Returns the process exit code: 0 on a clean exit, 1 after a fatal error, which
-is logged through SDL before returning. A scene that fails to load is fatal and
+is written to standard error before returning. A scene that fails to load is fatal and
 its message names the cause.
 
 The engine owns the `Scene`, the library and the runtime. They are destroyed
@@ -126,8 +126,8 @@ or its surface is zero-sized, so `update` never runs for a frame that is not
 drawn.
 
 There is exactly one Dear ImGui context and one window, and the engine creates
-both, because initializing the Vulkan backend needs the instance, device,
-queue and attachment formats and the SDL3 backend needs the window. An app
+both, because the Dear ImGui pass draws with the renderer's device into its
+swapchain and the platform side reads the window's events, size and cursor. An app
 must not create a context of its own; it configures the engine's through
 `configure_ui`.
 

@@ -6,8 +6,8 @@
 
 `Canvas` is the drawing surface the interface renders through. It is an
 abstract interface so the control tree never names a graphics backend: the
-engine supplies its own Vulkan implementation when a window exists, and
-`NullCanvas` otherwise.
+engine supplies its own implementation over its 2D pass when a window exists,
+and `NullCanvas` otherwise.
 
 ```cpp
 class Canvas {
@@ -52,12 +52,13 @@ Text measurement is part of the interface because layout needs it:
 `Label::get_minimum_size` measures before anything is drawn, and containers
 need that answer to place the label at all.
 
-## The Vulkan backend
+## The engine backend
 
 `DrawCanvas` builds a backend-agnostic `DrawData`: interleaved vertices, a
 32-bit index buffer, and draw commands carrying a clip rectangle and a texture.
-`UiRendererVulkan` uploads it into host-visible buffers and replays it in the
-overlay pass with one pipeline, alpha blending and a scissor per command.
+`UiCanvas` hands it to the renderer each frame, and the Rust interface pass
+uploads it into its vertex and index buffers and replays it over the frame
+with one wgpu pipeline, alpha blending and a scissor per command.
 
 Each vertex carries its rectangle's centre, half extents, corner radius and
 stroke width alongside position, UV and colour. The fragment shader branches on

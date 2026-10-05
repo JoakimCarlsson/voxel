@@ -1,5 +1,3 @@
-#include "renderer/particle_batch.hpp"
-#include "renderer/voxel_constants.hpp"
 #include "scene/render_frame.hpp"
 #include "tests/check.hpp"
 #include "vfx/particle_field.hpp"
@@ -403,12 +401,6 @@ void test_field_emitter() {
         VOXEL_CHECK(field.style.layer == ParticleLayer::Sharp);
         VOXEL_CHECK(field.impact.count == 0);
     }
-    VOXEL_CHECK(particles_are_sharp(frame));
-    VOXEL_CHECK(particles_use_cover(frame));
-    const std::uint32_t flags = weather_flags(frame);
-    VOXEL_CHECK((flags & weather_flag_sharp) != 0U);
-    VOXEL_CHECK((flags & weather_flag_cover) != 0U);
-    VOXEL_CHECK((flags & weather_flag_surface) == 0U);
 
     scene.particles().emitter(handle).set_amount_ratio(0.5F);
     frame = build_render_frame(scene, Extent{64, 64});
@@ -417,8 +409,6 @@ void test_field_emitter() {
     scene.particles().emitter(handle).set_amount_ratio(0.0F);
     frame = build_render_frame(scene, Extent{64, 64});
     VOXEL_CHECK(frame.particle_fields.empty());
-    VOXEL_CHECK(!particles_are_sharp(frame));
-    VOXEL_CHECK((weather_flags(frame) & weather_flag_cover) == 0U);
 
     scene.particles().emitter(handle).set_amount_ratio(1.0F);
     scene.particles().emitter(handle).set_emitting(false);
@@ -472,111 +462,16 @@ void test_field_impact_frame() {
     VOXEL_CHECK(approx(impact.scale.back(), 1.0F));
     VOXEL_CHECK(approx(impact.alpha.front(), 1.0F));
     VOXEL_CHECK(approx(impact.alpha.back(), 0.0F));
-
-    frame.camera = RenderCamera{};
-    ParticleBatch batch;
-    build_particle_batch(frame, batch);
-    VOXEL_CHECK(batch.fields.size() == 1);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Sharp).drops.size() == 1);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Sharp).drops.front().vertices ==
-                1000U * particle_quad_vertices);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Scene).impacts.size() == 1);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Scene).impacts.front().vertices ==
-                200U * particle_quad_vertices);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Sharp).impacts.empty());
-    if (!batch.fields.empty()) {
-        const GpuParticleField& gpu = batch.fields.front();
-        VOXEL_CHECK(gpu.count == 1000);
-        VOXEL_CHECK(gpu.impact_count == 200);
-        VOXEL_CHECK((gpu.flags & particle_field_flag_analytic) != 0U);
-        VOXEL_CHECK((gpu.flags & particle_field_flag_cover_stop) != 0U);
-        VOXEL_CHECK(gpu.sprite == 2U);
-        VOXEL_CHECK(gpu.impact_sprite == 3U);
-        VOXEL_CHECK(approx(gpu.stretch, 0.035F));
-        VOXEL_CHECK(approx(gpu.impact_scale[1][3], 1.0F));
-        VOXEL_CHECK(
-            approx(gpu.impact_color[particle_impact_samples - 1][3], 0.0F));
-        VOXEL_CHECK(approx(gpu.palette[0][3], 1.0F));
-    }
-}
-
-void test_layer_partition() {
-    RenderFrame frame;
-    frame.camera = RenderCamera{};
-    frame.camera->forward = Vec3{0.0F, 0.0F, -1.0F};
-    RenderParticleStyle scene_style;
-    RenderParticleStyle sharp_style;
-    sharp_style.layer = ParticleLayer::Sharp;
-    frame.particle_styles = {scene_style, sharp_style};
-    for (std::uint32_t index = 0; index < 6; ++index) {
-        RenderParticle particle;
-        particle.position = Vec3{0.0F, 0.0F, -static_cast<float>(index + 1)};
-        particle.style = index % 2;
-        particle.size = 0.1F;
-        frame.particles.push_back(particle);
-    }
-    ParticleBatch batch;
-    build_particle_batch(frame, batch);
-    VOXEL_CHECK(batch.particles.size() == 6);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Scene).first == 0);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Scene).count == 3);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Sharp).first == 3);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Sharp).count == 3);
-    for (std::size_t slot = 0; slot < batch.particles.size(); ++slot) {
-        VOXEL_CHECK(batch.particles[slot].style == (slot < 3 ? 0U : 1U));
-    }
-    for (std::size_t slot = 1; slot < 3; ++slot) {
-        VOXEL_CHECK(batch.particles[slot - 1].position.z <
-                    batch.particles[slot].position.z);
-    }
-    VOXEL_CHECK(particles_are_sharp(frame));
-    frame.particles.erase(std::remove_if(frame.particles.begin(),
-                                         frame.particles.end(),
-                                         [](const RenderParticle& particle) {
-                                             return particle.style == 1;
-                                         }),
-                          frame.particles.end());
-    VOXEL_CHECK(!particles_are_sharp(frame));
-    build_particle_batch(frame, batch);
-    VOXEL_CHECK(batch.layer(ParticleLayer::Sharp).empty());
 }
 
 void test_cover_extent() {
     RenderFrame frame;
-    frame.camera = RenderCamera{};
-    VOXEL_CHECK(approx(cover_map_extent(frame), frame.weather.cover_extent()));
-    RenderParticleField field;
-    field.field.cover = ParticleFieldCover::Stop;
-    field.field.extents = Vec3{200.0F, 30.0F, 200.0F};
-    field.count = 10;
-    frame.particle_fields.push_back(field);
-    VOXEL_CHECK(approx(cover_map_extent(frame), 200.0F));
-    frame.particle_fields.front().center = Vec3{100.0F, 0.0F, 0.0F};
-    VOXEL_CHECK(approx(cover_map_extent(frame), 400.0F));
-    frame.particle_fields.front().center = Vec3{900.0F, 0.0F, 0.0F};
-    VOXEL_CHECK(approx(cover_map_extent(frame), Weather::max_cover_extent));
-    frame.particle_fields.front().field.cover = ParticleFieldCover::Ignore;
-    VOXEL_CHECK(approx(cover_map_extent(frame), frame.weather.cover_extent()));
     frame.weather.set_cover_extent(10.0F);
     VOXEL_CHECK(
         approx(frame.weather.cover_extent(), Weather::min_cover_extent));
     frame.weather.set_cover_extent(5000.0F);
     VOXEL_CHECK(
         approx(frame.weather.cover_extent(), Weather::max_cover_extent));
-}
-
-void test_analytic_style() {
-    RenderParticleStyle style;
-    style.shading = ParticleShading::Analytic;
-    style.ambient_share = 0.4F;
-    style.scatter_anisotropy = 0.6F;
-    style.scatter_floor = 0.2F;
-    const GpuParticleStyle gpu = make_gpu_particle_style(style);
-    VOXEL_CHECK(gpu.shading ==
-                static_cast<std::uint32_t>(ParticleShading::Analytic));
-    VOXEL_CHECK(approx(gpu.ambient_share, 0.4F));
-    VOXEL_CHECK(approx(gpu.scatter_anisotropy, 0.6F));
-    VOXEL_CHECK(approx(gpu.scatter_floor, 0.2F));
 }
 
 } // namespace
@@ -594,9 +489,7 @@ void test_particle_field() {
     test_impact_clock_wrap();
     test_field_emitter();
     test_field_impact_frame();
-    test_layer_partition();
     test_cover_extent();
-    test_analytic_style();
 }
 
 } // namespace voxel::test

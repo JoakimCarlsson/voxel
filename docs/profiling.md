@@ -20,7 +20,7 @@ holds:
 | Part | Meaning |
 | --- | --- |
 | CPU zones | A tree of named, nested scopes on the thread running the frame loop, timed with `steady_clock`, in milliseconds from the start of the frame. |
-| GPU zones | A tree of named scopes timed with Vulkan timestamp queries, in milliseconds from the first GPU timestamp of that frame. |
+| GPU zones | A tree of named scopes timed with wgpu timestamp queries, in milliseconds from the first GPU timestamp of that frame, under one `frame` root. Recorded only where the adapter supports timestamps inside command encoders. |
 | Worker zones | Zones recorded on any other thread since the previous frame, one root per thread named after it, in milliseconds from the start of the frame; a zone that began before the frame starts at a negative time. |
 | Counters | Named values sampled once per frame, grouped by the part before the `/`. |
 
@@ -36,7 +36,7 @@ The counters are:
 | `audio` | sources, voices, audible, virtual and stolen voices, obstruction queries |
 | `ui` | controls, draw commands, vertices |
 | `memory` | resident MB, allocations and allocated MB in the frame |
-| `gpu` | device memory used and budget, allocated MB; fragment and compute shader invocations per pass; shadow rays and shadow steps; ambient occlusion rays and steps |
+| `gpu` | device memory used (the memory blocks the allocator reserved) and allocated MB, where the backend reports them; shadow rays and shadow steps; ambient occlusion rays and steps |
 
 The startup record times what happens before the first frame: `font`,
 `window`, `renderer`, `voxel pipelines`, `user interface`, `asset library`,
@@ -63,22 +63,24 @@ frame, and anything the behaviour calls, such as a ray cast into the broad
 phase, nests beneath that type. A thousand instances cost one zone, not a
 thousand.
 
-The GPU tree is one `frame` zone around the whole command buffer, holding
-`world volume`, `prepare targets`, `primary`, `light clusters`, `lighting`,
-`visibility`, `temporal`, `atrous`, `fog` (with `fog sun shadows`, `fog march` and `fog resolve` inside it), `composite` and `overlay`. Shadows and
+The GPU tree is one `frame` zone around the world passes, holding
+`world volume`, `cloud shadow`, `cover map`, `primary`, `light clusters`,
+`lighting`, `visibility`, `temporal`, `atrous`, `fog` (with `fog sun shadows`,
+`fog march` and `fog resolve` inside it), `clouds`, `particles`,
+`reflections`, `composite hdr`, `taa`, `exposure meter`, `bloom`,
+`sharp particles` and `composite`, each present only in frames that run it.
+The interface and Dear ImGui overlay is not timed. Shadows and
 ambient occlusion are traced inside the visibility shader, so their time is
 part of `visibility`: a dispatch cannot be divided by timestamps. While a frame is
 recorded the shader counts its shadow and occlusion rays and the traversal
 steps each takes, summed per wave and added to a small buffer, so `gpu/shadow
 steps` against `gpu/ao steps` is how the visibility time divides between them.
-Where the device supports pipeline statistics, each pass directly under
-`frame` also reports its fragment and compute shader invocations, which is the
-work behind its time.
 
-GPU results come back a frame late, because the renderer keeps one frame in
-flight. The recorder holds a finished frame until its timestamps are read
-after the next fence wait, then writes both halves together, so every frame in
-a capture carries its own GPU zones.
+GPU results come back a frame late. The recorder holds a finished frame until
+the renderer, before drawing the next profiled frame, waits for the GPU work of
+the one before and hands its timestamps and counters back, then writes both
+halves together, so every frame in a capture carries its own GPU zones. Tracy
+sees the CPU zones only; there is no Tracy GPU context.
 
 ## Recording
 

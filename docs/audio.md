@@ -2,7 +2,7 @@
 
 Voxel owns the model — clips, playback handles, sources, listeners, buses,
 acoustic zones and occlusion policy — and drives a private miniaudio backend
-beneath it for decoding and device output. No miniaudio or SDL type appears
+beneath it for decoding and device output. No miniaudio or winit type appears
 under `engine/include/voxel`, and no Steam Audio handle or bake format appears
 anywhere: the boundary is shaped so an optional propagation processor can
 arrive later without changing an authored component or the playback API.

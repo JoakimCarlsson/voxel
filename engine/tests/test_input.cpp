@@ -1,7 +1,5 @@
-#include "platform/sdl/input_sdl.hpp"
+#include "platform/window/input_window.hpp"
 #include "tests/check.hpp"
-
-#include <SDL3/SDL_events.h>
 
 namespace voxel::test {
 
@@ -18,9 +16,10 @@ void test_input_actions() {
     InputAccess::set_viewport_size(input, Vec2{100.0F, 50.0F});
 
     InputAccess::begin_frame(input);
-    SDL_Event event{};
-    event.type = SDL_EVENT_KEY_DOWN;
-    event.key.scancode = SDL_SCANCODE_W;
+    WindowEvent event;
+    event.kind = WindowEventKind::key;
+    event.pressed = true;
+    event.key = PhysicalKey::w;
     InputAccess::process_event(input, event);
     VOXEL_CHECK(input.is_action_pressed("move_forward"));
     VOXEL_CHECK(input.is_action_just_pressed("move_forward"));
@@ -30,23 +29,22 @@ void test_input_actions() {
     VOXEL_CHECK(input.is_action_pressed("move_forward"));
     VOXEL_CHECK(!input.is_action_just_pressed("move_forward"));
 
-    event.key.scancode = SDL_SCANCODE_UP;
+    event.key = PhysicalKey::up;
     InputAccess::process_event(input, event);
-    event.type = SDL_EVENT_KEY_UP;
-    event.key.scancode = SDL_SCANCODE_W;
+    event.pressed = false;
+    event.key = PhysicalKey::w;
     InputAccess::process_event(input, event);
     VOXEL_CHECK(input.is_action_pressed("move_forward"));
     VOXEL_CHECK(!input.is_action_just_released("move_forward"));
-    event.key.scancode = SDL_SCANCODE_UP;
+    event.key = PhysicalKey::up;
     InputAccess::process_event(input, event);
     VOXEL_CHECK(input.is_action_just_released("move_forward"));
 
     InputAccess::begin_frame(input);
-    event.type = SDL_EVENT_MOUSE_MOTION;
-    event.motion.x = 40.0F;
-    event.motion.y = 20.0F;
-    event.motion.xrel = 3.0F;
-    event.motion.yrel = -2.0F;
+    event = WindowEvent{};
+    event.kind = WindowEventKind::pointer_moved;
+    event.position = Vec2{40.0F, 20.0F};
+    event.delta = Vec2{3.0F, -2.0F};
     InputAccess::process_event(input, event);
     VOXEL_CHECK(approx(input.mouse_position().x, 40.0F));
     VOXEL_CHECK(approx(input.mouse_position().y, 20.0F));
@@ -68,9 +66,10 @@ void test_input_fixed_step() {
     map.bind_key("jump", Key::space);
     Input input{map};
 
-    SDL_Event press{};
-    press.type = SDL_EVENT_KEY_DOWN;
-    press.key.scancode = SDL_SCANCODE_SPACE;
+    WindowEvent press;
+    press.kind = WindowEventKind::key;
+    press.pressed = true;
+    press.key = PhysicalKey::space;
 
     InputAccess::begin_frame(input);
     InputAccess::process_event(input, press);
@@ -87,9 +86,10 @@ void test_input_fixed_step() {
     VOXEL_CHECK(!input.is_action_just_pressed("jump"));
     InputAccess::end_step(input);
 
-    SDL_Event release{};
-    release.type = SDL_EVENT_KEY_UP;
-    release.key.scancode = SDL_SCANCODE_SPACE;
+    WindowEvent release;
+    release.kind = WindowEventKind::key;
+    release.pressed = false;
+    release.key = PhysicalKey::space;
     InputAccess::begin_frame(input);
     InputAccess::process_event(input, release);
     InputAccess::begin_step(input);

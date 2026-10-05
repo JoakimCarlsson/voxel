@@ -1,4 +1,3 @@
-#include "renderer/particle_batch.hpp"
 #include "scene/particle_collider.hpp"
 #include "scene/render_frame.hpp"
 #include "tests/check.hpp"
@@ -339,42 +338,6 @@ void test_scene_emitters() {
                 1);
 }
 
-void test_render_batch() {
-    RenderFrame frame;
-    RenderCamera camera;
-    camera.position = Vec3{};
-    camera.forward = Vec3{0.0F, 0.0F, -1.0F};
-    frame.camera = camera;
-    RenderParticleStyle smoke;
-    smoke.shading = ParticleShading::Volumetric;
-    smoke.self_shadow = true;
-    smoke.density = 2.0F;
-    frame.particle_styles.push_back(smoke);
-    for (int index = 0; index < 3; ++index) {
-        RenderParticle particle;
-        particle.position =
-            Vec3{0.0F, 0.0F, -static_cast<float>(index + 1) * 2.0F};
-        particle.size = 1.0F;
-        frame.particles.push_back(particle);
-    }
-    ParticleBatch batch;
-    build_particle_batch(frame, batch);
-    VOXEL_CHECK(batch.particles.size() == 3);
-    VOXEL_CHECK(approx(batch.particles.front().position.z, -6.0F));
-    VOXEL_CHECK(approx(batch.particles.back().position.z, -2.0F));
-    VOXEL_CHECK(!batch.volume.empty());
-    VOXEL_CHECK(std::ranges::any_of(batch.volume.density,
-                                    [](float value) { return value > 0.0F; }));
-    VOXEL_CHECK(batch.volume.dims[0] <= particle_volume_max_dim);
-
-    frame.particle_styles.front().shading = ParticleShading::Lit;
-    build_particle_batch(frame, batch);
-    VOXEL_CHECK(batch.volume.empty());
-    frame.camera.reset();
-    build_particle_batch(frame, batch);
-    VOXEL_CHECK(batch.particles.empty());
-}
-
 void test_emit_and_light() {
     ParticleEffectAsset effect = make_sparks();
     effect.amount = 8;
@@ -647,7 +610,6 @@ void test_particles() {
     test_collision();
     test_sub_emitter();
     test_scene_emitters();
-    test_render_batch();
     test_emit_and_light();
     test_destruction_debris();
     test_gas_fills_a_room();

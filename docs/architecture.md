@@ -18,9 +18,11 @@ characters, weapons, or vehicles.
 
 What the engine does:
 
-- Initializes SDL video and creates a resizable, high-density Vulkan window.
-- Initializes Vulkan 1.3, selects a presentation-capable device and creates VMA.
-- Maintains a swapchain with a `D32Sfloat` depth attachment.
+- Creates a resizable, high-density window through the Rust crate
+  `voxel_window` over winit, whose event loop the frame loop pumps once a frame.
+- Creates a wgpu device that can present to that window, or none when
+  headless, and a swapchain in an sRGB format, through the Rust crate
+  `voxel_render`.
 - Owns a `Scene` the game fills through `App::start` and drives through
   `App::update`: cameras, voxel grids, voxel bodies, directional, point and
   spot lights and rigid and static bodies behind generational handles, plus
@@ -29,8 +31,8 @@ What the engine does:
   before `App::update`, and copies body transforms to attached voxel grids.
   The physics layer is described in [Physics](physics.md).
 - Renders through the passes described in [Rendering](rendering.md).
-- Hosts a Dear ImGui context whose draw data is recorded after the composite,
-  for the editor to draw into. The engine draws no Dear ImGui of its own, so a
+- Hosts a Dear ImGui context whose draw data is drawn after the composite and
+  the game interface, for the editor to draw into. The engine draws no Dear ImGui of its own, so a
   game shows no debug interface.
 - Replaces the global `operator new` and `operator delete` with counting
   wrappers over `malloc`, except under AddressSanitizer, so a profile can show
@@ -38,10 +40,9 @@ What the engine does:
 - Records nested CPU zones, GPU timestamp zones, zones from other threads and
   per-frame counters into a `.vprof` capture when run with `--profile`, and emits the same zones to
   Tracy in profiler builds. The recorder lives in `core/` and stays usable
-  without a window or graphics device; the GPU half, `GpuProfilerVulkan`, is
-  owned by `RendererVulkan` and reaches the passes through
-  `OffscreenContext::gpu_profiler` and `RecordContext::gpu_profiler`, so each
-  pass emits its own GPU zone. See [Profiling](profiling.md).
+  without a window or graphics device; the GPU half is the Rust world
+  renderer's timestamp queries, whose zones `Renderer` hands to the recorder.
+  See [Profiling](profiling.md).
 - Survives resize, minimize, restore and focus transitions, and tears every
   resource down in order without leaks or validation errors.
 
@@ -57,20 +58,18 @@ engine/
   physics/                The PhysicsWorld, RigidBody and StaticBody facade over the Rust physics crate: C++ mirrors of the bodies, the C ABI bridge, and the impact samples destruction reads
   audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
   vfx/                    Particle emitters, their headless simulation and ParticleWorld
-  renderer/               RenderFrame types, GPU layouts, render targets, passes
-  shaders/                HLSL sources and includes compiled to SPIR-V by dxc
-  platform/sdl/           Window creation and native event handling through SDL3
+  renderer/               RenderFrame types, the CPU atmosphere, the C ABI bridges of the frame and the interface draw data, and the Renderer facade over the Rust renderer
+  platform/window/        The Window facade over the Rust window crate: events, input and interface event translation, the desktop calls, processes and embedding
   platform/win32/         Native directory watching and process memory
   platform/linux/         Process memory
   platform/null/          Directory watching and process memory where a platform has no backend
-  drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
   ui/                     The game-facing control tree: layout, theme, widgets, input routing
   ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
-  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
+  ui/imgui/               Dear ImGui context, its platform side over the Window and its bridge to the Rust Dear ImGui pass, for the editor
   templates/              Project and behaviour file templates
-  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles) and voxel_native (the C ABI)
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -118,9 +117,9 @@ cli    -> authoring -> public engine API
 ```
 
 Dependencies never point the other way. Public headers belong under
-`engine/include/voxel`; internal headers stay beside their subsystem. SDL,
-Vulkan and miniaudio types must not appear in the public API unless a future
-feature genuinely requires a native interop boundary.
+`engine/include/voxel`; internal headers stay beside their subsystem. winit,
+wgpu and miniaudio types must not appear in the public API, and no C++ header
+names them at all: they stay behind the C ABI in `voxel_native`.
 
 ## Layers
 
@@ -143,8 +142,10 @@ core
   that is the math and projection types, the generational `SlotMap` behind
   every handle, the frame loop and the profiling macros.
 - **platform** owns windows, events, input devices, clocks and directory
-  watching. SDL-specific and Win32-specific details stay private to its
-  backends. It translates native events into the
+  watching. `platform/window` is the facade over `voxel_window`: `Window`
+  pumps the winit event loop and hands out `WindowEvent`s, and the desktop
+  calls, process launching and window embedding go through the same bridge.
+  winit-specific and Win32-specific details stay private to its backends. It translates native events into the
   driver-neutral input state exposed to games. Named action bindings remain
   game-defined.
 - **voxel** owns spatial representation and queries. It stays usable without a
@@ -208,15 +209,16 @@ core
   `build_render_frame`, which snapshots the scene into
   the driver-neutral `RenderFrame` declared in `renderer/`. `scene` may include
   `renderer/render_frame.hpp`; `renderer` never includes `scene`.
-- **renderer** converts a `RenderFrame` into driver work. It reads `VoxelGrid`
-  directly, a deliberate sideways dependency on `voxel`, to pack every grid
-  into one grid table, one voxel buffer and one palette buffer so shadow and
-  occlusion rays cross grid boundaries. Scene objects never reach
-  `drivers/vulkan`.
-- **drivers/vulkan** owns Vulkan objects and API-specific synchronization.
-- **ui** owns the debug and menu interface. It may use `platform`,
-  `drivers/vulkan` and `physics`, the last so the physics tab can read the
-  world and spawn test bodies; none of them may depend on it.
+- **renderer** hands a `RenderFrame` to the Rust renderer. `RenderFrameWire`
+  lays the frame out as plain structs that point into the scene's voxels,
+  palettes and particles, a deliberate sideways dependency on `voxel`, and
+  `voxel_render` packs every grid into one grid table, one voxel buffer and one
+  palette buffer so shadow and occlusion rays cross grid boundaries. The wgpu
+  device, swapchain, passes and synchronisation all live in `voxel_render`;
+  `Renderer` is the C++ owner of one, by token. Scene objects never cross the
+  boundary.
+- **ui** owns the game interface and the Dear ImGui context. It may use
+  `platform` and `renderer`; neither may depend on it.
 
 `core/debug_lines.hpp` holds the line-vertex builder that physics fills and
 the renderer draws, which is why it sits in `core` rather than in either.
@@ -248,7 +250,7 @@ The order in `core/engine.cpp` is therefore, per fixed step:
 `SceneRuntime::update` (animation, behaviours, then particles), user interface, `SceneRuntime::structural_boundary`,
 `Scene::resolve_transforms`, `Scene::apply_transform_interpolation`,
 `submit_scene_audio`, `build_render_frame`, draw. Nothing between
-`build_render_frame` and `RendererVulkan::draw` may touch the scene.
+`build_render_frame` and `Renderer::draw` may touch the scene.
 
 Audio sits where it does for the same reason the render frame does: source,
 listener and zone poses are only correct once transforms have resolved and
@@ -341,63 +343,55 @@ previous window of `Scene::changes()`. Both contracts are in
 [docs/api/scene/scene.md](api/scene/scene.md) and
 [docs/api/scene/scene-change.md](api/scene/scene-change.md).
 
-## The driver interop boundary
+## The renderer boundary
 
-`drivers/vulkan` exposes `RendererVulkanInterop` and a `FramePasses` triple:
+`Renderer` (`renderer/renderer.hpp`) owns one Rust renderer through the C ABI
+in `renderer/render_bridge.hpp`, which mirrors
+`engine/rust/voxel_native/src/ffi/render.rs`. The interface and Dear ImGui
+draw data cross through `renderer/ui_bridge.hpp` and
+`ui/imgui/imgui_bridge.hpp`, the frame through
+`renderer/render_frame_bridge.hpp`. Each frame the loop hands over, in order:
 
-| Recorder | When it runs | Responsibilities |
+| Call | What crosses | What Rust does |
 | --- | --- | --- |
-| `OffscreenRecorder` | Before `beginRendering` | May open its own dynamic-rendering scopes. Clears and stores the shared depth attachment. Owns every barrier on its own images. |
-| `SceneRecorder` | Inside the swapchain pass | Draws into the swapchain colour attachment. |
-| `OverlayRecorder` | After the scene recorder, same pass | Dear ImGui draw data. |
+| `Renderer::submit_ui` | The interface draw data and, when it changed, the glyph atlas | Uploads the geometry for the next draw |
+| `UiImgui::submit` | Dear ImGui's texture requests and draw lists | Creates, updates and destroys textures, uploads the geometry |
+| `Renderer::draw` | The `RenderFrame`, the drawable size, the clear colour and whether the frame is profiled | Acquires the swapchain image, renders the world at the frame's extent into the present rectangle, draws the interface and then Dear ImGui over it in one pass, reads it back when a capture was asked for and presents |
 
-When an offscreen recorder is present the swapchain pass loads depth instead of
-clearing it. Every pipeline recorded into the swapchain pass must declare the
-swapchain colour format and the depth format. These are internal interop
-boundaries and must not reach the public API.
+Rust reads every pointer only during the call and keeps nothing of C++'s, and
+C++ never sees a wgpu object. An outdated or lost swapchain skips the frame
+and is configured again for the next one. These are internal boundaries and
+must not reach the public API.
 
-Both contexts also carry `gpu_profiler`, the `GpuProfilerVulkan` owned by
-`RendererVulkan`, which writes a timestamp pair around each
-`VOXEL_PROFILE_GPU_ZONE` and holds the Tracy Vulkan context in profiler
-builds. It writes nothing while no frame is being recorded, so a recorder
-never checks it. Its results are read after the next fence wait, which is safe
-only because there is one frame in flight.
-
-Inside `RendererVulkan::draw` the CPU zones `present wait`, `acquire`,
-`record` and `submit` split the cost of a frame. The wait is idle time under
-vsync, or the GPU still finishing the previous frame when headless, and is
-reported separately for that reason.
+A profiled frame is drawn with timestamps around each pass. Before the next
+profiled frame is drawn the renderer waits for the one before and keeps its
+zones and ray counters, which `Renderer` then takes through caller-sized
+buffers and hands to the recorder under a `frame` root.
 
 ## Lifetime and error rules
 
 - Resource ownership is explicit and deterministic. Prefer RAII and make
   partial initialization safe.
-- Destroy Vulkan resources in dependency order: finish device work, then
-  swapchain resources, synchronization, command resources, VMA, device,
-  surface, debug messenger and instance. Destroy the SDL window after the
-  renderer.
+- Destroy in dependency order: Dear ImGui's textures and context before the
+  renderer, the renderer, which waits for the GPU, before the window.
 - Swapchain size comes from drawable pixel dimensions, not logical window size.
 - Never create or recreate a swapchain for a zero-sized surface. Suspend work
   while minimized and retry after the surface becomes valid.
-- Treat `VK_ERROR_OUT_OF_DATE_KHR` and `VK_SUBOPTIMAL_KHR` as swapchain
-  lifecycle events, not fatal errors.
-- Presentation-complete semaphores are owned per swapchain image. Do not reuse
-  a semaphore merely because graphics submission finished; presentation may
-  still be waiting on it.
+- Treat an outdated, lost or suboptimal swapchain as a lifecycle event, not a
+  fatal error: skip the frame or configure the swapchain again.
 - Initialization failures must clean up everything already created, log a
   useful message and return a nonzero process exit code.
-- Debug runs keep AddressSanitizer and Vulkan validation enabled when the
-  toolchain supports them.
+- Debug runs keep AddressSanitizer and wgpu validation enabled when the
+  toolchain supports them; `WGPU_VALIDATION=1` turns validation on in any
+  build.
 - Profiling macros compile to nothing when their backend is disabled. Include
   `core/profiling.hpp` from sources, not from headers.
-- Destroy the GPU profiling context after the swapchain and before the device.
 
 ## The single-frame-in-flight invariant
 
-`FrameResourcesVulkan::upload` writes host-visible buffers and rebuilds
-descriptors while recording a command buffer. That is safe only because the
-renderer keeps one frame in flight and has already waited on the frame fence.
-Any move to multiple frames in flight must revisit every host write in the
-renderer.
+The world renderer waits for the GPU work of the previous frame before it
+records the next, as the C++ renderer waited on its fence. The exposure meter
+reading, the GPU profile and the capture readback all rely on that. Any move to
+multiple frames in flight must revisit them.
 
 See [Rendering](rendering.md) for what those passes actually do.

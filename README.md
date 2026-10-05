@@ -1,6 +1,6 @@
 # Voxel
 
-A C++23 voxel game engine: an SDL3 window backed by a Vulkan swapchain that
+A C++23 voxel game engine: a winit window backed by a wgpu swapchain that
 raymarches 10 cm voxels from a game-controlled camera, with traced soft
 shadows, ambient occlusion and a temporal denoiser, and a fixed-step
 rigid-body physics world with box colliders that voxel grids can be attached
@@ -34,10 +34,9 @@ The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVox
 - Rust 1.88 or newer with `cargo`
 - clang-format, clang-tidy and run-clang-tidy
 - GNU Make
-- A Vulkan 1.3 driver and `dxc`: the Vulkan SDK, which ships `dxc` on Windows,
-  Linux and macOS. On macOS the engine runs on MoltenVK through the Vulkan
-  portability extensions. The exact packages are in
-  [docs/getting-started.md](docs/getting-started.md).
+- A GPU driver wgpu can use: Vulkan on Linux, Vulkan or DirectX 12 on
+  Windows, Metal on macOS. No graphics SDK or shader compiler is needed. The
+  exact packages are in [docs/getting-started.md](docs/getting-started.md).
 
 ## Run
 
@@ -60,10 +59,11 @@ ImGui of its own. The engine is instrumented for the Tracy profiler, but that in
 which `make profile` does. See
 [docs/getting-started.md](docs/getting-started.md).
 
-The first configure downloads pinned SDL3, Vulkan-Hpp, VMA, and Dear ImGui
-sources, plus Tracy when profiling is enabled. HLSL shaders under
-`engine/shaders` are compiled to SPIR-V by `dxc` during the build and embedded
-into the engine.
+The first configure downloads pinned stb, Dear ImGui and miniaudio sources,
+plus Tracy when profiling is enabled, and the first build lets Cargo fetch the
+Rust crates `engine/rust/Cargo.lock` pins, wgpu and winit among them. The WGSL
+shaders live in the `voxel_render` crate and are compiled by wgpu when the
+renderer builds its pipelines.
 
 ## Tests
 

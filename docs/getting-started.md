@@ -8,49 +8,43 @@
 - Rust 1.88 or newer with `cargo`, for the Rust crates in `engine/rust`
 - clang-format, clang-tidy and run-clang-tidy
 - GNU Make
-- A Vulkan 1.3 driver and `dxc`
+- A GPU driver wgpu can use: Vulkan on Linux and Windows, DirectX 12 as the
+  fallback on Windows, Metal on macOS
 
-`dxc` compiles the HLSL under `engine/shaders` into SPIR-V that is embedded
-in the engine at build time. It is invoked with `-spirv`,
-`-fspv-target-env=vulkan1.3` and `-fvk-use-gl-layout`, so uniform buffers keep
-std140 and storage buffers std430, matching the layouts the C++ side asserts. The first configure downloads the pinned SDL3,
-Vulkan-Hpp, VMA, Dear ImGui and miniaudio sources into `.fetchcontent-cache`.
+The renderer is wgpu and the window winit, both Rust crates built by Cargo with
+the rest of `engine/rust`; the first build downloads them and the other crates
+`Cargo.lock` pins. Shaders are WGSL inside the `voxel_render` crate and compiled
+by wgpu when a pipeline is built, so no shader compiler or graphics SDK is
+needed. The first configure downloads the pinned stb, Dear ImGui and miniaudio
+sources into `.fetchcontent-cache`.
 
-### Windows and Linux
+`WGPU_BACKEND` (`vulkan`, `dx12`, `metal`) limits the backends wgpu may pick.
+`WGPU_VALIDATION=1` turns on wgpu's validation and, on Vulkan, the Khronos
+validation layer when it is installed.
 
-Install the Vulkan SDK, which provides the loader, the validation layers and
-`dxc`.
+### Linux
 
-On Linux the Xlib and Xext development headers are an optional dependency. With
-them the engine can host another process's window inside its own, which is how
-the editor shows a running game in its Game panel; without them that window
-opens beside the editor instead.
+winit opens a Wayland or an X11 window, loading the client libraries at run
+time, and wgpu loads the Vulkan loader the same way, so nothing beyond the
+driver has to be installed to build. Hosting another process's window inside
+the editor's Game panel needs X11; with `WindowConfig::embed_host` set the
+editor asks winit for its X11 backend whenever `DISPLAY` is set, through
+XWayland on a Wayland desktop.
+
+### Windows
+
+wgpu renders through Vulkan or DirectX 12, whichever adapter it finds first.
 
 ### macOS
 
-There is no native Vulkan driver on macOS. The engine runs on MoltenVK, which
-implements Vulkan on top of Metal, through `VK_KHR_portability_enumeration` on
-the instance and `VK_KHR_portability_subset` on the device. Both are enabled
-only when the loader reports them, so the same code path is a no-op on a native
-driver.
+wgpu renders through Metal; no Vulkan loader or MoltenVK is involved.
 
 ```sh
-brew install cmake ninja molten-vk vulkan-loader vulkan-headers \
-             vulkan-validationlayers llvm
+brew install cmake ninja llvm rust
 ```
 
-`molten-vk` provides the driver and `llvm` provides clang-format and
-clang-tidy, which Apple's toolchain does not ship. Homebrew has no `dxc`
-formula, so install the LunarG Vulkan SDK for macOS alongside these and put
-its `dxc` on the `PATH`.
-No `VULKAN_SDK` environment variable is needed. `brew install vulkan-tools`
-adds `vulkaninfo --summary`, which must list a MoltenVK device before the
-engine can run.
-
-Homebrew's validation layer manifest names its library without a path, so
-`make run` runs the editor with `DYLD_LIBRARY_PATH` set to the directory holding
-the Vulkan loader. Launching the binary directly instead leaves the layer
-unloadable; the engine then logs a warning and continues without validation.
+`llvm` provides clang-format and clang-tidy, which Apple's toolchain does not
+ship.
 
 ## Commands
 
@@ -92,8 +86,9 @@ None of them change the signature of `voxel::run`.
 
 ## Profiling
 
-A `make debug` binary carries enough debug overhead, sanitizers and validation
-layers that its timings say nothing about release performance.
+A `make debug` binary carries enough debug overhead, sanitizers and an
+unoptimised Rust renderer that its timings say nothing about release
+performance.
 
 Tracy instrumentation is compiled out by default, so a normal `make run` build
 emits no traces. Build and run an instrumented binary with:
@@ -116,8 +111,8 @@ Start the Tracy 0.14.1 profiler UI and connect to the running game. With
 profiler connects.
 
 The CPU zones follow the frame loop: `frame`, `events`, `update`, `ui`,
-`RendererVulkan::draw` and, inside it, `present wait`, `acquire`, `record` and
-`submit`. The GPU zones follow the passes described in
+`submit interface` and `Renderer::draw`, with `bridge frame` inside it. The GPU
+zones are written to `.vprof` captures, not to Tracy; they follow the passes described in
 [Rendering](rendering.md): `primary`, `lighting`, `visibility`, `temporal`,
 `atrous`, `fog` and `composite` among others, all nested under a per-frame
 `frame` zone. [Profiling](profiling.md) lists them all.

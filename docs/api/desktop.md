@@ -7,7 +7,7 @@
 `voxel/app.hpp` includes this header, so every app already has it. It exposes
 the desktop capabilities the platform layer owns — file drop, cursor shapes,
 clipboard, native file dialogs, window focus, display scale and the per-user
-configuration directory — expressed in engine terms. No SDL type appears here,
+configuration directory — expressed in engine terms. No winit type appears here,
 and none is needed to use it.
 
 Everything in this header is only meaningful while `voxel::run` is driving the

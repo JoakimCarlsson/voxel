@@ -43,8 +43,6 @@ void test_entity_components();
 void test_entity_active_groups();
 void test_entity_transforms();
 void test_light();
-void test_grid_table();
-void test_voxel_constants();
 void test_atmosphere();
 void test_physics_math();
 void test_physics_world();
@@ -86,8 +84,6 @@ int main() {
     voxel::test::test_entity_active_groups();
     voxel::test::test_entity_transforms();
     voxel::test::test_light();
-    voxel::test::test_grid_table();
-    voxel::test::test_voxel_constants();
     voxel::test::test_atmosphere();
     voxel::test::test_physics_math();
     voxel::test::test_physics_world();

@@ -70,9 +70,9 @@ draw calls are rebuilt from it.
 
 The shipping backend is the engine's own 2D pass. `DrawCanvas` turns those
 calls into one vertex and index buffer plus a list of draw commands, each with
-a clip rectangle and a texture, and `UiRendererVulkan` replays it through
-`ui.vert.hlsl` and `ui.frag.hlsl` in the overlay pass: one pipeline, alpha
-blended, scissor per command. No Dear ImGui is involved — that stays the
+a clip rectangle and a texture, and the renderer's interface pass replays it
+through `ui.wgsl` in the overlay pass: one pipeline, alpha blended, scissor per
+command. No Dear ImGui is involved — that stays the
 editor's surface, drawn after the interface so its panels sit on top.
 
 Rounded rectangles and their borders are not tessellated. The vertex carries

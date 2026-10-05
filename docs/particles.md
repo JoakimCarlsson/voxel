@@ -175,7 +175,7 @@ effect. The renderer then:
 2. **Builds the density volume** on the CPU. Every particle of a volumetric
    effect that self-shadows or casts shadows splats `alpha * density` into a grid of at most
    `particle_volume_max_dim` cells per axis fitted around them all.
-3. **Lights each particle once**, in `particle_light.comp.hlsl`: the ambient
+3. **Lights each particle once**, in `particle_light.wgsl`: the ambient
    term plus every light, each shadowed by one ray through the world volume
    towards the light's centre and, for volumetric effects, by the transmittance
    of the density volume along the same direction. The result is stored as an

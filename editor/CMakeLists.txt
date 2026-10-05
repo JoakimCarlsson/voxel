@@ -118,14 +118,8 @@ else()
         "lucide.ttf was not found: the editor will render without icons")
 endif()
 
-if(APPLE AND Vulkan_LIBRARY)
-    get_filename_component(VOXEL_VULKAN_LIBRARY_DIR "${Vulkan_LIBRARY}" DIRECTORY)
-    set(VOXEL_EDITOR_LAUNCHER ${CMAKE_COMMAND} -E env
-        "DYLD_LIBRARY_PATH=${VOXEL_VULKAN_LIBRARY_DIR}")
-endif()
-
 add_custom_target(run_editor
-    COMMAND ${VOXEL_EDITOR_LAUNCHER} $<TARGET_FILE:voxel_editor>
+    COMMAND $<TARGET_FILE:voxel_editor>
     DEPENDS voxel_editor
     WORKING_DIRECTORY $<TARGET_FILE_DIR:voxel_editor>
     USES_TERMINAL

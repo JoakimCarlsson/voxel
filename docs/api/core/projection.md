@@ -8,9 +8,9 @@ A projection matrix with the queries needed to recover the parameters that
 built it.
 
 `Projection` is deliberately API-agnostic: it produces OpenGL-style clip space
-with NDC z in [-1, 1]. The Vulkan fix-up, which flips Y, reverses Z and remaps
-depth to [0, 1], is applied once at the renderer boundary and is not part of
-this type. That keeps the projection maths testable without a graphics device.
+with NDC z in [-1, 1]. The clip-space fix-up, which flips Y, reverses Z and
+remaps depth to [0, 1], is applied once when the render frame is built and is
+not part of this type; the renderer turns Y back up for wgpu's clip space. That keeps the projection maths testable without a graphics device.
 
 Most games never construct one directly. [`Camera::projection`](../scene/camera.md)
 builds it from the camera and an aspect ratio.

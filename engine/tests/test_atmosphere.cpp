@@ -1,5 +1,4 @@
 #include "renderer/atmosphere.hpp"
-#include "renderer/voxel_constants.hpp"
 #include "scene/render_frame.hpp"
 #include "tests/check.hpp"
 
@@ -64,19 +63,10 @@ void test_physical_sky_frame() {
     VOXEL_CHECK(frame.lights[0].lights_scene);
     VOXEL_CHECK(frame.lights[0].transmittance.x < 1.0F);
     VOXEL_CHECK(approx(frame.lights[1].transmittance, Vec3{1.0F, 1.0F, 1.0F}));
-    const FrameUniforms day = make_frame_uniforms(frame, FrameHistory{}, 0);
-    VOXEL_CHECK(day.sky_model == 1U);
-    VOXEL_CHECK(day.sky_light_count == 1U);
-    VOXEL_CHECK(approx(day.sky_light_direction[0][1], std::sqrt(0.5F)));
-    VOXEL_CHECK(day.ambient.z > 0.0F);
 
     scene.directional_light(sun_handle).set_direction(Vec3{0.0F, 1.0F, -1.0F});
     frame = build_render_frame(scene, Extent{8, 8});
     VOXEL_CHECK(!frame.lights[0].lights_scene && frame.lights[0].in_sky);
-    VOXEL_CHECK(approx(make_gpu_light(frame.lights[0]).radiance, Vec3{}));
-    const FrameUniforms night = make_frame_uniforms(frame, FrameHistory{}, 0);
-    VOXEL_CHECK(night.sky_light_count == 1U);
-    VOXEL_CHECK(night.ambient.z < 0.01F * day.ambient.z);
 
     scene.environment().set_sky_model(SkyModel::Gradient);
     frame = build_render_frame(scene, Extent{8, 8});
@@ -85,36 +75,12 @@ void test_physical_sky_frame() {
 }
 
 void test_auto_exposure() {
-    const AutoExposure settings{0.25F, 8.0F, 2.0F};
-    const float grey = std::log(AutoExposure{}.key);
-    VOXEL_CHECK(approx(
-        adapt_exposure(0.0F, ExposureSample{grey, 0.0F}, settings), 1.0F));
-    VOXEL_CHECK(approx(
-        adapt_exposure(0.0F, ExposureSample{grey + 10.0F, 0.0F}, settings),
-        0.25F));
-    VOXEL_CHECK(approx(
-        adapt_exposure(0.0F, ExposureSample{grey - 10.0F, 0.0F}, settings),
-        8.0F));
-    VOXEL_CHECK(approx(
-        adapt_exposure(2.0F, ExposureSample{grey, 0.0F}, settings), 2.0F));
-    const float step =
-        adapt_exposure(2.0F, ExposureSample{grey, 0.5F}, settings);
-    VOXEL_CHECK(step < 2.0F && step > 1.0F);
-    VOXEL_CHECK(approx(
-        adapt_exposure(2.0F, ExposureSample{grey, 100.0F}, settings), 1.0F));
-
     Scene scene;
     scene.environment().set_exposure(0.5F);
     scene.environment().set_bloom_threshold(2.0F);
-    FrameHistory history{};
-    history.auto_exposure = 4.0F;
-    RenderFrame frame = build_render_frame(scene, Extent{8, 8});
-    VOXEL_CHECK(approx(make_frame_uniforms(frame, history, 0).exposure, 0.5F));
     scene.environment().set_exposure_mode(ExposureMode::Auto);
-    frame = build_render_frame(scene, Extent{8, 8});
-    const FrameUniforms uniforms = make_frame_uniforms(frame, history, 0);
-    VOXEL_CHECK(approx(uniforms.exposure, 2.0F));
-    VOXEL_CHECK(approx(uniforms.bloom_threshold, 0.5F));
+    const RenderFrame frame = build_render_frame(scene, Extent{8, 8});
+    VOXEL_CHECK(frame.environment.exposure_mode == ExposureMode::Auto);
 
     scene.environment().set_auto_exposure(AutoExposure{4.0F, 1.0F, -1.0F});
     VOXEL_CHECK(approx(scene.environment().auto_exposure().maximum, 4.0F));
@@ -160,43 +126,13 @@ void test_clouds() {
     scene.directional_light(moon_handle).set_energy(0.1F);
 
     RenderFrame frame = build_render_frame(scene, Extent{8, 8});
-    frame.delta_seconds = 0.5F;
     VOXEL_CHECK(frame.lights[0].cloud_shadow);
     VOXEL_CHECK(!frame.lights[1].cloud_shadow);
-    VOXEL_CHECK((make_gpu_light(frame.lights[0]).flags &
-                 light_flag_cloud_shadow) != 0U);
-    VOXEL_CHECK(approx(advance_cloud_offset(Vec3{1.0F, 2.0F, 3.0F}, frame),
-                       Vec3{6.0F, 2.0F, 0.5F}));
 
-    FrameHistory history{};
-    history.cloud_offset = Vec3{4.0F, 0.0F, 0.0F};
-    history.cloud_history_valid = true;
-    const FrameUniforms uniforms = make_frame_uniforms(frame, history, 0);
-    VOXEL_CHECK(uniforms.clouds_enabled == 1U);
-    VOXEL_CHECK(approx(uniforms.cloud_bottom, 1.5F));
-    VOXEL_CHECK(approx(uniforms.cloud_thickness, 2.0F));
-    VOXEL_CHECK(approx(uniforms.cloud_offset, Vec3{4.0F, 0.0F, 0.0F}));
-    VOXEL_CHECK(approx(uniforms.cloud_motion, Vec3{}));
-    VOXEL_CHECK(uniforms.cloud_history_valid == 1U);
-    VOXEL_CHECK(uniforms.cloud_shadow_enabled == 1U);
-    VOXEL_CHECK(approx(uniforms.cloud_shadow_direction,
-                       normalize(Vec3{0.0F, 1.0F, 1.0F})));
-    VOXEL_CHECK(approx(uniforms.cloud_shadow_extent, settings.shadow_extent));
-    VOXEL_CHECK(
-        approx(uniforms.cloud_shadow_origin.x, -settings.shadow_extent * 0.5F));
-
-    const Vec3 clouded = uniforms.ambient;
     settings.enabled = false;
     scene.environment().set_clouds(settings);
     frame = build_render_frame(scene, Extent{8, 8});
     VOXEL_CHECK(!frame.lights[0].cloud_shadow);
-    const FrameUniforms clear = make_frame_uniforms(frame, history, 0);
-    VOXEL_CHECK(clear.clouds_enabled == 0U);
-    VOXEL_CHECK(clear.cloud_shadow_enabled == 0U);
-    VOXEL_CHECK(approx(clouded, clear.ambient *
-                                    (1.0F - settings.ambient_dimming * 0.5F)));
-    VOXEL_CHECK(approx(advance_cloud_offset(Vec3{1.0F, 2.0F, 3.0F}, frame),
-                       Vec3{1.0F, 2.0F, 3.0F}));
 }
 
 void test_configurable_look() {
@@ -230,10 +166,6 @@ void test_configurable_look() {
     const AtmosphereParameters mars = make_atmosphere_parameters(frame);
     VOXEL_CHECK(approx(mars.ground_km, 3390.0F, 1e-2F));
     VOXEL_CHECK(approx(mars.top_km, 3490.0F, 1e-2F));
-    const FrameUniforms uniforms =
-        make_frame_uniforms(frame, FrameHistory{}, 0);
-    VOXEL_CHECK(approx(uniforms.atmosphere_ground, 3390.0F, 1e-2F));
-    VOXEL_CHECK(approx(uniforms.atmosphere_mie_g, 0.8F));
 
     Clouds clouds{};
     clouds.enabled = true;
@@ -252,10 +184,6 @@ void test_configurable_look() {
     frame = build_render_frame(scene, Extent{8, 8});
     VOXEL_CHECK(!frame.lights[0].cloud_shadow);
     VOXEL_CHECK(frame.lights[1].cloud_shadow);
-    const FrameUniforms clouded = make_frame_uniforms(frame, FrameHistory{}, 0);
-    VOXEL_CHECK(approx(clouded.cloud_shadow_extent, 2048.0F));
-    VOXEL_CHECK(approx(clouded.cloud_shape_scale, 10.0F));
-    VOXEL_CHECK(approx(clouded.cloud_forward_g, 0.95F));
 
     auto map = std::make_shared<Image>();
     map->width = 2;
@@ -264,11 +192,6 @@ void test_configurable_look() {
     scene.environment().set_cloud_weather_map(map);
     frame = build_render_frame(scene, Extent{8, 8});
     VOXEL_CHECK(frame.environment.cloud_weather_map == map);
-
-    const AutoExposure dim{0.25F, 8.0F, 2.0F, 0.09F};
-    VOXEL_CHECK(
-        approx(adapt_exposure(0.0F, ExposureSample{std::log(0.09F), 0.0F}, dim),
-               1.0F));
 }
 
 } // namespace

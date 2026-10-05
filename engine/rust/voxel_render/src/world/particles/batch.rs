@@ -1,0 +1,269 @@
+//! Building the particle batch of a frame.
+
+use voxel_math::{Vec3, cpp_max};
+
+use crate::frame::{
+    Particle, ParticleLayer as Layer, ParticleShading as Shading, ParticleStyle, RenderFrame,
+};
+
+use super::gpu::{GpuField, GpuParticle, GpuStyle};
+
+/// Most particles drawn in a frame; the nearest are kept.
+pub const RENDER_LIMIT: usize = 131_072;
+
+/// Largest side of the density volume in cells.
+const VOLUME_MAX_DIM: u32 = 32;
+
+/// Smallest cell of the density volume in metres.
+const VOLUME_MIN_CELL: f32 = 0.05;
+
+/// A particle's depth and its index in the frame.
+type Ranked = (f32, usize);
+
+/// A coarse grid of smoke density splatted from volumetric particles.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParticleVolume {
+    /// World position of the grid's corner.
+    pub origin: Vec3,
+    /// Edge of a cell in metres.
+    pub cell_size: f32,
+    /// Size in cells.
+    pub dims: [u32; 3],
+    /// Density of each cell, x fastest.
+    pub density: Vec<f32>,
+    /// Whether any style casts shadows with it.
+    pub casts_shadows: bool,
+}
+
+/// One draw of a field's drops or impacts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldDraw {
+    /// Index of the field.
+    pub field: u32,
+    /// Quads to draw.
+    pub quads: u32,
+}
+
+/// The particles and field draws of one layer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayerBatch {
+    /// Index of the layer's first particle.
+    pub first: u32,
+    /// How many particles the layer holds.
+    pub count: u32,
+    /// Field drops to draw.
+    pub drops: Vec<FieldDraw>,
+    /// Field impacts to draw.
+    pub impacts: Vec<FieldDraw>,
+}
+
+impl LayerBatch {
+    /// Whether the layer draws nothing.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0 && self.drops.is_empty() && self.impacts.is_empty()
+    }
+}
+
+/// Sorted particles, styles, fields and the density volume of a frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParticleBatch {
+    /// The particles, far to near, scene layer first.
+    pub particles: Vec<GpuParticle>,
+    /// The styles particles refer to.
+    pub styles: Vec<GpuStyle>,
+    /// The fields.
+    pub fields: Vec<GpuField>,
+    /// The scene layer.
+    pub scene: LayerBatch,
+    /// The sharp layer.
+    pub sharp: LayerBatch,
+    /// The smoke volume.
+    pub volume: ParticleVolume,
+}
+
+/// Whether a style adds smoke to the volume.
+fn casts_volume(style: &ParticleStyle) -> bool {
+    style.shading == Shading::Volumetric
+        && (style.self_shadow || style.cast_shadows)
+        && style.density > 0.0
+}
+
+/// Cells needed to span `extent`, within the volume's limit.
+fn cells_along(extent: f32, cell: f32) -> u32 {
+    ((extent / cell).ceil() as u32 + 1).clamp(1, VOLUME_MAX_DIM)
+}
+
+impl ParticleVolume {
+    /// Adds the density of one particle to the cells within its radius.
+    fn splat(&mut self, position: Vec3, size: f32, strength: f32) {
+        let radius = size * 0.5;
+        if radius <= 0.0 || strength <= 0.0 {
+            return;
+        }
+        let inverse_cell = 1.0 / self.cell_size;
+        let local = (position - self.origin) * inverse_cell;
+        let centre = [local.x, local.y, local.z];
+        let reach = radius * inverse_cell;
+        let bounds = |axis: usize| {
+            let last = self.dims[axis] as i32 - 1;
+            let middle = centre[axis];
+            (
+                ((middle - reach).floor() as i32).clamp(0, last),
+                ((middle + reach).ceil() as i32).clamp(0, last),
+            )
+        };
+        let (x_range, y_range, z_range) = (bounds(0), bounds(1), bounds(2));
+        let inverse_reach_squared = 1.0 / (reach * reach);
+        for z in z_range.0..=z_range.1 {
+            for y in y_range.0..=y_range.1 {
+                for x in x_range.0..=x_range.1 {
+                    let dx = x as f32 - centre[0];
+                    let dy = y as f32 - centre[1];
+                    let dz = z as f32 - centre[2];
+                    let falloff = 1.0 - (dx * dx + dy * dy + dz * dz) * inverse_reach_squared;
+                    if falloff <= 0.0 {
+                        continue;
+                    }
+                    let index = x as usize
+                        + self.dims[0] as usize * (y as usize + self.dims[1] as usize * z as usize);
+                    self.density[index] += strength * falloff * falloff;
+                }
+            }
+        }
+    }
+
+    /// Builds the volume from the shadow casting volumetric particles of a frame.
+    fn build(frame: &RenderFrame<'_>) -> Self {
+        let styled = |particle: &Particle| {
+            frame
+                .particle_styles
+                .get(particle.style as usize)
+                .filter(|style| casts_volume(style))
+        };
+        let mut bounds: Option<(Vec3, Vec3)> = None;
+        for particle in frame.particles {
+            if styled(particle).is_some() {
+                let half = particle.size * 0.5;
+                let radius = Vec3::new(half, half, half);
+                let (low, high) = (particle.position - radius, particle.position + radius);
+                bounds =
+                    Some(bounds.map_or((low, high), |(min, max)| (min.min(low), max.max(high))));
+            }
+        }
+        let Some((low, high)) = bounds else {
+            return Self::default();
+        };
+        let extent = high - low;
+        let longest = cpp_max(cpp_max(extent.x, extent.y), extent.z);
+        let cell = cpp_max(longest / (VOLUME_MAX_DIM - 1) as f32, VOLUME_MIN_CELL);
+        let dims = [
+            cells_along(extent.x, cell),
+            cells_along(extent.y, cell),
+            cells_along(extent.z, cell),
+        ];
+        let mut volume = Self {
+            origin: low,
+            cell_size: cell,
+            dims,
+            density: vec![0.0; dims[0] as usize * dims[1] as usize * dims[2] as usize],
+            casts_shadows: false,
+        };
+        for particle in frame.particles {
+            if let Some(style) = styled(particle) {
+                volume.splat(
+                    particle.position,
+                    particle.size,
+                    particle.alpha * style.density,
+                );
+                volume.casts_shadows |= style.cast_shadows;
+            }
+        }
+        volume
+    }
+}
+
+impl ParticleBatch {
+    /// Builds the batch of a frame; empty without a camera.
+    pub fn build(frame: &RenderFrame<'_>) -> Self {
+        let Some(camera) = frame.camera else {
+            return Self::default();
+        };
+        if frame.particles.is_empty() && frame.particle_fields.is_empty() {
+            return Self::default();
+        }
+        let mut batch = Self::default();
+        for field in &frame.particle_fields {
+            let index = batch.fields.len() as u32;
+            batch.fields.push(GpuField::from(field));
+            batch.layer_mut(field.style.layer).drops.push(FieldDraw {
+                field: index,
+                quads: field.count,
+            });
+            if field.impact.count > 0 {
+                batch
+                    .layer_mut(field.impact.style.layer)
+                    .impacts
+                    .push(FieldDraw {
+                        field: index,
+                        quads: field.impact.count,
+                    });
+            }
+        }
+        if frame.particles.is_empty() {
+            return batch;
+        }
+        batch.styles = frame.particle_styles.iter().map(GpuStyle::from).collect();
+
+        let mut order: Vec<Ranked> = frame
+            .particles
+            .iter()
+            .enumerate()
+            .map(|(index, particle)| {
+                let offset = particle.position - camera.position;
+                let depth = if camera.orthographic {
+                    offset.dot(camera.forward)
+                } else {
+                    offset.dot(offset)
+                };
+                (depth, index)
+            })
+            .collect();
+        order.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let skipped = order.len().saturating_sub(RENDER_LIMIT);
+        let kept = &order[skipped..];
+        let in_scene = |index: usize| {
+            frame
+                .particle_styles
+                .get(frame.particles[index].style as usize)
+                .is_none_or(|style| style.layer == Layer::Scene)
+        };
+        let (scene, sharp): (Vec<&Ranked>, Vec<&Ranked>) =
+            kept.iter().partition(|entry| in_scene(entry.1));
+        batch.scene.count = scene.len() as u32;
+        batch.sharp.first = scene.len() as u32;
+        batch.sharp.count = sharp.len() as u32;
+        batch.particles = scene
+            .iter()
+            .chain(&sharp)
+            .map(|entry| GpuParticle::from(&frame.particles[entry.1]))
+            .collect();
+        batch.volume = ParticleVolume::build(frame);
+        batch
+    }
+
+    /// The layer's batch for modification.
+    fn layer_mut(&mut self, layer: Layer) -> &mut LayerBatch {
+        match layer {
+            Layer::Scene => &mut self.scene,
+            Layer::Sharp => &mut self.sharp,
+        }
+    }
+
+    /// The batch of a layer.
+    pub fn layer(&self, layer: Layer) -> &LayerBatch {
+        match layer {
+            Layer::Scene => &self.scene,
+            Layer::Sharp => &self.sharp,
+        }
+    }
+}

@@ -40,20 +40,18 @@ engine/
   physics/                The PhysicsWorld, RigidBody and StaticBody facade over the Rust physics crate: C++ mirrors of the bodies, the C ABI bridge, and the impact samples destruction reads
   audio/                  The AudioWorld facade over the Rust audio crate: authored sources, listeners, zones and buses, the clip class, the device and decoder hooks
   vfx/                    Particle emitters, their headless simulation and ParticleWorld
-  renderer/               RenderFrame types, GPU layouts, render targets, passes
-  shaders/                HLSL sources and includes compiled to SPIR-V by dxc
-  platform/sdl/           Window creation and native event handling through SDL3
+  renderer/               RenderFrame types, the CPU atmosphere, the C ABI bridges of the frame and the interface draw data, and the Renderer facade over the Rust renderer
+  platform/window/        The Window facade over the Rust window crate: events, input and interface event translation, the desktop calls, processes and embedding
   platform/win32/         Native directory watching and process memory
   platform/linux/         Process memory
   platform/null/          Directory watching and process memory where a platform has no backend
-  drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
   drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
   ui/                     The game-facing control tree: layout, theme, widgets, input routing
   ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
   ui/font/                stb_truetype glyph rasterisation and the packed atlas
-  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
+  ui/imgui/               Dear ImGui context, its platform side over the Window and its bridge to the Rust Dear ImGui pass, for the editor
   templates/              Project and behaviour file templates
-  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles) and voxel_native (the C ABI)
+  rust/                   Cargo workspace built by engine/CMakeLists.txt into one static library: voxel_math, voxel_vox (.vox parser), voxel_audio (the audio engine: decoding, mixer, spatialisation, zones, world), voxel_animation (clips, sampling, players, blending, events), voxel_document (JSON, identifiers, properties, entity records, the scene, prefab, UI, animation, particle, audio resource, game schema and project files, asset metadata, atomic file replacement and asset scans), voxel_scene (the entity hierarchy: handles, parents, groups, activity, the destroy queue and the transform cache), voxel_physics (rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and the spatial queries; it never owns a voxel grid), voxel_tasks (the spinning worker pool the physics step runs on), voxel_slot (generational handles), voxel_window (the winit window, its events, the cursor, the clipboard, file dialogs and the embedding of a child process's window), voxel_render (the wgpu device, swapchain and offscreen target, the world passes in WGSL, the interface pass and the Dear ImGui pass) and voxel_native (the C ABI)
   tests/                  Headless engine tests (voxel_engine_tests, CTest)
   CMakeLists.txt          Standalone project for the voxel_engine library
 
@@ -103,9 +101,9 @@ process, so no game code is ever loaded into the editor. A project without a
   [docs/architecture.md](docs/architecture.md).
 - Public headers live under `engine/include/voxel` and include only the
   standard library and each other. Internal headers stay beside their
-  subsystem. SDL, Vulkan and miniaudio types must never appear in the public API.
-- `RendererVulkanInterop`, `FramePasses` and the recorder callbacks are an
-  internal interop boundary. They must not reach the public API.
+  subsystem. winit, wgpu and miniaudio types must never appear in the public API.
+- The `Renderer` and `Window` facades and their bridges are an internal
+  boundary. They must not reach the public API.
 - `voxel`, `physics`, `audio`, `vfx` and `core` stay usable without a window or
   graphics device, which is what keeps the tests headless. Audio opens no
   device unless asked: its null and offline backends mix into memory. `physics` is
@@ -134,15 +132,20 @@ process, so no game code is ever loaded into the editor. A project without a
   transform-consuming component without a resolve first, and interpolation may
   write render consumers only: never an entity transform, a cached global or a
   physics body.
-- The renderer keeps one frame in flight, which is the only reason host writes
-  and descriptor rebuilds during recording are safe. Any move to multiple
-  frames in flight must revisit every host write.
+- The renderer keeps one frame in flight: each frame waits for the GPU work of
+  the one before, which is what the exposure meter, the GPU profile and the
+  frame's own readbacks rely on. Any move to multiple frames in flight must
+  revisit them.
 - Rust in the engine is a Cargo workspace in `engine/rust`, linked as the one
   static library `voxel_native`, which is the only crate with a C ABI. The C++
   side owns every allocation: Rust receives inputs and fills structs and
   buffers C++ allocated, and no standard library object, exception or pointer
   to Rust memory crosses it. The workspace is built by Cargo from
-  `engine/CMakeLists.txt` with no dependency outside the repository;
+  `engine/CMakeLists.txt`. Crates from crates.io are allowed where a crate
+  needs them, chiefly wgpu and winit and the crates around them (bytemuck,
+  pollster, raw-window-handle, arboard, rfd, x11rb, windows-sys, open, dirs),
+  pinned by `Cargo.lock`; nothing else is fetched. Shaders are WGSL inside
+  `voxel_render`, joined from shared parts when a pipeline is built.
   `cargo fmt --all --check` and
   `cargo clippy --workspace --all-targets -- -D warnings` stay clean, and every
   item is documented, private ones included.
@@ -181,7 +184,7 @@ process, so no game code is ever loaded into the editor. A project without a
   which is not committed.
 - A game's user interface is the `voxel::ui` control tree, owned by the
   `Scene` and drawn through a `Canvas`, whose shipping backend is the engine's
-  own 2D pass: `ui.vert.hlsl`, `ui.frag.hlsl`, one pipeline and a stb_truetype
+  own 2D pass: `ui.wgsl` in `voxel_render`, one pipeline and a stb_truetype
   glyph atlas. Dear ImGui stays the editor's surface, never a
   game's: a widget must never name a graphics backend, and the
   control tree stays laid out, themed and routed without a window or a
@@ -281,7 +284,7 @@ throughout. Stop ends the process and the console reports its exit code.
 
 Resize the window repeatedly, minimize and restore it, Alt-Tab away and back,
 then close it. The process must exit cleanly with no AddressSanitizer report and
-no Vulkan validation errors.
+no wgpu validation errors.
 
 Build the CLI with `make build TARGET=cli` and check it against a project:
 `voxel help`, `voxel scene tree <scene>` and `voxel component types` read,
@@ -295,7 +298,9 @@ Run `ctest --test-dir build/editor --output-on-failure` and
 `ctest --test-dir build/cli --output-on-failure` after `make build`, and
 `make lint` before finishing. Introduce focused tests alongside new testable
 systems, keep them runnable without a window or graphics device, and still do a
-validation-enabled run for rendering changes.
+validation-enabled run for rendering changes: a headless game run with
+`WGPU_BACKEND=vulkan WGPU_VALIDATION=1` turns on wgpu's checks, which panic
+on any error, and the Vulkan validation layer.
 
 The editor owns the whole Dear ImGui surface; the engine draws none of its own.
 `make profile` builds with Tracy

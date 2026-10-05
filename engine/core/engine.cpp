@@ -1,18 +1,15 @@
 #include "core/allocation_counter.hpp"
 #include "core/profiler.hpp"
 #include "core/profiling.hpp"
-#include "drivers/vulkan/renderer_vulkan.hpp"
 #include "platform/process_memory.hpp"
-#include "platform/sdl/desktop_sdl.hpp"
-#include "platform/sdl/input_sdl.hpp"
-#include "platform/sdl/ui_events_sdl.hpp"
-#include "platform/sdl/window_sdl.hpp"
-#include "renderer/ui_renderer_vulkan.hpp"
-#include "renderer/voxel_renderer_vulkan.hpp"
+#include "platform/window/desktop_window.hpp"
+#include "platform/window/input_window.hpp"
+#include "platform/window/ui_events_window.hpp"
+#include "platform/window/window.hpp"
+#include "renderer/renderer.hpp"
 #include "scene/render_frame.hpp"
 #include "ui/imgui/ui_imgui.hpp"
 
-#include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -46,42 +43,40 @@ constexpr float headless_step_seconds = 1.0F / 60.0F;
  * @param event Event to test.
  * @return True for a quit or window close request.
  */
-bool is_close_event(const SDL_Event& event) {
-    return event.type == SDL_EVENT_QUIT ||
-           event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+bool is_close_event(const WindowEvent& event) {
+    return event.kind == WindowEventKind::quit ||
+           event.kind == WindowEventKind::close_requested;
 }
 
 /**
  * @brief Tests for an event that changes the drawable size.
  * @param event Event to test.
- * @return True for a resize, pixel size change or restore.
+ * @return True for a resize, scale change or restore.
  */
-bool is_resize_event(const SDL_Event& event) {
-    return event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
-           event.type == SDL_EVENT_WINDOW_RESIZED ||
-           event.type == SDL_EVENT_WINDOW_RESTORED;
+bool is_resize_event(const WindowEvent& event) {
+    return event.kind == WindowEventKind::resized ||
+           event.kind == WindowEventKind::scale_changed ||
+           event.kind == WindowEventKind::restored;
 }
 
 /**
  * @brief Tests for an event that stops the window being visible.
  * @param event Event to test.
- * @return True for minimize, hide or occlude.
+ * @return True for minimize or occlude.
  */
-bool is_suspend_event(const SDL_Event& event) {
-    return event.type == SDL_EVENT_WINDOW_MINIMIZED ||
-           event.type == SDL_EVENT_WINDOW_HIDDEN ||
-           event.type == SDL_EVENT_WINDOW_OCCLUDED;
+bool is_suspend_event(const WindowEvent& event) {
+    return event.kind == WindowEventKind::minimized ||
+           event.kind == WindowEventKind::occluded;
 }
 
 /**
  * @brief Tests for an event that makes the window visible again.
  * @param event Event to test.
- * @return True for restore, show or expose.
+ * @return True for restore or expose.
  */
-bool is_resume_event(const SDL_Event& event) {
-    return event.type == SDL_EVENT_WINDOW_RESTORED ||
-           event.type == SDL_EVENT_WINDOW_SHOWN ||
-           event.type == SDL_EVENT_WINDOW_EXPOSED;
+bool is_resume_event(const WindowEvent& event) {
+    return event.kind == WindowEventKind::restored ||
+           event.kind == WindowEventKind::exposed;
 }
 
 using Clock = std::chrono::steady_clock;
@@ -327,7 +322,7 @@ class ProfilerSession final {
      * profiling.
      * @param renderer Renderer holding the outstanding GPU profile data.
      */
-    void finish(RendererVulkan& renderer) {
+    void finish(Renderer& renderer) {
         if (profiler_.has_value()) {
             renderer.finish_profile();
             profiler_->finish();
@@ -428,8 +423,8 @@ int run(App& app, const RunOptions& options) {
         ProfilerSession profiler{options.profile};
         profiler.begin_startup();
         const bool headless = options.headless;
-        std::optional<WindowSdl> window;
-        std::optional<RendererVulkan> renderer;
+        std::optional<Window> window;
+        std::optional<Renderer> renderer;
         std::optional<UiImgui> ui;
         ui::FontAtlas ui_font;
         {
@@ -439,8 +434,7 @@ int run(App& app, const RunOptions& options) {
                 static_cast<void>(ui_font.load(face));
             }
         }
-        std::optional<UiRendererVulkan> ui_renderer;
-        std::optional<UiCanvasVulkan> ui_canvas;
+        std::optional<UiCanvas> ui_canvas;
         if (headless) {
             VOXEL_PROFILE_ZONE("renderer");
             renderer.emplace(static_cast<std::uint32_t>(window_config.width),
@@ -451,21 +445,14 @@ int run(App& app, const RunOptions& options) {
                 window.emplace(window_config);
             }
             VOXEL_PROFILE_ZONE("renderer");
-            renderer.emplace(window->native_handle());
+            renderer.emplace(*window);
             renderer->set_vsync(options.vsync);
         }
-        std::optional<VoxelRendererVulkan> voxel_renderer_storage;
-        {
-            VOXEL_PROFILE_ZONE("voxel pipelines");
-            voxel_renderer_storage.emplace(renderer->interop());
-        }
-        VoxelRendererVulkan& voxel_renderer = *voxel_renderer_storage;
         if (!headless) {
             VOXEL_PROFILE_ZONE("user interface");
-            ui.emplace(window->native_handle(), renderer->interop());
-            ui_renderer.emplace(renderer->interop());
-            ui_canvas.emplace(ui_font, *ui_renderer);
-            bind_desktop_window(window->native_handle());
+            ui.emplace(*window, *renderer);
+            ui_canvas.emplace(ui_font, *renderer);
+            bind_desktop_window(&*window);
             app.configure_ui();
         }
 
@@ -531,7 +518,7 @@ int run(App& app, const RunOptions& options) {
         AllocationTotals allocations = allocation_totals();
         MouseMode applied_mouse_mode = MouseMode::Visible;
         bool text_input_enabled = false;
-        auto handle_event = [&](const SDL_Event& event) {
+        auto handle_event = [&](const WindowEvent& event) {
             ui->process_event(event);
             const bool imgui_owns_mouse = ui->wants_mouse();
             const bool imgui_owns_keyboard = ui->wants_keyboard();
@@ -557,18 +544,17 @@ int run(App& app, const RunOptions& options) {
             } else if (is_resume_event(event)) {
                 suspended = false;
             }
-            if (event.type == SDL_EVENT_DROP_FILE &&
-                event.drop.data != nullptr) {
-                app.file_dropped(
-                    FileDrop{std::filesystem::path{event.drop.data},
-                             Vec2{event.drop.x, event.drop.y}});
+            if (event.kind == WindowEventKind::file_dropped &&
+                !event.text.empty()) {
+                app.file_dropped(FileDrop{std::filesystem::path{event.text},
+                                          event.position});
             }
         };
 
         while (running) {
             profiler.begin_frame(frame_index, options.profile_warmup);
             InputAccess::begin_frame(input);
-            SDL_Event event{};
+            WindowEvent event;
             if (!headless) {
                 VOXEL_PROFILE_ZONE("events");
                 while (window->poll_event(event)) {
@@ -585,7 +571,7 @@ int run(App& app, const RunOptions& options) {
             int pixel_height = window_config.height;
             if (!headless) {
                 if (!window->drawable_size(pixel_width, pixel_height)) {
-                    throw std::runtime_error{SDL_GetError()};
+                    throw std::runtime_error{"Could not read the window size"};
                 }
 
                 if (suspended || pixel_width == 0 || pixel_height == 0) {
@@ -598,7 +584,7 @@ int run(App& app, const RunOptions& options) {
                 int window_width{};
                 int window_height{};
                 if (!window->size(window_width, window_height)) {
-                    throw std::runtime_error{SDL_GetError()};
+                    throw std::runtime_error{"Could not read the window size"};
                 }
                 InputAccess::set_viewport_size(
                     input, Vec2{static_cast<float>(window_width),
@@ -621,9 +607,13 @@ int run(App& app, const RunOptions& options) {
                          static_cast<float>(pixel_height)});
             }
             ui_system.process_events();
-            if (!headless && ui_system.wants_keyboard() != text_input_enabled) {
-                text_input_enabled = ui_system.wants_keyboard();
-                window->set_text_input(text_input_enabled);
+            if (!headless) {
+                const bool wants_text =
+                    ui_system.wants_keyboard() || ui->wants_text_input();
+                if (wants_text != text_input_enabled) {
+                    text_input_enabled = wants_text;
+                    window->set_text_input(text_input_enabled);
+                }
             }
 
             int render_width = pixel_width;
@@ -763,26 +753,15 @@ int run(App& app, const RunOptions& options) {
                 ui_canvas.has_value() ? &ui_canvas->data() : nullptr;
             record_frame_counters(scene, frame, counts, allocations);
 
-            FramePasses passes{};
-            passes.record_offscreen =
-                [&voxel_renderer, &frame](const OffscreenContext& context) {
-                    voxel_renderer.record_offscreen(context, frame);
-                };
-            passes.record_scene =
-                [&voxel_renderer](const RecordContext& context) {
-                    voxel_renderer.record_composite(context);
-                };
             if (!headless) {
-                const vk::Extent2D overlay_extent{
-                    static_cast<std::uint32_t>(pixel_width),
-                    static_cast<std::uint32_t>(pixel_height)};
-                passes.record_overlay =
-                    [&ui, &ui_renderer, &ui_canvas, &ui_font,
-                     overlay_extent](vk::CommandBuffer command_buffer) {
-                        ui_renderer->record(command_buffer, overlay_extent,
-                                            ui_canvas->data(), ui_font);
-                        ui->record(command_buffer);
-                    };
+                VOXEL_PROFILE_ZONE("submit interface");
+                const auto overlay_width =
+                    static_cast<std::uint32_t>(pixel_width);
+                const auto overlay_height =
+                    static_cast<std::uint32_t>(pixel_height);
+                renderer->submit_ui(ui_canvas->data(), ui_font, overlay_width,
+                                    overlay_height);
+                ui->submit(overlay_width, overlay_height);
             }
             const bool wants_capture = !options.screenshot.empty() &&
                                        frame_index > options.screenshot_frame;
@@ -790,12 +769,12 @@ int run(App& app, const RunOptions& options) {
                 renderer->request_capture();
             }
             renderer->set_render_extent(
-                vk::Extent2D{static_cast<std::uint32_t>(render_width),
-                             static_cast<std::uint32_t>(render_height)});
+                Extent{static_cast<std::uint32_t>(render_width),
+                       static_cast<std::uint32_t>(render_height)});
             renderer->draw(
                 pixel_width, pixel_height,
                 std::array{background.r, background.g, background.b, 1.0F},
-                passes);
+                frame);
             if (Image captured; renderer->take_capture(captured)) {
                 VOXEL_PROFILE_ZONE("save screenshot");
                 try {
@@ -826,7 +805,7 @@ int run(App& app, const RunOptions& options) {
         release_desktop_resources();
         return 0;
     } catch (const std::exception& error) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", error.what());
+        std::fprintf(stderr, "voxel: %s\n", error.what());
         return 1;
     }
 }
