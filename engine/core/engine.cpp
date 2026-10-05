@@ -35,105 +35,6 @@
 namespace voxel {
 namespace {
 
-/**
- * @brief Tests for a request to quit.
- * @param event Event to test.
- * @return True for a quit or window close request.
- */
-bool is_close_event(const WindowEvent& event) {
-    return event.kind == WindowEventKind::quit ||
-           event.kind == WindowEventKind::close_requested;
-}
-
-/**
- * @brief Tests for an event that changes the drawable size.
- * @param event Event to test.
- * @return True for a resize, scale change or restore.
- */
-bool is_resize_event(const WindowEvent& event) {
-    return event.kind == WindowEventKind::resized ||
-           event.kind == WindowEventKind::scale_changed ||
-           event.kind == WindowEventKind::restored;
-}
-
-/**
- * @brief Tests for an event that stops the window being visible.
- * @param event Event to test.
- * @return True for minimize or occlude.
- */
-bool is_suspend_event(const WindowEvent& event) {
-    return event.kind == WindowEventKind::minimized ||
-           event.kind == WindowEventKind::occluded;
-}
-
-/**
- * @brief Tests for an event that makes the window visible again.
- * @param event Event to test.
- * @return True for restore or expose.
- */
-bool is_resume_event(const WindowEvent& event) {
-    return event.kind == WindowEventKind::restored ||
-           event.kind == WindowEventKind::exposed;
-}
-
-/** Owns the Rust frame clock of the engine loop. */
-class LoopClock final {
-  public:
-    /**
-     * @brief Starts the clock.
-     * @param fixed True when every frame advances by a fixed delta.
-     */
-    explicit LoopClock(bool fixed)
-        : token_{voxel_frame_clock_create(fixed ? 1U : 0U)} {}
-    /** @brief Drops the clock. */
-    ~LoopClock() {
-        voxel_frame_clock_destroy(token_);
-    }
-
-    LoopClock(const LoopClock&) = delete;
-    LoopClock& operator=(const LoopClock&) = delete;
-    LoopClock(LoopClock&&) = delete;
-    LoopClock& operator=(LoopClock&&) = delete;
-
-    /**
-     * @brief Begins a frame.
-     * @return The frame's delta, elapsed time and index.
-     */
-    [[nodiscard]] VoxelLoopFrameTiming begin_frame() const {
-        VoxelLoopFrameTiming timing{};
-        voxel_frame_clock_begin_frame(token_, &timing);
-        return timing;
-    }
-    /**
-     * @brief Counts the frames begun so far.
-     * @return The number of calls to begin_frame.
-     */
-    [[nodiscard]] std::uint64_t frames() const {
-        return voxel_frame_clock_frames(token_);
-    }
-    /**
-     * @brief Decides how many fixed steps a frame owes.
-     * @param delta_seconds Frame delta.
-     * @param step Fixed step length.
-     * @param max_steps Most steps one frame may run.
-     * @param mode 0 when nothing simulates, 1 when paused, 2 when running.
-     * @param single_steps Single steps requested while paused.
-     * @return The steps to run, single steps consumed and the interpolation
-     * alpha.
-     */
-    [[nodiscard]] VoxelLoopStepPlan
-    plan_steps(float delta_seconds, float step, std::uint32_t max_steps,
-               std::uint32_t mode, std::uint32_t single_steps) const {
-        VoxelLoopStepPlan plan{};
-        voxel_frame_clock_plan_steps(token_, delta_seconds, step, max_steps,
-                                     mode, single_steps, &plan);
-        return plan;
-    }
-
-  private:
-    std::uint64_t token_{};
-};
-
 constexpr double bytes_per_megabyte = 1024.0 * 1024.0;
 
 /** Per-frame values the counters need that the scene does not hold. */
@@ -346,11 +247,11 @@ class ProfilerSession final {
     /**
      * @brief Opens a frame when profiling.
      * @param index Frame number.
-     * @param warmup_frames Frames below this index are flagged as warmup.
+     * @param warmup Whether the frame is flagged as warmup.
      */
-    void begin_frame(std::uint64_t index, std::uint64_t warmup_frames) {
+    void begin_frame(std::uint64_t index, bool warmup) {
         if (profiler_.has_value()) {
-            profiler_->begin_frame(index, index < warmup_frames);
+            profiler_->begin_frame(index, warmup);
         }
     }
     /** @brief Closes the open frame when profiling. */
@@ -373,6 +274,432 @@ class ProfilerSession final {
 
   private:
     std::optional<FrameProfiler> profiler_;
+};
+
+/** Performs the steps the Rust frame loop asks for on the engine's objects. */
+class FrameHost final {
+  public:
+    /** The objects the loop's steps act on. */
+    struct Parts {
+        App& app;
+        const RunOptions& options;
+        ProfilerSession& profiler;
+        Window* window;
+        Renderer& renderer;
+        UiImgui* ui;
+        Input& input;
+        Scene& scene;
+        SceneRuntime& runtime;
+        const AppContext& context;
+    };
+
+    /**
+     * @brief Binds the host to the objects it acts on.
+     * @param parts The objects; they must outlive the host.
+     */
+    explicit FrameHost(const Parts& parts)
+        : parts_{parts}, allocations_{allocation_totals()} {}
+
+    /**
+     * @brief Runs the frame loop to its end.
+     * @throws Whatever a step threw, or std::runtime_error when the loop itself
+     * failed.
+     */
+    void run() {
+        const WindowConfig& window = parts_.options.window;
+        const VoxelLoopConfig config{
+            .screenshot_frame = parts_.options.screenshot_frame,
+            .max_frames = parts_.options.max_frames,
+            .profile_warmup = parts_.options.profile_warmup,
+            .width = window.width,
+            .height = window.height,
+            .headless = parts_.options.headless ? 1U : 0U,
+            .fixed_frame_time = parts_.options.fixed_frame_time ? 1U : 0U,
+            .audible = parts_.app.plays_audio() ? 1U : 0U,
+            .screenshot = parts_.options.screenshot.empty() ? 0U : 1U,
+            .quit_after_screenshot =
+                parts_.options.quit_after_screenshot ? 1U : 0U,
+            .padding = 0U};
+        const VoxelLoopHost host{this, &FrameHost::trampoline};
+        std::string message;
+        int outcome = 0;
+        message = sized_bytes<VoxelLoopBuffer>([&](VoxelLoopBuffer* buffer) {
+            outcome = voxel_frame_loop_run(&config, &host, buffer);
+        });
+        if (outcome == 1 && failure_) {
+            std::rethrow_exception(failure_);
+        }
+        if (outcome != 0) {
+            throw std::runtime_error{message};
+        }
+    }
+
+  private:
+    /**
+     * @brief Entry point of the C callback.
+     * @param user The FrameHost.
+     * @param op The step to perform.
+     * @param io What the step reads and writes.
+     * @return Nonzero when the step threw; the exception is kept.
+     */
+    static int trampoline(void* user, std::uint32_t op,
+                          VoxelLoopIo* io) noexcept {
+        auto& self = *static_cast<FrameHost*>(user);
+        try {
+            self.perform(static_cast<VoxelLoopOp>(op), *io);
+            return 0;
+        } catch (...) {
+            self.failure_ = std::current_exception();
+            return 1;
+        }
+    }
+
+    /**
+     * @brief Routes a window event to the interface, the input and the
+     * application.
+     * @param event The event.
+     */
+    void dispatch_event(const WindowEvent& event) {
+        UiImgui& ui = *parts_.ui;
+        ui::Ui& ui_system = parts_.context.ui;
+        Input& input = parts_.input;
+        ui.process_event(event);
+        const bool imgui_owns_mouse = ui.wants_mouse();
+        const bool imgui_owns_keyboard = ui.wants_keyboard();
+        if (!imgui_owns_mouse && !imgui_owns_keyboard) {
+            if (ui::Event translated; translate_ui_event(event, translated)) {
+                ui_system.push_event(std::move(translated));
+            }
+        }
+        const bool ui_owns_mouse =
+            (imgui_owns_mouse || ui_system.wants_mouse()) &&
+            input.mouse_mode() == MouseMode::Visible;
+        InputAccess::process_event(input, event, ui_owns_mouse,
+                                   imgui_owns_keyboard ||
+                                       ui_system.wants_keyboard());
+        if (event.kind == WindowEventKind::file_dropped &&
+            !event.text.empty()) {
+            parts_.app.file_dropped(
+                FileDrop{std::filesystem::path{event.text}, event.position});
+        }
+    }
+
+    /**
+     * @brief Answers a poll or wait for a window event.
+     * @param found Whether an event arrived.
+     * @param io Receives the event's kind, or loop_no_event.
+     */
+    void answer_event(bool found, VoxelLoopIo& io) {
+        if (!found) {
+            io.value = loop_no_event;
+            return;
+        }
+        dispatch_event(event_);
+        io.value = static_cast<std::uint32_t>(event_.kind);
+    }
+
+    /**
+     * @brief Builds the frame information a step reads.
+     * @param io The step's data.
+     * @return The frame information.
+     */
+    static FrameInfo frame_info(const VoxelLoopIo& io) {
+        FrameInfo info{};
+        info.delta_seconds = io.delta_seconds;
+        info.elapsed_seconds = io.elapsed_seconds;
+        info.frame_index = io.frame_index;
+        info.aspect_ratio = io.aspect_ratio;
+        info.physics_steps = io.physics_steps;
+        info.physics_alpha = io.alpha;
+        return info;
+    }
+
+    /**
+     * @brief Builds the fixed step information a step reads.
+     * @param io The step's data.
+     * @return The fixed step information.
+     */
+    FixedFrameInfo fixed_info(const VoxelLoopIo& io) {
+        FixedFrameInfo fixed{};
+        fixed.elapsed_seconds = io.elapsed_seconds;
+        fixed.step_seconds = io.step_seconds;
+        fixed.step_index = parts_.scene.physics().step_index();
+        return fixed;
+    }
+
+    /**
+     * @brief Performs the steps that read and write the window and the input.
+     * @param op The step.
+     * @param io What the step reads and writes.
+     * @return True when the step was one of these.
+     */
+    bool perform_window(VoxelLoopOp op, VoxelLoopIo& io) {
+        Window& window = *parts_.window;
+        ui::Ui& ui_system = parts_.context.ui;
+        switch (op) {
+        case VoxelLoopOp::poll_event:
+            answer_event(window.poll_event(event_), io);
+            return true;
+        case VoxelLoopOp::pump_dialogs:
+            pump_file_dialogs();
+            return true;
+        case VoxelLoopOp::drawable_size:
+            io.value = window.drawable_size(io.width, io.height) ? 1U : 0U;
+            return true;
+        case VoxelLoopOp::wait_event:
+            answer_event(window.wait_event(event_, io.width), io);
+            return true;
+        case VoxelLoopOp::window_size:
+            io.value = window.size(io.width, io.height) ? 1U : 0U;
+            return true;
+        case VoxelLoopOp::mouse_mode:
+            io.value = static_cast<std::uint32_t>(parts_.input.mouse_mode());
+            return true;
+        case VoxelLoopOp::apply_mouse_mode:
+            static_cast<void>(
+                window.set_mouse_mode(static_cast<MouseMode>(io.value)));
+            return true;
+        case VoxelLoopOp::wants_text_input:
+            io.value =
+                ui_system.wants_keyboard() || parts_.ui->wants_text_input()
+                    ? 1U
+                    : 0U;
+            return true;
+        case VoxelLoopOp::set_text_input:
+            window.set_text_input(io.value != 0);
+            return true;
+        case VoxelLoopOp::render_resolution: {
+            const DisplaySize requested = render_resolution();
+            const bool requesting = requested.width > 0 && requested.height > 0;
+            io.value = requesting ? 1U : 0U;
+            io.width = requested.width;
+            io.height = requested.height;
+            return true;
+        }
+        case VoxelLoopOp::request_resize:
+            parts_.renderer.request_resize();
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    /**
+     * @brief Performs the steps of a fixed step and of the update.
+     * @param op The step.
+     * @param io What the step reads and writes.
+     * @return True when the step was one of these.
+     */
+    bool perform_simulation(VoxelLoopOp op, VoxelLoopIo& io) {
+        Scene& scene = parts_.scene;
+        switch (op) {
+        case VoxelLoopOp::physics_settings: {
+            PhysicsWorld& physics = scene.physics();
+            const PhysicsSettings& settings = physics.settings();
+            const PhysicsDebug& debug = physics.debug();
+            io.step_seconds = settings.fixed_step_seconds;
+            io.max_steps = settings.max_steps_per_frame;
+            io.mode = !parts_.app.simulates_physics() ? 0U
+                      : debug.paused                  ? 1U
+                                                      : 2U;
+            io.single_steps = debug.single_steps;
+            return true;
+        }
+        case VoxelLoopOp::consume_single_steps:
+            scene.physics().debug().single_steps -= io.value;
+            return true;
+        case VoxelLoopOp::begin_fixed_step:
+            InputAccess::begin_step(parts_.input);
+            return true;
+        case VoxelLoopOp::game_fixed_update:
+            parts_.app.fixed_update(parts_.context, fixed_info(io));
+            return true;
+        case VoxelLoopOp::runtime_fixed_update:
+            parts_.runtime.fixed_update(fixed_info(io));
+            InputAccess::end_step(parts_.input);
+            return true;
+        case VoxelLoopOp::step_physics:
+            scene.step_physics();
+            return true;
+        case VoxelLoopOp::physics_events:
+            parts_.runtime.after_physics_step();
+            return true;
+        case VoxelLoopOp::game_update:
+            parts_.app.update(parts_.context, frame_info(io));
+            return true;
+        case VoxelLoopOp::runtime_update:
+            parts_.runtime.update(frame_info(io));
+            return true;
+        case VoxelLoopOp::ui_layout:
+            scene.resolve_ui_hierarchy();
+            parts_.context.ui.update();
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    /**
+     * @brief Performs the steps from the interface frame to the draw.
+     * @param op The step.
+     * @param io What the step reads and writes.
+     * @return True when the step was one of these.
+     */
+    bool perform_presentation(VoxelLoopOp op, VoxelLoopIo& io) {
+        Scene& scene = parts_.scene;
+        ui::Ui& ui_system = parts_.context.ui;
+        switch (op) {
+        case VoxelLoopOp::ui_begin:
+            parts_.ui->begin_frame();
+            return true;
+        case VoxelLoopOp::ui_draw:
+            ui_system.draw();
+            parts_.ui->end_frame();
+            return true;
+        case VoxelLoopOp::snapshot_counts:
+            counts_ = FrameCounts{};
+            counts_.queued_entities = scene.queued_destroy_entities().size();
+            counts_.recent_changes = scene.changes().size();
+            counts_.physics_steps = io.value;
+            return true;
+        case VoxelLoopOp::structural_boundary:
+            parts_.runtime.structural_boundary();
+            return true;
+        case VoxelLoopOp::resolve_transforms:
+            scene.resolve_transforms();
+            scene.apply_transform_interpolation(io.alpha);
+            return true;
+        case VoxelLoopOp::submit_audio:
+            submit_scene_audio(scene, io.delta_seconds);
+            return true;
+        case VoxelLoopOp::build_render_frame:
+            frame_.emplace(build_render_frame(
+                scene, Extent{static_cast<std::uint32_t>(io.width),
+                              static_cast<std::uint32_t>(io.height)}));
+            frame_->delta_seconds = io.delta_seconds;
+            return true;
+        case VoxelLoopOp::snapshot_ui_draw:
+            counts_.ui_draw = ui_system.draw_stats();
+            return true;
+        case VoxelLoopOp::record_counters:
+            record_frame_counters(scene, frame(), counts_, allocations_);
+            return true;
+        case VoxelLoopOp::reset_allocations:
+            allocations_ = allocation_totals();
+            return true;
+        case VoxelLoopOp::submit_interface:
+            ui_system.present(parts_.renderer.token(),
+                              static_cast<std::uint32_t>(io.width),
+                              static_cast<std::uint32_t>(io.height));
+            parts_.ui->submit(static_cast<std::uint32_t>(io.width),
+                              static_cast<std::uint32_t>(io.height));
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    /**
+     * @brief Performs one step of the frame loop.
+     * @param op The step.
+     * @param io What the step reads and writes.
+     */
+    void perform(VoxelLoopOp op, VoxelLoopIo& io) {
+        if (perform_window(op, io) || perform_simulation(op, io) ||
+            perform_presentation(op, io)) {
+            return;
+        }
+        Renderer& renderer = parts_.renderer;
+        switch (op) {
+        case VoxelLoopOp::begin_profile_frame:
+            parts_.profiler.begin_frame(io.frame_index, io.value != 0);
+            break;
+        case VoxelLoopOp::end_profile_frame:
+            parts_.profiler.end_frame();
+            break;
+        case VoxelLoopOp::begin_input_frame:
+            InputAccess::begin_frame(parts_.input);
+            break;
+        case VoxelLoopOp::set_viewport: {
+            const Vec2 size{static_cast<float>(io.width),
+                            static_cast<float>(io.height)};
+            InputAccess::set_viewport_size(parts_.input, size);
+            parts_.context.ui.set_viewport_size(size);
+            break;
+        }
+        case VoxelLoopOp::process_ui_events:
+            parts_.context.ui.process_events();
+            break;
+        case VoxelLoopOp::capture_pending:
+            io.value = renderer.capture_pending() ? 1U : 0U;
+            break;
+        case VoxelLoopOp::request_capture:
+            renderer.request_capture();
+            break;
+        case VoxelLoopOp::draw: {
+            const Color background = frame().environment.background;
+            renderer.set_render_extent(
+                Extent{static_cast<std::uint32_t>(io.extra_width),
+                       static_cast<std::uint32_t>(io.extra_height)});
+            renderer.draw(
+                io.width, io.height,
+                std::array{background.r, background.g, background.b, 1.0F},
+                frame());
+            break;
+        }
+        case VoxelLoopOp::take_capture:
+            io.value = renderer.take_capture(captured_) ? 1U : 0U;
+            break;
+        case VoxelLoopOp::save_screenshot:
+            save_screenshot();
+            break;
+        case VoxelLoopOp::frame_mark:
+            VOXEL_PROFILE_FRAME_MARK;
+            break;
+        case VoxelLoopOp::wants_exit:
+            io.value = parts_.app.wants_exit() ? 1U : 0U;
+            break;
+        case VoxelLoopOp::finish:
+            parts_.profiler.finish(renderer);
+            release_desktop_resources();
+            break;
+        default:
+            throw std::logic_error{"Unknown frame loop step"};
+        }
+    }
+
+    /** @brief Writes the captured image to the screenshot path. */
+    void save_screenshot() const {
+        try {
+            save_png(captured_, parts_.options.screenshot);
+            std::fprintf(stdout, "wrote %s (%ux%u)\n",
+                         parts_.options.screenshot.string().c_str(),
+                         captured_.width, captured_.height);
+            std::fflush(stdout);
+        } catch (const std::exception& problem) {
+            std::fprintf(stderr, "%s\n", problem.what());
+        }
+    }
+
+    /**
+     * @brief Reads the render frame built this frame.
+     * @return The frame.
+     * @throws std::logic_error When no frame was built.
+     */
+    const RenderFrame& frame() const {
+        if (!frame_.has_value()) {
+            throw std::logic_error{"No render frame was built"};
+        }
+        return *frame_;
+    }
+
+    Parts parts_;
+    WindowEvent event_;
+    FrameCounts counts_;
+    AllocationTotals allocations_;
+    std::optional<RenderFrame> frame_;
+    Image captured_;
+    std::exception_ptr failure_;
 };
 
 } // namespace
@@ -505,279 +832,10 @@ int run(App& app, const RunOptions& options) {
         }
         profiler.end_frame();
 
-        const LoopClock clock{headless || options.fixed_frame_time};
-        bool running = true;
-        bool suspended = false;
-
-        AllocationTotals allocations = allocation_totals();
-        MouseMode applied_mouse_mode = MouseMode::Visible;
-        bool text_input_enabled = false;
-        auto handle_event = [&](const WindowEvent& event) {
-            ui->process_event(event);
-            const bool imgui_owns_mouse = ui->wants_mouse();
-            const bool imgui_owns_keyboard = ui->wants_keyboard();
-            if (!imgui_owns_mouse && !imgui_owns_keyboard) {
-                if (ui::Event translated;
-                    translate_ui_event(event, translated)) {
-                    ui_system.push_event(std::move(translated));
-                }
-            }
-            const bool ui_owns_mouse =
-                (imgui_owns_mouse || ui_system.wants_mouse()) &&
-                input.mouse_mode() == MouseMode::Visible;
-            InputAccess::process_event(input, event, ui_owns_mouse,
-                                       imgui_owns_keyboard ||
-                                           ui_system.wants_keyboard());
-            if (is_close_event(event)) {
-                running = false;
-            } else if (is_resize_event(event)) {
-                renderer->request_resize();
-            }
-            if (is_suspend_event(event)) {
-                suspended = true;
-            } else if (is_resume_event(event)) {
-                suspended = false;
-            }
-            if (event.kind == WindowEventKind::file_dropped &&
-                !event.text.empty()) {
-                app.file_dropped(FileDrop{std::filesystem::path{event.text},
-                                          event.position});
-            }
-        };
-
-        while (running) {
-            profiler.begin_frame(clock.frames(), options.profile_warmup);
-            InputAccess::begin_frame(input);
-            WindowEvent event;
-            if (!headless) {
-                VOXEL_PROFILE_ZONE("events");
-                while (window->poll_event(event)) {
-                    handle_event(event);
-                }
-                pump_file_dialogs();
-            }
-
-            if (!running) {
-                break;
-            }
-
-            int pixel_width = window_config.width;
-            int pixel_height = window_config.height;
-            if (!headless) {
-                if (!window->drawable_size(pixel_width, pixel_height)) {
-                    throw std::runtime_error{"Could not read the window size"};
-                }
-
-                if (suspended || pixel_width == 0 || pixel_height == 0) {
-                    if (window->wait_event(event, 100)) {
-                        handle_event(event);
-                    }
-                    continue;
-                }
-
-                int window_width{};
-                int window_height{};
-                if (!window->size(window_width, window_height)) {
-                    throw std::runtime_error{"Could not read the window size"};
-                }
-                InputAccess::set_viewport_size(
-                    input, Vec2{static_cast<float>(window_width),
-                                static_cast<float>(window_height)});
-                ui_system.set_viewport_size(
-                    Vec2{static_cast<float>(window_width),
-                         static_cast<float>(window_height)});
-
-                if (input.mouse_mode() != applied_mouse_mode) {
-                    applied_mouse_mode = input.mouse_mode();
-                    static_cast<void>(
-                        window->set_mouse_mode(applied_mouse_mode));
-                }
-            } else {
-                InputAccess::set_viewport_size(
-                    input, Vec2{static_cast<float>(pixel_width),
-                                static_cast<float>(pixel_height)});
-                ui_system.set_viewport_size(
-                    Vec2{static_cast<float>(pixel_width),
-                         static_cast<float>(pixel_height)});
-            }
-            ui_system.process_events();
-            if (!headless) {
-                const bool wants_text =
-                    ui_system.wants_keyboard() || ui->wants_text_input();
-                if (wants_text != text_input_enabled) {
-                    text_input_enabled = wants_text;
-                    window->set_text_input(text_input_enabled);
-                }
-            }
-
-            int render_width = pixel_width;
-            int render_height = pixel_height;
-            if (!headless) {
-                const DisplaySize requested = render_resolution();
-                if (requested.width > 0 && requested.height > 0) {
-                    render_width = requested.width;
-                    render_height = requested.height;
-                }
-            }
-
-            const VoxelLoopFrameTiming timing = clock.begin_frame();
-            FrameInfo info{};
-            info.delta_seconds = timing.delta_seconds;
-            info.elapsed_seconds = timing.elapsed_seconds;
-            info.frame_index = timing.frame_index;
-            info.aspect_ratio = static_cast<float>(render_width) /
-                                static_cast<float>(render_height);
-
-            float physics_alpha = 1.0F;
-            {
-                VOXEL_PROFILE_ZONE("physics");
-                PhysicsWorld& physics = scene.physics();
-                PhysicsDebug& debug = physics.debug();
-                const PhysicsSettings& settings = physics.settings();
-                const float step = settings.fixed_step_seconds;
-                const bool simulating = app.simulates_physics();
-                const std::uint32_t mode = !simulating    ? 0U
-                                           : debug.paused ? 1U
-                                                          : 2U;
-                const VoxelLoopStepPlan plan = clock.plan_steps(
-                    info.delta_seconds, step, settings.max_steps_per_frame,
-                    mode, debug.single_steps);
-                const std::uint32_t steps = plan.steps;
-                debug.single_steps -= plan.consumed_single_steps;
-                for (std::uint32_t i = 0; i < steps; ++i) {
-                    VOXEL_PROFILE_ZONE("fixed step");
-                    FixedFrameInfo fixed{};
-                    fixed.elapsed_seconds = info.elapsed_seconds;
-                    fixed.step_seconds = step;
-                    fixed.step_index = physics.step_index();
-                    InputAccess::begin_step(input);
-                    {
-                        VOXEL_PROFILE_ZONE("game fixed update");
-                        app.fixed_update(context, fixed);
-                    }
-                    runtime.fixed_update(fixed);
-                    InputAccess::end_step(input);
-                    {
-                        VOXEL_PROFILE_ZONE("physics step");
-                        scene.step_physics();
-                    }
-                    {
-                        VOXEL_PROFILE_ZONE("physics events");
-                        runtime.after_physics_step();
-                    }
-                }
-                info.physics_steps = steps;
-                physics_alpha = plan.alpha;
-            }
-
-            if (!headless) {
-                VOXEL_PROFILE_ZONE("ui begin");
-                ui->begin_frame();
-            }
-
-            info.physics_alpha = physics_alpha;
-            {
-                VOXEL_PROFILE_ZONE("update");
-                {
-                    VOXEL_PROFILE_ZONE("game update");
-                    app.update(context, info);
-                }
-                runtime.update(info);
-                {
-                    VOXEL_PROFILE_ZONE("ui layout");
-                    scene.resolve_ui_hierarchy();
-                    ui_system.update();
-                }
-            }
-
-            if (!headless) {
-                VOXEL_PROFILE_ZONE("ui");
-                ui_system.draw();
-                ui->end_frame();
-            }
-
-            FrameCounts counts{};
-            counts.queued_entities = scene.queued_destroy_entities().size();
-            counts.recent_changes = scene.changes().size();
-            counts.physics_steps = info.physics_steps;
-            {
-                VOXEL_PROFILE_ZONE("structural boundary");
-                runtime.structural_boundary();
-            }
-            scene.resolve_transforms();
-            scene.apply_transform_interpolation(physics_alpha);
-            if (audible) {
-                VOXEL_PROFILE_ZONE("audio");
-                submit_scene_audio(scene, info.delta_seconds);
-            }
-
-            const RenderFrame frame = [&scene, &info, render_width,
-                                       render_height] {
-                VOXEL_PROFILE_ZONE("build render frame");
-                RenderFrame built = build_render_frame(
-                    scene, Extent{static_cast<std::uint32_t>(render_width),
-                                  static_cast<std::uint32_t>(render_height)});
-                built.delta_seconds = info.delta_seconds;
-                return built;
-            }();
-            const Color background = frame.environment.background;
-            if (!headless) {
-                counts.ui_draw = ui_system.draw_stats();
-            }
-            record_frame_counters(scene, frame, counts, allocations);
-
-            if (!headless) {
-                VOXEL_PROFILE_ZONE("submit interface");
-                const auto overlay_width =
-                    static_cast<std::uint32_t>(pixel_width);
-                const auto overlay_height =
-                    static_cast<std::uint32_t>(pixel_height);
-                ui_system.present(renderer->token(), overlay_width,
-                                  overlay_height);
-                ui->submit(overlay_width, overlay_height);
-            }
-            const bool wants_capture =
-                !options.screenshot.empty() &&
-                clock.frames() > options.screenshot_frame;
-            if (wants_capture && !renderer->capture_pending()) {
-                renderer->request_capture();
-            }
-            renderer->set_render_extent(
-                Extent{static_cast<std::uint32_t>(render_width),
-                       static_cast<std::uint32_t>(render_height)});
-            renderer->draw(
-                pixel_width, pixel_height,
-                std::array{background.r, background.g, background.b, 1.0F},
-                frame);
-            if (Image captured; renderer->take_capture(captured)) {
-                VOXEL_PROFILE_ZONE("save screenshot");
-                try {
-                    save_png(captured, options.screenshot);
-                    std::fprintf(stdout, "wrote %s (%ux%u)\n",
-                                 options.screenshot.string().c_str(),
-                                 captured.width, captured.height);
-                    std::fflush(stdout);
-                } catch (const std::exception& problem) {
-                    std::fprintf(stderr, "%s\n", problem.what());
-                }
-                if (options.quit_after_screenshot) {
-                    running = false;
-                }
-            }
-
-            profiler.end_frame();
-            VOXEL_PROFILE_FRAME_MARK;
-            if (options.max_frames != 0 &&
-                clock.frames() >= options.max_frames) {
-                running = false;
-            }
-            if (app.wants_exit()) {
-                running = false;
-            }
-        }
-
-        profiler.finish(*renderer);
-        release_desktop_resources();
+        FrameHost{{app, options, profiler, window ? &*window : nullptr,
+                   *renderer, ui ? &*ui : nullptr, input, scene, runtime,
+                   context}}
+            .run();
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "voxel: %s\n", error.what());

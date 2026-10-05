@@ -1,6 +1,6 @@
 [package]
 name = "voxel_core"
-description = "The engine loop's own logic: command line run options, frame timing and fixed-step planning."
+description = "The engine loop's own logic: command line run options, frame timing, fixed-step planning and the frame loop."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,4 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+voxel_diagnostic = { version = "0.1.0", path = "../voxel_diagnostic" }

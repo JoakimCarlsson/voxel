@@ -1,5 +1,6 @@
-//! The engine loop's own calls: the run options of a command line, and a frame
-//! clock named by a token.
+//! The engine loop's own calls: the run options of a command line, and the
+//! frame loop, which calls back into the host for every phase that touches an
+//! object the host owns.
 //!
 //! Run options come back as a byte stream: four length-prefixed paths (project
 //! root, startup scene, screenshot, profile), then the `u64` values screenshot
@@ -12,17 +13,14 @@
     reason = "this module is where the caller's raw pointers become slices and references"
 )]
 
+use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
-use std::sync::{Mutex, PoisonError};
 
-use voxel_core::{FrameClock, StepMode, parse_run_options};
+use voxel_core::{Io, LoopConfig, LoopError, LoopHost, Op, parse_run_options, run_frame_loop};
 
 use super::buffer::Buffer;
-use super::registry::Registry;
 use super::wire::{Reader, Writer};
-
-/// Every frame clock.
-static CLOCKS: Registry<Mutex<FrameClock>> = Registry::new();
 
 /// Parses a command line given as length-prefixed arguments (a `u32` count,
 /// then each argument's length and bytes) into `out`. Returns zero when the
@@ -77,118 +75,106 @@ fn parse_stream(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out.bytes)
 }
 
-/// A frame's timing as C++ lays it out.
+/// The run of the frame loop as C++ lays it out.
 #[repr(C)]
-pub struct FrameTimingC {
-    /// Seconds since the previous frame.
-    delta_seconds: f32,
-    /// Alignment of the elapsed time.
-    padding: u32,
-    /// Seconds since the first frame.
-    elapsed_seconds: f64,
-    /// Frames before this one.
-    frame_index: u64,
-}
-
-/// The fixed steps a frame owes as C++ lays them out.
-#[repr(C)]
-pub struct StepPlanC {
-    /// Fixed steps to run.
-    steps: u32,
-    /// Single steps consumed.
-    consumed_single_steps: u32,
-    /// How far between steps the frame is.
-    alpha: f32,
+pub struct LoopConfigC {
+    /// Frames rendered before the screenshot is requested.
+    screenshot_frame: u64,
+    /// Frames to run, 0 for no limit.
+    max_frames: u64,
+    /// Leading frames flagged as warmup.
+    profile_warmup: u64,
+    /// The window width, the size of a headless render.
+    width: i32,
+    /// The window height, the size of a headless render.
+    height: i32,
+    /// Nonzero when there is no window.
+    headless: u32,
+    /// Nonzero when every frame advances by a fixed delta.
+    fixed_frame_time: u32,
+    /// Nonzero when the scene's audio is submitted.
+    audible: u32,
+    /// Nonzero when a screenshot is wanted.
+    screenshot: u32,
+    /// Nonzero when the loop ends once the screenshot is written.
+    quit_after_screenshot: u32,
     /// Alignment of the struct.
     padding: u32,
 }
 
-const _: () = assert!(size_of::<FrameTimingC>() == 24);
-const _: () = assert!(size_of::<StepPlanC>() == 16);
+/// The call that performs one op, which returns nonzero when it failed.
+type PerformC = unsafe extern "C" fn(user: *mut c_void, op: u32, io: *mut Io) -> i32;
 
-/// Starts a frame clock; `fixed` makes every frame a fixed delta.
-#[unsafe(no_mangle)]
-pub extern "C" fn voxel_frame_clock_create(fixed: u32) -> u64 {
-    CLOCKS.insert(Mutex::new(FrameClock::new(fixed != 0)))
+/// The host of the frame loop as C++ lays it out.
+#[repr(C)]
+pub struct LoopHostC {
+    /// Passed back to every call.
+    user: *mut c_void,
+    /// Performs one op.
+    perform: PerformC,
 }
 
-/// Drops a frame clock.
-#[unsafe(no_mangle)]
-pub extern "C" fn voxel_frame_clock_destroy(clock: u64) {
-    CLOCKS.remove(clock);
+const _: () = assert!(size_of::<LoopConfigC>() == 56);
+
+/// The host behind a C callback.
+struct CallbackHost<'a> {
+    /// The callback table.
+    host: &'a LoopHostC,
 }
 
-/// Begins a frame and writes its timing.
-///
-/// # Safety
-///
-/// `out` must be valid for a write.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn voxel_frame_clock_begin_frame(clock: u64, out: *mut FrameTimingC) {
-    let Some(entry) = CLOCKS.get(clock) else {
-        return;
-    };
-    let timing = entry
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .begin_frame();
-    // SAFETY: the caller guarantees `out` is valid for a write.
-    unsafe {
-        out.write(FrameTimingC {
-            delta_seconds: timing.delta_seconds,
-            padding: 0,
-            elapsed_seconds: timing.elapsed_seconds,
-            frame_index: timing.frame_index,
-        });
+impl LoopHost for CallbackHost<'_> {
+    /// Calls the host's callback.
+    fn perform(&mut self, op: Op, io: &mut Io) -> Result<(), LoopError> {
+        // SAFETY: the caller of `voxel_frame_loop_run` guarantees the callback
+        // may be called with its `user` pointer and a valid `Io` for the run.
+        let failed = unsafe { (self.host.perform)(self.host.user, op as u32, io) };
+        if failed == 0 {
+            Ok(())
+        } else {
+            Err(LoopError::Host)
+        }
     }
 }
 
-/// Frames begun so far.
-#[unsafe(no_mangle)]
-pub extern "C" fn voxel_frame_clock_frames(clock: u64) -> u64 {
-    CLOCKS.get(clock).map_or(0, |entry| {
-        entry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .frames()
-    })
-}
-
-/// Decides how many fixed steps a frame owes. `mode` is 0 for idle, 1 for
-/// paused with `single_steps` requested and 2 for running.
+/// Runs the frame loop against a host. Returns 0 when it finished, 1 when the
+/// host failed an op and kept the reason, and 2 with `message` filled when the
+/// loop failed itself.
 ///
 /// # Safety
 ///
-/// `out` must be valid for a write.
+/// `config`, `host` and `message` must be valid, and `host`'s callback must be
+/// callable with its `user` pointer until this call returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn voxel_frame_clock_plan_steps(
-    clock: u64,
-    delta_seconds: f32,
-    step: f32,
-    max_steps: u32,
-    mode: u32,
-    single_steps: u32,
-    out: *mut StepPlanC,
-) {
-    let Some(entry) = CLOCKS.get(clock) else {
-        return;
+pub unsafe extern "C" fn voxel_frame_loop_run(
+    config: *const LoopConfigC,
+    host: *const LoopHostC,
+    message: *mut Buffer,
+) -> i32 {
+    // SAFETY: the caller guarantees `config` and `host` are valid.
+    let (config, host) = unsafe { (&*config, &*host) };
+    let settings = LoopConfig {
+        headless: config.headless != 0,
+        fixed_frame_time: config.fixed_frame_time != 0,
+        audible: config.audible != 0,
+        screenshot: config.screenshot != 0,
+        screenshot_frame: config.screenshot_frame,
+        quit_after_screenshot: config.quit_after_screenshot != 0,
+        max_frames: config.max_frames,
+        profile_warmup: config.profile_warmup,
+        width: config.width,
+        height: config.height,
     };
-    let mode = match mode {
-        0 => StepMode::Idle,
-        1 => StepMode::Paused { single_steps },
-        _ => StepMode::Running,
-    };
-    let plan = entry
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .plan_steps(delta_seconds, step, max_steps, mode);
-    // SAFETY: the caller guarantees `out` is valid for a write.
-    unsafe {
-        out.write(StepPlanC {
-            steps: plan.steps,
-            consumed_single_steps: plan.consumed_single_steps,
-            alpha: plan.alpha,
-            padding: 0,
-        });
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        run_frame_loop(&mut CallbackHost { host }, &settings)
+    }))
+    .unwrap_or_else(|_| Err(LoopError::Message("The frame loop panicked".to_owned())));
+    match outcome {
+        Ok(()) => 0,
+        Err(LoopError::Host) => 1,
+        Err(LoopError::Message(text)) => {
+            // SAFETY: the caller guarantees `message` is a valid buffer.
+            unsafe { (*message).fill(text.as_bytes()) };
+            2
+        }
     }
 }

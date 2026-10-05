@@ -2488,6 +2488,9 @@ dependencies = [
 [[package]]
 name = "voxel_core"
 version = "0.1.0"
+dependencies = [
+ "voxel_diagnostic",
+]
 
 [[package]]
 name = "voxel_diagnostic"

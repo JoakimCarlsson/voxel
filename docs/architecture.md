@@ -52,7 +52,7 @@ What the engine does:
 engine/
   include/voxel/          Public engine headers available to games
   assets/                 Vox model decoding over the Rust parser, the authored record model, the JSON scene, prefab, interface, animation, particle and audio files, the game schema and the project file read and written by the Rust document crate, asset metadata, the asset library
-  core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
+  core/                   Engine startup, the frame loop's C++ host, frame statistics, math, projection, slot map
   scene/                  Camera, lights, Scene, the EntityWorld facade over the Rust scene crate, realization, the behaviour runtime, the AnimationWorld facade over the Rust animation crate, and the per-frame RenderFrame snapshot
   voxel/                  The VoxelGrid facade over the Rust grid crate: the C ABI bridge, a read copy of the cells and palette, and the damage and fracture handles destruction uses
   physics/                The PhysicsWorld, RigidBody and StaticBody facade over the Rust physics crate: C++ mirrors of the bodies, the C ABI bridge, and the impact samples destruction reads
@@ -234,7 +234,7 @@ architectural change. Prefer a narrow data interface at the correct layer.
 One layer is planned but does not exist yet. A simulation layer would
 coordinate destruction and entity state on top of physics, leaving the game to
 decide what those results mean as gameplay. Today the fixed-step accumulator
-lives in the frame loop in `core/engine.cpp`.
+lives in the frame loop in the Rust crate `voxel_core`.
 
 ## The render frame snapshot
 
@@ -247,13 +247,22 @@ Creating a grid reallocates the slot map's storage and destroying one ends a
 grid's lifetime, so a frame built earlier would be left holding dangling
 pointers and the renderer would upload freed memory.
 
-The order in `core/engine.cpp` is therefore, per fixed step:
+The order, written once in `run_frame_loop` in `voxel_core/src/frame_loop.rs`, is therefore, per fixed step:
 `App::fixed_update`, `SceneRuntime::fixed_update`, `Scene::step_physics`,
 `SceneRuntime::after_physics_step`. Then, per rendered frame: `App::update`,
 `SceneRuntime::update` (animation, behaviours, then particles), user interface, `SceneRuntime::structural_boundary`,
 `Scene::resolve_transforms`, `Scene::apply_transform_interpolation`,
 `submit_scene_audio`, `build_render_frame`, draw. Nothing between
 `build_render_frame` and `Renderer::draw` may touch the scene.
+
+The loop owns the frame clock, the running and suspended flags, the mouse mode
+and text input last applied, the screenshot, frame limit and exit decisions and
+the profile zones of each phase. It never touches an object itself: each step is
+an `Op` it asks the host to perform, and `core/engine.cpp` holds that host,
+which performs the step on the window, scene, renderer or application and
+keeps any exception it throws, which the loop turns into an early return
+without finishing. Setup before the loop and the per-frame profile counters,
+which read the scene, stay in C++.
 
 Audio sits where it does for the same reason the render frame does: source,
 listener and zone poses are only correct once transforms have resolved and
