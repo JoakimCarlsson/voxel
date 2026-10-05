@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["voxel_math", "voxel_vox", "voxel_audio", "voxel_native", "voxel_slot", "voxel_animation", "voxel_document", "voxel_scene", "voxel_tasks", "voxel_physics", "voxel_window", "voxel_render", "voxel_grid", "voxel_audio_device", "voxel_platform", "voxel_diagnostic", "voxel_input", "voxel_core", "voxel_ui", "voxel_project"]
+members = ["voxel_math", "voxel_vox", "voxel_audio", "voxel_native", "voxel_slot", "voxel_animation", "voxel_document", "voxel_scene", "voxel_tasks", "voxel_physics", "voxel_window", "voxel_render", "voxel_grid", "voxel_audio_device", "voxel_platform", "voxel_diagnostic", "voxel_input", "voxel_core", "voxel_ui", "voxel_project", "voxel_image"]
 
 [workspace.package]
 version = "0.1.0"

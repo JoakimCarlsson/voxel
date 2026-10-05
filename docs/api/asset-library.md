@@ -20,6 +20,12 @@ explicit AssetLibrary(std::filesystem::path root);
 
 Move-only, with a pimpl. Every asset path is relative to `root`.
 
+The cache's bookkeeping lives in the Rust crate `voxel_project`: path
+normalisation, which path of which kind is cached and in which slot, the marks
+that catch a prefab instancing itself, and the messages of an unresolvable
+reference. The loaded values stay in C++, one heap allocation each, in the slots
+Rust hands out, so a returned reference stays valid until `forget` or `clear`.
+
 ## Paths
 
 Paths are normalized before use: backslashes become forward slashes and leading

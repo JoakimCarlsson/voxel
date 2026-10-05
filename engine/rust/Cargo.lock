@@ -2513,6 +2513,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel_image"
+version = "0.1.0"
+
+[[package]]
 name = "voxel_input"
 version = "0.1.0"
 
@@ -2532,6 +2536,7 @@ dependencies = [
  "voxel_diagnostic",
  "voxel_document",
  "voxel_grid",
+ "voxel_image",
  "voxel_input",
  "voxel_math",
  "voxel_physics",

@@ -8,6 +8,7 @@
 mod animation;
 mod animation_sample;
 mod animation_types;
+mod asset_cache;
 mod atmosphere;
 mod audio;
 mod audio_clip;
@@ -21,6 +22,7 @@ mod document_layout;
 mod engine_loop;
 mod entities;
 mod grid;
+mod image;
 mod input;
 mod math;
 mod physics;

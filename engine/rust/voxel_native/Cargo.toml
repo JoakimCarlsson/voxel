@@ -22,6 +22,7 @@ voxel_document = { version = "0.1.0", path = "../voxel_document" }
 voxel_grid = { version = "0.1.0", path = "../voxel_grid" }
 voxel_core = { version = "0.1.0", path = "../voxel_core" }
 voxel_diagnostic = { version = "0.1.0", path = "../voxel_diagnostic" }
+voxel_image = { version = "0.1.0", path = "../voxel_image" }
 voxel_input = { version = "0.1.0", path = "../voxel_input" }
 voxel_math = { version = "0.1.0", path = "../voxel_math" }
 voxel_platform = { version = "0.1.0", path = "../voxel_platform" }

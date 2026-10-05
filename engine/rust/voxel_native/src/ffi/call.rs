@@ -85,7 +85,7 @@ pub(super) unsafe fn answer(
 /// # Safety
 ///
 /// `message` must satisfy the contract of [`Buffer::fill`].
-unsafe fn fail(message: &mut Buffer, status: Status, text: &str) -> i32 {
+pub(super) unsafe fn fail(message: &mut Buffer, status: Status, text: &str) -> i32 {
     // SAFETY: the caller guarantees `message` is writable for its capacity.
     unsafe { message.fill(text.as_bytes()) };
     status as i32

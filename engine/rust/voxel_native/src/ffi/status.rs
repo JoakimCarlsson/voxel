@@ -19,6 +19,8 @@ pub(super) enum Status {
     /// A caller bug or an internal failure; the caller should throw
     /// `std::runtime_error`.
     Internal = 5,
+    /// The asset is not cached; the caller loads it.
+    Missing = 6,
 }
 
 impl From<Kind> for Status {

@@ -29,7 +29,9 @@ produces and the ones a PNG stores, so neither end has to flip or swizzle.
 | `std::string write_png(const Image& image)` | The encoded file as bytes. Throws `std::invalid_argument` when the image is empty or holds fewer than `expected_bytes()`. |
 | `void save_png(const Image& image, const std::filesystem::path& path)` | `write_png` written to a file. |
 
-The encoder emits 8-bit RGBA, and deflates with stored blocks only. The file
+The encoder is the Rust crate `voxel_image`, reached through `voxel_png_encode`;
+`write_png` only hands it the pixels and raises its failure as the exception
+above. It emits 8-bit RGBA, and deflates with stored blocks only. The file
 is larger than a compressed one and every reader still takes it, which is the
 trade a screenshot can afford and which keeps a compression library out of the
 engine's dependencies.
