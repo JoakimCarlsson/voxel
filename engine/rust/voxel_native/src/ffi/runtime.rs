@@ -24,7 +24,7 @@ use super::entities::with_world;
 use super::registry::Registry;
 
 /// Every runtime.
-static RUNTIMES: Registry<Mutex<Runtime>> = Registry::new();
+pub(super) static RUNTIMES: Registry<Mutex<Runtime>> = Registry::new();
 
 /// Runs `action` on the runtime a token names; `fallback` when there is none or
 /// the action panics.

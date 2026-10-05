@@ -1,0 +1,290 @@
+//! The voxel bodies of a scene and the physics step that keeps them whole: the
+//! table of their state, the boxes that cover their grids, and the destruction
+//! that turns the step's impacts into damage, breaks and split-off pieces.
+//!
+//! The grids, the physics bodies, the entities and the change log stay with
+//! their owners. The [`Bodies`] table decides what each step does to them, in
+//! the order the C++ scene did it, and asks the [`Host`] to perform every
+//! effect that touches an object the host owns.
+
+mod colliders;
+mod destruction;
+
+use voxel_diagnostic::{active, names};
+use voxel_math::{Transform, Vec3};
+use voxel_slot::{Handle, SlotMap};
+
+use crate::runtime::Failure;
+
+pub use colliders::{Collider, GridView, build as build_colliders};
+pub use destruction::{
+    Break, Component, FailedCell, Group, Impact, ImpactParams, Motion, Piece, Pose, Replaced,
+    Settings, ShapeRef, Split, Stats, Summary,
+};
+
+/// A profiler zone open until it is dropped.
+struct Scope(i32);
+
+impl Scope {
+    /// Opens a zone of the given name.
+    fn begin(name: &str) -> Self {
+        Self(active::begin_scope(names::intern(name)))
+    }
+}
+
+impl Drop for Scope {
+    /// Closes the zone when one was recorded.
+    fn drop(&mut self) {
+        if self.0 != -1 {
+            active::end_scope(self.0);
+        }
+    }
+}
+
+/// Whether a voxel body is simulated, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Fixed in place.
+    Static,
+    /// A rigid body.
+    Dynamic,
+    /// Moved by the game, pushing what it touches.
+    Kinematic,
+}
+
+/// The state of one voxel body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Body {
+    /// The grid of the body.
+    pub grid: Handle,
+    /// The rigid body of a dynamic body.
+    pub rigid: Handle,
+    /// The static body of a static or kinematic body.
+    pub fixed: Handle,
+    /// How the body is simulated.
+    pub kind: Kind,
+    /// The layer at or below which a group of cells is anchored; negative for
+    /// none.
+    pub anchor_below: i32,
+    /// The version of the grid the colliders were built from; zero for none.
+    pub collider_version: u64,
+    /// The physics step during which the body was created.
+    pub created_step: u64,
+}
+
+/// The actions the physics step asks of whoever owns the scene's objects.
+pub trait Host {
+    /// Resolves the transforms the entities wait to have written to their
+    /// components.
+    fn resolve_transforms(&mut self);
+    /// Steps the physics world.
+    fn step_physics(&mut self) -> Result<(), Failure>;
+    /// Copies the poses of the simulated bodies into their entities.
+    fn apply_body_transforms(&mut self) -> Result<(), Failure>;
+    /// Re-establishes the owner entity and component handles of a body and its
+    /// physics body.
+    fn sync_owner(&mut self, handle: Handle, body: &Body);
+    /// Describes a grid; the view is valid until the next call.
+    fn grid_view(&mut self, grid: Handle) -> Option<GridView<'_>>;
+    /// Replaces the shapes of a body's physics body.
+    fn set_colliders(&mut self, body: &Body, boxes: &[Collider]) -> Result<(), Failure>;
+    /// The destruction settings.
+    fn settings(&mut self) -> Settings;
+    /// The impacts of the step that just ran.
+    fn impacts(&mut self) -> Vec<Impact>;
+    /// The length of a physics step in seconds.
+    fn fixed_step_seconds(&mut self) -> f32;
+    /// The pose and velocities of a body's physics body.
+    fn pose(&mut self, body: &Body) -> Pose;
+    /// Starts a destruction pass: forgets the splits of the last one.
+    fn begin_pass(&mut self);
+    /// Ends a destruction pass: forgets the stress fields and the fracture.
+    fn end_pass(&mut self);
+    /// Adds an impact to a stress field, which is made for the grid when the
+    /// slot is the next one.
+    fn add_damage(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        point: Vec3,
+        impulse: f32,
+        params: &ImpactParams,
+    ) -> Result<(), Failure>;
+    /// Finds what the stress of a field breaks, keeping the fracture; none when
+    /// nothing fails.
+    fn analyze(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        anchor_below: i32,
+        dynamic: bool,
+    ) -> Result<Option<Summary>, Failure>;
+    /// The cells the kept fracture fails.
+    fn failed_cells(&mut self) -> Vec<FailedCell>;
+    /// Describes a group of the kept fracture.
+    fn component(&mut self, group: Group, index: u32) -> Component;
+    /// Forgets the fracture kept by the last analysis.
+    fn end_fracture(&mut self);
+    /// The entity that owns a voxel body.
+    fn owner(&mut self, body: Handle) -> Handle;
+    /// Clears the cells of a grid outside the kept fracture's retained group.
+    fn retain(&mut self, grid: Handle) -> Result<(), Failure>;
+    /// Replaces the physics body of a voxel body to give it another kind.
+    fn change_kind(
+        &mut self,
+        entity: Handle,
+        body: &Body,
+        kind: Kind,
+        pose: &Transform,
+        motion: &Motion,
+    ) -> Result<Replaced, Failure>;
+    /// Destroys a voxel body's physics body and grid and clears its records.
+    fn destroy_body(&mut self, entity: Handle, handle: Handle, body: &Body) -> Result<(), Failure>;
+    /// Creates the grid, physics body and entity of a piece of the kept
+    /// fracture.
+    fn create_piece(&mut self, piece: &Piece) -> Result<Replaced, Failure>;
+    /// Reports a split to the scene.
+    fn split(&mut self, split: &Split);
+}
+
+/// The voxel bodies of a scene.
+#[derive(Default)]
+pub struct Bodies {
+    /// The bodies.
+    table: SlotMap<Body>,
+    /// Bumped when a body is added or removed.
+    revision: u64,
+    /// The physics steps taken.
+    physics_step: u64,
+    /// The scratch list of bodies in index order.
+    ordered: Vec<Handle>,
+    /// What the latest destruction pass did.
+    outcome: Outcome,
+}
+
+/// What a destruction pass did.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// The counters of the pass.
+    pub stats: Stats,
+    /// The voxels the pass broke off.
+    pub breaks: Vec<Break>,
+}
+
+impl Bodies {
+    /// Creates an empty table.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a body and returns its handle.
+    pub fn insert(&mut self, body: Body) -> Handle {
+        self.revision += 1;
+        self.table.insert(body)
+    }
+
+    /// Removes a body and returns its state.
+    pub fn remove(&mut self, handle: Handle) -> Option<Body> {
+        let removed = self.table.remove(handle);
+        if removed.is_some() {
+            self.revision += 1;
+        }
+        removed
+    }
+
+    /// The state of a body.
+    pub fn get(&self, handle: Handle) -> Option<&Body> {
+        self.table.get(handle)
+    }
+
+    /// The state of a body, mutably.
+    pub fn get_mut(&mut self, handle: Handle) -> Option<&mut Body> {
+        self.table.get_mut(handle)
+    }
+
+    /// Whether a handle names a body.
+    pub fn contains(&self, handle: Handle) -> bool {
+        self.table.contains(handle)
+    }
+
+    /// The handles of the bodies in the table's order.
+    pub fn handles(&self) -> &[Handle] {
+        self.table.handles()
+    }
+
+    /// The revision of the table, which changes when a body is added or removed.
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The number of physics steps taken.
+    pub const fn physics_step(&self) -> u64 {
+        self.physics_step
+    }
+
+    /// The stats, splits and breaks of the latest destruction pass.
+    pub fn outcome(&self) -> &Outcome {
+        &self.outcome
+    }
+
+    /// Re-establishes the owner entity and component handles of every body.
+    fn synchronize_owners<H: Host>(&self, host: &mut H) {
+        for &handle in self.table.handles() {
+            if let Some(body) = self.table.get(handle) {
+                host.sync_owner(handle, body);
+            }
+        }
+    }
+
+    /// Rebuilds the colliders of every body whose grid changed since they were
+    /// last built, in index order.
+    fn synchronize_colliders<H: Host>(&mut self, host: &mut H) -> Result<(), Failure> {
+        self.ordered.clear();
+        self.ordered.extend_from_slice(self.table.handles());
+        self.ordered.sort_by_key(|handle| handle.index);
+        for position in 0..self.ordered.len() {
+            let Some(&handle) = self.ordered.get(position) else {
+                continue;
+            };
+            let Some(&body) = self.table.get(handle) else {
+                continue;
+            };
+            let Some(view) = host.grid_view(body.grid) else {
+                return Err(Failure { message: None });
+            };
+            let version = view.version;
+            if body.collider_version == version {
+                continue;
+            }
+            let boxes = colliders::build(&view);
+            host.set_colliders(&body, &boxes)?;
+            if let Some(stored) = self.table.get_mut(handle) {
+                stored.collider_version = version;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes a physics step: the transforms are resolved, the owners and
+    /// colliders synchronised, the world stepped, the step's impacts turned into
+    /// damage and the new colliders built, and the bodies' poses applied.
+    pub fn step<H: Host>(&mut self, host: &mut H) -> Result<(), Failure> {
+        host.resolve_transforms();
+        self.synchronize_owners(host);
+        {
+            let _zone = Scope::begin("voxel colliders");
+            self.synchronize_colliders(host)?;
+        }
+        host.step_physics()?;
+        {
+            let _zone = Scope::begin("voxel destruction");
+            self.process_destruction(host)?;
+        }
+        {
+            let _zone = Scope::begin("voxel colliders");
+            self.synchronize_colliders(host)?;
+        }
+        host.apply_body_transforms()
+    }
+}

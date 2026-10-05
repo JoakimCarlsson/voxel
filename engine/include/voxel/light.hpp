@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <voxel/math.hpp>
+#include <voxel/scene_native.hpp>
 
 namespace voxel {
 
@@ -61,7 +62,9 @@ class Light {
      * @brief Sets the light energy, clamped to be non-negative.
      * @param energy New energy.
      */
-    void set_energy(float energy) noexcept;
+    void set_energy(float energy) noexcept {
+        energy_ = voxel_light_clamp(0U, energy);
+    }
     /**
      * @brief Returns the light energy.
      */
@@ -101,20 +104,27 @@ class Light {
      * @param world_direction World-space direction to face; need not be
      * normalized.
      */
-    void set_direction(Vec3 world_direction) noexcept;
+    void set_direction(Vec3 world_direction) noexcept {
+        voxel_light_facing(transform_.origin, world_direction,
+                           &transform_.basis);
+    }
     /**
      * @brief Orients the light at its current position toward a target.
      * @param target World-space point to face.
      * @param up Up reference.
      */
-    void look_at(Vec3 target, Vec3 up = world_up) noexcept;
+    void look_at(Vec3 target, Vec3 up = world_up) noexcept {
+        voxel_looking_at(transform_.origin, target, up, &transform_);
+    }
     /**
      * @brief Places the light and orients it toward a target.
      * @param position New world position.
      * @param target World-space point to face.
      * @param up Up reference.
      */
-    void look_at_from(Vec3 position, Vec3 target, Vec3 up = world_up) noexcept;
+    void look_at_from(Vec3 position, Vec3 target, Vec3 up = world_up) noexcept {
+        voxel_looking_at(position, target, up, &transform_);
+    }
     /**
      * @brief Returns the world-space facing direction (the negative basis z
      * axis).
@@ -152,7 +162,9 @@ class DirectionalLight final : public Light {
      * @brief Sets the angular diameter, clamped to the supported range.
      * @param degrees Size in degrees.
      */
-    void set_angular_size(float degrees) noexcept;
+    void set_angular_size(float degrees) noexcept {
+        angular_size_ = voxel_light_clamp(1U, degrees);
+    }
     /**
      * @brief Returns the angular diameter in degrees.
      */
@@ -203,7 +215,9 @@ class PointLight final : public Light {
      * @brief Sets the reach of the light, clamped to the supported range.
      * @param meters Range in meters.
      */
-    void set_range(float meters) noexcept;
+    void set_range(float meters) noexcept {
+        range_ = voxel_light_clamp(2U, meters);
+    }
     /**
      * @brief Returns the range in meters.
      */
@@ -216,7 +230,9 @@ class PointLight final : public Light {
      * range.
      * @param meters Size in meters.
      */
-    void set_size(float meters) noexcept;
+    void set_size(float meters) noexcept {
+        size_ = voxel_light_clamp(3U, meters);
+    }
     /**
      * @brief Returns the emitter size in meters.
      */
@@ -238,7 +254,9 @@ class SpotLight final : public Light {
      * @brief Sets the reach of the light, clamped to the supported range.
      * @param meters Range in meters.
      */
-    void set_range(float meters) noexcept;
+    void set_range(float meters) noexcept {
+        range_ = voxel_light_clamp(2U, meters);
+    }
     /**
      * @brief Returns the range in meters.
      */
@@ -251,7 +269,9 @@ class SpotLight final : public Light {
      * range.
      * @param meters Size in meters.
      */
-    void set_size(float meters) noexcept;
+    void set_size(float meters) noexcept {
+        size_ = voxel_light_clamp(3U, meters);
+    }
     /**
      * @brief Returns the emitter size in meters.
      */
@@ -263,7 +283,9 @@ class SpotLight final : public Light {
      * @brief Sets the cone angle, clamped to the supported range.
      * @param degrees Angle in degrees.
      */
-    void set_angle(float degrees) noexcept;
+    void set_angle(float degrees) noexcept {
+        angle_ = voxel_light_clamp(4U, degrees);
+    }
     /**
      * @brief Returns the cone angle in degrees.
      */
@@ -275,7 +297,9 @@ class SpotLight final : public Light {
      * @brief Sets the cone edge softness, clamped to [0, 1].
      * @param blend Blend factor.
      */
-    void set_angle_blend(float blend) noexcept;
+    void set_angle_blend(float blend) noexcept {
+        angle_blend_ = voxel_light_clamp(5U, blend);
+    }
     /**
      * @brief Returns the cone edge softness.
      */

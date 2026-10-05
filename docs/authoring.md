@@ -175,7 +175,10 @@ handles, and consumers check liveness.
 
 `realize_document` turns records into runtime objects through the existing
 typed `Scene` API, and is the single path used by both the editor preview and
-the game:
+the game. The walk (entity order, parent lookup, nested instances, the depth
+limit and the cleanup of a failed realization) is the Rust crate
+`voxel_scene`'s `realize`; the documents and the component adapters stay with
+the C++ host it calls back:
 
 1. Create entities in document order, then apply parenting.
 2. Realise prefab instances recursively, applying overrides.

@@ -831,7 +831,7 @@ unsafe fn grid<'a>(value: &GridC) -> Result<Grid<'a>, WireError> {
 }
 
 /// Reads a particle style.
-fn style(value: &ParticleStyleC) -> Result<ParticleStyle, WireError> {
+pub(super) fn style(value: &ParticleStyleC) -> Result<ParticleStyle, WireError> {
     Ok(ParticleStyle {
         sprite: enumeration(
             value.sprite,
@@ -881,33 +881,37 @@ fn style(value: &ParticleStyleC) -> Result<ParticleStyle, WireError> {
     })
 }
 
+/// Reads the settings of a particle field.
+pub(super) fn field_settings(settings: &FieldSettingsC) -> Result<FieldSettings, WireError> {
+    Ok(FieldSettings {
+        enabled: set(settings.enabled),
+        extents: settings.extents,
+        density: settings.density,
+        velocity: settings.velocity,
+        speed_random: settings.speed_random,
+        size_random: settings.size_random,
+        sway: settings.sway,
+        sway_frequency: settings.sway_frequency,
+        twinkle: settings.twinkle,
+        twinkle_rate: settings.twinkle_rate,
+        alpha: settings.alpha,
+        edge_fade: settings.edge_fade,
+        near_fade_start: settings.near_fade_start,
+        near_fade_end: settings.near_fade_end,
+        minimum_pixels: settings.minimum_pixels,
+        cover: enumeration(
+            settings.cover,
+            &[ParticleFieldCover::Ignore, ParticleFieldCover::Stop],
+        )?,
+        impact_ratio: settings.impact_ratio,
+    })
+}
+
 /// Reads a particle field.
 fn particle_field(value: &ParticleFieldC) -> Result<ParticleField, WireError> {
-    let settings = &value.field;
     let impact = &value.impact;
     Ok(ParticleField {
-        field: FieldSettings {
-            enabled: set(settings.enabled),
-            extents: settings.extents,
-            density: settings.density,
-            velocity: settings.velocity,
-            speed_random: settings.speed_random,
-            size_random: settings.size_random,
-            sway: settings.sway,
-            sway_frequency: settings.sway_frequency,
-            twinkle: settings.twinkle,
-            twinkle_rate: settings.twinkle_rate,
-            alpha: settings.alpha,
-            edge_fade: settings.edge_fade,
-            near_fade_start: settings.near_fade_start,
-            near_fade_end: settings.near_fade_end,
-            minimum_pixels: settings.minimum_pixels,
-            cover: enumeration(
-                settings.cover,
-                &[ParticleFieldCover::Ignore, ParticleFieldCover::Stop],
-            )?,
-            impact_ratio: settings.impact_ratio,
-        },
+        field: field_settings(&value.field)?,
         style: style(&value.style)?,
         center: value.center,
         wind: value.wind,

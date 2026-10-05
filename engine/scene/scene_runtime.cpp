@@ -1,9 +1,9 @@
 #include "core/profiler.hpp"
-#include "core/profiling.hpp"
 #include "scene/runtime_bridge.hpp"
 #include "scene/scene_internal.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -15,6 +15,10 @@
 #include <voxel/scene_realization.hpp>
 #include <voxel/scene_runtime.hpp>
 
+#if defined(VOXEL_PROFILER_TRACY)
+#include <tracy/Tracy.hpp>
+#endif
+
 namespace voxel {
 namespace {
 
@@ -23,9 +27,6 @@ enum class Channel : std::uint8_t { Contacts, Destruction, Animation };
 
 /** Runtime flags kept in Rust; mirrors the Rust runtime. */
 enum class Flag : std::uint8_t { Loaded, Animating, PlayingParticles };
-
-/** Spawn states exchanged with Rust; mirrors the Rust runtime. */
-enum class SpawnWire : std::uint8_t { Pending, Succeeded, Failed };
 
 /** Capacity of the buffer that receives a spawn failure message. */
 constexpr std::size_t spawn_message_capacity = 256;
@@ -38,12 +39,7 @@ struct BehaviorSlot {
     Guid component{};
     EntityHandle entity{};
     std::string type;
-    std::uint32_t profile_name{};
 };
-
-/** Pairs a profiler name with the profiler zone accumulating that behaviour
- * type's time. */
-using BehaviorZone = std::pair<std::uint32_t, std::int32_t>;
 
 /**
  * @brief Converts a handle to its C layout.
@@ -62,27 +58,6 @@ using BehaviorZone = std::pair<std::uint32_t, std::int32_t>;
 }
 
 /**
- * @brief Reads a list of ids that Rust writes into a caller buffer, growing it
- * when the list is longer than the capacity first offered.
- * @param capacity Capacity to offer first.
- * @param read Function taking a pointer and a capacity and returning the full
- * count.
- * @return The ids.
- */
-template <typename Read>
-[[nodiscard]] std::vector<std::uint64_t> read_ids(std::size_t capacity,
-                                                  Read&& read) {
-    std::vector<std::uint64_t> ids(capacity);
-    const std::size_t count = read(ids.data(), ids.size());
-    if (count > ids.size()) {
-        ids.resize(count);
-        read(ids.data(), ids.size());
-    }
-    ids.resize(count);
-    return ids;
-}
-
-/**
  * @brief Finds the slot with an id among slots ordered by id.
  * @param slots Slots in execution order.
  * @param id Id to find.
@@ -98,58 +73,17 @@ template <typename Read>
     return &*found;
 }
 
-/**
- * @brief Calls a function on the runnable behaviours, accumulating profiler
- * time per behaviour type.
- * @param slots Behaviours in execution order.
- * @param zones Scratch list of profiler zones, reused between calls.
- * @param runnable Ids of the behaviours to call, in execution order.
- * @param call Function invoked with each selected behaviour.
- */
-template <typename Call>
-void run_behaviors(std::vector<BehaviorSlot>& slots,
-                   std::vector<BehaviorZone>& zones,
-                   std::span<const std::uint64_t> runnable, Call&& call) {
-    if (!profiling()) {
-        for (const std::uint64_t id : runnable) {
-            if (BehaviorSlot* slot = slot_of(slots, id)) {
-                call(*slot->behavior);
-            }
-        }
-        return;
-    }
-    zones.clear();
-    for (const std::uint64_t id : runnable) {
-        BehaviorSlot* slot = slot_of(slots, id);
-        if (slot == nullptr) {
-            continue;
-        }
-        const auto found =
-            std::ranges::find(zones, slot->profile_name, &BehaviorZone::first);
-        std::int32_t zone = -1;
-        if (found == zones.end()) {
-            zone = profile_zone_begin(slot->profile_name);
-            profile_zone_end(zone);
-            zones.emplace_back(slot->profile_name, zone);
-        } else {
-            zone = found->second;
-        }
-        profile_zone_resume(zone);
-        const double begin = profile_now_ms();
-        call(*slot->behavior);
-        profile_zone_suspend(zone, profile_now_ms() - begin);
-    }
-}
-
 } // namespace
 
 /** State of a scene runtime: the loaded realization, the behaviours, event
  * queues and spawn payloads. Order, activity, subscriptions, spawn tokens and
- * flags live in the Rust runtime named by `token`. */
+ * flags live in the Rust runtime named by `token`, which also decides the order
+ * of every step and asks this state to perform it. */
 struct SceneRuntime::Impl {
     Scene& scene;
     AssetLibrary& assets;
     const ComponentRegistry& registry;
+    SceneRuntime& owner;
     std::uint64_t token{};
     std::uint64_t world{};
 
@@ -164,19 +98,34 @@ struct SceneRuntime::Impl {
     std::unordered_map<std::uint64_t, SpawnRequest> spawn_requests;
     std::vector<Realization> spawned;
     std::optional<SceneAsset> pending_scene;
-    std::vector<BehaviorZone> behavior_zones;
+
+    const SceneAsset* staged{};
+    std::optional<SceneAsset> held;
+    std::optional<SceneAsset> candidate;
+    std::size_t depth{};
+    std::optional<SpawnRequest> taking;
+    std::optional<Realization> spawn_realized;
+    const FrameInfo* frame{};
+    const FixedFrameInfo* fixed{};
+    std::exception_ptr failure;
+    std::string failure_message;
+#if defined(VOXEL_PROFILER_TRACY)
+    std::optional<tracy::ScopedZone> zone;
+#endif
 
     /**
      * @brief Creates the state for a scene.
+     * @param owner_in Runtime that the behaviours report as theirs.
      * @param scene_in Scene the runtime drives.
      * @param assets_in Library assets are loaded from.
      * @param registry_in Registry of component types and behaviour factories.
      * @throws std::runtime_error If the Rust runtime cannot be created.
      */
-    Impl(Scene& scene_in, AssetLibrary& assets_in,
+    Impl(SceneRuntime& owner_in, Scene& scene_in, AssetLibrary& assets_in,
          const ComponentRegistry& registry_in)
         : scene{scene_in}, assets{assets_in}, registry{registry_in},
-          token{voxel_runtime_create()}, world{entity_world_token(scene_in)} {
+          owner{owner_in}, token{voxel_runtime_create()},
+          world{entity_world_token(scene_in)} {
         if (token == 0) {
             throw std::runtime_error{"could not create the scene runtime"};
         }
@@ -207,12 +156,75 @@ struct SceneRuntime::Impl {
                                value ? 1U : 0U);
     }
 
-    /** @return Ids of the initialized, active behaviours in execution order. */
-    [[nodiscard]] std::vector<std::uint64_t> runnable() const {
-        return read_ids(behaviors.size(), [this](std::uint64_t* output,
-                                                 std::size_t capacity) {
-            return voxel_runtime_runnable(token, output, capacity);
-        });
+    /** Stages what a driver call works on, and restores what the call that
+     * encloses it had staged when it ends: a behaviour may start a driver call
+     * of its own from inside a step. */
+    struct Stage {
+        Impl& impl;
+        const SceneAsset* staged;
+        const FrameInfo* frame;
+        const FixedFrameInfo* fixed;
+
+        /**
+         * @brief Stages the asset and frame a driver call works on.
+         * @param owner State the call drives.
+         * @param asset Scene asset the call loads or queues, if any.
+         * @param frame_in Frame the call updates with, if any.
+         * @param fixed_in Fixed step the call updates with, if any.
+         */
+        Stage(Impl& owner, const SceneAsset* asset, const FrameInfo* frame_in,
+              const FixedFrameInfo* fixed_in)
+            : impl{owner}, staged{owner.staged}, frame{owner.frame},
+              fixed{owner.fixed} {
+            ++impl.depth;
+            impl.staged = asset;
+            if (frame_in != nullptr) {
+                impl.frame = frame_in;
+            }
+            if (fixed_in != nullptr) {
+                impl.fixed = fixed_in;
+            }
+        }
+
+        Stage(const Stage&) = delete;
+        Stage& operator=(const Stage&) = delete;
+
+        ~Stage() {
+            impl.staged = staged;
+            impl.frame = frame;
+            impl.fixed = fixed;
+            if (--impl.depth == 0) {
+                impl.held.reset();
+                impl.candidate.reset();
+                impl.taking.reset();
+            }
+        }
+    };
+
+    /**
+     * @brief Runs a step of the Rust behaviour driver against this state and
+     * rethrows the exception the host kept when the step failed.
+     * @param step Entry point of the driver.
+     * @param asset Scene asset the step loads or queues, if any.
+     * @param frame_in Frame the step updates with, if any.
+     * @param fixed_in Fixed step the step updates with, if any.
+     * @throws The exception a behaviour or the scene threw during the step.
+     * @throws std::runtime_error If the driver itself failed.
+     */
+    template <typename Step>
+    void drive(Step step, const SceneAsset* asset = nullptr,
+               const FrameInfo* frame_in = nullptr,
+               const FixedFrameInfo* fixed_in = nullptr) {
+        const Stage stage{*this, asset, frame_in, fixed_in};
+        const VoxelSceneHost host{this, &Impl::perform_thunk};
+        const int status = step(token, world, &host);
+        if (status == 0) {
+            return;
+        }
+        if (failure != nullptr) {
+            std::rethrow_exception(std::exchange(failure, nullptr));
+        }
+        throw std::runtime_error{"the scene runtime failed"};
     }
 
     /**
@@ -235,27 +247,16 @@ struct SceneRuntime::Impl {
     }
 
     /**
-     * @brief Disables, destroys and unsubscribes a behaviour.
+     * @brief Disables, when active, and destroys a behaviour.
      * @param slot Slot of the behaviour; the slot itself stays in the list.
      */
-    void teardown(BehaviorSlot& slot) const {
+    static void teardown(BehaviorSlot& slot) {
         Behavior& behavior = *slot.behavior;
         if (behavior.active_) {
             behavior.active_ = false;
             behavior.disable();
         }
         behavior.destroy();
-        voxel_runtime_forget(token, slot.id);
-    }
-
-    /** @brief Tears down every behaviour in reverse creation order and clears
-     * the behaviours and subscribers. */
-    void teardown_all() {
-        for (auto slot = behaviors.rbegin(); slot != behaviors.rend(); ++slot) {
-            teardown(*slot);
-        }
-        behaviors.clear();
-        voxel_runtime_clear(token);
     }
 
     /**
@@ -263,12 +264,10 @@ struct SceneRuntime::Impl {
      * properties and validates them. Missing factories and unresolved
      * references are recorded as diagnostics.
      * @param local Realization whose behaviours are constructed.
-     * @param owner Runtime that the behaviours report as theirs.
      * @return Id of the first behaviour added, or the largest id when none was.
      * @throws std::runtime_error If a behaviour rejects its authored data.
      */
-    [[nodiscard]] std::uint64_t construct(const Realization& local,
-                                          SceneRuntime& owner) {
+    [[nodiscard]] std::uint64_t construct(const Realization& local) {
         std::vector<std::unique_ptr<Behavior>> created_behaviors;
         std::vector<const RealizedBehavior*> sources;
         std::vector<VoxelRuntimeEntry> entries;
@@ -314,8 +313,7 @@ struct SceneRuntime::Impl {
             behaviors.push_back(
                 BehaviorSlot{ids[index], std::move(created_behaviors[index]),
                              sources[index]->record.id, sources[index]->handle,
-                             sources[index]->record.type,
-                             intern_profile_name(sources[index]->record.type)});
+                             sources[index]->record.type});
         }
 
         for (std::size_t index = first; index < behaviors.size(); ++index) {
@@ -356,12 +354,12 @@ struct SceneRuntime::Impl {
             }
         }
 
-        std::string failure;
+        std::string failure_text;
         for (std::size_t index = first; index < behaviors.size(); ++index) {
-            if (!behaviors[index].behavior->validate(failure)) {
+            if (!behaviors[index].behavior->validate(failure_text)) {
                 throw std::runtime_error{
                     behaviors[index].type +
-                    " rejected its authored data: " + failure};
+                    " rejected its authored data: " + failure_text};
             }
         }
         return first < behaviors.size()
@@ -370,68 +368,18 @@ struct SceneRuntime::Impl {
     }
 
     /**
-     * @brief Initializes the behaviours from an id onward, then refreshes
-     * activation.
-     * @param first Id of the first behaviour to initialize.
-     */
-    void initialize_from(std::uint64_t first) {
-        voxel_runtime_initialize_from(token, first);
-        for (BehaviorSlot& slot : behaviors) {
-            if (slot.id >= first) {
-                slot.behavior->initialized_ = true;
-                slot.behavior->initialize();
-            }
-        }
-        refresh_activation();
-    }
-
-    /**
-     * @brief Tears down and removes the behaviours from an id onward.
-     * @param first Id of the first behaviour to discard.
-     */
-    void discard_from(std::uint64_t first) {
-        while (!behaviors.empty() && behaviors.back().id >= first) {
-            teardown(behaviors.back());
-            voxel_runtime_release(token, behaviors.back().id);
-            behaviors.pop_back();
-        }
-    }
-
-    /** @brief Enables or disables each initialized behaviour to match its
-     * enabled flag and its entity's activity in the hierarchy. */
-    void refresh_activation() {
-        std::size_t cursor = 0;
-        std::uint64_t id = 0;
-        std::uint32_t active = 0;
-        while (voxel_runtime_next_activation(token, world, &cursor, &id,
-                                             &active) != 0) {
-            BehaviorSlot* slot = slot_of(behaviors, id);
-            if (slot == nullptr) {
-                continue;
-            }
-            Behavior& behavior = *slot->behavior;
-            behavior.active_ = active != 0;
-            if (active != 0) {
-                behavior.enable();
-            } else {
-                behavior.disable();
-            }
-        }
-    }
-
-    /**
      * @brief Finds the entity that owns a physics body.
      * @param rigid Rigid body handle, possibly invalid.
-     * @param fixed Static body handle, possibly invalid.
+     * @param fixed_body Static body handle, possibly invalid.
      * @return The owning entity, or an invalid handle if neither body is live.
      */
     [[nodiscard]] EntityHandle entity_of(RigidBodyHandle rigid,
-                                         StaticBodyHandle fixed) const {
+                                         StaticBodyHandle fixed_body) const {
         if (rigid.valid() && scene.has_rigid_body(rigid)) {
             return scene.rigid_body_entity(rigid);
         }
-        if (fixed.valid() && scene.has_static_body(fixed)) {
-            return scene.static_body_entity(fixed);
+        if (fixed_body.valid() && scene.has_static_body(fixed_body)) {
+            return scene.static_body_entity(fixed_body);
         }
         return {};
     }
@@ -460,104 +408,314 @@ struct SceneRuntime::Impl {
     }
 
     /**
-     * @brief Lists the active subscribers of a channel.
-     * @param channel Channel to list.
-     * @return Ids of the subscribers in the order they subscribed.
+     * @brief Realizes the prefab a spawn request names and constructs its
+     * behaviours.
+     * @param request Request taken from the queue.
+     * @param io Receives the first behaviour's id and the spawned root.
+     * @throws std::exception When the prefab cannot be realized or a behaviour
+     * rejects its data.
      */
-    [[nodiscard]] std::vector<std::uint64_t> listening(Channel channel) const {
-        return read_ids(behaviors.size(), [this,
-                                           channel](std::uint64_t* output,
-                                                    std::size_t capacity) {
-            return voxel_runtime_listening(
-                token, static_cast<std::uint32_t>(channel), output, capacity);
-        });
-    }
+    void realize_spawn(const SpawnRequest& request, VoxelSceneIo& io) {
+        PrefabInstanceRecord instance{};
+        instance.id = generate_guid();
+        instance.name = request.name;
+        instance.transform = request.transform;
+        instance.prefab = request.prefab;
+        instance.overrides = request.overrides;
 
-    /** @brief Delivers the collected animation events to the active animation
-     * subscribers. */
-    void dispatch_animation_events() {
-        for (const std::uint64_t id : listening(Channel::Animation)) {
-            BehaviorSlot* slot = slot_of(behaviors, id);
-            if (slot == nullptr) {
-                continue;
-            }
-            for (const AnimationEvent& event : animation_events) {
-                slot->behavior->animation_event(event);
-            }
-            for (const AnimationStatusEvent& event : animation_status_events) {
-                slot->behavior->animation_status(event);
-            }
-        }
-    }
-
-    /** @brief Delivers the collected contact and destruction events to the
-     * active subscribers. */
-    void dispatch_events() {
-        for (const std::uint64_t id : listening(Channel::Contacts)) {
-            BehaviorSlot* slot = slot_of(behaviors, id);
-            if (slot == nullptr) {
-                continue;
-            }
-            for (const ContactEvent& event : contacts) {
-                slot->behavior->contact(event);
-            }
-        }
-        for (const std::uint64_t id : listening(Channel::Destruction)) {
-            BehaviorSlot* slot = slot_of(behaviors, id);
-            if (slot == nullptr) {
-                continue;
-            }
-            for (const VoxelDestructionEvent& event : destructions) {
-                slot->behavior->voxel_destruction(event);
-            }
-        }
-    }
-
-    /** @brief Tears down and removes the behaviours whose entities are, or
-     * descend from, entities queued for destruction. */
-    void drop_destroyed() {
-        const std::vector<std::uint64_t> doomed =
-            read_ids(behaviors.size(), [this](std::uint64_t* output,
-                                              std::size_t capacity) {
-                return voxel_runtime_doomed(token, world, output, capacity);
-            });
-        for (const std::uint64_t id : doomed) {
-            BehaviorSlot* slot = slot_of(behaviors, id);
-            if (slot == nullptr) {
-                continue;
-            }
-            teardown(*slot);
-            slot->behavior.reset();
-        }
-        for (const std::uint64_t id : doomed) {
-            voxel_runtime_release(token, id);
-        }
-        std::erase_if(behaviors, [](const BehaviorSlot& slot) {
-            return slot.behavior == nullptr;
-        });
+        RealizeConfig config;
+        config.parent = request.parent;
+        config.create_root = false;
+        const RealizeInput input{scene, assets, registry};
+        EntityDocument holder;
+        holder.instances.push_back(instance);
+        Realization realized = realize_document(input, holder, config);
+        io.id = construct(realized);
+        io.root = to_c(realized_entity(realized, {}, instance.id));
+        spawn_realized = std::move(realized);
     }
 
     /**
-     * @brief Records what became of a spawn request.
-     * @param spawn Token of the request.
-     * @param state Outcome state.
-     * @param root Spawned root, when it succeeded.
-     * @param message Failure message.
+     * @brief Records the problems found in a document as diagnostics.
+     * @param problems Problems to record.
      */
-    void resolve_spawn(std::uint64_t spawn, SpawnWire state, EntityHandle root,
-                       std::string_view message) const {
-        voxel_runtime_resolve_spawn(token, spawn,
-                                    static_cast<std::uint32_t>(state),
-                                    to_c(root), message.data(), message.size());
+    void record_problems(const std::vector<DocumentDiagnostic>& problems) {
+        for (const DocumentDiagnostic& problem : problems) {
+            diagnostics.push_back(problem.message);
+        }
+    }
+
+    /**
+     * @brief Performs a call on the behaviour a slot id names.
+     * @param id Slot id of the behaviour.
+     * @param call Call to make on the behaviour.
+     */
+    template <typename Call> void call_behavior(std::uint64_t id, Call call) {
+        BehaviorSlot* slot = slot_of(behaviors, id);
+        if (slot != nullptr && slot->behavior != nullptr) {
+            call(*slot);
+        }
+    }
+
+    /**
+     * @brief Opens the host's own profiler zone around a behaviour step.
+     * @param which 0 for the fixed update, 1 for the update.
+     */
+    void begin_zone([[maybe_unused]] std::uint32_t which) {
+#if defined(VOXEL_PROFILER_TRACY)
+        static constexpr tracy::SourceLocationData fixed_location{
+            "behaviour fixed update", "fixed_update", __FILE__,
+            static_cast<std::uint32_t>(__LINE__), 0};
+        static constexpr tracy::SourceLocationData update_location{
+            "behaviour update", "update", __FILE__,
+            static_cast<std::uint32_t>(__LINE__), 0};
+        zone.emplace(which == 0 ? &fixed_location : &update_location, -1, true);
+#endif
+    }
+
+    /** @brief Closes the host's own profiler zone. */
+    void end_zone() {
+#if defined(VOXEL_PROFILER_TRACY)
+        zone.reset();
+#endif
+    }
+
+    /**
+     * @brief Performs one op the Rust driver asks for.
+     * @param op Op to perform.
+     * @param io What the driver and the host pass each other.
+     * @throws The exception the op threw.
+     */
+    void perform(VoxelSceneOp op, VoxelSceneIo& io) {
+        switch (op) {
+        case VoxelSceneOp::initialize:
+            call_behavior(io.id, [](BehaviorSlot& slot) {
+                slot.behavior->initialized_ = true;
+                slot.behavior->initialize();
+            });
+            break;
+        case VoxelSceneOp::enable:
+            call_behavior(io.id, [](BehaviorSlot& slot) {
+                slot.behavior->active_ = true;
+                slot.behavior->enable();
+            });
+            break;
+        case VoxelSceneOp::disable:
+            call_behavior(io.id, [](BehaviorSlot& slot) {
+                slot.behavior->active_ = false;
+                slot.behavior->disable();
+            });
+            break;
+        case VoxelSceneOp::teardown:
+            call_behavior(io.id, [](BehaviorSlot& slot) { teardown(slot); });
+            break;
+        case VoxelSceneOp::drop:
+            if (BehaviorSlot* slot = slot_of(behaviors, io.id)) {
+                slot->behavior.reset();
+            }
+            break;
+        case VoxelSceneOp::fixed_update:
+            call_behavior(io.id, [this](BehaviorSlot& slot) {
+                slot.behavior->fixed_update(*fixed);
+            });
+            break;
+        case VoxelSceneOp::update:
+            call_behavior(io.id, [this](BehaviorSlot& slot) {
+                slot.behavior->update(*frame);
+            });
+            break;
+        case VoxelSceneOp::contact:
+            call_behavior(io.id, [this, &io](BehaviorSlot& slot) {
+                slot.behavior->contact(contacts[io.index]);
+            });
+            break;
+        case VoxelSceneOp::destruction:
+            call_behavior(io.id, [this, &io](BehaviorSlot& slot) {
+                slot.behavior->voxel_destruction(destructions[io.index]);
+            });
+            break;
+        case VoxelSceneOp::animation_event:
+            call_behavior(io.id, [this, &io](BehaviorSlot& slot) {
+                slot.behavior->animation_event(animation_events[io.index]);
+            });
+            break;
+        case VoxelSceneOp::animation_status:
+            call_behavior(io.id, [this, &io](BehaviorSlot& slot) {
+                slot.behavior->animation_status(
+                    animation_status_events[io.index]);
+            });
+            break;
+        case VoxelSceneOp::zone_begin:
+            begin_zone(io.index);
+            break;
+        case VoxelSceneOp::zone_end:
+            end_zone();
+            break;
+        case VoxelSceneOp::sweep:
+            std::erase_if(behaviors, [](const BehaviorSlot& slot) {
+                return slot.behavior == nullptr;
+            });
+            break;
+        case VoxelSceneOp::clear_objects:
+            behaviors.clear();
+            break;
+        case VoxelSceneOp::advance_animations: {
+            scene.advance_animations(frame->delta_seconds);
+            const std::span<const AnimationEvent> fired =
+                scene.animation_events();
+            animation_events.assign(fired.begin(), fired.end());
+            const std::span<const AnimationStatusEvent> changes =
+                scene.animation_status_events();
+            animation_status_events.assign(changes.begin(), changes.end());
+            io.first = static_cast<std::uint32_t>(animation_events.size());
+            io.second =
+                static_cast<std::uint32_t>(animation_status_events.size());
+            break;
+        }
+        case VoxelSceneOp::advance_particles:
+            scene.advance_particles(frame->delta_seconds);
+            break;
+        case VoxelSceneOp::collect_events:
+            collect_events();
+            io.first = static_cast<std::uint32_t>(contacts.size());
+            io.second = static_cast<std::uint32_t>(destructions.size());
+            break;
+        case VoxelSceneOp::clear_animation_events:
+            animation_events.clear();
+            animation_status_events.clear();
+            break;
+        case VoxelSceneOp::flush_destroy_queue:
+            scene.flush_destroy_queue();
+            break;
+        case VoxelSceneOp::take_replacement:
+            held.reset();
+            held.swap(pending_scene);
+            staged = held.has_value() ? &*held : nullptr;
+            io.flag = held.has_value() ? 1U : 0U;
+            break;
+        case VoxelSceneOp::forget_spawn:
+            spawn_requests.erase(io.id);
+            break;
+        case VoxelSceneOp::begin_spawn: {
+            spawn_realized.reset();
+            const auto found = spawn_requests.find(io.id);
+            if (found == spawn_requests.end()) {
+                io.flag = 0;
+                break;
+            }
+            taking = std::move(found->second);
+            spawn_requests.erase(found);
+            io.flag =
+                taking->parent.valid() && !scene.has_entity(taking->parent)
+                    ? 1U
+                    : 2U;
+            break;
+        }
+        case VoxelSceneOp::realize_spawn:
+            if (taking.has_value()) {
+                realize_spawn(*taking, io);
+            }
+            break;
+        case VoxelSceneOp::commit_spawn:
+            if (spawn_realized.has_value()) {
+                spawned.push_back(std::move(*spawn_realized));
+                spawn_realized.reset();
+            }
+            break;
+        case VoxelSceneOp::validate_staged: {
+            const std::vector<DocumentDiagnostic> problems =
+                validate_document(staged->content, registry);
+            const bool failed = has_errors(problems);
+            if (io.flag == 0U || failed) {
+                record_problems(problems);
+            }
+            io.flag = failed ? 1U : 0U;
+            break;
+        }
+        case VoxelSceneOp::store_queued:
+            pending_scene = std::move(candidate);
+            candidate.reset();
+            staged = nullptr;
+            break;
+        case VoxelSceneOp::realize_staged: {
+            const RealizeInput input{scene, assets, registry};
+            realization = realize_scene(input, *staged);
+            for (const std::string& note : realization.diagnostics) {
+                diagnostics.push_back(note);
+            }
+            break;
+        }
+        case VoxelSceneOp::construct:
+            io.id = construct(realization);
+            break;
+        case VoxelSceneOp::destroy_realization:
+            destroy_realization(scene, realization);
+            realization = Realization{};
+            break;
+        case VoxelSceneOp::unload_scene:
+            for (const Realization& each : spawned) {
+                destroy_realization(scene, each);
+            }
+            spawned.clear();
+            destroy_realization(scene, realization);
+            realization = Realization{};
+            break;
+        case VoxelSceneOp::clear_state:
+            diagnostics.clear();
+            error.clear();
+            contacts.clear();
+            destructions.clear();
+            animation_events.clear();
+            animation_status_events.clear();
+            spawn_requests.clear();
+            break;
+        case VoxelSceneOp::set_error:
+            error.assign(io.text, io.text_length);
+            break;
+        case VoxelSceneOp::handled:
+            failure = nullptr;
+            break;
+        }
+    }
+
+    /**
+     * @brief Performs an op for the Rust driver, keeping any exception it
+     * throws.
+     * @param user The state, as the host's user pointer.
+     * @param op Op to perform.
+     * @param io What the driver and the host pass each other.
+     * @return Zero, or one when the op threw.
+     */
+    static int perform_thunk(void* user, std::uint32_t op,
+                             VoxelSceneIo* io) noexcept {
+        auto& self = *static_cast<Impl*>(user);
+        try {
+            self.perform(static_cast<VoxelSceneOp>(op), *io);
+            return 0;
+        } catch (const std::exception& thrown) {
+            self.failure = std::current_exception();
+            self.failure_message = thrown.what();
+            io->failure = 1;
+            io->text = self.failure_message.data();
+            io->text_length = self.failure_message.size();
+        } catch (...) {
+            self.failure = std::current_exception();
+            io->failure = 2;
+        }
+        return 1;
     }
 };
 
 SceneRuntime::SceneRuntime(Scene& scene, AssetLibrary& assets,
                            const ComponentRegistry& registry)
-    : impl_{std::make_unique<Impl>(scene, assets, registry)} {}
+    : impl_{std::make_unique<Impl>(*this, scene, assets, registry)} {}
 
 SceneRuntime::~SceneRuntime() {
-    impl_->teardown_all();
+    try {
+        impl_->drive(voxel_scene_teardown);
+    } catch (...) {
+        impl_->behaviors.clear();
+    }
 }
 
 Scene& SceneRuntime::scene() const noexcept {
@@ -573,65 +731,16 @@ const ComponentRegistry& SceneRuntime::registry() const noexcept {
 }
 
 void SceneRuntime::load(const SceneAsset& asset) {
-    unload();
-    const std::vector<DocumentDiagnostic> problems =
-        validate_document(asset.content, impl_->registry);
-    for (const DocumentDiagnostic& problem : problems) {
-        impl_->diagnostics.push_back(problem.message);
-    }
-    if (has_errors(problems)) {
-        impl_->error = "the scene did not validate";
-        return;
-    }
-    try {
-        const RealizeInput input{impl_->scene, impl_->assets, impl_->registry};
-        impl_->realization = realize_scene(input, asset);
-        for (const std::string& note : impl_->realization.diagnostics) {
-            impl_->diagnostics.push_back(note);
-        }
-        const std::uint64_t first = impl_->construct(impl_->realization, *this);
-        impl_->initialize_from(first);
-        impl_->set_flag(Flag::Loaded, true);
-        impl_->error.clear();
-    } catch (const std::exception& failure) {
-        impl_->teardown_all();
-        destroy_realization(impl_->scene, impl_->realization);
-        impl_->realization = Realization{};
-        impl_->set_flag(Flag::Loaded, false);
-        impl_->error = failure.what();
-    }
+    impl_->drive(voxel_scene_load, &asset);
 }
 
 void SceneRuntime::queue_scene(SceneAsset asset) {
-    const std::vector<DocumentDiagnostic> problems =
-        validate_document(asset.content, impl_->registry);
-    if (has_errors(problems)) {
-        impl_->error = "the queued scene did not validate";
-        for (const DocumentDiagnostic& problem : problems) {
-            impl_->diagnostics.push_back(problem.message);
-        }
-        return;
-    }
-    impl_->pending_scene = std::move(asset);
+    impl_->candidate = std::move(asset);
+    impl_->drive(voxel_scene_queue, &*impl_->candidate);
 }
 
 void SceneRuntime::unload() {
-    impl_->teardown_all();
-    for (const Realization& spawned : impl_->spawned) {
-        destroy_realization(impl_->scene, spawned);
-    }
-    impl_->spawned.clear();
-    destroy_realization(impl_->scene, impl_->realization);
-    impl_->realization = Realization{};
-    impl_->set_flag(Flag::Loaded, false);
-    impl_->diagnostics.clear();
-    impl_->error.clear();
-    impl_->contacts.clear();
-    impl_->destructions.clear();
-    impl_->animation_events.clear();
-    impl_->animation_status_events.clear();
-    impl_->spawn_requests.clear();
-    voxel_runtime_clear_spawns(impl_->token);
+    impl_->drive(voxel_scene_unload);
 }
 
 bool SceneRuntime::loaded() const noexcept {
@@ -676,118 +785,19 @@ void SceneRuntime::queue_destroy(EntityHandle entity) {
 }
 
 void SceneRuntime::fixed_update(const FixedFrameInfo& frame) {
-    VOXEL_PROFILE_ZONE("behaviour fixed update");
-    const std::vector<std::uint64_t> runnable = impl_->runnable();
-    run_behaviors(
-        impl_->behaviors, impl_->behavior_zones, runnable,
-        [&frame](Behavior& behavior) { behavior.fixed_update(frame); });
+    impl_->drive(voxel_scene_fixed_update, nullptr, nullptr, &frame);
 }
 
 void SceneRuntime::after_physics_step() {
-    impl_->collect_events();
-    impl_->dispatch_events();
+    impl_->drive(voxel_scene_after_physics_step);
 }
 
 void SceneRuntime::update(const FrameInfo& frame) {
-    impl_->refresh_activation();
-    impl_->animation_events.clear();
-    impl_->animation_status_events.clear();
-    if (impl_->flag(Flag::Animating)) {
-        impl_->scene.advance_animations(frame.delta_seconds);
-        const std::span<const AnimationEvent> fired =
-            impl_->scene.animation_events();
-        impl_->animation_events.assign(fired.begin(), fired.end());
-        const std::span<const AnimationStatusEvent> changes =
-            impl_->scene.animation_status_events();
-        impl_->animation_status_events.assign(changes.begin(), changes.end());
-        impl_->dispatch_animation_events();
-    }
-    {
-        VOXEL_PROFILE_ZONE("behaviour update");
-        if (profiling()) {
-            profile_counter("scene/behaviours",
-                            static_cast<double>(impl_->behaviors.size()));
-        }
-        const std::vector<std::uint64_t> runnable = impl_->runnable();
-        run_behaviors(impl_->behaviors, impl_->behavior_zones, runnable,
-                      [&frame](Behavior& behavior) { behavior.update(frame); });
-    }
-    if (impl_->flag(Flag::PlayingParticles)) {
-        impl_->scene.advance_particles(frame.delta_seconds);
-    }
+    impl_->drive(voxel_scene_update, nullptr, &frame);
 }
 
 void SceneRuntime::structural_boundary() {
-    std::vector<std::uint64_t> tokens(
-        voxel_runtime_pending_spawns(impl_->token));
-    tokens.resize(
-        voxel_runtime_take_spawns(impl_->token, tokens.data(), tokens.size()));
-    std::optional<SceneAsset> replacement;
-    replacement.swap(impl_->pending_scene);
-    if (profiling()) {
-        profile_counter("scene/spawns", static_cast<double>(tokens.size()));
-    }
-
-    impl_->drop_destroyed();
-    impl_->scene.flush_destroy_queue();
-
-    if (replacement.has_value()) {
-        for (const std::uint64_t token : tokens) {
-            impl_->resolve_spawn(token, SpawnWire::Failed, {},
-                                 "the scene was replaced");
-            impl_->spawn_requests.erase(token);
-        }
-        load(*replacement);
-        return;
-    }
-
-    for (const std::uint64_t token : tokens) {
-        const auto found = impl_->spawn_requests.find(token);
-        if (found == impl_->spawn_requests.end()) {
-            impl_->resolve_spawn(token, SpawnWire::Failed, {},
-                                 "unknown spawn request");
-            continue;
-        }
-        SpawnRequest request = std::move(found->second);
-        impl_->spawn_requests.erase(found);
-        if (request.parent.valid() &&
-            !impl_->scene.has_entity(request.parent)) {
-            impl_->resolve_spawn(token, SpawnWire::Failed, {},
-                                 "the spawn parent no longer exists");
-            continue;
-        }
-        try {
-            PrefabInstanceRecord instance{};
-            instance.id = generate_guid();
-            instance.name = request.name;
-            instance.transform = request.transform;
-            instance.prefab = request.prefab;
-            instance.overrides = request.overrides;
-
-            RealizeConfig config;
-            config.parent = request.parent;
-            config.create_root = false;
-            const RealizeInput input{impl_->scene, impl_->assets,
-                                     impl_->registry};
-            EntityDocument holder;
-            holder.instances.push_back(instance);
-            Realization realized = realize_document(input, holder, config);
-            const std::uint64_t first = impl_->construct(realized, *this);
-            try {
-                impl_->initialize_from(first);
-            } catch (...) {
-                impl_->discard_from(first);
-                throw;
-            }
-            impl_->resolve_spawn(token, SpawnWire::Succeeded,
-                                 realized_entity(realized, {}, instance.id),
-                                 {});
-            impl_->spawned.push_back(std::move(realized));
-        } catch (const std::exception& failure) {
-            impl_->resolve_spawn(token, SpawnWire::Failed, {}, failure.what());
-        }
-    }
-    impl_->refresh_activation();
+    impl_->drive(voxel_scene_structural_boundary);
 }
 
 Behavior* SceneRuntime::find_behavior(Guid component) const noexcept {
@@ -799,12 +809,16 @@ Behavior* SceneRuntime::find_behavior(Guid component) const noexcept {
 
 std::vector<Behavior*>
 SceneRuntime::find_behaviors(EntityHandle entity, std::string_view type) const {
-    const std::vector<std::uint64_t> ids = read_ids(
-        impl_->behaviors.size(),
-        [this, entity, type](std::uint64_t* output, std::size_t capacity) {
-            return voxel_runtime_find(impl_->token, to_c(entity), type.data(),
-                                      type.size(), output, capacity);
-        });
+    std::vector<std::uint64_t> ids(impl_->behaviors.size());
+    const std::size_t count =
+        voxel_runtime_find(impl_->token, to_c(entity), type.data(), type.size(),
+                           ids.data(), ids.size());
+    if (count > ids.size()) {
+        ids.resize(count);
+        voxel_runtime_find(impl_->token, to_c(entity), type.data(), type.size(),
+                           ids.data(), ids.size());
+    }
+    ids.resize(count);
     std::vector<Behavior*> found;
     for (const std::uint64_t id : ids) {
         if (const BehaviorSlot* slot = slot_of(impl_->behaviors, id)) {

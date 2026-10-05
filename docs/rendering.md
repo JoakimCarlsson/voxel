@@ -13,8 +13,9 @@ shaders in WGSL. Everything here is internal. Games see only the
 
 ## Frame structure
 
-`build_render_frame` builds the `RenderFrame` in C++, `RenderFrameWire` lays it
-out as the plain structs of the C ABI, and `Renderer::draw` hands it to
+`build_render_frame` flattens the scene and the Rust frame assembly in
+`voxel_scene::frame` decides what the `RenderFrame` holds, `RenderFrameWire` lays
+it out as the plain structs of the C ABI, and `Renderer::draw` hands it to
 `voxel_renderer_draw` once per frame. On the Rust side
 `WorldRenderer::render_to` uploads the frame and records every world pass into
 one command encoder, ending with the tone map into the output rectangle;

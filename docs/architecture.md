@@ -156,8 +156,9 @@ core
   `platform`. It stays headless, and it is the only part of the engine that
   opens files at runtime. It deliberately knows nothing
   about `Scene`: turning records into live objects is `scene`'s job, in
-  `scene/scene_realization.cpp`, the same downward dependency as the renderer's
-  on `voxel`. The engine creates the `AssetLibrary` for the project root, so no
+  `scene/scene_realization.cpp`, which hosts the realization walk of the Rust
+  crate `voxel_scene`, the same downward dependency as the renderer's on
+  `voxel`. The engine creates the `AssetLibrary` for the project root, so no
   filesystem root reaches `Scene`.
 - **physics** owns `RigidBody`, `StaticBody`, `BoxShape`, `PhysicsMaterial`
   and `PhysicsWorld`. It is the facade over the Rust crate
@@ -194,21 +195,46 @@ core
   the engine still builds, still reads WAV and still mixes. No cpal or symphonia type
   reaches a public header.
 - **scene** owns `Camera`, the light types, `Environment`, `Scene`, the
-  voxel-body coordinator, the component adapters that realise authored records,
-  and the `SceneRuntime` that owns behaviours, the spawn queue, scene
-  transitions and event delivery. It owns the `PhysicsWorld`, rebuilds voxel colliders,
-  consumes solver impacts, splits disconnected voxel components, and copies
-  body transforms into attached grids in `step_physics`. The entity hierarchy,
-  the groups, the destroy queue and the cache of global transforms live in the
-  Rust crate `engine/rust/voxel_scene`, reached through the `EntityWorld`
-  facade in `scene/entity_world.hpp`; the per-body pose history stays in
-  `scene/entity_transforms.hpp`. The behaviours stay C++ objects owned by
-  `SceneRuntime`, but their execution order, activation, event subscriptions
-  and the spawn queue live in `voxel_scene`'s runtime, reached through
-  `scene/runtime_bridge.hpp` and named by the ids it issues. It also owns
-  `build_render_frame`, which snapshots the scene into
-  the driver-neutral `RenderFrame` declared in `renderer/`. `scene` may include
-  `renderer/render_frame.hpp`; `renderer` never includes `scene`.
+  component adapters that realise authored records, and the `SceneRuntime` that
+  owns behaviours, the spawn queue, scene transitions and event delivery. It owns
+  the `PhysicsWorld`, the component objects and the grids. The entity
+  hierarchy, the groups, the destroy queue and the cache of global transforms
+  live in the Rust crate `engine/rust/voxel_scene`, reached through the
+  `EntityWorld` facade in `scene/entity_world.hpp`. The component table of each
+  entity, the owner of each component, the change log, the per-body pose
+  history and the counter that names generated entities live in the same crate
+  (`components`), reached through `scene/scene_components.hpp`. The crate also
+  decides what the scene
+  integration does, and asks the C++ side, which owns the objects, to perform
+  each step that touches one, through a host of callbacks:
+  - the behaviour callbacks (`runtime::Driver`): the order of a load, an unload
+    and a spawn, the activation pass, the fixed and variable updates with their
+    profiler zones, the delivery of events to subscribers and the structural
+    boundary. The behaviours stay C++ objects owned by `SceneRuntime` and are
+    named by the ids the runtime issues; `scene/runtime_bridge.hpp` is the
+    boundary.
+  - the voxel bodies (`bodies::Bodies`): the table of voxel body state, the
+    greedy boxes that cover a grid, and `Scene::step_physics` with the
+    destruction pass: impacts become stress, stress breaks voxels, and the
+    disconnected groups become pieces, bodies and entities. `scene/bodies_bridge.hpp`
+    is the boundary, and `VoxelBodyTable` the facade of the table.
+  - the realization walk (`realize`): the entities, groups and components of a
+    document in order, the prefab instances it nests, the failure cleanup and
+    the scene asset's starting camera. The documents and the component
+    adapters stay in C++; `scene/realize_bridge.hpp` is the boundary.
+  - the scene geometry (`camera`, `view`): the limits the setters of cameras,
+    lights and the world volume apply, a camera's pose, view and projection,
+    its rays and screen positions, and the basis that faces a light. The
+    public classes keep their values and call these as inline members through
+    `voxel/scene_native.hpp`, which declares that boundary and is not an
+    interface for games.
+  - the render frame assembly (`frame`): which components are active in the
+    hierarchy, the lights, the atmosphere's dimming of the sky lights, the
+    cloud shadow light, the particles, styles, fields and particle lights.
+    `build_render_frame` flattens the scene into `scene/frame_bridge.hpp`'s
+    arrays and keeps the result as the driver-neutral `RenderFrame` declared in
+    `renderer/`. `scene` may include `renderer/render_frame.hpp`; `renderer`
+    never includes `scene`.
 - **renderer** hands a `RenderFrame` to the Rust renderer. `RenderFrameWire`
   lays the frame out as plain structs that point into the scene's voxels,
   palettes and particles, a deliberate sideways dependency on `voxel`, and
@@ -263,6 +289,16 @@ which performs the step on the window, scene, renderer or application and
 keeps any exception it throws, which the loop turns into an early return
 without finishing. Setup before the loop and the per-frame profile counters,
 which read the scene, stay in C++.
+
+The scene integration is driven the same way. Rust decides the order of the
+physics step, the destruction pass, the behaviour lifecycle and the
+realization walk, and each step that touches a C++ object is an op the host
+performs. A host keeps the exception an op throws and the call returns a
+status, so no exception crosses the boundary; the C++ caller rethrows the one
+the host kept. The bookkeeping is locked only while one step reads it, never
+across an op, because a behaviour may call back into the runtime from inside a
+step; the voxel body table is the exception, and stays locked for the length of
+a physics step, so a host op there must not read it.
 
 Audio sits where it does for the same reason the render frame does: source,
 listener and zone poses are only correct once transforms have resolved and

@@ -1,0 +1,661 @@
+//! The destruction pass: the step's impacts become stress in the grids of the
+//! bodies they hit, the stress breaks cells off and splits the bodies into
+//! pieces, and the pieces become bodies of their own.
+
+use voxel_grid::{Color, VOXEL_SIZE_METERS};
+use voxel_math::{Transform, Vec3, cpp_max, cpp_min};
+use voxel_slot::Handle;
+
+use super::{Bodies, Body, Host, Kind};
+use crate::runtime::Failure;
+
+/// Physics steps after creation during which a body is treated as settling.
+const SETTLE_STEPS: u64 = 8;
+
+/// The most voxels a pass breaks off.
+const BREAK_LIMIT: usize = 4096;
+
+/// The destruction settings of a scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    /// Whether anything breaks.
+    pub enabled: bool,
+    /// The slowest impact that does damage.
+    pub minimum_impact_speed: f32,
+    /// How far the stress of an impact spreads.
+    pub stress_falloff_radius: f32,
+    /// The widest damage an impact does.
+    pub maximum_damage_radius: f32,
+}
+
+/// The counters of a pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Impacts that did damage.
+    pub impacts: u32,
+    /// Cells that failed.
+    pub failed_voxels: u32,
+    /// Bodies the pass created.
+    pub bodies_created: u32,
+}
+
+/// A shape of a body, as the physics world names it; laid out as the C++
+/// `ShapeRef`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShapeRef {
+    /// The rigid body, when the shape belongs to one.
+    pub rigid: Handle,
+    /// The static body, when the shape belongs to one.
+    pub fixed: Handle,
+    /// The index of the shape.
+    pub shape: u32,
+}
+
+/// An impact at one touching point; laid out as the C++ `ImpactSample`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Impact {
+    /// The first shape.
+    pub shape_a: ShapeRef,
+    /// The second shape.
+    pub shape_b: ShapeRef,
+    /// Where they touch.
+    pub point: Vec3,
+    /// The contact normal, from the first shape to the second.
+    pub normal: Vec3,
+    /// How fast they approach.
+    pub closing_speed: f32,
+    /// The impulse of the contact.
+    pub impulse: f32,
+}
+
+/// How an impact spreads over a grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImpactParams {
+    /// The widest damage.
+    pub radius: f32,
+    /// How far the stress spreads.
+    pub falloff_radius: f32,
+    /// The length of a physics step.
+    pub fixed_step_seconds: f32,
+}
+
+/// The pose and velocities of a body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    /// The transform of the body.
+    pub transform: Transform,
+    /// The motion of the body.
+    pub motion: Motion,
+}
+
+/// The linear and angular velocity handed to a new physics body.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Motion {
+    /// Linear velocity.
+    pub linear: Vec3,
+    /// Angular velocity.
+    pub angular: Vec3,
+}
+
+/// A cell that failed under stress; laid out as the C++ `GridFailedCell`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FailedCell {
+    /// The cell's coordinate.
+    pub coord: [u32; 3],
+    /// The material it held.
+    pub material: u32,
+}
+
+/// What a fracture found; laid out as the C++ `GridFractureSummary`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Summary {
+    /// Cells that failed.
+    pub failed_voxels: u32,
+    /// Groups of cells that held.
+    pub solid_count: u32,
+    /// Groups of cells that failed.
+    pub failed_count: u32,
+    /// The solid group the source keeps, negative for none.
+    pub retained: i32,
+    /// The mass of the failed cells.
+    pub failed_mass: f32,
+}
+
+/// One group of cells of a fracture; laid out as the C++ `GridComponent`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Component {
+    /// The least coordinate.
+    pub min: [u32; 3],
+    /// The greatest coordinate.
+    pub max: [u32; 3],
+    /// Nonzero when the group is anchored.
+    pub anchored: u32,
+    /// The cells in the group.
+    pub cell_count: u32,
+}
+
+/// The two kinds of group a fracture finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// Cells that held.
+    Solid,
+    /// Cells that failed.
+    Failed,
+}
+
+/// A voxel broken off a body; laid out as the C++ `VoxelBreak`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Break {
+    /// The entity of the body.
+    pub entity: Handle,
+    /// The body.
+    pub body: Handle,
+    /// Where the voxel was.
+    pub position: Vec3,
+    /// How the voxel was moving.
+    pub velocity: Vec3,
+    /// The material of the voxel.
+    pub material: u8,
+    /// The colour of the voxel.
+    pub color: Color,
+}
+
+/// A body that split off a piece, or kept the rest; laid out as the C++
+/// `VoxelBodySplit`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Split {
+    /// The entity of the source body.
+    pub source: Handle,
+    /// The entity of the piece.
+    pub piece: Handle,
+    /// The body of the piece.
+    pub body: Handle,
+    /// Nonzero when the piece is the source itself.
+    pub retained_source: u8,
+}
+
+/// The physics bodies a voxel body now has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    /// The rigid body, for a dynamic body.
+    pub rigid: Handle,
+    /// The static body, for any other.
+    pub fixed: Handle,
+    /// The grid of a new piece.
+    pub grid: Handle,
+    /// The entity of a new piece.
+    pub entity: Handle,
+}
+
+/// A piece of a fracture to make a body of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Piece {
+    /// The entity of the source body, whose groups and activity the piece
+    /// inherits.
+    pub source: Handle,
+    /// The kind of group.
+    pub group: Group,
+    /// The index of the group.
+    pub index: u32,
+    /// How the piece is simulated.
+    pub kind: Kind,
+    /// The anchor layer of the piece.
+    pub anchor_below: i32,
+    /// The pose of the piece.
+    pub transform: Transform,
+    /// The velocities of the piece when it is dynamic.
+    pub motion: Motion,
+    /// The handle the piece's body is stored under.
+    pub body: Handle,
+    /// The physics step during which the piece is made.
+    pub created_step: u64,
+}
+
+/// Which group of a fracture becomes a body, and how.
+#[derive(Clone, Copy)]
+struct PieceSpec {
+    /// The entity of the source body.
+    source: Handle,
+    /// The kind of group.
+    group: Group,
+    /// The index of the group.
+    index: u32,
+    /// How the piece is simulated.
+    kind: Kind,
+    /// The anchor layer of the source body.
+    anchor_below: i32,
+}
+
+/// The stress and impulse a body gathered during a pass.
+struct Damage {
+    /// The body.
+    body: Handle,
+    /// The index of its stress field.
+    slot: u32,
+    /// The impulse, summed along the directions of the impacts.
+    impulse: Vec3,
+    /// The fastest closing speed.
+    closing_speed: f32,
+}
+
+/// Where and how hard one body is hit.
+struct Hit {
+    /// The point in world space.
+    world: Vec3,
+    /// The direction the impulse acts along.
+    direction: Vec3,
+    /// How fast the shapes approach.
+    closing_speed: f32,
+}
+
+/// The bodies of a pass by the index of their physics bodies.
+#[derive(Default)]
+struct Owners {
+    /// The voxel body of each rigid body index.
+    rigid: Vec<Handle>,
+    /// The voxel body of each static body index.
+    fixed: Vec<Handle>,
+}
+
+impl Owners {
+    /// Records the voxel body of a physics body.
+    fn set(list: &mut Vec<Handle>, index: u32, body: Handle) {
+        let index = index as usize;
+        if list.len() <= index {
+            list.resize(index + 1, Handle::default());
+        }
+        list[index] = body;
+    }
+
+    /// The voxel body that owns a shape, or an invalid handle.
+    fn body_of(&self, bodies: &Bodies, shape: &ShapeRef) -> Handle {
+        let (list, index) = if shape.fixed.is_valid() {
+            (&self.fixed, shape.fixed.index)
+        } else {
+            (&self.rigid, shape.rigid.index)
+        };
+        let Some(&handle) = list.get(index as usize).filter(|handle| handle.is_valid()) else {
+            return Handle::default();
+        };
+        let Some(state) = bodies.get(handle) else {
+            return Handle::default();
+        };
+        let same = if shape.fixed.is_valid() {
+            state.fixed == shape.fixed
+        } else {
+            state.rigid == shape.rigid
+        };
+        if same { handle } else { Handle::default() }
+    }
+}
+
+/// Whether the body is old enough to take damage.
+fn settled(bodies: &Bodies, handle: Handle) -> bool {
+    !handle.is_valid()
+        || bodies
+            .get(handle)
+            .is_none_or(|body| bodies.physics_step - body.created_step >= SETTLE_STEPS)
+}
+
+impl Bodies {
+    /// Adds the stress of one hit to the body it hit.
+    fn accumulate<H: Host>(
+        &self,
+        host: &mut H,
+        pass: &mut Vec<Damage>,
+        indices: &mut [Option<usize>],
+        handle: Handle,
+        hit: &Hit,
+        impulse: f32,
+        settings: &Settings,
+    ) -> Result<(), Failure> {
+        let Some(body) = self.get(handle) else {
+            return Ok(());
+        };
+        let Some(entry) = indices.get_mut(handle.index as usize) else {
+            return Ok(());
+        };
+        let position = *entry.get_or_insert_with(|| {
+            pass.push(Damage {
+                body: handle,
+                slot: u32::try_from(pass.len()).unwrap_or(u32::MAX),
+                impulse: Vec3::ZERO,
+                closing_speed: 0.0,
+            });
+            pass.len() - 1
+        });
+        let found = &mut pass[position];
+        found.impulse += hit.direction * impulse;
+        found.closing_speed = cpp_max(found.closing_speed, hit.closing_speed);
+        let pose = host.pose(body).transform;
+        let params = ImpactParams {
+            radius: settings.maximum_damage_radius,
+            falloff_radius: settings.stress_falloff_radius,
+            fixed_step_seconds: host.fixed_step_seconds(),
+        };
+        host.add_damage(found.slot, body.grid, &pose, hit.world, impulse, &params)
+    }
+
+    /// Turns this step's impacts into damage, breaks voxels, and splits bodies
+    /// into pieces.
+    pub(super) fn process_destruction<H: Host>(&mut self, host: &mut H) -> Result<(), Failure> {
+        self.physics_step += 1;
+        self.outcome.stats = Stats::default();
+        self.outcome.breaks.clear();
+        host.begin_pass();
+        let settings = host.settings();
+        if !settings.enabled {
+            return Ok(());
+        }
+        let impacts = host.impacts();
+        if !impacts
+            .iter()
+            .any(|impact| impact.closing_speed >= settings.minimum_impact_speed)
+        {
+            return Ok(());
+        }
+        let outcome = self.destroy(host, &impacts, &settings);
+        host.end_pass();
+        outcome
+    }
+
+    /// Accumulates the damage of the impacts, then fractures each damaged body.
+    fn destroy<H: Host>(
+        &mut self,
+        host: &mut H,
+        impacts: &[Impact],
+        settings: &Settings,
+    ) -> Result<(), Failure> {
+        let mut owners = Owners::default();
+        let mut indices: Vec<Option<usize>> = Vec::new();
+        for &handle in self.table.handles() {
+            if let Some(body) = self.table.get(handle) {
+                if body.rigid.is_valid() {
+                    Owners::set(&mut owners.rigid, body.rigid.index, handle);
+                }
+                if body.fixed.is_valid() {
+                    Owners::set(&mut owners.fixed, body.fixed.index, handle);
+                }
+            }
+            if indices.len() <= handle.index as usize {
+                indices.resize(handle.index as usize + 1, None);
+            }
+        }
+        let mut pass: Vec<Damage> = Vec::new();
+        for impact in impacts {
+            if impact.closing_speed < settings.minimum_impact_speed {
+                continue;
+            }
+            let first = owners.body_of(self, &impact.shape_a);
+            let second = owners.body_of(self, &impact.shape_b);
+            if !settled(self, first) || !settled(self, second) {
+                continue;
+            }
+            self.outcome.stats.impacts += 1;
+            let offset = VOXEL_SIZE_METERS * 0.25;
+            let toward = Hit {
+                world: impact.point - impact.normal * offset,
+                direction: -impact.normal,
+                closing_speed: impact.closing_speed,
+            };
+            self.accumulate(
+                host,
+                &mut pass,
+                &mut indices,
+                first,
+                &toward,
+                impact.impulse,
+                settings,
+            )?;
+            let away = Hit {
+                world: impact.point + impact.normal * offset,
+                direction: impact.normal,
+                closing_speed: impact.closing_speed,
+            };
+            self.accumulate(
+                host,
+                &mut pass,
+                &mut indices,
+                second,
+                &away,
+                impact.impulse,
+                settings,
+            )?;
+        }
+        pass.sort_by_key(|item| item.body.index);
+        for damage in &pass {
+            self.fracture(host, damage)?;
+        }
+        Ok(())
+    }
+
+    /// Breaks the cells of one damaged body, keeps or removes what is left of
+    /// it and makes bodies of the pieces that came off.
+    fn fracture<H: Host>(&mut self, host: &mut H, damage: &Damage) -> Result<(), Failure> {
+        let handle = damage.body;
+        let Some(&body) = self.table.get(handle) else {
+            return Ok(());
+        };
+        let dynamic = body.kind == Kind::Dynamic;
+        let Some(summary) = host.analyze(damage.slot, body.grid, body.anchor_below, dynamic)?
+        else {
+            return Ok(());
+        };
+        let outcome = self.apply_fracture(host, damage, &body, &summary);
+        host.end_fracture();
+        outcome
+    }
+
+    /// Applies the fracture the host kept to the body it was found in.
+    fn apply_fracture<H: Host>(
+        &mut self,
+        host: &mut H,
+        damage: &Damage,
+        body: &Body,
+        summary: &Summary,
+    ) -> Result<(), Failure> {
+        let handle = damage.body;
+        self.outcome.stats.failed_voxels += summary.failed_voxels;
+        let pose = host.pose(body);
+        let transform = pose.transform;
+        let motion = pose.motion;
+        let source = host.owner(handle);
+        let source_kind = body.kind;
+        self.record_breaks(host, source, handle, body, &pose);
+
+        let retained = u32::try_from(summary.retained).ok();
+        if let Some(index) = retained {
+            let kept = host.component(Group::Solid, index);
+            host.retain(body.grid)?;
+            let kind = if source_kind != Kind::Dynamic && kept.anchored != 0 {
+                source_kind
+            } else {
+                Kind::Dynamic
+            };
+            let replaced = if body.kind == kind {
+                None
+            } else {
+                Some(host.change_kind(source, body, kind, &transform, &motion)?)
+            };
+            if let Some(stored) = self.table.get_mut(handle) {
+                if let Some(replaced) = replaced {
+                    stored.kind = kind;
+                    stored.rigid = replaced.rigid;
+                    stored.fixed = replaced.fixed;
+                }
+                stored.collider_version = 0;
+            }
+            host.split(&Split {
+                source,
+                piece: source,
+                body: handle,
+                retained_source: 1,
+            });
+        } else {
+            host.destroy_body(source, handle, body)?;
+            self.remove(handle);
+        }
+
+        for index in 0..summary.solid_count {
+            if retained == Some(index) {
+                continue;
+            }
+            let anchored = host.component(Group::Solid, index).anchored != 0;
+            let kind = if source_kind != Kind::Dynamic && anchored {
+                source_kind
+            } else {
+                Kind::Dynamic
+            };
+            let spec = PieceSpec {
+                source,
+                group: Group::Solid,
+                index,
+                kind,
+                anchor_below: body.anchor_below,
+            };
+            self.make_piece(host, &spec, &transform, &motion)?;
+        }
+
+        let released_impulse = damage.impulse.length();
+        let released_speed = cpp_min(
+            released_impulse / cpp_max(summary.failed_mass, 0.001),
+            damage.closing_speed,
+        );
+        let released_velocity = if source_kind == Kind::Static && released_impulse > 0.0 {
+            damage.impulse * (released_speed / released_impulse)
+        } else if source_kind == Kind::Static {
+            Vec3::ZERO
+        } else {
+            motion.linear
+        };
+        let released = Motion {
+            linear: released_velocity,
+            angular: motion.angular,
+        };
+        for index in 0..summary.failed_count {
+            let spec = PieceSpec {
+                source,
+                group: Group::Failed,
+                index,
+                kind: Kind::Dynamic,
+                anchor_below: -1,
+            };
+            self.make_piece(host, &spec, &transform, &released)?;
+        }
+        Ok(())
+    }
+
+    /// Records the voxels the fracture broke off, up to the limit.
+    fn record_breaks<H: Host>(
+        &mut self,
+        host: &mut H,
+        source: Handle,
+        handle: Handle,
+        body: &Body,
+        pose: &Pose,
+    ) {
+        let cells = host.failed_cells();
+        let colors: Vec<Color> = host
+            .grid_view(body.grid)
+            .map(|view| view.palette.iter().map(|material| material.color).collect())
+            .unwrap_or_default();
+        let size = VOXEL_SIZE_METERS;
+        for cell in cells {
+            if self.outcome.breaks.len() >= BREAK_LIMIT {
+                break;
+            }
+            let local = Vec3::new(
+                (cell.coord[0] as f32 + 0.5) * size,
+                (cell.coord[1] as f32 + 0.5) * size,
+                (cell.coord[2] as f32 + 0.5) * size,
+            );
+            let world = pose.transform.transform_point(local);
+            let material = cell.material as u8;
+            self.outcome.breaks.push(Break {
+                entity: source,
+                body: handle,
+                position: world,
+                velocity: pose.motion.linear
+                    + pose.motion.angular.cross(world - pose.transform.origin),
+                material,
+                color: colors.get(usize::from(material)).copied().unwrap_or(Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                }),
+            });
+        }
+    }
+
+    /// Makes a body of one group of the kept fracture, and reports the split.
+    fn make_piece<H: Host>(
+        &mut self,
+        host: &mut H,
+        spec: &PieceSpec,
+        source_transform: &Transform,
+        motion: &Motion,
+    ) -> Result<(), Failure> {
+        let PieceSpec {
+            source,
+            group,
+            index,
+            kind,
+            anchor_below,
+        } = *spec;
+        let component = host.component(group, index);
+        let size = VOXEL_SIZE_METERS;
+        let mut transform = *source_transform;
+        transform.origin = source_transform.transform_point(Vec3::new(
+            component.min[0] as f32 * size,
+            component.min[1] as f32 * size,
+            component.min[2] as f32 * size,
+        ));
+        let handle = self.insert(Body {
+            grid: Handle::default(),
+            rigid: Handle::default(),
+            fixed: Handle::default(),
+            kind,
+            anchor_below: anchor_below - i32::try_from(component.min[1]).unwrap_or(0),
+            collider_version: 0,
+            created_step: self.physics_step,
+        });
+        let piece = Piece {
+            source,
+            group,
+            index,
+            kind,
+            anchor_below: anchor_below - i32::try_from(component.min[1]).unwrap_or(0),
+            transform,
+            motion: *motion,
+            body: handle,
+            created_step: self.physics_step,
+        };
+        let created = match host.create_piece(&piece) {
+            Ok(created) => created,
+            Err(failure) => {
+                self.remove(handle);
+                return Err(failure);
+            }
+        };
+        if let Some(stored) = self.table.get_mut(handle) {
+            stored.grid = created.grid;
+            stored.rigid = created.rigid;
+            stored.fixed = created.fixed;
+        }
+        host.split(&Split {
+            source,
+            piece: created.entity,
+            body: handle,
+            retained_source: 0,
+        });
+        self.outcome.stats.bodies_created += 1;
+        Ok(())
+    }
+}

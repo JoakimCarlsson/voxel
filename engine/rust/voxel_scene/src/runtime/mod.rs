@@ -14,9 +14,11 @@
 //! - `behaviours`: the [`Runtime`] that joins them with the entity world
 
 mod behaviours;
+mod driver;
 mod slots;
 mod spawn;
 
 pub use behaviours::Runtime;
+pub use driver::{Access, Call, Counts, Driver, Failure, Host, Spawn, Spawned, Zone};
 pub use slots::{Channel, Entry, SlotId};
 pub use spawn::{Outcome, SpawnState, SpawnToken};

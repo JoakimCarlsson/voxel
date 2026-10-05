@@ -1,5 +1,6 @@
 //! The 4x4 float matrix, stored column-major.
 
+use crate::basis::Transform;
 use crate::vec3::Vec3;
 
 /// A 4x4 float matrix stored column-major.
@@ -25,6 +26,25 @@ impl Mat4 {
 
     /// The matrix with every entry zero.
     pub const ZERO: Self = Self { m: [0.0; 16] };
+
+    /// The column-major matrix of a transform.
+    pub fn from_transform(transform: &Transform) -> Self {
+        let mut result = Self::IDENTITY;
+        let basis = &transform.basis;
+        result.m[0] = basis.x.x;
+        result.m[1] = basis.x.y;
+        result.m[2] = basis.x.z;
+        result.m[4] = basis.y.x;
+        result.m[5] = basis.y.y;
+        result.m[6] = basis.y.z;
+        result.m[8] = basis.z.x;
+        result.m[9] = basis.z.y;
+        result.m[10] = basis.z.z;
+        result.m[12] = transform.origin.x;
+        result.m[13] = transform.origin.y;
+        result.m[14] = transform.origin.z;
+        result
+    }
 
     /// Multiplies two matrices; the result applies `other` first, then `self`.
     pub fn mul(&self, other: &Self) -> Self {

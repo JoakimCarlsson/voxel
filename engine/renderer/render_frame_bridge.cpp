@@ -159,28 +159,6 @@ bridge_style(const RenderParticleStyle& style) {
                                      flags};
 }
 
-/** @brief Converts the authored field settings. */
-[[nodiscard]] RenderBridgeFieldSettings
-bridge_field_settings(const ParticleField& field) {
-    return RenderBridgeFieldSettings{flag(field.enabled),
-                                     field.extents,
-                                     field.density,
-                                     field.velocity,
-                                     field.speed_random,
-                                     field.size_random,
-                                     field.sway,
-                                     field.sway_frequency,
-                                     field.twinkle,
-                                     field.twinkle_rate,
-                                     field.alpha,
-                                     field.edge_fade,
-                                     field.near_fade_start,
-                                     field.near_fade_end,
-                                     field.minimum_pixels,
-                                     discriminant(field.cover),
-                                     field.impact_ratio};
-}
-
 /** @brief Converts an impact burst. */
 [[nodiscard]] RenderBridgeParticleImpact
 bridge_impact(const RenderParticleImpact& impact) {
@@ -216,6 +194,27 @@ bridge_field(const RenderParticleField& field) {
 }
 
 } // namespace
+
+/** @brief Converts the authored field settings. */
+RenderBridgeFieldSettings bridge_field_settings(const ParticleField& field) {
+    return RenderBridgeFieldSettings{flag(field.enabled),
+                                     field.extents,
+                                     field.density,
+                                     field.velocity,
+                                     field.speed_random,
+                                     field.size_random,
+                                     field.sway,
+                                     field.sway_frequency,
+                                     field.twinkle,
+                                     field.twinkle_rate,
+                                     field.alpha,
+                                     field.edge_fade,
+                                     field.near_fade_start,
+                                     field.near_fade_end,
+                                     field.minimum_pixels,
+                                     discriminant(field.cover),
+                                     field.impact_ratio};
+}
 
 const RenderBridgeFrame& RenderFrameWire::fill(const RenderFrame& frame) {
     lights_.clear();

@@ -102,6 +102,22 @@ impl Runtime {
             .collect()
     }
 
+    /// The ids of the behaviours from an id onward, in execution order.
+    pub fn ids_from(&self, first: SlotId) -> Vec<SlotId> {
+        self.slots
+            .all()
+            .iter()
+            .filter(|slot| slot.id >= first)
+            .map(|slot| slot.id)
+            .collect()
+    }
+
+    /// The profiler name of a behaviour's component type; none for an id that
+    /// names no behaviour.
+    pub fn profile_name(&self, id: SlotId) -> Option<u32> {
+        self.slots.get(id).map(|slot| slot.profile_name)
+    }
+
     /// Subscribes a behaviour to events, once.
     pub fn subscribe(&mut self, kind: Channel, id: SlotId) {
         self.slots.subscribe(kind, id);

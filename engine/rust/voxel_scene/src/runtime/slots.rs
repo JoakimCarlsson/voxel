@@ -1,5 +1,7 @@
 //! The behaviours in execution order and their lifecycle state.
 
+use voxel_diagnostic::names;
+
 use crate::Handle;
 
 /// Names one behaviour for as long as it lives. Ids grow with execution order,
@@ -41,6 +43,8 @@ pub(super) struct Slot {
     pub(super) component: (u64, u64),
     /// The component type.
     pub(super) kind: String,
+    /// The profiler name interned for the component type.
+    pub(super) profile_name: u32,
     /// Whether the behaviour asked to be enabled.
     pub(super) enabled: bool,
     /// Whether it was initialized.
@@ -92,6 +96,7 @@ impl Slots {
                 entity: entry.entity,
                 component: entry.component,
                 kind: entry.kind.clone(),
+                profile_name: names::intern(&entry.kind),
                 enabled: entry.enabled,
                 initialized: false,
                 active: false,
@@ -121,6 +126,12 @@ impl Slots {
     }
 
     /// The slot with an id.
+    pub(super) fn get(&self, id: SlotId) -> Option<&Slot> {
+        let index = self.position_of(id)?;
+        self.list.get(index)
+    }
+
+    /// The slot with an id, mutably.
     pub(super) fn get_mut(&mut self, id: SlotId) -> Option<&mut Slot> {
         let index = self.position_of(id)?;
         self.list.get_mut(index)

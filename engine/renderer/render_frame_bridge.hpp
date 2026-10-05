@@ -311,6 +311,14 @@ std::int32_t voxel_render_frame_check(const RenderBridgeFrame* frame);
 } // extern "C"
 
 /**
+ * @brief Converts the authored settings of a particle field to their bridge
+ * layout.
+ * @param field Settings to convert.
+ */
+[[nodiscard]] RenderBridgeFieldSettings
+bridge_field_settings(const ParticleField& field);
+
+/**
  * Builds the bridge view of a RenderFrame and keeps the per-frame arrays it
  * points into alive until the next fill. The view also points into the scene's
  * grids and particles, so it is valid only as long as the RenderFrame is. One

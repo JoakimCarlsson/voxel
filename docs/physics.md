@@ -277,7 +277,9 @@ an add, so a step gives the same bits as that implementation did.
 ## Destruction
 
 Destruction runs after the solver, inside `Scene::step_physics`, and reads the
-impacts the step recorded. An impact below `minimum_impact_speed` is ignored.
+impacts the step recorded. The pass is `voxel_scene::bodies` in Rust, which
+keeps the table of voxel bodies and asks the scene to create, replace and
+destroy their grids, physics bodies and entities. An impact below `minimum_impact_speed` is ignored.
 Every other impact spreads stress over the voxels within
 `maximum_damage_radius` of its contact point, falling off with
 `stress_falloff_radius`, and a voxel fails when the stress it has taken this

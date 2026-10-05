@@ -121,3 +121,105 @@ void voxel_runtime_set_flag(std::uint64_t runtime, std::uint32_t flag,
 std::uint32_t voxel_runtime_flag(std::uint64_t runtime, std::uint32_t flag);
 
 } // extern "C"
+
+/**
+ * The behaviour callbacks. Rust decides the order in which behaviours are
+ * created, enabled, updated, told of events and torn down, and asks the host to
+ * perform each step that touches an object C++ owns. The structs mirror those
+ * in `engine/rust/voxel_native/src/ffi/runtime_driver.rs`.
+ */
+extern "C" {
+
+/** The steps Rust asks the host to perform. */
+enum class VoxelSceneOp : std::uint8_t {
+    initialize = 0,
+    enable = 1,
+    disable = 2,
+    teardown = 3,
+    drop = 4,
+    fixed_update = 5,
+    update = 6,
+    contact = 7,
+    destruction = 8,
+    animation_event = 9,
+    animation_status = 10,
+    zone_begin = 11,
+    zone_end = 12,
+    sweep = 13,
+    clear_objects = 14,
+    advance_animations = 15,
+    advance_particles = 16,
+    collect_events = 17,
+    clear_animation_events = 18,
+    flush_destroy_queue = 19,
+    take_replacement = 20,
+    forget_spawn = 21,
+    begin_spawn = 22,
+    realize_spawn = 23,
+    commit_spawn = 24,
+    validate_staged = 25,
+    store_queued = 26,
+    realize_staged = 27,
+    construct = 28,
+    destroy_realization = 29,
+    unload_scene = 30,
+    clear_state = 31,
+    set_error = 32,
+    handled = 33,
+};
+
+/** What Rust and the host pass each other for one op. */
+struct VoxelSceneIo {
+    std::uint64_t id;
+    std::uint32_t index;
+    std::uint32_t flag;
+    std::uint32_t first;
+    std::uint32_t second;
+    VoxelRuntimeHandle root;
+    const char* text;
+    std::size_t text_length;
+    std::uint32_t failure;
+    std::uint32_t padding;
+};
+
+static_assert(sizeof(VoxelSceneIo) == 56);
+
+/** Performs one op; returns nonzero when it failed. */
+using VoxelScenePerform = int (*)(void* user, std::uint32_t op,
+                                  VoxelSceneIo* io);
+
+/** The host of the behaviour callbacks. */
+struct VoxelSceneHost {
+    void* user;
+    VoxelScenePerform perform;
+};
+
+/** The status of a call that stopped on a failure the host keeps. */
+inline constexpr int voxel_scene_failed = 1;
+
+/** @brief Runs the fixed update of the runnable behaviours. */
+int voxel_scene_fixed_update(std::uint64_t runtime, std::uint64_t world,
+                             const VoxelSceneHost* host);
+/** @brief Delivers the contacts and voxel destruction events of a step. */
+int voxel_scene_after_physics_step(std::uint64_t runtime, std::uint64_t world,
+                                   const VoxelSceneHost* host);
+/** @brief Runs a frame of behaviours, animations and particles. */
+int voxel_scene_update(std::uint64_t runtime, std::uint64_t world,
+                       const VoxelSceneHost* host);
+/** @brief Runs the structural boundary. */
+int voxel_scene_structural_boundary(std::uint64_t runtime, std::uint64_t world,
+                                    const VoxelSceneHost* host);
+/** @brief Loads the scene the host staged. */
+int voxel_scene_load(std::uint64_t runtime, std::uint64_t world,
+                     const VoxelSceneHost* host);
+/** @brief Validates the staged scene and keeps it for the next boundary. */
+int voxel_scene_queue(std::uint64_t runtime, std::uint64_t world,
+                      const VoxelSceneHost* host);
+/** @brief Unloads the scene. */
+int voxel_scene_unload(std::uint64_t runtime, std::uint64_t world,
+                       const VoxelSceneHost* host);
+/** @brief Tears every behaviour down. */
+int voxel_scene_teardown(std::uint64_t runtime, std::uint64_t world,
+                         const VoxelSceneHost* host);
+
+} // extern "C"

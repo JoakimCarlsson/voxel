@@ -2593,7 +2593,10 @@ dependencies = [
 name = "voxel_scene"
 version = "0.1.0"
 dependencies = [
+ "voxel_diagnostic",
+ "voxel_grid",
  "voxel_math",
+ "voxel_render",
  "voxel_slot",
 ]
 

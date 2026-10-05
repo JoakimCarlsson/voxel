@@ -1,6 +1,6 @@
 [package]
 name = "voxel_scene"
-description = "The entity hierarchy of a scene: handles, parents, groups, activity, the destroy queue and the transform cache, evaluated in the C++ engine's order."
+description = "The scene integration: the entity hierarchy, the behaviour runtime and its callbacks, the voxel body table with the physics step and its destruction, the realization walk and the assembly of the render frame, evaluated in the C++ engine's order."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,5 +11,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+voxel_diagnostic = { version = "0.1.0", path = "../voxel_diagnostic" }
+voxel_grid = { version = "0.1.0", path = "../voxel_grid" }
 voxel_math = { version = "0.1.0", path = "../voxel_math" }
+voxel_render = { version = "0.1.0", path = "../voxel_render" }
 voxel_slot = { version = "0.1.0", path = "../voxel_slot" }

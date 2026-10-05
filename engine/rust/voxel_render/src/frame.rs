@@ -38,7 +38,9 @@ pub struct Extent {
     pub height: u32,
 }
 
-/// Camera pose, projection and clip data captured for one frame.
+/// Camera pose, projection and clip data captured for one frame; laid out as
+/// the C++ `RenderCamera`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Camera {
     /// World position of the view.
@@ -73,7 +75,9 @@ pub enum LightKind {
     Spot = 2,
 }
 
-/// A light's pose, colour and shadowing flags for one frame.
+/// A light's pose, colour and shadowing flags for one frame; laid out as the C++
+/// `RenderLight`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
     /// What kind of light it is.
@@ -759,7 +763,9 @@ pub enum ParticleFieldCover {
     Stop = 1,
 }
 
-/// Shared appearance and shading settings for a set of particles.
+/// Shared appearance and shading settings for a set of particles; laid out as
+/// the C++ `RenderParticleStyle`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleStyle {
     /// Sprite shape.
@@ -865,7 +871,9 @@ impl Default for Particle {
     }
 }
 
-/// The authored settings of a stateless particle field.
+/// The authored settings of a stateless particle field; laid out as the C++
+/// `ParticleField`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldSettings {
     /// Whether the effect is a field.
@@ -929,7 +937,9 @@ impl Default for FieldSettings {
     }
 }
 
-/// Carried motion of a particle field between steps.
+/// Carried motion of a particle field between steps; laid out as the C++
+/// `ParticleFieldState`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FieldState {
     /// Integrated travel.
@@ -942,7 +952,9 @@ pub struct FieldState {
     pub clock: f32,
 }
 
-/// A burst of sub particles spawned where a field particle lands.
+/// A burst of sub particles spawned where a field particle lands; laid out as
+/// the C++ `RenderParticleImpact`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleImpact {
     /// How many bursts to show.
@@ -982,7 +994,9 @@ impl Default for ParticleImpact {
     }
 }
 
-/// A stateless field of particles around a centre.
+/// A stateless field of particles around a centre; laid out as the C++
+/// `RenderParticleField`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleField {
     /// The authored field settings.
@@ -1057,3 +1071,10 @@ pub struct RenderFrame<'a> {
 
 const _: () = assert!(size_of::<Material>() == 48);
 const _: () = assert!(size_of::<Particle>() == 60);
+const _: () = assert!(size_of::<Camera>() == 128);
+const _: () = assert!(size_of::<Light>() == 80);
+const _: () = assert!(size_of::<ParticleStyle>() == 48);
+const _: () = assert!(size_of::<FieldSettings>() == 92);
+const _: () = assert!(size_of::<FieldState>() == 40);
+const _: () = assert!(size_of::<ParticleImpact>() == 228);
+const _: () = assert!(size_of::<ParticleField>() == 708);

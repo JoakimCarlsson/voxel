@@ -189,19 +189,18 @@ add_library(voxel_engine STATIC
     renderer/depth_correction.cpp
     renderer/render_frame_bridge.cpp
     renderer/renderer.cpp
-    scene/camera.cpp
     scene/entity.cpp
     scene/entity_world.cpp
     scene/animation.cpp
     scene/behavior.cpp
+    scene/bodies_bridge.cpp
     scene/component_adapters.cpp
-    scene/light.cpp
     scene/particle_collider.cpp
     scene/render_frame.cpp
     scene/scene_asset.cpp
+    scene/scene_components.cpp
     scene/scene_realization.cpp
     scene/scene_runtime.cpp
-    scene/world_volume.cpp
     scene/scene.cpp
     scene/scene_animation.cpp
     scene/scene_audio.cpp

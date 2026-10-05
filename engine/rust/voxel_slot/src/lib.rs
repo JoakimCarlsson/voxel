@@ -5,6 +5,7 @@ pub mod tagged;
 
 /// A reference to an object in a [`SlotMap`] that goes stale when the object is
 /// removed. A generation of zero is the invalid handle.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Handle {
     /// The slot the object lives in.
