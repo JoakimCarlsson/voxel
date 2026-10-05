@@ -18,7 +18,9 @@ the engine through the `voxel_native` static library like the other Rust
 crates; the worker pool it steps on is the crate `voxel_tasks`. Rust owns the
 bodies, the broadphase, the contacts, the constraint graph, the islands, the
 solver and every spatial query. It never owns a voxel grid and knows nothing of
-destruction: reading impacts and splitting grids stays in `Scene`.
+destruction: reading impacts and applying a fracture to bodies stays in
+`Scene`, while the stress, the failure of voxels and the splitting of a grid are
+the Rust crate `voxel_grid`.
 
 `engine/physics` is the thin C++ facade over it and keeps the public API of
 `PhysicsWorld`, `RigidBody`, `StaticBody` and the query types exactly as games
@@ -302,6 +304,12 @@ What the failures leave behind is decided by connectivity, never per voxel:
   window their first contacts feed straight back into the stress field: one hit
   then removes a third of a wall in a chain reaction instead of punching a hole
   in it.
+
+The stress field, the flood fills and the pieces are computed by the Rust crate
+`voxel_grid` behind `engine/voxel/grid_bridge.hpp`. `Scene` turns each impact
+into a call that adds its stress to the grid's `GridDamage`, asks `GridFracture`
+what failed and which components held, and then creates the bodies, entities
+and handles for the pieces it takes from the fracture.
 
 `DestructionStats` reports the impacts, failed voxels and bodies created by
 the last step, and the editor's Physics tab reads it.

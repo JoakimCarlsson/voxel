@@ -265,6 +265,7 @@ add_library(voxel_engine STATIC
     ui/imgui/ui_imgui.cpp
     vfx/particle_field.cpp
     vfx/particles.cpp
+    voxel/grid_bridge.cpp
     voxel/voxel_grid.cpp
 )
 if(WIN32)

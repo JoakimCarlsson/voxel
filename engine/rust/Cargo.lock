@@ -2023,6 +2023,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel_grid"
+version = "0.1.0"
+dependencies = [
+ "voxel_math",
+]
+
+[[package]]
 name = "voxel_math"
 version = "0.1.0"
 
@@ -2034,6 +2041,7 @@ dependencies = [
  "voxel_animation",
  "voxel_audio",
  "voxel_document",
+ "voxel_grid",
  "voxel_math",
  "voxel_physics",
  "voxel_render",

@@ -1,117 +1,142 @@
-#include <algorithm>
-#include <stdexcept>
+#include "voxel/grid_bridge.hpp"
+
+#include <cstddef>
+#include <exception>
+#include <utility>
+#include <vector>
 #include <voxel/voxel_grid.hpp>
 
 namespace voxel {
 
-VoxelGrid::VoxelGrid(GridDims dims, Vec3 origin)
-    : dims_{dims}, transform_{Basis{}, origin} {
-    const bool valid = dims.x > 0 && dims.y > 0 && dims.z > 0 &&
-                       dims.x <= max_dim && dims.y <= max_dim &&
-                       dims.z <= max_dim;
-    if (!valid) {
-        throw std::invalid_argument{
-            "VoxelGrid dimensions must be within [1, 256] on every axis"};
-    }
-    voxels_.assign(static_cast<std::size_t>(dims.x) * dims.y * dims.z,
-                   MaterialId{0});
+VoxelGrid::VoxelGrid(GridDims dims, Vec3 origin) : dims_{dims} {
+    std::vector<Material> palette(palette_size);
     for (std::size_t id = 0; id < palette_size; ++id) {
-        palette_[id] = default_material(static_cast<MaterialId>(id));
+        palette[id] = default_material(static_cast<MaterialId>(id));
     }
+    GridBridgeState state{};
+    VoxelGridInternal::throw_if_failed(voxel_grid_create(
+        &dims, &origin, palette.data(), palette.size(), &token_, &state));
+    VoxelGridInternal::apply(*this, state);
+}
+
+VoxelGrid::VoxelGrid(std::uint64_t token, GridDims dims) noexcept
+    : token_{token}, dims_{dims} {}
+
+VoxelGrid::~VoxelGrid() {
+    if (token_ != 0) {
+        voxel_grid_destroy(token_);
+    }
+}
+
+VoxelGrid::VoxelGrid(VoxelGrid&& other) noexcept
+    : token_{std::exchange(other.token_, 0)}, dims_{other.dims_},
+      transform_{other.transform_}, version_{other.version_},
+      transform_version_{other.transform_version_},
+      cells_{std::move(other.cells_)}, palette_{std::move(other.palette_)},
+      mirrored_version_{other.mirrored_version_} {}
+
+VoxelGrid& VoxelGrid::operator=(VoxelGrid&& other) noexcept {
+    if (this != &other) {
+        if (token_ != 0) {
+            voxel_grid_destroy(token_);
+        }
+        token_ = std::exchange(other.token_, 0);
+        dims_ = other.dims_;
+        transform_ = other.transform_;
+        version_ = other.version_;
+        transform_version_ = other.transform_version_;
+        cells_ = std::move(other.cells_);
+        palette_ = std::move(other.palette_);
+        mirrored_version_ = other.mirrored_version_;
+    }
+    return *this;
 }
 
 void VoxelGrid::set_origin(Vec3 origin) noexcept {
-    if (transform_.origin == origin) {
-        return;
-    }
-    transform_.origin = origin;
-    ++transform_version_;
+    Transform next = transform_;
+    next.origin = origin;
+    set_transform(next);
 }
 
 void VoxelGrid::set_transform(const Transform& transform) noexcept {
-    if (transform_ == transform) {
-        return;
+    GridBridgeState state{};
+    if (voxel_grid_set_transform(token_, &transform, &state) != 0) {
+        std::terminate();
     }
-    transform_ = transform;
-    ++transform_version_;
+    VoxelGridInternal::apply(*this, state);
 }
 
 bool VoxelGrid::contains(VoxelCoord coord) const noexcept {
     return coord.x < dims_.x && coord.y < dims_.y && coord.z < dims_.z;
 }
 
-std::size_t VoxelGrid::index_of(VoxelCoord coord) const noexcept {
-    return coord.x +
-           static_cast<std::size_t>(dims_.x) *
-               (coord.y + static_cast<std::size_t>(dims_.y) * coord.z);
-}
-
 MaterialId VoxelGrid::at(VoxelCoord coord) const {
-    if (!contains(coord)) {
-        throw std::out_of_range{"VoxelGrid coordinate is outside the grid"};
-    }
-    return voxels_[index_of(coord)];
+    std::uint32_t material{};
+    VoxelGridInternal::throw_if_failed(
+        voxel_grid_get(token_, coord, &material));
+    return static_cast<MaterialId>(material);
 }
 
 void VoxelGrid::set(VoxelCoord coord, MaterialId material) {
-    if (!contains(coord)) {
-        throw std::out_of_range{"VoxelGrid coordinate is outside the grid"};
-    }
-    voxels_[index_of(coord)] = material;
-    ++version_;
+    GridBridgeState state{};
+    VoxelGridInternal::throw_if_failed(
+        voxel_grid_set(token_, coord, material, &state));
+    VoxelGridInternal::apply(*this, state);
 }
 
 void VoxelGrid::fill(VoxelBox box, MaterialId material) {
-    if (!contains(box.min) || !contains(box.max)) {
-        throw std::out_of_range{"VoxelGrid fill box is outside the grid"};
-    }
-    if (box.max.x < box.min.x || box.max.y < box.min.y ||
-        box.max.z < box.min.z) {
-        throw std::invalid_argument{"VoxelGrid fill box is inverted"};
-    }
-    for (std::uint32_t z = box.min.z; z <= box.max.z; ++z) {
-        for (std::uint32_t y = box.min.y; y <= box.max.y; ++y) {
-            for (std::uint32_t x = box.min.x; x <= box.max.x; ++x) {
-                voxels_[index_of(VoxelCoord{x, y, z})] = material;
-            }
-        }
-    }
-    ++version_;
+    GridBridgeState state{};
+    VoxelGridInternal::throw_if_failed(
+        voxel_grid_fill(token_, &box, material, &state));
+    VoxelGridInternal::apply(*this, state);
 }
 
 void VoxelGrid::set_cells(std::span<const MaterialId> cells) {
-    if (cells.size() != voxels_.size()) {
-        throw std::invalid_argument{
-            "VoxelGrid cell count does not match the grid dimensions"};
-    }
-    std::copy(cells.begin(), cells.end(), voxels_.begin());
-    ++version_;
+    GridBridgeState state{};
+    VoxelGridInternal::throw_if_failed(
+        voxel_grid_set_cells(token_, cells.data(), cells.size(), &state));
+    VoxelGridInternal::apply(*this, state);
 }
 
 void VoxelGrid::set_material(MaterialId id, Material material) noexcept {
-    palette_[id] = material;
-    ++version_;
+    GridBridgeState state{};
+    if (voxel_grid_set_material(token_, id, &material, &state) != 0) {
+        std::terminate();
+    }
+    VoxelGridInternal::apply(*this, state);
 }
 
 const Material& VoxelGrid::material(MaterialId id) const noexcept {
+    refresh_mirror();
     return palette_[id];
 }
 
 void VoxelGrid::set_palette(std::span<const Material> palette) {
-    if (palette.size() != palette_size) {
-        throw std::invalid_argument{
-            "VoxelGrid palette must have exactly 256 entries"};
-    }
-    std::copy(palette.begin(), palette.end(), palette_.begin());
-    ++version_;
+    GridBridgeState state{};
+    VoxelGridInternal::throw_if_failed(
+        voxel_grid_set_palette(token_, palette.data(), palette.size(), &state));
+    VoxelGridInternal::apply(*this, state);
 }
 
 std::span<const MaterialId> VoxelGrid::materials() const noexcept {
-    return voxels_;
+    refresh_mirror();
+    return cells_;
 }
 
 std::span<const Material> VoxelGrid::palette() const noexcept {
+    refresh_mirror();
     return palette_;
+}
+
+void VoxelGrid::refresh_mirror() const noexcept {
+    if (mirrored_version_ == version_) {
+        return;
+    }
+    cells_.resize(static_cast<std::size_t>(dims_.x) * dims_.y * dims_.z);
+    palette_.resize(palette_size);
+    voxel_grid_read_cells(token_, cells_.data(), cells_.size());
+    voxel_grid_read_palette(token_, palette_.data(), palette_.size());
+    mirrored_version_ = version_;
 }
 
 } // namespace voxel

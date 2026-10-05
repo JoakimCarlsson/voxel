@@ -16,6 +16,7 @@ mod buffer;
 mod document;
 mod document_layout;
 mod entities;
+mod grid;
 mod physics;
 mod physics_types;
 mod registry;

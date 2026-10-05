@@ -33,6 +33,10 @@ struct VoxelBox {
 /**
  * @brief Dense grid of palette-indexed voxels with a pose and a versioned
  * palette.
+ *
+ * The voxels, the palette and the versions live in the Rust crate
+ * `voxel_grid`; this class names them and keeps a read copy of the voxels and
+ * the palette that it refreshes when a view is asked for after a write.
  */
 class VoxelGrid final {
   public:
@@ -47,6 +51,14 @@ class VoxelGrid final {
      * @throws std::invalid_argument If a dimension is out of range.
      */
     explicit VoxelGrid(GridDims dims, Vec3 origin = {});
+    /** @brief Destroys the grid and its Rust storage. */
+    ~VoxelGrid();
+    VoxelGrid(const VoxelGrid&) = delete;
+    VoxelGrid& operator=(const VoxelGrid&) = delete;
+    /** @brief Takes over the storage of another grid, which becomes empty. */
+    VoxelGrid(VoxelGrid&& other) noexcept;
+    /** @brief Takes over the storage of another grid, which becomes empty. */
+    VoxelGrid& operator=(VoxelGrid&& other) noexcept;
 
     /** @brief Returns the grid extent. */
     [[nodiscard]] GridDims dims() const noexcept {
@@ -107,9 +119,15 @@ class VoxelGrid final {
      */
     void set_palette(std::span<const Material> palette);
 
-    /** @brief Returns every voxel, x fastest then y then z. */
+    /**
+     * @brief Returns every voxel, x fastest then y then z.
+     * @return A view that stays valid until the next write.
+     */
     [[nodiscard]] std::span<const MaterialId> materials() const noexcept;
-    /** @brief Returns the palette. */
+    /**
+     * @brief Returns the palette.
+     * @return A view that stays valid until the next write.
+     */
     [[nodiscard]] std::span<const Material> palette() const noexcept;
     /**
      * @brief Returns the content version, bumped by every voxel or palette
@@ -124,15 +142,22 @@ class VoxelGrid final {
     }
 
   private:
-    /** @brief Maps a coordinate to its linear voxel index. */
-    [[nodiscard]] std::size_t index_of(VoxelCoord coord) const noexcept;
+    friend struct VoxelGridInternal;
 
-    GridDims dims_;
+    /** @brief Creates a grid over storage Rust already holds. */
+    VoxelGrid(std::uint64_t token, GridDims dims) noexcept;
+    /** @brief Copies the voxels and the palette from Rust when they changed
+     * since the last copy. */
+    void refresh_mirror() const noexcept;
+
+    std::uint64_t token_{};
+    GridDims dims_{};
     Transform transform_;
-    std::vector<MaterialId> voxels_;
-    std::array<Material, palette_size> palette_{};
-    std::uint64_t version_{1};
-    std::uint64_t transform_version_{1};
+    std::uint64_t version_{};
+    std::uint64_t transform_version_{};
+    mutable std::vector<MaterialId> cells_;
+    mutable std::vector<Material> palette_;
+    mutable std::uint64_t mirrored_version_{};
 };
 
 } // namespace voxel

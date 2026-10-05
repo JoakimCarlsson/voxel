@@ -10,7 +10,11 @@ renderer draws.
 
 `VoxelGrid` depends on nothing but the standard library and
 [math](../core/math.md), so it can be built and tested without a window or a
-graphics device.
+graphics device. The cells, the palette and both versions are stored by the Rust
+crate `voxel_grid`; the class names that storage, owns it for its lifetime and
+is move-only. `materials()`, `palette()` and `material()` read a copy that is
+refreshed from Rust the first time it is asked for after a write, so a view
+stays valid only until the next write.
 
 Grids are created with
 [`Scene::create_voxel_grid`](../scene/scene.md). A scene may hold up to 64, and

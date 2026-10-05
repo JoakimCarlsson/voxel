@@ -5,13 +5,14 @@
 #include "scene/entity_transforms.hpp"
 #include "scene/entity_world.hpp"
 #include "scene/particle_collider.hpp"
+#include "voxel/grid_bridge.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <queue>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -55,19 +56,6 @@ inline constexpr float particle_mover_rest_speed_squared = 0.05F * 0.05F;
 [[nodiscard]] std::size_t cell_index(GridDims dims, VoxelCoord coord) noexcept {
     return coord.x + static_cast<std::size_t>(dims.x) *
                          (coord.y + static_cast<std::size_t>(dims.y) * coord.z);
-}
-
-/**
- * @brief Converts a linear cell index back to coordinates; the inverse of
- * cell_index.
- * @param dims Grid dimensions.
- * @param index Linear cell index.
- */
-[[nodiscard]] VoxelCoord cell_coord(GridDims dims, std::size_t index) noexcept {
-    const auto x = static_cast<std::uint32_t>(index % dims.x);
-    index /= dims.x;
-    const auto y = static_cast<std::uint32_t>(index % dims.y);
-    return {x, y, static_cast<std::uint32_t>(index / dims.y)};
 }
 
 /**
@@ -491,15 +479,6 @@ void attach_body_slot(EntityComponents& components, const auto& state) {
     }
 }
 
-/** Connected group of solid cells found when a grid splits, with its bounds and
- * whether it is anchored. */
-struct Component {
-    std::vector<std::size_t> cells;
-    VoxelCoord min{};
-    VoxelCoord max{};
-    bool anchored{};
-};
-
 [[nodiscard]] std::
     vector<VoxelBodyHandle>
     /**
@@ -511,83 +490,6 @@ struct Component {
     std::vector<VoxelBodyHandle> result(impl.voxel_bodies.handles().begin(),
                                         impl.voxel_bodies.handles().end());
     std::ranges::sort(result, {}, &VoxelBodyHandle::index);
-    return result;
-}
-
-[[nodiscard]] std::
-    vector<Component>
-    /**
-     * @brief Finds the face-connected groups of selected cells with a
-     * breadth-first search.
-     * @param grid Grid that defines the dimensions.
-     * @param selected One flag per cell saying whether it is part of a group.
-     * @param anchor_below Cells at or below this layer anchor their group;
-     * negative anchors none.
-     * @return The groups in order of their first cell.
-     */
-    connected_components(const VoxelGrid& grid,
-                         const std::vector<bool>& selected,
-                         std::int32_t anchor_below) {
-    const GridDims dims = grid.dims();
-    std::vector<bool> visited(selected.size());
-    std::vector<Component> result;
-    constexpr std::array<std::array<std::int32_t, 3>, 6> offsets{{
-        {{-1, 0, 0}},
-        {{1, 0, 0}},
-        {{0, -1, 0}},
-        {{0, 1, 0}},
-        {{0, 0, -1}},
-        {{0, 0, 1}},
-    }};
-    for (std::size_t start = 0; start < selected.size(); ++start) {
-        if (!selected[start] || visited[start]) {
-            continue;
-        }
-        Component component{};
-        component.min = cell_coord(dims, start);
-        component.max = component.min;
-        std::queue<std::size_t> pending;
-        pending.push(start);
-        visited[start] = true;
-        while (!pending.empty()) {
-            const std::size_t current = pending.front();
-            pending.pop();
-            component.cells.push_back(current);
-            const VoxelCoord coord = cell_coord(dims, current);
-            component.min = {std::min(component.min.x, coord.x),
-                             std::min(component.min.y, coord.y),
-                             std::min(component.min.z, coord.z)};
-            component.max = {std::max(component.max.x, coord.x),
-                             std::max(component.max.y, coord.y),
-                             std::max(component.max.z, coord.z)};
-            component.anchored =
-                component.anchored ||
-                static_cast<std::int32_t>(coord.y) <= anchor_below;
-            for (const auto& offset : offsets) {
-                const std::int32_t x =
-                    static_cast<std::int32_t>(coord.x) + offset[0];
-                const std::int32_t y =
-                    static_cast<std::int32_t>(coord.y) + offset[1];
-                const std::int32_t z =
-                    static_cast<std::int32_t>(coord.z) + offset[2];
-                if (x < 0 || y < 0 || z < 0 ||
-                    x >= static_cast<std::int32_t>(dims.x) ||
-                    y >= static_cast<std::int32_t>(dims.y) ||
-                    z >= static_cast<std::int32_t>(dims.z)) {
-                    continue;
-                }
-                const std::size_t next =
-                    cell_index(dims, {static_cast<std::uint32_t>(x),
-                                      static_cast<std::uint32_t>(y),
-                                      static_cast<std::uint32_t>(z)});
-                if (selected[next] && !visited[next]) {
-                    visited[next] = true;
-                    pending.push(next);
-                }
-            }
-        }
-        result.push_back(std::move(component));
-    }
     return result;
 }
 
@@ -675,45 +577,28 @@ void set_state_kind(auto& impl, VoxelBodyState& state, EntityHandle owner,
  * The piece inherits the source entity's groups and activity.
  * @param impl Scene state.
  * @param source Entity of the source body.
- * @param source_dims Dimensions of the source grid.
- * @param palette Palette copied to the piece.
- * @param source_cells Cells of the source grid.
- * @param component Group of cells that forms the piece.
+ * @param fracture Fracture that found the group.
+ * @param group Kind of the group.
+ * @param index Index of the group.
  * @param kind Kind of the new body.
  * @param anchor_below Anchor layer of the source body.
  * @param source_transform Transform of the source grid.
  * @param motion Velocities of the new body when it is dynamic.
  * @return Handle of the new voxel body.
  */
-create_piece(auto& impl, EntityHandle source, GridDims source_dims,
-             const std::array<Material, VoxelGrid::palette_size>& palette,
-             std::span<const MaterialId> source_cells,
-             const Component& component, VoxelBodyKind kind,
+create_piece(auto& impl, EntityHandle source, GridFracture& fracture,
+             FractureGroup group, std::uint32_t index, VoxelBodyKind kind,
              std::int32_t anchor_below, Transform source_transform,
              const MotionState& motion) {
-    const GridDims dims{component.max.x - component.min.x + 1,
-                        component.max.y - component.min.y + 1,
-                        component.max.z - component.min.z + 1};
+    const GridComponent component = fracture.component(group, index);
     const float size = VoxelGrid::voxel_size_meters;
     Transform transform = source_transform;
     transform.origin = transform_point(
         source_transform, Vec3{static_cast<float>(component.min.x) * size,
                                static_cast<float>(component.min.y) * size,
                                static_cast<float>(component.min.z) * size});
-    const VoxelGridHandle grid = impl.grids.emplace(dims);
-    VoxelGrid& target = impl.grids.at(grid);
-    target.set_transform(transform);
-    target.set_palette(palette);
-    std::vector<MaterialId> cells(
-        static_cast<std::size_t>(dims.x) * dims.y * dims.z, MaterialId{0});
-    for (const std::size_t index : component.cells) {
-        const VoxelCoord coord = cell_coord(source_dims, index);
-        cells[cell_index(dims, VoxelCoord{coord.x - component.min.x,
-                                          coord.y - component.min.y,
-                                          coord.z - component.min.z})] =
-            source_cells[index];
-    }
-    target.set_cells(cells);
+    const VoxelGridHandle grid =
+        impl.grids.emplace(fracture.take_piece(group, index, transform));
     VoxelBodyState state{};
     state.grid = grid;
     state.kind = kind;
@@ -1014,7 +899,7 @@ void Scene::Impl::process_destruction() {
     }
     struct DamageBuffer {
         VoxelBodyHandle body{};
-        std::vector<float> stress;
+        GridDamage field;
         Vec3 impulse{};
         float closing_speed{};
     };
@@ -1067,66 +952,20 @@ void Scene::Impl::process_destruction() {
         }
         const VoxelBodyState& state = voxel_bodies.at(handle);
         const VoxelGrid& grid = grids.at(state.grid);
-        const GridDims dims = grid.dims();
         std::size_t& damage_index = damage_indices[handle.index];
         if (damage_index == no_damage) {
             damage_index = damage.size();
-            damage.push_back(DamageBuffer{
-                handle, std::vector<float>(grid.materials().size()), {}});
+            damage.push_back(DamageBuffer{handle, GridDamage{grid}, {}, {}});
         }
         DamageBuffer* found = &damage[damage_index];
         found->impulse = found->impulse + point.direction * impulse;
         found->closing_speed =
             std::max(found->closing_speed, point.closing_speed);
-        const Transform transform = state_transform(*this, state);
-        const Vec3 local =
-            transposed(transform.basis) * (point.world - transform.origin);
-        const float size = VoxelGrid::voxel_size_meters;
-        const float radius = destruction_settings.maximum_damage_radius;
-        const std::int32_t min_x = std::max(
-            0,
-            static_cast<std::int32_t>(std::floor((local.x - radius) / size)));
-        const std::int32_t min_y = std::max(
-            0,
-            static_cast<std::int32_t>(std::floor((local.y - radius) / size)));
-        const std::int32_t min_z = std::max(
-            0,
-            static_cast<std::int32_t>(std::floor((local.z - radius) / size)));
-        const std::int32_t max_x = std::min(
-            static_cast<std::int32_t>(dims.x) - 1,
-            static_cast<std::int32_t>(std::floor((local.x + radius) / size)));
-        const std::int32_t max_y = std::min(
-            static_cast<std::int32_t>(dims.y) - 1,
-            static_cast<std::int32_t>(std::floor((local.y + radius) / size)));
-        const std::int32_t max_z = std::min(
-            static_cast<std::int32_t>(dims.z) - 1,
-            static_cast<std::int32_t>(std::floor((local.z + radius) / size)));
-        const float force = impulse / physics.settings().fixed_step_seconds;
-        const float base_stress = force / (size * size);
-        const float falloff =
-            std::max(destruction_settings.stress_falloff_radius, size * 0.5F);
-        for (std::int32_t z = min_z; z <= max_z; ++z) {
-            for (std::int32_t y = min_y; y <= max_y; ++y) {
-                for (std::int32_t x = min_x; x <= max_x; ++x) {
-                    const VoxelCoord coord{static_cast<std::uint32_t>(x),
-                                           static_cast<std::uint32_t>(y),
-                                           static_cast<std::uint32_t>(z)};
-                    const std::size_t index = cell_index(dims, coord);
-                    if (grid.materials()[index] == 0) {
-                        continue;
-                    }
-                    const Vec3 center{(static_cast<float>(x) + 0.5F) * size,
-                                      (static_cast<float>(y) + 0.5F) * size,
-                                      (static_cast<float>(z) + 0.5F) * size};
-                    const float distance = length(center - local);
-                    if (distance <= radius) {
-                        const float ratio = distance / falloff;
-                        found->stress[index] +=
-                            base_stress / (1.0F + ratio * ratio);
-                    }
-                }
-            }
-        }
+        found->field.add_impact(
+            grid, state_transform(*this, state), point.world, impulse,
+            GridImpactParams{destruction_settings.maximum_damage_radius,
+                             destruction_settings.stress_falloff_radius,
+                             physics.settings().fixed_step_seconds});
     };
 
     const auto settled = [&](VoxelBodyHandle handle) {
@@ -1164,25 +1003,14 @@ void Scene::Impl::process_destruction() {
         }
         VoxelBodyState& state = voxel_bodies.at(buffer.body);
         VoxelGrid& source = grids.at(state.grid);
-        const GridDims dims = source.dims();
-        std::vector<MaterialId> cells(source.materials().begin(),
-                                      source.materials().end());
-        std::array<Material, VoxelGrid::palette_size> palette{};
-        std::ranges::copy(source.palette(), palette.begin());
-        std::vector<bool> failed(cells.size());
-        std::vector<bool> remaining(cells.size());
-        for (std::size_t i = 0; i < cells.size(); ++i) {
-            if (cells[i] == 0) {
-                continue;
-            }
-            const float strength = palette[cells[i]].strength;
-            failed[i] = std::isfinite(strength) && buffer.stress[i] >= strength;
-            remaining[i] = !failed[i];
-            destruction_stats.failed_voxels += failed[i] ? 1U : 0U;
-        }
-        if (std::ranges::none_of(failed, [](bool value) { return value; })) {
+        std::optional<GridFracture> found = GridFracture::analyze(
+            source, buffer.field, state.anchor_below, is_dynamic(state.kind));
+        if (!found) {
             continue;
         }
+        GridFracture& fracture = *found;
+        const GridFractureSummary& summary = fracture.summary();
+        destruction_stats.failed_voxels += summary.failed_voxels;
         const Transform transform = state_transform(*this, state);
         const EntityHandle source_entity = voxel_body_owners.owner(buffer.body);
         const VoxelBodyKind source_kind = state.kind;
@@ -1198,57 +1026,29 @@ void Scene::Impl::process_destruction() {
             motion.angular = body.angular_velocity();
         }
         const float size = VoxelGrid::voxel_size_meters;
-        for (std::size_t i = 0;
-             i < cells.size() && voxel_breaks.size() < voxel_break_limit; ++i) {
-            if (!failed[i]) {
-                continue;
+        for (const GridFailedCell& cell : fracture.failed_cells()) {
+            if (voxel_breaks.size() >= voxel_break_limit) {
+                break;
             }
-            const VoxelCoord coord = cell_coord(dims, i);
-            const Vec3 local{(static_cast<float>(coord.x) + 0.5F) * size,
-                             (static_cast<float>(coord.y) + 0.5F) * size,
-                             (static_cast<float>(coord.z) + 0.5F) * size};
+            const Vec3 local{(static_cast<float>(cell.coord.x) + 0.5F) * size,
+                             (static_cast<float>(cell.coord.y) + 0.5F) * size,
+                             (static_cast<float>(cell.coord.z) + 0.5F) * size};
             const Vec3 world = transform_point(transform, local);
+            const MaterialId material = static_cast<MaterialId>(cell.material);
             voxel_breaks.push_back(VoxelBreak{
                 source_entity, buffer.body, world,
                 motion.linear + cross(motion.angular, world - transform.origin),
-                cells[i], palette[cells[i]].color});
+                material, source.palette()[material].color});
         }
-        std::vector<Component> solid_components =
-            connected_components(source, remaining, anchor_below);
-        std::vector<Component> failed_components =
-            connected_components(source, failed, -1);
-        std::size_t retained = std::numeric_limits<std::size_t>::max();
-        for (std::size_t i = 0; i < solid_components.size(); ++i) {
-            const bool eligible =
-                is_dynamic(source_kind) || solid_components[i].anchored;
-            if (eligible &&
-                (retained == std::numeric_limits<std::size_t>::max() ||
-                 solid_components[i].cells.size() >
-                     solid_components[retained].cells.size())) {
-                retained = i;
-            }
-        }
-        if (retained == std::numeric_limits<std::size_t>::max() &&
-            !solid_components.empty()) {
-            retained = static_cast<std::size_t>(std::distance(
-                solid_components.begin(),
-                std::ranges::max_element(solid_components, {},
-                                         [](const Component& component) {
-                                             return component.cells.size();
-                                         })));
-        }
-        if (retained != std::numeric_limits<std::size_t>::max()) {
-            std::vector<bool> keep(cells.size());
-            for (const std::size_t index : solid_components[retained].cells) {
-                keep[index] = true;
-            }
-            for (std::size_t i = 0; i < cells.size(); ++i) {
-                if (!keep[i] && source.materials()[i] != 0) {
-                    source.set(cell_coord(dims, i), 0);
-                }
-            }
+        const bool has_retained = summary.retained >= 0;
+        const auto retained_index =
+            static_cast<std::uint32_t>(summary.retained);
+        if (has_retained) {
+            const GridComponent kept =
+                fracture.component(FractureGroup::Solid, retained_index);
+            fracture.retain_in(source);
             const VoxelBodyKind retained_kind =
-                !is_dynamic(source_kind) && solid_components[retained].anchored
+                !is_dynamic(source_kind) && kept.anchored != 0
                     ? source_kind
                     : VoxelBodyKind::Dynamic;
             set_state_kind(*this, state, source_entity, retained_kind,
@@ -1276,31 +1076,25 @@ void Scene::Impl::process_destruction() {
             }
             remove_voxel_body_components(source_entity, removed, buffer.body);
         }
-        for (std::size_t i = 0; i < solid_components.size(); ++i) {
-            if (i == retained) {
+        for (std::uint32_t i = 0; i < summary.solid_count; ++i) {
+            if (has_retained && i == retained_index) {
                 continue;
             }
-            const VoxelBodyKind kind =
-                !is_dynamic(source_kind) && solid_components[i].anchored
-                    ? source_kind
-                    : VoxelBodyKind::Dynamic;
+            const bool anchored =
+                fracture.component(FractureGroup::Solid, i).anchored != 0;
+            const VoxelBodyKind kind = !is_dynamic(source_kind) && anchored
+                                           ? source_kind
+                                           : VoxelBodyKind::Dynamic;
             const VoxelBodyHandle piece = create_piece(
-                *this, source_entity, dims, palette, cells, solid_components[i],
-                kind, anchor_below, transform, motion);
+                *this, source_entity, fracture, FractureGroup::Solid, i, kind,
+                anchor_below, transform, motion);
             push_split(
                 {source_entity, voxel_body_owners.owner(piece), piece, false});
             ++destruction_stats.bodies_created;
         }
-        float failed_mass{};
-        for (const Component& component : failed_components) {
-            for (const std::size_t index : component.cells) {
-                failed_mass += std::max(palette[cells[index]].density, 0.001F) *
-                               std::pow(VoxelGrid::voxel_size_meters, 3.0F);
-            }
-        }
         const float released_impulse = length(buffer.impulse);
         const float released_speed =
-            std::min(released_impulse / std::max(failed_mass, 0.001F),
+            std::min(released_impulse / std::max(summary.failed_mass, 0.001F),
                      buffer.closing_speed);
         const Vec3 released_velocity =
             source_kind == VoxelBodyKind::Static && released_impulse > 0.0F
@@ -1308,9 +1102,9 @@ void Scene::Impl::process_destruction() {
                 : (source_kind == VoxelBodyKind::Static ? Vec3{}
                                                         : motion.linear);
         const MotionState released{released_velocity, motion.angular};
-        for (const Component& component : failed_components) {
+        for (std::uint32_t i = 0; i < summary.failed_count; ++i) {
             const VoxelBodyHandle piece = create_piece(
-                *this, source_entity, dims, palette, cells, component,
+                *this, source_entity, fracture, FractureGroup::Failed, i,
                 VoxelBodyKind::Dynamic, -1, transform, released);
             push_split(
                 {source_entity, voxel_body_owners.owner(piece), piece, false});
