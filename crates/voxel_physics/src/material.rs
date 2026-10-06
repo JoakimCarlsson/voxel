@@ -3,7 +3,7 @@
 //! [`Material`] is the physics material; [`clamped`] builds one from authored
 //! values.
 
-use voxel_math::cpp_max;
+use voxel_math::select_max;
 
 /// Surface and mass properties of a physics shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,9 +39,9 @@ const MIN_DENSITY: f32 = 0.001;
 /// zero.
 pub fn clamped(density: f32, friction: f32, restitution: f32, rolling_resistance: f32) -> Material {
     Material {
-        density: cpp_max(density, MIN_DENSITY),
-        friction: cpp_max(friction, 0.0),
-        restitution: cpp_max(restitution, 0.0),
-        rolling_resistance: cpp_max(rolling_resistance, 0.0),
+        density: select_max(density, MIN_DENSITY),
+        friction: select_max(friction, 0.0),
+        restitution: select_max(restitution, 0.0),
+        rolling_resistance: select_max(rolling_resistance, 0.0),
     }
 }

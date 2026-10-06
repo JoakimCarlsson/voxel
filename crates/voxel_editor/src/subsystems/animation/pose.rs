@@ -4,45 +4,12 @@
 use std::f32::consts::PI;
 
 use voxel_document::{EntityRecord, Guid};
-use voxel_math::{Basis, Quat, Transform, Vec3};
+use voxel_math::{Quat, Transform, Vec3};
 use voxel_slot::Handle;
-use voxel_stage::{Preview, Stage};
+use voxel_stage::{Preview, Stage, basis_from_rotation_scale, basis_rotation, basis_scale};
 
 use super::preview::PoseStage;
 use super::state::NodePose;
-
-/// The lengths of a basis's axes, the first negated when it mirrors.
-pub fn basis_scale(basis: &Basis) -> Vec3 {
-    let scale = Vec3::new(basis.x.length(), basis.y.length(), basis.z.length());
-    if basis.determinant() < 0.0 {
-        Vec3::new(-scale.x, scale.y, scale.z)
-    } else {
-        scale
-    }
-}
-
-/// The rotation of a basis once its scale is taken out.
-pub fn basis_rotation(basis: &Basis) -> Quat {
-    let scale = basis_scale(basis);
-    let axis = |column: Vec3, length: f32, fallback: Vec3| {
-        if length == 0.0 {
-            fallback
-        } else {
-            column / length
-        }
-    };
-    Quat::from_basis(Basis::new(
-        axis(basis.x, scale.x, Vec3::new(1.0, 0.0, 0.0)),
-        axis(basis.y, scale.y, Vec3::new(0.0, 1.0, 0.0)),
-        axis(basis.z, scale.z, Vec3::new(0.0, 0.0, 1.0)),
-    ))
-}
-
-/// The basis of a rotation and a scale.
-pub fn basis_from_rotation_scale(rotation: Quat, scale: Vec3) -> Basis {
-    let basis = rotation.to_basis();
-    Basis::new(basis.x * scale.x, basis.y * scale.y, basis.z * scale.z)
-}
 
 /// The roll, pitch and yaw of a rotation in degrees, as the editor shows it.
 pub fn euler_degrees(rotation: Quat) -> Vec3 {

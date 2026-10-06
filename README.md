@@ -1,40 +1,35 @@
 # Voxel
 
-A C++23 voxel game engine and a Rust editor for it: a winit window backed by a wgpu swapchain that
-raymarches 10 cm voxels from a game-controlled camera, with traced soft
-shadows, ambient occlusion and a temporal denoiser, and a fixed-step
-rigid-body physics world with box colliders that voxel grids can be attached
-to. The engine and the game are separate CMake targets; the engine owns
-platform and renderer lifetime and a `Scene` of cameras, voxel grids,
-directional, point and spot lights, rigid and static bodies, and an
-environment (sky, ambient, exposure, tonemapping) that the game fills in
-through `voxel::App`. Geometry is authored in MagicaVoxel and composed into scenes of
-entities that carry components, with reusable hierarchies saved as prefabs and
-gameplay written as compiled C++ behaviour components.
+A Rust voxel game engine and an editor for it: a winit window backed by a wgpu
+swapchain that raymarches 10 cm voxels from a game-controlled camera, with
+traced soft shadows, ambient occlusion and a temporal denoiser, and a
+fixed-step rigid-body physics world with box colliders that voxel grids can be
+attached to. The engine owns platform and renderer lifetime and a `Scene` of
+cameras, voxel grids, directional, point and spot lights, rigid and static
+bodies, and an environment (sky, ambient, exposure, tonemapping) that the game
+fills in through `voxel_engine::App`. Geometry is authored in MagicaVoxel and
+composed into scenes of entities that carry components, with reusable
+hierarchies saved as prefabs and gameplay written as Rust behaviour components.
 
-The repository is the tool. The Rust workspace is at the root, with its crates in
-`crates/`; the C++ engine lives under `cpp/`. `cpp/engine/` is the library a game links: the runtime
-and the authored data model it loads, entities, components, scenes and prefabs
-included. `crates/voxel_authoring` is the editing layer over it, undo history and the
+The repository is the tool. The Cargo workspace is at the root, with its crates
+in `crates/`. `voxel_engine` is the crate a game depends on: the runtime and
+the authored data model it loads, entities, components, scenes and prefabs
+included. `voxel_authoring` is the editing layer over it, undo history and the
 session protocol, which no game links. The `voxel_editor` and `voxel_cli` crates
 are the two programs built on it: the one a person drives and the one an agent
-drives. The editor is Rust end to end, on its own UI toolkit `voxel_gui`.
+drives. The editor is built on its own UI toolkit, `voxel_gui`.
 
-A game is not part of this repository. A game is a
-**project**: a directory of vox models, prefabs and scenes plus its own CMake
-project, kept wherever its author keeps it, which the editor opens, edits and
-plays. The editor opens a project, shows it live in the real engine, and writes the same files the
-game loads. See [docs/editor.md](docs/editor.md).
+A game is not part of this repository. A game is a **project**: a directory of
+vox models, prefabs and scenes plus its own Cargo project, kept wherever its
+author keeps it, which the editor opens, edits and plays. The editor opens a
+project, shows it live in the real engine, and writes the same files the game
+loads. See [docs/editor.md](docs/editor.md).
 
 The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVoxel.
 
 ## Requirements
 
-- CMake 3.25 or newer
-- Ninja
-- A C++23 compiler
 - Rust 1.88 or newer with `cargo`
-- clang-format, clang-tidy and run-clang-tidy
 - GNU Make
 - A GPU driver wgpu can use: Vulkan on Linux, Vulkan or DirectX 12 on
   Windows, Metal on macOS. No graphics SDK or shader compiler is needed. The
@@ -46,57 +41,30 @@ The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVox
 make run    # Build and start the editor (cargo run --release -p voxel_editor)
 make debug  # Build and start a debug editor
 make build  # Build the editor without running it
-make build TARGET=engine # Build only the standalone C++ engine
-make build TARGET=cli # Build the command-line front end with cargo
-make env    # Build the CLI and the editor and put them on the PATH
-make profile # Build the engine with Tracy instrumentation
-make fmt    # Format first-party Rust and C++
-make lint   # Check formatting, run clang-tidy, rustfmt and clippy
-cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings  # Rust checks at the root
+make build TARGET=cli # Build the command-line front end (target/debug/voxel)
+make env    # cargo install the CLI and the editor
+make fmt    # cargo fmt --all
+make lint   # rustfmt check and clippy with warnings denied
+make test   # cargo test --workspace
 ```
 
-`make build` accepts `TARGET=editor` (the default), `engine` and `cli`.
+`make build` accepts `TARGET=editor` (the default) and `cli`.
 
 The editor draws its own interface with `voxel_gui`; a game draws no debug
-interface of its own. The engine is instrumented for the Tracy profiler, but that instrumentation is compiled out unless configured on,
-which `make profile` does. See
-[docs/getting-started.md](docs/getting-started.md).
-
-The first configure downloads pinned stb sources,
-plus Tracy when profiling is enabled, and the first build lets Cargo fetch the
-Rust crates `Cargo.lock` pins, wgpu and winit among them. The WGSL
-shaders live in the `voxel_render` crate and are compiled by wgpu when the
-renderer builds its pipelines.
+interface of its own. The first build lets Cargo fetch the crates `Cargo.lock`
+pins, wgpu and winit among them. The WGSL shaders live in the `voxel_render`
+crate and are compiled by wgpu when the renderer builds its pipelines.
 
 ## Tests
 
 ```sh
 cargo test --workspace
 cargo test -p voxel_editor
-make build TARGET=engine
-ctest --test-dir build/engine --output-on-failure
 ```
 
 The tests are headless and need no window or graphics device. The editor can
 also render itself offscreen for a look without a display:
 `voxel_editor <project> --capture out.png --frames 6 --size 1600x900`.
-
-## Build the engine independently
-
-The engine is a standalone CMake project and does not require the game or root
-workspace:
-
-```sh
-cmake -S cpp/engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/engine --target voxel_engine
-```
-
-The editor and the CLI are Cargo crates and need no CMake:
-
-```sh
-cargo build --release -p voxel_editor
-cargo build -p voxel_cli
-```
 
 ## Documentation
 
@@ -119,69 +87,69 @@ Guides:
 
 API reference:
 
-| Page | Types |
+| Page | Contents |
 | --- | --- |
-| [Engine](docs/api/engine.md) | `run`, `RunOptions`, `App`, `AppContext`, `FrameInfo` |
-| [Desktop](docs/api/desktop.md) | `CursorShape`, `FileDrop`, `FileDialog`, `FileFilter`, `preference_directory`, `request_quit`, `raise_window`, `open_path`, `reveal_path` |
-| [Process](docs/api/process.md) | `Process`, `ProcessConfig` |
-| [Image](docs/api/image.md) | `Image`, `write_png`, `save_png` |
-| [Profiler](docs/api/core/profiler.md) | `ProfileName`, `ProfileScope`, `profiling`, `profile_counter`, `profile_thread_name` |
-| [Profile capture](docs/api/core/profile-capture.md) | `ProfileCapture`, `ProfileFrame`, `ProfileZone`, `ProfileCounter`, `ProfileTrack`, `ProfileCaptureReader`, `load_profile_capture`, `ProfileSummary`, `ProfileStatistic`, `ProfileCounterStatistic`, `ProfileDistribution`, `summarize_profile`, `profile_trace_json` |
-| [Input](docs/api/input.md) | `InputMap`, `Input`, `Key`, `MouseButton` |
-| [Window](docs/api/window.md) | `WindowConfig`, `WindowMode` |
-| [Asset library](docs/api/asset-library.md) | `AssetLibrary` |
-| [Project](docs/api/project.md) | `ProjectSettings`, `ProjectResult`, `create_project`, `build_project`, `BehaviorRequest`, `add_project_behavior` |
-| [Project tree](docs/api/project-tree.md) | `ProjectTree`, `ProjectEntry`, `EntryKind`, `DocumentAssetKind`, `TreeChange`, `TreeChangeKind`, `create_document_asset`, `remove_project_entry` |
-| [Scene](docs/api/scene/scene.md) | `Scene` |
-| [Entity](docs/api/scene/entity.md) | `Entity`, `EntityConfig`, `EntityHandle`, `SceneRayCastHit`, `TransformStats` |
-| [Scene change](docs/api/scene/scene-change.md) | `SceneChange`, `SceneChangeKind`, `SceneComponentKind`, `SceneComponentRef` |
-| [Camera](docs/api/scene/camera.md) | `Camera`, `ProjectionMode`, `KeepAspect` |
-| [Light](docs/api/scene/light.md) | `Light`, `DirectionalLight`, `PointLight`, `SpotLight`, `SkyMode` |
-| [Environment](docs/api/scene/environment.md) | `Environment`, `BackgroundMode`, `SkyModel`, `AmbientSource`, `ExposureMode`, `AutoExposure`, `Clouds`, `Atmosphere`, `Tonemapper` |
-| [Weather](docs/api/scene/weather.md) | `Weather`, `SurfaceWeather`, `Lightning` |
-| [Animation](docs/api/scene/animation.md) | `AnimationPlayer`, `AnimationWorld`, `AnimationSample`, `AnimationTrigger`, `AnimationClipEntry` |
-| [Animation clips](docs/api/scene/animation-clip.md) | `AnimationClipAsset`, `AnimationTrack`, `AnimationKey`, `AnimationTrackKind`, `AnimationInterpolation`, `AnimationLoopMode`, `AnimationRange`, `validate_animation_clip` and the file forms |
-| [Scene animation](docs/api/scene/scene-animation.md) | `animation_clip_handle`, `validate_animation_document` |
-| [World volume](docs/api/scene/world-volume.md) | `WorldVolume`, `WorldVolumeDims` |
-| [Particles](docs/api/scene/particles.md) | `ParticleWorld`, `ParticleEmitter`, `Particle`, `ParticleCollider`, `ParticleContact`, `ParticleStats` |
-| [Particle effects](docs/api/scene/particle-effect.md) | `ParticleEffectAsset`, `ParticleEmission`, `ParticleParameter`, `ParticleParameterId`, `ParticleCurve`, `ParticleGradient`, `ParticleColor`, `ParticleTurbulence`, `ParticleCollision`, `ParticleSubEmitter`, `ParticleDraw`, `validate_particle_effect` and the file forms |
-| [Scene particles](docs/api/scene/scene-particles.md) | `particle_effect_handle`, `reload_particle_effect`, `validate_particles_document` |
-| [Audio values](docs/api/audio/audio.md) | `AudioFrames`, `AudioBusId`, `audio_buses`, `AudioRolloff`, `AudioStreamPolicy`, `AudioPlaybackState`, `AudioPlaybackStatus`, `AudioAttenuation`, `AudioCone`, `AudioOneShot`, `AudioBusSettings`, `AudioMixBus`, `AudioReverb`, `AudioStats` |
-| [Audio clips](docs/api/audio/audio-clip.md) | `AudioClip`, `AudioClipInfo`, `AudioFormat`, `decode_audio`, `load_audio_clip`, `read_audio_clip_info`, `resolved_stream_policy`, `make_audio_tone` |
-| [Audio resources](docs/api/audio/audio-resource.md) | `AudioResourceAsset`, `AudioResourceEntry`, `AudioRange`, `AudioSelectionMode`, `AudioSelector`, `AudioSelection`, `validate_audio_resource` and the file forms |
-| [Audio world](docs/api/audio/audio-world.md) | `AudioWorld`, `AudioWorldConfig`, `AudioBackendKind`, `AudioSource`, `AudioListener`, `AudioBus`, `AudioMix` |
-| [Audio zones](docs/api/audio/audio-zone.md) | `AudioZone`, `AudioZoneSettings`, `AudioEnvironment`, `AudioObstructionSettings`, `AudioObstructionQuery`, `blend` |
-| [Scene audio](docs/api/scene/scene-audio.md) | `audio_resource_handle`, `submit_scene_audio`, `resolve_audio_obstruction`, `validate_audio_document`, `SceneAudioStats` |
-| [Material](docs/api/voxel/material.md) | `Material`, `MaterialId`, `MaterialType`, `MaterialBand` |
-| [Voxel grid](docs/api/voxel/voxel-grid.md) | `VoxelGrid`, `GridDims`, `VoxelCoord`, `VoxelBox` |
-| [Voxel body](docs/api/voxel/voxel-body.md) | `VoxelBodyConfig`, `VoxelBodyKind`, `DestructionSettings`, `DestructionStats` |
-| [Vox model](docs/api/voxel/vox-model.md) | `VoxModel`, `VoxObject`, `VoxPlacement` |
-| [Guid](docs/api/authoring/guid.md) | `Guid`, `GuidHash`, `generate_guid`, `to_string`, `guid_from_string` |
-| [Property values](docs/api/authoring/property.md) | `PropertyType`, `PropertyValue`, `PropertyEntry`, `AssetReference`, `EntityReference` |
-| [Component types](docs/api/authoring/component-type.md) | `ComponentTypeDescriptor`, `PropertyDescriptor`, `PropertyEnumOption`, `ComponentRegistry`, `ComponentSource`, `BehaviorFactory`, `component_keys` |
-| [Component adapter](docs/api/authoring/component-adapter.md) | `ComponentAdapter`, `ComponentContext` |
-| [Entity document](docs/api/authoring/entity-document.md) | `EntityDocument`, `EntityRecord`, `ComponentRecord`, `PrefabInstanceRecord`, `PropertyOverride`, `NodeRef`, `NodeKind`, `DocumentDiagnostic` |
-| [Scene assets](docs/api/authoring/scene-asset.md) | `SceneAsset`, `PrefabAsset`, `UiAsset`, `SceneSettings`, `EnvironmentSettings` |
-| [Asset metadata](docs/api/authoring/asset-meta.md) | `AssetMeta`, `AssetIndex`, `AssetIndexEntry` |
-| [Document files](docs/api/authoring/document-file.md) | `load_scene`, `save_scene`, `load_prefab`, `save_prefab`, `load_ui`, `save_ui` and the text forms |
-| [Game schema](docs/api/authoring/game-schema.md) | `GameSchema`, `export_game_schema`, `apply_game_schema`, `executable_identity` |
-| [Scene realisation](docs/api/scene/scene-realization.md) | `Realization`, `RealizeConfig`, `RealizeInput`, `RealizedEntity`, `RealizedBehavior`, `attach_voxel_body`, `detach_voxel_body` |
-| [Scene runtime](docs/api/scene/scene-runtime.md) | `SceneRuntime`, `SpawnRequest`, `SpawnToken`, `SpawnResult`, `SpawnState` |
-| [Behavior](docs/api/scene/behavior.md) | `Behavior`, `BehaviorRegistrar` |
-| [Engine events](docs/api/scene/engine-events.md) | `ContactEvent`, `ContactPhase`, `VoxelDestructionEvent` |
-| [Rigid body](docs/api/physics/rigid-body.md) | `RigidBody` |
-| [Static body](docs/api/physics/static-body.md) | `StaticBody` |
-| [Box shape](docs/api/physics/box-shape.md) | `BoxShape`, `ShapeIndex` |
-| [Shape cast](docs/api/physics/shape-cast.md) | `ShapeCastQuery`, `ShapeCastHit`, `ShapeOverlapQuery`, `ShapeOverlapContact` |
-| [Physics material](docs/api/physics/physics-material.md) | `PhysicsMaterial` |
-| [Physics world](docs/api/physics/physics-world.md) | `PhysicsWorld`, `PhysicsSettings`, `PhysicsStats`, `PhysicsContactEvent` |
-| [Ray cast](docs/api/physics/ray-cast.md) | `RayCastQuery`, `RayCastHit` |
-| [Ui](docs/api/ui/ui.md) | `Ui`, `Record`, `DrawStats`, `Event`, `EventKind` |
-| [Node](docs/api/ui/ui-node.md) | `Node`, `Kind`, `LayoutPreset`, `SizeFlags`, `GrowDirection`, `MouseFilter`, `FocusMode`, `Side` |
-| [Ui types](docs/api/ui/ui-types.md) | `Color4`, `TextureId`, `with_alpha`, `modulated` |
-| [Theme](docs/api/ui/ui-theme.md) | `Theme`, `ThemeKey`, `StyleBox`, `StyleBoxKind`, `Margins`, `flat_style`, `empty_style`, `default_theme` |
-| [Math](docs/api/core/math.md) | `Vec2`, `Vec3`, `Rect2`, `Color`, `Mat4`, `Basis`, `Quat`, `Transform`, `Pose`, `Aabb`, `ClipRange` |
-| [Projection](docs/api/core/projection.md) | `Projection` |
-| [Handle](docs/api/core/handle.md) | `Handle` and the public handle aliases |
+| [Engine](docs/api/engine.md) | `run`, `RunOptions`, `App`, `AppContext` and `FrameInfo` of `voxel_engine`, the only crate a game depends on. |
+| [Desktop](docs/api/desktop.md) | The `voxel_engine::desktop` module exposes the desktop capabilities of the platform layer, `voxel_window`: file drop, cursor shapes, mouse mode, clipboard, native file dialogs, window focus, display scale and the per-user configuration directory, expressed in engine terms. |
+| [Process](docs/api/process.md) | A child process with its output captured. |
+| [Image](docs/api/image.md) | The `voxel_image` crate holds the one thing the engine does with a block of pixels: write a PNG. |
+| [Profiler](docs/api/core/profiler.md) | Zones and counters a game adds to the engine's frame profile. |
+| [Profile capture](docs/api/core/profile-capture.md) | Reading, summarising and converting the `.vprof` captures a game writes with `--profile`, in the `voxel_diagnostic` crate. |
+| [Input](docs/api/input.md) | The input API separates game actions from physical devices. |
+| [Window](docs/api/window.md) | `WindowConfig` is what a game passes to `run_with_window`, or sets in `RunOptions::window`, to describe the window the engine opens. |
+| [Asset library](docs/api/asset-library.md) | Loads and caches assets under one root directory. |
+| [Project](docs/api/project.md) | Creating a project, building its game and adding behaviours to it. |
+| [Project tree](docs/api/project-tree.md) | The project's files as the editor browses them, and the changes the operating system reports while it is open. |
+| [Scene](docs/api/scene/scene.md) | `Scene` is `voxel_stage::Stage`, the single live scene of the engine and of the editor's preview. |
+| [Entity](docs/api/scene/entity.md) | `Entity` is the scene's stable, named, spatial object. |
+| [Scene change](docs/api/scene/scene-change.md) | `Scene` records what happened to it in a read-only stream of `SceneChange` values. |
+| [Camera](docs/api/scene/camera.md) | A perspective or orthographic camera without scene-node machinery. |
+| [Light](docs/api/scene/light.md) | Three light types share one `Light` struct holding what every light has. |
+| [Environment](docs/api/scene/environment.md) | Per-scene settings that are not attached to any object: what the camera sees where nothing is hit, where ambient light comes from, how strong ambient occlusion is, how thick the fog is, and how the final image is exposed and tonemapped. |
+| [Weather](docs/api/scene/weather.md) | The weather state a game asks the renderer to show: which way the wind blows, how wet or snowy the ground is and how bright a lightning flash is, plus the cover map that keeps all of it out from under roofs. |
+| [Animation](docs/api/scene/animation.md) | `voxel_animation::World` owns animation clips and players; a Scene owns one, reachable through `Scene::animation()` and `Scene::animation_mut()`, the way it owns its audio world and physics world. |
+| [Animation clips](docs/api/scene/animation-clip.md) | An animation clip is a `.anim` asset: UTF-8 JSON with a `.meta` sidecar, written by the same writer as `.scene` and `.audio`. |
+| [Scene animation](docs/api/scene/scene-animation.md) | The scene layer's glue between authored documents and the animation world, matching scene audio. |
+| [World volume](docs/api/scene/world-volume.md) | The settings of the dense occupancy volume the renderer traces shadows and reflections through, reached with `scene.world_volume()` and `scene.world_volume_mut()` the way `Scene::environment_mut()` is. |
+| [Particles](docs/api/scene/particles.md) | `voxel_particles::ParticleWorld` owns the loaded particle effects and the emitters that simulate them, the way the animation world owns clips and players. |
+| [Particle effects](docs/api/scene/particle-effect.md) | A particle effect is a `.particles` asset: UTF-8 JSON with a `.meta` sidecar, written by the same writer as `.anim` and `.audio`. |
+| [Scene particles](docs/api/scene/scene-particles.md) | The scene layer's glue between authored documents and the ParticleWorld, matching scene animation. |
+| [Audio values](docs/api/audio/audio.md) | `voxel_engine::audio` is the `voxel_audio` crate. |
+| [Audio clips](docs/api/audio/audio-clip.md) | A `Clip` is immutable decoded audio: interleaved 32-bit float samples plus the metadata describing them. |
+| [Audio resources](docs/api/audio/audio-resource.md) | A `.audio` file is an authored selection resource: an ordered list of clips with weights, a selection mode, recent-repeat avoidance and gain and pitch ranges. |
+| [Audio world](docs/api/audio/audio-world.md) | `AudioWorld` owns clips, selection resources, sources, listeners, zones, mix buses, playback voices and the boundary to the backend. |
+| [Audio zones](docs/api/audio/audio-zone.md) | A zone is a transformable box that says how a region sounds. |
+| [Scene audio](docs/api/scene/scene-audio.md) | The seam between a Scene and its audio world. |
+| [Material](docs/api/voxel/material.md) | What a voxel is made of: its colour and shading properties, and the physical behaviour the physics and destruction systems read from it. |
+| [Voxel grid](docs/api/voxel/voxel-grid.md) | A dense block of voxels with one material per cell, its own 256-entry palette and a rigid transform placing it in the world. |
+| [Voxel body](docs/api/voxel/voxel-body.md) | Voxel bodies, their configuration and the destruction split a physics step reports. |
+| [Vox model](docs/api/voxel/vox-model.md) | A MagicaVoxel `.vox` file loaded into engine space: its named models, the scene graph that places them, and one 256-entry palette. |
+| [Guid](docs/api/authoring/guid.md) | A random 128-bit identifier. |
+| [Property values](docs/api/authoring/property.md) | One self-describing value in an authored component record. |
+| [Component types](docs/api/authoring/component-type.md) | Every component type declares a stable key, a schema version, its editable properties with defaults, and its multiplicity and dependency rules. |
+| [Component adapter](docs/api/authoring/component-adapter.md) | How one engine component type becomes runtime state. |
+| [Entity document](docs/api/authoring/entity-document.md) | The headless record model shared by scenes and prefabs: a flat list of entity records and prefab instance records, each with a persistent `Guid`, a parent id and a sibling `order`. |
+| [Scene assets](docs/api/authoring/scene-asset.md) | A scene and a prefab share the entity document record model and differ in role: a scene is a level with its own settings, a prefab is a reusable hierarchy instantiated into scenes and other prefabs. |
+| [Asset metadata](docs/api/authoring/asset-meta.md) | Every `.vox`, `.scene`, `.prefab`, `.ui`, `.audio`, `.anim`, `.particles` and audio-clip asset has a committed `<asset>.meta` sidecar holding its `Guid`. |
+| [Document files](docs/api/authoring/document-file.md) | Reads and writes `.scene`, `.prefab` and `.ui` as versioned UTF-8 JSON with stable field ordering and deterministic formatting, so reviews, merges and diffs are practical. |
+| [Game schema](docs/api/authoring/game-schema.md) | How an external game's component types reach the editor. |
+| [Scene realisation](docs/api/scene/scene-realization.md) | Turns authored records into runtime objects through the typed `Scene` API. |
+| [Scene runtime](docs/api/scene/scene-runtime.md) | `voxel_engine::Runtime` owns the gameplay side of a loaded scene: the behaviours, the spawn queue, the scene transition queue and the event delivery. |
+| [Behavior](docs/api/scene/behavior.md) | A gameplay component written in Rust, supplied by the game and created by the `Runtime` from a factory registered in the `ComponentRegistry`. |
+| [Engine events](docs/api/scene/engine-events.md) | Typed buffered events for the two things gameplay most often reacts to. |
+| [Rigid body](docs/api/physics/rigid-body.md) | A dynamic body simulated by the physics world: it has mass, falls under gravity, collides with other bodies and can be pushed around with impulses and forces. |
+| [Static body](docs/api/physics/static-body.md) | An immovable collider: floors, walls and anything else rigid bodies rest on. |
+| [Box shape](docs/api/physics/box-shape.md) | The one collider type. |
+| [Shape cast](docs/api/physics/shape-cast.md) | Box sweeps and box overlaps against the physics world. |
+| [Physics material](docs/api/physics/physics-material.md) | The surface and bulk properties of one box shape. |
+| [Physics world](docs/api/physics/physics-world.md) | The simulation, in the crate `voxel_physics`. |
+| [Ray cast](docs/api/physics/ray-cast.md) | `Query` describes a finite line segment through the physics world. |
+| [Ui](docs/api/ui/ui.md) | A scene's interface is one `voxel_ui` control tree: one `World` holding every control and theme, one interface inside it with a root control, the fallback theme, and the focus, hover and popup state that routing needs. |
+| [Node](docs/api/ui/ui-node.md) | A control of an interface is a `Control` stored in the `World` arena and named by a `Node` handle. |
+| [Ui types](docs/api/ui/ui-types.md) | `Color` is straight red, green, blue and alpha as `f32`, opaque white by default. |
+| [Theme](docs/api/ui/ui-theme.md) | A `Theme` maps a control type and an item name to a value. |
+| [Math](docs/api/core/math.md) | Small hand-rolled vector and matrix types in the `voxel_math` crate, which `voxel_engine` re-exports as `math`. |
+| [Projection](docs/api/core/projection.md) | Projection matrices and the queries needed to recover the parameters that built them. |
+| [Handle](docs/api/core/handle.md) | Everything a Scene owns is addressed by a handle rather than a reference or an index. |
 
 `AGENTS.md` holds the rules for changing this repository.

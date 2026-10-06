@@ -1,5 +1,5 @@
 //! Sampling of the curves and gradients an effect authors, in the order the
-//! C++ particle effect samples them.
+//! particle effect samples them.
 
 use voxel_render::frame::Color;
 

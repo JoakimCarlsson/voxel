@@ -7,7 +7,7 @@ use crate::collision::ray_cast;
 use crate::collision::shape_cast;
 use crate::shape;
 use crate::world;
-use voxel_math::{Basis, Vec3, cpp_min};
+use voxel_math::{Basis, Vec3, select_min};
 
 use crate::collision::{BoxPose, Manifold, box_aabb, collide_boxes};
 
@@ -125,7 +125,7 @@ impl world::World {
             return None;
         }
         let mut clamped = *query;
-        clamped.max_fraction = cpp_min(query.max_fraction, 1.0);
+        clamped.max_fraction = select_min(query.max_fraction, 1.0);
         self.prepare_queries();
         self.nearest_shape_cast_hit(&clamped)
     }

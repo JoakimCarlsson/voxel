@@ -7,7 +7,7 @@ use crate::solver;
 use crate::world;
 use std::time::Instant;
 
-use voxel_math::cpp_min;
+use voxel_math::select_min;
 
 use crate::body::WorldAccess;
 use crate::contact::{AWAKE_SET, SoftnessParams, make_softness};
@@ -108,7 +108,7 @@ impl world::World {
     fn solver_context(&self, time: StepTime) -> solver::Context {
         let settings = &self.settings;
         let inv_h = 1.0 / time.h;
-        let contact_hertz = cpp_min(settings.contact_hertz, MAX_CONTACT_HERTZ_FRACTION * inv_h);
+        let contact_hertz = select_min(settings.contact_hertz, MAX_CONTACT_HERTZ_FRACTION * inv_h);
         solver::Context {
             dt: time.dt,
             inv_dt: time.inv_dt,

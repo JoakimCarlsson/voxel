@@ -1,7 +1,7 @@
 //! Reusing the previous manifold of a contact while its boxes barely move.
 
 use crate::collision;
-use voxel_math::{Basis, Quat, Transform, Vec3, cpp_min};
+use voxel_math::{Basis, Quat, Transform, Vec3, select_min};
 
 use crate::collision::BoxPose;
 use crate::contact::Contact;
@@ -86,7 +86,7 @@ pub fn try_reuse(contact: &mut Contact, poses: &Poses, tolerances: &collision::T
 
     let rotation_a = Quat::from_basis(poses.a.basis);
     let rotation_b = Quat::from_basis(poses.b.basis);
-    let angular = cpp_min(
+    let angular = select_min(
         rotation_closeness(rotation_a, contact.cache.rotation_a),
         rotation_closeness(rotation_b, contact.cache.rotation_b),
     );

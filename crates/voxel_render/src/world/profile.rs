@@ -33,7 +33,7 @@ const NANOSECONDS_PER_MILLISECOND: f64 = 1.0e6;
 /// A GPU zone of a profiled frame, timed from the frame's first timestamp.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuZone {
-    /// The pass, named as the C++ renderer names its GPU zones.
+    /// The pass, named as the renderer names its GPU zones.
     pub name: &'static str,
     /// The index in the frame's zones of the enclosing zone; none at the top.
     pub parent: Option<usize>,

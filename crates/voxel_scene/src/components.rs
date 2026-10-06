@@ -43,8 +43,7 @@ pub enum Kind {
 /// How many kinds of component there are.
 pub const KINDS: usize = 13;
 
-/// A reference to a component of the change log; laid out as the C++
-/// `SceneComponentRef`.
+/// A reference to a component of the change log; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ComponentRef {
@@ -56,7 +55,7 @@ pub struct ComponentRef {
     pub generation: u32,
 }
 
-/// One structural change; laid out as the C++ `SceneChange`.
+/// One structural change; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Change {

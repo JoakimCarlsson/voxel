@@ -1,5 +1,5 @@
 //! Generational handles and the slot map that issues them, with the issue and
-//! iteration order of the C++ engine's `SlotMap`.
+//! iteration order of the engine's `SlotMap`.
 
 pub mod tagged;
 
@@ -31,7 +31,7 @@ struct Slot<T> {
 
 /// Objects addressed by [`Handle`]. Freed slots are reused last in, first out,
 /// and removal swaps the last live handle into the vacated place in the live
-/// list, exactly as the C++ container does.
+/// list, exactly.
 pub struct SlotMap<T> {
     /// Every slot ever made.
     slots: Vec<Slot<T>>,

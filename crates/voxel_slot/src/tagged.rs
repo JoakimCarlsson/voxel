@@ -97,7 +97,7 @@ impl<Tag> fmt::Debug for Handle<Tag> {
 pub struct StaleHandle;
 
 impl fmt::Display for StaleHandle {
-    /// Writes the message the C++ engine throws.
+    /// Writes the message the engine throws.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("Handle does not refer to a live object")
     }
@@ -118,11 +118,11 @@ struct Slot<T> {
 /// Generational storage that hands out stable handles and lists live handles
 /// in insertion-swap order.
 ///
-/// Observable behaviour matches the C++ `SlotMap`: the most recently freed
+/// Observable behaviour matches `SlotMap`: the most recently freed
 /// index is reused first, a new slot starts at generation 1, erasing
 /// increments the generation with wrapping arithmetic, and erasing moves the
 /// last live handle into the erased handle's position in
-/// [`handles`](Self::handles). Erasing costs O(1) here; the C++ engine
+/// [`handles`](Self::handles). Erasing costs O(1) here; the engine
 /// searches linearly for the same position.
 pub struct SlotMap<T, Tag> {
     /// Slots indexed by handle index.
@@ -207,11 +207,11 @@ impl<T, Tag> SlotMap<T, Tag> {
     ///
     /// # Panics
     ///
-    /// Panics when the handle is stale, where the C++ engine throws
+    /// Panics when the handle is stale, where the engine throws
     /// `std::out_of_range`.
     #[allow(
         clippy::expect_used,
-        reason = "a stale handle here is a broken internal invariant, as the throwing C++ lookup"
+        reason = "a stale handle here is a broken internal invariant, as a throwing lookup"
     )]
     pub fn at(&self, handle: Handle<Tag>) -> &T {
         self.find(handle)
@@ -222,11 +222,11 @@ impl<T, Tag> SlotMap<T, Tag> {
     ///
     /// # Panics
     ///
-    /// Panics when the handle is stale, where the C++ engine throws
+    /// Panics when the handle is stale, where the engine throws
     /// `std::out_of_range`.
     #[allow(
         clippy::expect_used,
-        reason = "a stale handle here is a broken internal invariant, as the throwing C++ lookup"
+        reason = "a stale handle here is a broken internal invariant, as a throwing lookup"
     )]
     pub fn at_mut(&mut self, handle: Handle<Tag>) -> &mut T {
         self.find_mut(handle)

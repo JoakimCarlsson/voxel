@@ -72,6 +72,21 @@ pub struct WorldConfig {
     pub ramp_seconds: f32,
 }
 
+impl Default for WorldConfig {
+    /// A silent world at the default rate and voice budget.
+    fn default() -> Self {
+        Self {
+            backend: Backend::Null,
+            sample_rate: DEFAULT_SAMPLE_RATE,
+            voice_budget: DEFAULT_VOICE_BUDGET,
+            command_capacity: 1024,
+            stream_voices: 4,
+            stream_buffer_frames: 16_384,
+            ramp_seconds: 0.02,
+        }
+    }
+}
+
 impl WorldConfig {
     /// Raises zero and too-small fields to their defaults and minimums.
     pub fn normalized(mut self) -> Self {

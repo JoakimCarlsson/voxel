@@ -27,7 +27,7 @@ pub mod mode {
     pub const GLYPH: u32 = 3;
 }
 
-/// One interface vertex, laid out exactly as the C++ `ui::DrawVertex`.
+/// One interface vertex, laid out exactly as `ui::DrawVertex`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct UiVertex {

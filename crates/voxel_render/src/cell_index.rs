@@ -1,7 +1,7 @@
 //! A uniform cell index over a set of grids: for every cell, which grids'
 //! padded bounds touch it. Shadow rays walk it to find the grids worth tracing.
 
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 
 use crate::grid_table::{GridRecord, world_bounds};
 
@@ -44,18 +44,18 @@ pub fn build(records: &[GridRecord], members: &[u32], base: u32) -> Vec<u32> {
     let mut high = bounds[0].1;
     for (bound_low, bound_high) in &bounds {
         low = Vec3::new(
-            voxel_math::cpp_min(low.x, bound_low.x),
-            voxel_math::cpp_min(low.y, bound_low.y),
-            voxel_math::cpp_min(low.z, bound_low.z),
+            voxel_math::select_min(low.x, bound_low.x),
+            voxel_math::select_min(low.y, bound_low.y),
+            voxel_math::select_min(low.z, bound_low.z),
         );
         high = Vec3::new(
-            cpp_max(high.x, bound_high.x),
-            cpp_max(high.y, bound_high.y),
-            cpp_max(high.z, bound_high.z),
+            select_max(high.x, bound_high.x),
+            select_max(high.y, bound_high.y),
+            select_max(high.z, bound_high.z),
         );
     }
-    let longest = cpp_max(cpp_max(high.x - low.x, high.y - low.y), high.z - low.z);
-    let cell = cpp_max(MIN_CELL_METERS, longest / MAX_CELLS_PER_AXIS as f32);
+    let longest = select_max(select_max(high.x - low.x, high.y - low.y), high.z - low.z);
+    let cell = select_max(MIN_CELL_METERS, longest / MAX_CELLS_PER_AXIS as f32);
     let cells_along = |extent: f32| ((extent / cell).ceil() as u32).clamp(1, MAX_CELLS_PER_AXIS);
     let dims = [
         cells_along(high.x - low.x),

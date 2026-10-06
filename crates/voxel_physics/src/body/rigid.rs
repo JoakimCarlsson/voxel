@@ -3,7 +3,7 @@
 use crate::body;
 use crate::shape;
 use crate::shape::Cuboid;
-use voxel_math::{Basis, Quat, Transform, Vec3, cpp_max};
+use voxel_math::{Basis, Quat, Transform, Vec3, select_max};
 
 use crate::body::{ChangeLog, WorldAccess};
 
@@ -309,7 +309,7 @@ impl Rigid {
 
     /// Sets the linear damping, clamped to zero or more.
     pub fn set_linear_damp(&mut self, damp: f32) {
-        self.linear_damp = cpp_max(damp, 0.0);
+        self.linear_damp = select_max(damp, 0.0);
     }
 
     /// Returns the linear damping.
@@ -319,7 +319,7 @@ impl Rigid {
 
     /// Sets the angular damping, clamped to zero or more.
     pub fn set_angular_damp(&mut self, damp: f32) {
-        self.angular_damp = cpp_max(damp, 0.0);
+        self.angular_damp = select_max(damp, 0.0);
     }
 
     /// Returns the angular damping.

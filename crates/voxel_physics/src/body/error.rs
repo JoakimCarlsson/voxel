@@ -1,4 +1,4 @@
-//! Errors reported by body operations that throw in the C++ engine.
+//! Errors reported by body operations that throw in the engine.
 
 use std::fmt;
 
@@ -12,7 +12,7 @@ pub enum Error {
 }
 
 impl fmt::Display for Error {
-    /// Writes the message of the C++ exception the error replaces.
+    /// Writes the message of the exception the error replaces.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ShapeIndexOutOfRange => formatter.write_str("Shape index is outside the body"),

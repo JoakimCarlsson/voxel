@@ -143,11 +143,11 @@ fn launch_failures() {
 
     let tested = project.run(&["test"]);
     assert!(!tested.result.ok());
-    assert_eq!(tested.result.error_key(), "not_built");
+    assert_eq!(tested.result.error_key(), "no_cargo_project");
 
     let built = project.run(&["project", "build"]);
     assert!(!built.result.ok());
-    assert_eq!(built.result.error_key(), "no_cmake_project");
+    assert_eq!(built.result.error_key(), "no_cargo_project");
 
     let planned = project.run(&["run", "--dry-run"]);
     assert!(!planned.result.ok());

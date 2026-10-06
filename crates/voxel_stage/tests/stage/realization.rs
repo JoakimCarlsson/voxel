@@ -1,6 +1,6 @@
 //! Realizing documents: entities, components, prefabs and failures.
 
-use voxel_authoring::document::components::set_property;
+use voxel_document::components::set_property;
 use voxel_document::{
     ComponentRecord, ComponentSchema, ComponentSource, EntityAsset, EntityDocument,
     EntityReference, Guid, PrefabInstanceRecord, PropertyOverride, PropertySchema, PropertyType,
@@ -96,7 +96,7 @@ fn a_failed_realization_leaves_the_stage_unchanged() {
     set_property(
         &mut document.entities[0].components[0],
         "asset",
-        voxel_authoring::document::components::asset_value(&voxel_document::AssetReference {
+        voxel_document::components::asset_value(&voxel_document::AssetReference {
             asset: Guid::generate(),
             last_known_path: "missing".to_owned(),
         }),

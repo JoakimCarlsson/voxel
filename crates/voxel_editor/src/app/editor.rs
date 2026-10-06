@@ -29,10 +29,10 @@ use crate::viewport::{CentreView, FrameFacts, SceneAccess};
 
 pub use super::theme::accent_of;
 
-/// The engine source directory the project scaffolding reads its templates
-/// from, when this is a checkout that has one.
+/// The `voxel_engine` crate directory a new project depends on, when this is a
+/// checkout that has one.
 pub fn engine_directory() -> PathBuf {
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cpp/engine");
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../voxel_engine");
     std::fs::canonicalize(checkout).unwrap_or_default()
 }
 

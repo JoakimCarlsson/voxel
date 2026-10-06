@@ -1,7 +1,7 @@
 //! Interface controls realized from components.
 
-use voxel_authoring::document::components::set_property;
 use voxel_document::EntityDocument;
+use voxel_document::components::set_property;
 use voxel_stage::{Stage, default_config, realize_document};
 use voxel_ui::geometry::{Rect, Vec2};
 

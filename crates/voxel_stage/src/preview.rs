@@ -1,8 +1,7 @@
 //! A document realized on the stage for previewing, and the environment the
 //! preview shows.
 
-use voxel_authoring::document::{Document, DocumentKind};
-use voxel_document::{EntityDocument, Guid};
+use voxel_document::{EntityDocument, EnvironmentSettings, Guid};
 use voxel_math::Aabb;
 
 use crate::adapters::Context;
@@ -14,17 +13,10 @@ use crate::realize::{
 use crate::stage::Stage;
 use voxel_slot::Handle;
 
-/// Applies the environment a preview shows: the document's own when it is a
-/// scene and scene lighting is on, otherwise the editor's.
-pub fn apply_preview_environment(
-    stage: &mut Stage,
-    document: Option<&Document>,
-    scene_lighting: bool,
-) {
-    let authored = document.filter(|value| scene_lighting && value.kind() == DocumentKind::Scene);
-    let settings = authored.map_or_else(editor_environment, |value| {
-        value.settings().environment.clone()
-    });
+/// Applies the environment a preview shows: the authored one when there is
+/// one, otherwise the editor's.
+pub fn apply_preview_environment(stage: &mut Stage, authored: Option<&EnvironmentSettings>) {
+    let settings = authored.map_or_else(editor_environment, Clone::clone);
     stage.environment_mut().apply_settings(&settings);
 }
 
@@ -47,16 +39,22 @@ impl Preview {
 
     /// Replaces what is realized with a document. A failure leaves nothing
     /// realized and keeps the reason.
-    pub fn rebuild(&mut self, stage: &mut Stage, context: &mut Context<'_>, document: &Document) {
+    pub fn rebuild(
+        &mut self,
+        stage: &mut Stage,
+        context: &mut Context<'_>,
+        document: &EntityDocument,
+        name: String,
+    ) {
         self.clear(stage);
         self.error.clear();
-        let content = document.content();
+        let content = document;
         if content.entities.is_empty() && content.instances.is_empty() {
             self.built = true;
             return;
         }
         let mut config = default_config();
-        config.name = document.title();
+        config.name = name;
         match realize_document(stage, context, content, &config) {
             Ok(realization) => {
                 self.realization = realization;
@@ -87,10 +85,10 @@ impl Preview {
         &self,
         stage: &mut Stage,
         context: &mut Context<'_>,
-        document: &Document,
+        document: &EntityDocument,
         node: Guid,
     ) -> Result<(), crate::StageError> {
-        sync_node(stage, context, &self.realization, document.content(), node)
+        sync_node(stage, context, &self.realization, document, node)
     }
 
     /// The root entity.

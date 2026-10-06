@@ -3,10 +3,8 @@
 use std::path::PathBuf;
 
 use voxel_assets::{AssetLibrary, VoxModel, VoxObject};
-use voxel_authoring::document::components::{
-    asset_value, make_component, make_entity, set_property,
-};
-use voxel_authoring::registry::Registry;
+use voxel_document::Registry;
+use voxel_document::components::{asset_value, make_component, make_entity, set_property};
 use voxel_document::{
     AssetReference, ComponentRecord, EntityRecord, Guid, PropertyType, PropertyValue,
 };

@@ -206,8 +206,8 @@ pub fn read_game_schema(source: &str) -> Result<GameSchema, String> {
     Ok(schema)
 }
 
-/// The modification time of a file in the ticks of the C++ standard library's
-/// file clock: nanoseconds since 2174 on Linux, where libstdc++ counts from
+/// The modification time of a file in the ticks of the standard library's
+/// file clock: nanoseconds since 2174 on Linux, where the clock counts from
 /// then, 100 nanosecond ticks since 1601 on Windows and nanoseconds since 1970
 /// elsewhere, so that identities already written stay valid.
 fn file_clock_ticks(unix_nanoseconds: i128) -> i128 {

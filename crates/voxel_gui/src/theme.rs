@@ -126,7 +126,7 @@ pub struct Metrics {
 }
 
 impl Default for Metrics {
-    /// The metrics of the C++ editor's style.
+    /// The metrics of the editor's style.
     fn default() -> Self {
         Self {
             radius: 2.0,

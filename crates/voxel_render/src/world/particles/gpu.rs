@@ -249,7 +249,7 @@ const _: () = assert!(size_of::<GpuParticle>() == 64);
 const _: () = assert!(size_of::<GpuStyle>() == 64);
 
 /// A vector as an array.
-fn cpp_array(vector: Vec3) -> [f32; 3] {
+fn vec3_array(vector: Vec3) -> [f32; 3] {
     vector.to_array()
 }
 
@@ -318,13 +318,13 @@ impl From<&ParticleField> for GpuField {
         let mut out = <Self as bytemuck::Zeroable>::zeroed();
         out.center = source.center.to_array();
         out.seed = source.seed;
-        out.extents = cpp_array(field.extents);
+        out.extents = vec3_array(field.extents);
         out.count = source.count;
-        out.velocity = cpp_array(field.velocity);
+        out.velocity = vec3_array(field.velocity);
         out.speed_random = field.speed_random;
-        out.travel = cpp_array(source.state.travel);
+        out.travel = vec3_array(source.state.travel);
         out.size_random = field.size_random;
-        out.drift = cpp_array(source.state.drift);
+        out.drift = vec3_array(source.state.drift);
         out.size = style.size;
         out.wind = source.wind.to_array();
         out.stretch = if stretches(style.billboard) {
@@ -332,11 +332,11 @@ impl From<&ParticleField> for GpuField {
         } else {
             0.0
         };
-        out.sway = cpp_array(field.sway);
+        out.sway = vec3_array(field.sway);
         out.alpha = field.alpha;
         out.color = source.color.to_vec3().to_array();
         out.energy = style.energy;
-        out.phase = cpp_array(source.state.phase);
+        out.phase = vec3_array(source.state.phase);
         out.twinkle = field.twinkle;
         out.edge_fade = field.edge_fade;
         out.near_start = field.near_fade_start;

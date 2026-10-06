@@ -7,7 +7,7 @@
 //! drawn before its fragment traces anything. Grids near the camera, whose
 //! front faces the near plane would clip, follow as back faces.
 
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 
 use crate::frame::{Camera, Mat4, VOXEL_SIZE_METERS};
 use crate::grid_table::{GridRecord, world_bounds};
@@ -38,7 +38,7 @@ impl Visible {
 }
 
 /// Whether a grid's box may touch the view of `view_projection`, a matrix in
-/// the C++ Vulkan convention: false when all eight corners lie outside one
+/// the Vulkan convention: false when all eight corners lie outside one
 /// clip plane.
 pub fn intersects_view(record: &GridRecord, view_projection: &Mat4) -> bool {
     let size = Vec3::new(
@@ -59,7 +59,7 @@ pub fn intersects_view(record: &GridRecord, view_projection: &Mat4) -> bool {
         );
         let world = origin + basis_x * local.x + basis_y * local.y + basis_z * local.z;
         let [x, y, z, w] = view_projection.transform_point4(world);
-        let margin = CLIP_MARGIN * cpp_max(1.0, w.abs());
+        let margin = CLIP_MARGIN * select_max(1.0, w.abs());
         let outside = u32::from(x < -w - margin)
             | u32::from(x > w + margin) << 1
             | u32::from(y < -w - margin) << 2

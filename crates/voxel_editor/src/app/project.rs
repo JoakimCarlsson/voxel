@@ -747,7 +747,7 @@ impl EditorContext {
             type_key: type_key(name),
             ..BehaviorRequest::default()
         };
-        let scaffold = add_behavior(&self.project_root, &self.engine_directory, &request);
+        let scaffold = add_behavior(&self.project_root, &request);
         if !scaffold.ok {
             self.console.error(scaffold.message);
             return None;

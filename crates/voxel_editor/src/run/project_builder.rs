@@ -31,15 +31,29 @@ pub struct ProjectBuilder {
     total: i32,
 }
 
-/// Finds the last ninja `[done/total]` marker in a chunk of output.
-fn last_ninja_progress(chunk: &str) -> Option<(i32, i32)> {
+/// Finds the last `Building [===>   ] done/total` progress line of Cargo in a
+/// chunk of output.
+fn last_cargo_progress(chunk: &str) -> Option<(i32, i32)> {
     let mut found = None;
     for (open, _) in chunk.match_indices('[') {
         let rest = chunk.get(open + 1..)?;
         let Some(close) = rest.find(']') else {
             continue;
         };
-        let Some((done, total)) = rest.get(..close).and_then(|inner| inner.split_once('/')) else {
+        if !rest.get(..close).is_some_and(|bar| {
+            bar.chars()
+                .all(|mark| matches!(mark, '=' | '>' | ' ' | '-'))
+        }) {
+            continue;
+        }
+        let counts: String = rest
+            .get(close + 1..)
+            .unwrap_or_default()
+            .trim_start()
+            .chars()
+            .take_while(|mark| mark.is_ascii_digit() || *mark == '/')
+            .collect();
+        let Some((done, total)) = counts.split_once('/') else {
             continue;
         };
         let (Ok(done), Ok(total)) = (done.parse::<i32>(), total.parse::<i32>()) else {
@@ -68,7 +82,7 @@ impl ProjectBuilder {
     }
 
     /// Starts the project's build steps; false when a build is running, the
-    /// project has no `CMakeLists.txt` or the first step failed to start.
+    /// project has no `Cargo.toml` or the first step failed to start.
     pub fn start(
         &mut self,
         root: &Path,
@@ -83,8 +97,8 @@ impl ProjectBuilder {
             console.error("No project is open");
             return false;
         }
-        if !root.join("CMakeLists.txt").exists() {
-            console.error("This project has no CMakeLists.txt to build");
+        if !root.join("Cargo.toml").exists() {
+            console.error("This project has no Cargo.toml to build");
             return false;
         }
         self.begin(build_steps(root, settings), &settings.name, console)
@@ -132,10 +146,10 @@ impl ProjectBuilder {
         }
     }
 
-    /// Updates the progress counters from the last ninja progress marker in the
+    /// Updates the progress counters from the last Cargo progress line in the
     /// output.
     fn track_progress(&mut self, chunk: &str) {
-        if let Some((done, total)) = last_ninja_progress(chunk) {
+        if let Some((done, total)) = last_cargo_progress(chunk) {
             self.done = done;
             self.total = total;
         }
@@ -252,19 +266,19 @@ mod tests {
     use super::*;
     use crate::testing::ScratchDirectory;
 
-    /// The last valid marker of a chunk wins; malformed ones are skipped.
+    /// The last valid progress line of a chunk wins; malformed ones are skipped.
     #[test]
-    fn parses_ninja_progress() {
+    fn parses_cargo_progress() {
         assert_eq!(
-            last_ninja_progress("[3/10] Building a.o\n[4/10] Building b.o"),
+            last_cargo_progress("   Building [==>      ] 3/10: a\r   Building [===>     ] 4/10: b"),
             Some((4, 10))
         );
         assert_eq!(
-            last_ninja_progress("[x/10] nope [11/10] too far [0/0]"),
+            last_cargo_progress("Building [x] nope Building [=>  ] 11/10: too far [=>] 0/0"),
             None
         );
-        assert_eq!(last_ninja_progress("plain text"), None);
-        assert_eq!(last_ninja_progress("[2/5"), None);
+        assert_eq!(last_cargo_progress("plain text"), None);
+        assert_eq!(last_cargo_progress("Building [=> ] 2"), None);
     }
 
     /// A step that runs the shell with a script.
@@ -357,7 +371,7 @@ mod tests {
         );
     }
 
-    /// Starting needs an open project with a `CMakeLists.txt`.
+    /// Starting needs an open project with a `Cargo.toml`.
     #[test]
     fn start_requires_a_buildable_project() {
         let directory = ScratchDirectory::new("builder-start");

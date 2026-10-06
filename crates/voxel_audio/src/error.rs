@@ -1,4 +1,4 @@
-//! The failure of an audio operation, carrying the message the C++ side throws.
+//! The failure of an audio operation, carrying the message the side throws.
 
 use std::fmt;
 

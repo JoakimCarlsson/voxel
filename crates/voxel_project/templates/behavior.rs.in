@@ -1,0 +1,21 @@
+@IMPORTS@
+
+@HELPERS@/// The @LABEL@ behaviour.
+@DEFINITION@
+impl Behavior for @TYPE@ {
+@HOOKS@}
+
+@MEMBERS@/// The component type of the @LABEL@ behaviour.
+fn schema() -> ComponentSchema {
+    ComponentSchema {
+        key: "@KEY@".to_owned(),
+        label: "@LABEL@".to_owned(),
+        properties: @PROPERTIES@,
+        ..ComponentSchema::default()
+    }
+}
+
+/// Registers the @LABEL@ behaviour.
+pub fn register(registry: &mut ComponentRegistry) {
+    registry.add_behavior(schema(), || Box::new(@TYPE@::default()));
+}

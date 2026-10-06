@@ -1,7 +1,6 @@
 //! Bodies, broadphase, contacts, solver, islands and CCD.
 //!
-//! The collision layer is the self-contained part ported from the C++
-//! `engine/physics`: the [`shape`], [`material`] and [`body`] types, the
+//! The collision layer is the self-contained part of the physics engine: the [`shape`], [`material`] and [`body`] types, the
 //! box-box narrowphase, the dynamic AABB tree and broadphase, ray and shape
 //! casts against single boxes, and the public settings, statistics, query and
 //! event types. The contact layer sits on top of it: [`contact::Contact`] with
@@ -12,13 +11,13 @@
 //! [`World`] steps them: persistent islands, sleeping sets, kinematic static
 //! bodies, contact events, continuous collision and the spatial queries. Its
 //! step is a sequence of phase functions that keep the block structure of the
-//! C++ phases that run on a thread pool, merged in block order, on the task
+//! phases that run on a thread pool, merged in block order, on the task
 //! pool when `worker_threads` allows, with a result that does not depend on
 //! the thread count.
 //!
-//! Every float expression keeps the operand order and association of the C++
-//! source and never fuses a multiply with an add, so results match the C++
-//! engine built with `-ffp-contract=off` bit for bit.
+//! Every float expression keeps the operand order and association fixed
+//! and never fuses a multiply with an add, so results are deterministic bit
+//! for bit across builds.
 //!
 //! # Naming
 //!

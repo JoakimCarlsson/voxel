@@ -230,3 +230,37 @@ pub struct OneShot {
     /// The distance model.
     pub attenuation: Attenuation,
 }
+
+impl OneShot {
+    /// A spatial one-shot of a resource at the origin: unity gain and pitch,
+    /// the master bus and the default distance model.
+    pub fn new(resource: Handle) -> Self {
+        Self {
+            resource,
+            position: Vec3::default(),
+            velocity: Vec3::default(),
+            spatial: true,
+            bus: 0,
+            gain: 1.0,
+            pitch: 1.0,
+            priority: 0,
+            reverb_send: 0.0,
+            attenuation: Attenuation::default(),
+        }
+    }
+}
+
+impl Default for ObstructionSettings {
+    /// Enabled, eight queries a frame out to sixty metres.
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            queries_per_frame: 8,
+            maximum_distance: 60.0,
+            attack_seconds: 0.12,
+            release_seconds: 0.35,
+            direct_gain: 0.35,
+            low_pass: 0.25,
+        }
+    }
+}

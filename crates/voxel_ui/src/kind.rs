@@ -457,8 +457,7 @@ impl Kind {
     }
 }
 
-/// A new kind of control of the given kind code, with the state its C++
-/// constructor gives it. `vertical` is read by the kinds that have a direction.
+/// A new kind of control of the given kind code, with the state its constructor gives it. `vertical` is read by the kinds that have a direction.
 pub fn new_kind(code: u32, vertical: bool) -> Kind {
     match code {
         1 => Kind::Panel,

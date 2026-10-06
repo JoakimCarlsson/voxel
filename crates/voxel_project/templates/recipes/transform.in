@@ -1,0 +1,31 @@
+#summary
+Read and write the entity's own transform, local and global
+#properties
+            PropertySchema {
+                key: "turn_degrees_per_second".to_owned(),
+                label: "Turn".to_owned(),
+                default_value: property::float(45.0),
+                minimum: -720.0,
+                maximum: 720.0,
+                ..PropertySchema::default()
+            },
+#apply_property
+        if key == "turn_degrees_per_second" {
+            self.turn = value.number;
+        }
+#fields
+    turn: f32,
+    turned: f32,
+#defaults
+            turn: 45.0,
+            turned: 0.0,
+#update
+        self.turned += self.turn * frame.delta_seconds;
+        let entity = context.entity();
+        let Some(found) = context.scene.entity(entity) else {
+            return Ok(());
+        };
+        let mut pose = found.transform;
+        pose.basis =
+            Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.turned.to_radians()).to_basis();
+        context.scene.set_entity_transform(entity, pose)?;

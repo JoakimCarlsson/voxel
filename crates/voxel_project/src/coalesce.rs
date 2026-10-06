@@ -7,7 +7,7 @@ use crate::kind::EntryKind;
 /// Milliseconds a path must stay unchanged before its change is reported.
 pub const QUIET_WINDOW_MS: u64 = 150;
 
-/// How a project entry changed on disk, numbered as the C++ `TreeChangeKind`.
+/// How a project entry changed on disk, numbered as `TreeChangeKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TreeChangeKind {

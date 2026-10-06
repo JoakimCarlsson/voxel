@@ -1,6 +1,6 @@
 //! The small value types the frame carries beside `voxel_math`'s vectors and
 //! transforms: a two-component vector, a linear colour and a column-major 4x4
-//! matrix, each laid out as the C++ engine lays it out.
+//! matrix, each laid out as the engine lays it out.
 
 use voxel_math::Vec3;
 
@@ -54,7 +54,7 @@ impl Color {
 }
 
 impl Default for Color {
-    /// Returns white, as the C++ colour does.
+    /// Returns white.
     fn default() -> Self {
         Self::WHITE
     }
@@ -91,7 +91,7 @@ impl Mat4 {
     }
 
     /// The matrix with its second row negated, which turns the Vulkan clip
-    /// space of the C++ renderer, Y down, into wgpu's, Y up; depth is untouched.
+    /// space of the renderer, Y down, into wgpu's, Y up; depth is untouched.
     pub fn flip_clip_y(&self) -> Self {
         let mut result = *self;
         for column in 0..4 {
@@ -110,7 +110,7 @@ impl Mat4 {
 }
 
 impl Default for Mat4 {
-    /// Returns the zero matrix, as the C++ matrix does.
+    /// Returns the zero matrix.
     fn default() -> Self {
         Self { m: [0.0; 16] }
     }

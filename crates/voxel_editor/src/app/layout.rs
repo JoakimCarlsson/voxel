@@ -45,7 +45,7 @@ fn slot_rank(entry: &PanelEntry) -> usize {
     }
 }
 
-/// Arranges the editor's panels the way the C++ editor did: the hierarchy over
+/// Arranges the editor's panels the way the editor did: the hierarchy over
 /// the project on the left, the inspector on the right and the console,
 /// animation and profiler tabbed along the bottom, around the central node.
 pub fn build_default_layout(builder: &mut DockBuilder, registry: &PanelRegistry) {
@@ -313,11 +313,11 @@ mod tests {
             .expect("group laid out")
     }
 
-    /// The default arrangement has the C++ editor's geometry: a bottom strip of
+    /// The default arrangement has the editor's geometry: a bottom strip of
     /// 0.24 of the height, a right column of 0.25 and a left column of 0.20 of
     /// what is left, split 0.45 for the project.
     #[test]
-    fn default_layout_geometry_matches_the_cpp_editor() {
+    fn default_layout_geometry_matches_the_reference_layout() {
         let registry = PanelRegistry::builtin();
         let dock = default_dock(&registry, &UserSettings::default());
         let hierarchy = rect_of(&dock, "hierarchy");

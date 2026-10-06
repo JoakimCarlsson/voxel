@@ -1,7 +1,7 @@
 # Authoring model
 
 Scenes contain entities, entities have components, and prefabs are reusable
-entity hierarchies. Game behaviour is compiled C++ in the game's own
+entity hierarchies. Game behaviour is compiled Rust in the game's own
 executable; the editor edits its data without running it. Voxel models stay
 the engine's native visual asset.
 
@@ -27,16 +27,13 @@ rules it sits inside are in [architecture.md](architecture.md).
 `.scene`, `.prefab`, `.ui`, `.anim`, `.particles` and `.audio` are UTF-8 JSON
 with stable field ordering and deterministic formatting, as is the exported game
 schema. `project.voxel` is a plain `key = value` file.
-The Rust crate `crates/voxel_document`, reached through `voxel_native`,
-parses and writes the JSON, reads and writes each file, validates documents
-against the registered component types, resolves prefab overrides, inserts
-fragments under fresh identifiers, reads and writes `.meta` sidecars, replaces
-files atomically and scans a project for assets. The C++ side keeps the value
-types (`EntityDocument`, `SceneSettings`, `AnimationClipAsset`,
-`ParticleEffectAsset` and the rest), the cheap queries and edits over them, and the component registry with its
-adapters, and crosses the boundary through `cpp/engine/assets/document_bridge.hpp`,
-which encodes a request, calls `voxel_document_call` once and decodes the
-answer. A file whose text is not UTF-8 is rejected with the byte offset.
+The Rust crate `crates/voxel_document` holds the value types
+(`EntityDocument`, `SceneSettings`, `AnimationClipAsset`, `ParticleEffectAsset`
+and the rest) and the component schema registry. It parses and writes the JSON, reads and
+writes each file, validates documents against the registered component types,
+resolves prefab overrides, inserts fragments under fresh identifiers, reads and
+writes `.meta` sidecars, replaces files atomically and scans a project for
+assets. A file whose text is not UTF-8 is rejected with the byte offset.
 The first three share one record model, `EntityDocument`; a scene adds
 `SceneSettings`. Voxel payloads stay in `.vox` and audio samples stay in their
 own files. This is the repository's own format.
@@ -54,7 +51,7 @@ prefab instances. Runtime handles stay generational and are never serialised.
 - An asset's `Guid` lives in its `.meta` sidecar. References store that id and
   a `last_known_path` used only for diagnostics; a missing id is an
   unresolved reference, never a silent path match.
-- `AssetIndex` builds id-to-path from the sidecars under the asset root. Any
+- `voxel_project::AssetIndex` builds id-to-path from the sidecars under the asset root. Any
   cached index is disposable and rebuilt by scanning.
 - Editor moves keep the sidecar. Editor duplication writes a new asset id.
   Duplicate ids are reported with both paths and repaired explicitly.
@@ -67,9 +64,8 @@ prefab instances. Runtime handles stay generational and are never serialised.
   references inside it; references leaving the copied hierarchy are kept
   inside one scene and reported when a prefab is extracted, because a prefab
   may not depend on one scene's instance.
-- Runtime handles carry scene ownership: `Scene` stamps each realisation with
-  a scene id, so a handle from an unloaded scene cannot resolve in its
-  replacement.
+- Runtime handles are generational: a handle from an unloaded scene, or to a
+  destroyed entity, never resolves again.
 
 ## Records
 
@@ -81,7 +77,7 @@ PropertyOverride  entity, component, property, value
 ```
 
 Every spatial entity has exactly one transform, owned by the entity record and
-by `Entity` at runtime. The inspector shows Transform as a section; it is not
+by the entity at runtime. The inspector shows Transform as a section; it is not
 a removable component and this refactor introduces no scaling. Hierarchy
 parenting is spatial composition: a simulated body keeps its own authority,
 and the existing transform resolution and interpolation boundaries are
@@ -118,10 +114,11 @@ pitch, minimum and maximum distance, attenuation, cone, Doppler, reverb send,
 priority and occlusion. Playback that game code triggers is runtime state and
 is never written back into a `.scene` or `.prefab`. More than one active
 `voxel.audio_listener` in a document is a validation error, which
-`validate_audio_document` raises and `voxel validate` reports.
+`voxel validate` reports.
 
-Game behaviour types register the same way from the game's executable and are
-single-instance unless they opt into multiple instances. Every instance keeps
+Game behaviour types register the same way, with
+`ComponentRegistry::add_behavior`, from the game's executable and are
+single-instance unless their schema opts into multiple instances. Every instance keeps
 its own component id; singular typed lookup fails as ambiguous when several
 exist, so plural lookup or an explicit component reference is required.
 
@@ -154,8 +151,8 @@ instantiate a required type fails with a clear message.
 `voxel.model` names the source asset. `voxel.body` configures the physical
 instance. They describe one runtime voxel instance, never two grids:
 
-- With `voxel.body` present, `VoxelBody` owns the grid and the physics body.
-- Without it, the model realisation owns a bare `VoxelGrid`.
+- With `voxel.body` present, the voxel body owns the grid and the physics body.
+- Without it, the model realisation owns a bare voxel grid.
 - Adding or removing `voxel.body` at a structural boundary copies the cells
   and palette across the transition, creates no second grid, and invalidates
   the old handles. Backend handles are not stable across that change.
@@ -168,17 +165,17 @@ On splitting, the surviving source entity keeps its behaviours and children.
 New fragments receive voxel rendering and physics plus group and activation
 inheritance only, never cloned gameplay behaviour. If the source is removed,
 normal subtree destruction applies and references to it become invalid rather
-than retargeted. `Scene::voxel_body_splits` reports source and fragment
+than retargeted. `Scene::voxel_body_splits` (on `voxel_stage::Stage`) reports source and fragment
 handles, and consumers check liveness.
 
 ## Realisation
 
-`realize_document` turns records into runtime objects through the existing
+`voxel_stage::realize_document` turns records into runtime objects through the
 typed `Scene` API, and is the single path used by both the editor preview and
 the game. The walk (entity order, parent lookup, nested instances, the depth
-limit and the cleanup of a failed realization) is the Rust crate
-`voxel_scene`'s `realize`; the documents and the component adapters stay with
-the C++ host it calls back:
+limit and the cleanup of a failed realization) is `voxel_scene`'s `realize`; the
+component adapters live on the stage, and the runtime constructs behaviours
+through the `ComponentRegistry`'s factories:
 
 1. Create entities in document order, then apply parenting.
 2. Realise prefab instances recursively, applying overrides.
@@ -201,7 +198,12 @@ construct -> apply properties -> resolve references -> validate batch
           -> disable -> destroy
 ```
 
-Constructors have no scene side effects. Initialisation does not imply that
+The stages are the `Behavior` trait's methods: `apply_property`, `apply_entity`
+and `apply_component`, `validate`, `initialize`, `enable` and `disable`,
+`fixed_update`, `update` and `destroy`, each taking a `BehaviorContext` that
+carries the scene, the runtime, the assets and the input, and returning
+`EngineResult`. Every method has a default that does nothing. Constructors, the
+registered factories, have no scene side effects. Initialisation does not imply that
 another behaviour has initialised; cross-object work begins after the batch
 barrier. There is no editable execution priority: application-level
 coordination handles specific ordering.
@@ -218,11 +220,12 @@ destruction and removals, then realises additions, revalidating parents and
 references and rejecting requests whose owner is gone. Destruction requested
 from a callback is queued for the next boundary and never recursively flushed.
 Rollback covers allocation, validation and reference resolution; a game
-callback's own side effects cannot be rolled back, and an escaping exception
-is logged with its context and ends the play process cleanly.
+callback's own side effects cannot be rolled back. A callback that returns an
+`Err` rolls a scene load back, and from an update ends the frame loop with the
+error reported.
 
 Runtime prefab spawning is two-stage: submit asset, placement and overrides,
-receive a `SpawnToken`, and get the root handle when the batch is realised and
+call `Runtime::spawn` with a `SpawnRequest`, receive a `SpawnToken`, and read `Runtime::spawn_result` for the root handle once the batch is realised and
 initialised at the post-user-interface boundary. Newly spawned behaviours
 first update on the following frame or step. Initial scene setup realises
 synchronously before the frame loop starts.
@@ -262,28 +265,30 @@ rather than silently overwriting. Each file save is independent, and Save and
 Play launches only after every required save succeeds. Moving an asset with a
 sidecar is two files, so it goes through a recoverable operation record.
 
-## External C++ projects
+## External Rust projects
 
-A game is an external CMake project that links the standalone engine and
-registers its behaviours in its own executable. Its `main` owns a headless
-mode entered before any window or device exists: `--voxel-export-schema
-<path>` registers types, calls `export_game_schema` and `save_game_schema`,
-and exits without constructing behaviours or starting gameplay. The engine
-parses no arguments of its own.
+A game is an external Cargo project that depends on the `voxel_engine` crate
+by path and registers its behaviours in its own executable. Its `main` builds a
+`ComponentRegistry`, registers the behaviours, and calls
+`export_schema_if_requested(&registry, &arguments)` before any window or device
+exists: with `--voxel-export-schema <path>` it writes the schema and returns
+`true`, and `main` exits without constructing behaviours or starting gameplay.
+Otherwise it hands the registry to `run`. The engine parses no arguments in
+`export_schema_if_requested` beyond that option.
 
 The schema file carries the engine schema protocol version, the game build id
 and a fingerprint of the registered types. The executable reports the same
 identifiers. The editor keeps the last valid schema after a failed build,
 marks it stale, and blocks Play when the binary and schema do not match.
-Compiler output is shown through the existing console process capture.
-Editing serialised property values never needs a rebuild; changing C++ does.
+Cargo output is shown through the existing console process capture. Editing
+serialised property values never needs a rebuild; changing Rust does.
 
-A behaviour source file registers itself with a
-[`BehaviorRegistrar`](api/scene/behavior.md) at namespace scope, so the editor
-can add one to a project by writing a single file: no header, no registration
-call in `main.cpp`, and no edit to the project's build script, which globs its
-sources. The build that follows re-exports the schema, which is what makes the
-new component appear in the inspector.
+Registration is explicit: a behaviour module has a `register` function, and
+`src/behaviors/mod.rs` lists every module and calls each one from
+`register_all`. `voxel behavior new` and the editor write the module and
+regenerate that list, in name order, so adding a behaviour touches those two
+files and never the manifest. The build that follows re-exports the schema,
+which is what makes the new component appear in the inspector.
 
 Build and Play runs build, schema refresh, the required document saves, then
 launch. Plain Play uses the last successful matching build and shows its
@@ -344,5 +349,5 @@ played and Play says so.
 9. Press Play. The scene saves, the game launches in the asset root with
    `--scene`, and each instance resolves `panel` to its own `Panel` entity
    because resolution runs inside that instance's context.
-10. Change the C++ and rebuild: the schema is re-exported and refreshed, and
+10. Change the Rust and rebuild: the schema is re-exported and refreshed, and
     both authored values survive because they are keyed by stable ids.

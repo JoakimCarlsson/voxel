@@ -1,7 +1,7 @@
 //! Contact events and impact samples produced by a step.
 
 use crate::shape;
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 
 use crate::body::{RigidHandle, StaticHandle};
 use crate::contact::Contact;
@@ -94,7 +94,7 @@ pub(crate) fn describe(contact: &Contact, persisted: bool) -> Event {
         let first = &contact.manifold.points[0];
         event.point = first.point;
         event.impulse = first.peak_normal_impulse;
-        event.closing_speed = cpp_max(-first.relative_velocity, 0.0);
+        event.closing_speed = select_max(-first.relative_velocity, 0.0);
     }
     event
 }
@@ -113,7 +113,7 @@ pub(crate) fn record_touching(contact: &mut Contact, block: &mut Block) {
                 shape_b: contact.shape_b,
                 point: point.point,
                 normal: contact.manifold.normal,
-                closing_speed: cpp_max(-point.relative_velocity, 0.0),
+                closing_speed: select_max(-point.relative_velocity, 0.0),
                 impulse: point.peak_normal_impulse,
             });
         }

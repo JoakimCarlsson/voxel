@@ -1,6 +1,6 @@
 //! Animation of the engine: clips of keyed tracks, their sampling, and the
 //! players that blend, section, chain and capture them while firing events.
-//! Everything evaluates in the order of the C++ engine it replaced, so results
+//! Everything evaluates in the order of the engine it replaced, so results
 //! match bit for bit.
 
 mod advance;

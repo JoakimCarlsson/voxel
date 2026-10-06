@@ -3,14 +3,17 @@
 
 use std::sync::Arc;
 
+use voxel_audio::Environment as AudioEnvironment;
 use voxel_document::{
     ComponentRecord, EntityAsset, EntityDocument, EntityReference, Guid, PrefabInstanceRecord,
-    SceneAsset, effective_entity, find_override,
+    SceneAsset, SceneSettings, effective_entity, find_override,
 };
 use voxel_math::Transform;
+use voxel_physics::settings::Settings as PhysicsConfig;
 use voxel_scene::{
     Abort, Class, ComponentInfo, EntityConfig, EntityInfo, InstanceInfo, RealizeHost,
-    realize_document as walk_document, realize_scene as walk_scene,
+    Settings as DestructionSettings, realize_document as walk_document,
+    realize_scene as walk_scene,
 };
 use voxel_slot::Handle;
 
@@ -21,7 +24,7 @@ use crate::stage::Stage;
 
 pub use voxel_scene::RealizeConfig;
 
-/// A realization configuration with the defaults of the C++ engine: a root
+/// A realization configuration with the defaults of the engine: a root
 /// entity named "Prefab", and no camera made current.
 pub fn default_config() -> RealizeConfig {
     RealizeConfig {
@@ -193,9 +196,9 @@ impl RealizeHost for Host<'_, '_> {
         let Some(source) = self.documents.get(document as usize) else {
             return Vec::new();
         };
-        voxel_authoring::document::nodes::node_order(source.document())
+        voxel_document::nodes::node_order(source.document())
             .into_iter()
-            .filter(|node| node.kind == voxel_authoring::document::NodeKind::Entity)
+            .filter(|node| node.kind == voxel_document::nodes::NodeKind::Entity)
             .map(|node| to_walk(node.id))
             .collect()
     }
@@ -418,12 +421,10 @@ impl RealizeHost for Host<'_, '_> {
         self.out.root = root;
     }
 
-    /// Applies the environment of the scene asset.
+    /// Applies the settings of the scene asset.
     fn apply_settings(&mut self) {
         if let Some(asset) = self.asset {
-            self.stage
-                .environment_mut()
-                .apply_settings(&asset.settings.environment);
+            self.stage.apply_scene_settings(&asset.settings);
         }
     }
 
@@ -432,6 +433,54 @@ impl RealizeHost for Host<'_, '_> {
         self.asset.map_or_else(voxel_scene::Guid::default, |asset| {
             to_walk(asset.settings.starting_camera)
         })
+    }
+}
+
+impl Stage {
+    /// Applies the settings a scene file carries: the environment, the acoustics
+    /// outside every zone, the physics and the destruction. The physics keeps
+    /// the worker thread count, the solver lane preference and the contact
+    /// recycling switch the stage was set up with, which a scene does not name.
+    pub fn apply_scene_settings(&mut self, settings: &SceneSettings) {
+        self.environment.apply_settings(&settings.environment);
+        let acoustics = &settings.acoustics;
+        let audio = self.audio_mut();
+        audio.set_default_environment(AudioEnvironment {
+            reverb_send: acoustics.reverb_send,
+            reverb_decay_seconds: acoustics.reverb_decay,
+            reverb_damping: acoustics.reverb_damping,
+            high_frequency_damping: acoustics.high_frequency_damping,
+            ambient_gain: acoustics.ambient_gain,
+        });
+        audio.reset_environment();
+        let current = *self.sim.world.settings();
+        let physics = &settings.physics;
+        self.sim.world.set_settings(&PhysicsConfig {
+            gravity: physics.gravity,
+            fixed_step_seconds: physics.fixed_step_seconds,
+            substeps: physics.substeps,
+            max_steps_per_frame: physics.max_steps_per_frame,
+            contact_hertz: physics.contact_hertz,
+            contact_damping_ratio: physics.contact_damping_ratio,
+            contact_push_out_speed: physics.contact_push_out_speed,
+            restitution_threshold: physics.restitution_threshold,
+            linear_slop: physics.linear_slop,
+            sleep_velocity_threshold: physics.sleep_velocity_threshold,
+            sleep_angular_velocity_threshold: physics.sleep_angular_velocity_threshold,
+            time_to_sleep: physics.time_to_sleep,
+            sleeping_enabled: physics.sleeping_enabled,
+            continuous_enabled: physics.continuous_enabled,
+            contact_recycling_enabled: current.contact_recycling_enabled,
+            worker_threads: current.worker_threads,
+            simd_lanes: current.simd_lanes,
+        });
+        let destruction = &settings.destruction;
+        self.sim.settings = DestructionSettings {
+            enabled: destruction.enabled,
+            minimum_impact_speed: destruction.minimum_impact_speed,
+            stress_falloff_radius: destruction.stress_falloff_radius,
+            maximum_damage_radius: destruction.maximum_damage_radius,
+        };
     }
 }
 

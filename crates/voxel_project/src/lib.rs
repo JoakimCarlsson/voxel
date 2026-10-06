@@ -4,9 +4,9 @@
 //! it current, the index from asset identities to paths, the bookkeeping of the
 //! asset library's cache, creating and deleting
 //! project files, the `project.voxel` directory conventions, new-project
-//! scaffolding, behaviour source generation and the steps that build a game.
+//! scaffolding, behaviour source generation and the Cargo steps that build a game.
 //!
-//! Nothing here knows a window, a device or a C++ object. Documents are read and
+//! Nothing here knows a window, a device or an engine object. Documents are read and
 //! written through `voxel_document`, directories are watched through
 //! `voxel_platform`, and running a build step's process stays with the caller.
 //!
@@ -32,7 +32,7 @@ mod tree;
 
 pub use behavior::{
     BehaviorRecipe, BehaviorRequest, BehaviorScaffold, add_behavior, class_name, file_stem,
-    recipes, source as behavior_source, template_path, type_key,
+    recipes, source as behavior_source, type_key,
 };
 pub use cache::{AssetCache, AssetKind, KeyError, normalize_key, resolve_reference};
 pub use coalesce::{Coalescer, QUIET_WINDOW_MS, TreeChange, TreeChangeKind};

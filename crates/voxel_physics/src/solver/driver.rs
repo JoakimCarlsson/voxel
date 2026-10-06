@@ -264,7 +264,7 @@ impl Solver {
 
     /// Sets the preferred SIMD width, which the next solve honours. Zero or
     /// at least eight prefers eight lanes when the CPU has AVX2, and any other
-    /// value selects four. One is not in the C++ solver: it selects the scalar
+    /// value selects four. One is not in the solver: it selects the scalar
     /// kernels for every colour, which gives the same bits and exists to check
     /// that.
     pub fn set_lane_preference(&mut self, lanes: u32) {

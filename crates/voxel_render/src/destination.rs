@@ -41,11 +41,11 @@ impl PresentRect {
     }
 
     /// The largest rectangle of a target of `size` with the aspect ratio of
-    /// `extent`, centred, as the C++ renderer presents a render resolution
+    /// `extent`, centred, as the renderer presents a render resolution
     /// that differs from the window's.
     pub fn fitted(size: (u32, u32), extent: (u32, u32)) -> Self {
         let (width, height) = (extent.0.max(1) as f32, extent.1.max(1) as f32);
-        let scale = voxel_math::cpp_min(size.0 as f32 / width, size.1 as f32 / height);
+        let scale = voxel_math::select_min(size.0 as f32 / width, size.1 as f32 / height);
         let fitted_width = ((width * scale).round() as u32).min(size.0);
         let fitted_height = ((height * scale).round() as u32).min(size.1);
         Self::new(

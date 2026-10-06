@@ -7,8 +7,7 @@
 //! losing focus without a change leaves the value alone.
 //!
 //! A widget reports what the user does as [`Gesture`]s so the application can
-//! fold one drag or one typed value into a single undo entry, the way the C++
-//! editor's `EditTracker` did: [`Gesture::Started`] when a drag begins,
+//! fold one drag or one typed value into a single undo entry, as an edit tracker does: [`Gesture::Started`] when a drag begins,
 //! [`Gesture::Changed`] for every new value, [`Gesture::Ended`] when it
 //! finishes. A `Changed` outside a `Started` and an `Ended` is a complete edit
 //! of its own, which is what a typed value is.

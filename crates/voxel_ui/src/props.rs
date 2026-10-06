@@ -264,7 +264,7 @@ impl World {
             control.h_flags = h_flags;
             control.v_flags = v_flags;
             control.stretch_ratio =
-                voxel_math::cpp_max(record.number("stretch_ratio", 1.0) as f32, 0.0);
+                voxel_math::select_max(record.number("stretch_ratio", 1.0) as f32, 0.0);
         }
         self.queue_layout(node);
         self.set_visible(node, record.flag("visible", true));
@@ -524,7 +524,7 @@ impl World {
             }
             "stretch_ratio" => {
                 if let Some(control) = self.control_mut(node) {
-                    control.stretch_ratio = voxel_math::cpp_max(number as f32, 0.0);
+                    control.stretch_ratio = voxel_math::select_max(number as f32, 0.0);
                 }
                 self.queue_layout(node);
             }

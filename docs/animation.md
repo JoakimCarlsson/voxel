@@ -3,7 +3,7 @@
 Animation moves entities over time from authored data. A clip is a `.anim`
 asset: a duration, a loop mode and a list of tracks, each addressing one entity
 under the player and holding keys. A `voxel.animation_player` component gives an
-entity a runtime [AnimationPlayer](api/scene/animation.md) holding a named
+entity a runtime [`Player`](api/scene/animation.md) holding a named
 library of clips, and the player writes the sampled pose into the scene each
 frame.
 
@@ -13,24 +13,22 @@ weights. A track drives an entity transform, never a bone.
 ## Where it lives
 
 Clip sampling, easing, players, blending, section handling, root motion, event
-firing and the chaining of the next or queued clip are the Rust crate
-`crates/voxel_animation`, reached through `voxel_native`. The C++ side keeps
-what is C++ by nature: the `.anim` files and their JSON, the authoring helpers
-that edit an `AnimationClipAsset`, the asset-to-clip binding, and the scene
-integration. `AnimationWorld` and `AnimationPlayer` are thin facades: the state
-lives in Rust, and a player's readers return what the last call or advance left
-in it, so a reference they hand out stays valid until the next call that changes
-that player.
+firing and the chaining of the next or queued clip are the crate
+`voxel_animation`. `voxel_animation::World` owns the clips and players; a
+player's readers return references that stay valid until the next call that
+changes that player. The `.anim` files and their JSON are `voxel_document`'s
+`ClipAsset`, and the binding of assets to clips, the target resolution and the
+pose writes are the scene (`voxel_stage::Stage`, exported as `Scene`).
 
 ## Clips
 
 The file forms are in [animation clips](api/scene/animation-clip.md).
 
 ```text
-AnimationClipAsset   name, duration_seconds, loop, step_seconds, tracks[], markers[]
-AnimationTrack       kind, target, interpolation, enabled, keys[]
-AnimationKey         time, vector | rotation | flag | event, easing
-AnimationMarker      name, time
+ClipAsset   name, duration_seconds, loop, step_seconds, tracks[], markers[]
+Track       kind, target, interpolation, enabled, keys[]
+Key         time, vector | rotation | flag | event, easing
+Marker      name, time
 ```
 
 `target` is an entity path resolved with `Scene::find_entity` from the entity
@@ -58,7 +56,7 @@ shapes the time; interpolation shapes the path.
 A marker names a time in the clip. It changes no playback by itself; it is what
 a section is addressed by.
 
-| `AnimationLoopMode` | At the end |
+| `LoopMode` (file value) | At the end |
 | --- | --- |
 | `none` | Stops on the last frame and reports `finished` |
 | `linear` | Wraps to the start and keeps playing |
@@ -70,8 +68,8 @@ never migrated.
 
 ## Playing
 
-`AnimationPlayer` is the control surface: `play`, `play_backwards`, `queue`, `pause`, `stop`, `seek`, `set_next`,
-`set_speed_scale`, `set_blend_seconds`. `play` takes a blend time; a blend keeps
+`Player` is the control surface: `play`, `play_backwards`, `queue`, `pause`, `stop`, `seek`, `set_next`,
+`set_speed_scale`, `set_blend_seconds`. `play(name, PlayOptions)` takes a blend time in `PlayOptions::blend_seconds`; a blend keeps
 the outgoing clip alive with a falling weight, and both clips are sampled and
 mixed until it expires. Positions and scales sum by weight, rotations blend by
 successive slerp, and an `active` track takes the heaviest contributor.
@@ -81,12 +79,12 @@ stops if neither names a clip. A clip starting and a clip finishing are reported
 as `AnimationStatusEvent`s, delivered to `Behavior::animation_status` on the
 same subscription as event keys.
 
-`play_section(clip, {from, to})` and
-`play_section_with_markers(clip, {from, to})` play a slice of a clip: the position is clamped to it, a `linear` loop wraps to
+`play_section(name, from, to, options)` and
+`play_section_with_markers(name, from, to, options)` play a slice of a clip: the position is clamped to it, a `linear` loop wraps to
 its start and a `pingpong` turns at its ends. The section stays in effect until
 `reset_section`, and marker names are resolved against whatever clip is playing.
 
-`play_with_capture(clip, seconds)` blends from the pose the entities are in
+`play_with_capture(name, seconds, options, easing)` blends from the pose the entities are in
 rather than from another clip, which is what makes a reaction cut in from an
 arbitrary pose without a snap. `set_auto_capture(true)` does it for every
 `play`. The scene reads that pose before it advances the players.
@@ -99,34 +97,39 @@ wrap, so a walk cycle keeps travelling.
 
 ## The frame
 
-`Scene::advance_animations(delta)` advances every player, resolves each track's
+`Scene::advance_animations(delta_seconds)` advances every player, resolves each track's
 target, writes the pose and collects the frame's events into
-`Scene::animation_events()`. `SceneRuntime::update` calls it before behaviour
+`Scene::animation_events()`. `Runtime::update` calls it before behaviour
 updates, so a behaviour reacting to an event sees the pose that fired it, and
-the whole pass happens before `resolve_transforms`. A behaviour receives events
-by calling `SceneRuntime::subscribe_animation_events` and overriding
+the whole pass happens before the transforms are resolved. A behaviour receives
+events by calling `BehaviorContext::subscribe_animation_events` and overriding
 `Behavior::animation_event`.
 
-```cpp
-void animation_event(const AnimationEvent& event) override {
-    if (event.name == "impact") {
-        strike();
+```rust
+fn animation_event(
+    &mut self,
+    _context: &mut BehaviorContext<'_>,
+    event: &AnimationEvent,
+) -> EngineResult {
+    if event.name == "impact" {
+        self.strike();
     }
+    Ok(())
 }
 ```
 
 An event key is what makes a hit land when the hammer head visually connects
 rather than when the button was pressed.
 
-`App::plays_animation` gates the pass. The editor never runs it: its `voxel_stage` keeps authored
-animation inert while authoring, exactly as physics and audio, and the
-Animation panel scrubs the clip instead.
+`App::plays_animation` gates the pass. The editor never runs it: its scene has the
+players but never calls `advance_animations`, and the Animation panel scrubs the
+clip instead.
 
 ## The component
 
 `voxel.animation_player` holds `clips` (an array of `.anim` references),
 `autoplay` (a clip name), `speed`, `blend`, `capture` and `root_motion`.
-Realisation loads each clip once into the scene's `AnimationWorld`, registers it
+Realisation loads each clip once into the scene's animation `World`, registers it
 under the clip's own name, and plays `autoplay` if the component is enabled. A
 non-zero `capture` turns on automatic capture with that duration; `root_motion`
 is the entity path whose motion is extracted rather than applied.

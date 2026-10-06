@@ -5,24 +5,28 @@ use voxel_grid::{Dims, Grid};
 use voxel_math::{Aabb, Transform, Vec3};
 use voxel_particles::{EmitterHandle, ParticleWorld};
 use voxel_render::frame::{LightKind, Weather, WorldVolume};
-use voxel_scene::{BodyKind, CameraSource, ComponentKind, Components, Config, Entity, World};
+use voxel_scene::{CameraSource, ComponentKind, Components, Config, Entity, World};
 use voxel_slot::{Handle, SlotMap};
 
+use crate::animation::StageAnimation;
+use crate::audio::StageAudio;
 use crate::camera::Camera;
+use crate::changes::ChangeKind;
 use crate::environment::SceneEnvironment;
 use crate::error::StageError;
 use crate::light::Light;
 use crate::particles::GridCollider;
-use crate::records::{
-    AnimationPlayerRecord, AudioListenerRecord, AudioSourceRecord, AudioZoneRecord, Body,
-    GridEntry, VoxelBodyConfig, default_palette,
-};
+use crate::physics::{Simulation, rigid_of, static_of};
+use crate::records::{GridEntry, default_palette};
 use crate::ui::StageUi;
 
-/// The live scene the editor previews.
+/// The live scene: the entities, their components and what simulates them.
 ///
-/// Physics, audio and animation components are data only: nothing steps a
-/// body, sounds a source or plays a clip. Particles are live.
+/// Physics runs when a caller steps it with [`Stage::step_physics`], so a stage
+/// that never does, such as the editor's, keeps its bodies inert and starts no
+/// thread. Audio sources and animation players are live objects that advance only when
+/// [`Stage::submit_scene_audio`] and [`Stage::advance_animations`] are called,
+/// which the editor never does. Particles are live.
 pub struct Stage {
     /// The entity hierarchy.
     pub(crate) world: World,
@@ -34,16 +38,12 @@ pub struct Stage {
     pub(crate) lights: [SlotMap<Light>; 3],
     /// The voxel grids.
     pub(crate) grids: SlotMap<GridEntry>,
-    /// The voxel bodies.
-    pub(crate) bodies: SlotMap<Body>,
-    /// The audio sources.
-    pub(crate) audio_sources: SlotMap<AudioSourceRecord>,
-    /// The audio listeners.
-    pub(crate) audio_listeners: SlotMap<AudioListenerRecord>,
-    /// The audio zones.
-    pub(crate) audio_zones: SlotMap<AudioZoneRecord>,
-    /// The animation players.
-    pub(crate) animation_players: SlotMap<AnimationPlayerRecord>,
+    /// The physics world, the voxel bodies and the destruction state.
+    pub(crate) sim: Simulation,
+    /// The audio world with its sources, listeners and zones.
+    pub(crate) audio: StageAudio,
+    /// The animation world with its players.
+    pub(crate) animation: StageAnimation,
     /// The particle effects and emitters.
     pub(crate) particles: ParticleWorld,
     /// The interface controls.
@@ -67,6 +67,24 @@ impl Default for Stage {
     }
 }
 
+/// The order an entity's components are destroyed in: a voxel body first, which
+/// takes its grid and physics body with it.
+const DESTRUCTION_ORDER: [ComponentKind; voxel_scene::KINDS] = [
+    ComponentKind::VoxelBody,
+    ComponentKind::Camera,
+    ComponentKind::DirectionalLight,
+    ComponentKind::PointLight,
+    ComponentKind::SpotLight,
+    ComponentKind::VoxelGrid,
+    ComponentKind::RigidBody,
+    ComponentKind::StaticBody,
+    ComponentKind::AudioSource,
+    ComponentKind::AudioListener,
+    ComponentKind::AudioZone,
+    ComponentKind::AnimationPlayer,
+    ComponentKind::ParticleEmitter,
+];
+
 /// The index of a light kind in the light stores.
 pub(crate) const fn light_slot(kind: LightKind) -> usize {
     match kind {
@@ -77,7 +95,7 @@ pub(crate) const fn light_slot(kind: LightKind) -> usize {
 }
 
 /// The component kind of a light kind.
-const fn light_component(kind: LightKind) -> ComponentKind {
+pub(crate) const fn light_component(kind: LightKind) -> ComponentKind {
     match kind {
         LightKind::Directional => ComponentKind::DirectionalLight,
         LightKind::Point => ComponentKind::PointLight,
@@ -107,11 +125,9 @@ impl Stage {
             cameras: SlotMap::default(),
             lights: [SlotMap::default(), SlotMap::default(), SlotMap::default()],
             grids: SlotMap::default(),
-            bodies: SlotMap::default(),
-            audio_sources: SlotMap::default(),
-            audio_listeners: SlotMap::default(),
-            audio_zones: SlotMap::default(),
-            animation_players: SlotMap::default(),
+            sim: Simulation::new(),
+            audio: StageAudio::default(),
+            animation: StageAnimation::default(),
             particles: ParticleWorld::new(),
             ui: StageUi::default(),
             current_camera: Handle::default(),
@@ -175,6 +191,7 @@ impl Stage {
     pub fn create_entity(&mut self, config: Config) -> Result<Handle, StageError> {
         let handle = self.world.create(config)?;
         self.components.add_entity(handle);
+        self.record(ChangeKind::EntityCreated, handle, Handle::default(), None);
         self.apply_activity();
         Ok(handle)
     }
@@ -294,12 +311,34 @@ impl Stage {
     pub(crate) fn apply_activity(&mut self) {
         for effect in self.world.take_effects() {
             self.apply_active(effect.entity, effect.active);
+            self.record(
+                ChangeKind::EntityActiveChanged,
+                effect.entity,
+                Handle::default(),
+                None,
+            );
         }
         drop(self.world.take_touched());
     }
 
     /// Applies the activity of an entity to its components.
-    fn apply_active(&mut self, entity: Handle, active: bool) {
+    pub(crate) fn apply_active(&mut self, entity: Handle, active: bool) {
+        if let Some(handle) = self.find(entity, ComponentKind::RigidBody)
+            && self.sim.world.has_rigid_body(rigid_of(handle))
+        {
+            self.sim
+                .world
+                .rigid_body_mut(rigid_of(handle))
+                .set_simulated(active);
+        }
+        if let Some(handle) = self.find(entity, ComponentKind::StaticBody)
+            && self.sim.world.has_static_body(static_of(handle))
+        {
+            self.sim
+                .world
+                .static_body_mut(static_of(handle))
+                .set_simulated(active);
+        }
         if let Some(handle) = self.find(entity, ComponentKind::ParticleEmitter)
             && let Some(emitter) = self.particles.emitter_mut(tagged(handle))
         {
@@ -315,7 +354,7 @@ impl Stage {
     }
 
     /// Fails when the entity cannot take a component of the kind.
-    fn require_free(
+    pub(crate) fn require_free(
         &self,
         entity: Handle,
         kind: ComponentKind,
@@ -331,16 +370,18 @@ impl Stage {
     }
 
     /// Records a new component with its entity.
-    fn register(&mut self, entity: Handle, kind: ComponentKind, handle: Handle) {
+    pub(crate) fn register(&mut self, entity: Handle, kind: ComponentKind, handle: Handle) {
         self.components.set(entity, kind, handle);
         self.components.set_owner(kind, handle, entity);
+        self.record_attached(entity, kind, handle);
     }
 
     /// Forgets a destroyed component.
-    fn unregister(&mut self, kind: ComponentKind, handle: Handle) {
+    pub(crate) fn unregister(&mut self, kind: ComponentKind, handle: Handle) {
         let owner = self.components.owner(kind, handle);
         self.components.clear_owner(kind, handle);
         self.components.clear_if(owner, kind, handle);
+        self.record_removed(owner, kind, handle);
     }
 
     /// The entity that owns a component; invalid when it is unknown.
@@ -367,33 +408,11 @@ impl Stage {
         {
             entry.grid.set_transform(&global);
         }
-        if let Some(handle) = self.find(entity, ComponentKind::AudioSource)
-            && let Some(record) = self.audio_sources.get_mut(handle)
-        {
-            record.transform = global;
-        }
-        if let Some(handle) = self.find(entity, ComponentKind::AudioListener)
-            && let Some(record) = self.audio_listeners.get_mut(handle)
-        {
-            record.transform = global;
-        }
-        if let Some(handle) = self.find(entity, ComponentKind::AudioZone)
-            && let Some(record) = self.audio_zones.get_mut(handle)
-        {
-            record.transform = global;
-        }
+        self.write_audio_pose(entity, global);
         if let Some(handle) = self.find(entity, ComponentKind::ParticleEmitter)
             && let Some(emitter) = self.particles.emitter_mut(tagged(handle))
         {
             emitter.set_transform(global);
-        }
-    }
-
-    /// Writes the global transforms of everything that changed to the
-    /// components. Run it before reading any transform of a component.
-    pub fn resolve_transforms(&mut self) {
-        for resolved in self.world.resolve_transforms() {
-            self.write_consumers(resolved.entity, resolved.global);
         }
     }
 
@@ -412,40 +431,17 @@ impl Stage {
         for child in children {
             self.destroy_entity(child)?;
         }
-        if let Some(all) = self.components.all(entity) {
-            for (index, handle) in all.into_iter().enumerate() {
-                if handle.is_valid() {
-                    self.destroy_component_at(index, handle);
-                }
+        for kind in DESTRUCTION_ORDER {
+            if let Some(handle) = self.find(entity, kind) {
+                self.destroy_component(kind, handle);
             }
         }
         self.ui.detach(entity);
         self.components.remove_entity(entity);
         self.world.remove(entity)?;
+        self.record(ChangeKind::EntityDestroyed, entity, Handle::default(), None);
         self.apply_activity();
         Ok(())
-    }
-
-    /// Destroys the component of a kind index.
-    fn destroy_component_at(&mut self, index: usize, handle: Handle) {
-        const ORDER: [ComponentKind; voxel_scene::KINDS] = [
-            ComponentKind::Camera,
-            ComponentKind::VoxelGrid,
-            ComponentKind::VoxelBody,
-            ComponentKind::DirectionalLight,
-            ComponentKind::PointLight,
-            ComponentKind::SpotLight,
-            ComponentKind::RigidBody,
-            ComponentKind::StaticBody,
-            ComponentKind::AudioSource,
-            ComponentKind::AudioListener,
-            ComponentKind::AudioZone,
-            ComponentKind::AnimationPlayer,
-            ComponentKind::ParticleEmitter,
-        ];
-        if let Some(kind) = ORDER.get(index) {
-            self.destroy_component(*kind, handle);
-        }
     }
 
     /// Destroys a component of any kind; kinds the stage has no store for are
@@ -459,24 +455,13 @@ impl Stage {
                 }
             }
             ComponentKind::VoxelGrid => {
-                let owner = self.components.owner(kind, handle);
-                let body = self.find(owner, ComponentKind::VoxelBody);
-                if let Some(body) = body
-                    && self
-                        .bodies
-                        .get(body)
-                        .is_some_and(|value| value.grid == handle)
-                {
-                    self.destroy_component(ComponentKind::VoxelBody, body);
+                if !self.destroy_grid_component(handle) {
                     return;
                 }
-                self.grids.remove(handle);
             }
             ComponentKind::VoxelBody => {
-                if let Some(body) = self.bodies.remove(handle) {
-                    self.unregister(ComponentKind::VoxelGrid, body.grid);
-                    self.grids.remove(body.grid);
-                }
+                self.destroy_voxel_body(handle);
+                return;
             }
             ComponentKind::DirectionalLight => {
                 self.lights[0].remove(handle);
@@ -487,20 +472,19 @@ impl Stage {
             ComponentKind::SpotLight => {
                 self.lights[2].remove(handle);
             }
-            ComponentKind::AudioSource => {
-                self.audio_sources.remove(handle);
-            }
-            ComponentKind::AudioListener => {
-                self.audio_listeners.remove(handle);
-            }
-            ComponentKind::AudioZone => {
-                self.audio_zones.remove(handle);
-            }
-            ComponentKind::AnimationPlayer => {
-                self.animation_players.remove(handle);
-            }
+            ComponentKind::AudioSource
+            | ComponentKind::AudioListener
+            | ComponentKind::AudioZone => self.destroy_audio_object(kind, handle),
+            ComponentKind::AnimationPlayer => self.destroy_animation_object(handle),
             ComponentKind::ParticleEmitter => self.particles.destroy_emitter(tagged(handle)),
-            ComponentKind::RigidBody | ComponentKind::StaticBody => return,
+            ComponentKind::RigidBody => {
+                self.destroy_rigid_body_component(handle);
+                return;
+            }
+            ComponentKind::StaticBody => {
+                self.destroy_static_body_component(handle);
+                return;
+            }
         }
         self.unregister(kind, handle);
     }
@@ -577,7 +561,7 @@ impl Stage {
     /// The current camera as a source for rays and projection, when its entity
     /// is active.
     pub fn current_camera_source(&mut self) -> Option<CameraSource> {
-        self.resolve_transforms();
+        self.sync_transforms();
         let handle = self.current_camera()?;
         let owner = self.components.owner(ComponentKind::Camera, handle);
         if !self.is_active_in_hierarchy(owner) {
@@ -631,6 +615,7 @@ impl Stage {
         entity: Handle,
         mut grid: Grid,
     ) -> Result<Handle, StageError> {
+        self.require_free(entity, ComponentKind::VoxelBody, "a voxel body")?;
         self.require_free(entity, ComponentKind::VoxelGrid, "a voxel grid")?;
         let transform = self.entity_global_transform(entity);
         grid.set_transform(&transform);
@@ -676,213 +661,6 @@ impl Stage {
     /// The voxel grids.
     pub fn voxel_grids(&self) -> &[Handle] {
         self.grids.handles()
-    }
-
-    /// Creates a voxel body and its grid on an entity.
-    ///
-    /// # Errors
-    ///
-    /// When the entity is not live or has a voxel body or a voxel grid, or the
-    /// extent is outside what a grid holds.
-    pub fn create_voxel_body(
-        &mut self,
-        entity: Handle,
-        config: VoxelBodyConfig,
-    ) -> Result<Handle, StageError> {
-        self.require_free(entity, ComponentKind::VoxelBody, "a voxel body")?;
-        self.require_free(entity, ComponentKind::VoxelGrid, "a voxel grid")?;
-        let grid = Grid::new(config.dims, Vec3::ZERO, &default_palette())
-            .map_err(|error| StageError::new(format!("cannot create a voxel grid: {error:?}")))?;
-        let grid = self.create_voxel_grid(entity, grid)?;
-        let body = self.bodies.insert(Body {
-            kind: config.kind,
-            anchor_below: config.anchor_below,
-            grid,
-        });
-        self.register(entity, ComponentKind::VoxelBody, body);
-        Ok(body)
-    }
-
-    /// A voxel body.
-    pub fn voxel_body(&self, handle: Handle) -> Option<&Body> {
-        self.bodies.get(handle)
-    }
-
-    /// The voxel body of an entity.
-    pub fn find_voxel_body(&self, entity: Handle) -> Option<Handle> {
-        self.find(entity, ComponentKind::VoxelBody)
-    }
-
-    /// The voxel bodies.
-    pub fn voxel_bodies(&self) -> &[Handle] {
-        self.bodies.handles()
-    }
-
-    /// The grid of a voxel body.
-    pub fn voxel_body_grid(&self, body: Handle) -> Option<Handle> {
-        self.bodies.get(body).map(|value| value.grid)
-    }
-
-    /// How a voxel body would move.
-    pub fn voxel_body_kind(&self, body: Handle) -> Option<BodyKind> {
-        self.bodies.get(body).map(|value| value.kind)
-    }
-
-    /// Turns the voxel grid of an entity into the grid of a voxel body,
-    /// keeping its voxels and palette.
-    ///
-    /// # Errors
-    ///
-    /// When the entity is not live or the grid cannot be rebuilt.
-    pub fn attach_voxel_body(
-        &mut self,
-        entity: Handle,
-        kind: BodyKind,
-        anchor_below: i32,
-    ) -> Result<(), StageError> {
-        if self.find_voxel_body(entity).is_some() {
-            return Ok(());
-        }
-        let existing = self
-            .find_voxel_grid(entity)
-            .ok_or_else(|| StageError::new("Entity has no voxel grid"))?;
-        let source = self
-            .voxel_grid(existing)
-            .cloned()
-            .ok_or_else(|| StageError::new("Entity has no voxel grid"))?;
-        self.destroy_component(ComponentKind::VoxelGrid, existing);
-        let body = self.create_voxel_body(
-            entity,
-            VoxelBodyConfig {
-                dims: source.dims(),
-                kind,
-                anchor_below,
-            },
-        )?;
-        let grid = self
-            .voxel_body_grid(body)
-            .and_then(|handle| self.voxel_grid_mut(handle))
-            .ok_or_else(|| StageError::new("Voxel body has no grid"))?;
-        grid.set_palette(source.palette())
-            .map_err(|error| StageError::new(format!("{error:?}")))?;
-        grid.set_cells(source.cells())
-            .map_err(|error| StageError::new(format!("{error:?}")))
-    }
-
-    /// Turns the voxel body of an entity back into a plain voxel grid, keeping
-    /// its voxels and palette.
-    ///
-    /// # Errors
-    ///
-    /// When the grid cannot be rebuilt.
-    pub fn detach_voxel_body(&mut self, entity: Handle) -> Result<(), StageError> {
-        let Some(body) = self.find_voxel_body(entity) else {
-            return Ok(());
-        };
-        let source = self
-            .voxel_body_grid(body)
-            .and_then(|handle| self.voxel_grid(handle))
-            .cloned()
-            .ok_or_else(|| StageError::new("Voxel body has no grid"))?;
-        self.destroy_component(ComponentKind::VoxelBody, body);
-        let mut grid = Grid::new(source.dims(), Vec3::ZERO, source.palette())
-            .map_err(|error| StageError::new(format!("{error:?}")))?;
-        grid.set_cells(source.cells())
-            .map_err(|error| StageError::new(format!("{error:?}")))?;
-        self.create_voxel_grid(entity, grid)?;
-        Ok(())
-    }
-
-    /// Creates an audio source record on an entity.
-    ///
-    /// # Errors
-    ///
-    /// When the entity is not live or has one.
-    pub fn create_audio_source(
-        &mut self,
-        entity: Handle,
-        record: AudioSourceRecord,
-    ) -> Result<Handle, StageError> {
-        self.require_free(entity, ComponentKind::AudioSource, "an audio source")?;
-        let handle = self.audio_sources.insert(record);
-        self.register(entity, ComponentKind::AudioSource, handle);
-        Ok(handle)
-    }
-
-    /// Creates an audio listener record on an entity.
-    ///
-    /// # Errors
-    ///
-    /// When the entity is not live or has one.
-    pub fn create_audio_listener(
-        &mut self,
-        entity: Handle,
-        record: AudioListenerRecord,
-    ) -> Result<Handle, StageError> {
-        self.require_free(entity, ComponentKind::AudioListener, "an audio listener")?;
-        let handle = self.audio_listeners.insert(record);
-        self.register(entity, ComponentKind::AudioListener, handle);
-        Ok(handle)
-    }
-
-    /// Creates an audio zone record on an entity.
-    ///
-    /// # Errors
-    ///
-    /// When the entity is not live or has one.
-    pub fn create_audio_zone(
-        &mut self,
-        entity: Handle,
-        record: AudioZoneRecord,
-    ) -> Result<Handle, StageError> {
-        self.require_free(entity, ComponentKind::AudioZone, "an audio zone")?;
-        let handle = self.audio_zones.insert(record);
-        self.register(entity, ComponentKind::AudioZone, handle);
-        Ok(handle)
-    }
-
-    /// Creates an animation player record on an entity.
-    ///
-    /// # Errors
-    ///
-    /// When the entity is not live or has one.
-    pub fn create_animation_player(
-        &mut self,
-        entity: Handle,
-        record: AnimationPlayerRecord,
-    ) -> Result<Handle, StageError> {
-        self.require_free(
-            entity,
-            ComponentKind::AnimationPlayer,
-            "an animation player",
-        )?;
-        let handle = self.animation_players.insert(record);
-        self.register(entity, ComponentKind::AnimationPlayer, handle);
-        Ok(handle)
-    }
-
-    /// The audio source of an entity.
-    pub fn audio_source(&self, entity: Handle) -> Option<&AudioSourceRecord> {
-        self.find(entity, ComponentKind::AudioSource)
-            .and_then(|handle| self.audio_sources.get(handle))
-    }
-
-    /// The audio listener of an entity.
-    pub fn audio_listener(&self, entity: Handle) -> Option<&AudioListenerRecord> {
-        self.find(entity, ComponentKind::AudioListener)
-            .and_then(|handle| self.audio_listeners.get(handle))
-    }
-
-    /// The audio zone of an entity.
-    pub fn audio_zone(&self, entity: Handle) -> Option<&AudioZoneRecord> {
-        self.find(entity, ComponentKind::AudioZone)
-            .and_then(|handle| self.audio_zones.get(handle))
-    }
-
-    /// The animation player of an entity.
-    pub fn animation_player(&self, entity: Handle) -> Option<&AnimationPlayerRecord> {
-        self.find(entity, ComponentKind::AnimationPlayer)
-            .and_then(|handle| self.animation_players.get(handle))
     }
 
     /// Creates a particle emitter on an entity.
@@ -970,7 +748,7 @@ impl Stage {
     /// Steps the particles by a duration. Particles collide with the voxel
     /// grids of active entities and are blown by the weather's wind.
     pub fn advance_particles(&mut self, delta_seconds: f32) {
-        self.resolve_transforms();
+        self.sync_transforms();
         let active: Vec<Handle> = self
             .grids
             .handles()
@@ -983,6 +761,7 @@ impl Stage {
                     || self.is_active_in_hierarchy(owner)
             })
             .collect();
+        let movers = self.particle_movers();
         let mut collider = GridCollider::default();
         for handle in &active {
             if let Some(entry) = self.grids.get(*handle) {
@@ -990,7 +769,8 @@ impl Stage {
             }
         }
         self.particles.set_wind(self.weather.wind);
-        self.particles.advance(delta_seconds, Some(&collider), &[]);
+        self.particles
+            .advance(delta_seconds, Some(&collider), &movers);
     }
 
     /// The interface controls.
@@ -1042,7 +822,7 @@ impl Stage {
 
     /// The world box of a voxel grid.
     pub fn voxel_grid_bounds(&mut self, handle: Handle) -> Option<Aabb> {
-        self.resolve_transforms();
+        self.sync_transforms();
         let entry = self.grids.get(handle)?;
         let dims = entry.grid.dims();
         let size = voxel_grid::VOXEL_SIZE_METERS;

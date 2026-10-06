@@ -6,7 +6,7 @@ use voxel_math::{Basis, Quat, Vec3};
 use crate::body::{ChangeLog, Rigid, Static};
 
 /// Engine-internal bridge to the state of bodies that games must not touch
-/// directly. It mirrors the C++ friend struct that plays the same part.
+/// directly. It mirrors the friend struct that plays the same part.
 pub struct WorldAccess;
 
 impl WorldAccess {

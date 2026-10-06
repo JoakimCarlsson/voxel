@@ -39,12 +39,12 @@ pub struct Settings {
     pub worker_threads: u32,
     /// Preferred solver lane count; zero picks automatically, which is eight
     /// with AVX2 and four otherwise. Four and eight are honoured, eight only
-    /// with AVX2. One selects the scalar kernels, which the C++ does not have.
+    /// with AVX2. One selects the scalar kernels, which the does not have.
     pub simd_lanes: u32,
 }
 
 impl Default for Settings {
-    /// Returns the C++ defaults: standard gravity, 60 Hz steps, four
+    /// Returns the defaults: standard gravity, 60 Hz steps, four
     /// substeps, 5 mm slop and half a second to sleep.
     fn default() -> Self {
         Self {

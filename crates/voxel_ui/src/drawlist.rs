@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use bytemuck::{Pod, Zeroable};
-use voxel_math::cpp_max;
+use voxel_math::select_max;
 
 use crate::geometry::{Color, Rect, Vec2};
 use crate::painter::{FontMetrics, Painter};
@@ -699,7 +699,7 @@ impl Painter for ListPainter {
                 color,
                 mode: mode::ROUNDED_STROKE,
                 radius: corner_radius,
-                stroke: cpp_max(width, 1.0),
+                stroke: select_max(width, 1.0),
             });
         });
     }
@@ -734,7 +734,7 @@ impl Painter for ListPainter {
             if span <= 0.0001 {
                 return;
             }
-            let half = cpp_max(width, 1.0) * 0.5;
+            let half = select_max(width, 1.0) * 0.5;
             let normal = Vec2::new(-along.y / span * half, along.x / span * half);
 
             state.texture = 0;

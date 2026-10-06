@@ -179,8 +179,8 @@ impl StyleBox {
             rect.bottom() - margin.bottom,
             rect.bottom(),
         ];
-        let width = voxel_math::cpp_max(rect.size.x, 1.0);
-        let height = voxel_math::cpp_max(rect.size.y, 1.0);
+        let width = voxel_math::select_max(rect.size.x, 1.0);
+        let height = voxel_math::select_max(rect.size.y, 1.0);
         let uv_columns = [
             region.left(),
             region.left() + region.size.x * margin.left / width,

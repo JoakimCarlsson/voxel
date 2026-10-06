@@ -54,6 +54,15 @@ impl Mix {
     pub fn find(&self, bus: u32) -> Option<&MixBus> {
         self.buses.iter().find(|entry| entry.bus == bus)
     }
+
+    /// Adds the overlay of a bus, or replaces the one the mix already has.
+    pub fn set(&mut self, bus: u32, overlay: MixBus) {
+        let overlay = MixBus { bus, ..overlay };
+        match self.buses.iter_mut().find(|entry| entry.bus == bus) {
+            Some(entry) => *entry = overlay,
+            None => self.buses.push(overlay),
+        }
+    }
 }
 
 /// Interpolates two overlays of the same bus.

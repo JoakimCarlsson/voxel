@@ -9,15 +9,15 @@ use crate::contact::events;
 use crate::world;
 use std::mem;
 
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 
 use crate::body::WorldAccess;
 use crate::contact::{AWAKE_SET, DISABLED_SET, NULL_LINK, list_remove};
 
 use crate::world::{SleepingSet, StepTime};
 
-/// Tells whether a measure is above a threshold; false for NaN, like the C++
-/// comparison.
+/// Tells whether a measure is above a threshold; false for NaN, as a plain
+/// comparison is.
 fn exceeds(value: f32, threshold: f32) -> bool {
     value > threshold
 }
@@ -216,9 +216,9 @@ impl world::World {
             let axis = Vec3::new(delta.rotation.x, delta.rotation.y, delta.rotation.z);
             let angle = 2.0 * axis.length();
             let moved = delta.position.length() + 2.0 * angle * reach;
-            let sleep_velocity = cpp_max(velocity, 0.5 * time.inv_dt * moved);
+            let sleep_velocity = select_max(velocity, 0.5 * time.inv_dt * moved);
             let angular_sleep_velocity =
-                cpp_max(body.angular_velocity().length(), angle * time.inv_dt);
+                select_max(body.angular_velocity().length(), angle * time.inv_dt);
             *WorldAccess::sleep_velocity_mut(body) = sleep_velocity;
             let settings = &self.settings;
             let can_rest = settings.sleeping_enabled

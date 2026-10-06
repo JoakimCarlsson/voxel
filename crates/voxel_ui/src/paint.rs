@@ -1,7 +1,7 @@
 //! Drawing the tree: each kind of control draws itself in its own coordinates
 //! and the walk translates between them.
 
-use voxel_math::{cpp_max, cpp_min};
+use voxel_math::{select_max, select_min};
 use voxel_slot::Handle;
 
 use crate::flags::{FillMode, StretchMode};
@@ -58,14 +58,14 @@ impl World {
         let grabber = self.theme_constant(node, "grabber_size");
         let amount = range_ratio(&data.range) as f32;
         if data.vertical {
-            let travel = cpp_max(size.y - grabber, 0.0);
+            let travel = select_max(size.y - grabber, 0.0);
             let y = travel * (1.0 - amount);
             return Rect::new(
                 Vec2::new((size.x - grabber) * 0.5, y),
                 Vec2::new(grabber, grabber),
             );
         }
-        let travel = cpp_max(size.x - grabber, 0.0);
+        let travel = select_max(size.x - grabber, 0.0);
         Rect::new(
             Vec2::new(travel * amount, (size.y - grabber) * 0.5),
             Vec2::new(grabber, grabber),
@@ -90,9 +90,9 @@ impl World {
         } else {
             1.0
         };
-        let minimum_grabber = cpp_min(self.theme_constant(node, "minimum_grabber"), extent);
-        let length = cpp_max(extent * proportion, minimum_grabber);
-        let travel = cpp_max(extent - length, 0.0);
+        let minimum_grabber = select_min(self.theme_constant(node, "minimum_grabber"), extent);
+        let length = select_max(extent * proportion, minimum_grabber);
+        let travel = select_max(extent - length, 0.0);
         let amount = range_ratio(range) as f32;
         let offset = travel * amount;
         if data.vertical {
@@ -120,7 +120,7 @@ impl World {
                 if texture_size.x <= 0.0 || texture_size.y <= 0.0 {
                     return Rect::new(Vec2::default(), area);
                 }
-                let scale = cpp_min(area.x / texture_size.x, area.y / texture_size.y);
+                let scale = select_min(area.x / texture_size.x, area.y / texture_size.y);
                 let scaled = texture_size * scale;
                 let position = if data.stretch == StretchMode::KeepAspectCentered {
                     (area - scaled) * 0.5
@@ -228,12 +228,12 @@ impl World {
                 let track = if data.vertical {
                     Rect::new(
                         Vec2::new((size.x - thickness) * 0.5, grabber * 0.5),
-                        Vec2::new(thickness, cpp_max(size.y - grabber, 0.0)),
+                        Vec2::new(thickness, select_max(size.y - grabber, 0.0)),
                     )
                 } else {
                     Rect::new(
                         Vec2::new(grabber * 0.5, (size.y - thickness) * 0.5),
-                        Vec2::new(cpp_max(size.x - grabber, 0.0), thickness),
+                        Vec2::new(select_max(size.x - grabber, 0.0), thickness),
                     )
                 };
                 self.theme_stylebox(node, "slider")
@@ -489,7 +489,7 @@ impl World {
                 Rect::new(
                     Vec2::new(content.position.x + caret_x - data.scroll, baseline),
                     Vec2::new(
-                        cpp_max(self.theme_constant(node, "caret_width"), 1.0),
+                        select_max(self.theme_constant(node, "caret_width"), 1.0),
                         line_height,
                     ),
                 ),
@@ -511,7 +511,7 @@ impl World {
         let bar = self.tab_bar_height(node);
         let body = Rect::new(
             Vec2::new(0.0, bar),
-            Vec2::new(size.x, cpp_max(size.y - bar, 0.0)),
+            Vec2::new(size.x, select_max(size.y - bar, 0.0)),
         );
         self.theme_stylebox(node, "panel").draw(painter, body, tint);
 

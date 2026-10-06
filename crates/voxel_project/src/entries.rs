@@ -36,8 +36,7 @@ impl Outcome {
     }
 }
 
-/// A kind of authored document that can be created empty, numbered as the C++
-/// `DocumentAssetKind`.
+/// A kind of authored document that can be created empty, numbered by stable discriminants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum DocumentKind {

@@ -7,6 +7,8 @@
 
 pub mod decoder;
 pub mod device;
+pub mod world;
 
 pub use decoder::{decode, open_stream};
 pub use device::{Output, Render, open};
+pub use world::{AudioConfig, DecoderOpener, create_world};

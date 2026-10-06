@@ -1238,7 +1238,7 @@ fn check_gradient(gradient: &Gradient, name: &str, problems: &mut Vec<String>) {
     }
 }
 
-/// The length of a vector as the C++ engine computes it.
+/// The length of a vector as the engine computes it.
 fn length(vector: Vec3) -> f32 {
     vector.length()
 }

@@ -1,7 +1,7 @@
 //! Changing what widgets hold from code: ranges, buttons, text fields, tabs and
 //! menus, with the notifications each change raises.
 
-use voxel_math::cpp_max;
+use voxel_math::select_max;
 use voxel_slot::Handle;
 
 use crate::event::NoteKind;
@@ -388,7 +388,8 @@ impl World {
             data.scroll = caret_x;
         }
         let width = painter.measure_text(&shown, font_size).x;
-        data.scroll = voxel_math::cpp_clamp(data.scroll, 0.0, cpp_max(width - content.size.x, 0.0));
+        data.scroll =
+            voxel_math::select_clamp(data.scroll, 0.0, select_max(width - content.size.x, 0.0));
     }
 
     /// Keeps a line edit's caret in view.

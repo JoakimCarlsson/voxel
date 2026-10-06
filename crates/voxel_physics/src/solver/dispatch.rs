@@ -3,8 +3,8 @@
 //!
 //! `simd_lanes` of zero means automatic: eight lanes when the CPU has AVX2,
 //! else four. Four selects four lanes and eight selects eight when the CPU has
-//! AVX2 and four otherwise, as the C++ solver does. One selects the scalar
-//! kernels for every colour, which the C++ solver has no counterpart of; it
+//! AVX2 and four otherwise. One selects the scalar
+//! kernels for every colour, which the solver has no counterpart of; it
 //! exists to check that the wide kernels give the scalar bits. The four lane
 //! bundles use SSE2 on x86-64, which every such CPU has, and arrays elsewhere.
 //! The eight lane bundles use AVX2 on x86-64 and arrays elsewhere, where they

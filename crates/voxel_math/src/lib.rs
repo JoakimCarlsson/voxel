@@ -1,4 +1,4 @@
-//! Vector, basis and transform arithmetic of the C++ engine, evaluated in the
+//! Vector, basis and transform arithmetic of the engine, evaluated in the
 //! same order so that results match bit for bit.
 
 mod aabb;
@@ -13,5 +13,5 @@ pub use aabb::Aabb;
 pub use basis::{Basis, Transform};
 pub use mat4::Mat4;
 pub use quat::Quat;
-pub use scalar::{clamp, cpp_clamp, cpp_max, cpp_min, max, min};
+pub use scalar::{clamp, max, min, select_clamp, select_max, select_min};
 pub use vec3::Vec3;

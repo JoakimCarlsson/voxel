@@ -4,7 +4,7 @@
 use std::cmp::max;
 use std::mem::swap;
 
-use voxel_math::{Aabb, Vec3, cpp_max, cpp_min};
+use voxel_math::{Aabb, Vec3, select_max, select_min};
 
 /// Index of a node in the tree; also the proxy id of a leaf.
 pub type NodeId = i32;
@@ -178,7 +178,7 @@ impl AabbTree {
     /// # Panics
     ///
     /// Panics when the traversal needs more than 256 pending nodes, where the
-    /// C++ engine would write past its stack.
+    /// engine would write past its stack.
     pub fn ray_cast<F>(
         &self,
         origin: Vec3,
@@ -314,8 +314,8 @@ impl AabbTree {
             if first > last {
                 swap(&mut first, &mut last);
             }
-            entry = cpp_max(entry, first);
-            exit = cpp_min(exit, last);
+            entry = select_max(entry, first);
+            exit = select_min(exit, last);
             if entry > exit {
                 return None;
             }

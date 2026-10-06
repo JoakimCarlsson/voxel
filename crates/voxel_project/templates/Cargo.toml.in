@@ -1,0 +1,9 @@
+[package]
+name = "@NAME@"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+voxel_engine = { path = "@ENGINE@" }

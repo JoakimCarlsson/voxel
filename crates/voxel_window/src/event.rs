@@ -39,7 +39,7 @@ impl Modifiers {
     }
 }
 
-/// What an [`Event`] reports, numbered in the C ABI.
+/// What an [`Event`] reports, numbered by stable discriminants.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum EventKind {

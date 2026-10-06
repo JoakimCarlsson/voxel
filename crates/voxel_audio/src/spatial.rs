@@ -30,6 +30,17 @@ pub struct Attenuation {
     pub maximum_distance: f32,
 }
 
+impl Default for Attenuation {
+    /// Inverse distance rolloff between one and a hundred metres.
+    fn default() -> Self {
+        Self {
+            rolloff: Rolloff::InverseDistance,
+            minimum_distance: 1.0,
+            maximum_distance: 100.0,
+        }
+    }
+}
+
 /// The directional cone of a source.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cone {
@@ -39,6 +50,17 @@ pub struct Cone {
     pub outer_degrees: f32,
     /// The gain outside the outer angle.
     pub outer_gain: f32,
+}
+
+impl Default for Cone {
+    /// A cone that does not narrow the sound.
+    fn default() -> Self {
+        Self {
+            inner_degrees: 360.0,
+            outer_degrees: 360.0,
+            outer_gain: 0.0,
+        }
+    }
 }
 
 impl Cone {

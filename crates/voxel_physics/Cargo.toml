@@ -1,6 +1,6 @@
 [package]
 name = "voxel_physics"
-description = "Rigid and static bodies, broadphase, contacts, the soft solver, islands, sleeping and continuous collision in the C++ engine's operation order."
+description = "Rigid and static bodies, broadphase, contacts, the soft solver, islands, sleeping and continuous collision in the engine's operation order."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

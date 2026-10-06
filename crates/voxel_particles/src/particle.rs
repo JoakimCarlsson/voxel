@@ -43,7 +43,7 @@ pub struct Particle {
 }
 
 impl Default for Particle {
-    /// An inactive particle with the C++ defaults.
+    /// An inactive particle with the defaults.
     fn default() -> Self {
         Self {
             position: Vec3::ZERO,

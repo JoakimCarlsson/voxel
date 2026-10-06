@@ -4,7 +4,7 @@ The engine draws one retained control tree over the rendered scene. It is the
 same machinery whether a game wants a crosshair and a health bar or a full
 options menu, and it is independent of the editor: the editor's panels are
 built with `voxel_gui`, its own toolkit, while a game's interface is built from
-`voxel::ui` controls.
+`voxel_ui` controls.
 
 The public API is under [`docs/api/ui`](api/ui/). This page is how the pieces
 fit together.
@@ -28,24 +28,26 @@ belongs here; neither grows the other's widgets.
 
 ## The tree
 
-`Ui` owns a root control sized to the viewport every frame. Everything else is a
-control under it, named by a [`Node`](api/ui/ui-node.md) handle; a control is
-removed, with its subtree, by `Node::destroy`, and no handle can dangle.
+A scene's interface is one `voxel_ui::World` holding every control and theme,
+with an interface inside it: a root control sized to the viewport every frame.
+Everything else is a control under it, named by a generational
+[`Node`](api/ui/ui-node.md) handle (`voxel_ui::Handle`); a control is removed,
+with its subtree, through the world, and no handle can dangle.
 
-```cpp
-void start(const voxel::AppContext& context) override {
-    const voxel::ui::Node margin =
-        context.ui.add(voxel::ui::Kind::MarginContainer);
-    margin.set_anchors_and_offsets_preset(voxel::ui::LayoutPreset::FullRect);
-    margin.add_constant_override("margin_left", 24.0F);
-    margin.add_constant_override("margin_bottom", 24.0F);
-
-    const voxel::ui::Node column = margin.add(voxel::ui::Kind::VBoxContainer);
-    column.set_v_size_flags(voxel::ui::SizeFlags::ShrinkEnd);
-
-    health_ = column.add(voxel::ui::Kind::ProgressBar);
-    health_.set_custom_minimum_size({240.0F, 18.0F});
-    ammo_ = column.add(voxel::ui::Kind::Label);
+```rust
+fn start(&mut self, context: &mut AppContext<'_>) -> EngineResult {
+    let ui = context.scene.ui_mut();
+    let root = ui.root();
+    let world = ui.world_mut();
+    let bar = world.create_control_of(Kind::ProgressBar(ProgressData {
+        range: RangeData::default(),
+        fill: FillMode::BeginToEnd,
+        show_percentage: false,
+    }));
+    world.add_child(root, bar);
+    world.set_custom_minimum(bar, Vec2::new(240.0, 18.0));
+    self.health = bar;
+    Ok(())
 }
 ```
 
@@ -54,25 +56,22 @@ The game keeps the handles to the controls it updates and writes to them from
 
 ## Where it lives
 
-The control tree is the Rust crate `crates/voxel_ui`. Every control of every
-interface sits in one arena there and is named by a generational handle, and the
-layout, theme lookup, widget behaviour, input routing and drawing all run in
-Rust. The C++ side is only the binding a C++ game or the engine calls it
-through: `Node` is a copyable handle to a control, `Ui` and `Theme` are handles
-to an interface and a theme, and `ui/ui_native.hpp` is the one boundary, a single
-`voxel_ui_call` that takes an operation and a request.
+The control tree is the crate `voxel_ui`. Every control of every interface sits
+in one arena there and is named by a generational handle, and the layout, theme
+lookup, widget behaviour, input routing and drawing all run in it. The scene
+owns it as a `StageUi`, reached with `scene.ui()` and `scene.ui_mut()`.
 
-Nothing in the tree is a C++ type, and a control is not subclassed: a kind of
-control is one the engine provides, and a game customises one with properties,
-themes, overrides and callbacks. What happens to a control while a call runs (a
-button pressed, a value changed, a control resized, focus moved) waits in the
-tree as a notification, and the bridge raises the matching callback once the call
-has returned, in the order the events happened. A callback therefore never runs
-inside the tree, and may call back into it.
+A control is not subclassed: a kind of control is one the engine provides, and
+a game customises one with properties, themes and overrides. What happens to a
+control while a call runs (a button pressed, a value changed, a control resized,
+focus moved) waits in the tree as a `Note`, and the game reads it with
+`peek_notes` and drops what it handled with `discard_notes`, in the order the
+events happened. Nothing calls back into game code from inside the tree, so a
+game may call into it freely while handling a note.
 
-Drawing is Rust too. The tree records vertices, indices and commands into a draw
-list with a glyph atlas rasterised from a TrueType font by the crate itself, and
-`Ui::present` hands the result to the renderer's interface pass.
+Drawing is in the crate too. The tree records vertices, indices and commands
+into a draw list with a glyph atlas rasterised from a TrueType font by the crate
+itself, and the engine hands the result to the renderer's interface pass.
 
 ## Layout
 
@@ -95,17 +94,16 @@ containers sum or max their children's, and the result is cached until
 `update_minimum_size` invalidates it up the chain. Changing a label's text
 therefore resizes the box that holds it.
 
-Layout runs once per frame in `Ui::update`, and only when something marked it
-dirty. The engine keeps a
-single dirty flag and one ordered pass, which is deterministic and needs no
-queue.
+Layout runs once per frame in `World::update_ui`, and only when something marked
+it dirty. The engine keeps a single dirty flag and one ordered pass, which is
+deterministic and needs no queue.
 
 ## Drawing
 
-`Ui::draw` walks the tree in order and each kind of control draws itself in its
+`World::draw_ui` walks the tree in order and each kind of control draws itself in its
 own coordinates; the walk translates by each control's position as it descends.
 Nothing is retained between frames: the tree is the retained state, and the draw
-data is rebuilt from it. `Ui::present` hands it to the renderer, whose interface
+data is rebuilt from it. the engine hands it to the renderer, whose interface
 pass replays it through `ui.wgsl` in the overlay pass: one pipeline, alpha
 blended, scissor per command. The editor's `voxel_gui` is a separate toolkit that
 writes the same vertex layout into a `voxel_ui` draw list, so the one pass draws
@@ -124,15 +122,15 @@ Text is TrueType. The crate reads the font itself (the character map, the
 outlines, the metrics and the kerning), rasterises glyphs on demand into a
 growing RGBA atlas keyed by code point and size, and measures and draws from the
 same cache, so layout and drawing never disagree. The engine loads a system font
-when it enables drawing and falls back to fixed metrics when it finds none. A
-`Ui` that never enabled drawing measures with fixed metrics and records nothing,
+when it enables drawing (`StageUi::enable_drawing`) and falls back to fixed
+metrics when it finds none. An interface that never enabled drawing measures with fixed metrics and records nothing,
 so layout, theming and input routing are testable headlessly.
 
 ## Theming
 
 A widget never names a colour. It asks for `theme_stylebox("normal")` or
 `theme_color("font_color")`, and the lookup walks the control's own overrides,
-then each ancestor carrying a [`Theme`](api/ui/ui-theme.md), then the `Ui`
+then each ancestor carrying a [`Theme`](api/ui/ui-theme.md), then the interface's
 fallback. At each theme the control's type chain is tried: an optional type
 variation first, then its class names, each following the theme's type-base
 chain.
@@ -149,8 +147,7 @@ than from the layout code.
 ## Input
 
 Events arrive translated from the platform, are queued through
-`Ui::push_event`, and are routed in `Ui::process_events` before the game's
-`update`. So a button's callback has already run by the time game code looks at
+`World::process_event`, before the game's `update`. So a button's callback has already run by the time game code looks at
 the world for that frame.
 
 Routing hit-tests the tree back to front, skipping anything with
@@ -169,14 +166,14 @@ handles becomes navigation: tab and shift+tab walk the focusable controls in
 tree order, and the arrow keys take the nearest control in that direction
 unless `set_focus_neighbor` names one.
 
-`Ui::wants_mouse` and `Ui::wants_keyboard` tell the engine to hold game input
+`UiState::wants_mouse` and `wants_keyboard` tell the engine to hold game input
 back and to start or stop platform text input, so a focused text field does not
 also drive the player.
 
 ## Popups
 
 A popup is top level, so its parent neither positions nor draws it. The
-`Ui` keeps a stack of open popups, lays each out at its own minimum size, and
+interface keeps a stack of open popups, lays each out at its own minimum size, and
 draws and hit-tests them above the rest of the tree. A click outside closes the
 ones that allow it, and escape closes the newest. The popup stays a child of
 the control that owns it, which keeps its theme lookup and its lifetime where
@@ -202,7 +199,7 @@ Entity parentage is control parentage. `Scene::attach_ui_node` parks a
 control under the interface root when its adapter creates it, and
 `Scene::resolve_ui_hierarchy` re-parents each one under its nearest ancestor
 entity that has a control. That pass is shared and carries no per-component
-switches; a new widget is one kind of control in the Rust crate and one component type, and the one adapter every ui component shares applies the record's properties through `Ui::apply_record`.
+switches; a new widget is one kind of control in `voxel_ui` and one component type, and the one adapter every ui component shares applies the record's properties through `StageUi::apply_record`.
 
 A `.ui` is placed into a scene the way a prefab is: as an instance.
 
@@ -211,7 +208,7 @@ voxel entity create scenes/main.scene --asset ui/hud.ui --name Hud
 ```
 
 It becomes a node in the scene's hierarchy, selectable and nameable like any
-other, and `realize_scene` brings it up with the level. So the interface is
+other, and `voxel_stage::realize_scene` brings it up with the level. So the interface is
 part of the scene: the game gets it from loading the scene and needs no loading
 code, and the editor previews it over the Scene panel, inside a rectangle the size of
 the project's `viewport_width` by `viewport_height`, letterboxed and outlined
@@ -220,20 +217,15 @@ than whatever shape the panel happens to be. Delete the node and the
 interface goes with it. An instance's transform is inert — controls are placed
 by anchors and containers, not by entity transforms.
 
-A game that wants an interface outside a scene — a main menu, a loading
-screen — realizes one by hand instead:
-
-```cpp
-const voxel::UiAsset asset = voxel::load_ui(context.assets.root() / "menu.ui");
-const voxel::RealizeInput input{context.scene, context.assets,
-                                voxel::component_registry()};
-realize_document(input, asset.content, voxel::RealizeConfig{"Menu"});
-```
+A game that wants an interface outside a scene, such as a main menu or a
+loading screen, realizes the document itself with `voxel_stage::realize_document`,
+which takes the scene, a `Context` of the asset library and component registry,
+the `EntityDocument` and a `RealizeConfig`.
 
 Either way the game binds to it by name and writes to it each frame:
 
-```cpp
-speed_ = context.ui.root().find("Speed");
+```rust
+let speed = ui.world().find(ui.root(), b"Speed");
 ```
 
 Adapters copy the entity's name onto its control, so the name in the hierarchy
@@ -242,7 +234,7 @@ controls with the entities.
 
 In the editor, **Create, Interface** makes one and double-clicking it opens it.
 The interface subsystem confines the preview to the Scene panel with
-`Ui::set_viewport_rect` and holds it inert with `Ui::set_interactive(false)`,
+`StageUi::set_viewport_rect` and holds it inert with `StageUi::set_interactive(false)`,
 so an authored button is selected rather than pressed. From the command line,
 `voxel ui new hud.ui` creates one and the ordinary `entity` and `component`
 verbs edit it.
@@ -310,5 +302,5 @@ a widget cannot be added to it. The canvas offers **Open Interface** on the
 instance instead, which opens the `.ui` document the instance points at.
 
 Nothing about the runtime changes: an authored tree and a tree built in code
-are the same controls in the same `Ui`, laid out, themed and routed the same
+are the same controls in the same interface, laid out, themed and routed the same
 way.

@@ -1,6 +1,6 @@
 //! What each kind of control does with an event it is handed.
 
-use voxel_math::cpp_max;
+use voxel_math::select_max;
 use voxel_slot::Handle;
 
 use crate::event::{Event, EventKind, MOUSE_LEFT, NoteKind, key};
@@ -104,13 +104,13 @@ impl World {
         let vertical = data.vertical;
         let grabber = self.theme_constant(node, "grabber_size");
         if vertical {
-            let travel = cpp_max(size.y - grabber, 1.0);
-            let position = voxel_math::cpp_clamp(local.y - grabber * 0.5, 0.0, travel);
+            let travel = select_max(size.y - grabber, 1.0);
+            let position = voxel_math::select_clamp(local.y - grabber * 0.5, 0.0, travel);
             self.range_set_ratio(node, 1.0 - f64::from(position / travel));
             return;
         }
-        let travel = cpp_max(size.x - grabber, 1.0);
-        let position = voxel_math::cpp_clamp(local.x - grabber * 0.5, 0.0, travel);
+        let travel = select_max(size.x - grabber, 1.0);
+        let position = voxel_math::select_clamp(local.x - grabber * 0.5, 0.0, travel);
         self.range_set_ratio(node, f64::from(position / travel));
     }
 
@@ -207,11 +207,11 @@ impl World {
         } else {
             grabber.size.x
         };
-        let travel = cpp_max(extent - length, 1.0);
+        let travel = select_max(extent - length, 1.0);
         let cursor = if vertical { local.y } else { local.x };
         self.range_set_ratio(
             node,
-            f64::from(voxel_math::cpp_clamp(
+            f64::from(voxel_math::select_clamp(
                 (cursor - grab_offset) / travel,
                 0.0,
                 1.0,
@@ -292,7 +292,7 @@ impl World {
         let (Some(horizontal), Some(vertical)) = (data.horizontal_bar, data.vertical_bar) else {
             return false;
         };
-        let step = cpp_max(self.theme_constant(node, "wheel_step"), 1.0);
+        let step = select_max(self.theme_constant(node, "wheel_step"), 1.0);
         let mut handled = false;
         if self.bar_visible(Some(vertical)) && event.wheel.y != 0.0 {
             let value = self.range_of(vertical).map_or(0.0, |range| range.value);

@@ -428,7 +428,7 @@ fn restore_preview(state: &mut EditorState) {
         let _ = state.session.preview.sync_node(
             &mut state.session.stage,
             &mut adapters,
-            document,
+            document.content(),
             node,
         );
     }

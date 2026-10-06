@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// The C++ exception class a failure is reported as.
+/// The exception class a failure is reported as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// `std::runtime_error`.
@@ -55,7 +55,7 @@ pub enum Error {
 }
 
 impl Error {
-    /// The exception class the C++ reader reports this failure as.
+    /// The exception class the reader reports this failure as.
     pub fn kind(self) -> Kind {
         match self {
             Self::InvalidDims | Self::InvalidNumber => Kind::InvalidArgument,

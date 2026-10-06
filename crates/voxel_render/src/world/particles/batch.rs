@@ -1,6 +1,6 @@
 //! Building the particle batch of a frame.
 
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 
 use crate::frame::{
     Particle, ParticleLayer as Layer, ParticleShading as Shading, ParticleStyle, RenderFrame,
@@ -154,8 +154,8 @@ impl ParticleVolume {
             return Self::default();
         };
         let extent = high - low;
-        let longest = cpp_max(cpp_max(extent.x, extent.y), extent.z);
-        let cell = cpp_max(longest / (VOLUME_MAX_DIM - 1) as f32, VOLUME_MIN_CELL);
+        let longest = select_max(select_max(extent.x, extent.y), extent.z);
+        let cell = select_max(longest / (VOLUME_MAX_DIM - 1) as f32, VOLUME_MIN_CELL);
         let dims = [
             cells_along(extent.x, cell),
             cells_along(extent.y, cell),

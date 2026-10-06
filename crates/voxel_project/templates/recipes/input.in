@@ -1,0 +1,31 @@
+#summary
+Read named actions and the mouse, and act while a button is held
+#helpers
+/// The index of the left mouse button.
+const LEFT_MOUSE_BUTTON: usize = 0;
+#properties
+            PropertySchema {
+                key: "action".to_owned(),
+                label: "Action".to_owned(),
+                kind: PropertyType::String,
+                default_value: property::text("interact"),
+                ..PropertySchema::default()
+            },
+#apply_property
+        if key == "action" {
+            self.action.clone_from(&value.text);
+        }
+#fields
+    action: String,
+    holding: bool,
+#defaults
+            action: "interact".to_owned(),
+            holding: false,
+#update
+        let held = context.input.is_mouse_button_pressed(LEFT_MOUSE_BUTTON)
+            || context.input.is_action_pressed(&self.action);
+        if held && !self.holding {
+            self.holding = true;
+        } else if !held && self.holding {
+            self.holding = false;
+        }

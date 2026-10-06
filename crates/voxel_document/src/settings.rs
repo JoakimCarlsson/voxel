@@ -1,5 +1,5 @@
 //! The settings a scene file carries beside its entities: environment,
-//! acoustics, physics and destruction, with the defaults of the C++ engine.
+//! acoustics, physics and destruction, with the defaults of the engine.
 
 use crate::guid::Guid;
 use crate::json::Value;
@@ -366,7 +366,7 @@ impl Default for Acoustics {
 }
 
 /// The authored physics parameters; the runtime tuning the file does not hold
-/// stays with the C++ settings object.
+/// stays with the settings object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhysicsSettings {
     /// The gravity.

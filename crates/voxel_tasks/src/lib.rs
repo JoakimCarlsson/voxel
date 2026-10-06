@@ -4,7 +4,7 @@
 //! as [`Pool`], and no item repeats the name of its module or of this crate.
 //!
 //! [`Pool`] is a fixed set of spinning worker threads that run one job at a
-//! time, with the semantics of the C++ engine's task pool: the calling thread
+//! time, with the semantics of the engine's task pool: the calling thread
 //! takes part as worker zero, workers spin briefly and then park between jobs,
 //! and [`Pool::parallel_for`] hands out blocks through an atomic counter.
 //! Stage synchronisation inside a job (stage counters, barriers) is not part of

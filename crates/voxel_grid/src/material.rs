@@ -12,8 +12,7 @@ pub struct Color {
     pub b: f32,
 }
 
-/// Physical and shading properties of a palette entry, laid out as the C++
-/// `Material`.
+/// Physical and shading properties of a palette entry, laid out with a fixed field order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Material {

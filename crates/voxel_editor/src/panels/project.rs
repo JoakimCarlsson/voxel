@@ -319,7 +319,7 @@ fn create_items(folder: &str) -> Vec<MenuItem<AppMessage>> {
         item("Particle Effect", ModalKind::NewParticles),
         item("Audio Resource", ModalKind::NewAudioResource),
         menu_separator(),
-        item("Behaviour (C++)", ModalKind::NewBehavior),
+        item("Behaviour (Rust)", ModalKind::NewBehavior),
     ]
 }
 
@@ -705,7 +705,8 @@ fn modal_dialog(state: &EditorState) -> Option<impl Element<AppMessage> + use<>>
     } else {
         let name = with_panel(|panel| panel.name.clone());
         if modal.kind == ModalKind::NewBehavior {
-            shown = shown.note("Writes a C++ behaviour into src and builds the project.");
+            shown =
+                shown.note("Writes a Rust behaviour into src/behaviors and builds the project.");
         }
         shown = shown.field(NAME_FOCUS, name);
         let kind = modal.kind;

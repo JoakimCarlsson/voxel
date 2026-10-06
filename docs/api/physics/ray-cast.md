@@ -1,24 +1,29 @@
 # Ray cast
 
-```cpp
-#include <voxel/ray_cast.hpp>
+```rust
+use voxel_engine::physics::collision::ray_cast::{Hit, Query};
 ```
 
-`RayCastQuery` describes a finite line segment through the physics world.
+`Query` describes a finite line segment through the physics world.
 `origin + translation` is its end point, so the translation need not be a
-unit vector. `PhysicsWorld::ray_cast` returns the closest box shape intersected
-by that segment.
+unit vector. `World::ray_cast` returns the closest box shape intersected by
+that segment. `Scene::ray_cast` runs the same query and wraps the hit in a
+`SceneRayCastHit` with the entity that owns the body.
 
-```cpp
-const voxel::Vec2 pointer = voxel::Input::get().mouse_position_ndc();
-const voxel::Vec3 direction = camera.project_ray_normal(pointer, aspect);
-const voxel::RayCastQuery query{
-    camera.project_ray_origin(pointer, aspect), direction * 100.0F};
+```rust
+let origin = Vec3::new(0.0, 2.0, 0.0);
+let direction = Vec3::new(0.0, -1.0, 0.0);
+let query = Query {
+    origin,
+    translation: direction * 100.0,
+};
 
-if (const auto hit = scene.physics().ray_cast(query);
-    hit && hit->rigid_body.valid()) {
-    scene.rigid_body(hit->rigid_body)
-        .apply_impulse(direction * 600.0F, hit->position);
+if let Some(hit) = scene.ray_cast(&query) {
+    if let Some(body) = scene.find_rigid_body(hit.entity) {
+        if let Some(body) = scene.rigid_body_mut(body) {
+            body.apply_impulse(direction * 600.0, hit.physics.position);
+        }
+    }
 }
 ```
 
@@ -26,8 +31,8 @@ if (const auto hit = scene.physics().ray_cast(query);
 
 | Field | Meaning |
 | --- | --- |
-| `Vec3 origin` | World-space start of the segment. |
-| `Vec3 translation` | World-space displacement from start to end. |
+| `origin: Vec3` | World-space start of the segment. |
+| `translation: Vec3` | World-space displacement from start to end. |
 
 A zero, infinite or NaN translation produces no hit. An infinite or NaN
 origin also produces no hit. A shape containing the origin is ignored because
@@ -38,15 +43,18 @@ does not count.
 
 | Field | Meaning |
 | --- | --- |
-| `RigidBodyHandle rigid_body` | Valid when a rigid body was hit. |
-| `StaticBodyHandle static_body` | Valid when a static body was hit. |
-| `ShapeIndex shape` | Index of the box on the body. |
-| `Vec3 position` | World-space surface point. |
-| `Vec3 normal` | Unit world-space outward surface normal. |
-| `float fraction` | Position along the input translation, in `(0, 1]`. |
+| `rigid_body: RigidHandle` | Valid when a rigid body was hit. |
+| `static_body: StaticHandle` | Valid when a static body was hit. |
+| `shape: shape::Index` | Index of the box on the body. |
+| `position: Vec3` | World-space surface point. |
+| `normal: Vec3` | Unit world-space outward surface normal. |
+| `fraction: f32` | Position along the input translation, in `(0, 1]`. |
 
 Exactly one body handle is valid. `is_static()` tests which one, and
-`distance(query)` returns `length(query.translation) * fraction`.
+`distance(&query)` returns `translation.length() * fraction`.
+
+`SceneRayCastHit` has `entity`, the owning entity or an invalid handle, and
+`physics`, the `Hit` above.
 
 The query synchronizes changed body shapes and transforms with the broadphase.
 It neither advances the simulation nor wakes a body. Equal-distance hits are

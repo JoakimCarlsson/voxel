@@ -13,31 +13,27 @@ shaders in WGSL. Everything here is internal. Games see only the
 
 ## Frame structure
 
-`build_render_frame` flattens the scene and the Rust frame assembly in
-`voxel_scene::frame` decides what the `RenderFrame` holds, `RenderFrameWire` lays
-it out as the plain structs of the C ABI, and `Renderer::draw` hands it to
-`voxel_renderer_draw` once per frame. On the Rust side
-`WorldRenderer::render_to` uploads the frame and records every world pass into
-one command encoder, ending with the tone map into the output rectangle;
-`draw_overlays` then draws the interface over the same image in
-one render pass, before the frame is captured, when asked, and presented.
+`Stage::render_frame` flattens the scene: the frame assembly in
+`voxel_scene::frame` decides what the `RenderFrame` holds. `WorldRenderer::render_to`
+uploads the frame and records every world pass into one command encoder, ending
+with the tone map into the output rectangle; `draw_overlays` then draws the
+interface over the same image in one render pass, before the frame is captured,
+when asked, and presented.
 
-A Rust host skips the C ABI. `voxel_render::Renderer` owns the `Gpu`, the
-swapchain of a window or an offscreen image, the `WorldRenderer` and the `UiPass`,
-and `Renderer::draw` takes one `FrameDraw`: the `RenderFrame` (or none, to draw
-only a backdrop and the interface), what lies under the world (`Backdrop`),
-the `PresentRect` of the target the world goes into, debug lines, and the
-window's drawable size. The C ABI of `voxel_native` is a layer of tokens over
-the same type, so the game and the editor draw through one code path. The
-editor renders its Scene view at the size of the viewport's rectangle straight
-into the window's image with `placed`, then draws the interface over the whole
-target, so its panels and popups cover the world where they overlap it and the
-dock's central node is left open. `Renderer::headless` makes an offscreen
-target with no window, and `request_capture` and `take_capture` read a drawn
-frame back as tightly packed RGBA8, which is what `voxel_editor --capture`
-writes to a PNG.
+`voxel_render::Renderer` owns the `Gpu`, the swapchain of a window or an
+offscreen image, the `WorldRenderer` and the `UiPass`, and `Renderer::draw`
+takes one `FrameDraw`: the `RenderFrame` (or none, to draw only a backdrop and
+the interface), what lies under the world (`Backdrop`), the `PresentRect` of the
+target the world goes into, debug lines, and the window's drawable size. The game
+and the editor draw through this one code path. The editor renders its Scene view
+at the size of the viewport's rectangle straight into the window's image with
+`placed`, then draws the interface over the whole target, so its panels and
+popups cover the world where they overlap it and the dock's central node is left
+open. `Renderer::headless` makes an offscreen target with no window, and
+`request_capture` and `take_capture` read a drawn frame back as tightly packed
+RGBA8, which is what `voxel_editor --capture` writes to a PNG.
 
-`build_render_frame` only collects grids, lights and a current camera whose
+`Stage::render_frame` only collects grids, lights and a current camera whose
 owning entity is active in the hierarchy, so an inactive branch of the scene
 never reaches the GPU: it costs no grid slot, no light slot and no trace time,
 and it casts and receives nothing. Nothing about it is discarded, so
@@ -236,9 +232,9 @@ and its panels are painted around and over it.
 
 The control tree's draw list (`voxel_ui::drawlist`) produces one vertex buffer,
 one 32-bit index buffer and a list of draw commands, each carrying a clip
-rectangle and a texture. `Ui::present` hands them over inside `voxel_native`,
-which uploads both buffers, growing them when a frame needs more, and resolves each clip against the target; the
-next draw issues one `draw_indexed` per command with the clip applied as a
+rectangle and a texture. `UiPass::prepare` takes them as `UiDrawData`,
+uploads both buffers, growing them when a frame needs more, and resolves each clip against the target; `UiPass::render`
+issues one `draw_indexed` per command with the clip applied as a
 scissor. There is one pipeline: alpha blended with premultiplied output, no
 depth test or write, the screen transform in a 16-byte uniform at group 1 and
 the command's texture with a shared linear, clamped sampler at group 0.
@@ -446,7 +442,7 @@ the device's storage binding size is not used at all, and every grid goes
 through the index. `cell_index::build` buckets the
 grids' world bounds, grown by 0.2 m, into a uniform grid of cells 3.2 m wide
 (wider only to stay under 128 cells an axis) and writes it into the auxiliary
-words: eight header words holding the cell counts, the cell width
+words: eight words of header holding the cell counts, the cell width
 and the origin, then an offset and count per cell, then the grid indices. It
 is rebuilt only when the grid records, their contents or the volume's placement
 change. The glass cell index the composite walks is built the same way over the
@@ -616,18 +612,15 @@ transmittance.
 
 `FrameUniforms` carries up to four sky lights, their direction, angular radius
 and unattenuated radiance, separately from the light buffer. On the host,
-`build_render_frame` multiplies each sky light's scene radiance by the same
-atmosphere's transmittance from the camera's height towards it, through the
-facade in `cpp/engine/renderer/atmosphere.cpp` over
+`voxel_scene::frame::light::apply_atmosphere` multiplies each sky light's scene radiance by the same
+atmosphere's transmittance from the camera's height towards it, through
 `AtmosphereParameters::sun_transmittance` in `atmosphere.rs`, faded over its
 disc as it crosses the horizon, and drops its scene lighting when that reaches zero, and
 `FrameUniforms::new` averages the physical sky over 32 directions with
 `AtmosphereParameters::ambient` in `atmosphere.rs` for the sky ambient. The
-CPU model, which exists once in Rust, and `atmosphere.wgsl` share their
-constants; `cpp/engine/tests/test_atmosphere.cpp` checks it through the facade. The
-Vulkan depth correction that `build_render_frame` applies to the camera's view
-projection is `voxel_math::projection::vulkan_depth_correction`, reached
-through `cpp/engine/renderer/depth_correction.cpp`.
+CPU model and `atmosphere.wgsl` share their constants. The depth correction applied
+to the camera's view projection, which flips Y and remaps depth to `[0, 1]`, is
+`voxel_math::projection::vulkan_depth_correction`.
 
 In `Auto` exposure mode, `exposure.wgsl` averages the log luminance
 of a 64x64 grid of samples of the resolved HDR colour in one workgroup and
@@ -649,7 +642,7 @@ is Perlin-Worley and whose other channels are Worley fBm at rising
 frequencies, a 32³ detail noise of three Worley fBms, and a 512² weather map
 of coverage and cloud type. When the environment carries a weather map, it is
 copied into the weather texture instead with `Queue::write_texture`,
-the texture being recreated at the map's size; setting it back to `nullptr`
+the texture being recreated at the map's size; setting it back to `None`
 regenerates the procedural map. They are sampled through one linear, repeating
 sampler; every other world pass reads its images unfiltered. Lattice cells
 are wrapped with unsigned arithmetic, because a signed remainder of a negative
@@ -717,8 +710,8 @@ shadows.
 
 ## Weather
 
-`Scene::weather()` carries the state the game sets ([Weather](api/scene/weather.md));
-`build_render_frame` copies it into `RenderFrame::weather` and
+`Stage::weather()` carries the state the game sets ([Weather](api/scene/weather.md));
+the frame assembly copies it into `RenderFrame::weather` and
 `weather::write` writes it after the cloud block of `FrameUniforms`.
 Nothing below runs, and no image is read, while the state is at rest.
 
@@ -760,8 +753,7 @@ is drawn from a stateless closed form. One record per emitter, `GpuField`
 phases the CPU keeps per emitter, and the effect's look. Nothing scales with the
 particle count on the CPU: no simulation, sort, copy or upload. The `vs_drop`
 entry point of `particle_field.wgsl` derives every particle from its index, six
-vertices to the quad from the vertex index with the field as the instance, and
-`vfx/particle_field.cpp` mirrors the maths for tests and tools.
+vertices to the quad from the vertex index with the field as the instance.
 
 A particle's place is a hash of its index in the box, plus its own speed times
 the travel, plus the wind drift and a sway, wrapped into the periodic image

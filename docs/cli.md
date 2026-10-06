@@ -1,7 +1,7 @@
 # The command line
 
 `voxel` is the command-line front end onto the same documents and commands the
-editor drives. It is not a scripting bridge and not a second authoring model:
+editor drives. It is not a scripting layer and not a second authoring model:
 every mutation goes through the same commands the editor's menus issue,
 validated against the same component schemas, and applied by the same Rust
 crate, `voxel_authoring`, which the `voxel_cli` crate calls directly. This page
@@ -83,7 +83,7 @@ Every mutating command prints the address of what it created or changed.
 | `voxel particles set <effect> <key>=<value>...` | Write effect settings by dotted key path, as the file names them: `amount=200`, `draw.sprite=smoke`, `emission.box_extents=1,2,1`, `parameters.scale.maximum=2`. A value is read as the kind the key already holds; a value starting with `[` or `{` is JSON, which is how curves and ramps are written, and an asset reference such as `sub_emitter.effect` takes a project path or `none`. An unknown key, a value the key cannot hold, an unknown enumeration name and a change that would leave the effect invalid are all refused, and nothing is written. |
 | `voxel apply <file>` | A file of commands, under one lock, as one undo entry. |
 | `voxel validate` | The whole project: identities, sidecars, references, overrides. |
-| `voxel behavior new` | Scaffold a C++ behaviour and list it in `CMakeLists.txt`. |
+| `voxel behavior new` | Scaffold a Rust behaviour in `src/behaviors` and register it in `src/behaviors/mod.rs`. |
 | `voxel behavior new --with <recipes>` | Scaffold it over working examples of the engine capabilities it needs. |
 | `voxel behavior recipes` | The capabilities `--with` can start from, and what each one does. |
 | `voxel schema export\|show\|diff` | Game schema, and whether it matches the built executable. |
@@ -97,7 +97,7 @@ Every mutating command prints the address of what it created or changed.
 | `voxel profile summary\|counters <capture>` | Per-zone mean, self time, deviation and percentiles, or the counters, of a capture; `--sort self --top 10` lists the heaviest zones. Needs no project. |
 | `voxel profile compare <base> <other>` | What got slower or faster beyond a threshold and a noise band, largest change first; `--fail-on-regression` exits nonzero when the frame did. |
 | `voxel profile trace <capture> <path>` | Convert a capture to a Chrome trace for Perfetto. |
-| `voxel test` | Run the project's tests, filtered by `--filter`, `--category`, `--suite`. |
+| `voxel test` | Run the project's tests with `cargo test`, filtered by `--filter`. |
 | `voxel diff\|status\|conflicts` | Document-aware comparison against a revision, the working tree, or a merge. |
 | `voxel session list\|attach\|status` | Find and talk to a running editor. |
 | `voxel undo\|redo\|history` | Attached only: the editor's undo stack. |
@@ -245,8 +245,8 @@ with `--profile`, after 60 frames marked as warm-up, and `voxel profile
 summary`, `compare` and `trace` read the result. See
 [Profiling](profiling.md).
 
-The game reads these itself and fills [`RunOptions`](api/engine.md) from them
-through `voxel::parse_run_options`; `voxel project init` writes a `main` that
+The game reads these itself and fills `RunOptions` from them through
+`voxel_engine::parse_run_options`; `voxel project init` writes a `main.rs` that
 does. A project whose `main` predates it ignores them.
 
 ## Writing a behaviour from the command line
@@ -255,8 +255,8 @@ A behaviour that has to cast a ray, read the mouse or push a body needs engine
 calls that no amount of reading the command table will reveal. `voxel behavior
 recipes` lists the capabilities the scaffolder knows, and
 `voxel behavior new carry --with input,ray-cast,rigid-body` writes a behaviour
-that already does each of them: the includes, the tuning properties with their
-ranges, the `apply_property` arms that read them, and small working members
+that already does each of them: the `use` declarations, the tuning properties with their
+ranges, the `apply_property` branches that read them, and small working methods
 like `look_at()` and `drive()`. What comes out compiles and runs before it is
 edited, so the engine's API arrives as code rather than as documentation the
 CLI would have to carry and keep true.

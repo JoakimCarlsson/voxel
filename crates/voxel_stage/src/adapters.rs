@@ -3,9 +3,9 @@
 //! and how large it is.
 
 use voxel_assets::AssetLibrary;
-use voxel_authoring::registry::Registry;
+use voxel_document::Registry;
 use voxel_document::builtin_schema as keys;
-use voxel_document::{AssetReference, ComponentRecord, ComponentSource, EntityRecord};
+use voxel_document::{ComponentRecord, ComponentSource, EntityRecord};
 use voxel_grid::Grid;
 use voxel_math::projection::ClipRange;
 use voxel_math::{Aabb, Vec3};
@@ -16,13 +16,9 @@ use voxel_slot::Handle;
 use crate::error::StageError;
 use crate::particles::effect_handle;
 use crate::props::{
-    property_asset, property_bool, property_color, property_float, property_int, property_of,
-    property_string, property_vec3,
+    property_asset, property_bool, property_color, property_float, property_int, property_string,
 };
-use crate::records::{
-    AnimationPlayerRecord, AudioListenerRecord, AudioSourceRecord, AudioZoneRecord, PlayerClip,
-    VoxelBodyConfig,
-};
+use crate::records::VoxelBodyConfig;
 use crate::stage::{Stage, tagged};
 
 /// What an adapter needs besides the stage.
@@ -359,45 +355,19 @@ impl ComponentAdapter for LightAdapter {
     }
 }
 
-/// Fails when an audio resource a record names cannot be loaded: a resource
-/// document by its extension, otherwise an audio file whose header is read.
-fn check_resource(assets: &mut AssetLibrary, reference: &AssetReference) -> Result<(), StageError> {
-    if !reference.asset.valid() {
-        return Ok(());
-    }
-    let path = assets.resolve(reference)?;
-    if path.ends_with(".audio") {
-        assets.audio_resource(&path)?;
-    } else {
-        assets.audio_clip_info(&path)?;
-    }
-    Ok(())
-}
-
-/// The audio bus a record names, or a fallback.
-fn bus_of(record: &ComponentRecord, fallback: &str) -> String {
-    let name = property_string(record, "bus", "");
-    if name.is_empty() {
-        fallback.to_owned()
-    } else {
-        name
-    }
-}
-
-/// Realizes and updates an audio source as data.
+/// Realizes and updates an audio source.
 struct AudioSourceAdapter;
 
 impl ComponentAdapter for AudioSourceAdapter {
-    /// Makes the record and applies it.
+    /// Makes the source and applies the record.
     fn create(
         &self,
         stage: &mut Stage,
         context: &mut Context<'_>,
         target: Target<'_>,
     ) -> Result<(), StageError> {
-        let record = source_record(context, target)?;
-        stage.create_audio_source(target.entity, record)?;
-        Ok(())
+        stage.create_audio_source(target.entity)?;
+        self.apply(stage, context, target)
     }
 
     /// Replaces the settings of the source.
@@ -407,14 +377,7 @@ impl ComponentAdapter for AudioSourceAdapter {
         context: &mut Context<'_>,
         target: Target<'_>,
     ) -> Result<(), StageError> {
-        let mut record = source_record(context, target)?;
-        if let Some(handle) = stage.find(target.entity, ComponentKind::AudioSource)
-            && let Some(existing) = stage.audio_sources.get_mut(handle)
-        {
-            record.transform = existing.transform;
-            *existing = record;
-        }
-        Ok(())
+        stage.apply_audio_source(context.assets, target.entity, target.record)
     }
 
     /// Destroys the source.
@@ -425,63 +388,19 @@ impl ComponentAdapter for AudioSourceAdapter {
     }
 }
 
-/// The audio source a record describes.
-fn source_record(
-    context: &mut Context<'_>,
-    target: Target<'_>,
-) -> Result<AudioSourceRecord, StageError> {
-    let record = target.record;
-    let resource = property_asset(record, "resource");
-    check_resource(context.assets, &resource)?;
-    Ok(AudioSourceRecord {
-        transform: voxel_math::Transform::IDENTITY,
-        enabled: record.enabled,
-        resource,
-        bus: bus_of(record, "effects"),
-        gain: property_float(record, "gain", 1.0),
-        pitch: property_float(record, "pitch", 1.0),
-        looping: property_bool(record, "loop", false),
-        spatial: property_bool(record, "spatial", true),
-        attenuation: property_string(record, "attenuation", "inverse"),
-        minimum_distance: property_float(record, "minimum_distance", 1.0),
-        maximum_distance: property_float(record, "maximum_distance", 100.0),
-        cone_inner_degrees: property_float(record, "cone_inner_degrees", 360.0),
-        cone_outer_degrees: property_float(record, "cone_outer_degrees", 360.0),
-        cone_outer_gain: property_float(record, "cone_outer_gain", 0.0),
-        doppler: property_bool(record, "doppler", false),
-        doppler_scale: property_float(record, "doppler_scale", 1.0),
-        reverb_send: property_float(record, "reverb_send", 0.0),
-        priority: i32::try_from(property_int(record, "priority", 0)).unwrap_or(0),
-        occlusion: property_bool(record, "occlusion", true),
-        autoplay: property_bool(record, "autoplay", false),
-    })
-}
-
-/// Realizes and updates an audio listener as data.
+/// Realizes and updates an audio listener.
 struct AudioListenerAdapter;
 
-impl AudioListenerAdapter {
-    /// The listener a record describes.
-    fn record(target: Target<'_>) -> AudioListenerRecord {
-        AudioListenerRecord {
-            transform: voxel_math::Transform::IDENTITY,
-            enabled: target.record.enabled,
-            gain: property_float(target.record, "gain", 1.0),
-            active: property_bool(target.record, "active", true),
-        }
-    }
-}
-
 impl ComponentAdapter for AudioListenerAdapter {
-    /// Makes the record.
+    /// Makes the listener and applies the record.
     fn create(
         &self,
         stage: &mut Stage,
-        _: &mut Context<'_>,
+        context: &mut Context<'_>,
         target: Target<'_>,
     ) -> Result<(), StageError> {
-        stage.create_audio_listener(target.entity, Self::record(target))?;
-        Ok(())
+        stage.create_audio_listener(target.entity)?;
+        self.apply(stage, context, target)
     }
 
     /// Replaces the settings of the listener.
@@ -491,13 +410,7 @@ impl ComponentAdapter for AudioListenerAdapter {
         _: &mut Context<'_>,
         target: Target<'_>,
     ) -> Result<(), StageError> {
-        let mut record = Self::record(target);
-        if let Some(handle) = stage.find(target.entity, ComponentKind::AudioListener)
-            && let Some(existing) = stage.audio_listeners.get_mut(handle)
-        {
-            record.transform = existing.transform;
-            *existing = record;
-        }
+        stage.apply_audio_listener(target.entity, target.record);
         Ok(())
     }
 
@@ -509,45 +422,19 @@ impl ComponentAdapter for AudioListenerAdapter {
     }
 }
 
-/// Realizes and updates an audio zone as data.
+/// Realizes and updates an audio zone.
 struct AudioZoneAdapter;
 
-/// The audio zone a record describes.
-fn zone_record(
-    context: &mut Context<'_>,
-    target: Target<'_>,
-) -> Result<AudioZoneRecord, StageError> {
-    let record = target.record;
-    let ambience = property_asset(record, "ambience");
-    check_resource(context.assets, &ambience)?;
-    Ok(AudioZoneRecord {
-        transform: voxel_math::Transform::IDENTITY,
-        enabled: record.enabled,
-        half_extents: property_vec3(record, "half_extents", Vec3::new(2.0, 2.0, 2.0)),
-        priority: i32::try_from(property_int(record, "priority", 0)).unwrap_or(0),
-        exclusive: property_bool(record, "exclusive", false),
-        transition_distance: property_float(record, "transition_distance", 1.0),
-        transition_seconds: property_float(record, "transition_seconds", 0.35),
-        reverb_send: property_float(record, "reverb_send", 0.0),
-        reverb_decay: property_float(record, "reverb_decay", 1.2),
-        reverb_damping: property_float(record, "reverb_damping", 0.5),
-        high_frequency_damping: property_float(record, "high_frequency_damping", 0.0),
-        ambient_gain: property_float(record, "ambient_gain", 1.0),
-        ambience,
-    })
-}
-
 impl ComponentAdapter for AudioZoneAdapter {
-    /// Makes the record.
+    /// Makes the zone and applies the record.
     fn create(
         &self,
         stage: &mut Stage,
         context: &mut Context<'_>,
         target: Target<'_>,
     ) -> Result<(), StageError> {
-        let record = zone_record(context, target)?;
-        stage.create_audio_zone(target.entity, record)?;
-        Ok(())
+        stage.create_audio_zone(target.entity)?;
+        self.apply(stage, context, target)
     }
 
     /// Replaces the settings of the zone.
@@ -557,14 +444,7 @@ impl ComponentAdapter for AudioZoneAdapter {
         context: &mut Context<'_>,
         target: Target<'_>,
     ) -> Result<(), StageError> {
-        let mut record = zone_record(context, target)?;
-        if let Some(handle) = stage.find(target.entity, ComponentKind::AudioZone)
-            && let Some(existing) = stage.audio_zones.get_mut(handle)
-        {
-            record.transform = existing.transform;
-            *existing = record;
-        }
-        Ok(())
+        stage.apply_audio_zone(context.assets, target.entity, target.record)
     }
 
     /// Destroys the zone.
@@ -575,50 +455,19 @@ impl ComponentAdapter for AudioZoneAdapter {
     }
 }
 
-/// Realizes and updates an animation player as data.
+/// Realizes and updates an animation player and its clips.
 struct AnimationPlayerAdapter;
 
-/// The animation player a record describes; its clips are loaded.
-fn player_record(
-    context: &mut Context<'_>,
-    target: Target<'_>,
-) -> Result<AnimationPlayerRecord, StageError> {
-    let record = target.record;
-    let mut clips = Vec::new();
-    if let Some(list) = property_of(record, "clips") {
-        for item in &list.items {
-            if !item.asset.asset.valid() {
-                continue;
-            }
-            let clip = context.assets.animation_clip_of(&item.asset)?;
-            clips.push(PlayerClip {
-                name: clip.name.clone(),
-                asset: item.asset.clone(),
-            });
-        }
-    }
-    Ok(AnimationPlayerRecord {
-        enabled: record.enabled,
-        clips,
-        speed: property_float(record, "speed", 1.0),
-        blend: property_float(record, "blend", 0.0),
-        capture: property_float(record, "capture", 0.0),
-        root_motion: property_string(record, "root_motion", ""),
-        autoplay: property_string(record, "autoplay", ""),
-    })
-}
-
 impl ComponentAdapter for AnimationPlayerAdapter {
-    /// Makes the record.
+    /// Makes the player and applies the record.
     fn create(
         &self,
         stage: &mut Stage,
         context: &mut Context<'_>,
         target: Target<'_>,
     ) -> Result<(), StageError> {
-        let record = player_record(context, target)?;
-        stage.create_animation_player(target.entity, record)?;
-        Ok(())
+        stage.create_animation_player(target.entity)?;
+        self.apply(stage, context, target)
     }
 
     /// Replaces the settings and clips of the player.
@@ -628,13 +477,7 @@ impl ComponentAdapter for AnimationPlayerAdapter {
         context: &mut Context<'_>,
         target: Target<'_>,
     ) -> Result<(), StageError> {
-        let record = player_record(context, target)?;
-        if let Some(handle) = stage.find(target.entity, ComponentKind::AnimationPlayer)
-            && let Some(existing) = stage.animation_players.get_mut(handle)
-        {
-            *existing = record;
-        }
-        Ok(())
+        stage.apply_animation_player(context.assets, target.entity, target.record)
     }
 
     /// Destroys the player.

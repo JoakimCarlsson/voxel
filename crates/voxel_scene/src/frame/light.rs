@@ -1,7 +1,7 @@
 //! The lights of a frame, the sky's attenuation of them and the choice of the
 //! light that casts the cloud shadow.
 
-use voxel_math::{Transform, Vec3, cpp_max};
+use voxel_math::{Transform, Vec3, select_max};
 use voxel_render::atmosphere::{AtmosphereParameters, SkyLight};
 use voxel_render::frame::{Atmosphere, Color, Light, LightKind};
 use voxel_slot::Handle;
@@ -132,7 +132,10 @@ pub fn apply_atmosphere(lights: &mut [Light], sky: &Sky, camera_height: f32) {
         );
         light.transmittance = atmosphere.sun_transmittance(&sky_light);
         let transmittance: Vec3 = light.transmittance;
-        let strongest = cpp_max(cpp_max(transmittance.x, transmittance.y), transmittance.z);
+        let strongest = select_max(
+            select_max(transmittance.x, transmittance.y),
+            transmittance.z,
+        );
         if strongest <= 0.0 {
             light.lights_scene = false;
         }

@@ -1,9 +1,9 @@
 //! Parses MagicaVoxel `.vox` bytes into the objects, placements and palette
-//! changes the C++ engine builds its `VoxModel` from.
+//! changes the engine builds its `VoxModel` from.
 //!
 //! The crate owns parsing and the conversion from vox axes to engine axes. File
-//! input and output and every C++ object stay on the C++ side; the only
-//! crossing is [`ffi`], which fills buffers the caller allocated.
+//! input and output and every engine object stay with the caller; the only
+//! entry points are the readers, which fill buffers the caller allocated.
 
 mod bytes;
 mod error;

@@ -2,6 +2,7 @@
 //! rebuild when the document or the project changes, a single node synced while
 //! one is dragged, and the environment of the preview.
 
+use voxel_authoring::document::DocumentKind;
 use voxel_stage::{Context, Preview, Stage, apply_preview_environment};
 
 use crate::app::context::EditorContext;
@@ -25,10 +26,13 @@ impl Default for PreviewSession {
 }
 
 impl PreviewSession {
-    /// An empty stage with nothing realized.
+    /// An empty stage with nothing realized. Its audio never autoplays, because
+    /// nothing in the editor advances the audio world.
     pub fn new() -> Self {
+        let mut stage = Stage::new();
+        stage.set_audio_autoplay(false);
         Self {
-            stage: Stage::new(),
+            stage,
             preview: Preview::new(),
             previewed: None,
         }
@@ -52,11 +56,11 @@ impl PreviewSession {
         }
         let current = documents.current_index();
         let document = documents.current_mut();
-        apply_preview_environment(
-            &mut self.stage,
-            document.as_deref(),
-            settings.scene_lighting,
-        );
+        let authored = document
+            .as_deref()
+            .filter(|value| settings.scene_lighting && value.kind() == DocumentKind::Scene)
+            .map(|value| &value.settings().environment);
+        apply_preview_environment(&mut self.stage, authored);
         let Some(document) = document else {
             self.preview.clear(&mut self.stage);
             self.previewed = None;
@@ -71,8 +75,12 @@ impl PreviewSession {
         };
         if self.previewed != Some(current) {
             self.previewed = Some(current);
-            self.preview
-                .rebuild(&mut self.stage, &mut adapter_context, document);
+            self.preview.rebuild(
+                &mut self.stage,
+                &mut adapter_context,
+                document.content(),
+                document.title(),
+            );
             if !self.preview.error().is_empty() {
                 console.error(self.preview.error());
             }
@@ -84,23 +92,33 @@ impl PreviewSession {
         let node = document.take_focus();
         match change {
             voxel_authoring::document::DocumentChange::Structure => {
-                self.preview
-                    .rebuild(&mut self.stage, &mut adapter_context, document);
+                self.preview.rebuild(
+                    &mut self.stage,
+                    &mut adapter_context,
+                    document.content(),
+                    document.title(),
+                );
                 if !self.preview.error().is_empty() {
                     console.error(self.preview.error());
                 }
             }
             voxel_authoring::document::DocumentChange::Node if node.valid() => {
-                if let Err(problem) =
-                    self.preview
-                        .sync_node(&mut self.stage, &mut adapter_context, document, node)
-                {
+                if let Err(problem) = self.preview.sync_node(
+                    &mut self.stage,
+                    &mut adapter_context,
+                    document.content(),
+                    node,
+                ) {
                     console.error(problem.to_string());
                 }
             }
             voxel_authoring::document::DocumentChange::Node => {
-                self.preview
-                    .rebuild(&mut self.stage, &mut adapter_context, document);
+                self.preview.rebuild(
+                    &mut self.stage,
+                    &mut adapter_context,
+                    document.content(),
+                    document.title(),
+                );
             }
             voxel_authoring::document::DocumentChange::None => {}
         }

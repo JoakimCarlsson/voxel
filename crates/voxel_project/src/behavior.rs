@@ -1,11 +1,47 @@
-//! Generating the source file of a game behaviour from the engine's template
-//! and recipes, and listing it in the project's build.
+//! Generating the source file of a game behaviour from the project crate's
+//! template and recipes, and registering it in the game's behaviour module.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use voxel_document::write_file;
+
+/// The behaviour source template.
+const BEHAVIOR_TEMPLATE: &str = include_str!("../templates/behavior.rs.in");
+
+/// The template of the module that lists the game's behaviours.
+const MODULE_TEMPLATE: &str = include_str!("../templates/behaviors.rs.in");
+
+/// The directory of a project's behaviour sources, relative to its root.
+pub(crate) const BEHAVIOR_DIRECTORY: &str = "src/behaviors";
+
+/// The file stem of the module that lists the behaviours.
+const MODULE_STEM: &str = "mod";
+
+/// The recipes with the key each is listed under, sorted by key.
+const RECIPE_SOURCES: [(&str, &str); 5] = [
+    ("audio", include_str!("../templates/recipes/audio.in")),
+    ("input", include_str!("../templates/recipes/input.in")),
+    ("ray-cast", include_str!("../templates/recipes/ray-cast.in")),
+    (
+        "rigid-body",
+        include_str!("../templates/recipes/rigid-body.in"),
+    ),
+    (
+        "transform",
+        include_str!("../templates/recipes/transform.in"),
+    ),
+];
+
+/// Words Rust reserves, which a module cannot be named.
+const KEYWORDS: &[&str] = &[
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate",
+    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl",
+    "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+    "return", "self", "static", "struct", "super", "trait", "true", "try", "type", "typeof",
+    "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+];
 
 /// Parameters for generating a game behaviour source file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,9 +50,6 @@ pub struct BehaviorRequest {
     pub name: String,
     /// The component type key; empty derives it from the name.
     pub type_key: String,
-    /// The directory the source goes in, relative to the project; empty means
-    /// `src`.
-    pub directory: String,
     /// The recipes that add features to the behaviour.
     pub recipes: Vec<String>,
 }
@@ -33,7 +66,7 @@ pub struct BehaviorRecipe {
 /// The outcome of adding a behaviour to a project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BehaviorScaffold {
-    /// Whether the source was written and listed.
+    /// Whether the source was written and registered.
     pub ok: bool,
     /// The relative source path on success, the reason on failure.
     pub message: String,
@@ -60,35 +93,10 @@ fn trim(value: &str) -> &str {
     value.trim_matches([' ', '\t', '\r'])
 }
 
-/// The behaviour source template of an engine source tree; empty without one.
-pub fn template_path(engine_dir: &Path) -> PathBuf {
-    if engine_dir.as_os_str().is_empty() {
-        return PathBuf::new();
-    }
-    engine_dir.join("templates").join("behavior.cpp.in")
-}
-
-/// The directory of behaviour recipe files; empty without an engine tree.
-fn recipe_directory(engine_dir: &Path) -> PathBuf {
-    if engine_dir.as_os_str().is_empty() {
-        return PathBuf::new();
-    }
-    engine_dir.join("templates").join("recipes")
-}
-
-/// Reads a whole file as text; empty when it cannot be read.
-pub fn read_file(path: &Path) -> String {
-    fs::read(path).map_or_else(
-        |_| String::new(),
-        |bytes| String::from_utf8_lossy(&bytes).into_owned(),
-    )
-}
-
-/// Splits a recipe file into sections introduced by lines starting with `#`.
-/// Each body is trimmed of trailing blank space and ends in one newline; empty
+/// Splits a recipe into sections introduced by lines starting with `#`. Each
+/// body is trimmed of trailing blank space and ends in one newline; empty
 /// bodies stay empty.
-fn read_sections(path: &Path) -> Sections {
-    let text = read_file(path);
+fn read_sections(text: &str) -> Sections {
     let mut sections = Sections::new();
     let mut name = String::new();
     let mut body = String::new();
@@ -144,12 +152,29 @@ fn spaced(all: &mut String, body: &str) {
     all.push_str(body);
 }
 
-/// Renders a member function definition around a body; empty when the body is.
-fn hook(signature: &str, body: &str) -> String {
-    if body.is_empty() {
-        return String::new();
+/// The widest a line of generated code gets before it is wrapped.
+const LINE_WIDTH: usize = 100;
+
+/// Renders a trait method of the behaviour around a body. A parameter the body
+/// never names is prefixed with an underscore; the signature wraps one
+/// parameter per line when it is too wide.
+fn hook(name: &str, documentation: &str, parameters: &[(&str, &str)], body: &str) -> String {
+    let mut listed = vec!["&mut self".to_owned()];
+    for (parameter, kind) in parameters {
+        let prefix = if body.contains(parameter) { "" } else { "_" };
+        listed.push(format!("{prefix}{parameter}: {kind}"));
     }
-    format!("    {signature} {{\n{body}    }}\n\n")
+    let single = format!("    fn {name}({}) -> EngineResult {{", listed.join(", "));
+    let signature = if single.len() <= LINE_WIDTH {
+        single
+    } else {
+        let lines: String = listed
+            .iter()
+            .map(|entry| format!("        {entry},\n"))
+            .collect();
+        format!("    fn {name}(\n{lines}    ) -> EngineResult {{")
+    };
+    format!("    /// {documentation}\n{signature}\n{body}        Ok(())\n    }}\n")
 }
 
 /// Splits a name into words at non-alphanumeric characters and lower-to-upper
@@ -225,51 +250,31 @@ pub fn type_key(name: &str) -> String {
     format!("game.{}", file_stem(name))
 }
 
-/// The recipes an engine source tree offers, sorted by key.
-pub fn recipes(engine_dir: &Path) -> Vec<BehaviorRecipe> {
-    let directory = recipe_directory(engine_dir);
-    let mut found = Vec::new();
-    if directory.as_os_str().is_empty() || !directory.is_dir() {
-        return found;
-    }
-    let Ok(listing) = fs::read_dir(&directory) else {
-        return found;
-    };
-    for entry in listing.flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|extension| extension != "in") {
-            continue;
-        }
-        let sections = read_sections(&path);
-        found.push(BehaviorRecipe {
-            key: path
-                .file_stem()
-                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
-            summary: first_line(section_of(&sections, "summary")).to_owned(),
-        });
-    }
-    found.sort_by(|a, b| a.key.cmp(&b.key));
-    found
-}
-
-/// Replaces every occurrence of a token in a text; the replacement is not
-/// rescanned for the token.
-fn substitute(text: &mut String, token: &str, value: &str) {
-    *text = text.replace(token, value);
+/// The recipes the project crate ships, sorted by key.
+pub fn recipes() -> Vec<BehaviorRecipe> {
+    RECIPE_SOURCES
+        .iter()
+        .map(|(key, text)| BehaviorRecipe {
+            key: (*key).to_owned(),
+            summary: first_line(section_of(&read_sections(text), "summary")).to_owned(),
+        })
+        .collect()
 }
 
 /// The text a recipe's sections add to a behaviour.
 #[derive(Default)]
 struct Parts {
-    /// The `#include` operands, sorted.
-    includes: BTreeSet<String>,
-    /// Free functions before the class.
+    /// The `use` declarations, sorted.
+    imports: BTreeSet<String>,
+    /// Free items before the struct.
     helpers: String,
-    /// Extra member functions.
+    /// Extra methods.
     members: String,
-    /// Private data members.
+    /// Field declarations.
     fields: String,
-    /// Property declarations.
+    /// Field initializers of the default value.
+    defaults: String,
+    /// Property schema entries.
     properties: String,
     /// The body of `apply_property`.
     apply_property: String,
@@ -284,16 +289,17 @@ struct Parts {
 impl Parts {
     /// Adds the sections of one recipe.
     fn add(&mut self, sections: &Sections) {
-        for line in section_of(sections, "includes").split('\n') {
+        for line in section_of(sections, "imports").split('\n') {
             let line = trim(line);
             if !line.is_empty() {
-                self.includes.insert(line.to_owned());
+                self.imports.insert(line.to_owned());
             }
         }
         spaced(&mut self.helpers, section_of(sections, "helpers"));
         spaced(&mut self.members, section_of(sections, "members"));
         self.fields.push_str(section_of(sections, "fields"));
-        spaced(&mut self.properties, section_of(sections, "properties"));
+        self.defaults.push_str(section_of(sections, "defaults"));
+        self.properties.push_str(section_of(sections, "properties"));
         self.apply_property
             .push_str(section_of(sections, "apply_property"));
         self.initialize.push_str(section_of(sections, "initialize"));
@@ -301,11 +307,101 @@ impl Parts {
         self.fixed_update
             .push_str(section_of(sections, "fixed_update"));
     }
+
+    /// The struct and its default value.
+    fn definition(&self, type_name: &str) -> String {
+        if self.fields.is_empty() {
+            return format!("#[derive(Default)]\npub struct {type_name} {{}}\n");
+        }
+        format!(
+            "pub struct {type_name} {{\n{}}}\n\nimpl Default for {type_name} {{\n    /// A new component starts with its default values.\n    fn default() -> Self {{\n        Self {{\n{}        }}\n    }}\n}}\n",
+            self.fields, self.defaults
+        )
+    }
+
+    /// The methods of the `Behavior` implementation; an empty `update` when no
+    /// recipe supplies any.
+    fn hooks(&self) -> String {
+        let context = ("context", "&mut BehaviorContext<'_>");
+        let mut hooks = Vec::new();
+        if !self.apply_property.is_empty() {
+            hooks.push(hook(
+                "apply_property",
+                "Receives an authored property value.",
+                &[context, ("key", "&str"), ("value", "&PropertyValue")],
+                &self.apply_property,
+            ));
+        }
+        if !self.initialize.is_empty() {
+            hooks.push(hook(
+                "initialize",
+                "Called once before the behaviour is first enabled.",
+                &[context],
+                &self.initialize,
+            ));
+        }
+        if !self.update.is_empty() {
+            hooks.push(hook(
+                "update",
+                "Called once per rendered frame.",
+                &[context, ("frame", "&FrameInfo")],
+                &self.update,
+            ));
+        }
+        if !self.fixed_update.is_empty() {
+            hooks.push(hook(
+                "fixed_update",
+                "Called once per fixed physics step.",
+                &[context, ("frame", "&FixedFrameInfo")],
+                &self.fixed_update,
+            ));
+        }
+        if hooks.is_empty() {
+            hooks.push(hook(
+                "update",
+                "Called once per rendered frame.",
+                &[context, ("frame", "&FrameInfo")],
+                "",
+            ));
+        }
+        hooks.join("\n")
+    }
+
+    /// The `impl` block of the extra methods, with the blank line after it.
+    fn members_block(&self, type_name: &str) -> String {
+        if self.members.is_empty() {
+            return String::new();
+        }
+        format!(
+            "#[allow(dead_code, reason = \"a starting point for the behaviour's own code\")]\nimpl {type_name} {{\n{}}}\n\n",
+            self.members
+        )
+    }
+
+    /// The value of the schema's `properties` field.
+    fn properties_value(&self) -> String {
+        if self.properties.is_empty() {
+            return "Vec::new()".to_owned();
+        }
+        format!("vec![\n{}        ]", self.properties)
+    }
+
+    /// The free items with the blank line after them.
+    fn helpers_block(&self) -> String {
+        if self.helpers.is_empty() {
+            return String::new();
+        }
+        format!("{}\n", self.helpers)
+    }
 }
 
-/// Generates the source text of a behaviour; empty when the template cannot be
-/// read.
-pub fn source(engine_dir: &Path, request: &BehaviorRequest) -> String {
+/// A text as the contents of a Rust string literal.
+fn literal(text: &str) -> String {
+    text.escape_default().to_string()
+}
+
+/// Generates the source text of a behaviour.
+pub fn source(request: &BehaviorRequest) -> String {
     let type_name = class_name(&request.name);
     let key = if request.type_key.is_empty() {
         type_key(&request.name)
@@ -317,157 +413,122 @@ pub fn source(engine_dir: &Path, request: &BehaviorRequest) -> String {
     } else {
         request.name.clone()
     };
-    let mut text = read_file(&template_path(engine_dir));
-    if text.is_empty() {
-        return String::new();
-    }
     let mut parts = Parts::default();
-    for include in [
-        "<memory>",
-        "<voxel/app.hpp>",
-        "<voxel/behavior.hpp>",
-        "<voxel/component_type.hpp>",
-        "<voxel/scene.hpp>",
-    ] {
-        parts.includes.insert(include.to_owned());
-    }
-    let directory = recipe_directory(engine_dir);
+    parts
+        .imports
+        .insert("use voxel_engine::prelude::*;".to_owned());
     for wanted in &request.recipes {
-        let path = directory.join(format!("{wanted}.in"));
-        if path.exists() {
-            parts.add(&read_sections(&path));
+        if let Some((_, text)) = RECIPE_SOURCES.iter().find(|(key, _)| key == wanted) {
+            parts.add(&read_sections(text));
         }
     }
-    if !parts.apply_property.is_empty() {
-        for include in ["<string>", "<string_view>", "<utility>"] {
-            parts.includes.insert(include.to_owned());
-        }
-    }
-    let include_text: String = parts
-        .includes
+    let imports = parts
+        .imports
         .iter()
-        .map(|entry| format!("#include {entry}\n"))
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut text = BEHAVIOR_TEMPLATE.to_owned();
+    text = text.replace("@IMPORTS@", &imports);
+    text = text.replace("@HELPERS@", &parts.helpers_block());
+    text = text.replace("@DEFINITION@", &parts.definition(&type_name));
+    text = text.replace("@HOOKS@", &parts.hooks());
+    text = text.replace("@MEMBERS@", &parts.members_block(&type_name));
+    text = text.replace("@PROPERTIES@", &parts.properties_value());
+    text = text.replace("@TYPE@", &type_name);
+    text = text.replace("@KEY@", &literal(&key));
+    text.replace("@LABEL@", &literal(&label))
+}
+
+/// The module names of the behaviour sources in a directory, sorted; the
+/// module list itself is not one.
+fn module_stems(directory: &Path) -> Vec<String> {
+    let Ok(listing) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut stems: Vec<String> = listing
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "rs"))
+        .filter_map(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .filter(|stem| stem != MODULE_STEM)
         .collect();
-    let mut body = String::new();
-    body.push_str(&hook(
-        "void apply_property(std::string_view key,\n                        const voxel::PropertyValue& value) override",
-        &parts.apply_property,
-    ));
-    body.push_str(&hook("void initialize() override", &parts.initialize));
-    body.push_str(&hook(
-        if parts.update.contains("frame") {
-            "void update(const voxel::FrameInfo& frame) override"
-        } else {
-            "void update(const voxel::FrameInfo&) override"
-        },
-        &parts.update,
-    ));
-    body.push_str(&hook(
-        if parts.fixed_update.contains("frame") {
-            "void fixed_update(const voxel::FixedFrameInfo& frame) override"
-        } else {
-            "void fixed_update(const voxel::FixedFrameInfo&) override"
-        },
-        &parts.fixed_update,
-    ));
-    if !parts.members.is_empty() {
-        body.push_str(&parts.members);
-        body.push('\n');
-    }
-    if body.is_empty() {
-        body = "    void initialize() override {}\n\n    void update(const voxel::FrameInfo&) override {}\n"
-            .to_owned();
-    }
-    substitute(&mut text, "@INCLUDES@", &include_text);
-    let helpers = if parts.helpers.is_empty() {
-        String::new()
-    } else {
-        format!("\n{}\n", parts.helpers)
-    };
-    substitute(&mut text, "@HELPERS@", &helpers);
-    substitute(&mut text, "@MEMBERS@", &body);
-    let fields = if parts.fields.is_empty() {
-        String::new()
-    } else {
-        format!("  private:\n{}", parts.fields)
-    };
-    substitute(&mut text, "@FIELDS@", &fields);
-    if !parts.properties.is_empty() {
-        parts.properties.push('\n');
-    }
-    substitute(&mut text, "@PROPERTIES@", &parts.properties);
-    substitute(&mut text, "@TYPE@", &type_name);
-    substitute(&mut text, "@KEY@", &key);
-    substitute(&mut text, "@LABEL@", &label);
-    text
+    stems.sort();
+    stems
 }
 
-/// Makes sure a source file is part of the project's executable. True when a
-/// glob or listing already covers it or it was added to `add_executable`; false
-/// when the list cannot be read, edited or written.
-fn ensure_source_listed(root: &Path, relative: &str) -> bool {
-    let lists = root.join("CMakeLists.txt");
-    let mut text = read_file(&lists);
-    if text.is_empty() {
-        return false;
-    }
-    if text.contains("VOXEL_GAME_SOURCES") || text.contains(relative) {
-        return true;
-    }
-    let Some(start) = text.find("add_executable(") else {
-        return false;
-    };
-    let Some(close) = text.get(start..).and_then(|tail| tail.find(')')) else {
-        return false;
-    };
-    let close = start + close;
-    let own_line = close > 0 && text.as_bytes().get(close - 1) == Some(&b'\n');
-    let listing = if own_line {
-        format!("    {relative}\n")
+/// The text of the module that declares and registers the given behaviour
+/// modules, in the order given.
+pub(crate) fn module_source(stems: &[String]) -> String {
+    let modules: String = stems.iter().map(|stem| format!("mod {stem};\n")).collect();
+    let modules = if modules.is_empty() {
+        modules
     } else {
-        format!("\n    {relative}\n")
+        format!("\n{modules}")
     };
-    text.insert_str(close, &listing);
-    write_file(&lists, text.as_bytes()).is_ok()
+    let registrations: String = stems
+        .iter()
+        .map(|stem| format!("\n    {stem}::register(registry);"))
+        .collect();
+    let registrations = if registrations.is_empty() {
+        registrations
+    } else {
+        format!("{registrations}\n")
+    };
+    let registry = if stems.is_empty() {
+        "_registry"
+    } else {
+        "registry"
+    };
+    MODULE_TEMPLATE
+        .replace("@MODULES@", &modules)
+        .replace("@REGISTRY@", registry)
+        .replace("@REGISTRATIONS@", &registrations)
 }
 
-/// Writes the behaviour source and lists it in the project's `CMakeLists.txt`.
-pub fn add_behavior(root: &Path, engine_dir: &Path, request: &BehaviorRequest) -> BehaviorScaffold {
+/// Rewrites the module list of a project from the behaviour sources in its
+/// behaviour directory.
+fn write_module_list(root: &Path) -> Result<(), String> {
+    let directory = root.join(BEHAVIOR_DIRECTORY);
+    let text = module_source(&module_stems(&directory));
+    write_file(
+        &directory.join(format!("{MODULE_STEM}.rs")),
+        text.as_bytes(),
+    )
+}
+
+/// Writes the behaviour source into `src/behaviors` and registers it in the
+/// module list there.
+pub fn add_behavior(root: &Path, request: &BehaviorRequest) -> BehaviorScaffold {
     if split_words(&request.name).is_empty() {
         return BehaviorScaffold::failure("The behaviour needs a name");
     }
-    if !root.join("CMakeLists.txt").exists() {
-        return BehaviorScaffold::failure("This project has no CMakeLists.txt");
+    if !root.join("Cargo.toml").exists() {
+        return BehaviorScaffold::failure("This project has no Cargo.toml");
     }
-    let directory = if request.directory.is_empty() {
-        "src"
-    } else {
-        request.directory.as_str()
-    };
-    let relative = Path::new(directory)
-        .join(format!("{}.cpp", file_stem(&request.name)))
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("/");
+    let stem = file_stem(&request.name);
+    if KEYWORDS.contains(&stem.as_str()) {
+        return BehaviorScaffold::failure(format!(
+            "{stem} is a Rust keyword and cannot name a module"
+        ));
+    }
+    let relative = format!("{BEHAVIOR_DIRECTORY}/{stem}.rs");
     let source_path = root.join(&relative);
     if source_path.exists() {
         return BehaviorScaffold::failure(format!("{relative} already exists"));
     }
-    let generated = source(engine_dir, request);
-    if generated.is_empty() {
-        return BehaviorScaffold::failure(format!(
-            "Could not read the behaviour template at {}",
-            template_path(engine_dir).display()
-        ));
-    }
-    if write_file(&source_path, generated.as_bytes()).is_err() {
+    if write_file(&source_path, source(request).as_bytes()).is_err() {
         return BehaviorScaffold::failure(format!("Could not write {relative}"));
     }
-    if !ensure_source_listed(root, &relative) {
+    if write_module_list(root).is_err() {
         return BehaviorScaffold {
             ok: false,
-            message: format!("Wrote {relative} but could not add it to CMakeLists.txt"),
+            message: format!(
+                "Wrote {relative} but could not register it in {BEHAVIOR_DIRECTORY}/mod.rs"
+            ),
             source: source_path,
         };
     }

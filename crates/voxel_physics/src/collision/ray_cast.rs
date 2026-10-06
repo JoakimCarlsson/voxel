@@ -3,7 +3,7 @@
 use crate::body::RigidHandle;
 use crate::body::StaticHandle;
 use crate::shape;
-use voxel_math::{Vec3, cpp_min};
+use voxel_math::{Vec3, select_min};
 
 use crate::collision::BoxPose;
 
@@ -104,7 +104,7 @@ pub fn against_box(query: &Query, boxed: &BoxPose, max_fraction: f32) -> BoxHit 
             entry_axis = axis as i32;
             entry_sign = normal_sign;
         }
-        exit_fraction = cpp_min(exit_fraction, last);
+        exit_fraction = select_min(exit_fraction, last);
         if entry_fraction > exit_fraction {
             return BoxHit::default();
         }

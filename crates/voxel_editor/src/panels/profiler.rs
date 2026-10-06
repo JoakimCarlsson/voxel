@@ -627,7 +627,7 @@ mod tests {
         update(&mut state, Message::SelectTab(0));
     }
 
-    /// The tabs keep the order of the C++ panel.
+    /// The tabs keep the order of the panel.
     #[test]
     fn tabs_keep_their_order() {
         assert_eq!(

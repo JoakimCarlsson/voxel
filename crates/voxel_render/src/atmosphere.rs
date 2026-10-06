@@ -1,9 +1,9 @@
 //! The sky model on the CPU: the atmosphere parameters the frame block carries,
 //! the transmittance towards a light, the sky radiance and the ambient light
-//! averaged over the physical sky, in the operation order of the C++ model this
-//! replaced. The C++ facade reaches it through `voxel_native`.
+//! averaged over the physical sky, in the operation order of the model this
+//! replaced.
 
-use voxel_math::{Vec3, cpp_clamp, cpp_max};
+use voxel_math::{Vec3, select_clamp, select_max};
 
 use crate::frame::{Atmosphere, Light, RenderFrame};
 use crate::math::Color;
@@ -174,7 +174,7 @@ fn exp_of(a: Vec3) -> Vec3 {
 
 /// A height in metres in kilometres, at least the lowest altitude.
 pub fn altitude_km(height_meters: f32) -> f32 {
-    cpp_max(height_meters * 0.001, MIN_ALTITUDE_KM)
+    select_max(height_meters * 0.001, MIN_ALTITUDE_KM)
 }
 
 impl AtmosphereParameters {
@@ -226,15 +226,15 @@ impl AtmosphereParameters {
     /// Transmittance toward a light, smoothly faded to zero as the light sinks
     /// below the horizon by its angular radius.
     pub fn sun_transmittance(&self, light: &SkyLight) -> Vec3 {
-        let radius = cpp_max(light.angular_radius, MIN_FADE_RADIUS);
-        let elevation = cpp_clamp(light.direction.y, -1.0, 1.0);
-        let t = cpp_clamp((elevation + radius) / (2.0 * radius), 0.0, 1.0);
+        let radius = select_max(light.angular_radius, MIN_FADE_RADIUS);
+        let elevation = select_clamp(light.direction.y, -1.0, 1.0);
+        let t = select_clamp((elevation + radius) / (2.0 * radius), 0.0, 1.0);
         let coverage = t * t * (3.0 - 2.0 * t);
         if coverage <= 0.0 {
             return Vec3::ZERO;
         }
         let mut direction = light.direction;
-        direction.y = cpp_max(direction.y, 0.0);
+        direction.y = select_max(direction.y, 0.0);
         self.transmittance(direction) * coverage
     }
 
@@ -244,7 +244,7 @@ impl AtmosphereParameters {
         Density {
             rayleigh: (-altitude_km / self.rayleigh_height_km).exp(),
             mie: (-altitude_km / self.mie_height_km).exp(),
-            ozone: cpp_max(
+            ozone: select_max(
                 0.0,
                 1.0 - (altitude_km - OZONE_CENTRE_KM).abs() / OZONE_HALF_WIDTH_KM,
             ),
@@ -282,7 +282,7 @@ impl AtmosphereParameters {
     fn top_distance(&self, radius: f32, mu: f32) -> f32 {
         let projected = radius * mu;
         let discriminant = projected * projected + (self.top_km - radius) * (self.top_km + radius);
-        cpp_max(-projected + cpp_max(discriminant, 0.0).sqrt(), 0.0)
+        select_max(-projected + select_max(discriminant, 0.0).sqrt(), 0.0)
     }
 
     /// Integrates extinction along a segment in `steps` midpoint steps.
@@ -318,7 +318,7 @@ impl AtmosphereParameters {
         let normal = point.normalize();
         let mut irradiance = Vec3::ZERO;
         for light in lights {
-            let cosine = cpp_max(normal.dot(light.direction), 0.0);
+            let cosine = select_max(normal.dot(light.direction), 0.0);
             if cosine <= 0.0 {
                 continue;
             }
@@ -372,9 +372,9 @@ impl AtmosphereParameters {
             }
             let step_transmittance = exp_of(-extinction * step);
             let absorbed = Vec3::new(
-                (1.0 - step_transmittance.x) / cpp_max(extinction.x, 1e-9),
-                (1.0 - step_transmittance.y) / cpp_max(extinction.y, 1e-9),
-                (1.0 - step_transmittance.z) / cpp_max(extinction.z, 1e-9),
+                (1.0 - step_transmittance.x) / select_max(extinction.x, 1e-9),
+                (1.0 - step_transmittance.y) / select_max(extinction.y, 1e-9),
+                (1.0 - step_transmittance.z) / select_max(extinction.z, 1e-9),
             );
             radiance += multiply(multiply(transmittance, scattering), absorbed);
             transmittance = multiply(transmittance, step_transmittance);

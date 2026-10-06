@@ -1,4 +1,4 @@
-//! Tests of the timeline logic, ported from the C++ editor tests.
+//! Tests of the timeline logic, ported from the editor tests.
 
 use voxel_animation::{Clip, Key, LoopMode, Marker, Track, TrackKind};
 use voxel_document::{ClipAsset, Guid, read_clip_text, write_clip_text};

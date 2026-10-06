@@ -5,7 +5,7 @@
 //! Components stay with their owners. Whatever this crate decides that a
 //! component owner must act on, an activity change or a resolved transform, it
 //! reports as an ordered list the caller applies, so that the order in which
-//! the C++ scene acted is the order it still acts in.
+//! the scene acted is the order it still acts in.
 //!
 //! The [`Runtime`] holds the bookkeeping of the behaviours a scene runs: their
 //! order, activity, subscriptions and spawn requests, and the [`Driver`] decides

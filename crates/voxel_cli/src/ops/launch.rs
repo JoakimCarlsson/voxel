@@ -107,19 +107,11 @@ pub fn commands() -> Vec<CommandSpec> {
         CommandSpec::new("test", "", "Run the project's tests", run_tests)
             .streaming()
             .reporting_schema()
-            .with_options(vec![
-                value_option(
-                    "filter",
-                    ArgumentType::String,
-                    "Only tests matching this expression",
-                ),
-                value_option(
-                    "category",
-                    ArgumentType::String,
-                    "Only tests with this label",
-                ),
-                value_option("suite", ArgumentType::String, "Only tests in this suite"),
-            ]),
+            .with_options(vec![value_option(
+                "filter",
+                ArgumentType::String,
+                "Only tests whose name contains this text",
+            )]),
     ]
 }
 
@@ -201,12 +193,8 @@ const fn code_for(exit_code: i32) -> ExitCode {
 
 /// Runs the project's build steps and streams their output.
 fn project_build(context: &mut Context, _call: &Invocation) -> OpResult {
-    if !context.root().join("CMakeLists.txt").exists() {
-        return failed(
-            ExitCode::Operation,
-            "no_cmake_project",
-            "This project has no CMakeLists.txt to build",
-        );
+    if let Some(missing) = missing_manifest(context, "build") {
+        return missing;
     }
     let steps = build_steps(context.root(), context.settings());
     if context.options().dry_run {
@@ -560,43 +548,35 @@ fn run_game(context: &mut Context, call: &Invocation) -> OpResult {
     game_process(context, &config, out, "Run")
 }
 
+/// Fails when the project has no `Cargo.toml`, naming what could not be done.
+fn missing_manifest(context: &Context, action: &str) -> Option<OpResult> {
+    if context.root().join("Cargo.toml").exists() {
+        return None;
+    }
+    Some(failed(
+        ExitCode::Operation,
+        "no_cargo_project",
+        format!("This project has no Cargo.toml to {action}"),
+    ))
+}
+
 /// Runs the project's tests.
 fn run_tests(context: &mut Context, call: &Invocation) -> OpResult {
-    let build = context.root().join("build");
-    if !build.exists() {
-        return failed(
-            ExitCode::Operation,
-            "not_built",
-            "There is no build directory; run voxel project build",
-        );
+    if let Some(missing) = missing_manifest(context, "test") {
+        return missing;
     }
-    let mut arguments = vec![
-        "--test-dir".to_owned(),
-        generic(&build),
-        "--output-on-failure".to_owned(),
-    ];
+    let mut arguments = vec!["test".to_owned()];
     let filter = call.option_or("filter", "");
     if !filter.is_empty() {
-        arguments.push("-R".to_owned());
         arguments.push(filter);
     }
-    let category = call.option_or("category", "");
-    if !category.is_empty() {
-        arguments.push("-L".to_owned());
-        arguments.push(category);
-    }
-    let suite = call.option_or("suite", "");
-    if !suite.is_empty() {
-        arguments.push("-R".to_owned());
-        arguments.push(format!("^{suite}"));
-    }
     let config = ProcessConfig {
-        executable: PathBuf::from("ctest"),
+        executable: PathBuf::from("cargo"),
         arguments,
         working_directory: context.root().to_path_buf(),
     };
     let mut out = Value::object();
-    out.set("build", generic(&build));
+    out.set("root", generic(context.root()));
     if context.options().dry_run {
         return dry_run(out, "Test");
     }
@@ -606,7 +586,7 @@ fn run_tests(context: &mut Context, call: &Invocation) -> OpResult {
             ExitCode::Operation,
             "launch_failed",
             if ran.output.is_empty() {
-                "Could not start ctest".to_owned()
+                "Could not start cargo".to_owned()
             } else {
                 ran.output
             },

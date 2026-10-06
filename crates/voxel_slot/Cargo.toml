@@ -1,6 +1,6 @@
 [package]
 name = "voxel_slot"
-description = "Generational handles and the slot map that issues them in the C++ engine's order."
+description = "Generational handles and the slot map that issues them in a fixed operation order."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

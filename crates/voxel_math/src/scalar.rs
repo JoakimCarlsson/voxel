@@ -23,28 +23,28 @@ pub fn clamp(value: f32, low: f32, high: f32) -> f32 {
     }
 }
 
-/// Returns the smaller value like C++ `std::min(a, b)`.
-pub fn cpp_min(a: f32, b: f32) -> f32 {
+/// Returns the smaller value like `std::min(a, b)`.
+pub fn select_min(a: f32, b: f32) -> f32 {
     min(a, b)
 }
 
-/// Returns the larger value like C++ `std::max(a, b)`.
-pub fn cpp_max(a: f32, b: f32) -> f32 {
+/// Returns the larger value like `std::max(a, b)`.
+pub fn select_max(a: f32, b: f32) -> f32 {
     max(a, b)
 }
 
-/// Clamps a value like C++ `std::clamp(value, low, high)`.
-pub fn cpp_clamp(value: f32, low: f32, high: f32) -> f32 {
+/// Clamps a value like `std::clamp(value, low, high)`.
+pub fn select_clamp(value: f32, low: f32, high: f32) -> f32 {
     clamp(value, low, high)
 }
 
-/// Picks `a` when `a < b`, otherwise `b`, as the C++ `Vec3` `min` does per
+/// Picks `a` when `a < b`, otherwise `b`, as `Vec3` `min` does per
 /// component; unlike [`min`] it returns `b` on ties and NaN.
 pub(crate) fn select_lesser(a: f32, b: f32) -> f32 {
     if a < b { a } else { b }
 }
 
-/// Picks `a` when `a > b`, otherwise `b`, as the C++ `Vec3` `max` does per
+/// Picks `a` when `a > b`, otherwise `b`, as `Vec3` `max` does per
 /// component; unlike [`max`] it returns `b` on ties and NaN.
 pub(crate) fn select_greater(a: f32, b: f32) -> f32 {
     if a > b { a } else { b }

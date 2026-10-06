@@ -1,14 +1,14 @@
 //! The per-frame uniform block the world shaders read, and the history the
 //! temporal passes carry from one frame to the next.
 //!
-//! The values follow the C++ renderer's `make_frame_uniforms`, in its
+//! The values follow the renderer's `make_frame_uniforms`, in its
 //! operation order. The block itself is laid out for wgpu: it keeps every field
-//! of the C++ `FrameUniforms` and adds the offsets of the buffers this port
-//! shares between several tables. The matrices are the C++ Vulkan matrices with
+//! of `FrameUniforms` and adds the offsets of the buffers this port
+//! shares between several tables. The matrices are the Vulkan-style matrices with
 //! their Y row negated, which is the only difference between the two clip
 //! spaces; depth stays reversed, near at one and far at zero.
 
-use voxel_math::{Vec3, cpp_clamp, cpp_max};
+use voxel_math::{Vec3, select_clamp, select_max};
 
 use crate::atmosphere::{AtmosphereParameters, SkyLight};
 use crate::frame::{
@@ -33,7 +33,7 @@ const JITTER_SAMPLES: u32 = 8;
 /// State the renderer carries between frames.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameHistory {
-    /// The previous frame's jittered world to clip matrix, in the C++ Vulkan
+    /// The previous frame's jittered world to clip matrix, in the Vulkan
     /// convention.
     pub view_projection: Mat4,
     /// The previous frame's camera position.
@@ -208,7 +208,7 @@ pub struct FrameUniforms {
     pub fog_ambient: f32,
     /// One when fog is drawn.
     pub fog_enabled: u32,
-    /// Projection jitter in the C++ Vulkan clip units.
+    /// Projection jitter in the Vulkan clip units.
     pub jitter: [f32; 2],
     /// Shadow softness.
     pub shadow_softness: f32,
@@ -406,7 +406,7 @@ fn jitter_projection(mut projection: Mat4, jitter: Vec2) -> Mat4 {
 }
 
 /// The camera's world to clip matrix with the frame's jitter applied, in the
-/// C++ Vulkan convention; identity without a camera.
+/// Vulkan convention; identity without a camera.
 pub fn jittered_view_projection(frame: &RenderFrame<'_>, history: &FrameHistory) -> Mat4 {
     match &frame.camera {
         Some(camera) => jitter_projection(camera.view_projection, jitter_of(frame, history)),
@@ -469,7 +469,7 @@ pub fn adapt_exposure(
     delta_seconds: f32,
     settings: &AutoExposure,
 ) -> f32 {
-    let target = cpp_clamp(
+    let target = select_clamp(
         settings.key / average_log_luminance.exp(),
         settings.minimum,
         settings.maximum,
@@ -477,7 +477,7 @@ pub fn adapt_exposure(
     if current <= 0.0 {
         return target;
     }
-    let blend = 1.0 - (-settings.speed * cpp_max(delta_seconds, 0.0)).exp();
+    let blend = 1.0 - (-settings.speed * select_max(delta_seconds, 0.0)).exp();
     lerp(current.ln(), target.ln(), blend).exp()
 }
 

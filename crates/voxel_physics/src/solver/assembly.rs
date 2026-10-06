@@ -2,7 +2,7 @@
 //! friction frame and the carried-over impulses.
 
 use crate::solver;
-use voxel_math::{Basis, Vec3, cpp_clamp};
+use voxel_math::{Basis, Vec3, select_clamp};
 
 use crate::contact::{Contact, MIN_FRICTION_WEIGHT};
 use crate::solver::{BodyProps, BodyState, ScalarConstraint, Sym3, V3};
@@ -125,7 +125,7 @@ fn prepare_friction(
     let inv_tau = 1.0 / speculative;
     for index in 0..manifold.point_count as usize {
         let point = &manifold.points[index];
-        let weight = cpp_clamp(2.0 - point.separation * inv_tau, MIN_FRICTION_WEIGHT, 1.0);
+        let weight = select_clamp(2.0 - point.separation * inv_tau, MIN_FRICTION_WEIGHT, 1.0);
         let pc = &c.points[index];
         center_a += anchor_vec(pc.anchor_a) * weight;
         center_b += anchor_vec(pc.anchor_b) * weight;

@@ -1,6 +1,6 @@
 [package]
 name = "voxel_scene"
-description = "The scene integration: the entity hierarchy, the behaviour runtime and its callbacks, the voxel body table with the physics step and its destruction, the realization walk and the assembly of the render frame, evaluated in the C++ engine's order."
+description = "The scene integration: the entity hierarchy, the behaviour runtime and its callbacks, the voxel body table with the physics step and its destruction, the realization walk and the assembly of the render frame, evaluated in a fixed operation order."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

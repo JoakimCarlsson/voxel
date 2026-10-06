@@ -4,7 +4,7 @@
 use crate::collision;
 use crate::contact::recycle;
 use crate::material;
-use voxel_math::cpp_max;
+use voxel_math::select_max;
 
 use crate::collision::collide_boxes;
 use crate::contact::Contact;
@@ -13,8 +13,8 @@ use crate::contact::Contact;
 /// the geometric mean, restitution and rolling resistance the larger value.
 pub fn mix_materials(contact: &mut Contact, a: &material::Material, b: &material::Material) {
     contact.friction = (a.friction * b.friction).sqrt();
-    contact.restitution = cpp_max(a.restitution, b.restitution);
-    contact.rolling_resistance = cpp_max(a.rolling_resistance, b.rolling_resistance);
+    contact.restitution = select_max(a.restitution, b.restitution);
+    contact.rolling_resistance = select_max(a.rolling_resistance, b.rolling_resistance);
 }
 
 /// Brings a contact up to date for the current poses of its two boxes. The

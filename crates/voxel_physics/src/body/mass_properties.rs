@@ -1,7 +1,7 @@
 //! Mass, centre of mass, inertia and extents of a compound of boxes.
 
 use crate::shape::Cuboid;
-use voxel_math::{Basis, Vec3, cpp_min};
+use voxel_math::{Basis, Vec3, select_min};
 
 /// Aggregate mass, centre of mass, inertia and extents of a compound of boxes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -92,7 +92,9 @@ pub fn compute(shapes: &[Cuboid]) -> MassProperties {
         inertia = inertia + rotated + steiner(mass, offset);
 
         let h = shape.half_extents;
-        result.min_extent = [h.x, h.y, h.z].into_iter().fold(result.min_extent, cpp_min);
+        result.min_extent = [h.x, h.y, h.z]
+            .into_iter()
+            .fold(result.min_extent, select_min);
         for corner in box_corners(h) {
             let world = rotation * corner + offset;
             result.max_extent = result.max_extent.max(world.abs());

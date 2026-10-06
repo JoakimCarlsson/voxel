@@ -6,11 +6,11 @@ use voxel_cli::output::ValueKind;
 
 use crate::common::{TempProject, contains, read, text_at};
 
-/// Gives the project a build script so behaviours can be created.
+/// Gives the project a manifest so behaviours can be created.
 fn make_buildable(project: &TempProject) {
     let _ = fs::write(
-        project.root().join("CMakeLists.txt"),
-        "add_executable(sample\n    src/main.cpp\n)\n",
+        project.root().join("Cargo.toml"),
+        "[package]\nname = \"sample\"\n",
     );
 }
 
@@ -46,11 +46,13 @@ fn behavior_with_audio_recipe() {
     assert!(made.result.ok());
 
     let source = read(std::path::Path::new(&text_at(&made.result.value, "source")));
-    assert!(contains(&source, "#include <voxel/audio_world.hpp>"));
-    assert!(contains(&source, "#include <voxel/scene_audio.hpp>"));
-    assert!(contains(&source, "voxel::AudioOneShot shot"));
-    assert!(contains(&source, "play_one_shot(shot)"));
-    assert!(contains(&source, "sound.key = \"sound\""));
+    assert!(contains(
+        &source,
+        "use voxel_engine::audio::{OneShot, bus_names};"
+    ));
+    assert!(contains(&source, "OneShot::new(self.resource)"));
+    assert!(contains(&source, "play_one_shot(&shot)"));
+    assert!(contains(&source, "key: \"sound\".to_owned()"));
     assert!(contains(&source, "audio_resource_handle"));
 }
 
@@ -64,14 +66,19 @@ fn behavior_with_recipes() {
     assert!(made.result.ok());
 
     let source = read(std::path::Path::new(&text_at(&made.result.value, "source")));
-    assert!(contains(&source, "#include <voxel/ray_cast.hpp>"));
-    assert!(contains(&source, "scene().ray_cast(query)"));
-    assert!(contains(&source, "reach.key = \"reach\""));
-    assert!(contains(&source, "if (key == \"reach\")"));
     assert!(contains(
         &source,
-        "class Carry final : public voxel::Behavior"
+        "use voxel_engine::physics::collision::ray_cast;"
     ));
+    assert!(contains(&source, "context.scene.ray_cast(&query)"));
+    assert!(contains(&source, "key: \"reach\".to_owned()"));
+    assert!(contains(&source, "if key == \"reach\""));
+    assert!(contains(&source, "pub struct Carry"));
+    assert!(contains(&source, "impl Behavior for Carry"));
+
+    let modules = read(&project.root().join("src/behaviors/mod.rs"));
+    assert!(contains(&modules, "mod carry;"));
+    assert!(contains(&modules, "carry::register(registry);"));
 }
 
 /// Rejects a recipe that does not exist and names the ones that do.

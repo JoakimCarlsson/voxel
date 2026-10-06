@@ -136,7 +136,7 @@ fn environment_applies_limits_and_the_preview_environment() {
     stage.environment_mut().set_ambient_occlusion_intensity(3.0);
     assert!((stage.environment().values().ao_intensity - 1.0).abs() < 1e-6);
 
-    apply_preview_environment(&mut stage, None, false);
+    apply_preview_environment(&mut stage, None);
     assert_eq!(
         stage.environment().values().background_mode,
         BackgroundMode::Color
@@ -172,10 +172,10 @@ fn particles_run_and_restart_by_effect() {
         .add(effect_id, "fx/spark.particles".to_owned());
 
     let mut record = fixture.component("voxel.particle_emitter");
-    voxel_authoring::document::components::set_property(
+    voxel_document::components::set_property(
         &mut record,
         "effect",
-        voxel_authoring::document::components::asset_value(&AssetReference {
+        voxel_document::components::asset_value(&AssetReference {
             asset: effect_id,
             last_known_path: "fx/spark.particles".to_owned(),
         }),

@@ -1,7 +1,7 @@
 //! Ray casting against oriented boxes, planes and lines for picking and for
 //! the transform gizmo.
 
-use voxel_math::{Aabb, Transform, Vec3, cpp_max, cpp_min};
+use voxel_math::{Aabb, Transform, Vec3, select_max, select_min};
 
 /// Below this a direction component or denominator counts as parallel.
 const PARALLEL_EPSILON: f32 = 1e-6;
@@ -70,8 +70,8 @@ pub fn ray_box_distance(ray: &PickRay, transform: &Transform, local: &Aabb) -> O
         if entry > exit {
             std::mem::swap(&mut entry, &mut exit);
         }
-        near_hit = cpp_max(near_hit, entry);
-        far_hit = cpp_min(far_hit, exit);
+        near_hit = select_max(near_hit, entry);
+        far_hit = select_min(far_hit, exit);
         if near_hit > far_hit {
             return None;
         }

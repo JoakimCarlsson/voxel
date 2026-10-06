@@ -68,7 +68,7 @@ impl Stage {
     /// and particles of the stage, so the stage cannot change while the frame
     /// is held; `delta_seconds` is left for the caller to set.
     pub fn render_frame(&mut self, extent: Extent) -> RenderFrame<'_> {
-        self.resolve_transforms();
+        self.sync_transforms();
         for handle in self.grids.handles().to_vec() {
             if let Some(entry) = self.grids.get_mut(handle) {
                 entry.refresh_palette();

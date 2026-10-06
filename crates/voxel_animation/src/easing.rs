@@ -25,7 +25,7 @@ pub enum Transition {
 }
 
 impl Transition {
-    /// Decodes the integer the C++ side stores; unknown values are linear.
+    /// Decodes the stored integer; unknown values are linear.
     pub fn from_code(code: u32) -> Self {
         match code {
             1 => Self::Sine,
@@ -38,7 +38,7 @@ impl Transition {
         }
     }
 
-    /// The integer the C++ side stores.
+    /// The stored integer.
     pub fn code(self) -> u32 {
         match self {
             Self::Linear => 0,
@@ -67,7 +67,7 @@ pub enum Ease {
 }
 
 impl Ease {
-    /// Decodes the integer the C++ side stores; unknown values are in-out.
+    /// Decodes the stored integer; unknown values are in-out.
     pub fn from_code(code: u32) -> Self {
         match code {
             0 => Self::In,
@@ -77,7 +77,7 @@ impl Ease {
         }
     }
 
-    /// The integer the C++ side stores.
+    /// The stored integer.
     pub fn code(self) -> u32 {
         match self {
             Self::In => 0,

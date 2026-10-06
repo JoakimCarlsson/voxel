@@ -3,7 +3,7 @@
 The physics layer simulates rigid bodies made of boxes. It is the foundation
 for voxel destruction: a broken-off piece of a voxel grid becomes a rigid body
 whose collider is the set of boxes its voxels decompose into. Voxel-vs-voxel
-contacts, splitting, joints and kinematic bodies do not exist yet.
+contacts, splitting and joints do not exist yet.
 
 Everything a game touches is in the public API:
 [Rigid body](api/physics/rigid-body.md), [Static body](api/physics/static-body.md),
@@ -13,51 +13,34 @@ happens inside a step.
 
 ## Implementation
 
-The simulation is the Rust crate `voxel_physics` in `crates/`, linked into
-the engine through the `voxel_native` static library like the other Rust
-crates; the worker pool it steps on is the crate `voxel_tasks`. Rust owns the
-bodies, the broadphase, the contacts, the constraint graph, the islands, the
-solver and every spatial query. It never owns a voxel grid and knows nothing of
-destruction: reading impacts and applying a fracture to bodies stays in
-`Scene`, while the stress, the failure of voxels and the splitting of a grid are
-the Rust crate `voxel_grid`.
+The simulation is the crate `voxel_physics`; the worker pool it steps on is the
+crate `voxel_tasks`. `voxel_physics::World` owns the bodies, the broadphase,
+the contacts, the constraint graph, the islands, the solver and every spatial
+query. It never owns a voxel grid and knows nothing of destruction: reading
+impacts and applying a fracture to bodies is done by the scene
+(`voxel_stage::Stage`, exported by `voxel_engine` as `Scene`), while the stress,
+the failure of voxels and the splitting of a grid are the crate `voxel_grid`.
 
-`cpp/engine/physics` is the thin C++ facade over it and keeps the public API of
-`PhysicsWorld`, `RigidBody`, `StaticBody` and the query types exactly as games
-and the editor use them. A world is named by a nonzero token and the C ABI in
-`cpp/engine/physics/physics_bridge.hpp` mirrors the calls in
-`crates/voxel_native/src/ffi/physics.rs`. C++ owns every allocation; no
-Rust type, panic or pointer to Rust memory crosses it. A failure comes back as
-a status that the facade turns into the exception the C++ engine always threw:
-`std::out_of_range` for a handle that is not live or a shape index outside the
-body, `std::invalid_argument` for a mass that is not positive.
+The scene owns exactly one world, reached with `scene.physics()` and
+`scene.physics_mut()`. Bodies live inside the world and are addressed by
+`body::RigidHandle` and `body::StaticHandle`. `World::rigid_body` and
+`World::static_body` panic on a handle that is not live; `find_rigid_body` and
+`find_static_body` return `Option`, and `destroy_rigid_body` and
+`destroy_static_body` return `Result<(), StaleHandle>`. `Rigid::set_mass`
+returns `Err(body::Error::MassNotPositive)` for a mass that is not positive,
+and the shape setters return `Err(body::Error::ShapeIndexOutOfRange)` for an
+index outside the body.
 
-**Bodies are mirrors.** `RigidBody` and `StaticBody` hold the world token, their
-handle and a copy of everything their getters return: the shapes, the pose, the
-velocities, the mass properties, the flags, the island and the sleep velocity.
-Every setter calls into Rust and replaces the copy with the state the call
-returns, so a getter sees a setter at once. The solver, the continuous phase,
-sleeping and waking change bodies the caller never touched, so the Rust world
-records every body whose state may differ from what C++ last read: bodies the
-solver moved, bodies that fell asleep or woke, bodies whose logged edits were
-applied (which refreshes their mass), and bodies a wake of their island
-reached. After `step()`, after a query, and after a destroy, the facade takes
-that list and refreshes the mirror of each body on it, and the derived
-velocities of kinematic static bodies. Between those points a body changes only
-through its own setters. Mass, inertia and the island are therefore refreshed
-lazily, as they always were: a new shape changes `mass()` at the next step or
-query, not at once.
+A setter changes the body at once. The solver, the continuous phase, sleeping
+and waking change bodies the caller never touched, so the world records every
+body whose state may differ from what a caller last read, and the scene takes
+that list after a step to copy poses to entities. Mass, inertia and the island
+are refreshed lazily: a new shape changes `mass()` at the next step or query,
+not at once.
 
-The facade keeps each mirror at a fixed address until the body is destroyed, so
-a `RigidBody&` or `StaticBody&` stays valid while other bodies are created and
-destroyed, and moving a `PhysicsWorld` keeps every reference valid. `RigidBody`
-and `StaticBody` can no longer be copied or constructed by a game; they only
-exist inside a world. The impact samples that destruction reads are copied into
-the facade after each step and exposed to `Scene` through the internal
-`PhysicsWorldInternal::impacts`.
-
-Debug controls and the voxel grid a body is attached to are facade state, not
-Rust state; the world does not read `PhysicsDebug`, `Scene` does.
+The impact samples that destruction reads are recorded by each step and read
+with `World::impacts`. Debug controls are `World::debug` and `debug_mut`; the
+world does not read them, the scene does.
 
 ## Where collider materials come from
 
@@ -164,7 +147,7 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   each. The warm start, both solves and restitution run on a whole bundle at
   once with the same arithmetic as the scalar overflow path, so a lane gives
   the same bits as solving that contact alone, whatever the width.
-  `PhysicsSettings::simd_lanes` picks the width: zero chooses eight lanes with
+  `Settings::simd_lanes` picks the width: zero chooses eight lanes with
   AVX2 and four otherwise, four and eight are honoured (eight only with AVX2),
   and one runs the scalar kernels for every colour, which gives the same bits
   and exists to check that. The width is chosen when a step starts, from a CPU
@@ -259,25 +242,24 @@ impact-processing step, validates handle generations, and indexes damage
 buffers directly. It skips this preparation when no impact meets the speed
 threshold. Damage application still runs in voxel-body handle order.
 
-Profiler zones distinguish collider synchronization, destruction, the step,
-pair updates, narrowphase, contact preparation, solving, continuous collision
-and contact events. The Rust world reports its phases through a hook the facade
-installs, so they appear in `.vprof` captures exactly as before, including the
-`physics worker N` streams and their `worker job` zones; the frame profiler is
-the only receiver, and the phase zones do not appear in Tracy builds.
+A capture shows the `voxel colliders` and `voxel destruction` zones inside
+`physics step`. The world's own phases (pair updates, narrowphase, contact
+preparation, solving, continuous collision and contact events) are reported to
+a `voxel_tasks::Hook` installed with `World::set_hook`, with the ids in
+`voxel_physics::profile`; the stock engine installs none, so they do not appear
+in captures unless a host installs one.
 
 The step is deterministic, and its results do not depend on the thread count or
 the SIMD width: every loop runs in handle order, no hash map order leaks into
 results, and work that runs in parallel is either independent per item or
-merged back in index order. `PhysicsSettings::worker_threads` sets the count.
-Every float expression keeps the operand order and association of the C++
-implementation the Rust crate was ported from and never fuses a multiply with
-an add, so a step gives the same bits as that implementation did.
+merged back in index order. `Settings::worker_threads` sets the count.
+Every float expression keeps a fixed operand order and association and never
+fuses a multiply with an add, so a step gives the same bits on every run.
 
 ## Destruction
 
 Destruction runs after the solver, inside `Scene::step_physics`, and reads the
-impacts the step recorded. The pass is `voxel_scene::bodies` in Rust, which
+impacts the step recorded. The pass is `voxel_scene::bodies`, which
 keeps the table of voxel bodies and asks the scene to create, replace and
 destroy their grids, physics bodies and entities. An impact below `minimum_impact_speed` is ignored.
 Every other impact spreads stress over the voxels within
@@ -300,25 +282,24 @@ What the failures leave behind is decided by connectivity, never per voxel:
   faster than the closing speed of the impact that freed it. Without that cap a
   small failed mass divides a large impulse and the piece leaves at hundreds of
   metres a second.
-- A body spends its first `destruction_settle_steps` steps unable to take part
+- A body spends its first 8 steps unable to take part
   in destruction, as either side of an impact. Pieces are created exactly where
   they broke off, still touching what they came from, and without the settle
   window their first contacts feed straight back into the stress field: one hit
   then removes a third of a wall in a chain reaction instead of punching a hole
   in it.
 
-The stress field, the flood fills and the pieces are computed by the Rust crate
-`voxel_grid` behind `cpp/engine/voxel/grid_bridge.hpp`. `Scene` turns each impact
-into a call that adds its stress to the grid's `GridDamage`, asks `GridFracture`
-what failed and which components held, and then creates the bodies, entities
-and handles for the pieces it takes from the fracture.
+The stress field, the flood fills and the pieces are computed by the crate
+`voxel_grid`. The scene turns each impact into a call that adds its stress to
+the grid's `Damage`, asks `Fracture::analyze` what failed and which components
+held, and then creates the bodies, entities and handles for the pieces.
 
-`DestructionStats` reports the impacts, failed voxels and bodies created by
-the last step, and the editor's Physics tab reads it.
+`Scene::destruction_stats` returns `DestructionStats`: the impacts, failed
+voxels and bodies created by the last step.
 
 ## Ray queries
 
-`PhysicsWorld::ray_cast` is the public immediate-query boundary. It first
+`World::ray_cast` is the public immediate-query boundary. It first
 synchronizes changed shapes and transforms, then asks the broadphase for the
 closest box intersecting the finite input segment. The query does not advance
 time, create contacts or wake bodies. Bodies that are not simulated have no
@@ -346,11 +327,6 @@ from the first shape to the second.
 
 ## Verifying
 
-`cargo test --workspace` at the repository root runs the crate's own tests.
-The headless tests in `cpp/engine/tests/test_physics_world.cpp` drop a cube onto
-a floor and check it rests within the linear slop, hold a five-cube stack for
-five seconds, bounce a cube with restitution 1 back above 90 % of its drop
-height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and
-check that islands sleep together and wake when something lands on them.
+`cargo test --workspace` at the repository root runs the crates' own tests.
 
 See also: [Architecture](architecture.md), [Rendering](rendering.md).

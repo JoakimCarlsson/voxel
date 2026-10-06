@@ -1,4 +1,4 @@
-//! The failure of a stage operation, carried as the message the C++ engine's
+//! The failure of a stage operation, carried as the message the engine's
 //! exception would have held.
 
 use std::fmt;

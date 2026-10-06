@@ -37,7 +37,7 @@ pub struct Light {
 }
 
 impl Light {
-    /// A light of a kind with the C++ defaults.
+    /// A light of a kind with the defaults.
     pub const fn new(kind: LightKind) -> Self {
         Self {
             kind,

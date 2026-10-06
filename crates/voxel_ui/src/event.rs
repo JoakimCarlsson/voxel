@@ -32,7 +32,7 @@ impl EventKind {
     }
 }
 
-/// The key codes the controls react to, numbered as the C++ `Key` is.
+/// The key codes the controls react to, numbered as `Key` is.
 pub mod key {
     /// The letter A.
     pub const A: u8 = 1;
@@ -62,7 +62,7 @@ pub mod key {
     pub const DOWN: u8 = 51;
 }
 
-/// The left mouse button, numbered as the C++ `MouseButton` is.
+/// The left mouse button, numbered as `MouseButton` is.
 pub const MOUSE_LEFT: u8 = 0;
 
 /// An input event with positions in viewport and control space.
@@ -137,7 +137,7 @@ pub enum NoteKind {
 }
 
 impl NoteKind {
-    /// The integer the C++ side reads the kind as.
+    /// The integer the side reads the kind as.
     pub fn code(self) -> u32 {
         self as u32
     }

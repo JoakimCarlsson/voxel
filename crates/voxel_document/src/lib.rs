@@ -2,23 +2,26 @@
 //! and prefab records, the component schemas documents are checked against, the
 //! scene, prefab and interface file formats, and the asset metadata sidecars.
 //!
-//! Nothing here knows a window, a device or a C++ object. Files are read and
-//! written as text, and every failure is a message the C++ side raises.
+//! Nothing here knows a window, a device or an engine object. Files are read and
+//! written as text, and every failure is a message the side raises.
 
 mod audio_file;
 pub mod builtin_schema;
 mod clip_file;
+pub mod components;
 mod files;
 mod format;
 mod game_schema;
 mod guid;
 mod json;
+pub mod nodes;
 mod ops;
 mod particle_file;
 mod project_file;
 mod property;
 mod property_json;
 mod records;
+mod registry;
 mod schema;
 mod settings;
 
@@ -61,6 +64,7 @@ pub use property::{
 pub use records::{
     ComponentRecord, EntityDocument, EntityRecord, PrefabInstanceRecord, PropertyOverride,
 };
+pub use registry::Registry;
 pub use schema::{
     ComponentSchema, ComponentSource, Diagnostic, EnumOption, PropertySchema, SchemaSet, Severity,
     has_errors, validate_document,

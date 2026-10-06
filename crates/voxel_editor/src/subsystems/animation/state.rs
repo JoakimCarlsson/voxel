@@ -55,7 +55,7 @@ pub struct NodePose {
     pub active: bool,
 }
 
-/// The clip the panel was asked to open, standing in for the C++ global.
+/// The clip the panel was asked to open, standing in for the global.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClipRequest {
     /// The project-relative path wanted; empty when none.

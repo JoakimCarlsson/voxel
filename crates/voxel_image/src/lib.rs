@@ -4,7 +4,7 @@
 //! stored in uncompressed deflate blocks, so encoding is exact, fast and needs
 //! no dependency.
 //!
-//! Nothing here knows a window, a device or a C++ object.
+//! Nothing here knows a window, a device or an engine object.
 //!
 //! Modules:
 //!

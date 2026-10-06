@@ -72,8 +72,7 @@ keeps it.
 Nothing the editor owns for its own sake is written into a project's source
 tree, because that is what turns a second person on the project into a merge
 conflict on every commit. The per-user directory comes from
-`voxel_window::preference_directory`, the Rust side of
-[`voxel::preference_directory`](api/desktop.md).
+[`voxel_window::preference_directory`](api/desktop.md).
 
 Assets reload when they change on disk, while the editor is running. The
 engine watches the project with the operating system's own notifications
@@ -142,7 +141,7 @@ exports a [game schema](api/authoring/game-schema.md) beside the executable;
 the editor reads it, edits those components without running any game code, and
 blocks Play when the schema does not match the built executable. **Build and
 Play** builds, refreshes the schema, saves and launches in one step. Editing a
-serialised value never needs a rebuild; changing the C++ does.
+serialised value never needs a rebuild; changing the Rust does.
 
 The centre of the editor is two tabs, **Scene** and **Game**, and Play selects
 the Game tab. The game is not stretched to the panel: it is given the
@@ -177,7 +176,7 @@ Editing continues while the game runs, and a crash in the game leaves the
 editor and its unsaved work intact. Output capture is there from the start
 because on Windows a spawned windowed process writes its standard output
 nowhere visible, so without it a game that fails to start shows a window that
-vanishes and explains nothing. See [`voxel::Process`](api/process.md).
+vanishes and explains nothing. See [`voxel_window::Process`](api/process.md).
 
 While **Profile on Play** is ticked in the Profiler panel, Play also passes
 `--profile <project>/.voxel-editor/profile/play.vprof`, and the panel follows
@@ -206,7 +205,7 @@ document        the edited data, its path and dirty state
 The bottom three layers hold most of the logic that can be wrong and none of
 them needs a window, so they live outside the editor, in the Rust crate
 `crates/voxel_authoring`, which the editor calls directly. It is tested
-headlessly in the crate, the same way `voxel`, `physics` and `core` are. The
+headlessly in the crate, the same way the engine crates are. The
 [CLI](cli.md) uses the same crate, which is what makes an agent's edit and a
 menu's edit the same command applied to the same document. Preview, which
 builds a live `Stage` from a document, and the authoring camera stay in the
@@ -478,9 +477,9 @@ no stage in it, which is what makes it testable with plain `#[test]`s. Guides
 live in the per-project editor state, never in the `.ui` document. The whole
 surface is described in [ui.md](ui.md#the-canvas).
 
-## Authoring is data; triggering stays in C++
+## Authoring is data; triggering stays in Rust
 
-There is no scripting layer, so game logic stays compiled C++. The boundary is
+There is no scripting layer, so game logic stays compiled Rust. The boundary is
 narrower than it first appears:
 
 - **Data**, authored in the editor: poses, timings, curves, offsets, colours,
@@ -582,13 +581,13 @@ Project:
 | Double-click a source or text file | Open it in the desktop's editor |
 | Drag onto a folder | Move the file, keeping its identity |
 | Right-click | Open, rename, duplicate, delete, show in Explorer |
-| **Create** | Folder, scene, prefab, or a C++ behaviour |
+| **Create** | Folder, scene, prefab, or a Rust behaviour |
 
-**Create, Behaviour** writes a `voxel::Behavior` subclass into the project's
-`src`, opens it in the desktop's editor, and builds. The behaviour registers
-itself, so no other file changes, and the build re-exports the schema, so the
-new component appears in **Add Component** when it finishes. The editor never
-edits C++ text itself.
+**Create, Behaviour** writes a `Behavior` implementation into the project's
+`src/behaviors`, lists it in `src/behaviors/mod.rs`, opens it in the desktop's
+editor, and runs `cargo build`. The build re-exports the schema, so the new
+component appears in **Add Component** when it finishes. The editor never edits
+Rust text itself.
 
 Viewport navigation:
 

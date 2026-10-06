@@ -1,32 +1,31 @@
 # Document files
 
-```cpp
-#include <voxel/document_file.hpp>
+```rust
+use voxel_document::{FormatKind, read_scene_text, write_scene_text};
 ```
 
-Reads and writes `.scene` and `.prefab` as versioned UTF-8 JSON with stable
-field ordering and deterministic formatting, so reviews, merges and diffs are
-practical. Voxel payloads stay in their own `.vox` files.
+Reads and writes `.scene`, `.prefab` and `.ui` as versioned UTF-8 JSON with
+stable field ordering and deterministic formatting, so reviews, merges and
+diffs are practical. Voxel payloads stay in their own `.vox` files.
 
 ## Versions
 
-`scene_format_version`, `prefab_format_version` and `ui_format_version` are the
-container versions
-and each component record carries its own `schema_version`. Only the current
-versions are accepted. A mismatch is reported with the file, the version found
-and the version required; there are no old readers, field aliases, coercions or
-migration chains.
+`SCENE_FORMAT_VERSION`, `PREFAB_FORMAT_VERSION` and `UI_FORMAT_VERSION` are the
+container versions, and each component record carries its own `schema_version`.
+Only the current versions are accepted. A mismatch is reported with the file,
+the version found and the version required; there are no old readers, field
+aliases, coercions or migration chains. `FormatKind` (`Scene`, `Prefab`, `Ui`)
+names the format tag (`voxel.scene`, `voxel.prefab`, `voxel.ui`) and its
+version.
 
 ## Text
 
 | Function | Notes |
 | --- | --- |
-| `std::string write_scene_text(const SceneAsset& asset)` | |
-| `SceneAsset read_scene_text(std::string_view source)` | Throws `std::runtime_error` on a wrong format tag or version. |
-| `std::string write_prefab_text(const PrefabAsset& asset)` | |
-| `PrefabAsset read_prefab_text(std::string_view source)` | |
-| `std::string write_ui_text(const UiAsset& asset)` | |
-| `UiAsset read_ui_text(std::string_view source)` | |
+| `write_scene_text(&SceneAsset) -> String` | |
+| `read_scene_text(&str) -> Result<SceneAsset, String>` | Fails on a wrong format tag or version. The `id` is left unset. |
+| `write_entity_text(FormatKind, &EntityAsset) -> String` | For a prefab or a `.ui` document. |
+| `read_entity_text(FormatKind, &str) -> Result<EntityAsset, String>` | |
 
 Property values are written with their own type tag, so a component whose
 schema is temporarily unavailable round-trips instead of being erased.
@@ -35,26 +34,23 @@ schema is temporarily unavailable round-trips instead of being erased.
 
 | Function | Notes |
 | --- | --- |
-| `SceneAsset load_scene(const std::filesystem::path& path)` | Fills `id` from the [`.meta` sidecar](asset-meta.md). |
-| `PrefabAsset load_prefab(const std::filesystem::path& path)` | |
-| `UiAsset load_ui(const std::filesystem::path& path)` | |
-| `Guid save_scene(asset, path, backup_directory = {})` | Returns the identity written to the sidecar. |
-| `Guid save_prefab(asset, path, backup_directory = {})` | |
-| `Guid save_ui(asset, path, backup_directory = {})` | |
+| `voxel_engine::load_scene(&Path) -> EngineResult<SceneAsset>` | Fills `id` from the [`.meta` sidecar](asset-meta.md). |
+| `AssetLibrary::prefab(path)` | A prefab or `.ui` document, cached, with nested prefab instances loaded too. |
+| `voxel_authoring::document::load_document(&Path) -> Result<Document, String>` | The editable form of any of the three, with its history and selection. |
+| `voxel_authoring::document::io::save_document_file(&Document, &Path, Option<&Path>) -> Result<Guid, String>` | Returns the identity written to the sidecar. |
+| `replace_file(&Path, &[u8], Option<&Path>)` | The write underneath every save. |
 
-A save writes the complete document to a uniquely named temporary file in the
-destination directory, flushes and closes it, then replaces the target through
-the platform's replacement operation. The original is never truncated first,
-and a failure leaves it untouched. When a `backup_directory` is given the
-previous version is copied there first.
+A save writes the complete document to a uniquely named temporary file beside
+the destination, then renames it over the target. The original is never
+truncated first, and a failure leaves it untouched. When a backup directory is
+given the previous version is copied there first, as `<name>.previous`.
 
 ## Example
 
-```cpp
-voxel::SceneAsset scene = voxel::load_scene(root / "scenes/hall.scene");
-scene.settings.environment.exposure = 1.2F;
-const voxel::Guid id = voxel::save_scene(scene, root / "scenes/hall.scene",
-                                         root / ".voxel-editor/backups");
+```rust
+let text = write_scene_text(&scene);
+replace_file(&path, text.as_bytes(), Some(&backups))?;
+let id = ensure_asset_meta(&path, false)?.id;
 ```
 
 See also: [Scene assets](scene-asset.md), [Asset metadata](asset-meta.md).

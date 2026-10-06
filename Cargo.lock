@@ -2571,6 +2571,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel_engine"
+version = "0.1.0"
+dependencies = [
+ "voxel_animation",
+ "voxel_assets",
+ "voxel_audio",
+ "voxel_audio_device",
+ "voxel_core",
+ "voxel_diagnostic",
+ "voxel_document",
+ "voxel_grid",
+ "voxel_image",
+ "voxel_input",
+ "voxel_math",
+ "voxel_particles",
+ "voxel_physics",
+ "voxel_platform",
+ "voxel_render",
+ "voxel_scene",
+ "voxel_slot",
+ "voxel_stage",
+ "voxel_ui",
+ "voxel_window",
+]
+
+[[package]]
 name = "voxel_grid"
 version = "0.1.0"
 dependencies = [
@@ -2599,31 +2625,6 @@ version = "0.1.0"
 [[package]]
 name = "voxel_math"
 version = "0.1.0"
-
-[[package]]
-name = "voxel_native"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "voxel_animation",
- "voxel_audio",
- "voxel_audio_device",
- "voxel_core",
- "voxel_diagnostic",
- "voxel_document",
- "voxel_grid",
- "voxel_image",
- "voxel_input",
- "voxel_math",
- "voxel_physics",
- "voxel_platform",
- "voxel_project",
- "voxel_render",
- "voxel_scene",
- "voxel_ui",
- "voxel_vox",
- "voxel_window",
-]
 
 [[package]]
 name = "voxel_particles"
@@ -2690,12 +2691,15 @@ version = "0.1.0"
 name = "voxel_stage"
 version = "0.1.0"
 dependencies = [
+ "voxel_animation",
  "voxel_assets",
- "voxel_authoring",
+ "voxel_audio",
+ "voxel_audio_device",
  "voxel_document",
  "voxel_grid",
  "voxel_math",
  "voxel_particles",
+ "voxel_physics",
  "voxel_render",
  "voxel_scene",
  "voxel_slot",

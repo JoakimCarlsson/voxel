@@ -188,7 +188,7 @@ impl WorldRenderer {
     }
 
     /// Adopts the exposure the meter measured, once its readback is complete;
-    /// one frame in flight, as the C++ renderer reads it after the fence.
+    /// one frame in flight, as the renderer reads it after the fence.
     fn collect_exposure(&mut self, gpu: &Gpu, frame: &RenderFrame<'_>) {
         let Meter::Pending(ready) = &self.meter else {
             return;
@@ -240,7 +240,7 @@ impl WorldRenderer {
     /// size of the target, filling the output's rectangle of it. The exposure
     /// the meter measured in the frame before is waited for when there is
     /// one; keeping a single frame in flight is the caller's, which waits for
-    /// the GPU before each frame as the C++ renderer waited on its fence.
+    /// the GPU before each frame as the renderer waited on its fence.
     pub fn render_to(&mut self, gpu: &Gpu, frame: &RenderFrame<'_>, output: Output<'_>) {
         let extent = (frame.extent.width.max(1), frame.extent.height.max(1));
         let profiled = output.profile;

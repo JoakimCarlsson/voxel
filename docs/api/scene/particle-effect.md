@@ -1,60 +1,61 @@
 # Particle effects
 
-```cpp
-#include <voxel/particle_effect.hpp>
+```rust
+use voxel_engine::document::{ParticleEffect, read_particle_text, write_particle_text, validate_particle};
 ```
 
 A particle effect is a `.particles` asset: UTF-8 JSON with a `.meta` sidecar,
 written by the same writer as `.anim` and `.audio`. It holds the particle
 process settings together with the settings that shape an
-emission cycle and the draw settings. `particle_effect_format_version` is 1,
+emission cycle and the draw settings. `PARTICLE_FORMAT_VERSION` is 1,
 and a file naming another version, or another `format`, is rejected rather
 than migrated. The behaviour it describes is in [Particles](../../particles.md).
 
-```cpp
-struct ParticleEffectAsset {
-    Guid id{};
-    std::uint32_t amount{16};
-    float lifetime{1.0F};
-    bool one_shot{};
-    float preprocess{};
-    float explosiveness{};
-    float randomness{};
-    float lifetime_randomness{};
-    bool local_coords{};
-    ParticleEmission emission{};
-    Vec3 direction{0.0F, 1.0F, 0.0F};
-    float spread_degrees{45.0F};
-    float flatness{};
-    float inherit_velocity{};
-    Vec3 gravity{0.0F, -9.8F, 0.0F};
-    float wind_influence{};
-    std::array<ParticleParameter, particle_parameter_count> parameters{};
-    Color color{};
-    ParticleGradient color_ramp;
-    ParticleGradient color_initial_ramp;
-    ParticleCurve alpha_curve;
-    ParticleTurbulence turbulence{};
-    ParticleCollision collision{};
-    ParticleGas gas{};
-    ParticleSubEmitter sub_emitter{};
-    ParticleDraw draw{};
-    ParticleField field{};
-    ParticleLight light{};
-
-    ParticleParameter& parameter(ParticleParameterId id) noexcept;
-    const ParticleParameter& parameter(ParticleParameterId id) const noexcept;
-};
+```rust
+pub struct ParticleEffect {
+    pub id: Guid,
+    pub amount: u32,
+    pub lifetime: f32,
+    pub one_shot: bool,
+    pub preprocess: f32,
+    pub explosiveness: f32,
+    pub randomness: f32,
+    pub lifetime_randomness: f32,
+    pub local_coords: bool,
+    pub emission: Emission,
+    pub direction: Vec3,
+    pub spread_degrees: f32,
+    pub flatness: f32,
+    pub inherit_velocity: f32,
+    pub gravity: Vec3,
+    pub wind_influence: f32,
+    pub parameters: [Parameter; PARAMETER_COUNT],
+    pub color: Color,
+    pub color_ramp: Gradient,
+    pub color_initial_ramp: Gradient,
+    pub alpha_curve: Curve,
+    pub turbulence: Turbulence,
+    pub collision: Collision,
+    pub gas: Gas,
+    pub sub_emitter: SubEmitter,
+    pub draw: Draw,
+    pub field: Field,
+    pub light: Light,
+}
 ```
 
-`id` comes from the sidecar, not the file. The constructor sets the defaults of
-the two parameters that are not zero: `Scale` and `InitialVelocity` are both 1.
+`ParticleEffect` lives in `voxel_document`; its sampling and simulation are in
+`voxel_particles`. `id` comes from the sidecar, not the file. `Default` gives 16
+particles, a one-second lifetime, direction up, a 45 degree spread, gravity of
+-9.8 m/s² and the two parameters that are not zero: `Scale` and
+`InitialVelocity` are both 1. `voxel_particles::parameter(&effect, id)` and
+`parameter_mut` index `parameters` by `ParameterId`.
 
 ## Time
 
 | Field | Meaning |
 | --- | --- |
-| `amount` | The pool size, 1 to `particle_effect_max_amount` (65536) |
+| `amount` | The pool size, 1 to `MAX_AMOUNT` (65536) |
 | `lifetime` | Seconds per emission cycle, and the longest a particle lives |
 | `one_shot` | Emit one cycle, then stop |
 | `preprocess` | Seconds simulated when the emitter restarts |
@@ -65,20 +66,21 @@ the two parameters that are not zero: `Scale` and `InitialVelocity` are both 1.
 
 ## Emission and direction
 
-```cpp
-struct ParticleEmission {
-    ParticleEmissionShape shape{ParticleEmissionShape::Point};
-    Vec3 offset{};
-    float sphere_radius{1.0F};
-    Vec3 box_extents{1.0F, 1.0F, 1.0F};
-    Vec3 ring_axis{0.0F, 1.0F, 0.0F};
-    float ring_radius{1.0F};
-    float ring_inner_radius{};
-    float ring_height{};
-};
+```rust
+pub struct Emission {
+    pub shape: EmissionShape,
+    pub offset: Vec3,
+    pub sphere_radius: f32,
+    pub box_extents: Vec3,
+    pub ring_axis: Vec3,
+    pub ring_radius: f32,
+    pub ring_inner_radius: f32,
+    pub ring_height: f32,
+}
 ```
 
-`ParticleEmissionShape` is `Point`, `Sphere` (a uniform volume),
+Defaults are a `Point` shape, radii of 1, extents of 1, a `ring_axis` up and no
+inner radius or height. `EmissionShape` is `Point`, `Sphere` (a uniform volume),
 `SphereSurface`, `Box` (half extents) or `Ring` (an annulus about `ring_axis`,
 area-uniform between the two radii, `ring_height` thick). Positions are in the
 emitter's space and take its scale.
@@ -89,18 +91,18 @@ of the emitter's own velocity.
 
 ## Parameters
 
-```cpp
-struct ParticleParameter {
-    float minimum{};
-    float maximum{};
-    ParticleCurve curve;
-};
+```rust
+pub struct Parameter {
+    pub minimum: f32,
+    pub maximum: f32,
+    pub curve: Curve,
+}
 ```
 
 Each particle picks one value in `[minimum, maximum]` from its seed and
 multiplies it by `curve` at its life fraction.
 
-| `ParticleParameterId` | Key | Unit |
+| `voxel_particles::ParameterId` | Key | Unit |
 | --- | --- | --- |
 | `InitialVelocity` | `initial_velocity` | m/s along the spread direction. The curve is not used. |
 | `AngularVelocity` | `angular_velocity` | Degrees per second of billboard spin |
@@ -115,71 +117,74 @@ multiplies it by `curve` at its life fraction.
 | `HueVariation` | `hue_variation` | Turns of hue rotation, -1 to 1 |
 | `TurbulenceInfluence` | `turbulence_influence` | 0 to 1, how hard turbulence steers |
 
-`particle_parameter_key`, `particle_parameter_label` and
-`particle_parameter_from_key` map between the enum, the file key and the label
-the editor shows.
+`ParameterId::key`, `label` and `from_key` map between the enum, the file key
+and the label the editor shows; `ParameterId::ALL` lists them in index order.
 
 ## Curves and gradients
 
-```cpp
-struct ParticleCurvePoint { float offset{}; float value{1.0F}; };
-struct ParticleCurve {
-    ParticleCurveInterpolation interpolation{ParticleCurveInterpolation::Linear};
-    std::vector<ParticleCurvePoint> points;
-};
+```rust
+pub struct CurvePoint { pub offset: f32, pub value: f32 }
+pub struct Curve {
+    pub interpolation: CurveInterpolation,
+    pub points: Vec<CurvePoint>,
+}
 
-struct ParticleColor { Color color{}; float alpha{1.0F}; };
-struct ParticleGradientStop { float offset{}; ParticleColor value{}; };
-struct ParticleGradient { std::vector<ParticleGradientStop> stops; };
+pub struct ParticleColor { pub color: Color, pub alpha: f32 }
+pub struct GradientStop { pub offset: f32, pub value: ParticleColor }
+pub struct Gradient { pub stops: Vec<GradientStop> }
 
-float sample_particle_curve(const ParticleCurve& curve, float offset) noexcept;
-ParticleColor sample_particle_gradient(const ParticleGradient& gradient,
-                                       float offset) noexcept;
-void sort_particle_curve(ParticleCurve& curve);
-void sort_particle_gradient(ParticleGradient& gradient);
+pub fn sample_curve(curve: &Curve, offset: f32) -> f32;
+pub fn sample_gradient(gradient: &Gradient, offset: f32) -> ParticleColor;
+pub fn sort_curve(curve: &mut Curve);
+pub fn sort_gradient(gradient: &mut Gradient);
 ```
+
+The sampling and sorting functions are in `voxel_particles`.
 
 Offsets run over a particle's life, 0 to 1. An empty curve samples as 1 and an
 empty gradient as opaque white, so neither changes anything until it has a
-point. Outside the first and last point the end value holds. `Smooth`
+point. Outside the first and last point the end value holds. `CurveInterpolation::Smooth`
 interpolation eases each segment with a smoothstep, which never overshoots the
-points. A curve holds at most `particle_curve_max_points` points and a gradient
-`particle_gradient_max_stops` stops; the reader sorts both.
+points. A curve holds at most `CURVE_MAX_POINTS` points and a gradient
+`GRADIENT_MAX_STOPS` stops; the reader sorts both.
 
 `color` multiplies the stop picked from `color_initial_ramp` once per particle
 and the stop of `color_ramp` at its age, and `alpha_curve` multiplies the alpha.
 
 ## Turbulence, collision and sub emitters
 
-```cpp
-struct ParticleTurbulence {
-    bool enabled{};
-    float strength{1.0F};
-    float scale{4.0F};
-    Vec3 speed{0.0F, 0.5F, 0.0F};
-    float speed_random{0.2F};
-};
+```rust
+pub struct Turbulence {
+    pub enabled: bool,
+    pub strength: f32,
+    pub scale: f32,
+    pub speed: Vec3,
+    pub speed_random: f32,
+}
 
-struct ParticleCollision {
-    ParticleCollisionMode mode{ParticleCollisionMode::Disabled};
-    float friction{};
-    float bounce{};
-    bool use_scale{};
-};
+pub struct Collision {
+    pub mode: CollisionMode,
+    pub friction: f32,
+    pub bounce: f32,
+    pub use_scale: bool,
+}
 
-struct ParticleSubEmitter {
-    ParticleSubEmitterMode mode{ParticleSubEmitterMode::Disabled};
-    AssetReference effect{};
-    float frequency{4.0F};
-    std::uint32_t amount{1};
-    bool keep_velocity{};
-};
+pub struct SubEmitter {
+    pub mode: SubEmitterMode,
+    pub effect: AssetReference,
+    pub frequency: f32,
+    pub amount: u32,
+    pub keep_velocity: bool,
+}
 ```
+
+Defaults: turbulence strength 1, scale 4, speed `(0, 0.5, 0)` and speed random
+0.2; sub emitter frequency 4 and amount 1, mode and collision disabled.
 
 Turbulence samples curl noise whose features are `scale` metres across,
 scrolled at `speed` metres per second, varied per particle by `speed_random`.
-`ParticleCollisionMode` is `Disabled`, `Rigid` or `HideOnContact`, and
-`ParticleSubEmitterMode` is `Disabled`, `Constant`, `AtEnd` or `AtCollision`.
+`CollisionMode` is `Disabled`, `Rigid` or `HideOnContact`, and
+`SubEmitterMode` is `Disabled`, `Constant`, `AtEnd` or `AtCollision`.
 
 ## Wind
 
@@ -196,27 +201,31 @@ which sets none, is unaffected.
 
 ## Draw
 
-```cpp
-struct ParticleDraw {
-    ParticleSprite sprite{ParticleSprite::Soft};
-    ParticleBillboard billboard{ParticleBillboard::Camera};
-    ParticleShading shading{ParticleShading::Unlit};
-    ParticleBlend blend{ParticleBlend::Alpha};
-    ParticleLayer layer{ParticleLayer::Scene};
-    float size{0.25F};
-    float energy{1.0F};
-    float emission{};
-    float velocity_stretch{};
-    float soft_distance{0.25F};
-    float density{4.0F};
-    float ambient_share{0.6F};
-    float scatter_anisotropy{0.7F};
-    float scatter_floor{0.1F};
-    bool self_shadow{true};
-    bool receive_shadows{true};
-    bool cast_shadows{true};
-};
+```rust
+pub struct Draw {
+    pub sprite: Sprite,
+    pub billboard: Billboard,
+    pub shading: Shading,
+    pub blend: Blend,
+    pub layer: Layer,
+    pub size: f32,
+    pub energy: f32,
+    pub emission: f32,
+    pub velocity_stretch: f32,
+    pub soft_distance: f32,
+    pub density: f32,
+    pub ambient_share: f32,
+    pub scatter_anisotropy: f32,
+    pub scatter_floor: f32,
+    pub self_shadow: bool,
+    pub receive_shadows: bool,
+    pub cast_shadows: bool,
+}
 ```
+
+Defaults: `Soft`, `Camera`, `Unlit`, `Alpha`, `Scene`, size 0.25, energy 1,
+soft distance 0.25, density 4, ambient share 0.6, anisotropy 0.7, floor 0.1 and
+all three shadow flags on.
 
 | Field | Meaning |
 | --- | --- |
@@ -240,27 +249,31 @@ struct ParticleDraw {
 
 ## Field
 
-```cpp
-struct ParticleField {
-    bool enabled{};
-    Vec3 extents{40.0F, 32.0F, 40.0F};
-    float density{1.0F};
-    Vec3 velocity{0.0F, -9.0F, 0.0F};
-    float speed_random{0.15F};
-    float size_random{};
-    Vec3 sway{};
-    float sway_frequency{1.0F};
-    float twinkle{};
-    float twinkle_rate{1.0F};
-    float alpha{1.0F};
-    float edge_fade{0.3F};
-    float near_fade_start{0.3F};
-    float near_fade_end{1.2F};
-    float minimum_pixels{1.4F};
-    ParticleFieldCover cover{ParticleFieldCover::Stop};
-    float impact_ratio{0.1F};
-};
+```rust
+pub struct Field {
+    pub enabled: bool,
+    pub extents: Vec3,
+    pub density: f32,
+    pub velocity: Vec3,
+    pub speed_random: f32,
+    pub size_random: f32,
+    pub sway: Vec3,
+    pub sway_frequency: f32,
+    pub twinkle: f32,
+    pub twinkle_rate: f32,
+    pub alpha: f32,
+    pub edge_fade: f32,
+    pub near_fade_start: f32,
+    pub near_fade_end: f32,
+    pub minimum_pixels: f32,
+    pub cover: FieldCover,
+    pub impact_ratio: f32,
+}
 ```
+
+Defaults: extents `(40, 32, 40)`, density 1, velocity `(0, -9, 0)`, speed random
+0.15, sway frequency 1, twinkle rate 1, alpha 1, edge fade 0.3, near fade 0.3 to
+1.2, minimum pixels 1.4, `FieldCover::Stop` and impact ratio 0.1.
 
 With `enabled`, the effect is a stateless field instead of a simulation: its
 particles are placed by a closed form of their index and the emitter's clock in the
@@ -273,8 +286,8 @@ that follows the camera never runs out. `amount`, `lifetime`, `emission`,
 
 | Field | Meaning |
 | --- | --- |
-| `extents` | Size of the box in metres, each axis 1 to `particle_field_max_extent` (256) |
-| `density` | Particles per cubic metre at an amount ratio of 1, up to `particle_field_max_density` (1024). The count is `density * volume`, at most `particle_field_max_count` (262144) |
+| `extents` | Size of the box in metres, each axis 1 to `FIELD_MAX_EXTENT` (256) |
+| `density` | Particles per cubic metre at an amount ratio of 1, up to `FIELD_MAX_DENSITY` (1024). The count is `density * volume`, at most `FIELD_MAX_COUNT` (262144) |
 | `velocity` | Metres per second of a particle at a speed factor of 1, under 200 |
 | `speed_random` | Each particle's speed factor is 1 plus or minus this fraction, 0 to 1 |
 | `size_random` | Each particle's size varies by this fraction, 0 to 1 |
@@ -290,25 +303,30 @@ that follows the camera never runs out. `amount`, `lifetime`, `emission`,
 For a field effect, a sub emitter set to `AtCollision` is drawn as impacts: the
 sub effect's `lifetime`, `draw`, `color`, `color_ramp`, `alpha_curve` and `Scale`
 parameter give the look of a splash over its life, baked at eight samples. The
-count is `particle_impact_count(field, drops)`, `impact_ratio` of the drawn
-particles, at most `particle_impact_max_count` (65536). `particle_field_count(field,
+count is `impact_count(field, drops)`, `impact_ratio` of the drawn
+particles, at most `IMPACT_MAX_COUNT` (65536). `field_count(field,
 amount_ratio)` is the number of particles drawn.
 
-```cpp
-std::uint32_t particle_field_count(const ParticleField& field, float amount_ratio) noexcept;
+```rust
+pub fn field_count(field: &Field, amount_ratio: f32) -> u32;
+pub fn impact_count(field: &Field, drops: u32) -> u32;
 ```
+
+Both are in `voxel_particles`; the impact baking uses `IMPACT_SAMPLES` (8).
 
 ## Gas
 
-```cpp
-struct ParticleGas {
-    bool enabled{};
-    float spacing{0.8F};
-    float pressure{1.5F};
-    float viscosity{0.5F};
-    float stir{1.0F};
-};
+```rust
+pub struct Gas {
+    pub enabled: bool,
+    pub spacing: f32,
+    pub pressure: f32,
+    pub viscosity: f32,
+    pub stir: f32,
+}
 ```
+
+Defaults: spacing 0.8, pressure 1.5, viscosity 0.5 and stir 1.
 
 A gas effect's particles push apart when they come closer than `spacing` times
 their mean size, with an acceleration of up to `pressure` m/s², and blend their
@@ -321,17 +339,19 @@ see `ParticleMover` in [ParticleWorld](particles.md).
 
 ## Light
 
-```cpp
-struct ParticleLight {
-    bool enabled{};
-    Color color{1.0F, 0.6F, 0.3F};
-    float energy{2.0F};
-    float range{4.0F};
-    float size{0.1F};
-    float flicker{};
-    bool shadow{true};
-};
+```rust
+pub struct Light {
+    pub enabled: bool,
+    pub color: Color,
+    pub energy: f32,
+    pub range: f32,
+    pub size: f32,
+    pub flicker: f32,
+    pub shadow: bool,
+}
 ```
+
+Defaults: colour `(1, 0.6, 0.3)`, energy 2, range 4, size 0.1 and shadows on.
 
 An enabled light makes each emitter of the effect one point light, placed at
 the alpha-weighted centre of its live particles, so it follows a fire as it
@@ -344,14 +364,10 @@ the scene's lights like any other.
 
 ## Files
 
-```cpp
-std::string write_particle_effect_text(const ParticleEffectAsset& effect);
-ParticleEffectAsset read_particle_effect_text(std::string_view source);
-ParticleEffectAsset load_particle_effect(const std::filesystem::path& path);
-Guid save_particle_effect(const ParticleEffectAsset& effect,
-                          const std::filesystem::path& path,
-                          const std::filesystem::path& backup_directory = {});
-std::vector<std::string> validate_particle_effect(const ParticleEffectAsset& effect);
+```rust
+pub fn write_particle_text(effect: &ParticleEffect) -> String;
+pub fn read_particle_text(source: &str) -> Result<ParticleEffect, String>;
+pub fn validate_particle(effect: &ParticleEffect) -> Vec<String>;
 ```
 
 The file writes every field, empty curves included, so every key can be set
@@ -359,7 +375,7 @@ by path. A field missing from a file takes its default, so
 a hand-written effect may name only what it changes. Enumerations are written as
 their lower-case keys, `sphere_surface` or `hide_on_contact`, and an unknown key
 is rejected with a message naming it rather than read as a default. The
-`*_from_key` functions return an empty optional for the same case. A curve point
+`from_key` functions return `None` for the same case. A curve point
 is a `[offset, value]` pair, and a negative or oversized amount is clamped to
 zero or one past its limit so that validation reports it.
 
@@ -380,16 +396,18 @@ zero or one past its limit so that validation reports it.
 }
 ```
 
-`save_particle_effect` replaces the file through the backup directory, keeps
-`id` in the sidecar, and creates a sidecar when `id` is invalid.
+`read_particle_text` leaves `id` unset. `AssetLibrary::particle_effect` and
+`particle_effect_of` load the file, set `id` from the sidecar and cache it.
+Saving is `write_particle_text` through `replace_file` with a backup directory,
+then `ensure_asset_meta` for the sidecar.
 A file made before the `field` group and the newer `draw` keys is read as it
 always was: they are optional and default to a simulated, scene layer, unlit
-effect, so the format version is unchanged. `validate_particle_effect` reports
+effect, so the format version is unchanged. `validate_particle` reports
 field extents, density and velocity out of range, fractions outside `[0, 1]`,
 a near fade that ends before it starts and an out-of-range scatter
 anisotropy, and an empty or oversized pool, a non-positive
 lifetime, fractions outside `[0, 1]`, a parameter whose maximum is below its
 minimum, curve points and gradient stops outside the lifetime, negative sizes,
-a sub emitter amount outside `[1, sub_emitter_max_amount]`, a sub emitter with
+a sub emitter amount outside `[1, SUB_EMITTER_MAX_AMOUNT]`, a sub emitter with
 no effect, one naming the effect itself, and one that fires on
 collision while collision is disabled.

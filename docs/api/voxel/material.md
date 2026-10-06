@@ -1,12 +1,14 @@
 # Material
 
-```cpp
-#include <voxel/material.hpp>
+```rust
+use voxel_engine::grid::{
+    Color, Material, MaterialBand, MaterialType, default_material, material_band_first,
+};
 ```
 
 What a voxel is made of: its colour and shading properties, and the physical
 behaviour the physics and destruction systems read from it. A voxel is a single
-`MaterialId` byte, so a grid can hold 255 distinct materials in one byte per
+`u8` palette id, so a grid can hold 255 distinct materials in one byte per
 cell.
 
 The **palette slot decides the material type**. Index 9 is always foliage no
@@ -14,8 +16,8 @@ matter what colour is stored there. `material_type` is therefore a pure
 function of the id, not a stored field, and `default_material` gives every slot
 sensible physics before an author touches it.
 
-`material.hpp` depends on nothing but the standard library and
-[math](../core/math.md), so it can be built and tested without a window or a
+Materials live in the `voxel_grid` crate, which depends only on
+[math](../core/math.md), so they can be used and tested without a window or a
 graphics device.
 
 ## Layout
@@ -45,7 +47,7 @@ A band is wide enough to hold several shades of the same material, which is what
 the extra slots are for: paint eight greens into the foliage band and they all
 behave as foliage.
 
-`Unphysical` renders but gets no collider. `build_voxel_colliders` skips it the
+`Unphysical` renders but gets no collider. Collider generation skips it the
 same way it skips material 0, so it is the band for decoration that must not
 push anything around.
 
@@ -62,32 +64,32 @@ Densities are physical, because they feed mass properties directly.
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
-| `material_type_count` | `16` | Number of `MaterialType` values, `Empty` included. |
-| `material_bands` | 15 entries | `{last, type}` pairs, ordered, ending at 255. |
+| `MATERIAL_TYPE_COUNT` | `16` | Number of `MaterialType` values, `Empty` included. |
+| `MATERIAL_BANDS` | `[MaterialBand; 15]` | `{ last, kind }` entries, ordered, ending at 255. |
 
 ## Types
 
 | Type | Fields |
 | --- | --- |
-| `MaterialId` | `std::uint8_t`. 0 is empty. |
+| palette id | `u8`. 0 is empty. |
 | `MaterialType` | `Empty`, `Unphysical`, `Foliage`, `Glass`, `Ice`, `Plastic`, `Wood`, `Dirt`, `Plaster`, `Brick`, `Concrete`, `WeakMetal`, `HardMetal`, `HeavyMetal`, `Rock`, `Unbreakable`. |
-| `MaterialBand` | `MaterialId last`, `MaterialType type`. The inclusive upper bound of a band. |
-| `Material` | Linear `color`, `density` in kg/m³, `strength` in Pa, contact `friction`, `restitution` and `rolling_resistance`, then `emissive`, `roughness`, `metallic` and `transmission`. |
+| `MaterialBand` | `last: u8`, `kind: MaterialType`. The inclusive upper bound of a band. |
+| `Material` | Linear `color: Color`, `density` in kg/m³, `strength` in Pa, contact `friction`, `restitution` and `rolling_resistance`, then `emissive`, `roughness`, `metallic` and `transmission`, all `f32`. `Material::default()` is white, 1000 kg/m³, infinitely strong, friction 0.6. |
+| `Color` | `r`, `g`, `b`: `f32`, linear. |
 
-The shading fields are last in `Material` so that existing positional
-aggregate initialisation keeps its meaning. Prefer `default_material` and then
-assign the fields you care about.
+Prefer `default_material` and then assign the fields you care about, or use
+struct update syntax with `..default_material(id)`.
 
 ## Functions
 
 | Function | Notes |
 | --- | --- |
-| `constexpr MaterialType material_type(MaterialId)` | The band an id falls in. Usable in `static_assert`. |
-| `constexpr bool material_is_solid(MaterialId)` | False for `Empty` and `Unphysical`, which get no collider. |
-| `constexpr Material material_preset(MaterialType)` | The table row for a type. |
-| `constexpr Material default_material(MaterialId)` | `material_preset(material_type(id))`. |
-| `constexpr MaterialId material_band_first(MaterialType)` | First id in a band, 0 if the type has none. |
-| `constexpr const char* material_type_name(MaterialType)` | Lower-case name, for user interface and logs. |
+| `material_type(id: u8) -> MaterialType` | The band an id falls in. |
+| `material_is_solid(id: u8) -> bool` | False for `Empty` and `Unphysical`, which get no collider. |
+| `material_preset(MaterialType) -> Material` | The table row for a type. |
+| `default_material(id: u8) -> Material` | `material_preset(material_type(id))`. |
+| `material_band_first(MaterialType) -> u8` | First id in a band, 0 if the type has none. |
+| `material_type_name(MaterialType) -> &'static str` | Lower-case name, for user interface and logs. |
 
 ## Shading
 
@@ -112,20 +114,21 @@ not refract the view. See [Rendering](../../rendering.md).
 
 ## Example
 
-```cpp
-constexpr voxel::MaterialId wood =
-    voxel::material_band_first(voxel::MaterialType::Wood);
-constexpr voxel::MaterialId lamp = wood + 1;
+```rust
+use voxel_engine::grid::{Color, MaterialType, default_material, material_band_first};
 
-voxel::VoxelGrid& grid = scene.voxel_grid(handle);
+let wood = material_band_first(MaterialType::Wood);
+let lamp = wood + 1;
 
-voxel::Material stained = voxel::default_material(wood);
-stained.color = voxel::Color{0.42F, 0.26F, 0.12F};
+let grid = scene.voxel_grid_mut(handle).expect("grid exists");
+
+let mut stained = default_material(wood);
+stained.color = Color { r: 0.42, g: 0.26, b: 0.12 };
 grid.set_material(wood, stained);
 
-voxel::Material glowing = voxel::default_material(lamp);
-glowing.color = voxel::Color{1.0F, 0.55F, 0.15F};
-glowing.emissive = 4.0F;
+let mut glowing = default_material(lamp);
+glowing.color = Color { r: 1.0, g: 0.55, b: 0.15 };
+glowing.emissive = 4.0;
 grid.set_material(lamp, glowing);
 ```
 

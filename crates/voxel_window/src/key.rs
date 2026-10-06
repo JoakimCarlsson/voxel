@@ -3,7 +3,7 @@
 use winit::keyboard::KeyCode;
 
 /// Declares [`PhysicalKey`] and its mapping from winit's key codes. The numbers
-/// are part of the C ABI and are mirrored by `PhysicalKey` in C++.
+/// are stable and never renumbered.
 macro_rules! physical_keys {
     ($($name:ident = $value:literal => $winit:ident),* $(,)?) => {
         /// A physical key, identified by a stable number.
@@ -141,7 +141,7 @@ physical_keys! {
 }
 
 impl PhysicalKey {
-    /// The number of this key in the C ABI.
+    /// The number of this key by stable discriminant.
     pub fn id(self) -> u16 {
         self as u16
     }

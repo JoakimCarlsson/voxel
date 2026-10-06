@@ -1,7 +1,7 @@
 //! The world renderer: voxel grids raymarched on the GPU into a G-buffer,
 //! lit, shadowed, denoised, composited and tone mapped into a target.
 //!
-//! The frame follows the C++ renderer's pass structure. A raster pass draws
+//! The frame follows the renderer's pass structure. A raster pass draws
 //! each grid's bounding box and traces primary rays into the G-buffer. Compute
 //! passes then light the surfaces without noise at full resolution, trace one
 //! jittered shadow ray per light and two ambient occlusion rays per half

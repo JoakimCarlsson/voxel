@@ -1,8 +1,8 @@
 //! The environment, weather and world volume of the stage, with the limits the
-//! C++ setters apply.
+//! setters apply.
 
 use voxel_document as doc;
-use voxel_math::{Vec3, cpp_clamp, cpp_max};
+use voxel_math::{Vec3, select_clamp, select_max};
 use voxel_render::frame::{
     AmbientSource, Atmosphere, AutoExposure, BackgroundMode, Clouds, Color, Environment,
     ExposureMode, Fog, SkyModel, Tonemapper, WeatherMap, WorldVolume, WorldVolumeDims,
@@ -70,22 +70,22 @@ impl SceneEnvironment {
 
     /// Sets the sky energy, never negative.
     pub fn set_sky_energy(&mut self, energy: f32) {
-        self.values.sky_energy = cpp_max(energy, 0.0);
+        self.values.sky_energy = select_max(energy, 0.0);
     }
 
     /// Sets the exposure, at least a small positive value.
     pub fn set_exposure(&mut self, exposure: f32) {
-        self.values.exposure = cpp_max(exposure, MIN_EXPOSURE);
+        self.values.exposure = select_max(exposure, MIN_EXPOSURE);
     }
 
     /// Sets the occlusion distance, clamped to 0.1 through 50.
     pub fn set_ambient_occlusion_distance(&mut self, meters: f32) {
-        self.values.ao_distance = cpp_clamp(meters, 0.1, 50.0);
+        self.values.ao_distance = select_clamp(meters, 0.1, 50.0);
     }
 
     /// Sets the occlusion intensity, clamped to 0 through 1.
     pub fn set_ambient_occlusion_intensity(&mut self, intensity: f32) {
-        self.values.ao_intensity = cpp_clamp(intensity, 0.0, 1.0);
+        self.values.ao_intensity = select_clamp(intensity, 0.0, 1.0);
     }
 
     /// Takes every setting of authored environment settings, applying the
@@ -104,9 +104,9 @@ impl SceneEnvironment {
         values.sky_top = color(settings.sky_top);
         values.sky_horizon = color(settings.sky_horizon);
         values.sky_ground = color(settings.sky_ground);
-        values.sky_energy = cpp_max(settings.sky_energy, 0.0);
-        values.sky_haze = cpp_clamp(settings.sky_haze, 0.0, 10.0);
-        values.star_energy = cpp_max(settings.star_energy, 0.0);
+        values.sky_energy = select_max(settings.sky_energy, 0.0);
+        values.sky_haze = select_clamp(settings.sky_haze, 0.0, 10.0);
+        values.star_energy = select_max(settings.star_energy, 0.0);
         let length = settings.star_axis.length();
         values.star_axis = if length > 1e-6 {
             settings.star_axis / length
@@ -119,18 +119,18 @@ impl SceneEnvironment {
             doc::AmbientSource::Sky => AmbientSource::Sky,
         };
         values.ambient = color(settings.ambient);
-        values.ambient_energy = cpp_max(settings.ambient_energy, 0.0);
+        values.ambient_energy = select_max(settings.ambient_energy, 0.0);
         values.ao_enabled = settings.ambient_occlusion;
-        values.ao_distance = cpp_clamp(settings.ambient_occlusion_distance, 0.1, 50.0);
-        values.ao_intensity = cpp_clamp(settings.ambient_occlusion_intensity, 0.0, 1.0);
+        values.ao_distance = select_clamp(settings.ambient_occlusion_distance, 0.1, 50.0);
+        values.ao_intensity = select_clamp(settings.ambient_occlusion_intensity, 0.0, 1.0);
         values.soft_shadows_enabled = settings.soft_shadows_enabled;
-        values.shadow_softness = cpp_clamp(settings.shadow_softness, 0.0, 4.0);
+        values.shadow_softness = select_clamp(settings.shadow_softness, 0.0, 4.0);
         values.taa_enabled = settings.taa_enabled;
-        values.taa_history_weight = cpp_clamp(settings.taa_history_weight, 0.0, 0.95);
+        values.taa_history_weight = select_clamp(settings.taa_history_weight, 0.0, 0.95);
         values.bloom_enabled = settings.bloom_enabled;
-        values.bloom_threshold = cpp_max(settings.bloom_threshold, 0.0);
-        values.bloom_intensity = cpp_clamp(settings.bloom_intensity, 0.0, 1.0);
-        values.exposure = cpp_max(settings.exposure, MIN_EXPOSURE);
+        values.bloom_threshold = select_max(settings.bloom_threshold, 0.0);
+        values.bloom_intensity = select_clamp(settings.bloom_intensity, 0.0, 1.0);
+        values.exposure = select_max(settings.exposure, MIN_EXPOSURE);
         values.exposure_mode = match settings.exposure_mode {
             doc::ExposureMode::Manual => ExposureMode::Manual,
             doc::ExposureMode::Auto => ExposureMode::Auto,
@@ -223,12 +223,12 @@ impl SceneEnvironment {
 
 /// Applies the limits of the auto exposure.
 fn auto_exposure(settings: &doc::AutoExposure) -> AutoExposure {
-    let minimum = cpp_max(settings.minimum, MIN_EXPOSURE);
+    let minimum = select_max(settings.minimum, MIN_EXPOSURE);
     AutoExposure {
         minimum,
-        maximum: cpp_max(settings.maximum, minimum),
-        speed: cpp_max(settings.speed, 0.0),
-        key: cpp_max(settings.key, MIN_EXPOSURE),
+        maximum: select_max(settings.maximum, minimum),
+        speed: select_max(settings.speed, 0.0),
+        key: select_max(settings.key, MIN_EXPOSURE),
     }
 }
 
@@ -237,12 +237,12 @@ fn fog(settings: &doc::Fog) -> Fog {
     Fog {
         enabled: settings.enabled,
         color: color(settings.color),
-        density: cpp_max(settings.density, 0.0),
+        density: select_max(settings.density, 0.0),
         height: settings.height,
-        falloff: cpp_max(settings.falloff, 0.0),
-        anisotropy: cpp_clamp(settings.anisotropy, -0.95, 0.95),
-        distance: cpp_clamp(settings.distance, 1.0, 500.0),
-        ambient: cpp_max(settings.ambient, 0.0),
+        falloff: select_max(settings.falloff, 0.0),
+        anisotropy: select_clamp(settings.anisotropy, -0.95, 0.95),
+        distance: select_clamp(settings.distance, 1.0, 500.0),
+        ambient: select_max(settings.ambient, 0.0),
     }
 }
 
@@ -250,25 +250,25 @@ fn fog(settings: &doc::Fog) -> Fog {
 fn clouds(settings: &doc::Clouds) -> Clouds {
     Clouds {
         enabled: settings.enabled,
-        coverage: cpp_clamp(settings.coverage, 0.0, 1.0),
-        density: cpp_clamp(settings.density, 0.0, 10.0),
-        cloud_type: cpp_clamp(settings.kind, 0.0, 1.0),
-        bottom: cpp_clamp(settings.bottom, 0.0, 20000.0),
-        thickness: cpp_clamp(settings.thickness, 100.0, 10000.0),
-        erosion: cpp_clamp(settings.erosion, 0.0, 1.0),
+        coverage: select_clamp(settings.coverage, 0.0, 1.0),
+        density: select_clamp(settings.density, 0.0, 10.0),
+        cloud_type: select_clamp(settings.kind, 0.0, 1.0),
+        bottom: select_clamp(settings.bottom, 0.0, 20000.0),
+        thickness: select_clamp(settings.thickness, 100.0, 10000.0),
+        erosion: select_clamp(settings.erosion, 0.0, 1.0),
         wind: settings.wind,
-        shadow: cpp_clamp(settings.shadow, 0.0, 1.0),
-        shape_scale: cpp_max(settings.shape_scale, 10.0),
-        detail_scale: cpp_max(settings.detail_scale, 10.0),
-        weather_scale: cpp_max(settings.weather_scale, 10.0),
-        extinction: cpp_max(settings.extinction, 0.0),
-        forward_scattering: cpp_clamp(settings.forward_scattering, -0.95, 0.95),
-        back_scattering: cpp_clamp(settings.back_scattering, -0.95, 0.95),
-        back_weight: cpp_clamp(settings.back_weight, 0.0, 1.0),
-        sun_scale: cpp_max(settings.sun_scale, 0.0),
-        ambient_scale: cpp_max(settings.ambient_scale, 0.0),
-        ambient_dimming: cpp_clamp(settings.ambient_dimming, 0.0, 1.0),
-        shadow_extent: cpp_clamp(settings.shadow_extent, 10.0, 100_000.0),
+        shadow: select_clamp(settings.shadow, 0.0, 1.0),
+        shape_scale: select_max(settings.shape_scale, 10.0),
+        detail_scale: select_max(settings.detail_scale, 10.0),
+        weather_scale: select_max(settings.weather_scale, 10.0),
+        extinction: select_max(settings.extinction, 0.0),
+        forward_scattering: select_clamp(settings.forward_scattering, -0.95, 0.95),
+        back_scattering: select_clamp(settings.back_scattering, -0.95, 0.95),
+        back_weight: select_clamp(settings.back_weight, 0.0, 1.0),
+        sun_scale: select_max(settings.sun_scale, 0.0),
+        ambient_scale: select_max(settings.ambient_scale, 0.0),
+        ambient_dimming: select_clamp(settings.ambient_dimming, 0.0, 1.0),
+        shadow_extent: select_clamp(settings.shadow_extent, 10.0, 100_000.0),
     }
 }
 
@@ -301,17 +301,17 @@ fn authored_clouds(clouds: &Clouds) -> doc::Clouds {
 /// Applies the limits of the atmosphere.
 fn atmosphere(settings: &doc::Atmosphere) -> Atmosphere {
     Atmosphere {
-        planet_radius: cpp_clamp(settings.planet_radius, 1000.0, 1e8),
-        height: cpp_clamp(settings.height, 100.0, 1e6),
+        planet_radius: select_clamp(settings.planet_radius, 1000.0, 1e8),
+        height: select_clamp(settings.height, 100.0, 1e6),
         rayleigh: Color::new(
-            cpp_max(settings.rayleigh.r, 0.0),
-            cpp_max(settings.rayleigh.g, 0.0),
-            cpp_max(settings.rayleigh.b, 0.0),
+            select_max(settings.rayleigh.r, 0.0),
+            select_max(settings.rayleigh.g, 0.0),
+            select_max(settings.rayleigh.b, 0.0),
         ),
-        rayleigh_height: cpp_max(settings.rayleigh_height, 1.0),
-        mie_height: cpp_max(settings.mie_height, 1.0),
-        mie_anisotropy: cpp_clamp(settings.mie_anisotropy, -0.95, 0.95),
-        ozone: cpp_max(settings.ozone, 0.0),
+        rayleigh_height: select_max(settings.rayleigh_height, 1.0),
+        mie_height: select_max(settings.mie_height, 1.0),
+        mie_anisotropy: select_clamp(settings.mie_anisotropy, -0.95, 0.95),
+        ozone: select_max(settings.ozone, 0.0),
     }
 }
 

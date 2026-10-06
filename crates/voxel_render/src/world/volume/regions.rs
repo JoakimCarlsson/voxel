@@ -1,7 +1,7 @@
 //! Which parts of the world volume a frame must rebuild, found by comparing
 //! the frame's grids with the previous frame's.
 
-use voxel_math::cpp_clamp;
+use voxel_math::select_clamp;
 
 use crate::frame::{GridHandle, VOXEL_SIZE_METERS, WorldVolume as Placement};
 use crate::grid_table::{GridRecord, world_bounds};
@@ -138,8 +138,8 @@ pub fn grid_cell_box(record: &GridRecord, volume: &Placement) -> CellBox {
     let mut cells = CellBox::default();
     for axis in 0..3 {
         let limit = dims[axis] as f32;
-        let first = cpp_clamp(lows[axis].floor() - BOX_MARGIN as f32, 0.0, limit);
-        let last = cpp_clamp(highs[axis].ceil() + BOX_MARGIN as f32, 0.0, limit);
+        let first = select_clamp(lows[axis].floor() - BOX_MARGIN as f32, 0.0, limit);
+        let last = select_clamp(highs[axis].ceil() + BOX_MARGIN as f32, 0.0, limit);
         cells.min[axis] = first as i32;
         cells.max[axis] = last as i32;
     }

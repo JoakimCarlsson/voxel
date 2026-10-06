@@ -117,8 +117,8 @@ pub enum CursorShape {
 }
 
 impl CursorShape {
-    /// The shape with this number in the C ABI; the last one for any number
-    /// past the end, as the C++ mapping always did.
+    /// The shape with this number by stable discriminant; the last one for any number
+    /// past the end, as the mapping always did.
     pub fn from_id(id: u32) -> Self {
         match id {
             0 => Self::Arrow,

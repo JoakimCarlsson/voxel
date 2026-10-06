@@ -1,6 +1,6 @@
 //! Stress that impacts leave in the cells of a grid.
 
-use voxel_math::{Transform, Vec3, cpp_max};
+use voxel_math::{Transform, Vec3, select_max};
 
 use crate::grid::{Coord, Grid, VOXEL_SIZE_METERS};
 
@@ -68,7 +68,7 @@ impl Damage {
         );
         let force = impulse / params.fixed_step_seconds;
         let base_stress = force / (size * size);
-        let falloff = cpp_max(params.falloff_radius, size * 0.5);
+        let falloff = select_max(params.falloff_radius, size * 0.5);
         for z in min_z..=max_z {
             for y in min_y..=max_y {
                 for x in min_x..=max_x {

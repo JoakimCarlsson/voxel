@@ -1,49 +1,45 @@
 # Process
 
-```cpp
-#include <voxel/process.hpp>
+```rust
+use voxel_engine::desktop::{Process, ProcessConfig};
 ```
 
 A child process with its output captured. This is what a tool built on the
 engine uses to launch a game as a separate process and show what it printed,
 which is the only way a windowed child's standard output is visible on
-Windows at all.
-
-The header is not pulled in by `voxel/engine.hpp`; include it where it is
-needed.
+Windows at all. The types are defined in [`voxel_window`](window.md) and
+re-exported by [`voxel_engine::desktop`](desktop.md).
 
 ## `ProcessConfig`
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `executable` | `std::filesystem::path` | The program to run. Passed as the child's argument zero. |
-| `arguments` | `std::vector<std::string>` | Arguments after the program name. |
-| `working_directory` | `std::filesystem::path` | Directory the child starts in. Empty means the current one. |
+| `executable` | `PathBuf` | The program to run. |
+| `arguments` | `Vec<String>` | Arguments after the program name. |
+| `working_directory` | `PathBuf` | Directory the child starts in. Empty inherits the current one. |
 
 ## `Process`
 
-```cpp
-explicit Process(const ProcessConfig& config);
+```rust
+pub fn spawn(config: &ProcessConfig) -> Result<Process, String>;
 ```
 
 Starts the child immediately with its standard output and standard error
 piped back, joined into one stream. A reader thread drains the pipe so a
-child that prints faster than the caller polls never blocks. Construction
-never throws: ask `started()` whether it worked and `error()` why it did not.
+child that prints faster than the caller polls never blocks. A failure to
+create the child is the `Err`, holding the operating system's message.
 
-| Member | Meaning |
+| Method | Meaning |
 | --- | --- |
-| `[[nodiscard]] bool started() const` | Whether the child was created. |
-| `[[nodiscard]] const std::string& error() const` | Why creation failed. Empty after a successful start. |
-| `[[nodiscard]] bool running()` | Whether the child is still alive. Does not block. |
-| `[[nodiscard]] std::optional<int> exit_code()` | The exit code once the child has ended, `std::nullopt` while it runs. Does not block. |
-| `[[nodiscard]] std::string take_output()` | Everything printed since the last call, and clears the buffer. |
-| `void drain()` | Waits for the child to close its output and for the reader to finish, so the next `take_output` returns everything. Call it once the process has exited; before then it blocks until the child closes its output. |
-| `void kill(bool force = false)` | Asks the child to stop, or forces it. |
+| `fn id(&self) -> u32` | The operating system's process id. |
+| `fn exit_code(&mut self) -> Option<i32>` | The exit code once the child has ended, `None` while it runs. Does not block. A child ended by a signal reports the negated signal number. |
+| `fn take_output(&self, capacity: usize, target: &mut Vec<u8>) -> usize` | Moves up to `capacity` bytes of what was printed since the last call into `target` and returns how many bytes are still waiting. |
+| `fn drain(&mut self)` | Waits for the child to close its output and for the reader to finish, so the next `take_output` returns everything. Call it once the process has exited; before then it blocks until the child closes its output. |
+| `fn kill(&mut self, force: bool)` | Asks the child to stop, or with `force` ends it at once. Does nothing once it has exited. |
 
-The destructor forces the child to stop, waits for it and joins the reader
-thread, so a `Process` never outlives its child. `Process` is movable and not
-copyable.
+Dropping a `Process` kills the child if it is still running and waits for it,
+so a `Process` never outlives its child. The reader thread is left to end by
+itself, so a grandchild that keeps the pipe open cannot block the caller.
 
 `take_output` returns raw bytes as the child wrote them, so a caller that
 wants lines must split on newlines itself and hold any trailing partial line
@@ -51,22 +47,21 @@ until the next call.
 
 ## Example
 
-```cpp
-voxel::ProcessConfig config;
-config.executable = player_path;
-config.arguments = {"--scene", "levels/warehouse.prefab"};
-config.working_directory = project_root;
+```rust
+let config = ProcessConfig {
+    executable: player_path,
+    arguments: vec!["--scene".to_owned(), "levels/warehouse.prefab".to_owned()],
+    working_directory: project_root,
+};
 
-voxel::Process game{config};
-if (!game.started()) {
-    log_error(game.error());
-    return;
-}
+let mut game = Process::spawn(&config)?;
 
-// Each frame:
-log_output(game.take_output());
-if (const std::optional<int> code = game.exit_code(); code.has_value()) {
-    log_info("exited with " + std::to_string(*code));
+let mut output = Vec::new();
+game.take_output(usize::MAX, &mut output);
+log_output(&String::from_utf8_lossy(&output));
+if let Some(code) = game.exit_code() {
+    game.drain();
+    log_info(&format!("exited with {code}"));
 }
 ```
 

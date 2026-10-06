@@ -1,6 +1,7 @@
 //! The stateless mathematics of the engine's audio: spatialisation, zones and
-//! unit conversions. State, voices and devices stay with the C++ engine.
+//! unit conversions. State, voices and devices stay with the engine.
 
+mod authored;
 mod clip;
 mod error;
 mod handle;
@@ -25,6 +26,10 @@ pub use units::{
 };
 pub use zone::{Environment, ZoneVolume, blend};
 
+pub use authored::{
+    AudioBus, AudioListener, AudioSource, AudioWorld, AudioZone, SourceSettings, ZoneSettings,
+    bus_names,
+};
 pub use clip::{
     Clip, ClipInfo, DEFAULT_SAMPLE_RATE, Format, StreamPolicy, Tone, resolved_stream_policy, tone,
 };

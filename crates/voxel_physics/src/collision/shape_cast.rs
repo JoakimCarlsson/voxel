@@ -5,7 +5,7 @@ use crate::body::RigidHandle;
 use crate::body::StaticHandle;
 use crate::collision;
 use crate::shape;
-use voxel_math::{Transform, Vec3, cpp_max};
+use voxel_math::{Transform, Vec3, select_max};
 
 use crate::collision::{BoxPose, Manifold, box_separation, collide_boxes};
 
@@ -205,7 +205,7 @@ pub fn against_box(
     tolerances: &collision::Tolerances,
     max_fraction: f32,
 ) -> BoxHit {
-    let target_distance = cpp_max(tolerances.linear_slop, 0.0);
+    let target_distance = select_max(tolerances.linear_slop, 0.0);
     let tolerance = 0.25 * tolerances.linear_slop;
     let approach_epsilon = APPROACH_TOLERANCE * translation.length();
 

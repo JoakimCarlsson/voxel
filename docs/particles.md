@@ -3,9 +3,9 @@
 Particle effects are a fixed
 pool of particles, one emission cycle per lifetime, randomised parameters with
 optional curves over each particle's life, and a fixed order of operations
-each step. The simulation is on the CPU,
-in the headless `vfx/` layer, so it is deterministic, tested without a device,
-and collides with voxel grids exactly. Only lighting and drawing reach the GPU.
+each step. The simulation is on the CPU, in the headless crate
+`voxel_particles`, so it is deterministic, runs without a device, and collides
+with voxel grids exactly. Only lighting and drawing reach the GPU.
 
 For streams too dense to simulate, an effect can instead be a **field**: a box of
 particles whose motion is a closed-form function of the particle index and the
@@ -18,14 +18,13 @@ The public types are in [ParticleWorld](api/scene/particles.md),
 
 ## Effects, emitters and particles
 
-An effect is a `.particles` asset, the counterpart of a
-`ParticleProcessMaterial` plus the node's timing and draw settings. It is JSON
-with a `.meta` sidecar, loaded through `AssetLibrary::particle_effect`, and
-shared: `particle_effect_handle` loads it into the scene's `ParticleWorld`
-once, keyed by the asset `Guid`, however many emitters use it.
+An effect is a `.particles` asset: the process settings plus the timing and
+draw settings. It is JSON with a `.meta` sidecar, loaded through
+`AssetLibrary::particle_effect` into a `voxel_document::ParticleEffect`, and
+shared: `voxel_stage::particles::effect_handle` loads it into the scene's
+`ParticleWorld` once, keyed by the asset `Guid`, however many emitters use it.
 
-An emitter is the `voxel.particle_emitter` component, the counterpart of the
-`GPUParticles3D` node. It names an effect and carries what varies per
+An emitter is the `voxel.particle_emitter` component. It names an effect and carries what varies per
 placement: `emitting`, `speed_scale`, `amount_ratio`, `tint` and `seed`. Its transform
 is the entity's, delivered through the same consumer path as a light's, so a
 parented or physics-driven emitter moves with its body and a rigid body's
@@ -52,12 +51,12 @@ is interpolated across the sub-steps of a frame for the same reason.
 
 `one_shot` emits one cycle and then clears `emitting`; `restart()` starts a new
 cycle and a new seed. `preprocess` simulates that many seconds, in steps of
-`particle_preprocess_step_seconds`, the moment an emitter restarts, so a torch
+`PREPROCESS_STEP_SECONDS` (1/30 s), the moment an emitter restarts, so a torch
 is already burning when a scene opens. `amount_ratio` culls a fraction of spawns
 without resizing the pool, and `burst(count)` fills free slots immediately,
 outside the cycle, for impacts a game triggers.
 
-A frame is simulated in sub-steps of at most `particle_max_step_seconds` (1/60
+A frame is simulated in sub-steps of at most `MAX_STEP_SECONDS` (1/60
 s), scaled by the emitter's `speed_scale`. A seed of zero draws a new seed from
 the emitter's handle and restart count; any other seed replays the same effect
 exactly.
@@ -98,7 +97,7 @@ included, and the emitter's transform is applied when the frame is built.
 ## Collision
 
 `Scene::advance_particles` gathers every active voxel grid into a
-`GridParticleCollider`, which sweeps each particle's movement segment through
+`GridCollider`, which sweeps each particle's movement segment through
 the grids it overlaps with a voxel DDA in grid space. A hit reports the face
 crossed, so the normal is exact on rotated and scaled grids. Solid means what
 physics means by it, `material_is_solid`, so unphysical voxels do not stop
@@ -151,13 +150,13 @@ flickering if asked, which is what makes a fire light the room around it.
 
 Debris is the game's to decide. `Scene::voxel_breaks()` reports every voxel
 destruction broke in a step, with its position, velocity, material and colour,
-and `ParticleEmitter::emit` spawns one particle at a point in a given colour, so
+and `Emitter::emit(ParticleSpawn)` spawns one particle at a point in a given colour, so
 a behaviour can turn broken wood into splinters and broken concrete into dust.
 The engine emits nothing on its own.
 
 ## Where it runs in the frame
 
-`SceneRuntime::update` advances particles after the behaviours' `update`, so a
+`Runtime::update` advances particles after the behaviours' `update`, so a
 behaviour's `restart()` or `burst()` shows in the same frame, and before the
 user interface and the structural boundary. The simulation writes no entity,
 transform or body, so it adds no ordering constraint to the frame described in
@@ -166,15 +165,15 @@ the editor does not: particles preview live in the Scene panel, because nothing 
 
 ## Rendering
 
-`build_render_frame` copies each active emitter's live particles into
-`RenderFrame::particles`, in world space, with one `RenderParticleStyle` per
+`Scene::render_frame` copies each active emitter's live particles into
+`RenderFrame::particles`, in world space, with one `ParticleStyle` per
 effect. The renderer then:
 
 1. **Sorts** all particles back to front by distance to the camera, keeping the
-   nearest `particle_render_limit`, and packs them with their styles.
+   nearest `RENDER_LIMIT` (131072), and packs them with their styles.
 2. **Builds the density volume** on the CPU. Every particle of a volumetric
    effect that self-shadows or casts shadows splats `alpha * density` into a grid of at most
-   `particle_volume_max_dim` cells per axis fitted around them all.
+   32 cells per axis fitted around them all.
 3. **Lights each particle once**, in `particle_light.wgsl`: the ambient
    term plus every light, each shadowed by one ray through the world volume
    towards the light's centre and, for volumetric effects, by the transmittance
@@ -248,7 +247,7 @@ place(i, t) = hash(i) * extents + speed(i) * travel + drift + sway(i, t)   wrapp
 where `travel` is the integral of `field.velocity`, `drift` the integral of the
 wind times `wind_influence`, and `sway` a small sinusoid with a phase drawn from
 the hash. The emitter keeps only those three integrals and its clock
-(`ParticleEmitter::field_state`), integrated each step in `ParticleWorld::advance`
+(`Emitter::field_state`), integrated each step in `ParticleWorld::advance`
 and wrapped so they never lose precision: the state is a few floats, whatever
 the count. The box is `extents` metres across and centred on the emitter's
 transform, and the particles repeat with a period of the box in every axis, so a
@@ -257,7 +256,7 @@ while the particles stay where they are in the world. Particles fade out towards
 the box edge (`edge_fade`) and close to the camera (`near_fade_*`).
 
 The count is `density * volume(extents)` particles per cubic metre, scaled by the
-emitter's `amount_ratio`, and at most `particle_field_max_count` (262144) per
+emitter's `amount_ratio`, and at most `FIELD_MAX_COUNT` (262144) per
 emitter. The ratio is the intensity knob a game turns: it draws the first *n* of
 particles that are uniformly placed, so lowering it thins the field evenly and a
 change is continuous. Because nothing is simulated, nothing is sorted, copied or
@@ -294,14 +293,13 @@ periodic event of the field's clock, at a fresh random column of the box each
 cycle, on the highest solid voxel of that column from the
 [cover map](api/scene/weather.md#cover-map), and so on ground and roofs and never
 under one. There are `impact_ratio` times as many candidates as particles. The
-analytic maths is mirrored on the CPU in `vfx/particle_field.hpp` and tested
-there.
+analytic maths is mirrored on the CPU in `voxel_particles::field`.
 
 ### Driving a field from a game
 
 The engine knows no weather. A game places an emitter with a field effect in the
 scene, moves it to the camera each frame (or parents it to the camera) and sets
-`ParticleEmitter::set_amount_ratio` and `set_tint` from whatever its weather
+`Emitter::set_amount_ratio` and `set_tint` from whatever its weather
 means. A dust storm is a new `.particles` file:
 
 ```sh
@@ -311,7 +309,7 @@ voxel particles set effects/sandstorm.particles field.enabled=true \
     wind_influence=1.4 color=0.85,0.65,0.4 draw.size=0.05 draw.shading=analytic
 ```
 
-plus one `set_amount_ratio` call. Fireflies, falling ash, pollen and embers are
+plus one `set_amount_ratio` call on the emitter. Fireflies, falling ash, pollen and embers are
 the same file with different numbers.
 
 ## Authoring

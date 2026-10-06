@@ -1,6 +1,6 @@
 //! The cloud fields of the frame block.
 
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 
 use crate::frame::{RenderFrame, Vec2};
 use crate::uniforms::{FrameHistory, FrameUniforms};
@@ -15,7 +15,7 @@ pub fn advance_cloud_offset(offset: Vec3, frame: &RenderFrame<'_>) -> Vec3 {
     if !clouds.enabled {
         return offset;
     }
-    offset + clouds.wind * cpp_max(frame.delta_seconds, 0.0)
+    offset + clouds.wind * select_max(frame.delta_seconds, 0.0)
 }
 
 /// The ground corner of the cloud shadow map, snapped to its texels around the

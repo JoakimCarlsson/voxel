@@ -12,7 +12,7 @@ use crate::command::{CommandSpec, Context, Invocation, SchemaPolicy};
 use crate::output::{ExitCode, Failure, OpResult, Value, rows};
 
 /// The tools a project build and test run need on the `PATH`.
-const TOOLS: [&str; 4] = ["cmake", "ninja", "ctest", "git"];
+const TOOLS: [&str; 2] = ["cargo", "git"];
 
 /// The commands of this module in no particular order.
 pub fn commands() -> Vec<CommandSpec> {

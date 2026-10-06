@@ -1,7 +1,7 @@
 //! The boxes that cover the solid cells of a voxel grid.
 
 use voxel_grid::{Dims, Material, VOXEL_SIZE_METERS};
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 
 /// The first palette id that is neither empty nor unphysical.
 const FIRST_SOLID: u8 = 9;
@@ -148,10 +148,10 @@ pub fn build(view: &GridView<'_>) -> Vec<Collider> {
                 boxes.push(Collider {
                     half_extents: half,
                     center,
-                    density: cpp_max(material.density, 0.001),
-                    friction: cpp_max(material.friction, 0.0),
-                    restitution: cpp_max(material.restitution, 0.0),
-                    rolling_resistance: cpp_max(material.rolling_resistance, 0.0),
+                    density: select_max(material.density, 0.001),
+                    friction: select_max(material.friction, 0.0),
+                    restitution: select_max(material.restitution, 0.0),
+                    rolling_resistance: select_max(material.rolling_resistance, 0.0),
                 });
             }
         }

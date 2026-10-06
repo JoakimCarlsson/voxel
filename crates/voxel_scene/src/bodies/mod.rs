@@ -4,7 +4,7 @@
 //!
 //! The grids, the physics bodies, the entities and the change log stay with
 //! their owners. The [`Bodies`] table decides what each step does to them, in
-//! the order the C++ scene did it, and asks the [`Host`] to perform every
+//! the order the scene did it, and asks the [`Host`] to perform every
 //! effect that touches an object the host owns.
 
 mod colliders;

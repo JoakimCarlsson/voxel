@@ -1,4 +1,4 @@
-//! Property rows: the editor's replacement of the C++ `property_table`, and the
+//! Property rows: the editor's replacement of `property_table`, and the
 //! API subsystem inspectors are written against.
 //!
 //! # Writing an inspector

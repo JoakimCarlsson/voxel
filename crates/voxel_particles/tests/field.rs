@@ -1,4 +1,4 @@
-//! Ports of the C++ particle field tests that need no scene.
+//! Ports of the particle field tests that need no scene.
 
 #![allow(
     clippy::unwrap_used,

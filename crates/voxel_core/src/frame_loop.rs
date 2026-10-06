@@ -221,11 +221,11 @@ pub struct LoopConfig {
 }
 
 /// A profile zone that closes when it goes out of scope.
-struct Zone(i32);
+pub struct Zone(i32);
 
 impl Zone {
     /// Opens the zone `name` on the calling thread's profiler.
-    fn open(name: u32) -> Self {
+    pub fn open(name: u32) -> Self {
         Self(active::begin_scope(name))
     }
 }

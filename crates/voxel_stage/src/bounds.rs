@@ -2,9 +2,9 @@
 //! component adapters report.
 
 use voxel_assets::AssetLibrary;
-use voxel_authoring::document::NodeKind;
-use voxel_authoring::document::nodes::{node_global_transform, node_order, subtree_nodes};
-use voxel_authoring::registry::Registry;
+use voxel_document::Registry;
+use voxel_document::nodes::NodeKind;
+use voxel_document::nodes::{node_global_transform, node_order, subtree_nodes};
 use voxel_document::{AssetReference, EntityDocument, EntityRecord, Guid};
 use voxel_math::{Aabb, Transform, Vec3};
 

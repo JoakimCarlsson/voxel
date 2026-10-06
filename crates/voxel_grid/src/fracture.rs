@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use voxel_math::cpp_max;
+use voxel_math::select_max;
 
 use crate::damage::Damage;
 use crate::grid::{Coord, Dims, Grid, VOXEL_SIZE_METERS};
@@ -245,7 +245,7 @@ fn failed_mass(grid: &Grid, failed: &[Component]) -> f32 {
                 .palette()
                 .get(usize::from(material))
                 .map_or(0.0, |entry| entry.density);
-            mass += cpp_max(density, 0.001) * volume;
+            mass += select_max(density, 0.001) * volume;
         }
     }
     mass

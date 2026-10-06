@@ -483,6 +483,55 @@ impl Player {
         self.seeked = false;
     }
 
+    /// Plays a clip backwards from its end, blending over `blend_seconds`.
+    pub fn play_backwards(&mut self, name: &str, blend_seconds: f32) {
+        self.play(name, Self::reversed(blend_seconds));
+    }
+
+    /// Plays a section of a clip given in seconds, where a negative bound means
+    /// the clip edge.
+    pub fn play_section(&mut self, name: &str, from: f32, to: f32, options: PlayOptions) {
+        self.set_section(from, to);
+        self.play(name, options);
+    }
+
+    /// Plays the section of a clip between two markers.
+    pub fn play_section_with_markers(
+        &mut self,
+        name: &str,
+        from: &str,
+        to: &str,
+        options: PlayOptions,
+    ) {
+        self.set_section_with_markers(from, to);
+        self.play(name, options);
+    }
+
+    /// Plays a section given in seconds backwards from its end.
+    pub fn play_section_backwards(&mut self, name: &str, from: f32, to: f32, blend_seconds: f32) {
+        self.play_section(name, from, to, Self::reversed(blend_seconds));
+    }
+
+    /// Plays the section between two markers backwards from its end.
+    pub fn play_section_with_markers_backwards(
+        &mut self,
+        name: &str,
+        from: &str,
+        to: &str,
+        blend_seconds: f32,
+    ) {
+        self.play_section_with_markers(name, from, to, Self::reversed(blend_seconds));
+    }
+
+    /// The options of a backwards playback.
+    const fn reversed(blend_seconds: f32) -> PlayOptions {
+        PlayOptions {
+            blend_seconds,
+            speed: -1.0,
+            from_end: true,
+        }
+    }
+
     /// Plays a clip after capturing the current pose and blending from it.
     pub fn play_with_capture(
         &mut self,

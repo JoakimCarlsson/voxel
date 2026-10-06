@@ -1,6 +1,6 @@
 //! The particles, particle fields and particle lights of a frame.
 
-use voxel_math::{Transform, Vec3, cpp_clamp, cpp_max, cpp_min};
+use voxel_math::{Transform, Vec3, select_clamp, select_max, select_min};
 use voxel_render::frame::{
     Color, FieldSettings, FieldState, Light, LightKind, PARTICLE_FIELD_RAMP_SAMPLES,
     PARTICLE_IMPACT_SAMPLES, Particle, ParticleField, ParticleFieldCover, ParticleImpact,
@@ -19,7 +19,7 @@ const IMPACT_MAX_COUNT: u32 = 65_536;
 /// The shortest lifetime an impact burst is given.
 const MIN_IMPACT_LIFETIME: f32 = 0.01;
 
-/// A particle as the simulation holds it; laid out as the C++ `Particle`.
+/// A particle as the simulation holds it; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Simulated {
@@ -51,7 +51,7 @@ pub struct Simulated {
     pub sub_timer: f32,
     /// Seed of the particle's random values.
     pub seed: u32,
-    /// Whether the particle is alive; a C++ `bool`.
+    /// Whether the particle is alive; a `bool`.
     pub active: u8,
 }
 
@@ -213,8 +213,8 @@ pub fn field_count(field: &FieldSettings, amount_ratio: f32) -> u32 {
         return 0;
     }
     let volume = field.extents.x * field.extents.y * field.extents.z;
-    let wanted = (field.density * volume * cpp_min(amount_ratio, 1.0)).ceil();
-    cpp_min(wanted, FIELD_MAX_COUNT as f32) as u32
+    let wanted = (field.density * volume * select_min(amount_ratio, 1.0)).ceil();
+    select_min(wanted, FIELD_MAX_COUNT as f32) as u32
 }
 
 /// Counts the impact bursts of a field with the given number of drops.
@@ -227,7 +227,7 @@ pub fn impact_count(field: &FieldSettings, drops: u32) -> u32 {
         return 0;
     }
     let wanted = (drops as f32 * field.impact_ratio).ceil();
-    cpp_min(wanted, IMPACT_MAX_COUNT as f32) as u32
+    select_min(wanted, IMPACT_MAX_COUNT as f32) as u32
 }
 
 impl Sink<'_> {
@@ -289,7 +289,7 @@ impl Sink<'_> {
             return;
         }
         centre = centre / weight;
-        let strength = cpp_min(2.0 * weight / cpp_max_count(effect.amount), 1.0);
+        let strength = select_min(2.0 * weight / select_max_count(effect.amount), 1.0);
         let position = if space.local {
             space.transform.transform_point(centre)
         } else {
@@ -376,7 +376,7 @@ impl Sink<'_> {
 }
 
 /// The effect's amount, at least one, as a float.
-fn cpp_max_count(amount: u32) -> f32 {
+fn select_max_count(amount: u32) -> f32 {
     amount.max(1) as f32
 }
 
@@ -408,7 +408,7 @@ fn bake_palette(effect: &EffectSource<'_>, field: &mut ParticleField) {
 /// impact description.
 fn bake_impact(sub: &EffectSource<'_>, impact: &mut ParticleImpact) {
     impact.style = sub.draw;
-    impact.lifetime = cpp_max(sub.lifetime, MIN_IMPACT_LIFETIME);
+    impact.lifetime = select_max(sub.lifetime, MIN_IMPACT_LIFETIME);
     impact.size = sub.draw.size;
     impact.scale_minimum = sub.scale_minimum;
     impact.scale_maximum = sub.scale_maximum;
@@ -425,7 +425,7 @@ fn bake_impact(sub: &EffectSource<'_>, impact: &mut ParticleImpact) {
         }
         color.alpha *= sub.alpha_curve.sample(offset);
         impact.color[sample] = color.color;
-        impact.alpha[sample] = cpp_clamp(color.alpha, 0.0, 1.0);
+        impact.alpha[sample] = select_clamp(color.alpha, 0.0, 1.0);
         impact.scale[sample] = sub.scale_curve.sample(offset);
     }
 }

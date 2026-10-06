@@ -1,7 +1,7 @@
 //! Where controls go: anchors and offsets, minimum sizes, and the containers
 //! that place their children.
 
-use voxel_math::{clamp, cpp_max, cpp_min};
+use voxel_math::{clamp, select_max, select_min};
 use voxel_slot::Handle;
 
 use crate::event::NoteKind;
@@ -175,7 +175,7 @@ impl World {
         let mut result = Vec2::default();
         for (index, line) in lines.iter().enumerate() {
             let measured = painter.measure_text(line, font_size);
-            result.x = cpp_max(result.x, measured.x);
+            result.x = select_max(result.x, measured.x);
             result.y += measured.y;
             if index + 1 < lines.len() {
                 result.y += spacing;
@@ -194,7 +194,7 @@ impl World {
         let mut content = measured;
         if data.icon != 0 {
             content.x += data.icon_size.x;
-            content.y = cpp_max(content.y, data.icon_size.y);
+            content.y = select_max(content.y, data.icon_size.y);
             if !data.text.is_empty() {
                 content.x += self.theme_constant(node, "h_separation");
             }
@@ -210,7 +210,7 @@ impl World {
         let font_size = self.theme_font_size(node, "font_size");
         let box_size = self.theme_constant(node, "box_size");
         let measured = self.painter_of(node).measure_text(&data.text, font_size);
-        let mut content = Vec2::new(box_size, cpp_max(box_size, measured.y));
+        let mut content = Vec2::new(box_size, select_max(box_size, measured.y));
         if !data.text.is_empty() {
             content.x += self.theme_constant(node, "h_separation") + measured.x;
         }
@@ -223,10 +223,10 @@ impl World {
             return Vec2::default();
         };
         let mut result = self.theme_stylebox(node, "background").minimum_size();
-        result.y = cpp_max(result.y, self.theme_constant(node, "minimum_height"));
+        result.y = select_max(result.y, self.theme_constant(node, "minimum_height"));
         if data.show_percentage {
             let font_size = self.theme_font_size(node, "font_size");
-            result.y = cpp_max(
+            result.y = select_max(
                 result.y,
                 self.painter_of(node).metrics(font_size).line_height,
             );
@@ -252,13 +252,13 @@ impl World {
         for (index, child) in entries.iter().enumerate() {
             let minimum = self.combined_minimum(*child);
             if vertical {
-                result.x = cpp_max(result.x, minimum.x);
+                result.x = select_max(result.x, minimum.x);
                 result.y += minimum.y;
                 if index + 1 < entries.len() {
                     result.y += separation;
                 }
             } else {
-                result.y = cpp_max(result.y, minimum.y);
+                result.y = select_max(result.y, minimum.y);
                 result.x += minimum.x;
                 if index + 1 < entries.len() {
                     result.x += separation;
@@ -285,10 +285,10 @@ impl World {
             }
             let minimum = self.combined_minimum(*child);
             if let Some(width) = widths.get_mut(column) {
-                *width = cpp_max(*width, minimum.x);
+                *width = select_max(*width, minimum.x);
             }
             if let Some(height) = heights.get_mut(row) {
-                *height = cpp_max(*height, minimum.y);
+                *height = select_max(*height, minimum.y);
             }
         }
         (widths, heights)
@@ -386,10 +386,10 @@ impl World {
         content = content + self.theme_stylebox(node, "panel").content_margins.size();
         let mut bar_width = 0.0_f32;
         for tab in self.tab_rects(node) {
-            bar_width = cpp_max(bar_width, tab.right());
+            bar_width = select_max(bar_width, tab.right());
         }
         Vec2::new(
-            cpp_max(content.x, bar_width),
+            select_max(content.x, bar_width),
             content.y + self.tab_bar_height(node),
         )
     }
@@ -426,7 +426,7 @@ impl World {
             if item.checkable {
                 width += separation;
             }
-            content.x = cpp_max(content.x, width + padding * 2.0);
+            content.x = select_max(content.x, width + padding * 2.0);
         }
         content + self.theme_stylebox(node, "panel").content_margins.size()
     }
@@ -458,8 +458,8 @@ impl World {
         let mut target = rect;
 
         if !h_flags.has(SizeFlags::FILL) {
-            let width = cpp_min(cpp_max(minimum.x, 0.0), rect.size.x);
-            target.size.x = cpp_max(width, minimum.x);
+            let width = select_min(select_max(minimum.x, 0.0), rect.size.x);
+            target.size.x = select_max(width, minimum.x);
             if h_flags.has(SizeFlags::SHRINK_END) {
                 target.position.x += rect.size.x - target.size.x;
             } else if h_flags.has(SizeFlags::SHRINK_CENTER) {
@@ -467,8 +467,8 @@ impl World {
             }
         }
         if !v_flags.has(SizeFlags::FILL) {
-            let height = cpp_min(cpp_max(minimum.y, 0.0), rect.size.y);
-            target.size.y = cpp_max(height, minimum.y);
+            let height = select_min(select_max(minimum.y, 0.0), rect.size.y);
+            target.size.y = select_max(height, minimum.y);
             if v_flags.has(SizeFlags::SHRINK_END) {
                 target.position.y += rect.size.y - target.size.y;
             } else if v_flags.has(SizeFlags::SHRINK_CENTER) {
@@ -552,7 +552,7 @@ impl World {
             }
         }
 
-        let remaining = cpp_max(extent - used, 0.0);
+        let remaining = select_max(extent - used, 0.0);
         let mut cursor = 0.0_f32;
         for (index, child) in entries.iter().enumerate() {
             let minimum = self.combined_minimum(*child);
@@ -676,10 +676,10 @@ impl World {
         self.set_visible(horizontal_bar, needs_horizontal);
 
         self.range_set_minimum(vertical_bar, 0.0);
-        self.range_set_maximum(vertical_bar, f64::from(cpp_max(minimum.y, viewport.y)));
+        self.range_set_maximum(vertical_bar, f64::from(select_max(minimum.y, viewport.y)));
         self.range_set_page(vertical_bar, f64::from(viewport.y));
         self.range_set_minimum(horizontal_bar, 0.0);
-        self.range_set_maximum(horizontal_bar, f64::from(cpp_max(minimum.x, viewport.x)));
+        self.range_set_maximum(horizontal_bar, f64::from(select_max(minimum.x, viewport.x)));
         self.range_set_page(horizontal_bar, f64::from(viewport.x));
 
         if needs_vertical {
@@ -698,12 +698,12 @@ impl World {
         let offset = self.scroll_offset(node);
         let extent = Vec2::new(
             if horizontal_enabled {
-                cpp_max(minimum.x, viewport.x)
+                select_max(minimum.x, viewport.x)
             } else {
                 viewport.x
             },
             if vertical_enabled {
-                cpp_max(minimum.y, viewport.y)
+                select_max(minimum.y, viewport.y)
             } else {
                 viewport.y
             },
@@ -761,7 +761,7 @@ impl World {
         let bar = self.tab_bar_height(node);
         let body = Rect::new(
             Vec2::new(0.0, bar),
-            Vec2::new(size.x, cpp_max(size.y - bar, 0.0)),
+            Vec2::new(size.x, select_max(size.y - bar, 0.0)),
         );
         let slot = self.theme_stylebox(node, "panel").content_rect(body);
         if let Some(child) = tabs.get(current) {

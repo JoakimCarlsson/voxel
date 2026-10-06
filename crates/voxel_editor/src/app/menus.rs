@@ -282,7 +282,7 @@ mod tests {
             .expect("menu present")
     }
 
-    /// The bar has the five menus of the C++ editor in order.
+    /// The bar has the five menus of the editor in order.
     #[test]
     fn the_bar_lists_every_menu() {
         let state = crate::app::tests::editor_state();

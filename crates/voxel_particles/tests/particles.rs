@@ -1,4 +1,4 @@
-//! Ports of the C++ particle simulation tests that need no scene.
+//! Ports of the particle simulation tests that need no scene.
 
 #![allow(
     clippy::unwrap_used,

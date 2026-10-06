@@ -1,4 +1,4 @@
-//! Path arithmetic with the semantics of the C++ standard library's path
+//! Path arithmetic with the semantics of the standard library's path
 //! functions, so printed paths read the same as they always did.
 
 use std::path::{Component, Path, PathBuf};

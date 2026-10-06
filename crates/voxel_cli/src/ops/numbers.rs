@@ -1,4 +1,4 @@
-//! Reading numbers the way the C++ standard library's `stoull` and `stod` do:
+//! Reading numbers the way the standard library's `stoull` and `stod` do:
 //! blanks first, the longest numeric prefix, and a failure that names the
 //! function.
 

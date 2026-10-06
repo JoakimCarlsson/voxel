@@ -1,7 +1,7 @@
 //! The weather fields of the frame block: wind, surface weather, the cover map
 //! that decides where precipitation stops, and lightning.
 
-use voxel_math::{Vec3, cpp_clamp, cpp_max};
+use voxel_math::{Vec3, select_clamp, select_max};
 
 use crate::frame::{
     MAX_COVER_EXTENT, MIN_COVER_EXTENT, ParticleFieldCover, ParticleLayer, ParticleStyle,
@@ -86,16 +86,16 @@ pub fn cover_map_extent(frame: &RenderFrame<'_>) -> f32 {
         if field.field.cover != ParticleFieldCover::Stop {
             continue;
         }
-        reach = cpp_max(
-            cpp_max(
+        reach = select_max(
+            select_max(
                 reach,
                 2.0 * ((field.center.x - camera.x).abs() + field.field.extents.x * 0.5),
             ),
             2.0 * ((field.center.z - camera.z).abs() + field.field.extents.z * 0.5),
         );
     }
-    cpp_clamp(
-        cpp_max(frame.weather.cover_extent, reach),
+    select_clamp(
+        select_max(frame.weather.cover_extent, reach),
         MIN_COVER_EXTENT,
         MAX_COVER_EXTENT,
     )
@@ -139,7 +139,7 @@ pub fn cover_map_ceiling(frame: &RenderFrame<'_>) -> f32 {
                 if corner & 2 != 0 { size.y } else { 0.0 },
                 if corner & 4 != 0 { size.z } else { 0.0 },
             );
-            ceiling = cpp_max(ceiling, grid.transform.transform_point(point).y);
+            ceiling = select_max(ceiling, grid.transform.transform_point(point).y);
         }
     }
     ceiling

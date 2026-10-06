@@ -43,6 +43,11 @@ impl World {
         self.clips.insert(clip)
     }
 
+    /// A clip, if the handle is live.
+    pub fn clip(&self, handle: Handle) -> Option<&Clip> {
+        self.clips.get(handle)
+    }
+
     /// Tells whether a clip handle is live.
     pub fn has_clip(&self, handle: Handle) -> bool {
         self.clips.contains(handle)

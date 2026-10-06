@@ -2,9 +2,9 @@
 //! shapes' bodies, the awake and disabled lists, the awake bitmap and the
 //! constraint graph.
 //!
-//! This is the part of the C++ `physics_contacts.cpp` that does not own bodies,
-//! islands or solver sets. Where the C++ reads or changes world state, the
-//! caller does that step with the same order, around the calls here:
+//! This is the part of contact handling that does not own bodies,
+//! islands or solver sets. Where a step reads or changes world state, the
+//! caller does that step in the same order, around the calls here:
 //!
 //! * Creating a contact needs to know whether either body is awake, which the
 //!   caller reads from its body records and passes as `awake`.

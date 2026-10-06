@@ -93,7 +93,7 @@ impl OffscreenTarget {
 }
 
 /// Reads an eight bit colour texture back as tightly packed RGBA8, the way the
-/// C++ renderer captures its swapchain image: the stored bytes as they are,
+/// renderer captures its swapchain image: the stored bytes as they are,
 /// sRGB encoded when the format is, red and blue swapped back for a BGRA
 /// format, and alpha forced opaque. The texture needs `COPY_SRC` usage.
 ///

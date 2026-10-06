@@ -1,10 +1,10 @@
-//! The per-frame snapshot the world renderer draws, mirroring the C++
-//! `RenderFrame`.
+//! The per-frame snapshot the world renderer draws, a plain
+//! data block.
 //!
 //! A [`RenderFrame`] is plain data. It borrows the voxels and palettes of its
 //! grids, and its simulated particles, from whoever built it, so it cannot
 //! outlive them; everything else it holds by value. Enumerations carry the
-//! discriminants of the C++ enums they mirror, which is what the frame block
+//! discriminants of the enums they mirror, which is what the frame block
 //! and the particle records hand to the shaders.
 
 use voxel_math::{Transform, Vec3};
@@ -39,7 +39,7 @@ pub struct Extent {
 }
 
 /// Camera pose, projection and clip data captured for one frame; laid out as
-/// the C++ `RenderCamera`.
+/// `RenderCamera`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Camera {
@@ -55,7 +55,7 @@ pub struct Camera {
     pub near_half_extents: Vec2,
     /// Distance of the near plane in metres.
     pub z_near: f32,
-    /// World to clip matrix in the C++ renderer's Vulkan convention: Y down,
+    /// World to clip matrix in the renderer's Vulkan convention: Y down,
     /// and reversed depth, near at one and far at zero.
     pub view_projection: Mat4,
     /// Whether the projection is orthographic.
@@ -75,8 +75,7 @@ pub enum LightKind {
     Spot = 2,
 }
 
-/// A light's pose, colour and shadowing flags for one frame; laid out as the C++
-/// `RenderLight`.
+/// A light's pose, colour and shadowing flags for one frame; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
@@ -114,7 +113,7 @@ pub struct Light {
 }
 
 impl Default for Light {
-    /// Returns the C++ default: a black directional light that lets every
+    /// Returns the default: a black directional light that lets every
     /// colour through the atmosphere.
     fn default() -> Self {
         Self {
@@ -214,7 +213,7 @@ pub struct Fog {
 }
 
 impl Default for Fog {
-    /// Returns the C++ defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             enabled: false,
@@ -249,7 +248,7 @@ pub struct Atmosphere {
 }
 
 impl Default for Atmosphere {
-    /// Returns the C++ defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             planet_radius: 6_360_000.0,
@@ -309,7 +308,7 @@ pub struct Clouds {
 }
 
 impl Default for Clouds {
-    /// Returns the C++ defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             enabled: false,
@@ -350,7 +349,7 @@ pub struct AutoExposure {
 }
 
 impl Default for AutoExposure {
-    /// Returns the C++ defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             minimum: 0.125,
@@ -448,7 +447,7 @@ pub struct Environment<'a> {
 }
 
 impl Default for Environment<'_> {
-    /// Returns the defaults of the C++ scene environment.
+    /// Returns the default scene environment.
     fn default() -> Self {
         Self {
             background_mode: BackgroundMode::Sky,
@@ -503,7 +502,7 @@ pub struct SurfaceWeather {
 }
 
 impl Default for SurfaceWeather {
-    /// Returns the C++ defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             wetness: 0.0,
@@ -525,7 +524,7 @@ pub struct Lightning {
 }
 
 impl Default for Lightning {
-    /// Returns the C++ defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             flash: 0.0,
@@ -548,7 +547,7 @@ pub struct Weather {
 }
 
 impl Default for Weather {
-    /// Returns the C++ defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             wind: Vec3::ZERO,
@@ -559,8 +558,50 @@ impl Default for Weather {
     }
 }
 
-/// Physical and shading properties of a palette entry, laid out as the C++
-/// `Material`.
+impl Weather {
+    /// Fastest wind speed in metres per second.
+    pub const MAX_WIND_SPEED: f32 = 200.0;
+    /// Smallest side of the cover map in metres.
+    pub const MIN_COVER_EXTENT: f32 = 16.0;
+    /// Largest side of the cover map in metres.
+    pub const MAX_COVER_EXTENT: f32 = 512.0;
+
+    /// Sets the wind, scaling it down to the fastest wind speed.
+    pub fn set_wind(&mut self, velocity: Vec3) {
+        let speed = velocity.length();
+        self.wind = if speed > Self::MAX_WIND_SPEED {
+            velocity * (Self::MAX_WIND_SPEED / speed)
+        } else {
+            velocity
+        };
+    }
+
+    /// Sets the surface weather, clamping its shares to zero through one.
+    pub fn set_surface(&mut self, surface: SurfaceWeather) {
+        self.surface = SurfaceWeather {
+            wetness: surface.wetness.clamp(0.0, 1.0),
+            puddles: surface.puddles.clamp(0.0, 1.0),
+            snow: surface.snow.clamp(0.0, 1.0),
+            covered_wetness: surface.covered_wetness.clamp(0.0, 1.0),
+            snow_color: surface.snow_color,
+        };
+    }
+
+    /// Sets the lightning, keeping the flash from going negative.
+    pub fn set_lightning(&mut self, lightning: Lightning) {
+        self.lightning = Lightning {
+            flash: lightning.flash.max(0.0),
+            color: lightning.color,
+        };
+    }
+
+    /// Sets the side of the cover map, clamped to the supported range.
+    pub fn set_cover_extent(&mut self, meters: f32) {
+        self.cover_extent = meters.clamp(Self::MIN_COVER_EXTENT, Self::MAX_COVER_EXTENT);
+    }
+}
+
+/// Physical and shading properties of a palette entry, laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
@@ -587,7 +628,7 @@ pub struct Material {
 }
 
 impl Default for Material {
-    /// Returns the C++ default material.
+    /// Returns the default material.
     fn default() -> Self {
         Self {
             color: Color::WHITE,
@@ -669,7 +710,7 @@ pub struct WorldVolume {
 }
 
 impl Default for WorldVolume {
-    /// Returns the C++ scene default volume.
+    /// Returns the default volume.
     fn default() -> Self {
         Self {
             enabled: true,
@@ -764,7 +805,7 @@ pub enum ParticleFieldCover {
 }
 
 /// Shared appearance and shading settings for a set of particles; laid out as
-/// the C++ `RenderParticleStyle`.
+/// `RenderParticleStyle`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleStyle {
@@ -805,7 +846,7 @@ pub struct ParticleStyle {
 }
 
 impl Default for ParticleStyle {
-    /// Returns the C++ render style defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             sprite: ParticleSprite::Soft,
@@ -830,7 +871,7 @@ impl Default for ParticleStyle {
 }
 
 /// One particle's state for a frame, referencing a style by index; laid out as
-/// the C++ `RenderParticle`.
+/// `RenderParticle`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Particle {
@@ -855,7 +896,7 @@ pub struct Particle {
 }
 
 impl Default for Particle {
-    /// Returns the C++ defaults: opaque, at the origin.
+    /// Returns the defaults: opaque, at the origin.
     fn default() -> Self {
         Self {
             position: Vec3::ZERO,
@@ -871,8 +912,7 @@ impl Default for Particle {
     }
 }
 
-/// The authored settings of a stateless particle field; laid out as the C++
-/// `ParticleField`.
+/// The authored settings of a stateless particle field; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldSettings {
@@ -913,7 +953,7 @@ pub struct FieldSettings {
 }
 
 impl Default for FieldSettings {
-    /// Returns the C++ defaults.
+    /// Returns the defaults.
     fn default() -> Self {
         Self {
             enabled: false,
@@ -937,8 +977,7 @@ impl Default for FieldSettings {
     }
 }
 
-/// Carried motion of a particle field between steps; laid out as the C++
-/// `ParticleFieldState`.
+/// Carried motion of a particle field between steps; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FieldState {
@@ -953,7 +992,7 @@ pub struct FieldState {
 }
 
 /// A burst of sub particles spawned where a field particle lands; laid out as
-/// the C++ `RenderParticleImpact`.
+/// `RenderParticleImpact`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleImpact {
@@ -994,8 +1033,7 @@ impl Default for ParticleImpact {
     }
 }
 
-/// A stateless field of particles around a centre; laid out as the C++
-/// `RenderParticleField`.
+/// A stateless field of particles around a centre; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleField {

@@ -2,7 +2,7 @@
 //! rays and positions it converts between the screen and the world.
 
 use voxel_math::projection::{self, ClipRange};
-use voxel_math::{Basis, Mat4, Transform, Vec3, cpp_clamp, cpp_max};
+use voxel_math::{Basis, Mat4, Transform, Vec3, select_clamp, select_max};
 use voxel_render::frame::{Camera, Mat4 as FrameMat4, Vec2};
 
 /// A camera component as the scene holds it, with the limits of its setters
@@ -85,7 +85,7 @@ impl CameraSource {
     }
 
     /// Captures the camera for a target of the given aspect ratio: its pose,
-    /// near plane and Vulkan-corrected view projection.
+    /// near plane and depth-corrected view projection.
     pub fn capture(&self, aspect: f32) -> Camera {
         let posed = self.posed();
         let matrix = self.projection(aspect);
@@ -124,19 +124,19 @@ const UNPROJECT_EPSILON: f32 = 1e-6;
 
 /// Clamps a vertical field of view to what a camera accepts.
 pub fn clamp_fov(degrees: f32) -> f32 {
-    cpp_clamp(degrees, MIN_FOV_DEGREES, MAX_FOV_DEGREES)
+    select_clamp(degrees, MIN_FOV_DEGREES, MAX_FOV_DEGREES)
 }
 
 /// Raises an orthographic size to what a camera accepts.
 pub fn clamp_size(size: f32) -> f32 {
-    cpp_max(size, MIN_SIZE)
+    select_max(size, MIN_SIZE)
 }
 
 /// Raises clip distances to what a camera accepts: the near plane at least a
 /// millimetre out, the far plane at least a millimetre beyond it.
 pub fn clamp_clip(clip: ClipRange) -> ClipRange {
-    let z_near = cpp_max(clip.z_near, MIN_Z_NEAR);
-    let z_far = cpp_max(clip.z_far, z_near + MIN_Z_NEAR);
+    let z_near = select_max(clip.z_near, MIN_Z_NEAR);
+    let z_far = select_max(clip.z_far, z_near + MIN_Z_NEAR);
     ClipRange { z_near, z_far }
 }
 

@@ -5,7 +5,7 @@
 //! component registry documents are checked against, and the session protocol
 //! an attached editor serves.
 //!
-//! Nothing here knows a window, a device, a C++ object, the editor or the
+//! Nothing here knows a window, a device, an engine object, the editor or the
 //! command line. Preview and camera behaviour belong to the editor.
 //!
 //! Modules:

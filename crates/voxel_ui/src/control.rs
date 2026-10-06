@@ -87,7 +87,7 @@ pub struct Control {
 }
 
 impl Control {
-    /// A control of a kind, with the defaults its C++ constructor gives it.
+    /// A control of a kind, with the defaults its constructor gives it.
     pub fn new(kind: Kind) -> Self {
         Self {
             name: Vec::new(),

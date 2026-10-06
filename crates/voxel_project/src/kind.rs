@@ -4,8 +4,9 @@
 use std::path::Path;
 
 /// Directory names the project tree never lists or watches.
-const IGNORED_NAMES: [&str; 7] = [
+const IGNORED_NAMES: [&str; 8] = [
     "build",
+    "target",
     ".git",
     ".voxel-editor",
     ".vs",
@@ -23,8 +24,7 @@ pub const ANIMATION_EXTENSION: &str = ".anim";
 /// The extension of particle effect documents.
 pub const PARTICLES_EXTENSION: &str = ".particles";
 
-/// The classification of a project file or folder, numbered as the C++
-/// `EntryKind`.
+/// The classification of a project file or folder, numbered by stable discriminants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum EntryKind {
@@ -46,7 +46,7 @@ pub enum EntryKind {
     Animation = 7,
     /// A particle effect document.
     Particles = 8,
-    /// A C++ source or header.
+    /// A Rust source or a Cargo manifest.
     Source = 9,
     /// A plain text file.
     Text = 10,
@@ -115,10 +115,8 @@ pub fn entry_kind_of(path: &Path) -> EntryKind {
         AUDIO_RESOURCE_EXTENSION => EntryKind::AudioResource,
         PARTICLES_EXTENSION => EntryKind::Particles,
         _ if is_audio_path(path) => EntryKind::Audio,
-        ".cpp" | ".hpp" | ".h" | ".cc" | ".cxx" | ".ixx" => EntryKind::Source,
-        ".txt" | ".md" | ".json" | ".ini" | ".voxel" | ".cmake" | ".toml" | ".yaml" | ".yml" => {
-            EntryKind::Text
-        }
+        ".rs" | ".toml" => EntryKind::Source,
+        ".txt" | ".md" | ".json" | ".ini" | ".voxel" | ".yaml" | ".yml" => EntryKind::Text,
         _ => EntryKind::Other,
     }
 }

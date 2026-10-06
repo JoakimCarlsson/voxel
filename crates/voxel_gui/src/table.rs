@@ -1,7 +1,7 @@
 //! Tables: the two-column property table of the inspector and the general
 //! table of the profiler and project panels.
 //!
-//! [`property_table`] lays labelled rows out the way the C++ inspector's
+//! [`property_table`] lays labelled rows out the way the inspector's
 //! two stretch columns did: the label takes a fixed share of the width, the
 //! value the rest, and a row is as tall as its tallest value. [`table`] is a
 //! general table: a header that stays put while the rows scroll, columns

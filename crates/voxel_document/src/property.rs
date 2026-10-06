@@ -22,7 +22,7 @@ impl Color {
 }
 
 impl Default for Color {
-    /// White, as the C++ engine's default colour.
+    /// White, as the engine's default colour.
     fn default() -> Self {
         Self::new(1.0, 1.0, 1.0)
     }

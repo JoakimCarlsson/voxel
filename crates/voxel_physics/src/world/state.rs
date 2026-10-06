@@ -12,7 +12,7 @@ use crate::collision;
 use crate::contact;
 use crate::solver;
 use crate::world;
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 use voxel_tasks::{Hook, Pool};
 
 use voxel_slot::tagged::{SlotMap, StaleHandle};
@@ -358,7 +358,7 @@ impl World {
         self.settings.substeps = settings.substeps.max(1);
         self.settings.max_steps_per_frame = settings.max_steps_per_frame.max(1);
         self.settings.fixed_step_seconds =
-            cpp_max(settings.fixed_step_seconds, MIN_FIXED_STEP_SECONDS);
+            select_max(settings.fixed_step_seconds, MIN_FIXED_STEP_SECONDS);
         self.contact_solver.set_lane_preference(settings.simd_lanes);
     }
 

@@ -3,7 +3,7 @@
 
 use crate::collision::manifold;
 use crate::shape::Cuboid;
-use voxel_math::{Aabb, Basis, Transform, Vec3, cpp_clamp, cpp_max};
+use voxel_math::{Aabb, Basis, Transform, Vec3, select_clamp, select_max};
 
 use crate::collision::Manifold;
 
@@ -141,7 +141,7 @@ pub fn world_pose(body: &Transform, shape: &Cuboid) -> BoxPose {
 }
 
 /// Returns the basis axis with the given index; any index above one gives z,
-/// as the C++ switch default does.
+///.
 fn axis_of(basis: &Basis, index: i32) -> Vec3 {
     match index {
         0 => basis.x,
@@ -428,7 +428,7 @@ fn reduce_candidates(
     for (i, candidate) in candidates[..count].iter().enumerate() {
         let d = candidate.point - a.point;
         let tangential = d - normal * d.dot(normal);
-        let depth = cpp_max(0.0, -candidate.separation);
+        let depth = select_max(0.0, -candidate.separation);
         let score = tangential.dot(tangential) + 4.0 * depth * depth;
         if REDUCTION_BIAS * score > best_score {
             best_score = score;
@@ -467,7 +467,7 @@ fn reduce_candidates(
         let area_ab = -orientation * (b.point - a.point).cross(p - a.point).dot(normal);
         let area_bc = -orientation * (c.point - b.point).cross(p - b.point).dot(normal);
         let area_ca = -orientation * (a.point - c.point).cross(p - c.point).dot(normal);
-        let score = cpp_max(cpp_max(area_ab, area_bc), area_ca);
+        let score = select_max(select_max(area_ab, area_bc), area_ca);
         if REDUCTION_BIAS * score > best_score {
             best_score = score;
             best_index = i;
@@ -510,10 +510,10 @@ fn closest_points(a: &EdgeSegment, b: &EdgeSegment) -> (Vec3, Vec3) {
     let denominator = 1.0 - dd * dd;
     let mut s = 0.0_f32;
     if denominator > CLOSEST_POINT_PARALLEL {
-        s = cpp_clamp((dd * rb - ra) / denominator, -a.half_length, a.half_length);
+        s = select_clamp((dd * rb - ra) / denominator, -a.half_length, a.half_length);
     }
-    let t = cpp_clamp(dd * s + rb, -b.half_length, b.half_length);
-    s = cpp_clamp(dd * t - ra, -a.half_length, a.half_length);
+    let t = select_clamp(dd * s + rb, -b.half_length, b.half_length);
+    s = select_clamp(dd * t - ra, -a.half_length, a.half_length);
     (a.center + a.direction * s, b.center + b.direction * t)
 }
 

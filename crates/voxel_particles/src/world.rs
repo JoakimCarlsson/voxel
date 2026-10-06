@@ -139,7 +139,10 @@ impl Sim {
 
     /// Counts a collision and spawns sub emitter particles according to the
     /// sub emitter mode.
-    #[allow(clippy::too_many_arguments, reason = "mirrors the C++ reaction step")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the reaction step of the particle model"
+    )]
     fn react(
         &mut self,
         emitter: &mut Emitter,

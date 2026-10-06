@@ -3,7 +3,7 @@
 //! pieces, and the pieces become bodies of their own.
 
 use voxel_grid::{Color, VOXEL_SIZE_METERS};
-use voxel_math::{Transform, Vec3, cpp_max, cpp_min};
+use voxel_math::{Transform, Vec3, select_max, select_min};
 use voxel_slot::Handle;
 
 use super::{Bodies, Body, Host, Kind};
@@ -39,8 +39,7 @@ pub struct Stats {
     pub bodies_created: u32,
 }
 
-/// A shape of a body, as the physics world names it; laid out as the C++
-/// `ShapeRef`.
+/// A shape of a body, as the physics world names it; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShapeRef {
@@ -52,7 +51,7 @@ pub struct ShapeRef {
     pub shape: u32,
 }
 
-/// An impact at one touching point; laid out as the C++ `ImpactSample`.
+/// An impact at one touching point; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Impact {
@@ -99,7 +98,7 @@ pub struct Motion {
     pub angular: Vec3,
 }
 
-/// A cell that failed under stress; laid out as the C++ `GridFailedCell`.
+/// A cell that failed under stress; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FailedCell {
@@ -109,7 +108,7 @@ pub struct FailedCell {
     pub material: u32,
 }
 
-/// What a fracture found; laid out as the C++ `GridFractureSummary`.
+/// What a fracture found; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Summary {
@@ -125,7 +124,7 @@ pub struct Summary {
     pub failed_mass: f32,
 }
 
-/// One group of cells of a fracture; laid out as the C++ `GridComponent`.
+/// One group of cells of a fracture; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Component {
@@ -148,7 +147,7 @@ pub enum Group {
     Failed,
 }
 
-/// A voxel broken off a body; laid out as the C++ `VoxelBreak`.
+/// A voxel broken off a body; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Break {
@@ -166,8 +165,7 @@ pub struct Break {
     pub color: Color,
 }
 
-/// A body that split off a piece, or kept the rest; laid out as the C++
-/// `VoxelBodySplit`.
+/// A body that split off a piece, or kept the rest; laid out with a fixed field order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Split {
@@ -333,7 +331,7 @@ impl Bodies {
         });
         let found = &mut pass[position];
         found.impulse += hit.direction * impulse;
-        found.closing_speed = cpp_max(found.closing_speed, hit.closing_speed);
+        found.closing_speed = select_max(found.closing_speed, hit.closing_speed);
         let pose = host.pose(body).transform;
         let params = ImpactParams {
             radius: settings.maximum_damage_radius,
@@ -524,8 +522,8 @@ impl Bodies {
         }
 
         let released_impulse = damage.impulse.length();
-        let released_speed = cpp_min(
-            released_impulse / cpp_max(summary.failed_mass, 0.001),
+        let released_speed = select_min(
+            released_impulse / select_max(summary.failed_mass, 0.001),
             damage.closing_speed,
         );
         let released_velocity = if source_kind == Kind::Static && released_impulse > 0.0 {

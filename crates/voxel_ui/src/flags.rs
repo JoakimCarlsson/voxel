@@ -1,5 +1,5 @@
 //! The small enumerations that say how a control is placed, sized, picked and
-//! focused. Each reads from the integer the C++ enumeration of the same name
+//! focused. Each reads from the integer the enumeration of the same name
 //! has, and an unknown integer falls back to the default.
 
 /// A side of a rectangle.
@@ -251,8 +251,8 @@ pub struct PresetAnchors {
     pub bottom: f32,
 }
 
-/// The anchors of the layout preset an integer names, in the order the C++
-/// `LayoutPreset` lists them; the top left for any other.
+/// The anchors of the layout preset an integer names, in the order the presets are
+/// listed; the top left for any other.
 pub fn preset_anchors(preset: u32) -> PresetAnchors {
     let (left, top, right, bottom) = match preset {
         1 => (1.0, 0.0, 1.0, 0.0),

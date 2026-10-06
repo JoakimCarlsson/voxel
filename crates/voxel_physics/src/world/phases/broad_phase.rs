@@ -9,7 +9,7 @@ use crate::shape::Cuboid;
 use crate::world;
 use std::ops::Range;
 
-use voxel_math::{Aabb, Transform, cpp_max, cpp_min};
+use voxel_math::{Aabb, Transform, select_max, select_min};
 
 use crate::body::WorldAccess;
 use crate::collision::{BroadPhase, ProxyId, box_aabb, world_pose};
@@ -49,11 +49,11 @@ pub(crate) struct ProxyMove {
 /// Computes how far a proxy fat box extends beyond its tight box: capped at
 /// the maximum margin and proportional to the box size.
 pub(crate) fn shape_margin(shape: &Cuboid) -> f32 {
-    let extent = cpp_max(
-        cpp_max(shape.half_extents.x, shape.half_extents.y),
+    let extent = select_max(
+        select_max(shape.half_extents.x, shape.half_extents.y),
         shape.half_extents.z,
     );
-    cpp_min(MAX_AABB_MARGIN, AABB_MARGIN_FRACTION * 2.0 * extent)
+    select_min(MAX_AABB_MARGIN, AABB_MARGIN_FRACTION * 2.0 * extent)
 }
 
 /// Returns the world box of a body shape grown by the speculative distance.

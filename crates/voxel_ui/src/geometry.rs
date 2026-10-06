@@ -1,9 +1,9 @@
 //! Points, rectangles, colours and margins in pixels, with the arithmetic and
-//! the operand order of the C++ `Vec2`, `Rect2` and `Color4`.
+//! the operand order of `Vec2`, `Rect2` and `Color4`.
 
 use std::ops::{Add, Mul, Sub};
 
-use voxel_math::{cpp_max, cpp_min};
+use voxel_math::{select_max, select_min};
 
 /// A point or an extent in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,12 +22,12 @@ impl Vec2 {
 
     /// The larger of each component, like `std::max` applied to both.
     pub fn max(self, other: Self) -> Self {
-        Self::new(cpp_max(self.x, other.x), cpp_max(self.y, other.y))
+        Self::new(select_max(self.x, other.x), select_max(self.y, other.y))
     }
 
     /// The smaller of each component, like `std::min` applied to both.
     pub fn min(self, other: Self) -> Self {
-        Self::new(cpp_min(self.x, other.x), cpp_min(self.y, other.y))
+        Self::new(select_min(self.x, other.x), select_min(self.y, other.y))
     }
 }
 

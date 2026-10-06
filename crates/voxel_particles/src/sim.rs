@@ -9,7 +9,7 @@ use crate::effect::{ParameterId, parameter, sample_curve, sample_gradient};
 use crate::particle::{Particle, ParticleCollider};
 use crate::random::{curl_noise, mix_float, unit_random};
 
-/// Two pi in single precision, as the C++ engine computes it.
+/// Two pi in single precision, as the engine computes it.
 pub(crate) const TWO_PI: f32 = 2.0 * std::f32::consts::PI;
 /// The shortest lifetime a particle is given.
 const MINIMUM_LIFETIME: f32 = 1e-4;
@@ -48,7 +48,7 @@ const SALT_PARAMETER_BASE: u32 = 32;
 /// World up, +y.
 const WORLD_UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
-/// Converts degrees to radians the way the C++ engine does.
+/// Converts degrees to radians the way the engine does.
 pub(crate) fn radians(degrees: f32) -> f32 {
     degrees * (std::f32::consts::PI / 180.0)
 }

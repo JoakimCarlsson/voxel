@@ -1441,7 +1441,7 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// The default layout has the editor's ratios of the C++ dock builder.
+    /// The default layout has the editor's ratios of the dock builder.
     #[test]
     fn default_layout_matches_the_editor() {
         let state = DockState::editor_default();

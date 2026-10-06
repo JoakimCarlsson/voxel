@@ -1,8 +1,8 @@
 //! The look of the interface as the user's settings choose it: the accent, the
 //! size of the text and the display scale, applied to the toolkit's theme.
 //!
-//! The palette itself is the toolkit's dark palette; the C++ editor's
-//! `theme.cpp` values live there.
+//! The palette itself is the toolkit's dark palette; the editor's
+//! style values live there.
 
 use voxel_gui::{Accent, Theme, TypeScale};
 

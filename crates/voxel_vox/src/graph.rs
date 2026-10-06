@@ -47,7 +47,7 @@ impl Graph {
     }
 
     /// Reads an `nTRN` chunk, using the first frame only. A node id seen again
-    /// keeps its first definition, as in the C++ reader.
+    /// keeps its first definition, as in the reader.
     pub(crate) fn read_transform(&mut self, content: &mut Reader) -> Result<(), Error> {
         let id = content.i32()?;
         let attributes = content.dict()?;

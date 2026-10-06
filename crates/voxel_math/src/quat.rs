@@ -1,4 +1,4 @@
-//! The rotation quaternion, evaluated in the C++ engine's order.
+//! The rotation quaternion, evaluated in a fixed operation order.
 
 use std::ops::Mul;
 
@@ -99,7 +99,7 @@ impl Quat {
         Self::new(n.x, n.y, n.z, half.cos())
     }
 
-    /// Converts a rotation basis to a unit quaternion with the C++ branch
+    /// Converts a rotation basis to a unit quaternion with the branch
     /// order: positive trace first, then the largest diagonal entry.
     pub fn from_basis(basis: Basis) -> Self {
         let b = basis;

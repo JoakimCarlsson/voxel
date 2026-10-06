@@ -21,7 +21,7 @@ pub enum TrackKind {
 }
 
 impl TrackKind {
-    /// Decodes the integer the C++ side stores; unknown values are position.
+    /// Decodes the stored integer; unknown values are position.
     pub fn from_code(code: u32) -> Self {
         match code {
             1 => Self::Rotation,
@@ -32,7 +32,7 @@ impl TrackKind {
         }
     }
 
-    /// The integer the C++ side stores.
+    /// The stored integer.
     pub fn code(self) -> u32 {
         match self {
             Self::Position => 0,
@@ -66,7 +66,7 @@ pub enum Interpolation {
 }
 
 impl Interpolation {
-    /// Decodes the integer the C++ side stores; unknown values are linear.
+    /// Decodes the stored integer; unknown values are linear.
     pub fn from_code(code: u32) -> Self {
         match code {
             0 => Self::Nearest,
@@ -89,7 +89,7 @@ pub enum LoopMode {
 }
 
 impl LoopMode {
-    /// Decodes the integer the C++ side stores; unknown values do not loop.
+    /// Decodes the stored integer; unknown values do not loop.
     pub fn from_code(code: u32) -> Self {
         match code {
             1 => Self::Linear,

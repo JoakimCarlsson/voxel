@@ -45,7 +45,7 @@ pub enum DialogKind {
 }
 
 impl DialogKind {
-    /// The kind with this number in the C ABI.
+    /// The kind with this number by stable discriminant.
     pub fn from_id(id: u32) -> Option<Self> {
         match id {
             0 => Some(Self::OpenFile),

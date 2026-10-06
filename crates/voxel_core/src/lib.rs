@@ -8,5 +8,5 @@ mod frame_loop;
 mod options;
 
 pub use clock::{FrameClock, FrameTiming, StepMode, StepPlan};
-pub use frame_loop::{Io, LoopConfig, LoopError, LoopHost, NO_EVENT, Op, run_frame_loop};
+pub use frame_loop::{Io, LoopConfig, LoopError, LoopHost, NO_EVENT, Op, Zone, run_frame_loop};
 pub use options::{RunOptions, parse_run_options};

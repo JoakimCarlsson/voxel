@@ -1,6 +1,6 @@
 //! A light as the shaders read it.
 
-use voxel_math::{Vec3, cpp_max};
+use voxel_math::{Vec3, select_max};
 
 use crate::frame::{Light, LightKind};
 
@@ -87,6 +87,6 @@ impl From<&Light> for GpuLight {
 fn spot_cone(angle_degrees: f32, blend: f32) -> (f32, f32) {
     let cos_outer = angle_degrees.to_radians().cos();
     let cos_inner = (angle_degrees * (1.0 - blend)).to_radians().cos();
-    let scale = 1.0 / cpp_max(cos_inner - cos_outer, MIN_CONE_RANGE);
+    let scale = 1.0 / select_max(cos_inner - cos_outer, MIN_CONE_RANGE);
     (scale, -cos_outer * scale)
 }

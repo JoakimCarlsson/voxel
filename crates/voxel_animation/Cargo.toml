@@ -1,6 +1,6 @@
 [package]
 name = "voxel_animation"
-description = "Animation clips, sampling, players, blending and event firing, evaluated in the C++ engine's order."
+description = "Animation clips, sampling, players, blending and event firing, evaluated in a fixed operation order."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

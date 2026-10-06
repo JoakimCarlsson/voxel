@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use voxel_math::{Vec3, cpp_clamp, cpp_max};
+use voxel_math::{Vec3, select_clamp, select_max};
 
 use crate::frame::{Grid, GridDims, GridHandle, Material, PALETTE_SIZE, VOXEL_SIZE_METERS};
 
@@ -76,10 +76,10 @@ impl PaletteEntry {
     pub fn of(material: &Material) -> Self {
         Self {
             color: [material.color.r, material.color.g, material.color.b],
-            emissive: cpp_max(material.emissive, 0.0),
-            roughness: cpp_clamp(material.roughness, 0.02, 1.0),
-            metallic: cpp_clamp(material.metallic, 0.0, 1.0),
-            transmission: cpp_clamp(material.transmission, 0.0, 1.0),
+            emissive: select_max(material.emissive, 0.0),
+            roughness: select_clamp(material.roughness, 0.02, 1.0),
+            metallic: select_clamp(material.metallic, 0.0, 1.0),
+            transmission: select_clamp(material.transmission, 0.0, 1.0),
             padding: 0.0,
         }
     }
@@ -185,22 +185,22 @@ pub fn world_bounds(record: &GridRecord) -> (Vec3, Vec3) {
     let (mut low, mut high) = (origin, origin);
     for edge in edges {
         low = Vec3::new(
-            low.x + cpp_min_zero(edge.x),
-            low.y + cpp_min_zero(edge.y),
-            low.z + cpp_min_zero(edge.z),
+            low.x + select_min_zero(edge.x),
+            low.y + select_min_zero(edge.y),
+            low.z + select_min_zero(edge.z),
         );
         high = Vec3::new(
-            high.x + cpp_max(edge.x, 0.0),
-            high.y + cpp_max(edge.y, 0.0),
-            high.z + cpp_max(edge.z, 0.0),
+            high.x + select_max(edge.x, 0.0),
+            high.y + select_max(edge.y, 0.0),
+            high.z + select_max(edge.z, 0.0),
         );
     }
     (low, high)
 }
 
 /// `std::min(value, 0.0F)`.
-fn cpp_min_zero(value: f32) -> f32 {
-    voxel_math::cpp_min(value, 0.0)
+fn select_min_zero(value: f32) -> f32 {
+    voxel_math::select_min(value, 0.0)
 }
 
 /// Occupancy bits remembered for a grid until its voxels change.

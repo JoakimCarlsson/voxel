@@ -1,5 +1,5 @@
 //! Typed reads of the properties of a component record, with the fallback of
-//! the C++ engine when a property is missing or of another type.
+//! the engine when a property is missing or of another type.
 
 use voxel_document::{AssetReference, Color, ComponentRecord, PropertyType, PropertyValue};
 use voxel_math::Vec3;

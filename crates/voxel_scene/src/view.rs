@@ -1,7 +1,7 @@
 //! The limits the setters of lights and the world volume apply, the basis that
 //! faces a light along a direction, and the volume's size in voxels.
 
-use voxel_math::{Basis, Transform, Vec3, cpp_clamp, cpp_max};
+use voxel_math::{Basis, Transform, Vec3, select_clamp, select_max};
 
 use crate::camera::looking_at;
 
@@ -55,12 +55,12 @@ pub enum Limit {
 /// Applies the limit of a setting to a value.
 pub fn clamp_light(limit: Limit, value: f32) -> f32 {
     match limit {
-        Limit::Energy => cpp_max(value, 0.0),
-        Limit::AngularSize => cpp_clamp(value, 0.0, MAX_ANGULAR_SIZE),
-        Limit::Range => cpp_clamp(value, MIN_RANGE, MAX_RANGE),
-        Limit::Size => cpp_clamp(value, 0.0, MAX_SIZE),
-        Limit::SpotAngle => cpp_clamp(value, MIN_SPOT_ANGLE, MAX_SPOT_ANGLE),
-        Limit::SpotBlend => cpp_clamp(value, 0.0, 1.0),
+        Limit::Energy => select_max(value, 0.0),
+        Limit::AngularSize => select_clamp(value, 0.0, MAX_ANGULAR_SIZE),
+        Limit::Range => select_clamp(value, MIN_RANGE, MAX_RANGE),
+        Limit::Size => select_clamp(value, 0.0, MAX_SIZE),
+        Limit::SpotAngle => select_clamp(value, MIN_SPOT_ANGLE, MAX_SPOT_ANGLE),
+        Limit::SpotBlend => select_clamp(value, 0.0, 1.0),
     }
 }
 
@@ -79,7 +79,7 @@ pub fn light_facing(origin: Vec3, world_direction: Vec3) -> Basis {
 /// A world extent in voxels, rounded up to the alignment and capped.
 fn axis_dims(extent: f32) -> u32 {
     let voxels = extent / VOXEL_SIZE;
-    let rounded = cpp_max(voxels, ALIGNMENT as f32) as u32;
+    let rounded = select_max(voxels, ALIGNMENT as f32) as u32;
     let aligned = rounded.div_ceil(ALIGNMENT) * ALIGNMENT;
     aligned.min(MAX_DIM)
 }

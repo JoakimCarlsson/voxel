@@ -35,7 +35,7 @@ pub enum ModalKind {
     NewAnimation,
     /// A new particle effect.
     NewParticles,
-    /// A new C++ behaviour.
+    /// A new Rust behaviour.
     NewBehavior,
     /// Rename a file or folder.
     Rename,
@@ -434,7 +434,7 @@ pub fn commit_create_document(
     Ok(())
 }
 
-/// Asks for a C++ behaviour to be created.
+/// Asks for a Rust behaviour to be created.
 pub fn commit_create_behavior(context: &mut EditorContext, wanted: &str) -> Result<(), String> {
     if wanted.is_empty() {
         return Err("The behaviour needs a name".to_owned());

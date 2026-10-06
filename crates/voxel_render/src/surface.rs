@@ -5,7 +5,7 @@ use crate::device::{Gpu, RenderError};
 /// A window surface and its configuration.
 ///
 /// The swapchain format is an sRGB one whenever the surface offers it, as the
-/// C++ renderer chose `B8G8R8A8_SRGB`: the tone map then leaves the encoding
+/// renderer chose `B8G8R8A8_SRGB`: the tone map then leaves the encoding
 /// to the hardware, and the interface pass writes their
 /// colours into it exactly as they did there. The images can be copied from,
 /// when the surface allows it, so a frame can be captured.
@@ -99,7 +99,7 @@ impl Surface {
     }
 
     /// Selects the present mode: first in, first out with vsync; without it,
-    /// immediate, else mailbox, else first in, first out, as the C++ renderer
+    /// immediate, else mailbox, else first in, first out, as the renderer
     /// chose. The swapchain is configured again when the mode changes.
     pub fn set_vsync(&mut self, gpu: &Gpu, enabled: bool) {
         let mode = if enabled {

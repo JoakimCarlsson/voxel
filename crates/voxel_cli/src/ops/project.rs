@@ -21,7 +21,7 @@ pub fn commands() -> Vec<CommandSpec> {
         CommandSpec::new(
             "project",
             "init",
-            "Create a project with its CMake project and startup scene",
+            "Create a Cargo game project with its startup scene",
             project_init,
         )
         .mutating()
@@ -54,7 +54,7 @@ pub fn commands() -> Vec<CommandSpec> {
         CommandSpec::new(
             "behavior",
             "new",
-            "Scaffold a C++ behaviour and list it in CMakeLists.txt",
+            "Scaffold a Rust behaviour and register it in src/behaviors/mod.rs",
             behavior_new,
         )
         .mutating()
@@ -70,7 +70,6 @@ pub fn commands() -> Vec<CommandSpec> {
                 ArgumentType::String,
                 "Recipes to scaffold, comma separated",
             ),
-            value_option("directory", ArgumentType::Path, "Where to write the source"),
         ]),
         CommandSpec::new(
             "behavior",
@@ -82,14 +81,13 @@ pub fn commands() -> Vec<CommandSpec> {
     ]
 }
 
-/// The engine source directory this build was made from.
+/// The `voxel_engine` crate directory this build was made from, which a new
+/// project depends on.
 pub fn engine_directory() -> PathBuf {
     lexically_normal(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join("..")
-            .join("cpp")
-            .join("engine"),
+            .join("voxel_engine"),
     )
 }
 
@@ -117,7 +115,7 @@ fn project_info(context: &mut Context, _call: &Invocation) -> OpResult {
     fields(out)
 }
 
-/// Creates a project with its CMake project and startup scene.
+/// Creates a project with its Cargo manifest and startup scene.
 fn project_init(context: &mut Context, call: &Invocation) -> OpResult {
     let wanted = call.argument(0);
     let root = if wanted.is_empty() {
@@ -210,7 +208,7 @@ fn ui_new(context: &mut Context, call: &Invocation) -> OpResult {
 /// Lists the engine capabilities a new behaviour can start from.
 fn behavior_recipe_list(_context: &mut Context, _call: &Invocation) -> OpResult {
     let mut out = Value::array();
-    for recipe in behavior_recipes(&engine_directory()) {
+    for recipe in behavior_recipes() {
         let mut row = Value::object();
         row.set("recipe", recipe.key);
         row.set("summary", recipe.summary);
@@ -219,19 +217,18 @@ fn behavior_recipe_list(_context: &mut Context, _call: &Invocation) -> OpResult 
     rows(out)
 }
 
-/// Scaffolds a C++ behaviour and lists it in `CMakeLists.txt`.
+/// Scaffolds a Rust behaviour and registers it in `src/behaviors/mod.rs`.
 fn behavior_new(context: &mut Context, call: &Invocation) -> OpResult {
-    let engine = engine_directory();
     let mut request = BehaviorRequest {
         name: call.argument(0).to_owned(),
         type_key: call.option_or("key", ""),
         ..BehaviorRequest::default()
     };
+    let known = behavior_recipes();
     for one in call.option_or("with", "").split(',') {
         if one.is_empty() {
             continue;
         }
-        let known = behavior_recipes(&engine);
         if !known.iter().any(|recipe| recipe.key == one) {
             let named = known
                 .iter()
@@ -248,7 +245,6 @@ fn behavior_new(context: &mut Context, call: &Invocation) -> OpResult {
         }
         request.recipes.push(one.to_owned());
     }
-    request.directory = call.option_or("directory", "");
     if request.name.is_empty() {
         return failed(
             ExitCode::Usage,
@@ -269,7 +265,7 @@ fn behavior_new(context: &mut Context, call: &Invocation) -> OpResult {
     if context.options().dry_run {
         return dry_run(out, "New Behaviour");
     }
-    let made = add_behavior(context.root(), &engine, &request);
+    let made = add_behavior(context.root(), &request);
     if !made.ok {
         return failed(ExitCode::Operation, "create_failed", made.message);
     }

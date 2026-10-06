@@ -2,8 +2,7 @@
 //!
 //! Owns: the window, its input events as plain data, the cursor, the clipboard,
 //! file dialogs, the per-user directories, the file manager and the embedding
-//! of another process's window over a region of this one. The crate has no C
-//! ABI: `voxel_native` exposes it, and the C++ frame loop owns the event loop by
+//! of another process's window over a region of this one. The frame loop owns the event loop by
 //! pumping it once per frame with [`EventPump::pump`], never by handing control
 //! to winit.
 //!
