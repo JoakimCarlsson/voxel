@@ -19,7 +19,11 @@ Plain data mirroring [`Environment`](../scene/environment.md):
 `taa_enabled`, `taa_history_weight`, `bloom_enabled`, `bloom_threshold`,
 `bloom_intensity`, `exposure`, `exposure_mode`, `auto_exposure`, an
 [`AutoExposure`](../scene/environment.md#exposure-and-tonemapping),
-`tonemapper`, `fog`, a [`Fog`](../scene/environment.md#fog), `clouds`, a
+`tonemapper`, `depth_of_field`, a
+[`DepthOfField`](../scene/environment.md#depth-of-field-and-motion-blur),
+`motion_blur`, a
+[`MotionBlur`](../scene/environment.md#depth-of-field-and-motion-blur), `fog`,
+a [`Fog`](../scene/environment.md#fog), `clouds`, a
 [`Clouds`](../scene/environment.md#clouds), and `atmosphere`, an
 [`Atmosphere`](../scene/environment.md#atmosphere). The cloud weather map is
 runtime only and is not part of the settings.

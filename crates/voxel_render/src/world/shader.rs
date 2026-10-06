@@ -48,6 +48,9 @@ pub const PARTICLE: &str = include_str!("../shaders/particle.wgsl");
 /// Ray-free particle lighting.
 pub const PARTICLE_ANALYTIC: &str = include_str!("../shaders/particle_analytic.wgsl");
 
+/// The block of the depth of field and motion blur passes.
+pub const POST: &str = include_str!("../shaders/post.wgsl");
+
 /// The tone curve.
 pub const TONEMAP_CURVE: &str = include_str!("../shaders/tonemap_curve.wgsl");
 

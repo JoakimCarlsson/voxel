@@ -13,7 +13,7 @@ use crate::targets::{BLOOM_LEVELS, Targets};
 use crate::uniforms::{
     FrameHistory, adapt_exposure, auto_exposure_factor, jittered_view_projection,
 };
-use crate::world::bindings::{Bindings, METER_BYTES};
+use crate::world::bindings::{Bindings, METER_BYTES, POST_SOURCE};
 
 use crate::weather::{COVER_MAP_SIZE, FLAG_COVER, FLAG_SHARP, FLAG_SURFACE, weather_flags};
 use crate::world::bindings::Resources;
@@ -27,6 +27,65 @@ use crate::world::profile::{GpuProfile, Timings, ZoneRecorder};
 
 /// The a-trous step sizes of the two iterations.
 const ATROUS_ITERATIONS: usize = 2;
+
+/// How fast the auto focus eases toward the measured distance, per second.
+const FOCUS_SPEED: f32 = 6.0;
+
+/// The longest motion blur streak as a share of the image height.
+const MAX_MOTION_SHARE: f32 = 0.04;
+
+/// The block the depth of field and motion blur passes read.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PostParams {
+    /// Inverse of the manual focus distance.
+    focus_inverse: f32,
+    /// One when the measured focus is used.
+    auto_focus: u32,
+    /// Blur radius in pixels per dioptre away from the focus.
+    blur_scale: f32,
+    /// Largest blur radius in pixels.
+    max_radius: f32,
+    /// Share of the way the auto focus eases toward the measured distance this frame.
+    focus_blend: f32,
+    /// Share of a frame the shutter stays open.
+    shutter: f32,
+    /// Longest motion blur streak in pixels.
+    max_motion: f32,
+    /// Padding to 32 bytes.
+    padding: u32,
+}
+
+/// The post effects a frame runs.
+#[derive(Clone, Copy)]
+struct PostPlan {
+    /// Whether motion blur runs.
+    motion_blur: bool,
+    /// Whether depth of field runs.
+    depth_of_field: bool,
+    /// Whether the depth of field measures its focus.
+    auto_focus: bool,
+}
+
+impl PostPlan {
+    /// The effects the environment of `frame` turns on.
+    fn of(frame: &RenderFrame<'_>) -> Self {
+        let environment = &frame.environment;
+        let depth_of_field = &environment.depth_of_field;
+        let motion_blur = &environment.motion_blur;
+        let dof = depth_of_field.enabled && depth_of_field.aperture > 0.0;
+        Self {
+            motion_blur: motion_blur.enabled && motion_blur.shutter > 0.0,
+            depth_of_field: dof,
+            auto_focus: dof && depth_of_field.auto_focus,
+        }
+    }
+
+    /// Whether any effect writes the post colour.
+    fn any(self) -> bool {
+        self.motion_blur || self.depth_of_field
+    }
+}
 
 /// The block a bloom downsample level reads.
 #[repr(C)]
@@ -103,6 +162,8 @@ struct Recording<'a> {
     wants_meter: bool,
     /// What the fog passes do.
     fog: Option<FogPlan>,
+    /// The post effects that run.
+    post: PostPlan,
     /// The group to draw the debug lines with and how many there are.
     debug: Option<(wgpu::BindGroup, u32)>,
 }
@@ -288,6 +349,7 @@ impl WorldRenderer {
         );
         let fog_plan = self.plan_fog(gpu, frame, extent);
         self.write_bloom_params(gpu, frame);
+        self.write_post_params(gpu, frame);
         let rect = output.rect();
         gpu.queue.write_buffer(
             &self.present,
@@ -321,6 +383,7 @@ impl WorldRenderer {
             rect,
             wants_meter,
             fog: fog_plan,
+            post: PostPlan::of(frame),
             debug,
         };
         self.record(&mut encoder, &recording, &mut zones);
@@ -515,6 +578,95 @@ impl WorldRenderer {
         }
     }
 
+    /// Writes the block the depth of field and motion blur passes read.
+    fn write_post_params(&self, gpu: &Gpu, frame: &RenderFrame<'_>) {
+        let Some(bindings) = self.bindings.as_ref() else {
+            return;
+        };
+        let environment = &frame.environment;
+        let depth_of_field = &environment.depth_of_field;
+        let height = frame.extent.height.max(1) as f32;
+        let focus_blend = if self.history.frame_index == 0 {
+            1.0
+        } else {
+            1.0 - (-FOCUS_SPEED * frame.delta_seconds.max(0.0)).exp()
+        };
+        let contents = PostParams {
+            focus_inverse: 1.0 / depth_of_field.focus_distance.max(1e-3),
+            auto_focus: u32::from(depth_of_field.auto_focus),
+            blur_scale: depth_of_field.aperture * height,
+            max_radius: depth_of_field.max_radius,
+            focus_blend,
+            shutter: environment.motion_blur.shutter,
+            max_motion: MAX_MOTION_SHARE * height,
+            padding: 0,
+        };
+        gpu.queue.write_buffer(
+            &bindings.post_params.buffer,
+            0,
+            bytemuck::bytes_of(&contents),
+        );
+    }
+
+    /// Records motion blur over the anti-aliased colour, then depth of field
+    /// over the result, into the post colour.
+    fn record_post(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        zones: &mut ZoneRecorder,
+        targets: &Targets,
+        bindings: &Bindings,
+        parity: usize,
+        plan: PostPlan,
+    ) {
+        let group = self.buffers.group();
+        let params = Some(&bindings.post_params.group);
+        let full = targets.extent;
+        if plan.motion_blur {
+            zones.zone(encoder, "motion blur", |encoder, _| {
+                self.pipelines.motion_blur.dispatch(
+                    encoder,
+                    group,
+                    &bindings.motion_blur[parity],
+                    params,
+                    full,
+                );
+            });
+        }
+        if plan.depth_of_field {
+            zones.zone(encoder, "depth of field", |encoder, _| {
+                if plan.auto_focus {
+                    self.pipelines.dof_focus.dispatch_groups(
+                        encoder,
+                        group,
+                        &bindings.dof_focus,
+                        params,
+                        (1, 1, 1),
+                    );
+                }
+                let source = if plan.motion_blur {
+                    POST_SOURCE
+                } else {
+                    parity
+                };
+                self.pipelines.dof_prepare.dispatch(
+                    encoder,
+                    group,
+                    &bindings.dof_prepare[source],
+                    params,
+                    full,
+                );
+                self.pipelines.dof_gather.dispatch(
+                    encoder,
+                    group,
+                    &bindings.dof_gather,
+                    params,
+                    full,
+                );
+            });
+        }
+    }
+
     /// Maps the readback buffer so the next frame can adopt the metered exposure.
     fn request_meter_readback(&mut self) {
         let ready = Arc::new(AtomicBool::new(false));
@@ -672,9 +824,15 @@ impl WorldRenderer {
                 );
             });
         }
+        self.record_post(encoder, zones, targets, bindings, parity, recording.post);
+        let source = if recording.post.any() {
+            POST_SOURCE
+        } else {
+            parity
+        };
         if settings.bloom_enabled && settings.bloom_intensity > 0.0 {
             zones.zone(encoder, "bloom", |encoder, _| {
-                self.record_bloom(encoder, targets, bindings, parity);
+                self.record_bloom(encoder, targets, bindings, source);
             });
         }
         if weather & FLAG_SHARP != 0 {
@@ -692,7 +850,7 @@ impl WorldRenderer {
             });
         }
         zones.zone(encoder, "composite", |encoder, _| {
-            self.record_present(encoder, bindings, parity, recording);
+            self.record_present(encoder, bindings, source, recording);
         });
     }
 
@@ -751,20 +909,25 @@ impl WorldRenderer {
         }
     }
 
-    /// Records the bloom pyramid: downsample to the smallest level, then upsample back.
+    /// Records the bloom pyramid over the finished colour of `source`:
+    /// downsample to the smallest level, then upsample back.
     fn record_bloom(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
         bindings: &Bindings,
-        parity: usize,
+        source: usize,
     ) {
         for level in 0..BLOOM_LEVELS {
             let params = &bindings.bloom_params[level];
+            let group = match level {
+                0 => &bindings.bloom_extract[source],
+                _ => &bindings.bloom_down[level - 1],
+            };
             self.pipelines.bloom_down.dispatch(
                 encoder,
                 self.buffers.group(),
-                &bindings.bloom_down[level][parity],
+                group,
                 Some(&params.group),
                 targets.bloom_extent(level),
             );
@@ -780,13 +943,13 @@ impl WorldRenderer {
         }
     }
 
-    /// Records the pass that tone maps the colour into the output's rectangle
-    /// and draws the debug lines over it.
+    /// Records the pass that tone maps the finished colour of `source` into
+    /// the output's rectangle and draws the debug lines over it.
     fn record_present(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         bindings: &Bindings,
-        parity: usize,
+        source: usize,
         recording: &Recording<'_>,
     ) {
         let rect = recording.rect;
@@ -818,7 +981,7 @@ impl WorldRenderer {
         pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
         pass.set_pipeline(&self.pipelines.tonemap.pipeline);
         pass.set_bind_group(0, self.buffers.group(), &[]);
-        pass.set_bind_group(1, &bindings.tonemap[parity], &[]);
+        pass.set_bind_group(1, &bindings.tonemap[source], &[]);
         pass.draw(0..3, 0..1);
         if let Some((group, count)) = &recording.debug {
             self.debug

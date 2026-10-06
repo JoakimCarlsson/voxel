@@ -237,6 +237,73 @@ fn bloom(cx: &RowContext<'_>, settings: &SceneSettings) -> Box<dyn voxel_gui::El
     group.finish()
 }
 
+/// The depth of field rows.
+fn depth_of_field(
+    cx: &RowContext<'_>,
+    settings: &SceneSettings,
+) -> Box<dyn voxel_gui::Element<Message>> {
+    let mut group = Group::new(cx, "depth_of_field");
+    let depth_of_field = &settings.environment.depth_of_field;
+    group.flag("Enabled", depth_of_field.enabled, |s, v| {
+        s.environment.depth_of_field.enabled = v;
+    });
+    if depth_of_field.enabled {
+        group.flag("Auto focus", depth_of_field.auto_focus, |s, v| {
+            s.environment.depth_of_field.auto_focus = v;
+        });
+        if !depth_of_field.auto_focus {
+            group.float(
+                "Focus distance",
+                depth_of_field.focus_distance,
+                (0.1, 10_000.0),
+                0.05,
+                "%.2f",
+                |s, v| s.environment.depth_of_field.focus_distance = v,
+            );
+        }
+        group.float(
+            "Aperture",
+            depth_of_field.aperture,
+            (0.0, 1.0),
+            0.001,
+            "%.3f",
+            |s, v| s.environment.depth_of_field.aperture = v,
+        );
+        group.float(
+            "Max radius",
+            depth_of_field.max_radius,
+            (1.0, 32.0),
+            0.1,
+            "%.1f",
+            |s, v| s.environment.depth_of_field.max_radius = v,
+        );
+    }
+    group.finish()
+}
+
+/// The motion blur rows.
+fn motion_blur(
+    cx: &RowContext<'_>,
+    settings: &SceneSettings,
+) -> Box<dyn voxel_gui::Element<Message>> {
+    let mut group = Group::new(cx, "motion_blur");
+    let motion_blur = &settings.environment.motion_blur;
+    group.flag("Enabled", motion_blur.enabled, |s, v| {
+        s.environment.motion_blur.enabled = v;
+    });
+    if motion_blur.enabled {
+        group.float(
+            "Shutter",
+            motion_blur.shutter,
+            (0.0, 1.0),
+            0.01,
+            "%.2f",
+            |s, v| s.environment.motion_blur.shutter = v,
+        );
+    }
+    group.finish()
+}
+
 /// The fog rows.
 fn fog(cx: &RowContext<'_>, settings: &SceneSettings) -> Box<dyn voxel_gui::Element<Message>> {
     let mut group = Group::new(cx, "fog");
@@ -991,6 +1058,12 @@ pub fn groups(
         ("env.shadows", "Shadows", shadows(cx, settings)),
         ("env.taa", "TAA", taa(cx, settings)),
         ("env.bloom", "Bloom", bloom(cx, settings)),
+        (
+            "env.depth_of_field",
+            "Depth of Field",
+            depth_of_field(cx, settings),
+        ),
+        ("env.motion_blur", "Motion Blur", motion_blur(cx, settings)),
         ("env.fog", "Fog", fog(cx, settings)),
         ("env.clouds", "Clouds", clouds(cx, settings)),
     ];

@@ -11,7 +11,7 @@ use crate::world::layout::{
 };
 use crate::world::shader::{
     ATMOSPHERE, CLOUDS, COVER, FOG, FOG_SHADOW, FRAME, LIGHT_SAMPLE, LIGHTING, NOISE,
-    PARTICLE_VOLUME, SKY, TONEMAP_CURVE, TRACE, WEATHER, module,
+    PARTICLE_VOLUME, POST, SKY, TONEMAP_CURVE, TRACE, WEATHER, module,
 };
 
 /// Threads along one side of a compute workgroup.
@@ -159,6 +159,14 @@ pub struct Pipelines {
     pub composite: ComputePass,
     /// Temporal anti-aliasing.
     pub taa: ComputePass,
+    /// Motion blur.
+    pub motion_blur: ComputePass,
+    /// Measures the auto focus distance.
+    pub dof_focus: ComputePass,
+    /// Pairs the colour with its depth of field blur radius.
+    pub dof_prepare: ComputePass,
+    /// Gathers the depth of field blur.
+    pub dof_gather: ComputePass,
     /// Bloom downsample.
     pub bloom_down: ComputePass,
     /// Bloom upsample.
@@ -327,6 +335,51 @@ impl Pipelines {
                     read(7),
                 ],
                 None,
+            ),
+            motion_blur: ComputePass::new(
+                device,
+                "motion blur",
+                &[FRAME, POST, include_str!("../shaders/motion_blur.wgsl")],
+                frame_layout,
+                &[read(0), read(1), read_uint(2), write(3)],
+                Some(&params),
+            ),
+            dof_focus: ComputePass::new(
+                device,
+                "dof focus",
+                &[FRAME, POST, include_str!("../shaders/dof_focus.wgsl")],
+                frame_layout,
+                &[
+                    read(0),
+                    storage_buffer(1, wgpu::ShaderStages::COMPUTE, false),
+                ],
+                Some(&params),
+            ),
+            dof_prepare: ComputePass::new(
+                device,
+                "dof prepare",
+                &[FRAME, POST, include_str!("../shaders/dof_prepare.wgsl")],
+                frame_layout,
+                &[
+                    read(0),
+                    read(1),
+                    storage_buffer(2, wgpu::ShaderStages::COMPUTE, true),
+                    write(3),
+                ],
+                Some(&params),
+            ),
+            dof_gather: ComputePass::new(
+                device,
+                "dof gather",
+                &[
+                    FRAME,
+                    NOISE,
+                    POST,
+                    include_str!("../shaders/dof_gather.wgsl"),
+                ],
+                frame_layout,
+                &[read(0), write(1)],
+                Some(&params),
             ),
             bloom_down: ComputePass::new(
                 device,

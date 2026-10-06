@@ -178,6 +178,10 @@ pub struct Targets {
     pub color_history: Pair,
     /// Surface identity of the colour history.
     pub color_meta: Pair,
+    /// The colour with its depth of field blur radius.
+    pub dof_input: Image,
+    /// The colour after motion blur and depth of field.
+    pub post_color: Image,
     /// The bloom downsample levels.
     pub bloom_down: Vec<Image>,
     /// The bloom upsample levels.
@@ -286,6 +290,8 @@ impl Targets {
             color_current: hdr("color current", extent, Role::Storage),
             color_history: pair(device, "color history", extent, Rgba16Float, Role::Storage),
             color_meta: pair(device, "color meta", extent, Rg32Uint, Role::Storage),
+            dof_input: hdr("dof input", extent, Role::Storage),
+            post_color: hdr("post color", extent, Role::Storage),
             bloom_down: (0..BLOOM_LEVELS)
                 .map(|level| hdr("bloom down", bloom_extent(level), Role::Storage))
                 .collect(),

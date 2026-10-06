@@ -268,6 +268,27 @@ const SETTINGS: &[SettingSpec] = &[
             };
         },
     ),
+    boolean("environment.depth_of_field_enabled", |s| {
+        &mut s.environment.depth_of_field.enabled
+    }),
+    boolean("environment.depth_of_field_auto_focus", |s| {
+        &mut s.environment.depth_of_field.auto_focus
+    }),
+    float("environment.depth_of_field_focus_distance", |s| {
+        &mut s.environment.depth_of_field.focus_distance
+    }),
+    float("environment.depth_of_field_aperture", |s| {
+        &mut s.environment.depth_of_field.aperture
+    }),
+    float("environment.depth_of_field_max_radius", |s| {
+        &mut s.environment.depth_of_field.max_radius
+    }),
+    boolean("environment.motion_blur_enabled", |s| {
+        &mut s.environment.motion_blur.enabled
+    }),
+    float("environment.motion_blur_shutter", |s| {
+        &mut s.environment.motion_blur.shutter
+    }),
     boolean("environment.fog_enabled", |s| {
         &mut s.environment.fog.enabled
     }),

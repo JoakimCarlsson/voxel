@@ -231,6 +231,53 @@ impl Default for AutoExposure {
     }
 }
 
+/// Depth of field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DepthOfField {
+    /// Whether depth of field is drawn.
+    pub enabled: bool,
+    /// Whether the focus follows what the middle of the view sees.
+    pub auto_focus: bool,
+    /// The focus distance in metres when the focus is manual.
+    pub focus_distance: f32,
+    /// The lens aperture in metres.
+    pub aperture: f32,
+    /// The largest blur radius in pixels.
+    pub max_radius: f32,
+}
+
+impl Default for DepthOfField {
+    /// Disabled depth of field focused automatically.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_focus: true,
+            focus_distance: 10.0,
+            aperture: 0.02,
+            max_radius: 12.0,
+        }
+    }
+}
+
+/// Motion blur.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MotionBlur {
+    /// Whether motion blur is drawn.
+    pub enabled: bool,
+    /// The share of a frame the shutter stays open.
+    pub shutter: f32,
+}
+
+impl Default for MotionBlur {
+    /// Disabled motion blur with a half frame shutter.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            shutter: 0.5,
+        }
+    }
+}
+
 /// The authored environment of a scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnvironmentSettings {
@@ -290,6 +337,10 @@ pub struct EnvironmentSettings {
     pub auto_exposure: AutoExposure,
     /// The tonemapper.
     pub tonemapper: Tonemapper,
+    /// The depth of field.
+    pub depth_of_field: DepthOfField,
+    /// The motion blur.
+    pub motion_blur: MotionBlur,
     /// The fog.
     pub fog: Fog,
     /// The clouds.
@@ -330,6 +381,8 @@ impl Default for EnvironmentSettings {
             exposure_mode: ExposureMode::Manual,
             auto_exposure: AutoExposure::default(),
             tonemapper: Tonemapper::Aces,
+            depth_of_field: DepthOfField::default(),
+            motion_blur: MotionBlur::default(),
             fog: Fog::default(),
             clouds: Clouds::default(),
             atmosphere: Atmosphere::default(),
@@ -512,6 +565,50 @@ fn read_auto_exposure(source: Option<&Value>) -> AutoExposure {
     settings.maximum = float(source, "maximum", settings.maximum);
     settings.speed = float(source, "speed", settings.speed);
     settings.key = float(source, "key", settings.key);
+    settings
+}
+
+/// Writes depth of field.
+fn write_depth_of_field(settings: &DepthOfField) -> Value {
+    let mut result = Value::object();
+    result.set("enabled", Value::Bool(settings.enabled));
+    result.set("auto_focus", Value::Bool(settings.auto_focus));
+    result.set("focus_distance", number(settings.focus_distance));
+    result.set("aperture", number(settings.aperture));
+    result.set("max_radius", number(settings.max_radius));
+    result
+}
+
+/// Reads depth of field, absent fields staying at their defaults.
+fn read_depth_of_field(source: Option<&Value>) -> DepthOfField {
+    let mut settings = DepthOfField::default();
+    let Some(source) = source else {
+        return settings;
+    };
+    settings.enabled = source.bool_or("enabled", settings.enabled);
+    settings.auto_focus = source.bool_or("auto_focus", settings.auto_focus);
+    settings.focus_distance = float(source, "focus_distance", settings.focus_distance);
+    settings.aperture = float(source, "aperture", settings.aperture);
+    settings.max_radius = float(source, "max_radius", settings.max_radius);
+    settings
+}
+
+/// Writes motion blur.
+fn write_motion_blur(settings: &MotionBlur) -> Value {
+    let mut result = Value::object();
+    result.set("enabled", Value::Bool(settings.enabled));
+    result.set("shutter", number(settings.shutter));
+    result
+}
+
+/// Reads motion blur, absent fields staying at their defaults.
+fn read_motion_blur(source: Option<&Value>) -> MotionBlur {
+    let mut settings = MotionBlur::default();
+    let Some(source) = source else {
+        return settings;
+    };
+    settings.enabled = source.bool_or("enabled", settings.enabled);
+    settings.shutter = float(source, "shutter", settings.shutter);
     settings
 }
 
@@ -703,6 +800,11 @@ pub fn write_environment(settings: &EnvironmentSettings) -> Value {
             Tonemapper::Linear => "linear",
         }),
     );
+    result.set(
+        "depth_of_field",
+        write_depth_of_field(&settings.depth_of_field),
+    );
+    result.set("motion_blur", write_motion_blur(&settings.motion_blur));
     result.set("fog", write_fog(&settings.fog));
     result.set("clouds", write_clouds(&settings.clouds));
     result.set("atmosphere", write_atmosphere(&settings.atmosphere));
@@ -766,6 +868,8 @@ pub fn read_environment(source: Option<&Value>) -> Result<EnvironmentSettings, S
     } else {
         Tonemapper::Aces
     };
+    settings.depth_of_field = read_depth_of_field(source.find("depth_of_field"));
+    settings.motion_blur = read_motion_blur(source.find("motion_blur"));
     settings.fog = read_fog(source.find("fog"))?;
     settings.clouds = read_clouds(source.find("clouds"))?;
     settings.atmosphere = read_atmosphere(source.find("atmosphere"))?;

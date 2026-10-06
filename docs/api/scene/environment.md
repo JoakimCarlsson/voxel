@@ -7,7 +7,8 @@ use voxel_engine::document::{EnvironmentSettings, SkyModel, Tonemapper};
 Per-scene settings that are not attached to any object: what the camera sees
 where nothing is hit, where ambient light comes from, how strong ambient
 occlusion is, how thick the fog is, and how the final image is exposed and
-tonemapped. TAA and soft shadows are also configured here.
+tonemapped. TAA, soft shadows, depth of field and motion blur are also
+configured here.
 
 Exactly one exists per [Scene](scene.md), a `voxel_stage::SceneEnvironment`
 reached with `scene.environment()` and `scene.environment_mut()`. It is always
@@ -214,6 +215,40 @@ the knob for the balance between lights.
 | `taa_history_weight: f32` | `0.92` | Maximum weight of valid previous HDR colour, clamped to [0, 0.95]. Lower values respond faster but smooth edges less. |
 | `soft_shadows_enabled: bool` | `true` | Disabling traces toward each light's centre for hard shadows. |
 | `shadow_softness: f32` | `1` | Scales the stochastic shadow-ray spread from each light's [size](light.md), clamped to [0, 4]. Zero gives hard shadows. It does not change the light's direct illumination or sun disc. |
+
+## Depth of field and motion blur
+
+```rust
+pub struct DepthOfField {
+    pub enabled: bool,       // false
+    pub auto_focus: bool,    // true
+    pub focus_distance: f32, // 10
+    pub aperture: f32,       // 0.02
+    pub max_radius: f32,     // 12
+}
+
+pub struct MotionBlur {
+    pub enabled: bool, // false
+    pub shutter: f32,  // 0.5
+}
+```
+
+`depth_of_field` and `motion_blur` run on the anti-aliased HDR colour, motion
+blur first, before bloom, exposure and tone mapping, so bloom glows from the
+blurred image.
+
+| `DepthOfField` | Notes |
+| --- | --- |
+| `enabled` | Enables depth of field. |
+| `auto_focus` | Focuses on the harmonic mean distance of a small disc in the middle of the view, eased over about a sixth of a second. Off uses `focus_distance`. |
+| `focus_distance` | Manual focus distance in metres, clamped to [0.1, 10000]. |
+| `aperture` | Lens aperture in metres, clamped to [0, 1]. The blur diameter, as a share of the image height, is the aperture times the difference between the inverse focus distance and the inverse distance of the pixel, so blur grows fast in front of the focus and levels off behind it. 0 turns the effect off. |
+| `max_radius` | Largest blur radius in pixels, clamped to [1, 32]. The gather costs about the square of the radius in taps where the image is blurred. |
+
+| `MotionBlur` | Notes |
+| --- | --- |
+| `enabled` | Enables motion blur. |
+| `shutter` | Share of a frame the shutter stays open, clamped to [0, 1]: 0.5 is a 180 degree shutter. Each pixel's streak is its screen motion over the last frame times the shutter, from the camera and from each grid's own motion, capped at 4% of the image height. 0 turns the effect off. |
 
 ## Fog
 

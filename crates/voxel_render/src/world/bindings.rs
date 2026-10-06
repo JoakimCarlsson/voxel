@@ -11,6 +11,13 @@ use crate::world::pipelines::Pipelines;
 /// Bytes of the exposure meter: the log luminance and a valid marker.
 pub const METER_BYTES: u64 = 8;
 
+/// Bytes of the auto focus: the inverse focus distance and a measured marker.
+const FOCUS_BYTES: u64 = 8;
+
+/// The index of the groups that read the post colour among those that read
+/// the finished colour, which are otherwise indexed by frame parity.
+pub const POST_SOURCE: usize = 2;
+
 /// A small uniform block and the group that binds it.
 pub struct Params {
     /// The block.
@@ -79,8 +86,20 @@ pub struct Bindings {
     pub taa: [wgpu::BindGroup; 2],
     /// For the exposure meter, by frame parity.
     pub exposure: [wgpu::BindGroup; 2],
-    /// For each bloom downsample level, by frame parity; only the first level reads the colour.
-    pub bloom_down: Vec<[wgpu::BindGroup; 2]>,
+    /// For motion blur, by frame parity.
+    pub motion_blur: [wgpu::BindGroup; 2],
+    /// For the auto focus.
+    pub dof_focus: wgpu::BindGroup,
+    /// For the depth of field preparation, by finished colour source.
+    pub dof_prepare: [wgpu::BindGroup; 3],
+    /// For the depth of field gather.
+    pub dof_gather: wgpu::BindGroup,
+    /// The block the depth of field and motion blur passes read.
+    pub post_params: Params,
+    /// For the first bloom downsample level, by finished colour source.
+    pub bloom_extract: [wgpu::BindGroup; 3],
+    /// For each bloom downsample level after the first.
+    pub bloom_down: Vec<wgpu::BindGroup>,
     /// The threshold and mode of each bloom downsample level.
     pub bloom_params: Vec<Params>,
     /// For each bloom upsample level.
@@ -107,8 +126,8 @@ pub struct Bindings {
     pub fog_resolve: [wgpu::BindGroup; 2],
     /// The fog volume block both fog passes read.
     pub fog_params: Params,
-    /// For the tone map, by frame parity.
-    pub tonemap: [wgpu::BindGroup; 2],
+    /// For the tone map, by finished colour source.
+    pub tonemap: [wgpu::BindGroup; 3],
     /// The exposure meter's output.
     pub meter: wgpu::Buffer,
     /// The meter copied where the CPU can read it.
@@ -270,24 +289,89 @@ impl Bindings {
                 ],
             })
         });
-        let mut bloom_down = Vec::new();
-        let mut bloom_params = Vec::new();
-        for level in 0..BLOOM_LEVELS {
-            bloom_down.push([0, 1].map(|parity| {
-                let source = if level == 0 {
-                    &t.color_history.current(parity).view
-                } else {
-                    &t.bloom_down[level - 1].view
-                };
+        let finished = [
+            &t.color_history.current(0).view,
+            &t.color_history.current(1).view,
+            &t.post_color.view,
+        ];
+        let motion_blur = [0, 1].map(|parity| {
+            texture_group(
+                device,
+                "motion blur",
+                pipelines.motion_blur.layout(),
+                &[
+                    finished[parity],
+                    &t.position.view,
+                    &t.surface.view,
+                    &t.post_color.view,
+                ],
+            )
+        });
+        let focus = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("auto focus"),
+            size: FOCUS_BYTES,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let dof_focus = textures_and_buffer_group(
+            device,
+            "dof focus",
+            pipelines.dof_focus.layout(),
+            &[&t.position.view],
+            &focus,
+        );
+        let dof_prepare = finished.map(|source| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("dof prepare"),
+                layout: pipelines.dof_prepare.layout(),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&t.position.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: focus.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&t.dof_input.view),
+                    },
+                ],
+            })
+        });
+        let dof_gather = texture_group(
+            device,
+            "dof gather",
+            pipelines.dof_gather.layout(),
+            &[&t.dof_input.view, &t.post_color.view],
+        );
+        let post_params = Params::new(gpu, pipelines, 32, &[0; 32]);
+        let bloom_extract = finished.map(|source| {
+            texture_group(
+                device,
+                "bloom down",
+                pipelines.bloom_down.layout(),
+                &[source, &t.bloom_down[0].view],
+            )
+        });
+        let bloom_down = (1..BLOOM_LEVELS)
+            .map(|level| {
                 texture_group(
                     device,
                     "bloom down",
                     pipelines.bloom_down.layout(),
-                    &[source, &t.bloom_down[level].view],
+                    &[&t.bloom_down[level - 1].view, &t.bloom_down[level].view],
                 )
-            }));
-            bloom_params.push(Params::new(gpu, pipelines, 16, &[0; 16]));
-        }
+            })
+            .collect();
+        let bloom_params = (0..BLOOM_LEVELS)
+            .map(|_| Params::new(gpu, pipelines, 16, &[0; 16]))
+            .collect();
         let bloom_up = (0..BLOOM_LEVELS - 1)
             .map(|level| {
                 let low = if level + 2 == BLOOM_LEVELS {
@@ -307,16 +391,12 @@ impl Bindings {
                 )
             })
             .collect();
-        let tonemap = [0, 1].map(|parity| {
+        let tonemap = finished.map(|source| {
             textures_and_buffer_group(
                 device,
                 "tonemap",
                 &pipelines.tonemap_layout,
-                &[
-                    &t.color_history.current(parity).view,
-                    &t.bloom_up[0].view,
-                    &t.weather_layer.view,
-                ],
+                &[source, &t.bloom_up[0].view, &t.weather_layer.view],
                 present,
             )
         });
@@ -441,6 +521,12 @@ impl Bindings {
             composite,
             taa,
             exposure,
+            motion_blur,
+            dof_focus,
+            dof_prepare,
+            dof_gather,
+            post_params,
+            bloom_extract,
             bloom_down,
             bloom_params,
             bloom_up,

@@ -70,7 +70,7 @@ pub use schema::{
     has_errors, validate_document,
 };
 pub use settings::{
-    Acoustics, AmbientSource, Atmosphere, AutoExposure, BackgroundMode, Clouds,
-    DestructionSettings, EnvironmentSettings, ExposureMode, Fog, PhysicsSettings, SceneSettings,
-    SkyModel, Tonemapper, read_environment, write_environment,
+    Acoustics, AmbientSource, Atmosphere, AutoExposure, BackgroundMode, Clouds, DepthOfField,
+    DestructionSettings, EnvironmentSettings, ExposureMode, Fog, MotionBlur, PhysicsSettings,
+    SceneSettings, SkyModel, Tonemapper, read_environment, write_environment,
 };

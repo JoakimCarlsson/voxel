@@ -79,9 +79,11 @@ rays run from visible surfaces rather than from every grid.
 | 5f | HDR composite | Compute, 8x8 groups, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, group 0 | Current HDR colour |
 | 5g | Temporal antialiasing | Compute, 8x8 groups, full resolution | Current HDR colour, previous colour and metadata, G-buffer, particles, group 0 | Current colour history and metadata |
 | 5h | Exposure meter | Compute, one 8x8 group, only in `Auto` exposure mode | Current HDR colour history, group 0 | Log-average luminance, mapped by the host and adopted by the next frame |
-| 5i | Bloom | Compute, 8x8 groups, half resolution down to 1/32 | Current HDR colour history and bloom levels | Five downsample levels and four upsample levels |
+| 5h2 | Motion blur | Compute, 8x8 groups, full resolution, only with motion blur enabled | Current HDR colour history, G-buffer position and surface, group 0 | Post colour |
+| 5h3 | Depth of field | Compute: auto focus as one 8x8 group when enabled, then preparation and gather in 8x8 groups at full resolution, only with depth of field enabled | Post colour or current HDR colour history, G-buffer position, auto focus | Auto focus, DOF input, post colour |
+| 5i | Bloom | Compute, 8x8 groups, half resolution down to 1/32 | Finished colour and bloom levels | Five downsample levels and four upsample levels |
 | 5j | Sharp particles | Vertex and fragment, own render pass, only while a particle effect draws in the `sharp` layer | Particle buffers, field records, cover map, depth, group 0 | Sharp layer radiance and transmittance |
-| 6 | Tone map | Fragment, output render pass, inside the present rectangle | Current colour history, bloom, sharp layer, group 0 | Output colour |
+| 6 | Tone map | Fragment, output render pass, inside the present rectangle | Finished colour, bloom, sharp layer, group 0 | Output colour |
 | 7 | Debug lines | Vertex and fragment, the tone map's render pass | Line segments, G-buffer position, group 0 | Output colour |
 | 8 | User interface | Vertex and fragment, one overlay render pass | Interface draw data, its textures | Output colour |
 
@@ -107,6 +109,24 @@ because those surfaces do not provide independent motion vectors. Resize
 clears history. The previous colour is stored in HDR with a
 sample count; metadata stores its surface and view distance. Disabling TAA
 removes projection jitter and outputs the current HDR sample.
+
+The finished colour is the post colour when motion blur or depth of field ran
+and the current colour history otherwise; the bloom and tone map groups are
+built three times, for either parity of the history and for the post colour.
+Motion blur reprojects each pixel as TAA does, through its grid's previous
+transform and the previous camera, scales the motion by the shutter, caps it
+at 4% of the image height, and averages up to eight tent-weighted taps each way
+along it. Depth of field is a spiral gather: the preparation pairs each
+colour with a signed blur radius in pixels, negative in front of the focus,
+from the auto focus or the manual distance; the gather walks a golden angle
+spiral out to the largest radius found among eight rim taps, admitting a tap
+only where its own radius reaches the pixel. A tap behind the pixel is limited
+to twice the pixel's own radius, so the far field never bleeds over what is in
+focus while the near field spreads over what lies behind it. The auto focus is
+the harmonic mean distance of a disc of 4% of the image height in the middle
+of the view, kept in an eight-byte storage buffer and eased toward each new
+measure by the frame's `delta_seconds`. Both effects run after TAA and stay
+outside its history.
 
 Bloom extracts bright pixels with a soft knee at the scene's linear HDR
 threshold, then builds five half-resolution levels by 2x2 downsampling.
@@ -287,6 +307,8 @@ for its usage on any device, so nothing is queried.
 | `color_current` | `Rgba16Float` | Current frame's pre-exposure HDR colour, glass reactivity in `a` |
 | `color_history` pair | `Rgba16Float` | Accumulated HDR colour and sample count in `a`, ping-pong by frame parity |
 | `color_meta` pair | `Rg32Uint` | View distance bits and surface id; zero depth bits mark invalid history |
+| `dof_input` | `Rgba16Float` | The colour with its signed depth of field blur radius in pixels in `a` |
+| `post_color` | `Rgba16Float` | The colour after motion blur and depth of field |
 | `bloom_down`, `bloom_up` | `Rgba16Float`, 1/2 down to 1/32 | Five downsample levels and four upsample levels |
 | Sun visibility | `R32Float`, 3D, owned by `FogVolume` | Baked sun visibility for the fog march |
 | Cloud shadow map | `R32Float`, 256x256, owned by `FrameBuffers` | Sun transmittance through the clouds over the ground around the camera |
@@ -336,8 +358,9 @@ Group 1 belongs to each pass and holds its images and its own buffers;
 rebuilds it whenever the targets, the fog volume or the cloud noise are
 replaced. There are no push constants: a pass that needs parameters reads a
 16-byte uniform in group 2, such as the à-trous step size, the bloom level's
-threshold and mode or the cloud noise kind, and the fog passes read
-`FogShadowConstants` there. The world volume passes have a group 1 of their
+threshold and mode or the cloud noise kind, the fog passes read
+`FogShadowConstants` there, and the motion blur and depth of field passes read
+the 32-byte `PostParams`. The world volume passes have a group 1 of their
 own: a uniform block per dispatch at a 256-byte dynamic offset, and the grid
 lists the gathers read.
 
@@ -840,6 +863,11 @@ world volume and grid traversal steps for it.
 | `composite.wgsl` | Sky, albedo, glass, reflection, fog and particle shading into the full resolution HDR composite |
 | `taa.wgsl` | Colour reprojection and accumulation |
 | `exposure.wgsl` | Log-average luminance for auto exposure |
+| `post.wgsl` | `PostParams`, the group 2 block of the motion blur and depth of field passes |
+| `motion_blur.wgsl` | Per-pixel screen motion from grid and camera reprojection, and the blur along it |
+| `dof_focus.wgsl` | The auto focus measure and its easing |
+| `dof_prepare.wgsl` | The colour with its signed blur radius |
+| `dof_gather.wgsl` | The golden angle spiral gather of the depth of field |
 | `bloom_down.wgsl`, `bloom_up.wgsl` | The bloom pyramid: soft-knee extraction and 2x2 downsampling, then tent-filtered upsampling |
 | `tonemap.wgsl` | The present rectangle, bloom, the sharp layer, exposure, tone map and a dither of half a display step into the target |
 | `tonemap_curve.wgsl` | ACES fit, its hue-preserving use on the brightest channel, and the sRGB transfer function |
