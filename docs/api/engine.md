@@ -8,7 +8,7 @@ use voxel_engine::{parse_run_options, run};
 `voxel_engine` is the only crate a game depends on. Its `prelude` brings in the
 app, behaviour and scene types a game writes against, and the crate re-exports
 the rest of the engine by name: `animation`, `audio`, `document`, `grid`,
-`math`, `particles`, `physics` and `render`.
+`math`, `particles`, `physics`, `render` and `ui`.
 
 ## `run`
 

@@ -1,8 +1,8 @@
 # Ui
 
 ```rust
-use voxel_ui::kind::{ProgressData, RangeData};
-use voxel_ui::{FillMode, Handle as Node, Kind, Vec2, World};
+use voxel_engine::ui::kind::{ProgressData, RangeData};
+use voxel_engine::ui::{FillMode, Handle as Node, Kind, Vec2, World};
 ```
 
 A scene's interface is one `voxel_ui` control tree: one `World` holding every

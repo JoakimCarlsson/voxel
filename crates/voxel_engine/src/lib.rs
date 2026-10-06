@@ -85,6 +85,7 @@ pub use voxel_render::frame as render;
 pub use voxel_scene::SpawnToken;
 pub use voxel_slot::Handle;
 pub use voxel_stage::Stage as Scene;
+pub use voxel_ui as ui;
 
 /// An entity of the scene.
 pub type EntityHandle = Handle;
