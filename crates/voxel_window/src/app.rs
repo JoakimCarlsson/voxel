@@ -281,6 +281,9 @@ impl ApplicationHandler for App {
                 } else {
                     EventKind::FocusLost
                 };
+                if let Some(window) = &self.window {
+                    window.follow_focus(focused);
+                }
                 self.push(Event::of(kind));
                 self.track_minimized();
             }
@@ -309,6 +312,13 @@ impl ApplicationHandler for App {
             }
             WinitEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WinitEvent::MouseInput { state, button, .. } => {
+                if state == ElementState::Pressed
+                    && self.descriptor.embed_parent != 0
+                    && let Some(window) = &self.window
+                    && !window.is_focused()
+                {
+                    window.claim_input_focus();
+                }
                 if let Some(button) = mouse_button(button) {
                     self.push(Event {
                         button,

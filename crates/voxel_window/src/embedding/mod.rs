@@ -26,3 +26,12 @@ pub(crate) fn connect(window: &winit::window::Window) -> Option<Embedder> {
     };
     surface.map(Embedder::new)
 }
+
+/// Gives an embedded child window keyboard focus, where the windowing system
+/// leaves that to the program.
+pub(crate) fn focus(window: &winit::window::Window) {
+    #[cfg(unix)]
+    x11::focus(window);
+    #[cfg(not(unix))]
+    let _ = window;
+}

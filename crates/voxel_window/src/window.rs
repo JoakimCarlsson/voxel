@@ -27,6 +27,8 @@ pub(crate) struct Shared {
     queue: Mutex<VecDeque<Event>>,
     /// Whether the cursor is captured, so raw motion becomes pointer motion.
     captured: AtomicBool,
+    /// The cursor mode the program last asked for, which a focused window holds.
+    cursor_mode: Mutex<CursorMode>,
 }
 
 impl Shared {
@@ -63,6 +65,22 @@ impl Shared {
     /// Records whether the cursor is captured.
     fn set_captured(&self, captured: bool) {
         self.captured.store(captured, Ordering::Relaxed);
+    }
+
+    /// The cursor mode the program last asked for.
+    fn cursor_mode(&self) -> CursorMode {
+        *self
+            .cursor_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records the cursor mode the program asked for.
+    fn set_cursor_mode(&self, mode: CursorMode) {
+        *self
+            .cursor_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = mode;
     }
 }
 
@@ -120,6 +138,33 @@ impl Window {
     /// platform refuses is retried in the other grab mode. Returns whether a
     /// grab was applied.
     pub fn set_cursor_mode(&self, mode: CursorMode) -> bool {
+        self.shared.set_cursor_mode(mode);
+        self.shared.set_captured(mode == CursorMode::Captured);
+        self.apply_cursor_mode(mode)
+    }
+
+    /// Holds the cursor again when the window gains focus, and lets it go when
+    /// the window loses focus, so a window that cannot be reached by keyboard
+    /// never keeps the pointer.
+    pub fn follow_focus(&self, focused: bool) {
+        let mode = if focused {
+            self.shared.cursor_mode()
+        } else {
+            CursorMode::Visible
+        };
+        self.shared
+            .set_captured(focused && mode == CursorMode::Captured);
+        self.apply_cursor_mode(mode);
+    }
+
+    /// Takes keyboard focus for an embedded child window, which the window
+    /// manager never gives it. Does nothing where the system does that itself.
+    pub fn claim_input_focus(&self) {
+        embedding::focus(&self.window);
+    }
+
+    /// Applies a cursor mode to the winit window.
+    fn apply_cursor_mode(&self, mode: CursorMode) -> bool {
         let (visible, grabs): (bool, &[CursorGrabMode]) = match mode {
             CursorMode::Visible => (true, &[CursorGrabMode::None]),
             CursorMode::Captured => (false, &[CursorGrabMode::Locked, CursorGrabMode::Confined]),
@@ -129,7 +174,6 @@ impl Window {
             .iter()
             .any(|grab| self.window.set_cursor_grab(*grab).is_ok());
         self.window.set_cursor_visible(visible);
-        self.shared.set_captured(mode == CursorMode::Captured);
         applied
     }
 

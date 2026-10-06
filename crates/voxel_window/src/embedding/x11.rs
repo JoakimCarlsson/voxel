@@ -45,6 +45,27 @@ pub(super) fn connect(window: &winit::window::Window) -> Option<Box<dyn Surface 
     }))
 }
 
+/// The window of a winit window when it is an X11 one.
+fn window_id(window: &winit::window::Window) -> Option<u32> {
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),
+        RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+        _ => None,
+    }
+}
+
+/// Gives an X11 window input focus.
+pub(super) fn focus(window: &winit::window::Window) {
+    let Some(id) = window_id(window) else {
+        return;
+    };
+    let Ok((connection, _)) = RustConnection::connect(None) else {
+        return;
+    };
+    let _ = connection.set_input_focus(InputFocus::PARENT, id, CURRENT_TIME);
+    let _ = connection.flush();
+}
+
 /// Maps any request failure to a refusal.
 fn refused<E>(_error: E) -> EmbedError {
     EmbedError::Refused
