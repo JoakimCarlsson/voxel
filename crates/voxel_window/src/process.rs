@@ -6,9 +6,9 @@
     reason = "asking a process to terminate gracefully is a signal or window message call"
 )]
 
-use std::io::{Read, pipe};
+use std::io::{Read, Write, pipe};
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
@@ -68,6 +68,7 @@ impl Process {
             }
             command.stdout(writer.try_clone().map_err(|error| error.to_string())?);
             command.stderr(writer);
+            command.stdin(Stdio::piped());
             command.spawn().map_err(|error| error.to_string())?
         };
         let output = Arc::new(Mutex::new(Vec::new()));
@@ -84,6 +85,20 @@ impl Process {
     /// The operating system's process id.
     pub fn id(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Writes a command to the child process's standard input.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's message when the pipe is closed.
+    pub fn write_input(&mut self, input: &[u8]) -> Result<(), String> {
+        self.child
+            .stdin
+            .as_mut()
+            .ok_or("The process has no input pipe")?
+            .write_all(input)
+            .map_err(|error| error.to_string())
     }
 
     /// The exit code once the process has exited, `None` while it runs. A

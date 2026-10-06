@@ -135,6 +135,10 @@ dirty prefab documents are saved first, and cancelling or any save failure
 cancels Play. It then launches the program the project names in `project.voxel`
 as a separate process in the asset root, passing `--scene`, with its output piped
 back into the console panel.
+While the game runs, edits to the played scene's environment settings in the
+inspector also update its rendering immediately, including bloom, TAA, fog and
+the other environment controls. These edits remain ordinary undoable scene
+edits and are saved with the document as usual.
 
 A game's own component types reach the editor as data. A successful build
 exports a [game schema](api/authoring/game-schema.md) beside the executable;

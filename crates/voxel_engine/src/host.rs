@@ -11,9 +11,11 @@
 //! - `host_profile`: the capture of a profiled run and the per-frame counters
 
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use voxel_core::{Io, LoopError, LoopHost, NO_EVENT, Op};
+use voxel_document::{EnvironmentSettings, parse_json, read_environment};
 use voxel_render::frame::Extent;
 use voxel_ui::geometry::Vec2;
 use voxel_window::{Event, EventKind};
@@ -60,6 +62,8 @@ pub struct Host<'a> {
     request: Option<FrameRequest>,
     /// Why an op failed, until the run reports it.
     failure: Option<EngineError>,
+    /// Environment updates sent by the editor's input pipe.
+    live_environment: Option<Receiver<EnvironmentSettings>>,
 }
 
 impl<'a> Host<'a> {
@@ -85,7 +89,30 @@ impl<'a> Host<'a> {
             counts: FrameCounts::default(),
             request: None,
             failure: None,
+            live_environment: None,
         }
+    }
+
+    /// Reads environment updates from the editor without blocking the frame loop.
+    pub fn enable_live_environment(&mut self) {
+        use std::io::{self, BufRead};
+
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                let Ok(value) = parse_json(&line) else {
+                    continue;
+                };
+                let Ok(settings) = read_environment(Some(&value)) else {
+                    continue;
+                };
+                if sender.send(settings).is_err() {
+                    break;
+                }
+            }
+        });
+        self.live_environment = Some(receiver);
     }
 
     /// Takes the reason an op failed.
@@ -247,6 +274,17 @@ impl<'a> Host<'a> {
 
     /// Performs the steps from the interface's drawing to the draw.
     fn perform_presentation(&mut self, op: Op, io: &mut Io) -> EngineResult {
+        if op == Op::BuildRenderFrame
+            && let Some(settings) = self
+                .live_environment
+                .as_ref()
+                .and_then(|updates| updates.try_iter().last())
+        {
+            self.simulation
+                .scene
+                .environment_mut()
+                .apply_settings(&settings);
+        }
         let scene = &mut self.simulation.scene;
         match op {
             Op::UiDraw => InterfaceHost::draw(scene),

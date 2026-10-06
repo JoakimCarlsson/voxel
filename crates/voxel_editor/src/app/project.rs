@@ -683,6 +683,7 @@ impl EditorContext {
             arguments: split_arguments(&self.project.game_arguments),
             profile: PathBuf::new(),
             embed_handle,
+            scene: document.path().to_path_buf(),
         };
         launch.arguments.push("--scene".to_owned());
         launch
@@ -698,6 +699,11 @@ impl EditorContext {
                 .info(format!("Playing build {}", schema.build_id));
         }
         if self.launcher.launch(&launch, &mut self.console) {
+            self.launcher.sync_environment(
+                document.path(),
+                &document.settings().environment,
+                &mut self.console,
+            );
             GameStart::Started {
                 embedded: self.launcher.embedded(),
             }

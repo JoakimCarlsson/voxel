@@ -631,7 +631,7 @@ fn read_atmosphere(source: Option<&Value>) -> Result<Atmosphere, String> {
 }
 
 /// Writes the environment.
-pub(crate) fn write_environment(settings: &EnvironmentSettings) -> Value {
+pub fn write_environment(settings: &EnvironmentSettings) -> Value {
     let mut result = Value::object();
     result.set(
         "background_mode",
@@ -711,7 +711,7 @@ pub(crate) fn write_environment(settings: &EnvironmentSettings) -> Value {
 
 /// Reads the environment; absent members take their documented defaults, and an
 /// absent colour reads as black as it always has.
-pub(crate) fn read_environment(source: Option<&Value>) -> Result<EnvironmentSettings, String> {
+pub fn read_environment(source: Option<&Value>) -> Result<EnvironmentSettings, String> {
     let mut settings = EnvironmentSettings::default();
     let Some(source) = source else {
         return Ok(settings);

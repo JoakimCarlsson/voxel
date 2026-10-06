@@ -432,6 +432,15 @@ impl EditorApp {
         let answers = self.answered_dialogs();
         self.update_all(answers);
 
+        let context = &mut self.state.context;
+        if let Some(document) = context.documents.current() {
+            context.launcher.sync_environment(
+                document.path(),
+                &document.settings().environment,
+                &mut context.console,
+            );
+        }
+
         let polled = self.state.context.poll_session();
         if polled.raise_window
             && let Some(window) = &self.state.window

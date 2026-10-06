@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use voxel_document::{EnvironmentSettings, write_environment, write_json};
 use voxel_window::{Process, ProcessConfig};
 
 use super::profile_feed::ProfileFeed;
@@ -24,6 +25,8 @@ pub struct LaunchRequest {
     /// The native handle of the window to embed into, when the editor's window
     /// supports embedding.
     pub embed_handle: Option<u64>,
+    /// The scene document whose environment may be streamed to the game.
+    pub scene: PathBuf,
 }
 
 /// Runs the game, drains its output into the console and reports its exit.
@@ -41,6 +44,10 @@ pub struct GameLauncher {
     embedded: bool,
     /// A process whose embedded window the editor must release.
     released: Option<u64>,
+    /// The scene launched in this process.
+    scene: PathBuf,
+    /// The last environment sent to this process.
+    sent_environment: Option<EnvironmentSettings>,
 }
 
 /// Splits a command line on spaces and tabs, treating double quotes as grouping
@@ -108,11 +115,14 @@ impl GameLauncher {
                 .push(request.profile.to_string_lossy().into_owned());
             self.profile.follow(&request.profile);
         }
+        config.arguments.push("--live-environment".to_owned());
         match Process::spawn(&config) {
             Ok(process) => {
                 self.process_id = u64::from(process.id());
                 self.process = Some(process);
                 self.running = true;
+                self.scene = request.scene.clone();
+                self.sent_environment = None;
                 console.success(format!(
                     "Launched {}",
                     request
@@ -127,6 +137,28 @@ impl GameLauncher {
                 self.embedded = false;
                 false
             }
+        }
+    }
+
+    /// Sends changed scene environment settings to the running game.
+    pub fn sync_environment(
+        &mut self,
+        scene: &std::path::Path,
+        settings: &EnvironmentSettings,
+        console: &mut ConsoleLog,
+    ) {
+        if !self.running || self.scene != scene || self.sent_environment.as_ref() == Some(settings)
+        {
+            return;
+        }
+        let Some(process) = &mut self.process else {
+            return;
+        };
+        let mut message = write_json(&write_environment(settings)).replace('\n', "");
+        message.push('\n');
+        match process.write_input(message.as_bytes()) {
+            Ok(()) => self.sent_environment = Some(settings.clone()),
+            Err(problem) => console.warning(format!("Could not update game graphics: {problem}")),
         }
     }
 

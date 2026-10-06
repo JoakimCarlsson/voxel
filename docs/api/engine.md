@@ -63,6 +63,7 @@ scene, runtime, assets and input and exposes one method per step of the frame.
 | `headless: bool` | Renders with no window, no surface and no user interface. |
 | `vsync: bool` | True by default, which presents in FIFO order. False asks for an immediate or mailbox present mode, so a windowed frame is not paced by the display. A headless run presents nothing and ignores it. |
 | `fixed_frame_time: bool` | Advances every frame by a sixtieth of a second instead of the wall-clock delta, as a headless run does, so a windowed run steps the same physics as a headless one however long a frame takes. |
+| `live_environment: bool` | Reads scene environment updates from standard input while the game runs. The editor enables this for Play. |
 
 `RunOptions::default()` is a 1152 by 648 resizable window titled "Voxel",
 synchronised to the display, that runs until the window closes.
@@ -96,7 +97,7 @@ pub fn parse_run_options(arguments: impl IntoIterator<Item = OsString>) -> RunOp
 Fills `RunOptions` from the arguments the editor and [the CLI](../cli.md) pass
 when they launch a game, the program name first: `--project`, `--scene`,
 `--screenshot`, `--after`, `--frames`, `--headless`, `--no-vsync`,
-`--fixed-frame-time`, `--width`, `--height`, `--wid` (the native handle of a
+`--fixed-frame-time`, `--live-environment`, `--width`, `--height`, `--wid` (the native handle of a
 window to embed in, which sets `window.embed_parent`), `--profile` and
 `--profile-warmup`. `--width` and `--height` default to 1280 and 720, not the
 `WindowConfig` defaults. Unknown arguments are ignored, so a game is free to

@@ -32,6 +32,7 @@ create the child is the `Err`, holding the operating system's message.
 | Method | Meaning |
 | --- | --- |
 | `fn id(&self) -> u32` | The operating system's process id. |
+| `fn write_input(&mut self, input: &[u8]) -> Result<(), String>` | Writes bytes to the child's standard input pipe. |
 | `fn exit_code(&mut self) -> Option<i32>` | The exit code once the child has ended, `None` while it runs. Does not block. A child ended by a signal reports the negated signal number. |
 | `fn take_output(&self, capacity: usize, target: &mut Vec<u8>) -> usize` | Moves up to `capacity` bytes of what was printed since the last call into `target` and returns how many bytes are still waiting. |
 | `fn drain(&mut self)` | Waits for the child to close its output and for the reader to finish, so the next `take_output` returns everything. Call it once the process has exited; before then it blocks until the child closes its output. |

@@ -72,5 +72,5 @@ pub use schema::{
 pub use settings::{
     Acoustics, AmbientSource, Atmosphere, AutoExposure, BackgroundMode, Clouds,
     DestructionSettings, EnvironmentSettings, ExposureMode, Fog, PhysicsSettings, SceneSettings,
-    SkyModel, Tonemapper,
+    SkyModel, Tonemapper, read_environment, write_environment,
 };

@@ -42,6 +42,11 @@ environment nothing has loaded into starts with `Sky`, the default in the tables
 below. The editor exposes these controls in **Scene Settings**, and scene files
 save their values.
 
+`voxel_engine::document::write_environment(&settings)` converts the record to
+a JSON value; `read_environment(Some(&value))` reads one back. The editor uses
+these functions to stream changes to a running game, which applies them before
+the next rendered frame. Only changes to the scene being played are streamed.
+
 ## Background
 
 | Setting | Default | Notes |

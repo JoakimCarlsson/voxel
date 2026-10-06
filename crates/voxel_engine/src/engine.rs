@@ -61,6 +61,8 @@ pub struct RunOptions {
     pub vsync: bool,
     /// Whether every frame advances by a fixed delta instead of the clock.
     pub fixed_frame_time: bool,
+    /// Whether the editor streams environment settings through standard input.
+    pub live_environment: bool,
 }
 
 impl Default for RunOptions {
@@ -80,6 +82,7 @@ impl Default for RunOptions {
             headless: false,
             vsync: true,
             fixed_frame_time: false,
+            live_environment: false,
         }
     }
 }
@@ -115,7 +118,7 @@ fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
 /// The flags are `--project <dir>`, `--scene <path>`, `--screenshot <png>`,
 /// `--after <frames>`, `--frames <count>`, `--profile <file>`,
 /// `--profile-warmup <frames>`, `--headless`, `--no-vsync`,
-/// `--fixed-frame-time`, `--wid <window>`, `--width <pixels>` and
+/// `--fixed-frame-time`, `--live-environment`, `--wid <window>`, `--width <pixels>` and
 /// `--height <pixels>`.
 pub fn parse_run_options(arguments: impl IntoIterator<Item = OsString>) -> RunOptions {
     let bytes: Vec<Vec<u8>> = arguments
@@ -123,6 +126,9 @@ pub fn parse_run_options(arguments: impl IntoIterator<Item = OsString>) -> RunOp
         .map(|argument| argument_bytes(&argument))
         .collect();
     let parsed = voxel_core::parse_run_options(&bytes);
+    let live_environment = bytes
+        .iter()
+        .any(|argument| argument == b"--live-environment");
     RunOptions {
         window: WindowConfig {
             width: u32::try_from(parsed.width).unwrap_or(0),
@@ -140,6 +146,7 @@ pub fn parse_run_options(arguments: impl IntoIterator<Item = OsString>) -> RunOp
         headless: parsed.headless,
         vsync: parsed.vsync,
         fixed_frame_time: parsed.fixed_frame_time,
+        live_environment,
         ..RunOptions::default()
     }
 }
@@ -298,6 +305,9 @@ fn run_to_end(
         profiler,
         options.screenshot.clone(),
     );
+    if options.live_environment {
+        host.enable_live_environment();
+    }
     let outcome = run_frame_loop(&mut host, &config);
     let shutdown = host.simulation.shutdown();
     match outcome {
