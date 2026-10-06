@@ -17,6 +17,7 @@
 @group(1) @binding(12) var reflection_light: texture_2d<f32>;
 
 const UPSAMPLE_PLANE_TOLERANCE: f32 = 0.25;
+const FOG_MINIMUM_UPSAMPLE_WEIGHT: f32 = 0.1;
 
 struct Clouds {
     light: vec4<f32>,
@@ -52,18 +53,12 @@ fn clouded_sky(px: vec2<i32>, direction: vec3<f32>) -> vec3<f32> {
     return parts.scattered * clouds.visibility + clouds.light.rgb + parts.space * clouds.light.a;
 }
 
-// The fog radiance and transmittance at `px`, bilinearly upsampled from the fog resolution.
-fn upsampled_fog(px: vec2<i32>) -> vec4<f32> {
+// The weighted fog taps within `reach` fog texels of `base` that belong to the same surface or sky as the target; xyz and w hold the summed radiance and transmittance, and the weight sum is returned beside them.
+fn fog_taps(coord: vec2<f32>, base: vec2<i32>, reach: i32, target_sky: bool, target_depth: f32, sum: ptr<function, vec4<f32>>) -> f32 {
     let last = vec2<i32>(fog_extent()) - 1;
-    let coord = (vec2<f32>(px) + 0.5) / f32(FOG_SCALE) - 0.5;
-    let base = vec2<i32>(floor(coord));
-    let target_distance = textureLoad(gbuffer_position, px, 0).w;
-    let target_sky = target_distance <= 0.0;
-    let target_depth = select(min(target_distance, frame.fog_distance), frame.fog_distance, target_sky);
-    var sum = vec4<f32>(0.0);
     var weight_sum = 0.0;
-    for (var y = -1; y <= 2; y++) {
-        for (var x = -1; x <= 2; x++) {
+    for (var y = 1 - reach; y <= reach; y++) {
+        for (var x = 1 - reach; x <= reach; x++) {
             let tap = clamp(base + vec2<i32>(x, y), vec2<i32>(0), last);
             let representative = min(fog_representative_pixel(tap), vec2<i32>(frame.extent) - 1);
             let depth = textureLoad(gbuffer_position, representative, 0).w;
@@ -78,9 +73,25 @@ fn upsampled_fog(px: vec2<i32>) -> vec4<f32> {
             }
             let offset = vec2<f32>(tap) - coord;
             let weight = exp(-2.0 * dot(offset, offset));
-            sum += textureLoad(fog_light, tap, 0) * weight;
+            *sum += textureLoad(fog_light, tap, 0) * weight;
             weight_sum += weight;
         }
+    }
+    return weight_sum;
+}
+
+// The fog radiance and transmittance at `px`, bilinearly upsampled from the fog resolution. A pixel whose nearest taps all belong to another surface, as beside a thin pole, searches wider instead of going without fog.
+fn upsampled_fog(px: vec2<i32>) -> vec4<f32> {
+    let coord = (vec2<f32>(px) + 0.5) / f32(FOG_SCALE) - 0.5;
+    let base = vec2<i32>(floor(coord));
+    let target_distance = textureLoad(gbuffer_position, px, 0).w;
+    let target_sky = target_distance <= 0.0;
+    let target_depth = select(min(target_distance, frame.fog_distance), frame.fog_distance, target_sky);
+    var sum = vec4<f32>(0.0);
+    var weight_sum = fog_taps(coord, base, 2, target_sky, target_depth, &sum);
+    if (weight_sum < FOG_MINIMUM_UPSAMPLE_WEIGHT) {
+        sum = vec4<f32>(0.0);
+        weight_sum = fog_taps(coord, base, 4, target_sky, target_depth, &sum);
     }
     if (weight_sum > 0.0) {
         return sum / weight_sum;

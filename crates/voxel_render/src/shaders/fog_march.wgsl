@@ -5,11 +5,20 @@
 @group(1) @binding(1) var fog_noisy: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(2) var sun_visibility: texture_3d<f32>;
 
-const FOG_STEPS: u32 = 6u;
+const FOG_STEPS: u32 = 12u;
 const FOG_TRACE_PERIOD: u32 = 6u;
 const FOG_MINIMUM_SIGMA: f32 = 1e-5;
 const FOG_BAKED_TOLERANCE: f32 = 0.1;
 const FOG_LIGHT_SLOTS: u32 = 8u;
+const FOG_FOCUS_WEIGHT: f32 = 0.75;
+const FOG_FOCUS_MINIMUM_DISTANCE: f32 = 1.0;
+
+struct FogFocus {
+    along: f32,
+    distance: f32,
+    angle_begin: f32,
+    angle_end: f32,
+}
 
 struct Unshadowed {
     radiance: vec3<f32>,
@@ -88,6 +97,41 @@ fn ray_lights(origin: vec3<f32>, direction: vec3<f32>, t_end: f32) -> FogLights 
     return found;
 }
 
+fn ray_focus(candidates: FogLights, origin: vec3<f32>, direction: vec3<f32>, t_end: f32) -> FogFocus {
+    var focus = FogFocus(0.0, 1.0, 0.0, 0.0);
+    var best = 0.0;
+    for (var i = 0u; i < candidates.count; i++) {
+        let light = lights[candidates.index[i]];
+        if (light.kind == KIND_DIRECTIONAL) {
+            continue;
+        }
+        let along = clamp(dot(light.position - origin, direction), 0.0, t_end);
+        let offset = light.position - (origin + direction * along);
+        let distance = max(length(offset), FOG_FOCUS_MINIMUM_DISTANCE);
+        let score = luminance(light.radiance) / (distance * distance);
+        if (score > best) {
+            best = score;
+            focus.along = along;
+            focus.distance = distance;
+        }
+    }
+    if (best > 0.0) {
+        focus.angle_begin = atan(-focus.along / focus.distance);
+        focus.angle_end = atan((t_end - focus.along) / focus.distance);
+    }
+    return focus;
+}
+
+fn focused_distance(focus: FogFocus, u: f32, t_end: f32) -> f32 {
+    let uniform_distance = u * t_end;
+    if (focus.angle_end <= focus.angle_begin) {
+        return uniform_distance;
+    }
+    let angle = mix(focus.angle_begin, focus.angle_end, u);
+    let focused = clamp(focus.along + focus.distance * tan(angle), 0.0, t_end);
+    return mix(uniform_distance, focused, FOG_FOCUS_WEIGHT);
+}
+
 struct FogShadow {
     sun: u32,
     light: u32,
@@ -144,12 +188,12 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     let surface = textureLoad(gbuffer_position, px, 0);
     let ray = pixel_ray(px);
     let t_end = select(frame.fog_distance, min(surface.w, frame.fog_distance), surface.w > 0.0);
-    let dt = t_end / f32(FOG_STEPS);
-    let jitter = rand2(vec2<u32>(vpx), 211u).x;
+    let jitter = fog_noise(vec2<u32>(vpx), 211u);
     let ambient = frame.ambient * (frame.fog_ambient / FOG_PI);
     let candidates = ray_lights(ray.origin, ray.direction, t_end);
+    let focus = ray_focus(candidates, ray.origin, ray.direction, t_end);
     let phase_offset = (u32(vpx.x >> 3u) + u32(vpx.y >> 3u) * 2u + frame.frame_index) % FOG_TRACE_PERIOD;
-    let choice = rand2(vec2<u32>(vpx), 300u).x;
+    let choice = fog_noise(vec2<u32>(vpx), 300u);
     var shadow: FogShadow;
     shadow.sun = fog_sun_light();
     shadow.light = 0xFFFFFFFFu;
@@ -158,7 +202,10 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     var transmittance = 1.0;
     var scattered = vec3<f32>(0.0);
     for (var i = 0u; i < FOG_STEPS; i++) {
-        let p = ray.origin + ray.direction * ((f32(i) + jitter) * dt);
+        let begin = focused_distance(focus, f32(i) / f32(FOG_STEPS), t_end);
+        let end = focused_distance(focus, f32(i + 1u) / f32(FOG_STEPS), t_end);
+        let dt = end - begin;
+        let p = ray.origin + ray.direction * focused_distance(focus, (f32(i) + jitter) / f32(FOG_STEPS), t_end);
         let sigma = fog_sigma(p);
         if (sigma < FOG_MINIMUM_SIGMA) {
             continue;
