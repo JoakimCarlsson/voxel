@@ -215,12 +215,15 @@ frame, so a wave traces together or not at all. The ambient term
 is `frame.ambient * ambient / pi`. The pass writes in-scattered radiance and
 transmittance.
 
-`fog_resolve.wgsl` clamps the history, reprojected through the previous
-view-projection at the midpoint of the fog ray, to the minimum and maximum of
-the 3x3 neighbourhood of this frame's result, and blends 12% of that
-neighbourhood's mean into it. The composite upsamples the resolved image bilinearly and applies it
-as `color * fog.a + fog.rgb` before the particles, so particles in front of fog
-are not fogged twice and fog stays HDR like the rest of the image.
+`fog_resolve.wgsl` averages and clamps samples from the 3x3 neighbourhood only
+when they agree on sky versus geometry and on view distance. Away from depth
+edges it reprojects history through the previous view-projection at the midpoint
+of the fog ray and blends 12% of the current mean into it. At depth edges it
+uses the current mean without history. The composite gathers matching fog
+samples from a 4x4 quarter-resolution neighbourhood, weighted by screen
+distance, and applies the result as `color * fog.a + fog.rgb` before the
+particles. This keeps distant fog from spilling over silhouettes while
+particles in front of fog are not fogged twice and fog stays HDR.
 
 ## User interface pass
 

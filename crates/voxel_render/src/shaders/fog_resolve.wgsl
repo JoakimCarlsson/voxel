@@ -23,24 +23,38 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     var low = vec4<f32>(1e9);
     var high = vec4<f32>(-1e9);
     var mean = vec4<f32>(0.0);
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let tap = textureLoad(fog_noisy, clamp(vpx + vec2<i32>(x, y), vec2<i32>(0), extent - 1), 0);
-            low = min(low, tap);
-            high = max(high, tap);
-            mean += tap;
-        }
-    }
-    mean /= 9.0;
-
+    var samples = 0.0;
+    var edge = false;
     let px = min(fog_representative_pixel(vpx), vec2<i32>(frame.extent) - 1);
     let surface = textureLoad(gbuffer_position, px, 0);
+    let sky = surface.w <= 0.0;
+    let depth = select(min(surface.w, frame.fog_distance), frame.fog_distance, sky);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let tap = clamp(vpx + vec2<i32>(x, y), vec2<i32>(0), extent - 1);
+            let tap_pixel = min(fog_representative_pixel(tap), vec2<i32>(frame.extent) - 1);
+            let tap_distance = textureLoad(gbuffer_position, tap_pixel, 0).w;
+            let tap_sky = tap_distance <= 0.0;
+            let difference = abs(min(tap_distance, frame.fog_distance) - depth);
+            let tolerance = 0.1 * depth + frame.voxel_size;
+            if (tap_sky != sky || (!sky && difference > tolerance)) {
+                edge = true;
+                continue;
+            }
+            let value = textureLoad(fog_noisy, tap, 0);
+            low = min(low, value);
+            high = max(high, value);
+            mean += value;
+            samples += 1.0;
+        }
+    }
+    mean /= samples;
+
     let ray = pixel_ray(px);
-    let depth = select(frame.fog_distance, min(surface.w, frame.fog_distance), surface.w > 0.0);
     let anchor = ray.origin + ray.direction * (depth * 0.5);
     let clip = frame.prev_view_projection * vec4<f32>(anchor, 1.0);
     var result = mean;
-    if (clip.w > 0.0 && frame.frame_index > 0u) {
+    if (!edge && clip.w > 0.0 && frame.frame_index > 0u) {
         let ndc = clip.xy / clip.w;
         let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
         let previous = vec2<i32>(uv * vec2<f32>(extent));

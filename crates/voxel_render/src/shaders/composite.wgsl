@@ -57,12 +57,35 @@ fn upsampled_fog(px: vec2<i32>) -> vec4<f32> {
     let last = vec2<i32>(fog_extent()) - 1;
     let coord = (vec2<f32>(px) + 0.5) / f32(FOG_SCALE) - 0.5;
     let base = vec2<i32>(floor(coord));
-    let f = coord - vec2<f32>(base);
-    let a = textureLoad(fog_light, clamp(base, vec2<i32>(0), last), 0);
-    let b = textureLoad(fog_light, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), last), 0);
-    let c = textureLoad(fog_light, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), last), 0);
-    let d = textureLoad(fog_light, clamp(base + vec2<i32>(1, 1), vec2<i32>(0), last), 0);
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    let target_distance = textureLoad(gbuffer_position, px, 0).w;
+    let target_sky = target_distance <= 0.0;
+    let target_depth = select(min(target_distance, frame.fog_distance), frame.fog_distance, target_sky);
+    var sum = vec4<f32>(0.0);
+    var weight_sum = 0.0;
+    for (var y = -1; y <= 2; y++) {
+        for (var x = -1; x <= 2; x++) {
+            let tap = clamp(base + vec2<i32>(x, y), vec2<i32>(0), last);
+            let representative = min(fog_representative_pixel(tap), vec2<i32>(frame.extent) - 1);
+            let depth = textureLoad(gbuffer_position, representative, 0).w;
+            let sky = depth <= 0.0;
+            if (sky != target_sky) {
+                continue;
+            }
+            let difference = abs(min(depth, frame.fog_distance) - target_depth);
+            let tolerance = 0.1 * target_depth + frame.voxel_size;
+            if (!sky && difference > tolerance) {
+                continue;
+            }
+            let offset = vec2<f32>(tap) - coord;
+            let weight = exp(-2.0 * dot(offset, offset));
+            sum += textureLoad(fog_light, tap, 0) * weight;
+            weight_sum += weight;
+        }
+    }
+    if (weight_sum > 0.0) {
+        return sum / weight_sum;
+    }
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
 }
 
 // The filtered visibility at `px`, from the 3x3 half-resolution samples of the same surface and plane.
