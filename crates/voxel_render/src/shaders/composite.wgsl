@@ -1,6 +1,7 @@
 // The HDR composite: shades every pixel from the G-buffer, the denoised
 // visibility, sky, glass, fog and particles. Needs frame.wgsl, trace.wgsl,
-// lighting.wgsl, noise.wgsl, light_sample.wgsl, atmosphere.wgsl and sky.wgsl.
+// lighting.wgsl, noise.wgsl, light_sample.wgsl, atmosphere.wgsl, sky.wgsl and
+// fog.wgsl.
 
 @group(1) @binding(0) var gbuffer_position: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_albedo: texture_2d<f32>;
@@ -53,8 +54,8 @@ fn clouded_sky(px: vec2<i32>, direction: vec3<f32>) -> vec3<f32> {
     return parts.scattered * clouds.visibility + clouds.light.rgb + parts.space * clouds.light.a;
 }
 
-// The weighted fog taps within `reach` fog texels of `base` that belong to the same surface or sky as the target; xyz and w hold the summed radiance and transmittance, and the weight sum is returned beside them.
-fn fog_taps(coord: vec2<f32>, base: vec2<i32>, reach: i32, target_sky: bool, target_depth: f32, sum: ptr<function, vec4<f32>>) -> f32 {
+// The weighted fog light taps within `reach` fog texels of `base` that belong to the same surface or sky as the target, summed into `sum`; the weight sum is returned.
+fn fog_taps(coord: vec2<f32>, base: vec2<i32>, reach: i32, target_sky: bool, target_depth: f32, sum: ptr<function, vec3<f32>>) -> f32 {
     let last = vec2<i32>(fog_extent()) - 1;
     var weight_sum = 0.0;
     for (var y = 1 - reach; y <= reach; y++) {
@@ -66,37 +67,43 @@ fn fog_taps(coord: vec2<f32>, base: vec2<i32>, reach: i32, target_sky: bool, tar
             if (sky != target_sky) {
                 continue;
             }
-            let difference = abs(min(depth, frame.fog_distance) - target_depth);
+            let difference = abs(fog_reach(depth) - target_depth);
             let tolerance = 0.1 * target_depth + frame.voxel_size;
             if (!sky && difference > tolerance) {
                 continue;
             }
             let offset = vec2<f32>(tap) - coord;
             let weight = exp(-2.0 * dot(offset, offset));
-            *sum += textureLoad(fog_light, tap, 0) * weight;
+            *sum += textureLoad(fog_light, tap, 0).rgb * weight;
             weight_sum += weight;
         }
     }
     return weight_sum;
 }
 
-// The fog radiance and transmittance at `px`, bilinearly upsampled from the fog resolution. A pixel whose nearest taps all belong to another surface, as beside a thin pole, searches wider instead of going without fog.
-fn upsampled_fog(px: vec2<i32>) -> vec4<f32> {
+// The fog light at `px`, bilinearly upsampled from the fog resolution. A pixel whose nearest taps all belong to another surface, as beside a thin pole, searches wider instead of going without it.
+fn upsampled_fog_light(px: vec2<i32>, target_distance: f32) -> vec3<f32> {
     let coord = (vec2<f32>(px) + 0.5) / f32(FOG_SCALE) - 0.5;
     let base = vec2<i32>(floor(coord));
-    let target_distance = textureLoad(gbuffer_position, px, 0).w;
     let target_sky = target_distance <= 0.0;
-    let target_depth = select(min(target_distance, frame.fog_distance), frame.fog_distance, target_sky);
-    var sum = vec4<f32>(0.0);
+    let target_depth = fog_reach(target_distance);
+    var sum = vec3<f32>(0.0);
     var weight_sum = fog_taps(coord, base, 2, target_sky, target_depth, &sum);
     if (weight_sum < FOG_MINIMUM_UPSAMPLE_WEIGHT) {
-        sum = vec4<f32>(0.0);
+        sum = vec3<f32>(0.0);
         weight_sum = fog_taps(coord, base, 4, target_sky, target_depth, &sum);
     }
     if (weight_sum > 0.0) {
         return sum / weight_sum;
     }
-    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    return vec3<f32>(0.0);
+}
+
+// `color` seen through the fog along the ray of `px` to a surface at `distance`, or the sky: faded toward the ambient-lit fog colour by the closed-form transmittance, plus the light the fog scatters.
+fn fogged(px: vec2<i32>, color: vec3<f32>, distance: f32) -> vec3<f32> {
+    let ray = pixel_ray(px);
+    let transmittance = fog_transmittance(ray.origin, ray.direction, fog_reach(distance));
+    return mix(fog_radiance(), color, transmittance) + upsampled_fog_light(px, distance);
 }
 
 // The filtered visibility at `px`, from the 3x3 half-resolution samples of the same surface and plane.
@@ -251,8 +258,7 @@ fn shade_pixel(px: vec2<i32>) -> vec4<f32> {
         }
     }
     if (frame.fog_enabled != 0u) {
-        let fog = upsampled_fog(px);
-        color = color * fog.a + fog.rgb;
+        color = fogged(px, color, position.w);
     }
     if (frame.particles_enabled != 0u) {
         let particle = textureLoad(particle_light, px, 0);

@@ -30,9 +30,6 @@ pub const PARTICLE_VOLUME: &str = include_str!("../shaders/particle_volume.wgsl"
 /// Fog density and phase.
 pub const FOG: &str = include_str!("../shaders/fog.wgsl");
 
-/// Fog sun visibility.
-pub const FOG_SHADOW: &str = include_str!("../shaders/fog_shadow.wgsl");
-
 /// Procedural clouds.
 pub const CLOUDS: &str = include_str!("../shaders/clouds.wgsl");
 

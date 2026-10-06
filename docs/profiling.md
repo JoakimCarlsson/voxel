@@ -57,8 +57,8 @@ thousand.
 
 The GPU tree is one `frame` zone around the world passes, holding
 `world volume`, `cloud shadow`, `cover map`, `primary`, `light clusters`,
-`lighting`, `visibility`, `temporal`, `atrous`, `fog` (with `fog sun shadows`,
-`fog march` and `fog resolve` inside it), `clouds`, `particles`,
+`lighting`, `visibility`, `temporal`, `atrous`, `fog` (with `fog march` and
+`fog resolve` inside it), `clouds`, `particles`,
 `reflections`, `composite hdr`, `taa`, `exposure meter`, `motion blur`,
 `depth of field`, `bloom`,
 `sharp particles` and `composite`, each present only in frames that run it.

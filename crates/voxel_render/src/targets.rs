@@ -8,7 +8,7 @@ pub const BLOOM_LEVELS: usize = 5;
 const VISIBILITY_SCALE: u32 = 2;
 
 /// Resolution divisor of the fog passes.
-const FOG_SCALE: u32 = 4;
+const FOG_SCALE: u32 = 2;
 
 /// Resolution divisor of the cloud passes.
 const CLOUD_SCALE: u32 = 2;
@@ -120,7 +120,7 @@ pub struct Targets {
     pub extent: (u32, u32),
     /// Half resolution size of the visibility passes.
     pub visibility_extent: (u32, u32),
-    /// Quarter resolution size of the fog passes.
+    /// Half resolution size of the fog passes.
     pub fog_extent: (u32, u32),
     /// Half resolution size of the cloud passes.
     pub cloud_extent: (u32, u32),
@@ -154,11 +154,9 @@ pub struct Targets {
     pub reflection: Image,
     /// Radiance and transmittance of the sharp particle layer.
     pub weather_layer: Image,
-    /// This frame's fog.
+    /// This frame's fog light.
     pub fog_noisy: Image,
-    /// Accumulated fog.
-    pub fog_history: Pair,
-    /// The fog the composite upsamples.
+    /// The fog light the composite upsamples.
     pub fog_resolved: Image,
     /// This frame's cloud light.
     pub cloud_light: Image,
@@ -257,13 +255,6 @@ impl Targets {
             reflection: hdr("reflection", visibility_extent, Role::Storage),
             weather_layer: hdr("weather layer", extent, Role::Both),
             fog_noisy: hdr("fog noisy", fog_extent, Role::Storage),
-            fog_history: pair(
-                device,
-                "fog history",
-                fog_extent,
-                Rgba16Float,
-                Role::Storage,
-            ),
             fog_resolved: hdr("fog resolved", fog_extent, Role::Storage),
             cloud_light: hdr("cloud light", cloud_extent, Role::Storage),
             cloud_sky_visibility: hdr("cloud sky visibility", cloud_extent, Role::Storage),

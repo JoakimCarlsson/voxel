@@ -1,6 +1,6 @@
 // Mirror reflections of glossy, wet surfaces at half resolution. Needs
 // frame.wgsl, trace.wgsl, noise.wgsl, lighting.wgsl, light_sample.wgsl,
-// atmosphere.wgsl and sky.wgsl.
+// atmosphere.wgsl, sky.wgsl and fog.wgsl.
 
 @group(1) @binding(0) var gbuffer_position: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_surface: texture_2d<u32>;
@@ -49,9 +49,11 @@ fn reflected_radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         irradiance += light.radiance * (lambert * s.attenuation);
     }
     let lit = irradiance * (1.0 / 3.14159265) + frame.ambient;
-    let fogged = color.rgb * (lit + color.a);
-    let haze = exp(-hit.t * 0.004 * f32(frame.fog_enabled));
-    return mix(reflected_environment(direction), fogged, haze);
+    let shaded = color.rgb * (lit + color.a);
+    if (frame.fog_enabled == 0u) {
+        return shaded;
+    }
+    return mix(fog_radiance(), shaded, fog_transmittance(origin, direction, min(hit.t, frame.fog_distance)));
 }
 
 // Traces the mirror reflection of each glossy representative pixel.

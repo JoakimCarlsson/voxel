@@ -4,7 +4,6 @@
 use crate::device::Gpu;
 use crate::targets::{BLOOM_LEVELS, Targets};
 use crate::world::clouds::{CloudNoise, DETAIL_SIZE, SHAPE_SIZE, WEATHER_SIZE};
-use crate::world::fog::{FogShadowConstants, FogVolume};
 use crate::world::layout::{texture_group, textures_and_buffer_group};
 use crate::world::pipelines::Pipelines;
 
@@ -52,8 +51,6 @@ impl Params {
 /// The resources besides the targets that groups are built over.
 #[derive(Clone, Copy)]
 pub struct Resources<'a> {
-    /// The fog volume.
-    pub fog: &'a FogVolume,
     /// The cloud noise.
     pub noise: &'a CloudNoise,
     /// The view the cloud shadow pass writes.
@@ -118,14 +115,10 @@ pub struct Bindings {
     pub cloud_march: wgpu::BindGroup,
     /// For the cloud resolve, by frame parity.
     pub cloud_resolve: [wgpu::BindGroup; 2],
-    /// For the fog shadow pass.
-    pub fog_shadow: wgpu::BindGroup,
     /// For the fog march.
     pub fog_march: wgpu::BindGroup,
-    /// For the fog resolve, by frame parity.
-    pub fog_resolve: [wgpu::BindGroup; 2],
-    /// The fog volume block both fog passes read.
-    pub fog_params: Params,
+    /// For the fog resolve.
+    pub fog_resolve: wgpu::BindGroup,
     /// For the tone map, by finished colour source.
     pub tonemap: [wgpu::BindGroup; 3],
     /// The exposure meter's output.
@@ -143,7 +136,6 @@ impl Bindings {
         resources: Resources<'_>,
     ) -> Self {
         let Resources {
-            fog,
             noise,
             cloud_shadow,
             cover,
@@ -400,33 +392,18 @@ impl Bindings {
                 present,
             )
         });
-        let fog_shadow = texture_group(
-            device,
-            "fog shadow",
-            pipelines.fog_shadow.layout(),
-            &[&fog.view],
-        );
         let fog_march = texture_group(
             device,
             "fog march",
             pipelines.fog_march.layout(),
-            &[&t.position.view, &t.fog_noisy.view, &fog.view],
+            &[&t.position.view, &t.fog_noisy.view],
         );
-        let fog_resolve = [0, 1].map(|parity| {
-            texture_group(
-                device,
-                "fog resolve",
-                pipelines.fog_resolve.layout(),
-                &[
-                    &t.position.view,
-                    &t.fog_noisy.view,
-                    &t.fog_history.previous(parity).view,
-                    &t.fog_history.current(parity).view,
-                    &t.fog_resolved.view,
-                ],
-            )
-        });
-        let fog_params = Params::new(gpu, pipelines, size_of::<FogShadowConstants>() as u64, &[]);
+        let fog_resolve = texture_group(
+            device,
+            "fog resolve",
+            pipelines.fog_resolve.layout(),
+            &[&t.position.view, &t.fog_noisy.view, &t.fog_resolved.view],
+        );
         let cloud_noise = texture_group(
             device,
             "cloud noise",
@@ -509,10 +486,8 @@ impl Bindings {
             cloud_shadow,
             cloud_march,
             cloud_resolve,
-            fog_shadow,
             fog_march,
             fog_resolve,
-            fog_params,
             lighting,
             visibility,
             temporal,

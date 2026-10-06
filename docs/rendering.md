@@ -69,9 +69,8 @@ rays run from visible surfaces rather than from every grid.
 | 3b | Visibility | Compute, 8x8 groups, half resolution | G-buffer, light clusters, group 0 | Noisy visibility |
 | 4 | Temporal | Compute, 8x8 groups, half resolution | Noisy visibility, previous history, G-buffer, group 0 | Current visibility history and metadata, filter input |
 | 5 | À-trous, twice | Compute, 8x8 groups, half resolution | Filter images, G-buffer | Filtered visibility |
-| 5a | Fog shadow | Compute, 4x4x4 groups, one thread per 0.5 m cell | Group 0 | Sun visibility volume |
-| 5b | Fog march | Compute, 8x8 groups, quarter resolution | G-buffer position, sun visibility volume, group 0 | Noisy in-scattering and transmittance |
-| 5c | Fog resolve | Compute, 8x8 groups, quarter resolution | Noisy fog, previous fog history, G-buffer position, group 0 | Current fog history, resolved fog |
+| 5b | Fog march | Compute, 8x8 groups, half resolution, only with fog enabled | G-buffer position, group 0 | Noisy fog light |
+| 5c | Fog resolve | Compute, 8x8 groups, half resolution, only with fog enabled | Noisy fog light, G-buffer position, group 0 | Resolved fog light |
 | 5c2 | Clouds, march and resolve | Compute, 8x8 groups, half resolution, only with clouds enabled | Cloud noise, previous cloud history, group 0 | Cloud light and sky visibility, current history, resolved clouds |
 | 5d | Particle lighting | Compute, 64 particles per group, skips unlit and analytic particles | Sorted particles, density volume, group 0 | One SH lighting record per particle |
 | 5e | Particles | Vertex and fragment, own render pass; simulated particles of the `scene` layer, then each field effect's particles and impacts | Particle buffers, field records, cover map, G-buffer position, depth | Particle radiance and transmittance |
@@ -194,56 +193,51 @@ visibility pass multiplies every shadow ray's result by
 and the sun shades the surface, and adds `1 - T` of a march along each
 ambient-occlusion ray to its occlusion, so the ground under a thick cloud goes
 dark even in shade. The denoiser treats that like any other visibility, which is
-what keeps a moving cloud's shadow smooth. The fog march reads the same volume
-through `particle_transmittance_coarse`, twelve nearest-cell steps two cells
-apart, so a shaft of light is cut off by smoke in front of it.
+what keeps a moving cloud's shadow smooth. The fog march's shadow rays read the
+same volume through `particle_transmittance_coarse`, twelve nearest-cell steps
+two cells apart, so a shaft of light is cut off by smoke in front of it.
 
 ## Fog passes
 
-Volumetric height fog is described by `Environment::fog`. Its extinction at a
-point is `density * exp(-max(y - height, 0) * falloff)`, it scatters with a
-Henyey-Greenstein phase of `anisotropy`, and it is marched only up to
-`distance` metres or the surface, whichever is nearer. The three passes run
-after the denoiser and before the particles, and cost nothing when fog is
-disabled; the frame that turns it off runs them once more to clear their
-history.
+Height fog is described by `Environment::fog`. Its extinction at a point is
+`density * exp(-max(y - height, 0) * falloff)`, it scatters with a
+Henyey-Greenstein phase of `anisotropy`, and it reaches `distance` metres from
+the camera or the surface, whichever is nearer; the sky is fogged over the
+full `distance`. It is split in three.
 
-The fog shadow pass bakes the visibility of the first shadowed, scene-lighting
-directional light into a 3D `R32Float` texture over the world volume, at
-`CELL_METERS` (0.5 m) per cell and at most 256 cells per axis: one
-`world_trace_any` ray and one coarse smoke transmittance per cell, refreshed in
-slabs of whole 4-cell layers so that about `CELLS_PER_FRAME` cells
-(2^20) are traced per frame, at most `MAX_PHASES` (8) frames per full
-refresh: a breaking wall opens a shaft within a few frames, and a freshly created
-volume is filled in one frame. `FogVolume`
-recreates the texture when the world volume's size changes, and the fog
-passes' bind groups are rebuilt with it. Both fog passes read the volume's
-placement and the slab's first layer from the `FogShadowConstants` uniform in
-their group 2.
+The fog itself is closed form. `fog_optical_depth` in `fog.wgsl` integrates the
+extinction along a straight path exactly: the part below `height` at full
+density, the part above as the density at its lower end times the mean of the
+exponential over the height it spans, with the series `1 - x / 2` near level,
+splitting the path where it crosses `height`. The composite fades each pixel
+toward `fog_radiance()`, the fog colour under `frame.ambient * ambient / pi`,
+by that transmittance at full resolution, so silhouettes stay sharp and the
+ambient part of the fog has no noise at all.
 
-`fog_march.wgsl` runs at quarter resolution, one ray per fog
-pixel through the full-resolution pixel at the centre of its 4x4 block, in six jittered steps. At each step it picks one light among the first eight whose
-range the view ray passes through, with probability proportional to the
-luminance of its unshadowed, phase-weighted contribution, and divides by that
-probability, so the sun, a lamp and a fire each get samples where they matter.
-The sun's visibility comes from the baked volume when its eight surrounding
-cells agree to within 0.1, which is everywhere except the edge of a shadow; on
-an edge, and for every other light, the step traces its own shadow ray. One random number picks the light for every step of a ray,
-so the light rarely changes along it and the shadow ray is reused for up to
-`FOG_TRACE_PERIOD` (6) steps; which step traces is offset per 8x8 block and per
-frame, so a wave traces together or not at all. The ambient term
-is `frame.ambient * ambient / pi`. The pass writes in-scattered radiance and
-transmittance.
+`fog_march.wgsl` adds the light the fog scatters from lights, at half
+resolution, one ray per fog pixel through the full-resolution pixel at the
+centre of its 2x2 block. Each scene-lighting directional light takes one point
+at a jittered distance along the ray and traces one shadow ray toward a
+jittered point on its disc, weighted by the extinction there, the
+transmittance back to the camera, the phase and the ray length. Each point or
+spot light whose range sphere the ray crosses takes `FOG_LIGHT_STEPS` (4)
+stratified points over the chord, drawn in proportion to the inverse square
+distance to the light by inverting its arctangent integral, each with its own
+shadow ray toward a jittered point on the emitter. A sample whose unshadowed
+contribution falls under `FOG_CONTRIBUTION_LIMIT` traces nothing. Shadow rays
+are cut by voxel grids and dimmed by smoke through
+`particle_transmittance_coarse`. The result is multiplied by the fog colour.
+There is no baked visibility volume: a breaking wall opens a shaft on the next
+frame.
 
-`fog_resolve.wgsl` averages and clamps samples from the 3x3 neighbourhood only
-when they agree on sky versus geometry and on view distance. Away from depth
-edges it reprojects history through the previous view-projection at the midpoint
-of the fog ray and blends 12% of the current mean into it. At depth edges it
-uses the current mean without history. The composite gathers matching fog
-samples from a 4x4 quarter-resolution neighbourhood, weighted by screen
-distance, and applies the result as `color * fog.a + fog.rgb` before the
-particles. This keeps distant fog from spilling over silhouettes while
-particles in front of fog are not fogged twice and fog stays HDR.
+`fog_resolve.wgsl` averages the noisy fog light over a 7x7 Gaussian
+neighbourhood of taps that agree on sky versus geometry and on fog reach, and
+keeps no history, so a moving camera drags no trail. The composite gathers
+matching taps from a 4x4 neighbourhood, widening to 8x8 beside a thin
+silhouette, and adds the result after fading toward the fog colour, before the
+particles. The two passes run after the denoiser and before the particles,
+only while fog is enabled. Reflections and field particles fade through the
+same closed-form transmittance.
 
 ## User interface pass
 
@@ -298,9 +292,8 @@ for its usage on any device, so nothing is queried.
 | `particles` | `Rgba16Float` | Premultiplied particle radiance, transmittance of the particles in `a` |
 | `reflection` | `Rgba16Float`, half resolution | Radiance seen along the mirror ray of each glossy pixel, 1 in `a` where traced |
 | `weather_layer` | `Rgba16Float` | Premultiplied radiance of the particles in the `sharp` layer, transmittance in `a`; read by the tone map only while such particles are drawn |
-| `fog_noisy` | `Rgba16Float`, quarter resolution | This frame's fog in-scattering, transmittance in `a` |
-| `fog_history` pair | `Rgba16Float`, quarter resolution | Accumulated fog, ping-pong by frame parity |
-| `fog_resolved` | `Rgba16Float`, quarter resolution | The fog the composite upsamples |
+| `fog_noisy` | `Rgba16Float`, half resolution | This frame's light scattered by the fog |
+| `fog_resolved` | `Rgba16Float`, half resolution | The fog light the composite upsamples |
 | `cloud_light`, `cloud_sky_visibility` | `Rgba16Float`, half resolution | This frame's cloud march |
 | `cloud_history_light`, `cloud_history_visibility` pairs | `Rgba16Float`, half resolution | Accumulated clouds, ping-pong by frame parity |
 | `cloud_resolved_light`, `cloud_resolved_visibility` | `Rgba16Float`, half resolution | The clouds the composite upsamples |
@@ -310,7 +303,6 @@ for its usage on any device, so nothing is queried.
 | `dof_input` | `Rgba16Float` | The colour with its signed depth of field blur radius in pixels in `a` |
 | `post_color` | `Rgba16Float` | The colour after motion blur and depth of field |
 | `bloom_down`, `bloom_up` | `Rgba16Float`, 1/2 down to 1/32 | Five downsample levels and four upsample levels |
-| Sun visibility | `R32Float`, 3D, owned by `FogVolume` | Baked sun visibility for the fog march |
 | Cloud shadow map | `R32Float`, 256x256, owned by `FrameBuffers` | Sun transmittance through the clouds over the ground around the camera |
 | Cover map | `R32Float`, 256x256, owned by `FrameBuffers` | Height of the highest solid voxel over each column near the camera |
 
@@ -355,11 +347,9 @@ field like its WGSL struct.
 
 Group 1 belongs to each pass and holds its images and its own buffers;
 `Bindings` builds it, one per frame parity where the pass ping-pongs, and
-rebuilds it whenever the targets, the fog volume or the cloud noise are
-replaced. There are no push constants: a pass that needs parameters reads a
+rebuilds it whenever the targets or the cloud noise are replaced. There are no push constants: a pass that needs parameters reads a
 16-byte uniform in group 2, such as the à-trous step size, the bloom level's
-threshold and mode or the cloud noise kind, the fog passes read
-`FogShadowConstants` there, and the motion blur and depth of field passes read
+threshold and mode or the cloud noise kind, and the motion blur and depth of field passes read
 the 32-byte `PostParams`. The world volume passes have a group 1 of their
 own: a uniform block per dispatch at a 256-byte dynamic offset, and the grid
 lists the gathers read.
@@ -609,7 +599,8 @@ index for the nearest glass surface in front of the opaque G-buffer hit. It blen
 the background with a light colour tint and adds sky and direct-light
 reflections weighted by Schlick Fresnel. This handles one visible glass layer
 per pixel; it does not refract the view or model thickness-dependent absorption.
-Fog is laid over the result first, as `color * fog.a + fog.rgb`, then
+Fog is laid over the result first, as
+`mix(fog_radiance(), color, transmittance) + fog_light`, then
 particles, as
 `color * particles.a + particles.rgb`, so they are HDR and share the world's
 exposure and tone curve.
@@ -813,10 +804,10 @@ layer into `weather_layer` after it, so fast streaks do not smear or ghost. A
 simulated particle of the `sharp` layer is drawn there too, in the same
 back-to-front order.
 
-**Reflections.** `reflection.wgsl` runs at half resolution while surface weather is set. For the representative pixel of each 2x2 block whose roughness is under 0.3 it traces `world_trace_closest`, the world volume traversal that returns the hit itself, along the mirror direction for up to 60 m and writes the radiance. `shade_pixel` upsamples it with the plane and surface weights of the visibility upsample, and adds `reflectance * (reflection - ambient)` weighted by a smoothstep of the roughness and by 0.45, so the ambient term it replaces is not counted twice. `reflectance` is the roughness-aware Fresnel of the shader, raised to at least 0.06 as the surface gets glossy. A hit is shaded as its palette colour times the light on it: the sky lights that reach the scene (the same attenuated lights the lighting pass uses, so a sun under the horizon lights nothing), the cloud shadow, the ambient light and the emissive. A miss takes the sky, blended towards the ambient light as the cloud coverage rises, since the screen-space clouds cannot be sampled from another direction. A hit fades into that with the fog density and distance.
+**Reflections.** `reflection.wgsl` runs at half resolution while surface weather is set. For the representative pixel of each 2x2 block whose roughness is under 0.3 it traces `world_trace_closest`, the world volume traversal that returns the hit itself, along the mirror direction for up to 60 m and writes the radiance. `shade_pixel` upsamples it with the plane and surface weights of the visibility upsample, and adds `reflectance * (reflection - ambient)` weighted by a smoothstep of the roughness and by 0.45, so the ambient term it replaces is not counted twice. `reflectance` is the roughness-aware Fresnel of the shader, raised to at least 0.06 as the surface gets glossy. A hit is shaded as its palette colour times the light on it: the sky lights that reach the scene (the same attenuated lights the lighting pass uses, so a sun under the horizon lights nothing), the cloud shadow, the ambient light and the emissive. A miss takes the sky, blended towards the ambient light as the cloud coverage rises, since the screen-space clouds cannot be sampled from another direction. With fog on, a hit fades toward the fog colour by the closed-form transmittance along the mirror ray.
 
 **Lightning** is nothing but ambient light: `FrameUniforms::new` adds
-`flash * color` to `FrameUniforms::ambient`, which the lighting, the fog march
+`flash * color` to `FrameUniforms::ambient`, which the lighting, the fog colour
 and the cloud march all read.
 
 ## Shaders
@@ -882,11 +873,9 @@ world volume and grid traversal steps for it.
 | `particle_draw.wgsl` | One billboard quad per sorted particle; procedural sprites, the cube sprite's ray test, soft fade and shading |
 | `particle.wgsl` | Particle records, style constants and the harmonic evaluation |
 | `particle_volume.wgsl` | Density volume lookups and smoke transmittance, fine and coarse |
-| `fog.wgsl` | Fog extinction, phase function and view ray |
-| `fog_shadow.wgsl` | The fog volume uniform, the baked light's choice and shadow visibility |
-| `fog_shadow_pass.wgsl` | Sun visibility baked per cell |
-| `fog_march.wgsl` | Quarter-resolution fog in-scattering |
-| `fog_resolve.wgsl` | Temporal accumulation of the fog |
+| `fog.wgsl` | Fog extinction, its closed-form optical depth and transmittance, the ambient-lit fog colour, the phase function and noise |
+| `fog_march.wgsl` | Half-resolution light scattered by the fog: one shadow ray per sky light, importance-sampled points per point or spot light |
+| `fog_resolve.wgsl` | Spatial filter of the fog light |
 | `world_volume.wgsl` | Grid voxels into the world id volume, a box of ids gathered from the grids overlapping it, and one occupancy level, or a box of it, from the one below |
 | `trace.wgsl` | `trace_grid` over one grid, skipping empty bricks and blocks; `world_trace_any`, `world_trace_closest` and `world_trace_first` over the world volume and the shadow cell index; the glass cell index walk |
 | `noise.wgsl` | R2 lattice sampler, disc and hemisphere sampling |

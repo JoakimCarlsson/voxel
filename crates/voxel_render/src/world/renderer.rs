@@ -19,7 +19,6 @@ use crate::weather::{COVER_MAP_SIZE, FLAG_COVER, FLAG_SHARP, FLAG_SURFACE, weath
 use crate::world::bindings::Resources;
 use crate::world::clouds::{CloudNoise, DETAIL_SIZE, SHAPE_SIZE, WEATHER_SIZE};
 use crate::world::debug::LinePass;
-use crate::world::fog::{FogShadowConstants, FogVolume};
 use crate::world::frame_buffers::{FrameBuffers, UploadOptions};
 use crate::world::particles::{ParticleBatch, ParticlePass};
 use crate::world::pipelines::Pipelines;
@@ -99,15 +98,6 @@ struct BloomParams {
     padding: [u32; 2],
 }
 
-/// What the fog passes do in a frame.
-#[derive(Clone, Copy)]
-struct FogPlan {
-    /// The block both fog passes read, with the slab's first layer.
-    slab: FogShadowConstants,
-    /// Layer groups the sun visibility pass covers; none when the volume is off.
-    groups: u32,
-}
-
 /// Where the exposure meter's readback stands.
 enum Meter {
     /// Nothing is being read back.
@@ -124,12 +114,10 @@ pub struct WorldRenderer {
     pipelines: Pipelines,
     /// The particle passes.
     particles: ParticlePass,
-    /// The baked sun visibility fog marches read.
-    fog_volume: FogVolume,
     /// The cloud noise.
     cloud_noise: CloudNoise,
-    /// The fog volume and cloud noise generations the bindings were built over.
-    bound_generation: (u32, u32),
+    /// The cloud noise generation the bindings were built over.
+    bound_generation: u32,
     /// The images, once a frame has fixed their size.
     targets: Option<Targets>,
     /// The groups over the images.
@@ -144,8 +132,6 @@ pub struct WorldRenderer {
     profile: Timings,
     /// The rectangle of the target the tone map fills, as the shaders read it.
     present: wgpu::Buffer,
-    /// Whether the last frame marched fog, so a frame that turns it off clears its history.
-    fogged: bool,
     /// Whether the last frame drew clouds, so their history may be reprojected.
     clouds_rendered: bool,
 }
@@ -160,8 +146,8 @@ struct Recording<'a> {
     rect: PresentRect,
     /// Whether the exposure meter runs.
     wants_meter: bool,
-    /// What the fog passes do.
-    fog: Option<FogPlan>,
+    /// Whether the fog passes run.
+    fog: bool,
     /// The post effects that run.
     post: PostPlan,
     /// The group to draw the debug lines with and how many there are.
@@ -188,14 +174,12 @@ impl WorldRenderer {
             debug: LinePass::new(&gpu.device, buffers.layout(), format),
             profile: Timings::new(gpu),
             present,
-            fogged: false,
             clouds_rendered: false,
             particles: ParticlePass::new(gpu, buffers.layout()),
             buffers,
             pipelines,
-            fog_volume: FogVolume::new(&gpu.device),
             cloud_noise: CloudNoise::new(&gpu.device),
-            bound_generation: (0, 0),
+            bound_generation: 0,
             targets: None,
             bindings: None,
             history: FrameHistory::default(),
@@ -215,12 +199,11 @@ impl WorldRenderer {
         self.targets = None;
         self.bindings = None;
         self.meter = Meter::Idle;
-        self.fogged = false;
         self.clouds_rendered = false;
     }
 
     /// Creates the images and groups for `extent` when it differs from the
-    /// current size, and the groups again when the fog volume was replaced.
+    /// current size, and the groups again when the cloud noise was replaced.
     fn ensure_targets(&mut self, gpu: &Gpu, extent: (u32, u32)) {
         let resized = self
             .targets
@@ -229,13 +212,12 @@ impl WorldRenderer {
         if resized {
             self.targets = Some(Targets::new(&gpu.device, extent));
         }
-        let generation = (self.fog_volume.generation, self.cloud_noise.generation);
+        let generation = self.cloud_noise.generation;
         if resized || self.bindings.is_none() || self.bound_generation != generation {
             let Some(targets) = self.targets.as_ref() else {
                 return;
             };
             let resources = Resources {
-                fog: &self.fog_volume,
                 noise: &self.cloud_noise,
                 cloud_shadow: self.buffers.cloud_shadow_view(),
                 cover: self.buffers.cover_view(),
@@ -347,7 +329,6 @@ impl WorldRenderer {
                 profile_rays: profiled.is_some(),
             },
         );
-        let fog_plan = self.plan_fog(gpu, frame, extent);
         self.write_bloom_params(gpu, frame);
         self.write_post_params(gpu, frame);
         let rect = output.rect();
@@ -382,7 +363,7 @@ impl WorldRenderer {
             output: &output,
             rect,
             wants_meter,
-            fog: fog_plan,
+            fog: environment.fog.enabled && environment.fog.density > 0.0,
             post: PostPlan::of(frame),
             debug,
         };
@@ -419,39 +400,6 @@ impl WorldRenderer {
     pub fn finish_profile(&mut self, gpu: &Gpu) -> Vec<GpuProfile> {
         self.profile.flush(gpu);
         self.profile.take()
-    }
-
-    /// Chooses what the fog passes do this frame and writes their block. The
-    /// fog volume may be replaced, in which case the groups are built again.
-    /// A frame that turns fog off still runs the passes once, over a block
-    /// without fog, which clears their history.
-    fn plan_fog(
-        &mut self,
-        gpu: &Gpu,
-        frame: &RenderFrame<'_>,
-        extent: (u32, u32),
-    ) -> Option<FogPlan> {
-        let constants = FogShadowConstants::of(frame);
-        let fog = &frame.environment.fog;
-        let enabled = fog.enabled && fog.density > 0.0;
-        let was_enabled = std::mem::replace(&mut self.fogged, enabled);
-        if !enabled && !was_enabled {
-            return None;
-        }
-        let (slab, groups) = if enabled {
-            if self.fog_volume.ensure(&gpu.device, &constants) {
-                self.ensure_targets(gpu, extent);
-            }
-            self.fog_volume
-                .next_slab(&constants)
-                .unwrap_or((constants, 0))
-        } else {
-            (constants, 0)
-        };
-        let bindings = self.bindings.as_ref()?;
-        gpu.queue
-            .write_buffer(&bindings.fog_params.buffer, 0, bytemuck::bytes_of(&slab));
-        Some(FogPlan { slab, groups })
     }
 
     /// Records the cloud noise, on first use, and the shadow map the lights read.
@@ -512,39 +460,21 @@ impl WorldRenderer {
         );
     }
 
-    /// Records the fog passes: the sun visibility slab, the march and the resolve.
+    /// Records the fog passes: the fog light and its resolve.
     fn record_fog(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         zones: &mut ZoneRecorder,
         targets: &Targets,
         bindings: &Bindings,
-        parity: usize,
-        plan: FogPlan,
     ) {
         let group = self.buffers.group();
-        let params = Some(&bindings.fog_params.group);
-        zones.zone(encoder, "fog sun shadows", |encoder, _| {
-            if plan.groups > 0 {
-                self.pipelines.fog_shadow.dispatch_groups(
-                    encoder,
-                    group,
-                    &bindings.fog_shadow,
-                    params,
-                    (
-                        plan.slab.dims[0].div_ceil(4),
-                        plan.slab.dims[1].div_ceil(4),
-                        plan.groups,
-                    ),
-                );
-            }
-        });
         zones.zone(encoder, "fog march", |encoder, _| {
             self.pipelines.fog_march.dispatch(
                 encoder,
                 group,
                 &bindings.fog_march,
-                params,
+                None,
                 targets.fog_extent,
             );
         });
@@ -552,7 +482,7 @@ impl WorldRenderer {
             self.pipelines.fog_resolve.dispatch(
                 encoder,
                 group,
-                &bindings.fog_resolve[parity],
+                &bindings.fog_resolve,
                 None,
                 targets.fog_extent,
             );
@@ -767,9 +697,9 @@ impl WorldRenderer {
                 );
             }
         });
-        if let Some(plan) = recording.fog {
+        if recording.fog {
             zones.zone(encoder, "fog", |encoder, zones| {
-                self.record_fog(encoder, zones, targets, bindings, parity, plan);
+                self.record_fog(encoder, zones, targets, bindings);
             });
         }
         if settings.clouds.enabled {

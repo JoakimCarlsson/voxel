@@ -182,7 +182,7 @@ const PALETTE_ENTRY_VEC4S: u32 = 2u;
 const NO_GRID: u32 = 0xFFFFFFFFu;
 const FALLBACK_HEADER_WORDS: u32 = 8u;
 const TONEMAPPER_ACES: u32 = 1u;
-const FOG_SCALE: u32 = 4u;
+const FOG_SCALE: u32 = 2u;
 const PI: f32 = 3.14159265358979;
 
 fn face_normal(face: u32) -> vec3<f32> {

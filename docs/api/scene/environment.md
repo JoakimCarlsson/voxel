@@ -268,20 +268,21 @@ pub struct Fog {
 `EnvironmentSettings::fog`, applied with `density`, `falloff` and `ambient`
 clamped to at least 0, `anisotropy` to [-0.95, 0.95] and `distance` to [1, 500].
 
-Fog is volumetric: light scatters in it, so a sunbeam through a hole in a roof
-shows as a shaft and a fire glows through the haze around it, and voxel grids
-and [smoke](../../particles.md) cast shadows into it.
+Fog fades what lies behind it toward its colour under the ambient light, in
+closed form, and lights scatter in it, so a sunbeam through a hole in a roof
+shows as a shaft and a lamp glows through the haze around it; voxel grids and
+[smoke](../../particles.md) cast shadows into that scattered light.
 
 | Field | Meaning |
 | --- | --- |
-| `enabled` | Disabled fog costs no marching. |
+| `enabled` | Disabled fog costs nothing. |
 | `color` | Scattering albedo: the colour lit fog takes. |
 | `density` | Extinction per metre at and below `height`. |
 | `height` | World height, in metres, below which the fog is at full density. |
 | `falloff` | Per metre above `height`, the exponent by which the density thins. 0 is uniform fog. |
 | `anisotropy` | Henyey-Greenstein `g`: positive scatters forward, so shafts glow when looking towards the light. |
-| `distance` | Metres the fog is marched from the camera; beyond it nothing is fogged. |
-| `ambient` | Scales the ambient light the fog scatters, so shadowed fog is not black. |
+| `distance` | Metres the fog reaches from the camera; the sky is fogged over all of it. |
+| `ambient` | Scales the ambient light that lights the fog colour, so shadowed fog is not black. |
 
 How it is rendered is in [Rendering](../../rendering.md#fog-passes).
 
