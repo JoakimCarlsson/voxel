@@ -195,7 +195,7 @@ mapping. A five-level half-resolution pyramid uses a soft brightness threshold.
 | `Tonemapper` | Effect |
 | --- | --- |
 | `Linear` | No curve. Values above 1 clip. |
-| `Aces` | Narkowicz ACES fit, with its input scaled by 0.6, applied to each pixel's brightest channel and the pixel scaled by the result, so a bright colour keeps its hue instead of washing out to white. Only highlights more than a stop over the display range roll towards white, fully so five stops over. Default. |
+| `Aces` | Narkowicz ACES fit, with its input scaled by 0.6, applied to each pixel's brightest channel and the pixel scaled by the result, so bright colours keep their hue at any intensity. Default. |
 
 Because light energy is artistic rather than physical, exposure is the knob to
 reach for when a scene is too bright or too dark overall, and light energy is

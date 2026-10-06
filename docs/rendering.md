@@ -593,8 +593,7 @@ exposure and tone curve.
 Particles of the `sharp` layer are applied in the tone map, after TAA, so they are read from
 `weather_layer` and multiplied by the same exposure. The temporally resolved result is multiplied by exposure and tonemapped with the ACES fit, which
 scales its input by 0.6 as the Narkowicz fit expects, applied to the brightest channel so
-the pixel keeps its hue, rolling towards the per-channel fit over the five stops above
-the display range so the brightest highlights still burn to white, or left linear, then
+the pixel keeps its hue even at high brightness, or left linear, then
 dithered by up to half a display step and written to the sRGB target, which
 applies the transfer function. On a target that is not sRGB the
 `ENCODE_SRGB` override constant of `tonemap.wgsl` makes the shader encode it.
