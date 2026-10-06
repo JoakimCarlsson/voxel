@@ -1,0 +1,7 @@
+//! The behaviours of the game. `voxel behavior new` adds one module here and
+//! registers it.
+
+use voxel_engine::prelude::ComponentRegistry;
+@MODULES@
+/// Registers every behaviour of the game.
+pub fn register_all(@REGISTRY@: &mut ComponentRegistry) {@REGISTRATIONS@}

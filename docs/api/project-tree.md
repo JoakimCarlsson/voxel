@@ -1,40 +1,39 @@
 # Project tree
 
-```cpp
-#include <voxel/project_tree.hpp>
+```rust
+use voxel_project::{EntryKind, ProjectTree, TreeChangeKind, is_asset_path};
 ```
 
 The project's files as the editor browses them, and the changes the operating
 system reports while it is open. `AssetIndex` maps identities to paths and sees
-only `.vox`, `.scene` and `.prefab`; a `ProjectTree` sees everything a person
-put in the project, including `src/*.cpp`, `CMakeLists.txt` and
+only the asset extensions (`.vox`, `.scene`, `.prefab`, `.ui`, `.audio`,
+`.anim`, `.particles` and the audio formats); a `ProjectTree` sees everything a
+person put in the project, including `src/*.rs`, `Cargo.toml` and
 `project.voxel`, because a project browser that hides the source is not a
 project browser.
 
 Watching is the engine's job, not the editor's. The tree is scanned once when
-the root is set and then kept current from native notifications
-(`ReadDirectoryChangesW` today), so a model edited in another application
-reloads while the editor is visible rather than on the next focus change.
-Where no backend exists `watching()` is false and the caller falls back to
-calling `rescan()` itself.
+the root is set and then kept current from native notifications (inotify,
+`ReadDirectoryChangesW` or FSEvents, through the `notify` crate in
+`voxel_platform`), so a model edited in another application reloads while the
+editor is visible rather than on the next focus change. Where no backend exists
+`watching()` is false and the caller falls back to calling `scan()` itself.
 
 ## Entries
 
 | Type | Notes |
 | --- | --- |
-| `EntryKind` | `Folder`, `Vox`, `Scene`, `Prefab`, `Ui`, `Audio`, `AudioResource`, `Animation`, `Particles`, `Source`, `Text`, `Other`. Decided by extension. `Particles` is placeable: placing one adds an entity with a particle emitter. |
-| `DocumentAssetKind` | `Scene`, `Prefab`, `Ui`, `AudioResource`, `Animation`, `Particles`. What `create_document_asset` writes. |
-| `ProjectEntry` | `relative` (generic, `/`-separated, from the root), `absolute`, `kind`. |
+| `EntryKind` | `Folder`, `Vox`, `Scene`, `Prefab`, `Ui`, `Audio`, `AudioResource`, `Animation`, `Particles`, `Source`, `Text`, `Other`. Decided by extension; `.rs` and `.toml` are `Source`. `Particles` is placeable: placing one adds an entity with a particle emitter. |
+| `DocumentKind` | `Scene`, `Prefab`, `Ui`, `AudioResource`, `Animation`, `Particles`. What `create_document` writes. |
+| `Entry` | `relative` (`/`-separated, from the root) and `kind`. |
 
 | Function | Notes |
 | --- | --- |
-| `EntryKind entry_kind_of(const std::filesystem::path& path)` | Case-insensitive on the extension. |
-| `bool is_document_entry(EntryKind) noexcept` | A `.scene`, `.prefab` or `.ui`: something the editor can open as a document. |
-| `bool is_placeable_entry(EntryKind) noexcept` | A `.vox`, `.prefab`, `.ui`, audio file, `.audio` or `.particles`: something that can be added to a document. |
-| `bool is_editable_entry(EntryKind) noexcept` | Source or text: something an external editor opens. |
-| `bool is_audio_entry(EntryKind) noexcept` | An audio file or a `.audio` resource document. |
-| `bool is_ignored_directory(std::string_view name) noexcept` | `build`, `out` and any name beginning with `.`, which is what keeps `.git` and `.voxel-editor` out. |
-| `bool is_ignored_relative(std::string_view relative) noexcept` | True when any segment is ignored. Applied to both the scan and the watcher, so a compile churning `build/` never reaches the queue. |
+| `entry_kind_of(path: &Path) -> EntryKind` | Case-insensitive on the extension. |
+| `is_asset_path(path: &Path) -> bool` | An extension the asset index tracks. |
+| `is_audio_path(path: &Path) -> bool` | `.wav`, `.flac` or `.mp3`. |
+| `is_ignored_directory(name: &str) -> bool` | `build`, `target`, `out`, `.cache`, `.vs`, `.idea` and any name beginning with `.`, which is what keeps `.git` and `.voxel-editor` out. |
+| `is_ignored_relative(relative: &str) -> bool` | True when any segment is ignored. Applied to both the scan and the watcher, so a compile churning `target/` never reaches the queue. |
 
 ## Changes
 
@@ -47,53 +46,54 @@ calling `rescan()` itself.
 one change that says nothing about a particular path, and a consumer holding
 caches keyed on paths must drop all of them. It arrives alone.
 
-Bursts are coalesced before delivery. Every editor writes a file by creating a
+Bursts are coalesced before delivery, over a quiet window of
+`QUIET_WINDOW_MS` (150 ms). Every editor writes a file by creating a
 temporary and renaming it over the target, so a single save is several
 operations; changes for one path collapse to one, and a path created and
 removed inside the window produces nothing at all.
 
 ## `ProjectTree`
 
-Move-only, and not thread-safe: it is drained from the thread that owns it.
-Any non-const call invalidates spans returned earlier.
+Not thread-safe by design: it is drained from the thread that owns it.
 
 | Method | Notes |
 | --- | --- |
-| `void set_root(std::filesystem::path root)` | Scans, then starts watching. Does nothing when the root is unchanged, so it is safe to call repeatedly. |
-| `const std::filesystem::path& root() const noexcept` | |
-| `void rescan()` | Walks the tree again. The fallback where nothing is watching. |
-| `std::vector<TreeChange> take_changes()` | Everything settled since the last call. Empty when nothing is watched. |
-| `std::span<const ProjectEntry> files() const noexcept` | Sorted by `relative`. `.meta` sidecars are not listed. |
-| `std::span<const ProjectEntry> folders() const noexcept` | Sorted by `relative`. |
-| `bool watching() const noexcept` | False when the platform has no backend, the root could not be opened, or the watch has stopped. |
+| `new()` | An empty tree with no root. |
+| `set_root(root: PathBuf)` | Scans, then starts watching. Does nothing when the root is unchanged, so it is safe to call repeatedly. |
+| `root() -> &Path` | |
+| `scan()` | Walks the tree again. The fallback where nothing is watching. |
+| `take_changes() -> Vec<TreeChange>` | Everything settled since the last call, already applied to the listing. Empty when nothing is watched. |
+| `files() -> &[Entry]` | Sorted by `relative`. `.meta` sidecars are not listed. |
+| `folders() -> &[Entry]` | Sorted by `relative`. |
+| `watching() -> bool` | False when the platform has no backend, the root could not be opened, or the watch has stopped. |
 
 ## Creating and removing
 
 Renaming, moving and duplicating an asset are
 [`move_asset` and `duplicate_asset`](authoring/asset-meta.md), which already
 carry the `.meta` sidecar and journal the move. These are the operations that
-had no home.
+had no home. Each returns an `Outcome` with `ok` and a `message`.
 
 | Function | Notes |
 | --- | --- |
-| `ProjectResult create_project_folder(const std::filesystem::path& folder)` | Refuses an existing path rather than merging into it. |
-| `ProjectResult create_document_asset(const std::filesystem::path& path, DocumentAssetKind kind)` | An empty `.scene`, `.prefab`, `.ui`, `.audio` or `.anim` with its identity, the same call `create_project` uses. A new `.anim` is named after the file. |
-| `ProjectResult remove_project_entry(const std::filesystem::path& path)` | Removes a file and its sidecar, or a folder and its contents. Permanent; there is no trash. |
+| `create_folder(folder: &Path) -> Outcome` | Refuses an existing path rather than merging into it. |
+| `create_document(path: &Path, kind: DocumentKind) -> Outcome` | An empty `.scene`, `.prefab`, `.ui`, `.audio`, `.anim` or `.particles` with its identity, the same call `create_project` uses. A new `.anim` is named after the file. Refuses an existing path. |
+| `remove_entry(path: &Path) -> Outcome` | Removes a file and its sidecar, or a folder and its contents. Permanent; there is no trash. |
 
 ## Example
 
-```cpp
-voxel::ProjectTree tree;
+```rust
+let mut tree = ProjectTree::new();
 tree.set_root(project_root);
 
-for (const voxel::TreeChange& change : tree.take_changes()) {
-    if (change.kind == voxel::TreeChangeKind::Rescanned) {
+for change in tree.take_changes() {
+    if change.kind == TreeChangeKind::Rescanned {
         assets.clear();
         assets.rescan();
         continue;
     }
-    if (voxel::is_placeable_entry(change.entry_kind)) {
-        assets.forget(change.relative);
+    if is_asset_path(Path::new(&change.relative)) {
+        assets.forget(&change.relative);
     }
 }
 ```

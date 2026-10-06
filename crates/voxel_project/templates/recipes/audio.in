@@ -1,0 +1,57 @@
+#summary
+Play an authored audio resource at the entity as a positional one-shot
+#imports
+use voxel_engine::audio::{OneShot, bus_names};
+#properties
+            PropertySchema {
+                key: "sound".to_owned(),
+                label: "Sound".to_owned(),
+                kind: PropertyType::AssetRef,
+                default_value: property::asset(AssetReference::default()),
+                ..PropertySchema::default()
+            },
+            PropertySchema {
+                key: "loudness".to_owned(),
+                label: "Loudness".to_owned(),
+                default_value: property::float(1.0),
+                minimum: 0.0,
+                maximum: 4.0,
+                ..PropertySchema::default()
+            },
+#apply_property
+        if key == "sound" {
+            self.sound = value.asset.clone();
+        }
+        if key == "loudness" {
+            self.loudness = value.number;
+        }
+#fields
+    sound: AssetReference,
+    loudness: f32,
+    resource: Handle,
+#defaults
+            sound: AssetReference::default(),
+            loudness: 1.0,
+            resource: Handle::default(),
+#initialize
+        if self.sound.asset.valid() {
+            self.resource = context
+                .scene
+                .audio_resource_handle(context.assets, &self.sound)?;
+        }
+#members
+    /// Plays the sound at the behaviour's entity on the effects bus.
+    fn play_sound(&self, context: &mut BehaviorContext<'_>) {
+        if !self.resource.is_valid() {
+            return;
+        }
+        let position = context
+            .scene
+            .entity_global_transform(context.entity())
+            .origin;
+        let mut shot = OneShot::new(self.resource);
+        shot.position = position;
+        shot.bus = context.scene.audio().find_bus(bus_names::EFFECTS);
+        shot.gain = self.loudness;
+        context.scene.audio_mut().play_one_shot(&shot);
+    }

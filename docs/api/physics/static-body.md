@@ -1,36 +1,41 @@
 # Static body
 
-```cpp
-#include <voxel/static_body.hpp>
+```rust
+use voxel_engine::physics::body::{Static, StaticHandle};
 ```
 
 An immovable collider: floors, walls and anything else rigid bodies rest on.
 It has a pose and a set of [box shapes](box-shape.md) but no mass, velocity or
 forces.
 
-Static bodies are created with
-[`Scene::create_static_body`](../scene/scene.md) and addressed through
-`StaticBodyHandle`. They never collide with each other, and the broadphase
-never tests a static pair.
+A game creates bodies with
+[`Scene::create_static_body`](../scene/scene.md), which makes an entity for it,
+or `create_static_body_on(entity)`, and addresses them through the scene's
+`Handle`. `Scene::static_body(handle)` returns `Option<&Static>` and
+`Scene::static_body_mut(handle)` returns `Option<&mut Static>`. Static bodies
+never collide with each other, and the broadphase never tests a static pair.
+
+A `Static` is plain state owned by the world; its setters record the change for
+the next step, and the step refreshes the velocities of kinematic bodies.
 
 ## Shapes
 
 | Method | Notes |
 | --- | --- |
-| `ShapeIndex add_box(const BoxShape&)` | Half extents below 1 mm are clamped up. `material.density` is ignored. |
-| `void remove_shape(ShapeIndex)` | Throws `std::out_of_range`. |
-| `void clear_shapes() noexcept` | |
-| `std::size_t shape_count() const noexcept` | |
-| `const BoxShape& box(ShapeIndex) const` | Throws `std::out_of_range`. |
-| `std::span<const BoxShape> boxes() const noexcept` | |
+| `add_box(&mut self, &Cuboid) -> shape::Index` | Half extents below 1 mm are clamped up. `material.density` is ignored. |
+| `remove_shape(&mut self, shape::Index) -> Result<(), body::Error>` | `ShapeIndexOutOfRange` for a bad index. |
+| `clear_shapes(&mut self)` | |
+| `shape_count(&self) -> usize` | |
+| `box_shape(&self, shape::Index) -> Result<&Cuboid, body::Error>` | `ShapeIndexOutOfRange` for a bad index. |
+| `boxes(&self) -> &[Cuboid]` | |
 
 ## Pose
 
 | Method | Default | Notes |
 | --- | --- | --- |
-| `void set_transform(const Transform&)` | identity | Re-orthonormalized through a quaternion. |
-| `void set_position(Vec3)` | origin | |
-| `void set_rotation(Quat)` | identity | |
+| `set_transform(&mut self, &Transform)` | identity | Re-orthonormalized through a quaternion. |
+| `set_position(&mut self, Vec3)` | origin | |
+| `set_rotation(&mut self, Quat)` | identity | |
 
 Getters: `transform`, `position`, `rotation`.
 
@@ -43,10 +48,10 @@ frame is kinematic instead.
 
 | Method | Default | Notes |
 | --- | --- | --- |
-| `void set_kinematic(bool)` | `false` | The body is posed by its owner every step instead of teleported. |
-| `Vec3 linear_velocity() const noexcept` | zero | Derived from the pose change over the last step. |
-| `Vec3 angular_velocity() const noexcept` | zero | Derived from the rotation change over the last step. |
-| `bool moving() const noexcept` | `false` | Either velocity is nonzero. |
+| `set_kinematic(&mut self, bool)`, `kinematic(&self) -> bool` | `false` | The body is posed by its owner every step instead of teleported. |
+| `linear_velocity(&self) -> Vec3` | zero | Derived from the pose change over the last step. |
+| `angular_velocity(&self) -> Vec3` | zero | Derived from the rotation change over the last step. |
+| `moving(&self) -> bool` | `false` | Either velocity is nonzero. |
 
 A kinematic body still has infinite mass and is never pushed, but the step
 derives its velocity from the pose it was given and feeds that velocity to the
@@ -68,10 +73,10 @@ step.
 
 | Method | Default | Notes |
 | --- | --- | --- |
-| `void set_simulated(bool)` | `true` | `false` takes the body out of the step entirely. |
+| `set_simulated(&mut self, bool)`, `simulated(&self) -> bool` | `true` | `false` takes the body out of the step entirely. |
 
 A body that is not simulated has no broad-phase proxies, so nothing collides
-with it, no ray cast hits it, and `static_bodies` does
+with it, no ray cast hits it, and `Stats::static_bodies` does
 not count it. Its transform and shapes are kept, and clearing the flag drops
 its contacts and wakes the rigid bodies that were resting on it, exactly as
 moving it would. [`Scene`](../scene/scene.md) drives this flag from the owning
@@ -79,12 +84,16 @@ entity's `active_in_hierarchy` state.
 
 ## Example
 
-```cpp
-const voxel::StaticBodyHandle ground = scene.create_static_body();
-voxel::BoxShape slab{};
-slab.half_extents = voxel::Vec3{0.8F, 0.05F, 0.8F};
-slab.transform.origin = voxel::Vec3{0.8F, 0.05F, 0.8F};
-scene.static_body(ground).add_box(slab);
+```rust
+let ground = scene.create_static_body()?;
+let half = Vec3::new(0.8, 0.05, 0.8);
+let mut slab = Cuboid::default();
+slab.half_extents = half;
+slab.transform.origin = half;
+scene
+    .static_body_mut(ground)
+    .expect("body was just created")
+    .add_box(&slab);
 ```
 
 That collider matches a 16 x 1 x 16 voxel floor grid at the origin.

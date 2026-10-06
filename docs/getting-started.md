@@ -2,185 +2,177 @@
 
 ## Requirements
 
-- CMake 3.25 or newer
-- Ninja
-- A C++23 compiler
-- clang-format, clang-tidy and run-clang-tidy
+- Rust 1.88 or newer with `cargo`
 - GNU Make
-- A Vulkan 1.3 driver and `dxc`
+- A GPU driver wgpu can use: Vulkan on Linux and Windows, DirectX 12 as the
+  fallback on Windows, Metal on macOS
+- On Linux, the ALSA development headers for the audio output device (cpal)
 
-`dxc` compiles the HLSL under `engine/shaders` into SPIR-V that is embedded
-in the engine at build time. It is invoked with `-spirv`,
-`-fspv-target-env=vulkan1.3` and `-fvk-use-gl-layout`, so uniform buffers keep
-std140 and storage buffers std430, matching the layouts the C++ side asserts. The first configure downloads the pinned SDL3,
-Vulkan-Hpp, VMA, Dear ImGui and miniaudio sources into `.fetchcontent-cache`.
+The renderer is wgpu and the window winit, both built by Cargo with the rest of
+the workspace in `crates/`; the first build downloads them and the other crates
+`Cargo.lock` pins. Shaders are WGSL inside the `voxel_render` crate and compiled
+by wgpu when a pipeline is built, so no shader compiler or graphics SDK is
+needed.
 
-### Windows and Linux
+`WGPU_BACKEND` (`vulkan`, `dx12`, `metal`) limits the backends wgpu may pick.
+`WGPU_VALIDATION=1` turns on wgpu's validation and, on Vulkan, the Khronos
+validation layer when it is installed.
 
-Install the Vulkan SDK, which provides the loader, the validation layers and
-`dxc`.
+### Linux
 
-On Linux the Xlib and Xext development headers are an optional dependency. With
-them the engine can host another process's window inside its own, which is how
-the editor shows a running game in its Game panel; without them that window
-opens beside the editor instead.
+winit opens a Wayland or an X11 window, loading the client libraries at run
+time, and wgpu loads the Vulkan loader the same way, so nothing beyond the
+driver and the ALSA headers has to be installed to build. Hosting another
+process's window inside the editor's Game tab needs X11; with
+`WindowConfig::embed_host` set the editor asks winit for its X11 backend
+whenever `DISPLAY` is set, through XWayland on a Wayland desktop.
+
+### Windows
+
+wgpu renders through Vulkan or DirectX 12, whichever adapter it finds first.
 
 ### macOS
 
-There is no native Vulkan driver on macOS. The engine runs on MoltenVK, which
-implements Vulkan on top of Metal, through `VK_KHR_portability_enumeration` on
-the instance and `VK_KHR_portability_subset` on the device. Both are enabled
-only when the loader reports them, so the same code path is a no-op on a native
-driver.
+wgpu renders through Metal; no Vulkan loader or MoltenVK is involved.
 
 ```sh
-brew install cmake ninja molten-vk vulkan-loader vulkan-headers \
-             vulkan-validationlayers llvm
+brew install rust
 ```
-
-`molten-vk` provides the driver and `llvm` provides clang-format and
-clang-tidy, which Apple's toolchain does not ship. Homebrew has no `dxc`
-formula, so install the LunarG Vulkan SDK for macOS alongside these and put
-its `dxc` on the `PATH`.
-No `VULKAN_SDK` environment variable is needed. `brew install vulkan-tools`
-adds `vulkaninfo --summary`, which must list a MoltenVK device before the
-engine can run.
-
-Homebrew's validation layer manifest names its library without a path, so
-`make run` runs the editor with `DYLD_LIBRARY_PATH` set to the directory holding
-the Vulkan loader. Launching the binary directly instead leaves the layer
-unloadable; the engine then logs a warning and continues without validation.
 
 ## Commands
 
 ```sh
-make run                 # Configure, build, and start the editor
-make debug               # Configure, build, and start a debug editor
-make build               # Configure and build the editor without running it
-make build TARGET=engine # Configure and build only the standalone engine
-make build TARGET=cli    # Configure and build the command-line front end
-make profile             # Configure and run a Tracy-instrumented build
-make fmt                 # Format all first-party C++ files
-make lint                # Check formatting and run clang-tidy
+make run                 # Build and start the editor (cargo run --release -p voxel_editor)
+make debug               # Build and start a debug editor
+make build               # Build the editor without running it
+make build TARGET=cli    # Build the command-line front end (target/debug/voxel)
+make env                 # cargo install the CLI and the editor
+make fmt                 # cargo fmt --all
+make lint                # rustfmt check and clippy with warnings denied
+make test                # cargo test --workspace
+cargo build --workspace  # Build every crate
 ```
 
-`make build` accepts exactly `TARGET=editor` (the default), `TARGET=engine`,
-`TARGET=authoring` and `TARGET=cli`.
-
-Run the headless tests after `make build`:
+`make build` accepts exactly `TARGET=editor` (the default) and `TARGET=cli`.
+Cargo commands run at the repository root, which is the workspace. The tests are
+headless:
 
 ```sh
-ctest --test-dir build/editor --output-on-failure
-ctest --test-dir build/cli --output-on-failure
+cargo test -p voxel_editor
+cargo test -p voxel_cli
 ```
 
-## Build options
-
-| Option | Default | Effect |
-| --- | --- | --- |
-| `VOXEL_ENABLE_SANITIZERS` | `ON` | AddressSanitizer in Debug builds |
-| `VOXEL_ENABLE_CLANG_TIDY` | `ON` | Runs clang-tidy while compiling first-party C++ |
-| `VOXEL_ENABLE_IMGUI` | `ON` | Builds the Dear ImGui interface; `OFF` compiles it out |
-| `VOXEL_ENABLE_AUDIO` | `ON` | Builds the miniaudio device and FLAC/MP3 decoder; `OFF` still reads WAV and still mixes, into memory rather than a device |
-| `VOXEL_ENABLE_PROFILER` | `OFF` | Instruments the engine for Tracy |
-| `VOXEL_PROFILER_ON_DEMAND` | `ON` | Records only while a Tracy client is connected |
-| `VOXEL_BUILD_TESTS` | `ON` | Builds `voxel_engine_tests` |
-| `VOXEL_ENABLE_IPO` | `ON` | Enables interprocedural optimization for the engine in Release and RelWithDebInfo when the compiler supports it; Debug is unaffected |
-
-None of them change the signature of `voxel::run`.
+The editor can also render itself without a window, for a look on a machine with
+no display: `voxel_editor <project> --capture out.png --frames 6 --size 1600x900`.
+The options are in [the editor guide](editor.md#running-it).
 
 ## Profiling
 
-A `make debug` binary carries enough debug overhead, sanitizers and validation
-layers that its timings say nothing about release performance.
-
-Tracy instrumentation is compiled out by default, so a normal `make run` build
-emits no traces. Build and run an instrumented binary with:
-
-```sh
-make profile
-```
-
-which is the equivalent of:
-
-```sh
-cmake -S editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
-    -DVOXEL_EDITOR_BUILD_TESTS=OFF
-cmake --build build/profile --target run_editor
-```
-
-Start the Tracy 0.14.1 profiler UI and connect to the running game. With
-`VOXEL_PROFILER_ON_DEMAND` left on, the client records nothing until the
-profiler connects.
-
-The CPU zones follow the frame loop: `frame`, `events`, `update`, `ui`,
-`RendererVulkan::draw` and, inside it, `present wait`, `acquire`, `record` and
-`submit`. The GPU zones follow the passes described in
-[Rendering](rendering.md): `primary`, `lighting`, `visibility`, `temporal`,
-`atrous`, `fog` and `composite` among others, all nested under a per-frame
-`frame` zone. [Profiling](profiling.md) lists them all.
-
-## Building the engine independently
-
-The engine is a standalone CMake project and does not require the game or the
-root workspace:
-
-```sh
-cmake -S engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/engine --target voxel_engine
-```
+A debug build carries debug overhead and an unoptimised renderer, so its
+timings say nothing about release performance. Profile a release build of the
+game with `--profile <file.vprof>`; the capture holds the CPU zones of the frame
+loop (`frame`, `events`, `update`, `ui`, `submit interface`, `draw`), the GPU
+zones of the passes described in [Rendering](rendering.md) (`primary`,
+`lighting`, `visibility`, `temporal`, `atrous`, `fog` and `composite` among
+others, all under a per-frame `frame` zone) and the counters. `voxel profile`
+reads it. [Profiling](profiling.md) lists the zones.
 
 ## A minimal game
 
-A game implements [`voxel::App`](api/engine.md) and hands it to `voxel::run`.
-`start` runs once before the first frame; `update` runs once per rendered
-frame. Both receive an `AppContext` with the `Scene`, the
-[`SceneRuntime`](api/scene/scene-runtime.md) and the project's
-[`AssetLibrary`](api/asset-library.md). Passing a
-[`voxel::WindowConfig`](api/window.md) as well chooses the size, title and mode
-of the window; without one the engine opens its default 1152 by 648 window.
+A game is a Cargo project that depends on `voxel_engine`. It implements
+`App` and hands it, a `ComponentRegistry` and `RunOptions` to `run`. `start`
+runs once before the first frame; `update` runs once per rendered frame. Both
+receive an `AppContext` with the `Scene`, the
+[`Runtime`](api/scene/scene-runtime.md) and the project's
+[`AssetLibrary`](api/asset-library.md). `RunOptions::window` chooses the size,
+title and mode of the window ([`WindowConfig`](api/window.md)); the default is a
+1152 by 648 window.
 
-```cpp
-#include <voxel/engine.hpp>
+```toml
+[package]
+name = "minimal"
+version = "0.1.0"
+edition = "2024"
 
-namespace {
+[workspace]
 
-class MinimalApp final : public voxel::App {
-  public:
-    void start(const voxel::AppContext& context) override {
-        voxel::Scene& scene = context.scene;
-        const voxel::VoxelGridHandle grid_handle =
-            scene.create_voxel_grid(voxel::GridDims{8, 4, 8});
-        voxel::VoxelGrid& grid = scene.voxel_grid(grid_handle);
-        grid.set_material(1, voxel::Material{voxel::Color{0.8F, 0.4F, 0.2F}});
-        grid.fill(voxel::VoxelBox{voxel::VoxelCoord{0, 0, 0},
-                                  voxel::VoxelCoord{7, 0, 7}},
-                  1);
+[dependencies]
+voxel_engine = { path = "path/to/voxel/crates/voxel_engine" }
+```
 
-        const voxel::CameraHandle camera_handle = scene.create_camera();
-        voxel::Camera& camera = scene.camera(camera_handle);
-        camera.set_perspective(60.0F, voxel::ClipRange{0.05F, 100.0F});
-        camera.look_at_from(voxel::Vec3{2.0F, 1.5F, 2.0F},
-                            voxel::Vec3{0.4F, 0.0F, 0.4F});
-        scene.set_current_camera(camera_handle);
+```rust
+use std::process::ExitCode;
 
-        const voxel::DirectionalLightHandle sun =
-            scene.create_directional_light();
-        scene.directional_light(sun).set_direction(
-            voxel::Vec3{0.6F, -0.45F, 0.65F});
-        scene.directional_light(sun).set_energy(0.6F);
+use voxel_engine::grid::{CellBox, Color, Coord, Dims, Material};
+use voxel_engine::math::projection::ClipRange;
+use voxel_engine::prelude::*;
+use voxel_engine::render::LightKind;
+use voxel_engine::{RunOptions, run};
+
+/// A game that builds a floor, a camera and a sun in code.
+struct Minimal;
+
+impl App for Minimal {
+    /// Builds the scene once before the first frame.
+    fn start(&mut self, context: &mut AppContext<'_>) -> EngineResult {
+        let scene = &mut *context.scene;
+        let grid_handle = scene.create_voxel_grid_at(Dims { x: 8, y: 4, z: 8 }, Vec3::ZERO)?;
+        if let Some(grid) = scene.voxel_grid_mut(grid_handle) {
+            grid.set_material(
+                1,
+                Material {
+                    color: Color {
+                        r: 0.8,
+                        g: 0.4,
+                        b: 0.2,
+                    },
+                    ..Material::default()
+                },
+            );
+            grid.fill(
+                CellBox {
+                    min: Coord { x: 0, y: 0, z: 0 },
+                    max: Coord { x: 7, y: 0, z: 7 },
+                },
+                1,
+            )
+            .map_err(|error| format!("cannot fill the floor: {error:?}"))?;
+        }
+
+        let camera_handle = scene.create_camera()?;
+        if let Some(camera) = scene.camera_mut(camera_handle) {
+            camera.set_perspective(
+                60.0,
+                ClipRange {
+                    z_near: 0.05,
+                    z_far: 100.0,
+                },
+            );
+            camera.look_at_from(
+                Vec3::new(2.0, 1.5, 2.0),
+                Vec3::new(0.4, 0.0, 0.4),
+                Vec3::new(0.0, 1.0, 0.0),
+            );
+        }
+        scene.set_current_camera(camera_handle)?;
+
+        let sun = scene.create_light_on_new_entity(LightKind::Directional)?;
+        if let Some(light) = scene.light_mut(LightKind::Directional, sun) {
+            light.set_direction(Vec3::new(0.6, -0.45, 0.65));
+            light.set_energy(0.6);
+        }
+        Ok(())
     }
 
-    void update(const voxel::AppContext&,
-                const voxel::FrameInfo&) override {}
-};
+    /// Runs once per rendered frame.
+    fn update(&mut self, _context: &mut AppContext<'_>, _frame: &FrameInfo) -> EngineResult {
+        Ok(())
+    }
+}
 
-} // namespace
-
-int main() {
-    MinimalApp app;
-    return voxel::run(app, voxel::RunOptions{});
+/// Runs the game in a default window.
+fn main() -> ExitCode {
+    run(&mut Minimal, ComponentRegistry::new(), &RunOptions::default())
 }
 ```
 
@@ -190,30 +182,34 @@ horizontal axes. Material 0 is empty, so only the material 1 floor is solid.
 A game that the editor opens usually builds nothing in code at all: it
 registers its [behaviour types](api/scene/behavior.md) and lets `run` load the
 scene named by `--scene`, which the editor passes when it launches the game.
-The program reads its own arguments, and the schema export must come first so
-`--voxel-export-schema` can write the
+The schema export must come first, so `--voxel-export-schema` can write the
 [game schema](api/authoring/game-schema.md) without opening a window.
 
-```cpp
-int main(int argc, char** argv) {
-    register_types(voxel::component_registry());
-    const std::span<char*> arguments{argv, static_cast<std::size_t>(argc)};
-    if (schema_export_requested(arguments)) {
-        voxel::save_game_schema(
-            voxel::export_game_schema(voxel::component_registry(),
-                                      voxel::executable_identity(argv[0])),
-            schema_path(arguments));
-        return 0;
+```rust
+fn main() -> ExitCode {
+    let mut registry = ComponentRegistry::new();
+    behaviors::register_all(&mut registry);
+    let arguments: Vec<String> = std::env::args_os()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    match export_schema_if_requested(&registry, &arguments) {
+        Ok(true) => return ExitCode::SUCCESS,
+        Ok(false) => {}
+        Err(problem) => {
+            eprintln!("{problem}");
+            return ExitCode::FAILURE;
+        }
     }
-    Game game;
-    return voxel::run(game, run_options(arguments));
+    let options = parse_run_options(std::env::args_os());
+    run(&mut Game, registry, &options)
 }
 ```
 
 `make run`, then **File, New Project** writes exactly that project: a
-`CMakeLists.txt` linking the engine, a `src/main.cpp` with a door behaviour
-registered, a `project.voxel` naming the executable and the startup scene, and
-an empty `scenes/main.scene`.
+`Cargo.toml` depending on the `voxel_engine` crate, a `src/main.rs` that
+registers `src/behaviors/mod.rs`, a `project.voxel` naming the built executable
+(`target/release/<name>`) and the startup scene, a `.gitignore` for `target/`,
+and an empty `scenes/main.scene`.
 
 ## Where to go next
 

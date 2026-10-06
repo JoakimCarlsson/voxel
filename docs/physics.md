@@ -3,13 +3,44 @@
 The physics layer simulates rigid bodies made of boxes. It is the foundation
 for voxel destruction: a broken-off piece of a voxel grid becomes a rigid body
 whose collider is the set of boxes its voxels decompose into. Voxel-vs-voxel
-contacts, splitting, joints and kinematic bodies do not exist yet.
+contacts, splitting and joints do not exist yet.
 
 Everything a game touches is in the public API:
 [Rigid body](api/physics/rigid-body.md), [Static body](api/physics/static-body.md),
 [Box shape](api/physics/box-shape.md), [Physics material](api/physics/physics-material.md)
 and [Physics world](api/physics/physics-world.md). This page describes what
 happens inside a step.
+
+## Implementation
+
+The simulation is the crate `voxel_physics`; the worker pool it steps on is the
+crate `voxel_tasks`. `voxel_physics::World` owns the bodies, the broadphase,
+the contacts, the constraint graph, the islands, the solver and every spatial
+query. It never owns a voxel grid and knows nothing of destruction: reading
+impacts and applying a fracture to bodies is done by the scene
+(`voxel_stage::Stage`, exported by `voxel_engine` as `Scene`), while the stress,
+the failure of voxels and the splitting of a grid are the crate `voxel_grid`.
+
+The scene owns exactly one world, reached with `scene.physics()` and
+`scene.physics_mut()`. Bodies live inside the world and are addressed by
+`body::RigidHandle` and `body::StaticHandle`. `World::rigid_body` and
+`World::static_body` panic on a handle that is not live; `find_rigid_body` and
+`find_static_body` return `Option`, and `destroy_rigid_body` and
+`destroy_static_body` return `Result<(), StaleHandle>`. `Rigid::set_mass`
+returns `Err(body::Error::MassNotPositive)` for a mass that is not positive,
+and the shape setters return `Err(body::Error::ShapeIndexOutOfRange)` for an
+index outside the body.
+
+A setter changes the body at once. The solver, the continuous phase, sleeping
+and waking change bodies the caller never touched, so the world records every
+body whose state may differ from what a caller last read, and the scene takes
+that list after a step to copy poses to entities. Mass, inertia and the island
+are refreshed lazily: a new shape changes `mass()` at the next step or query,
+not at once.
+
+The impact samples that destruction reads are recorded by each step and read
+with `World::impacts`. Debug controls are `World::debug` and `debug_mut`; the
+world does not read them, the scene does.
 
 ## Where collider materials come from
 
@@ -115,16 +146,20 @@ solve and one unbiased relax pass, rather than many iterations of one step.
 - **SIMD.** Each colour is packed into bundles of contacts stored one lane
   each. The warm start, both solves and restitution run on a whole bundle at
   once with the same arithmetic as the scalar overflow path, so a lane gives
-  the same bits as solving that contact alone, whatever the width. Bundles are
-  eight lanes wide with AVX2 and four wide otherwise. The width is chosen
-  when a step starts, from a CPU check, and the eight-wide kernels are
-  compiled for AVX2 on their own entry points so the rest of the engine still
-  runs on any x86-64 CPU. The four-wide path uses NEON intrinsics on AArch64,
-  the compiler's vector extensions elsewhere, and plain arrays where those are
-  missing. Because no path fuses multiplies and adds, every width and every
-  thread count produces the same results.
+  the same bits as solving that contact alone, whatever the width.
+  `Settings::simd_lanes` picks the width: zero chooses eight lanes with
+  AVX2 and four otherwise, four and eight are honoured (eight only with AVX2),
+  and one runs the scalar kernels for every colour, which gives the same bits
+  and exists to check that. The width is chosen when a step starts, from a CPU
+  check, and the eight-wide kernels are compiled for AVX2 on their own entry
+  point so the rest of the engine still runs on any x86-64 CPU. The four-wide
+  path uses SSE2 on x86-64 and plain arrays elsewhere. No path fuses a
+  multiply with an add, so every width and every thread count produces the
+  same results.
 - **Threads.** Above 512 contacts, preparing constraints, packing bundles and
-  the solver stages run on a spinning pool of `worker_threads` threads. The
+  the solver stages run on a spinning pool of `worker_threads` threads (zero
+  picks the available parallelism, at most eight; one or fewer runs everything
+  on the calling thread). The
   solver's whole substep loop is one job: the calling thread steps through the
   stages and the others claim blocks of bundles within each, so a colour costs
   one atomic per block and no wake-up. The broadphase bounds check, pair
@@ -195,30 +230,38 @@ Contacts against static bodies are solved after contacts between two rigid
 bodies, so the ground gets the last word.
 
 After collision detection has finished waking bodies, each step builds compact
-active-body and active-contact lists with resolved body and delta pointers.
-Substeps reuse those lists. Warm starting retains contact order; separate index
-lists retain dynamic-first, static-last solving order. These pointers are valid
-only during the step, when body, contact and delta storage cannot change.
-Biased and relaxation passes are compiled separately, and rolling friction
-matrix inversion is skipped when rolling resistance is zero.
+active-body and active-contact lists addressed by index. Substeps reuse those
+lists. Warm starting retains contact order; separate index lists retain
+dynamic-first, static-last solving order. The lists are valid only during the
+step, when body, contact and delta storage cannot change. Biased and relaxation
+passes are compiled separately, and rolling friction matrix inversion is
+skipped when rolling resistance is zero.
 
 Destruction builds reusable, index-addressed owner lookup tables once per
 impact-processing step, validates handle generations, and indexes damage
 buffers directly. It skips this preparation when no impact meets the speed
 threshold. Damage application still runs in voxel-body handle order.
 
-Tracy zones distinguish collider synchronization, destruction, broadphase,
-narrowphase, contact preparation, warm starting, solving and island sleeping.
+A capture shows the `voxel colliders` and `voxel destruction` zones inside
+`physics step`. The world's own phases (pair updates, narrowphase, contact
+preparation, solving, continuous collision and contact events) are reported to
+a `voxel_tasks::Hook` installed with `World::set_hook`, with the ids in
+`voxel_physics::profile`; the stock engine installs none, so they do not appear
+in captures unless a host installs one.
 
-The step is deterministic, and its results do not depend on the thread count:
-every loop runs in handle order, no hash map order leaks into results, and
-work that runs in parallel is either independent per item or merged back in
-index order. `PhysicsSettings::worker_threads` sets the count.
+The step is deterministic, and its results do not depend on the thread count or
+the SIMD width: every loop runs in handle order, no hash map order leaks into
+results, and work that runs in parallel is either independent per item or
+merged back in index order. `Settings::worker_threads` sets the count.
+Every float expression keeps a fixed operand order and association and never
+fuses a multiply with an add, so a step gives the same bits on every run.
 
 ## Destruction
 
 Destruction runs after the solver, inside `Scene::step_physics`, and reads the
-impacts the step recorded. An impact below `minimum_impact_speed` is ignored.
+impacts the step recorded. The pass is `voxel_scene::bodies`, which
+keeps the table of voxel bodies and asks the scene to create, replace and
+destroy their grids, physics bodies and entities. An impact below `minimum_impact_speed` is ignored.
 Every other impact spreads stress over the voxels within
 `maximum_damage_radius` of its contact point, falling off with
 `stress_falloff_radius`, and a voxel fails when the stress it has taken this
@@ -239,19 +282,24 @@ What the failures leave behind is decided by connectivity, never per voxel:
   faster than the closing speed of the impact that freed it. Without that cap a
   small failed mass divides a large impulse and the piece leaves at hundreds of
   metres a second.
-- A body spends its first `destruction_settle_steps` steps unable to take part
+- A body spends its first 8 steps unable to take part
   in destruction, as either side of an impact. Pieces are created exactly where
   they broke off, still touching what they came from, and without the settle
   window their first contacts feed straight back into the stress field: one hit
   then removes a third of a wall in a chain reaction instead of punching a hole
   in it.
 
-`DestructionStats` reports the impacts, failed voxels and bodies created by
-the last step, and the editor's Physics tab reads it.
+The stress field, the flood fills and the pieces are computed by the crate
+`voxel_grid`. The scene turns each impact into a call that adds its stress to
+the grid's `Damage`, asks `Fracture::analyze` what failed and which components
+held, and then creates the bodies, entities and handles for the pieces.
+
+`Scene::destruction_stats` returns `DestructionStats`: the impacts, failed
+voxels and bodies created by the last step.
 
 ## Ray queries
 
-`PhysicsWorld::ray_cast` is the public immediate-query boundary. It first
+`World::ray_cast` is the public immediate-query boundary. It first
 synchronizes changed shapes and transforms, then asks the broadphase for the
 closest box intersecting the finite input segment. The query does not advance
 time, create contacts or wake bodies. Bodies that are not simulated have no
@@ -279,10 +327,6 @@ from the first shape to the second.
 
 ## Verifying
 
-The headless tests in `engine/tests/test_physics_world.cpp` drop a cube onto
-a floor and check it rests within the linear slop, hold a five-cube stack for
-five seconds, bounce a cube with restitution 1 back above 90 % of its drop
-height, hold and slide a cube on a 20° slope at friction 0.6 and 0.1, and
-check that islands sleep together and wake when something lands on them.
+`cargo test --workspace` at the repository root runs the crates' own tests.
 
 See also: [Architecture](architecture.md), [Rendering](rendering.md).

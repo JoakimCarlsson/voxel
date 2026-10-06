@@ -1,14 +1,14 @@
 # Weather
 
-```cpp
-#include <voxel/weather.hpp>
+```rust
+use voxel_engine::render::{Lightning, SurfaceWeather, Weather};
 ```
 
 The weather state a game asks the renderer to show: which way the wind blows,
 how wet or snowy the ground is and how bright a lightning flash is, plus the
 cover map that keeps all of it out from under roofs. Exactly one `Weather`
-exists per [Scene](scene.md), reached with `scene.weather()`. It is always
-present, starts with nothing happening and is runtime state: it is not
+(`voxel_render::frame::Weather`) exists per [Scene](scene.md), reached with
+`scene.weather()` and `scene.weather_mut()`. It is always present, starts with nothing happening and is runtime state: it is not
 authored, saved or shown in the editor.
 
 The engine draws what it is told and decides nothing. It has no notion of a
@@ -16,7 +16,7 @@ forecast, a season, a climate, a preset or a transition. A game owns what the
 weather is, when it changes and how it blends from one state to the next, and
 sets these values every frame; blending is a linear interpolation of the
 numbers below, which the game does. Fog and clouds are not repeated here: a game
-changes them through [Environment](environment.md) (`Fog`, `Clouds`) in the same
+changes them through [Environment](environment.md) (`fog`, `clouds`) in the same
 place.
 
 Rain, snow, dust, ash, leaves and fireflies are not weather state. They are
@@ -25,16 +25,17 @@ ordinary [particle effects](particle-effect.md) in field mode, authored as
 tint, so the engine has no word "rain" in it. See
 [Particles](../../particles.md#field-effects).
 
-Every setter clamps rather than throwing.
+Every setter clamps rather than failing. The fields are public, but writing one
+directly skips the clamp, so use the setters.
 
 ## Wind
 
-| Method | Default | Notes |
+| Member | Default | Notes |
 | --- | --- | --- |
-| `void set_wind(Vec3 velocity) noexcept` | `{0, 0, 0}` | Metres per second the air moves. Clamped to a speed of 200. |
-| `Vec3 wind() const noexcept` | | For a game's own systems to read: audio, grass, physics forces. |
+| `fn set_wind(&mut self, velocity: Vec3)` | `{0, 0, 0}` | Metres per second the air moves. Scaled down to a speed of `Weather::MAX_WIND_SPEED`, 200. |
+| `wind: Vec3` | | For a game's own systems to read: audio, grass, physics forces. |
 
-`Scene::advance_particles` hands it to the [particle world](particles.md), where
+`Scene::advance_particles` hands `wind` to the [particle world](particles.md), where
 an effect with a non-zero `wind_influence` is pushed along by it, field
 effects included: a field effect integrates the wind over time, so changing it
 bends the fall gradually instead of moving the particles that are already in
@@ -43,20 +44,20 @@ game's to set, so a game may drive both from one number or not.
 
 ## Surfaces
 
-```cpp
-struct SurfaceWeather {
-    float wetness{};
-    float puddles{};
-    float snow{};
-    float covered_wetness{0.15F};
-    Color snow_color{0.92F, 0.94F, 0.98F};
-};
+```rust
+pub struct SurfaceWeather {
+    pub wetness: f32,         // 0.0
+    pub puddles: f32,         // 0.0
+    pub snow: f32,            // 0.0
+    pub covered_wetness: f32, // 0.15
+    pub snow_color: Color,    // {0.92, 0.94, 0.98}
+}
 ```
 
-| Method | Notes |
+| Member | Notes |
 | --- | --- |
-| `void set_surface(const SurfaceWeather&) noexcept` | Clamps the first four to [0, 1]. |
-| `const SurfaceWeather& surface() const noexcept` | |
+| `fn set_surface(&mut self, SurfaceWeather)` | Clamps the first four to [0, 1]. |
+| `surface: SurfaceWeather` | |
 
 | Field | Meaning |
 | --- | --- |
@@ -89,36 +90,52 @@ field particle with `cover: stop` disappears where it meets the highest solid
 voxel of its column, and a field effect's impacts land on that height, on
 ground and roofs alike and never indoors.
 
-| Method | Default | Notes |
+| Member | Default | Notes |
 | --- | --- | --- |
-| `void set_cover_extent(float meters) noexcept` | `96` | Width of the map, clamped to [16, 512]. A smaller extent gives finer texels: 96 m is 0.375 m. |
-| `float cover_extent() const noexcept` | | |
+| `fn set_cover_extent(&mut self, meters: f32)` | `96` | Width of the map, clamped to [`Weather::MIN_COVER_EXTENT`, `Weather::MAX_COVER_EXTENT`], 16 to 512. A smaller extent gives finer texels: 96 m is 0.375 m. |
+| `cover_extent: f32` | | |
 
 ## Lightning
 
-```cpp
-struct Lightning {
-    float flash{};
-    Color color{0.75F, 0.82F, 1.0F};
-};
+```rust
+pub struct Lightning {
+    pub flash: f32,   // 0.0
+    pub color: Color, // {0.75, 0.82, 1.0}
+}
 ```
 
-| Method | Notes |
+| Member | Notes |
 | --- | --- |
-| `void set_lightning(const Lightning&) noexcept` | Clamps `flash` to at least 0. |
-| `const Lightning& lightning() const noexcept` | |
+| `fn set_lightning(&mut self, Lightning)` | Clamps `flash` to at least 0. |
+| `lightning: Lightning` | |
 
 `flash * color` is added to the ambient light for the frame. It lights the
 scene from every side, the fog, and the clouds, which take their ambient light
 from it, so a flash lights the underside of a storm. The engine keeps no bolt, no
 schedule and no thunder. A game sets `flash` from its own envelope each frame,
-draws a bolt as it likes (the materials project emits glowing, stretched
+draws a bolt as it likes (a demo can emit glowing, stretched
 [particles](particles.md) along a jagged path), and plays thunder after the
 delay the strike's distance calls for.
 
 ## Reflections
 
 While any surface weather is set, every surface whose roughness is under 0.3, wet ones and glossy plastic or metal alike, traces one mirror ray per 2x2 block of pixels, at half resolution, through the world volume, up to 60 m, and adds what it sees, weighted by Fresnel reflectance. Wet ground reflects at least 12% head on, so that puddles read as water. The ray sees the sky, lit voxels (unshadowed, but dimmed by the cloud shadow) and emissive voxels, so lamps, neon and windows appear mirrored in a wet street. Under overcast clouds the sky it sees is the ambient light, not the clear sky, and a far hit fades into the sky through fog. Reflections are not traced while the state is at rest.
+
+## Example
+
+```rust
+let weather = scene.weather_mut();
+weather.set_wind(Vec3::new(6.0, 0.0, 2.0));
+weather.set_surface(SurfaceWeather {
+    wetness: 0.8,
+    puddles: 0.4,
+    ..SurfaceWeather::default()
+});
+weather.set_lightning(Lightning {
+    flash: 2.0,
+    ..Lightning::default()
+});
+```
 
 ## Cost
 

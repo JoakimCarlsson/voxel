@@ -1,35 +1,41 @@
 # Theme
 
-```cpp
-#include <voxel/ui_theme.hpp>
+```rust
+use voxel_ui::{Color, StyleBox, Theme, default_theme, flat_style};
 ```
 
 A `Theme` maps a control type and an item name to a value. Four item kinds
 exist: styleboxes, colours, constants and font sizes. Widgets never hardcode an
 appearance; they ask for a named item and the lookup chain in
-[Control](ui-control.md) answers it. `Theme` stores each kind with
-`set_stylebox`, `set_color`, `set_constant` and `set_font_size`, reads them back
-as pointers that are null when absent, and `has_type` and `clear` inspect and
-empty it.
+[Node](ui-node.md) answers it. `Theme` stores each kind with
+`set_stylebox`, `set_color`, `set_constant` and `set_font_size`, each taking the
+type name, the item name and the value, reads them back as `Option` values that
+are `None` when absent (`stylebox`, `color`, `constant`, `font_size`), and
+`has_type` and `clear` inspect and empty it. Lookups answer by value and
+`type_base` returns a `&str`. Themes are stored in the control world, and a
+control that was given one keeps it for as long as the world lives.
 
-```cpp
-auto theme = std::make_shared<voxel::ui::Theme>();
-theme->set_type_base({"DangerButton", "Button"});
-theme->set_color({"DangerButton", "font_color"}, {0.9F, 0.2F, 0.2F});
+```rust
+let mut theme = Theme::default();
+theme.set_type_base("DangerButton", "Button");
+theme.set_color("DangerButton", "font_color", Color::new(0.9, 0.2, 0.2, 1.0));
 
-button.set_theme(theme);
-button.set_theme_type_variation("DangerButton");
+let handle = world.themes_mut().insert(theme);
+if let Some(control) = world.control_mut(button) {
+    control.theme = Some(handle);
+    control.variation = "DangerButton".to_owned();
+}
+world.propagate_theme_changed(button);
 ```
 
-Every accessor takes a `ThemeKey`, the type and the item name as one value.
 `set_type_base` makes one type inherit another, which is how a variation picks
-up everything it does not restate. `default_theme` builds the dark theme the
+up everything it does not restate. `default_theme()` builds the dark theme the
 engine falls back to, with entries for every built-in widget.
 
 ## StyleBox
 
-A `StyleBox` is the drawable background behind a widget state. `StyleBoxKind`
-selects the form:
+A `StyleBox` is the background behind a widget state; the control tree draws it.
+`StyleKind` selects the form:
 
 | Kind | Draws |
 | --- | --- |
@@ -45,10 +51,11 @@ a button's padding shows up in its minimum size without the button knowing the
 numbers.
 
 `expand_margins` grows the drawn rectangle outside the widget without affecting
-layout — a focus ring or a glow. `Margins` holds the four sides and `size()`
-returns their totals.
+layout, which suits a focus ring or a glow. `Margins` holds the four sides and
+`size()` returns their totals.
 
-`flat_style` and `empty_style` build the two common cases in one call.
+`flat_style(color, corner_radius, margins)` and `empty_style(margins)` build the
+two common cases in one call.
 
 ## Item names
 
@@ -58,7 +65,7 @@ what it wants to change.
 | Type | Items |
 | --- | --- |
 | `Panel`, `PanelContainer`, `Popup` | `panel` |
-| `Label` | `font_color`, `font_size`, `line_spacing` |
+| `Label` | `font_color`, `font_shadow_color`, `font_size`, `line_spacing` |
 | `BoxContainer` | `separation` |
 | `MarginContainer` | `margin_left`, `margin_top`, `margin_right`, `margin_bottom` |
 | `GridContainer` | `h_separation`, `v_separation` |

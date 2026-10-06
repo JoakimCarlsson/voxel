@@ -1,57 +1,65 @@
 # Profile capture
 
-```cpp
-#include <voxel/profile_capture.hpp>
+```rust
+use voxel_diagnostic::capture::{self, Reader};
+use voxel_diagnostic::{Capture, Frame, Track, Zone};
 ```
 
 Reading, summarising and converting the `.vprof` captures a game writes with
-`--profile`. The editor's Profiler panel and `voxel profile` are built on
-these. The file format is described in [Profiling](../../profiling.md).
+`--profile`, in the `voxel_diagnostic` crate. The editor's Profiler panel and
+`voxel profile` are built on these. The file format is described in
+[Profiling](../../profiling.md).
 
 ## Data
 
 | Type | Fields |
 | --- | --- |
-| `ProfileZone` | `name` (index into `ProfileCapture::names`), `parent` (index of the enclosing zone in the same array, or `-1`), `begin_ms`, `duration_ms` |
-| `ProfileCounter` | `name`, `value` |
-| `ProfileFrame` | `index`, `begin_ms` since the capture started, `duration_ms`, `cpu`, `gpu` and `workers` zones, `counters`, `warmup`; `gpu_ms()` spans the frame's root GPU zones |
-| `ProfileCapture` | `names`, `startup` (the record of everything before the first frame, when the capture has one), `frames` (a `std::deque`, oldest first); `name(id)` returns `"?"` for an unknown id |
-| `ProfileTrack` | `Cpu`, `Gpu` or `Worker` |
+| `Zone` | `name: u32` (index into `Capture::names`), `parent: i32` (index of the enclosing zone in the same list, or `-1`), `begin_ms`, `duration_ms` (`f64`) |
+| `Counter` | `name: u32`, `value: f64` |
+| `Frame` | `index: u64`, `begin_ms` since the capture started, `duration_ms`, `cpu`, `gpu` and `workers` as `Vec<Zone>`, `counters: Vec<Counter>`, `warmup: bool`; `gpu_ms()` spans the frame's root GPU zones |
+| `Capture` | `names: Vec<String>`, `startup: Option<Frame>` (the record of everything before the first frame, when the capture has one), `frames: VecDeque<Frame>` (oldest first); `name(id)` returns `"?"` for an unknown id |
+| `Track` | `Cpu`, `Gpu` or `Worker` |
 
-`profile_capture_version` is the version this build writes and reads.
+`voxel_diagnostic::recorder::CAPTURE_VERSION` is the version this build writes
+and reads.
 
-## `ProfileCaptureReader`
+## `Reader`
 
-```cpp
-explicit ProfileCaptureReader(std::size_t frame_limit = 0);
-void feed(std::string_view text);
-void clear();
-[[nodiscard]] const ProfileCapture& capture() const noexcept;
-[[nodiscard]] const std::string& error() const noexcept;
-[[nodiscard]] bool has_header() const noexcept;
+```rust
+Reader::new(frame_limit: usize, emit: bool) -> Reader;
+fn feed(&mut self, bytes: &[u8]);
+fn clear(&mut self);
+fn capture(&self) -> &Capture;
+fn into_capture(self) -> Capture;
+fn error(&self) -> &str;
+fn has_header(&self) -> bool;
+fn take_events(&mut self) -> Vec<Event>;
 ```
 
-Reads a capture incrementally: `feed` takes any amount of text, consumes the
+Reads a capture incrementally: `feed` takes any amount of bytes, consumes the
 complete lines and keeps a partial last line for the next call, which is how
 the editor follows a capture the game is still writing. A nonzero
 `frame_limit` drops the oldest frames beyond it. The first malformed line, a
-missing header or a version mismatch sets `error` and stops reading.
+missing header or a version mismatch sets `error`, which is empty otherwise,
+and stops reading.
 
-## `load_profile_capture`
+With `emit` set the reader also queues an `Event` for each change (`Name`,
+`Startup`, `Frame`, `DropFront`), which `take_events` hands out, so a consumer
+can mirror the capture without rescanning it.
 
-```cpp
-[[nodiscard]] ProfileCapture load_profile_capture(const std::filesystem::path& path);
+## `capture::load`
+
+```rust
+pub fn load(path: &Path) -> Result<Capture, String>;
 ```
 
-Reads a whole file. Throws `std::runtime_error` naming the path when it cannot
-be read, is not a capture, or has another version.
+Reads a whole file. The error names the path and says whether it could not be
+read, is not a capture, or has another version.
 
-## `summarize_profile`
+## `capture::summarize`
 
-```cpp
-[[nodiscard]] ProfileSummary summarize_profile(const ProfileCapture& capture,
-                                               std::size_t first = 0,
-                                               std::size_t count = 0);
+```rust
+pub fn summarize(capture: &Capture, first: usize, count: usize) -> Summary;
 ```
 
 Summarises `count` frames from `first`; zero counts every remaining frame.
@@ -60,20 +68,20 @@ Warm-up frames in that range are left out.
 | Field | Meaning |
 | --- | --- |
 | `frames` | Frames summarised. |
-| `frame`, `gpu` | `ProfileDistribution` of CPU frame time and of `gpu_ms()` over frames that have GPU zones: `mean_ms`, `stddev_ms` (sample standard deviation), `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`. |
-| `zones` | One `ProfileStatistic` per zone path and track, depth first, heaviest child first, CPU, then GPU, then worker threads. |
-| `counters` | One `ProfileCounterStatistic` per counter, by name: `mean`, `min`, `max`, `last`. |
+| `frame`, `gpu` | `Distribution` of CPU frame time and of `gpu_ms()` over frames that have GPU zones: `mean_ms`, `stddev_ms` (sample standard deviation), `p50_ms`, `p95_ms`, `p99_ms`, `max_ms`. |
+| `zones` | One `Statistic` per zone path and track, depth first, heaviest child first, CPU, then GPU, then worker threads. |
+| `counters` | One `CounterStatistic` per counter, sorted by name: `mean`, `min`, `max`, `last`. |
 
-A `ProfileStatistic` has the `path` (names joined by `/`), the last `name`,
+A `Statistic` has the `path` (names joined by `/`), the last `name`,
 `track`, `depth`, `calls` per frame, and `mean_ms`, `self_ms`, `stddev_ms`, `p50_ms`,
 `p95_ms`, `p99_ms` and `max_ms`. Each is taken over per-frame totals: a zone
 that runs twice in a frame counts once at the sum of both, and a frame where
 it does not run counts at zero. Percentiles are nearest-rank.
 
-## `profile_trace_json`
+## `capture::trace_json`
 
-```cpp
-[[nodiscard]] std::string profile_trace_json(const ProfileCapture& capture);
+```rust
+pub fn trace_json(capture: &Capture) -> String;
 ```
 
 The capture in Chrome trace event format, which

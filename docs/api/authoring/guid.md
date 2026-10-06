@@ -1,7 +1,7 @@
 # Guid
 
-```cpp
-#include <voxel/guid.hpp>
+```rust
+use voxel_engine::document::Guid;
 ```
 
 A random 128-bit identifier. The same type identifies assets, authored
@@ -13,27 +13,27 @@ generational and are never serialised in its place.
 
 | Member | Notes |
 | --- | --- |
-| `std::uint64_t high` | |
-| `std::uint64_t low` | |
-| `bool valid() const noexcept` | `constexpr`. False only for the default-constructed value. |
-| `operator==`, `operator<=>` | `constexpr`, defaulted, so a `Guid` orders deterministically. |
+| `high: u64`, `low: u64` | |
+| `Guid::NONE` | The invalid value, which is also `Guid::default()`. |
+| `valid(self) -> bool` | `const`. False only for `NONE`. |
 
-`GuidHash` makes it a key for `std::unordered_map` and `std::unordered_set`.
+It derives `Copy`, `Eq`, `Hash` and `Ord`, so a `Guid` is a key for `HashMap`,
+`HashSet` and `BTreeMap` and orders deterministically.
 
 ## Functions
 
 | Function | Notes |
 | --- | --- |
-| `Guid generate_guid()` | A new random identifier, never the invalid value. Thread-local generator. |
-| `std::string to_string(Guid value)` | 32 lowercase hex digits. |
-| `std::optional<Guid> guid_from_string(std::string_view text)` | Empty when the text is not 32 hex digits. |
+| `Guid::generate() -> Guid` | A new random identifier, never the invalid value. |
+| `to_text(self) -> String` | 32 lowercase hex digits. |
+| `Guid::from_text(&str) -> Option<Guid>` | `None` when the text is not 32 hex digits. |
 
 ## Example
 
-```cpp
-const voxel::Guid id = voxel::generate_guid();
-const std::string text = voxel::to_string(id);
-const std::optional<voxel::Guid> parsed = voxel::guid_from_string(text);
+```rust
+let id = Guid::generate();
+let text = id.to_text();
+let parsed = Guid::from_text(&text);
 ```
 
 See also: [Entity document](entity-document.md),

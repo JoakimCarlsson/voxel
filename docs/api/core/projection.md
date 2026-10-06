@@ -1,56 +1,69 @@
 # Projection
 
-```cpp
-#include <voxel/projection.hpp>
+```rust
+use voxel_engine::math::projection::{self, ClipRange};
+use voxel_engine::math::{Mat4, Vec3};
 ```
 
-A projection matrix with the queries needed to recover the parameters that
-built it.
+Projection matrices and the queries needed to recover the parameters that built
+them. There is no projection type: a projection is a [`Mat4`](math.md) and
+`voxel_math::projection` is a set of free functions over it.
 
-`Projection` is deliberately API-agnostic: it produces OpenGL-style clip space
-with NDC z in [-1, 1]. The Vulkan fix-up, which flips Y, reverses Z and remaps
-depth to [0, 1], is applied once at the renderer boundary and is not part of
-this type. That keeps the projection maths testable without a graphics device.
+The matrices are OpenGL-style clip space with NDC z in [-1, 1].
+`vulkan_depth_correction`, the clip-space fix-up that flips Y and remaps depth
+to [0, 1], is applied once when the render frame is built and is not part of
+the projection; the renderer turns Y back up for wgpu's clip space. That keeps
+the projection maths testable without a graphics device.
 
-Most games never construct one directly. [`Camera::projection`](../scene/camera.md)
-builds it from the camera and an aspect ratio.
+Most games never build one directly. The camera builds it from its settings
+and an aspect ratio, and exposes it as `projection_matrix(aspect)`; see
+[Camera](../scene/camera.md).
+
+## `ClipRange`
+
+```rust
+pub struct ClipRange { pub z_near: f32, pub z_far: f32 }
+```
+
+Near and far distances in metres. A struct so the two cannot be swapped at a
+call site. A camera defaults to `0.05` and `4000`.
 
 ## Construction
 
-| Method | Notes |
+| Function | Notes |
 | --- | --- |
-| `Projection()` | Identity. `constexpr`. |
-| `static Projection perspective(float fov_y_degrees, float aspect, ClipRange clip)` | Vertical field of view in degrees. |
-| `static Projection orthographic(float size, float aspect, ClipRange clip)` | `size` is the vertical extent in metres. |
-| `static Projection from_matrix(const Mat4&)` | `constexpr`. Wraps an existing matrix. |
+| `perspective(fov_y_degrees: f32, aspect: f32, clip: ClipRange) -> Mat4` | Vertical field of view in degrees. |
+| `orthographic(size: f32, aspect: f32, clip: ClipRange) -> Mat4` | `size` is the vertical extent in metres. |
+| `vulkan_depth_correction() -> Mat4` | Flips Y and remaps depth to [0, 1]; multiplied on the left of the projection. |
 
 ## Queries
 
-| Method | Returns |
+All take `&Mat4`, recover their result from the matrix entries, and so hold for
+any projection however it was made.
+
+| Function | Returns |
 | --- | --- |
-| `const Mat4& matrix() const noexcept` | The underlying matrix. |
-| `bool is_orthographic() const noexcept` | |
-| `float z_near() const noexcept`, `float z_far() const noexcept` | Recovered from the matrix, so they hold for any projection, including one built with `from_matrix`. |
-| `float aspect() const noexcept` | |
-| `float fov_y_degrees() const noexcept` | 0 for an orthographic projection. |
-| `Vec2 viewport_half_extents() const noexcept` | Half width and height of the near plane, which is what ray generation needs. |
+| `is_orthographic` | True when the matrix has no perspective divide. |
+| `z_near`, `z_far` | The clip distances. |
+| `aspect` | Width over height. |
+| `fov_y_degrees` | 0 for an orthographic projection. |
+| `viewport_half_extents` | `[f32; 2]`: half width and height of the near plane, which is what ray generation needs. |
 
 ## Operations
 
-| Method | Notes |
+| Function | Notes |
 | --- | --- |
-| `Vec3 xform(Vec3 view_point) const noexcept` | Projects a view-space point, with the perspective divide. |
-| `Projection inverse() const noexcept` | |
-| `Projection operator*(const Projection&, const Projection&)` | Matrix product. |
+| `xform(&Mat4, Vec3) -> Vec3` | Projects a view-space point, with the perspective divide. |
+
+Inverse and product are the `Mat4` methods `inverse()` and `mul()`.
 
 ## Example
 
-```cpp
-const voxel::Projection projection = voxel::Projection::perspective(
-    60.0F, 16.0F / 9.0F, voxel::ClipRange{0.05F, 100.0F});
+```rust
+let projection = projection::perspective(60.0, 16.0 / 9.0, ClipRange { z_near: 0.05, z_far: 100.0 });
 
-const voxel::Vec2 half = projection.viewport_half_extents();
-const voxel::Vec3 ndc = projection.xform(voxel::Vec3{0.0F, 0.0F, -1.0F});
+let half = projection::viewport_half_extents(&projection);
+let ndc = projection::xform(&projection, Vec3::new(0.0, 0.0, -1.0));
 ```
 
 See also: [Math](math.md), [Camera](../scene/camera.md),

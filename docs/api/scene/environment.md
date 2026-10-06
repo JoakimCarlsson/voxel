@@ -1,7 +1,7 @@
 # Environment
 
-```cpp
-#include <voxel/environment.hpp>
+```rust
+use voxel_engine::document::{EnvironmentSettings, SkyModel, Tonemapper};
 ```
 
 Per-scene settings that are not attached to any object: what the camera sees
@@ -9,36 +9,64 @@ where nothing is hit, where ambient light comes from, how strong ambient
 occlusion is, how thick the fog is, and how the final image is exposed and
 tonemapped. TAA and soft shadows are also configured here.
 
-Exactly one exists per [Scene](scene.md), reached with `scene.environment()`.
-It is always present and cannot be created or destroyed.
+Exactly one exists per [Scene](scene.md), a `voxel_stage::SceneEnvironment`
+reached with `scene.environment()` and `scene.environment_mut()`. It is always
+present and cannot be created or destroyed.
 
-Every setter clamps rather than throwing.
+## Reading and writing
+
+The environment is described by an `EnvironmentSettings` value, the same record
+a scene file saves. Changing a setting is a read, edit and apply:
+
+```rust
+let mut settings = scene.environment().settings();
+settings.exposure = 0.8;
+settings.fog.enabled = true;
+scene.environment_mut().apply_settings(&settings);
+```
+
+| Method | Notes |
+| --- | --- |
+| `fn settings(&self) -> EnvironmentSettings` | The current settings in their authored form. |
+| `fn apply_settings(&mut self, &EnvironmentSettings)` | Takes every setting, applying the limit of each. Nothing throws: values outside a limit are clamped. |
+| `fn values(&self) -> &Environment<'static>` | The settings as the renderer reads them, `voxel_engine::render::Environment`, with the same limits applied. |
+| `fn set_sky_energy(&mut self, f32)` | Single-value shortcuts that skip the round trip: sky energy, clamped to at least 0. |
+| `fn set_exposure(&mut self, f32)` | Clamped to at least 0.0001. |
+| `fn set_ambient_occlusion_distance(&mut self, meters: f32)` | Clamped to [0.1, 50]. |
+| `fn set_ambient_occlusion_intensity(&mut self, f32)` | Clamped to [0, 1]. |
+| `fn set_cloud_weather_map(&mut self, Option<WeatherImage>)` | See [Clouds](#clouds). |
+
+A scene file's own settings default to a flat `Color` background, so a loaded
+scene that does not say otherwise starts with `background_mode` `Color`; an
+environment nothing has loaded into starts with `Sky`, the default in the tables
+below. The editor exposes these controls in **Scene Settings**, and scene files
+save their values.
 
 ## Background
 
-| Method | Default | Notes |
+| Setting | Default | Notes |
 | --- | --- | --- |
-| `void set_background_mode(BackgroundMode)` | `Sky` | |
-| `void set_background_color(Color)` | `{0.018, 0.024, 0.035}` | Used when the mode is `Color`. |
+| `background_mode: BackgroundMode` | `Sky` | |
+| `background: Color` | `{0.018, 0.024, 0.035}` | Used when the mode is `Color`. |
 
 | `BackgroundMode` | Effect |
 | --- | --- |
 | `Color` | Rays that hit nothing take the flat background colour. |
-| `Sky` | Rays that hit nothing take the gradient sky. Default. |
+| `Sky` | Rays that hit nothing take the sky. Default. |
 
 ## Sky
 
-| Method | Default | Notes |
+| Setting | Default | Notes |
 | --- | --- | --- |
-| `void set_sky_model(SkyModel)` | `Gradient` | |
-| `void set_sky_top_color(Color)` | `{0.25, 0.45, 0.85}` | Gradient only. Straight up. |
-| `void set_sky_horizon_color(Color)` | `{0.65, 0.75, 0.90}` | Gradient only. At the horizon, blended both ways. |
-| `void set_sky_ground_color(Color)` | `{0.20, 0.18, 0.16}` | Straight down in the gradient; the ground's albedo in the physical sky. |
-| `void set_sky_energy(float)` | `1` | Multiplies the whole sky, and the ambient drawn from it. Clamped to at least 0. |
-| `void set_sky_haze(float)` | `1` | Physical only. Scales the aerosol density: more haze gives a whiter sky, a wider glow round the sun and a redder, dimmer low sun. Clamped to [0, 10]. |
-| `void set_star_energy(float)` | `0` | Brightness of the star field. 0 draws no stars. Clamped to at least 0. |
-| `void set_star_axis(Vec3)` | `{1, 0, 0}` | The celestial pole: the world direction the star field turns about. Normalized; a zero vector resets it to +X. |
-| `void set_star_rotation(float degrees)` | `0` | Turns the star field about `star_axis`, right-handed. A game that turns its sun about the same pole by the same angle keeps the stars in step with it. |
+| `sky_model: SkyModel` | `Gradient` | |
+| `sky_top: Color` | `{0.25, 0.45, 0.85}` | Gradient only. Straight up. |
+| `sky_horizon: Color` | `{0.65, 0.75, 0.90}` | Gradient only. At the horizon, blended both ways. |
+| `sky_ground: Color` | `{0.20, 0.18, 0.16}` | Straight down in the gradient; the ground's albedo in the physical sky. |
+| `sky_energy: f32` | `1` | Multiplies the whole sky, and the ambient drawn from it. Clamped to at least 0. |
+| `sky_haze: f32` | `1` | Physical only. Scales the aerosol density: more haze gives a whiter sky, a wider glow round the sun and a redder, dimmer low sun. Clamped to [0, 10]. |
+| `star_energy: f32` | `0` | Brightness of the star field. 0 draws no stars. Clamped to at least 0. |
+| `star_axis: Vec3` | `{1, 0, 0}` | The celestial pole: the world direction the star field turns about. Normalized; a zero vector resets it to +X. |
+| `star_rotation: f32` | `0` | Degrees. Turns the star field about `star_axis`, right-handed. A game that turns its sun about the same pole by the same angle keeps the stars in step with it. |
 
 | `SkyModel` | Effect |
 | --- | --- |
@@ -65,42 +93,40 @@ ambient light and the lights' colour at the ground follow on their own.
 
 ## Atmosphere
 
-```cpp
-struct Atmosphere {
-    float planet_radius{6360000.0F};
-    float height{100000.0F};
-    Color rayleigh{1.0F, 1.0F, 1.0F};
-    float rayleigh_height{8000.0F};
-    float mie_height{1200.0F};
-    float mie_anisotropy{0.8F};
-    float ozone{1.0F};
-};
+```rust
+pub struct Atmosphere {
+    pub planet_radius: f32,
+    pub height: f32,
+    pub rayleigh: Color,
+    pub rayleigh_height: f32,
+    pub mie_height: f32,
+    pub mie_anisotropy: f32,
+    pub ozone: f32,
+}
 ```
 
-| Method | Notes |
-| --- | --- |
-| `void set_atmosphere(const Atmosphere&)` | Clamps `planet_radius` to [1000, 1e8], `height` to [100, 1e6], `rayleigh` and `ozone` to at least 0, the two scale heights to at least 1 and `mie_anisotropy` to [-0.95, 0.95]. |
-| `const Atmosphere& atmosphere() const` | |
+`EnvironmentSettings::atmosphere`, applied with the limits `planet_radius` to
+[1000, 1e8], `height` to [100, 1e6], `rayleigh` and `ozone` to at least 0, the
+two scale heights to at least 1 and `mie_anisotropy` to [-0.95, 0.95]. The
+planet and its air under the physical sky. The defaults are Earth.
 
-The planet and its air under the physical sky. The defaults are Earth.
-
-| Field | Meaning |
-| --- | --- |
-| `planet_radius` | Metres. A smaller planet curves the horizon and the cloud layer sooner. |
-| `height` | Metres from the ground to the top of the atmosphere. |
-| `rayleigh` | Multiplies Earth's Rayleigh scattering per channel. It sets the colour of the clear sky and of sunsets: more blue gives a deeper sky, swapping red and blue gives a butterscotch sky with blue sunsets. |
-| `rayleigh_height` | Metres over which the air thins by `e`. |
-| `mie_height` | Metres over which the haze thins by `e`. `sky_haze` sets how much haze there is. |
-| `mie_anisotropy` | Henyey-Greenstein `g` of the haze: how tightly it glows around the sun. |
-| `ozone` | Multiplies the ozone layer, which deepens twilight blue. 0 removes it. |
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `planet_radius` | `6360000` | Metres. A smaller planet curves the horizon and the cloud layer sooner. |
+| `height` | `100000` | Metres from the ground to the top of the atmosphere. |
+| `rayleigh` | `{1, 1, 1}` | Multiplies Earth's Rayleigh scattering per channel. It sets the colour of the clear sky and of sunsets: more blue gives a deeper sky, swapping red and blue gives a butterscotch sky with blue sunsets. |
+| `rayleigh_height` | `8000` | Metres over which the air thins by `e`. |
+| `mie_height` | `1200` | Metres over which the haze thins by `e`. `sky_haze` sets how much haze there is. |
+| `mie_anisotropy` | `0.8` | Henyey-Greenstein `g` of the haze: how tightly it glows around the sun. |
+| `ozone` | `1` | Multiplies the ozone layer, which deepens twilight blue. 0 removes it. |
 
 ## Ambient light
 
-| Method | Default | Notes |
+| Setting | Default | Notes |
 | --- | --- | --- |
-| `void set_ambient_source(AmbientSource)` | `Sky` | |
-| `void set_ambient_color(Color)` | `{0.35, 0.38, 0.45}` | Used when the source is `Color`. |
-| `void set_ambient_energy(float)` | `1` | Scales whichever source is chosen. Clamped to at least 0. |
+| `ambient_source: AmbientSource` | `Sky` | |
+| `ambient: Color` | `{0.35, 0.38, 0.45}` | Used when the source is `Color`. |
+| `ambient_energy: f32` | `1` | Scales whichever source is chosen. Clamped to at least 0. |
 
 | `AmbientSource` | Effect |
 | --- | --- |
@@ -112,33 +138,36 @@ rather than flooding the scene flatly.
 
 ## Ambient occlusion
 
-| Method | Default | Notes |
+| Setting | Default | Notes |
 | --- | --- | --- |
-| `void set_ambient_occlusion_enabled(bool)` | `true` | Disabling skips the occlusion rays entirely. |
-| `void set_ambient_occlusion_distance(float meters)` | `2.4` | Ray length, clamped to [0.1, 50]. Shorter is cheaper and more contact-like. |
-| `void set_ambient_occlusion_intensity(float)` | `1` | Clamped to [0, 1]. 0 leaves ambient unoccluded. |
+| `ambient_occlusion: bool` | `true` | Disabling skips the occlusion rays entirely. |
+| `ambient_occlusion_distance: f32` | `2.4` | Ray length, clamped to [0.1, 50]. Shorter is cheaper and more contact-like. |
+| `ambient_occlusion_intensity: f32` | `1` | Clamped to [0, 1]. 0 leaves ambient unoccluded. |
+
+`Environment` (`values()`) names these `ao_enabled`, `ao_distance` and
+`ao_intensity`.
 
 ## Exposure and tonemapping
 
-| Method | Default | Notes |
+| Setting | Default | Notes |
 | --- | --- | --- |
-| `void set_exposure(float)` | `1` | Multiplies the composited colour before tonemapping. In `Auto` mode it compensates the metered exposure instead. Clamped to at least 0.0001. |
-| `void set_exposure_mode(ExposureMode)` | `Manual` | |
-| `void set_auto_exposure(const AutoExposure&)` | see below | Clamps `minimum` and `key` to at least 0.0001, `maximum` to at least `minimum` and `speed` to at least 0. |
-| `void set_tonemapper(Tonemapper)` | `Aces` | |
+| `exposure: f32` | `1` | Multiplies the composited colour before tonemapping. In `Auto` mode it compensates the metered exposure instead. Clamped to at least 0.0001. |
+| `exposure_mode: ExposureMode` | `Manual` | |
+| `auto_exposure: AutoExposure` | see below | Clamps `minimum` and `key` to at least 0.0001, `maximum` to at least `minimum` and `speed` to at least 0. |
+| `tonemapper: Tonemapper` | `Aces` | |
 
 | `ExposureMode` | Effect |
 | --- | --- |
 | `Manual` | The image is multiplied by `exposure`. Default. |
 | `Auto` | The renderer meters the log-average luminance of each frame and adapts towards an exposure that maps it to `key`, then multiplies by `exposure`. |
 
-```cpp
-struct AutoExposure {
-    float minimum{0.125F};
-    float maximum{16.0F};
-    float speed{2.0F};
-    float key{0.18F};
-};
+```rust
+pub struct AutoExposure {
+    pub minimum: f32, // 0.125
+    pub maximum: f32, // 16.0
+    pub speed: f32,   // 2.0
+    pub key: f32,     // 0.18
+}
 ```
 
 | Field | Meaning |
@@ -157,11 +186,11 @@ night.
 Bloom is applied to temporally resolved HDR colour before exposure and tone
 mapping. A five-level half-resolution pyramid uses a soft brightness threshold.
 
-| Method | Default | Notes |
+| Setting | Default | Notes |
 | --- | --- | --- |
-| `void set_bloom_enabled(bool)` | `true` | Enables HDR bloom. |
-| `void set_bloom_threshold(float)` | `1` | Threshold in linear HDR units, clamped to at least 0. |
-| `void set_bloom_intensity(float)` | `0.08` | Contribution before exposure, clamped to [0, 1]. |
+| `bloom_enabled: bool` | `true` | Enables HDR bloom. |
+| `bloom_threshold: f32` | `1` | Threshold in linear HDR units, clamped to at least 0. |
+| `bloom_intensity: f32` | `0.08` | Contribution before exposure, clamped to [0, 1]. |
 
 | `Tonemapper` | Effect |
 | --- | --- |
@@ -174,35 +203,30 @@ the knob for the balance between lights.
 
 ## Antialiasing and shadows
 
-| Method | Default | Notes |
+| Setting | Default | Notes |
 | --- | --- | --- |
-| `void set_taa_enabled(bool)` | `true` | Disabling uses pixel-centre samples and current-frame colour. |
-| `void set_taa_history_weight(float)` | `0.92` | Maximum weight of valid previous HDR colour, clamped to [0, 0.95]. Lower values respond faster but smooth edges less. |
-| `void set_soft_shadows_enabled(bool)` | `true` | Disabling traces toward each light's centre for hard shadows. |
-| `void set_shadow_softness(float)` | `1` | Scales the stochastic shadow-ray spread from each light's [size](light.md), clamped to [0, 4]. Zero gives hard shadows. It does not change the light's direct illumination or sun disc. |
-
-Each method has a getter with the same name minus `set_`. The editor exposes
-these controls in **Scene Settings**, and scene files save their values.
+| `taa_enabled: bool` | `true` | Disabling uses pixel-centre samples and current-frame colour. |
+| `taa_history_weight: f32` | `0.92` | Maximum weight of valid previous HDR colour, clamped to [0, 0.95]. Lower values respond faster but smooth edges less. |
+| `soft_shadows_enabled: bool` | `true` | Disabling traces toward each light's centre for hard shadows. |
+| `shadow_softness: f32` | `1` | Scales the stochastic shadow-ray spread from each light's [size](light.md), clamped to [0, 4]. Zero gives hard shadows. It does not change the light's direct illumination or sun disc. |
 
 ## Fog
 
-```cpp
-struct Fog {
-    bool enabled{};
-    Color color{0.82F, 0.86F, 0.92F};
-    float density{0.03F};
-    float height{0.0F};
-    float falloff{0.2F};
-    float anisotropy{0.6F};
-    float distance{60.0F};
-    float ambient{1.0F};
-};
+```rust
+pub struct Fog {
+    pub enabled: bool,    // false
+    pub color: Color,     // {0.82, 0.86, 0.92}
+    pub density: f32,     // 0.03
+    pub height: f32,      // 0.0
+    pub falloff: f32,     // 0.2
+    pub anisotropy: f32,  // 0.6
+    pub distance: f32,    // 60.0
+    pub ambient: f32,     // 1.0
+}
 ```
 
-| Method | Notes |
-| --- | --- |
-| `void set_fog(const Fog&)` | Clamps `density`, `falloff` and `ambient` to at least 0, `anisotropy` to [-0.95, 0.95] and `distance` to [1, 500]. |
-| `const Fog& fog() const` | |
+`EnvironmentSettings::fog`, applied with `density`, `falloff` and `ambient`
+clamped to at least 0, `anisotropy` to [-0.95, 0.95] and `distance` to [1, 500].
 
 Fog is volumetric: light scatters in it, so a sunbeam through a hole in a roof
 shows as a shaft and a fire glows through the haze around it, and voxel grids
@@ -223,37 +247,37 @@ How it is rendered is in [Rendering](../../rendering.md#fog-passes).
 
 ## Clouds
 
-```cpp
-struct Clouds {
-    bool enabled{};
-    float coverage{0.45F};
-    float density{1.0F};
-    float type{0.75F};
-    float bottom{1500.0F};
-    float thickness{2500.0F};
-    float erosion{1.0F};
-    Vec3 wind{36.0F, 1.5F, 12.0F};
-    float shadow{1.0F};
-    float shape_scale{6000.0F};
-    float detail_scale{1500.0F};
-    float weather_scale{40000.0F};
-    float extinction{0.06F};
-    float forward_scattering{0.7F};
-    float back_scattering{-0.25F};
-    float back_weight{0.3F};
-    float sun_scale{2.0F};
-    float ambient_scale{0.7F};
-    float ambient_dimming{0.4F};
-    float shadow_extent{4096.0F};
-};
+```rust
+pub struct Clouds {
+    pub enabled: bool,             // false
+    pub coverage: f32,             // 0.45
+    pub density: f32,              // 1.0
+    pub kind: f32,                 // 0.75
+    pub bottom: f32,               // 1500.0
+    pub thickness: f32,            // 2500.0
+    pub erosion: f32,              // 1.0
+    pub wind: Vec3,                // {36.0, 1.5, 12.0}
+    pub shadow: f32,               // 1.0
+    pub shape_scale: f32,          // 6000.0
+    pub detail_scale: f32,         // 1500.0
+    pub weather_scale: f32,        // 40000.0
+    pub extinction: f32,           // 0.06
+    pub forward_scattering: f32,   // 0.7
+    pub back_scattering: f32,      // -0.25
+    pub back_weight: f32,          // 0.3
+    pub sun_scale: f32,            // 2.0
+    pub ambient_scale: f32,        // 0.7
+    pub ambient_dimming: f32,      // 0.4
+    pub shadow_extent: f32,        // 4096.0
+}
 ```
 
-| Method | Notes |
-| --- | --- |
-| `void set_clouds(const Clouds&)` | Clamps `coverage`, `type`, `erosion`, `shadow`, `back_weight` and `ambient_dimming` to [0, 1], `density` to [0, 10], `bottom` to [0, 20000], `thickness` to [100, 10000], both scatterings to [-0.95, 0.95], the three scales to at least 10, `shadow_extent` to [10, 100000] and `extinction`, `sun_scale` and `ambient_scale` to at least 0. |
-| `const Clouds& clouds() const` | |
-| `void set_cloud_weather_map(std::shared_ptr<const Image>)` | Replaces the procedural weather map with one the game supplies. Pass `nullptr` to go back to the procedural map. |
-| `const std::shared_ptr<const Image>& cloud_weather_map() const` | |
+`EnvironmentSettings::clouds`, applied with `coverage`, `kind`, `erosion`,
+`shadow`, `back_weight` and `ambient_dimming` clamped to [0, 1], `density` to
+[0, 10], `bottom` to [0, 20000], `thickness` to [100, 10000], both scatterings
+to [-0.95, 0.95], the three scales to at least 10, `shadow_extent` to
+[10, 100000] and `extinction`, `sun_scale` and `ambient_scale` to at least 0.
+`Environment::clouds` names `kind` as `cloud_type`.
 
 Clouds are a volumetric layer over the whole sky, lit by the same sky lights
 as the [sky](#sky), so they are white by day, pink and orange at sunset and
@@ -268,7 +292,7 @@ sky, so geometry is never inside them.
 | `enabled` | Disabled clouds cost nothing. |
 | `coverage` | How much of the sky is cloud: 0 is clear, the default 0.45 gives scattered fair-weather cumulus, 1 is overcast. The one to animate for weather. It also dims the sky ambient light by up to 40%. |
 | `density` | Scales extinction: thin, wispy clouds below 1, heavy ones above. |
-| `type` | 0 is flat stratus, 0.5 stratocumulus, 1 towering cumulus; the default 0.75 is cumulus. A weather map varies it around this value. |
+| `kind` | 0 is flat stratus, 0.5 stratocumulus, 1 towering cumulus; the default 0.75 is cumulus. A weather map varies it around this value. |
 | `bottom` | Metres above the ground where the layer starts. |
 | `thickness` | Metres from the bottom of the layer to its top. |
 | `erosion` | How strongly small-scale noise eats the cloud edges into wisps. |
@@ -293,28 +317,34 @@ world.
 | `ambient_dimming` | How much a fully covered sky dims the scene's sky ambient light. |
 | `shadow_extent` | Metres of ground around the camera the 256x256 cloud shadow map covers. Smaller is sharper, larger reaches further. |
 
-A weather map is an `Image` of RGBA8 texels, repeated over `weather_scale`
-metres and scrolled with the wind. Red is where clouds can form, which
-`coverage` thresholds, and green varies the cloud type around `type`. It lives
-only at runtime: `environment_settings` and scene files do not carry it, so a
-game builds it or loads it and sets it on the scene's environment.
+A weather map is a `WeatherImage { key, width, height, pixels }` of RGBA8
+texels, repeated over `weather_scale` metres and scrolled with the wind. `key`
+identifies the image so the renderer can tell when it changed. Red is where
+clouds can form, which `coverage` thresholds, and green varies the cloud type
+around `kind`. `set_cloud_weather_map(Some(image))` replaces the procedural
+weather map with one the game supplies, and `None` goes back to the procedural
+map. It lives only at runtime: `settings()` and scene files do not carry it, so
+a game builds it or loads it and sets it on the scene's environment.
 
 How they are rendered is in [Rendering](../../rendering.md#clouds).
 
 ## Example
 
-```cpp
-voxel::Environment& environment = scene.environment();
-environment.set_background_mode(voxel::BackgroundMode::Sky);
-environment.set_sky_model(voxel::SkyModel::Physical);
-environment.set_star_energy(0.5F);
-environment.set_ambient_source(voxel::AmbientSource::Sky);
-environment.set_ambient_occlusion_enabled(true);
-environment.set_exposure_mode(voxel::ExposureMode::Auto);
-environment.set_tonemapper(voxel::Tonemapper::Aces);
-environment.set_fog(voxel::Fog{.enabled = true, .density = 0.05F, .height = 2.0F});
-environment.set_clouds(voxel::Clouds{.enabled = true, .coverage = 0.6F});
+```rust
+let mut settings = scene.environment().settings();
+settings.background_mode = BackgroundMode::Sky;
+settings.sky_model = SkyModel::Physical;
+settings.star_energy = 0.5;
+settings.ambient_source = AmbientSource::Sky;
+settings.ambient_occlusion = true;
+settings.exposure_mode = ExposureMode::Auto;
+settings.tonemapper = Tonemapper::Aces;
+settings.fog = Fog { enabled: true, density: 0.05, height: 2.0, ..Fog::default() };
+settings.clouds = Clouds { enabled: true, coverage: 0.6, ..Clouds::default() };
+scene.environment_mut().apply_settings(&settings);
 ```
+
+with the enums and `Fog` and `Clouds` imported from `voxel_engine::document`.
 
 Changing any environment setting drops the denoiser's history limit for that
 frame, so the image re-converges rather than smearing.

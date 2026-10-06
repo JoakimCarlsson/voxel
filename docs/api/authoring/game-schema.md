@@ -1,7 +1,8 @@
 # Game schema
 
-```cpp
-#include <voxel/game_schema.hpp>
+```rust
+use voxel_engine::{export_game_schema, export_schema_if_requested, save_game_schema};
+use voxel_document::{GameSchema, read_game_schema, write_game_schema};
 ```
 
 How an external game's component types reach the editor. The game exports its
@@ -10,36 +11,38 @@ values without running any game code.
 
 ## `GameSchema`
 
-| Member | Notes |
+| Field | Notes |
 | --- | --- |
-| `std::uint32_t protocol_version` | Must equal `schema_protocol_version`. |
-| `std::string build_id` | The identity of the executable that exported it. |
-| `std::string fingerprint` | `ComponentRegistry::fingerprint()` at export time. |
-| `std::vector<ComponentTypeDescriptor> types` | The `Game` types only. |
+| `protocol_version: u32` | Must equal `SCHEMA_PROTOCOL_VERSION`. |
+| `build_id: String` | The identity of the executable that exported it. |
+| `fingerprint: String` | `ComponentRegistry::fingerprint()` at export time. |
+| `types: Vec<ComponentSchema>` | The `Game` types only. |
 
 ## Functions
 
 | Function | Notes |
 | --- | --- |
-| `GameSchema export_game_schema(const ComponentRegistry& registry, std::string build_id)` | |
-| `std::string write_game_schema(const GameSchema& schema)` | |
-| `GameSchema read_game_schema(std::string_view source)` | Rejects another protocol version. |
-| `void save_game_schema(const GameSchema& schema, const std::filesystem::path& path)` | |
-| `GameSchema load_game_schema(const std::filesystem::path& path)` | |
-| `void apply_game_schema(const GameSchema& schema, ComponentRegistry& registry)` | Replaces every `Game` type in the registry, leaving the engine types alone. |
-| `std::string executable_identity(const std::filesystem::path& executable)` | A hash of the file's size and modification time. Empty when the file cannot be read. |
+| `export_game_schema(&ComponentRegistry, build_id: String) -> GameSchema` | `voxel_engine`. |
+| `write_game_schema(&GameSchema) -> String` | `voxel_document`. |
+| `read_game_schema(&str) -> Result<GameSchema, String>` | Rejects another protocol version. |
+| `save_game_schema(&GameSchema, &Path) -> EngineResult` | `voxel_engine`. Replaces the file atomically. |
+| `read_schema_state(root, &ProjectSettings) -> SchemaState` | `voxel_authoring::registry`. Reads and judges the project's exported schema: `Missing`, `Fresh`, `Stale` or `Unreadable`. |
+| `load_registry(root, &ProjectSettings, SchemaPolicy) -> LoadedRegistry` | `voxel_authoring::registry`. The built-in types plus the game types of a fresh schema; `SchemaPolicy::Require` refuses a stale or unreadable one, `Report` applies it and says so. |
+| `Registry::apply_game_schema(&GameSchema)` | Replaces every `Game` type in the registry, leaving the engine types alone. |
+| `executable_identity(&Path) -> String` | A hash of the file's size and modification time. Empty when the file cannot be read. |
 
 ## Transport
 
 A project's own component types are compiled into its executable, so only that
 process can export them. The game's `main` registers its types, and answers
-`--voxel-export-schema <path>` itself by calling `export_game_schema` and
-`save_game_schema` before any window or device exists. The flag name and the
-decision to exit belong to the program, not to the engine; the project
-template's `main` is written that way by **File, New Project** and by
-`voxel project init`. A successful build exports the schema beside the
-executable; the editor compares `build_id` against the executable's current
-identity, marks a stale schema, and blocks Play on a mismatch.
+`--voxel-export-schema <path>` itself by calling `export_schema_if_requested`
+(`EXPORT_SCHEMA_OPTION` names the flag) before any window or device exists. It
+returns `true` when it wrote the schema, in which case `main` returns without
+running the game. The decision to exit belongs to the program, not to the
+engine; the project template's `main` is written that way by **File, New
+Project** and by `voxel project init`. A successful build exports the schema
+beside the executable; the editor compares `build_id` against the executable's
+current identity, marks a stale schema, and blocks Play on a mismatch.
 
 See also: [Component types](component-type.md),
 [Engine](../engine.md), [Authoring model](../../authoring.md).

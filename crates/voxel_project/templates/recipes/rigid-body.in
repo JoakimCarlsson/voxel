@@ -1,0 +1,45 @@
+#summary
+Wake a dynamic body and drive it by velocity towards a point
+#properties
+            PropertySchema {
+                key: "response".to_owned(),
+                label: "Response".to_owned(),
+                default_value: property::float(12.0),
+                minimum: 0.1,
+                maximum: 60.0,
+                ..PropertySchema::default()
+            },
+#apply_property
+        if key == "response" {
+            self.response = value.number;
+        }
+#fields
+    response: f32,
+    top_speed: f32,
+#defaults
+            response: 12.0,
+            top_speed: 8.0,
+#members
+    /// The rigid body of an entity, or of its voxel body.
+    fn body_of(&self, context: &BehaviorContext<'_>, target: EntityHandle) -> Option<Handle> {
+        match context.scene.find_voxel_body(target) {
+            Some(voxels) => context.scene.voxel_body_rigid_body(voxels),
+            None => context.scene.find_rigid_body(target),
+        }
+    }
+
+    /// Wakes a body and sets its velocity towards a point, capped at the top speed.
+    fn drive(&self, context: &mut BehaviorContext<'_>, handle: Handle, target: Vec3) {
+        let Some(body) = context.scene.rigid_body_mut(handle) else {
+            return;
+        };
+        body.set_sleeping(false);
+        let offset = target - body.world_center_of_mass();
+        let mut wanted = offset * self.response;
+        let speed = wanted.length();
+        if speed > self.top_speed {
+            wanted *= self.top_speed / speed;
+        }
+        body.set_linear_velocity(wanted);
+        body.set_angular_velocity(body.angular_velocity() * 0.5);
+    }

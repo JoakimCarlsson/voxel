@@ -1,0 +1,26 @@
+[package]
+name = "voxel_window"
+description = "The winit window, its input events, the cursor, the clipboard, file dialogs and the embedding of a child process's window."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"] }
+raw-window-handle = "0.6.2"
+winit = "0.30.13"
+dirs = "7.0.0"
+open = "5.4.4"
+rfd = "0.17.2"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.190"
+x11rb = { version = "0.14.0", features = ["shape"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }

@@ -1,0 +1,37 @@
+#summary
+Cast a ray out of the entity and find the entity and point it hit
+#imports
+use voxel_engine::physics::collision::ray_cast;
+#properties
+            PropertySchema {
+                key: "reach".to_owned(),
+                label: "Reach".to_owned(),
+                default_value: property::float(3.0),
+                minimum: 0.1,
+                maximum: 50.0,
+                ..PropertySchema::default()
+            },
+#apply_property
+        if key == "reach" {
+            self.reach = value.number;
+        }
+#fields
+    reach: f32,
+#defaults
+            reach: 3.0,
+#helpers
+/// The direction an entity with this pose faces.
+fn forward_of(pose: &Transform) -> Vec3 {
+    -pose.basis.z
+}
+#members
+    /// The entity and the point the ray out of the behaviour's entity hits first.
+    fn look_at(&self, context: &mut BehaviorContext<'_>) -> Option<(EntityHandle, Vec3)> {
+        let pose = context.scene.entity_global_transform(context.entity());
+        let query = ray_cast::Query {
+            origin: pose.origin,
+            translation: forward_of(&pose) * self.reach,
+        };
+        let hit = context.scene.ray_cast(&query)?;
+        Some((hit.entity, hit.physics.position))
+    }

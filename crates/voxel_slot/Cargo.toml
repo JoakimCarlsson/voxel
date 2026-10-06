@@ -1,0 +1,13 @@
+[package]
+name = "voxel_slot"
+description = "Generational handles and the slot map that issues them in a fixed operation order."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

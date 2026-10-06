@@ -1,10 +1,11 @@
 # The command line
 
 `voxel` is the command-line front end onto the same documents and commands the
-editor drives. It is not a scripting bridge and not a second authoring model:
-every mutation goes through the same `Command` objects the editor's menus
-issue, validated against the same `ComponentRegistry`, written by the same
-`save_scene` and `save_prefab`. This page is the reference.
+editor drives. It is not a scripting layer and not a second authoring model:
+every mutation goes through the same commands the editor's menus issue,
+validated against the same component schemas, and applied by the same Rust
+crate, `voxel_authoring`, which the `voxel_cli` crate calls directly. This page
+is the reference.
 
 ```sh
 voxel scene tree Levels/arena.scene
@@ -16,9 +17,9 @@ voxel project build
 ## Getting it on the PATH
 
 ```sh
-make build TARGET=cli
-ctest --test-dir build/cli --output-on-failure
-make env          # build it and put build/cli on the PATH, idempotently
+cargo build -p voxel_cli   # target/debug/voxel; `make build TARGET=cli` runs the same
+cargo test -p voxel_cli
+make env                   # build voxel and voxel_editor with --release and put target/release on the PATH, idempotently
 ```
 
 `make env` appends to `~/.profile`, `~/.bashrc` and `~/.zshrc` behind a
@@ -33,7 +34,7 @@ running `cmd` picks the change up.
 directory until it finds a `project.voxel`, the way git finds `.git`.
 `VOXEL_PROJECT` overrides the walk. There is no project flag: `cd` is the flag.
 
-The registry it validates against is the built-in component types plus the
+The registry it validates against is the built-in component types, which live in `crates/voxel_document/src/builtin_schema.rs`, plus the
 project's exported [game schema](api/authoring/game-schema.md) when one is
 beside the game binary. A schema older than the executable is refused rather
 than used, with the same check that blocks Play, because an agent editing game
@@ -82,11 +83,11 @@ Every mutating command prints the address of what it created or changed.
 | `voxel particles set <effect> <key>=<value>...` | Write effect settings by dotted key path, as the file names them: `amount=200`, `draw.sprite=smoke`, `emission.box_extents=1,2,1`, `parameters.scale.maximum=2`. A value is read as the kind the key already holds; a value starting with `[` or `{` is JSON, which is how curves and ramps are written, and an asset reference such as `sub_emitter.effect` takes a project path or `none`. An unknown key, a value the key cannot hold, an unknown enumeration name and a change that would leave the effect invalid are all refused, and nothing is written. |
 | `voxel apply <file>` | A file of commands, under one lock, as one undo entry. |
 | `voxel validate` | The whole project: identities, sidecars, references, overrides. |
-| `voxel behavior new` | Scaffold a C++ behaviour and list it in `CMakeLists.txt`. |
+| `voxel behavior new` | Scaffold a Rust behaviour in `src/behaviors` and register it in `src/behaviors/mod.rs`. |
 | `voxel behavior new --with <recipes>` | Scaffold it over working examples of the engine capabilities it needs. |
 | `voxel behavior recipes` | The capabilities `--with` can start from, and what each one does. |
 | `voxel schema export\|show\|diff` | Game schema, and whether it matches the built executable. |
-| `voxel open` | Launch the editor on this project, or report the one already on it. |
+| `voxel open` | Launch the editor (`voxel_editor`, found beside the `voxel` binary or on the `PATH`) on this project, or report the one already on it. |
 | `voxel run` | Launch the game as a separate process and stream its output. |
 | `voxel run --screenshot <path>` | Write one rendered frame and leave, for checking what a scene looks like without a human at the window. |
 | `voxel run --frames <n>` | Run for `n` frames and quit, for a repeatable run that ends by itself. |
@@ -96,7 +97,7 @@ Every mutating command prints the address of what it created or changed.
 | `voxel profile summary\|counters <capture>` | Per-zone mean, self time, deviation and percentiles, or the counters, of a capture; `--sort self --top 10` lists the heaviest zones. Needs no project. |
 | `voxel profile compare <base> <other>` | What got slower or faster beyond a threshold and a noise band, largest change first; `--fail-on-regression` exits nonzero when the frame did. |
 | `voxel profile trace <capture> <path>` | Convert a capture to a Chrome trace for Perfetto. |
-| `voxel test` | Run the project's tests, filtered by `--filter`, `--category`, `--suite`. |
+| `voxel test` | Run the project's tests with `cargo test`, filtered by `--filter`. |
 | `voxel diff\|status\|conflicts` | Document-aware comparison against a revision, the working tree, or a merge. |
 | `voxel session list\|attach\|status` | Find and talk to a running editor. |
 | `voxel undo\|redo\|history` | Attached only: the editor's undo stack. |
@@ -197,7 +198,7 @@ Environment: `VOXEL_PROJECT`, `VOXEL_FORMAT`, `VOXEL_SESSION`,
 ## Detached and attached
 
 **Detached** is the default. No editor is running; the CLI opens the documents
-it needs, applies commands, saves through `save_scene` and `save_prefab` with
+it needs, applies commands, saves through `voxel_document`'s scene and prefab writers with
 the project's `.voxel-editor/` backup directory, and exits. It refuses a save
 whose file moved underneath it, the same refusal the editor makes.
 
@@ -205,7 +206,7 @@ whose file moved underneath it, the same refusal the editor makes.
 endpoint in `<project>/.voxel-editor/session.json`; `voxel session list` finds
 it, and any command run with `--attach` reads and writes the editor's live
 documents instead of the files. The editor applies the result through
-`Document::apply` on the main thread where it already drains its action queue,
+its `Document::apply` on the main thread where it already drains its action queue,
 so the change is visible in the viewport on the next frame, is one labelled
 entry in the human's undo history that `Ctrl+Z` reverts, and leaves the
 document dirty for the human to save.
@@ -214,7 +215,7 @@ The transport is a loopback socket carrying one JSON request and one JSON
 response per command. It is not a shell and it evaluates nothing: the editor
 answers `hello`, `document`, `apply`, `undo`, `redo` and `history` and refuses
 everything else. The CLI sends the document it edited and the label to file it
-under; the editor never runs CLI code and the CLI never runs editor code.
+under; the editor never runs CLI code and the CLI never runs editor code. Both ends of the protocol are in `voxel_authoring`.
 
 **Project, Allow attached sessions** turns the endpoint off, and the status bar
 shows the session's name and how many edits it has served, so an agent can
@@ -244,8 +245,8 @@ with `--profile`, after 60 frames marked as warm-up, and `voxel profile
 summary`, `compare` and `trace` read the result. See
 [Profiling](profiling.md).
 
-The game reads these itself and fills [`RunOptions`](api/engine.md) from them
-through `voxel::parse_run_options`; `voxel project init` writes a `main` that
+The game reads these itself and fills `RunOptions` from them through
+`voxel_engine::parse_run_options`; `voxel project init` writes a `main.rs` that
 does. A project whose `main` predates it ignores them.
 
 ## Writing a behaviour from the command line
@@ -254,8 +255,8 @@ A behaviour that has to cast a ray, read the mouse or push a body needs engine
 calls that no amount of reading the command table will reveal. `voxel behavior
 recipes` lists the capabilities the scaffolder knows, and
 `voxel behavior new carry --with input,ray-cast,rigid-body` writes a behaviour
-that already does each of them: the includes, the tuning properties with their
-ranges, the `apply_property` arms that read them, and small working members
+that already does each of them: the `use` declarations, the tuning properties with their
+ranges, the `apply_property` branches that read them, and small working methods
 like `look_at()` and `drive()`. What comes out compiles and runs before it is
 edited, so the engine's API arrives as code rather than as documentation the
 CLI would have to carry and keep true.

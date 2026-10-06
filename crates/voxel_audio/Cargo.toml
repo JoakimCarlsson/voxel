@@ -1,0 +1,15 @@
+[package]
+name = "voxel_audio"
+description = "Stateless audio mathematics of the voxel engine: spatialisation, zones and units."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+voxel_math = { version = "0.1.0", path = "../voxel_math" }
+voxel_slot = { version = "0.1.0", path = "../voxel_slot" }

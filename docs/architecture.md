@@ -1,218 +1,178 @@
 # Architecture
 
-The scene is organized as a hierarchy of stable `EntityHandle` values. An
-entity owns its name, local transform, parent, and ordered children. Spatial
-components attach to entities and cache the resolved global transform needed by
-their subsystem. An entity holds at most one component of each concrete type,
-and the scene keeps both directions of that ownership in generation-stamped
-tables, so neither a reused entity slot nor a reused component slot can resolve
-to a previous occupant's owner. The rules and the typed lookups are in
-[docs/api/scene/entity.md](api/scene/entity.md). Physics writes a simulated
-body's global pose back through its entity so parented bodies retain a
-meaningful local pose. Game-specific
-behavior and composition remain in the application; the engine does not define
-scripts,
-characters, weapons, or vehicles.
+The scene is a hierarchy of stable `EntityHandle` values (a
+`voxel_slot::Handle`). An entity owns its name, local transform, parent and
+ordered children. Spatial components attach to entities and cache the resolved
+global transform their subsystem needs. An entity holds at most one component of
+each concrete type, and the scene keeps both directions of that ownership in
+generation-stamped tables, so neither a reused entity slot nor a reused
+component slot can resolve to a previous occupant's owner. The rules and the
+typed lookups are in [docs/api/scene/entity.md](api/scene/entity.md). Physics
+writes a simulated body's global pose back through its entity, so parented
+bodies keep a meaningful local pose. Game-specific behaviour and composition
+remain in the game; the engine defines no scripts, characters, weapons or
+vehicles.
 
 ## Scope today
 
 What the engine does:
 
-- Initializes SDL video and creates a resizable, high-density Vulkan window.
-- Initializes Vulkan 1.3, selects a presentation-capable device and creates VMA.
-- Maintains a swapchain with a `D32Sfloat` depth attachment.
-- Owns a `Scene` the game fills through `App::start` and drives through
-  `App::update`: cameras, voxel grids, voxel bodies, directional, point and
-  spot lights and rigid and static bodies behind generational handles, plus
-  one `Environment` and one `PhysicsWorld`.
+- Creates a resizable, high-density window through `voxel_window` over winit,
+  whose event loop the frame loop pumps once a frame.
+- Creates a wgpu device that can present to that window, or none when headless,
+  and a swapchain in an sRGB format, through `voxel_render`.
+- Owns a `Scene` (`voxel_stage::Stage`) the game fills through `App::start` and
+  drives through `App::update`: cameras, voxel grids, voxel bodies, directional,
+  point and spot lights, and rigid and static bodies behind generational
+  handles, plus one environment and one physics world.
 - Steps rigid-body physics at a fixed 60 Hz from a frame-time accumulator,
-  before `App::update`, and copies body transforms to attached voxel grids.
-  The physics layer is described in [Physics](physics.md).
-- Renders through the passes described in [Rendering](rendering.md).
-- Hosts a Dear ImGui context whose draw data is recorded after the composite,
-  for the editor to draw into. The engine draws no Dear ImGui of its own, so a
-  game shows no debug interface.
-- Replaces the global `operator new` and `operator delete` with counting
-  wrappers over `malloc`, except under AddressSanitizer, so a profile can show
-  allocations per frame.
+  before `App::update`, and copies body transforms to attached voxel grids. See
+  [Physics](physics.md).
+- Renders through the passes in [Rendering](rendering.md).
+- Draws no debug interface of its own, so a game shows none. The editor is a
+  separate program that drives `voxel_render::Renderer` itself.
 - Records nested CPU zones, GPU timestamp zones, zones from other threads and
-  per-frame counters into a `.vprof` capture when run with `--profile`, and emits the same zones to
-  Tracy in profiler builds. The recorder lives in `core/` and stays usable
-  without a window or graphics device; the GPU half, `GpuProfilerVulkan`, is
-  owned by `RendererVulkan` and reaches the passes through
-  `OffscreenContext::gpu_profiler` and `RecordContext::gpu_profiler`, so each
-  pass emits its own GPU zone. See [Profiling](profiling.md).
+  per-frame counters into a `.vprof` capture when run with `--profile`. The
+  recorder is `voxel_diagnostic`, usable without a window or graphics device.
+  See [Profiling](profiling.md).
 - Survives resize, minimize, restore and focus transitions, and tears every
   resource down in order without leaks or validation errors.
 
 ## Repository structure
 
 ```text
-engine/
-  include/voxel/          Public engine headers available to games
-  assets/                 Vox model reading, the authored record model, JSON scene, prefab and animation files, asset metadata, the asset library
-  core/                   Engine startup, frame loop, frame statistics, math, projection, slot map
-  scene/                  Camera, lights, Scene, entity transforms, realization, the behaviour runtime, animation players, and the per-frame RenderFrame snapshot
-  voxel/                  VoxelGrid storage
-  physics/                Rigid bodies, box collision, contact solver, islands
-  audio/                  Clips, the mixer and its command boundary, spatialisation, zones, AudioWorld
-  vfx/                    Particle emitters, their headless simulation and ParticleWorld
-  renderer/               RenderFrame types, GPU layouts, render targets, passes
-  shaders/                HLSL sources and includes compiled to SPIR-V by dxc
-  platform/sdl/           Window creation and native event handling through SDL3
-  platform/win32/         Native directory watching and process memory
-  platform/linux/         Process memory
-  platform/null/          Directory watching and process memory where a platform has no backend
-  drivers/vulkan/         Vulkan device, swapchain, depth attachment, sync, VMA
-  drivers/audio/          The miniaudio device and decoder, and the silent driver that replaces it
-  ui/                     The game-facing control tree: layout, theme, widgets, input routing
-  ui/draw_list.cpp        The backend-agnostic draw data the control tree emits
-  ui/font/                stb_truetype glyph rasterisation and the packed atlas
-  ui/imgui/               Dear ImGui context and its SDL3 and Vulkan backends, for the editor
-  templates/              Project and behaviour file templates
-  tests/                  Headless engine tests (voxel_engine_tests, CTest)
-  CMakeLists.txt          Standalone project for the voxel_engine library
-
-authoring/
-  src/document/           Document, command, history, selection, document editing
-  src/preview/            Document to Scene, authoring camera
-  src/json/               JSON reading and writing for the documents and the session protocol
-  src/session/            The session protocol an attached editor serves
-  CMakeLists.txt          Standalone project for the voxel_authoring library
-
-editor/
-  src/app/                Editor app, panel registry, actions, shortcuts, settings, theme
-  src/viewport/           Viewport, ray picking, tool dispatch, transform gizmo
-  src/panels/             Hierarchy, inspector, project, console, property rows, search
-  src/subsystems/         One folder per engine subsystem being authored
-  src/run/                Launching the game as a separate process
-  tests/                  Headless editor tests (voxel_editor_tests, CTest)
-  CMakeLists.txt          Standalone project for voxel_editor_lib and voxel_editor
-
-cli/
-  src/command/            Command table, parsing, dispatch, help
-  src/output/             Human, json, ndjson and tsv writers, exit codes
-  src/session/            Discovery of and attachment to a running editor
-  src/ops/                One file per noun: project, scene, prefab, entity, component, asset, schema
-  tests/                  Headless CLI tests (voxel_cli_tests, CTest)
-  CMakeLists.txt          Standalone project for voxel_cli_lib and voxel
+Cargo.toml    Cargo workspace root: members are crates/*; Cargo.lock, rustfmt.toml and clippy.toml sit beside it
+crates/       The workspace members, below
+docs/         Guides and the API reference
+Makefile      run, debug, build, env, fmt, lint, test
 ```
 
-Keep the engine's project declaration, C++23 requirement, options, dependency
-setup, warnings, sanitizers and static-analysis integration inside
-`engine/CMakeLists.txt`. The root CMake project is only a workspace that
-composes the five; each builds on its own.
+The crates, grouped by layer:
 
-`authoring/` is the headless document and command layer both front ends share.
-It is not engine, because it is authoring tooling over the engine, and it is
-not editor, because the CLI uses it without a window. Neither front end
-re-implements an edit on an `EntityDocument`, and neither links the other.
+| Crate | Contents |
+| --- | --- |
+| `voxel_math` | Vectors, bases, quaternions, transforms, matrices, boxes and projections |
+| `voxel_slot` | Generational handles and the slot map that issues them |
+| `voxel_tasks` | The spinning worker pool the physics step runs on |
+| `voxel_image` | Pixel images and the PNG encoder |
+| `voxel_vox` | The MagicaVoxel `.vox` parser |
+| `voxel_input` | Action maps and the keyboard and mouse state they read |
+| `voxel_diagnostic` | Interned profile names, the frame recorder, worker zone streams, the `.vprof` capture reader, statistics and trace export |
+| `voxel_platform` | Directory watching and process memory, with a null backend where a platform has none |
+| `voxel_core` | Run options, frame timing, fixed-step planning and the frame loop, which owns the order of a frame's phases |
+| `voxel_grid` | Voxel grid storage and the stress, fracture and splitting of destruction |
+| `voxel_physics` | Rigid and static bodies, broadphase, contacts, the soft step solver, islands, sleeping, continuous collision and spatial queries; it never owns a grid |
+| `voxel_audio` | WAV decoding, the mixer, spatialisation, zones and the audio world |
+| `voxel_audio_device` | The cpal output device and the Symphonia FLAC, MP3 and Ogg Vorbis decoders |
+| `voxel_animation` | Clips, sampling, players, blending and events |
+| `voxel_particles` | The headless, deterministic particle simulation: emitters, effects, weather fields and the collision trait |
+| `voxel_document` | JSON, identifiers, properties, entity records, the scene, prefab, interface, animation, particle, audio resource, game schema and project files, asset metadata and atomic file replacement |
+| `voxel_assets` | The typed asset library: vox models with their material bands, prefabs, clips, particle effects and audio resources over the project's asset cache |
+| `voxel_project` | The project listing and its watch, the asset index, creating and deleting project files, new-project scaffolding from `crates/voxel_project/templates`, behaviour sources and cargo build steps |
+| `voxel_scene` | The entity hierarchy, the behaviour runtime, the voxel body table with the destruction pass, the realization walk and the geometry of cameras, lights and the world volume |
+| `voxel_ui` | The game's control tree: arena, anchors, containers, themes, widgets, input routing, a TrueType reader, a glyph atlas and the draw list |
+| `voxel_window` | The winit window, its events, the cursor, the clipboard, file dialogs and embedding a child process's window |
+| `voxel_render` | The wgpu device, swapchain, offscreen target, the world passes in WGSL, the interface pass and the `Renderer` that owns them |
+| `voxel_stage` | The live scene (`Stage`): component stores and adapters, realization of documents, physics, destruction, audio, animation and particle stepping, and the assembly of the render frame. The editor previews with it too |
+| `voxel_engine` | The game-facing crate: `App`, `Behavior`, `ComponentRegistry`, `Runtime`, `Simulation`, `run` and `RunOptions`, and `desktop` |
+| `voxel_authoring` | Open documents with history and selection, commands, the editing rules over components, prefab overrides and nodes, and the session protocol |
+| `voxel_gui` | The editor's UI toolkit, drawn into a `voxel_ui` draw list with no window or device |
+| `voxel_cli` | The `voxel` binary |
+| `voxel_editor` | The `voxel_editor` binary and library on `voxel_gui`, `voxel_authoring`, `voxel_stage` and the renderer |
+
+Workspace membership is not dependency. The authoring, CLI, editor and toolkit
+crates sit beside the engine crates in `crates/`, and the dependency direction
+below holds between them.
+
+`voxel_authoring` is the headless document and command layer both front ends
+share. It is authoring tooling over the engine, not engine, and it is not editor
+because the CLI uses it without a window. Neither front end re-implements an
+edit on an entity document, and neither links the other. The built-in component
+schemas live in `crates/voxel_document/src/builtin_schema.rs`, and the stage
+registers its adapters against them by key.
 
 ## Dependency direction
 
 ```text
-game   -> public engine API -> engine implementation -> platform/rendering drivers
-editor -> authoring -> public engine API
-cli    -> authoring -> public engine API
+game               -> voxel_engine -> engine crates
+voxel_editor       -> voxel_authoring -> engine crates
+voxel_cli          -> voxel_authoring -> engine crates
 ```
 
-Dependencies never point the other way. Public headers belong under
-`engine/include/voxel`; internal headers stay beside their subsystem. SDL,
-Vulkan and miniaudio types must not appear in the public API unless a future
-feature genuinely requires a native interop boundary.
+Dependencies never point the other way. winit, wgpu, cpal and symphonia types
+stay inside `voxel_window`, `voxel_render` and `voxel_audio_device`, and do not
+appear in the public API of `voxel_engine`. No engine crate depends on
+`voxel_authoring`, `voxel_cli`, `voxel_gui` or `voxel_editor`, and a game
+depends on none of them.
 
 ## Layers
 
-A higher layer may use a lower layer; a lower layer must not know about a
-higher one.
+A higher layer may use a lower layer; a lower layer must not know about a higher
+one.
 
 ```text
 game
-scene / gameplay-facing engine API
+voxel_engine / voxel_stage
 simulation              ui
 physics                 rendering
-assets                  renderer resources and passes
-voxel / geometry        graphics driver
+assets                  voxel_render
+voxel_grid / geometry   window, audio device
 platform
 core
 ```
 
-- **core** owns generally useful primitives, diagnostics, time, identifiers and
-  allocation policies. It must not know about gameplay or graphics APIs. Today
-  that is the math and projection types, the generational `SlotMap` behind
-  every handle, the frame loop and the profiling macros.
-- **platform** owns windows, events, input devices, clocks and directory
-  watching. SDL-specific and Win32-specific details stay private to its
-  backends. It translates native events into the
-  driver-neutral input state exposed to games. Named action bindings remain
+- **core** (`voxel_math`, `voxel_slot`, `voxel_core`, `voxel_diagnostic`,
+  `voxel_tasks`, `voxel_image`) holds general primitives, time, identifiers,
+  profiling and the frame loop. It knows nothing of gameplay or graphics APIs.
+- **platform** (`voxel_platform`, `voxel_window`, `voxel_input`) owns windows,
+  events, clocks, directory watching and input devices. winit details stay
+  private to `voxel_window`, which translates native events into the
+  driver-neutral input state games read. Named action bindings stay
   game-defined.
-- **voxel** owns spatial representation and queries. It stays usable without a
-  window or a graphics device, which is what lets the tests run headless.
-- **assets** owns reading content from disk and the authored data model:
-  `VoxModel` and the MagicaVoxel reader, the `EntityDocument` record model and
-  its validation, the versioned JSON `.scene` and `.prefab` formats, the
-  `.meta` sidecars and the `AssetIndex` that maps identities to paths, the
-  component type registry, the `AssetLibrary` cache, and the `ProjectTree`
-  that lists a project's files and reports changes to them. It depends on
-  `core`, `voxel` and, for the directory watcher behind `ProjectTree`,
-  `platform`. It stays headless, and it is the only part of the engine that
-  opens files at runtime. It deliberately knows nothing
-  about `Scene`: turning records into live objects is `scene`'s job, in
-  `scene/scene_realization.cpp`, the same downward dependency as the renderer's
-  on `voxel`. The engine creates the `AssetLibrary` for the project root, so no
-  filesystem root reaches `Scene`.
-- **physics** owns `RigidBody`, `StaticBody`, `BoxShape`, `PhysicsMaterial`
-  and `PhysicsWorld`, plus the internal broadphase, narrowphase, contact
-  solver and islands. It depends on `core` and, for `VoxelGridHandle` only, on
-  `voxel`. It is headless and deterministic, and `PhysicsWorldAccess` in
-  `physics/body_access.hpp` is the one friend that reaches private body state,
-  so the public headers expose nothing internal.
-- **audio** owns `AudioClip`, the `.audio` selection resource's runtime side,
-  the voices, buses, spatial maths, acoustic zones and obstruction policy, and
-  the `AudioWorld` that holds them. It depends on `core` and `assets`, and it
-  is headless: `AudioBackendKind::Null` and `AudioBackendKind::Offline` mix
-  into memory, so tests never open a device. It deliberately knows nothing
-  about `Scene`, the editor, authored component records or gameplay rules, in
-  the same way `physics` does not.
-- **vfx** owns `ParticleEmitter` and the `ParticleWorld` that simulates
-  them from `.particles` effects, which `assets` reads. It depends on `core`
-  and `assets` and is headless and deterministic: collision reaches it only
-  through the narrow `ParticleCollider` interface, which `scene` implements
-  over its voxel grids in `scene/particle_collider.cpp`. It knows nothing
-  about `Scene` or the renderer. `scene` copies live particles into the
-  `RenderFrame` and `renderer` sorts, lights and draws them. See
-  [Particles](particles.md).
-- **drivers/audio** owns miniaudio. It decodes FLAC and MP3 and opens the
-  output device behind the narrow `audio_driver` interface in
-  `audio/audio_device.hpp` and `audio/audio_decode.hpp`. `VOXEL_ENABLE_AUDIO`
-  chooses it; without it the null driver reports no device and no decoder and
-  the engine still builds, still reads WAV and still mixes. No miniaudio type
-  reaches a public header.
-- **scene** owns `Camera`, the light types, `Environment`, `Scene`, the
-  voxel-body coordinator, the component adapters that realise authored records,
-  and the `SceneRuntime` that owns behaviours, the spawn queue, scene
-  transitions and event delivery. It owns the `PhysicsWorld`, rebuilds voxel colliders,
-  consumes solver impacts, splits disconnected voxel components, and copies
-  body transforms into attached grids in `step_physics`. It also owns the
-  entity transform cache and the per-body pose history in
-  `scene/entity_transforms.hpp`. It also owns
-  `build_render_frame`, which snapshots the scene into
-  the driver-neutral `RenderFrame` declared in `renderer/`. `scene` may include
-  `renderer/render_frame.hpp`; `renderer` never includes `scene`.
-- **renderer** converts a `RenderFrame` into driver work. It reads `VoxelGrid`
-  directly, a deliberate sideways dependency on `voxel`, to pack every grid
-  into one grid table, one voxel buffer and one palette buffer so shadow and
-  occlusion rays cross grid boundaries. Scene objects never reach
-  `drivers/vulkan`.
-- **drivers/vulkan** owns Vulkan objects and API-specific synchronization.
-- **ui** owns the debug and menu interface. It may use `platform`,
-  `drivers/vulkan` and `physics`, the last so the physics tab can read the
-  world and spawn test bodies; none of them may depend on it.
-
-`core/debug_lines.hpp` holds the line-vertex builder that physics fills and
-the renderer draws, which is why it sits in `core` rather than in either.
-`scene/render_frame.cpp` includes `physics/physics_debug.hpp` to run the walk,
-a downward dependency like the renderer's on `voxel`.
+- **voxel_grid** owns spatial representation, stress, fracture and splitting. It
+  stays usable without a window or graphics device, which keeps the tests
+  headless.
+- **assets** (`voxel_document`, `voxel_vox`, `voxel_assets`, `voxel_project`)
+  reads content from disk and owns the authored data model: the entity record
+  model and its validation, the versioned JSON `.scene` and `.prefab` formats,
+  the `.meta` sidecars, the asset index, the component type registry, the asset
+  library cache and the project tree. It is headless, and it is the only part of
+  the engine that opens files at runtime. It knows nothing about the scene:
+  turning records into live objects is `voxel_stage`'s job, through the
+  realization walk of `voxel_scene`. The engine creates the `AssetLibrary` for
+  the project root, so no filesystem root reaches `Scene`.
+- **physics** (`voxel_physics`) owns bodies, shapes, materials, broadphase,
+  narrowphase, contacts, the solver and islands. It depends on nothing above
+  core and never sees a voxel grid. It is headless and deterministic. See
+  [Physics](physics.md).
+- **audio** (`voxel_audio`, `voxel_audio_device`) owns clips, voices, buses,
+  spatial maths, acoustic zones and obstruction policy and the world that holds
+  them. It is headless: the null and offline backends mix into memory, so tests
+  never open a device. It knows nothing about the scene, the editor, authored
+  records or gameplay rules.
+- **particles** (`voxel_particles`) owns emitters and the world that simulates
+  them from `.particles` effects. It is headless and deterministic. Collision
+  reaches it only through a narrow collider trait that the stage implements
+  over its voxel grids. The stage copies live particles into the render frame
+  and the renderer sorts, lights and draws them. See [Particles](particles.md).
+- **scene** (`voxel_scene`, `voxel_stage`) owns cameras, lights, the
+  environment, the stage, the component adapters that realise authored records,
+  and, through `voxel_engine::Runtime`, the behaviours, the spawn queue, scene
+  transitions and event delivery. `voxel_scene` holds the entity hierarchy,
+  groups, destroy queue and transform cache, the behaviour lifecycle order, the
+  voxel body table with the destruction pass of the physics step (impacts become
+  stress, stress breaks voxels, disconnected groups become pieces, bodies and
+  entities), the realization walk, camera and light geometry and the render
+  frame assembly. `voxel_stage` owns the objects those steps act on: the physics,
+  audio, animation and particle worlds, the component pools and the change log.
+- **rendering** (`voxel_render`) takes a `RenderFrame` and draws it. The frame
+  holds borrows into the stage's voxels, palettes and particles, and the
+  renderer packs every grid into one grid table, one voxel buffer and one
+  palette buffer so shadow and occlusion rays cross grid boundaries. The wgpu
+  device, swapchain, passes and synchronisation all live in `voxel_render`.
+- **ui** (`voxel_ui`) owns the game interface: the control tree, layout, themes,
+  widgets and routing. It may use platform and rendering; neither may depend on
+  it.
 
 Adding a dependency upward, or directly between unrelated subsystems, is an
 architectural change. Prefer a narrow data interface at the correct layer.
@@ -220,44 +180,63 @@ architectural change. Prefer a narrow data interface at the correct layer.
 One layer is planned but does not exist yet. A simulation layer would
 coordinate destruction and entity state on top of physics, leaving the game to
 decide what those results mean as gameplay. Today the fixed-step accumulator
-lives in the frame loop in `core/engine.cpp`.
+lives in the frame loop in `voxel_core`.
+
+## The game-facing crate
+
+`voxel_engine` is the only engine crate a game names. It exports the `App` trait
+a game implements, the `Behavior` trait of gameplay components, the
+`ComponentRegistry` a game fills with explicit registration code, the `Runtime`
+that loads scenes and runs behaviours, `Simulation`, which holds the scene,
+runtime, assets and input of a run and exposes each step of a frame as a method,
+and `run`, which builds a window and renderer and drives the frame loop. `Scene`
+is `voxel_stage::Stage`. Everything in `Simulation` works without a window or
+graphics device, so a test can drive a game step by step. The pages under
+[docs/api](api/engine.md) list the items.
 
 ## The render frame snapshot
 
-`RenderFrame` holds `const VoxelGrid*` straight into the scene's slot map
+`Scene::render_frame` returns a `RenderFrame` that borrows the stage's grids
 rather than copying voxel data. That makes the snapshot cheap and is why the
-frame loop must build it **after** everything that can mutate the scene, which
-today means after `App::update` and after the user interface, since the physics
-panel creates and destroys bodies and grids when its buttons are pressed.
-Creating a grid reallocates the slot map's storage and destroying one ends a
-grid's lifetime, so a frame built earlier would be left holding dangling
-pointers and the renderer would upload freed memory.
+frame loop builds it **after** everything that can mutate the scene, which
+today means after `App::update` and after the user interface. Creating or
+destroying a grid or body invalidates a frame built earlier, and the borrow
+keeps the scene untouched until the frame is dropped.
 
-The order in `core/engine.cpp` is therefore, per fixed step:
-`App::fixed_update`, `SceneRuntime::fixed_update`, `Scene::step_physics`,
-`SceneRuntime::after_physics_step`. Then, per rendered frame: `App::update`,
-`SceneRuntime::update` (animation, behaviours, then particles), user interface, `SceneRuntime::structural_boundary`,
-`Scene::resolve_transforms`, `Scene::apply_transform_interpolation`,
-`submit_scene_audio`, `build_render_frame`, draw. Nothing between
-`build_render_frame` and `RendererVulkan::draw` may touch the scene.
+The order, written once in `run_frame_loop` in `voxel_core/src/frame_loop.rs`, is
+per fixed step: `App::fixed_update`, `Runtime::fixed_update`,
+`Scene::step_physics`, `Runtime::after_physics_step`. Then, per rendered frame:
+`App::update`, `Runtime::update` (animation, behaviours, then particles), user
+interface, `Runtime::structural_boundary`, `Scene::resolve_transforms`,
+`Scene::apply_transform_interpolation`, `submit_scene_audio`, `render_frame`,
+draw. Nothing between `render_frame` and `Renderer::draw` may touch the scene.
+
+The loop owns the frame clock, the running and suspended flags, the mouse mode
+and text input last applied, the screenshot, frame limit and exit decisions and
+the profile zones of each phase. It never touches an object itself: each step is
+an `Op` it asks a `LoopHost` to perform, and `voxel_engine` implements that host
+over a `Simulation`, the window, the interface and the renderer. A host failure
+ends the loop early and is reported as the reason the run failed. Setup before
+the loop and the per-frame profile counters, which read the scene, stay in the
+host.
 
 Audio sits where it does for the same reason the render frame does: source,
 listener and zone poses are only correct once transforms have resolved and
 interpolation has run, and audio submission must not mutate the scene. It reads
 resolved poses, casts its budgeted obstruction rays and publishes a mixer
 snapshot; the device callback then consumes that snapshot on its own thread
-without allocating, locking an unbounded mutex or touching `Scene`.
+without allocating, locking an unbounded mutex or touching the scene.
 
 ## The transform resolution boundary
 
 Writing an entity transform marks its subtree dirty instead of walking it, so
 between the write and the resolve the attached cameras, lights, grids and
-bodies still hold their previous poses.
-`Scene::resolve_transforms` is where that debt is paid, and the frame loop calls
-it after the flush and before `build_render_frame` for the same reason the flush
-sits there: everything that can move an entity has already run, and nothing
-reads the scene again before the snapshot. Resolving after the flush also means
-no dirty root can name an entity the flush has destroyed.
+bodies still hold their previous poses. `Scene::resolve_transforms` is where
+that debt is paid, and the frame loop calls it after the structural boundary and
+before `render_frame` for the same reason the boundary sits there: everything
+that can move an entity has already run, and nothing reads the scene again
+before the snapshot. Resolving after the flush also means no dirty root can name
+an entity the flush has destroyed.
 
 That single call is a placement, not a requirement. Every `Scene` accessor that
 hands out a transform-consuming object resolves first, and so do
@@ -267,114 +246,95 @@ pose. Resolving twice costs nothing: the second call finds no dirty roots.
 
 `Scene::apply_transform_interpolation` runs immediately after, in the last slot
 before the snapshot, and it is the only scene write that happens with the dirty
-set already empty. It writes render consumers only — no local transform, no
-cached global, no physics body — so it cannot create new dirty work and the
-resolve inside `build_render_frame`'s accessors stays a no-op. Putting it after
-the resolve rather than inside it is what keeps interpolation off the
-simulation: a step's writeback and a hierarchy resolve both carry simulation
-poses, and only this last pass replaces them with blended ones.
+set already empty. It writes render consumers only: no local transform, no
+cached global, no physics body. Putting it after the resolve rather than inside
+it is what keeps interpolation off the simulation: a step's writeback and a
+hierarchy resolve both carry simulation poses, and only this last pass replaces
+them with blended ones.
 
 ## The destroy queue boundary
 
 `Scene::queue_destroy_entity` records a handle and changes nothing else, and
 `Scene::flush_destroy_queue` is the one place in the frame where queued
-entities are actually destroyed. `SceneRuntime::structural_boundary` is what
-calls it, along with everything else structural: it detaches the pending spawn
-and scene-replacement requests, tears down the behaviours on dying entities,
-flushes the destroy queue, then realises the additions. The frame loop calls
-that boundary after the user interface and immediately before
-`build_render_frame`, which is the only position that satisfies both sides of
-the problem: everything that can queue an entity has already run, and nothing
-that holds a handle into the scene runs again before the snapshot is rebuilt.
-Destruction requested from a behaviour callback is queued for the next
-boundary and never recursively flushed. Physics results, a `Scene::ray_cast` hit
-handed to game code, and the diagnostics panels therefore all refer to entities
-that are still live for the whole frame in which they were queued, and the
-render frame is built from a scene the flush has already settled.
+entities are actually destroyed. `Runtime::structural_boundary` calls it, along
+with everything else structural: it detaches the pending spawn and
+scene-replacement requests, tears down the behaviours on dying entities, flushes
+the destroy queue, then realises the additions. The frame loop calls that
+boundary after the user interface and immediately before `render_frame`, which
+is the only position that satisfies both sides of the problem: everything that
+can queue an entity has already run, and nothing that holds a handle into the
+scene runs again before the snapshot is rebuilt. Destruction requested from a
+behaviour callback is queued for the next boundary and never recursively
+flushed. Physics results, a `Scene::ray_cast` hit handed to game code and the
+diagnostics all refer to entities that are still live for the whole frame in
+which they were queued.
 
-Immediate `Scene::destroy_entity` remains available for setup and teardown,
-where the caller knows nothing refers to the subtree. Destruction processing
-inside `Scene::step_physics` destroys components immediately for the same
-reason: it runs before anything in the frame has read the scene.
+Immediate `Scene::destroy_entity` remains for setup and teardown, where the
+caller knows nothing refers to the subtree. Destruction processing inside
+`Scene::step_physics` destroys components immediately for the same reason: it
+runs before anything in the frame has read the scene.
 
-The transform cache changes what the physics writeback touches. A step used to
-copy each body's transform onto its entity and onto that body's own grid, and
-stop there, so a grid or light parented under a falling body did not move. It
-now resolves the body's subtree and writes every render consumer in it. Physics
-bodies are deliberately left out of that walk: the solver owns a body's
-transform during a step, so a body parented under another body is not dragged
-by it, and physics results are unchanged.
+The writeback of a physics step resolves the body's subtree and writes every
+render consumer in it, so a grid or light parented under a falling body moves
+with it. Physics bodies are deliberately left out of that walk: the solver owns
+a body's transform during a step, so a body parented under another body is not
+dragged by it.
 
-`build_render_frame` reads each entity's derived `active_in_hierarchy` state
-and leaves an inactive entity's grids, lights and current camera out of the
-snapshot, so activation costs nothing further downstream. The scene applies the
-same state to physics by clearing `RigidBody::simulated` and
-`StaticBody::simulated`, which takes the body out of the broadphase for the
-next step. Both directions are one-way reads of scene state at the boundaries
-that already exist; activation adds no new ordering constraint to the frame.
+The render frame reads each entity's derived `active_in_hierarchy` state and
+leaves an inactive entity's grids, lights and current camera out of the
+snapshot. The scene applies the same state to physics by clearing `simulated`
+on the body, which takes it out of the broadphase for the next step. Both are
+one-way reads at boundaries that already exist; activation adds no ordering
+constraint to the frame.
 
-The flush is also what bounds the scene change stream, since it ends the
-previous window of `Scene::changes()`. Both contracts are in
+The flush also bounds the scene change stream, since it ends the previous
+window of `Scene::changes()`. Both contracts are in
 [docs/api/scene/scene.md](api/scene/scene.md) and
 [docs/api/scene/scene-change.md](api/scene/scene-change.md).
 
-## The driver interop boundary
+## The renderer boundary
 
-`drivers/vulkan` exposes `RendererVulkanInterop` and a `FramePasses` triple:
+`voxel_render::Renderer` owns a device, the swapchain of a window or an
+offscreen image, the world passes and the interface pass. Each frame the loop
+hands over, in order:
 
-| Recorder | When it runs | Responsibilities |
+| Call | What crosses | What the renderer does |
 | --- | --- | --- |
-| `OffscreenRecorder` | Before `beginRendering` | May open its own dynamic-rendering scopes. Clears and stores the shared depth attachment. Owns every barrier on its own images. |
-| `SceneRecorder` | Inside the swapchain pass | Draws into the swapchain colour attachment. |
-| `OverlayRecorder` | After the scene recorder, same pass | Dear ImGui draw data. |
+| `submit_ui` | The interface draw data and, when it changed, the glyph atlas | Uploads the geometry for the next draw |
+| `draw` | A `FrameDraw`: the `RenderFrame`, the drawable size, the clear colour and whether the frame is profiled | Acquires the swapchain image, renders the world at the frame's extent into the present rectangle, draws the interface over it in one pass, reads it back when a capture was asked for and presents |
 
-When an offscreen recorder is present the swapchain pass loads depth instead of
-clearing it. Every pipeline recorded into the swapchain pass must declare the
-swapchain colour format and the depth format. These are internal interop
-boundaries and must not reach the public API.
+An outdated or lost swapchain skips the frame and is configured again for the
+next one. The editor drives the same `Renderer`: its `FrameDraw` names the world
+frame, the rectangle of the target the world goes into (`placed`), debug lines
+and the interface draw data. `Renderer::headless` has no window, and a capture
+reads the finished frame back as RGBA, which is how the editor and `--screenshot`
+take their images.
 
-Both contexts also carry `gpu_profiler`, the `GpuProfilerVulkan` owned by
-`RendererVulkan`, which writes a timestamp pair around each
-`VOXEL_PROFILE_GPU_ZONE` and holds the Tracy Vulkan context in profiler
-builds. It writes nothing while no frame is being recorded, so a recorder
-never checks it. Its results are read after the next fence wait, which is safe
-only because there is one frame in flight.
-
-Inside `RendererVulkan::draw` the CPU zones `present wait`, `acquire`,
-`record` and `submit` split the cost of a frame. The wait is idle time under
-vsync, or the GPU still finishing the previous frame when headless, and is
-reported separately for that reason.
+A profiled frame is drawn with timestamps around each pass. Before the next
+profiled frame is drawn the renderer waits for the one before and keeps its
+zones and ray counters, which the host hands to the recorder under a `frame`
+root.
 
 ## Lifetime and error rules
 
-- Resource ownership is explicit and deterministic. Prefer RAII and make
-  partial initialization safe.
-- Destroy Vulkan resources in dependency order: finish device work, then
-  swapchain resources, synchronization, command resources, VMA, device,
-  surface, debug messenger and instance. Destroy the SDL window after the
-  renderer.
+- Resource ownership is explicit and deterministic. Prefer RAII (`Drop`) and
+  make partial initialisation safe.
+- Destroy in dependency order: the renderer, which waits for the GPU, before the
+  window.
 - Swapchain size comes from drawable pixel dimensions, not logical window size.
 - Never create or recreate a swapchain for a zero-sized surface. Suspend work
   while minimized and retry after the surface becomes valid.
-- Treat `VK_ERROR_OUT_OF_DATE_KHR` and `VK_SUBOPTIMAL_KHR` as swapchain
-  lifecycle events, not fatal errors.
-- Presentation-complete semaphores are owned per swapchain image. Do not reuse
-  a semaphore merely because graphics submission finished; presentation may
-  still be waiting on it.
-- Initialization failures must clean up everything already created, log a
-  useful message and return a nonzero process exit code.
-- Debug runs keep AddressSanitizer and Vulkan validation enabled when the
-  toolchain supports them.
-- Profiling macros compile to nothing when their backend is disabled. Include
-  `core/profiling.hpp` from sources, not from headers.
-- Destroy the GPU profiling context after the swapchain and before the device.
+- Treat an outdated, lost or suboptimal swapchain as a lifecycle event, not a
+  fatal error: skip the frame or configure the swapchain again.
+- Initialisation failures must clean up everything already created, log a useful
+  message and return a nonzero process exit code.
+- `WGPU_VALIDATION=1` turns wgpu validation on in any build.
 
 ## The single-frame-in-flight invariant
 
-`FrameResourcesVulkan::upload` writes host-visible buffers and rebuilds
-descriptors while recording a command buffer. That is safe only because the
-renderer keeps one frame in flight and has already waited on the frame fence.
-Any move to multiple frames in flight must revisit every host write in the
-renderer.
+The world renderer waits for the GPU work of the previous frame before it
+records the next. The exposure meter reading, the GPU profile and the capture
+readback all rely on that. Any move to multiple frames in flight must revisit
+them.
 
 See [Rendering](rendering.md) for what those passes actually do.

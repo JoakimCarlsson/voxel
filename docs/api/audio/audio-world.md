@@ -1,41 +1,49 @@
 # Audio world
 
-```cpp
-#include <voxel/audio_world.hpp>
+```rust
+use voxel_engine::audio::{AudioWorld, Backend, WorldConfig};
+use voxel_audio_device::{AudioConfig, create_world};
 ```
 
 `AudioWorld` owns clips, selection resources, sources, listeners, zones, mix
-buses, playback voices and the boundary to the backend. A [Scene](../scene/scene.md)
-owns one, reachable through `Scene::audio()`, exactly as it owns its
-`PhysicsWorld`. Audio knows nothing about `Scene`: the scene layer submits
-poses into it and reads queries back out.
+buses, playback voices and the boundary to the backend. A
+[Scene](../scene/scene.md) owns one, reachable through `Scene::audio()` and
+`Scene::audio_mut()`, exactly as it owns its physics world. Audio knows nothing
+about the scene: the scene layer submits poses into it and reads queries back
+out. Handles are `voxel_engine::Handle` values; the invalid default names
+nothing.
 
 ## Configuration
 
-```cpp
-struct AudioWorldConfig {
-    AudioBackendKind backend{AudioBackendKind::Null};
-    std::uint32_t sample_rate{48000};
-    std::uint32_t voice_budget{64};
-    std::uint32_t command_capacity{1024};
-    std::uint32_t stream_voices{4};
-    std::uint32_t stream_buffer_frames{16384};
-    std::string device_name;
-    float ramp_seconds{0.02F};
-};
+```rust
+pub struct WorldConfig {
+    pub backend: Backend,          // Null
+    pub sample_rate: u32,          // 48000
+    pub voice_budget: u32,         // 64
+    pub command_capacity: u32,     // 1024, at least 16
+    pub stream_voices: u32,        // 4
+    pub stream_buffer_frames: u32, // 16384, at least 1024
+    pub ramp_seconds: f32,         // 0.02
+}
 ```
 
-| `AudioBackendKind` | Who advances the mixer |
+| `Backend` | Who advances the mixer |
 | --- | --- |
 | `Null` | `update` advances it in real time and discards the output. Headless default. |
 | `Offline` | Only an explicit `render` advances it, so tests get deterministic PCM. |
 | `Device` | The device callback advances it on the audio thread. |
 
-`Scene::configure_audio(config)` replaces the world, and throws once the scene
-owns audio objects. The engine's frame loop asks for `Device` when it has a
-window. A device that cannot be opened falls back to the named default device
-and then to `Null`, leaving `backend()` and `diagnostic()` to say so rather
-than leaving a half-initialised world behind.
+`voxel_audio_device::create_world(&AudioConfig) -> (Option<Output>, AudioWorld)`
+builds a world. `AudioConfig` is a `WorldConfig` plus `device_name`. For
+`Backend::Device` it opens the device first, because the device decides the
+sample rate. A device that cannot be opened falls back to the default device and
+then to `Null`, leaving `backend()` and `diagnostic()` to say so rather than
+leaving a half-initialised world behind. Drop the returned `Output` before the
+world.
+
+`Scene::configure_audio(&AudioConfig)` replaces the scene's world and returns an
+error once the scene owns audio objects. The engine's frame loop asks for
+`Device` when it has a window; the editor never opens one.
 
 `ramp_seconds` is how long a gain, filter or send change takes to reach its new
 value, which is what keeps parameter changes from clicking.
@@ -52,60 +60,68 @@ plays silence rather than stuttering or blocking.
 
 | Method | Notes |
 | --- | --- |
-| `add_clip(AudioClip)` | Takes ownership and returns an `AudioClipHandle`. |
-| `add_streaming_clip(path)` | Reads the header and keeps the path. Each voice on it decodes into its own bounded ring instead of holding the whole file. Throws if the file cannot be opened or this build cannot stream its format. |
+| `add_clip(Clip) -> Handle` | Registers the decoded clip. |
+| `add_streaming_clip(&Path) -> Result<Handle, Error>` | Reads the header and keeps the path. Each voice on it decodes into its own bounded ring instead of holding the whole file. Fails if the file cannot be opened or the world's opener cannot stream its format. |
 | `clip_streams(handle)` | Whether that clip streams. |
-| `has_clip`, `clip_info`, `clips` | `clip_info` throws for a dead handle. |
+| `has_clip`, `clip_exists`, `clip_info`, `clips` | `clip_info` returns `None` for a dead handle. |
 | `destroy_clip` | Stops every voice on the clip and frees it once the mixer has released it. |
-| `add_resource(asset, clips)` | A selection resource, with one clip handle per authored entry. |
+| `add_resource(ResourceShape, &[Handle])` | A selection resource, with one clip handle per authored entry. |
 | `add_clip_resource(clip)` | One clip as a playable resource. |
 | `has_resource`, `destroy_resource`, `resources`, `resource_clip` | |
-| `find_asset_clip`, `bind_asset_clip`, `find_asset_resource`, `bind_asset_resource` | A `Guid`-keyed cache so the scene layer loads each asset once. `audio_resource_handle` in [scene audio](../scene/scene-audio.md) is the call a game actually makes. |
+
+The scene layer keeps a `Guid`-keyed cache so each asset loads once.
+`Scene::audio_resource_handle(assets, &reference)` in
+[scene audio](../scene/scene-audio.md) is the call a game actually makes.
 
 ## Buses
 
-`create_bus(name)` returns the existing identifier when the name is already
-taken. `bus(id)` hands out the `AudioBus` to change gain, mute, low-pass and
-reverb send; `find_bus(name)`, `has_bus`, `buses()` and `master_bus()` complete
-the set. Gain clamps at 0 and the filter and send clamp to [0, 1].
+`create_bus(name) -> Result<u32, Error>` returns the existing identifier when the
+name is already taken and fails when all 32 buses are in use. `bus(id)` and
+`bus_mut(id)` give the `AudioBus` to read or change gain, mute, low-pass and
+reverb send (`set_gain`, `set_muted`, `set_low_pass`, `set_reverb_send`);
+`find_bus(name)`, `has_bus`, `buses()` and `master_bus()` complete the set. Gain
+clamps at 0 and the filter and send clamp to [0, 1].
 
 ## Sources
 
-`create_source()` makes an `AudioSource` routed to the `effects` bus. A source
-stores what it plays and how, never live voice state:
+`create_source() -> Handle` makes an `AudioSource` routed to the `effects` bus.
+A source stores what it plays and how, never live voice state. Its
+`SourceSettings` are:
 
-| Group | Members |
+| Group | Fields |
 | --- | --- |
-| What | `resource`, `bus`, `gain`, `pitch`, `looping`, `priority` |
-| Where | `transform`, `position`, `velocity`, `teleport` |
+| What | `resource`, `bus`, `gain`, `pitch`, `looping`, `priority`, `enabled` |
 | How far | `spatial`, `attenuation`, `cone` |
 | Motion | `doppler`, `doppler_scale` |
-| Environment | `reverb_send`, `obstruction`, `occlusion_enabled` |
+| Environment | `reverb_send`, `occlusion_enabled` |
 
-Velocity is derived from the pose over time when the game does not supply one.
-`teleport` moves the source and clears the derived velocity, so a jump does not
-become a Doppler spike.
+`source_mut(handle)` gives `set_settings`, which clamps every value into range.
+The pose is separate: `set_transform`, `set_position`, `set_velocity` and
+`teleport`. Velocity is derived from the pose over time when the game does not
+supply one. `teleport` moves the source and clears the derived velocity, so a
+jump does not become a Doppler spike.
 
 ## Listeners
 
-`create_listener()` returns an `AudioListenerHandle` and makes the first
-listener active. A listener holds a pose, a velocity and an output gain, and
-reports `forward`, `up` and `right`. Exactly one is active at a time:
-`set_active_listener` chooses, `active_listener` and `find_active_listener`
-report. More than one *authored* active listener is a validation error, which
-`validate_audio_document` raises; the API itself simply lets a game choose.
+`create_listener()` returns a `Handle` and makes the first listener active. A
+listener holds a pose, a velocity and an output gain, and reports `forward()`,
+`up()` and `right()`. Exactly one is active at a time: `set_active_listener`
+chooses (an error for a handle that names no listener), `active_listener` and
+`find_active_listener` report.
 
 ## Playback
 
-```cpp
-[[nodiscard]] AudioPlaybackHandle play(AudioSourceHandle);
-[[nodiscard]] AudioPlaybackHandle play_scheduled(AudioSourceHandle, AudioFrames start);
-[[nodiscard]] AudioPlaybackHandle play_one_shot(const AudioOneShot&);
+```rust
+pub fn play(&mut self, source: Handle) -> Handle;
+pub fn play_scheduled(&mut self, source: Handle, start: i64) -> Handle;
+pub fn play_one_shot(&mut self, shot: &OneShot) -> Handle;
 ```
 
-`play_scheduled` starts the voice when the mixer clock reaches `start`, which
-is sample-accurate rather than a frame delay. Each call selects from the
-resource once, so a `.audio` resource varies per shot.
+Each returns the playback handle, or the invalid handle when the source is
+missing, disabled or has nothing to play. `play_scheduled` starts the voice when
+the mixer clock reaches `start` frames, which is sample-accurate rather than a
+frame delay. Each call selects from the resource once, so a `.audio` resource
+varies per shot.
 
 `pause`, `resume`, `stop`, `stop_source` and `stop_all` are all main-thread
 calls. A stopped playback is reclaimed on the next `update`; it appears in
@@ -126,23 +142,25 @@ quieter playback counts in `stats().stolen_voices`.
 `set_default_environment` sets the scene's own acoustics, normally outdoor;
 `environment()` is the blended result after the listener's zones and their
 transition times are applied; `reset_environment()` snaps to the default
-instead of crossfading. Zones themselves are [audio zones](audio-zone.md).
+instead of crossfading. Zones themselves are [audio zones](audio-zone.md),
+created with `create_zone` and reached with `zone`, `zone_mut`, `zones` and
+`destroy_zone`.
 
-`obstruction_settings()` tunes the budget, the maximum distance, the attack and
-release times, and how much a fully obstructed source loses in direct gain and
-high frequencies. `obstruction_queries()` lists the listener-to-source rays the
-scene layer should cast this frame, prioritised by audibility and staggered
+`obstruction_settings_mut()` tunes the budget, the maximum distance, the attack
+and release times, and how much a fully obstructed source loses in direct gain
+and high frequencies. `obstruction_queries()` lists the listener-to-source rays
+the scene layer should cast this frame, prioritised by audibility and staggered
 across frames; `set_obstruction(source, value)` submits the answer. The audio
 callback never performs a world query.
 
 ## Mix states
 
-```cpp
-struct AudioMix {
-    std::string name;
-    float master_gain{1.0F};
-    std::vector<AudioMixBus> buses;
-};
+```rust
+pub struct Mix {
+    pub name: Vec<u8>,
+    pub master_gain: f32,
+    pub buses: Vec<MixBus>,
+}
 ```
 
 A mix is a whole-mixer state: pause, underwater, indoor, a cutscene duck. It
@@ -158,17 +176,19 @@ published low-pass is the tighter of the two, and the sends add.
 | `target_mix()` | What it is heading for. |
 | `mixing()` | Whether a transition is still running. |
 
-`blend(from, to, weight)` interpolates two mixes, filling in a neutral bus for
-any the other side does not mention, which is what lets a transition run
+`blend_mix(from, to, weight)` interpolates two mixes, filling in a resting bus
+for any the other side does not mention, which is what lets a transition run
 between two states that name different buses.
 
-```cpp
-voxel::AudioMix underwater;
-underwater.name = "underwater";
-underwater.master_gain = 0.8F;
-underwater.set(audio.find_bus(voxel::audio_buses::effects),
-               {{}, 0.7F, 0.2F, 0.3F});
-audio.set_mix(underwater, 0.4F);
+```rust
+let mut underwater = Mix {
+    name: b"underwater".to_vec(),
+    master_gain: 0.8,
+    ..Mix::default()
+};
+let effects = audio.find_bus(bus_names::EFFECTS);
+underwater.set(effects, MixBus { bus: effects, gain: 0.7, low_pass: 0.2, reverb_send: 0.3 });
+audio.set_mix(underwater, 0.4);
 ```
 
 There is no arbitrary mixer graph here and no string-addressed DSP parameter:
@@ -176,34 +196,42 @@ a mix names buses by their stable identifier and carries typed values.
 
 ## Running it
 
-```cpp
-void update(float delta_seconds);
-std::size_t render(std::span<float> interleaved_stereo);
+```rust
+pub fn update(&mut self, delta_seconds: f32);
+pub fn render(&mut self, output: &mut [f32]) -> usize;
 ```
 
 `update` runs on the main thread: it drains finished voices, derives
 velocities, blends the environment, spatialises every playback, assigns voices
 and publishes a bounded command queue. `render` fills an interleaved stereo
 buffer and returns the frames written; the device backend calls it from the
-audio thread and a test calls it directly.
+audio thread and a test calls it directly. A game does not call `update` itself:
+`Scene::submit_scene_audio(delta_seconds)` answers the obstruction queries from
+the scene's physics, then updates the world.
 
-`set_master_gain`, `set_suspended`, `clock()`, `sample_rate()` and `stats()`
-complete the surface.
+`set_master_gain`, `master_gain`, `set_suspended`, `suspended`, `clock()`,
+`sample_rate()`, `backend()`, `diagnostic()` and `stats()` complete the surface.
 
 ## Example
 
-```cpp
-voxel::AudioWorld& audio = scene.audio();
-const voxel::AudioClipHandle clip =
-    audio.add_clip(voxel::load_audio_clip(root / "audio/hum.wav"));
-const voxel::AudioResourceHandle hum = audio.add_clip_resource(clip);
-
-const voxel::AudioSourceHandle machine = scene.create_audio_source(entity);
-voxel::AudioSource& source = audio.source(machine);
-source.set_resource(hum);
-source.set_looping(true);
-source.set_attenuation({voxel::AudioRolloff::InverseDistance, 1.5F, 25.0F});
-static_cast<void>(audio.play(machine));
+```rust
+let machine = scene.create_audio_source(entity)?;
+let audio = scene.audio_mut();
+let clip = audio.add_clip(clip);
+let hum = audio.add_clip_resource(clip);
+if let Some(source) = audio.source_mut(machine) {
+    source.set_settings(SourceSettings {
+        resource: hum,
+        looping: true,
+        attenuation: Attenuation {
+            rolloff: Rolloff::InverseDistance,
+            minimum_distance: 1.5,
+            maximum_distance: 25.0,
+        },
+        ..SourceSettings::default()
+    });
+}
+audio.play(machine);
 ```
 
 See also: [Audio values](audio.md), [Audio clips](audio-clip.md),

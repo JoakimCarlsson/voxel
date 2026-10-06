@@ -1,11 +1,12 @@
 # Audio
 
 Voxel owns the model — clips, playback handles, sources, listeners, buses,
-acoustic zones and occlusion policy — and drives a private miniaudio backend
-beneath it for decoding and device output. No miniaudio or SDL type appears
-under `engine/include/voxel`, and no Steam Audio handle or bake format appears
-anywhere: the boundary is shaped so an optional propagation processor can
-arrive later without changing an authored component or the playback API.
+acoustic zones and occlusion policy — in the crate `voxel_audio`, and drives a
+private backend beneath it, `voxel_audio_device`, for compressed decoding and
+device output. No cpal or symphonia type appears in the public API, and no
+Steam Audio handle or bake format appears anywhere: the boundary is shaped so an
+optional propagation processor can arrive later without changing an authored
+component or the playback API.
 
 What the first version aims at is useful stereo headphone and speaker playback:
 interface and music sounds, spatial point and directional sources with
@@ -26,38 +27,37 @@ scene audio coordination and acoustic environment
             |
  audio mixer model and command boundary
             |
-   private miniaudio implementation
+   private Rust device and decoders
             |
       operating-system device
 ```
 
-| Directory | Holds |
+| Crate | Holds |
 | --- | --- |
-| `engine/audio/` | The reusable subsystem: clips, the mixer, spatial maths, zones, the world |
-| `engine/drivers/audio/miniaudio/` | The device and decoder driver, built by `VOXEL_ENABLE_AUDIO` |
-| `engine/drivers/audio/null/` | The silent driver that stands in when audio is off |
-| `engine/scene/scene_audio.cpp` | The scene seam: asset resolution, obstruction rays, per-frame submission |
-| `engine/assets/audio_resource.cpp` | The `.audio` selection resource file |
-| `editor/src/subsystems/audio/` | Inspectors, gizmos, preview and the selection-resource editor |
+| `voxel_audio` | WAV decoding and streaming, the mixer, reverb, spatialisation, zones, mix blending, resource selection, and `AudioWorld`, the world's authored sources, listeners, zones and buses |
+| `voxel_audio_device` | The output device (cpal) and the FLAC and MP3 decoders (Symphonia) |
+| `voxel_stage` | The scene seam in `audio.rs`: asset resolution, obstruction rays, per-frame submission |
+| `voxel_editor` | Inspectors, gizmos, preview and the selection-resource editor |
 
 The audio implementation does not know about `Scene`, the editor, authored
 component records or gameplay rules. Headless operation opens no device:
-`AudioBackendKind::Null` and `AudioBackendKind::Offline` keep every test
-runnable without a window, a device or the miniaudio dependency.
+`Backend::Null` advances the mixer itself and `Backend::Offline` hands its
+output to the caller through `World::render`, so a headless run needs neither
+a window nor a device.
 
 ## The frame
 
-Audio is submitted once a frame, from `submit_scene_audio`, after
-`Scene::resolve_transforms` and `Scene::apply_transform_interpolation` and
-before the render frame is built. Source, listener and zone poses have already
+Audio is submitted once a frame, from `Scene::submit_scene_audio`, after
+the transforms are resolved and interpolated and before the render frame is
+built. Source, listener and zone poses have already
 landed by then, because `Scene` writes them as it resolves transforms, the same
 way it feeds cameras and lights. Submission never mutates the scene.
 
 `App::plays_audio` is the opt-out, alongside `App::simulates_physics`. A game
-leaves it true, which opens a device and submits every frame. The editor
-returns false: no device is opened, the scene's audio world is suspended and
-submission is skipped, so an authored source sits inert in a document the way
-an authored physics body does. Anything the editor makes audible is its own
+leaves it true, which opens a device (unless the run is headless) and submits
+every frame. The editor never opens a device for its scene: its scene owns a
+silent audio world whose sources, listeners and zones are live objects that nothing updates,
+and its sources never autoplay. Anything the editor makes audible is its own
 preview mixer, never the scene's.
 
 Creation, destruction, play, pause, stop and parameter updates all happen on
@@ -65,7 +65,7 @@ the main thread. The device callback drains a bounded command queue and renders
 from an immutable clip; it does not allocate, lock an unbounded mutex, touch
 the filesystem, log or look at `Scene`. Finished voices travel back through a
 second bounded queue and are drained on the main thread, which is where
-handles are reclaimed. When the command queue overflows, `AudioStats` says so
+handles are reclaimed. When the command queue overflows, `Stats` says so
 rather than the sound silently going wrong.
 
 ## Voices
@@ -98,7 +98,7 @@ claim a voice, and is promoted, seeking to its tracked position, when one frees.
 ## Mix states
 
 Zones say how a place sounds. A mix says how the whole mixer sounds: paused,
-underwater, ducked under a cutscene. `AudioMix` is a small blendable value —
+underwater, ducked under a cutscene. `Mix` is a small blendable value —
 a master gain plus a gain, low-pass ceiling and reverb send per bus — that
 overlays the buses rather than replacing them, so a game's own bus settings
 survive a mix change. `AudioWorld::set_mix(mix, seconds)` crossfades into one
@@ -110,7 +110,7 @@ a game adds, and a mix names them by identifier.
 
 ## Space
 
-Voxel and miniaudio share a right-handed world with `+Y` up and local `-Z`
+Voxel and the audio device share a right-handed world with `+Y` up and local `-Z`
 forward, so poses go straight from resolved entity transforms with no axis
 conversion. Distances are metres. A spatial source has a position and optional
 velocity, inverse, linear or no distance rolloff between a minimum and maximum
@@ -126,12 +126,13 @@ The engine does not decide when an entity takes a step. Game code detects the
 animation event or the movement cadence, asks the world what it is standing on,
 picks a resource and calls the positional one-shot:
 
-```cpp
-voxel::AudioOneShot step;
-step.resource = gravel_steps_;
+```rust
+use voxel_audio::{OneShot, bus_names};
+
+let mut step = OneShot::new(self.gravel_steps);
 step.position = foot_position;
-step.bus = scene.audio().find_bus(voxel::audio_buses::effects);
-static_cast<void>(scene.audio().play_one_shot(step));
+step.bus = context.scene.audio().find_bus(bus_names::EFFECTS);
+context.scene.audio_mut().play_one_shot(&step);
 ```
 
 A `.audio` selection resource supplies the weighted variants, the shuffle or
@@ -165,12 +166,11 @@ real game, and the mixer boundary already carries the per-source direct gain,
 frequency damping and reverb send such a processor would need. A general
 user-editable DSP graph is outside the scope of this module.
 
-## Building it
+## Device
 
-`VOXEL_ENABLE_AUDIO` is on by default and pins miniaudio, which decodes FLAC
-and MP3 and opens the output device. With it off the engine still builds, still
-decodes WAV, and still mixes — into memory rather than into a device. See
-[Getting started](getting-started.md) for the option table.
+The engine opens the device with `Backend::Device` when the game is not
+headless and `plays_audio` is true. If no device opens, the run continues
+silent and prints the reason to standard error.
 
 See also: [Audio world](api/audio/audio-world.md),
 [Audio zones](api/audio/audio-zone.md),

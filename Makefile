@@ -1,56 +1,34 @@
 TARGET ?= editor
 
-ifeq ($(TARGET),engine)
-BUILD_SOURCE := engine
-BUILD_DIRECTORY := build/engine
-BUILD_TARGET := voxel_engine
-else ifeq ($(TARGET),authoring)
-BUILD_SOURCE := authoring
-BUILD_DIRECTORY := build/authoring
-BUILD_TARGET := voxel_authoring
-else ifeq ($(TARGET),editor)
-BUILD_SOURCE := editor
-BUILD_DIRECTORY := build/editor
-BUILD_TARGET := voxel_editor voxel_editor_tests
-else ifeq ($(TARGET),cli)
-BUILD_SOURCE := cli
-BUILD_DIRECTORY := build/cli
-BUILD_TARGET := voxel voxel_cli_tests
-else
-$(error TARGET must be 'engine', 'authoring', 'editor' or 'cli')
+ifeq ($(filter $(TARGET),editor cli),)
+$(error TARGET must be 'editor' or 'cli')
 endif
 
-.PHONY: run debug build profile fmt lint env
+.PHONY: run debug build env fmt lint test
 
 run:
-	cmake -S editor -B build/editor-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
-		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_EDITOR_BUILD_TESTS=OFF
-	cmake --build build/editor-release --target run_editor
+	cargo run --release -p voxel_editor
 
 debug:
-	cmake -S editor -B build/editor -G Ninja -DCMAKE_BUILD_TYPE=Debug
-	cmake --build build/editor --target run_editor
+	cargo run -p voxel_editor
 
 build:
-	cmake -S $(BUILD_SOURCE) -B $(BUILD_DIRECTORY) -G Ninja -DCMAKE_BUILD_TYPE=Debug
-	cmake --build $(BUILD_DIRECTORY) --target $(BUILD_TARGET)
-
-profile:
-	cmake -S editor -B build/profile -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-		-DVOXEL_ENABLE_PROFILER=ON -DVOXEL_ENABLE_SANITIZERS=OFF \
-		-DVOXEL_EDITOR_BUILD_TESTS=OFF
-	cmake --build build/profile --target run_editor
+ifeq ($(TARGET),cli)
+	cargo build -p voxel_cli
+else
+	cargo build -p voxel_editor
+endif
 
 env:
-	cmake -S cli -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release \
-		-DVOXEL_ENABLE_CLANG_TIDY=OFF -DVOXEL_CLI_BUILD_TESTS=OFF
-	cmake --build build/cli --target voxel
-	cmake -P cmake/env.cmake
+	cargo install --path crates/voxel_cli --locked
+	cargo install --path crates/voxel_editor --locked
 
 fmt:
-	cmake -DVOXEL_FORMAT_CHECK=OFF -P cmake/format.cmake
+	cargo fmt --all
 
 lint:
-	cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
-	cmake -DVOXEL_FORMAT_CHECK=ON -P cmake/format.cmake
-	cmake -DVOXEL_BUILD_DIR=build/debug -P cmake/tidy.cmake
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets -- -D warnings
+
+test:
+	cargo test --workspace

@@ -1,7 +1,8 @@
 # Property values
 
-```cpp
-#include <voxel/property.hpp>
+```rust
+use voxel_engine::document::{PropertyType, PropertyValue};
+use voxel_engine::property;
 ```
 
 One self-describing value in an authored component record. The same
@@ -16,54 +17,64 @@ component's schema is unavailable.
 
 | Function | Notes |
 | --- | --- |
-| `std::string_view property_type_key(PropertyType type) noexcept` | The stable key written to files: `bool`, `int`, `float`, `string`, `enum`, `vec3`, `color`, `rotation`, `transform`, `asset`, `entity`, `component`, `array`. |
-| `PropertyType property_type_from_key(std::string_view key)` | Throws `std::runtime_error` for an unknown key. |
+| `key(self) -> &'static str` | The stable key written to files: `bool`, `int`, `float`, `string`, `enum`, `vec3`, `color`, `rotation`, `transform`, `asset`, `entity`, `component`, `array`. |
+| `PropertyType::from_key(&str) -> Option<PropertyType>` | `None` for an unknown key. |
 
 ## References
 
-| Type | Members |
+| Type | Fields |
 | --- | --- |
-| `AssetReference` | `Guid asset`, `std::string last_known_path`. The path is a diagnostic only and never substitutes for a missing id. |
-| `EntityReference` | `std::vector<Guid> instances`, `Guid entity`. The instance chain is relative to the component's own instance context, so the same prefab instantiated twice resolves to its own entities. |
+| `AssetReference` | `asset: Guid`, `last_known_path: String`. The path is a diagnostic only and never substitutes for a missing id. |
+| `EntityReference` | `instances: Vec<Guid>`, `entity: Guid`. The instance chain is relative to the component's own instance context, so the same prefab instantiated twice resolves to its own entities. |
 
 A component reference is an `EntityReference` plus the component's `Guid`.
 
 ## `PropertyValue`
 
-| Member | Used by |
+| Field | Used by |
 | --- | --- |
-| `PropertyType type` | Always. |
-| `bool boolean` | `Bool` |
-| `std::int64_t integer` | `Int` |
-| `float number` | `Float` |
-| `std::string text` | `String`, and the stable option key for `Enum` |
-| `Vec3 vector` | `Vec3` |
-| `Color color` | `Color` |
-| `Quat rotation` | `Rotation` |
-| `Transform transform` | `Transform` |
-| `AssetReference asset` | `AssetRef` |
-| `EntityReference entity` | `EntityRef`, `ComponentRef` |
-| `Guid component` | `ComponentRef` |
-| `std::vector<PropertyValue> items` | `Array` |
+| `kind: PropertyType` | Always. |
+| `boolean: bool` | `Bool` |
+| `integer: i64` | `Int` |
+| `number: f32` | `Float` |
+| `text: String` | `String`, and the stable option key for `Enum` |
+| `vector: Vec3` | `Vec3` |
+| `color: Color` | `Color` (red, green, blue; no alpha) |
+| `rotation: Quat` | `Rotation` |
+| `transform: Transform` | `Transform` |
+| `asset: AssetReference` | `AssetRef` |
+| `entity: EntityReference` | `EntityRef`, `ComponentRef` |
+| `component: Guid` | `ComponentRef` |
+| `items: Vec<PropertyValue>` | `Array` |
 
-`operator==` is defaulted, which is what lets an edit be compared against its
+`PartialEq` is derived, which is what lets an edit be compared against its
 original before a history entry is pushed.
 
-The `make_*` helpers build a value with its type set:
-`make_bool`, `make_int`, `make_float`, `make_string`, `make_enum`,
-`make_vec3`, `make_color`, `make_rotation`, `make_transform`,
-`make_asset_ref`, `make_entity_ref`, `make_component_ref`, `make_array`.
-`default_value_of(PropertyType)` returns a zeroed value of that type.
+The `voxel_engine::property` module builds a value with its kind set: `boolean`,
+`integer`, `float`, `text`, `option` (an enum key), `vec3`, `color`, `rotation`,
+`transform`, `asset`, `entity`, `component` and `array`.
+`PropertyValue::of_kind(kind)` returns a zeroed value of that kind.
 
 `PropertyEntry` pairs a stable property key with a value.
 
+Typed reads of a record, with a fallback when the key is missing or has another
+type, are `property_of`, `property_bool`, `property_int`, `property_float`,
+`property_string`, `property_vec3`, `property_color` and `property_asset` in
+`voxel_stage::props`.
+
 ## Example
 
-```cpp
-voxel::ComponentRecord door;
-door.type = "game.door";
-door.set("open_speed", voxel::make_float(1.5F));
-door.set("panel", voxel::make_entity_ref(voxel::EntityReference{{}, panel_id}));
+```rust
+let mut door = ComponentRecord {
+    kind: "game.door".to_owned(),
+    ..ComponentRecord::default()
+};
+components::set_property(&mut door, "open_speed", property::float(1.5));
+components::set_property(
+    &mut door,
+    "panel",
+    property::entity(EntityReference { instances: Vec::new(), entity: panel_id }),
+);
 ```
 
 See also: [Component types](component-type.md),

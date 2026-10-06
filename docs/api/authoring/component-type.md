@@ -1,7 +1,8 @@
 # Component types
 
-```cpp
-#include <voxel/component_type.hpp>
+```rust
+use voxel_engine::document::{ComponentSchema, PropertySchema, PropertyType, ComponentSource};
+use voxel_engine::ComponentRegistry;
 ```
 
 Every component type declares a stable key, a schema version, its editable
@@ -13,93 +14,99 @@ its own executable through the same contract, and the editor imports them as
 data through a [game schema](game-schema.md). No game code enters the editor
 process.
 
-## `PropertyDescriptor`
+## `PropertySchema`
 
-| Member | Notes |
+| Field | Notes |
 | --- | --- |
-| `std::string key` | Stable. Labels and C++ member names may change without changing it. |
-| `std::string label` | Shown in the inspector. |
-| `PropertyType type` | |
-| `PropertyValue default_value` | Used for newly created components. |
-| `std::vector<PropertyEnumOption> options` | `Enum` only; each option has a stable `key` and a `label`. |
-| `PropertyType element_type` | `Array` only. |
-| `std::uint32_t max_items` | `Array` bound. |
-| `float minimum`, `maximum`, `step` | Numeric editing hints. |
+| `key: String` | Stable. Labels and Rust field names may change without changing it. |
+| `label: String` | Shown in the inspector. |
+| `kind: PropertyType` | |
+| `default_value: PropertyValue` | Used for newly created components. |
+| `options: Vec<EnumOption>` | `Enum` only; each option has a stable `key` and a `label`. |
+| `element_type: PropertyType` | `Array` only. |
+| `max_items: u32` | `Array` bound. |
+| `minimum`, `maximum`, `step: f32` | Numeric editing hints. |
 
-## `ComponentTypeDescriptor`
+## `ComponentSchema`
 
-| Member | Notes |
+| Field | Notes |
 | --- | --- |
-| `std::string key` | Stable and namespaced, such as `voxel.model` or `game.door`. |
-| `std::string label` | |
-| `std::string category` | Groups the type in the editor's Create menu. Empty puts it at the top level; a game's own types default to `Behaviour`. |
-| `std::uint32_t schema_version` | Compared on load; a mismatch is an error, not a migration. |
-| `ComponentSource source` | `Engine` or `Game`. |
-| `bool allow_multiple` | Single-instance by default. |
-| `bool removable` | |
-| `std::vector<std::string> required_types` | Prerequisites on the same entity. |
-| `std::vector<std::string> conflicting_types` | Combinations that are rejected. |
-| `std::vector<PropertyDescriptor> properties` | |
-| `const PropertyDescriptor* find_property(std::string_view key) const noexcept` | |
+| `key: String` | Stable and namespaced, such as `voxel.model` or `game.door`. |
+| `label: String` | |
+| `category: String` | Groups the type in the editor's Create menu. Empty puts it at the top level; a game's own types default to `Behaviour`. |
+| `schema_version: u32` | Compared on load; a mismatch is an error, not a migration. |
+| `source: ComponentSource` | `Engine` or `Game`. |
+| `allow_multiple: bool` | Single-instance by default. |
+| `removable: bool` | |
+| `required_types: Vec<String>` | Prerequisites on the same entity. |
+| `conflicting_types: Vec<String>` | Combinations that are rejected. |
+| `properties: Vec<PropertySchema>` | |
 
-## `ComponentRegistry`
+`find_property(key)` looks one up.
 
-Move-only, with a pimpl.
+## `Registry` and `ComponentRegistry`
+
+`voxel_document::Registry` holds schemas in registration order; `SchemaSet` is
+the same list as the plain value documents are validated against.
+`ComponentRegistry` (`voxel_engine`) wraps a `Registry` and adds the behaviour
+factories. A game builds one in its own `main`, passes it to `run`, and the engine
+reads it; nothing registers itself as a side effect of being linked.
 
 | Method | Notes |
 | --- | --- |
-| `void add(ComponentTypeDescriptor type)` | Data only: editable, but with no runtime realisation. |
-| `void add(ComponentTypeDescriptor type, std::unique_ptr<ComponentAdapter> adapter)` | An engine component with a [runtime adapter](component-adapter.md). |
-| `void add_behavior(ComponentTypeDescriptor type, BehaviorFactory factory)` | A game [behaviour](../scene/behavior.md); the source is forced to `Game`. |
-| `const ComponentTypeDescriptor* find(std::string_view key) const noexcept` | |
-| `const ComponentAdapter* adapter(std::string_view key) const noexcept` | |
-| `const BehaviorFactory* behavior_factory(std::string_view key) const noexcept` | |
-| `std::span<const ComponentTypeDescriptor> types() const noexcept` | Registration order. |
-| `void remove_source(ComponentSource source)` | Drops every type from that source; how the editor replaces an imported game schema. |
-| `std::string fingerprint() const` | A stable hash of every key, version, property and enum option. Presentation - labels and the category - is excluded, so renaming a menu entry never makes a built schema stale. |
+| `ComponentRegistry::new()` | Holds the engine's built-in types and no behaviours. |
+| `add_behavior(schema, factory)` | A game [behaviour](../scene/behavior.md); the source is forced to `Game`. `factory` is `Fn() -> Box<dyn Behavior>`. |
+| `find(key) -> Option<&ComponentSchema>` | |
+| `factory(key) -> Option<&BehaviorFactory>` | `None` for a type no behaviour implements. |
+| `schemas() -> &Registry` | `types()` lists them in registration order; `find`, `schema_set`, `is_ui_component` and `is_ui_container` read them. |
+| `fingerprint() -> String` | A stable hash of every key, version, property kind and enum option. Presentation (labels and the category) is excluded, so renaming a menu entry never makes a built schema stale. |
 
-Adding a type whose key is already registered replaces its descriptor and
-keeps the existing adapter or factory unless a new one is supplied.
-
-| Function | Notes |
-| --- | --- |
-| `ComponentRegistry& component_registry()` | The process-wide registry, with the built-in types already registered. A game adds its behaviours to it before `run`. |
-| `void register_builtin_component_types(ComponentRegistry& registry)` | |
+`Registry::add(schema)` replaces the description of a type whose key is already
+registered, in place. `Registry::remove_source(source)` drops every type from
+that source, and `apply_game_schema(&GameSchema)` replaces the game types with a
+schema's; that is how the editor replaces an imported game schema.
+`Registry::builtin()` holds the engine types and `Registry::empty()` none. The
+engine's descriptors are the Rust table in
+`crates/voxel_document/src/builtin_schema.rs`, and the runtime adapter of each is
+chosen by key in [`adapter_for`](component-adapter.md).
 
 ## Built-in keys
 
-`component_keys::voxel_model`, `voxel_body`, `camera`, `directional_light`,
-`point_light`, `spot_light`, `audio_source`, `audio_listener`, `audio_zone`,
-`animation_player`, `particle_emitter`, and the interface types `ui_panel`,
-`ui_label`, `ui_texture_rect`, `ui_progress_bar`, `ui_slider`, `ui_button`,
-`ui_check_box`, `ui_line_edit`, `ui_box_container`, `ui_margin_container`,
-`ui_center_container`, `ui_grid_container`, `ui_panel_container`,
-`ui_scroll_container` and `ui_tab_container`. `voxel_body` requires
-`voxel_model`; the three light types exclude each other, and so do the
-interface types, since an entity is one control.
-`component_categories::user_interface` is the `Interface` category those types
-share.
+The constants in `voxel_document::builtin_schema`: `VOXEL_MODEL`, `VOXEL_BODY`,
+`CAMERA`, `DIRECTIONAL_LIGHT`, `POINT_LIGHT`, `SPOT_LIGHT`, `AUDIO_SOURCE`,
+`AUDIO_LISTENER`, `AUDIO_ZONE`, `ANIMATION_PLAYER`, `PARTICLE_EMITTER`, and the
+interface types `UI_PANEL`, `UI_LABEL`, `UI_TEXTURE_RECT`, `UI_PROGRESS_BAR`,
+`UI_SLIDER`, `UI_BUTTON`, `UI_CHECK_BOX`, `UI_LINE_EDIT`, `UI_BOX_CONTAINER`,
+`UI_MARGIN_CONTAINER`, `UI_CENTER_CONTAINER`, `UI_GRID_CONTAINER`,
+`UI_PANEL_CONTAINER`, `UI_SCROLL_CONTAINER` and `UI_TAB_CONTAINER`. Each value is
+`voxel.` plus the lower-case name. `VOXEL_BODY` requires `VOXEL_MODEL`; the three
+light types exclude each other, and so do the interface types, since an entity
+is one control. `USER_INTERFACE_CATEGORY` (`Interface`) is the category those
+types share.
 
 | Function | Notes |
 | --- | --- |
-| `bool is_ui_component(const ComponentRegistry&, std::string_view type) noexcept` | Whether the registered type belongs to the interface category. |
-| `bool is_ui_container(std::string_view type) noexcept` | Whether the key is one of the container types. |
+| `Registry::is_ui_component(key) -> bool` | Whether the registered type belongs to the interface category. |
+| `builtin_schema::is_ui_container(key) -> bool` | Whether the key is one of the container types. |
 
 ## Example
 
-```cpp
-voxel::ComponentTypeDescriptor type;
-type.key = "game.door";
-type.label = "Door";
+```rust
+let mut door = ComponentSchema {
+    key: "game.door".to_owned(),
+    label: "Door".to_owned(),
+    ..ComponentSchema::default()
+};
+door.properties.push(PropertySchema {
+    key: "open_speed".to_owned(),
+    label: "Open speed".to_owned(),
+    kind: PropertyType::Float,
+    default_value: property::float(1.5),
+    ..PropertySchema::default()
+});
 
-voxel::PropertyDescriptor speed;
-speed.key = "open_speed";
-speed.type = voxel::PropertyType::Float;
-speed.default_value = voxel::make_float(1.5F);
-type.properties.push_back(std::move(speed));
-
-voxel::component_registry().add_behavior(
-    std::move(type), [] { return std::make_unique<Door>(); });
+let mut registry = ComponentRegistry::new();
+registry.add_behavior(door, || Box::new(Door::default()));
 ```
 
 See also: [Component adapter](component-adapter.md),
