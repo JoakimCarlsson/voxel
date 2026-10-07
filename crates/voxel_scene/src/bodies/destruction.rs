@@ -623,6 +623,7 @@ impl Bodies {
             anchor_below: anchor_below - i32::try_from(component.min[1]).unwrap_or(0),
             collider_version: 0,
             created_step: self.physics_step,
+            fragment: true,
         });
         let piece = Piece {
             source,

@@ -30,6 +30,11 @@ impl world::World {
     /// bodies wake first.
     pub(crate) fn destroy_contact(&mut self, id: u32, wake: bool) {
         let contact = self.contacts.contacts[id as usize];
+        for sibling in contact.siblings {
+            if sibling != NULL_LINK {
+                self.destroy_contact(sibling, wake);
+            }
+        }
         let slot_a = contact.shape_a.rigid.index;
         if wake && contact.linked {
             self.wake_set_of_slot(slot_a);

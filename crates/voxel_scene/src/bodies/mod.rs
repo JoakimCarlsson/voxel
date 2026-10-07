@@ -1,5 +1,5 @@
 //! The voxel bodies of a scene and the physics step that keeps them whole: the
-//! table of their state, the boxes that cover their grids, and the destruction
+//! table of their state, the collision data of their grids, and the destruction
 //! that turns the step's impacts into damage, breaks and split-off pieces.
 //!
 //! The grids, the physics bodies, the entities and the change log stay with
@@ -16,7 +16,7 @@ use voxel_slot::{Handle, SlotMap};
 
 use crate::runtime::Failure;
 
-pub use colliders::{Collider, GridView, build as build_colliders};
+pub use colliders::{Collider, ColliderMaterial, GridView, build as build_colliders};
 pub use destruction::{
     Break, Component, FailedCell, Group, Impact, ImpactParams, Motion, Piece, Pose, Replaced,
     Settings, ShapeRef, Split, Stats, Summary,
@@ -70,6 +70,8 @@ pub struct Body {
     pub collider_version: u64,
     /// The physics step during which the body was created.
     pub created_step: u64,
+    /// Whether destruction made the body, so that it may be debris.
+    pub fragment: bool,
 }
 
 /// The actions the physics step asks of whoever owns the scene's objects.
@@ -86,8 +88,14 @@ pub trait Host {
     fn sync_owner(&mut self, handle: Handle, body: &Body);
     /// Describes a grid; the view is valid until the next call.
     fn grid_view(&mut self, grid: Handle) -> Option<GridView<'_>>;
-    /// Replaces the shapes of a body's physics body.
-    fn set_colliders(&mut self, body: &Body, boxes: &[Collider]) -> Result<(), Failure>;
+    /// Replaces the shape of a body's physics body with the grid's collision
+    /// data.
+    fn set_colliders(
+        &mut self,
+        body: &Body,
+        collider: Collider,
+        debris: bool,
+    ) -> Result<(), Failure>;
     /// The destruction settings.
     fn settings(&mut self) -> Settings;
     /// The impacts of the step that just ran.
@@ -257,8 +265,9 @@ impl Bodies {
             if body.collider_version == version {
                 continue;
             }
-            let boxes = colliders::build(&view);
-            host.set_colliders(&body, &boxes)?;
+            let collider = colliders::build(&view);
+            let debris = body.fragment && colliders::is_debris(&view);
+            host.set_colliders(&body, collider, debris)?;
             if let Some(stored) = self.table.get_mut(handle) {
                 stored.collider_version = version;
             }

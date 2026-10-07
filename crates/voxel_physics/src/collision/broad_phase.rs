@@ -35,6 +35,9 @@ struct Proxy {
     is_static: bool,
     /// Whether the shape belongs to a kinematic static body.
     kinematic: bool,
+    /// Whether the shape belongs to a debris body, which does not pair with
+    /// another debris body.
+    debris: bool,
     /// Whether the proxy is in the move buffer.
     moved: bool,
     /// Whether the slot holds a live proxy.
@@ -50,6 +53,7 @@ impl Default for Proxy {
             node: NULL_NODE,
             is_static: false,
             kinematic: false,
+            debris: false,
             moved: false,
             alive: false,
         }
@@ -94,12 +98,13 @@ impl BroadPhase {
     }
 
     /// Adds a proxy for a shape and queues it as moved. `kinematic` only takes
-    /// effect for static shapes.
+    /// effect for static shapes and `debris` only for rigid shapes.
     pub fn create_proxy(
         &mut self,
         reference: shape::Ref,
         fat_aabb: &Aabb,
         kinematic: bool,
+        debris: bool,
     ) -> ProxyId {
         let id = match self.free.pop() {
             None => {
@@ -114,6 +119,7 @@ impl BroadPhase {
             fat_aabb: *fat_aabb,
             is_static,
             kinematic: kinematic && is_static,
+            debris: debris && !is_static,
             alive: true,
             ..Proxy::default()
         };
@@ -167,7 +173,8 @@ impl BroadPhase {
     /// Reports every overlapping pair for the moved proxies in buffer slots
     /// `begin..end`, calling `on_pair(first, second)`. A rigid proxy queries
     /// the rigid, static and kinematic trees; a static proxy only the rigid
-    /// tree. Pairs of shapes of one rigid body are skipped, and a pair of two
+    /// tree. Pairs of shapes of one rigid body are skipped, as are pairs of two
+    /// debris shapes, and a pair of two
     /// moved proxies is reported once, by the one with the larger id. The
     /// first of a pair is the non-static proxy, or the one with the smaller id
     /// of two rigid proxies.
@@ -311,6 +318,9 @@ impl BroadPhase {
         let query = &self.proxies[query_id as usize];
         let found = &self.proxies[found_id as usize];
         if !query.is_static && !found.is_static && query.reference.rigid == found.reference.rigid {
+            return true;
+        }
+        if query.debris && found.debris {
             return true;
         }
         if found.moved && found_id < query_id {

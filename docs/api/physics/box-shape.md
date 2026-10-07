@@ -12,6 +12,14 @@ named `Cuboid` because `Box` would shadow the standard type.
 | `half_extents: Vec3` | `(0.5, 0.5, 0.5)` | Half the box size on each local axis, metres. |
 | `transform: Transform` | identity | The box pose in body space. `origin` is the box centre. |
 | `material: Material` | see [Physics material](physics-material.md) | Density, friction and restitution of this box. |
+| `voxels: Option<Arc<VoxelCollision>>` | `None` | The voxel grid the box bounds. When set, the solid cells collide in place of the box and take their materials from the grid. |
+
+`Cuboid::from_voxels(voxels, transform)` builds the shape of a grid: its box is
+the extent of the grid, placed in body space by `transform`, whose `origin` is
+the middle of the grid. `VoxelCollision::new(dims, size, ids, physical,
+materials)` builds the collision data from palette ids, a table of which ids are
+solid and a material per id. It marks the faces of each solid cell that touch an
+empty cell, and sums mass, centre of mass and inertia over the solid cells.
 
 `shape::Index` is `u32`, the position of a shape in its body's list.
 
@@ -23,9 +31,11 @@ A shape of either body kind is named by `shape::Ref`: a `rigid` handle or a
 `fixed` handle, whichever is valid, plus the shape index. `is_static()` tells
 which.
 
-Boxes are the collider for voxel bodies too: a voxel grid decomposes into
-axis-aligned boxes in its own space, which is why there is no sphere or
-capsule here.
+A voxel body is one shape holding a `VoxelCollision` in its `voxels` field. Only
+cells with an open face collide, and a contact whose normal points through a
+face that touches another solid cell is discarded, so bodies do not catch on
+the seams of a flat surface. A pair of shapes that involves a voxel shape can
+make up to four contacts, one for each distinct normal.
 
 ## Collision detail
 

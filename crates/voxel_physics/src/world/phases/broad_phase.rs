@@ -106,7 +106,9 @@ impl world::World {
                 fixed: StaticHandle::default(),
                 shape: shape_index as u32,
             };
-            let proxy = self.broad_phase.create_proxy(reference, &fat, false);
+            let proxy = self
+                .broad_phase
+                .create_proxy(reference, &fat, false, body.debris());
             self.rigid_proxies[index].proxies.push(proxy);
         }
     }
@@ -138,7 +140,7 @@ impl world::World {
             };
             let proxy = self
                 .broad_phase
-                .create_proxy(reference, &fat, body.kinematic());
+                .create_proxy(reference, &fat, body.kinematic(), false);
             self.static_proxies[index].proxies.push(proxy);
         }
     }

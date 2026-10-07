@@ -117,6 +117,7 @@ Both are written by the world during a step.
 | --- | --- | --- |
 | `set_can_sleep(&mut self, bool)` | `true` | `false` keeps the body and its whole island awake. |
 | `set_bullet(&mut self, bool)`, `bullet(&self) -> bool` | `false` | A bullet that moves fast is swept against dynamic bodies as well as static shapes after the solve, so it cannot tunnel through a thin moving body. Other bodies are swept against static shapes only. Costs a second pass for the bullets that move fast. |
+| `set_debris(&mut self, bool)`, `debris(&self) -> bool` | `false` | A debris body collides with static bodies and with bodies that are not debris, but forms no contact with another debris body and is not swept against one, so a cloud of small pieces costs no piece against piece contacts. Ray casts and queries still see it. A change drops the body's contacts and wakes it. The scene sets it on pieces that destruction made, when they are at most 7 cells along each axis and 50 solid cells. |
 | `set_sleeping(&mut self, bool)` | `false` | `true` stops the body and zeroes its velocity; `false` wakes it. |
 
 `sleeping()` reports the current state. A body sleeps when everything it

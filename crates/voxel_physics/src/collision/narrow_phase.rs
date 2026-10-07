@@ -81,13 +81,13 @@ struct ClipVertex {
 
 /// A contact point before manifold reduction.
 #[derive(Clone, Copy, Debug, Default)]
-struct Candidate {
+pub(super) struct Candidate {
     /// World position.
-    point: Vec3,
+    pub(super) point: Vec3,
     /// Signed distance along the normal.
-    separation: f32,
+    pub(super) separation: f32,
     /// Feature id of the point.
-    feature_id: u32,
+    pub(super) feature_id: u32,
 }
 
 /// Fixed-capacity polygon used by the clipper.
@@ -382,22 +382,18 @@ fn emit_candidate(manifold: &mut Manifold, candidate: &Candidate) {
 
 /// Removes the candidate at `index` by moving the last one into its place and
 /// returns it.
-fn take_candidate(
-    candidates: &mut [Candidate; CLIP_CAPACITY],
-    count: &mut usize,
-    index: usize,
-) -> Candidate {
+fn take_candidate(candidates: &mut [Candidate], count: &mut usize, index: usize) -> Candidate {
     let chosen = candidates[index];
     candidates[index] = candidates[*count - 1];
     *count -= 1;
     chosen
 }
 
-/// Reduces up to 16 candidates to at most four manifold points: the extreme
+/// Reduces candidates to at most four manifold points: the extreme
 /// point along a perpendicular, the point farthest from it, the point that
 /// maximises the triangle area and the point farthest outside that triangle.
-fn reduce_candidates(
-    candidates: &mut [Candidate; CLIP_CAPACITY],
+pub(super) fn reduce_candidates(
+    candidates: &mut [Candidate],
     count: usize,
     normal: Vec3,
     speculative_distance: f32,
@@ -519,7 +515,7 @@ fn closest_points(a: &EdgeSegment, b: &EdgeSegment) -> (Vec3, Vec3) {
 
 /// Copies the accumulated normal impulse from points of the previous manifold
 /// with the same feature id.
-fn warm_start(previous: &Manifold, manifold: &mut Manifold) {
+pub(super) fn warm_start(previous: &Manifold, manifold: &mut Manifold) {
     for point in &mut manifold.points[..manifold.point_count as usize] {
         for old in &previous.points[..previous.point_count as usize] {
             if old.feature_id == point.feature_id {

@@ -1,9 +1,8 @@
 # Physics
 
-The physics layer simulates rigid bodies made of boxes. It is the foundation
-for voxel destruction: a broken-off piece of a voxel grid becomes a rigid body
-whose collider is the set of boxes its voxels decompose into. Voxel-vs-voxel
-contacts, splitting and joints do not exist yet.
+The physics layer simulates rigid bodies made of boxes and of voxel grids. It
+is the foundation for voxel destruction: a broken-off piece of a voxel grid
+becomes a rigid body whose collider is its grid. Joints do not exist yet.
 
 Everything a game touches is in the public API:
 [Rigid body](api/physics/rigid-body.md), [Static body](api/physics/static-body.md),
@@ -44,11 +43,11 @@ world does not read them, the scene does.
 
 ## Where collider materials come from
 
-A voxel body does not carry a `PhysicsMaterial` of its own. When its colliders
-are rebuilt, the grid is greedily decomposed into boxes of one material id
-each, and every box takes its `PhysicsMaterial` from that id's palette entry:
-density, friction, restitution and rolling resistance are copied across and
-clamped non-negative. The palette entry starts from the id's band, so a voxel
+A voxel body does not carry a `PhysicsMaterial` of its own. When its collider
+is rebuilt, the grid becomes one voxel shape, and every cell takes its
+`PhysicsMaterial` from its id's palette entry: density, friction, restitution
+and rolling resistance are copied across and clamped non-negative. A contact
+mixes the materials of the two cells at its deepest point. The palette entry starts from the id's band, so a voxel
 painted into the wood band weighs 600 kg/m³ without anyone configuring it. The
 bands are listed in [the material reference](api/voxel/material.md).
 
@@ -119,6 +118,53 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   axis beats the best face axis by more than the linear slop. Manifolds are
   reduced to at most four points, and feature ids match points across steps so
   accumulated impulses carry over.
+- **Voxel shapes.** A voxel body is one shape: a `shape::Cuboid` whose box is
+  the extent of the grid and whose `voxels` hold `voxels::VoxelCollision`, one
+  byte per cell with a solid bit and six open-face bits, set where the
+  neighbouring cell is empty or outside the grid. Mass, centre of mass and
+  inertia are summed over the solid cells, each a solid cube of its own density.
+  The box is the broadphase proxy, so a hollow body has a loose bound, and a
+  rebuilt collider costs one pass over the grid rather than a decomposition.
+- **Voxel narrowphase** visits only the cells with an open face inside the
+  overlap of the two bounding boxes. Each pair of cells is tested as two cubes
+  by a separating axis test that gives one point halfway between them, or the
+  four corners of the patch they share when they meet face to face. A contact
+  whose axis of least penetration points through a closed face is retried along
+  the open faces alone, which keeps the corner of a tilted cell sinking into a
+  flat face, and drops the contacts of cells side by side. Impulses of a
+  manifold pass to the new points with the same feature id, or the nearest point
+  within 5 cm. A contact whose normal points through a face that touches another
+  solid cell is bent along the open faces when little of it is lost, so a body
+  does not catch on the seams of a flat surface. The points found are grouped by normal, two normals belonging to
+  one group when their dot product exceeds 0.95, and each group is reduced to at
+  most four points. A pair keeps at most four groups, the deepest first. A
+  pair that involves a voxel shape therefore has up to four contacts: the one
+  the broadphase created and up to three siblings it owns (`Contact::parent`
+  and `siblings`), which share its proxies and live and die with it. A group
+  goes to the contact whose last normal it agrees with, by a dot product above
+  0.9, so a contact keeps its accumulated impulses while its normal holds, and
+  a contact left without a group stops touching. The sibling contacts are
+  created, matched and linked after the parallel narrowphase, in contact order,
+  so the result does not depend on the thread count. A manifold is reused only
+  while the primary contact can be, and the siblings follow it. When two cells
+  sink into each other by more than half a cell, the closed faces stop
+  mattering and the pair is parted along the shallowest axis of the two
+  bounding boxes instead, since each side's shell would otherwise push the other
+  way and bodies that overlap that far would never separate.
+- **Voxel queries.** A ray walks the cells of a voxel shape and hits the first
+  solid cell it enters. A swept box is tested against the cells its bounds
+  overlap and a contact is kept only when it leaves through an open face. An
+  overlap test returns the points of each group. Continuous collision sweeps a
+  voxel shape that travelled fast by trying it at steps of half a cell along
+  its travel and stopping it before the first pose that sinks a quarter of a
+  cell into a static shape; a shape that already sinks in at the start is not
+  stopped.
+- **Debris** is a flag of a rigid body. A debris shape pairs with static and
+  kinematic shapes and with rigid shapes that are not debris, so no pair of two
+  debris bodies exists, and a debris bullet's sweep skips other debris. The scene flags a body that
+  destruction made as debris when its grid is at most 7 cells along every axis
+  and holds at most 50 solid cells, and refreshes the flag each time it rebuilds
+  the colliders; a body a game created is never debris.
 - **Narrowphase is skipped** for a pair whose relative pose has moved less
   than ten times the linear slop and rotated less than ten degrees since the
   manifold was built, with a conservative arc bound on the rotation. The cached
@@ -202,7 +248,18 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   `sleep_angular_velocity_threshold`, independently of body size, so small
   voxel pieces cannot sleep while visibly rotating. An island sleeps when every
   member has been below both thresholds for `time_to_sleep` and none has
-  `can_sleep` off, and a sleeping island wakes as a whole.
+  `can_sleep` off, and a sleeping island wakes as a whole. Both thresholds
+  grow with the island, by a fifth for each body beyond two up to three times,
+  because a pile of a thousand bodies always has a few that move a little and
+  would otherwise keep every other body awake. A body's rest timer restarts
+  only when it moves above twice its thresholds; between the thresholds and
+  that it holds, so a body that jitters around a threshold still sleeps. A body
+  below that limit has its velocities multiplied by 0.98 each step, which takes
+  the energy out of the small cycles it can fall into on its contacts; once it
+  has been awake for a second that holds up to a metre per second. A body
+  that has been awake for three seconds and still moves less than half a metre
+  per second counts as at rest, so something that keeps pushing a body a
+  little cannot keep a pile of thousands awake for good.
 - **Solver sets.** Awake bodies, islands and contacts live in the awake set.
   When an island sleeps, its bodies, its touching contacts and its island move
   into a sleeping set of their own and its touching contacts leave the

@@ -60,8 +60,9 @@ The query synchronizes changed body shapes and transforms with the broadphase.
 It neither advances the simulation nor wakes a body. Equal-distance hits are
 resolved in stable body and shape handle order.
 
-Ray casting tests physics box shapes, including the merged box colliders built
-for voxel bodies. It does not identify an individual voxel cell.
+Ray casting tests physics box shapes and walks the solid cells of voxel shapes,
+so a hollow voxel body is hit from inside and outside. It does not identify an
+individual voxel cell.
 
 See also: [Physics world](physics-world.md),
 [Rigid body](rigid-body.md), [Static body](static-body.md).

@@ -10,8 +10,8 @@ Box sweeps and box overlaps against the physics world. `Query` describes an
 oriented box moved along a straight translation, and `World::shape_cast`
 returns the first box shape it touches. `OverlapQuery` describes a box held
 still, and `World::shape_overlap` fills a caller-owned slice with the contacts
-where it penetrates other shapes. Both ignore voxel cells and test the physics
-box shapes, like [ray casting](ray-cast.md).
+where it penetrates other shapes. Both test the solid cells of voxel shapes
+and the physics box shapes, like [ray casting](ray-cast.md).
 
 `Scene::shape_cast` and `Scene::shape_overlap` run the same queries and attach
 the owning entity to each result as `SceneShapeCastHit` and

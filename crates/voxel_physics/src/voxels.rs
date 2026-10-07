@@ -1,0 +1,315 @@
+//! Voxel collision data: one byte per cell holding a solid bit and the six
+//! faces that touch empty space, so only the shell of a body takes part in
+//! collision.
+//!
+//! The cell `(x, y, z)` lies between `(x, y, z) * size` and
+//! `(x + 1, y + 1, z + 1) * size` in the grid's own space. A shape that holds
+//! voxels places that space with the transform of its [`crate::shape::Cuboid`],
+//! whose box is the extent of the grid, so its centre is the middle of the
+//! grid.
+
+use std::sync::OnceLock;
+
+use crate::material::Material;
+use voxel_math::{Basis, Vec3};
+
+/// Bit of a cell that is set while the cell is solid.
+pub const SOLID: u8 = 0x80;
+
+/// Bits of a cell that say which faces touch empty space, in the order -x, +x,
+/// -y, +y, -z, +z.
+pub const OPEN_FACES: u8 = 0x3F;
+
+/// Number of palette entries a voxel shape holds materials for.
+pub const PALETTE_SIZE: usize = 256;
+
+/// Mass, centre of mass and inertia of a voxel shape in its own space.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VoxelMass {
+    /// Total mass in kilograms.
+    pub mass: f32,
+    /// Centre of mass in the grid's space, from the middle of the grid.
+    pub center: Vec3,
+    /// Inertia tensor about the centre of mass.
+    pub inertia: Basis,
+}
+
+/// The collision data of a voxel grid: which cells are solid, which of their
+/// faces are open, and the material of each cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoxelCollision {
+    /// Cells along each axis.
+    dims: [u32; 3],
+    /// Edge length of a cell in metres.
+    size: f32,
+    /// Solid bit and open-face bits of each cell, x fastest, then y, then z.
+    flags: Vec<u8>,
+    /// Palette id of each cell.
+    ids: Vec<u8>,
+    /// Physics material of each palette id.
+    materials: Vec<Material>,
+    /// Number of solid cells.
+    solid_count: u32,
+    /// Mass properties of the solid cells, summed the first time they are
+    /// asked for: a static body never needs them.
+    mass: OnceLock<VoxelMass>,
+}
+
+/// Returns the index of a cell in a grid of `dims`.
+const fn index_of(dims: [u32; 3], x: u32, y: u32, z: u32) -> usize {
+    x as usize + dims[0] as usize * (y as usize + dims[1] as usize * z as usize)
+}
+
+impl VoxelCollision {
+    /// Builds the collision data of a grid of palette ids, x fastest, then y,
+    /// then z. A cell is solid when its id is physical and every missing
+    /// palette entry takes the default material. Mass properties use each
+    /// cell's density, the cell as a solid cube.
+    ///
+    /// # Panics
+    ///
+    /// When `ids` does not hold one id per cell.
+    pub fn new(
+        dims: [u32; 3],
+        size: f32,
+        ids: Vec<u8>,
+        physical: &[bool; PALETTE_SIZE],
+        materials: &[Material],
+    ) -> Self {
+        let count = dims[0] as usize * dims[1] as usize * dims[2] as usize;
+        assert_eq!(ids.len(), count, "one id per cell");
+        let used = ids
+            .iter()
+            .copied()
+            .max()
+            .map_or(1, |id| usize::from(id) + 1);
+        let mut table = materials[..used.min(materials.len())].to_vec();
+        table.resize(used, Material::default());
+        let mut solid_count = 0_u32;
+        let flags = ids
+            .iter()
+            .map(|&id| {
+                if physical[usize::from(id)] {
+                    solid_count += 1;
+                    SOLID
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let mut collision = Self {
+            dims,
+            size,
+            flags,
+            ids,
+            materials: table,
+            solid_count,
+            mass: OnceLock::new(),
+        };
+        collision.mark_open_faces();
+        collision
+    }
+
+    /// Returns the number of cells along each axis.
+    pub const fn dims(&self) -> [u32; 3] {
+        self.dims
+    }
+
+    /// Returns the edge length of a cell in metres.
+    pub const fn size(&self) -> f32 {
+        self.size
+    }
+
+    /// Returns half the extent of the grid along each axis.
+    pub fn half_extents(&self) -> Vec3 {
+        Vec3::new(
+            self.dims[0] as f32 * self.size * 0.5,
+            self.dims[1] as f32 * self.size * 0.5,
+            self.dims[2] as f32 * self.size * 0.5,
+        )
+    }
+
+    /// Returns the number of solid cells.
+    pub const fn solid_count(&self) -> u32 {
+        self.solid_count
+    }
+
+    /// Returns the mass properties of the solid cells, summing them on the
+    /// first call.
+    pub fn mass(&self) -> &VoxelMass {
+        self.mass.get_or_init(|| self.compute_mass())
+    }
+
+    /// Returns the flag byte of a cell, zero outside the grid.
+    pub fn flags_at(&self, x: i32, y: i32, z: i32) -> u8 {
+        if x < 0
+            || y < 0
+            || z < 0
+            || x as u32 >= self.dims[0]
+            || y as u32 >= self.dims[1]
+            || z as u32 >= self.dims[2]
+        {
+            return 0;
+        }
+        self.flags[index_of(self.dims, x as u32, y as u32, z as u32)]
+    }
+
+    /// Returns the physics material of a cell, the default outside the grid.
+    pub fn material_at(&self, x: i32, y: i32, z: i32) -> &Material {
+        if x < 0
+            || y < 0
+            || z < 0
+            || x as u32 >= self.dims[0]
+            || y as u32 >= self.dims[1]
+            || z as u32 >= self.dims[2]
+        {
+            return &self.materials[0];
+        }
+        let id = self.ids[index_of(self.dims, x as u32, y as u32, z as u32)];
+        &self.materials[usize::from(id)]
+    }
+
+    /// Returns the centre of a cell relative to the middle of the grid.
+    pub fn cell_center(&self, x: i32, y: i32, z: i32) -> Vec3 {
+        let half = self.half_extents();
+        Vec3::new(
+            (x as f32 + 0.5) * self.size - half.x,
+            (y as f32 + 0.5) * self.size - half.y,
+            (z as f32 + 0.5) * self.size - half.z,
+        )
+    }
+
+    /// Returns the cell that contains a point given relative to the middle of
+    /// the grid, which may lie outside the grid.
+    pub fn cell_of(&self, point: Vec3) -> [i32; 3] {
+        let half = self.half_extents();
+        let inverse = 1.0 / self.size;
+        [
+            ((point.x + half.x) * inverse).floor() as i32,
+            ((point.y + half.y) * inverse).floor() as i32,
+            ((point.z + half.z) * inverse).floor() as i32,
+        ]
+    }
+
+    /// Sets the open-face bits of every solid cell: a face is open when the
+    /// neighbour across it is not solid or lies outside the grid.
+    fn mark_open_faces(&mut self) {
+        let [nx, ny, nz] = self.dims.map(|n| n as usize);
+        let stride_y = nx;
+        let stride_z = nx * ny;
+        let solid = |flags: &[u8], index: usize| flags[index] & SOLID != 0;
+        let mut open = vec![0_u8; self.flags.len()];
+        for z in 0..nz {
+            for y in 0..ny {
+                let row = y * stride_y + z * stride_z;
+                for x in 0..nx {
+                    let index = row + x;
+                    if self.flags[index] & SOLID == 0 {
+                        continue;
+                    }
+                    let flags = &self.flags;
+                    let mut bits = 0_u8;
+                    bits |= u8::from(x == 0 || !solid(flags, index - 1));
+                    bits |= u8::from(x + 1 == nx || !solid(flags, index + 1)) << 1;
+                    bits |= u8::from(y == 0 || !solid(flags, index - stride_y)) << 2;
+                    bits |= u8::from(y + 1 == ny || !solid(flags, index + stride_y)) << 3;
+                    bits |= u8::from(z == 0 || !solid(flags, index - stride_z)) << 4;
+                    bits |= u8::from(z + 1 == nz || !solid(flags, index + stride_z)) << 5;
+                    open[index] = bits;
+                }
+            }
+        }
+        for (flag, bits) in self.flags.iter_mut().zip(open) {
+            if *flag & SOLID != 0 {
+                *flag |= bits;
+            }
+        }
+    }
+
+    /// Sums the cells into a mass, a centre of mass and an inertia tensor,
+    /// each cell a solid cube of its own density. The cells are gathered by
+    /// palette id first, so a cell costs a few additions.
+    fn compute_mass(&self) -> VoxelMass {
+        #[derive(Clone, Copy, Default)]
+        struct Moments {
+            count: f64,
+            sum: [f64; 3],
+            product: [f64; 6],
+        }
+        let dims = self.dims;
+        let half = self.half_extents();
+        let mut moments = vec![Moments::default(); PALETTE_SIZE];
+        let mut index = 0;
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    if self.flags[index] & SOLID != 0 {
+                        let bucket = &mut moments[usize::from(self.ids[index])];
+                        let r = [
+                            (f64::from(x) + 0.5) * f64::from(self.size) - f64::from(half.x),
+                            (f64::from(y) + 0.5) * f64::from(self.size) - f64::from(half.y),
+                            (f64::from(z) + 0.5) * f64::from(self.size) - f64::from(half.z),
+                        ];
+                        bucket.count += 1.0;
+                        for (sum, value) in bucket.sum.iter_mut().zip(r) {
+                            *sum += value;
+                        }
+                        bucket.product[0] += r[0] * r[0];
+                        bucket.product[1] += r[1] * r[1];
+                        bucket.product[2] += r[2] * r[2];
+                        bucket.product[3] += r[0] * r[1];
+                        bucket.product[4] += r[0] * r[2];
+                        bucket.product[5] += r[1] * r[2];
+                    }
+                    index += 1;
+                }
+            }
+        }
+        let volume = f64::from(self.size).powi(3);
+        let mut total = 0.0_f64;
+        let mut weighted = [0.0_f64; 3];
+        let mut second = [0.0_f64; 6];
+        let mut own = 0.0_f64;
+        for (id, bucket) in moments.iter().enumerate() {
+            if bucket.count == 0.0 {
+                continue;
+            }
+            let density = f64::from(self.materials[id].density);
+            let weight = density * volume;
+            total += weight * bucket.count;
+            for (total_sum, value) in weighted.iter_mut().zip(bucket.sum) {
+                *total_sum += weight * value;
+            }
+            for (term, value) in second.iter_mut().zip(bucket.product) {
+                *term += weight * value;
+            }
+            own += weight * bucket.count;
+        }
+        if total <= 0.0 {
+            return VoxelMass::default();
+        }
+        let center = [
+            weighted[0] / total,
+            weighted[1] / total,
+            weighted[2] / total,
+        ];
+        let cell_inertia = own * f64::from(self.size).powi(2) / 6.0;
+        let about =
+            |a: usize, b: usize, index: usize| second[index] - total * center[a] * center[b];
+        let xx = about(0, 0, 0);
+        let yy = about(1, 1, 1);
+        let zz = about(2, 2, 2);
+        let xy = about(0, 1, 3);
+        let xz = about(0, 2, 4);
+        let yz = about(1, 2, 5);
+        VoxelMass {
+            mass: total as f32,
+            center: Vec3::new(center[0] as f32, center[1] as f32, center[2] as f32),
+            inertia: Basis::new(
+                Vec3::new((yy + zz + cell_inertia) as f32, -xy as f32, -xz as f32),
+                Vec3::new(-xy as f32, (xx + zz + cell_inertia) as f32, -yz as f32),
+                Vec3::new(-xz as f32, -yz as f32, (xx + yy + cell_inertia) as f32),
+            ),
+        }
+    }
+}

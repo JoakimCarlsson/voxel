@@ -23,7 +23,7 @@ The counters are:
 | Group | Counters |
 | --- | --- |
 | `scene` | entities, inactive entities, groups, queued destroys, changes, behaviours, spawns |
-| `physics` | steps, awake, sleeping, inactive and static bodies, broad phase pairs, contacts, contact points, islands, contact colours, overflow contacts |
+| `physics` | steps, awake, sleeping, inactive and static bodies, broad phase pairs, contacts, contact points, islands, contact colours, overflow contacts, longest awake seconds, bodies awake over 10 seconds, moving bodies, fastest speed, largest island, the position, speed and cells of the busiest body, bodies that cannot sleep, islands awaiting a split |
 | `transforms` | dirty, invalidated, resolved, synchronized, interpolated |
 | `render` | grids, lights, voxel cells, pixels |
 | `animation` | players, playing |

@@ -308,6 +308,49 @@ impl Table {
         id
     }
 
+    /// Creates a contact that the contact `parent` owns, for another contact
+    /// normal of the same pair of shapes, and files it as awake or disabled.
+    /// It is not in the pair index. Returns its id, which is also stored in
+    /// the first free sibling slot of the parent.
+    pub fn create_sibling<R: RigidEdgeLists + ?Sized>(
+        &mut self,
+        parent: u32,
+        awake: bool,
+        rigid: &mut R,
+    ) -> u32 {
+        let owner = self.contacts[parent as usize];
+        let id = match self.free_contacts.pop() {
+            Some(id) => id,
+            None => {
+                self.contacts.push(Contact::default());
+                (self.contacts.len() - 1) as u32
+            }
+        };
+        self.contacts[id as usize] = Contact {
+            alive: true,
+            shape_a: owner.shape_a,
+            shape_b: owner.shape_b,
+            proxy_a: owner.proxy_a,
+            proxy_b: owner.proxy_b,
+            parent,
+            ..Contact::default()
+        };
+        let slot = self.contacts[parent as usize]
+            .siblings
+            .iter()
+            .position(|&sibling| sibling == NULL_LINK)
+            .expect("a contact owns at most one sibling per extra normal");
+        self.contacts[parent as usize].siblings[slot] = id;
+        self.add_edge(id, EdgeSide::A, rigid);
+        self.add_edge(id, EdgeSide::B, rigid);
+        if awake {
+            self.awake_add(id);
+        } else {
+            self.disabled_add(id);
+        }
+        id
+    }
+
     /// Destroys a contact and releases it from the pair index, both edge lists
     /// and whichever list holds it: the graph, the awake list, the disabled
     /// list, or the contact list of a sleeping set, which must then be passed
@@ -320,10 +363,20 @@ impl Table {
         sleeping_contacts: Option<&mut Vec<u32>>,
     ) {
         let contact = self.contacts[id as usize];
-        self.contact_index.remove(&pair_key(shape::Pair {
+        let key = pair_key(shape::Pair {
             a: contact.shape_a,
             b: contact.shape_b,
-        }));
+        });
+        if self.contact_index.get(&key) == Some(&id) {
+            self.contact_index.remove(&key);
+        }
+        if contact.parent != NULL_LINK {
+            for sibling in &mut self.contacts[contact.parent as usize].siblings {
+                if *sibling == id {
+                    *sibling = NULL_LINK;
+                }
+            }
+        }
         self.remove_edge(id, EdgeSide::A, rigid);
         self.remove_edge(id, EdgeSide::B, rigid);
         if contact.color != NULL_LINK {

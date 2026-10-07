@@ -151,7 +151,18 @@ pub struct Contact {
     pub island_local: u32,
     /// Position of the contact in the edge list of each of its two shapes.
     pub edge_local: [u32; 2],
+    /// Contact that owns this one, or [`NULL_LINK`] for a contact that stands
+    /// on its own. A pair that involves a voxel shape has one contact per
+    /// contact normal: the first is created with the pair and owns the others,
+    /// which are created and destroyed with it.
+    pub parent: u32,
+    /// The contacts this one owns, or [`NULL_LINK`].
+    pub siblings: [u32; MAX_SIBLINGS],
 }
+
+/// Most contacts a contact owns: one for each contact normal of a pair of
+/// shapes beyond the first.
+pub const MAX_SIBLINGS: usize = 3;
 
 impl Default for Contact {
     /// Returns an empty slot: null proxies, no links and no points.
@@ -177,6 +188,8 @@ impl Default for Contact {
             island: NULL_LINK,
             island_local: NULL_LINK,
             edge_local: [NULL_LINK, NULL_LINK],
+            parent: NULL_LINK,
+            siblings: [NULL_LINK; MAX_SIBLINGS],
         }
     }
 }

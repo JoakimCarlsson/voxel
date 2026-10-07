@@ -22,6 +22,10 @@ pub const FLAG_SLEEPING: u32 = 1 << 3;
 /// positive mass and so can collide.
 pub const FLAG_COLLIDABLE: u32 = 1 << 4;
 
+/// Bit of [`RigidState::flags`] that is set while the body is debris and does
+/// not collide with other debris.
+pub const FLAG_DEBRIS: u32 = 1 << 5;
+
 /// The state of a rigid body that a mirror reads, as plain fields with a fixed
 /// layout and no padding: every field is four bytes wide or a group of such.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +85,9 @@ impl Rigid {
         }
         if self.collidable {
             flags |= FLAG_COLLIDABLE;
+        }
+        if self.debris {
+            flags |= FLAG_DEBRIS;
         }
         RigidState {
             transform: self.transform,

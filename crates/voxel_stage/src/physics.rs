@@ -19,6 +19,11 @@ use crate::destruction::StageHost;
 use crate::error::StageError;
 use crate::stage::Stage;
 
+/// The height, in metres, below which a voxel body that is still falling is
+/// destroyed: nothing is ever there to stop it, and it would otherwise cost a
+/// step and a place in the render volume for as long as the scene runs.
+pub const LOWEST_BODY_HEIGHT: f32 = -100.0;
+
 /// The destruction settings a stage starts with.
 pub const fn default_destruction_settings() -> DestructionSettings {
     DestructionSettings {
@@ -349,6 +354,7 @@ impl Stage {
         self.sim.stats = table.outcome().stats;
         self.sim.breaks.clone_from(&table.outcome().breaks);
         self.sim.table = table;
+        self.queue_fallen_bodies();
         result.map_err(|failure| {
             StageError::new(
                 failure
@@ -356,6 +362,32 @@ impl Stage {
                     .unwrap_or_else(|| "the physics step failed".to_owned()),
             )
         })
+    }
+
+    /// Queues the entities of the dynamic voxel bodies that fell below
+    /// [`LOWEST_BODY_HEIGHT`] for destruction.
+    fn queue_fallen_bodies(&mut self) {
+        let fallen: Vec<Handle> = self
+            .sim
+            .table
+            .handles()
+            .iter()
+            .copied()
+            .filter(|&handle| {
+                self.sim
+                    .table
+                    .get(handle)
+                    .filter(|body| body.rigid.is_valid())
+                    .and_then(|body| self.sim.world.find_rigid_body(rigid_of(body.rigid)))
+                    .is_some_and(|rigid| rigid.position().y < LOWEST_BODY_HEIGHT)
+            })
+            .collect();
+        for handle in fallen {
+            let entity = self.voxel_body_entity(handle);
+            if entity.is_valid() {
+                let _ = self.queue_destroy_entity(entity);
+            }
+        }
     }
 
     /// The destruction settings.

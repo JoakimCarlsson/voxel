@@ -11,6 +11,8 @@ pub mod manifold;
 mod narrow_phase;
 pub mod ray_cast;
 pub mod shape_cast;
+pub mod voxel_cast;
+pub mod voxel_narrow;
 
 pub use aabb_tree::{AabbTree, NULL_NODE, NodeId};
 pub use broad_phase::{BroadPhase, NULL_PROXY, ProxyId};

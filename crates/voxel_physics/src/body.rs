@@ -26,6 +26,7 @@ pub use identity::{RigidHandle, RigidTag, StaticHandle, StaticTag};
 pub use mass_properties::{MassProperties, box_inertia, box_volume, steiner};
 pub use rigid::Rigid;
 pub use state::{
-    FLAG_BULLET, FLAG_CAN_SLEEP, FLAG_COLLIDABLE, FLAG_SIMULATED, FLAG_SLEEPING, RigidState,
+    FLAG_BULLET, FLAG_CAN_SLEEP, FLAG_COLLIDABLE, FLAG_DEBRIS, FLAG_SIMULATED, FLAG_SLEEPING,
+    RigidState,
 };
 pub use statics::Static;

@@ -14,3 +14,4 @@ mod frame;
 mod realization;
 mod scene;
 mod ui;
+mod voxel_physics;

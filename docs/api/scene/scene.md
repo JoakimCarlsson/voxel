@@ -192,11 +192,11 @@ its voxels and draws again unchanged when the entity is reactivated.
 ## Voxel bodies
 
 `create_voxel_body` creates an owned voxel grid paired with either a rigid or
-static physics body. Editing its grid causes exact greedy-box colliders to be
+static physics body. Editing its grid causes its voxel collider to be
 rebuilt before the next physics step. Access the owned handles with
 `voxel_body_grid`, `voxel_body_rigid_body` and `voxel_body_static_body`, or from
 its entity with `find_voxel_body`, `find_voxel_grid`, `find_rigid_body` and
-`find_static_body`. Destroying any owned object destroys the whole voxel body.
+`find_static_body`. Destroying any owned object destroys the whole voxel body. A dynamic voxel body that falls below 100 m under the origin is queued for destruction, since nothing is there to stop it; `voxel_stage::LOWEST_BODY_HEIGHT` is that height.
 Because a voxel body owns those three slots on its entity, attaching it requires
 an entity with no voxel grid and no physics body, and a later voxel grid, rigid
 body, or static body on the same entity is rejected.
