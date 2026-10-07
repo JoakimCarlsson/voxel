@@ -4,8 +4,9 @@
 use voxel_document as doc;
 use voxel_math::{Vec3, select_clamp, select_max};
 use voxel_render::frame::{
-    AmbientSource, Atmosphere, AutoExposure, BackgroundMode, Clouds, Color, Environment,
-    ExposureMode, Fog, SkyModel, Tonemapper, WeatherMap, WorldVolume, WorldVolumeDims,
+    AmbientSource, Atmosphere, AutoExposure, BackgroundMode, Clouds, Color, DepthOfField,
+    Environment, ExposureMode, Fog, MotionBlur, SkyModel, Tonemapper, WeatherMap, WorldVolume,
+    WorldVolumeDims,
 };
 use voxel_scene::{volume_dims, volume_size};
 
@@ -140,6 +141,11 @@ impl SceneEnvironment {
             doc::Tonemapper::Linear => Tonemapper::Linear,
             doc::Tonemapper::Aces => Tonemapper::Aces,
         };
+        values.depth_of_field = depth_of_field(&settings.depth_of_field);
+        values.motion_blur = MotionBlur {
+            enabled: settings.motion_blur.enabled,
+            shutter: select_clamp(settings.motion_blur.shutter, 0.0, 1.0),
+        };
         values.fog = fog(&settings.fog);
         values.clouds = clouds(&settings.clouds);
         values.atmosphere = atmosphere(&settings.atmosphere);
@@ -197,6 +203,17 @@ impl SceneEnvironment {
                 Tonemapper::Linear => doc::Tonemapper::Linear,
                 Tonemapper::Aces => doc::Tonemapper::Aces,
             },
+            depth_of_field: doc::DepthOfField {
+                enabled: values.depth_of_field.enabled,
+                auto_focus: values.depth_of_field.auto_focus,
+                focus_distance: values.depth_of_field.focus_distance,
+                aperture: values.depth_of_field.aperture,
+                max_radius: values.depth_of_field.max_radius,
+            },
+            motion_blur: doc::MotionBlur {
+                enabled: values.motion_blur.enabled,
+                shutter: values.motion_blur.shutter,
+            },
             fog: doc::Fog {
                 enabled: values.fog.enabled,
                 color: authored_color(values.fog.color),
@@ -229,6 +246,17 @@ fn auto_exposure(settings: &doc::AutoExposure) -> AutoExposure {
         maximum: select_max(settings.maximum, minimum),
         speed: select_max(settings.speed, 0.0),
         key: select_max(settings.key, MIN_EXPOSURE),
+    }
+}
+
+/// Applies the limits of the depth of field.
+fn depth_of_field(settings: &doc::DepthOfField) -> DepthOfField {
+    DepthOfField {
+        enabled: settings.enabled,
+        auto_focus: settings.auto_focus,
+        focus_distance: select_clamp(settings.focus_distance, 0.1, 10_000.0),
+        aperture: select_clamp(settings.aperture, 0.0, 1.0),
+        max_radius: select_clamp(settings.max_radius, 1.0, 32.0),
     }
 }
 

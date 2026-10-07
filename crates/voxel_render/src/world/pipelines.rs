@@ -4,14 +4,13 @@
 use wgpu::TextureFormat::{R32Uint, Rg32Uint, Rgba16Float, Rgba32Float, Rgba32Uint};
 
 use crate::world::clouds::NOISE_FORMAT;
-use crate::world::fog;
 use crate::world::layout::{
-    filtered_texture, filtering_sampler, layout, params_layout, sampled_texture,
-    sampled_texture_3d, storage_buffer, storage_texture, storage_texture_3d, uniform_buffer,
+    filtered_texture, filtering_sampler, layout, params_layout, sampled_texture, storage_buffer,
+    storage_texture, storage_texture_3d, uniform_buffer,
 };
 use crate::world::shader::{
-    ATMOSPHERE, CLOUDS, COVER, FOG, FOG_SHADOW, FRAME, LIGHT_SAMPLE, LIGHTING, NOISE,
-    PARTICLE_VOLUME, SKY, TONEMAP_CURVE, TRACE, WEATHER, module,
+    ATMOSPHERE, CLOUDS, COVER, FOG, FRAME, LIGHT_SAMPLE, LIGHTING, NOISE, PARTICLE_VOLUME, POST,
+    REPROJECT, SKY, TONEMAP_CURVE, TRACE, WEATHER, module,
 };
 
 /// Threads along one side of a compute workgroup.
@@ -157,8 +156,20 @@ pub struct Pipelines {
     pub atrous: ComputePass,
     /// The HDR composite.
     pub composite: ComputePass,
+    /// Resolves the glass checkerboard.
+    pub glass_resolve: ComputePass,
+    /// Marks the pixels the history holds nothing of.
+    pub disocclusion: ComputePass,
     /// Temporal anti-aliasing.
     pub taa: ComputePass,
+    /// Motion blur.
+    pub motion_blur: ComputePass,
+    /// Measures the auto focus distance.
+    pub dof_focus: ComputePass,
+    /// Pairs the colour with its depth of field blur radius.
+    pub dof_prepare: ComputePass,
+    /// Gathers the depth of field blur.
+    pub dof_gather: ComputePass,
     /// Bloom downsample.
     pub bloom_down: ComputePass,
     /// Bloom upsample.
@@ -177,11 +188,9 @@ pub struct Pipelines {
     pub cloud_march: ComputePass,
     /// Resolves the cloud march over time.
     pub cloud_resolve: ComputePass,
-    /// Bakes the sun's visibility into the fog volume.
-    pub fog_shadow: ComputePass,
-    /// Marches fog rays.
+    /// Traces the light the fog scatters.
     pub fog_march: ComputePass,
-    /// Resolves the noisy fog over time.
+    /// Filters the noisy fog light.
     pub fog_resolve: ComputePass,
     /// Exposure, tone curve and encoding to the target.
     pub tonemap: RasterPass,
@@ -291,6 +300,7 @@ impl Pipelines {
                     LIGHT_SAMPLE,
                     ATMOSPHERE,
                     SKY,
+                    FOG,
                     include_str!("../shaders/composite.wgsl"),
                 ],
                 frame_layout,
@@ -308,13 +318,40 @@ impl Pipelines {
                     read(10),
                     read(11),
                     read(12),
+                    write(13),
+                    write(14),
+                ],
+                None,
+            ),
+            glass_resolve: ComputePass::new(
+                device,
+                "glass resolve",
+                &[FRAME, include_str!("../shaders/glass_resolve.wgsl")],
+                frame_layout,
+                &[read(0), read(1), read(2), write(3), read(4)],
+                None,
+            ),
+            disocclusion: ComputePass::new(
+                device,
+                "disocclusion",
+                &[
+                    FRAME,
+                    REPROJECT,
+                    include_str!("../shaders/disocclusion.wgsl"),
+                ],
+                frame_layout,
+                &[
+                    read(0),
+                    read_uint(1),
+                    read_uint(2),
+                    storage_texture(3, R32Uint),
                 ],
                 None,
             ),
             taa: ComputePass::new(
                 device,
                 "taa",
-                &[FRAME, NOISE, include_str!("../shaders/taa.wgsl")],
+                &[FRAME, REPROJECT, include_str!("../shaders/taa.wgsl")],
                 frame_layout,
                 &[
                     read(0),
@@ -325,8 +362,54 @@ impl Pipelines {
                     write(5),
                     storage_texture(6, Rg32Uint),
                     read(7),
+                    read_uint(8),
                 ],
                 None,
+            ),
+            motion_blur: ComputePass::new(
+                device,
+                "motion blur",
+                &[FRAME, POST, include_str!("../shaders/motion_blur.wgsl")],
+                frame_layout,
+                &[read(0), read(1), read_uint(2), write(3)],
+                Some(&params),
+            ),
+            dof_focus: ComputePass::new(
+                device,
+                "dof focus",
+                &[FRAME, POST, include_str!("../shaders/dof_focus.wgsl")],
+                frame_layout,
+                &[
+                    read(0),
+                    storage_buffer(1, wgpu::ShaderStages::COMPUTE, false),
+                ],
+                Some(&params),
+            ),
+            dof_prepare: ComputePass::new(
+                device,
+                "dof prepare",
+                &[FRAME, POST, include_str!("../shaders/dof_prepare.wgsl")],
+                frame_layout,
+                &[
+                    read(0),
+                    read(1),
+                    storage_buffer(2, wgpu::ShaderStages::COMPUTE, true),
+                    write(3),
+                ],
+                Some(&params),
+            ),
+            dof_gather: ComputePass::new(
+                device,
+                "dof gather",
+                &[
+                    FRAME,
+                    NOISE,
+                    POST,
+                    include_str!("../shaders/dof_gather.wgsl"),
+                ],
+                frame_layout,
+                &[read(0), write(1)],
+                Some(&params),
             ),
             bloom_down: ComputePass::new(
                 device,
@@ -374,6 +457,7 @@ impl Pipelines {
                     LIGHT_SAMPLE,
                     ATMOSPHERE,
                     SKY,
+                    FOG,
                     include_str!("../shaders/reflection.wgsl"),
                 ],
                 frame_layout,
@@ -449,23 +533,6 @@ impl Pipelines {
                 ],
                 None,
             ),
-            fog_shadow: ComputePass::new(
-                device,
-                "fog shadow",
-                &[
-                    FRAME,
-                    TRACE,
-                    NOISE,
-                    LIGHTING,
-                    LIGHT_SAMPLE,
-                    PARTICLE_VOLUME,
-                    FOG_SHADOW,
-                    include_str!("../shaders/fog_shadow_pass.wgsl"),
-                ],
-                frame_layout,
-                &[storage_texture_3d(0, fog::FORMAT)],
-                Some(&params),
-            ),
             fog_march: ComputePass::new(
                 device,
                 "fog march",
@@ -477,19 +544,18 @@ impl Pipelines {
                     LIGHT_SAMPLE,
                     PARTICLE_VOLUME,
                     FOG,
-                    FOG_SHADOW,
                     include_str!("../shaders/fog_march.wgsl"),
                 ],
                 frame_layout,
-                &[read(0), write(1), sampled_texture_3d(2)],
-                Some(&params),
+                &[read(0), write(1)],
+                None,
             ),
             fog_resolve: ComputePass::new(
                 device,
                 "fog resolve",
                 &[FRAME, FOG, include_str!("../shaders/fog_resolve.wgsl")],
                 frame_layout,
-                &[read(0), read(1), read(2), write(3), write(4)],
+                &[read(0), read(1), write(2)],
                 None,
             ),
             tonemap,

@@ -30,9 +30,6 @@ pub const PARTICLE_VOLUME: &str = include_str!("../shaders/particle_volume.wgsl"
 /// Fog density and phase.
 pub const FOG: &str = include_str!("../shaders/fog.wgsl");
 
-/// Fog sun visibility.
-pub const FOG_SHADOW: &str = include_str!("../shaders/fog_shadow.wgsl");
-
 /// Procedural clouds.
 pub const CLOUDS: &str = include_str!("../shaders/clouds.wgsl");
 
@@ -47,6 +44,12 @@ pub const PARTICLE: &str = include_str!("../shaders/particle.wgsl");
 
 /// Ray-free particle lighting.
 pub const PARTICLE_ANALYTIC: &str = include_str!("../shaders/particle_analytic.wgsl");
+
+/// The block of the depth of field and motion blur passes.
+pub const POST: &str = include_str!("../shaders/post.wgsl");
+
+/// The previous pixel of a pixel's surface, shared by the disocclusion and temporal passes.
+pub const REPROJECT: &str = include_str!("../shaders/reproject.wgsl");
 
 /// The tone curve.
 pub const TONEMAP_CURVE: &str = include_str!("../shaders/tonemap_curve.wgsl");

@@ -1,6 +1,10 @@
 // The HDR composite: shades every pixel from the G-buffer, the denoised
-// visibility, sky, glass, fog and particles. Needs frame.wgsl, trace.wgsl,
-// lighting.wgsl, noise.wgsl, light_sample.wgsl, atmosphere.wgsl and sky.wgsl.
+// visibility, sky, glass, fog and particles. A glass sample of the
+// checkerboard writes its own surface, and beside it the tinted share of what
+// lies behind that passes through and the fog and particle light in front of
+// it, which the temporal pass combines with the neighbouring samples. Needs frame.wgsl, trace.wgsl,
+// lighting.wgsl, noise.wgsl, light_sample.wgsl, atmosphere.wgsl, sky.wgsl and
+// fog.wgsl.
 
 @group(1) @binding(0) var gbuffer_position: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_albedo: texture_2d<f32>;
@@ -15,6 +19,8 @@
 @group(1) @binding(10) var cloud_light: texture_2d<f32>;
 @group(1) @binding(11) var cloud_sky_visibility: texture_2d<f32>;
 @group(1) @binding(12) var reflection_light: texture_2d<f32>;
+@group(1) @binding(13) var glass_tint: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(14) var glass_front: texture_storage_2d<rgba16float, write>;
 
 const UPSAMPLE_PLANE_TOLERANCE: f32 = 0.25;
 const FOG_MINIMUM_UPSAMPLE_WEIGHT: f32 = 0.1;
@@ -53,8 +59,8 @@ fn clouded_sky(px: vec2<i32>, direction: vec3<f32>) -> vec3<f32> {
     return parts.scattered * clouds.visibility + clouds.light.rgb + parts.space * clouds.light.a;
 }
 
-// The weighted fog taps within `reach` fog texels of `base` that belong to the same surface or sky as the target; xyz and w hold the summed radiance and transmittance, and the weight sum is returned beside them.
-fn fog_taps(coord: vec2<f32>, base: vec2<i32>, reach: i32, target_sky: bool, target_depth: f32, sum: ptr<function, vec4<f32>>) -> f32 {
+// The weighted fog light taps within `reach` fog texels of `base` that belong to the same surface or sky as the target, summed into `sum`; the weight sum is returned.
+fn fog_taps(coord: vec2<f32>, base: vec2<i32>, reach: i32, target_sky: bool, target_depth: f32, sum: ptr<function, vec3<f32>>) -> f32 {
     let last = vec2<i32>(fog_extent()) - 1;
     var weight_sum = 0.0;
     for (var y = 1 - reach; y <= reach; y++) {
@@ -66,37 +72,43 @@ fn fog_taps(coord: vec2<f32>, base: vec2<i32>, reach: i32, target_sky: bool, tar
             if (sky != target_sky) {
                 continue;
             }
-            let difference = abs(min(depth, frame.fog_distance) - target_depth);
+            let difference = abs(fog_reach(depth) - target_depth);
             let tolerance = 0.1 * target_depth + frame.voxel_size;
             if (!sky && difference > tolerance) {
                 continue;
             }
             let offset = vec2<f32>(tap) - coord;
             let weight = exp(-2.0 * dot(offset, offset));
-            *sum += textureLoad(fog_light, tap, 0) * weight;
+            *sum += textureLoad(fog_light, tap, 0).rgb * weight;
             weight_sum += weight;
         }
     }
     return weight_sum;
 }
 
-// The fog radiance and transmittance at `px`, bilinearly upsampled from the fog resolution. A pixel whose nearest taps all belong to another surface, as beside a thin pole, searches wider instead of going without fog.
-fn upsampled_fog(px: vec2<i32>) -> vec4<f32> {
+// The fog light at `px`, bilinearly upsampled from the fog resolution. A pixel whose nearest taps all belong to another surface, as beside a thin pole, searches wider instead of going without it.
+fn upsampled_fog_light(px: vec2<i32>, target_distance: f32) -> vec3<f32> {
     let coord = (vec2<f32>(px) + 0.5) / f32(FOG_SCALE) - 0.5;
     let base = vec2<i32>(floor(coord));
-    let target_distance = textureLoad(gbuffer_position, px, 0).w;
     let target_sky = target_distance <= 0.0;
-    let target_depth = select(min(target_distance, frame.fog_distance), frame.fog_distance, target_sky);
-    var sum = vec4<f32>(0.0);
+    let target_depth = fog_reach(target_distance);
+    var sum = vec3<f32>(0.0);
     var weight_sum = fog_taps(coord, base, 2, target_sky, target_depth, &sum);
     if (weight_sum < FOG_MINIMUM_UPSAMPLE_WEIGHT) {
-        sum = vec4<f32>(0.0);
+        sum = vec3<f32>(0.0);
         weight_sum = fog_taps(coord, base, 4, target_sky, target_depth, &sum);
     }
     if (weight_sum > 0.0) {
         return sum / weight_sum;
     }
-    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    return vec3<f32>(0.0);
+}
+
+// `color` seen through the fog along the ray of `px` to a surface at `distance`, or the sky: faded toward the ambient-lit fog colour by the closed-form transmittance, plus the light the fog scatters.
+fn fogged(px: vec2<i32>, color: vec3<f32>, distance: f32) -> vec3<f32> {
+    let ray = pixel_ray(px);
+    let transmittance = fog_transmittance(ray.origin, ray.direction, fog_reach(distance));
+    return mix(fog_radiance(), color, transmittance) + upsampled_fog_light(px, distance);
 }
 
 // The filtered visibility at `px`, from the 3x3 half-resolution samples of the same surface and plane.
@@ -160,13 +172,19 @@ fn upsampled_reflection(px: vec2<i32>, position: vec3<f32>, surface: u32) -> vec
     return vec3<f32>(-1.0);
 }
 
-// The colour of the glass surface `glass` laid over `background`, with its sky and direct-light reflections.
-fn shade_glass(glass: Hit, origin: vec3<f32>, direction: vec3<f32>, background: vec3<f32>) -> vec3<f32> {
-    let rec = grids[glass.grid];
-    let base = palette_color(rec.palette_offset, glass.material);
-    let surface = palette_surface(rec.palette_offset, glass.material);
-    let position = origin + direction * glass.t;
-    var normal = grid_to_world_normal(rec, face_normal(glass.face));
+struct GlassShade {
+    surface: vec3<f32>,
+    transmittance: vec3<f32>,
+}
+
+// The light the glass surface of `material` in `rec` sends back along
+// `direction` from `position`, its sky and direct-light reflections and its
+// own diffuse share, and the tinted share of what lies behind it that passes
+// through.
+fn shade_glass(rec: GridRecord, material: u32, face: u32, position: vec3<f32>, direction: vec3<f32>) -> GlassShade {
+    let base = palette_color(rec.palette_offset, material);
+    let surface = palette_surface(rec.palette_offset, material);
+    var normal = grid_to_world_normal(rec, face_normal(face));
     if (dot(normal, direction) > 0.0) {
         normal = -normal;
     }
@@ -196,69 +214,64 @@ fn shade_glass(glass: Hit, origin: vec3<f32>, direction: vec3<f32>, background: 
     }
     let transmission = saturate(surface.b);
     let tint = mix(vec3<f32>(1.0), base.rgb, 0.5);
-    return background * tint * (transmission * (1.0 - fresnel))
-        + reflection * fresnel
+    var shade: GlassShade;
+    shade.surface = reflection * fresnel
         + base.rgb * frame.ambient * ((1.0 - transmission) * (1.0 - fresnel) / 3.14159265);
+    shade.transmittance = tint * (transmission * (1.0 - fresnel));
+    return shade;
 }
 
-// The HDR colour of the pixel `px`, and its reactive weight for the temporal pass in alpha.
-fn shade_pixel(px: vec2<i32>) -> vec4<f32> {
-    let position = textureLoad(gbuffer_position, px, 0);
-    var color: vec3<f32>;
-    if (position.w <= 0.0) {
-        if (frame.background_mode == BACKGROUND_SKY) {
-            color = clouded_sky(px, pixel_ray(px).direction);
-        } else {
-            color = frame.background_color;
-        }
-    } else {
-        let albedo = textureLoad(gbuffer_albedo, px, 0);
-        let surface = textureLoad(gbuffer_surface, px, 0).x;
-        let visibility = upsampled_visibility(px, position.xyz, surface);
-        let irradiance = textureLoad(irradiance_unshadowed, px, 0).rgb * visibility.x;
-        let specular = textureLoad(specular_unshadowed, px, 0).rgb * visibility.y;
-        let material = textureLoad(gbuffer_material, px, 0);
-        let metallic = material.g;
-        let roughness = material.r;
-        let normal = surface_normal(surface);
-        let view = select(normalize(frame.camera_position - position.xyz), -frame.camera_forward, frame.orthographic != 0u);
-        let n_dot_v = saturate(dot(normal, view));
-        let f0 = mix(vec3<f32>(0.04), albedo.rgb, metallic);
-        let grazing = max(vec3<f32>(1.0 - roughness), f0);
-        let fresnel = f0 + (grazing - f0) * pow(1.0 - n_dot_v, 5.0);
-        let diffuse_color = albedo.rgb * (1.0 - metallic) * (1.0 - fresnel);
-        let ambient = frame.ambient * visibility.z;
-        color = diffuse_color * (irradiance * (1.0 / 3.14159265) + ambient)
-            + fresnel * (specular + ambient)
-            + albedo.rgb * albedo.a;
-        if ((frame.weather_flags & WEATHER_FLAG_SURFACE) != 0u && roughness < REFLECTION_ROUGHNESS) {
-            let reflection = upsampled_reflection(px, position.xyz, surface);
-            let gloss = smoothstep(REFLECTION_ROUGHNESS, 0.05, roughness);
-            let reflectance = max(fresnel, vec3<f32>(WET_REFLECTANCE * gloss));
-            if (reflection.x >= 0.0) {
-                color += reflectance * (reflection - ambient) * gloss * REFLECTION_STRENGTH;
-            }
+// The glass surface the primary ray of `px` stopped at, at `position`.
+fn shade_glass_pixel(px: vec2<i32>, position: vec3<f32>, surface: u32) -> GlassShade {
+    let rec = grids[surface_grid(surface)];
+    let face = surface_face(surface);
+    let local = world_to_grid(rec, position - rec.origin) / frame.voxel_size;
+    let cell = clamp(vec3<i32>(floor(local - face_normal(face) * 0.5)), vec3<i32>(0), vec3<i32>(rec.dims) - 1);
+    return shade_glass(rec, material_at(rec, cell), face, position, pixel_ray(px).direction);
+}
+
+// The opaque surface the primary ray of `px` stopped at.
+fn shade_surface(px: vec2<i32>, position: vec4<f32>, surface: u32) -> vec3<f32> {
+    let albedo = textureLoad(gbuffer_albedo, px, 0);
+    let visibility = upsampled_visibility(px, position.xyz, surface);
+    let irradiance = textureLoad(irradiance_unshadowed, px, 0).rgb * visibility.x;
+    let specular = textureLoad(specular_unshadowed, px, 0).rgb * visibility.y;
+    let material = textureLoad(gbuffer_material, px, 0);
+    let metallic = material.g;
+    let roughness = material.r;
+    let normal = surface_normal(surface);
+    let view = select(normalize(frame.camera_position - position.xyz), -frame.camera_forward, frame.orthographic != 0u);
+    let n_dot_v = saturate(dot(normal, view));
+    let f0 = mix(vec3<f32>(0.04), albedo.rgb, metallic);
+    let grazing = max(vec3<f32>(1.0 - roughness), f0);
+    let fresnel = f0 + (grazing - f0) * pow(1.0 - n_dot_v, 5.0);
+    let diffuse_color = albedo.rgb * (1.0 - metallic) * (1.0 - fresnel);
+    let ambient = frame.ambient * visibility.z;
+    var color = diffuse_color * (irradiance * (1.0 / 3.14159265) + ambient)
+        + fresnel * (specular + ambient)
+        + albedo.rgb * albedo.a;
+    if ((frame.weather_flags & WEATHER_FLAG_SURFACE) != 0u && roughness < REFLECTION_ROUGHNESS) {
+        let reflection = upsampled_reflection(px, position.xyz, surface);
+        let gloss = smoothstep(REFLECTION_ROUGHNESS, 0.05, roughness);
+        let reflectance = max(fresnel, vec3<f32>(WET_REFLECTANCE * gloss));
+        if (reflection.x >= 0.0) {
+            color += reflectance * (reflection - ambient) * gloss * REFLECTION_STRENGTH;
         }
     }
-    var reactive = 0.0;
-    if (frame.transmissive_grid_count > 0u) {
-        let ray = pixel_ray(px);
-        var glass: Hit;
-        let t_max = select(1e6, position.w, position.w > 0.0);
-        if (trace_front_glass(ray.origin, ray.direction, t_max, &glass)) {
-            color = shade_glass(glass, ray.origin, ray.direction, color);
-            reactive = 0.5;
-        }
-    }
+    return color;
+}
+
+// `color` behind the fog and the particles in front of the surface or sky of `px` at `distance`.
+fn overlaid(px: vec2<i32>, color: vec3<f32>, distance: f32) -> vec3<f32> {
+    var result = color;
     if (frame.fog_enabled != 0u) {
-        let fog = upsampled_fog(px);
-        color = color * fog.a + fog.rgb;
+        result = fogged(px, result, distance);
     }
     if (frame.particles_enabled != 0u) {
         let particle = textureLoad(particle_light, px, 0);
-        color = color * particle.a + particle.rgb;
+        result = result * particle.a + particle.rgb;
     }
-    return vec4<f32>(color, reactive);
+    return result;
 }
 
 // Shades every pixel into the current colour.
@@ -268,5 +281,28 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
         return;
     }
     let px = vec2<i32>(thread_id.xy);
-    textureStore(color_current, px, shade_pixel(px));
+    let position = textureLoad(gbuffer_position, px, 0);
+    var color: vec3<f32>;
+    var tint = vec4<f32>(0.0);
+    var front = vec4<f32>(0.0);
+    if (position.w <= 0.0) {
+        if (frame.background_mode == BACKGROUND_SKY) {
+            color = clouded_sky(px, pixel_ray(px).direction);
+        } else {
+            color = frame.background_color;
+        }
+    } else {
+        let surface = textureLoad(gbuffer_surface, px, 0).x;
+        if (surface_is_glass(surface)) {
+            let glass = shade_glass_pixel(px, position.xyz, surface);
+            color = glass.surface;
+            tint = vec4<f32>(glass.transmittance, 1.0);
+            front = vec4<f32>(overlaid(px, vec3<f32>(0.0), position.w), 0.0);
+        } else {
+            color = shade_surface(px, position, surface);
+        }
+    }
+    textureStore(color_current, px, vec4<f32>(overlaid(px, color, position.w), 0.0));
+    textureStore(glass_tint, px, tint);
+    textureStore(glass_front, px, front);
 }

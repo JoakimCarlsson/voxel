@@ -86,8 +86,6 @@ const SALT_SITE: u32 = 18u;
 const SALT_SCALE: u32 = 22u;
 const SALT_ANGLE: u32 = 23u;
 
-const FOG_SAMPLES: u32 = 4u;
-
 struct FieldVertexOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -134,12 +132,12 @@ fn field_fog_transmittance(world: vec3<f32>) -> f32 {
     if (frame.fog_enabled == 0u || frame.fog_density <= 0.0) {
         return 1.0;
     }
-    var optical_depth = 0.0;
-    for (var index = 0u; index < FOG_SAMPLES; index++) {
-        let t = (f32(index) + 0.5) / f32(FOG_SAMPLES);
-        optical_depth += fog_sigma(mix(frame.camera_position, world, vec3<f32>(t)));
+    let offset = world - frame.camera_position;
+    let distance = length(offset);
+    if (distance <= 0.0) {
+        return 1.0;
     }
-    return exp(-optical_depth * length(world - frame.camera_position) / f32(FOG_SAMPLES));
+    return fog_transmittance(frame.camera_position, offset / distance, distance);
 }
 
 // Whether anything in the cover map lies on the path a falling particle took

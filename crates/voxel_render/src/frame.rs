@@ -360,6 +360,54 @@ impl Default for AutoExposure {
     }
 }
 
+/// Lens blur of what lies nearer or farther than the focus.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DepthOfField {
+    /// Whether depth of field is drawn.
+    pub enabled: bool,
+    /// Whether the focus follows the distance the middle of the view sees.
+    pub auto_focus: bool,
+    /// Focus distance in metres when the focus is manual.
+    pub focus_distance: f32,
+    /// Lens aperture in metres: the blur diameter, as a share of the image
+    /// height, per dioptre away from the focus.
+    pub aperture: f32,
+    /// Largest blur radius in pixels.
+    pub max_radius: f32,
+}
+
+impl Default for DepthOfField {
+    /// Returns the defaults.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_focus: true,
+            focus_distance: 10.0,
+            aperture: 0.02,
+            max_radius: 12.0,
+        }
+    }
+}
+
+/// Blur along the screen motion of each pixel over the open shutter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionBlur {
+    /// Whether motion blur is drawn.
+    pub enabled: bool,
+    /// Share of a frame the shutter stays open.
+    pub shutter: f32,
+}
+
+impl Default for MotionBlur {
+    /// Returns the defaults.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            shutter: 0.5,
+        }
+    }
+}
+
 /// An RGBA8 image whose red channel is cloud coverage and green channel cloud
 /// type, borrowed for the frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -436,6 +484,10 @@ pub struct Environment<'a> {
     pub auto_exposure: AutoExposure,
     /// Tone mapping curve.
     pub tonemapper: Tonemapper,
+    /// Depth of field.
+    pub depth_of_field: DepthOfField,
+    /// Motion blur.
+    pub motion_blur: MotionBlur,
     /// Height fog.
     pub fog: Fog,
     /// Volumetric clouds.
@@ -478,6 +530,8 @@ impl Default for Environment<'_> {
             exposure_mode: ExposureMode::Manual,
             auto_exposure: AutoExposure::default(),
             tonemapper: Tonemapper::Aces,
+            depth_of_field: DepthOfField::default(),
+            motion_blur: MotionBlur::default(),
             fog: Fog::default(),
             clouds: Clouds::default(),
             atmosphere: Atmosphere::default(),

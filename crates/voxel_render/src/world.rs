@@ -20,7 +20,6 @@
 //! - `culling`: which grids the primary pass draws
 //! - `debug`: the pass that draws debug lines
 //! - `profile`: GPU zones and ray counters
-//! - `fog`: the volume of baked sun visibility
 //! - `grow_buffer`: storage buffers that grow
 //! - `particles`: the particle batch and its passes
 //! - `layout`: bind group layout entries
@@ -30,7 +29,6 @@ mod bindings;
 mod clouds;
 mod culling;
 mod debug;
-mod fog;
 mod frame_buffers;
 mod grow_buffer;
 mod layout;

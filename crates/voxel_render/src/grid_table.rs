@@ -209,8 +209,6 @@ struct CachedOccupancy {
     version: u64,
     /// The bits.
     words: Vec<u32>,
-    /// Whether any voxel of the grid transmits light.
-    transmissive: bool,
 }
 
 /// The voxels, occupancy and palettes of a set of grids, packed for upload.
@@ -220,8 +218,6 @@ pub struct Packed {
     pub voxel_words: Vec<u32>,
     /// The palette entries of every grid, 256 each.
     pub palettes: Vec<PaletteEntry>,
-    /// Indices of the grids with a voxel that transmits light.
-    pub transmissive: Vec<u32>,
 }
 
 /// The records of `grids`: their poses and where their data will sit once packed.
@@ -248,8 +244,8 @@ pub struct OccupancyCache {
 }
 
 impl OccupancyCache {
-    /// The occupancy of `draw` and whether it transmits light, scanned when the grid's content changed.
-    fn scan(&mut self, grid: &Grid<'_>) -> (&[u32], bool) {
+    /// The occupancy of `grid`, scanned when the grid's content changed.
+    fn scan(&mut self, grid: &Grid<'_>) -> &[u32] {
         let version = grid.version;
         let words = occupancy_words(grid.dims) as usize;
         let entry = self
@@ -258,14 +254,12 @@ impl OccupancyCache {
             .or_insert_with(|| CachedOccupancy {
                 version: 0,
                 words: Vec::new(),
-                transmissive: false,
             });
         if entry.version != version || entry.words.len() != words {
             entry.words = build_occupancy(grid);
-            entry.transmissive = transmits(grid);
             entry.version = version;
         }
-        (&entry.words, entry.transmissive)
+        &entry.words
     }
 
     /// Forgets grids that no longer draw, once the cache holds more than
@@ -281,9 +275,9 @@ impl OccupancyCache {
     /// Packs the voxels, occupancy and palettes of `grids`.
     pub fn pack(&mut self, grids: &[Grid<'_>]) -> Packed {
         let mut packed = Packed::default();
-        for (index, grid) in grids.iter().enumerate() {
+        for grid in grids {
             pack_voxels(grid, &mut packed.voxel_words);
-            let (occupancy, transmissive) = self.scan(grid);
+            let occupancy = self.scan(grid);
             packed.voxel_words.extend_from_slice(occupancy);
             let palette = grid.palette.iter().take(PALETTE_SIZE).map(PaletteEntry::of);
             let filled = packed.palettes.len() + PALETTE_SIZE;
@@ -291,9 +285,6 @@ impl OccupancyCache {
             packed
                 .palettes
                 .resize(filled, PaletteEntry::default_entry());
-            if transmissive {
-                packed.transmissive.push(index as u32);
-            }
         }
         self.prune(grids);
         packed
@@ -307,15 +298,4 @@ fn pack_voxels(grid: &Grid<'_>, words: &mut Vec<u32>) {
         bytes[..chunk.len()].copy_from_slice(chunk);
         u32::from_le_bytes(bytes)
     }));
-}
-
-/// Whether any voxel of the grid lets light through.
-fn transmits(grid: &Grid<'_>) -> bool {
-    grid.materials.iter().any(|&material| {
-        material != 0
-            && grid
-                .palette
-                .get(usize::from(material))
-                .is_some_and(|entry| entry.transmission > 0.0)
-    })
 }

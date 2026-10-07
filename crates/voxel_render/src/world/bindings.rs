@@ -4,12 +4,18 @@
 use crate::device::Gpu;
 use crate::targets::{BLOOM_LEVELS, Targets};
 use crate::world::clouds::{CloudNoise, DETAIL_SIZE, SHAPE_SIZE, WEATHER_SIZE};
-use crate::world::fog::{FogShadowConstants, FogVolume};
 use crate::world::layout::{texture_group, textures_and_buffer_group};
 use crate::world::pipelines::Pipelines;
 
 /// Bytes of the exposure meter: the log luminance and a valid marker.
 pub const METER_BYTES: u64 = 8;
+
+/// Bytes of the auto focus: the inverse focus distance and a measured marker.
+const FOCUS_BYTES: u64 = 8;
+
+/// The index of the groups that read the post colour among those that read
+/// the finished colour, which are otherwise indexed by frame parity.
+pub const POST_SOURCE: usize = 2;
 
 /// A small uniform block and the group that binds it.
 pub struct Params {
@@ -45,8 +51,6 @@ impl Params {
 /// The resources besides the targets that groups are built over.
 #[derive(Clone, Copy)]
 pub struct Resources<'a> {
-    /// The fog volume.
-    pub fog: &'a FogVolume,
     /// The cloud noise.
     pub noise: &'a CloudNoise,
     /// The view the cloud shadow pass writes.
@@ -75,12 +79,28 @@ pub struct Bindings {
     pub atrous_params: [Params; 2],
     /// For the composite.
     pub composite: wgpu::BindGroup,
+    /// For the glass resolve.
+    pub glass_resolve: wgpu::BindGroup,
+    /// For the disocclusion mask, by frame parity.
+    pub disocclusion: [wgpu::BindGroup; 2],
     /// For temporal anti-aliasing, by frame parity.
     pub taa: [wgpu::BindGroup; 2],
     /// For the exposure meter, by frame parity.
     pub exposure: [wgpu::BindGroup; 2],
-    /// For each bloom downsample level, by frame parity; only the first level reads the colour.
-    pub bloom_down: Vec<[wgpu::BindGroup; 2]>,
+    /// For motion blur, by frame parity.
+    pub motion_blur: [wgpu::BindGroup; 2],
+    /// For the auto focus.
+    pub dof_focus: wgpu::BindGroup,
+    /// For the depth of field preparation, by finished colour source.
+    pub dof_prepare: [wgpu::BindGroup; 3],
+    /// For the depth of field gather.
+    pub dof_gather: wgpu::BindGroup,
+    /// The block the depth of field and motion blur passes read.
+    pub post_params: Params,
+    /// For the first bloom downsample level, by finished colour source.
+    pub bloom_extract: [wgpu::BindGroup; 3],
+    /// For each bloom downsample level after the first.
+    pub bloom_down: Vec<wgpu::BindGroup>,
     /// The threshold and mode of each bloom downsample level.
     pub bloom_params: Vec<Params>,
     /// For each bloom upsample level.
@@ -99,16 +119,12 @@ pub struct Bindings {
     pub cloud_march: wgpu::BindGroup,
     /// For the cloud resolve, by frame parity.
     pub cloud_resolve: [wgpu::BindGroup; 2],
-    /// For the fog shadow pass.
-    pub fog_shadow: wgpu::BindGroup,
     /// For the fog march.
     pub fog_march: wgpu::BindGroup,
-    /// For the fog resolve, by frame parity.
-    pub fog_resolve: [wgpu::BindGroup; 2],
-    /// The fog volume block both fog passes read.
-    pub fog_params: Params,
-    /// For the tone map, by frame parity.
-    pub tonemap: [wgpu::BindGroup; 2],
+    /// For the fog resolve.
+    pub fog_resolve: wgpu::BindGroup,
+    /// For the tone map, by finished colour source.
+    pub tonemap: [wgpu::BindGroup; 3],
     /// The exposure meter's output.
     pub meter: wgpu::Buffer,
     /// The meter copied where the CPU can read it.
@@ -124,7 +140,6 @@ impl Bindings {
         resources: Resources<'_>,
     ) -> Self {
         let Resources {
-            fog,
             noise,
             cloud_shadow,
             cover,
@@ -209,6 +224,8 @@ impl Bindings {
                 &t.cloud_resolved_light.view,
                 &t.cloud_resolved_visibility.view,
                 &t.reflection.view,
+                &t.glass_tint.view,
+                &t.glass_front.view,
             ],
         );
         let cover_map = texture_group(device, "cover map", pipelines.cover_map.layout(), &[cover]);
@@ -223,6 +240,31 @@ impl Bindings {
                 &t.reflection.view,
             ],
         );
+        let glass_resolve = texture_group(
+            device,
+            "glass resolve",
+            pipelines.glass_resolve.layout(),
+            &[
+                &t.color_current.view,
+                &t.glass_tint.view,
+                &t.glass_front.view,
+                &t.color_resolved.view,
+                &t.position.view,
+            ],
+        );
+        let disocclusion = [0, 1].map(|parity| {
+            texture_group(
+                device,
+                "disocclusion",
+                pipelines.disocclusion.layout(),
+                &[
+                    &t.position.view,
+                    &t.surface.view,
+                    &t.color_meta.previous(parity).view,
+                    &t.disocclusion.view,
+                ],
+            )
+        });
         let taa = [0, 1].map(|parity| {
             texture_group(
                 device,
@@ -231,12 +273,13 @@ impl Bindings {
                 &[
                     &t.position.view,
                     &t.surface.view,
-                    &t.color_current.view,
+                    &t.color_resolved.view,
                     &t.color_history.previous(parity).view,
                     &t.color_meta.previous(parity).view,
                     &t.color_history.current(parity).view,
                     &t.color_meta.current(parity).view,
                     &t.particles.view,
+                    &t.disocclusion.view,
                 ],
             )
         });
@@ -270,24 +313,89 @@ impl Bindings {
                 ],
             })
         });
-        let mut bloom_down = Vec::new();
-        let mut bloom_params = Vec::new();
-        for level in 0..BLOOM_LEVELS {
-            bloom_down.push([0, 1].map(|parity| {
-                let source = if level == 0 {
-                    &t.color_history.current(parity).view
-                } else {
-                    &t.bloom_down[level - 1].view
-                };
+        let finished = [
+            &t.color_history.current(0).view,
+            &t.color_history.current(1).view,
+            &t.post_color.view,
+        ];
+        let motion_blur = [0, 1].map(|parity| {
+            texture_group(
+                device,
+                "motion blur",
+                pipelines.motion_blur.layout(),
+                &[
+                    finished[parity],
+                    &t.position.view,
+                    &t.surface.view,
+                    &t.post_color.view,
+                ],
+            )
+        });
+        let focus = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("auto focus"),
+            size: FOCUS_BYTES,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let dof_focus = textures_and_buffer_group(
+            device,
+            "dof focus",
+            pipelines.dof_focus.layout(),
+            &[&t.position.view],
+            &focus,
+        );
+        let dof_prepare = finished.map(|source| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("dof prepare"),
+                layout: pipelines.dof_prepare.layout(),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&t.position.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: focus.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&t.dof_input.view),
+                    },
+                ],
+            })
+        });
+        let dof_gather = texture_group(
+            device,
+            "dof gather",
+            pipelines.dof_gather.layout(),
+            &[&t.dof_input.view, &t.post_color.view],
+        );
+        let post_params = Params::new(gpu, pipelines, 32, &[0; 32]);
+        let bloom_extract = finished.map(|source| {
+            texture_group(
+                device,
+                "bloom down",
+                pipelines.bloom_down.layout(),
+                &[source, &t.bloom_down[0].view],
+            )
+        });
+        let bloom_down = (1..BLOOM_LEVELS)
+            .map(|level| {
                 texture_group(
                     device,
                     "bloom down",
                     pipelines.bloom_down.layout(),
-                    &[source, &t.bloom_down[level].view],
+                    &[&t.bloom_down[level - 1].view, &t.bloom_down[level].view],
                 )
-            }));
-            bloom_params.push(Params::new(gpu, pipelines, 16, &[0; 16]));
-        }
+            })
+            .collect();
+        let bloom_params = (0..BLOOM_LEVELS)
+            .map(|_| Params::new(gpu, pipelines, 16, &[0; 16]))
+            .collect();
         let bloom_up = (0..BLOOM_LEVELS - 1)
             .map(|level| {
                 let low = if level + 2 == BLOOM_LEVELS {
@@ -307,46 +415,27 @@ impl Bindings {
                 )
             })
             .collect();
-        let tonemap = [0, 1].map(|parity| {
+        let tonemap = finished.map(|source| {
             textures_and_buffer_group(
                 device,
                 "tonemap",
                 &pipelines.tonemap_layout,
-                &[
-                    &t.color_history.current(parity).view,
-                    &t.bloom_up[0].view,
-                    &t.weather_layer.view,
-                ],
+                &[source, &t.bloom_up[0].view, &t.weather_layer.view],
                 present,
             )
         });
-        let fog_shadow = texture_group(
-            device,
-            "fog shadow",
-            pipelines.fog_shadow.layout(),
-            &[&fog.view],
-        );
         let fog_march = texture_group(
             device,
             "fog march",
             pipelines.fog_march.layout(),
-            &[&t.position.view, &t.fog_noisy.view, &fog.view],
+            &[&t.position.view, &t.fog_noisy.view],
         );
-        let fog_resolve = [0, 1].map(|parity| {
-            texture_group(
-                device,
-                "fog resolve",
-                pipelines.fog_resolve.layout(),
-                &[
-                    &t.position.view,
-                    &t.fog_noisy.view,
-                    &t.fog_history.previous(parity).view,
-                    &t.fog_history.current(parity).view,
-                    &t.fog_resolved.view,
-                ],
-            )
-        });
-        let fog_params = Params::new(gpu, pipelines, size_of::<FogShadowConstants>() as u64, &[]);
+        let fog_resolve = texture_group(
+            device,
+            "fog resolve",
+            pipelines.fog_resolve.layout(),
+            &[&t.position.view, &t.fog_noisy.view, &t.fog_resolved.view],
+        );
         let cloud_noise = texture_group(
             device,
             "cloud noise",
@@ -429,18 +518,24 @@ impl Bindings {
             cloud_shadow,
             cloud_march,
             cloud_resolve,
-            fog_shadow,
             fog_march,
             fog_resolve,
-            fog_params,
             lighting,
             visibility,
             temporal,
             atrous,
             atrous_params,
             composite,
+            glass_resolve,
+            disocclusion,
             taa,
             exposure,
+            motion_blur,
+            dof_focus,
+            dof_prepare,
+            dof_gather,
+            post_params,
+            bloom_extract,
             bloom_down,
             bloom_params,
             bloom_up,

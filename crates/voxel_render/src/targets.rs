@@ -8,7 +8,7 @@ pub const BLOOM_LEVELS: usize = 5;
 const VISIBILITY_SCALE: u32 = 2;
 
 /// Resolution divisor of the fog passes.
-const FOG_SCALE: u32 = 4;
+const FOG_SCALE: u32 = 2;
 
 /// Resolution divisor of the cloud passes.
 const CLOUD_SCALE: u32 = 2;
@@ -120,7 +120,7 @@ pub struct Targets {
     pub extent: (u32, u32),
     /// Half resolution size of the visibility passes.
     pub visibility_extent: (u32, u32),
-    /// Quarter resolution size of the fog passes.
+    /// Half resolution size of the fog passes.
     pub fog_extent: (u32, u32),
     /// Half resolution size of the cloud passes.
     pub cloud_extent: (u32, u32),
@@ -154,11 +154,9 @@ pub struct Targets {
     pub reflection: Image,
     /// Radiance and transmittance of the sharp particle layer.
     pub weather_layer: Image,
-    /// This frame's fog.
+    /// This frame's fog light.
     pub fog_noisy: Image,
-    /// Accumulated fog.
-    pub fog_history: Pair,
-    /// The fog the composite upsamples.
+    /// The fog light the composite upsamples.
     pub fog_resolved: Image,
     /// This frame's cloud light.
     pub cloud_light: Image,
@@ -174,10 +172,23 @@ pub struct Targets {
     pub cloud_resolved_visibility: Image,
     /// This frame's HDR colour.
     pub color_current: Image,
+    /// The tinted share of what lies behind a glass sample that passes through
+    /// it, with one in `a` on glass samples.
+    pub glass_tint: Image,
+    /// The fog and particle light in front of a glass sample.
+    pub glass_front: Image,
+    /// This frame's HDR colour with the glass checkerboard resolved.
+    pub color_resolved: Image,
+    /// One where the history holds nothing of what the pixel sees.
+    pub disocclusion: Image,
     /// Accumulated HDR colour.
     pub color_history: Pair,
     /// Surface identity of the colour history.
     pub color_meta: Pair,
+    /// The colour with its depth of field blur radius.
+    pub dof_input: Image,
+    /// The colour after motion blur and depth of field.
+    pub post_color: Image,
     /// The bloom downsample levels.
     pub bloom_down: Vec<Image>,
     /// The bloom upsample levels.
@@ -253,13 +264,6 @@ impl Targets {
             reflection: hdr("reflection", visibility_extent, Role::Storage),
             weather_layer: hdr("weather layer", extent, Role::Both),
             fog_noisy: hdr("fog noisy", fog_extent, Role::Storage),
-            fog_history: pair(
-                device,
-                "fog history",
-                fog_extent,
-                Rgba16Float,
-                Role::Storage,
-            ),
             fog_resolved: hdr("fog resolved", fog_extent, Role::Storage),
             cloud_light: hdr("cloud light", cloud_extent, Role::Storage),
             cloud_sky_visibility: hdr("cloud sky visibility", cloud_extent, Role::Storage),
@@ -284,8 +288,20 @@ impl Targets {
                 Role::Storage,
             ),
             color_current: hdr("color current", extent, Role::Storage),
+            glass_tint: hdr("glass tint", extent, Role::Storage),
+            glass_front: hdr("glass front", extent, Role::Storage),
+            color_resolved: hdr("color resolved", extent, Role::Storage),
+            disocclusion: image(
+                device,
+                "disocclusion",
+                extent,
+                R32Uint,
+                Role::Storage.usages(),
+            ),
             color_history: pair(device, "color history", extent, Rgba16Float, Role::Storage),
             color_meta: pair(device, "color meta", extent, Rg32Uint, Role::Storage),
+            dof_input: hdr("dof input", extent, Role::Storage),
+            post_color: hdr("post color", extent, Role::Storage),
             bloom_down: (0..BLOOM_LEVELS)
                 .map(|level| hdr("bloom down", bloom_extent(level), Role::Storage))
                 .collect(),

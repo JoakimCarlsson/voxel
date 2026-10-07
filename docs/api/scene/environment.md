@@ -7,7 +7,8 @@ use voxel_engine::document::{EnvironmentSettings, SkyModel, Tonemapper};
 Per-scene settings that are not attached to any object: what the camera sees
 where nothing is hit, where ambient light comes from, how strong ambient
 occlusion is, how thick the fog is, and how the final image is exposed and
-tonemapped. TAA and soft shadows are also configured here.
+tonemapped. TAA, soft shadows, depth of field and motion blur are also
+configured here.
 
 Exactly one exists per [Scene](scene.md), a `voxel_stage::SceneEnvironment`
 reached with `scene.environment()` and `scene.environment_mut()`. It is always
@@ -215,6 +216,40 @@ the knob for the balance between lights.
 | `soft_shadows_enabled: bool` | `true` | Disabling traces toward each light's centre for hard shadows. |
 | `shadow_softness: f32` | `1` | Scales the stochastic shadow-ray spread from each light's [size](light.md), clamped to [0, 4]. Zero gives hard shadows. It does not change the light's direct illumination or sun disc. |
 
+## Depth of field and motion blur
+
+```rust
+pub struct DepthOfField {
+    pub enabled: bool,       // false
+    pub auto_focus: bool,    // true
+    pub focus_distance: f32, // 10
+    pub aperture: f32,       // 0.02
+    pub max_radius: f32,     // 12
+}
+
+pub struct MotionBlur {
+    pub enabled: bool, // false
+    pub shutter: f32,  // 0.5
+}
+```
+
+`depth_of_field` and `motion_blur` run on the anti-aliased HDR colour, motion
+blur first, before bloom, exposure and tone mapping, so bloom glows from the
+blurred image.
+
+| `DepthOfField` | Notes |
+| --- | --- |
+| `enabled` | Enables depth of field. |
+| `auto_focus` | Focuses on the harmonic mean distance of a small disc in the middle of the view, eased over about a sixth of a second. Off uses `focus_distance`. |
+| `focus_distance` | Manual focus distance in metres, clamped to [0.1, 10000]. |
+| `aperture` | Lens aperture in metres, clamped to [0, 1]. The blur diameter, as a share of the image height, is the aperture times the difference between the inverse focus distance and the inverse distance of the pixel, so blur grows fast in front of the focus and levels off behind it. 0 turns the effect off. |
+| `max_radius` | Largest blur radius in pixels, clamped to [1, 32]. The gather costs about the square of the radius in taps where the image is blurred. |
+
+| `MotionBlur` | Notes |
+| --- | --- |
+| `enabled` | Enables motion blur. |
+| `shutter` | Share of a frame the shutter stays open, clamped to [0, 1]: 0.5 is a 180 degree shutter. Each pixel's streak is its screen motion over the last frame times the shutter, from the camera and from each grid's own motion, capped at 4% of the image height. 0 turns the effect off. |
+
 ## Fog
 
 ```rust
@@ -233,20 +268,21 @@ pub struct Fog {
 `EnvironmentSettings::fog`, applied with `density`, `falloff` and `ambient`
 clamped to at least 0, `anisotropy` to [-0.95, 0.95] and `distance` to [1, 500].
 
-Fog is volumetric: light scatters in it, so a sunbeam through a hole in a roof
-shows as a shaft and a fire glows through the haze around it, and voxel grids
-and [smoke](../../particles.md) cast shadows into it.
+Fog fades what lies behind it toward its colour under the ambient light, in
+closed form, and lights scatter in it, so a sunbeam through a hole in a roof
+shows as a shaft and a lamp glows through the haze around it; voxel grids and
+[smoke](../../particles.md) cast shadows into that scattered light.
 
 | Field | Meaning |
 | --- | --- |
-| `enabled` | Disabled fog costs no marching. |
+| `enabled` | Disabled fog costs nothing. |
 | `color` | Scattering albedo: the colour lit fog takes. |
 | `density` | Extinction per metre at and below `height`. |
 | `height` | World height, in metres, below which the fog is at full density. |
 | `falloff` | Per metre above `height`, the exponent by which the density thins. 0 is uniform fog. |
 | `anisotropy` | Henyey-Greenstein `g`: positive scatters forward, so shafts glow when looking towards the light. |
-| `distance` | Metres the fog is marched from the camera; beyond it nothing is fogged. |
-| `ambient` | Scales the ambient light the fog scatters, so shadowed fog is not black. |
+| `distance` | Metres the fog reaches from the camera; the sky is fogged over all of it. |
+| `ambient` | Scales the ambient light that lights the fog colour, so shadowed fog is not black. |
 
 How it is rendered is in [Rendering](../../rendering.md#fog-passes).
 

@@ -63,7 +63,7 @@ pub struct FrameBuffers {
     voxels: GrowBuffer,
     /// The palettes of every grid.
     palettes: GrowBuffer,
-    /// The shadow and glass cell indexes, then the smoke densities.
+    /// The shadow cell index, then the smoke densities.
     aux: GrowBuffer,
     /// The grids the primary pass draws, by grid table index.
     visible: GrowBuffer,
@@ -87,16 +87,12 @@ pub struct FrameBuffers {
     occupancy: OccupancyCache,
     /// The contents the voxel and palette buffers hold.
     contents: Vec<ContentKey>,
-    /// The grids with a voxel that transmits light, as of the last packing.
-    transmissive: Vec<u32>,
     /// The records of the frame before, by grid.
     previous: HashMap<GridHandle, GridRecord>,
     /// The records and volume the cell indexes were built from.
     indexed: (Vec<GridRecord>, Option<Placement>),
-    /// The shadow and glass cell indexes as built.
+    /// The shadow cell index as built.
     index_words: Vec<u32>,
-    /// Grids in the glass index and the offset of the glass index.
-    glass: (u32, u32),
     /// How many grids the indexes hold and where.
     counts: GridCounts,
     /// The grids the last upload drew.
@@ -132,11 +128,9 @@ impl FrameBuffers {
             uniforms,
             occupancy: OccupancyCache::default(),
             contents: Vec::new(),
-            transmissive: Vec::new(),
             previous: HashMap::new(),
             indexed: (Vec::new(), None),
             index_words: Vec::new(),
-            glass: (0, 0),
             counts: GridCounts::default(),
             drawn: Visible::default(),
         };
@@ -287,7 +281,6 @@ impl FrameBuffers {
                 bytemuck::cast_slice::<PaletteEntry, u8>(&packed.palettes),
             );
             self.contents = contents.clone();
-            self.transmissive = packed.transmissive;
         }
 
         let mut table = current.clone();
@@ -305,11 +298,7 @@ impl FrameBuffers {
         let index_changed =
             contents_changed || self.indexed.0 != current || self.indexed.1 != Some(placement);
         if index_changed {
-            let mut words = cell_index::build(&current, &members, 0);
-            let glass_base = words.len() as u32;
-            words.extend(cell_index::build(&current, &self.transmissive, glass_base));
-            self.glass = (self.transmissive.len() as u32, glass_base);
-            self.index_words = words;
+            self.index_words = cell_index::build(&current, &members, 0);
             self.indexed = (current.clone(), Some(placement));
         }
         let density_base = self.index_words.len() as u32;
@@ -340,8 +329,6 @@ impl FrameBuffers {
             grids: current.len() as u32,
             indexed: members.len() as u32,
             index_base: 0,
-            transmissive: self.glass.0,
-            transmissive_base: self.glass.1,
             density_base,
             world,
             tile_count_x: tiles_x,
