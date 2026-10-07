@@ -45,7 +45,8 @@ fn shade_primary(frag_coord: vec4<f32>, grid_index: u32) -> PixelOut {
     let ray = camera_ray(vec2<f32>(ndc.x, -ndc.y));
 
     var hit = empty_hit(1e6, grid_index);
-    if (!trace_grid(grid_index, ray.origin, ray.direction, 1e6, 0.0, &hit)) {
+    let threshold = select(0.0, 1.0, glass_sample(vec2<i32>(frag_coord.xy)));
+    if (!trace_grid(grid_index, ray.origin, ray.direction, 1e6, threshold, &hit)) {
         discard;
     }
 
@@ -74,7 +75,7 @@ fn shade_primary(frag_coord: vec4<f32>, grid_index: u32) -> PixelOut {
     }
     output.albedo = albedo;
     output.material = material;
-    output.surface = encode_surface(grid_index, hit.face);
+    output.surface = encode_surface(grid_index, hit.face, surface.b > 0.0);
     return output;
 }
 

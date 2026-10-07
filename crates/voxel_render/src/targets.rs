@@ -172,6 +172,15 @@ pub struct Targets {
     pub cloud_resolved_visibility: Image,
     /// This frame's HDR colour.
     pub color_current: Image,
+    /// The tinted share of what lies behind a glass sample that passes through
+    /// it, with one in `a` on glass samples.
+    pub glass_tint: Image,
+    /// The fog and particle light in front of a glass sample.
+    pub glass_front: Image,
+    /// This frame's HDR colour with the glass checkerboard resolved.
+    pub color_resolved: Image,
+    /// One where the history holds nothing of what the pixel sees.
+    pub disocclusion: Image,
     /// Accumulated HDR colour.
     pub color_history: Pair,
     /// Surface identity of the colour history.
@@ -279,6 +288,16 @@ impl Targets {
                 Role::Storage,
             ),
             color_current: hdr("color current", extent, Role::Storage),
+            glass_tint: hdr("glass tint", extent, Role::Storage),
+            glass_front: hdr("glass front", extent, Role::Storage),
+            color_resolved: hdr("color resolved", extent, Role::Storage),
+            disocclusion: image(
+                device,
+                "disocclusion",
+                extent,
+                R32Uint,
+                Role::Storage.usages(),
+            ),
             color_history: pair(device, "color history", extent, Rgba16Float, Role::Storage),
             color_meta: pair(device, "color meta", extent, Rg32Uint, Role::Storage),
             dof_input: hdr("dof input", extent, Role::Storage),

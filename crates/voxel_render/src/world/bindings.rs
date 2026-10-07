@@ -79,6 +79,10 @@ pub struct Bindings {
     pub atrous_params: [Params; 2],
     /// For the composite.
     pub composite: wgpu::BindGroup,
+    /// For the glass resolve.
+    pub glass_resolve: wgpu::BindGroup,
+    /// For the disocclusion mask, by frame parity.
+    pub disocclusion: [wgpu::BindGroup; 2],
     /// For temporal anti-aliasing, by frame parity.
     pub taa: [wgpu::BindGroup; 2],
     /// For the exposure meter, by frame parity.
@@ -220,6 +224,8 @@ impl Bindings {
                 &t.cloud_resolved_light.view,
                 &t.cloud_resolved_visibility.view,
                 &t.reflection.view,
+                &t.glass_tint.view,
+                &t.glass_front.view,
             ],
         );
         let cover_map = texture_group(device, "cover map", pipelines.cover_map.layout(), &[cover]);
@@ -234,6 +240,31 @@ impl Bindings {
                 &t.reflection.view,
             ],
         );
+        let glass_resolve = texture_group(
+            device,
+            "glass resolve",
+            pipelines.glass_resolve.layout(),
+            &[
+                &t.color_current.view,
+                &t.glass_tint.view,
+                &t.glass_front.view,
+                &t.color_resolved.view,
+                &t.position.view,
+            ],
+        );
+        let disocclusion = [0, 1].map(|parity| {
+            texture_group(
+                device,
+                "disocclusion",
+                pipelines.disocclusion.layout(),
+                &[
+                    &t.position.view,
+                    &t.surface.view,
+                    &t.color_meta.previous(parity).view,
+                    &t.disocclusion.view,
+                ],
+            )
+        });
         let taa = [0, 1].map(|parity| {
             texture_group(
                 device,
@@ -242,12 +273,13 @@ impl Bindings {
                 &[
                     &t.position.view,
                     &t.surface.view,
-                    &t.color_current.view,
+                    &t.color_resolved.view,
                     &t.color_history.previous(parity).view,
                     &t.color_meta.previous(parity).view,
                     &t.color_history.current(parity).view,
                     &t.color_meta.current(parity).view,
                     &t.particles.view,
+                    &t.disocclusion.view,
                 ],
             )
         });
@@ -494,6 +526,8 @@ impl Bindings {
             atrous,
             atrous_params,
             composite,
+            glass_resolve,
+            disocclusion,
             taa,
             exposure,
             motion_blur,

@@ -11,7 +11,7 @@ use crate::device::Gpu;
 use crate::frame::{ExposureMode, ParticleLayer as Layer, RenderFrame};
 use crate::targets::{BLOOM_LEVELS, Targets};
 use crate::uniforms::{
-    FrameHistory, adapt_exposure, auto_exposure_factor, jittered_view_projection,
+    FrameHistory, adapt_exposure, auto_exposure_factor, jitter_of, jittered_view_projection,
 };
 use crate::world::bindings::{Bindings, METER_BYTES, POST_SOURCE};
 
@@ -384,6 +384,7 @@ impl WorldRenderer {
             self.request_meter_readback();
         }
         self.history.view_projection = jittered_view_projection(frame, &self.history);
+        self.history.jitter = jitter_of(frame, &self.history);
         self.history.camera_position = frame.camera.map_or(Vec3::ZERO, |camera| camera.position);
         self.history.frame_index = self.history.frame_index.wrapping_add(1);
     }
@@ -736,6 +737,16 @@ impl WorldRenderer {
                 .dispatch(encoder, group, &bindings.composite, None, full);
         });
         zones.zone(encoder, "taa", |encoder, _| {
+            pipelines
+                .glass_resolve
+                .dispatch(encoder, group, &bindings.glass_resolve, None, full);
+            pipelines.disocclusion.dispatch(
+                encoder,
+                group,
+                &bindings.disocclusion[parity],
+                None,
+                full,
+            );
             pipelines
                 .taa
                 .dispatch(encoder, group, &bindings.taa[parity], None, full);

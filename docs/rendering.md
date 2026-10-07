@@ -76,7 +76,7 @@ rays run from visible surfaces rather than from every grid.
 | 5e | Particles | Vertex and fragment, own render pass; simulated particles of the `scene` layer, then each field effect's particles and impacts | Particle buffers, field records, cover map, G-buffer position, depth | Particle radiance and transmittance |
 | 5e2 | Reflections | Compute, 8x8 groups, half resolution, only while surface weather is set | G-buffer position, surface and material, world volume, group 0 | Mirror radiance for glossy pixels |
 | 5f | HDR composite | Compute, 8x8 groups, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, group 0 | Current HDR colour |
-| 5g | Temporal antialiasing | Compute, 8x8 groups, full resolution | Current HDR colour, previous colour and metadata, G-buffer, particles, group 0 | Current colour history and metadata |
+| 5g | Glass resolve, disocclusion and temporal antialiasing | Compute, 8x8 groups, full resolution, three dispatches | Current HDR colour, glass tint and front light, previous colour and metadata, G-buffer, particles, group 0 | Resolved colour, disocclusion mask, current colour history and metadata |
 | 5h | Exposure meter | Compute, one 8x8 group, only in `Auto` exposure mode | Current HDR colour history, group 0 | Log-average luminance, mapped by the host and adopted by the next frame |
 | 5h2 | Motion blur | Compute, 8x8 groups, full resolution, only with motion blur enabled | Current HDR colour history, G-buffer position and surface, group 0 | Post colour |
 | 5h3 | Depth of field | Compute: auto focus as one 8x8 group when enabled, then preparation and gather in 8x8 groups at full resolution, only with depth of field enabled | Post colour or current HDR colour history, G-buffer position, auto focus | Auto focus, DOF input, post colour |
@@ -95,19 +95,33 @@ The full resolution HDR composite is accumulated before exposure and tone
 mapping, while the interface is drawn after tone mapping.
 When `Environment::taa_enabled()` is true, the camera projection and ray
 origins use the same eight sample Halton jitter sequence, covering subpixel
-positions over successive frames. The TAA pass
-reprojects opaque pixels through each grid's previous transform and the
-previous jittered camera projection; sky pixels reproject by view direction.
-It bilinearly gathers valid history using surface identity and view distance,
-clamps it to the current 3x3 colour range, and blends in at least 5% of the
-new sample. `taa_history_weight` can lower the retained history further.
-Silhouette pixels admit a smaller amount of cross-surface
-history to smooth coverage without keeping long ghost trails. Particle opacity,
-additive particle radiance and glass coverage increase the new sample's weight
-because those surfaces do not provide independent motion vectors. Resize
-clears history. The previous colour is stored in HDR with a
-sample count; metadata stores its surface and view distance. Disabling TAA
-removes projection jitter and outputs the current HDR sample.
+positions over successive frames. The TAA pass first
+fetches the current colour bilinearly where the jitter drew each pixel's
+centre, half the jitter in clip units times the extent away, so every frame
+offers the same unjittered sample and edges, distant detail most of all, hold
+still. `reproject.wgsl` carries what the pixel's jittered sample hit through
+its grid's previous transform and the previous camera, then takes the
+previous frame's jitter, `prev_jitter`, back out and adds this frame's back
+in, so a still pixel maps exactly onto itself; sky pixels reproject by view
+direction. History is fetched bilinearly with no
+surface test. It is clamped to the range of the current cross of five taps
+only by a factor that follows the pixel's motion: the accumulated velocity,
+the larger of last frame's less 0.1 and this frame's speed in pixels capped at
+one, raised where the current and history ranges stop overlapping. A still
+image therefore keeps its history unclamped. The disocclusion pass, run just
+before, marks a pixel new where it reprojects off screen, where the history
+metadata at the nearest previous pixel saw sky against a surface or the
+reverse, or where its view distance differs from the reprojected one by more
+than 5%, widening to 10% as the surface turns edge-on. TAA treats a pixel as
+disoccluded only where it and its four neighbours are all new, so a feature
+thinner than a pixel, which the jitter hits only on some frames, keeps its
+history. The new sample's share is
+`1 - taa_history_weight` while still, rising to one half at a speed of 30
+pixels at 1080p, and nine tenths where disoccluded; particle opacity and
+additive particle radiance raise it further, since particles have no motion of
+their own. The history stores HDR colour with the accumulated velocity in `a`;
+metadata stores the view distance and the surface. Resize clears history.
+Disabling TAA removes projection jitter and outputs the current sample.
 
 The finished colour is the post colour when motion blur or depth of field ran
 and the current colour history otherwise; the bloom and tone map groups are
@@ -280,7 +294,7 @@ for its usage on any device, so nothing is queried.
 | --- | --- | --- |
 | `position` | `Rgba32Float` | World hit position, view distance in `w`, 0 means miss |
 | `albedo` | `Rgba16Float` | Linear albedo, emissive in `a` |
-| `surface` | `R32Uint` | Surface id, `grid * 8 + face` |
+| `surface` | `R32Uint` | Surface id, `grid * 16 + glass * 8 + face` |
 | `material` | `Rg8Unorm` | Roughness in `r`, metallic in `g` |
 | `depth` | `Depth32Float` | Reversed-Z depth of the primary surface |
 | `irradiance` | `Rgba16Float` | Unshadowed direct diffuse irradiance, noise-free |
@@ -297,8 +311,12 @@ for its usage on any device, so nothing is queried.
 | `cloud_light`, `cloud_sky_visibility` | `Rgba16Float`, half resolution | This frame's cloud march |
 | `cloud_history_light`, `cloud_history_visibility` pairs | `Rgba16Float`, half resolution | Accumulated clouds, ping-pong by frame parity |
 | `cloud_resolved_light`, `cloud_resolved_visibility` | `Rgba16Float`, half resolution | The clouds the composite upsamples |
-| `color_current` | `Rgba16Float` | Current frame's pre-exposure HDR colour, glass reactivity in `a` |
-| `color_history` pair | `Rgba16Float` | Accumulated HDR colour and sample count in `a`, ping-pong by frame parity |
+| `color_current` | `Rgba16Float` | Current frame's pre-exposure HDR colour |
+| `glass_tint` | `Rgba16Float` | The share of what lies behind a glass sample that passes through it, one in `a` on glass samples |
+| `glass_front` | `Rgba16Float` | The fog and particle light in front of a glass sample |
+| `color_resolved` | `Rgba16Float` | The current colour with the glass checkerboard resolved |
+| `disocclusion` | `R32Uint` | One where the history holds nothing of what the pixel sees |
+| `color_history` pair | `Rgba16Float` | Accumulated HDR colour and accumulated velocity in `a`, ping-pong by frame parity |
 | `color_meta` pair | `Rg32Uint` | View distance bits and surface id; zero depth bits mark invalid history |
 | `dof_input` | `Rgba16Float` | The colour with its signed depth of field blur radius in pixels in `a` |
 | `post_color` | `Rgba16Float` | The colour after motion blur and depth of field |
@@ -326,7 +344,7 @@ wgpu's default limit of storage buffers per stage:
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each: one per grid for this frame, then the same grids as they stood in the previous frame, from index `grid_count`; each holds origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Per grid, packed voxel material bytes four per 32-bit word, then the grid's brick and block occupancy bits |
 | 4 | Storage buffer | Palettes, 256 `PaletteEntry` per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, transmission, _)` |
-| 5 | Storage buffer | Auxiliary words: the shadow cell index at `fallback_base`, the glass cell index at `transmissive_base`, then the particle density volume, one float per cell, at `density_base` |
+| 5 | Storage buffer | Auxiliary words: the shadow cell index at `fallback_base`, then the particle density volume, one float per cell, at `density_base` |
 | 6 | Sampled texture | The cloud shadow map, `R32Float`, 256x256 over 4096 m around the camera |
 | 7 | Sampled texture | The cover map, `R32Float`, 256x256 over the weather's cover extent around the camera |
 | 8 | Storage buffer, read-write | The world volume: grid ids, then the four occupancy levels at `FrameUniforms::world_offsets` |
@@ -375,16 +393,19 @@ product by it, which inverts a rotation-and-scale basis exactly. Origin and
 direction take the same map, so `t` still needs no rescaling. On a hit the
 pass writes the world position, the view distance, the palette colour and
 emissive, the roughness and metallic pair, and the surface id
-`grid * 8 + face`, and sets the fragment depth from the view-projection. The face id
+`grid * 16 + glass * 8 + face`, and sets the fragment depth from the view-projection. The face id
 stays in grid space; later passes turn `face_normal(face)` into a world
 normal with `grid_to_world_normal`, the inverse transpose, which keeps a
 non-uniform scale from tilting a face's shading. A fragment whose ray misses is
 discarded; the G-buffer is cleared to zero and the depth to zero first, so it
 is fully defined.
 
-Transmission comes from the palette's second vector. Primary rays skip
-transmissive voxels, including glass, so the nearest opaque surface behind them
-reaches the G-buffer. Shadow and ambient-occlusion rays skip them as well.
+Transmission comes from the palette's second vector. Glass is a checkerboard:
+on pixels whose `x + y` is odd, `glass_sample`, the primary
+ray stops at the first voxel whatever its transmission and flags a
+transmissive one as glass in the surface id; on the other pixels it skips
+transmissive voxels and reaches the nearest opaque surface behind. Shadow and
+ambient-occlusion rays skip transmissive voxels on every pixel.
 
 ## Lighting pass
 
@@ -461,8 +482,7 @@ grids' world bounds, grown by 0.2 m, into a uniform grid of cells 3.2 m wide
 words: eight words of header holding the cell counts, the cell width
 and the origin, then an offset and count per cell, then the grid indices. It
 is rebuilt only when the grid records, their contents or the volume's placement
-change. The glass cell index the composite walks is built the same way over the
-grids that hold a transmissive voxel.
+change.
 After tracing the volume, `index_trace` walks the cells a ray crosses with a
 3D DDA and tests only the grids listed in each, remembering the last four it
 tested, so a ray costs the grids near it and not every grid in the scene. The
@@ -594,11 +614,19 @@ is divided by `pi`; the authored ambient setting is used as given.
 The ambient term is reflected by the specular tint as well as the diffuse
 colour, which is what stops metals from reading as black without an
 environment probe.
-When any grid contains transmissive voxels, the composite walks the glass cell
-index for the nearest glass surface in front of the opaque G-buffer hit. It blends
-the background with a light colour tint and adds sky and direct-light
-reflections weighted by Schlick Fresnel. This handles one visible glass layer
-per pixel; it does not refract the view or model thickness-dependent absorption.
+A glass sample is shaded as its surface alone: sky and direct-light
+reflections weighted by Schlick Fresnel and its own diffuse share. Beside the
+colour it writes `glass_tint`, the share of what lies behind that passes
+through, `tint * transmission * (1 - fresnel)` with one in `a`, and
+`glass_front`, the fog and particle light in front of the glass. The glass
+resolve, run just before TAA, combines each sample with its four neighbours,
+which are of the other kind: a glass sample adds its tint times the mean of the
+neighbours that lie farther than it, less its own front light, since theirs
+already holds it; a sample that lies farther than a glass neighbour is seen
+through the mean of those neighbours; a sample beside glass but not behind it,
+such as a window frame, keeps its colour. Glass is one layer per pixel at half
+the resolution behind it; it does not refract the view or model
+thickness-dependent absorption.
 Fog is laid over the result first, as
 `mix(fog_radiance(), color, transmittance) + fog_light`, then
 particles, as
@@ -852,7 +880,10 @@ world volume and grid traversal steps for it.
 | `temporal.wgsl` | Grid-motion reprojection, moment clamping and accumulation of visibility |
 | `atrous.wgsl` | Edge-aware visibility filter, step in a group 2 uniform |
 | `composite.wgsl` | Sky, albedo, glass, reflection, fog and particle shading into the full resolution HDR composite |
-| `taa.wgsl` | Colour reprojection and accumulation |
+| `glass_resolve.wgsl` | The glass checkerboard combined into one colour per pixel |
+| `reproject.wgsl` | A pixel's unjittered previous position and the depth its history should hold, shared by the next two |
+| `disocclusion.wgsl` | The disocclusion mask |
+| `taa.wgsl` | Unjittered fetch, velocity-scaled clamp, neighbour-gated disocclusion and accumulation |
 | `exposure.wgsl` | Log-average luminance for auto exposure |
 | `post.wgsl` | `PostParams`, the group 2 block of the motion blur and depth of field passes |
 | `motion_blur.wgsl` | Per-pixel screen motion from grid and camera reprojection, and the blur along it |
@@ -877,7 +908,7 @@ world volume and grid traversal steps for it.
 | `fog_march.wgsl` | Half-resolution light scattered by the fog: one shadow ray per sky light, importance-sampled points per point or spot light |
 | `fog_resolve.wgsl` | Spatial filter of the fog light |
 | `world_volume.wgsl` | Grid voxels into the world id volume, a box of ids gathered from the grids overlapping it, and one occupancy level, or a box of it, from the one below |
-| `trace.wgsl` | `trace_grid` over one grid, skipping empty bricks and blocks; `world_trace_any`, `world_trace_closest` and `world_trace_first` over the world volume and the shadow cell index; the glass cell index walk |
+| `trace.wgsl` | `trace_grid` over one grid, skipping empty bricks and blocks; `world_trace_any`, `world_trace_closest` and `world_trace_first` over the world volume and the shadow cell index |
 | `noise.wgsl` | R2 lattice sampler, disc and hemisphere sampling |
 | `lighting.wgsl` | Windowed inverse square, spot cone, GGX and lobe widening |
 | `sky.wgsl` | Gradient and physical sky, light discs and stars |

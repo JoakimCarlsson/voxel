@@ -36,8 +36,8 @@ struct FrameUniforms {
     world_dims: vec3<u32>,
     density_base: u32,
     tile_count_x: u32,
-    transmissive_base: u32,
-    transmissive_grid_count: u32,
+    tile_pad: u32,
+    index_pad: u32,
     fallback_grid_count: u32,
     volume_origin: vec3<f32>,
     volume_cell: f32,
@@ -126,6 +126,8 @@ struct FrameUniforms {
     profile_rays: u32,
     light_words: u32,
     cluster_pad: u32,
+    prev_jitter: vec2<f32>,
+    prev_jitter_pad: vec2<u32>,
 }
 
 struct Light {
@@ -219,8 +221,10 @@ fn palette_surface(palette_offset: u32, material: u32) -> vec4<f32> {
     return palettes[(palette_offset + material) * PALETTE_ENTRY_VEC4S + 1u];
 }
 
-fn encode_surface(grid: u32, face: u32) -> u32 {
-    return grid * 8u + face;
+const SURFACE_GLASS: u32 = 8u;
+
+fn encode_surface(grid: u32, face: u32, glass: bool) -> u32 {
+    return grid * 16u + select(0u, SURFACE_GLASS, glass) + face;
 }
 
 fn surface_face(surface: u32) -> u32 {
@@ -228,7 +232,17 @@ fn surface_face(surface: u32) -> u32 {
 }
 
 fn surface_grid(surface: u32) -> u32 {
-    return surface >> 3u;
+    return surface >> 4u;
+}
+
+fn surface_is_glass(surface: u32) -> bool {
+    return (surface & SURFACE_GLASS) != 0u;
+}
+
+// Whether the primary ray of `px` stops at glass: one pixel of each
+// checkerboard pair sees the glass surface and the other what lies behind it.
+fn glass_sample(px: vec2<i32>) -> bool {
+    return ((px.x + px.y) & 1) == 1;
 }
 
 fn previous_position(position: vec3<f32>, surface: u32) -> vec3<f32> {

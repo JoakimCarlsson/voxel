@@ -48,6 +48,9 @@ pub const PARTICLE_ANALYTIC: &str = include_str!("../shaders/particle_analytic.w
 /// The block of the depth of field and motion blur passes.
 pub const POST: &str = include_str!("../shaders/post.wgsl");
 
+/// The previous pixel of a pixel's surface, shared by the disocclusion and temporal passes.
+pub const REPROJECT: &str = include_str!("../shaders/reproject.wgsl");
+
 /// The tone curve.
 pub const TONEMAP_CURVE: &str = include_str!("../shaders/tonemap_curve.wgsl");
 

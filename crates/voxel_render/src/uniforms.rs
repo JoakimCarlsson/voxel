@@ -38,6 +38,8 @@ pub struct FrameHistory {
     pub view_projection: Mat4,
     /// The previous frame's camera position.
     pub camera_position: Vec3,
+    /// The previous frame's projection jitter in the Vulkan clip units.
+    pub jitter: Vec2,
     /// How many frames have been rendered since the history was reset.
     pub frame_index: u32,
     /// Frames of history temporal accumulation keeps at most.
@@ -58,6 +60,7 @@ impl Default for FrameHistory {
         Self {
             view_projection: Mat4::IDENTITY,
             camera_position: Vec3::ZERO,
+            jitter: Vec2::default(),
             frame_index: 0,
             history_limit: DEFAULT_HISTORY_LIMIT,
             auto_exposure: 0.0,
@@ -77,10 +80,6 @@ pub struct GridCounts {
     pub indexed: u32,
     /// Word offset of that index in the index buffer.
     pub index_base: u32,
-    /// Grids in the cell index of glass.
-    pub transmissive: u32,
-    /// Word offset of that index in the index buffer.
-    pub transmissive_base: u32,
     /// Word offset of the smoke densities in the same buffer.
     pub density_base: u32,
     /// The world volume.
@@ -178,10 +177,10 @@ pub struct FrameUniforms {
     pub density_base: u32,
     /// Light cluster tiles across the target.
     pub tile_count_x: u32,
-    /// Word offset of the glass cell index.
-    pub transmissive_base: u32,
-    /// Grids in the glass cell index.
-    pub transmissive_grid_count: u32,
+    /// Padding.
+    pub tile_pad: u32,
+    /// Padding.
+    pub index_pad: u32,
     /// Grids in the shadow cell index.
     pub fallback_grid_count: u32,
     /// Origin of the particle density volume.
@@ -358,9 +357,13 @@ pub struct FrameUniforms {
     pub light_words: u32,
     /// Padding.
     pub cluster_pad: u32,
+    /// The previous frame's projection jitter in the Vulkan clip units.
+    pub prev_jitter: [f32; 2],
+    /// Padding.
+    pub prev_jitter_pad: [u32; 2],
 }
 
-const _: () = assert!(size_of::<FrameUniforms>() == 960);
+const _: () = assert!(size_of::<FrameUniforms>() == 976);
 
 /// The value of the Halton sequence at `index` in `base`.
 fn halton(mut index: u32, base: u32) -> f32 {
@@ -527,6 +530,7 @@ impl FrameUniforms {
             uniforms.orthographic = u32::from(camera.orthographic);
         }
         uniforms.prev_camera_position = history.camera_position.to_array();
+        uniforms.prev_jitter = history.jitter.to_array();
         uniforms.frame_index = history.frame_index;
 
         let lightning = &frame.weather.lightning;
@@ -575,8 +579,6 @@ impl FrameUniforms {
         weather::write(&mut uniforms, frame);
         uniforms.fallback_base = counts.index_base;
         uniforms.fallback_grid_count = counts.indexed;
-        uniforms.transmissive_base = counts.transmissive_base;
-        uniforms.transmissive_grid_count = counts.transmissive;
         uniforms.density_base = counts.density_base;
         uniforms.particles_enabled = u32::from(particles_enabled);
         uniforms.profile_rays = u32::from(profile_rays);

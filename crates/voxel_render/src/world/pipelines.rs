@@ -10,7 +10,7 @@ use crate::world::layout::{
 };
 use crate::world::shader::{
     ATMOSPHERE, CLOUDS, COVER, FOG, FRAME, LIGHT_SAMPLE, LIGHTING, NOISE, PARTICLE_VOLUME, POST,
-    SKY, TONEMAP_CURVE, TRACE, WEATHER, module,
+    REPROJECT, SKY, TONEMAP_CURVE, TRACE, WEATHER, module,
 };
 
 /// Threads along one side of a compute workgroup.
@@ -156,6 +156,10 @@ pub struct Pipelines {
     pub atrous: ComputePass,
     /// The HDR composite.
     pub composite: ComputePass,
+    /// Resolves the glass checkerboard.
+    pub glass_resolve: ComputePass,
+    /// Marks the pixels the history holds nothing of.
+    pub disocclusion: ComputePass,
     /// Temporal anti-aliasing.
     pub taa: ComputePass,
     /// Motion blur.
@@ -314,13 +318,40 @@ impl Pipelines {
                     read(10),
                     read(11),
                     read(12),
+                    write(13),
+                    write(14),
+                ],
+                None,
+            ),
+            glass_resolve: ComputePass::new(
+                device,
+                "glass resolve",
+                &[FRAME, include_str!("../shaders/glass_resolve.wgsl")],
+                frame_layout,
+                &[read(0), read(1), read(2), write(3), read(4)],
+                None,
+            ),
+            disocclusion: ComputePass::new(
+                device,
+                "disocclusion",
+                &[
+                    FRAME,
+                    REPROJECT,
+                    include_str!("../shaders/disocclusion.wgsl"),
+                ],
+                frame_layout,
+                &[
+                    read(0),
+                    read_uint(1),
+                    read_uint(2),
+                    storage_texture(3, R32Uint),
                 ],
                 None,
             ),
             taa: ComputePass::new(
                 device,
                 "taa",
-                &[FRAME, NOISE, include_str!("../shaders/taa.wgsl")],
+                &[FRAME, REPROJECT, include_str!("../shaders/taa.wgsl")],
                 frame_layout,
                 &[
                     read(0),
@@ -331,6 +362,7 @@ impl Pipelines {
                     write(5),
                     storage_texture(6, Rg32Uint),
                     read(7),
+                    read_uint(8),
                 ],
                 None,
             ),
