@@ -39,7 +39,7 @@ struct ContactOutcome {
     change: Option<u32>,
     /// The manifolds of a pair that involves a voxel shape, when they were
     /// rebuilt; the contacts that hold them are updated afterwards, in order.
-    voxel: Option<Box<Clusters>>,
+    voxel: Option<Clusters>,
 }
 
 /// Collides a pair that involves a voxel shape: the manifold the contact holds
@@ -52,6 +52,7 @@ fn collide_voxel_contact(
     recycling_enabled: bool,
     id: u32,
     contact: &mut Contact,
+    scratch: &mut voxel_narrow::Scratch,
 ) -> ContactOutcome {
     let poses = recycle::Poses {
         a: shapes.pose_of(contact.shape_a),
@@ -67,30 +68,33 @@ fn collide_voxel_contact(
     let shape_a = shapes.shape_of(contact.shape_a);
     let shape_b = shapes.shape_of(contact.shape_b);
     let clusters = match (&shape_a.voxels, &shape_b.voxels) {
-        (Some(first), Some(second)) => voxel_narrow::collide_voxels(
+        (Some(first), Some(second)) => voxel_narrow::collide_voxels_with_scratch(
             (&poses.a, first),
             &Collider::Voxels(&poses.b, second),
             tolerances,
             &[],
+            scratch,
         ),
-        (Some(first), None) => voxel_narrow::collide_voxels(
+        (Some(first), None) => voxel_narrow::collide_voxels_with_scratch(
             (&poses.a, first),
             &Collider::Box(&poses.b, &shape_b.material),
             tolerances,
             &[],
+            scratch,
         ),
-        (None, Some(second)) => voxel_narrow::collide_box_voxels(
+        (None, Some(second)) => voxel_narrow::collide_box_voxels_with_scratch(
             (&poses.a, &shape_a.material),
             (&poses.b, second),
             tolerances,
             &[],
+            scratch,
         ),
         (None, None) => Clusters::default(),
     };
     ContactOutcome {
         recycled: false,
         change: None,
-        voxel: Some(Box::new(clusters)),
+        voxel: Some(clusters),
     }
 }
 
@@ -103,6 +107,7 @@ fn collide_contact(
     recycling_enabled: bool,
     id: u32,
     contact: &mut Contact,
+    scratch: &mut voxel_narrow::Scratch,
 ) -> ContactOutcome {
     if contact.parent != NULL_LINK {
         return ContactOutcome::default();
@@ -121,7 +126,7 @@ fn collide_contact(
     if shapes.shape_of(contact.shape_a).voxels.is_some()
         || shapes.shape_of(contact.shape_b).voxels.is_some()
     {
-        return collide_voxel_contact(shapes, tolerances, recycling_enabled, id, contact);
+        return collide_voxel_contact(shapes, tolerances, recycling_enabled, id, contact, scratch);
     }
     let poses = recycle::Poses {
         a: shapes.pose_of(contact.shape_a),
@@ -165,7 +170,7 @@ struct CollideBlock {
     /// Contacts of voxel pairs that were reused and own other contacts.
     recycled_voxel: Vec<u32>,
     /// Manifolds rebuilt for the contacts of voxel pairs, in contact order.
-    voxel: Vec<(u32, Box<Clusters>)>,
+    voxel: Vec<(u32, Clusters)>,
 }
 
 /// Updates the contacts of a block of ids.
@@ -176,6 +181,7 @@ fn collide_block(
     inputs: &CollideInputs,
     contacts: &shared::Slice<Contact>,
     ids: &[u32],
+    scratch: &mut voxel_narrow::Scratch,
 ) -> CollideBlock {
     let mut block = CollideBlock::default();
     for &id in ids {
@@ -187,6 +193,7 @@ fn collide_block(
             inputs.recycling_enabled,
             id,
             contact,
+            scratch,
         );
         block.recycled += u32::from(outcome.recycled);
         block.changes.extend(outcome.change);
@@ -265,6 +272,11 @@ impl world::World {
         };
         let broad_phase = &self.broad_phase;
         let contacts = shared::Slice::new(&mut self.contacts.contacts);
+        self.collision_scratch.resize_with(
+            ids.len().div_ceil(COLLIDE_GRAIN),
+            voxel_narrow::Scratch::default,
+        );
+        let scratch = shared::Slice::new(&mut self.collision_scratch);
         let blocks = blocks::map(self.task_pool.as_ref(), ids.len(), COLLIDE_GRAIN, |range| {
             collide_block(
                 &CollideInputs {
@@ -274,7 +286,8 @@ impl world::World {
                     recycling_enabled,
                 },
                 &contacts,
-                &ids[range],
+                &ids[range.clone()],
+                unsafe { scratch.get_mut(range.start / COLLIDE_GRAIN) },
             )
         });
         for block in blocks {

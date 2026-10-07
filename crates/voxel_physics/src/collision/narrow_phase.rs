@@ -567,6 +567,69 @@ pub fn box_separation(a: &BoxPose, b: &BoxPose) -> BoxSeparation {
     best
 }
 
+/// Separating axes and projected radii shared by boxes with fixed extents and orientations.
+#[derive(Clone, Debug)]
+pub(super) struct SeparationCache {
+    /// Face axes followed by nonparallel edge axes.
+    axes: [Vec3; 15],
+    /// Projected radius of the first box along each axis.
+    radius_a: [f32; 15],
+    /// Projected radius of the second box along each axis.
+    radius_b: [f32; 15],
+    /// Number of live axes.
+    count: usize,
+}
+
+impl SeparationCache {
+    /// Prepares the same axes and radii as the box separation search.
+    pub(super) fn new(a: &BoxPose, b: &BoxPose) -> Self {
+        let mut cache = Self {
+            axes: [Vec3::ZERO; 15],
+            radius_a: [0.0; 15],
+            radius_b: [0.0; 15],
+            count: 0,
+        };
+        for i in 0..6 {
+            cache.add_axis(a, b, face_axis(a, b, i));
+        }
+        for i in 0..3 {
+            for j in 0..3 {
+                if let Some(axis) = edge_axis(a, b, i, j) {
+                    cache.add_axis(a, b, axis);
+                }
+            }
+        }
+        cache
+    }
+
+    /// Appends an axis and the two projected radii.
+    fn add_axis(&mut self, a: &BoxPose, b: &BoxPose, axis: Vec3) {
+        let index = self.count;
+        self.axes[index] = axis;
+        self.radius_a[index] = projected_radius(a, axis);
+        self.radius_b[index] = projected_radius(b, axis);
+        self.count += 1;
+    }
+
+    /// Finds the greatest separation for a displacement, retaining axis order and operand association.
+    pub(super) fn separation(&self, displacement: Vec3) -> BoxSeparation {
+        let mut best = BoxSeparation {
+            distance: -f32::MAX,
+            ..BoxSeparation::default()
+        };
+        for index in 0..self.count {
+            let axis = self.axes[index];
+            let distance =
+                displacement.dot(axis).abs() - self.radius_a[index] - self.radius_b[index];
+            if distance > best.distance {
+                best.distance = distance;
+                best.axis = oriented_along(axis, displacement);
+            }
+        }
+        best
+    }
+}
+
 /// Records a separating axis as the manifold normal and axis.
 fn separate(manifold: &mut Manifold, axis: Vec3) {
     manifold.separating_axis = axis;

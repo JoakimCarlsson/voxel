@@ -1,4 +1,4 @@
-//! Broadphase over three dynamic AABB trees: static, kinematic and rigid.
+//! Broadphase over static, kinematic, rigid and debris AABB trees.
 
 use crate::shape;
 use voxel_math::{Aabb, Vec3};
@@ -11,7 +11,7 @@ pub type ProxyId = i32;
 /// The absent proxy.
 pub const NULL_PROXY: ProxyId = -1;
 
-/// Which of the three trees holds a proxy.
+/// Which tree holds a proxy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TreeKind {
     /// Shapes of static bodies that never move.
@@ -20,6 +20,8 @@ enum TreeKind {
     Kinematic,
     /// Shapes of rigid bodies.
     Dynamic,
+    /// Shapes of rigid debris bodies.
+    Debris,
 }
 
 /// The broadphase record of one shape.
@@ -64,7 +66,11 @@ impl Proxy {
     /// Returns the tree the proxy lives in.
     fn tree_kind(&self) -> TreeKind {
         if !self.is_static {
-            TreeKind::Dynamic
+            if self.debris {
+                TreeKind::Debris
+            } else {
+                TreeKind::Dynamic
+            }
         } else if self.kinematic {
             TreeKind::Kinematic
         } else {
@@ -74,7 +80,7 @@ impl Proxy {
 }
 
 /// Finds pairs of shapes whose fat bounds overlap and answers box and ray
-/// queries over three trees that are searched static, kinematic, then rigid.
+/// queries over trees searched static, kinematic, rigid, then debris.
 #[derive(Clone, Debug, Default)]
 pub struct BroadPhase {
     /// Proxy table indexed by proxy id.
@@ -89,6 +95,8 @@ pub struct BroadPhase {
     kinematic_tree: AabbTree,
     /// Tree of rigid shapes.
     dynamic_tree: AabbTree,
+    /// Tree of rigid debris shapes.
+    debris_tree: AabbTree,
 }
 
 impl BroadPhase {
@@ -158,11 +166,12 @@ impl BroadPhase {
         &self.proxies[id as usize].reference
     }
 
-    /// Returns the number of live proxies in all three trees.
+    /// Returns the number of live proxies in all trees.
     pub fn proxy_count(&self) -> usize {
         self.static_tree.proxy_count()
             + self.kinematic_tree.proxy_count()
             + self.dynamic_tree.proxy_count()
+            + self.debris_tree.proxy_count()
     }
 
     /// Returns the number of entries in the move buffer.
@@ -172,8 +181,8 @@ impl BroadPhase {
 
     /// Reports every overlapping pair for the moved proxies in buffer slots
     /// `begin..end`, calling `on_pair(first, second)`. A rigid proxy queries
-    /// the rigid, static and kinematic trees; a static proxy only the rigid
-    /// tree. Pairs of shapes of one rigid body are skipped, as are pairs of two
+    /// the rigid, static and kinematic trees, and the debris tree unless it
+    /// is debris itself; a static proxy queries both rigid trees. Pairs of shapes of one rigid body are skipped, as are pairs of two
     /// debris shapes, and a pair of two
     /// moved proxies is reported once, by the one with the larger id. The
     /// first of a pair is the non-static proxy, or the one with the smaller id
@@ -193,6 +202,10 @@ impl BroadPhase {
             };
             self.dynamic_tree
                 .query(&query.fat_aabb, |node| visit(&self.dynamic_tree, node));
+            if !query.debris {
+                self.debris_tree
+                    .query(&query.fat_aabb, |node| visit(&self.debris_tree, node));
+            }
             if !query.is_static {
                 self.static_tree
                     .query(&query.fat_aabb, |node| visit(&self.static_tree, node));
@@ -220,12 +233,17 @@ impl BroadPhase {
     }
 
     /// Calls `callback` with every shape whose fat bounds overlap `aabb`, in
-    /// the static, kinematic, then rigid tree, until it returns false.
+    /// the static, kinematic, rigid, then debris tree, until it returns false.
     pub fn query<F>(&self, aabb: &Aabb, mut callback: F)
     where
         F: FnMut(&shape::Ref) -> bool,
     {
-        let trees = [&self.static_tree, &self.kinematic_tree, &self.dynamic_tree];
+        let trees = [
+            &self.static_tree,
+            &self.kinematic_tree,
+            &self.dynamic_tree,
+            &self.debris_tree,
+        ];
         for tree in trees {
             if !self.query_tree(tree, aabb, &mut callback) {
                 return;
@@ -239,7 +257,11 @@ impl BroadPhase {
     where
         F: FnMut(&shape::Ref) -> bool,
     {
-        self.query_tree(&self.dynamic_tree, aabb, &mut callback);
+        for tree in [&self.dynamic_tree, &self.debris_tree] {
+            if !self.query_tree(tree, aabb, &mut callback) {
+                return;
+            }
+        }
     }
 
     /// Calls `callback` with every static or kinematic shape whose fat bounds
@@ -256,7 +278,7 @@ impl BroadPhase {
         }
     }
 
-    /// Casts a segment through the rigid, static, then kinematic tree. The
+    /// Casts a segment through the rigid, debris, static, then kinematic tree. The
     /// callback receives each candidate shape with the current maximum
     /// fraction and returns a new fraction, as in [`AabbTree::ray_cast`]; the
     /// maximum carries from tree to tree.
@@ -264,7 +286,12 @@ impl BroadPhase {
     where
         F: FnMut(&shape::Ref, f32) -> f32,
     {
-        let trees = [&self.dynamic_tree, &self.static_tree, &self.kinematic_tree];
+        let trees = [
+            &self.dynamic_tree,
+            &self.debris_tree,
+            &self.static_tree,
+            &self.kinematic_tree,
+        ];
         let mut max_fraction = max_fraction;
         for tree in trees {
             max_fraction = tree.ray_cast(origin, translation, max_fraction, |node, fraction| {
@@ -279,6 +306,7 @@ impl BroadPhase {
             TreeKind::Static => &mut self.static_tree,
             TreeKind::Kinematic => &mut self.kinematic_tree,
             TreeKind::Dynamic => &mut self.dynamic_tree,
+            TreeKind::Debris => &mut self.debris_tree,
         }
     }
 

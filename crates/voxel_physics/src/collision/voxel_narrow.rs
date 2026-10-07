@@ -11,7 +11,7 @@ use crate::material::Material;
 use crate::voxels::{OPEN_FACES, SOLID, VoxelCollision};
 use voxel_math::{Basis, Vec3};
 
-use crate::collision::narrow_phase::{Candidate, reduce_candidates, warm_start};
+use crate::collision::narrow_phase::{Candidate, SeparationCache, reduce_candidates, warm_start};
 use crate::collision::{
     BoxPose, Manifold, Tolerances, box_aabb, box_separation, collide_boxes, manifold,
 };
@@ -40,7 +40,7 @@ const DEEP_OVERLAP_FRACTION: f32 = 0.5;
 const SQRT_3: f32 = 1.732_050_8;
 
 /// Most contact points of one manifold kept before they are reduced.
-const MAX_CLUSTER_CANDIDATES: usize = 1 << 16;
+const MAX_CLUSTER_CANDIDATES: usize = 64;
 
 /// What a voxel shape collides against.
 #[derive(Clone, Copy, Debug)]
@@ -96,6 +96,7 @@ struct FoundPoint {
 }
 
 /// Contact points that share a normal.
+#[derive(Debug)]
 struct Cluster {
     /// Normal of the deepest point.
     normal: Vec3,
@@ -199,7 +200,8 @@ fn collide_cell(
     second: &Collider<'_>,
     local: &BoxPose,
     tolerances: &Tolerances,
-    found: &mut Vec<FoundPoint>,
+    separation_cache: Option<&SeparationCache>,
+    found: &mut Scratch,
 ) -> Option<(Material, Material)> {
     let size = first.size();
     let half = size * 0.5;
@@ -239,7 +241,7 @@ fn collide_cell(
             let reach_squared = reach * reach;
             for z in low[2]..=high[2] {
                 for y in low[1]..=high[1] {
-                    for x in low[0]..=high[0] {
+                    for x in other.surface_range(y, z, low[0], high[0]) {
                         let flags_b = other.flags_at(x, y, z);
                         if flags_b & SOLID == 0 || flags_b & OPEN_FACES == 0 {
                             continue;
@@ -254,7 +256,10 @@ fn collide_cell(
                             center,
                             basis: local.basis,
                         };
-                        let separation = box_separation(&cube, &cube_b);
+                        let separation = separation_cache.map_or_else(
+                            || box_separation(&cube, &cube_b),
+                            |cache| cache.separation(apart),
+                        );
                         if separation.distance > tolerances.speculative_distance {
                             continue;
                         }
@@ -320,7 +325,7 @@ fn push_contact(
     second: Option<(&Basis, u8)>,
     hash: u32,
     materials: (Material, Material),
-    found: &mut Vec<FoundPoint>,
+    found: &mut Scratch,
 ) -> Option<(Material, Material)> {
     if contact.separation < -DEEP_OVERLAP_FRACTION * size {
         return Some(materials);
@@ -514,7 +519,7 @@ fn push_points(
     second: Option<(&Basis, u8)>,
     hash: u32,
     materials: (Material, Material),
-    found: &mut Vec<FoundPoint>,
+    found: &mut Scratch,
 ) -> Option<(Material, Material)> {
     if result.point_count == 0 {
         return None;
@@ -572,15 +577,32 @@ fn sunk_points(
         .collect()
 }
 
-/// Groups points by normal, in the order they were found. Points whose normal
-/// fits no cluster once every slot is taken join the cluster they agree with
-/// most.
-fn group_points(found: &[FoundPoint]) -> Vec<Cluster> {
-    let mut clusters: Vec<Cluster> = Vec::new();
-    for point in found {
+/// Reusable contact buffers for a block of voxel shape pairs.
+#[derive(Debug, Default)]
+pub(crate) struct Scratch {
+    /// Clusters whose allocated candidate buffers survive each pair.
+    clusters: Vec<Cluster>,
+    /// Number of clusters used by the current pair.
+    count: usize,
+    /// Distance used by candidate reduction.
+    speculative_distance: f32,
+    /// Indices of the current clusters ordered by depth.
+    order: Vec<usize>,
+}
+
+impl Scratch {
+    /// Clears the pair while retaining candidate storage.
+    fn reset(&mut self, speculative_distance: f32) {
+        self.count = 0;
+        self.speculative_distance = speculative_distance;
+        self.order.clear();
+    }
+
+    /// Groups a point by normal and bounds each cluster's candidates while preserving its contact patch.
+    fn push(&mut self, point: FoundPoint) {
         let mut target = None;
         let mut best = CLUSTER_DOT;
-        for (index, cluster) in clusters.iter().enumerate() {
+        for (index, cluster) in self.clusters[..self.count].iter().enumerate() {
             let dot = cluster.normal.dot(point.normal);
             if dot > best {
                 best = dot;
@@ -590,28 +612,80 @@ fn group_points(found: &[FoundPoint]) -> Vec<Cluster> {
         let index = match target {
             Some(index) => index,
             None => {
-                clusters.push(Cluster {
-                    normal: point.normal,
-                    deepest: f32::MAX,
-                    materials: point.materials,
-                    points: Vec::new(),
-                });
-                clusters.len() - 1
+                let index = self.count;
+                self.count += 1;
+                if index == self.clusters.len() {
+                    self.clusters.push(Cluster {
+                        normal: point.normal,
+                        deepest: f32::MAX,
+                        materials: point.materials,
+                        points: Vec::with_capacity(MAX_CLUSTER_CANDIDATES),
+                    });
+                }
+                let cluster = &mut self.clusters[index];
+                cluster.normal = point.normal;
+                cluster.deepest = f32::MAX;
+                cluster.materials = point.materials;
+                cluster.points.clear();
+                index
             }
         };
-        let cluster = &mut clusters[index];
-        if cluster.points.len() < MAX_CLUSTER_CANDIDATES {
-            cluster.points.push(point.candidate);
-        }
+        let cluster = &mut self.clusters[index];
         if point.candidate.separation < cluster.deepest {
             cluster.deepest = point.candidate.separation;
             cluster.normal = point.normal;
             cluster.materials = point.materials;
         }
+        if cluster.points.len() == MAX_CLUSTER_CANDIDATES {
+            compact_candidates(cluster, self.speculative_distance);
+        }
+        cluster.points.push(point.candidate);
     }
-    clusters.sort_by(|a, b| a.deepest.total_cmp(&b.deepest));
-    clusters.truncate(MAX_CLUSTERS);
-    clusters
+
+    /// Lists at most four clusters in depth order, keeping discovery order on ties.
+    fn order_clusters(&mut self) {
+        self.order.extend(0..self.count);
+        self.order.sort_by(|&a, &b| {
+            self.clusters[a]
+                .deepest
+                .total_cmp(&self.clusters[b].deepest)
+        });
+        self.order.truncate(MAX_CLUSTERS);
+    }
+}
+
+/// Reduces a full cluster to patch points and preserves its deepest candidate.
+fn compact_candidates(cluster: &mut Cluster, speculative_distance: f32) {
+    let deepest = cluster
+        .points
+        .iter()
+        .min_by(|a, b| a.separation.total_cmp(&b.separation))
+        .copied();
+    let mut manifold = Manifold::default();
+    let count = cluster.points.len();
+    reduce_candidates(
+        &mut cluster.points,
+        count,
+        cluster.normal,
+        speculative_distance,
+        &mut manifold,
+    );
+    cluster.points.clear();
+    for point in &manifold.points[..manifold.point_count as usize] {
+        cluster.points.push(Candidate {
+            point: point.point,
+            separation: point.separation,
+            feature_id: point.feature_id,
+        });
+    }
+    if let Some(deepest) = deepest
+        && !cluster
+            .points
+            .iter()
+            .any(|point| point.feature_id == deepest.feature_id)
+    {
+        cluster.points.push(deepest);
+    }
 }
 
 /// Collides the solid cells of `first` against `second` and returns one
@@ -627,6 +701,17 @@ pub fn collide_voxels(
     tolerances: &Tolerances,
     previous: &[Manifold],
 ) -> Clusters {
+    collide_voxels_with_scratch(first, second, tolerances, previous, &mut Scratch::default())
+}
+
+/// Collides a voxel pair using reusable candidate buffers.
+pub(crate) fn collide_voxels_with_scratch(
+    first: (&BoxPose, &VoxelCollision),
+    second: &Collider<'_>,
+    tolerances: &Tolerances,
+    previous: &[Manifold],
+    scratch: &mut Scratch,
+) -> Clusters {
     let (pose_a, voxels_a) = first;
     if box_separation(pose_a, second.pose()).distance > tolerances.speculative_distance {
         return Clusters::default();
@@ -635,13 +720,32 @@ pub fn collide_voxels(
     let bounds = box_aabb(&local);
     let center = (bounds.min + bounds.max) * 0.5;
     let radius = (bounds.max - bounds.min) * 0.5;
-    let mut found = Vec::new();
+    scratch.reset(tolerances.speculative_distance);
+    let separation_cache = match second {
+        Collider::Voxels(_, other) => {
+            let half_a = voxels_a.size() * 0.5;
+            let half_b = other.size() * 0.5;
+            Some(SeparationCache::new(
+                &BoxPose {
+                    half_extents: Vec3::new(half_a, half_a, half_a),
+                    basis: Basis::IDENTITY,
+                    ..BoxPose::default()
+                },
+                &BoxPose {
+                    half_extents: Vec3::new(half_b, half_b, half_b),
+                    basis: local.basis,
+                    ..BoxPose::default()
+                },
+            ))
+        }
+        Collider::Box(_, _) => None,
+    };
     let mut deep = None;
     if let Some((low, high)) = cell_range(voxels_a, center, radius, tolerances.speculative_distance)
     {
         'cells: for z in low[2]..=high[2] {
             for y in low[1]..=high[1] {
-                for x in low[0]..=high[0] {
+                for x in voxels_a.surface_range(y, z, low[0], high[0]) {
                     let flags = voxels_a.flags_at(x, y, z);
                     if flags & SOLID == 0 || flags & OPEN_FACES == 0 {
                         continue;
@@ -653,7 +757,8 @@ pub fn collide_voxels(
                         second,
                         &local,
                         tolerances,
-                        &mut found,
+                        separation_cache.as_ref(),
+                        scratch,
                     ));
                     if deep.is_some() {
                         break 'cells;
@@ -663,10 +768,15 @@ pub fn collide_voxels(
         }
     }
     if let Some(materials) = deep {
-        found = sunk_points(voxels_a, &local, tolerances, materials);
+        scratch.reset(tolerances.speculative_distance);
+        for point in sunk_points(voxels_a, &local, tolerances, materials) {
+            scratch.push(point);
+        }
     }
     let mut result = Clusters::default();
-    for mut cluster in group_points(&found) {
+    scratch.order_clusters();
+    for &index in &scratch.order {
+        let cluster = &mut scratch.clusters[index];
         let slot = result.count;
         let manifold = &mut result.manifolds[slot];
         let normal = pose_a.basis * cluster.normal;
@@ -752,15 +862,33 @@ pub fn collide_box_voxels(
     tolerances: &Tolerances,
     previous: &[Manifold],
 ) -> Clusters {
-    let flipped: Vec<Manifold> = previous.iter().map(flip_manifold).collect();
-    let mut result = collide_voxels(
+    collide_box_voxels_with_scratch(boxed, voxels, tolerances, previous, &mut Scratch::default())
+}
+
+/// Collides a box and voxel grid using reusable candidate buffers.
+pub(crate) fn collide_box_voxels_with_scratch(
+    boxed: (&BoxPose, &Material),
+    voxels: (&BoxPose, &VoxelCollision),
+    tolerances: &Tolerances,
+    previous: &[Manifold],
+    scratch: &mut Scratch,
+) -> Clusters {
+    let mut result = collide_voxels_with_scratch(
         voxels,
         &Collider::Box(boxed.0, boxed.1),
         tolerances,
-        &flipped,
+        &[],
+        scratch,
     );
     for index in 0..result.count {
         result.manifolds[index] = flip_manifold(&result.manifolds[index]);
+        let manifold = &mut result.manifolds[index];
+        if let Some(old) = previous
+            .iter()
+            .find(|old| old.point_count > 0 && old.normal.dot(manifold.normal) > CONTINUITY_DOT)
+        {
+            warm_start(old, manifold);
+        }
         let (voxel, plain) = result.materials[index];
         result.materials[index] = (plain, voxel);
     }
@@ -797,7 +925,7 @@ pub fn sinks_into(
     let half = voxels_a.size() * 0.5;
     for z in low[2]..=high[2] {
         for y in low[1]..=high[1] {
-            for x in low[0]..=high[0] {
+            for x in voxels_a.surface_range(y, z, low[0], high[0]) {
                 let flags = voxels_a.flags_at(x, y, z);
                 if flags & SOLID == 0 || flags & OPEN_FACES == 0 {
                     continue;
@@ -844,7 +972,7 @@ fn cell_sinks(
             let reach = (half + half_b) * SQRT_3;
             for z in low[2]..=high[2] {
                 for y in low[1]..=high[1] {
-                    for x in low[0]..=high[0] {
+                    for x in other.surface_range(y, z, low[0], high[0]) {
                         let flags_b = other.flags_at(x, y, z);
                         if flags_b & SOLID == 0 || flags_b & OPEN_FACES == 0 {
                             continue;

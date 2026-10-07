@@ -42,7 +42,9 @@
 //! plan and the write-back of the results run over the pool. The stage plan is
 //! one job: the calling thread steps through the stages while the other
 //! threads claim blocks of the current stage. Below that size everything runs
-//! on the calling thread.
+//! on the calling thread. Large solves made entirely of small independent
+//! islands batch them into SIMD jobs, each running full substeps without
+//! global stage barriers. Larger connected islands use the stage plan above.
 #![allow(
     unsafe_code,
     clippy::undocumented_unsafe_blocks,
@@ -63,6 +65,8 @@ use voxel_math::{Quat, Vec3};
 use crate::body::{Rigid, WorldAccess};
 use crate::contact::{Contact, Softness};
 use crate::lane::Lane;
+
+use crate::solver::islands::IslandPlan;
 
 use crate::solver::{
     BodyInput, BodyProps, BodyState, BodyStates, Bundle4, Bundle8, BundleLayout, ConstraintArrays,
@@ -205,6 +209,10 @@ pub struct Solver {
     progress: Vec<StageProgress>,
     /// Timings of the last solve.
     timings: Timings,
+    /// Reusable work lists of independent small islands.
+    island_plan: IslandPlan,
+    /// Whether the current solve uses independent island jobs.
+    independent_islands: bool,
     /// Receiver of the solver zones, if any.
     hook: Option<Arc<dyn Hook>>,
 }
@@ -396,7 +404,19 @@ impl Solver {
                 *slot = prepare_constraint(entry, contact, states, props, context);
             }
         });
-        self.bundle_colors(pool);
+        self.independent_islands = pool.is_some()
+            && self.width != LaneWidth::Scalar
+            && self.island_plan.build(
+                self.writable_count as usize,
+                &self.entries,
+                &self.color_start,
+            );
+        if self.independent_islands {
+            self.island_plan
+                .pack(pool, &self.scalars, self.width, self.dummy_index);
+        } else {
+            self.bundle_colors(pool);
+        }
     }
 
     /// Packs the colours below the overflow colour into bundles of the chosen
@@ -424,6 +444,9 @@ impl Solver {
 
     /// Builds the stage plan of the solve and resets its progress counters.
     fn plan_stages(&mut self, context: &Context) {
+        if self.independent_islands {
+            return;
+        }
         let layout = StageLayout {
             substeps: context.substeps,
             bodies: self.writable_count as usize,
@@ -440,6 +463,13 @@ impl Solver {
     fn run_stages(&mut self, pool: Option<&Pool>, context: &Context) {
         let pool = self.pool_for_size(pool);
         let states = unsafe { BodyStates::new(&mut self.states, self.writable_count) };
+        if self.independent_islands {
+            unsafe {
+                self.island_plan
+                    .run(pool, &states, &mut self.props, &mut self.scalars, context);
+            }
+            return;
+        }
         let constraints = ConstraintArrays {
             scalars: &mut self.scalars,
             wide4: &mut self.wide4,
@@ -463,11 +493,15 @@ impl Solver {
             &self.scalars[self.color_range(graph::OVERFLOW_COLOR)],
             &contacts,
         );
-        let bundles = self.item_start[graph::OVERFLOW_COLOR as usize];
-        match self.width {
-            LaneWidth::Scalar => store_blocks(pool, &self.scalars[..bundles], &contacts),
-            LaneWidth::Wide4 => store_blocks(pool, &self.wide4[..bundles], &contacts),
-            LaneWidth::Wide8 => store_blocks(pool, &self.wide8[..bundles], &contacts),
+        if self.independent_islands {
+            self.island_plan.store(pool, &self.scalars, &contacts);
+        } else {
+            let bundles = self.item_start[graph::OVERFLOW_COLOR as usize];
+            match self.width {
+                LaneWidth::Scalar => store_blocks(pool, &self.scalars[..bundles], &contacts),
+                LaneWidth::Wide4 => store_blocks(pool, &self.wide4[..bundles], &contacts),
+                LaneWidth::Wide8 => store_blocks(pool, &self.wide8[..bundles], &contacts),
+            }
         }
         let writable = self.writable_count as usize;
         let deltas = shared::Slice::new(&mut *inputs.deltas);
@@ -497,7 +531,7 @@ impl Solver {
 ///
 /// The lanes of the constraints belong to distinct contacts, so no contact is
 /// written twice.
-fn store_constraints<F: Lane, const N: usize>(
+pub(super) fn store_constraints<F: Lane, const N: usize>(
     constraints: &[ContactConstraint<F, N>],
     contacts: &shared::Slice<Contact>,
 ) {

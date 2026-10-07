@@ -53,7 +53,7 @@ pub(crate) fn bundle_starts(
 }
 
 /// Packs up to `N` constraints into one bundle.
-fn pack_bundle<F: Lane, const N: usize>(
+pub(super) fn pack_bundle<F: Lane, const N: usize>(
     members: &[ScalarConstraint],
     dummy_body: u32,
 ) -> ContactConstraint<F, N> {

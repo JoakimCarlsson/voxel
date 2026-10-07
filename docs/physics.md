@@ -103,12 +103,16 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   about the box centre, rotated by the shape basis, shifted to the body centre
   of mass with the parallel-axis theorem and summed. The inverse tensor is
   kept in body space and rotated into world space after every step.
-- **Broadphase** keeps three dynamic AABB trees, one for static shapes, one
-  for kinematic static shapes, which move, and one for rigid shapes. Each shape has a fat bounding box: its tight box grown by
+- **Broadphase** keeps four dynamic AABB trees, one for static shapes, one
+  for kinematic static shapes, which move, and separate trees for ordinary
+  rigid shapes and debris. Debris queries skip
+  the debris tree, while ordinary rigid and static shapes query both rigid
+  trees. Debris still collides with ordinary rigid bodies. Each shape has a fat
+  bounding box: its tight box grown by
   the speculative distance and then by a margin of an eighth of its extent,
   capped at 5 cm. A proxy is only re-inserted when its tight box escapes the
   fat one, and only moved proxies query for pairs. Static proxies query only
-  the rigid tree, so static pairs never exist. Shapes owned by the same rigid
+  the rigid trees, so static pairs never exist. Shapes owned by the same rigid
   body are filtered before creating contacts; compound bodies never collide
   with themselves.
 - **Narrowphase** runs box-box SAT on 15 axes with the previous separating
@@ -126,9 +130,12 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   The box is the broadphase proxy, so a hollow body has a loose bound, and a
   rebuilt collider costs one pass over the grid rather than a decomposition.
 - **Voxel narrowphase** visits only the cells with an open face inside the
-  overlap of the two bounding boxes. Each pair of cells is tested as two cubes
+  overlap of the two bounding boxes. Cached surface bounds for each x row
+  skip empty rows and clip the scan to surface cells. Each pair of cells is tested as two cubes
   by a separating axis test that gives one point halfway between them, or the
-  four corners of the patch they share when they meet face to face. A contact
+  four corners of the patch they share when they meet face to face. The axes
+  and projected radii of voxel cubes are prepared once per shape pair and
+  reused for each cell pair, preserving the separating-axis arithmetic. A contact
   whose axis of least penetration points through a closed face is retried along
   the open faces alone, which keeps the corner of a tilted cell sinking into a
   flat face, and drops the contacts of cells side by side. Impulses of a
@@ -136,8 +143,11 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   within 5 cm. A contact whose normal points through a face that touches another
   solid cell is bent along the open faces when little of it is lost, so a body
   does not catch on the seams of a flat surface. The points found are grouped by normal, two normals belonging to
-  one group when their dot product exceeds 0.95, and each group is reduced to at
-  most four points. A pair keeps at most four groups, the deepest first. A
+  one group when their dot product exceeds 0.95. Each group keeps at most
+  64 candidates during the scan; a full buffer is reduced to patch points plus
+  its deepest candidate before more points are added. The final reduction
+  keeps at most four points. Candidate buffers are reused across pairs and
+  steps by each narrowphase block, and rebuilt manifolds are stored inline. A pair keeps at most four groups, the deepest first. A
   pair that involves a voxel shape therefore has up to four contacts: the one
   the broadphase created and up to three siblings it owns (`Contact::parent`
   and `siblings`), which share its proxies and live and die with it. A group
@@ -208,7 +218,15 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   on the calling thread). The
   solver's whole substep loop is one job: the calling thread steps through the
   stages and the others claim blocks of bundles within each, so a colour costs
-  one atomic per block and no wake-up. The broadphase bounds check, pair
+  one atomic per block and no wake-up. For SIMD solves on the worker pool with
+  at least 512 contacts,
+  at least three occupied colours, at least eight independent islands and no
+  island over 128 contacts, islands are instead assigned to jobs by descending cost, each to the least-loaded
+  job. A job owns all the bodies of its islands, packs its colours at the
+  requested SIMD width and runs complete substeps without global barriers.
+  Overflow remains first and colours retain their order within every island.
+  The partition is independent of thread count. Larger connected islands use
+  the global colour stages. The broadphase bounds check, pair
   queries, pruning, the narrowphase, contact events and result storing run in
   parallel over blocks and are merged in block order.
 - **Continuous collision.** After the solve, a body that moved more than half

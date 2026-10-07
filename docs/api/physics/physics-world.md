@@ -152,7 +152,7 @@ The run controls, reached with `debug()` and `debug_mut()`.
 | `contact_points` | Sum of points over touching pairs, at most 4 each. |
 | `islands` | Islands of rigid bodies, awake and asleep, as of the end of the step. An island that lost a contact is counted as one until it is split. |
 | `recycled_contacts` | Pairs that reused their manifold instead of running the narrowphase. |
-| `solver_lanes` | Vector width the solver used this step, `4` or `8`. |
+| `solver_lanes` | Vector width the solver used this step, `1`, `4` or `8`. Small independent islands retain this width within their jobs. |
 | `contact_colors` | Colours the solver used this step, out of 23. Fewer colours mean fewer stages to synchronise. |
 | `overflow_contacts` | Contacts that found no free colour and were solved serially first. |
 | `longest_awake_seconds` | How long the body that has been awake longest has been awake, `f32`. A body counts from when it last woke. |

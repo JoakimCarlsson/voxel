@@ -46,6 +46,8 @@ pub struct VoxelCollision {
     flags: Vec<u8>,
     /// Palette id of each cell.
     ids: Vec<u8>,
+    /// Inclusive surface-cell bounds of each x row; empty rows have reversed bounds.
+    surface_rows: Vec<[i32; 2]>,
     /// Physics material of each palette id.
     materials: Vec<Material>,
     /// Number of solid cells.
@@ -102,6 +104,7 @@ impl VoxelCollision {
             size,
             flags,
             ids,
+            surface_rows: vec![[1, 0]; dims[1] as usize * dims[2] as usize],
             materials: table,
             solid_count,
             mass: OnceLock::new(),
@@ -154,6 +157,18 @@ impl VoxelCollision {
         self.flags[index_of(self.dims, x as u32, y as u32, z as u32)]
     }
 
+    /// Returns the surface-cell range of a valid row clipped to inclusive x bounds.
+    pub(crate) fn surface_range(
+        &self,
+        y: i32,
+        z: i32,
+        low: i32,
+        high: i32,
+    ) -> std::ops::RangeInclusive<i32> {
+        let [first, last] = self.surface_rows[y as usize + self.dims[1] as usize * z as usize];
+        low.max(first)..=high.min(last)
+    }
+
     /// Returns the physics material of a cell, the default outside the grid.
     pub fn material_at(&self, x: i32, y: i32, z: i32) -> &Material {
         if x < 0
@@ -202,6 +217,8 @@ impl VoxelCollision {
         for z in 0..nz {
             for y in 0..ny {
                 let row = y * stride_y + z * stride_z;
+                let mut first = nx as i32;
+                let mut last = -1;
                 for x in 0..nx {
                     let index = row + x;
                     if self.flags[index] & SOLID == 0 {
@@ -216,7 +233,12 @@ impl VoxelCollision {
                     bits |= u8::from(z == 0 || !solid(flags, index - stride_z)) << 4;
                     bits |= u8::from(z + 1 == nz || !solid(flags, index + stride_z)) << 5;
                     open[index] = bits;
+                    if bits != 0 {
+                        first = first.min(x as i32);
+                        last = x as i32;
+                    }
                 }
+                self.surface_rows[y + ny * z] = [first, last];
             }
         }
         for (flag, bits) in self.flags.iter_mut().zip(open) {
