@@ -167,6 +167,7 @@ impl EditorContext {
                 .error(format!("No project.voxel in {}", project_root.display()));
             return false;
         }
+        self.persist_project_state();
         self.project_root = project_root;
         self.project = load_project(&self.project_root);
 

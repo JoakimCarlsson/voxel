@@ -2,7 +2,7 @@
 //! creation, rename, delete, duplicate and reveal dialogs, drag and drop of
 //! assets into folders and into the hierarchy, and a search.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use voxel_gui::{
     Axis, Element, ExpandState, FieldHandle, FocusId, Ghost, Interactive, MenuHandle, MenuItem,
@@ -52,6 +52,8 @@ struct Modal {
 
 /// The state of the panel.
 struct ProjectPanel {
+    /// The project revision whose saved folder state is loaded.
+    revision: Cell<u64>,
     /// The folder whose files are listed.
     folder: RefCell<String>,
     /// The selected entry.
@@ -82,6 +84,7 @@ impl ProjectPanel {
     /// A panel at the project root with nothing selected.
     fn new() -> Self {
         Self {
+            revision: Cell::new(u64::MAX),
             folder: RefCell::new(String::new()),
             selected: RefCell::new(String::new()),
             open: RefCell::new(ExpandState::new()),
@@ -171,6 +174,46 @@ fn with_panel<T>(action: impl FnOnce(&ProjectPanel) -> T) -> T {
     PANEL.with(action)
 }
 
+/// Loads the project's selected and expanded folders after a project change.
+fn sync_folders(state: &EditorState) {
+    with_panel(|panel| {
+        if panel.revision.get() == state.context.project_revision {
+            return;
+        }
+        panel.revision.set(state.context.project_revision);
+        let folders = state.context.project_tree.folders();
+        let mut open = panel.open.borrow_mut();
+        open.collapse_all();
+        for folder in &state.context.project_state.open_folders {
+            if folders.iter().any(|entry| entry.relative == *folder) {
+                open.set(folder, true);
+            }
+        }
+        let current = &state.context.project_state.current_folder;
+        *panel.folder.borrow_mut() = if folders.iter().any(|entry| entry.relative == *current) {
+            current.clone()
+        } else {
+            String::new()
+        };
+    });
+}
+
+/// Saves the selected and expanded folders in per-project editor state.
+fn save_folders(state: &mut EditorState) {
+    with_panel(|panel| {
+        let open = panel.open.borrow();
+        state.context.project_state.open_folders = state
+            .context
+            .project_tree
+            .folders()
+            .iter()
+            .filter(|entry| open.is_expanded(&entry.relative))
+            .map(|entry| entry.relative.clone())
+            .collect();
+        state.context.project_state.current_folder = panel.folder.borrow().clone();
+    });
+}
+
 /// The entry of a file by path.
 fn find_file(state: &EditorState, relative: &str) -> Option<Entry> {
     state
@@ -235,6 +278,7 @@ fn confirm_modal(state: &mut EditorState) {
 
 /// Applies a project message.
 pub fn update(state: &mut EditorState, message: Message) {
+    sync_folders(state);
     match message {
         Message::SelectFolder(folder) => with_panel(|panel| *panel.folder.borrow_mut() = folder),
         Message::ToggleFolder(folder, open) => {
@@ -295,6 +339,7 @@ pub fn update(state: &mut EditorState, message: Message) {
             repair_conflicts(&mut state.context);
         }
     }
+    save_folders(state);
 }
 
 /// The creation entries of a folder.
@@ -482,7 +527,11 @@ fn folder_row_element(row: &FolderRow, theme: &voxel_gui::Theme) -> Box<dyn Elem
     let relative = row.relative.clone();
     let mut element = tree_row::<AppMessage>(row.depth, row.label.clone())
         .selected(row.selected)
-        .icon(icons::FOLDER)
+        .icon(if row.relative.is_empty() || row.branch == Some(true) {
+            icons::FOLDER_OPEN
+        } else {
+            icons::FOLDER
+        })
         .icon_color(theme.palette.text_secondary);
     if let Some(open) = row.branch {
         let toggled = relative.clone();
@@ -722,6 +771,7 @@ fn modal_dialog(state: &EditorState) -> Option<impl Element<AppMessage> + use<>>
 
 /// Builds the project panel.
 pub fn view(state: &EditorState) -> View {
+    sync_folders(state);
     if state.context.project_tree.root().as_os_str().is_empty() {
         return Box::new(v_flex().p(8.0).child(text("No project open").disabled()));
     }

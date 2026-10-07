@@ -66,7 +66,7 @@ keeps it.
 | --- | --- | --- |
 | `<project>/project.voxel` | Project settings: name, asset root, startup scene, the game executable to launch and its arguments. | Yes |
 | `<project>/**/*.meta` | One committed sidecar per `.vox`, `.scene` and `.prefab`, holding that asset's identity. | Yes |
-| `<project>/.voxel-editor/` | Per-project editor state: which documents were open, which was current, previous versions of saved files and asset-move journals. Carries its own `.gitignore`. | No |
+| `<project>/.voxel-editor/` | Per-project editor state: open documents, hierarchy expansion per document, expanded and selected Project folders, previous versions of saved files and asset-move journals. Carries its own `.gitignore`. | No |
 | The per-user configuration directory | The editor's own settings (`editor.ini`) and its dock layout (`layout.json`). | Not in the project at all |
 
 Nothing the editor owns for its own sake is written into a project's source
@@ -121,6 +121,9 @@ never the source of truth.
 The current document is the root row of the hierarchy, named after the file
 and carrying the unsaved marker, with its entities under it - so the scene is
 visible as the thing that contains them rather than as a tab strip of its own.
+Entities without components show folder icons that reflect whether their children
+are expanded. Each document's collapsed rows are restored when the project is
+reopened; the Project panel also restores its open folders and selected folder.
 Undo history is per document and carries its own saved version, so the unsaved
 marker is per document and undo applies to whatever is current. One deliberate
 limit: live documents own voxel grids and their GPU residency, so only the

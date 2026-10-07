@@ -25,6 +25,10 @@ pub enum MenuTarget {
 pub struct HierarchyState {
     /// The nodes that are closed; every other node is open.
     pub collapsed: RefCell<ExpandState<Guid>>,
+    /// The project revision whose saved state is loaded.
+    pub project_revision: Cell<u64>,
+    /// The document path whose saved state is loaded.
+    pub document_path: RefCell<String>,
     /// The scroll position of the list.
     pub scroll: ScrollHandle,
     /// The filter text.
@@ -48,6 +52,8 @@ impl HierarchyState {
     pub fn new() -> Self {
         Self {
             collapsed: RefCell::new(ExpandState::new()),
+            project_revision: Cell::new(u64::MAX),
+            document_path: RefCell::new(String::new()),
             scroll: scroll_state(),
             filter: field_state("", false),
             name: field_state("", false),
