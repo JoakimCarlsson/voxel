@@ -38,6 +38,7 @@ pub mod profile;
 pub mod settings;
 pub mod shape;
 pub mod solver;
+pub mod voxels;
 pub mod world;
 
 pub use world::World;

@@ -10,6 +10,7 @@ mod assembly;
 mod body_data;
 mod dispatch;
 mod driver;
+mod islands;
 mod kernels;
 mod packing;
 mod schedule;

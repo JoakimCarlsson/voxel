@@ -7,6 +7,7 @@
 )]
 
 use crate::collision;
+use crate::collision::voxel_narrow::{self, Clusters, Collider};
 use crate::contact::events;
 use crate::contact::recycle;
 use crate::contact::refresh_manifold;
@@ -18,7 +19,7 @@ use crate::world;
 use std::ops::Range;
 
 use crate::collision::BroadPhase;
-use crate::contact::{Contact, ProxyPair, list_remove};
+use crate::contact::{AWAKE_SET, Contact, NULL_LINK, ProxyPair, list_remove, mix_materials};
 
 use crate::world::ShapeLookup;
 
@@ -29,13 +30,72 @@ const QUERY_GRAIN: usize = 64;
 const COLLIDE_GRAIN: usize = 128;
 
 /// What the narrowphase found for one contact.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 struct ContactOutcome {
     /// Whether the previous manifold was reused.
     recycled: bool,
     /// Encoded change, `(id << 1) | ended`, when the contact ended or its
     /// touching state differs from its island link.
     change: Option<u32>,
+    /// The manifolds of a pair that involves a voxel shape, when they were
+    /// rebuilt; the contacts that hold them are updated afterwards, in order.
+    voxel: Option<Clusters>,
+}
+
+/// Collides a pair that involves a voxel shape: the manifold the contact holds
+/// is reused when the shapes barely moved, and otherwise the manifolds, one for
+/// each contact normal, are returned for the caller to distribute over the
+/// contact and the contacts it owns.
+fn collide_voxel_contact(
+    shapes: &ShapeLookup,
+    tolerances: &collision::Tolerances,
+    recycling_enabled: bool,
+    id: u32,
+    contact: &mut Contact,
+    scratch: &mut voxel_narrow::Scratch,
+) -> ContactOutcome {
+    let poses = recycle::Poses {
+        a: shapes.pose_of(contact.shape_a),
+        b: shapes.pose_of(contact.shape_b),
+    };
+    if recycling_enabled && recycle::try_reuse(contact, &poses, tolerances) {
+        return ContactOutcome {
+            recycled: true,
+            change: (contact.touching != contact.linked).then_some(id << 1),
+            voxel: None,
+        };
+    }
+    let shape_a = shapes.shape_of(contact.shape_a);
+    let shape_b = shapes.shape_of(contact.shape_b);
+    let clusters = match (&shape_a.voxels, &shape_b.voxels) {
+        (Some(first), Some(second)) => voxel_narrow::collide_voxels_with_scratch(
+            (&poses.a, first),
+            &Collider::Voxels(&poses.b, second),
+            tolerances,
+            &[],
+            scratch,
+        ),
+        (Some(first), None) => voxel_narrow::collide_voxels_with_scratch(
+            (&poses.a, first),
+            &Collider::Box(&poses.b, &shape_b.material),
+            tolerances,
+            &[],
+            scratch,
+        ),
+        (None, Some(second)) => voxel_narrow::collide_box_voxels_with_scratch(
+            (&poses.a, &shape_a.material),
+            (&poses.b, second),
+            tolerances,
+            &[],
+            scratch,
+        ),
+        (None, None) => Clusters::default(),
+    };
+    ContactOutcome {
+        recycled: false,
+        change: None,
+        voxel: Some(clusters),
+    }
 }
 
 /// Updates one awake contact: ends it when its fat boxes no longer overlap,
@@ -47,7 +107,11 @@ fn collide_contact(
     recycling_enabled: bool,
     id: u32,
     contact: &mut Contact,
+    scratch: &mut voxel_narrow::Scratch,
 ) -> ContactOutcome {
+    if contact.parent != NULL_LINK {
+        return ContactOutcome::default();
+    }
     if !broad_phase
         .fat_aabb(contact.proxy_a)
         .overlaps(broad_phase.fat_aabb(contact.proxy_b))
@@ -56,7 +120,13 @@ fn collide_contact(
         return ContactOutcome {
             recycled: false,
             change: Some((id << 1) | 1),
+            voxel: None,
         };
+    }
+    if shapes.shape_of(contact.shape_a).voxels.is_some()
+        || shapes.shape_of(contact.shape_b).voxels.is_some()
+    {
+        return collide_voxel_contact(shapes, tolerances, recycling_enabled, id, contact, scratch);
     }
     let poses = recycle::Poses {
         a: shapes.pose_of(contact.shape_a),
@@ -74,6 +144,7 @@ fn collide_contact(
     ContactOutcome {
         recycled,
         change: (contact.touching != contact.linked).then_some(id << 1),
+        voxel: None,
     }
 }
 
@@ -96,6 +167,10 @@ struct CollideBlock {
     changes: Vec<u32>,
     /// Contacts whose manifold was reused.
     recycled: u32,
+    /// Contacts of voxel pairs that were reused and own other contacts.
+    recycled_voxel: Vec<u32>,
+    /// Manifolds rebuilt for the contacts of voxel pairs, in contact order.
+    voxel: Vec<(u32, Clusters)>,
 }
 
 /// Updates the contacts of a block of ids.
@@ -106,6 +181,7 @@ fn collide_block(
     inputs: &CollideInputs,
     contacts: &shared::Slice<Contact>,
     ids: &[u32],
+    scratch: &mut voxel_narrow::Scratch,
 ) -> CollideBlock {
     let mut block = CollideBlock::default();
     for &id in ids {
@@ -117,9 +193,16 @@ fn collide_block(
             inputs.recycling_enabled,
             id,
             contact,
+            scratch,
         );
         block.recycled += u32::from(outcome.recycled);
         block.changes.extend(outcome.change);
+        if outcome.recycled && contact.siblings.iter().any(|&sibling| sibling != NULL_LINK) {
+            block.recycled_voxel.push(id);
+        }
+        if let Some(clusters) = outcome.voxel {
+            block.voxel.push((id, clusters));
+        }
     }
     block
 }
@@ -189,6 +272,11 @@ impl world::World {
         };
         let broad_phase = &self.broad_phase;
         let contacts = shared::Slice::new(&mut self.contacts.contacts);
+        self.collision_scratch.resize_with(
+            ids.len().div_ceil(COLLIDE_GRAIN),
+            voxel_narrow::Scratch::default,
+        );
+        let scratch = shared::Slice::new(&mut self.collision_scratch);
         let blocks = blocks::map(self.task_pool.as_ref(), ids.len(), COLLIDE_GRAIN, |range| {
             collide_block(
                 &CollideInputs {
@@ -198,15 +286,144 @@ impl world::World {
                     recycling_enabled,
                 },
                 &contacts,
-                &ids[range],
+                &ids[range.clone()],
+                unsafe { scratch.get_mut(range.start / COLLIDE_GRAIN) },
             )
         });
         for block in blocks {
             stats.recycled_contacts += block.recycled;
             self.changed_ids.extend(block.changes);
+            for id in block.recycled_voxel {
+                self.recycle_siblings(id, &tolerances);
+            }
+            for (id, clusters) in block.voxel {
+                self.distribute_clusters(id, &clusters);
+            }
         }
         self.changed_ids.sort_unstable();
         self.process_contact_changes();
+    }
+
+    /// Reuses the manifolds of the contacts a reused contact owns.
+    fn recycle_siblings(&mut self, id: u32, tolerances: &collision::Tolerances) {
+        let primary = self.contacts.contacts[id as usize];
+        let shapes = ShapeLookup {
+            rigid_bodies: &self.rigid_bodies,
+            static_bodies: &self.static_bodies,
+        };
+        let poses = recycle::Poses {
+            a: shapes.pose_of(primary.shape_a),
+            b: shapes.pose_of(primary.shape_b),
+        };
+        for sibling in primary.siblings {
+            if sibling == NULL_LINK {
+                continue;
+            }
+            let contact = &mut self.contacts.contacts[sibling as usize];
+            if contact.manifold.point_count == 0 {
+                continue;
+            }
+            if !recycle::try_reuse(contact, &poses, tolerances) {
+                contact.manifold.point_count = 0;
+                contact.cache.valid = false;
+                contact.touching = false;
+            }
+            if contact.touching != contact.linked {
+                self.changed_ids.push(sibling << 1);
+            }
+        }
+    }
+
+    /// Hands the manifolds of a voxel pair to the contact of the pair and the
+    /// contacts it owns. A manifold goes to the contact whose last normal it
+    /// agrees with, so a contact keeps its accumulated impulses while its
+    /// normal holds, and the others go to contacts that hold no points, which
+    /// are created as needed. A contact left without a manifold stops
+    /// touching.
+    fn distribute_clusters(&mut self, id: u32, clusters: &Clusters) {
+        let primary = self.contacts.contacts[id as usize];
+        let shapes = ShapeLookup {
+            rigid_bodies: &self.rigid_bodies,
+            static_bodies: &self.static_bodies,
+        };
+        let poses = recycle::Poses {
+            a: shapes.pose_of(primary.shape_a),
+            b: shapes.pose_of(primary.shape_b),
+        };
+        let awake = self.bodies[primary.shape_a.rigid.index as usize].set == AWAKE_SET
+            || (!primary.shape_b.is_static()
+                && self.bodies[primary.shape_b.rigid.index as usize].set == AWAKE_SET);
+        let mut slots = [id, NULL_LINK, NULL_LINK, NULL_LINK];
+        slots[1..].copy_from_slice(&primary.siblings);
+        let manifolds = &clusters.manifolds[..clusters.count];
+        let mut chosen = [usize::MAX; voxel_narrow::MAX_CLUSTERS];
+        let mut taken = [false; voxel_narrow::MAX_CLUSTERS];
+        for (slot, &contact_id) in slots.iter().enumerate() {
+            if contact_id == NULL_LINK {
+                continue;
+            }
+            let old = self.contacts.contacts[contact_id as usize].manifold;
+            if old.point_count == 0 {
+                continue;
+            }
+            let best = manifolds
+                .iter()
+                .enumerate()
+                .filter(|&(index, _)| !taken[index])
+                .map(|(index, manifold)| (index, old.normal.dot(manifold.normal)))
+                .filter(|&(_, dot)| dot > voxel_narrow::CONTINUITY_DOT)
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((index, _)) = best {
+                taken[index] = true;
+                chosen[slot] = index;
+            }
+        }
+        let unmatched: Vec<usize> = (0..manifolds.len())
+            .filter(|&index| !taken[index])
+            .collect();
+        for index in unmatched {
+            let empty = |slot: usize| {
+                slots[slot] == NULL_LINK
+                    || self.contacts.contacts[slots[slot] as usize]
+                        .manifold
+                        .point_count
+                        == 0
+            };
+            let free = |slot: usize| chosen[slot] == usize::MAX;
+            let Some(slot) = (0..slots.len())
+                .find(|&slot| free(slot) && empty(slot))
+                .or_else(|| (0..slots.len()).find(|&slot| free(slot)))
+            else {
+                continue;
+            };
+            if slots[slot] == NULL_LINK {
+                slots[slot] = self.contacts.create_sibling(id, awake, &mut self.bodies);
+            }
+            chosen[slot] = index;
+        }
+        for (slot, &contact_id) in slots.iter().enumerate() {
+            if contact_id == NULL_LINK {
+                continue;
+            }
+            let contact = &mut self.contacts.contacts[contact_id as usize];
+            if chosen[slot] == usize::MAX {
+                contact.manifold.point_count = 0;
+                contact.cache.valid = false;
+                contact.touching = false;
+            } else {
+                let index = chosen[slot];
+                let previous = contact.manifold;
+                contact.manifold = clusters.manifolds[index];
+                voxel_narrow::carry_impulses(&previous, &mut contact.manifold);
+                let (material_a, material_b) = clusters.materials[index];
+                mix_materials(contact, &material_a, &material_b);
+                recycle::cache_poses(contact, &poses);
+                contact.touching = contact.manifold.point_count > 0;
+            }
+            if contact.touching != contact.linked {
+                self.changed_ids.push(contact_id << 1);
+            }
+        }
     }
 
     /// Applies touching and ended transitions found by the narrowphase in
@@ -223,6 +440,14 @@ impl world::World {
             if encoded & 1 != 0 {
                 if contact.linked {
                     self.ended_events.push(events::describe(&contact, false));
+                }
+                for sibling in contact.siblings {
+                    if sibling != NULL_LINK {
+                        let owned = self.contacts.contacts[sibling as usize];
+                        if owned.linked {
+                            self.ended_events.push(events::describe(&owned, false));
+                        }
+                    }
                 }
                 self.destroy_contact(id, false);
             } else if contact.touching && !contact.linked {

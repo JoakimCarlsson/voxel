@@ -2,11 +2,14 @@
 //! of the destruction pass that touches a grid, a physics body, an entity or
 //! the change log is performed here.
 
+use std::sync::Arc;
+
 use voxel_grid::{Damage, Fracture};
 use voxel_math::{Basis, Transform, Vec3};
 use voxel_physics::body::Rigid;
 use voxel_physics::material::Material;
 use voxel_physics::shape::Cuboid;
+use voxel_physics::voxels::{PALETTE_SIZE, VoxelCollision};
 use voxel_scene::{
     BodiesHost, Body, BodyKind, Collider, Component, ComponentKind, Config, FailedCell, GridView,
     Group, Impact, ImpactParams, Motion, Piece, Pose, Replaced, Settings as DestructionSettings,
@@ -70,25 +73,44 @@ const fn coordinate(coord: voxel_grid::Coord) -> [u32; 3] {
     [coord.x, coord.y, coord.z]
 }
 
-/// The box shape a collider describes.
-fn cuboid(collider: &Collider) -> Cuboid {
-    Cuboid {
-        half_extents: collider.half_extents,
-        transform: Transform::new(Basis::IDENTITY, collider.center),
-        material: Material {
-            density: collider.density,
-            friction: collider.friction,
-            restitution: collider.restitution,
-            rolling_resistance: collider.rolling_resistance,
-        },
+/// The voxel shape a collider describes, or nothing when no cell is solid.
+fn voxel_shape(collider: Collider) -> Option<Cuboid> {
+    let materials: Vec<Material> = collider
+        .materials
+        .iter()
+        .map(|material| Material {
+            density: material.density,
+            friction: material.friction,
+            restitution: material.restitution,
+            rolling_resistance: material.rolling_resistance,
+        })
+        .collect();
+    let mut physical = [false; PALETTE_SIZE];
+    for (flag, &solid) in physical.iter_mut().zip(&collider.physical) {
+        *flag = solid;
     }
+    let voxels = VoxelCollision::new(
+        collider.dims,
+        collider.size,
+        collider.ids,
+        &physical,
+        &materials,
+    );
+    if voxels.solid_count() == 0 {
+        return None;
+    }
+    let center = voxels.half_extents();
+    Some(Cuboid::from_voxels(
+        Arc::new(voxels),
+        Transform::new(Basis::IDENTITY, center),
+    ))
 }
 
 /// Replaces the shapes of a rigid body.
-fn replace_rigid_shapes(body: &mut Rigid, boxes: &[Collider]) {
+fn replace_rigid_shapes(body: &mut Rigid, collider: Collider) {
     body.clear_shapes();
-    for collider in boxes {
-        body.add_box(&cuboid(collider));
+    if let Some(shape) = voxel_shape(collider) {
+        body.add_box(&shape);
     }
 }
 
@@ -149,7 +171,8 @@ impl BodiesHost for StageHost<'_> {
     fn set_colliders(
         &mut self,
         body: &Body,
-        boxes: &[Collider],
+        collider: Collider,
+        debris: bool,
     ) -> Result<(), voxel_scene::Failure> {
         let world = &mut self.stage.sim.world;
         if body.kind == BodyKind::Dynamic {
@@ -157,7 +180,9 @@ impl BodiesHost for StageHost<'_> {
             if !world.has_rigid_body(handle) {
                 return Err(failure("the voxel body has no rigid body"));
             }
-            replace_rigid_shapes(world.rigid_body_mut(handle), boxes);
+            let rigid = world.rigid_body_mut(handle);
+            replace_rigid_shapes(rigid, collider);
+            rigid.set_debris(debris);
             return Ok(());
         }
         let handle = static_of(body.fixed);
@@ -166,8 +191,8 @@ impl BodiesHost for StageHost<'_> {
         }
         let fixed = world.static_body_mut(handle);
         fixed.clear_shapes();
-        for collider in boxes {
-            fixed.add_box(&cuboid(collider));
+        if let Some(shape) = voxel_shape(collider) {
+            fixed.add_box(&shape);
         }
         Ok(())
     }
@@ -478,6 +503,7 @@ impl BodiesHost for StageHost<'_> {
                 anchor_below: piece.anchor_below,
                 collider_version: 0,
                 created_step: piece.created_step,
+                fragment: true,
             },
         );
         stage

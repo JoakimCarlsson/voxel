@@ -285,6 +285,45 @@ fn record_physics(scene: &Scene, steps: u32) {
     counter("physics/contacts", f64::from(physics.touching_contacts));
     counter("physics/contact points", f64::from(physics.contact_points));
     counter("physics/islands", f64::from(physics.islands));
+    counter(
+        "physics/longest awake seconds",
+        f64::from(physics.longest_awake_seconds),
+    );
+    counter(
+        "physics/awake over 10 seconds",
+        f64::from(physics.long_awake_bodies),
+    );
+    counter("physics/moving bodies", f64::from(physics.moving_bodies));
+    counter("physics/fastest speed", f64::from(physics.fastest_speed));
+    counter("physics/largest island", f64::from(physics.largest_island));
+    counter(
+        "physics/bodies that cannot sleep",
+        f64::from(physics.bodies_that_cannot_sleep),
+    );
+    counter(
+        "physics/islands awaiting split",
+        f64::from(physics.islands_awaiting_split),
+    );
+    counter(
+        "physics/busiest body speed",
+        f64::from(physics.busiest_body_speed),
+    );
+    counter(
+        "physics/busiest body x",
+        f64::from(physics.busiest_body_position.x),
+    );
+    counter(
+        "physics/busiest body y",
+        f64::from(physics.busiest_body_position.y),
+    );
+    counter(
+        "physics/busiest body z",
+        f64::from(physics.busiest_body_position.z),
+    );
+    counter(
+        "physics/busiest body cells",
+        f64::from(physics.busiest_body_cells),
+    );
     counter("physics/contact colors", f64::from(physics.contact_colors));
     counter(
         "physics/overflow contacts",

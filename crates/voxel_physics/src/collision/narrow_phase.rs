@@ -81,13 +81,13 @@ struct ClipVertex {
 
 /// A contact point before manifold reduction.
 #[derive(Clone, Copy, Debug, Default)]
-struct Candidate {
+pub(super) struct Candidate {
     /// World position.
-    point: Vec3,
+    pub(super) point: Vec3,
     /// Signed distance along the normal.
-    separation: f32,
+    pub(super) separation: f32,
     /// Feature id of the point.
-    feature_id: u32,
+    pub(super) feature_id: u32,
 }
 
 /// Fixed-capacity polygon used by the clipper.
@@ -382,22 +382,18 @@ fn emit_candidate(manifold: &mut Manifold, candidate: &Candidate) {
 
 /// Removes the candidate at `index` by moving the last one into its place and
 /// returns it.
-fn take_candidate(
-    candidates: &mut [Candidate; CLIP_CAPACITY],
-    count: &mut usize,
-    index: usize,
-) -> Candidate {
+fn take_candidate(candidates: &mut [Candidate], count: &mut usize, index: usize) -> Candidate {
     let chosen = candidates[index];
     candidates[index] = candidates[*count - 1];
     *count -= 1;
     chosen
 }
 
-/// Reduces up to 16 candidates to at most four manifold points: the extreme
+/// Reduces candidates to at most four manifold points: the extreme
 /// point along a perpendicular, the point farthest from it, the point that
 /// maximises the triangle area and the point farthest outside that triangle.
-fn reduce_candidates(
-    candidates: &mut [Candidate; CLIP_CAPACITY],
+pub(super) fn reduce_candidates(
+    candidates: &mut [Candidate],
     count: usize,
     normal: Vec3,
     speculative_distance: f32,
@@ -519,7 +515,7 @@ fn closest_points(a: &EdgeSegment, b: &EdgeSegment) -> (Vec3, Vec3) {
 
 /// Copies the accumulated normal impulse from points of the previous manifold
 /// with the same feature id.
-fn warm_start(previous: &Manifold, manifold: &mut Manifold) {
+pub(super) fn warm_start(previous: &Manifold, manifold: &mut Manifold) {
     for point in &mut manifold.points[..manifold.point_count as usize] {
         for old in &previous.points[..previous.point_count as usize] {
             if old.feature_id == point.feature_id {
@@ -569,6 +565,69 @@ pub fn box_separation(a: &BoxPose, b: &BoxPose) -> BoxSeparation {
         }
     }
     best
+}
+
+/// Separating axes and projected radii shared by boxes with fixed extents and orientations.
+#[derive(Clone, Debug)]
+pub(super) struct SeparationCache {
+    /// Face axes followed by nonparallel edge axes.
+    axes: [Vec3; 15],
+    /// Projected radius of the first box along each axis.
+    radius_a: [f32; 15],
+    /// Projected radius of the second box along each axis.
+    radius_b: [f32; 15],
+    /// Number of live axes.
+    count: usize,
+}
+
+impl SeparationCache {
+    /// Prepares the same axes and radii as the box separation search.
+    pub(super) fn new(a: &BoxPose, b: &BoxPose) -> Self {
+        let mut cache = Self {
+            axes: [Vec3::ZERO; 15],
+            radius_a: [0.0; 15],
+            radius_b: [0.0; 15],
+            count: 0,
+        };
+        for i in 0..6 {
+            cache.add_axis(a, b, face_axis(a, b, i));
+        }
+        for i in 0..3 {
+            for j in 0..3 {
+                if let Some(axis) = edge_axis(a, b, i, j) {
+                    cache.add_axis(a, b, axis);
+                }
+            }
+        }
+        cache
+    }
+
+    /// Appends an axis and the two projected radii.
+    fn add_axis(&mut self, a: &BoxPose, b: &BoxPose, axis: Vec3) {
+        let index = self.count;
+        self.axes[index] = axis;
+        self.radius_a[index] = projected_radius(a, axis);
+        self.radius_b[index] = projected_radius(b, axis);
+        self.count += 1;
+    }
+
+    /// Finds the greatest separation for a displacement, retaining axis order and operand association.
+    pub(super) fn separation(&self, displacement: Vec3) -> BoxSeparation {
+        let mut best = BoxSeparation {
+            distance: -f32::MAX,
+            ..BoxSeparation::default()
+        };
+        for index in 0..self.count {
+            let axis = self.axes[index];
+            let distance =
+                displacement.dot(axis).abs() - self.radius_a[index] - self.radius_b[index];
+            if distance > best.distance {
+                best.distance = distance;
+                best.axis = oriented_along(axis, displacement);
+            }
+        }
+        best
+    }
 }
 
 /// Records a separating axis as the manifold normal and axis.

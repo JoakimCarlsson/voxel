@@ -16,7 +16,7 @@ mod step;
 mod timings;
 
 pub(crate) use bookkeeping::{BodyRecord, ContactLink, Island, SleepingSet};
-pub use diagnostics::{Debug, Stats};
+pub use diagnostics::{Debug, LONG_AWAKE_SECONDS, Stats};
 pub(crate) use phases::{BodyProxies, destroy_proxies};
 pub(crate) use resolve::ShapeLookup;
 pub use state::World;

@@ -89,6 +89,7 @@ impl Stage {
             anchor_below: config.anchor_below,
             collider_version: 0,
             created_step: self.sim.table.physics_step(),
+            fragment: false,
         };
         let handle = self.sim.table.insert(state);
         self.register(entity, ComponentKind::VoxelBody, handle);

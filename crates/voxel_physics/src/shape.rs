@@ -5,10 +5,13 @@
 //! (`Index`, `Ref`, `Pair`), so each is used as `shape::Index`, `shape::Ref`
 //! or `shape::Pair`.
 
+use std::sync::Arc;
+
 use voxel_math::{Transform, Vec3};
 
 use crate::body::{RigidHandle, StaticHandle};
 use crate::material::Material;
+use crate::voxels::VoxelCollision;
 
 /// Index of a shape in a body.
 pub type Index = u32;
@@ -16,15 +19,31 @@ pub type Index = u32;
 /// Smallest half extent a body keeps on any axis of a box.
 pub const MIN_HALF_EXTENT: f32 = 0.001;
 
-/// An oriented box collision shape.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// An oriented box collision shape, or the box that bounds a voxel grid whose
+/// solid cells collide in its place.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Cuboid {
     /// Half size along each local axis.
     pub half_extents: Vec3,
     /// Pose of the box in body space.
     pub transform: Transform,
-    /// Surface and mass properties.
+    /// Surface and mass properties; a voxel shape takes them from its cells.
     pub material: Material,
+    /// The voxel grid the box bounds, when the shape is not a plain box.
+    pub voxels: Option<Arc<VoxelCollision>>,
+}
+
+impl Cuboid {
+    /// Builds the shape of a voxel grid placed in body space by `transform`,
+    /// whose box is the extent of the grid.
+    pub fn from_voxels(voxels: Arc<VoxelCollision>, transform: Transform) -> Self {
+        Self {
+            half_extents: voxels.half_extents(),
+            transform,
+            material: Material::default(),
+            voxels: Some(voxels),
+        }
+    }
 }
 
 impl Default for Cuboid {
@@ -34,6 +53,7 @@ impl Default for Cuboid {
             half_extents: Vec3::new(0.5, 0.5, 0.5),
             transform: Transform::IDENTITY,
             material: Material::default(),
+            voxels: None,
         }
     }
 }
@@ -41,7 +61,7 @@ impl Default for Cuboid {
 /// Returns a copy of a shape with every half extent raised to at least
 /// [`MIN_HALF_EXTENT`].
 pub(crate) fn clamped(shape: &Cuboid) -> Cuboid {
-    let mut result = *shape;
+    let mut result = shape.clone();
     result.half_extents =
         result
             .half_extents

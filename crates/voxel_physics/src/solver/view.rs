@@ -35,7 +35,8 @@ impl<'a> BodyStates<'a> {
     /// another thread writes. Slots from `writable` on must not be written by
     /// anything while the view lives. The stage runner guarantees this by
     /// giving each thread constraints of one colour, or a range of bodies, and
-    /// by never overlapping two stages.
+    /// by never overlapping two stages. Independent island jobs instead own
+    /// every writable slot their constraints can read or write.
     pub unsafe fn new(states: &'a mut [BodyState], writable: u32) -> Self {
         Self {
             slots: shared::Slice::new(states),

@@ -152,11 +152,18 @@ The run controls, reached with `debug()` and `debug_mut()`.
 | `contact_points` | Sum of points over touching pairs, at most 4 each. |
 | `islands` | Islands of rigid bodies, awake and asleep, as of the end of the step. An island that lost a contact is counted as one until it is split. |
 | `recycled_contacts` | Pairs that reused their manifold instead of running the narrowphase. |
-| `solver_lanes` | Vector width the solver used this step, `4` or `8`. |
+| `solver_lanes` | Vector width the solver used this step, `1`, `4` or `8`. Small independent islands retain this width within their jobs. |
 | `contact_colors` | Colours the solver used this step, out of 23. Fewer colours mean fewer stages to synchronise. |
 | `overflow_contacts` | Contacts that found no free colour and were solved serially first. |
+| `longest_awake_seconds` | How long the body that has been awake longest has been awake, `f32`. A body counts from when it last woke. |
+| `long_awake_bodies` | Awake bodies that have been awake for `world::LONG_AWAKE_SECONDS`, 10 seconds. A number that does not fall means bodies that never settle. |
+| `moving_bodies` | Awake bodies above a sleep threshold this step, which keep their islands awake. The rest are only waiting out `time_to_sleep`. |
+| `fastest_speed` | Speed of the fastest awake body in metres per second, `f32`. A body that fell out of the world shows here. |
+| `largest_island` | Bodies in the largest awake island. |
+| `bodies_that_cannot_sleep`, `islands_awaiting_split` | Awake bodies with `can_sleep` off, which hold their island awake, and awake islands that lost a contact and wait to be split. |
+| `busiest_body_position`, `busiest_body_speed`, `busiest_body_cells` | Where the awake body with the largest sleep velocity is, that velocity in metres per second, and its solid cells. It is the body that holds its island awake, so it says where to look. |
 
-All counters are `u32`.
+All counters are `u32` except the two marked `f32`.
 
 ## Example
 

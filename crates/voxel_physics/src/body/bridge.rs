@@ -117,6 +117,11 @@ impl WorldAccess {
         &mut body.sleep_time
     }
 
+    /// Returns the time the body has been awake, for in-place modification.
+    pub fn awake_time_mut(body: &mut Rigid) -> &mut f32 {
+        &mut body.awake_time
+    }
+
     /// Returns the motion measure the sleep test last computed for the body,
     /// for in-place modification.
     pub fn sleep_velocity_mut(body: &mut Rigid) -> &mut f32 {

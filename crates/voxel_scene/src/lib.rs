@@ -32,9 +32,9 @@ mod world;
 
 pub use bodies::Host as BodiesHost;
 pub use bodies::{
-    Bodies, Body, Break, Collider, Component, FailedCell, GridView, Group, Impact, ImpactParams,
-    Kind as BodyKind, Motion, Outcome as DestructionOutcome, Piece, Pose, Replaced, Settings,
-    ShapeRef, Split, Stats as DestructionStats, Summary, build_colliders,
+    Bodies, Body, Break, Collider, ColliderMaterial, Component, FailedCell, GridView, Group,
+    Impact, ImpactParams, Kind as BodyKind, Motion, Outcome as DestructionOutcome, Piece, Pose,
+    Replaced, Settings, ShapeRef, Split, Stats as DestructionStats, Summary, build_colliders,
 };
 pub use camera::{CameraSource, clamp_clip, clamp_fov, clamp_size, looking_at};
 pub use components::{Change, ComponentRef, Components, KINDS, Kind as ComponentKind};

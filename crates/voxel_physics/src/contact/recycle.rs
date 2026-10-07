@@ -106,7 +106,14 @@ pub fn try_reuse(contact: &mut Contact, poses: &Poses, tolerances: &collision::T
     let relative_rotation: Basis = contact.cache.relative_pose.basis.transposed()
         * (poses.a.basis.transposed() * poses.b.basis);
     let turn = Quat::from_basis(relative_rotation);
-    let extent = poses.a.half_extents.max(poses.b.half_extents);
+    let lever = contact.manifold.points[..contact.manifold.point_count as usize]
+        .iter()
+        .fold(0.0_f32, |reach, point| {
+            reach
+                .max(point.local_a.length())
+                .max(point.local_b.length())
+        });
+    let extent = Vec3::new(lever, lever, lever);
     let arc = modified_cross(Vec3::new(turn.x, turn.y, turn.z).abs(), extent);
     if 4.0 * arc.dot(arc) >= slack * slack {
         return false;

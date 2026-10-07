@@ -63,7 +63,7 @@ pub use changes::{ChangeKind, ChangedComponent, SceneChange};
 pub use environment::{SceneEnvironment, WeatherImage, editor_environment};
 pub use error::StageError;
 pub use light::Light;
-pub use physics::{TransformStats, default_destruction_settings};
+pub use physics::{LOWEST_BODY_HEIGHT, TransformStats, default_destruction_settings};
 pub use preview::{Preview, apply_preview_environment};
 pub use queries::{
     ContactEvent, ContactPhase, SceneOverlapContact, SceneRayCastHit, SceneShapeCastHit,

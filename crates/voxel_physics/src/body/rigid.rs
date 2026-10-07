@@ -63,10 +63,14 @@ pub struct Rigid {
     pub(crate) can_sleep: bool,
     /// Whether continuous collision detection is enabled.
     pub(crate) bullet: bool,
+    /// Whether the body is debris, which does not collide with other debris.
+    pub(crate) debris: bool,
     /// Whether the body is asleep.
     pub(crate) sleeping: bool,
     /// Time the body has been below the sleep thresholds.
     pub(crate) sleep_time: f32,
+    /// Time the body has been awake since it last woke or was created.
+    pub(crate) awake_time: f32,
     /// Motion measure the sleep test last computed.
     pub(crate) sleep_velocity: f32,
     /// Representative island body slot.
@@ -115,8 +119,10 @@ impl Default for Rigid {
             simulated: true,
             can_sleep: true,
             bullet: false,
+            debris: false,
             sleeping: false,
             sleep_time: 0.0,
+            awake_time: 0.0,
             sleep_velocity: 0.0,
             island: 0,
             shape_generation: 1,
@@ -428,6 +434,24 @@ impl Rigid {
         self.bullet
     }
 
+    /// Marks the body as debris or not. Debris collides with static bodies and
+    /// with bodies that are not debris, but never with other debris, so a cloud
+    /// of small pieces costs no piece against piece contacts. A change drops the body's contacts and
+    /// wakes it.
+    pub fn set_debris(&mut self, debris: bool) {
+        if self.debris == debris {
+            return;
+        }
+        self.debris = debris;
+        self.shape_generation = self.shape_generation.wrapping_add(1);
+        self.wake();
+    }
+
+    /// Returns whether the body is debris.
+    pub fn debris(&self) -> bool {
+        self.debris
+    }
+
     /// Allows or forbids sleeping; forbidding wakes the body.
     pub fn set_can_sleep(&mut self, can_sleep: bool) {
         self.can_sleep = can_sleep;
@@ -470,6 +494,9 @@ impl Rigid {
 
     /// Clears the sleep state and records the body as changed.
     fn wake(&mut self) {
+        if self.sleeping {
+            self.awake_time = 0.0;
+        }
         self.sleeping = false;
         self.sleep_time = 0.0;
         self.notify();

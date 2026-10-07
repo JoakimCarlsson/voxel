@@ -22,6 +22,56 @@ fn exceeds(value: f32, threshold: f32) -> bool {
     value > threshold
 }
 
+/// How far above its sleep thresholds a body must move to restart its sleep
+/// timer. Between the thresholds and this the timer holds, so a body that
+/// jitters around a threshold still gets to sleep.
+const RESET_FACTOR: f32 = 2.0;
+
+/// What the angular velocity of a body that spins faster than its angular
+/// threshold but whose surface barely moves is multiplied by each step. A
+/// small piece rattling on its contacts spins quickly without going anywhere,
+/// and its spin is not worth keeping a pile of a thousand awake for.
+const SPIN_SETTLE_DAMPING: f32 = 0.9;
+
+/// Seconds after which a body that is still awake and moving slower than
+/// [`GIVE_UP_SPEED`] counts as at rest whatever its sleep thresholds say. A
+/// body that something keeps pushing a little, a piece creeping on a slope or
+/// a pile that never settles quite, would otherwise keep every body that
+/// touches it awake for as long as the scene runs.
+const GIVE_UP_SECONDS: f32 = 3.0;
+
+/// The speed below which a body that has been awake for [`GIVE_UP_SECONDS`]
+/// counts as at rest, in metres per second.
+const GIVE_UP_SPEED: f32 = 0.5;
+
+/// Seconds after which a body that is still awake is slowed down at speeds
+/// that would not slow a body that has only just come into motion.
+const LONG_SETTLE_SECONDS: f32 = 1.0;
+
+/// The speed below which a body that has been awake that long is slowed down,
+/// in metres per second.
+const LONG_SETTLE_SPEED: f32 = 1.0;
+
+/// What the velocity of a body that moves less than the reset limit is
+/// multiplied by each step, which takes the energy out of the small cycles a
+/// body can fall into on its contacts and lets it come to rest.
+const SETTLE_DAMPING: f32 = 0.98;
+
+/// Most the sleep thresholds are scaled by for a large island.
+const MAX_THRESHOLD_SCALE: f32 = 3.0;
+
+/// Bodies an island holds before its sleep thresholds start to grow.
+const SMALL_ISLAND_BODIES: usize = 2;
+
+/// Returns what the sleep thresholds are multiplied by for an island of this
+/// many bodies: one for a small island, rising by a fifth for each body beyond
+/// eight to three. A pile of a thousand bodies always has a few that move a
+/// little, and one of them would otherwise keep all the others awake.
+fn island_threshold_scale(bodies: usize) -> f32 {
+    let beyond = bodies.saturating_sub(SMALL_ISLAND_BODIES) as f32;
+    (1.0 + 0.2 * beyond).min(MAX_THRESHOLD_SCALE)
+}
+
 impl world::World {
     /// Moves an island into a new sleeping set unless it still needs
     /// splitting. Its bodies lose their velocities, its touching contacts
@@ -152,6 +202,7 @@ impl world::World {
             let body = self.rigid_bodies.at_mut(self.bodies[index].handle);
             *WorldAccess::sleeping_mut(body) = false;
             *WorldAccess::sleep_time_mut(body) = 0.0;
+            *WorldAccess::awake_time_mut(body) = 0.0;
             for edge in 0..self.bodies[index].edges.len() {
                 let contact_id = self.bodies[index].edges[edge] >> 1;
                 if self.contacts.contacts[contact_id as usize].set == DISABLED_SET {
@@ -179,6 +230,34 @@ impl world::World {
         }
         self.sleeping_body_count -= set.bodies.len() as u32;
         self.free_sets.push(set_id);
+    }
+
+    /// Puts an island whose bodies have all rested long enough to sleep. An
+    /// island that lost a contact is split first, and the pieces sleep: a big
+    /// pile always has a contact somewhere that comes and goes, and waiting
+    /// for one step with none would be waiting for ever.
+    fn sleep_resting_island(&mut self, id: u32) {
+        let island = &self.islands[id as usize];
+        if !island.alive || island.set != AWAKE_SET {
+            return;
+        }
+        if island.remove_count == 0 || island.bodies.len() < 2 {
+            self.try_sleep_island(id);
+            return;
+        }
+        let bodies = island.bodies.clone();
+        self.split_island(id);
+        let mut pieces: Vec<u32> = bodies
+            .iter()
+            .map(|&slot| self.bodies[slot as usize].island)
+            .collect();
+        pieces.sort_unstable();
+        pieces.dedup();
+        for piece in pieces {
+            if self.islands[piece as usize].alive && self.islands[piece as usize].set == AWAKE_SET {
+                self.try_sleep_island(piece);
+            }
+        }
     }
 
     /// Puts the island of a body to sleep immediately, splitting it first if
@@ -220,18 +299,52 @@ impl world::World {
             let angular_sleep_velocity =
                 select_max(body.angular_velocity().length(), angle * time.inv_dt);
             *WorldAccess::sleep_velocity_mut(body) = sleep_velocity;
+            let awake_time = WorldAccess::awake_time_mut(body);
+            *awake_time += time.dt;
+            stats.longest_awake_seconds = stats.longest_awake_seconds.max(*awake_time);
+            stats.long_awake_bodies += u32::from(*awake_time >= world::LONG_AWAKE_SECONDS);
+            stats.fastest_speed = stats.fastest_speed.max(velocity);
             let settings = &self.settings;
-            let can_rest = settings.sleeping_enabled
-                && body.can_sleep()
-                && !exceeds(sleep_velocity, settings.sleep_velocity_threshold)
-                && !exceeds(
-                    angular_sleep_velocity,
-                    settings.sleep_angular_velocity_threshold,
-                );
+            let relax = island_threshold_scale(self.islands[record_island as usize].bodies.len());
+            let limit = settings.sleep_velocity_threshold * relax;
+            let angular_limit = settings.sleep_angular_velocity_threshold * relax;
+            let given_up = *WorldAccess::awake_time_mut(body) > GIVE_UP_SECONDS
+                && sleep_velocity < GIVE_UP_SPEED;
+            let moving = !given_up
+                && (exceeds(sleep_velocity, limit)
+                    || exceeds(angular_sleep_velocity, angular_limit));
+            let moving_fast = exceeds(sleep_velocity, limit * RESET_FACTOR)
+                || exceeds(angular_sleep_velocity, angular_limit * RESET_FACTOR);
+            stats.moving_bodies += u32::from(moving);
+            stats.bodies_that_cannot_sleep += u32::from(!body.can_sleep());
+            if sleep_velocity > stats.busiest_body_speed {
+                stats.busiest_body_speed = sleep_velocity;
+                stats.busiest_body_position = body.position();
+                stats.busiest_body_cells = body
+                    .boxes()
+                    .iter()
+                    .filter_map(|shape| shape.voxels.as_ref())
+                    .map(|voxels| voxels.solid_count())
+                    .sum();
+            }
+            let allowed = settings.sleeping_enabled && body.can_sleep();
+            let resting = allowed && !moving;
+            let long_awake = *WorldAccess::awake_time_mut(body) > LONG_SETTLE_SECONDS
+                && sleep_velocity < LONG_SETTLE_SPEED;
+            if allowed && (!moving_fast || long_awake) {
+                *WorldAccess::linear_velocity_mut(body) *= SETTLE_DAMPING;
+                *WorldAccess::angular_velocity_mut(body) *= SETTLE_DAMPING;
+            }
+            if allowed
+                && exceeds(angular_sleep_velocity, angular_limit)
+                && sleep_velocity < limit * RESET_FACTOR
+            {
+                *WorldAccess::angular_velocity_mut(body) *= SPIN_SETTLE_DAMPING;
+            }
             let sleep_time = WorldAccess::sleep_time_mut(body);
-            if can_rest {
+            if resting {
                 *sleep_time += time.dt;
-            } else {
+            } else if moving_fast || !allowed {
                 *sleep_time = 0.0;
             }
             let sleep_time = *sleep_time;
@@ -250,15 +363,30 @@ impl world::World {
 
         if self.settings.sleeping_enabled {
             self.split_island_id = candidate;
-            for position in (1..=self.awake_islands.len()).rev() {
-                let id = self.awake_islands[position - 1];
-                if self.island_awake[id as usize] == 0 {
-                    self.try_sleep_island(id);
-                }
+            let resting: Vec<u32> = self
+                .awake_islands
+                .iter()
+                .rev()
+                .copied()
+                .filter(|&id| self.island_awake[id as usize] == 0)
+                .collect();
+            for id in resting {
+                self.sleep_resting_island(id);
             }
         } else {
             self.split_island_id = NULL_LINK;
         }
         stats.islands = self.live_islands;
+        stats.islands_awaiting_split = self
+            .awake_islands
+            .iter()
+            .filter(|&&id| self.islands[id as usize].remove_count > 0)
+            .count() as u32;
+        stats.largest_island = self
+            .awake_islands
+            .iter()
+            .map(|&id| self.islands[id as usize].bodies.len() as u32)
+            .max()
+            .unwrap_or(0);
     }
 }

@@ -5,6 +5,9 @@ use crate::body::RigidHandle;
 use crate::body::StaticHandle;
 use crate::collision::ray_cast;
 use crate::collision::shape_cast;
+use crate::collision::voxel_cast;
+use crate::collision::voxel_narrow;
+use crate::material::Material;
 use crate::shape;
 use crate::world;
 use voxel_math::{Basis, Vec3, select_min};
@@ -78,8 +81,11 @@ impl world::World {
             query.translation,
             closest_fraction,
             |reference, _| {
-                let candidate =
-                    ray_cast::against_box(query, &shapes.pose_of(*reference), closest_fraction);
+                let pose = shapes.pose_of(*reference);
+                let candidate = match &shapes.shape_of(*reference).voxels {
+                    Some(voxels) => voxel_cast::ray_voxels(query, &pose, voxels, closest_fraction),
+                    None => ray_cast::against_box(query, &pose, closest_fraction),
+                };
                 if !candidate.hit {
                     return closest_fraction;
                 }
@@ -159,13 +165,24 @@ impl world::World {
             ) {
                 return true;
             }
-            let candidate = shape_cast::against_box(
-                &moving,
-                query.translation,
-                &shapes.pose_of(*reference),
-                &tolerances,
-                query.max_fraction,
-            );
+            let pose = shapes.pose_of(*reference);
+            let candidate = match &shapes.shape_of(*reference).voxels {
+                Some(voxels) => voxel_cast::cast_voxels(
+                    &moving,
+                    query.translation,
+                    &pose,
+                    voxels,
+                    &tolerances,
+                    query.max_fraction,
+                ),
+                None => shape_cast::against_box(
+                    &moving,
+                    query.translation,
+                    &pose,
+                    &tolerances,
+                    query.max_fraction,
+                ),
+            };
             if !candidate.hit {
                 return true;
             }
@@ -265,30 +282,41 @@ impl world::World {
             if count >= out.len() {
                 break;
             }
-            let mut manifold = Manifold::default();
-            collide_boxes(
-                &moving,
-                &shapes.pose_of(reference),
-                &tolerances,
-                &mut manifold,
-            );
-            for point in 0..manifold.point_count as usize {
-                if count >= out.len() {
-                    break;
+            let pose = shapes.pose_of(reference);
+            let manifolds = match &shapes.shape_of(reference).voxels {
+                Some(voxels) => {
+                    let clusters = voxel_narrow::collide_box_voxels(
+                        (&moving, &Material::default()),
+                        (&pose, voxels),
+                        &tolerances,
+                        &[],
+                    );
+                    clusters.manifolds[..clusters.count].to_vec()
                 }
-                let separation = manifold.points[point].separation;
-                if separation >= 0.0 {
-                    continue;
+                None => {
+                    let mut manifold = Manifold::default();
+                    collide_boxes(&moving, &pose, &tolerances, &mut manifold);
+                    vec![manifold]
                 }
-                out[count] = shape_cast::OverlapContact {
-                    rigid_body: reference.rigid,
-                    static_body: reference.fixed,
-                    shape: reference.shape,
-                    position: manifold.points[point].point,
-                    normal: -manifold.normal,
-                    depth: -separation,
-                };
-                count += 1;
+            };
+            for manifold in &manifolds {
+                for point in &manifold.points[..manifold.point_count as usize] {
+                    if count >= out.len() {
+                        break;
+                    }
+                    if point.separation >= 0.0 {
+                        continue;
+                    }
+                    out[count] = shape_cast::OverlapContact {
+                        rigid_body: reference.rigid,
+                        static_body: reference.fixed,
+                        shape: reference.shape,
+                        position: point.point,
+                        normal: -manifold.normal,
+                        depth: -point.separation,
+                    };
+                    count += 1;
+                }
             }
         }
         count

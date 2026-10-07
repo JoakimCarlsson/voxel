@@ -96,6 +96,8 @@ pub struct World {
     pub(crate) island_awake: Vec<u8>,
     /// Encoded contact changes found by the narrowphase, sorted.
     pub(crate) changed_ids: Vec<u32>,
+    /// Reusable voxel candidate buffers, one per narrowphase block.
+    pub(crate) collision_scratch: Vec<crate::collision::voxel_narrow::Scratch>,
     /// Indices into the active bodies of the bullets that moved fast.
     pub(crate) bullet_indices: Vec<u32>,
     /// Travel of each active body at the start of the bullet phase.
@@ -167,6 +169,7 @@ impl World {
             changed_statics: Vec::new(),
             island_awake: Vec::new(),
             changed_ids: Vec::new(),
+            collision_scratch: Vec::new(),
             bullet_indices: Vec::new(),
             travel_snapshot: Vec::new(),
             ended_events: Vec::new(),
