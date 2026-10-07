@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use voxel_authoring::document::nodes::node_active;
+use voxel_authoring::document::nodes::{node_active, node_order};
 use voxel_authoring::document::{NodeKind, NodeRef, move_nodes, set_nodes_active};
 use voxel_authoring::document::{instantiate_asset, rename_node};
 use voxel_document::{EntityDocument, Guid};
@@ -96,6 +96,68 @@ pub enum Message {
 /// Wraps a hierarchy message as an application message.
 fn wrap(message: Message) -> AppMessage {
     AppMessage::Panel(super::Message::Hierarchy(message))
+}
+
+/// The saved path of the current document, if it has one.
+fn document_path(state: &EditorState) -> Option<String> {
+    let document = state.context.documents.current()?;
+    let relative = document
+        .path()
+        .strip_prefix(state.context.assets.root())
+        .ok()?;
+    Some(crate::app::settings::generic_text(relative))
+}
+
+/// Loads the current document's closed nodes when the project or tab changes.
+fn sync_expansion(state: &EditorState) {
+    let path = document_path(state).unwrap_or_default();
+    with_panel(|panel| {
+        if panel.project_revision.get() == state.context.project_revision
+            && *panel.document_path.borrow() == path
+        {
+            return;
+        }
+        panel.project_revision.set(state.context.project_revision);
+        *panel.document_path.borrow_mut() = path.clone();
+        let mut collapsed = panel.collapsed.borrow_mut();
+        collapsed.collapse_all();
+        if let Some(ids) = state.context.project_state.hierarchy_closed.get(&path) {
+            for id in ids {
+                collapsed.set(id, true);
+            }
+        }
+        panel.revealed.set(Guid::NONE);
+    });
+}
+
+/// Saves the current document's closed nodes in per-project editor state.
+fn save_expansion(state: &mut EditorState) {
+    let Some(path) = document_path(state) else {
+        return;
+    };
+    let Some(document) = state.context.documents.current() else {
+        return;
+    };
+    let closed = with_panel(|panel| {
+        let collapsed = panel.collapsed.borrow();
+        std::iter::once(Guid::NONE)
+            .chain(
+                node_order(document.content())
+                    .into_iter()
+                    .map(|node| node.id),
+            )
+            .filter(|id| collapsed.is_expanded(id))
+            .collect::<Vec<_>>()
+    });
+    if closed.is_empty() {
+        state.context.project_state.hierarchy_closed.remove(&path);
+    } else {
+        state
+            .context
+            .project_state
+            .hierarchy_closed
+            .insert(path, closed);
+    }
 }
 
 /// Runs a function on the state of the panel.
@@ -251,6 +313,7 @@ fn apply_drop(state: &mut EditorState, dragged: &Dragged, parent: Guid, index: u
 
 /// Applies a hierarchy message.
 pub fn update(state: &mut EditorState, message: Message) {
+    sync_expansion(state);
     match message {
         Message::Click { node, modifiers } => {
             if RENAMING.with(Cell::get) != node {
@@ -336,6 +399,7 @@ pub fn update(state: &mut EditorState, message: Message) {
             }
         }
     }
+    save_expansion(state);
 }
 
 /// Everything one visible row needs, as plain data the row builder can own.
@@ -521,7 +585,22 @@ fn row_specs(state: &EditorState, document: &voxel_authoring::document::Document
                     node,
                     depth: item.depth,
                     label: row_label(content, node),
-                    badge: node_badge(registry, content, NodeRef { kind, id: node }),
+                    badge: if kind == NodeKind::Entity
+                        && content
+                            .find_entity(node)
+                            .is_some_and(|entity| entity.components.is_empty())
+                    {
+                        Badge {
+                            glyph: if item.expanded {
+                                icons::FOLDER_OPEN
+                            } else {
+                                icons::FOLDER
+                            },
+                            tone: Tone::Secondary,
+                        }
+                    } else {
+                        node_badge(registry, content, NodeRef { kind, id: node })
+                    },
                     branch: item.has_children.then_some(item.expanded),
                     selected: selection.contains(node),
                     cursor: selection.primary() == node,
@@ -639,6 +718,7 @@ fn menu_items(state: &EditorState) -> Vec<voxel_gui::MenuItem<AppMessage>> {
 
 /// Builds the hierarchy panel.
 pub fn view(state: &EditorState) -> View {
+    sync_expansion(state);
     let theme = &state.theme;
     let Some(document) = state.context.documents.current() else {
         return Box::new(

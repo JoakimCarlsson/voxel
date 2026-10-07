@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use voxel_document::Guid;
+
 pub use crate::subsystems::ui::guides::{GuideLine, decode_guide, encode_guide};
 
 /// The separator between the pieces of a stored list.
@@ -301,6 +303,12 @@ pub struct ProjectState {
     pub current_document: String,
     /// The interface guides.
     pub guides: Vec<GuideLine>,
+    /// Closed hierarchy nodes by document path relative to the asset root.
+    pub hierarchy_closed: BTreeMap<String, Vec<Guid>>,
+    /// Folders expanded in the Project panel.
+    pub open_folders: Vec<String>,
+    /// The folder shown in the Project panel.
+    pub current_folder: String,
 }
 
 impl ProjectState {
@@ -313,6 +321,19 @@ impl ProjectState {
             .iter()
             .filter_map(|entry| decode_guide(entry))
             .collect();
+        self.hierarchy_closed.clear();
+        for entry in file.get_list("hierarchy_closed") {
+            if let Some((path, id)) = entry.rsplit_once(';')
+                && let Some(id) = Guid::from_text(id)
+            {
+                self.hierarchy_closed
+                    .entry(path.to_owned())
+                    .or_default()
+                    .push(id);
+            }
+        }
+        self.open_folders = file.get_list("open_folders");
+        self.current_folder = file.get("current_folder", "");
     }
 
     /// Stores the state into a file.
@@ -321,6 +342,14 @@ impl ProjectState {
         file.set("current_document", &self.current_document);
         let encoded: Vec<String> = self.guides.iter().map(encode_guide).collect();
         file.set_list("ui_guides", &encoded);
+        let closed: Vec<String> = self
+            .hierarchy_closed
+            .iter()
+            .flat_map(|(path, ids)| ids.iter().map(move |id| format!("{path};{}", id.to_text())))
+            .collect();
+        file.set_list("hierarchy_closed", &closed);
+        file.set_list("open_folders", &self.open_folders);
+        file.set("current_folder", &self.current_folder);
     }
 }
 
@@ -455,6 +484,7 @@ mod tests {
                     position: -4.0,
                 },
             ],
+            ..ProjectState::default()
         };
         let mut file = KeyValueFile::default();
         state.write(&mut file);
