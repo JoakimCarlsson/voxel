@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Rust 1.88 or newer with `cargo`
+- Rust 1.100 or newer with `cargo`
 - GNU Make
 - A GPU driver wgpu can use: Vulkan on Linux and Windows, DirectX 12 as the
   fallback on Windows, Metal on macOS

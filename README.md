@@ -29,7 +29,7 @@ The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVox
 
 ## Requirements
 
-- Rust 1.88 or newer with `cargo`
+- Rust 1.100 or newer with `cargo`
 - GNU Make
 - A GPU driver wgpu can use: Vulkan on Linux, Vulkan or DirectX 12 on
   Windows, Metal on macOS. No graphics SDK or shader compiler is needed. The

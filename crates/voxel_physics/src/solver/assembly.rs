@@ -141,8 +141,7 @@ fn prepare_friction(
     c.friction_anchor_a = V3::from_vec3(anchor_a);
     c.friction_anchor_b = V3::from_vec3(anchor_b);
 
-    for index in 0..manifold.point_count as usize {
-        let pc = &mut c.points[index];
+    for pc in c.points.iter_mut().take(manifold.point_count as usize) {
         let point_anchor = anchor_vec(pc.anchor_a);
         pc.lever_arm = (point_anchor - anchor_a).length();
     }
