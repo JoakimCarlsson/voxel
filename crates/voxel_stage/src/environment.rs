@@ -269,7 +269,7 @@ fn fog(settings: &doc::Fog) -> Fog {
         height: settings.height,
         falloff: select_max(settings.falloff, 0.0),
         anisotropy: select_clamp(settings.anisotropy, -0.95, 0.95),
-        distance: select_clamp(settings.distance, 1.0, 500.0),
+        distance: select_clamp(settings.distance, 1.0, 5000.0),
         ambient: select_max(settings.ambient, 0.0),
     }
 }

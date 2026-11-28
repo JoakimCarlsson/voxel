@@ -347,7 +347,7 @@ fn fog(cx: &RowContext<'_>, settings: &SceneSettings) -> Box<dyn voxel_gui::Elem
         group.float(
             "Distance",
             fog.distance,
-            (1.0, 500.0),
+            (1.0, 5000.0),
             0.5,
             "%.1f m",
             |s, v| {

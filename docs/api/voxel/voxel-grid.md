@@ -94,8 +94,8 @@ inequality rather than counting.
 
 `set_cells` and `set_palette` each advance `version()` exactly once, which is
 why loading a model uses them instead of a `set` per cell. A 64-cubed model is
-262144 cells, and painting it one at a time would trigger a full repack of every
-grid in the scene 262144 times. [Vox model](vox-model.md) writes through them.
+262144 cells, and painting it one at a time would re-upload and rescan the
+grid 262144 times. [Vox model](vox-model.md) writes through them.
 
 ## Example
 

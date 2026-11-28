@@ -372,10 +372,14 @@ the 32-byte `PostParams`. The world volume passes have a group 1 of their
 own: a uniform block per dispatch at a 256-byte dynamic offset, and the grid
 lists the gathers read.
 
-All grids are packed into one voxel buffer and one palette buffer, indexed
-through the grid table, so a shadow or occlusion ray started in one grid can
-hit any other. The pack is redone only when the list of grid handles or their
-`version()` changes. The grid table is rewritten every frame, which is what a
+All grids live in one voxel buffer and one palette buffer, indexed through the
+grid table, so a shadow or occlusion ray started in one grid can hit any other.
+Each grid owns a slot in both buffers that stays put between frames: a new grid
+or one whose `version()` changed has only its own slot written, a grid that
+goes away returns its slot to a free list, and every grid is written again only
+when a buffer has to grow. Streaming grids in and out therefore costs the
+grids that moved, not the whole scene. The grid table is rewritten every
+frame, which is what a
 moving rigid body needs: this frame's records, then the previous frame's,
 matched to this frame's grids by handle, and a grid that did not exist last
 frame gets its current record, so it reads as not having moved.

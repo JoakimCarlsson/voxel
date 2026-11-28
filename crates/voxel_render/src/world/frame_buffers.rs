@@ -7,7 +7,7 @@ use crate::cell_index;
 use crate::device::Gpu;
 use crate::frame::{GridHandle, RenderFrame, WorldVolume as Placement};
 use crate::gpu_light::GpuLight;
-use crate::grid_table::{GridRecord, OccupancyCache, PaletteEntry, records};
+use crate::grid_table::{GridRecord, GridStore, StoreBuffer};
 use crate::uniforms::{FrameHistory, FrameUniforms, GridCounts, WorldState};
 use crate::world::culling::{self, Visible};
 use crate::world::grow_buffer::GrowBuffer;
@@ -48,8 +48,25 @@ fn map_texture(
     (texture, view)
 }
 
-/// The identity of a grid's contents, to tell when they must be packed again.
-type ContentKey = (GridHandle, u64);
+/// A grow buffer the grid store writes into, with the device it writes through.
+struct Target<'a> {
+    /// The buffer.
+    buffer: &'a mut GrowBuffer,
+    /// The device.
+    gpu: &'a Gpu,
+}
+
+impl StoreBuffer for Target<'_> {
+    /// Grows the buffer, discarding its contents.
+    fn reserve_bytes(&mut self, bytes: u64) -> bool {
+        self.buffer.reserve(self.gpu, bytes)
+    }
+
+    /// Writes `bytes` at byte `offset`.
+    fn write_bytes(&mut self, offset: u64, bytes: &[u8]) {
+        self.buffer.write_at(self.gpu, offset, bytes);
+    }
+}
 
 /// The frame block, lights, grids and cell indexes, and the bind group over them.
 pub struct FrameBuffers {
@@ -83,10 +100,8 @@ pub struct FrameBuffers {
     group: wgpu::BindGroup,
     /// The group for the passes that write the maps.
     blank_group: wgpu::BindGroup,
-    /// Occupancy of grids between frames.
-    occupancy: OccupancyCache,
-    /// The contents the voxel and palette buffers hold.
-    contents: Vec<ContentKey>,
+    /// Where every grid's voxels and palette live, kept between frames.
+    store: GridStore,
     /// The records of the frame before, by grid.
     previous: HashMap<GridHandle, GridRecord>,
     /// The records and volume the cell indexes were built from.
@@ -126,8 +141,7 @@ impl FrameBuffers {
             group: Self::placeholder(device),
             blank_group: Self::placeholder(device),
             uniforms,
-            occupancy: OccupancyCache::default(),
-            contents: Vec::new(),
+            store: GridStore::default(),
             previous: HashMap::new(),
             indexed: (Vec::new(), None),
             index_words: Vec::new(),
@@ -254,13 +268,7 @@ impl FrameBuffers {
         let lights: Vec<GpuLight> = frame.lights.iter().map(GpuLight::from).collect();
         replaced |= self.lights.write(gpu, bytemuck::cast_slice(&lights));
 
-        let current = records(&frame.grids);
         let handles: Vec<GridHandle> = frame.grids.iter().map(|grid| grid.handle).collect();
-        let contents: Vec<ContentKey> = frame
-            .grids
-            .iter()
-            .map(|grid| (grid.handle, grid.version))
-            .collect();
         let keys: Vec<GridKey> = frame
             .grids
             .iter()
@@ -270,18 +278,19 @@ impl FrameBuffers {
                 transform_version: grid.transform_version,
             })
             .collect();
-        let contents_changed = contents != self.contents;
-        if contents_changed {
-            let packed = self.occupancy.pack(&frame.grids);
-            replaced |= self
-                .voxels
-                .write(gpu, bytemuck::cast_slice(&packed.voxel_words));
-            replaced |= self.palettes.write(
+        let (current, change) = self.store.update(
+            &frame.grids,
+            &mut Target {
+                buffer: &mut self.voxels,
                 gpu,
-                bytemuck::cast_slice::<PaletteEntry, u8>(&packed.palettes),
-            );
-            self.contents = contents.clone();
-        }
+            },
+            &mut Target {
+                buffer: &mut self.palettes,
+                gpu,
+            },
+        );
+        replaced |= change.replaced;
+        let contents_changed = change.contents;
 
         let mut table = current.clone();
         table.extend(

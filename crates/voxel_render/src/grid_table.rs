@@ -203,91 +203,218 @@ fn select_min_zero(value: f32) -> f32 {
     voxel_math::select_min(value, 0.0)
 }
 
-/// Occupancy bits remembered for a grid until its voxels change.
-struct CachedOccupancy {
-    /// The content version the bits were built for.
+/// Where one grid's data sits in the shared buffers.
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    /// Word offset of the grid's voxels and occupancy.
+    voxel_offset: u32,
+    /// Words the grid's voxels and occupancy take.
+    voxel_len: u32,
+    /// Index of the grid's palette, in palettes.
+    palette: u32,
+    /// The content version the buffers hold.
     version: u64,
-    /// The bits.
-    words: Vec<u32>,
 }
 
-/// The voxels, occupancy and palettes of a set of grids, packed for upload.
+/// The voxel and palette buffers of every grid, kept resident between frames:
+/// each grid owns a slot that is written only when the grid appears or its
+/// contents change, and returned to a free list when the grid goes away, so
+/// streaming grids in and out costs only the grids that moved.
 #[derive(Default)]
-pub struct Packed {
-    /// The voxels and occupancy of every grid, back to back.
-    pub voxel_words: Vec<u32>,
-    /// The palette entries of every grid, 256 each.
-    pub palettes: Vec<PaletteEntry>,
+pub struct GridStore {
+    /// Slots by grid.
+    slots: HashMap<GridHandle, Slot>,
+    /// Free voxel ranges as `(offset, len)` in words, sorted by offset.
+    free_voxels: Vec<(u32, u32)>,
+    /// Free palette indices.
+    free_palettes: Vec<u32>,
+    /// Words in use or freed below this mark.
+    voxel_end: u32,
+    /// Palettes in use or freed below this mark.
+    palette_end: u32,
 }
 
-/// The records of `grids`: their poses and where their data will sit once packed.
-pub fn records(grids: &[Grid<'_>]) -> Vec<GridRecord> {
-    let mut voxel_offset = 0;
-    let mut palette_offset = 0;
-    grids
-        .iter()
-        .map(|grid| {
-            let record = record_of(grid, voxel_offset, palette_offset);
-            voxel_offset += grid_words(grid);
-            palette_offset += PALETTE_SIZE as u32;
-            record
+/// What a store update did to the buffers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StoreChange {
+    /// Whether any grid's slot or contents changed.
+    pub contents: bool,
+    /// Whether a buffer was replaced, so bind groups must be rebuilt.
+    pub replaced: bool,
+}
+
+/// Buffers the store writes into.
+pub trait StoreBuffer {
+    /// Grows the buffer to hold `bytes`, discarding its contents. Returns
+    /// whether it was replaced.
+    fn reserve_bytes(&mut self, bytes: u64) -> bool;
+    /// Writes `bytes` at byte `offset`.
+    fn write_bytes(&mut self, offset: u64, bytes: &[u8]);
+}
+
+impl GridStore {
+    /// Takes `len` words from the free list, or from the end.
+    fn allocate_voxels(&mut self, len: u32) -> u32 {
+        if let Some(index) = self.free_voxels.iter().position(|&(_, free)| free >= len) {
+            let (offset, free) = self.free_voxels[index];
+            if free == len {
+                self.free_voxels.remove(index);
+            } else {
+                self.free_voxels[index] = (offset + len, free - len);
+            }
+            return offset;
+        }
+        let offset = self.voxel_end;
+        self.voxel_end += len;
+        offset
+    }
+
+    /// Returns a voxel range to the free list, merging it with its neighbours
+    /// and trimming the end mark.
+    fn free_voxels(&mut self, offset: u32, len: u32) {
+        let index = self
+            .free_voxels
+            .partition_point(|&(start, _)| start < offset);
+        self.free_voxels.insert(index, (offset, len));
+        if index + 1 < self.free_voxels.len() {
+            let (start, size) = self.free_voxels[index];
+            let (next, next_size) = self.free_voxels[index + 1];
+            if start + size == next {
+                self.free_voxels[index].1 = size + next_size;
+                self.free_voxels.remove(index + 1);
+            }
+        }
+        if index > 0 {
+            let (before, before_size) = self.free_voxels[index - 1];
+            let (start, size) = self.free_voxels[index];
+            if before + before_size == start {
+                self.free_voxels[index - 1].1 = before_size + size;
+                self.free_voxels.remove(index);
+            }
+        }
+        if let Some(&(start, size)) = self.free_voxels.last()
+            && start + size == self.voxel_end
+        {
+            self.voxel_end = start;
+            self.free_voxels.pop();
+        }
+    }
+
+    /// Takes a palette index from the free list, or from the end.
+    fn allocate_palette(&mut self) -> u32 {
+        self.free_palettes.pop().unwrap_or_else(|| {
+            self.palette_end += 1;
+            self.palette_end - 1
         })
-        .collect()
-}
-
-/// Remembers the occupancy of grids between frames, so a grid is scanned only
-/// when its voxels change.
-#[derive(Default)]
-pub struct OccupancyCache {
-    /// Occupancy by grid.
-    entries: HashMap<GridHandle, CachedOccupancy>,
-}
-
-impl OccupancyCache {
-    /// The occupancy of `grid`, scanned when the grid's content changed.
-    fn scan(&mut self, grid: &Grid<'_>) -> &[u32] {
-        let version = grid.version;
-        let words = occupancy_words(grid.dims) as usize;
-        let entry = self
-            .entries
-            .entry(grid.handle)
-            .or_insert_with(|| CachedOccupancy {
-                version: 0,
-                words: Vec::new(),
-            });
-        if entry.version != version || entry.words.len() != words {
-            entry.words = build_occupancy(grid);
-            entry.version = version;
-        }
-        &entry.words
     }
 
-    /// Forgets grids that no longer draw, once the cache holds more than
-    /// twice the frame's grids and sixteen more.
-    fn prune(&mut self, grids: &[Grid<'_>]) {
-        if self.entries.len() <= grids.len() * 2 + 16 {
-            return;
+    /// Brings the buffers up to date with `grids` and returns their records,
+    /// in the order of `grids`.
+    pub fn update(
+        &mut self,
+        grids: &[Grid<'_>],
+        voxels: &mut impl StoreBuffer,
+        palettes: &mut impl StoreBuffer,
+    ) -> (Vec<GridRecord>, StoreChange) {
+        let mut change = StoreChange::default();
+        let live: std::collections::HashSet<GridHandle> =
+            grids.iter().map(|grid| grid.handle).collect();
+        let gone: Vec<GridHandle> = self
+            .slots
+            .keys()
+            .copied()
+            .filter(|handle| !live.contains(handle))
+            .collect();
+        for handle in gone {
+            if let Some(slot) = self.slots.remove(&handle) {
+                self.free_voxels(slot.voxel_offset, slot.voxel_len);
+                self.free_palettes.push(slot.palette);
+                change.contents = true;
+            }
         }
-        self.entries
-            .retain(|handle, _| grids.iter().any(|grid| grid.handle == *handle));
-    }
 
-    /// Packs the voxels, occupancy and palettes of `grids`.
-    pub fn pack(&mut self, grids: &[Grid<'_>]) -> Packed {
-        let mut packed = Packed::default();
-        for grid in grids {
-            pack_voxels(grid, &mut packed.voxel_words);
-            let occupancy = self.scan(grid);
-            packed.voxel_words.extend_from_slice(occupancy);
-            let palette = grid.palette.iter().take(PALETTE_SIZE).map(PaletteEntry::of);
-            let filled = packed.palettes.len() + PALETTE_SIZE;
-            packed.palettes.extend(palette);
-            packed
-                .palettes
-                .resize(filled, PaletteEntry::default_entry());
+        let mut dirty = Vec::new();
+        for (index, grid) in grids.iter().enumerate() {
+            let len = grid_words(grid);
+            match self.slots.get_mut(&grid.handle) {
+                Some(slot) if slot.voxel_len == len => {
+                    if slot.version != grid.version {
+                        slot.version = grid.version;
+                        dirty.push(index);
+                    }
+                }
+                existing => {
+                    let old = existing.map(|slot| *slot);
+                    let palette = match old {
+                        Some(slot) => {
+                            self.free_voxels(slot.voxel_offset, slot.voxel_len);
+                            slot.palette
+                        }
+                        None => self.allocate_palette(),
+                    };
+                    let voxel_offset = self.allocate_voxels(len);
+                    self.slots.insert(
+                        grid.handle,
+                        Slot {
+                            voxel_offset,
+                            voxel_len: len,
+                            palette,
+                            version: grid.version,
+                        },
+                    );
+                    dirty.push(index);
+                }
+            }
         }
-        self.prune(grids);
-        packed
+
+        let voxel_bytes = u64::from(self.voxel_end) * 4;
+        let palette_bytes = u64::from(self.palette_end)
+            * PALETTE_SIZE as u64
+            * std::mem::size_of::<PaletteEntry>() as u64;
+        let grew_voxels = voxels.reserve_bytes(voxel_bytes);
+        let grew_palettes = palettes.reserve_bytes(palette_bytes);
+        change.replaced = grew_voxels || grew_palettes;
+        if change.replaced {
+            dirty = (0..grids.len()).collect();
+        }
+        change.contents |= !dirty.is_empty();
+
+        let mut words = Vec::new();
+        for index in dirty {
+            let grid = &grids[index];
+            let Some(slot) = self.slots.get(&grid.handle).copied() else {
+                continue;
+            };
+            words.clear();
+            pack_voxels(grid, &mut words);
+            words.extend(build_occupancy(grid));
+            voxels.write_bytes(
+                u64::from(slot.voxel_offset) * 4,
+                bytemuck::cast_slice(&words),
+            );
+            let mut entries: Vec<PaletteEntry> = grid
+                .palette
+                .iter()
+                .take(PALETTE_SIZE)
+                .map(PaletteEntry::of)
+                .collect();
+            entries.resize(PALETTE_SIZE, PaletteEntry::default_entry());
+            palettes.write_bytes(
+                u64::from(slot.palette)
+                    * PALETTE_SIZE as u64
+                    * std::mem::size_of::<PaletteEntry>() as u64,
+                bytemuck::cast_slice(&entries),
+            );
+        }
+
+        let records = grids
+            .iter()
+            .map(|grid| {
+                let slot = self.slots[&grid.handle];
+                record_of(grid, slot.voxel_offset, slot.palette * PALETTE_SIZE as u32)
+            })
+            .collect();
+        (records, change)
     }
 }
 

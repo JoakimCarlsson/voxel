@@ -266,7 +266,7 @@ pub struct Fog {
 ```
 
 `EnvironmentSettings::fog`, applied with `density`, `falloff` and `ambient`
-clamped to at least 0, `anisotropy` to [-0.95, 0.95] and `distance` to [1, 500].
+clamped to at least 0, `anisotropy` to [-0.95, 0.95] and `distance` to [1, 5000].
 
 Fog fades what lies behind it toward its colour under the ambient light, in
 closed form, and lights scatter in it, so a sunbeam through a hole in a roof
