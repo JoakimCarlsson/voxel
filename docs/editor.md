@@ -664,6 +664,46 @@ properties with the instance's own values on top. An overridden property is
 marked with a leading asterisk and is revertible from its context menu. Overrides whose target no longer exists, or whose type changed,
 stay visible as diagnostics until they are repaired or removed.
 
+## Manual check
+
+Build and run with `make run`, then open a project directory: any folder with
+a `project.voxel` file beside its `.vox` models, `.prefab` hierarchies and
+`.scene` levels. The editor opens with the hierarchy and the project on the
+left, the inspector on the right, the console, animation and profiler tabs
+along the bottom and the viewport between them.
+
+The project panel browses every file in the project's folders, not only
+assets. Double-click a model to add an entity with a voxel model component,
+double-click a scene or prefab to open it, and use Create to add a folder, a
+scene, a prefab or a Rust behaviour. Drag hierarchy nodes to reparent them, and
+drag the gizmo axes to move and rotate the selection, watching the change land
+in the viewport as it is dragged. Add Component adds a light, a camera, voxel
+physics or a game behaviour, pulling in its prerequisites as one undo entry.
+Ctrl+Z undoes a whole drag, not a frame of it, and the tab title's asterisk
+clears on save. Editing a `.vox` file in another program reloads it without
+switching windows.
+
+Nothing simulates while authoring: a dynamic voxel body stays where it is
+placed, an authored audio source makes no sound and a clip moves entities only
+when the Animation panel scrubs it. Preview playback in the inspector and the
+Project panel is the editor's own mixer. Particles are the exception: a
+`voxel.particle_emitter` previews live and follows edits in the Particle Effect
+panel. Game behaviours are inert data; no game code runs in the editor.
+
+Play saves the selected scene and any dirty prefabs, then launches the
+project's `game_executable` in the asset root with `--scene <path>`, its output
+drained into the console. A cancelled or failed save cancels Play. Build and
+Play builds the project, re-exports its schema through
+`--voxel-export-schema` and launches; plain Play refuses when the exported
+schema does not match the built executable. On Windows, and on Linux under
+X11, the game's window is parked over the Game tab: it keeps its own
+swapchain, a crash there leaves the editor and its unsaved work intact, and
+switching to the Scene tab hides it without stopping it, with no flicker. Stop
+ends the process and the console reports its exit code.
+
+Resize the window repeatedly, minimize and restore it, Alt-Tab away and back,
+then close it. The process must exit cleanly with no wgpu validation errors.
+
 See also: [Authoring model](authoring.md), [Architecture](architecture.md),
 [Entity document](api/authoring/entity-document.md),
 [Desktop](api/desktop.md), [Process](api/process.md).
