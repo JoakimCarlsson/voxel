@@ -1,70 +1,84 @@
 # Voxel
 
-A Rust voxel game engine and an editor for it: a winit window backed by a wgpu
-swapchain that raymarches 10 cm voxels from a game-controlled camera, with
-traced soft shadows, ambient occlusion and a temporal denoiser, and a
-fixed-step rigid-body physics world with box colliders that voxel grids can be
-attached to. The engine owns platform and renderer lifetime and a `Scene` of
-cameras, voxel grids, directional, point and spot lights, rigid and static
-bodies, and an environment (sky, ambient, exposure, tonemapping) that the game
-fills in through `voxel_engine::App`. Geometry is authored in MagicaVoxel and
-composed into scenes of entities that carry components, with reusable
-hierarchies saved as prefabs and gameplay written as Rust behaviour components.
+A voxel game engine and editor written in Rust, built around destructible,
+physically simulated worlds of 10 cm voxels. Inspired by Teardown, Box3D, Godot
+and MagicaVoxel.
 
-The repository is the tool. The Cargo workspace is at the root, with its crates
-in `crates/`. `voxel_engine` is the crate a game depends on: the runtime and
-the authored data model it loads, entities, components, scenes and prefabs
-included. `voxel_authoring` is the editing layer over it, undo history and the
-session protocol, which no game links. The `voxel_editor` and `voxel_cli` crates
-are the two programs built on it: the one a person drives and the one an agent
-drives. The editor is built on its own UI toolkit, `voxel_gui`.
+## Features
 
-A game is not part of this repository. A game is a **project**: a directory of
-vox models, prefabs and scenes plus its own Cargo project, kept wherever its
-author keeps it, which the editor opens, edits and plays. The editor opens a
-project, shows it live in the real engine, and writes the same files the game
-loads. See [docs/editor.md](docs/editor.md).
+- Rendering: wgpu raymarcher with traced soft shadows, ambient occlusion,
+  reflections, a temporal denoiser, fog, weather, foliage and volumetric smoke.
+  Vulkan, DirectX 12 and Metal; WGSL shaders, no SDK or shader compiler needed.
+- Physics: deterministic fixed-step rigid bodies with islands, sleeping and
+  ray and shape queries, whatever the thread count.
+- Destruction: voxel grids carry stress, fracture and split into new bodies
+  on impact.
+- Audio: mixer with buses, 3D spatialisation, zones and obstruction.
+- Animation and particles: clips, blending and events; emitters with
+  collision, sub emitters and lighting.
+- Game UI: an anchored, themed control tree drawn by the renderer.
+- Authoring: entities with components in diffable, versioned JSON scenes and
+  prefabs, with geometry from MagicaVoxel `.vox` files.
+- Editor: hierarchy, inspector, gizmos, undo, a live viewport running the real
+  engine, animation, particle and profiler panels, and Play, which launches
+  your game as its own process docked into the editor.
+- CLI: `voxel`, a scriptable front end over the same edit commands, able to
+  attach to a running editor so an agent's edits land in its undo stack.
+- Headless by design: simulation, audio and editor logic are tested without a
+  window or GPU.
 
-The project is inspired by projects such as Teardown, Box3D, Godot and MagicaVoxel.
+## How it fits together
 
-## Requirements
+A game is a **project** kept outside this repository: `.vox` models, prefabs
+and scenes plus its own Cargo crate that depends on `voxel_engine` and writes
+gameplay as Rust `Behavior` components. The editor opens the project, edits the
+same files the game loads and runs the game as a separate process, so no game
+code is ever loaded into the editor.
 
-- Rust 1.100 or newer with `cargo`
-- GNU Make
-- A GPU driver wgpu can use: Vulkan on Linux, Vulkan or DirectX 12 on
-  Windows, Metal on macOS. No graphics SDK or shader compiler is needed. The
-  exact packages are in [docs/getting-started.md](docs/getting-started.md).
-
-## Run
-
-```sh
-make run    # Build and start the editor (cargo run --release -p voxel_editor)
-make debug  # Build and start a debug editor
-make build  # Build the editor without running it
-make build TARGET=cli # Build the command-line front end (target/debug/voxel)
-make env    # cargo install the CLI and the editor
-make fmt    # cargo fmt --all
-make lint   # rustfmt check and clippy with warnings denied
-make test   # cargo test --workspace
+```text
+game        -> voxel_engine     -> engine crates
+voxel_editor -> voxel_authoring -> engine crates
+voxel_cli    -> voxel_authoring -> engine crates
 ```
 
-`make build` accepts `TARGET=editor` (the default) and `cli`.
+See [Architecture](docs/architecture.md) and [Editor](docs/editor.md).
 
-The editor draws its own interface with `voxel_gui`; a game draws no debug
-interface of its own. The first build lets Cargo fetch the crates `Cargo.lock`
-pins, wgpu and winit among them. The WGSL shaders live in the `voxel_render`
-crate and are compiled by wgpu when the renderer builds its pipelines.
+## Getting started
 
-## Tests
+Requirements: Rust 1.100 or newer, GNU Make, and a GPU driver wgpu can use
+(Vulkan on Linux, Vulkan or DirectX 12 on Windows, Metal on macOS). Exact
+packages are in [Getting started](docs/getting-started.md), along with a
+minimal game.
 
 ```sh
-cargo test --workspace
-cargo test -p voxel_editor
+git clone https://github.com/JoakimCarlsson/voxel.git
+cd voxel
+make run
 ```
 
-The tests are headless and need no window or graphics device. The editor can
-also render itself offscreen for a look without a display:
-`voxel_editor <project> --capture out.png --frames 6 --size 1600x900`.
+Then open any folder with a `project.voxel` file, or create a new project from
+the editor.
+
+```sh
+make run              # Build and start the editor in release mode
+make debug            # Build and start a debug editor
+make build            # Build the editor without running it
+make build TARGET=cli # Build the voxel command (target/debug/voxel)
+make env              # cargo install the CLI and the editor
+make test             # cargo test --workspace
+make lint             # rustfmt check and clippy with warnings denied
+```
+
+The editor can render itself offscreen without a display:
+`voxel_editor <project> --capture build/out.png --frames 6 --size 1600x900`.
+
+## Contributing
+
+Issues and pull requests are welcome. Read [AGENTS.md](AGENTS.md) first: it
+holds the rules for changing the repository, among them the dependency
+direction, documentation of every item, and keeping `make lint` and
+`make test` clean. Keep changes scoped, and update the matching page under
+`docs/` when a public API changes.
 
 ## Documentation
 
@@ -153,4 +167,6 @@ API reference:
 | [Projection](docs/api/core/projection.md) | Projection matrices and the queries needed to recover the parameters that built them. |
 | [Handle](docs/api/core/handle.md) | Everything a Scene owns is addressed by a handle rather than a reference or an index. |
 
-`AGENTS.md` holds the rules for changing this repository.
+## License
+
+[MIT](LICENSE).
