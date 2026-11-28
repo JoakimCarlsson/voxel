@@ -119,10 +119,10 @@ pub struct Bindings {
     pub cloud_march: wgpu::BindGroup,
     /// For the cloud resolve, by frame parity.
     pub cloud_resolve: [wgpu::BindGroup; 2],
-    /// For the fog march.
-    pub fog_march: wgpu::BindGroup,
-    /// For the fog resolve.
-    pub fog_resolve: wgpu::BindGroup,
+    /// For the fog froxel injection, by frame parity.
+    pub fog_inject: [wgpu::BindGroup; 2],
+    /// For the fog integration, by frame parity.
+    pub fog_integrate: [wgpu::BindGroup; 2],
     /// For the tone map, by finished colour source.
     pub tonemap: [wgpu::BindGroup; 3],
     /// The exposure meter's output.
@@ -219,7 +219,7 @@ impl Bindings {
                 &t.filter_b.view,
                 &t.surface.view,
                 &t.particles.view,
-                &t.fog_resolved.view,
+                &t.fog_light.view,
                 &t.color_current.view,
                 &t.cloud_resolved_light.view,
                 &t.cloud_resolved_visibility.view,
@@ -424,18 +424,25 @@ impl Bindings {
                 present,
             )
         });
-        let fog_march = texture_group(
-            device,
-            "fog march",
-            pipelines.fog_march.layout(),
-            &[&t.position.view, &t.fog_noisy.view],
-        );
-        let fog_resolve = texture_group(
-            device,
-            "fog resolve",
-            pipelines.fog_resolve.layout(),
-            &[&t.position.view, &t.fog_noisy.view, &t.fog_resolved.view],
-        );
+        let fog_inject = [0, 1].map(|parity| {
+            texture_group(
+                device,
+                "fog inject",
+                pipelines.fog_inject.layout(),
+                &[
+                    &t.fog_froxels.previous(parity).view,
+                    &t.fog_froxels.current(parity).view,
+                ],
+            )
+        });
+        let fog_integrate = [0, 1].map(|parity| {
+            texture_group(
+                device,
+                "fog integrate",
+                pipelines.fog_integrate.layout(),
+                &[&t.fog_froxels.current(parity).view, &t.fog_light.view],
+            )
+        });
         let cloud_noise = texture_group(
             device,
             "cloud noise",
@@ -518,8 +525,8 @@ impl Bindings {
             cloud_shadow,
             cloud_march,
             cloud_resolve,
-            fog_march,
-            fog_resolve,
+            fog_inject,
+            fog_integrate,
             lighting,
             visibility,
             temporal,

@@ -14,7 +14,7 @@
 @group(1) @binding(5) var visibility_filtered: texture_2d<f32>;
 @group(1) @binding(6) var gbuffer_surface: texture_2d<u32>;
 @group(1) @binding(7) var particle_light: texture_2d<f32>;
-@group(1) @binding(8) var fog_light: texture_2d<f32>;
+@group(1) @binding(8) var fog_light: texture_3d<f32>;
 @group(1) @binding(9) var color_current: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(10) var cloud_light: texture_2d<f32>;
 @group(1) @binding(11) var cloud_sky_visibility: texture_2d<f32>;
@@ -23,7 +23,6 @@
 @group(1) @binding(14) var glass_front: texture_storage_2d<rgba16float, write>;
 
 const UPSAMPLE_PLANE_TOLERANCE: f32 = 0.25;
-const FOG_MINIMUM_UPSAMPLE_WEIGHT: f32 = 0.1;
 
 struct Clouds {
     light: vec4<f32>,
@@ -59,56 +58,20 @@ fn clouded_sky(px: vec2<i32>, direction: vec3<f32>) -> vec3<f32> {
     return parts.scattered * clouds.visibility + clouds.light.rgb + parts.space * clouds.light.a;
 }
 
-// The weighted fog light taps within `reach` fog texels of `base` that belong to the same surface or sky as the target, summed into `sum`; the weight sum is returned.
-fn fog_taps(coord: vec2<f32>, base: vec2<i32>, reach: i32, target_sky: bool, target_depth: f32, sum: ptr<function, vec3<f32>>) -> f32 {
-    let last = vec2<i32>(fog_extent()) - 1;
-    var weight_sum = 0.0;
-    for (var y = 1 - reach; y <= reach; y++) {
-        for (var x = 1 - reach; x <= reach; x++) {
-            let tap = clamp(base + vec2<i32>(x, y), vec2<i32>(0), last);
-            let representative = min(fog_representative_pixel(tap), vec2<i32>(frame.extent) - 1);
-            let depth = textureLoad(gbuffer_position, representative, 0).w;
-            let sky = depth <= 0.0;
-            if (sky != target_sky) {
-                continue;
-            }
-            let difference = abs(fog_reach(depth) - target_depth);
-            let tolerance = 0.1 * target_depth + frame.voxel_size;
-            if (!sky && difference > tolerance) {
-                continue;
-            }
-            let offset = vec2<f32>(tap) - coord;
-            let weight = exp(-2.0 * dot(offset, offset));
-            *sum += textureLoad(fog_light, tap, 0).rgb * weight;
-            weight_sum += weight;
-        }
-    }
-    return weight_sum;
-}
-
-// The fog light at `px`, bilinearly upsampled from the fog resolution. A pixel whose nearest taps all belong to another surface, as beside a thin pole, searches wider instead of going without it.
-fn upsampled_fog_light(px: vec2<i32>, target_distance: f32) -> vec3<f32> {
-    let coord = (vec2<f32>(px) + 0.5) / f32(FOG_SCALE) - 0.5;
-    let base = vec2<i32>(floor(coord));
-    let target_sky = target_distance <= 0.0;
-    let target_depth = fog_reach(target_distance);
-    var sum = vec3<f32>(0.0);
-    var weight_sum = fog_taps(coord, base, 2, target_sky, target_depth, &sum);
-    if (weight_sum < FOG_MINIMUM_UPSAMPLE_WEIGHT) {
-        sum = vec3<f32>(0.0);
-        weight_sum = fog_taps(coord, base, 4, target_sky, target_depth, &sum);
-    }
-    if (weight_sum > 0.0) {
-        return sum / weight_sum;
-    }
-    return vec3<f32>(0.0);
+// The fog light along the ray of `px` up to a surface at `distance`, or the sky,
+// read from the integrated froxel volume; the near side of the first slice is dark.
+fn froxel_fog_light(px: vec2<i32>, distance: f32) -> vec3<f32> {
+    let uv = (vec2<f32>(px) + 0.5) / vec2<f32>(frame.extent);
+    let slice = froxel_depth(fog_reach(distance)) * f32(FROXEL_DIMS.z) - 1.0;
+    let cell = vec3<f32>(uv * vec2<f32>(FROXEL_DIMS.xy) - 0.5, max(slice, 0.0));
+    return froxel_trilinear(fog_light, cell).rgb * clamp(slice + 1.0, 0.0, 1.0);
 }
 
 // `color` seen through the fog along the ray of `px` to a surface at `distance`, or the sky: faded toward the ambient-lit fog colour by the closed-form transmittance, plus the light the fog scatters.
 fn fogged(px: vec2<i32>, color: vec3<f32>, distance: f32) -> vec3<f32> {
     let ray = pixel_ray(px);
     let transmittance = fog_transmittance(ray.origin, ray.direction, fog_reach(distance));
-    return mix(fog_radiance(), color, transmittance) + upsampled_fog_light(px, distance);
+    return mix(fog_radiance(), color, transmittance) + froxel_fog_light(px, distance);
 }
 
 // The filtered visibility at `px`, from the 3x3 half-resolution samples of the same surface and plane.

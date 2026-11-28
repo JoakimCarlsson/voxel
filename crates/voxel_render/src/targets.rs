@@ -7,8 +7,8 @@ pub const BLOOM_LEVELS: usize = 5;
 /// Resolution divisor of the visibility passes.
 const VISIBILITY_SCALE: u32 = 2;
 
-/// Resolution divisor of the fog passes.
-const FOG_SCALE: u32 = 2;
+/// Cells of the fog's froxel volume across, down and in depth; `FROXEL_DIMS` in `fog.wgsl`.
+pub const FROXEL_DIMS: (u32, u32, u32) = (160, 90, 64);
 
 /// Resolution divisor of the cloud passes.
 const CLOUD_SCALE: u32 = 2;
@@ -80,6 +80,26 @@ fn scaled(size: (u32, u32), divisor: u32) -> (u32, u32) {
     )
 }
 
+/// Creates a froxel volume of half floats that compute passes write and read.
+fn froxel_volume(device: &wgpu::Device, label: &str) -> Image {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: FROXEL_DIMS.0,
+            height: FROXEL_DIMS.1,
+            depth_or_array_layers: FROXEL_DIMS.2,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: Role::Storage.usages(),
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    Image { view }
+}
+
 /// Two images that swap roles every frame.
 pub struct Pair {
     /// The images, indexed by frame parity.
@@ -120,8 +140,6 @@ pub struct Targets {
     pub extent: (u32, u32),
     /// Half resolution size of the visibility passes.
     pub visibility_extent: (u32, u32),
-    /// Half resolution size of the fog passes.
-    pub fog_extent: (u32, u32),
     /// Half resolution size of the cloud passes.
     pub cloud_extent: (u32, u32),
     /// World position and view distance of the primary surface.
@@ -154,10 +172,10 @@ pub struct Targets {
     pub reflection: Image,
     /// Radiance and transmittance of the sharp particle layer.
     pub weather_layer: Image,
-    /// This frame's fog light.
-    pub fog_noisy: Image,
-    /// The fog light the composite upsamples.
-    pub fog_resolved: Image,
+    /// The light each froxel scatters, accumulated over frames.
+    pub fog_froxels: Pair,
+    /// The froxel light integrated from the camera, which the composite reads.
+    pub fog_light: Image,
     /// This frame's cloud light.
     pub cloud_light: Image,
     /// This frame's cloud sky visibility.
@@ -202,7 +220,6 @@ impl Targets {
             Depth32Float, R32Uint, Rg8Unorm, Rg32Uint, Rgba16Float, Rgba32Float, Rgba32Uint,
         };
         let visibility_extent = scaled(extent, VISIBILITY_SCALE);
-        let fog_extent = scaled(extent, FOG_SCALE);
         let cloud_extent = scaled(extent, CLOUD_SCALE);
         let hdr =
             |label: &str, size, role: Role| image(device, label, size, Rgba16Float, role.usages());
@@ -210,7 +227,6 @@ impl Targets {
         Self {
             extent,
             visibility_extent,
-            fog_extent,
             cloud_extent,
             position: image(
                 device,
@@ -263,8 +279,13 @@ impl Targets {
             particles: hdr("particles", extent, Role::Both),
             reflection: hdr("reflection", visibility_extent, Role::Storage),
             weather_layer: hdr("weather layer", extent, Role::Both),
-            fog_noisy: hdr("fog noisy", fog_extent, Role::Storage),
-            fog_resolved: hdr("fog resolved", fog_extent, Role::Storage),
+            fog_froxels: Pair {
+                images: [
+                    froxel_volume(device, "fog froxels"),
+                    froxel_volume(device, "fog froxels"),
+                ],
+            },
+            fog_light: froxel_volume(device, "fog light"),
             cloud_light: hdr("cloud light", cloud_extent, Role::Storage),
             cloud_sky_visibility: hdr("cloud sky visibility", cloud_extent, Role::Storage),
             cloud_history_light: pair(

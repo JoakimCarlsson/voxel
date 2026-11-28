@@ -52,6 +52,8 @@ pub struct FrameHistory {
     pub cloud_motion: Vec3,
     /// Whether the cloud history holds a frame to reproject.
     pub cloud_history_valid: bool,
+    /// Whether the fog volume holds a frame to reproject.
+    pub fog_history_valid: bool,
 }
 
 impl Default for FrameHistory {
@@ -67,6 +69,7 @@ impl Default for FrameHistory {
             cloud_offset: Vec3::ZERO,
             cloud_motion: Vec3::ZERO,
             cloud_history_valid: false,
+            fog_history_valid: false,
         }
     }
 }
@@ -359,8 +362,10 @@ pub struct FrameUniforms {
     pub cluster_pad: u32,
     /// The previous frame's projection jitter in the Vulkan clip units.
     pub prev_jitter: [f32; 2],
+    /// One when the fog volume history can be reprojected.
+    pub fog_history_valid: u32,
     /// Padding.
-    pub prev_jitter_pad: [u32; 2],
+    pub fog_pad: u32,
 }
 
 const _: () = assert!(size_of::<FrameUniforms>() == 976);
@@ -531,6 +536,7 @@ impl FrameUniforms {
         }
         uniforms.prev_camera_position = history.camera_position.to_array();
         uniforms.prev_jitter = history.jitter.to_array();
+        uniforms.fog_history_valid = u32::from(history.fog_history_valid);
         uniforms.frame_index = history.frame_index;
 
         let lightning = &frame.weather.lightning;

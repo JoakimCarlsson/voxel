@@ -127,7 +127,8 @@ struct FrameUniforms {
     light_words: u32,
     cluster_pad: u32,
     prev_jitter: vec2<f32>,
-    prev_jitter_pad: vec2<u32>,
+    fog_history_valid: u32,
+    fog_pad: u32,
 }
 
 struct Light {
@@ -184,7 +185,6 @@ const PALETTE_ENTRY_VEC4S: u32 = 2u;
 const NO_GRID: u32 = 0xFFFFFFFFu;
 const FALLBACK_HEADER_WORDS: u32 = 8u;
 const TONEMAPPER_ACES: u32 = 1u;
-const FOG_SCALE: u32 = 2u;
 const PI: f32 = 3.14159265358979;
 
 fn face_normal(face: u32) -> vec3<f32> {
@@ -278,15 +278,6 @@ fn visibility_extent() -> vec2<u32> {
 fn representative_pixel(visibility_pixel: vec2<i32>) -> vec2<i32> {
     return visibility_pixel * 2;
 }
-
-fn fog_extent() -> vec2<u32> {
-    return (frame.extent + (FOG_SCALE - 1u)) / FOG_SCALE;
-}
-
-fn fog_representative_pixel(fog_pixel: vec2<i32>) -> vec2<i32> {
-    return fog_pixel * i32(FOG_SCALE) + i32(FOG_SCALE / 2u);
-}
-
 struct Ray {
     origin: vec3<f32>,
     direction: vec3<f32>,

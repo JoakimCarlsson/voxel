@@ -9,7 +9,7 @@ use crate::clouds::{CLOUD_SHADOW_SIZE, advance_cloud_offset};
 use crate::destination::{Backdrop, Output, PresentRect};
 use crate::device::Gpu;
 use crate::frame::{ExposureMode, ParticleLayer as Layer, RenderFrame};
-use crate::targets::{BLOOM_LEVELS, Targets};
+use crate::targets::{BLOOM_LEVELS, FROXEL_DIMS, Targets};
 use crate::uniforms::{
     FrameHistory, adapt_exposure, auto_exposure_factor, jitter_of, jittered_view_projection,
 };
@@ -21,7 +21,7 @@ use crate::world::clouds::{CloudNoise, DETAIL_SIZE, SHAPE_SIZE, WEATHER_SIZE};
 use crate::world::debug::LinePass;
 use crate::world::frame_buffers::{FrameBuffers, UploadOptions};
 use crate::world::particles::{ParticleBatch, ParticlePass};
-use crate::world::pipelines::Pipelines;
+use crate::world::pipelines::{Pipelines, WORKGROUP_SIDE};
 use crate::world::profile::{GpuProfile, Timings, ZoneRecorder};
 
 /// The a-trous step sizes of the two iterations.
@@ -134,6 +134,9 @@ pub struct WorldRenderer {
     present: wgpu::Buffer,
     /// Whether the last frame drew clouds, so their history may be reprojected.
     clouds_rendered: bool,
+    /// The fog distance of the froxel volume the last frame drew, so its
+    /// history may be reprojected; none when it drew no fog.
+    fog_rendered: Option<f32>,
 }
 
 /// What a frame records besides the renderer's own state.
@@ -175,6 +178,7 @@ impl WorldRenderer {
             profile: Timings::new(gpu),
             present,
             clouds_rendered: false,
+            fog_rendered: None,
             particles: ParticlePass::new(gpu, buffers.layout()),
             buffers,
             pipelines,
@@ -200,6 +204,7 @@ impl WorldRenderer {
         self.bindings = None;
         self.meter = Meter::Idle;
         self.clouds_rendered = false;
+        self.fog_rendered = None;
     }
 
     /// Creates the images and groups for `extent` when it differs from the
@@ -306,6 +311,9 @@ impl WorldRenderer {
         self.history.cloud_offset = offset;
         self.history.cloud_history_valid =
             environment.clouds.enabled && self.clouds_rendered && !resized;
+        let fog = environment.fog.enabled && environment.fog.density > 0.0;
+        self.history.fog_history_valid =
+            fog && self.fog_rendered == Some(environment.fog.distance) && !resized;
         if resized {
             self.history.frame_index = 0;
         }
@@ -363,7 +371,7 @@ impl WorldRenderer {
             output: &output,
             rect,
             wants_meter,
-            fog: environment.fog.enabled && environment.fog.density > 0.0,
+            fog,
             post: PostPlan::of(frame),
             debug,
         };
@@ -380,6 +388,7 @@ impl WorldRenderer {
             self.cloud_noise.needs_weather = false;
         }
         self.clouds_rendered = environment.clouds.enabled;
+        self.fog_rendered = fog.then_some(environment.fog.distance);
         if wants_meter {
             self.request_meter_readback();
         }
@@ -461,31 +470,37 @@ impl WorldRenderer {
         );
     }
 
-    /// Records the fog passes: the fog light and its resolve.
+    /// Records the fog passes: lighting the froxels into the history of
+    /// `parity`, then integrating them along each view ray.
     fn record_fog(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         zones: &mut ZoneRecorder,
-        targets: &Targets,
         bindings: &Bindings,
+        parity: usize,
     ) {
         let group = self.buffers.group();
-        zones.zone(encoder, "fog march", |encoder, _| {
-            self.pipelines.fog_march.dispatch(
+        let (width, height, depth) = FROXEL_DIMS;
+        zones.zone(encoder, "fog inject", |encoder, _| {
+            self.pipelines.fog_inject.dispatch_groups(
                 encoder,
                 group,
-                &bindings.fog_march,
+                &bindings.fog_inject[parity],
                 None,
-                targets.fog_extent,
+                (
+                    width.div_ceil(WORKGROUP_SIDE),
+                    height.div_ceil(WORKGROUP_SIDE),
+                    depth,
+                ),
             );
         });
-        zones.zone(encoder, "fog resolve", |encoder, _| {
-            self.pipelines.fog_resolve.dispatch(
+        zones.zone(encoder, "fog integrate", |encoder, _| {
+            self.pipelines.fog_integrate.dispatch(
                 encoder,
                 group,
-                &bindings.fog_resolve,
+                &bindings.fog_integrate[parity],
                 None,
-                targets.fog_extent,
+                (width, height),
             );
         });
     }
@@ -700,7 +715,7 @@ impl WorldRenderer {
         });
         if recording.fog {
             zones.zone(encoder, "fog", |encoder, zones| {
-                self.record_fog(encoder, zones, targets, bindings);
+                self.record_fog(encoder, zones, bindings, parity);
             });
         }
         if settings.clouds.enabled {

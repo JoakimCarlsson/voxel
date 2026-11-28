@@ -22,6 +22,20 @@ pub fn sampled_texture(binding: u32, uint: bool) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+/// A three dimensional texture of unfilterable floats read with `textureLoad`.
+pub fn sampled_texture_3d(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D3,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 /// A storage texture a compute pass writes.
 pub fn storage_texture(binding: u32, format: wgpu::TextureFormat) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {

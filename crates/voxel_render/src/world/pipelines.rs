@@ -5,8 +5,8 @@ use wgpu::TextureFormat::{R32Uint, Rg32Uint, Rgba16Float, Rgba32Float, Rgba32Uin
 
 use crate::world::clouds::NOISE_FORMAT;
 use crate::world::layout::{
-    filtered_texture, filtering_sampler, layout, params_layout, sampled_texture, storage_buffer,
-    storage_texture, storage_texture_3d, uniform_buffer,
+    filtered_texture, filtering_sampler, layout, params_layout, sampled_texture,
+    sampled_texture_3d, storage_buffer, storage_texture, storage_texture_3d, uniform_buffer,
 };
 use crate::world::shader::{
     ATMOSPHERE, CLOUDS, COVER, FOG, FRAME, LIGHT_SAMPLE, LIGHTING, NOISE, PARTICLE_VOLUME, POST,
@@ -14,7 +14,7 @@ use crate::world::shader::{
 };
 
 /// Threads along one side of a compute workgroup.
-const WORKGROUP_SIDE: u32 = 8;
+pub const WORKGROUP_SIDE: u32 = 8;
 
 /// A compute pipeline with the layout of its second group.
 pub struct ComputePass {
@@ -188,10 +188,10 @@ pub struct Pipelines {
     pub cloud_march: ComputePass,
     /// Resolves the cloud march over time.
     pub cloud_resolve: ComputePass,
-    /// Traces the light the fog scatters.
-    pub fog_march: ComputePass,
-    /// Filters the noisy fog light.
-    pub fog_resolve: ComputePass,
+    /// Lights the fog's froxels and blends them into their history.
+    pub fog_inject: ComputePass,
+    /// Integrates the froxel light along each view ray.
+    pub fog_integrate: ComputePass,
     /// Exposure, tone curve and encoding to the target.
     pub tonemap: RasterPass,
     /// The layout of the tone map's group 1.
@@ -313,7 +313,7 @@ impl Pipelines {
                     read(5),
                     read_uint(6),
                     read(7),
-                    read(8),
+                    sampled_texture_3d(8),
                     write(9),
                     read(10),
                     read(11),
@@ -533,9 +533,9 @@ impl Pipelines {
                 ],
                 None,
             ),
-            fog_march: ComputePass::new(
+            fog_inject: ComputePass::new(
                 device,
-                "fog march",
+                "fog inject",
                 &[
                     FRAME,
                     TRACE,
@@ -544,18 +544,18 @@ impl Pipelines {
                     LIGHT_SAMPLE,
                     PARTICLE_VOLUME,
                     FOG,
-                    include_str!("../shaders/fog_march.wgsl"),
+                    include_str!("../shaders/fog_inject.wgsl"),
                 ],
                 frame_layout,
-                &[read(0), write(1)],
+                &[sampled_texture_3d(0), storage_texture_3d(1, Rgba16Float)],
                 None,
             ),
-            fog_resolve: ComputePass::new(
+            fog_integrate: ComputePass::new(
                 device,
-                "fog resolve",
-                &[FRAME, FOG, include_str!("../shaders/fog_resolve.wgsl")],
+                "fog integrate",
+                &[FRAME, FOG, include_str!("../shaders/fog_integrate.wgsl")],
                 frame_layout,
-                &[read(0), read(1), write(2)],
+                &[sampled_texture_3d(0), storage_texture_3d(1, Rgba16Float)],
                 None,
             ),
             tonemap,
