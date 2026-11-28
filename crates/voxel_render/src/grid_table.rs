@@ -245,7 +245,7 @@ pub struct StoreChange {
 
 /// Buffers the store writes into.
 pub trait StoreBuffer {
-    /// Grows the buffer to hold `bytes`, discarding its contents. Returns
+    /// Grows the buffer to hold `bytes`, keeping its contents. Returns
     /// whether it was replaced.
     fn reserve_bytes(&mut self, bytes: u64) -> bool;
     /// Writes `bytes` at byte `offset`.
@@ -374,9 +374,6 @@ impl GridStore {
         let grew_voxels = voxels.reserve_bytes(voxel_bytes);
         let grew_palettes = palettes.reserve_bytes(palette_bytes);
         change.replaced = grew_voxels || grew_palettes;
-        if change.replaced {
-            dirty = (0..grids.len()).collect();
-        }
         change.contents |= !dirty.is_empty();
 
         let mut words = Vec::new();

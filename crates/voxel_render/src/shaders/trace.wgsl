@@ -349,9 +349,34 @@ fn world_trace_volume_hit(
     return false;
 }
 
+// Walks the cell indexes along a ray: the near index of small cells around
+// the camera, when the frame has one, then the index that spans every grid.
+// The header of the spanning index names where the near one starts.
+fn indexes_trace(
+    origin: vec3<f32>,
+    self_origin: vec3<f32>,
+    direction: vec3<f32>,
+    self_grid: u32,
+    any_hit: bool,
+    closest: ptr<function, Hit>,
+) -> bool {
+    var found = false;
+    let near = aux_words[frame.fallback_base + FALLBACK_NEAR_WORD];
+    if (near != 0u && index_trace(near, origin, self_origin, direction, (*closest).t, self_grid, any_hit, closest)) {
+        if (any_hit) {
+            return true;
+        }
+        found = true;
+    }
+    if (index_trace(frame.fallback_base, origin, self_origin, direction, (*closest).t, self_grid, any_hit, closest)) {
+        found = true;
+    }
+    return found;
+}
+
 // Whether anything lies along the ray; `self_origin` replaces the origin for
 // the grid the ray starts on, so it can leave its own surface. Grids inside the
-// world volume are found through it and the others through the cell index.
+// world volume are found through it and the others through the cell indexes.
 fn world_trace_any(
     origin: vec3<f32>,
     self_origin: vec3<f32>,
@@ -367,12 +392,13 @@ fn world_trace_any(
         return true;
     }
     if (frame.fallback_grid_count != 0u) {
-        return index_trace(frame.fallback_base, origin, self_origin, direction, t_max, self_grid, true, &unused);
+        unused = empty_hit(t_max, NO_GRID);
+        return indexes_trace(origin, self_origin, direction, self_grid, true, &unused);
     }
     return false;
 }
 
-// The nearest hit along the ray in the volume and the cell index.
+// The nearest hit along the ray in the volume and the cell indexes.
 fn world_trace_closest(origin: vec3<f32>, direction: vec3<f32>, t_max: f32, closest: ptr<function, Hit>) -> bool {
     *closest = empty_hit(t_max, NO_GRID);
     if (frame.world_enabled == 0u) {
@@ -380,7 +406,7 @@ fn world_trace_closest(origin: vec3<f32>, direction: vec3<f32>, t_max: f32, clos
     }
     var found = world_trace_volume_hit(origin, origin, direction, t_max, NO_GRID, closest);
     if (frame.fallback_grid_count != 0u
-        && index_trace(frame.fallback_base, origin, origin, direction, (*closest).t, NO_GRID, false, closest)) {
+        && indexes_trace(origin, origin, direction, NO_GRID, false, closest)) {
         found = true;
     }
     return found;

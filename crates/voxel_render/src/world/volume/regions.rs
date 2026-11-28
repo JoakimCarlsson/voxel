@@ -1,6 +1,8 @@
 //! Which parts of the world volume a frame must rebuild, found by comparing
 //! the frame's grids with the previous frame's.
 
+use std::collections::HashMap;
+
 use voxel_math::select_clamp;
 
 use crate::frame::{GridHandle, VOXEL_SIZE_METERS, WorldVolume as Placement};
@@ -8,6 +10,9 @@ use crate::grid_table::{GridRecord, world_bounds};
 
 /// Most dirty regions patched before the whole volume is rebuilt instead.
 const MAX_REGIONS: usize = 16;
+
+/// Most dirty boxes worth merging into regions; more rebuild the volume.
+const MAX_DIRTY_BOXES: usize = 256;
 
 /// The share of the volume, as a divisor, that dirty regions may cover before
 /// the whole volume is rebuilt.
@@ -200,6 +205,11 @@ impl Tracker {
 
     /// Compares a frame's grids with the last frame's. `grids` names each grid
     /// with its versions, beside its record, in table order.
+    ///
+    /// Grids are matched by handle. The volume stores each cell's grid by its
+    /// place in the table, so the cells of a grid are dirty when it appeared,
+    /// disappeared, changed, moved or took another place in the table, and
+    /// every other grid's cells stay as they are.
     pub fn update(
         &mut self,
         volume: &Placement,
@@ -216,27 +226,37 @@ impl Tracker {
                 cells: grid_cell_box(record, volume),
             })
             .collect();
-        let same_order = self.volume.as_ref() == Some(volume)
-            && entries.len() == self.entries.len()
-            && entries
-                .iter()
-                .zip(&self.entries)
-                .all(|(now, before)| now.handle == before.handle);
+        let same_volume = self.volume.as_ref() == Some(volume);
         let mut dirty = Vec::new();
-        if same_order {
-            for (now, before) in entries.iter().zip(&self.entries) {
-                if now.version != before.version
-                    || now.transform_version != before.transform_version
-                {
-                    dirty.push(before.cells);
-                    dirty.push(now.cells);
+        if same_volume {
+            let mut before: HashMap<GridHandle, (usize, Entry)> = self
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(place, entry)| (entry.handle, (place, *entry)))
+                .collect();
+            for (place, now) in entries.iter().enumerate() {
+                match before.remove(&now.handle) {
+                    Some((old_place, old)) => {
+                        if place != old_place
+                            || now.version != old.version
+                            || now.transform_version != old.transform_version
+                        {
+                            dirty.push(old.cells);
+                            dirty.push(now.cells);
+                        }
+                    }
+                    None => dirty.push(now.cells),
                 }
             }
+            let mut gone: Vec<(usize, Entry)> = before.into_values().collect();
+            gone.sort_by_key(|(place, _)| *place);
+            dirty.extend(gone.iter().map(|(_, entry)| entry.cells));
+            dirty.retain(|cells| !cells.is_empty());
         }
-        let first_frame = self.volume.is_none();
         self.entries = entries;
         self.volume = Some(*volume);
-        if first_frame || !same_order {
+        if !same_volume || dirty.len() > MAX_DIRTY_BOXES {
             return Update::Rebuild;
         }
         self.patch(merge(dirty), volume)
@@ -275,5 +295,101 @@ impl Tracker {
             regions,
             candidates,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::WorldVolumeDims;
+    use voxel_math::Vec3;
+
+    /// A volume of 256 cells a side at the origin.
+    fn volume() -> Placement {
+        Placement {
+            enabled: true,
+            origin: Vec3::ZERO,
+            dims: WorldVolumeDims {
+                x: 256,
+                y: 256,
+                z: 256,
+            },
+        }
+    }
+
+    /// The key and record of grid `index`, eight voxels a side, at `x` metres.
+    fn grid(index: u32, x: f32) -> (GridKey, GridRecord) {
+        (
+            GridKey {
+                handle: GridHandle {
+                    index,
+                    generation: 1,
+                },
+                version: 1,
+                transform_version: 1,
+            },
+            GridRecord {
+                origin: [x, 2.0, 2.0],
+                voxel_word_offset: 0,
+                dims: [8; 3],
+                palette_offset: 0,
+                basis_x: [1.0, 0.0, 0.0],
+                inverse_x: 1.0,
+                basis_y: [0.0, 1.0, 0.0],
+                inverse_y: 1.0,
+                basis_z: [0.0, 0.0, 1.0],
+                inverse_z: 1.0,
+            },
+        )
+    }
+
+    /// Updates a tracker with grids given as index and position.
+    fn update(tracker: &mut Tracker, grids: &[(u32, f32)]) -> Update {
+        let (keys, records): (Vec<GridKey>, Vec<GridRecord>) =
+            grids.iter().map(|&(index, x)| grid(index, x)).unzip();
+        tracker.update(&volume(), &keys, &records)
+    }
+
+    /// The candidates of the only region of a patch.
+    fn patched(update: &Update) -> Vec<u32> {
+        match update {
+            Update::Patch {
+                regions,
+                candidates,
+            } if regions.len() == 1 => candidates.clone(),
+            other => panic!("expected one patched region, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_added_grid_patches_only_its_cells() {
+        let mut tracker = Tracker::default();
+        assert_eq!(
+            update(&mut tracker, &[(0, 2.0), (1, 10.0)]),
+            Update::Rebuild
+        );
+        assert_eq!(update(&mut tracker, &[(0, 2.0), (1, 10.0)]), Update::Idle);
+        let added = update(&mut tracker, &[(0, 2.0), (1, 10.0), (2, 20.0)]);
+        assert_eq!(patched(&added), vec![2]);
+    }
+
+    #[test]
+    fn a_removed_grid_patches_its_cells_and_those_of_the_grid_that_took_its_place() {
+        let mut tracker = Tracker::default();
+        update(&mut tracker, &[(0, 2.0), (1, 10.0), (2, 20.0)]);
+        let removed = update(&mut tracker, &[(2, 20.0), (1, 10.0)]);
+        let Update::Patch { regions, .. } = &removed else {
+            panic!("expected a patch, got {removed:?}");
+        };
+        assert_eq!(regions.len(), 2);
+        assert!(regions.iter().all(|region| region.candidate_count <= 1));
+    }
+
+    #[test]
+    fn grids_outside_the_volume_change_nothing() {
+        let mut tracker = Tracker::default();
+        update(&mut tracker, &[(0, 2.0)]);
+        assert_eq!(update(&mut tracker, &[(0, 2.0), (1, 900.0)]), Update::Idle);
+        assert_eq!(update(&mut tracker, &[(0, 2.0)]), Update::Idle);
     }
 }

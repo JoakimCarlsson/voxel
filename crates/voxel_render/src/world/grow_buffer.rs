@@ -30,7 +30,9 @@ impl GrowBuffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         })
     }
@@ -48,6 +50,25 @@ impl GrowBuffer {
         }
         self.capacity = needed.next_power_of_two();
         self.buffer = Self::allocate(&gpu.device, self.label, self.capacity);
+        true
+    }
+
+    /// Grows the buffer to hold `bytes`, copying what it held into the new
+    /// buffer on the GPU, so nothing has to be written again. Returns whether
+    /// it was replaced.
+    pub fn reserve_keeping(&mut self, gpu: &Gpu, bytes: u64) -> bool {
+        let held = self.capacity;
+        let old = self.buffer.clone();
+        if !self.reserve(gpu, bytes) {
+            return false;
+        }
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("grow buffer"),
+            });
+        encoder.copy_buffer_to_buffer(&old, 0, &self.buffer, 0, held);
+        gpu.queue.submit([encoder.finish()]);
         true
     }
 

@@ -73,9 +73,9 @@ struct Target<'a> {
 }
 
 impl StoreBuffer for Target<'_> {
-    /// Grows the buffer, discarding its contents.
+    /// Grows the buffer, keeping its contents.
     fn reserve_bytes(&mut self, bytes: u64) -> bool {
-        self.buffer.reserve(self.gpu, bytes)
+        self.buffer.reserve_keeping(self.gpu, bytes)
     }
 
     /// Writes `bytes` at byte `offset`.
@@ -120,9 +120,9 @@ pub struct FrameBuffers {
     store: GridStore,
     /// The records of the frame before, by grid.
     previous: HashMap<GridHandle, GridRecord>,
-    /// The records and volume the cell indexes were built from.
-    indexed: (Vec<GridRecord>, Option<Placement>),
-    /// The shadow cell index as built.
+    /// The layouts the shadow cell indexes were built from.
+    indexed: cell_index::Layouts,
+    /// The shadow cell indexes as built.
     index_words: Vec<u32>,
     /// How many grids the indexes hold and where.
     counts: GridCounts,
@@ -159,7 +159,7 @@ impl FrameBuffers {
             uniforms,
             store: GridStore::default(),
             previous: HashMap::new(),
-            indexed: (Vec::new(), None),
+            indexed: cell_index::Layouts::default(),
             index_words: Vec::new(),
             counts: GridCounts::default(),
             drawn: Visible::default(),
@@ -312,7 +312,6 @@ impl FrameBuffers {
             },
         );
         replaced |= change.replaced;
-        let contents_changed = change.contents;
 
         let mut table = current.clone();
         table.push(FOLIAGE_RECORD);
@@ -328,11 +327,12 @@ impl FrameBuffers {
         let placement = frame.world_volume;
         let world = self.prepare_world(gpu, &placement, &keys, &current, &mut replaced);
         let members = self.indexed_members(&current, &placement, world.active);
-        let index_changed =
-            contents_changed || self.indexed.0 != current || self.indexed.1 != Some(placement);
+        let camera = frame.camera.as_ref().map(|camera| camera.position);
+        let layouts = cell_index::layouts(&current, &members, camera);
+        let index_changed = layouts != self.indexed;
         if index_changed {
-            self.index_words = cell_index::build(&current, &members, 0);
-            self.indexed = (current.clone(), Some(placement));
+            self.index_words = cell_index::build(&layouts);
+            self.indexed = layouts;
         }
         let density_base = self.index_words.len() as u32;
         let total_bytes = (self.index_words.len() + volume.density.len()) as u64 * 4;

@@ -21,6 +21,9 @@ pub struct ImpactParams {
 pub struct Damage {
     /// One stress value per cell, in grid order.
     stress: Vec<f32>,
+    /// The corners of the box around every cell that took stress, once one
+    /// did.
+    touched: Option<(Coord, Coord)>,
 }
 
 impl Damage {
@@ -28,12 +31,36 @@ impl Damage {
     pub fn new(grid: &Grid) -> Self {
         Self {
             stress: vec![0.0; grid.cells().len()],
+            touched: None,
         }
     }
 
     /// The stress of every cell, in grid order.
     pub fn stress(&self) -> &[f32] {
         &self.stress
+    }
+
+    /// The lowest and highest corner of the box around every cell that took
+    /// stress; `None` while none has.
+    pub const fn touched(&self) -> Option<(Coord, Coord)> {
+        self.touched
+    }
+
+    /// Widens the touched box to hold a cell.
+    fn touch(&mut self, coord: Coord) {
+        let (low, high) = self.touched.unwrap_or((coord, coord));
+        self.touched = Some((
+            Coord {
+                x: low.x.min(coord.x),
+                y: low.y.min(coord.y),
+                z: low.z.min(coord.z),
+            },
+            Coord {
+                x: high.x.max(coord.x),
+                y: high.y.max(coord.y),
+                z: high.z.max(coord.z),
+            },
+        ));
     }
 
     /// Adds the stress of one impact to the solid cells near it.
@@ -91,6 +118,7 @@ impl Damage {
                         let ratio = distance / falloff;
                         if let Some(stress) = self.stress.get_mut(index) {
                             *stress += base_stress / (1.0 + ratio * ratio);
+                            self.touch(coord);
                         }
                     }
                 }

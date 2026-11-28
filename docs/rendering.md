@@ -358,7 +358,9 @@ The cloud shadow and cover maps are written by their own passes, which bind
 `FrameBuffers::blank_group` instead: the same buffers with a one-texel map at
 bindings 6 and 7, since a texture cannot be sampled and written in one
 dispatch. A buffer that has to grow is replaced, and the group is rebuilt with
-it.
+it. The voxel and palette buffers keep their contents when they grow:
+`GrowBuffer::reserve_keeping` copies the old buffer into the new one on the
+GPU, so one more grid never means writing every grid again.
 
 `FrameUniforms`, `GpuParticle`, `GpuStyle` and `GpuField` are pinned by
 `const _: () = assert!(size_of::<...>() == ...)` beside their definitions.
@@ -379,8 +381,8 @@ All grids live in one voxel buffer and one palette buffer, indexed through the
 grid table, so a shadow or occlusion ray started in one grid can hit any other.
 Each grid owns a slot in both buffers that stays put between frames: a new grid
 or one whose `version()` changed has only its own slot written, a grid that
-goes away returns its slot to a free list, and every grid is written again only
-when a buffer has to grow. Streaming grids in and out therefore costs the
+goes away returns its slot to a free list, and a buffer that has to grow
+carries what it held over on the GPU. Streaming grids in and out therefore costs the
 grids that moved, not the whole scene. The grid table is rewritten every
 frame, which is what a
 moving rigid body needs: this frame's records, then the previous frame's,
@@ -541,11 +543,23 @@ the device's storage binding size is not used at all, and every grid goes
 through the index. `cell_index::build` buckets the
 grids' world bounds, grown by 0.2 m, into a uniform grid of cells 3.2 m wide
 (wider only to stay under 128 cells an axis) and writes it into the auxiliary
-words: eight words of header holding the cell counts, the cell width
-and the origin, then an offset and count per cell, then the grid indices. It
-is rebuilt only when the grid records, their contents or the volume's placement
-change.
-After tracing the volume, `index_trace` walks the cells a ray crosses with a
+words: eight words of header holding the cell counts, the cell width, the
+origin and where the near index starts, then an offset and count per cell,
+then the grid indices.
+
+A scene too large for 3.2 m cells would put a pile of small bodies in one
+wide cell, and every ray through that cell would test each of them. Such a
+scene gets a second, near index after the first: 40 by 24 by 40 cells of
+3.2 m around the camera, its corner snapped to 12.8 m so it stays put while
+the camera moves a little. A grid wholly inside that box is listed in the near
+index alone, one that straddles it in both, and the header of the spanning
+index holds the word the near one starts at, zero when there is none.
+
+`cell_index::layouts` works out, every frame, which cells each grid touches,
+and the indexes are built and uploaded again only when that differs from the
+frame before: a body that moves without leaving its cells costs nothing.
+After tracing the volume, `indexes_trace` walks the near index and then the
+spanning one; `index_trace` crosses the cells of one with a
 3D DDA and tests only the grids listed in each, remembering the last four it
 tested, so a ray costs the grids near it and not every grid in the scene. The
 result is the same as testing every grid. This preserves shadows across the
@@ -562,21 +576,25 @@ instead of one voxel at a time. `OccupancyCache` builds the bits when a
 grid's `version()` changes and keeps them per handle otherwise.
 
 `volume::Tracker` compares each frame's grids with the last frame's by
-handle, `version()` and `transform_version()`, and rebuilds only what changed.
-A grid that moved or was edited marks the cell box it covered last frame and
-the one it covers now, each grown by a cell; overlapping boxes are merged. For
+handle, place in the grid table, `version()` and `transform_version()`, and
+rebuilds only what changed. A grid that moved or was edited marks the cell box
+it covered last frame and the one it covers now, each grown by a cell; a grid
+that appeared marks its box, one that is gone marks the box it had, and one
+that took another place in the table marks its own, because the volume stores
+a cell's grid as its table index. Overlapping boxes are merged. For
 each box the `gather` entry point of `world_volume.wgsl` clears every cell and
 writes the highest id among the grids whose own box overlaps it and which hold
 a solid voxel at the cell's centre, and `downsample` then rebuilds only the
 matching boxes of each occupancy level. All of a frame's dispatches share one
 compute pass, each reading its box from a uniform slot at its own dynamic
-offset. A frame in which nothing moved touches the volume not at all.
+offset. A frame in which nothing moved touches the volume not at all, and
+neither does a grid that comes or goes outside it.
 
 The whole volume is rebuilt instead, by clearing the buffer and splatting every
 grid's voxels with `build`, on the first frame, when the buffer is
-replaced, when the volume's origin, size or enablement changes, when the list
-of grid handles differs in any way, since ids are grid indices and shift with
-it, and when the dirty boxes exceed 16 or an eighth of the volume.
+replaced, when the volume's origin, size or enablement changes, and when the
+dirty boxes exceed 16 after merging, 256 before it, or an eighth of the
+volume.
 
 ## Temporal pass
 

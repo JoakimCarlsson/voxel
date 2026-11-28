@@ -1,7 +1,12 @@
 //! Which cells of a grid fail under stress and which groups of cells stay
 //! connected afterwards.
-
-use std::collections::VecDeque;
+//!
+//! Connectivity is found over runs, not cells: every row of the grid is cut
+//! into runs of consecutive cells along x, and runs that share an x in
+//! neighbouring rows are joined. A solid grid has a run or two a row, so
+//! grouping a grid of a million cells joins a few thousand runs instead of
+//! flooding a million cells, and only the stressed box is searched for
+//! failures.
 
 use voxel_math::select_max;
 
@@ -17,12 +22,23 @@ pub enum Group {
     Failed,
 }
 
+/// Consecutive cells along x within one row of a grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Run {
+    /// The linear index of the first cell.
+    pub(crate) start: usize,
+    /// How many cells follow each other.
+    pub(crate) len: usize,
+}
+
 /// A face-connected group of cells, cut out of the source grid as its own
 /// grid.
 #[derive(Debug)]
 pub struct Component {
-    /// The linear indices of the cells in the source grid, in search order.
-    cells: Vec<usize>,
+    /// The runs of the group in the source grid, in grid order.
+    runs: Vec<Run>,
+    /// The number of cells in the runs.
+    count: usize,
     /// The smallest coordinates of the group.
     min: Coord,
     /// The largest coordinates of the group.
@@ -36,12 +52,12 @@ pub struct Component {
 impl Component {
     /// The number of cells.
     pub const fn len(&self) -> usize {
-        self.cells.len()
+        self.count
     }
 
     /// Whether the group has no cells.
     pub const fn is_empty(&self) -> bool {
-        self.cells.is_empty()
+        self.count == 0
     }
 
     /// The smallest coordinates.
@@ -101,35 +117,57 @@ impl Fracture {
         anchor_below: i32,
         dynamic_source: bool,
     ) -> Option<Self> {
+        let (low, high) = damage.touched()?;
         let cells = grid.cells();
-        let mut failed = vec![false; cells.len()];
-        let mut remaining = vec![false; cells.len()];
+        let dims = grid.dims();
         let mut failed_cells = Vec::new();
-        for (index, (&material, &stress)) in cells.iter().zip(damage.stress()).enumerate() {
-            if material == 0 {
-                continue;
-            }
-            let strength = grid
-                .palette()
-                .get(usize::from(material))
-                .map_or(f32::INFINITY, |entry| entry.strength);
-            let breaks = strength.is_finite() && stress >= strength;
-            if let (Some(flag), Some(kept)) = (failed.get_mut(index), remaining.get_mut(index)) {
-                *flag = breaks;
-                *kept = !breaks;
-            }
-            if breaks {
-                failed_cells.push(FailedCell {
-                    coord: grid.coord_of(index),
-                    material,
-                });
+        let mut failed_low = high;
+        let mut failed_high = low;
+        for z in low.z..=high.z {
+            for y in low.y..=high.y {
+                let row = grid.index_of(Coord { x: 0, y, z });
+                for x in low.x..=high.x {
+                    let index = row + x as usize;
+                    let material = cells.get(index).copied().unwrap_or(0);
+                    if material == 0 {
+                        continue;
+                    }
+                    let strength = grid
+                        .palette()
+                        .get(usize::from(material))
+                        .map_or(f32::INFINITY, |entry| entry.strength);
+                    let stress = damage.stress().get(index).copied().unwrap_or(0.0);
+                    if strength.is_finite() && stress >= strength {
+                        let coord = Coord { x, y, z };
+                        failed_low = lowest(failed_low, coord);
+                        failed_high = highest(failed_high, coord);
+                        failed_cells.push(FailedCell { coord, material });
+                    }
+                }
             }
         }
         if failed_cells.is_empty() {
             return None;
         }
-        let solid = components(grid, &remaining, anchor_below);
-        let failed = components(grid, &failed, -1);
+        let mut remaining = cells.to_vec();
+        let mut broken = vec![0u8; cells.len()];
+        for cell in &failed_cells {
+            let index = grid.index_of(cell.coord);
+            remaining[index] = 0;
+            broken[index] = 1;
+        }
+        let whole = Coord {
+            x: dims.x.saturating_sub(1),
+            y: dims.y.saturating_sub(1),
+            z: dims.z.saturating_sub(1),
+        };
+        let solid = components(
+            dims,
+            &remaining,
+            (Coord { x: 0, y: 0, z: 0 }, whole),
+            anchor_below,
+        );
+        let failed = components(dims, &broken, (failed_low, failed_high), -1);
         let retained = retained_group(&solid, dynamic_source);
         let failed_mass = failed_mass(grid, &failed);
         let mut fracture = Self {
@@ -179,13 +217,7 @@ impl Fracture {
         let Some(group) = self.retained.and_then(|index| self.solid.get(index)) else {
             return;
         };
-        let mut keep = vec![false; source.cells().len()];
-        for &index in &group.cells {
-            if let Some(flag) = keep.get_mut(index) {
-                *flag = true;
-            }
-        }
-        source.retain_cells(|index| keep.get(index).copied().unwrap_or(false));
+        source.retain_runs(&group.runs);
     }
 
     /// Cuts every group except the retained one out of the source as a grid.
@@ -194,16 +226,36 @@ impl Fracture {
         for (index, component) in self.solid.iter_mut().enumerate() {
             if retained != Some(index) {
                 component.piece =
-                    Some(source.extract(&component.cells, component.min, component.max));
+                    Some(source.extract(&component.runs, component.min, component.max));
             }
         }
         for component in &mut self.failed {
-            component.piece = Some(source.extract(&component.cells, component.min, component.max));
+            component.piece = Some(source.extract(&component.runs, component.min, component.max));
         }
     }
 }
 
-/// The solid group that stays: the largest eligible one, else the largest.
+/// The smaller of two coordinates on every axis.
+fn lowest(a: Coord, b: Coord) -> Coord {
+    Coord {
+        x: a.x.min(b.x),
+        y: a.y.min(b.y),
+        z: a.z.min(b.z),
+    }
+}
+
+/// The larger of two coordinates on every axis.
+fn highest(a: Coord, b: Coord) -> Coord {
+    Coord {
+        x: a.x.max(b.x),
+        y: a.y.max(b.y),
+        z: a.z.max(b.z),
+    }
+}
+
+/// Picks the solid group that stays in the source body: the largest anchored
+/// group, or the largest group when the source is dynamic or nothing is
+/// anchored.
 fn retained_group(solid: &[Component], dynamic_source: bool) -> Option<usize> {
     let mut retained: Option<usize> = None;
     for (index, component) in solid.iter().enumerate() {
@@ -211,7 +263,7 @@ fn retained_group(solid: &[Component], dynamic_source: bool) -> Option<usize> {
         let larger = retained.is_none_or(|best| {
             solid
                 .get(best)
-                .is_some_and(|current| component.cells.len() > current.cells.len())
+                .is_some_and(|current| component.len() > current.len())
         });
         if eligible && larger {
             retained = Some(index);
@@ -223,7 +275,7 @@ fn retained_group(solid: &[Component], dynamic_source: bool) -> Option<usize> {
             let larger = largest.is_none_or(|best| {
                 solid
                     .get(best)
-                    .is_some_and(|current| component.cells.len() > current.cells.len())
+                    .is_some_and(|current| component.len() > current.len())
             });
             if larger {
                 largest = Some(index);
@@ -233,101 +285,366 @@ fn retained_group(solid: &[Component], dynamic_source: bool) -> Option<usize> {
     })
 }
 
-/// The mass of the cells of the failed groups, summed group by group in search
-/// order.
+/// The mass of every cell of the failed groups, from the source palette.
 fn failed_mass(grid: &Grid, failed: &[Component]) -> f32 {
     let volume = VOXEL_SIZE_METERS.powf(3.0);
     let mut mass = 0.0;
     for component in failed {
-        for &index in &component.cells {
-            let material = grid.cells().get(index).copied().unwrap_or(0);
-            let density = grid
-                .palette()
-                .get(usize::from(material))
-                .map_or(0.0, |entry| entry.density);
-            mass += select_max(density, 0.001) * volume;
+        for run in &component.runs {
+            for index in run.start..run.start + run.len {
+                let material = grid.cells().get(index).copied().unwrap_or(0);
+                let density = grid
+                    .palette()
+                    .get(usize::from(material))
+                    .map_or(0.0, |entry| entry.density);
+                mass += select_max(density, 0.001) * volume;
+            }
         }
     }
     mass
 }
 
-/// The offsets to the six face neighbours.
-const FACE_OFFSETS: [[i32; 3]; 6] = [
-    [-1, 0, 0],
-    [1, 0, 0],
-    [0, -1, 0],
-    [0, 1, 0],
-    [0, 0, -1],
-    [0, 0, 1],
-];
-
-/// The coordinate a face offset leads to, when it stays inside the grid.
-fn neighbour(dims: Dims, coord: Coord, offset: [i32; 3]) -> Option<Coord> {
-    let step = |value: u32, delta: i32, extent: u32| {
-        let moved = i64::from(value) + i64::from(delta);
-        u32::try_from(moved).ok().filter(|&moved| moved < extent)
-    };
-    Some(Coord {
-        x: step(coord.x, offset[0], dims.x)?,
-        y: step(coord.y, offset[1], dims.y)?,
-        z: step(coord.z, offset[2], dims.z)?,
-    })
+/// A run while groups are being joined.
+#[derive(Clone, Copy, Debug)]
+struct Link {
+    /// The x of the first cell.
+    first: u32,
+    /// One past the x of the last cell.
+    end: u32,
+    /// The row of the run.
+    y: u32,
+    /// The layer of the run.
+    z: u32,
+    /// A run of the same group that comes no later in grid order; itself for
+    /// the first run of a group.
+    parent: u32,
 }
 
-/// Finds the face-connected groups of selected cells with a breadth-first
-/// search, in order of their first cell.
-fn components(grid: &Grid, selected: &[bool], anchor_below: i32) -> Vec<Component> {
-    let dims = grid.dims();
-    let mut visited = vec![false; selected.len()];
-    let mut result = Vec::new();
-    for start in 0..selected.len() {
-        let wanted = selected.get(start).copied().unwrap_or(false);
-        if !wanted || visited.get(start).copied().unwrap_or(true) {
-            continue;
+/// The first run of the group a run belongs to, shortening the path to it.
+fn root_of(links: &mut [Link], mut run: u32) -> u32 {
+    loop {
+        let parent = links[run as usize].parent;
+        if parent == run {
+            return run;
         }
-        let first = grid.coord_of(start);
-        let mut component = Component {
-            cells: Vec::new(),
-            min: first,
-            max: first,
-            anchored: false,
-            piece: None,
-        };
-        let mut pending = VecDeque::from([start]);
-        if let Some(flag) = visited.get_mut(start) {
-            *flag = true;
+        let above = links[parent as usize].parent;
+        links[run as usize].parent = above;
+        run = above;
+    }
+}
+
+/// Joins the groups of two runs under the one that comes first in grid order.
+fn join(links: &mut [Link], a: u32, b: u32) {
+    let (a, b) = (root_of(links, a), root_of(links, b));
+    if a < b {
+        links[b as usize].parent = a;
+    } else if b < a {
+        links[a as usize].parent = b;
+    }
+}
+
+/// Joins the runs of one row, `row`, with the runs of an earlier row,
+/// `earlier`, wherever two share an x. Both are ranges of `links`.
+fn join_rows(links: &mut [Link], row: (usize, usize), earlier: (usize, usize)) {
+    let (mut current, mut before) = (row.0, earlier.0);
+    while current < row.1 && before < earlier.1 {
+        let (a, b) = (links[current], links[before]);
+        if a.first < b.end && b.first < a.end {
+            join(links, current as u32, before as u32);
         }
-        while let Some(current) = pending.pop_front() {
-            component.cells.push(current);
-            let coord = grid.coord_of(current);
-            component.min = Coord {
-                x: component.min.x.min(coord.x),
-                y: component.min.y.min(coord.y),
-                z: component.min.z.min(coord.z),
+        if a.end <= b.end {
+            current += 1;
+        } else {
+            before += 1;
+        }
+    }
+}
+
+/// Cuts the rows of a box of the grid into runs of the cells of `cells` that
+/// are not zero, and returns them with where each row's runs start: one entry
+/// a row of the box, layer by layer, and one more at the end.
+fn cut_runs(dims: Dims, cells: &[u8], (low, high): (Coord, Coord)) -> (Vec<Link>, Vec<usize>) {
+    let mut links: Vec<Link> = Vec::new();
+    let mut rows = Vec::new();
+    let width = dims.x as usize;
+    for z in low.z..=high.z {
+        for y in low.y..=high.y {
+            rows.push(links.len());
+            let start = (z as usize * dims.y as usize + y as usize) * width;
+            let Some(row) = cells.get(start + low.x as usize..=start + high.x as usize) else {
+                continue;
             };
-            component.max = Coord {
-                x: component.max.x.max(coord.x),
-                y: component.max.y.max(coord.y),
-                z: component.max.z.max(coord.z),
-            };
-            component.anchored =
-                component.anchored || i64::from(coord.y) <= i64::from(anchor_below);
-            for offset in FACE_OFFSETS {
-                let Some(next) = neighbour(dims, coord, offset) else {
-                    continue;
+            let mut x = 0;
+            while let Some(skip) = row[x..].iter().position(|cell| *cell != 0) {
+                let first = x + skip;
+                let end = row[first..]
+                    .iter()
+                    .position(|cell| *cell == 0)
+                    .map_or(row.len(), |length| first + length);
+                let run = links.len() as u32;
+                links.push(Link {
+                    first: low.x + first as u32,
+                    end: low.x + end as u32,
+                    y,
+                    z,
+                    parent: run,
+                });
+                x = end;
+            }
+        }
+    }
+    rows.push(links.len());
+    (links, rows)
+}
+
+/// Finds the face-connected groups among the cells of `cells` that are not
+/// zero, inside the box from `low` through `high`, in the order of their
+/// first cells. A group is anchored when one of its cells lies at or below
+/// the layer `anchor_below`.
+fn components(
+    dims: Dims,
+    cells: &[u8],
+    (low, high): (Coord, Coord),
+    anchor_below: i32,
+) -> Vec<Component> {
+    if dims.x == 0 || low.x > high.x || low.y > high.y || low.z > high.z {
+        return Vec::new();
+    }
+    let (mut links, rows) = cut_runs(dims, cells, (low, high));
+    let across = (high.y - low.y + 1) as usize;
+    for row in 0..rows.len() - 1 {
+        let current = (rows[row], rows[row + 1]);
+        if row % across > 0 {
+            join_rows(&mut links, current, (rows[row - 1], rows[row]));
+        }
+        if row >= across {
+            join_rows(
+                &mut links,
+                current,
+                (rows[row - across], rows[row - across + 1]),
+            );
+        }
+    }
+
+    let width = dims.x as usize;
+    let mut group_of = vec![u32::MAX; links.len()];
+    let mut result: Vec<Component> = Vec::new();
+    for run in 0..links.len() {
+        let root = root_of(&mut links, run as u32) as usize;
+        let link = links[run];
+        let (first, last) = (
+            Coord {
+                x: link.first,
+                y: link.y,
+                z: link.z,
+            },
+            Coord {
+                x: link.end - 1,
+                y: link.y,
+                z: link.z,
+            },
+        );
+        if group_of[root] == u32::MAX {
+            group_of[root] = result.len() as u32;
+            result.push(Component {
+                runs: Vec::new(),
+                count: 0,
+                min: first,
+                max: last,
+                anchored: false,
+                piece: None,
+            });
+        }
+        let component = &mut result[group_of[root] as usize];
+        let len = (link.end - link.first) as usize;
+        component.runs.push(Run {
+            start: (link.z as usize * dims.y as usize + link.y as usize) * width
+                + link.first as usize,
+            len,
+        });
+        component.count += len;
+        component.min = lowest(component.min, first);
+        component.max = highest(component.max, last);
+        component.anchored = component.anchored || i64::from(link.y) <= i64::from(anchor_below);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bands::default_material;
+    use crate::damage::ImpactParams;
+    use crate::grid::CellBox;
+    use std::collections::VecDeque;
+    use voxel_math::{Transform, Vec3};
+
+    /// The groups of a grid found the plain way: a flood from every cell not
+    /// yet reached, as sorted cell lists in the order of their first cells.
+    fn flooded(dims: Dims, cells: &[u8]) -> Vec<Vec<usize>> {
+        let (dx, dy, dz) = (dims.x as usize, dims.y as usize, dims.z as usize);
+        let mut seen = vec![false; cells.len()];
+        let mut groups = Vec::new();
+        for start in 0..cells.len() {
+            if cells[start] == 0 || seen[start] {
+                continue;
+            }
+            let mut group = Vec::new();
+            let mut pending = VecDeque::from([start]);
+            seen[start] = true;
+            while let Some(index) = pending.pop_front() {
+                group.push(index);
+                let (x, y, z) = (index % dx, (index / dx) % dy, index / (dx * dy));
+                let mut visit = |next: usize| {
+                    if cells[next] != 0 && !seen[next] {
+                        seen[next] = true;
+                        pending.push_back(next);
+                    }
                 };
-                let index = grid.index_of(next);
-                let chosen = selected.get(index).copied().unwrap_or(false);
-                if let Some(flag) = visited.get_mut(index)
-                    && chosen
-                    && !*flag
-                {
-                    *flag = true;
-                    pending.push_back(index);
+                if x > 0 {
+                    visit(index - 1);
+                }
+                if x + 1 < dx {
+                    visit(index + 1);
+                }
+                if y > 0 {
+                    visit(index - dx);
+                }
+                if y + 1 < dy {
+                    visit(index + dx);
+                }
+                if z > 0 {
+                    visit(index - dx * dy);
+                }
+                if z + 1 < dz {
+                    visit(index + dx * dy);
+                }
+            }
+            group.sort_unstable();
+            groups.push(group);
+        }
+        groups
+    }
+
+    /// The cells of a component, in grid order.
+    fn cells_of(component: &Component) -> Vec<usize> {
+        component
+            .runs
+            .iter()
+            .flat_map(|run| run.start..run.start + run.len)
+            .collect()
+    }
+
+    /// Bits that look random, from a counter.
+    fn scramble(value: u32) -> u32 {
+        let mut state = value.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
+        state ^= state >> 15;
+        state = state.wrapping_mul(0x2C1B_3C6D);
+        state ^ (state >> 13)
+    }
+
+    #[test]
+    fn runs_group_cells_as_a_flood_does() {
+        let dims = Dims { x: 9, y: 7, z: 6 };
+        let whole = (Coord { x: 0, y: 0, z: 0 }, Coord { x: 8, y: 6, z: 5 });
+        for fill in [20, 45, 60, 85] {
+            for round in 0..40u32 {
+                let cells: Vec<u8> = (0..dims.volume() as u32)
+                    .map(|index| u8::from(scramble(index + round * 1000 + fill) % 100 < fill))
+                    .collect();
+                let found = components(dims, &cells, whole, 0);
+                let expected = flooded(dims, &cells);
+                assert_eq!(found.len(), expected.len(), "fill {fill} round {round}");
+                for (component, group) in found.iter().zip(&expected) {
+                    assert_eq!(&cells_of(component), group);
+                    assert_eq!(component.len(), group.len());
+                    let lowest_row = group.iter().map(|index| (index / 9) % 7).min();
+                    assert_eq!(component.anchored(), lowest_row == Some(0));
+                    assert_eq!(component.min().y as usize, lowest_row.unwrap_or(0));
                 }
             }
         }
-        result.push(component);
     }
-    result
+
+    /// How many cells of a grid are solid.
+    fn solid_cells(grid: &Grid) -> usize {
+        grid.cells().iter().filter(|cell| **cell != 0).count()
+    }
+
+    /// A grid of one material with a pillar standing on a floor.
+    fn pillar() -> Grid {
+        let palette: Vec<_> = (0..=255u8).map(default_material).collect();
+        let Ok(mut grid) = Grid::new(Dims { x: 5, y: 8, z: 5 }, Vec3::ZERO, &palette) else {
+            panic!("the grid should be valid");
+        };
+        let floor = CellBox {
+            min: Coord { x: 0, y: 0, z: 0 },
+            max: Coord { x: 4, y: 0, z: 4 },
+        };
+        assert!(grid.fill(floor, 140).is_ok());
+        let shaft = CellBox {
+            min: Coord { x: 2, y: 1, z: 2 },
+            max: Coord { x: 2, y: 7, z: 2 },
+        };
+        assert!(grid.fill(shaft, 140).is_ok());
+        grid
+    }
+
+    #[test]
+    fn a_pillar_hit_in_the_middle_loses_its_top() {
+        let mut grid = pillar();
+        let mut damage = Damage::new(&grid);
+        let params = ImpactParams {
+            radius: 0.06,
+            falloff_radius: 0.05,
+            fixed_step_seconds: 1.0 / 60.0,
+        };
+        damage.add_impact(
+            &grid,
+            &Transform::IDENTITY,
+            Vec3::new(0.25, 0.45, 0.25),
+            1.0e9,
+            &params,
+        );
+        let Some(mut fracture) = Fracture::analyze(&grid, &damage, 0, false) else {
+            panic!("the pillar should break");
+        };
+        assert_eq!(fracture.failed_cells().len(), 1);
+        assert_eq!(fracture.failed_cells()[0].coord, Coord { x: 2, y: 4, z: 2 });
+        let solid = fracture.groups(Group::Solid);
+        assert_eq!(solid.len(), 2);
+        assert_eq!(fracture.retained(), Some(0));
+        assert_eq!(solid[0].len(), 25 + 3);
+        assert_eq!(solid[1].len(), 3);
+        assert_eq!(solid[1].min(), Coord { x: 2, y: 5, z: 2 });
+        assert!(!solid[1].anchored());
+        let top = fracture.groups_mut(Group::Solid)[1].take_piece();
+        assert_eq!(top.as_ref().map(solid_cells), Some(3));
+        let chip = fracture.groups_mut(Group::Failed)[0].take_piece();
+        assert_eq!(chip.as_ref().map(solid_cells), Some(1));
+        fracture.retain_in(&mut grid);
+        assert_eq!(solid_cells(&grid), 28);
+        assert_eq!(grid.get(Coord { x: 2, y: 3, z: 2 }), Ok(140));
+        assert_eq!(grid.get(Coord { x: 2, y: 6, z: 2 }), Ok(0));
+    }
+
+    #[test]
+    fn stress_below_strength_breaks_nothing() {
+        let grid = pillar();
+        let mut damage = Damage::new(&grid);
+        assert!(Fracture::analyze(&grid, &damage, 0, false).is_none());
+        let params = ImpactParams {
+            radius: 0.06,
+            falloff_radius: 0.05,
+            fixed_step_seconds: 1.0 / 60.0,
+        };
+        damage.add_impact(
+            &grid,
+            &Transform::IDENTITY,
+            Vec3::new(0.25, 0.45, 0.25),
+            1.0e-6,
+            &params,
+        );
+        assert!(Fracture::analyze(&grid, &damage, 0, false).is_none());
+    }
 }

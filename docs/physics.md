@@ -128,7 +128,10 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   neighbouring cell is empty or outside the grid. Mass, centre of mass and
   inertia are summed over the solid cells, each a solid cube of its own density.
   The box is the broadphase proxy, so a hollow body has a loose bound, and a
-  rebuilt collider costs one pass over the grid rather than a decomposition.
+  rebuilt collider costs one pass over the grid rather than a decomposition:
+  rows are sorted into empty, full and mixed, and a full row between four
+  full rows is open only at its two ends, so the inside of a solid body is
+  marked a row at a time.
 - **Voxel narrowphase** visits only the cells with an open face inside the
   overlap of the two bounding boxes. Cached surface bounds for each x row
   skip empty rows and clip the scan to surface cells. Each pair of cells is tested as two cubes
@@ -368,6 +371,15 @@ The stress field, the flood fills and the pieces are computed by the crate
 `voxel_grid`. The scene turns each impact into a call that adds its stress to
 the grid's `Damage`, asks `Fracture::analyze` what failed and which components
 held, and then creates the bodies, entities and handles for the pieces.
+
+`Fracture::analyze` costs what the damage and the shape of the grid call for,
+not the grid's volume. `Damage` keeps the box around the cells that took
+stress, `Damage::touched`, and only that box is searched for failures. The
+flood fills run over runs of consecutive cells along x instead of over cells:
+runs that share an x in neighbouring rows are joined, and a group is its
+runs, in grid order. A solid chunk of a million cells is a run or two a row,
+so a small crater in it joins a few thousand runs. The groups, their order
+and what is kept are the same as a flood from every cell gives.
 
 `Scene::destruction_stats` returns `DestructionStats`: the impacts, failed
 voxels and bodies created by the last step.

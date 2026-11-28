@@ -3,6 +3,7 @@
 use voxel_math::{Basis, Transform, Vec3};
 
 use crate::error::Error;
+use crate::fracture::Run;
 use crate::material::Material;
 
 /// The edge of one voxel in metres.
@@ -237,6 +238,30 @@ impl Grid {
         }
     }
 
+    /// Clears every voxel outside `runs`, which are in grid order and do not
+    /// overlap, and bumps the version when one was cleared.
+    pub(crate) fn retain_runs(&mut self, runs: &[Run]) {
+        let mut cleared = false;
+        let mut next = 0;
+        let mut clear = |cells: &mut [u8], from: usize, to: usize| {
+            if let Some(gap) = cells.get_mut(from..to)
+                && gap.iter().any(|cell| *cell != 0)
+            {
+                gap.fill(0);
+                cleared = true;
+            }
+        };
+        for run in runs {
+            clear(&mut self.cells, next, run.start);
+            next = run.start + run.len;
+        }
+        let end = self.cells.len();
+        clear(&mut self.cells, next, end);
+        if cleared {
+            self.version += 1;
+        }
+    }
+
     /// Replaces one palette entry and bumps the version.
     pub fn set_material(&mut self, id: u8, material: Material) {
         if let Some(entry) = self.palette.get_mut(usize::from(id)) {
@@ -279,9 +304,9 @@ impl Grid {
         self.transform_version
     }
 
-    /// Copies the voxels of a group of cells into a grid of the group's own
+    /// Copies the voxels of a group of runs into a grid of the group's own
     /// bounds with the same palette and an identity pose.
-    pub(crate) fn extract(&self, indices: &[usize], min: Coord, max: Coord) -> Self {
+    pub(crate) fn extract(&self, runs: &[Run], min: Coord, max: Coord) -> Self {
         let dims = Dims {
             x: max.x - min.x + 1,
             y: max.y - min.y + 1,
@@ -295,17 +320,19 @@ impl Grid {
             version: 1,
             transform_version: 1,
         };
-        for &index in indices {
-            let coord = self.coord_of(index);
+        for run in runs {
+            let coord = self.coord_of(run.start);
             let local = Coord {
                 x: coord.x - min.x,
                 y: coord.y - min.y,
                 z: coord.z - min.z,
             };
             let target = piece.index_of(local);
-            if let (Some(cell), Some(source)) = (piece.cells.get_mut(target), self.cells.get(index))
-            {
-                *cell = *source;
+            if let (Some(cells), Some(source)) = (
+                piece.cells.get_mut(target..target + run.len),
+                self.cells.get(run.start..run.start + run.len),
+            ) {
+                cells.copy_from_slice(source);
             }
         }
         piece.version += 1;

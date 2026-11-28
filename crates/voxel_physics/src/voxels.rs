@@ -208,15 +208,61 @@ impl VoxelCollision {
 
     /// Sets the open-face bits of every solid cell: a face is open when the
     /// neighbour across it is not solid or lies outside the grid.
+    ///
+    /// Rows are sorted first into empty, full and mixed. An empty row has
+    /// nothing to mark, and a full row between four full rows is open only at
+    /// its two ends, so the inside of a solid body costs a row, not a cell.
     fn mark_open_faces(&mut self) {
+        /// A row with no solid cell.
+        const EMPTY: u8 = 0;
+        /// A row of solid cells only.
+        const FULL: u8 = 1;
+        /// A row with both.
+        const MIXED: u8 = 2;
         let [nx, ny, nz] = self.dims.map(|n| n as usize);
+        if nx == 0 {
+            return;
+        }
         let stride_y = nx;
         let stride_z = nx * ny;
+        let rows: Vec<u8> = self
+            .flags
+            .chunks_exact(nx)
+            .map(|row| {
+                let solid = row.iter().filter(|flag| **flag & SOLID != 0).count();
+                if solid == 0 {
+                    EMPTY
+                } else if solid == nx {
+                    FULL
+                } else {
+                    MIXED
+                }
+            })
+            .collect();
         let solid = |flags: &[u8], index: usize| flags[index] & SOLID != 0;
-        let mut open = vec![0_u8; self.flags.len()];
         for z in 0..nz {
             for y in 0..ny {
+                let slot = y + ny * z;
                 let row = y * stride_y + z * stride_z;
+                if rows[slot] == EMPTY {
+                    self.surface_rows[slot] = [nx as i32, -1];
+                    continue;
+                }
+                let enclosed = rows[slot] == FULL
+                    && y > 0
+                    && y + 1 < ny
+                    && z > 0
+                    && z + 1 < nz
+                    && rows[slot - 1] == FULL
+                    && rows[slot + 1] == FULL
+                    && rows[slot - ny] == FULL
+                    && rows[slot + ny] == FULL;
+                if enclosed {
+                    self.flags[row] |= 1;
+                    self.flags[row + nx - 1] |= 1 << 1;
+                    self.surface_rows[slot] = [0, nx as i32 - 1];
+                    continue;
+                }
                 let mut first = nx as i32;
                 let mut last = -1;
                 for x in 0..nx {
@@ -232,18 +278,13 @@ impl VoxelCollision {
                     bits |= u8::from(y + 1 == ny || !solid(flags, index + stride_y)) << 3;
                     bits |= u8::from(z == 0 || !solid(flags, index - stride_z)) << 4;
                     bits |= u8::from(z + 1 == nz || !solid(flags, index + stride_z)) << 5;
-                    open[index] = bits;
+                    self.flags[index] |= bits;
                     if bits != 0 {
                         first = first.min(x as i32);
                         last = x as i32;
                     }
                 }
-                self.surface_rows[y + ny * z] = [first, last];
-            }
-        }
-        for (flag, bits) in self.flags.iter_mut().zip(open) {
-            if *flag & SOLID != 0 {
-                *flag |= bits;
+                self.surface_rows[slot] = [first, last];
             }
         }
     }
@@ -332,6 +373,77 @@ impl VoxelCollision {
                 Vec3::new(-xy as f32, (xx + zz + cell_inertia) as f32, -yz as f32),
                 Vec3::new(-xz as f32, -yz as f32, (xx + yy + cell_inertia) as f32),
             ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bits that look random, from a counter.
+    fn scramble(value: u32) -> u32 {
+        let mut state = value.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
+        state ^= state >> 15;
+        state = state.wrapping_mul(0x2C1B_3C6D);
+        state ^ (state >> 13)
+    }
+
+    /// The flags a cell should have, worked out from its six neighbours.
+    fn expected_flags(collision: &VoxelCollision, solid: &[bool], x: i32, y: i32, z: i32) -> u8 {
+        let [nx, ny, nz] = collision.dims().map(|side| side as i32);
+        let at = |x: i32, y: i32, z: i32| {
+            x >= 0
+                && y >= 0
+                && z >= 0
+                && x < nx
+                && y < ny
+                && z < nz
+                && solid[(x + nx * (y + ny * z)) as usize]
+        };
+        if !at(x, y, z) {
+            return 0;
+        }
+        SOLID
+            | u8::from(!at(x - 1, y, z))
+            | u8::from(!at(x + 1, y, z)) << 1
+            | u8::from(!at(x, y - 1, z)) << 2
+            | u8::from(!at(x, y + 1, z)) << 3
+            | u8::from(!at(x, y, z - 1)) << 4
+            | u8::from(!at(x, y, z + 1)) << 5
+    }
+
+    #[test]
+    fn open_faces_match_the_neighbours_of_every_cell() {
+        let dims = [6_u32, 7, 5];
+        let mut physical = [false; PALETTE_SIZE];
+        physical[1] = true;
+        let materials = [Material::default(); 2];
+        for fill in [0_u32, 30, 70, 96, 100] {
+            let ids: Vec<u8> = (0..210_u32)
+                .map(|index| u8::from(scramble(index + fill * 977) % 100 < fill))
+                .collect();
+            let solid: Vec<bool> = ids.iter().map(|id| *id == 1).collect();
+            let collision = VoxelCollision::new(dims, 0.1, ids, &physical, &materials);
+            for z in 0..5 {
+                for y in 0..7 {
+                    let mut open = Vec::new();
+                    for x in 0..6 {
+                        let flags = collision.flags_at(x, y, z);
+                        assert_eq!(
+                            flags,
+                            expected_flags(&collision, &solid, x, y, z),
+                            "fill {fill} at {x} {y} {z}"
+                        );
+                        if flags & OPEN_FACES != 0 {
+                            open.push(x);
+                        }
+                    }
+                    let range = collision.surface_range(y, z, 0, 5);
+                    assert_eq!(open.first().copied().unwrap_or(6), *range.start());
+                    assert_eq!(open.last().copied().unwrap_or(-1), *range.end());
+                }
+            }
         }
     }
 }
