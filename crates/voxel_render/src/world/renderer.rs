@@ -19,6 +19,7 @@ use crate::weather::{COVER_MAP_SIZE, FLAG_COVER, FLAG_SHARP, FLAG_SURFACE, weath
 use crate::world::bindings::Resources;
 use crate::world::clouds::{CloudNoise, DETAIL_SIZE, SHAPE_SIZE, WEATHER_SIZE};
 use crate::world::debug::LinePass;
+use crate::world::foliage::FoliagePass;
 use crate::world::frame_buffers::{FrameBuffers, UploadOptions};
 use crate::world::particles::{ParticleBatch, ParticlePass};
 use crate::world::pipelines::{Pipelines, WORKGROUP_SIDE};
@@ -114,6 +115,8 @@ pub struct WorldRenderer {
     pipelines: Pipelines,
     /// The particle passes.
     particles: ParticlePass,
+    /// The foliage pass.
+    foliage: FoliagePass,
     /// The cloud noise.
     cloud_noise: CloudNoise,
     /// The cloud noise generation the bindings were built over.
@@ -180,6 +183,7 @@ impl WorldRenderer {
             clouds_rendered: false,
             fog_rendered: None,
             particles: ParticlePass::new(gpu, buffers.layout()),
+            foliage: FoliagePass::new(gpu, buffers.layout()),
             buffers,
             pipelines,
             cloud_noise: CloudNoise::new(&gpu.device),
@@ -337,6 +341,8 @@ impl WorldRenderer {
                 profile_rays: profiled.is_some(),
             },
         );
+        self.foliage
+            .prepare(gpu, frame, self.buffers.foliage_grid());
         self.write_bloom_params(gpu, frame);
         self.write_post_params(gpu, frame);
         let rect = output.rect();
@@ -810,7 +816,8 @@ impl WorldRenderer {
         });
     }
 
-    /// Records the raster pass that traces primary rays into the G-buffer.
+    /// Records the raster pass that traces primary rays into the G-buffer and
+    /// draws the foliage over what they hit.
     fn record_primary(&self, encoder: &mut wgpu::CommandEncoder, targets: &Targets) {
         fn clear(image: &crate::targets::Image) -> wgpu::RenderPassColorAttachment<'_> {
             wgpu::RenderPassColorAttachment {
@@ -843,26 +850,26 @@ impl WorldRenderer {
         });
         let drawn = self.buffers.drawn();
         let total = drawn.order.len() as u32;
-        if total == 0 {
-            return;
-        }
-        pass.set_bind_group(0, self.buffers.group(), &[]);
-        match &self.pipelines.primary_front {
-            Some(front) => {
-                if drawn.far > 0 {
-                    pass.set_pipeline(&front.pipeline);
-                    pass.draw(0..36, 0..drawn.far);
+        if total > 0 {
+            pass.set_bind_group(0, self.buffers.group(), &[]);
+            match &self.pipelines.primary_front {
+                Some(front) => {
+                    if drawn.far > 0 {
+                        pass.set_pipeline(&front.pipeline);
+                        pass.draw(0..36, 0..drawn.far);
+                    }
+                    if drawn.near() > 0 {
+                        pass.set_pipeline(&self.pipelines.primary.pipeline);
+                        pass.draw(0..36, drawn.far..total);
+                    }
                 }
-                if drawn.near() > 0 {
+                None => {
                     pass.set_pipeline(&self.pipelines.primary.pipeline);
-                    pass.draw(0..36, drawn.far..total);
+                    pass.draw(0..36, 0..total);
                 }
             }
-            None => {
-                pass.set_pipeline(&self.pipelines.primary.pipeline);
-                pass.draw(0..36, 0..total);
-            }
         }
+        self.foliage.record(&mut pass, self.buffers.group());
     }
 
     /// Records the bloom pyramid over the finished colour of `source`:

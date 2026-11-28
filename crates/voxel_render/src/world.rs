@@ -18,6 +18,7 @@
 //! - `clouds`: the cloud noise and weather map
 //! - `volume`: the world volume of grid ids and its build passes
 //! - `culling`: which grids the primary pass draws
+//! - `foliage`: the pass that draws foliage patches into the G-buffer
 //! - `debug`: the pass that draws debug lines
 //! - `profile`: GPU zones and ray counters
 //! - `grow_buffer`: storage buffers that grow
@@ -29,6 +30,7 @@ mod bindings;
 mod clouds;
 mod culling;
 mod debug;
+mod foliage;
 mod frame_buffers;
 mod grow_buffer;
 mod layout;

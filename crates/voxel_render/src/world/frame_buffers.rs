@@ -24,6 +24,22 @@ const LIGHTS_PER_WORD: u32 = 32;
 /// Side of the cloud shadow map and the cover map in texels.
 const MAP_SIZE: u32 = 256;
 
+/// The record foliage surfaces name as their grid: an empty grid at rest at
+/// the origin, so their face normals are world axes and they reproject as
+/// still. It follows the grids of the frame in both halves of the grid table.
+const FOLIAGE_RECORD: GridRecord = GridRecord {
+    origin: [0.0; 3],
+    voxel_word_offset: 0,
+    dims: [0; 3],
+    palette_offset: 0,
+    basis_x: [1.0, 0.0, 0.0],
+    inverse_x: 1.0,
+    basis_y: [0.0, 1.0, 0.0],
+    inverse_y: 1.0,
+    basis_z: [0.0, 0.0, 1.0],
+    inverse_z: 1.0,
+};
+
 /// A single channel float map of `size` texels a side, and a view of it.
 fn map_texture(
     device: &wgpu::Device,
@@ -74,7 +90,7 @@ pub struct FrameBuffers {
     uniforms: wgpu::Buffer,
     /// The lights.
     lights: GrowBuffer,
-    /// The grid records, then the same grids' records of the previous frame.
+    /// The grid records and the foliage record, then the same of the previous frame.
     grids: GrowBuffer,
     /// The voxels and occupancy of every grid.
     voxels: GrowBuffer,
@@ -245,6 +261,12 @@ impl FrameBuffers {
         &self.world
     }
 
+    /// The index of the grid record foliage surfaces name: the one after the
+    /// grids of the last upload.
+    pub fn foliage_grid(&self) -> u32 {
+        self.counts.grids.saturating_sub(1)
+    }
+
     /// The light cluster tiles across and down a target of `extent`.
     pub fn cluster_tiles(extent: (u32, u32)) -> (u32, u32) {
         (
@@ -293,12 +315,14 @@ impl FrameBuffers {
         let contents_changed = change.contents;
 
         let mut table = current.clone();
+        table.push(FOLIAGE_RECORD);
         table.extend(
             handles
                 .iter()
                 .zip(&current)
                 .map(|(handle, record)| self.previous.get(handle).copied().unwrap_or(*record)),
         );
+        table.push(FOLIAGE_RECORD);
         replaced |= self.grids.write(gpu, bytemuck::cast_slice(&table));
 
         let placement = frame.world_volume;
@@ -335,7 +359,7 @@ impl FrameBuffers {
         replaced |= self.clusters.reserve(gpu, cluster_bytes);
 
         self.counts = GridCounts {
-            grids: current.len() as u32,
+            grids: current.len() as u32 + 1,
             indexed: members.len() as u32,
             index_base: 0,
             density_base,

@@ -200,6 +200,8 @@ impl Stage {
             particle_styles: assembled.styles,
             particles: &self.frame_particles,
             particle_fields: assembled.fields,
+            foliage: self.foliage.frame(),
+            foliage_settings: *self.foliage.settings(),
             extent,
             delta_seconds: 0.0,
         }

@@ -22,6 +22,7 @@
 //! - `preview`: a document realized for previewing
 //! - `frame`: [`Stage::render_frame`]
 //! - `environment`: the environment, weather and world volume
+//! - `foliage`: [`FoliageWorld`], the patches of blades a frame draws
 //! - `audio`: the audio world, its sources, listeners and zones, and the
 //!   per-frame submission
 //! - `animation`: the animation world, its players, their advance and events
@@ -38,6 +39,7 @@ mod destruction;
 mod entities;
 pub mod environment;
 pub mod error;
+pub mod foliage;
 mod frame;
 pub mod light;
 mod motion;
@@ -62,6 +64,7 @@ pub use camera::Camera;
 pub use changes::{ChangeKind, ChangedComponent, SceneChange};
 pub use environment::{SceneEnvironment, WeatherImage, editor_environment};
 pub use error::StageError;
+pub use foliage::FoliageWorld;
 pub use light::Light;
 pub use physics::{LOWEST_BODY_HEIGHT, TransformStats, default_destruction_settings};
 pub use preview::{Preview, apply_preview_environment};

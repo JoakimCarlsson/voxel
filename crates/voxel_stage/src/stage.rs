@@ -14,6 +14,7 @@ use crate::camera::Camera;
 use crate::changes::ChangeKind;
 use crate::environment::SceneEnvironment;
 use crate::error::StageError;
+use crate::foliage::FoliageWorld;
 use crate::light::Light;
 use crate::particles::GridCollider;
 use crate::physics::{Simulation, rigid_of, static_of};
@@ -56,6 +57,8 @@ pub struct Stage {
     pub(crate) weather: Weather,
     /// Where the voxel world volume sits.
     pub(crate) world_volume: WorldVolume,
+    /// The foliage patches.
+    pub(crate) foliage: FoliageWorld,
     /// The particles of the latest frame.
     pub(crate) frame_particles: Vec<voxel_render::frame::Particle>,
 }
@@ -134,6 +137,7 @@ impl Stage {
             environment: SceneEnvironment::default(),
             weather: Weather::default(),
             world_volume: WorldVolume::default(),
+            foliage: FoliageWorld::new(),
             frame_particles: Vec::new(),
         }
     }
@@ -171,6 +175,16 @@ impl Stage {
     /// The world volume, mutably.
     pub const fn world_volume_mut(&mut self) -> &mut WorldVolume {
         &mut self.world_volume
+    }
+
+    /// The foliage.
+    pub const fn foliage(&self) -> &FoliageWorld {
+        &self.foliage
+    }
+
+    /// The foliage, mutably.
+    pub const fn foliage_mut(&mut self) -> &mut FoliageWorld {
+        &mut self.foliage
     }
 
     /// The particle world.

@@ -1134,6 +1134,178 @@ impl Default for ParticleField {
     }
 }
 
+/// One piece of foliage: a blade of grass, a stem, a petal or a leaf. It is a
+/// box standing on its base that may narrow towards its top, lean to a side
+/// and shade from one colour at its base to another at its tip, and the wind
+/// bends it; laid out with a fixed field order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoliageBlade {
+    /// World position of the centre of the box's base.
+    pub position: Vec3,
+    /// Side of the base along X and Z in metres.
+    pub width: f32,
+    /// Linear albedo at the base.
+    pub color: Color,
+    /// Height of the box in metres.
+    pub height: f32,
+    /// Linear albedo at the tip.
+    pub tip_color: Color,
+    /// Side of the top as a share of the side of the base: one is a straight
+    /// box, zero comes to a point.
+    pub taper: f32,
+    /// Metres the top stands off the base along X at rest.
+    pub lean_x: f32,
+    /// Metres the top stands off the base along Z at rest.
+    pub lean_z: f32,
+    /// Metres between the root the plant bends about and the base of this
+    /// box: zero for a blade standing on the ground, the height of the stem
+    /// for a flower head on top of it.
+    pub lift: f32,
+    /// How far the wind moves the box: zero stands rigid, one is soft grass.
+    pub sway: f32,
+    /// Surface roughness.
+    pub roughness: f32,
+    /// Emissive intensity.
+    pub emissive: f32,
+}
+
+impl Default for FoliageBlade {
+    /// Returns an upright green blade 30 cm tall, 3 cm wide at its base and
+    /// half that at its lighter tip, at the origin.
+    fn default() -> Self {
+        Self {
+            position: Vec3::ZERO,
+            width: 0.03,
+            color: Color::new(0.08, 0.2, 0.04),
+            height: 0.3,
+            tip_color: Color::new(0.24, 0.44, 0.1),
+            taper: 0.5,
+            lean_x: 0.0,
+            lean_z: 0.0,
+            lift: 0.0,
+            sway: 1.0,
+            roughness: 0.9,
+            emissive: 0.0,
+        }
+    }
+}
+
+/// Identity of a foliage patch across frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FoliageKey {
+    /// Slot index.
+    pub index: u32,
+    /// Generation of the slot.
+    pub generation: u32,
+}
+
+/// A patch of foliage borrowed for one frame.
+#[derive(Clone, Copy, Debug)]
+pub struct FoliagePatch<'a> {
+    /// Which patch it is.
+    pub key: FoliageKey,
+    /// Changes when the blades do.
+    pub version: u64,
+    /// The blades, in the order they are thinned from the end with distance.
+    pub blades: &'a [FoliageBlade],
+    /// Minimum corner of the box around the blades at rest.
+    pub low: Vec3,
+    /// Maximum corner of the box around the blades at rest.
+    pub high: Vec3,
+}
+
+/// How foliage is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoliageSettings {
+    /// Whether foliage is drawn at all.
+    pub enabled: bool,
+    /// Metres from the camera beyond which no foliage is drawn.
+    pub distance: f32,
+    /// Metres from the camera within which every blade is drawn at its own
+    /// width; beyond it fewer blades are drawn, each wider.
+    pub detail_distance: f32,
+    /// The most a far blade is widened by, which is also the least share of
+    /// a far patch's blades that is drawn, as one over it.
+    pub widen_limit: f32,
+    /// Scales how far the wind bends every blade.
+    pub sway: f32,
+    /// Scales the small restless motion blades keep in still air.
+    pub flutter: f32,
+    /// Height, in metres, of the steps a blade's colour changes in from its
+    /// base to its tip, each a shade of its own, so a blade reads as a stack
+    /// of small voxels; zero shades it smoothly.
+    pub step: f32,
+}
+
+impl Default for FoliageSettings {
+    /// Returns the defaults: drawn out to 60 m, in full within 10 m, and
+    /// thinned to no less than a sixth.
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            distance: 60.0,
+            detail_distance: 10.0,
+            widen_limit: 6.0,
+            sway: 1.0,
+            flutter: 1.0,
+            step: 0.025,
+        }
+    }
+}
+
+impl FoliageSettings {
+    /// Largest draw distance in metres.
+    pub const MAX_DISTANCE: f32 = 1000.0;
+    /// Largest widening of a far blade.
+    pub const MAX_WIDEN: f32 = 32.0;
+
+    /// Sets the draw distance, clamped to 1 m through the largest distance.
+    pub fn set_distance(&mut self, meters: f32) {
+        self.distance = meters.clamp(1.0, Self::MAX_DISTANCE);
+    }
+
+    /// Sets the distance within which every blade is drawn, clamped to half
+    /// a metre through the largest distance.
+    pub fn set_detail_distance(&mut self, meters: f32) {
+        self.detail_distance = meters.clamp(0.5, Self::MAX_DISTANCE);
+    }
+
+    /// Sets the most a far blade is widened by, clamped to one through the
+    /// largest widening.
+    pub fn set_widen_limit(&mut self, limit: f32) {
+        self.widen_limit = limit.clamp(1.0, Self::MAX_WIDEN);
+    }
+
+    /// Sets the wind response, kept from going negative.
+    pub fn set_sway(&mut self, sway: f32) {
+        self.sway = sway.max(0.0);
+    }
+
+    /// Sets the height of a blade's colour steps, kept from going negative;
+    /// zero shades blades smoothly.
+    pub fn set_step(&mut self, meters: f32) {
+        self.step = meters.max(0.0);
+    }
+
+    /// Sets the still air motion, kept from going negative.
+    pub fn set_flutter(&mut self, flutter: f32) {
+        self.flutter = flutter.max(0.0);
+    }
+
+    /// The share of a patch's blades drawn when its nearest point is `away`
+    /// metres from the camera: all of them within the detail distance, then
+    /// fewer in proportion to the distance, down to one over the widening
+    /// limit, and none past the draw distance.
+    pub fn drawn_share(&self, away: f32) -> f32 {
+        if !self.enabled || away >= self.distance {
+            return 0.0;
+        }
+        let least = 1.0 / self.widen_limit.max(1.0);
+        (self.detail_distance / away.max(1e-3)).clamp(least, 1.0)
+    }
+}
+
 /// Per-frame snapshot of everything the world renderer draws.
 #[derive(Clone, Debug, Default)]
 pub struct RenderFrame<'a> {
@@ -1155,6 +1327,10 @@ pub struct RenderFrame<'a> {
     pub particles: &'a [Particle],
     /// The stateless particle fields.
     pub particle_fields: Vec<ParticleField>,
+    /// The foliage patches.
+    pub foliage: Vec<FoliagePatch<'a>>,
+    /// How foliage is drawn.
+    pub foliage_settings: FoliageSettings,
     /// Size the frame is rendered at.
     pub extent: Extent,
     /// Seconds since the previous frame.
@@ -1170,3 +1346,4 @@ const _: () = assert!(size_of::<FieldSettings>() == 92);
 const _: () = assert!(size_of::<FieldState>() == 40);
 const _: () = assert!(size_of::<ParticleImpact>() == 228);
 const _: () = assert!(size_of::<ParticleField>() == 708);
+const _: () = assert!(size_of::<FoliageBlade>() == 72);

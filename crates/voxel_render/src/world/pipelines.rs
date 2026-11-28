@@ -200,8 +200,9 @@ pub struct Pipelines {
     pub params: wgpu::BindGroupLayout,
 }
 
-/// The formats of the G-buffer attachments, in the order the primary pass writes them.
-const GBUFFER_FORMATS: [wgpu::TextureFormat; 4] = [
+/// The formats of the G-buffer attachments, in the order the primary and
+/// foliage passes write them.
+pub const GBUFFER_FORMATS: [wgpu::TextureFormat; 4] = [
     Rgba32Float,
     Rgba16Float,
     R32Uint,

@@ -64,6 +64,7 @@ rays run from visible surfaces rather than from every grid.
 | 1c | Cloud shadow | Compute, 8x8 groups, 256x256, only with clouds enabled; the first frame also generates the cloud noise | Cloud noise, group 0 | Cloud shadow map |
 | 1d | Cover map | Compute, 8x8 groups, 256x256, only while wetness, puddles or snow are set or a field particle effect stops at cover | World volume, group 0 | Cover map |
 | 2 | Primary | Vertex and fragment, own render pass | Group 0, cover map | G-buffer position, albedo, surface and material, depth |
+| 2a | Foliage | Vertex and fragment, in the primary render pass, only while a foliage patch is in view | Per-patch blade buffers, group 0 | G-buffer position, albedo, surface and material, depth |
 | 2b | Light clusters | Compute, one 8x8 group per 8x8 tile | G-buffer position, group 0 | One bit per light that reaches the tile |
 | 3 | Lighting | Compute, 8x8 groups, full resolution | G-buffer, light clusters, group 0 | Unshadowed irradiance and specular |
 | 3b | Visibility | Compute, 8x8 groups, half resolution | G-buffer, light clusters, group 0 | Noisy visibility |
@@ -343,7 +344,7 @@ wgpu's default limit of storage buffers per stage:
 | --- | --- | --- |
 | 0 | Uniform buffer | `FrameUniforms`, 960 bytes |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, one per light |
-| 2 | Storage buffer | `GridRecord[]`, 80 bytes each: one per grid for this frame, then the same grids as they stood in the previous frame, from index `grid_count`; each holds origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
+| 2 | Storage buffer | `GridRecord[]`, 80 bytes each: one per grid for this frame and the foliage record after them, then the same as they stood in the previous frame, from index `grid_count`, which counts the foliage record; each holds origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Per grid, packed voxel material bytes four per 32-bit word, then the grid's brick and block occupancy bits |
 | 4 | Storage buffer | Palettes, 256 `PaletteEntry` per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, transmission, _)` |
 | 5 | Storage buffer | Auxiliary words: the shadow cell index at `fallback_base`, then the particle density volume, one float per cell, at `density_base` |
@@ -412,6 +413,61 @@ ray stops at the first voxel whatever its transmission and flags a
 transmissive one as glass in the surface id; on the other pixels it skips
 transmissive voxels and reaches the nearest opaque surface behind. Shadow and
 ambient-occlusion rays skip transmissive voxels on every pixel.
+
+## Foliage pass
+
+[Foliage](api/scene/foliage.md) is the one thing in the G-buffer that is not
+traced: `FoliagePass` rasterises every blade as a box, in the primary render
+pass after the grids, so the depth test settles blades against voxels and
+against each other. The pipeline writes the same four attachments with the
+same reversed depth test, culls back faces and takes its geometry from the
+vertex index, 30 vertices a blade for its four sides and its top, with one
+56-byte instance record per blade: the base position and width, then the
+height, taper, lift and sway, then the lean at rest, roughness and emissive
+as three `Float32x4`, and the base and tip colours as two `Unorm8x4` holding
+the square roots of the linear channels, which the vertex stage squares.
+
+Every patch owns a vertex buffer that is written only when the patch appears
+or its version changes, and dropped when the patch is gone. On the host,
+`drawn_blades` skips a patch whose box, grown by 0.75 m, lies outside the view
+or beyond `FoliageSettings::distance`, and otherwise draws the leading
+`FoliageSettings::drawn_share` of the patch's instances: all of them within
+the detail distance, then `detail_distance / distance` of them, down to one in
+`widen_limit`. The vertex stage widens each blade by the reciprocal, from its
+own distance, so a thinned field keeps its cover, and scales its height down
+to nothing over the last fifth of the draw distance.
+
+The top of a blade is narrowed by its taper and moved by its lean at rest and
+by the wind. The bend is computed per vertex in `wind_lean` of `foliage.wgsl`
+from `FrameUniforms::weather_wind` and the pass's own 48-byte block in group
+1: how far the wind has carried the gust pattern, which the pass integrates
+from the wind and each frame's `delta_seconds`, a clock for the flutter, the
+sway and flutter scales, the detail distance and widening limit, the fade
+distances, the index of the foliage record and the colour step. A vertex
+moves sideways by the lean times its plant's sway times two and a half times
+the square of its height above the root, capped at 60% of that height.
+
+The fragment stage colours a blade from its base colour to its tip colour by
+the height of the fragment along it. With a colour step set, that height is
+quantised to steps of the step's size, widened with the blade, and each step
+is brightened or darkened by a hash of the blade and the step, so the blade
+shows as a stack of small voxels; each of the five faces is also drawn at a
+fixed brightness of its own.
+
+A foliage pixel has to look like a voxel surface to every later pass, which
+find a surface's normal and its previous position through the grid its surface
+id names. `FrameBuffers::upload` therefore appends one record after the frame's
+grids in both halves of the grid table: an empty grid at the origin with an
+identity basis. Every face of a blade writes
+`encode_surface(foliage record, +Y, false)`, so foliage is lit, shadowed and
+occluded as an upward facing surface where it stands, which keeps a field as
+bright as the ground under it instead of half of every blade facing away from
+the sun; its history is reprojected as if it stood still, and the denoiser
+shares visibility between blades as it does across one flat surface. The
+record has no voxels and is listed in neither the world volume nor the cell
+index, so no ray ever hits it: foliage receives shadows and occlusion and casts
+none. The sway is not carried into the reprojection, which the neighbourhood
+clamp of the antialiasing absorbs.
 
 ## Lighting pass
 
@@ -879,6 +935,7 @@ world volume and grid traversal steps for it.
 | `frame.wgsl` | `FrameUniforms`, `Light` and `GridRecord`, group 0 declarations, camera ray, face id and grid transform helpers |
 | `primary.wgsl` | One box per visible grid from the vertex index, and camera rays into the G-buffer |
 | `primary_front.wgsl` | The `fs_front` entry point with the early depth test |
+| `foliage.wgsl` | One tapering, leaning box per foliage blade from the vertex index and its instance record, the wind's bend, the stepped colour of the blade and its surface into the G-buffer |
 | `light_cluster.wgsl` | Per-tile bounds and the light bitmask |
 | `lighting_pass.wgsl` | Unshadowed light falloff and GGX specular, full resolution |
 | `visibility.wgsl` | Shadow and occlusion rays into diffuse, specular and ambient visibility, half resolution |
