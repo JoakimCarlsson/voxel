@@ -1,7 +1,7 @@
 # Project
 
 ```rust
-use voxel_project::{create_project, load_project, add_behavior, build_steps};
+use voxel_project::{create_project, load_project, add_behavior, build_steps, publish_project};
 ```
 
 A game is not part of this repository. A game is a **project**: a directory
@@ -14,7 +14,7 @@ opens projects; it never becomes one.
 
 | Type | Notes |
 | --- | --- |
-| `ProjectSettings` (`voxel_document`) | `name`, `game_executable`, `game_arguments`, `asset_root` (default `.`), `startup_scene`, `viewport_width` and `viewport_height` (default 1280 by 720, the resolution an interface is authored against). |
+| `ProjectSettings` (`voxel_document`) | `name`, `version` (default `0.1.0`), `game_executable`, `game_arguments`, `asset_root` (default `.`), `startup_scene`, `publish_scenes` and `publish_include` (comma separated lists, see [Publishing](#publishing)), `viewport_width` and `viewport_height` (default 1280 by 720, the resolution an interface is authored against). |
 | `Outcome` | `ok` and a `message` that is the reason on failure and the subject on success. `Outcome::success(message)` and `Outcome::failure(message)` build one. |
 
 | Function | Notes |
@@ -75,6 +75,70 @@ and `voxel build` run them in order, stopping at the first failure.
 Exporting the schema is a build step rather than an afterthought because a
 binary and a schema that disagree are the one state the editor must be able to
 detect. See [Game schema](authoring/game-schema.md).
+
+## Publishing
+
+`publish_project(root, &settings, destination, debug) -> Result<Published, String>`
+writes a built game into a directory that runs on its own, from any working
+directory and without arguments:
+
+```text
+<destination>/<name>            the game executable, named after the project
+<destination>/project.voxel     asset_root = assets.pak, the startup scene, the name, the version
+<destination>/assets.pak        the assets the game uses, in one file
+```
+
+The engine looks for a `project.voxel` beside the running executable; when one
+is there, `run` mounts the asset pack it names and starts in its startup scene
+(see [`RunOptions`](engine.md#runoptions)). Zip the directory to ship it. The
+executable is the build of the platform it was built on, so publish on each
+platform the game ships for. Its file name is the project's `name` with what a
+file name cannot hold replaced by `_`, and the built binary's extension.
+
+`published_files(asset_root, &settings) -> PublishContent` chooses what is
+packed, as `files` and the `warnings` for what was asked for or referred to
+but is not in the project:
+
+- the scenes of `publish_scenes`, or every scene when it is empty, and the
+  startup scene;
+- everything those refer to through any chain of asset references: prefabs,
+  models, interfaces, audio resources and their clips, animation clips,
+  particle effects;
+- the files and folders of `publish_include`, for assets a game only loads by
+  path in code;
+- the `.meta` sidecar of each.
+
+An asset nothing refers to is left out. Hidden directories and the ones the
+project tree ignores are never searched, a file that is not an asset kind is
+not packed, and `game_arguments` are not applied to a published game.
+
+The pack (`voxel_document::write_pack`, `mount_pack`) is a header, an index and
+the files end to end, uncompressed, so an asset is read or streamed straight
+from its byte range. Once mounted, the pack file stands for the asset root
+directory: `voxel_document::read_file`, `locate_file` and `file_exists`, which
+the asset library, the scene loader and audio streaming read through, answer
+for a path below it from the pack. A pack of another format version is refused
+with a message naming the version found and the one required.
+
+`publish_steps(root, &settings, debug)` are the steps that build what is
+shipped: `build_steps` for a release, and for a debug publish one
+`cargo build` without `--release`, which leaves the exported schema alone. A
+debug publish takes the binary from the `debug` directory beside the
+`release` directory `game_executable` names, and fails when the path has none.
+
+Publishing again into the same directory replaces the earlier publish,
+removing the old executable when the name changed. A destination that holds
+the project, that lies among its assets other than below a hidden directory,
+or that holds anything but an earlier publish is refused, and so is a project
+whose `game_executable` is unset or not built. `Published` reports the
+`destination`, the `executable`, the `files` packed, the `bytes` written and
+the `warnings`. `voxel project publish <directory>` and the editor's
+**Project, Publish Game...** run the build steps and then this.
+
+A project made by `create_project` hides the console window of its release
+build on Windows, through `windows_subsystem = "windows"` at the top of its
+`src/main.rs`; add the same line to an older project. The executable carries
+no icon.
 
 ## Example
 

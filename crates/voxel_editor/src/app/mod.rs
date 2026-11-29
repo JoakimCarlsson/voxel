@@ -17,6 +17,7 @@ pub mod menus;
 pub mod message;
 pub mod options;
 pub mod project;
+pub mod publish;
 pub mod selection_edit;
 pub mod session;
 pub mod settings;

@@ -61,12 +61,22 @@ fn open_device(config: &AudioConfig, mixer: &Arc<OnceLock<SharedMixer>>) -> Resu
     }
 }
 
-/// Creates a world and, for [`Backend::Device`], the output that plays it.
+/// Creates a world that opens streamed files with the decoders, and, for
+/// [`Backend::Device`], the output that plays it. See [`create_world_with`].
+pub fn create_world(config: &AudioConfig) -> (Option<Output>, AudioWorld) {
+    create_world_with(config, Box::new(DecoderOpener))
+}
+
+/// Creates a world that opens streamed files with `opener`, and, for
+/// [`Backend::Device`], the output that plays it.
 ///
 /// The output is `None` for the null and offline backends, and when no device
 /// could be opened, in which case the world is a null one whose
 /// [`AudioWorld::diagnostic`] says why. Drop the output before the world.
-pub fn create_world(config: &AudioConfig) -> (Option<Output>, AudioWorld) {
+pub fn create_world_with(
+    config: &AudioConfig,
+    opener: Box<dyn StreamOpener>,
+) -> (Option<Output>, AudioWorld) {
     let mut world_config = config.world;
     let mut output = None;
     let mut diagnostic = String::new();
@@ -86,7 +96,7 @@ pub fn create_world(config: &AudioConfig) -> (Option<Output>, AudioWorld) {
             }
         }
     }
-    let mut world = AudioWorld::new(world_config, Box::new(DecoderOpener));
+    let mut world = AudioWorld::new(world_config, opener);
     world.set_diagnostic(diagnostic);
     let _ = mixer.set(world.world().mixer());
     (output, world)

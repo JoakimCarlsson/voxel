@@ -53,8 +53,8 @@ scene, runtime, assets and input and exposes one method per step of the frame.
 | Field | Meaning |
 | --- | --- |
 | `window: WindowConfig` | Read once during window creation. |
-| `project_root: PathBuf` | The asset root. Empty uses the current directory. |
-| `startup_scene: PathBuf` | Relative to the asset root. Empty starts with an empty scene. |
+| `project_root: PathBuf` | The asset root. Empty uses the asset root of the `project.voxel` beside the executable, which a [published game](project.md#publishing) has and which is its asset pack, and the current directory without one. |
+| `startup_scene: PathBuf` | Relative to the asset root. Empty starts in the startup scene of the `project.voxel` beside the executable when `project_root` is empty too, and otherwise with an empty scene. |
 | `screenshot: PathBuf` | Empty writes nothing. Otherwise one frame is copied out of the renderer's colour attachment and written there as a PNG. |
 | `screenshot_frame: u64` | The frame to capture after, which gives the scene time to load and settle. |
 | `quit_after_screenshot: bool` | True by default. Leaves the frame loop once the file is written, which is what makes the capture usable from a script. |
@@ -108,7 +108,11 @@ overrides what it cares about, such as the window title.
 `project_root` stays empty unless `--project` is given, which makes `run` use the
 working directory: that is how a launched game finds its project, because the
 editor and the CLI start it in the asset root and neither passes a project path.
-`--project` is still read so a game can be started from anywhere by hand.
+`--project` is still read so a game can be started from anywhere by hand. A
+[published game](project.md#publishing) needs neither: `run` finds the
+`project.voxel` beside the executable, mounts the asset pack it names as the
+asset root and starts in its startup scene, wherever it is started from. A
+pack that cannot be mounted is a startup failure.
 
 ## Game schema export
 

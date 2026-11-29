@@ -89,6 +89,19 @@ impl ProjectBuilder {
         settings: &ProjectSettings,
         console: &mut ConsoleLog,
     ) -> bool {
+        self.start_steps(root, &settings.name, build_steps(root, settings), console)
+    }
+
+    /// Starts the given steps as a build of the project named `name`; false
+    /// when a build is running, the project has no `Cargo.toml` or the first
+    /// step failed to start.
+    pub fn start_steps(
+        &mut self,
+        root: &Path,
+        name: &str,
+        steps: Vec<BuildStep>,
+        console: &mut ConsoleLog,
+    ) -> bool {
         if self.running {
             console.warning("A build is already running");
             return false;
@@ -101,7 +114,7 @@ impl ProjectBuilder {
             console.error("This project has no Cargo.toml to build");
             return false;
         }
-        self.begin(build_steps(root, settings), &settings.name, console)
+        self.begin(steps, name, console)
     }
 
     /// Runs the given steps as a build named `name`.

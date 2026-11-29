@@ -293,8 +293,8 @@ impl UserSettings {
     }
 }
 
-/// Per-project editor state: open documents, the current one and interface
-/// guides.
+/// Per-project editor state: open documents, the current one, interface
+/// guides and where the game was last published.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectState {
     /// The open documents relative to the asset root, in tab order.
@@ -309,6 +309,10 @@ pub struct ProjectState {
     pub open_folders: Vec<String>,
     /// The folder shown in the Project panel.
     pub current_folder: String,
+    /// The folder the game was last published into.
+    pub publish_folder: String,
+    /// Whether the last publish shipped the debug build.
+    pub publish_debug: bool,
 }
 
 impl ProjectState {
@@ -334,6 +338,8 @@ impl ProjectState {
         }
         self.open_folders = file.get_list("open_folders");
         self.current_folder = file.get("current_folder", "");
+        self.publish_folder = file.get("publish_folder", "");
+        self.publish_debug = file.get_bool("publish_debug", false);
     }
 
     /// Stores the state into a file.
@@ -350,6 +356,8 @@ impl ProjectState {
         file.set_list("hierarchy_closed", &closed);
         file.set_list("open_folders", &self.open_folders);
         file.set("current_folder", &self.current_folder);
+        file.set("publish_folder", &self.publish_folder);
+        file.set_bool("publish_debug", self.publish_debug);
     }
 }
 

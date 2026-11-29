@@ -212,6 +212,7 @@ fn project_menu(state: &EditorState, facts: MenuFacts) -> Menu<Message> {
         action_item(EditorAction::PlayGame, facts.document && !running),
         action_item(EditorAction::BuildAndPlay, facts.document && !running),
         action_item(EditorAction::StopGame, running),
+        action_item(EditorAction::PublishProject, facts.project),
         menu_separator(),
         menu_item(
             "Allow attached sessions",

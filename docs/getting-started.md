@@ -211,6 +211,13 @@ registers `src/behaviors/mod.rs`, a `project.voxel` naming the built executable
 (`target/release/<name>`) and the startup scene, a `.gitignore` for `target/`,
 and an empty `scenes/main.scene`.
 
+To ship it, choose **Project, Publish Game...** in the editor, or run
+`voxel project publish <directory>` in the project: either builds the game and
+writes the executable, named after the project, a `project.voxel` and
+`assets.pak`, a pack of the scenes and everything they refer to, into the
+directory you name. Running that executable starts the game, from anywhere and
+without arguments. See [Publishing](api/project.md#publishing).
+
 ## Where to go next
 
 - [Window](api/window.md) sets the size, title and mode of the window.

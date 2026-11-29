@@ -65,6 +65,7 @@ Every mutating command prints the address of what it created or changed.
 | Command | Does |
 | --- | --- |
 | `voxel project init\|info\|build` | Create a project, report its settings, or run its build steps. |
+| `voxel project publish <directory>` | Build, then write the game executable (named after the project), a `project.voxel` and `assets.pak`, a pack of the scenes and everything they refer to, into that directory, which then runs on its own. `--no-build` publishes the executable as it is built now, `--debug` ships the unoptimized build. Which scenes and extra files ship is `publish_scenes` and `publish_include` in `project.voxel`. See [Publishing](api/project.md#publishing). |
 | `voxel scene new\|tree\|show\|validate` | Create a scene, print its hierarchy, print one node, or report diagnostics. |
 | `voxel scene settings` | Read and write environment, acoustics, physics, destruction and starting camera. |
 | `voxel prefab new\|apply\|unpack` | Prefab authoring and instance reconciliation. |

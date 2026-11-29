@@ -12,6 +12,7 @@ use voxel_gui::DockMsg;
 
 use super::actions::{ActionRequest, EditorAction};
 use super::dialogs::{PromptAnswer, SettingsMessage};
+use super::publish::PublishMessage;
 use crate::panels;
 use crate::viewport;
 
@@ -26,6 +27,8 @@ pub enum DialogPurpose {
     NewProject,
     /// Choose a project to open.
     OpenProject,
+    /// Choose the folder the game is published into.
+    PublishFolder,
     /// Save the selected nodes as a prefab.
     SaveSelectionAsPrefab,
     /// Load a profile capture into the Profiler panel.
@@ -59,6 +62,10 @@ pub enum Message {
     ShowProjectSettings(bool),
     /// Store the fields of the project settings dialog.
     ApplyProjectSettings,
+    /// Show or hide the Publish dialog.
+    ShowPublish(bool),
+    /// A change in the Publish dialog.
+    Publish(PublishMessage),
     /// Accept or refuse attached sessions.
     SetAllowAttach(bool),
     /// A change in the settings dialog.

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::guid::Guid;
 use crate::json::{self, Value};
+use crate::pack::{file_exists, packed_files, read_file};
 
 /// Version written to every metadata sidecar.
 const META_FORMAT_VERSION: f64 = 1.0;
@@ -93,9 +94,10 @@ pub fn describe_io_error(problem: &std::io::Error) -> String {
     }
 }
 
-/// Reads a whole file as UTF-8 text.
+/// Reads a whole file as UTF-8 text, from the mounted asset pack when the path
+/// lies below it.
 pub fn read_text_file(path: &Path) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|_| format!("could not open {}", path.display()))?;
+    let bytes = read_file(path)?;
     String::from_utf8(bytes).map_err(|_| format!("{} is not valid UTF-8", path.display()))
 }
 
@@ -170,7 +172,7 @@ pub fn meta_path(asset: &Path) -> PathBuf {
 /// Reads the sidecar of an asset; `None` when there is none.
 pub fn load_asset_meta(asset: &Path) -> Result<Option<AssetMeta>, String> {
     let path = meta_path(asset);
-    if !path.exists() {
+    if !file_exists(&path) {
         return Ok(None);
     }
     let document = json::parse(&read_text_file(&path)?)?;
@@ -271,9 +273,20 @@ fn scan_directory(root: &Path, directory: &Path, extensions: &[String], scan: &m
     }
 }
 
-/// Scans a project root for assets with the given lower case extensions.
+/// Scans a project root for assets with the given lower case extensions. A root
+/// that is the mounted asset pack lists the pack's assets.
 pub fn scan_assets(root: &Path, extensions: &[String]) -> AssetScan {
     let mut scan = AssetScan::default();
+    if let Some(files) = packed_files(root) {
+        for relative in files {
+            if has_extension(Path::new(&relative), extensions)
+                && let Ok(Some(meta)) = load_asset_meta(&root.join(&relative))
+            {
+                add_to_scan(&mut scan, meta.id, relative);
+            }
+        }
+        return scan;
+    }
     if root.as_os_str().is_empty() || !root.is_dir() {
         return scan;
     }

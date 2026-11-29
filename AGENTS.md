@@ -200,7 +200,7 @@ Never:
 - Rendering or editor UI: capture offscreen, then look at the PNG.
   `cargo run -p voxel_editor -- <project> --capture build/out.png --frames 6 --size 1600x900`.
   Options: `--scene`, `--select`, `--tool`, `--game-tab`, `--effect`, `--clip`,
-  `--show settings|project|quit`, `--scale`.
+  `--show settings|project|publish|quit`, `--scale`.
 - Rendering: also run a headless game with
   `WGPU_BACKEND=vulkan WGPU_VALIDATION=1`, which panics on any wgpu error and
   enables the Vulkan validation layer.

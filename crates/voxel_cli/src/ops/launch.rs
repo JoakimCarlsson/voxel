@@ -1,18 +1,22 @@
-//! The commands that run other programs: building the project, exporting its
-//! schema, opening the editor, running, rendering and testing the game.
+//! The commands that run other programs: building and publishing the project,
+//! exporting its schema, opening the editor, running, rendering and testing
+//! the game.
 
 use std::path::{Path, PathBuf};
 
 use voxel_authoring::session::{Request, ask_session, find_sessions};
 use voxel_document::{executable_identity, read_game_schema, read_text_file};
-use voxel_project::{build_steps, project_binary, project_schema_path};
+use voxel_project::{
+    BuildStep, build_steps, project_binary, project_schema_path, publish_project, publish_steps,
+    published_files,
+};
 
 use super::describe::describe_component_type;
 use super::numbers::stoull;
 use super::process::{ProcessConfig, run_process, spawn_detached};
 use crate::command::paths::{absolute, generic, lexically_normal};
 use crate::command::{
-    ArgumentType, CommandSpec, Context, Invocation, dry_run, required, value_option,
+    ArgumentType, CommandSpec, Context, Invocation, dry_run, flag_option, required, value_option,
 };
 use crate::output::{
     ExitCode, Failure, OpResult, Shape, Value, failed, failed_at, fields, rows, uncaught,
@@ -30,6 +34,24 @@ pub fn commands() -> Vec<CommandSpec> {
         .mutating()
         .streaming()
         .reporting_schema(),
+        CommandSpec::new(
+            "project",
+            "publish",
+            "Build the project and write the game and a pack of the assets it uses into a directory that runs on its own",
+            project_publish,
+        )
+        .mutating()
+        .streaming()
+        .reporting_schema()
+        .with_arguments(vec![required(
+            "directory",
+            ArgumentType::Path,
+            "Where to publish",
+        )])
+        .with_options(vec![
+            flag_option("no-build", "Publish the executable as it is built now"),
+            flag_option("debug", "Publish the unoptimized debug build"),
+        ]),
         CommandSpec::new(
             "schema",
             "export",
@@ -191,23 +213,23 @@ const fn code_for(exit_code: i32) -> ExitCode {
     }
 }
 
-/// Runs the project's build steps and streams their output.
-fn project_build(context: &mut Context, _call: &Invocation) -> OpResult {
-    if let Some(missing) = missing_manifest(context, "build") {
-        return missing;
+/// The descriptions of build steps, in order.
+fn described(steps: &[BuildStep]) -> Value {
+    let mut listed = Value::array();
+    for step in steps {
+        listed.push(Value::text(step.description.as_str()));
     }
-    let steps = build_steps(context.root(), context.settings());
-    if context.options().dry_run {
-        let mut listed = Value::array();
-        for step in &steps {
-            listed.push(Value::text(step.description.as_str()));
-        }
-        let mut out = Value::object();
-        out.set("steps", listed);
-        return dry_run(out, "Build");
-    }
-    let mut result = OpResult::default();
-    for step in &steps {
+    listed
+}
+
+/// Runs build steps in order, streaming their output and recording an event
+/// for each in the result; the failure result of the first step that fails.
+fn run_build_steps(
+    context: &Context,
+    steps: &[BuildStep],
+    result: &mut OpResult,
+) -> Option<OpResult> {
+    for step in steps {
         let mut started = Value::object();
         started.set("event", "step");
         started.set("message", step.description.as_str());
@@ -225,17 +247,105 @@ fn project_build(context: &mut Context, _call: &Invocation) -> OpResult {
             } else {
                 format!(": {}", ran.output)
             };
-            return failed(
+            return Some(failed(
                 ExitCode::Operation,
                 "build_failed",
                 format!("{}{reason}", step.failure_message),
-            );
+            ));
         }
+    }
+    None
+}
+
+/// Runs the project's build steps and streams their output.
+fn project_build(context: &mut Context, _call: &Invocation) -> OpResult {
+    if let Some(missing) = missing_manifest(context, "build") {
+        return missing;
+    }
+    let steps = build_steps(context.root(), context.settings());
+    if context.options().dry_run {
+        let mut out = Value::object();
+        out.set("steps", described(&steps));
+        return dry_run(out, "Build");
+    }
+    let mut result = OpResult::default();
+    if let Some(failure) = run_build_steps(context, &steps, &mut result) {
+        return failure;
     }
     let mut out = Value::object();
     out.set("root", generic(context.root()));
     out.set("steps", Value::count(steps.len()));
     out.set("command", "Build");
+    result.shape = Shape::Fields;
+    result.value = out;
+    result
+}
+
+/// Builds the project, unless told not to, and writes the game executable and
+/// a pack of the assets it uses into a directory that runs on its own.
+fn project_publish(context: &mut Context, call: &Invocation) -> OpResult {
+    let binary = project_binary(context.root(), context.settings());
+    if binary.as_os_str().is_empty() {
+        return failed(
+            ExitCode::Operation,
+            "no_game_executable",
+            "This project names no game_executable",
+        );
+    }
+    let debug = call.flag("debug");
+    let destination = lexically_normal(&absolute(
+        &context.working_directory().join(call.argument(0)),
+    ));
+    let steps = if call.flag("no-build") {
+        Vec::new()
+    } else {
+        if let Some(missing) = missing_manifest(context, "publish") {
+            return missing;
+        }
+        publish_steps(context.root(), context.settings(), debug)
+    };
+    if context.options().dry_run {
+        let content = published_files(&context.asset_root(), context.settings());
+        let mut out = Value::object();
+        out.set("destination", generic(&destination));
+        out.set("steps", described(&steps));
+        out.set("files", Value::count(content.files.len()));
+        out.set("warnings", Value::count(content.warnings.len()));
+        return dry_run(out, "Publish");
+    }
+    let mut result = OpResult::default();
+    if let Some(failure) = run_build_steps(context, &steps, &mut result) {
+        return failure;
+    }
+    if !debug && let Some(missing) = unbuilt_game(&binary) {
+        return missing;
+    }
+    let published = match publish_project(context.root(), context.settings(), &destination, debug) {
+        Ok(published) => published,
+        Err(reason) => {
+            return failed_at(
+                ExitCode::Operation,
+                "publish_failed",
+                reason,
+                generic(&destination),
+                "",
+            );
+        }
+    };
+    for warning in &published.warnings {
+        let mut event = Value::object();
+        event.set("event", "warning");
+        event.set("message", warning.as_str());
+        context.emit(&event);
+        result.events.push(event);
+    }
+    let mut out = Value::object();
+    out.set("destination", generic(&published.destination));
+    out.set("executable", generic(&published.executable));
+    out.set("files", Value::count(published.files));
+    out.set("bytes", i64::try_from(published.bytes).unwrap_or(i64::MAX));
+    out.set("warnings", Value::count(published.warnings.len()));
+    out.set("command", "Publish");
     result.shape = Shape::Fields;
     result.value = out;
     result

@@ -332,6 +332,10 @@ fn dialogs_paint_over_the_window() {
     build(&mut app, &mut gui, Size::new(1600.0, 900.0));
     assert!(!gui.overlay_rects().is_empty());
     app.update(Message::ShowProjectSettings(false));
+    app.update(Message::ShowPublish(true));
+    build(&mut app, &mut gui, Size::new(1600.0, 900.0));
+    assert!(!gui.overlay_rects().is_empty());
+    app.update(Message::ShowPublish(false));
     app.state.shell.prompt = Some(crate::app::dialogs::Prompt::Quit);
     build(&mut app, &mut gui, Size::new(1600.0, 900.0));
     assert!(!gui.overlay_rects().is_empty());

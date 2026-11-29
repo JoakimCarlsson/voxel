@@ -1,6 +1,7 @@
 //! The authored data of the engine: JSON, identifiers, typed properties, entity
 //! and prefab records, the component schemas documents are checked against, the
-//! scene, prefab and interface file formats, and the asset metadata sidecars.
+//! scene, prefab and interface file formats, the asset metadata sidecars and the
+//! asset pack of a published game.
 //!
 //! Nothing here knows a window, a device or an engine object. Files are read and
 //! written as text, and every failure is a message the side raises.
@@ -16,6 +17,7 @@ mod guid;
 mod json;
 pub mod nodes;
 mod ops;
+mod pack;
 mod particle_file;
 mod project_file;
 mod property;
@@ -49,6 +51,10 @@ pub use game_schema::{
 pub use guid::Guid;
 pub use json::{Value, parse as parse_json, write as write_json};
 pub use ops::{MAX_DEPTH, effective_entity, find_override};
+pub use pack::{
+    FileRange, PACK_FORMAT_VERSION, PackFile, file_exists, locate_file, mount_pack, read_file,
+    write_pack,
+};
 pub use particle_file::{
     Billboard, Blend, CURVE_MAX_POINTS, Collision, CollisionMode, Curve, CurveInterpolation,
     CurvePoint, Draw, Emission, EmissionShape, FIELD_MAX_DENSITY, Field, FieldCover,

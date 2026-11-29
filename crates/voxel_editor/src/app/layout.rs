@@ -15,6 +15,7 @@ use voxel_gui::{
 
 use super::dialogs::{project_popup, prompt_popup, settings_popup};
 use super::message::Message;
+use super::publish::publish_popup;
 use super::settings::UserSettings;
 use super::state::EditorState;
 use super::{menus, status};
@@ -261,6 +262,9 @@ pub fn root(state: &EditorState) -> View {
         window = window.child(popup);
     }
     if let Some(popup) = project_popup(state) {
+        window = window.child(popup);
+    }
+    if let Some(popup) = publish_popup(state) {
         window = window.child(popup);
     }
     Box::new(window)

@@ -13,6 +13,14 @@ pub struct ProjectSettings {
     pub asset_root: String,
     /// The scene the game starts in.
     pub startup_scene: String,
+    /// The version of the game, as a published game carries it.
+    pub version: String,
+    /// The scenes a published game ships, relative to the asset root; empty
+    /// ships every scene.
+    pub publish_scenes: Vec<String>,
+    /// Files and folders a published game ships although no shipped scene
+    /// refers to them, relative to the asset root.
+    pub publish_include: Vec<String>,
     /// The viewport width in pixels.
     pub viewport_width: i32,
     /// The viewport height in pixels.
@@ -28,6 +36,9 @@ impl Default for ProjectSettings {
             game_arguments: String::new(),
             asset_root: ".".to_owned(),
             startup_scene: String::new(),
+            version: "0.1.0".to_owned(),
+            publish_scenes: Vec::new(),
+            publish_include: Vec::new(),
             viewport_width: 1280,
             viewport_height: 720,
         }
@@ -54,6 +65,16 @@ fn to_extent(value: &str, fallback: i32) -> i32 {
     }
 }
 
+/// Splits a comma separated list, dropping empty entries.
+fn to_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(trim)
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Parses a project file; the name defaults to the name of the project directory.
 pub fn read_project_text(source: &[u8], directory_name: &str) -> ProjectSettings {
     let text = String::from_utf8_lossy(source);
@@ -78,6 +99,9 @@ pub fn read_project_text(source: &[u8], directory_name: &str) -> ProjectSettings
                 settings.asset_root = if value.is_empty() { "." } else { value }.to_owned();
             }
             "startup_scene" => settings.startup_scene = value.to_owned(),
+            "version" => value.clone_into(&mut settings.version),
+            "publish_scenes" => settings.publish_scenes = to_list(value),
+            "publish_include" => settings.publish_include = to_list(value),
             "viewport_width" => settings.viewport_width = to_extent(value, 1280),
             "viewport_height" => settings.viewport_height = to_extent(value, 720),
             _ => {}
@@ -89,15 +113,19 @@ pub fn read_project_text(source: &[u8], directory_name: &str) -> ProjectSettings
     settings
 }
 
-/// Serialises a project file with its keys in alphabetical order.
+/// Serialises a project file with its keys in alphabetical order; lists are
+/// comma separated.
 pub fn write_project_text(settings: &ProjectSettings) -> String {
     format!(
-        "asset_root = {}\ngame_arguments = {}\ngame_executable = {}\nname = {}\nstartup_scene = {}\nviewport_height = {}\nviewport_width = {}\n",
+        "asset_root = {}\ngame_arguments = {}\ngame_executable = {}\nname = {}\npublish_include = {}\npublish_scenes = {}\nstartup_scene = {}\nversion = {}\nviewport_height = {}\nviewport_width = {}\n",
         settings.asset_root,
         settings.game_arguments,
         settings.game_executable,
         settings.name,
+        settings.publish_include.join(", "),
+        settings.publish_scenes.join(", "),
         settings.startup_scene,
+        settings.version,
         settings.viewport_height,
         settings.viewport_width,
     )

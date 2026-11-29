@@ -34,7 +34,10 @@ pub struct WorldConfig {
 | `Device` | The device callback advances it on the audio thread. |
 
 `voxel_audio_device::create_world(&AudioConfig) -> (Option<Output>, AudioWorld)`
-builds a world. `AudioConfig` is a `WorldConfig` plus `device_name`. For
+builds a world that opens streamed files with `DecoderOpener`;
+`create_world_with(&AudioConfig, Box<dyn StreamOpener>)` takes the opener, which
+is how the scene's world streams from a published game's asset pack.
+`AudioConfig` is a `WorldConfig` plus `device_name`. For
 `Backend::Device` it opens the device first, because the device decides the
 sample rate. A device that cannot be opened falls back to the default device and
 then to `Null`, leaving `backend()` and `diagnostic()` to say so rather than

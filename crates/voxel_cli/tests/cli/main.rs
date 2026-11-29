@@ -12,5 +12,6 @@ mod help;
 mod mutations;
 mod particles;
 mod prefabs;
+mod publish;
 mod read_only;
 mod value;

@@ -18,6 +18,7 @@ use super::layout;
 use super::message::{DialogPurpose, Message};
 use super::options::Options;
 use super::project::GameStart;
+use super::publish::PublishMessage;
 use super::settings::user_settings_directory;
 use super::shortcuts::{ShortcutContext, poll_shortcuts};
 use super::state::{EditorState, HostFacts, OpenDialog};
@@ -161,6 +162,7 @@ impl EditorApp {
         match self.startup.show.as_str() {
             "settings" => self.state.shell.settings_open = true,
             "project" => self.show_project_settings(true),
+            "publish" => self.show_publish(true),
             "quit" => {
                 self.state.shell.prompt = Some(Prompt::Quit);
             }
@@ -288,6 +290,8 @@ impl EditorApp {
             Message::ShowSettings(open) => self.state.shell.settings_open = open,
             Message::ShowProjectSettings(open) => self.show_project_settings(open),
             Message::ApplyProjectSettings => self.apply_project_settings(),
+            Message::ShowPublish(open) => self.show_publish(open),
+            Message::Publish(change) => self.update_publish(change),
             Message::SetAllowAttach(allowed) => self.set_allow_attach(allowed),
             Message::Settings(change) => change.apply(&mut self.state.context.settings),
             Message::DialogAnswered { purpose, paths } => self.dialog_answered(purpose, &paths),
@@ -355,6 +359,12 @@ impl EditorApp {
             }
             DialogPurpose::OpenProject => {
                 context.open_project(first);
+            }
+            DialogPurpose::PublishFolder => {
+                self.state
+                    .shell
+                    .publish
+                    .set_folder(&first.to_string_lossy().replace('\\', "/"));
             }
             DialogPurpose::OpenProfile | DialogPurpose::SaveProfile => {
                 crate::panels::profiler::dialog_answered(context, purpose, first);
@@ -609,6 +619,76 @@ impl EditorApp {
         self.state.shell.project_open = false;
     }
 
+    /// Opens or closes the Publish dialog, filling it from the project, its
+    /// scenes and the last publish.
+    fn show_publish(&mut self, open: bool) {
+        if open {
+            let context = &self.state.context;
+            let scenes = context
+                .project_tree
+                .files()
+                .iter()
+                .filter(|entry| entry.kind == voxel_project::EntryKind::Scene)
+                .map(|entry| entry.relative.clone())
+                .collect();
+            self.state.shell.publish.load(
+                &context.project,
+                scenes,
+                &context.project_state.publish_folder,
+                context.project_state.publish_debug,
+            );
+        }
+        self.state.shell.publish.open = open;
+    }
+
+    /// Applies a change made in the Publish dialog.
+    fn update_publish(&mut self, change: PublishMessage) {
+        let publish = &mut self.state.shell.publish;
+        match change {
+            PublishMessage::Scene(index, included) => {
+                if let Some(scene) = publish.scenes.get_mut(index) {
+                    scene.included = included;
+                }
+            }
+            PublishMessage::First(index) => publish.first = index,
+            PublishMessage::Debug(debug) => publish.debug = debug,
+            PublishMessage::Browse => {
+                let dialog = FileDialog {
+                    title: "Publish Game To Folder".to_owned(),
+                    ..FileDialog::default()
+                };
+                self.open_dialog(
+                    voxel_window::DialogKind::OpenFolder,
+                    &dialog,
+                    DialogPurpose::PublishFolder,
+                );
+            }
+            PublishMessage::Confirm => self.confirm_publish(),
+        }
+    }
+
+    /// Stores the Publish dialog's choices in the project file and the
+    /// project's editor state, then builds and publishes; a refused choice
+    /// stays in the dialog with its reason.
+    fn confirm_publish(&mut self) {
+        let context = &mut self.state.context;
+        let publish = &mut self.state.shell.publish;
+        let folder = match publish.apply(&mut context.project) {
+            Ok(folder) => folder,
+            Err(problem) => {
+                publish.problem = problem;
+                return;
+            }
+        };
+        if !voxel_project::save_project(&context.project_root, &context.project) {
+            context.console.error("Could not save project.voxel");
+        }
+        context.project_state.publish_folder = folder.to_string_lossy().replace('\\', "/");
+        context.project_state.publish_debug = publish.debug;
+        publish.open = false;
+        context.publish_game(&folder, publish.debug);
+    }
+
     /// Accepts or refuses attached sessions and starts or stops listening.
     fn set_allow_attach(&mut self, allowed: bool) {
         let context = &mut self.state.context;
@@ -725,6 +805,7 @@ impl EditorApp {
             | EditorAction::NewProject
             | EditorAction::OpenProject
             | EditorAction::BuildProject
+            | EditorAction::PublishProject
             | EditorAction::NewBehavior
             | EditorAction::RefreshSchema => self.perform_project_action(request),
             EditorAction::Undo
@@ -868,6 +949,7 @@ impl EditorApp {
             EditorAction::BuildProject => {
                 self.state.context.build_project();
             }
+            EditorAction::PublishProject => self.show_publish(true),
             EditorAction::NewBehavior => {
                 if let Some(source) = self.state.context.new_behavior(&request.payload) {
                     let _ = voxel_window::open_path(&source);

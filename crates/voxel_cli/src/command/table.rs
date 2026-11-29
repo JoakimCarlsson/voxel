@@ -71,6 +71,7 @@ const ORDER: &[(&str, &str)] = &[
     ("status", ""),
     ("conflicts", ""),
     ("project", "build"),
+    ("project", "publish"),
     ("schema", "export"),
     ("schema", "show"),
     ("schema", "diff"),

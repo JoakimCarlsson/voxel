@@ -2,12 +2,12 @@
 //! disk. Integer PCM at 8, 16, 24 and 32 bits and IEEE float at 32 and 64 bits
 //! are supported.
 
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::clip::{Clip, ClipInfo, Format, StreamPolicy};
 use crate::error::Error;
+use crate::span::FileSpan;
 use crate::stream::Stream;
 
 /// The format tag of integer PCM.
@@ -210,10 +210,10 @@ pub fn decode(bytes: &[u8]) -> Result<Clip, Error> {
     Ok(Clip::new(info, samples))
 }
 
-/// A WAV file streamed from disk.
+/// A WAV file streamed from disk, or from a byte range of a file.
 pub struct WavStream {
-    /// The open file.
-    file: File,
+    /// The open file or range.
+    file: FileSpan,
     /// The shape of the stream.
     info: ClipInfo,
     /// How samples are stored.
@@ -245,7 +245,7 @@ struct Header {
 
 /// Reads up to `buffer.len()` bytes, stopping early only at the end of the file.
 /// Returns how many were read.
-fn read_fully(file: &mut File, buffer: &mut [u8]) -> usize {
+fn read_fully(file: &mut FileSpan, buffer: &mut [u8]) -> usize {
     let mut filled = 0;
     while filled < buffer.len() {
         match file.read(&mut buffer[filled..]) {
@@ -257,13 +257,13 @@ fn read_fully(file: &mut File, buffer: &mut [u8]) -> usize {
 }
 
 /// Reads a four-byte chunk tag, or `None` at the end of the file.
-fn read_tag(file: &mut File) -> Option<[u8; 4]> {
+fn read_tag(file: &mut FileSpan) -> Option<[u8; 4]> {
     let mut tag = [0_u8; 4];
     (read_fully(file, &mut tag) == 4).then_some(tag)
 }
 
 /// Reads a little-endian chunk size; an incomplete size reads as zero.
-fn read_size(file: &mut File) -> u32 {
+fn read_size(file: &mut FileSpan) -> u32 {
     let mut size = [0_u8; 4];
     if read_fully(file, &mut size) == 4 {
         u32::from_le_bytes(size)
@@ -273,23 +273,29 @@ fn read_size(file: &mut File) -> u32 {
 }
 
 /// Moves the file position forward, reporting whether it could.
-fn skip(file: &mut File, count: u64) -> bool {
+fn skip(file: &mut FileSpan, count: u64) -> bool {
     i64::try_from(count)
         .ok()
         .is_some_and(|offset| file.seek(SeekFrom::Current(offset)).is_ok())
 }
 
 /// The current file position.
-fn position(file: &mut File) -> u64 {
+fn position(file: &mut FileSpan) -> u64 {
     file.stream_position().unwrap_or(0)
 }
 
 impl WavStream {
     /// Opens a WAV file and reads its header.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let shown = path.display();
-        let mut file =
-            File::open(path).map_err(|_| Error::new(format!("could not open {shown}")))?;
+        let shown = path.display().to_string();
+        let file =
+            FileSpan::whole(path).map_err(|_| Error::new(format!("could not open {shown}")))?;
+        Self::from_span(file, &shown)
+    }
+
+    /// Reads the header of a WAV file held in a byte range of a file; `shown`
+    /// names it in errors.
+    pub fn from_span(mut file: FileSpan, shown: &str) -> Result<Self, Error> {
         if read_tag(&mut file).is_none_or(|tag| &tag != b"RIFF") {
             return Err(Error::new(format!("{shown} is not a RIFF stream")));
         }
@@ -330,7 +336,7 @@ impl WavStream {
 
     /// Walks the chunks after the RIFF header, collecting the format and where
     /// the data starts.
-    fn read_chunks(file: &mut File) -> Header {
+    fn read_chunks(file: &mut FileSpan) -> Header {
         let mut header = Header::default();
         while let Some(tag) = read_tag(file) {
             let chunk = read_size(file);

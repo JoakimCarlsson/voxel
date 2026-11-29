@@ -47,7 +47,7 @@ voxel_editor path/to/project --capture out.png --frames 6 --size 1600x900
 | `--game-tab` | Show the Game tab instead of the Scene tab |
 | `--effect <path>` | Open a particle effect in the Particle Effect panel |
 | `--clip <path>` | Open an animation clip in the Animation panel |
-| `--show <dialog>` | Open `settings`, `project` or `quit` before the capture |
+| `--show <dialog>` | Open `settings`, `project`, `publish` or `quit` before the capture |
 | `--project <path>` | The project, as an alternative to the first bare argument |
 
 The editor and a game are connected by files, not code. The editor writes
@@ -700,6 +700,19 @@ X11, the game's window is parked over the Game tab: it keeps its own
 swapchain, a crash there leaves the editor and its unsaved work intact, and
 switching to the Scene tab hides it without stopping it, with no flicker. Stop
 ends the process and the console reports its exit code.
+
+**Project, Publish Game...** opens the Publish dialog: the folder the game goes
+into, its name and version, the scene it starts in, which scenes it ships, the
+files and folders to ship although no scene refers to them, and whether to ship
+the debug build. **Publish** stores the name, version, scenes and included
+paths in `project.voxel` and the folder in the project's editor state, builds
+the project, and writes the game there: the executable named after the
+project, a `project.voxel` and `assets.pak`, which holds the checked scenes
+and everything they refer to. The result runs on its own, with no editor and
+from any directory. It publishes the documents as they are on disk, so save
+first. The console reports where it went, what a scene referred to that the
+project does not have, or why the folder was refused; see
+[Publishing](api/project.md#publishing).
 
 Resize the window repeatedly, minimize and restore it, Alt-Tab away and back,
 then close it. The process must exit cleanly with no wgpu validation errors.

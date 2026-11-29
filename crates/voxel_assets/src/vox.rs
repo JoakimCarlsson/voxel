@@ -159,13 +159,14 @@ impl VoxModel {
         Self::from_parsed(parsed)
     }
 
-    /// Reads and parses a vox file.
+    /// Reads and parses a vox file, from the mounted asset pack when the path
+    /// lies below it.
     ///
     /// # Errors
     ///
     /// A description when the file cannot be read or parsed.
     pub fn load(path: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(path)
+        let bytes = voxel_document::read_file(path)
             .map_err(|_| format!("could not read vox file {}", path.display()))?;
         Self::read(&bytes)
     }

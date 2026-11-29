@@ -10,7 +10,7 @@ use crate::behavior::module_source;
 use crate::entries::{DocumentKind, Outcome, create_document};
 
 /// The name of the settings file at a project's root.
-const SETTINGS_NAME: &str = "project.voxel";
+pub(crate) const SETTINGS_NAME: &str = "project.voxel";
 /// The name of the per-project editor state directory.
 const STATE_DIRECTORY_NAME: &str = ".voxel-editor";
 /// The name of the exported schema beside the game executable.
@@ -51,7 +51,7 @@ fn generic(path: &Path) -> String {
 }
 
 /// The path of a project's settings file.
-fn settings_path(root: &Path) -> PathBuf {
+pub(crate) fn settings_path(root: &Path) -> PathBuf {
     root.join(SETTINGS_NAME)
 }
 
@@ -198,22 +198,30 @@ pub fn create_project(root: &Path, engine_dir: &Path) -> Outcome {
     Outcome::success(name)
 }
 
-/// The compile and schema export steps that build a project.
-pub fn build_steps(root: &Path, settings: &ProjectSettings) -> Vec<BuildStep> {
-    let mut steps = vec![BuildStep {
+/// The step that compiles a project with Cargo, optimized or not.
+pub(crate) fn compile_step(root: &Path, release: bool) -> BuildStep {
+    let mut arguments = vec!["build".to_owned()];
+    if release {
+        arguments.push("--release".to_owned());
+    }
+    arguments.extend([
+        "--config".to_owned(),
+        "term.progress.when='always'".to_owned(),
+        "--config".to_owned(),
+        "term.progress.width=80".to_owned(),
+    ]);
+    BuildStep {
         executable: "cargo".to_owned(),
-        arguments: vec![
-            "build".to_owned(),
-            "--release".to_owned(),
-            "--config".to_owned(),
-            "term.progress.when='always'".to_owned(),
-            "--config".to_owned(),
-            "term.progress.width=80".to_owned(),
-        ],
+        arguments,
         working_directory: root.to_path_buf(),
         description: "Compiling".to_owned(),
         failure_message: "Building the project failed".to_owned(),
-    }];
+    }
+}
+
+/// The compile and schema export steps that build a project.
+pub fn build_steps(root: &Path, settings: &ProjectSettings) -> Vec<BuildStep> {
+    let mut steps = vec![compile_step(root, true)];
     let binary = project_binary(root, settings);
     let schema = project_schema_path(root, settings);
     if binary.as_os_str().is_empty() || schema.as_os_str().is_empty() {

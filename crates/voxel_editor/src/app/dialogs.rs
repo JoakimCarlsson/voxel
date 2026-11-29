@@ -1,5 +1,6 @@
 //! The dialogs of the shell: the unsaved changes prompt, the user settings and
-//! the project settings, and the state they keep between frames.
+//! the project settings, and the state they keep between frames. The Publish
+//! dialog is in `publish`.
 
 use voxel_gui::{
     ComboHandle, FieldHandle, FocusId, Interactive, MenuHandle, Placement, Popup, Rgba,
@@ -9,6 +10,7 @@ use voxel_gui::{
 use voxel_gui::{Styled, Tone};
 
 use super::message::Message;
+use super::publish::PublishState;
 use super::settings::{AccentColor, UserSettings};
 use super::state::EditorState;
 use super::theme::{FONT_CHOICES, SCALE_CHOICES, font_label, scale_label};
@@ -163,6 +165,8 @@ pub struct ShellState {
     pub executable_field: FieldHandle,
     /// The startup scene being edited.
     pub startup_field: FieldHandle,
+    /// The Publish dialog.
+    pub publish: PublishState,
 }
 
 impl Default for ShellState {
@@ -180,6 +184,7 @@ impl Default for ShellState {
             accent_combo: combo_state(),
             executable_field: field_state("", false),
             startup_field: field_state("", false),
+            publish: PublishState::default(),
         }
     }
 }
@@ -187,8 +192,8 @@ impl Default for ShellState {
 impl ShellState {
     /// Whether a modal dialog is open, which keeps the shortcuts from acting on
     /// the document behind it.
-    pub const fn modal_open(&self) -> bool {
-        self.prompt.is_some() || self.settings_open || self.project_open
+    pub fn modal_open(&self) -> bool {
+        self.prompt.is_some() || self.settings_open || self.project_open || self.publish.open
     }
 
     /// Fills the project fields with the project's values.
@@ -257,7 +262,7 @@ pub fn prompt_popup(state: &EditorState) -> Option<Popup<Message>> {
 }
 
 /// A modal box with a title, a body and a row of buttons.
-fn modal_box(
+pub(super) fn modal_box(
     theme: &Theme,
     title: &str,
     body: impl voxel_gui::IntoElement<Message>,
@@ -288,7 +293,7 @@ fn modal_box(
 }
 
 /// A form row: a label and the control after it.
-fn form_row(
+pub(super) fn form_row(
     label: &str,
     control: impl voxel_gui::IntoElement<Message>,
 ) -> impl voxel_gui::Element<Message> {

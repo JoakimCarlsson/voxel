@@ -11,14 +11,14 @@
 
 use std::collections::HashMap;
 
-use voxel_assets::AssetLibrary;
+use voxel_assets::{AssetLibrary, AssetStreamOpener};
 use voxel_audio::Environment;
 use voxel_audio::{
     Attenuation, AudioListener, AudioSource, AudioWorld, AudioZone, Cone, EntryShape,
     ObstructionQuery, ResourceShape, Rolloff, SourceSettings, StreamPolicy, ZoneSettings, bus_id,
     bus_names, resolved_stream_policy,
 };
-use voxel_audio_device::{AudioConfig, Output, create_world};
+use voxel_audio_device::{AudioConfig, Output, create_world_with};
 use voxel_document::{AssetReference, AudioPolicy, ComponentRecord, Guid, load_asset_meta};
 use voxel_math::{Transform, Vec3};
 use voxel_physics::collision::ray_cast;
@@ -65,7 +65,8 @@ pub(crate) struct StageAudio {
 impl Default for StageAudio {
     /// A silent world that needs no device.
     fn default() -> Self {
-        let (output, world) = create_world(&AudioConfig::default());
+        let (output, world) =
+            create_world_with(&AudioConfig::default(), Box::new(AssetStreamOpener));
         Self {
             output,
             world,
@@ -116,7 +117,7 @@ impl Stage {
                 "the audio world cannot be reconfigured once it owns objects",
             ));
         }
-        let (output, world) = create_world(config);
+        let (output, world) = create_world_with(config, Box::new(AssetStreamOpener));
         self.audio = StageAudio {
             output,
             world,

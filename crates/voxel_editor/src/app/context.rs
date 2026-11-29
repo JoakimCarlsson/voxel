@@ -91,6 +91,15 @@ impl AssetLibrary for IndexedAssets {
     }
 }
 
+/// A publish waiting for its build: where the game goes and which build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishJob {
+    /// The folder the game is published into.
+    pub destination: PathBuf,
+    /// Whether the debug build is shipped.
+    pub debug: bool,
+}
+
 /// The state of the running editor: documents, project, services and the
 /// bookkeeping the project workflows keep between frames.
 pub struct EditorContext {
@@ -132,6 +141,8 @@ pub struct EditorContext {
     pub schema_stale: bool,
     /// Whether the game starts when the running build succeeds.
     pub play_after_build: bool,
+    /// The publish that runs when the running build succeeds.
+    pub publish_after_build: Option<PublishJob>,
     /// Set whenever the previewed scene no longer matches the documents and
     /// must be rebuilt; the preview clears it.
     pub preview_stale: bool,
@@ -174,6 +185,7 @@ impl Default for EditorContext {
             schema: None,
             schema_stale: false,
             play_after_build: false,
+            publish_after_build: None,
             preview_stale: false,
             project_revision: 0,
             settings_file: user_settings_path(),

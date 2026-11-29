@@ -4,7 +4,8 @@
 //! it current, the index from asset identities to paths, the bookkeeping of the
 //! asset library's cache, creating and deleting
 //! project files, the `project.voxel` directory conventions, new-project
-//! scaffolding, behaviour source generation and the Cargo steps that build a game.
+//! scaffolding, behaviour source generation, the Cargo steps that build a game
+//! and publishing a built game with its assets.
 //!
 //! Nothing here knows a window, a device or an engine object. Documents are read and
 //! written through `voxel_document`, directories are watched through
@@ -20,6 +21,8 @@
 //! - `cache`: the slots and loading marks behind the asset library's cache
 //! - `behavior`: generating game behaviour sources
 //! - `project`: settings, state directory, scaffolding and build steps
+//! - `publish`: copying a built game and its assets into a directory that runs
+//!   on its own
 
 mod behavior;
 mod cache;
@@ -28,6 +31,7 @@ mod entries;
 mod index;
 mod kind;
 mod project;
+mod publish;
 mod tree;
 
 pub use behavior::{
@@ -47,4 +51,5 @@ pub use project::{
     BuildStep, build_steps, create_project, ensure_state_directory, load_project, project_binary,
     project_schema_path, save_project,
 };
+pub use publish::{PublishContent, Published, publish_project, publish_steps, published_files};
 pub use tree::{Entry, ProjectTree};

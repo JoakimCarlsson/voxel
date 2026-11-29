@@ -26,6 +26,12 @@ an unresolvable reference. Loaded values are shared as `Arc<T>`, so a returned
 handle stays valid until it is dropped, whether or not the library later calls
 `forget` or `clear`.
 
+In a [published game](project.md#publishing) the root is the mounted asset
+pack, and every read below it comes from the pack: nothing about the paths or
+the calls changes. `voxel_assets::AssetStreamOpener` is the
+`voxel_audio::StreamOpener` that opens streamed audio the same way, from a
+file or from its byte range in the pack; the scene's audio world uses it.
+
 ## Paths
 
 Paths are normalized before use: backslashes become forward slashes and leading

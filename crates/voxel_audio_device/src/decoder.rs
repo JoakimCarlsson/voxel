@@ -1,7 +1,6 @@
 //! Decoding FLAC, MP3, Ogg Vorbis and WAV with Symphonia.
 
-use std::fs::File;
-use std::io::Cursor;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use symphonia::core::codecs::CodecParameters;
@@ -12,7 +11,36 @@ use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Tr
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Timestamp;
-use voxel_audio::{Clip, ClipInfo, Error, Format, Stream, StreamPolicy};
+use voxel_audio::{Clip, ClipInfo, Error, FileSpan, Format, Stream, StreamPolicy};
+
+/// A byte range of a file as a Symphonia media source.
+struct SpanSource(FileSpan);
+
+impl Read for SpanSource {
+    /// Reads up to the end of the range.
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+impl Seek for SpanSource {
+    /// Moves the read position within the range.
+    fn seek(&mut self, target: SeekFrom) -> io::Result<u64> {
+        self.0.seek(target)
+    }
+}
+
+impl MediaSource for SpanSource {
+    /// A range of a file can always be repositioned.
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    /// The bytes in the range.
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.0.byte_len())
+    }
+}
 
 /// An open container and decoder that yields blocks of interleaved samples.
 struct Session {
@@ -220,9 +248,14 @@ pub fn decode(bytes: &[u8], format: Format) -> Result<Clip, Error> {
 
 /// Opens a file for streaming decode.
 pub fn open_stream(path: &Path, format: Format) -> Result<Box<dyn Stream>, Error> {
-    let file =
-        File::open(path).map_err(|source| Error::new(format!("{}: {source}", path.display())))?;
-    let session = Session::open(Box::new(file), format)?;
+    let span = FileSpan::whole(path)
+        .map_err(|source| Error::new(format!("{}: {source}", path.display())))?;
+    open_stream_span(span, format)
+}
+
+/// Opens a byte range of a file for streaming decode.
+pub fn open_stream_span(span: FileSpan, format: Format) -> Result<Box<dyn Stream>, Error> {
+    let session = Session::open(Box::new(SpanSource(span)), format)?;
     let info = session.info(format, StreamPolicy::Automatic);
     Ok(Box::new(SymphoniaStream { session, info }))
 }

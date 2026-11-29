@@ -84,6 +84,8 @@ pub enum EditorAction {
     PlayGame,
     /// Stop game.
     StopGame,
+    /// Publish the game into a folder that runs on its own.
+    PublishProject,
     /// Reset layout.
     ResetLayout,
     /// Clear console.
@@ -117,7 +119,7 @@ const fn bind(
 }
 
 /// Menu labels and shortcut text of every action with a binding, in menu order.
-pub const ACTION_BINDINGS: [ActionBinding; 41] = [
+pub const ACTION_BINDINGS: [ActionBinding; 42] = [
     bind(EditorAction::NewScene, "New Scene", Some("Ctrl+N")),
     bind(EditorAction::NewPrefab, "New Prefab", None),
     bind(EditorAction::NewUi, "New Interface", None),
@@ -196,6 +198,7 @@ pub const ACTION_BINDINGS: [ActionBinding; 41] = [
     ),
     bind(EditorAction::PlayGame, "Play", Some("F5")),
     bind(EditorAction::StopGame, "Stop", Some("F5 or Esc")),
+    bind(EditorAction::PublishProject, "Publish Game...", None),
     bind(EditorAction::ResetLayout, "Reset Layout", None),
     bind(EditorAction::ClearConsole, "Clear Console", None),
     bind(EditorAction::Quit, "Quit", Some("Alt+F4")),

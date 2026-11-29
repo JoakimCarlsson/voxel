@@ -19,7 +19,10 @@ file dialog does not hard-code them.
 
 WAV decodes in `voxel_audio` itself. FLAC and MP3 decode through the
 `voxel_audio_device` crate, whose `DecoderOpener` is what a world opens streams
-with; a world built directly with `WavOpener` can stream only WAV. Ogg Vorbis
+with; a world built directly with `WavOpener` can stream only WAV. Both read a
+`voxel_audio::FileSpan`, a byte range of a file, so a stream can be a whole
+file (`WavStream::open`, `open_stream`) or a file packed inside another
+(`WavStream::from_span`, `open_stream_span`). Ogg Vorbis
 and Opus are deferred until the project picks its shipping format.
 
 ## `ClipInfo`

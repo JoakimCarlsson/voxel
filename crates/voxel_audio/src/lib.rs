@@ -10,6 +10,7 @@ mod mixer;
 mod queue;
 mod reverb;
 mod selector;
+mod span;
 mod spatial;
 mod stream;
 mod units;
@@ -41,6 +42,7 @@ pub use mixer::{
 };
 pub use queue::Queue;
 pub use reverb::{Reverb, ReverbSettings};
+pub use span::FileSpan;
 pub use stream::{StereoFrame, Stream, StreamRing};
 pub use wav::{WavStream, decode as decode_wav, probe as probe_wav};
 

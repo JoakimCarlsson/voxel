@@ -6,13 +6,14 @@
 //! standard error and exits with a failure.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use voxel_audio::{Backend, WorldConfig};
 use voxel_audio_device::AudioConfig;
 use voxel_core::{LoopConfig, LoopError, Zone, run_frame_loop};
 use voxel_diagnostic::{active, names};
+use voxel_document::{mount_pack, read_project_text};
 use voxel_window::WindowDescriptor;
 
 use crate::app::App;
@@ -38,10 +39,12 @@ pub struct RunOptions {
     /// How the window is created; its size is also the size of a headless
     /// render.
     pub window: WindowConfig,
-    /// The asset root; empty is the current directory.
+    /// The asset root; empty is the asset root of the `project.voxel` beside
+    /// the executable, and the current directory without one.
     pub project_root: PathBuf,
     /// The scene opened at startup, relative to the project root; empty opens
-    /// none.
+    /// the startup scene of the `project.voxel` beside the executable, and
+    /// none without one or with an explicit project root.
     pub startup_scene: PathBuf,
     /// Where the screenshot is written; empty takes none.
     pub screenshot: PathBuf,
@@ -228,15 +231,81 @@ fn open_audio_device(simulation: &mut Simulation) -> EngineResult {
     Ok(())
 }
 
-/// Loads the startup scene and starts the application.
+/// The name of the settings file a published game carries beside its
+/// executable.
+const SETTINGS_NAME: &str = "project.voxel";
+
+/// Where a published game keeps its assets and which scene it starts in.
+#[derive(Debug, PartialEq, Eq)]
+struct ShippedProject {
+    /// The directory the assets live in, or the asset pack that holds them.
+    asset_root: PathBuf,
+    /// The scene the game starts in, relative to the asset root; empty for
+    /// none.
+    startup_scene: PathBuf,
+}
+
+/// The layout the text of a settings file in a directory describes.
+fn shipped_layout(directory: &Path, source: &[u8]) -> ShippedProject {
+    let settings = read_project_text(source, "");
+    ShippedProject {
+        asset_root: directory.join(&settings.asset_root),
+        startup_scene: PathBuf::from(settings.startup_scene),
+    }
+}
+
+/// The project published beside the running executable; `None` when no
+/// settings file lies there, as in a development build.
+fn shipped_project() -> Option<ShippedProject> {
+    let executable = std::env::current_exe().ok()?;
+    let directory = executable.parent()?;
+    let source = std::fs::read(directory.join(SETTINGS_NAME)).ok()?;
+    Some(shipped_layout(directory, &source))
+}
+
+/// The asset root and the startup scene of a run: the options where they name
+/// them, then the project published beside the executable, then the current
+/// directory and no scene. A published asset root that is a file is the
+/// game's asset pack, which is mounted so the assets are read from it.
+///
+/// # Errors
+///
+/// When the asset pack cannot be mounted, or the current directory is needed
+/// and there is none.
+fn resolve_project(options: &RunOptions) -> EngineResult<(PathBuf, PathBuf)> {
+    if !options.project_root.as_os_str().is_empty() {
+        return Ok((options.project_root.clone(), options.startup_scene.clone()));
+    }
+    let (root, shipped_scene) = match shipped_project() {
+        Some(shipped) => {
+            if shipped.asset_root.is_file() {
+                mount_pack(&shipped.asset_root).map_err(EngineError::new)?;
+            }
+            (shipped.asset_root, shipped.startup_scene)
+        }
+        None => (
+            std::env::current_dir()
+                .map_err(|problem| EngineError::new(format!("No current directory: {problem}")))?,
+            PathBuf::new(),
+        ),
+    };
+    let scene = if options.startup_scene.as_os_str().is_empty() {
+        shipped_scene
+    } else {
+        options.startup_scene.clone()
+    };
+    Ok((root, scene))
+}
+
+/// Loads the startup scene, when one is named, and starts the application.
 fn start_game(
     app: &mut dyn App,
     simulation: &mut Simulation,
-    options: &RunOptions,
+    startup_scene: &Path,
 ) -> EngineResult {
-    if !options.startup_scene.as_os_str().is_empty() {
+    if !startup_scene.as_os_str().is_empty() {
         let _zone = Zone::open(names::intern("startup scene"));
-        simulation.load_scene_file(&options.startup_scene)?;
+        simulation.load_scene_file(startup_scene)?;
     }
     let _zone = Zone::open(names::intern("game start"));
     simulation.start(app)
@@ -275,12 +344,7 @@ fn run_to_end(
     let mut input_map = new_input_map();
     app.configure_input(&mut input_map);
     let input = voxel_input::State::new(&input_map);
-    let project_root = if options.project_root.as_os_str().is_empty() {
-        std::env::current_dir()
-            .map_err(|problem| EngineError::new(format!("No current directory: {problem}")))?
-    } else {
-        options.project_root.clone()
-    };
+    let (project_root, startup_scene) = resolve_project(options)?;
     let mut simulation = {
         let _zone = Zone::open(names::intern("asset library"));
         Simulation::new(registry, project_root, input)
@@ -292,7 +356,7 @@ fn run_to_end(
             open_audio_device(&mut simulation)?;
         }
     }
-    start_game(app, &mut simulation, options)?;
+    start_game(app, &mut simulation, &startup_scene)?;
     profiler.end_frame();
 
     let config = loop_config(app, options);
@@ -316,5 +380,38 @@ fn run_to_end(
             .take_failure()
             .unwrap_or_else(|| EngineError::new("The frame loop failed"))),
         Err(LoopError::Message(message)) => Err(EngineError::new(message)),
+    }
+}
+
+/// Tests of the layout a published game's settings file describes.
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{ShippedProject, shipped_layout};
+
+    /// The asset root is taken below the executable's directory and the
+    /// startup scene as written.
+    #[test]
+    fn shipped_layout_reads_the_asset_root_and_the_startup_scene() {
+        let layout = shipped_layout(
+            Path::new("game"),
+            b"asset_root = assets\nstartup_scene = scenes/main.scene\n",
+        );
+        assert_eq!(
+            layout,
+            ShippedProject {
+                asset_root: PathBuf::from("game").join("assets"),
+                startup_scene: PathBuf::from("scenes/main.scene"),
+            }
+        );
+    }
+
+    /// A settings file naming neither keeps the directory and starts no scene.
+    #[test]
+    fn shipped_layout_defaults_to_the_directory_and_no_scene() {
+        let layout = shipped_layout(Path::new("game"), b"name = Game\n");
+        assert_eq!(layout.asset_root, PathBuf::from("game").join("."));
+        assert!(layout.startup_scene.as_os_str().is_empty());
     }
 }

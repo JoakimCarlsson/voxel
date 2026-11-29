@@ -19,11 +19,11 @@ use voxel_document::{
 };
 use voxel_project::{
     BehaviorRequest, EntryKind, TreeChangeKind, add_behavior, create_project,
-    ensure_state_directory, load_project, project_binary, type_key,
+    ensure_state_directory, load_project, project_binary, publish_steps, type_key,
 };
 
 use super::actions::EditorAction;
-use super::context::EditorContext;
+use super::context::{EditorContext, PublishJob};
 use super::session::SessionPoll;
 use super::settings::{KeyValueFile, project_state_directory, project_state_path};
 use crate::run::game_launcher::{LaunchRequest, split_arguments};
@@ -640,13 +640,21 @@ impl EditorContext {
     }
 
     /// Advances a running build; after a successful one it reloads the game
-    /// schema and starts the game if Build and Play asked for it.
+    /// schema, publishes the game if Publish Game asked for it and starts the
+    /// game if Build and Play did. A build that ends without success forgets
+    /// the pending publish.
     pub fn poll_build(&mut self, embed_handle: Option<u64>) -> GameStart {
         self.builder.poll(&mut self.console);
         if !self.builder.take_succeeded() {
+            if !self.builder.running() {
+                self.publish_after_build = None;
+            }
             return GameStart::NotStarted;
         }
         self.refresh_schema(false);
+        if let Some(job) = self.publish_after_build.take() {
+            self.finish_publish(&job);
+        }
         if self.play_after_build {
             self.play_after_build = false;
             return self.start_game(embed_handle);
@@ -726,6 +734,50 @@ impl EditorContext {
     pub fn build_and_play(&mut self) {
         if self.save_for_play() {
             self.play_after_build = self.build_project();
+        }
+    }
+
+    /// Builds the project, release or debug, and once the build succeeds
+    /// publishes the game and the assets it uses, as they are on disk, into a
+    /// folder that runs on its own.
+    pub fn publish_game(&mut self, destination: &Path, debug: bool) {
+        let steps = publish_steps(&self.project_root, &self.project, debug);
+        let started = self.builder.start_steps(
+            &self.project_root,
+            &self.project.name,
+            steps,
+            &mut self.console,
+        );
+        self.publish_after_build = started.then(|| PublishJob {
+            destination: destination.to_path_buf(),
+            debug,
+        });
+    }
+
+    /// Writes the built game and its asset pack into the job's folder and
+    /// reports where they went and what was missing, or why nothing was
+    /// written, in the console.
+    fn finish_publish(&mut self, job: &PublishJob) {
+        let published = voxel_project::publish_project(
+            &self.project_root,
+            &self.project,
+            &job.destination,
+            job.debug,
+        );
+        match published {
+            Ok(published) => {
+                for warning in &published.warnings {
+                    self.console.warning(format!("Publish: {warning}"));
+                }
+                self.console.success(format!(
+                    "Published {} {} with {} asset file(s) to {}",
+                    self.project.name,
+                    self.project.version,
+                    published.files,
+                    generic(&published.destination)
+                ));
+            }
+            Err(problem) => self.console.error(format!("Publishing failed: {problem}")),
         }
     }
 
@@ -883,6 +935,73 @@ mod tests {
             .lines()
             .iter()
             .any(|line| line.text.contains(text))
+    }
+
+    /// A build of one shell script named after the fixture's project.
+    #[cfg(unix)]
+    fn begin_build(fixture: &mut Fixture, script: &str) {
+        let step = voxel_project::BuildStep {
+            executable: "/bin/sh".to_owned(),
+            arguments: vec!["-c".to_owned(), script.to_owned()],
+            working_directory: fixture.root(),
+            description: "Running".to_owned(),
+            failure_message: "The step failed".to_owned(),
+        };
+        let context = &mut fixture.context;
+        assert!(
+            context
+                .builder
+                .begin(vec![step], "Demo", &mut context.console)
+        );
+    }
+
+    /// Polls the build until it stops or time runs out.
+    #[cfg(unix)]
+    fn finish_build(context: &mut EditorContext) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while context.builder.running() && std::time::Instant::now() < deadline {
+            let _ = context.poll_build(None);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A successful build publishes the game and its assets into the pending
+    /// folder, and a failed one forgets the folder and publishes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn publishes_after_a_successful_build() {
+        let mut fixture = fixture("publish");
+        let root = fixture.root();
+        std::fs::create_dir_all(root.join("bin")).expect("create bin");
+        std::fs::write(root.join("bin/game"), "binary").expect("write game");
+        fixture.context.project_root.clone_from(&root);
+        fixture.context.project = ProjectSettings {
+            game_executable: "bin/game".to_owned(),
+            ..voxel_project::load_project(&root)
+        };
+
+        let failed = fixture.directory.path().join("failed");
+        begin_build(&mut fixture, "exit 1");
+        fixture.context.publish_after_build = Some(PublishJob {
+            destination: failed.clone(),
+            debug: false,
+        });
+        finish_build(&mut fixture.context);
+        assert!(fixture.context.publish_after_build.is_none());
+        assert!(!failed.exists());
+
+        let shipped = fixture.directory.path().join("shipped");
+        begin_build(&mut fixture, "true");
+        fixture.context.publish_after_build = Some(PublishJob {
+            destination: shipped.clone(),
+            debug: false,
+        });
+        finish_build(&mut fixture.context);
+        assert!(fixture.context.publish_after_build.is_none());
+        assert!(logged(&fixture.context, "Published Demo"));
+        assert!(shipped.join("Demo").is_file());
+        assert!(shipped.join("project.voxel").is_file());
+        assert!(shipped.join("assets.pak").is_file());
     }
 
     /// Dropped files are classified by extension, ignoring case.

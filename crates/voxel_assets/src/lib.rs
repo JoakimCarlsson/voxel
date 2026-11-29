@@ -10,11 +10,13 @@
 //!
 //! - `vox`: the parsed vox file, its palette and painting a grid
 //! - `library`: [`AssetLibrary`], the stores over the cache bookkeeping
+//! - `audio`: decoding and streaming audio files, from disk or the asset pack
 
 mod audio;
 mod library;
 mod store;
 mod vox;
 
+pub use audio::AssetStreamOpener;
 pub use library::{AssetLibrary, ParticleEvent, ParticleHook};
 pub use vox::{VoxModel, VoxObject, VoxPlacement, local_bounds};
