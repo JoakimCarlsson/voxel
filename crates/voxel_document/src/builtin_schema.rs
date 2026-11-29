@@ -248,6 +248,7 @@ fn voxel_body_type() -> ComponentSchema {
                     "static",
                 ),
                 integer("anchor_below", "Anchor below", -1, -1.0, 255.0),
+                flag("anchor_sides", "Anchor sides", false),
             ],
         )
     }

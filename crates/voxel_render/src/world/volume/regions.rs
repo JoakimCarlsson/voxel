@@ -83,7 +83,7 @@ struct Entry {
     version: u64,
     /// Its pose version.
     transform_version: u64,
-    /// The cells it covered.
+    /// The cells it covered; none while it casts nothing.
     cells: CellBox,
 }
 
@@ -151,6 +151,16 @@ pub fn grid_cell_box(record: &GridRecord, volume: &Placement) -> CellBox {
     cells
 }
 
+/// The cells of the volume a grid fills: its box, or none while its fade
+/// keeps it out of secondary rays.
+fn cast_cell_box(record: &GridRecord, volume: &Placement) -> CellBox {
+    if record.casts() {
+        grid_cell_box(record, volume)
+    } else {
+        CellBox::default()
+    }
+}
+
 /// Whether the grid's world bounds lie entirely inside the volume.
 pub fn grid_fits(record: &GridRecord, volume: &Placement) -> bool {
     let (low, high) = world_bounds(record);
@@ -208,8 +218,10 @@ impl Tracker {
     ///
     /// Grids are matched by handle. The volume stores each cell's grid by its
     /// place in the table, so the cells of a grid are dirty when it appeared,
-    /// disappeared, changed, moved or took another place in the table, and
-    /// every other grid's cells stay as they are.
+    /// disappeared, changed, moved, took another place in the table or
+    /// started or stopped casting as its fade crossed the threshold, and
+    /// every other grid's cells stay as they are. A grid that does not cast
+    /// covers no cells and is no region's candidate.
     pub fn update(
         &mut self,
         volume: &Placement,
@@ -223,7 +235,7 @@ impl Tracker {
                 handle: key.handle,
                 version: key.version,
                 transform_version: key.transform_version,
-                cells: grid_cell_box(record, volume),
+                cells: cast_cell_box(record, volume),
             })
             .collect();
         let same_volume = self.volume.as_ref() == Some(volume);
@@ -241,6 +253,7 @@ impl Tracker {
                         if place != old_place
                             || now.version != old.version
                             || now.transform_version != old.transform_version
+                            || now.cells.is_empty() != old.cells.is_empty()
                         {
                             dirty.push(old.cells);
                             dirty.push(now.cells);
@@ -281,7 +294,7 @@ impl Tracker {
                     self.entries
                         .iter()
                         .enumerate()
-                        .filter(|(_, entry)| entry.cells.touches(&cells))
+                        .filter(|(_, entry)| !entry.cells.is_empty() && entry.cells.touches(&cells))
                         .map(|(index, _)| index as u32),
                 );
                 Region {
@@ -339,6 +352,8 @@ mod tests {
                 inverse_y: 1.0,
                 basis_z: [0.0, 0.0, 1.0],
                 inverse_z: 1.0,
+                dissolve: 0,
+                padding: [0; 3],
             },
         )
     }
@@ -391,5 +406,20 @@ mod tests {
         update(&mut tracker, &[(0, 2.0)]);
         assert_eq!(update(&mut tracker, &[(0, 2.0), (1, 900.0)]), Update::Idle);
         assert_eq!(update(&mut tracker, &[(0, 2.0)]), Update::Idle);
+    }
+
+    #[test]
+    fn a_grid_that_stops_casting_patches_its_cells_without_being_a_candidate() {
+        let mut tracker = Tracker::default();
+        let (keys, mut records): (Vec<GridKey>, Vec<GridRecord>) =
+            [grid(0, 2.0), grid(1, 2.4)].into_iter().unzip();
+        tracker.update(&volume(), &keys, &records);
+        records[1].dissolve = crate::grid_table::DISSOLVE_NO_CAST | 200;
+        let faded = tracker.update(&volume(), &keys, &records);
+        assert_eq!(patched(&faded), vec![0]);
+        assert_eq!(tracker.update(&volume(), &keys, &records), Update::Idle);
+        records[1].dissolve = 0;
+        let back = tracker.update(&volume(), &keys, &records);
+        assert_eq!(patched(&back), vec![0, 1]);
     }
 }

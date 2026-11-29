@@ -127,6 +127,8 @@ API reference:
 | [Animation clips](docs/api/scene/animation-clip.md) | An animation clip is a `.anim` asset: UTF-8 JSON with a `.meta` sidecar, written by the same writer as `.scene` and `.audio`. |
 | [Scene animation](docs/api/scene/scene-animation.md) | The scene layer's glue between authored documents and the animation world, matching scene audio. |
 | [World volume](docs/api/scene/world-volume.md) | The settings of the dense occupancy volume the renderer traces shadows and reflections through, reached with `scene.world_volume()` and `scene.world_volume_mut()` the way `Scene::environment_mut()` is. |
+| [Voxel memory](docs/api/scene/voxel-memory.md) | How full the GPU buffer holding the voxels of every drawn grid is and the most it may hold, reached with `scene.voxel_memory()`, for a game to budget its grids against. |
+| [Grid fade](docs/api/scene/grid-fade.md) | How much of a voxel grid is drawn, set per grid with `scene.set_voxel_grid_fade()`, to dissolve one level of detail into another through a screen-space dither instead of popping. |
 | [Particles](docs/api/scene/particles.md) | `voxel_particles::ParticleWorld` owns the loaded particle effects and the emitters that simulate them, the way the animation world owns clips and players. |
 | [Particle effects](docs/api/scene/particle-effect.md) | A particle effect is a `.particles` asset: UTF-8 JSON with a `.meta` sidecar, written by the same writer as `.anim` and `.audio`. |
 | [Scene particles](docs/api/scene/scene-particles.md) | The scene layer's glue between authored documents and the ParticleWorld, matching scene animation. |
@@ -139,6 +141,7 @@ API reference:
 | [Material](docs/api/voxel/material.md) | What a voxel is made of: its colour and shading properties, and the physical behaviour the physics and destruction systems read from it. |
 | [Voxel grid](docs/api/voxel/voxel-grid.md) | A dense block of voxels with one material per cell, its own 256-entry palette and a rigid transform placing it in the world. |
 | [Voxel body](docs/api/voxel/voxel-body.md) | Voxel bodies, their configuration and the destruction split a physics step reports. |
+| [Voxel body blueprint](docs/api/voxel/voxel-body-blueprint.md) | The voxels of a body with its collider and render occupancy built ahead on a worker thread, so creating the body costs the scene's thread no pass over the voxels. |
 | [Vox model](docs/api/voxel/vox-model.md) | A MagicaVoxel `.vox` file loaded into engine space: its named models, the scene graph that places them, and one 256-entry palette. |
 | [Guid](docs/api/authoring/guid.md) | A random 128-bit identifier. |
 | [Property values](docs/api/authoring/property.md) | One self-describing value in an authored component record. |

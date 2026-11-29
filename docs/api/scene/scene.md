@@ -184,6 +184,8 @@ A frame with no current camera draws the background and nothing else.
 | `fn destroy_voxel_grid(&mut self, Handle)` | The grid of a voxel body takes the body with it. |
 | `fn voxel_grids(&self) -> &[Handle]` | Unordered. Order changes when a grid is destroyed. |
 | `fn voxel_grid_bounds(&mut self, Handle) -> Option<Aabb>` | The world box of the grid. |
+| `fn set_voxel_grid_fade(&mut self, Handle, fade: f32, complement: bool)` | How much of the grid is drawn, in `[0, 1]`, through a screen-space dither; `complement` takes the complementary pattern, for the outgoing side of a cross-fade. Render state only. See [Grid fade](grid-fade.md). |
+| `fn voxel_grid_fade(&self, Handle) -> Option<GridFade>` | `GridFade::OPAQUE` until set. |
 
 Every grid whose entity is active in the hierarchy is drawn, and shadow and
 occlusion rays cross grid boundaries. A grid on an inactive entity keeps all of
@@ -205,6 +207,7 @@ body, or static body on the same entity is rejected.
 | --- | --- |
 | `fn create_voxel_body_at(&mut self, VoxelBodyConfig, Transform) -> Result<Handle, StageError>` | Creates an entity named `VoxelBody<n>` at the transform to own it. |
 | `fn create_voxel_body(&mut self, entity: Handle, VoxelBodyConfig) -> Result<Handle, StageError>` | Fails when the entity already has a voxel grid or physics body. |
+| `fn create_voxel_body_from_blueprint_at(&mut self, VoxelBodyConfig, VoxelBodyBlueprint, Transform) -> Result<Handle, StageError>`, `fn create_voxel_body_from_blueprint(&mut self, entity: Handle, VoxelBodyConfig, VoxelBodyBlueprint) -> Result<Handle, StageError>` | The same bodies from a [blueprint](../voxel/voxel-body-blueprint.md) built ahead on any thread, holding its palette, voxels and collider at once. Fails as well when `config.dims` is not the blueprint's extent. |
 | `fn find_voxel_body(&self, entity: Handle) -> Option<Handle>` | |
 | `fn voxel_body(&self, Handle) -> Option<&Body>` | The body's state. |
 | `fn voxel_body_entity(&self, Handle) -> Handle` | |
@@ -214,20 +217,23 @@ body, or static body on the same entity is rejected.
 | `fn voxel_body_grid(&self, Handle) -> Option<Handle>` | |
 | `fn voxel_body_kind(&self, Handle) -> Option<BodyKind>` | `Static`, `Dynamic` or `Kinematic`. |
 | `fn voxel_body_rigid_body(&self, Handle) -> Option<Handle>`, `fn voxel_body_static_body(&self, Handle) -> Option<Handle>` | Only the one that matches the kind is `Some`. |
-| `fn attach_voxel_body(&mut self, entity: Handle, BodyKind, anchor_below: i32) -> Result<(), StageError>` | Turns the entity's bare grid into a voxel body, keeping its voxels and palette. |
+| `fn attach_voxel_body(&mut self, entity: Handle, BodyKind, anchor_below: i32, anchor_sides: bool) -> Result<(), StageError>` | Turns the entity's bare grid into a voxel body, keeping its voxels and palette. |
 | `fn detach_voxel_body(&mut self, entity: Handle) -> Result<(), StageError>` | The reverse. |
 | `fn destruction_settings(&self) -> &DestructionSettings` | `destruction_settings_mut` for the mutable form. |
 | `fn destruction_stats(&self) -> &DestructionStats` | |
 | `fn voxel_body_splits(&self) -> &[VoxelBodySplit]` | Splits of the latest step. |
 | `fn voxel_breaks(&self) -> &[Break]` | Failed voxels of the latest step. |
 
-`VoxelBodyConfig` holds `dims: Dims`, `kind: BodyKind` and `anchor_below: i32`,
-the layer at or below which a group of cells is anchored, negative for none.
+`VoxelBodyConfig` holds `dims: Dims`, `kind: BodyKind`, `anchor_below: i32`,
+the layer at or below which a group of cells is anchored, negative for none,
+and `anchor_sides: bool`, which also anchors a group that reaches one of the
+four vertical faces of the grid.
 
 Physics impacts automatically apply material stress. Failed voxels and every
 disconnected six-neighbor component become ordinary voxel bodies. Static
 components remain static only when they contain a cell at or below the
-configured anchor layer. See [Voxel body](../voxel/voxel-body.md).
+configured anchor layer or, with `anchor_sides`, a cell on a vertical face of
+the grid. See [Voxel body](../voxel/voxel-body.md).
 
 ## Lights
 
@@ -403,6 +409,16 @@ as a reflecting, see-through surface. See [Water](water.md).
 
 Where the renderer's occupancy volume sits and how large it is. See
 [World volume](world-volume.md).
+
+## Voxel memory
+
+| Method | Notes |
+| --- | --- |
+| `fn voxel_memory(&self) -> VoxelMemory` | How full the renderer's voxel buffer was after the last frame drawn, and its limit. All zero until a frame was drawn. |
+| `fn set_voxel_memory(&mut self, VoxelMemory)` | Called by the engine's frame loop after each draw. |
+
+A grid that does not fit the buffer is not drawn until room frees up. See
+[Voxel memory](voxel-memory.md).
 
 ## Render frame
 

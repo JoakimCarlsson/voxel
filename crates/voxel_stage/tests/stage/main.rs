@@ -8,6 +8,7 @@
     reason = "tests assert by panicking"
 )]
 
+mod blueprint;
 mod bounds;
 mod fixtures;
 mod frame;

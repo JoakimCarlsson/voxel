@@ -163,6 +163,7 @@ struct GridRecord {
     inverse_y: f32,
     basis_z: vec3<f32>,
     inverse_z: f32,
+    dissolve: u32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
@@ -194,6 +195,10 @@ const NO_GRID: u32 = 0xFFFFFFFFu;
 const FALLBACK_HEADER_WORDS: u32 = 8u;
 const FALLBACK_NEAR_WORD: u32 = 7u;
 const TONEMAPPER_ACES: u32 = 1u;
+const FADE_LEVELS: u32 = 256u;
+const DISSOLVE_LEVEL_MASK: u32 = 0x1FFu;
+const DISSOLVE_COMPLEMENT: u32 = 0x10000u;
+const DISSOLVE_NO_CAST: u32 = 0x20000u;
 const PI: f32 = 3.14159265358979;
 
 fn face_normal(face: u32) -> vec3<f32> {
@@ -252,6 +257,34 @@ fn surface_is_glass(surface: u32) -> bool {
 // checkerboard pair sees the glass surface and the other what lies behind it.
 fn glass_sample(px: vec2<i32>) -> bool {
     return ((px.x + px.y) & 1) == 1;
+}
+
+// The dither level of `px`, in `[0, FADE_LEVELS)`: interleaved gradient
+// noise, the same every frame.
+fn dither_level(px: vec2<i32>) -> u32 {
+    let noise = fract(52.9829189 * fract(0.06711056 * f32(px.x) + 0.00583715 * f32(px.y)));
+    return min(u32(noise * f32(FADE_LEVELS)), FADE_LEVELS - 1u);
+}
+
+// Whether a grid's fade leaves it out of the primary pass at `px`. A grid
+// missing from `n` levels is drawn on the levels below `FADE_LEVELS - n`, and
+// a complementary one on the levels from `n` up, so two grids whose drawn
+// levels add up to `FADE_LEVELS` or more leave no pixel to neither.
+fn grid_dissolved(dissolve: u32, px: vec2<i32>) -> bool {
+    let missing = dissolve & DISSOLVE_LEVEL_MASK;
+    if (missing == 0u) {
+        return false;
+    }
+    let level = dither_level(px);
+    if ((dissolve & DISSOLVE_COMPLEMENT) != 0u) {
+        return level < missing;
+    }
+    return level + missing >= FADE_LEVELS;
+}
+
+// Whether secondary rays and the world volume count a grid as there.
+fn grid_casts(dissolve: u32) -> bool {
+    return (dissolve & DISSOLVE_NO_CAST) == 0u;
 }
 
 fn previous_position(position: vec3<f32>, surface: u32) -> vec3<f32> {

@@ -11,7 +11,7 @@ use voxel_document::{ComponentRecord, Guid};
 use voxel_grid::VOXEL_SIZE_METERS;
 use voxel_math::{Aabb, Vec3};
 use voxel_stage::bounds::{entity_local_bounds, node_local_bounds};
-use voxel_stage::props::{property_int, property_string};
+use voxel_stage::props::{property_bool, property_int, property_string};
 
 use crate::app::context::EditorContext;
 use crate::app::message::Message;
@@ -116,7 +116,8 @@ impl GizmoContribution for VoxelBodyGizmo {
     }
 
     /// Draws the local bounds of a selected entity and, when anchored below a
-    /// height, the anchored slab.
+    /// height, the anchored slab; a body held at its sides has its whole
+    /// bounds outlined as anchored too.
     fn draw(
         &self,
         draw: &GizmoDraw,
@@ -133,20 +134,19 @@ impl GizmoContribution for VoxelBodyGizmo {
         let global = node_global_transform(scene.content, node);
         let mode = property_string(component, "mode", "static");
         draw.draw_box(sink, &global, &local, body_stroke(&mode, scene));
+        let warning = gizmo_color(scene.theme.palette.warning);
+        let anchored = GizmoStroke {
+            color: Color::new(warning.r, warning.g, warning.b, warning.a),
+            thickness: 1.0,
+        };
+        if property_bool(component, "anchor_sides", false) {
+            draw.draw_box(sink, &global, &local, anchored);
+        }
         let anchor = property_int(component, "anchor_below", -1);
         if anchor >= 0 {
             let height = anchor as f32 * VOXEL_SIZE_METERS;
             let slab = Aabb::new(local.min, Vec3::new(local.max.x, height, local.max.z));
-            let warning = gizmo_color(scene.theme.palette.warning);
-            draw.draw_box(
-                sink,
-                &global,
-                &slab,
-                GizmoStroke {
-                    color: Color::new(warning.r, warning.g, warning.b, warning.a),
-                    thickness: 1.0,
-                },
-            );
+            draw.draw_box(sink, &global, &slab, anchored);
         }
     }
 }

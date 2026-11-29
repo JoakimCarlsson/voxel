@@ -66,6 +66,9 @@ pub struct Body {
     /// The layer at or below which a group of cells is anchored; negative for
     /// none.
     pub anchor_below: i32,
+    /// Whether a group of cells that reaches one of the four vertical faces of
+    /// the grid is anchored as well.
+    pub anchor_sides: bool,
     /// The version of the grid the colliders were built from; zero for none.
     pub collider_version: u64,
     /// The physics step during which the body was created.
@@ -120,12 +123,15 @@ pub trait Host {
         params: &ImpactParams,
     ) -> Result<(), Failure>;
     /// Finds what the stress of a field breaks, keeping the fracture; none when
-    /// nothing fails.
+    /// nothing fails. A group is anchored by a cell at or below the layer
+    /// `anchor_below` and, with `anchor_sides`, by a cell on a vertical face
+    /// of the grid.
     fn analyze(
         &mut self,
         slot: u32,
         grid: Handle,
         anchor_below: i32,
+        anchor_sides: bool,
         dynamic: bool,
     ) -> Result<Option<Summary>, Failure>;
     /// The cells the kept fracture fails.

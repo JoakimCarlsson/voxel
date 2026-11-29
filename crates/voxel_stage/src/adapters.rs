@@ -213,6 +213,7 @@ impl ComponentAdapter for VoxelBodyAdapter {
                 dims: object.dims,
                 kind,
                 anchor_below,
+                anchor_sides: property_bool(target.record, "anchor_sides", false),
             },
         )?;
         let grid = stage

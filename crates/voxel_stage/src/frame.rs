@@ -186,6 +186,8 @@ impl Stage {
                     palette: &entry.palette,
                     version: entry.grid.version(),
                     transform_version: entry.grid.transform_version(),
+                    fade: entry.fade,
+                    occupancy: entry.occupancy(),
                 })
             })
             .collect();

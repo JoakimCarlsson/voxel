@@ -75,7 +75,7 @@ the scene is left exactly as it was.
 
 | Function | Notes |
 | --- | --- |
-| `Stage::attach_voxel_body(&mut self, entity: Handle, BodyKind, anchor_below: i32) -> Result<(), StageError>` | Copies the cells and palette of an existing bare grid into the body's grid and destroys the old one. |
+| `Stage::attach_voxel_body(&mut self, entity: Handle, BodyKind, anchor_below: i32, anchor_sides: bool) -> Result<(), StageError>` | Copies the cells and palette of an existing bare grid into the body's grid and destroys the old one. |
 | `Stage::detach_voxel_body(&mut self, entity: Handle) -> Result<(), StageError>` | The reverse. |
 
 No transition creates a second grid, and neither promises stable backend

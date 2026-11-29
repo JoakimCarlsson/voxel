@@ -4,7 +4,7 @@
 use voxel_grid::{Dims, Grid};
 use voxel_math::{Aabb, Transform, Vec3};
 use voxel_particles::{EmitterHandle, ParticleWorld};
-use voxel_render::frame::{LightKind, Weather, WorldVolume};
+use voxel_render::frame::{GridFade, LightKind, VoxelMemory, Weather, WorldVolume};
 use voxel_scene::{CameraSource, ComponentKind, Components, Config, Entity, World};
 use voxel_slot::{Handle, SlotMap};
 
@@ -64,6 +64,8 @@ pub struct Stage {
     pub(crate) water: WaterWorld,
     /// The particles of the latest frame.
     pub(crate) frame_particles: Vec<voxel_render::frame::Particle>,
+    /// How full the renderer's voxel buffer was after the last frame drawn.
+    pub(crate) voxel_memory: VoxelMemory,
 }
 
 impl Default for Stage {
@@ -143,6 +145,7 @@ impl Stage {
             foliage: FoliageWorld::new(),
             water: WaterWorld::new(),
             frame_particles: Vec::new(),
+            voxel_memory: VoxelMemory::default(),
         }
     }
 
@@ -179,6 +182,20 @@ impl Stage {
     /// The world volume, mutably.
     pub const fn world_volume_mut(&mut self) -> &mut WorldVolume {
         &mut self.world_volume
+    }
+
+    /// How full the GPU buffer holding the voxels of every drawn grid was
+    /// after the last frame drawn, and the most it may hold: what a game
+    /// budgets its grids against. All zero until a frame was drawn, and in a
+    /// stage nothing reports to.
+    pub const fn voxel_memory(&self) -> VoxelMemory {
+        self.voxel_memory
+    }
+
+    /// Records how full the renderer's voxel buffer is. The host that draws
+    /// the stage calls it after each frame; a game never needs to.
+    pub const fn set_voxel_memory(&mut self, memory: VoxelMemory) {
+        self.voxel_memory = memory;
     }
 
     /// The foliage.
@@ -669,6 +686,33 @@ impl Stage {
     /// A voxel grid, mutably.
     pub fn voxel_grid_mut(&mut self, handle: Handle) -> Option<&mut Grid> {
         self.grids.get_mut(handle).map(|entry| &mut entry.grid)
+    }
+
+    /// Sets how much of a voxel grid is drawn, for cross-fading grids that
+    /// cover the same ground: `fade` is clamped to `[0, 1]`, one being fully
+    /// there, which every grid starts as, and zero not drawn. Below one the
+    /// grid is drawn through a static screen-space dither, on the pixels
+    /// whose threshold is under `fade`; with `complement` it takes the pixels
+    /// whose threshold is at or over `1 - fade` instead. An incoming grid
+    /// fades from zero to one while the outgoing one fades from one to zero
+    /// with `complement` set, so every pixel is drawn by one of them, and the
+    /// game then removes the outgoing grid.
+    ///
+    /// The fade is render state only: the grid's voxels, versions, physics
+    /// and ray casts are untouched and it is never saved. Shadow, occlusion
+    /// and reflection rays count the grid as there from one half up and as
+    /// absent below. Does nothing when the grid is not live.
+    pub fn set_voxel_grid_fade(&mut self, handle: Handle, fade: f32, complement: bool) {
+        if let Some(entry) = self.grids.get_mut(handle) {
+            entry.fade = GridFade::new(fade, complement);
+        }
+    }
+
+    /// How much of a voxel grid is drawn, [`GridFade::OPAQUE`] until
+    /// [`Stage::set_voxel_grid_fade`] says otherwise; `None` when the grid is
+    /// not live.
+    pub fn voxel_grid_fade(&self, handle: Handle) -> Option<GridFade> {
+        self.grids.get(handle).map(|entry| entry.fade)
     }
 
     /// The voxel grid of an entity.

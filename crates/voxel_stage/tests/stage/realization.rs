@@ -138,7 +138,7 @@ fn bodies_attach_and_detach_keeping_voxels() {
         .set(voxel_grid::Coord { x: 1, y: 1, z: 1 }, 7)
         .expect("set");
     stage
-        .attach_voxel_body(model, BodyKind::Static, -1)
+        .attach_voxel_body(model, BodyKind::Static, -1, false)
         .expect("attach");
     let body = stage.find_voxel_body(model).expect("body");
     let body_grid = stage.voxel_body_grid(body).expect("grid");
@@ -410,4 +410,47 @@ fn unavailable_types_become_diagnostics_and_disabled_ones_are_skipped() {
     assert_eq!(realized.diagnostics.len(), 1);
     let thing = realized.entity_for(document.entities[0].id).expect("thing");
     assert!(stage.find_light(LightKind::Point, thing).is_none());
+}
+
+/// The authored side anchor reaches the voxel body, and a body component
+/// saved without the property is not held at its sides.
+#[test]
+fn the_authored_side_anchor_reaches_the_body() {
+    let mut fixture = Fixture::new();
+    let mut stage = Stage::new();
+    let mut held = fixture.body_component("static");
+    set_property(
+        &mut held,
+        "anchor_sides",
+        PropertyValue {
+            kind: PropertyType::Bool,
+            boolean: true,
+            ..PropertyValue::default()
+        },
+    );
+    let mut plain = fixture.body_component("static");
+    plain.properties.retain(|entry| entry.key != "anchor_sides");
+    let document = EntityDocument {
+        entities: vec![
+            entity("Held", vec![fixture.model_component(), held]),
+            entity("Plain", vec![fixture.model_component(), plain]),
+        ],
+        instances: Vec::new(),
+    };
+    let realized = realize_document(
+        &mut stage,
+        &mut fixture.context(),
+        &document,
+        &default_config(),
+    )
+    .expect("realizes");
+    let sides = |index: usize| {
+        let owner = realized
+            .entity_for(document.entities[index].id)
+            .expect("entity");
+        let body = stage.find_voxel_body(owner).expect("body");
+        stage.voxel_body(body).expect("body").anchor_sides
+    };
+    assert!(sides(0));
+    assert!(!sides(1));
 }

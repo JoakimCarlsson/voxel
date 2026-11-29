@@ -365,7 +365,7 @@ wgpu's default limit of storage buffers per stage:
 | --- | --- | --- |
 | 0 | Uniform buffer | `FrameUniforms`, 1072 bytes |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, one per light |
-| 2 | Storage buffer | `GridRecord[]`, 80 bytes each: one per grid for this frame and the foliage record after them, then the same as they stood in the previous frame, from index `grid_count`, which counts the foliage record; each holds origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
+| 2 | Storage buffer | `GridRecord[]`, 96 bytes each: one per grid for this frame and the foliage record after them, then the same as they stood in the previous frame, from index `grid_count`, which counts the foliage record; each holds origin, dims, buffer offsets, the three basis columns, each column's inverse square length and the grid's fade as `dissolve` |
 | 3 | Storage buffer | Per grid, packed voxel material bytes four per 32-bit word, then the grid's brick and block occupancy bits |
 | 4 | Storage buffer | Palettes, 256 `PaletteEntry` per grid, two `vec4` each: `(rgb, emissive)` then `(roughness, metallic, transmission, _)` |
 | 5 | Storage buffer | Auxiliary words: the shadow cell index at `fallback_base`, then the particle density volume, one float per cell, at `density_base` |
@@ -384,11 +384,13 @@ it. The voxel and palette buffers keep their contents when they grow:
 `GrowBuffer::reserve_keeping` copies the old buffer into the new one on the
 GPU, so one more grid never means writing every grid again.
 
-`FrameUniforms`, `GpuParticle`, `GpuStyle` and `GpuField` are pinned by
-`const _: () = assert!(size_of::<...>() == ...)` beside their definitions.
-They, `GpuLight`, `GridRecord` and `PaletteEntry` are `#[repr(C)]` and derive
+`FrameUniforms`, `GridRecord`, `GpuParticle`, `GpuStyle` and `GpuField` are
+pinned by `const _: () = assert!(size_of::<...>() == ...)` beside their
+definitions. They, `GpuLight` and `PaletteEntry` are `#[repr(C)]` and derive
 `bytemuck::Pod`, which refuses implicit padding, so each is laid out field for
-field like its WGSL struct.
+field like its WGSL struct. `GridRecord` had no spare word for the fade, so it
+ends with `dissolve` and three words of explicit padding, the 16 bytes WGSL
+rounds the struct up by.
 
 Group 1 belongs to each pass and holds its images and its own buffers;
 `Bindings` builds it, one per frame parity where the pass ping-pongs, and
@@ -405,7 +407,19 @@ Each grid owns a slot in both buffers that stays put between frames: a new grid
 or one whose `version()` changed has only its own slot written, a grid that
 goes away returns its slot to a free list, and a buffer that has to grow
 carries what it held over on the GPU. Streaming grids in and out therefore costs the
-grids that moved, not the whole scene. The grid table is rewritten every
+grids that moved, not the whole scene. A buffer grows to the next power of two,
+clamped to the largest size the device binds: the smaller of its
+`max_storage_buffer_binding_size` and `max_buffer_size`, rounded down to a
+multiple of 4, which is a little under 2 GiB on many GPUs. The voxel buffer
+holds one byte per voxel and the occupancy bits of every grid, so it is the
+one a large world fills. A grid that fits neither a free range nor the room
+left below that limit gets no slot: it is left out of the grid table, the
+world volume and the cell index for the frame, so it is neither drawn nor
+traced, the grids that have slots keep them, and it is tried again every frame
+until room is freed. The renderer says so once on the standard error, with the
+bytes needed and the limit, and again only after every grid fitted in between.
+A game reads the bytes in use and the limit from `Scene::voxel_memory`
+([Voxel memory](api/scene/voxel-memory.md)). The grid table is rewritten every
 frame, which is what a
 moving rigid body needs: this frame's records, then the previous frame's,
 matched to this frame's grids by handle, and a grid that did not exist last
@@ -437,6 +451,59 @@ ray stops at the first voxel whatever its transmission and flags a
 transmissive one as glass in the surface id; on the other pixels it skips
 transmissive voxels and reaches the nearest opaque surface behind. Shadow and
 ambient-occlusion rays skip transmissive voxels on every pixel.
+
+### Grid fade
+
+A game cross-fades two grids that cover the same ground, a coarse terrain
+grid and the finer ones that replace it, with `Scene::set_voxel_grid_fade`
+([Grid fade](api/scene/grid-fade.md)): a fade in `[0, 1]` per grid, one by
+default, and whether the grid takes the complementary pattern. The fade is
+render state held beside the grid's frame palette in the scene; it reaches the
+frame as `Grid::fade` and never touches the grid's cells or versions.
+
+`dissolve_of` packs it into `GridRecord::dissolve`: in the low nine bits, how
+many of the 256 dither levels the grid is missing from, `256 - ceil(fade *
+256)`, so zero is a grid that is fully there; bit 16 for the complementary
+pattern; bit 17 when the grid is left out of secondary rays. The first thing
+`shade_primary` does is `grid_dissolved`: `dither_level` turns the pixel
+coordinate into a level from 0 to 255 by interleaved gradient noise, and a grid
+missing from `n` levels is discarded on the levels from `256 - n` up, or, when
+complementary, on the levels below `n`. A grid of fade `f` and a complementary
+one of fade `1 - f` thus split the levels between them, and because the drawn
+levels are rounded up, rounding in either fade can only make one level belong
+to both, where the depth test picks one, and never to neither. The pattern is
+the same every frame: a pattern that moved would have to be resolved by the
+temporal passes, whose history is keyed by surface id and would be rejected on
+every pixel that changed hands, so it stays put and the anti-aliasing softens
+it. A discarded fragment traces nothing, and `visible_grids` leaves a grid at
+fade zero out of the draw list altogether, so it costs the pass nothing. Such a
+grid keeps its slot in the voxel and palette buffers, which lets a game upload
+a grid a frame or more before it starts to fade in.
+
+The other consumers of grids follow one rule each:
+
+| Consumer | A fading grid |
+| --- | --- |
+| Primary pass | Dithered by its fade; not drawn at zero. |
+| Shadow, ambient occlusion and contact rays, the sky light volume, reflections, water reflections and shadows, fog and particle shadows, the cover map | There in full from a fade of `GridFade::CAST_THRESHOLD`, one half, and absent below it. |
+| World volume and cell indexes | Hold the grid from one half up, and not below: this is how the rule above is enforced. |
+| Temporal, à-trous and anti-aliasing passes | Unchanged. A pixel that passes from one grid to the other changes surface id and starts its visibility history afresh. |
+| Glass, weather on surfaces, motion reprojection | Unchanged: they read the record of the grid the pixel shows. |
+| Physics, `Scene` ray casts, picking, particle collision, destruction, saving | Ignore the fade entirely. |
+
+Every secondary ray reaches grids through the world volume or the cell indexes
+and never by walking the grid table, so the half-way rule lives where those two
+are built. `volume::Tracker` gives a grid that does not cast an empty cell box
+and never names it a candidate, and marks the grid's box dirty on the frame its
+fade crosses one half, so the volume gains or loses it in one patch; `build`
+and `gather` in `world_volume.wgsl` skip such a record as well.
+`FrameBuffers::indexed_members` leaves it out of the cell indexes, which are
+rebuilt when their layout changes. In a cross-fade whose fades add up to one,
+exactly one side casts at a time, so a shadow is never cast twice and never
+dithers; the price is one step in the shadows half-way through, between two
+grids that describe the same ground. A ray that starts on the pixels of the
+side that does not cast is tested against the side that does, like any other
+surface.
 
 ## Foliage pass
 
@@ -747,13 +814,21 @@ brick and one per 16x16x16 block, set when any voxel in it is non-empty, sized b
 `occupancy_words`. On entering a new brick the ray reads its bit; an empty
 brick, or the empty block that holds it, is left at the far face in one step
 instead of one voxel at a time. `OccupancyCache` builds the bits when a
-grid's `version()` changes and keeps them per handle otherwise.
+grid's `version()` changes and keeps them per handle otherwise. The bits
+stored beside a grid's voxels in the voxel buffer are built by
+`frame::grid_occupancy` when the grid is first uploaded or its `version()`
+changes, unless the frame's `Grid::occupancy` already holds them: a grid made
+from a [voxel body blueprint](api/voxel/voxel-body-blueprint.md) carries them
+from the thread that built the blueprint until it is edited. The voxels
+themselves are written to the buffer as they are, one byte each.
 
 `volume::Tracker` compares each frame's grids with the last frame's by
 handle, place in the grid table, `version()` and `transform_version()`, and
 rebuilds only what changed. A grid that moved or was edited marks the cell box
 it covered last frame and the one it covers now, each grown by a cell; a grid
-that appeared marks its box, one that is gone marks the box it had, and one
+that appeared marks its box, one that is gone marks the box it had, one whose
+[fade](#grid-fade) crossed one half marks its box as if it had appeared or
+gone, and one
 that took another place in the table marks its own, because the volume stores
 a cell's grid as its table index. Overlapping boxes are merged. For
 each box the `gather` entry point of `world_volume.wgsl` clears every cell and

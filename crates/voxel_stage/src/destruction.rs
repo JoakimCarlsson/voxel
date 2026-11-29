@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use voxel_grid::{Damage, Fracture};
 use voxel_math::{Basis, Transform, Vec3};
-use voxel_physics::body::Rigid;
+use voxel_physics::World;
 use voxel_physics::material::Material;
 use voxel_physics::shape::Cuboid;
 use voxel_physics::voxels::{PALETTE_SIZE, VoxelCollision};
@@ -74,7 +74,8 @@ const fn coordinate(coord: voxel_grid::Coord) -> [u32; 3] {
 }
 
 /// The voxel shape a collider describes, or nothing when no cell is solid.
-fn voxel_shape(collider: Collider) -> Option<Cuboid> {
+/// It reads nothing but the collider, so it may be built on any thread.
+pub(crate) fn voxel_shape(collider: Collider) -> Option<Cuboid> {
     let materials: Vec<Material> = collider
         .materials
         .iter()
@@ -106,12 +107,42 @@ fn voxel_shape(collider: Collider) -> Option<Cuboid> {
     ))
 }
 
-/// Replaces the shapes of a rigid body.
-fn replace_rigid_shapes(body: &mut Rigid, collider: Collider) {
-    body.clear_shapes();
-    if let Some(shape) = voxel_shape(collider) {
-        body.add_box(&shape);
+/// Replaces the shapes of the physics body of a voxel body with a voxel
+/// shape, or with none, as every collider rebuild does. `debris` marks a
+/// rigid body as debris.
+///
+/// # Errors
+///
+/// When the physics body of the voxel body is gone.
+pub(crate) fn replace_shapes(
+    world: &mut World,
+    body: &Body,
+    shape: Option<&Cuboid>,
+    debris: bool,
+) -> Result<(), voxel_scene::Failure> {
+    if body.kind == BodyKind::Dynamic {
+        let handle = rigid_of(body.rigid);
+        if !world.has_rigid_body(handle) {
+            return Err(failure("the voxel body has no rigid body"));
+        }
+        let rigid = world.rigid_body_mut(handle);
+        rigid.clear_shapes();
+        if let Some(shape) = shape {
+            rigid.add_box(shape);
+        }
+        rigid.set_debris(debris);
+        return Ok(());
     }
+    let handle = static_of(body.fixed);
+    if !world.has_static_body(handle) {
+        return Err(failure("the voxel body has no static body"));
+    }
+    let fixed = world.static_body_mut(handle);
+    fixed.clear_shapes();
+    if let Some(shape) = shape {
+        fixed.add_box(shape);
+    }
+    Ok(())
 }
 
 impl BodiesHost for StageHost<'_> {
@@ -174,27 +205,8 @@ impl BodiesHost for StageHost<'_> {
         collider: Collider,
         debris: bool,
     ) -> Result<(), voxel_scene::Failure> {
-        let world = &mut self.stage.sim.world;
-        if body.kind == BodyKind::Dynamic {
-            let handle = rigid_of(body.rigid);
-            if !world.has_rigid_body(handle) {
-                return Err(failure("the voxel body has no rigid body"));
-            }
-            let rigid = world.rigid_body_mut(handle);
-            replace_rigid_shapes(rigid, collider);
-            rigid.set_debris(debris);
-            return Ok(());
-        }
-        let handle = static_of(body.fixed);
-        if !world.has_static_body(handle) {
-            return Err(failure("the voxel body has no static body"));
-        }
-        let fixed = world.static_body_mut(handle);
-        fixed.clear_shapes();
-        if let Some(shape) = voxel_shape(collider) {
-            fixed.add_box(&shape);
-        }
-        Ok(())
+        let shape = voxel_shape(collider);
+        replace_shapes(&mut self.stage.sim.world, body, shape.as_ref(), debris)
     }
 
     /// The destruction settings.
@@ -313,6 +325,7 @@ impl BodiesHost for StageHost<'_> {
         slot: u32,
         grid: Handle,
         anchor_below: i32,
+        anchor_sides: bool,
         dynamic: bool,
     ) -> Result<Option<Summary>, voxel_scene::Failure> {
         let Some(entry) = self.stage.grids.get(grid) else {
@@ -321,7 +334,7 @@ impl BodiesHost for StageHost<'_> {
         let Some(damage) = self.stage.sim.damages.get(slot as usize) else {
             return Err(failure("the stress field is missing"));
         };
-        let found = Fracture::analyze(&entry.grid, damage, anchor_below, dynamic);
+        let found = Fracture::analyze(&entry.grid, damage, anchor_below, anchor_sides, dynamic);
         let summary = found.as_ref().map(|fracture| Summary {
             failed_voxels: u32::try_from(fracture.failed_cells().len()).unwrap_or(u32::MAX),
             solid_count: u32::try_from(fracture.groups(voxel_grid::Group::Solid).len())
@@ -501,6 +514,7 @@ impl BodiesHost for StageHost<'_> {
                 fixed,
                 kind: piece.kind,
                 anchor_below: piece.anchor_below,
+                anchor_sides: false,
                 collider_version: 0,
                 created_step: piece.created_step,
                 fragment: true,

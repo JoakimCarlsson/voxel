@@ -9,7 +9,7 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::destination::{Backdrop, Output, PresentRect};
 use crate::device::{Gpu, RenderError};
-use crate::frame::RenderFrame;
+use crate::frame::{RenderFrame, VoxelMemory};
 use crate::lines::DebugLines;
 use crate::offscreen::{OFFSCREEN_FORMAT, OffscreenTarget, read_texture_rgba8};
 use crate::overlay::{clear_view, draw_overlays};
@@ -301,6 +301,12 @@ impl Renderer {
     pub fn finish_profile(&mut self) {
         let finished = self.world.finish_profile(&self.gpu);
         self.profiles.extend(finished);
+    }
+
+    /// How full the buffer of the grids' voxels was after the last world
+    /// frame drawn, and the most it may hold on the device.
+    pub fn voxel_memory(&self) -> VoxelMemory {
+        self.world.voxel_memory()
     }
 
     /// The oldest profile read back and not yet taken.

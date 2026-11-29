@@ -8,7 +8,7 @@ use voxel_math::Vec3;
 use crate::clouds::{CLOUD_SHADOW_SIZE, advance_cloud_offset};
 use crate::destination::{Backdrop, Output, PresentRect};
 use crate::device::Gpu;
-use crate::frame::{ExposureMode, ParticleLayer as Layer, RenderFrame};
+use crate::frame::{ExposureMode, ParticleLayer as Layer, RenderFrame, VoxelMemory};
 use crate::targets::{BLOOM_LEVELS, FROXEL_DIMS, Targets};
 use crate::uniforms::{
     FrameHistory, adapt_exposure, auto_exposure_factor, jitter_of, jittered_view_projection,
@@ -197,6 +197,12 @@ impl WorldRenderer {
             history: FrameHistory::default(),
             meter: Meter::Idle,
         }
+    }
+
+    /// How full the buffer of the grids' voxels was after the last frame
+    /// rendered, and the most it may hold on the device.
+    pub fn voxel_memory(&self) -> VoxelMemory {
+        self.buffers.voxel_memory()
     }
 
     /// Frames rendered since the history was last reset.

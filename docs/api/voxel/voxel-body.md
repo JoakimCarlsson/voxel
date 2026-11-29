@@ -30,11 +30,22 @@ those slots cleared. See [Entity](../scene/entity.md).
 ## Creation
 
 `VoxelBodyConfig` contains `dims`, whether the body is a `BodyKind::Static`,
-`Dynamic` or `Kinematic` `kind`, and `anchor_below`. The body takes its world
-transform from its entity. For a body that
+`Dynamic` or `Kinematic` `kind`, `anchor_below` and `anchor_sides`. The body
+takes its world transform from its entity. For a body that
 is not dynamic, each six-neighbor-connected component containing any cell whose
 local y coordinate is at or below `anchor_below` keeps the source kind after a
-split. Other components become dynamic. The default of -1 anchors nothing.
+split. Other components become dynamic. An `anchor_below` of -1 anchors nothing.
+
+`anchor_sides: bool` also anchors every component with a cell on one of the
+four vertical faces of the grid: `x == 0`, `x == dims.x - 1`, `z == 0` or
+`z == dims.z - 1`. It is for terrain made of static bodies side by side, where
+ground dug under inside one body is still joined to the ground of the body
+beside it: each body is analysed alone, so without it such a roof counts as
+loose and falls. With `false` only `anchor_below` anchors. The flag belongs to
+the body it was given to, which keeps it through every split; a piece that
+becomes a body of its own has a grid cut to its cells and is never held at its
+sides, so an anchored piece that separates from the retained part stays static
+only until a later split of that piece.
 
 A `Kinematic` body is a [static body](../physics/static-body.md) in kinematic
 mode: it is posed from its entity transform every step, is never pushed, and
@@ -46,11 +57,21 @@ impact.
 
 `create_voxel_body(entity, config)` attaches a body to an entity and
 `create_voxel_body_at(config, transform)` makes the entity too; both return
-`Result<Handle, StageError>`.
+`Result<Handle, StageError>`. A body that appears while the game runs, such
+as streamed terrain, is better made from a
+[voxel body blueprint](voxel-body-blueprint.md) built on a worker thread:
+`create_voxel_body_from_blueprint_at(config, blueprint, transform)` and
+`create_voxel_body_from_blueprint(entity, config, blueprint)` make the same
+body without reading a voxel on the scene's thread.
 
 ```rust
 let wall = scene.create_voxel_body_at(
-    VoxelBodyConfig { dims: Dims { x: 32, y: 24, z: 4 }, kind: BodyKind::Static, anchor_below: 0 },
+    VoxelBodyConfig {
+        dims: Dims { x: 32, y: 24, z: 4 },
+        kind: BodyKind::Static,
+        anchor_below: 0,
+        anchor_sides: false,
+    },
     Transform::IDENTITY,
 )?;
 let grid_handle = scene.voxel_body_grid(wall).expect("body has a grid");

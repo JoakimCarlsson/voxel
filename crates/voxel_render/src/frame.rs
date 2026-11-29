@@ -7,7 +7,7 @@
 //! discriminants of the enums they mirror, which is what the frame block
 //! and the particle records hand to the shaders.
 
-use voxel_math::{Transform, Vec3};
+use voxel_math::{Transform, Vec3, select_clamp};
 
 pub use crate::math::{Color, Mat4, Vec2};
 
@@ -699,6 +699,32 @@ impl Default for Material {
     }
 }
 
+/// How full the buffer holding the voxels of every drawn grid is, as of the
+/// last frame the renderer drew. A grid takes one byte per voxel, rounded up
+/// to four, and a little more for its occupancy bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoxelMemory {
+    /// Bytes of the buffer in use: up to the end of the last grid, so the
+    /// holes grids that went away left before it count too.
+    pub used_bytes: u64,
+    /// The most bytes the buffer may hold on this GPU; zero before the first
+    /// frame is drawn.
+    pub limit_bytes: u64,
+    /// Bytes the buffer would need to hold every grid of the frame:
+    /// `used_bytes` and the grids left out, so over `limit_bytes` when the
+    /// buffer is what they did not fit.
+    pub needed_bytes: u64,
+    /// Grids of the last frame that did not fit and were not drawn.
+    pub refused_grids: u32,
+}
+
+impl VoxelMemory {
+    /// Bytes still free below the limit.
+    pub const fn free_bytes(&self) -> u64 {
+        self.limit_bytes.saturating_sub(self.used_bytes)
+    }
+}
+
 /// A generational handle naming a grid.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -721,6 +747,77 @@ pub struct GridDims {
     pub z: u32,
 }
 
+/// How much of a voxel grid the primary pass draws, for cross-fading grids
+/// that cover the same ground. It is render state only: it changes neither the
+/// grid's voxels nor its versions, physics, ray casts or what is saved.
+///
+/// A grid with an amount below one is drawn through a static screen-space
+/// dither: each pixel has a fixed threshold, and the grid is drawn on the
+/// pixels whose threshold is below its amount. A grid marked `complement` is
+/// drawn on the pixels whose threshold is at or above one minus its amount
+/// instead, so a grid of amount `f` and a complement grid of amount `1 - f`
+/// share the screen with every pixel drawn by at least one of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridFade {
+    /// The share of the grid's pixels drawn, in `[0, 1]`: one is fully there,
+    /// zero is not drawn at all.
+    amount: f32,
+    /// Whether the grid takes the complementary pixels of the dither.
+    complement: bool,
+}
+
+impl GridFade {
+    /// The amount from which shadow, occlusion and reflection rays and the
+    /// world volume count a grid as there.
+    pub const CAST_THRESHOLD: f32 = 0.5;
+
+    /// A grid that is fully there.
+    pub const OPAQUE: Self = Self {
+        amount: 1.0,
+        complement: false,
+    };
+
+    /// A fade of `amount`, clamped to `[0, 1]`, a value that is not a number
+    /// counting as one; `complement` selects the complementary dither pixels.
+    pub fn new(amount: f32, complement: bool) -> Self {
+        let amount = if amount.is_nan() {
+            1.0
+        } else {
+            select_clamp(amount, 0.0, 1.0)
+        };
+        Self { amount, complement }
+    }
+
+    /// The share of the grid's pixels drawn, in `[0, 1]`.
+    pub const fn amount(&self) -> f32 {
+        self.amount
+    }
+
+    /// Whether the grid takes the complementary pixels of the dither.
+    pub const fn complement(&self) -> bool {
+        self.complement
+    }
+
+    /// Whether the primary pass draws any pixel of the grid.
+    pub const fn is_drawn(&self) -> bool {
+        self.amount > 0.0
+    }
+
+    /// Whether shadow, occlusion and reflection rays and the world volume
+    /// count the grid as there: its amount is at least
+    /// [`GridFade::CAST_THRESHOLD`].
+    pub const fn casts(&self) -> bool {
+        self.amount >= Self::CAST_THRESHOLD
+    }
+}
+
+impl Default for GridFade {
+    /// A grid that is fully there.
+    fn default() -> Self {
+        Self::OPAQUE
+    }
+}
+
 /// A voxel grid borrowed for the frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Grid<'a> {
@@ -738,6 +835,22 @@ pub struct Grid<'a> {
     pub version: u64,
     /// Pose version, bumped when the pose changes.
     pub transform_version: u64,
+    /// How much of the grid is drawn and whether it casts.
+    pub fade: GridFade,
+    /// The occupancy words of `materials` as [`grid_occupancy`] builds them,
+    /// when whoever owns the grid built them ahead of the frame; the renderer
+    /// builds them itself when there are none or their count is wrong.
+    pub occupancy: Option<&'a [u32]>,
+}
+
+/// Builds the occupancy words the renderer keeps beside the voxels of a grid
+/// of `dims` whose voxels are `materials`, one palette index per voxel, x
+/// fastest then y then z: which coarse cells of the grid hold a voxel, so rays
+/// skip empty space. It needs no device and may run on any thread; hand the
+/// result to the frame as [`Grid::occupancy`] to keep the renderer from
+/// building it when it first draws the grid.
+pub fn grid_occupancy(dims: GridDims, materials: &[u8]) -> Vec<u32> {
+    crate::grid_table::build_occupancy(dims, materials)
 }
 
 /// World volume extent in voxels per axis.

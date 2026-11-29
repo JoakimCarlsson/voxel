@@ -16,7 +16,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::device::Gpu;
 use crate::frame::WorldVolume as Placement;
 use crate::grid_table::GridRecord;
-use crate::world::grow_buffer::GrowBuffer;
+use crate::world::grow_buffer::{self, GrowBuffer};
 use crate::world::layout::{layout, storage_buffer, uniform_buffer};
 use crate::world::shader::{FRAME, WORLD_VOLUME, module};
 
@@ -214,14 +214,11 @@ impl Cells {
         self.cells.buffer()
     }
 
-    /// Whether a volume of `dims` cells fits one storage binding of the device,
-    /// the buffer growing to a power of two.
+    /// Whether a volume of `dims` cells fits the largest storage buffer of
+    /// the device.
     pub fn fits(gpu: &Gpu, dims: [u32; 3]) -> bool {
-        let limits = gpu.device.limits();
-        let bytes = (total_words(dims) * 4).next_power_of_two();
         dims.iter().all(|&axis| axis > 0)
-            && bytes <= limits.max_storage_buffer_binding_size
-            && bytes <= limits.max_buffer_size
+            && total_words(dims) * 4 <= grow_buffer::device_limit(&gpu.device)
     }
 
     /// Plans the frame's work for a volume of `placement`, which `fits`, over

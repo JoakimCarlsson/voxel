@@ -25,7 +25,7 @@ The counters are:
 | `scene` | entities, inactive entities, groups, queued destroys, changes, behaviours, spawns |
 | `physics` | steps, awake, sleeping, inactive and static bodies, broad phase pairs, contacts, contact points, islands, contact colours, overflow contacts, longest awake seconds, bodies awake over 10 seconds, moving bodies, fastest speed, largest island, the position, speed and cells of the busiest body, bodies that cannot sleep, islands awaiting a split |
 | `transforms` | dirty, invalidated, resolved, synchronized, interpolated |
-| `render` | grids, lights, voxel cells, pixels |
+| `render` | grids, lights, voxel cells, pixels, voxel buffer MB and voxel buffer limit MB (the GPU buffer of every grid's voxels and the most it may hold), refused grids (grids that did not fit it and were not drawn) |
 | `animation` | players, playing |
 | `particles` | emitters, alive, collisions |
 | `audio` | sources, voices, audible, virtual and stolen voices, obstruction queries |

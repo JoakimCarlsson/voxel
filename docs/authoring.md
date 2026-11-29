@@ -95,7 +95,7 @@ raw pointers and no arbitrary object graphs.
 | Type key | Purpose | Rules |
 | --- | --- | --- |
 | `voxel.model` | `.vox` asset and submodel selection | One per entity |
-| `voxel.body` | Static, dynamic or kinematic voxel physics, anchor, destructibility | One per entity, requires `voxel.model`, conflicts with nothing else today |
+| `voxel.body` | Static, dynamic or kinematic voxel physics (`mode`), the anchor layer (`anchor_below`), whether the sides of the grid anchor too (`anchor_sides`, default `false`) | One per entity, requires `voxel.model`, conflicts with nothing else today |
 | `voxel.camera` | Projection, clip range, offsets, current flag | One per entity |
 | `voxel.directional_light`, `voxel.point_light`, `voxel.spot_light` | Lights | One of each per entity, mutually exclusive |
 | `voxel.audio_source` | Persistent spatial or non-spatial emitter | One per entity; references an audio asset |
@@ -107,7 +107,11 @@ raw pointers and no arbitrary object graphs.
 Each type declares a stable namespaced key, a schema version, stable property
 keys, defaults, multiplicity and dependency rules in the component registry, whose built-in schemas are the Rust table in `crates/voxel_document/src/builtin_schema.rs`. The
 data and runtime layers validate those rules, not only the inspector.
-Registered defaults fill newly created components.
+Registered defaults fill newly created components. A property a saved
+component does not hold reads as its registered default, so adding a property
+with a default to a type leaves its `schema_version` and every saved document
+as they are; removing a property, or changing its key, type or meaning, is a
+breaking change and takes a new `schema_version`.
 
 `voxel.audio_source` exposes resource, autoplay, loop, spatial, bus, gain,
 pitch, minimum and maximum distance, attenuation, cone, Doppler, reverb send,

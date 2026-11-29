@@ -107,6 +107,40 @@ impl Grid {
         })
     }
 
+    /// Creates a grid that owns the given voxels, x fastest, then y, then z,
+    /// without copying them. The palette is copied.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DimensionOutOfRange`] when an extent is outside `[1, 256]`,
+    /// [`Error::PaletteSizeMismatch`] when the palette is not 256 entries and
+    /// [`Error::CellCountMismatch`] when the count of voxels differs from the
+    /// volume.
+    pub fn from_cells(
+        dims: Dims,
+        origin: Vec3,
+        palette: &[Material],
+        cells: Vec<u8>,
+    ) -> Result<Self, Error> {
+        if !dims.is_valid() {
+            return Err(Error::DimensionOutOfRange);
+        }
+        if palette.len() != PALETTE_SIZE {
+            return Err(Error::PaletteSizeMismatch);
+        }
+        if cells.len() != dims.volume() {
+            return Err(Error::CellCountMismatch);
+        }
+        Ok(Self {
+            dims,
+            transform: Transform::new(Basis::IDENTITY, origin),
+            cells,
+            palette: palette.to_vec(),
+            version: 1,
+            transform_version: 1,
+        })
+    }
+
     /// The extent.
     pub const fn dims(&self) -> Dims {
         self.dims

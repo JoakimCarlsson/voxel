@@ -442,7 +442,13 @@ impl Bodies {
             return Ok(());
         };
         let dynamic = body.kind == Kind::Dynamic;
-        let Some(summary) = host.analyze(damage.slot, body.grid, body.anchor_below, dynamic)?
+        let Some(summary) = host.analyze(
+            damage.slot,
+            body.grid,
+            body.anchor_below,
+            body.anchor_sides,
+            dynamic,
+        )?
         else {
             return Ok(());
         };
@@ -593,6 +599,7 @@ impl Bodies {
     }
 
     /// Makes a body of one group of the kept fracture, and reports the split.
+    /// The piece is never held at its sides, whatever its source was.
     fn make_piece<H: Host>(
         &mut self,
         host: &mut H,
@@ -621,6 +628,7 @@ impl Bodies {
             fixed: Handle::default(),
             kind,
             anchor_below: anchor_below - i32::try_from(component.min[1]).unwrap_or(0),
+            anchor_sides: false,
             collider_version: 0,
             created_step: self.physics_step,
             fragment: true,

@@ -13,6 +13,8 @@
 //! - `stage`: [`Stage`], its entities and component stores
 //! - `physics`: the physics world, rigid and static bodies and the fixed step
 //! - `voxel_bodies`: voxel bodies and their destruction
+//! - `blueprint`: [`VoxelBodyBlueprint`], a voxel body's derived data built
+//!   ahead of the body, off the scene's thread
 //! - `motion`: transform resolution, body pose writeback and interpolation
 //! - `queries`: ray and shape casts, contact and destruction events
 //! - `changes`: the log of structural changes
@@ -34,6 +36,7 @@
 pub mod adapters;
 pub mod animation;
 pub mod audio;
+mod blueprint;
 pub mod bounds;
 pub mod camera;
 mod changes;
@@ -63,6 +66,7 @@ pub use animation::{
     basis_rotation, basis_scale,
 };
 pub use audio::SceneAudioStats;
+pub use blueprint::VoxelBodyBlueprint;
 pub use camera::Camera;
 pub use changes::{ChangeKind, ChangedComponent, SceneChange};
 pub use environment::{SceneEnvironment, WeatherImage, editor_environment};

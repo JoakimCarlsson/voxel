@@ -4,7 +4,7 @@ use voxel_document::{AssetReference, EnvironmentSettings, Guid, ParticleEffect};
 use voxel_grid::{Coord, Dims};
 use voxel_math::projection::ClipRange;
 use voxel_math::{Transform, Vec3};
-use voxel_render::frame::{BackgroundMode, LightKind};
+use voxel_render::frame::{BackgroundMode, Extent, GridFade, LightKind};
 use voxel_scene::Config;
 use voxel_slot::Handle;
 use voxel_stage::{Stage, apply_preview_environment, editor_environment};
@@ -120,6 +120,45 @@ fn grids_are_created_and_destroyed() {
     let owner = stage.component_entity(voxel_scene::ComponentKind::VoxelGrid, grid);
     stage.destroy_entity(owner).expect("destroys");
     assert!(stage.voxel_grids().is_empty());
+}
+
+#[test]
+fn a_grid_fade_is_clamped_reaches_the_frame_and_leaves_the_grid_alone() {
+    let mut stage = Stage::new();
+    let grid = stage
+        .create_voxel_grid_at(Dims { x: 2, y: 2, z: 2 }, Vec3::ZERO)
+        .expect("grid");
+    let fade = stage.voxel_grid_fade(grid).expect("fade");
+    assert_eq!(fade, GridFade::OPAQUE);
+    assert!((fade.amount() - 1.0).abs() < 1e-6 && !fade.complement());
+    let versions = {
+        let grid = stage.voxel_grid(grid).expect("grid");
+        (grid.version(), grid.transform_version())
+    };
+
+    stage.set_voxel_grid_fade(grid, 0.3, true);
+    let fade = stage.voxel_grid_fade(grid).expect("fade");
+    assert!((fade.amount() - 0.3).abs() < 1e-6 && fade.complement());
+    assert!(fade.is_drawn() && !fade.casts());
+    let frame = stage.render_frame(Extent {
+        width: 8,
+        height: 8,
+    });
+    assert_eq!(frame.grids[0].fade, fade);
+    drop(frame);
+
+    stage.set_voxel_grid_fade(grid, 4.0, false);
+    assert_eq!(stage.voxel_grid_fade(grid), Some(GridFade::OPAQUE));
+    stage.set_voxel_grid_fade(grid, -1.0, false);
+    let gone = stage.voxel_grid_fade(grid).expect("fade");
+    assert!(gone.amount().abs() < 1e-6 && !gone.is_drawn() && !gone.casts());
+    stage.set_voxel_grid_fade(grid, 0.5, false);
+    assert!(stage.voxel_grid_fade(grid).expect("fade").casts());
+
+    let after = stage.voxel_grid(grid).expect("grid");
+    assert_eq!((after.version(), after.transform_version()), versions);
+    stage.set_voxel_grid_fade(Handle::default(), 0.5, false);
+    assert!(stage.voxel_grid_fade(Handle::default()).is_none());
 }
 
 #[test]

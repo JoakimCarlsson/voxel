@@ -48,6 +48,9 @@ fn build(@builtin(workgroup_id) group_id: vec3<u32>, @builtin(local_invocation_i
         return;
     }
     let rec = grids[g];
+    if (!grid_casts(rec.dissolve)) {
+        return;
+    }
     let total = rec.dims.x * rec.dims.y * rec.dims.z;
     let bounds = vec3<i32>(frame.world_dims);
     let half_voxel = 0.5 * frame.voxel_size;
@@ -92,7 +95,7 @@ fn gather(@builtin(global_invocation_id) thread_id: vec3<u32>) {
         let g = candidates[pass_params.value + i];
         let rec = grids[g];
         let voxel = vec3<i32>(floor(world_to_grid(rec, centre - rec.origin) / frame.voxel_size));
-        if (any(voxel < vec3<i32>(0)) || any(voxel >= vec3<i32>(rec.dims))) {
+        if (!grid_casts(rec.dissolve) || any(voxel < vec3<i32>(0)) || any(voxel >= vec3<i32>(rec.dims))) {
             continue;
         }
         if (grid_voxel(rec, voxel) != 0u) {

@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use crate::cell_index;
 use crate::device::Gpu;
-use crate::frame::{AmbientSource, GridHandle, RenderFrame, WorldVolume as Placement};
+use crate::frame::{AmbientSource, GridHandle, RenderFrame, VoxelMemory, WorldVolume as Placement};
 use crate::gpu_light::GpuLight;
-use crate::grid_table::{GridRecord, GridStore, StoreBuffer};
+use crate::grid_table::{GridRecord, GridStore, PALETTE_BYTES, StoreBuffer, StoreChange};
 use crate::uniforms::{FrameHistory, FrameUniforms, GridCounts, WorldState};
 use crate::world::culling::{self, Visible};
 use crate::world::grow_buffer::GrowBuffer;
@@ -39,6 +39,8 @@ const FOLIAGE_RECORD: GridRecord = GridRecord {
     inverse_y: 1.0,
     basis_z: [0.0, 0.0, 1.0],
     inverse_z: 1.0,
+    dissolve: 0,
+    padding: [0; 3],
 };
 
 /// A single channel float map of `size` texels a side, and a view of it.
@@ -74,6 +76,11 @@ struct Target<'a> {
 }
 
 impl StoreBuffer for Target<'_> {
+    /// The largest size the device lets the buffer have.
+    fn limit_bytes(&self) -> u64 {
+        self.buffer.limit()
+    }
+
     /// Grows the buffer, keeping its contents.
     fn reserve_bytes(&mut self, bytes: u64) -> bool {
         self.buffer.reserve_keeping(self.gpu, bytes)
@@ -131,6 +138,11 @@ pub struct FrameBuffers {
     counts: GridCounts,
     /// The grids the last upload drew.
     drawn: Visible,
+    /// How full the voxel buffer was after the last upload.
+    memory: VoxelMemory,
+    /// Whether the last upload left grids out for want of room, which is
+    /// reported once until every grid fits again.
+    refusing: bool,
 }
 
 impl FrameBuffers {
@@ -167,6 +179,8 @@ impl FrameBuffers {
             index_words: Vec::new(),
             counts: GridCounts::default(),
             drawn: Visible::default(),
+            memory: VoxelMemory::default(),
+            refusing: false,
         };
         buffers.rebind(device);
         buffers
@@ -261,6 +275,36 @@ impl FrameBuffers {
         &self.drawn
     }
 
+    /// How full the voxel buffer was after the last upload.
+    pub fn voxel_memory(&self) -> VoxelMemory {
+        self.memory
+    }
+
+    /// Records how full the voxel buffer is after a store update of `change`,
+    /// and says on the standard error that grids were left out, once until
+    /// every grid fits again.
+    fn note_memory(&mut self, change: &StoreChange) {
+        let used_bytes = self.store.voxel_bytes();
+        self.memory = VoxelMemory {
+            used_bytes,
+            limit_bytes: self.voxels.limit(),
+            needed_bytes: used_bytes.saturating_add(change.refused_bytes),
+            refused_grids: change.refused,
+        };
+        let refusing = change.refused > 0;
+        if refusing && !self.refusing {
+            eprintln!(
+                "voxel: {} grids are not drawn: the voxels of the scene's grids need {} bytes in one GPU buffer, {} are in use and the limit of this GPU is {} bytes (a grid also needs one of {} palettes); they are drawn when room frees up",
+                change.refused,
+                self.memory.needed_bytes,
+                used_bytes,
+                self.memory.limit_bytes,
+                self.palettes.limit() / PALETTE_BYTES,
+            );
+        }
+        self.refusing = refusing;
+    }
+
     /// The world volume.
     pub fn world(&self) -> &Cells {
         &self.world
@@ -289,7 +333,10 @@ impl FrameBuffers {
     /// those changed, the world volume's work, the cell indexes, the smoke
     /// densities, the grids to draw, the sky light volume's work and the frame
     /// block. The sky light volume follows the camera while the ambient light
-    /// is the sky's and rays trace the world, and is off otherwise.
+    /// is the sky's and rays trace the world, and is off otherwise. A grid the
+    /// voxel or palette buffer has no room for within the device's limit is
+    /// left out of the grid table and of everything built from it, so it is
+    /// neither drawn nor traced until it fits.
     pub fn upload(
         &mut self,
         gpu: &Gpu,
@@ -302,17 +349,7 @@ impl FrameBuffers {
         let lights: Vec<GpuLight> = frame.lights.iter().map(GpuLight::from).collect();
         replaced |= self.lights.write(gpu, bytemuck::cast_slice(&lights));
 
-        let handles: Vec<GridHandle> = frame.grids.iter().map(|grid| grid.handle).collect();
-        let keys: Vec<GridKey> = frame
-            .grids
-            .iter()
-            .map(|grid| GridKey {
-                handle: grid.handle,
-                version: grid.version,
-                transform_version: grid.transform_version,
-            })
-            .collect();
-        let (current, change) = self.store.update(
+        let (slots, change) = self.store.update(
             &frame.grids,
             &mut Target {
                 buffer: &mut self.voxels,
@@ -324,6 +361,22 @@ impl FrameBuffers {
             },
         );
         replaced |= change.replaced;
+        self.note_memory(&change);
+        let mut handles: Vec<GridHandle> = Vec::with_capacity(slots.len());
+        let mut keys: Vec<GridKey> = Vec::with_capacity(slots.len());
+        let mut current: Vec<GridRecord> = Vec::with_capacity(slots.len());
+        for (grid, slot) in frame.grids.iter().zip(slots) {
+            let Some(record) = slot else {
+                continue;
+            };
+            handles.push(grid.handle);
+            keys.push(GridKey {
+                handle: grid.handle,
+                version: grid.version,
+                transform_version: grid.transform_version,
+            });
+            current.push(record);
+        }
 
         let mut table = current.clone();
         table.push(FOLIAGE_RECORD);
@@ -434,7 +487,7 @@ impl FrameBuffers {
 
     /// The grids the cell index lists: those the world volume does not hold
     /// whole, or every grid when no volume is in use, and none when the world
-    /// is off.
+    /// is off. A grid whose fade keeps it out of secondary rays is not listed.
     fn indexed_members(
         &self,
         records: &[GridRecord],
@@ -445,7 +498,10 @@ impl FrameBuffers {
             return Vec::new();
         }
         (0..records.len() as u32)
-            .filter(|&index| !active || !volume::grid_fits(&records[index as usize], placement))
+            .filter(|&index| {
+                let record = &records[index as usize];
+                record.casts() && (!active || !volume::grid_fits(record, placement))
+            })
             .collect()
     }
 }

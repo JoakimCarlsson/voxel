@@ -288,6 +288,8 @@ mod tests {
             inverse_y: 1.0,
             basis_z: [0.0, 0.0, 1.0],
             inverse_z: 1.0,
+            dissolve: 0,
+            padding: [0; 3],
         }
     }
 

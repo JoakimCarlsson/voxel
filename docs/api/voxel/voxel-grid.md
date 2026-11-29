@@ -16,7 +16,9 @@ A scene creates grids with `Scene::create_voxel_grid_at(dims, origin)`, which
 makes an empty grid of the default palette on a new entity, or
 `create_voxel_grid(entity, grid)`, which attaches a grid you built to an
 entity. `voxel_grid` and `voxel_grid_mut` look one up by handle and return
-`Option`. Shadow and occlusion rays cross between grids.
+`Option`. Shadow and occlusion rays cross between grids. How much of a grid is
+drawn is not part of the grid: the scene holds it, see
+[Grid fade](../scene/grid-fade.md).
 
 ## Layout
 
@@ -59,6 +61,15 @@ All cells start empty. Pass `voxel_stage::default_palette()` for the palette to
 give every id `default_material(id)`, so a grid has sensible physics for
 whichever band an author paints into before `set_material` is ever called. See
 [Material](material.md).
+
+```rust
+pub fn from_cells(dims: Dims, origin: Vec3, palette: &[Material], cells: Vec<u8>) -> Result<Grid, Error>
+```
+
+Creates a grid that owns the given cells, x fastest, then y, then z, without
+copying them; the palette is copied. Fails as `new` does, and with
+`CellCountMismatch` unless there are `dims.volume()` cells. Its `version()` is
+1.
 
 ## Reading and writing
 

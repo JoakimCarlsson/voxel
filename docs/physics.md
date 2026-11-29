@@ -131,7 +131,12 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   rebuilt collider costs one pass over the grid rather than a decomposition:
   rows are sorted into empty, full and mixed, and a full row between four
   full rows is open only at its two ends, so the inside of a solid body is
-  marked a row at a time.
+  marked a row at a time. That pass runs in the step after a grid changed, on
+  the thread that steps. A body created from a
+  [`VoxelBodyBlueprint`](api/voxel/voxel-body-blueprint.md) skips it: the
+  blueprint ran the same pass when it was built, on whichever thread the game
+  chose, and the body gets the finished shape at creation. The shape is a
+  function of the grid alone, so the simulation is the same either way.
 - **Voxel narrowphase** visits only the cells with an open face inside the
   overlap of the two bounding boxes. Cached surface bounds for each x row
   skip empty rows and clip the scan to surface cells. Each pair of cells is tested as two cubes
@@ -351,7 +356,11 @@ What the failures leave behind is decided by connectivity, never per voxel:
   largest component that is still anchored keeps the original body; on a static
   body an anchored component stays static, and every other component becomes a
   dynamic body of its own. `anchor_below` names the last grid row that counts
-  as anchored.
+  as anchored. `anchor_sides` also anchors a component that reaches one of the
+  four vertical faces of the grid, for terrain made of static bodies side by
+  side: each body is analysed alone, so ground that is undercut in one body
+  but continues into the next is held only by this flag. No connectivity is
+  followed across bodies. A piece that becomes a body of its own never has it.
 - The voxels that failed are flood filled the same way, so what breaks out is
   the chunk they form, not one body per voxel. A wall built with weak mortar
   between strong bricks therefore sheds bricks, because the joints fail first

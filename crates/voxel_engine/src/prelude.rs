@@ -8,8 +8,8 @@ pub use voxel_math::{Aabb, Basis, Mat4, Quat, Transform, Vec3};
 pub use voxel_render::frame::LightKind;
 pub use voxel_stage::{
     AnimationEvent, AnimationStatusEvent, AnimationStatusKind, BodyKind, Camera, ChangeKind,
-    ContactEvent, ContactPhase, FoliageWorld, Light, SceneChange, VoxelBodyConfig,
-    VoxelDestructionEvent, WaterColumn, WaterField, WaterSample, WaterWorld,
+    ContactEvent, ContactPhase, FoliageWorld, Light, SceneChange, VoxelBodyBlueprint,
+    VoxelBodyConfig, VoxelDestructionEvent, WaterColumn, WaterField, WaterSample, WaterWorld,
 };
 
 pub use crate::property;

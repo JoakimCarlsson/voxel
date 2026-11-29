@@ -43,7 +43,8 @@ pub struct Component {
     min: Coord,
     /// The largest coordinates of the group.
     max: Coord,
-    /// Whether a cell of the group is at or below the anchor layer.
+    /// Whether a cell of the group is at or below the anchor layer, or on a
+    /// side face of a grid that is held at its sides.
     anchored: bool,
     /// The group as a grid, until the caller takes it.
     piece: Option<Grid>,
@@ -109,12 +110,15 @@ impl Fracture {
     /// Finds the cells that fail under the stress and groups the rest.
     ///
     /// `anchor_below` is the layer at or below which a group is anchored;
-    /// negative anchors none. A dynamic source keeps its largest group; any
-    /// other keeps its largest anchored one. `None` when nothing fails.
+    /// negative anchors none. `anchor_sides` also anchors every group with a
+    /// cell on one of the four vertical faces of the grid: the first or last
+    /// x, or the first or last z. A dynamic source keeps its largest group;
+    /// any other keeps its largest anchored one. `None` when nothing fails.
     pub fn analyze(
         grid: &Grid,
         damage: &Damage,
         anchor_below: i32,
+        anchor_sides: bool,
         dynamic_source: bool,
     ) -> Option<Self> {
         let (low, high) = damage.touched()?;
@@ -165,9 +169,12 @@ impl Fracture {
             dims,
             &remaining,
             (Coord { x: 0, y: 0, z: 0 }, whole),
-            anchor_below,
+            Anchors {
+                below: anchor_below,
+                sides: anchor_sides,
+            },
         );
-        let failed = components(dims, &broken, (failed_low, failed_high), -1);
+        let failed = components(dims, &broken, (failed_low, failed_high), Anchors::NONE);
         let retained = retained_group(&solid, dynamic_source);
         let failed_mass = failed_mass(grid, &failed);
         let mut fracture = Self {
@@ -397,15 +404,41 @@ fn cut_runs(dims: Dims, cells: &[u8], (low, high): (Coord, Coord)) -> (Vec<Link>
     (links, rows)
 }
 
+/// What holds a group of cells in place.
+#[derive(Clone, Copy, Debug)]
+struct Anchors {
+    /// The layer at or below which a cell anchors its group; negative for
+    /// none.
+    below: i32,
+    /// Whether a cell on a vertical face of the grid anchors its group.
+    sides: bool,
+}
+
+impl Anchors {
+    /// Nothing is anchored.
+    const NONE: Self = Self {
+        below: -1,
+        sides: false,
+    };
+
+    /// Whether a run of a grid of extent `dims` anchors its group.
+    fn hold(self, dims: Dims, link: &Link) -> bool {
+        let low = i64::from(link.y) <= i64::from(self.below);
+        let side = self.sides
+            && (link.first == 0 || link.end == dims.x || link.z == 0 || link.z + 1 == dims.z);
+        low || side
+    }
+}
+
 /// Finds the face-connected groups among the cells of `cells` that are not
 /// zero, inside the box from `low` through `high`, in the order of their
-/// first cells. A group is anchored when one of its cells lies at or below
-/// the layer `anchor_below`.
+/// first cells. A group is anchored when one of its cells is held by
+/// `anchors`.
 fn components(
     dims: Dims,
     cells: &[u8],
     (low, high): (Coord, Coord),
-    anchor_below: i32,
+    anchors: Anchors,
 ) -> Vec<Component> {
     if dims.x == 0 || low.x > high.x || low.y > high.y || low.z > high.z {
         return Vec::new();
@@ -465,7 +498,7 @@ fn components(
         component.count += len;
         component.min = lowest(component.min, first);
         component.max = highest(component.max, last);
-        component.anchored = component.anchored || i64::from(link.y) <= i64::from(anchor_below);
+        component.anchored = component.anchored || anchors.hold(dims, &link);
     }
     result
 }
@@ -552,7 +585,15 @@ mod tests {
                 let cells: Vec<u8> = (0..dims.volume() as u32)
                     .map(|index| u8::from(scramble(index + round * 1000 + fill) % 100 < fill))
                     .collect();
-                let found = components(dims, &cells, whole, 0);
+                let found = components(
+                    dims,
+                    &cells,
+                    whole,
+                    Anchors {
+                        below: 0,
+                        sides: false,
+                    },
+                );
                 let expected = flooded(dims, &cells);
                 assert_eq!(found.len(), expected.len(), "fill {fill} round {round}");
                 for (component, group) in found.iter().zip(&expected) {
@@ -606,7 +647,7 @@ mod tests {
             1.0e9,
             &params,
         );
-        let Some(mut fracture) = Fracture::analyze(&grid, &damage, 0, false) else {
+        let Some(mut fracture) = Fracture::analyze(&grid, &damage, 0, false, false) else {
             panic!("the pillar should break");
         };
         assert_eq!(fracture.failed_cells().len(), 1);
@@ -632,7 +673,7 @@ mod tests {
     fn stress_below_strength_breaks_nothing() {
         let grid = pillar();
         let mut damage = Damage::new(&grid);
-        assert!(Fracture::analyze(&grid, &damage, 0, false).is_none());
+        assert!(Fracture::analyze(&grid, &damage, 0, false, false).is_none());
         let params = ImpactParams {
             radius: 0.06,
             falloff_radius: 0.05,
@@ -645,6 +686,107 @@ mod tests {
             1.0e-6,
             &params,
         );
-        assert!(Fracture::analyze(&grid, &damage, 0, false).is_none());
+        assert!(Fracture::analyze(&grid, &damage, 0, false, false).is_none());
+    }
+
+    /// A grid of one material with a floor, a pillar from the floor up to a
+    /// roof, and a roof that reaches the faces of the grid on every side.
+    fn roofed() -> Grid {
+        let palette: Vec<_> = (0..=255u8).map(default_material).collect();
+        let Ok(mut grid) = Grid::new(Dims { x: 5, y: 8, z: 5 }, Vec3::ZERO, &palette) else {
+            panic!("the grid should be valid");
+        };
+        let floor = CellBox {
+            min: Coord { x: 0, y: 0, z: 0 },
+            max: Coord { x: 4, y: 0, z: 4 },
+        };
+        assert!(grid.fill(floor, 140).is_ok());
+        let shaft = CellBox {
+            min: Coord { x: 2, y: 1, z: 2 },
+            max: Coord { x: 2, y: 6, z: 2 },
+        };
+        assert!(grid.fill(shaft, 140).is_ok());
+        let roof = CellBox {
+            min: Coord { x: 0, y: 7, z: 0 },
+            max: Coord { x: 4, y: 7, z: 4 },
+        };
+        assert!(grid.fill(roof, 140).is_ok());
+        grid
+    }
+
+    /// The fracture of the roofed grid with its pillar cut through at y 4.
+    fn undercut(grid: &Grid, anchor_sides: bool) -> Fracture {
+        let mut damage = Damage::new(grid);
+        let params = ImpactParams {
+            radius: 0.06,
+            falloff_radius: 0.05,
+            fixed_step_seconds: 1.0 / 60.0,
+        };
+        damage.add_impact(
+            grid,
+            &Transform::IDENTITY,
+            Vec3::new(0.25, 0.45, 0.25),
+            1.0e9,
+            &params,
+        );
+        let Some(fracture) = Fracture::analyze(grid, &damage, 0, anchor_sides, false) else {
+            panic!("the pillar should break");
+        };
+        fracture
+    }
+
+    #[test]
+    fn a_group_reaching_a_side_is_loose_without_side_anchors() {
+        let mut grid = roofed();
+        let mut fracture = undercut(&grid, false);
+        let solid = fracture.groups(Group::Solid);
+        assert_eq!(solid.len(), 2);
+        assert!(solid[0].anchored());
+        assert_eq!(solid[1].min(), Coord { x: 0, y: 5, z: 0 });
+        assert_eq!(solid[1].len(), 25 + 2);
+        assert!(!solid[1].anchored());
+        assert_eq!(fracture.retained(), Some(0));
+        let roof = fracture.groups_mut(Group::Solid)[1].take_piece();
+        assert_eq!(roof.as_ref().map(solid_cells), Some(27));
+        fracture.retain_in(&mut grid);
+        assert_eq!(grid.get(Coord { x: 0, y: 7, z: 0 }), Ok(0));
+    }
+
+    #[test]
+    fn a_group_reaching_a_side_is_anchored_with_side_anchors() {
+        let grid = roofed();
+        let fracture = undercut(&grid, true);
+        let solid = fracture.groups(Group::Solid);
+        assert_eq!(solid.len(), 2);
+        assert!(solid[0].anchored());
+        assert!(solid[1].anchored());
+        assert_eq!(fracture.groups(Group::Failed).len(), 1);
+        assert!(!fracture.groups(Group::Failed)[0].anchored());
+    }
+
+    #[test]
+    fn each_side_face_anchors_and_the_inside_does_not() {
+        let dims = Dims { x: 5, y: 4, z: 5 };
+        let whole = (Coord { x: 0, y: 0, z: 0 }, Coord { x: 4, y: 3, z: 4 });
+        let sides = Anchors {
+            below: -1,
+            sides: true,
+        };
+        let cell = |x: usize, y: usize, z: usize| {
+            let mut cells = vec![0u8; dims.volume()];
+            cells[(z * 4 + y) * 5 + x] = 1;
+            cells
+        };
+        for (x, y, z) in [(0, 2, 2), (4, 2, 2), (2, 2, 0), (2, 2, 4)] {
+            let found = components(dims, &cell(x, y, z), whole, sides);
+            assert_eq!(found.len(), 1);
+            assert!(found[0].anchored(), "{x} {y} {z}");
+            let plain = components(dims, &cell(x, y, z), whole, Anchors::NONE);
+            assert!(!plain[0].anchored(), "{x} {y} {z}");
+        }
+        for (x, y, z) in [(2, 0, 2), (2, 3, 2), (1, 1, 3)] {
+            let found = components(dims, &cell(x, y, z), whole, sides);
+            assert!(!found[0].anchored(), "{x} {y} {z}");
+        }
     }
 }

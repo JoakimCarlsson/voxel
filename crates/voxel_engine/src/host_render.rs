@@ -13,7 +13,9 @@ use voxel_window::Window;
 
 use crate::Scene;
 use crate::error::{EngineError, EngineResult};
-use crate::host_profile::{collect_gpu_profiles, record_gpu_memory, record_render_counters};
+use crate::host_profile::{
+    collect_gpu_profiles, record_gpu_memory, record_render_counters, record_voxel_memory,
+};
 
 /// What the render frame of the frame in flight is built from. The frame
 /// itself borrows the scene, so it is built where it is drawn, and nothing
@@ -125,7 +127,8 @@ impl RenderHost {
 
     /// Builds the render frame of the scene and draws it at `pixels` with the
     /// world rendered at the request's extent, recording the frame's counters
-    /// and handing the GPU's results to the profiler.
+    /// and handing the GPU's results to the profiler. The scene is then told
+    /// how full the renderer's voxel buffer is.
     ///
     /// # Errors
     ///
@@ -160,9 +163,14 @@ impl RenderHost {
         }
         self.renderer
             .set_render_extent(request.extent.width, request.extent.height);
-        let _zone = Zone::open(names::intern("draw"));
-        self.renderer.draw(&draw);
+        {
+            let _zone = Zone::open(names::intern("draw"));
+            self.renderer.draw(&draw);
+        }
         collect_gpu_profiles(&mut self.renderer);
+        let memory = self.renderer.voxel_memory();
+        record_voxel_memory(&memory);
+        scene.set_voxel_memory(memory);
         Ok(())
     }
 }

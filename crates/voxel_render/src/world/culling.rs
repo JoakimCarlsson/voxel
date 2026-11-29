@@ -2,6 +2,7 @@
 //!
 //! A grid whose box lies outside the view is not drawn at all; it stays in the
 //! grid table and the world volume, so it still casts shadows into the view.
+//! A grid faded out entirely is not drawn either, so it costs the pass nothing.
 //! Grids far from the camera are drawn first, nearest first, as the front faces
 //! of their boxes, so the depth test can reject a box behind what is already
 //! drawn before its fragment traces anything. Grids near the camera, whose
@@ -88,18 +89,20 @@ fn near_camera(record: &GridRecord, camera: &Camera) -> bool {
 }
 
 /// The grids of `records` to draw for `camera`; every grid, as back faces,
-/// without one.
+/// without one. A grid whose fade leaves it no pixel is never drawn.
 pub fn visible_grids(records: &[GridRecord], camera: Option<&Camera>) -> Visible {
     let Some(camera) = camera else {
         return Visible {
-            order: (0..records.len() as u32).collect(),
+            order: (0..records.len() as u32)
+                .filter(|&index| records[index as usize].is_drawn())
+                .collect(),
             far: 0,
         };
     };
     let mut far: Vec<(u32, f32)> = Vec::new();
     let mut near: Vec<u32> = Vec::new();
     for (index, record) in records.iter().enumerate() {
-        if !intersects_view(record, &camera.view_projection) {
+        if !record.is_drawn() || !intersects_view(record, &camera.view_projection) {
             continue;
         }
         if near_camera(record, camera) || camera.orthographic {
@@ -120,5 +123,38 @@ pub fn visible_grids(records: &[GridRecord], camera: Option<&Camera>) -> Visible
     Visible {
         order,
         far: far_count,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::GridFade;
+    use crate::grid_table::dissolve_of;
+
+    /// A record of eight voxels a side at the origin with a fade.
+    fn record(fade: GridFade) -> GridRecord {
+        GridRecord {
+            dims: [8; 3],
+            basis_x: [1.0, 0.0, 0.0],
+            inverse_x: 1.0,
+            basis_y: [0.0, 1.0, 0.0],
+            inverse_y: 1.0,
+            basis_z: [0.0, 0.0, 1.0],
+            inverse_z: 1.0,
+            dissolve: dissolve_of(fade),
+            ..GridRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_grid_faded_out_is_not_drawn() {
+        let records = [
+            record(GridFade::OPAQUE),
+            record(GridFade::new(0.0, false)),
+            record(GridFade::new(0.25, true)),
+            record(GridFade::new(0.0, true)),
+        ];
+        assert_eq!(visible_grids(&records, None).order, vec![0, 2]);
     }
 }

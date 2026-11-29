@@ -3,9 +3,11 @@
 
 use voxel_grid::Grid;
 use voxel_math::{Transform, Vec3};
+use voxel_physics::shape::Cuboid;
 use voxel_scene::{Body, BodyKind, ComponentKind, Config, Motion};
 use voxel_slot::Handle;
 
+use crate::destruction::replace_shapes;
 use crate::error::StageError;
 use crate::physics::{plain_rigid, plain_static};
 use crate::records::{GridEntry, VoxelBodyConfig, default_palette};
@@ -53,6 +55,14 @@ impl Stage {
         }
     }
 
+    /// Fails unless an entity is live and has no voxel body, voxel grid,
+    /// rigid body or static body, the slots a voxel body takes.
+    pub(crate) fn require_voxel_body_slots(&self, entity: Handle) -> Result<(), StageError> {
+        self.require_free(entity, ComponentKind::VoxelBody, "a voxel body")?;
+        self.require_free(entity, ComponentKind::VoxelGrid, "a voxel grid")?;
+        self.require_free_physics_body(entity)
+    }
+
     /// Creates a voxel body and its grid on an entity, with a physics body of
     /// the kind the configuration names.
     ///
@@ -65,14 +75,29 @@ impl Stage {
         entity: Handle,
         config: VoxelBodyConfig,
     ) -> Result<Handle, StageError> {
-        self.require_free(entity, ComponentKind::VoxelBody, "a voxel body")?;
-        self.require_free(entity, ComponentKind::VoxelGrid, "a voxel grid")?;
-        self.require_free_physics_body(entity)?;
-        let mut grid = Grid::new(config.dims, Vec3::ZERO, &default_palette())
+        self.require_voxel_body_slots(entity)?;
+        let grid = Grid::new(config.dims, Vec3::ZERO, &default_palette())
             .map_err(|error| StageError::new(format!("cannot create a voxel grid: {error:?}")))?;
+        Ok(self.insert_voxel_body(entity, config, GridEntry::new(grid), None))
+    }
+
+    /// Makes a grid the grid of a new voxel body on an entity whose slots are
+    /// free, with a physics body of the kind the configuration names, at the
+    /// entity's pose. `prebuilt` is the collision shape of the grid when it
+    /// was built ahead, none inside when no voxel is solid: the physics body
+    /// gets it now and the next step has no collider to build. Without it the
+    /// next step builds the collider from the grid.
+    pub(crate) fn insert_voxel_body(
+        &mut self,
+        entity: Handle,
+        config: VoxelBodyConfig,
+        mut entry: GridEntry,
+        prebuilt: Option<Option<Cuboid>>,
+    ) -> Handle {
         let transform = self.entity_global_transform(entity);
-        grid.set_transform(&transform);
-        let grid = self.grids.insert(GridEntry::new(grid));
+        entry.grid.set_transform(&transform);
+        let version = entry.grid.version();
+        let grid = self.grids.insert(entry);
         self.register(entity, ComponentKind::VoxelGrid, grid);
         let (rigid, fixed) =
             self.new_physics_body(config.kind, &transform, &Motion::default(), grid);
@@ -81,21 +106,27 @@ impl Stage {
         } else {
             self.register(entity, ComponentKind::StaticBody, fixed);
         }
-        let state = Body {
+        let mut state = Body {
             grid,
             rigid,
             fixed,
             kind: config.kind,
             anchor_below: config.anchor_below,
+            anchor_sides: config.anchor_sides,
             collider_version: 0,
             created_step: self.sim.table.physics_step(),
             fragment: false,
         };
+        if let Some(shape) = prebuilt
+            && replace_shapes(&mut self.sim.world, &state, shape.as_ref(), false).is_ok()
+        {
+            state.collider_version = version;
+        }
         let handle = self.sim.table.insert(state);
         self.register(entity, ComponentKind::VoxelBody, handle);
         self.attach_body_slot(entity, &state);
         self.refresh_component_active(entity);
-        Ok(handle)
+        handle
     }
 
     /// Creates a voxel body on a new entity at a pose.
@@ -249,7 +280,8 @@ impl Stage {
     }
 
     /// Turns the voxel grid of an entity into the grid of a voxel body,
-    /// keeping its voxels and palette.
+    /// keeping its voxels and palette. `anchor_below` and `anchor_sides` are
+    /// those of [`VoxelBodyConfig`].
     ///
     /// # Errors
     ///
@@ -259,6 +291,7 @@ impl Stage {
         entity: Handle,
         kind: BodyKind,
         anchor_below: i32,
+        anchor_sides: bool,
     ) -> Result<(), StageError> {
         if self.find_voxel_body(entity).is_some() {
             return Ok(());
@@ -277,6 +310,7 @@ impl Stage {
                 dims: source.dims(),
                 kind,
                 anchor_below,
+                anchor_sides,
             },
         )?;
         let grid = self

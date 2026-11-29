@@ -39,8 +39,12 @@ struct PixelOut {
     @builtin(frag_depth) depth: f32,
 }
 
-// Traces the ray through the pixel into a grid and writes what it hits.
+// Traces the ray through the pixel into a grid and writes what it hits. A
+// fading grid is left out of the pixels its dither does not give it.
 fn shade_primary(frag_coord: vec4<f32>, grid_index: u32) -> PixelOut {
+    if (grid_dissolved(grids[grid_index].dissolve, vec2<i32>(frag_coord.xy))) {
+        discard;
+    }
     let ndc = (frag_coord.xy / vec2<f32>(frame.extent)) * 2.0 - 1.0;
     let ray = camera_ray(vec2<f32>(ndc.x, -ndc.y));
 

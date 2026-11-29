@@ -23,6 +23,7 @@ fn filled_body(
                 dims,
                 kind,
                 anchor_below,
+                anchor_sides: false,
             },
             Transform::new(Basis::IDENTITY, at),
         )
@@ -209,6 +210,99 @@ fn small_fragments_are_debris() {
             assert!(voxels.solid_count() <= 50 && voxels.dims().iter().all(|n| *n <= 7));
         }
     }
+}
+
+/// Drops a heavy ball on a static block whose top four layers are a roof over
+/// a hollow, joined to nothing but the sides of the grid, and returns how many
+/// bodies destruction made and the most cells any dynamic body other than the
+/// ball held while the roof was hit.
+fn hit_undercut_roof(anchor_sides: bool) -> (u32, usize) {
+    let mut stage = Stage::new();
+    let dims = Dims {
+        x: 20,
+        y: 12,
+        z: 20,
+    };
+    let ground = stage
+        .create_voxel_body_at(
+            VoxelBodyConfig {
+                dims,
+                kind: BodyKind::Static,
+                anchor_below: 0,
+                anchor_sides,
+            },
+            Transform::new(Basis::IDENTITY, Vec3::ZERO),
+        )
+        .expect("the body is created");
+    let grid = stage.voxel_body(ground).expect("the body is live").grid;
+    let brick = material_band_first(MaterialType::Brick);
+    for (low, high) in [(0, 1), (8, 11)] {
+        stage
+            .voxel_grid_mut(grid)
+            .expect("the grid is live")
+            .fill(
+                CellBox {
+                    min: Coord { x: 0, y: low, z: 0 },
+                    max: Coord {
+                        x: 19,
+                        y: high,
+                        z: 19,
+                    },
+                },
+                brick,
+            )
+            .expect("the cells are filled");
+    }
+    let ball = filled_body(
+        &mut stage,
+        Dims { x: 8, y: 8, z: 8 },
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(0.6, 6.0, 0.6),
+        MaterialType::HeavyMetal,
+    );
+    let ball_rigid = rigid_of(&stage, ball);
+    stage
+        .physics_mut()
+        .rigid_body_mut(ball_rigid)
+        .set_linear_velocity(Vec3::new(0.0, -22.0, 0.0));
+    let mut created = 0;
+    let mut largest = 0;
+    for _ in 0..60 {
+        run(&mut stage, 1);
+        created += stage.destruction_stats().bodies_created;
+        for body in stage.voxel_bodies() {
+            if *body == ball || stage.voxel_body_kind(*body) != Some(BodyKind::Dynamic) {
+                continue;
+            }
+            let cells = stage
+                .voxel_body_grid(*body)
+                .and_then(|handle| stage.voxel_grid(handle))
+                .map_or(0, |grid| {
+                    grid.cells().iter().filter(|cell| **cell != 0).count()
+                });
+            largest = largest.max(cells);
+        }
+    }
+    (created, largest)
+}
+
+/// An undercut roof that reaches the sides of a static body falls as one
+/// piece when the body is anchored below only.
+#[test]
+fn an_undercut_roof_falls_without_side_anchors() {
+    let (created, largest) = hit_undercut_roof(false);
+    assert!(created > 0, "the roof broke");
+    assert!(largest >= 1000, "the roof fell as {largest} cells");
+}
+
+/// The same roof stays in place when the body is held at its sides: only the
+/// chunks the impact broke out move.
+#[test]
+fn an_undercut_roof_holds_with_side_anchors() {
+    let (created, largest) = hit_undercut_roof(true);
+    assert!(created > 0, "the roof broke");
+    assert!(largest < 1000, "a piece of {largest} cells came loose");
 }
 
 /// A dynamic body that falls below the lowest height is queued for destruction

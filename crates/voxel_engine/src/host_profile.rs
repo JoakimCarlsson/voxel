@@ -12,7 +12,7 @@ use std::sync::Arc;
 use voxel_core::Zone;
 use voxel_diagnostic::{Counter, FrameProfiler, active, model, names};
 use voxel_render::Renderer;
-use voxel_render::frame::RenderFrame;
+use voxel_render::frame::{RenderFrame, VoxelMemory};
 use voxel_ui::Handle as Control;
 use voxel_ui::World as ControlWorld;
 
@@ -165,6 +165,23 @@ pub fn record_gpu_memory(renderer: &Renderer) {
         );
         counter("gpu/allocated MB", allocated as f64 / BYTES_PER_MEGABYTE);
     }
+}
+
+/// Records how full the renderer's voxel buffer is as counters when a profile
+/// is recording.
+pub fn record_voxel_memory(memory: &VoxelMemory) {
+    if !active::profiling() {
+        return;
+    }
+    counter(
+        "render/voxel buffer MB",
+        memory.used_bytes as f64 / BYTES_PER_MEGABYTE,
+    );
+    counter(
+        "render/voxel buffer limit MB",
+        memory.limit_bytes as f64 / BYTES_PER_MEGABYTE,
+    );
+    counter("render/refused grids", f64::from(memory.refused_grids));
 }
 
 /// Counts a control and all its descendants.
