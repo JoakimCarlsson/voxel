@@ -3,7 +3,7 @@
 // checkerboard writes its own surface, and beside it the tinted share of what
 // lies behind that passes through and the fog and particle light in front of
 // it, which the temporal pass combines with the neighbouring samples. Needs frame.wgsl, trace.wgsl,
-// lighting.wgsl, noise.wgsl, light_sample.wgsl, atmosphere.wgsl, sky.wgsl and
+// sky_light.wgsl, lighting.wgsl, noise.wgsl, light_sample.wgsl, atmosphere.wgsl, sky.wgsl and
 // fog.wgsl. A water surface in front of the pixel is shaded over it by
 // water_shade.wgsl, which it needs too.
 
@@ -67,19 +67,67 @@ fn clouded_sky(px: vec2<i32>, direction: vec3<f32>) -> vec3<f32> {
 }
 
 // The fog light along the ray of `px` up to a surface at `distance`, or the sky,
-// read from the integrated froxel volume; the near side of the first slice is dark.
-fn froxel_fog_light(px: vec2<i32>, distance: f32) -> vec3<f32> {
+// read from the integrated froxel volume; the near side of the first slice is
+// dark. The fourth component is the share of the sky's ambient light that
+// reaches the fog along that path.
+fn froxel_fog_light(px: vec2<i32>, distance: f32) -> vec4<f32> {
     let uv = (vec2<f32>(px) + 0.5) / vec2<f32>(frame.extent);
     let slice = froxel_depth(fog_reach(distance)) * f32(FROXEL_DIMS.z) - 1.0;
     let cell = vec3<f32>(uv * vec2<f32>(FROXEL_DIMS.xy) - 0.5, max(slice, 0.0));
-    return froxel_trilinear(fog_light, cell).rgb * clamp(slice + 1.0, 0.0, 1.0);
+    let light = froxel_trilinear(fog_light, cell);
+    return vec4<f32>(light.rgb * clamp(slice + 1.0, 0.0, 1.0), light.a);
 }
 
-// `color` seen through the fog along the ray of `px` to a surface at `distance`, or the sky: faded toward the ambient-lit fog colour by the closed-form transmittance, plus the light the fog scatters.
+// `color` seen through the fog along the ray of `px` to a surface at `distance`, or the sky: faded toward the ambient-lit fog colour by the closed-form transmittance, as far as the sky's ambient light reaches the fog, plus the light the fog scatters.
 fn fogged(px: vec2<i32>, color: vec3<f32>, distance: f32) -> vec3<f32> {
     let ray = pixel_ray(px);
     let transmittance = fog_transmittance(ray.origin, ray.direction, fog_reach(distance));
-    return mix(fog_radiance(), color, transmittance) + froxel_fog_light(px, distance);
+    let light = froxel_fog_light(px, distance);
+    return color * transmittance + fog_radiance() * ((1.0 - transmittance) * light.a) + light.rgb;
+}
+
+// The filtered visibility at `px` when no half-resolution sample around it
+// lies on its surface, as for a face one pixel wide: the mean of the samples
+// of the other surfaces. Their ambient share holds for the pixel as well, but
+// their light visibility only where a light reaches them, since a surface no
+// light reaches is traced as fully visible; when none of them is lit, the
+// light visibility is returned as minus one, for the ambient light that
+// reaches the pixel to stand in for, so such a face is dark where the sky is
+// hidden instead of fully lit.
+fn borrowed_visibility(px: vec2<i32>) -> vec3<f32> {
+    let coord = vec2<f32>(px) * 0.5;
+    let nearest = vec2<i32>(round(coord));
+    let last = vec2<i32>(visibility_extent()) - 1;
+    var ambient = 0.0;
+    var ambient_weight = 0.0;
+    var lit = vec2<f32>(0.0);
+    var lit_weight = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let tap = clamp(nearest + vec2<i32>(x, y), vec2<i32>(0), last);
+            let tap_pixel = representative_pixel(tap);
+            if (textureLoad(gbuffer_position, tap_pixel, 0).w <= 0.0) {
+                continue;
+            }
+            let offset = vec2<f32>(tap) - coord;
+            let weight = exp(-2.0 * dot(offset, offset));
+            let visibility = textureLoad(visibility_filtered, tap, 0).xyz;
+            ambient += visibility.z * weight;
+            ambient_weight += weight;
+            if (luminance(textureLoad(irradiance_unshadowed, tap_pixel, 0).rgb) > 0.0) {
+                lit += visibility.xy * weight;
+                lit_weight += weight;
+            }
+        }
+    }
+    if (ambient_weight <= 1e-6) {
+        return textureLoad(visibility_filtered, clamp(nearest, vec2<i32>(0), last), 0).xyz;
+    }
+    let share = ambient / ambient_weight;
+    if (lit_weight <= 1e-6) {
+        return vec3<f32>(-1.0, -1.0, share);
+    }
+    return vec3<f32>(lit / lit_weight, share);
 }
 
 // The filtered visibility at `px`, from the 3x3 half-resolution samples of the same surface and plane.
@@ -109,7 +157,7 @@ fn upsampled_visibility(px: vec2<i32>, position: vec3<f32>, surface: u32) -> vec
     if (weight_sum > 1e-6) {
         return sum / weight_sum;
     }
-    return textureLoad(visibility_filtered, clamp(nearest, vec2<i32>(0), last), 0).xyz;
+    return borrowed_visibility(px);
 }
 
 // The reflected radiance at `px` from the matching half-resolution samples, or -1 when none matches.
@@ -151,7 +199,7 @@ struct GlassShade {
 // The light the glass surface of `material` in `rec` sends back along
 // `direction` from `position`, its sky and direct-light reflections and its
 // own diffuse share, and the tinted share of what lies behind it that passes
-// through.
+// through. The sky and the ambient light count as far as they reach the glass.
 fn shade_glass(rec: GridRecord, material: u32, face: u32, position: vec3<f32>, direction: vec3<f32>) -> GlassShade {
     let base = palette_color(rec.palette_offset, material);
     let surface = palette_surface(rec.palette_offset, material);
@@ -163,10 +211,12 @@ fn shade_glass(rec: GridRecord, material: u32, face: u32, position: vec3<f32>, d
     let n_dot_v = max(dot(normal, view), 1e-4);
     let fresnel = 0.04 + 0.96 * pow(1.0 - n_dot_v, 5.0);
     let roughness = clamp(surface.r, 0.02, 1.0);
+    let sky_share = sky_surface_light(position, normal);
     var reflection = frame.ambient;
     if (frame.background_mode == BACKGROUND_SKY) {
         reflection = sky(reflect(direction, normal));
     }
+    reflection *= sky_share;
     for (var i = 0u; i < frame.light_count; i++) {
         let light = lights[i];
         if ((light.flags & FLAG_LIGHTS_SCENE) == 0u) {
@@ -187,7 +237,7 @@ fn shade_glass(rec: GridRecord, material: u32, face: u32, position: vec3<f32>, d
     let tint = mix(vec3<f32>(1.0), base.rgb, 0.5);
     var shade: GlassShade;
     shade.surface = reflection * fresnel
-        + base.rgb * frame.ambient * ((1.0 - transmission) * (1.0 - fresnel) / 3.14159265);
+        + base.rgb * frame.ambient * (sky_share * (1.0 - transmission) * (1.0 - fresnel) / 3.14159265);
     shade.transmittance = tint * (transmission * (1.0 - fresnel));
     return shade;
 }
@@ -204,20 +254,24 @@ fn shade_glass_pixel(px: vec2<i32>, position: vec3<f32>, surface: u32) -> GlassS
 // The opaque surface the primary ray of `px` stopped at.
 fn shade_surface(px: vec2<i32>, position: vec4<f32>, surface: u32) -> vec3<f32> {
     let albedo = textureLoad(gbuffer_albedo, px, 0);
-    let visibility = upsampled_visibility(px, position.xyz, surface);
+    let normal = surface_normal(surface);
+    let sky_share = sky_surface_light(position.xyz, normal);
+    var visibility = upsampled_visibility(px, position.xyz, surface);
+    if (visibility.x < 0.0) {
+        visibility = vec3<f32>(vec2<f32>(visibility.z * sky_share), visibility.z);
+    }
     let irradiance = textureLoad(irradiance_unshadowed, px, 0).rgb * visibility.x;
     let specular = textureLoad(specular_unshadowed, px, 0).rgb * visibility.y;
     let material = textureLoad(gbuffer_material, px, 0);
     let metallic = material.g;
     let roughness = material.r;
-    let normal = surface_normal(surface);
     let view = select(normalize(frame.camera_position - position.xyz), -frame.camera_forward, frame.orthographic != 0u);
     let n_dot_v = saturate(dot(normal, view));
     let f0 = mix(vec3<f32>(0.04), albedo.rgb, metallic);
     let grazing = max(vec3<f32>(1.0 - roughness), f0);
     let fresnel = f0 + (grazing - f0) * pow(1.0 - n_dot_v, 5.0);
     let diffuse_color = albedo.rgb * (1.0 - metallic) * (1.0 - fresnel);
-    let ambient = frame.ambient * visibility.z;
+    let ambient = frame.ambient * (visibility.z * sky_share);
     var color = diffuse_color * (irradiance * (1.0 / 3.14159265) + ambient)
         + fresnel * (specular + ambient)
         + albedo.rgb * albedo.a;

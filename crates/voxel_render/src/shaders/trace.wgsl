@@ -147,13 +147,136 @@ fn trace_grid(
     return false;
 }
 
-fn grid_trace_any(g: u32, origin: vec3<f32>, direction: vec3<f32>, t_max: f32) -> bool {
-    var hit = empty_hit(t_max, g);
-    return trace_grid(g, origin, direction, t_max, 0.0, &hit);
+// Walks `origin + t * direction` through the bricks of grid `g`, four voxels
+// a side, and reports the first one that holds a voxel, whatever the voxel
+// lets through. The brick the ray starts in is passed over, so a ray leaves
+// the surface it starts beside. A ray takes a quarter of the steps of
+// `trace_grid` at most and sees the grid up to a brick thicker than it is,
+// which suits rays that ask how open a place is and not what exactly they
+// hit. The hit names the material of the voxel the ray enters the brick at,
+// zero when that voxel is empty.
+fn trace_grid_bricks(
+    g: u32,
+    origin: vec3<f32>,
+    direction: vec3<f32>,
+    t_max: f32,
+    hit: ptr<function, Hit>,
+) -> bool {
+    let rec = grids[g];
+    let scale = frame.voxel_size * 4.0;
+    let dir = nonzero_direction(world_to_grid(rec, direction));
+    let o = world_to_grid(rec, origin - rec.origin) / scale;
+    let t_limit = t_max / scale;
+    let bounds = vec3<f32>(rec.dims) * 0.25;
+    let inv = 1.0 / dir;
+    let t_lower = -o * inv;
+    let t_upper = (bounds - o) * inv;
+    let t_near = min(t_lower, t_upper);
+    let t_far = max(t_lower, t_upper);
+    let t_entry = max(max(t_near.x, t_near.y), max(t_near.z, 0.0));
+    let t_exit = min(min(t_far.x, t_far.y), min(t_far.z, t_limit));
+    if (t_entry >= t_exit) {
+        return false;
+    }
+
+    let brick_extent = (rec.dims + 3u) >> vec3<u32>(2u);
+    let block_extent = (rec.dims + 15u) >> vec3<u32>(4u);
+    let brick_base = rec.voxel_word_offset + ((rec.dims.x * rec.dims.y * rec.dims.z + 3u) >> 2u);
+    let block_base = brick_base + ((brick_extent.x * brick_extent.y * brick_extent.z + 31u) >> 5u);
+    let last = vec3<i32>(brick_extent) - 1;
+    var cell = clamp(vec3<i32>(floor(o + dir * t_entry)), vec3<i32>(0), last);
+    let step_dir = vec3<i32>(sign(dir));
+    let t_delta = abs(inv);
+    var t_next = (vec3<f32>(cell) + max(vec3<f32>(step_dir), vec3<f32>(0.0)) - o) * inv;
+
+    var face = 0u;
+    if (t_entry > 0.0) {
+        if (t_near.x >= t_near.y && t_near.x >= t_near.z) {
+            face = face_of(0, step_dir.x);
+        } else if (t_near.y >= t_near.z) {
+            face = face_of(1, step_dir.y);
+        } else {
+            face = face_of(2, step_dir.z);
+        }
+    }
+
+    var passing = t_entry <= 0.0;
+    var t = t_entry;
+    let max_steps = brick_extent.x + brick_extent.y + brick_extent.z;
+    for (var i = 0u; i <= max_steps; i++) {
+        trace_steps += 1u;
+        if (t >= t_exit) {
+            return false;
+        }
+        if (!occupancy_bit(block_base, block_extent, vec3<u32>(cell >> vec3<u32>(2u)))) {
+            let lo = vec3<f32>(cell & vec3<i32>(~3));
+            let t_out = max((lo - o) * inv, (lo + 4.0 - o) * inv);
+            let exit_axis = min_axis(t_out);
+            if (t_out[exit_axis] > t) {
+                t = t_out[exit_axis];
+                if (t >= t_exit) {
+                    return false;
+                }
+                cell = vec3<i32>(floor(o + dir * t));
+                cell[exit_axis] = select(i32(lo[exit_axis]) - 1, i32(lo[exit_axis]) + 4, step_dir[exit_axis] > 0);
+                if (any(cell < vec3<i32>(0)) || any(cell > last)) {
+                    return false;
+                }
+                t_next = (vec3<f32>(cell) + max(vec3<f32>(step_dir), vec3<f32>(0.0)) - o) * inv;
+                face = face_of(exit_axis, step_dir[exit_axis]);
+                passing = false;
+                continue;
+            }
+        } else if (!passing && occupancy_bit(brick_base, brick_extent, vec3<u32>(cell))) {
+            let voxel = clamp(vec3<i32>(floor((o + dir * t) * 4.0 - face_normal(face) * 0.5)), vec3<i32>(0), vec3<i32>(rec.dims) - 1);
+            (*hit).t = t * scale;
+            (*hit).grid = g;
+            (*hit).material = material_at(rec, voxel);
+            (*hit).face = face;
+            return true;
+        }
+        passing = false;
+        let axis = min_axis(t_next);
+        t = t_next[axis];
+        cell[axis] += step_dir[axis];
+        t_next[axis] += t_delta[axis];
+        face = face_of(axis, step_dir[axis]);
+        if (cell[axis] < 0 || cell[axis] > last[axis]) {
+            return false;
+        }
+    }
+    return false;
+}
+
+// The distance along the ray at which it enters the bounds of grid `g`, zero
+// when it starts inside them, or a negative number when it does not cross them
+// within `t_max`.
+fn grid_entry(g: u32, origin: vec3<f32>, direction: vec3<f32>, t_max: f32) -> f32 {
+    let rec = grids[g];
+    let dir = nonzero_direction(world_to_grid(rec, direction));
+    let o = world_to_grid(rec, origin - rec.origin) / frame.voxel_size;
+    let inv = 1.0 / dir;
+    let t_lower = -o * inv;
+    let t_upper = (vec3<f32>(rec.dims) - o) * inv;
+    let t_near = min(t_lower, t_upper);
+    let t_far = max(t_lower, t_upper);
+    let t_entry = max(max(t_near.x, t_near.y), max(t_near.z, 0.0));
+    let t_exit = min(min(t_far.x, t_far.y), min(t_far.z, t_max / frame.voxel_size));
+    if (t_entry >= t_exit) {
+        return -1.0;
+    }
+    return t_entry * frame.voxel_size;
 }
 
 // Walks the coarse cell index at word `base` of the index buffer along a ray
-// and traces every grid that a visited cell lists.
+// and traces every grid that a visited cell lists. A grid spans many cells, so
+// it is traced in one of them only: the cell the ray enters its bounds in, or
+// the first cell of the walk when the ray is inside them by then. The last
+// few grids dealt with are remembered, so the cells that list them again skip
+// them without finding where the ray enters them. With `any_hit` it stops at
+// the first hit it finds, which need not be the nearest, and leaves it in
+// `closest`. With `bricks` it walks the bricks of each grid instead of its
+// voxels, as `trace_grid_bricks` does.
 fn index_trace(
     base: u32,
     origin: vec3<f32>,
@@ -162,6 +285,7 @@ fn index_trace(
     t_max: f32,
     self_grid: u32,
     any_hit: bool,
+    bricks: bool,
     closest: ptr<function, Hit>,
 ) -> bool {
     let dims = vec3<u32>(aux_words[base], aux_words[base + 1u], aux_words[base + 2u]);
@@ -188,7 +312,8 @@ fn index_trace(
     let t_delta = abs(inv);
     var c = clamp(vec3<i32>(floor(o + dir * t_entry)), vec3<i32>(0), vec3<i32>(dims) - 1);
     var t_next = (vec3<f32>(c) + max(vec3<f32>(step_dir), vec3<f32>(0.0)) - o) * inv;
-    var tested = vec4<u32>(NO_GRID);
+    var t_in = t_entry;
+    var settled = vec4<u32>(NO_GRID);
     var found = false;
     let max_cells = dims.x + dims.y + dims.z + 3u;
     for (var i = 0u; i < max_cells; i++) {
@@ -196,32 +321,44 @@ fn index_trace(
             + 2u * ((u32(c.z) * dims.y + u32(c.y)) * dims.x + u32(c.x));
         let offset = aux_words[entry];
         let count = aux_words[entry + 1u];
+        let axis = min_axis(t_next);
+        let t_out = t_next[axis];
         for (var k = 0u; k < count; k++) {
             let g = aux_words[offset + k];
-            if (any(tested == vec4<u32>(g))) {
+            if (any(settled == vec4<u32>(g))) {
                 continue;
             }
-            tested = vec4<u32>(g, tested.xyz);
             let start = select(origin, self_origin, g == self_grid);
-            if (any_hit) {
-                if (grid_trace_any(g, start, direction, t_max)) {
+            let entered = grid_entry(g, start, direction, (*closest).t);
+            if (entered >= t_out * cell) {
+                continue;
+            }
+            settled = vec4<u32>(g, settled.xyz);
+            if (entered < 0.0 || (i != 0u && entered < t_in * cell)) {
+                continue;
+            }
+            var hit = empty_hit((*closest).t, g);
+            var struck = false;
+            if (bricks) {
+                struck = trace_grid_bricks(g, start, direction, (*closest).t, &hit);
+            } else {
+                struck = trace_grid(g, start, direction, (*closest).t, 0.0, &hit);
+            }
+            if (struck) {
+                *closest = hit;
+                if (any_hit) {
                     return true;
                 }
-            } else {
-                var hit = empty_hit((*closest).t, g);
-                if (trace_grid(g, start, direction, (*closest).t, 0.0, &hit)) {
-                    *closest = hit;
-                    found = true;
-                }
+                found = true;
             }
         }
-        let axis = min_axis(t_next);
-        if (found && (*closest).t <= t_next[axis] * cell) {
+        if (found && (*closest).t <= t_out * cell) {
             break;
         }
-        if (t_next[axis] >= t_exit) {
+        if (t_out >= t_exit) {
             break;
         }
+        t_in = t_out;
         c[axis] += step_dir[axis];
         t_next[axis] += t_delta[axis];
         if (c[axis] < 0 || c[axis] >= i32(dims[axis])) {
@@ -358,25 +495,52 @@ fn indexes_trace(
     direction: vec3<f32>,
     self_grid: u32,
     any_hit: bool,
+    bricks: bool,
     closest: ptr<function, Hit>,
 ) -> bool {
     var found = false;
     let near = aux_words[frame.fallback_base + FALLBACK_NEAR_WORD];
-    if (near != 0u && index_trace(near, origin, self_origin, direction, (*closest).t, self_grid, any_hit, closest)) {
+    if (near != 0u
+        && index_trace(near, origin, self_origin, direction, (*closest).t, self_grid, any_hit, bricks, closest)) {
         if (any_hit) {
             return true;
         }
         found = true;
     }
-    if (index_trace(frame.fallback_base, origin, self_origin, direction, (*closest).t, self_grid, any_hit, closest)) {
+    if (index_trace(frame.fallback_base, origin, self_origin, direction, (*closest).t, self_grid, any_hit, bricks, closest)) {
         found = true;
     }
     return found;
 }
 
+// Whether anything lies along the ray, and a hit along it in `found`, which
+// need not be the nearest; `self_origin` replaces the origin for the grid the
+// ray starts on, so it can leave its own surface. Grids inside the world volume
+// are found through it and the others through the cell indexes.
+fn world_trace_any_hit(
+    origin: vec3<f32>,
+    self_origin: vec3<f32>,
+    direction: vec3<f32>,
+    t_max: f32,
+    self_grid: u32,
+    found: ptr<function, Hit>,
+) -> bool {
+    *found = empty_hit(t_max, NO_GRID);
+    if (frame.world_enabled == 0u) {
+        return false;
+    }
+    if (world_trace_volume_hit(origin, self_origin, direction, t_max, self_grid, found)) {
+        return true;
+    }
+    if (frame.fallback_grid_count != 0u) {
+        *found = empty_hit(t_max, NO_GRID);
+        return indexes_trace(origin, self_origin, direction, self_grid, true, false, found);
+    }
+    return false;
+}
+
 // Whether anything lies along the ray; `self_origin` replaces the origin for
-// the grid the ray starts on, so it can leave its own surface. Grids inside the
-// world volume are found through it and the others through the cell indexes.
+// the grid the ray starts on, so it can leave its own surface.
 fn world_trace_any(
     origin: vec3<f32>,
     self_origin: vec3<f32>,
@@ -384,18 +548,8 @@ fn world_trace_any(
     t_max: f32,
     self_grid: u32,
 ) -> bool {
-    if (frame.world_enabled == 0u) {
-        return false;
-    }
-    var unused = empty_hit(t_max, NO_GRID);
-    if (world_trace_volume_hit(origin, self_origin, direction, t_max, self_grid, &unused)) {
-        return true;
-    }
-    if (frame.fallback_grid_count != 0u) {
-        unused = empty_hit(t_max, NO_GRID);
-        return indexes_trace(origin, self_origin, direction, self_grid, true, &unused);
-    }
-    return false;
+    var unused: Hit;
+    return world_trace_any_hit(origin, self_origin, direction, t_max, self_grid, &unused);
 }
 
 // The nearest hit along the ray in the volume and the cell indexes.
@@ -406,7 +560,23 @@ fn world_trace_closest(origin: vec3<f32>, direction: vec3<f32>, t_max: f32, clos
     }
     var found = world_trace_volume_hit(origin, origin, direction, t_max, NO_GRID, closest);
     if (frame.fallback_grid_count != 0u
-        && indexes_trace(origin, origin, direction, NO_GRID, false, closest)) {
+        && indexes_trace(origin, origin, direction, NO_GRID, false, false, closest)) {
+        found = true;
+    }
+    return found;
+}
+
+// The nearest hit along the ray as `world_trace_closest` finds it, but with
+// the grids of the cell indexes walked a brick at a time, as
+// `trace_grid_bricks` does: for long rays that ask how open a place is.
+fn world_trace_bricks(origin: vec3<f32>, direction: vec3<f32>, t_max: f32, closest: ptr<function, Hit>) -> bool {
+    *closest = empty_hit(t_max, NO_GRID);
+    if (frame.world_enabled == 0u) {
+        return false;
+    }
+    var found = world_trace_volume_hit(origin, origin, direction, t_max, NO_GRID, closest);
+    if (frame.fallback_grid_count != 0u
+        && indexes_trace(origin, origin, direction, NO_GRID, false, true, closest)) {
         found = true;
     }
     return found;

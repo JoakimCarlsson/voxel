@@ -175,7 +175,9 @@ effect. The renderer then:
    effect that self-shadows or casts shadows splats `alpha * density` into a grid of at most
    32 cells per axis fitted around them all.
 3. **Lights each particle once**, in `particle_light.wgsl`: the ambient
-   term plus every light, each shadowed by one ray through the world volume
+   term, as far as the sky's light reaches the particle (see the
+   [sky light volume](rendering.md#sky-light-volume)),
+   plus every light, each shadowed by one ray through the world volume
    towards the light's centre and, for volumetric effects, by the transmittance
    of the density volume along the same direction. The result is stored as an
    order-1 spherical harmonic per colour channel. Ambient light is attenuated by
@@ -216,7 +218,7 @@ lights the rim of a plume against the sun. Soft particles fade within
 | `unlit` | The colour as it is |
 | `lit` | A spherical harmonic per particle: ambient plus every light, each shadowed by a ray |
 | `volumetric` | `lit`, plus light from behind, self shadowing and shadows cast |
-| `analytic` | No rays and no per-particle pass: a share of the ambient light plus, from every light that reaches the particle, a forward-scattering lobe. Shadows do not reach it. It is what a hundred thousand particles can afford, and it lights streaks against the sun and in a lamp's cone |
+| `analytic` | No rays: a share of the ambient light, as far as the sky's light reaches the particle, plus, from every light that reaches the particle, a forward-scattering lobe. Shadows do not reach it. It is what a hundred thousand particles can afford, and it lights streaks against the sun and in a lamp's cone |
 
 Field particles support `unlit` and `analytic`; `lit` and `volumetric` draw as `analytic`.
 
@@ -229,8 +231,8 @@ volumetric fog and clouds.
 
 Volumetric effects with `cast_shadows` set shadow the world through the same
 density volume: shadow rays from every surface are multiplied by the smoke's
-transmittance towards the light, ambient occlusion rays count it as partial
-occlusion, and [fog](rendering.md#fog-passes) light shafts are cut off where
+transmittance towards the light, ambient rays bring less through it,
+and [fog](rendering.md#fog-passes) light shafts are cut off where
 the smoke is thick. Other particles cast no shadows, and no particle is
 reflected. There is no texture or flipbook support: the sprites
 are procedural, which is what keeps the pass to one pipeline with no samplers.

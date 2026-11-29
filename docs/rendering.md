@@ -3,9 +3,11 @@
 The renderer raymarches voxels rather than meshing them. Every frame traces
 primary rays into a G-buffer, evaluates lighting analytically and without noise
 at full resolution, then traces one jittered shadow ray per light and two
-ambient-occlusion rays at every other pixel on each axis. Only the visibility
-those rays measure is noisy, so only that is denoised, at the same half
-resolution, before the composite upsamples it and multiplies it back in.
+ambient rays at every other pixel on each axis. The ambient rays gather the
+sky's light from the [sky light volume](#sky-light-volume), which holds how
+much of it reaches every point around the camera, so a cave is dark. Only the
+visibility those rays measure is noisy, so only that is denoised, at the same
+half resolution, before the composite upsamples it and multiplies it back in.
 
 The renderer is the Rust crate `crates/voxel_render`, built on wgpu with
 shaders in WGSL. Everything here is internal. Games see only the
@@ -61,6 +63,7 @@ rays run from visible surfaces rather than from every grid.
 | --- | --- | --- | --- | --- |
 | 1 | Upload | Host | `RenderFrame` | Frame uniforms, lights, grid table, voxels, palettes, cell indexes, smoke densities, visible grids |
 | 1b | World volume | Compute, 4x4x4 groups, one 256-thread group per grid on a rebuild | Grid table, voxels | World ids and occupancy, only where a grid changed |
+| 1b2 | Sky light | Compute, 16x2x2 groups of one ray per thread, only while the ambient light is the sky's | World volume, cell indexes, group 0 | Sky light volume: the cells that entered a cascade, then a share of the cells of each |
 | 1c | Cloud shadow | Compute, 8x8 groups, 256x256, only with clouds enabled; the first frame also generates the cloud noise | Cloud noise, group 0 | Cloud shadow map |
 | 1d | Cover map | Compute, 8x8 groups, 256x256, only while wetness, puddles or snow are set or a field particle effect stops at cover | World volume, group 0 | Cover map |
 | 2 | Primary | Vertex and fragment, own render pass | Group 0, cover map | G-buffer position, albedo, surface and material, depth |
@@ -73,7 +76,7 @@ rays run from visible surfaces rather than from every grid.
 | 5b | Fog inject | Compute, 8x8x1 groups over the 160x90x64 froxel volume, only with fog enabled | Previous froxel history, group 0 | Froxel history |
 | 5c | Fog integrate | Compute, 8x8 groups over the 160x90 froxel columns, only with fog enabled | Froxel history, group 0 | Integrated fog light |
 | 5c2 | Clouds, march and resolve | Compute, 8x8 groups, half resolution, only with clouds enabled | Cloud noise, previous cloud history, group 0 | Cloud light and sky visibility, current history, resolved clouds |
-| 5d | Particle lighting | Compute, 64 particles per group, skips unlit and analytic particles | Sorted particles, density volume, group 0 | One SH lighting record per particle |
+| 5d | Particle lighting | Compute, 64 particles per group, skips unlit particles | Sorted particles, density volume, sky light volume, group 0 | One SH lighting record per particle, or the sky share of an analytic one |
 | 5e | Particles | Vertex and fragment, own render pass; simulated particles of the `scene` layer, then each field effect's particles and impacts | Particle buffers, field records, cover map, G-buffer position, depth | Particle radiance and transmittance |
 | 5e2 | Reflections | Compute, 8x8 groups, half resolution, only while surface weather is set | G-buffer position, surface and material, world volume, group 0 | Mirror radiance for glossy pixels |
 | 5e3 | Water | Vertex and fragment, own render pass against the G-buffer depth | Per-patch water columns, group 0 | Water surface and water flow images |
@@ -90,7 +93,7 @@ rays run from visible surfaces rather than from every grid.
 
 The temporal pass writes the filter input into filter B, and the à-trous
 iterations use step sizes 1 and 2 and ping-pong
-`filter B -> filter A -> filter B`, so the HDR composite reads filter B. Diffuse visibility, specular visibility and occlusion travel
+`filter B -> filter A -> filter B`, so the HDR composite reads filter B. Diffuse visibility, specular visibility and the ambient share travel
 together in one image, so the denoiser is one chain whatever the material.
 
 The full resolution HDR composite is accumulated before exposure and tone
@@ -173,6 +176,7 @@ self-shadowing volumetric particle into a density grid of at most 32 cells per
 axis fitted around them.
 
 `particle_light.wgsl` then lights each particle once: the ambient term,
+scaled by the sky light volume at the particle and
 attenuated by the density above it, plus every light's unshadowed contribution
 towards its centre, times one `world_trace_any` shadow ray and, for volumetric
 effects, the density volume's transmittance along the same direction, marched a
@@ -206,9 +210,9 @@ When at least one volumetric effect has `draw.cast_shadows` set and a positive
 density, `volume_shadows` is set and the density volume darkens the world. The
 visibility pass multiplies every shadow ray's result by
 `particle_transmittance` along the same direction, so smoke between a surface
-and the sun shades the surface, and adds `1 - T` of a march along each
-ambient-occlusion ray to its occlusion, so the ground under a thick cloud goes
-dark even in shade. The denoiser treats that like any other visibility, which is
+and the sun shades the surface, and dims the ambient share by the transmittance
+of a march along each ambient ray that ends in open space, so the ground
+under a thick cloud goes dark even in shade. The denoiser treats that like any other visibility, which is
 what keeps a moving cloud's shadow smooth. The fog inject pass's shadow rays
 read the same volume through `particle_transmittance_coarse`, twelve
 nearest-cell steps two cells apart, so a shaft of light is cut off by smoke in
@@ -229,7 +233,9 @@ exponential over the height it spans, with the series `1 - x / 2` near level,
 splitting the path where it crosses `height`. The composite fades each pixel
 toward `fog_radiance()`, the fog colour under `frame.ambient * ambient / pi`,
 by that transmittance at full resolution, so silhouettes stay sharp and the
-ambient part of the fog has no noise at all.
+ambient part of the fog has no noise at all. How much of the ambient light the
+fog along the pixel's ray receives is the sky share the froxels carry,
+described below, so the fog in a cave is as dark as the cave.
 
 The light the fog scatters from lights lives in a froxel volume: 160x90 cells
 across the screen and 64 slices in depth (`FROXEL_DIMS`), fixed whatever the
@@ -237,7 +243,12 @@ target size. A slice boundary `w` from 0 to 1 lies `distance * w^2` along the
 view ray, so slices are thin near the camera and thick far away.
 
 `fog_inject.wgsl` lights every froxel at a point jittered within the cell each
-frame. Each scene-lighting light that reaches the point traces one shadow ray
+frame, but no further along its ray than the surface the pixel under that
+point sees: a slice is thicker than a roof, and a point behind the surface may
+stand in the sun on the far side of it, which glowed on the ceiling of a dark
+cave. A froxel a slice or more behind that surface is not read through that
+pixel and keeps its history without tracing.
+Each scene-lighting light that reaches the point traces one shadow ray
 toward a jittered point on its disc or emitter, weighted by the phase and the
 light's attenuation; a light whose share times the extinction there falls under
 `FOG_CONTRIBUTION_LIMIT` traces nothing. Shadow rays are cut by voxel grids and
@@ -248,11 +259,20 @@ history is dropped after a resize, a change of the fog distance, a frame without
 fog, and for orthographic cameras. A breaking wall therefore opens its shaft over
 a few frames rather than at once.
 
+Beside its light each froxel keeps the share of the sky's ambient light that
+reaches it, read from the [sky light volume](#sky-light-volume). A slice reads
+the volume in one frame of four (`FOG_SKY_PERIOD`), blends it in at
+`FOG_SKY_BLEND` and keeps its reprojected history in the other frames, so the
+lookups cost a quarter of the froxels a frame.
+
 `fog_integrate.wgsl` walks each froxel column front to back, adding each slice's
 light times the closed-form transmittance in front of it and the slice's own
-opacity, and stores the running sum times the fog colour in every slice. The
-composite reads that volume trilinearly at the pixel's fog reach, fading to
-nothing in front of the first slice, and adds it after fading toward the fog
+opacity, and stores the running sum times the fog colour in every slice, and
+beside it the mean of the froxels' sky shares over the path, each slice weighted
+by what it adds to the fog's opacity. The
+composite reads that volume trilinearly at the pixel's fog reach, fading the
+light to nothing in front of the first slice, scales the ambient-lit fog colour
+by the sky share and adds the light after fading toward the fog
 colour, before the particles. The two passes run after the denoiser and before
 the particles, only while fog is enabled. Reflections and field particles fade
 through the same closed-form transmittance.
@@ -303,7 +323,7 @@ for its usage on any device, so nothing is queried.
 | `depth` | `Depth32Float` | Reversed-Z depth of the primary surface |
 | `irradiance` | `Rgba16Float` | Unshadowed direct diffuse irradiance, noise-free |
 | `specular` | `Rgba16Float` | Unshadowed direct specular, demodulated by the specular tint, noise-free |
-| `visibility_noisy` | `Rgba16Float`, half resolution | This frame's diffuse visibility, specular visibility and ambient occlusion |
+| `visibility_noisy` | `Rgba16Float`, half resolution | This frame's diffuse visibility, specular visibility and the ambient share |
 | `history_visibility` pair | `Rgba16Float`, half resolution | Accumulated visibility, fast diffuse visibility in `a`, ping-pong by frame parity |
 | `history_meta` pair | `Rgba32Uint`, half resolution | View distance bits, sample count as float bits, surface id, fast specular visibility and occlusion as two halves |
 | `filter_a`, `filter_b` | `Rgba16Float`, half resolution | À-trous ping-pong for visibility, `1 / sample count` in `a` |
@@ -343,7 +363,7 @@ wgpu's default limit of storage buffers per stage:
 
 | Binding | Type | Contents |
 | --- | --- | --- |
-| 0 | Uniform buffer | `FrameUniforms`, 960 bytes |
+| 0 | Uniform buffer | `FrameUniforms`, 1072 bytes |
 | 1 | Storage buffer | `GpuLight[]`, 64 bytes each, one per light |
 | 2 | Storage buffer | `GridRecord[]`, 80 bytes each: one per grid for this frame and the foliage record after them, then the same as they stood in the previous frame, from index `grid_count`, which counts the foliage record; each holds origin, dims, buffer offsets, the three basis columns and each column's inverse square length |
 | 3 | Storage buffer | Per grid, packed voxel material bytes four per 32-bit word, then the grid's brick and block occupancy bits |
@@ -354,6 +374,7 @@ wgpu's default limit of storage buffers per stage:
 | 8 | Storage buffer, read-write | The world volume: grid ids, then the four occupancy levels at `FrameUniforms::world_offsets` |
 | 9 | Storage buffer, read-write | The light clusters: per 8x8 tile, `light_words` words of one bit per light |
 | 10 | Storage buffer | Grid table indices the primary pass draws, far grids first |
+| 11 | Storage buffer, read-write | The sky light volume: two words per cell, three cascades of 64x32x64 cells |
 
 The cloud shadow and cover maps are written by their own passes, which bind
 `FrameBuffers::blank_group` instead: the same buffers with a one-texel map at
@@ -554,6 +575,13 @@ pass traces at most one shadow ray:
   shaded point and traces a segment to it.
 - `world_trace_any` exits on the first solid voxel.
 
+A light counts for a surface that faces its centre, exactly as in the lighting
+pass, whichever point of its disc the shadow ray aims at; a point of the disc
+behind the surface is hidden by it and no ray is traced. Deciding by the
+sampled point instead would leave a face that grazes the light without a
+traced light in some frames, which reads as fully visible and leaks light into
+its accumulated shadow.
+
 The ray's result goes into two ratio estimates: diffuse visibility, each
 light weighted by its luminance, attenuation and `N·L`, and specular
 visibility, weighted by the same times its GGX lobe. Both are the weighted
@@ -565,10 +593,20 @@ every other light on the same pixel. Where several lights overlap, the ratio
 is an approximation: it spreads the shadow of one light over all of them in
 proportion to their weight.
 
-Ambient occlusion traces two cosine-weighted hemisphere rays, limited to
-`ambient_occlusion_distance` metres, and writes one minus the occluded
-fraction, scaled by the ambient-occlusion intensity, as the third visibility
-channel.
+The third visibility channel is the ambient share: how much of the ambient
+light reaches the pixel. With a flat ambient colour it is ambient occlusion
+alone (`occlusion_share`): two cosine-weighted hemisphere rays, limited to
+`ambient_occlusion_distance` metres, and one minus the occluded fraction,
+scaled by the ambient-occlusion intensity. With the sky as the ambient source
+it is `contact_share`: the same two rays, as the contact shadows on top of the
+sky's light. A ray that ends in open space leaves the light as it is,
+and one that hits something dims it by how near the hit is, `t / distance`, so
+a crease darkens and a wall a few metres off barely counts, the
+[sky light volume](#sky-light-volume) having accounted for the walls of a cave
+already. The light the volume holds in front of the surface
+(`sky_surface_light`) carries no noise, so the composite reads it per pixel
+and multiplies the two there: it stays out of the denoiser, whose history
+would hold a change of light back for half a second.
 
 Random numbers come from a rank-1 R2 lattice over the pixel coordinate,
 advanced per frame along the R2 sequence, so every pixel walks a
@@ -576,9 +614,89 @@ low-discrepancy sequence of its own over time while each frame stays blue
 across the screen. Each light and each occlusion ray offsets both the lattice
 and the frame by a salt. There is no noise texture to load.
 
+## Sky light volume
+
+The ambient light of the sky is occluded by the world, not only in creases.
+`SkyVolume` in `world/sky_volume.rs` keeps, for the space around the camera,
+the share of the sky's ambient light that reaches each point, straight from
+the sky or bounced off surfaces. Every pass that adds ambient light multiplies
+it by `sky_light(p)` from `sky_light.wgsl`: the visibility pass, the fog, the
+particle lighting, the glass and the water of the composite, and the
+reflections. A cave is therefore dark, a forest floor dim, and a hole dug up to
+the surface lets light in. The volume is on while `ambient_source` is `Sky`,
+rays trace the world and the frame has a camera. Otherwise
+`FrameUniforms::sky_cascades` is zero, `sky_light` is one, and a flat ambient
+colour stays as flat as it was authored.
+
+The volume is three cascades of 64x32x64 cells centred on the camera, with
+cells of 0.5 m, 2 m and 8 m, so they span 32 m, 128 m and 512 m across. A cell
+is two words of the storage buffer at group 0, binding 11. The first holds the
+share in twenty-four bits, fine enough for the faint light deep in a cave, a bit
+that is set while the cell lies in open space and has been traced, and six bits
+for the sides on which the cell beside it lies open to it. The second holds
+what the cell's own rays brought. Cells are addressed by their world cell coordinates
+wrapped to the size of a cascade, so moving the camera moves no data. A cascade
+is placed on multiples of four cells, and `entering_cells` lists the slabs of
+cells that entered it, which are traced before anything reads them.
+
+`sky_update.wgsl` traces sixteen rays per cell, a fixed spiral over the upper
+hemisphere in which each direction stands for the same solid angle. Every cell
+traces the same directions in every update, so nothing in a cell is left to
+chance: a still world gives a still volume, and neighbouring cells, which see
+nearly the same things along the same directions, hold nearly the same light.
+Random directions leave each cell with an estimate of its own that wanders
+from update to update, and deep in a cave, where the light comes in along a
+few directions only, that shows as blobs of light that come and go.
+
+A ray travels sixteen cells of its cascade. One that gets that far brings what
+the next cascade holds where it ends, or one in the last cascade, where it has
+reached the sky. One that hits a surface brings its bounce: the luminance of
+its palette colour times the share that reaches the surface. The fine cascades
+so trace short rays and the light is handed down from the coarse cascades to
+the fine ones. The finest cascade traces voxels with `world_trace_closest`;
+the others trace voxels over their first 0.8 m and bricks from there on with
+`world_trace_bricks`, in a quarter of the steps; the brick walk passes over the
+brick a ray starts in, where a thin roof right over the probe may lie.
+The mean of the rays is what the cell's rays bring. A cell
+whose probe lies inside a voxel is marked closed and left out of every lookup.
+
+Sixteen directions miss the mouth of a tunnel from a few metres inside it, and
+what they bounce off fades within a metre or two, so light also spreads from
+cell to cell: a cell holds what its rays bring, or `SKY_SPREAD` of what the
+brightest cell open to it holds if that is more. Which of the six cells beside
+a cell lie open to it is found with six short rays when the cell is traced
+and kept in its word. The light of a tunnel therefore falls smoothly with its
+length, to a tenth five metres in and a hundredth ten metres in, goes round
+corners and holds no noise; a coarser cascade loses as much over the same
+distance.
+
+The spread is a pass of its own, the `spread` entry point, which traces
+nothing and so runs over every cell of every cascade every frame. Light
+crosses a cell a frame, thirty metres a second at sixty frames, however seldom
+a cell is traced: a wall opened onto a dark tunnel lights the tunnel within a
+few frames, and light that is cut off drains at the same pace, since every
+frame a cell falls back to its own rays or a share of its neighbours.
+
+Every frame one cell in eight of the finest cascade and one in sixty-four of
+the others is updated, 327 680 rays, in one dispatch whose parts, one per
+cascade, are stacked along z. A thread traces one ray, and the sixteen threads
+of a cell add their rays up in workgroup memory. A dispatch takes as long as
+its slowest thread, not as long as its rays put end to end, so running the
+rays of a cell side by side and the cascades in one dispatch is what keeps the
+pass to a fraction of a millisecond whatever the size of the target.
+
+`sky_light` reads the finest cascade that holds the point, interpolated between
+the open cells around it, and fades into the next cascade over the two cells at
+the border of a cascade; outside the last cascade it is one. A point with no
+open cell around it reads as dark. `sky_surface_light` reads it for a surface,
+half a cell in front of it, and counts only the cells on the surface's side, by
+how far in front of it they are, so the light on the other side of a thin wall
+or floor does not show through. The cascades are read by a function each
+rather than in a loop, which compiled to code several times slower.
+
 ## World volume
 
-Shadow and occlusion rays are traced through a world volume rather than grid
+Shadow, ambient and sky light rays are traced through a world volume rather than grid
 by grid: one 32-bit grid id per voxel-sized cell and four occupancy levels,
 each a 2x2x2 reduction of the one below, which let a ray skip 2, 4, 8 or 16
 empty cells at a time. All of it lives in one storage buffer, the ids first.
@@ -607,9 +725,18 @@ and the indexes are built and uploaded again only when that differs from the
 frame before: a body that moves without leaving its cells costs nothing.
 After tracing the volume, `indexes_trace` walks the near index and then the
 spanning one; `index_trace` crosses the cells of one with a
-3D DDA and tests only the grids listed in each, remembering the last four it
-tested, so a ray costs the grids near it and not every grid in the scene. The
-result is the same as testing every grid. This preserves shadows across the
+3D DDA and tests only the grids listed in each. A grid spans many cells, so it
+is traced in one of them only: the cell the ray enters the grid's bounds in,
+which `grid_entry` finds, or the first cell of the walk when the ray is inside
+them by then. The last four grids dealt with are remembered, so the cells that
+list them again skip them outright. A ray therefore costs the grids near it,
+once each, and not every grid in the scene; tracing a grid again in every cell
+that lists it, as a short memory alone allows wherever more grids than it
+holds share cells, was most of the cost of a long ray over crowded ground. The
+result is the same as testing every grid. `trace_grid_bricks` is the cheaper
+walk of one grid for rays that ask how open a place is: it steps through the
+4x4x4 bricks described below instead of voxels, passes over the brick it
+starts in and stops at the first brick that holds a voxel. This preserves shadows across the
 whole scene while keeping the dense volume small. Primary rendering already draws each grid's bounding box, so
 boxes outside the view produce no fragments; shadow casters remain available
 even when they are behind the camera.
@@ -727,14 +854,19 @@ it. A sample counts only when its surface id matches the pixel's, and is
 weighted by its distance in the half-resolution grid and by how far its
 surface point lies off the pixel's plane, so a shadow never bleeds across a
 face edge or between two parallel faces at different depths. A pixel with no
-matching sample, such as a face one pixel wide that no sample landed on, takes
-the nearest sample.
+matching sample, such as a face one pixel wide that no sample landed on,
+borrows from the samples of the other surfaces around it
+(`borrowed_visibility`): their ambient share, and their light visibility where
+a light reaches them. A surface no light reaches is traced as fully visible,
+so its visibility says nothing about a neighbour that faces the light; when no
+sample around the pixel is lit, the ambient light that reaches the pixel stands
+in, which keeps such a face dark in a cave instead of fully sunlit.
 
 Misses take the sky or the flat background colour depending on
 `BackgroundMode`. Hits compute
 `diffuse * (irradiance * V_d / pi + ambient) + tint * (specular * V_s + ambient) + albedo * emissive`,
 where `V_d` and `V_s` are the filtered diffuse and specular visibility,
-`ambient` is `frame.ambient * occlusion`, `tint` is roughness-aware Schlick
+`ambient` is `frame.ambient` times the ambient share and the sky light volume's share in front of the pixel, `tint` is roughness-aware Schlick
 Fresnel from `mix(0.04, albedo, metallic)` and the view-normal angle, and
 `diffuse` is `albedo * (1 - metallic) * (1 - tint)`. Direct diffuse irradiance
 is divided by `pi`; the authored ambient setting is used as given.
@@ -959,11 +1091,12 @@ layer into `weather_layer` after it, so fast streaks do not smear or ghost. A
 simulated particle of the `sharp` layer is drawn there too, in the same
 back-to-front order.
 
-**Reflections.** `reflection.wgsl` runs at half resolution while surface weather is set. For the representative pixel of each 2x2 block whose roughness is under 0.3 it traces `world_trace_closest`, the world volume traversal that returns the hit itself, along the mirror direction for up to 60 m and writes the radiance. `shade_pixel` upsamples it with the plane and surface weights of the visibility upsample, and adds `reflectance * (reflection - ambient)` weighted by a smoothstep of the roughness and by 0.45, so the ambient term it replaces is not counted twice. `reflectance` is the roughness-aware Fresnel of the shader, raised to at least 0.06 as the surface gets glossy. A hit is shaded as its palette colour times the light on it: the sky lights that reach the scene (the same attenuated lights the lighting pass uses, so a sun under the horizon lights nothing), the cloud shadow, the ambient light and the emissive. A miss takes the sky, blended towards the ambient light as the cloud coverage rises, since the screen-space clouds cannot be sampled from another direction. With fog on, a hit fades toward the fog colour by the closed-form transmittance along the mirror ray.
+**Reflections.** `reflection.wgsl` runs at half resolution while surface weather is set. For the representative pixel of each 2x2 block whose roughness is under 0.3 it traces `world_trace_closest`, the world volume traversal that returns the hit itself, along the mirror direction for up to 60 m and writes the radiance. `shade_pixel` upsamples it with the plane and surface weights of the visibility upsample, and adds `reflectance * (reflection - ambient)` weighted by a smoothstep of the roughness and by 0.45, so the ambient term it replaces is not counted twice. `reflectance` is the roughness-aware Fresnel of the shader, raised to at least 0.06 as the surface gets glossy. A hit is shaded as its palette colour times the light on it: the sky lights that reach the scene (the same attenuated lights the lighting pass uses, so a sun under the horizon lights nothing), the cloud shadow, the ambient light and the emissive. A miss takes the sky, blended towards the ambient light as the cloud coverage rises, since the screen-space clouds cannot be sampled from another direction. With fog on, a hit fades toward the fog colour by the closed-form transmittance along the mirror ray. The ambient light on a hit, the fog colour and the sky of a miss are each scaled by the sky light volume: at the hit, where the ray starts and where it ends.
 
 **Lightning** is nothing but ambient light: `FrameUniforms::new` adds
 `flash * color` to `FrameUniforms::ambient`, which the lighting, the fog colour
-and the cloud march all read.
+and the cloud march all read, and which the sky light volume keeps out of a
+cave like the rest of the sky's light.
 
 ## Shaders
 
@@ -1005,7 +1138,7 @@ world volume and grid traversal steps for it.
 | `water_shade.wgsl` | The colour of a water surface over a pixel: the traced mirror of the world, absorption and scatter of what lies behind, sun glints, ripples that drift with the flow and foam |
 | `light_cluster.wgsl` | Per-tile bounds and the light bitmask |
 | `lighting_pass.wgsl` | Unshadowed light falloff and GGX specular, full resolution |
-| `visibility.wgsl` | Shadow and occlusion rays into diffuse, specular and ambient visibility, half resolution |
+| `visibility.wgsl` | Shadow rays and ambient rays, which gather from the sky light volume, into diffuse, specular and ambient visibility, half resolution |
 | `light_sample.wgsl` | Light culling, attenuation and jittered sample direction, and the tile lookup, shared by both |
 | `temporal.wgsl` | Grid-motion reprojection, moment clamping and accumulation of visibility |
 | `atrous.wgsl` | Edge-aware visibility filter, step in a group 2 uniform |
@@ -1035,10 +1168,12 @@ world volume and grid traversal steps for it.
 | `particle.wgsl` | Particle records, style constants and the harmonic evaluation |
 | `particle_volume.wgsl` | Density volume lookups and smoke transmittance, fine and coarse |
 | `fog.wgsl` | Fog extinction, its closed-form optical depth and transmittance, the ambient-lit fog colour, the phase function, noise, and the froxel volume's slice mapping and trilinear read |
-| `fog_inject.wgsl` | Light scattered at each froxel: one shadow ray per scene light, blended into the reprojected froxel history |
-| `fog_integrate.wgsl` | Front-to-back integration of the froxel light along each column |
+| `fog_inject.wgsl` | Light scattered at each froxel: one shadow ray per scene light, blended into the reprojected froxel history, and the froxel's sky share |
+| `fog_integrate.wgsl` | Front-to-back integration of the froxel light along each column, and the mean sky share over the path |
 | `world_volume.wgsl` | Grid voxels into the world id volume, a box of ids gathered from the grids overlapping it, and one occupancy level, or a box of it, from the one below |
-| `trace.wgsl` | `trace_grid` over one grid, skipping empty bricks and blocks; `world_trace_any`, `world_trace_closest` and `world_trace_first` over the world volume and the shadow cell index |
+| `trace.wgsl` | `trace_grid` over one grid, skipping empty bricks and blocks, and `trace_grid_bricks`, a brick at a time; `world_trace_any`, `world_trace_any_hit`, `world_trace_closest`, `world_trace_bricks` and `world_trace_first` over the world volume and the shadow cell index |
+| `sky_light.wgsl` | The sky light volume at group 0, binding 11: cell addressing, the cascade lookups, `sky_light` and the bounce of a surface |
+| `sky_update.wgsl` | Traces the rays of the cells of the sky light volume and blends them in |
 | `noise.wgsl` | R2 lattice sampler, disc and hemisphere sampling |
 | `lighting.wgsl` | Windowed inverse square, spot cone, GGX and lobe widening |
 | `sky.wgsl` | Gradient and physical sky, light discs and stars |

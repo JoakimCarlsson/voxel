@@ -10,7 +10,7 @@ use crate::world::layout::{
 };
 use crate::world::shader::{
     ATMOSPHERE, CLOUDS, COVER, FOG, FRAME, LIGHT_SAMPLE, LIGHTING, NOISE, PARTICLE_VOLUME, POST,
-    REPROJECT, SKY, TONEMAP_CURVE, TRACE, WEATHER, module,
+    REPROJECT, SKY, SKY_LIGHT, TONEMAP_CURVE, TRACE, WEATHER, module,
 };
 
 /// Threads along one side of a compute workgroup.
@@ -223,7 +223,15 @@ impl Pipelines {
         let write = |binding| storage_texture(binding, Rgba16Float);
         let lighting_parts = [FRAME, NOISE, LIGHTING, LIGHT_SAMPLE];
         let (tonemap, tonemap_layout) = Self::tonemap(device, frame_layout, format);
-        let visibility_parts = [FRAME, TRACE, NOISE, LIGHTING, LIGHT_SAMPLE, PARTICLE_VOLUME];
+        let visibility_parts = [
+            FRAME,
+            TRACE,
+            SKY_LIGHT,
+            NOISE,
+            LIGHTING,
+            LIGHT_SAMPLE,
+            PARTICLE_VOLUME,
+        ];
         Self {
             primary: Self::primary(device, frame_layout, false),
             primary_front: early_depth.then(|| Self::primary(device, frame_layout, true)),
@@ -296,6 +304,7 @@ impl Pipelines {
                 &[
                     FRAME,
                     TRACE,
+                    SKY_LIGHT,
                     NOISE,
                     LIGHTING,
                     LIGHT_SAMPLE,
@@ -456,6 +465,7 @@ impl Pipelines {
                 &[
                     FRAME,
                     TRACE,
+                    SKY_LIGHT,
                     NOISE,
                     LIGHTING,
                     LIGHT_SAMPLE,
@@ -543,6 +553,7 @@ impl Pipelines {
                 &[
                     FRAME,
                     TRACE,
+                    SKY_LIGHT,
                     NOISE,
                     LIGHTING,
                     LIGHT_SAMPLE,
@@ -551,7 +562,11 @@ impl Pipelines {
                     include_str!("../shaders/fog_inject.wgsl"),
                 ],
                 frame_layout,
-                &[sampled_texture_3d(0), storage_texture_3d(1, Rgba16Float)],
+                &[
+                    sampled_texture_3d(0),
+                    storage_texture_3d(1, Rgba16Float),
+                    read(2),
+                ],
                 None,
             ),
             fog_integrate: ComputePass::new(

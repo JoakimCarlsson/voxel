@@ -1,5 +1,7 @@
 // Lights each particle once, as an order one spherical harmonic per channel.
-// Needs frame.wgsl, trace.wgsl, noise.wgsl, lighting.wgsl, light_sample.wgsl,
+// A particle with ray-free lighting gets the share of the sky's ambient light
+// that reaches it instead, in the first coefficient. Needs frame.wgsl,
+// trace.wgsl, sky_light.wgsl, noise.wgsl, lighting.wgsl, light_sample.wgsl,
 // particle_volume.wgsl and particle.wgsl.
 
 @group(1) @binding(0) var<storage, read> particles: array<Particle>;
@@ -22,11 +24,17 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     let particle = particles[index];
     let style = particle_styles[particle.style];
     var lighting = ParticleLighting(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    if (style.shading == SHADING_UNLIT || style.shading == SHADING_ANALYTIC) {
+    if (style.shading == SHADING_UNLIT) {
         particle_lighting[index] = lighting;
         return;
     }
     let p = particle.position;
+    let sky_share = sky_light(p);
+    if (style.shading == SHADING_ANALYTIC) {
+        lighting.red.x = sky_share;
+        particle_lighting[index] = lighting;
+        return;
+    }
     let self_shadow = style.shading == SHADING_VOLUMETRIC && (style.flags & STYLE_SELF_SHADOW) != 0u;
     let start = particle.size * 0.25;
 
@@ -34,7 +42,7 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     if (self_shadow) {
         occlusion = mix(AMBIENT_FLOOR, 1.0, particle_transmittance(p, vec3<f32>(0.0, 1.0, 0.0), 1e4, start));
     }
-    let ambient = frame.ambient * (occlusion / (SH_IRRADIANCE0 * SH_BAND0));
+    let ambient = frame.ambient * (sky_share * occlusion / (SH_IRRADIANCE0 * SH_BAND0));
     lighting.red.x += ambient.r * SH_BAND0;
     lighting.green.x += ambient.g * SH_BAND0;
     lighting.blue.x += ambient.b * SH_BAND0;

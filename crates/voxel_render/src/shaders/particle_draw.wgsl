@@ -62,7 +62,8 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOut {
     output.radiance = vec3<f32>(0.0);
     if (style.shading == SHADING_ANALYTIC) {
         output.radiance = particle_analytic_radiance(
-            particle.position, -view, style.ambient_share, style.anisotropy, style.scatter_floor);
+            particle.position, -view, style.ambient_share * particle_lighting[index].red.x,
+            style.anisotropy, style.scatter_floor);
     }
     return output;
 }

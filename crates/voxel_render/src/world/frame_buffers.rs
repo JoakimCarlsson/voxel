@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::cell_index;
 use crate::device::Gpu;
-use crate::frame::{GridHandle, RenderFrame, WorldVolume as Placement};
+use crate::frame::{AmbientSource, GridHandle, RenderFrame, WorldVolume as Placement};
 use crate::gpu_light::GpuLight;
 use crate::grid_table::{GridRecord, GridStore, StoreBuffer};
 use crate::uniforms::{FrameHistory, FrameUniforms, GridCounts, WorldState};
@@ -13,6 +13,7 @@ use crate::world::culling::{self, Visible};
 use crate::world::grow_buffer::GrowBuffer;
 use crate::world::layout;
 use crate::world::particles::ParticleVolume;
+use crate::world::sky_volume::SkyVolume;
 use crate::world::volume::{self, Cells, GridKey};
 
 /// Side in pixels of a tile of the light clusters.
@@ -104,6 +105,8 @@ pub struct FrameBuffers {
     clusters: GrowBuffer,
     /// The grid id of every cell of the world, and its occupancy levels.
     world: Cells,
+    /// The share of the sky's ambient light that reaches each cell around the camera.
+    sky: SkyVolume,
     /// The shadow of the clouds on the ground.
     cloud_shadow: (wgpu::Texture, wgpu::TextureView),
     /// The height of the highest cover above each ground texel.
@@ -150,6 +153,7 @@ impl FrameBuffers {
             visible: GrowBuffer::new(device, "visible grids"),
             clusters: GrowBuffer::new(device, "light clusters"),
             world: Cells::new(gpu, &layout),
+            sky: SkyVolume::new(gpu, &layout),
             cloud_shadow: map_texture(device, "cloud shadow", MAP_SIZE),
             cover: map_texture(device, "cover map", MAP_SIZE),
             blank: map_texture(device, "blank map", 1),
@@ -192,6 +196,7 @@ impl FrameBuffers {
             (8, self.world.buffer()),
             (9, self.clusters.buffer()),
             (10, self.visible.buffer()),
+            (11, self.sky.buffer()),
         ];
         let mut entries = vec![wgpu::BindGroupEntry {
             binding: 0,
@@ -261,6 +266,11 @@ impl FrameBuffers {
         &self.world
     }
 
+    /// The sky light volume.
+    pub fn sky(&self) -> &SkyVolume {
+        &self.sky
+    }
+
     /// The index of the grid record foliage surfaces name: the one after the
     /// grids of the last upload.
     pub fn foliage_grid(&self) -> u32 {
@@ -277,7 +287,9 @@ impl FrameBuffers {
 
     /// Uploads a frame: lights, grids with their voxels and palettes when
     /// those changed, the world volume's work, the cell indexes, the smoke
-    /// densities, the grids to draw and the frame block.
+    /// densities, the grids to draw, the sky light volume's work and the frame
+    /// block. The sky light volume follows the camera while the ambient light
+    /// is the sky's and rays trace the world, and is off otherwise.
     pub fn upload(
         &mut self,
         gpu: &Gpu,
@@ -358,12 +370,17 @@ impl FrameBuffers {
         let cluster_bytes = u64::from(tiles_x) * u64::from(tiles_y) * u64::from(light_words) * 4;
         replaced |= self.clusters.reserve(gpu, cluster_bytes);
 
+        let sky_center = camera
+            .filter(|_| world.enabled && frame.environment.ambient_source == AmbientSource::Sky);
+        let sky = self.sky.prepare(gpu, sky_center);
+
         self.counts = GridCounts {
             grids: current.len() as u32 + 1,
             indexed: members.len() as u32,
             index_base: 0,
             density_base,
             world,
+            sky,
             tile_count_x: tiles_x,
             light_words,
         };

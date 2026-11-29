@@ -56,7 +56,7 @@ frame, and anything the behaviour calls nests beneath that type. A thousand inst
 thousand.
 
 The GPU tree is one `frame` zone around the world passes, holding
-`world volume`, `cloud shadow`, `cover map`, `primary`, `light clusters`,
+`world volume`, `sky light`, `cloud shadow`, `cover map`, `primary`, `light clusters`,
 `lighting`, `visibility`, `temporal`, `atrous`, `fog` (with `fog inject` and
 `fog integrate` inside it), `clouds`, `particles`,
 `reflections`, `composite hdr`, `taa`, `exposure meter`, `motion blur`,

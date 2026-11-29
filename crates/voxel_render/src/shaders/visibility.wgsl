@@ -1,7 +1,7 @@
-// Jittered shadow and ambient-occlusion rays at half resolution, with a count
-// of the rays and the volume steps they took while a profile is recording.
-// Needs frame.wgsl, trace.wgsl, lighting.wgsl, noise.wgsl, light_sample.wgsl
-// and particle_volume.wgsl.
+// Jittered shadow and ambient rays at half resolution, with a count of the
+// rays and the volume steps they took while a profile is recording. Needs
+// frame.wgsl, trace.wgsl, sky_light.wgsl, lighting.wgsl, noise.wgsl,
+// light_sample.wgsl and particle_volume.wgsl.
 
 @group(1) @binding(0) var gbuffer_position: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_surface: texture_2d<u32>;
@@ -39,7 +39,74 @@ fn record_ray_stats(counts: vec4<u32>, local: u32) {
     }
 }
 
+// The share of the ambient light short rays over the hemisphere of `normal`
+// leave at `p`, with no sky light volume: one minus the share of them
+// something blocks within the occlusion distance, scaled by its intensity.
+// Adds its rays and their steps to `counts`.
+fn occlusion_share(
+    vpx: vec2<i32>,
+    p: vec3<f32>,
+    self_p: vec3<f32>,
+    normal: vec3<f32>,
+    self_grid: u32,
+    counts: ptr<function, vec4<u32>>,
+) -> f32 {
+    var occluded = 0.0;
+    for (var r = 0u; r < frame.ao_rays; r++) {
+        let direction = cosine_hemisphere(rand2(vec2<u32>(vpx), 101u + r * 7u), normal);
+        let steps_before = trace_steps;
+        if (world_trace_any(p, self_p, direction, frame.ao_distance, self_grid)) {
+            occluded += 1.0;
+        } else if (frame.volume_shadows != 0u) {
+            occluded += 1.0 - particle_transmittance(p, direction, frame.ao_distance, 0.0);
+        }
+        (*counts).z += 1u;
+        (*counts).w += trace_steps - steps_before;
+    }
+    return 1.0 - frame.ao_intensity * occluded / f32(frame.ao_rays);
+}
+
+// The share of the sky's ambient light that short rays over the hemisphere of
+// `normal` leave at `p`. A ray that ends in open space leaves the light as it
+// is, and one that hits something dims it by how near the hit is, so a crease
+// darkens and a wall a few metres off barely counts; the sky light volume has
+// already accounted for the walls of a cave. The composite multiplies this
+// with what the volume holds in front of the surface, which carries no noise
+// and so is kept out of the denoiser, whose history would hold a change of
+// light back for half a second. Adds its rays and their steps to `counts`.
+fn contact_share(
+    vpx: vec2<i32>,
+    p: vec3<f32>,
+    self_p: vec3<f32>,
+    normal: vec3<f32>,
+    self_grid: u32,
+    counts: ptr<function, vec4<u32>>,
+) -> f32 {
+    var kept = 0.0;
+    for (var r = 0u; r < frame.ao_rays; r++) {
+        let direction = cosine_hemisphere(rand2(vec2<u32>(vpx), 101u + r * 7u), normal);
+        let steps_before = trace_steps;
+        var hit: Hit;
+        if (world_trace_any_hit(p, self_p, direction, frame.ao_distance, self_grid, &hit)) {
+            kept += saturate(hit.t / frame.ao_distance);
+        } else if (frame.volume_shadows != 0u) {
+            kept += particle_transmittance(p, direction, frame.ao_distance, 0.0);
+        } else {
+            kept += 1.0;
+        }
+        (*counts).z += 1u;
+        (*counts).w += trace_steps - steps_before;
+    }
+    return mix(1.0, kept / f32(frame.ao_rays), saturate(frame.ao_intensity));
+}
+
 // Traces the visibility of one half resolution pixel and returns its ray counts.
+// A light counts for a surface that faces its centre, as in the lighting pass,
+// whichever point of its disc the shadow ray aims at: a point of the disc
+// behind the surface is hidden by it and no ray is traced. Deciding by the
+// sampled point instead would leave a face that grazes the light without a
+// traced light in some frames, which reads as fully visible, and that leaks
+// into its accumulated shadow.
 fn trace_pixel(vpx: vec2<i32>) -> vec4<u32> {
     let px = representative_pixel(vpx);
     let position = textureLoad(gbuffer_position, px, 0);
@@ -73,24 +140,28 @@ fn trace_pixel(vpx: vec2<i32>) -> vec4<u32> {
             if (!s.valid) {
                 continue;
             }
-            let n_dot_l = dot(normal, s.sampled);
+            let n_dot_l = dot(normal, s.direction);
             if (n_dot_l <= 0.0) {
                 continue;
             }
             var visible = 1.0;
             if ((light.flags & FLAG_SHADOW) != 0u) {
-                let steps_before = trace_steps;
-                if (world_trace_any(p, self_p, s.sampled, s.t_max, self_grid)) {
+                if (dot(normal, s.sampled) <= 0.0) {
                     visible = 0.0;
-                } else if (frame.volume_shadows != 0u) {
-                    visible = particle_transmittance(p, s.sampled, s.t_max, 0.0);
+                } else {
+                    let steps_before = trace_steps;
+                    if (world_trace_any(p, self_p, s.sampled, s.t_max, self_grid)) {
+                        visible = 0.0;
+                    } else if (frame.volume_shadows != 0u) {
+                        visible = particle_transmittance(p, s.sampled, s.t_max, 0.0);
+                    }
+                    counts.x += 1u;
+                    counts.y += trace_steps - steps_before;
                 }
-                counts.x += 1u;
-                counts.y += trace_steps - steps_before;
             }
             let diffuse_weight = luminance(light.radiance) * s.attenuation * n_dot_l;
             let specular_weight = diffuse_weight * specular_lobe(
-                normal, view, s.sampled, n_dot_v, n_dot_l, roughness,
+                normal, view, s.direction, n_dot_v, n_dot_l, roughness,
                 widened_roughness(roughness, s.angular_radius));
             weights += vec4<f32>(diffuse_weight * visible, diffuse_weight, specular_weight * visible, specular_weight);
         }
@@ -98,23 +169,15 @@ fn trace_pixel(vpx: vec2<i32>) -> vec4<u32> {
     let diffuse_visibility = select(1.0, weights.x / weights.y, weights.y > 0.0);
     let specular_visibility = select(diffuse_visibility, weights.z / weights.w, weights.w > 0.0);
 
-    var ambient_occlusion = 1.0;
+    var ambient_share = 1.0;
     if (frame.ao_rays > 0u) {
-        var occluded = 0.0;
-        for (var r = 0u; r < frame.ao_rays; r++) {
-            let direction = cosine_hemisphere(rand2(vec2<u32>(vpx), 101u + r * 7u), normal);
-            let steps_before = trace_steps;
-            if (world_trace_any(p, self_p, direction, frame.ao_distance, self_grid)) {
-                occluded += 1.0;
-            } else if (frame.volume_shadows != 0u) {
-                occluded += 1.0 - particle_transmittance(p, direction, frame.ao_distance, 0.0);
-            }
-            counts.z += 1u;
-            counts.w += trace_steps - steps_before;
+        if (frame.sky_cascades != 0u) {
+            ambient_share = contact_share(vpx, p, self_p, normal, self_grid, &counts);
+        } else {
+            ambient_share = occlusion_share(vpx, p, self_p, normal, self_grid, &counts);
         }
-        ambient_occlusion = 1.0 - frame.ao_intensity * occluded / f32(frame.ao_rays);
     }
-    textureStore(visibility_out, vpx, vec4<f32>(diffuse_visibility, specular_visibility, ambient_occlusion, 0.0));
+    textureStore(visibility_out, vpx, vec4<f32>(diffuse_visibility, specular_visibility, ambient_share, 0.0));
     return counts;
 }
 

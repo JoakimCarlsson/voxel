@@ -434,6 +434,7 @@ impl Bindings {
                 &[
                     &t.fog_froxels.previous(parity).view,
                     &t.fog_froxels.current(parity).view,
+                    &t.position.view,
                 ],
             )
         });

@@ -10,7 +10,7 @@ use crate::world::grow_buffer::GrowBuffer;
 use crate::world::layout::{layout, sampled_texture, storage_buffer, uniform_buffer};
 use crate::world::shader::{
     COVER, FOG, FRAME, LIGHT_SAMPLE, LIGHTING, NOISE, PARTICLE, PARTICLE_ANALYTIC, PARTICLE_VOLUME,
-    TRACE, module,
+    SKY_LIGHT, TRACE, module,
 };
 
 /// Particles lit by one compute workgroup.
@@ -117,6 +117,7 @@ impl ParticlePass {
                 &[
                     FRAME,
                     TRACE,
+                    SKY_LIGHT,
                     NOISE,
                     LIGHTING,
                     LIGHT_SAMPLE,

@@ -87,6 +87,8 @@ pub struct GridCounts {
     pub density_base: u32,
     /// The world volume.
     pub world: WorldState,
+    /// The sky light volume.
+    pub sky: SkyState,
     /// Light cluster tiles across the target.
     pub tile_count_x: u32,
     /// Words of light bits in each tile.
@@ -106,6 +108,17 @@ pub struct WorldState {
     pub dims: [u32; 3],
     /// Word offset of each occupancy level in the volume's buffer.
     pub offsets: [u32; 4],
+}
+
+/// What the shaders are told of the sky light volume.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SkyState {
+    /// Cascades in use; zero when ambient light is not occluded.
+    pub cascades: u32,
+    /// Edge of a cell of the finest cascade in metres.
+    pub cell: f32,
+    /// The lowest world cell of each cascade.
+    pub bases: [[i32; 3]; 3],
 }
 
 /// The block the shaders read as `FrameUniforms`, field for field.
@@ -374,9 +387,17 @@ pub struct FrameUniforms {
     pub water_scatter: [f32; 3],
     /// Scale of the foam on water.
     pub water_foam: f32,
+    /// The lowest world cell of each cascade of the sky light volume.
+    pub sky_base: [[i32; 4]; 3],
+    /// Edge of a cell of the finest cascade of the sky light volume in metres.
+    pub sky_cell: f32,
+    /// Cascades of the sky light volume; zero when ambient light is not occluded.
+    pub sky_cascades: u32,
+    /// Padding.
+    pub sky_light_pad: [u32; 2],
 }
 
-const _: () = assert!(size_of::<FrameUniforms>() == 1008);
+const _: () = assert!(size_of::<FrameUniforms>() == 1072);
 
 /// The value of the Halton sequence at `index` in `base`.
 fn halton(mut index: u32, base: u32) -> f32 {
@@ -591,6 +612,9 @@ impl FrameUniforms {
         uniforms.world_dims = counts.world.dims;
         uniforms.world_offsets = counts.world.offsets;
         uniforms.light_words = counts.light_words;
+        uniforms.sky_base = counts.sky.bases.map(|base| [base[0], base[1], base[2], 0]);
+        uniforms.sky_cell = counts.sky.cell;
+        uniforms.sky_cascades = counts.sky.cascades;
         uniforms.tile_count_x = counts.tile_count_x;
         uniforms.write_fog(environment);
         uniforms.write_sky(frame);

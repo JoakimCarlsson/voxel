@@ -1,6 +1,6 @@
 // Mirror reflections of glossy, wet surfaces at half resolution. Needs
-// frame.wgsl, trace.wgsl, noise.wgsl, lighting.wgsl, light_sample.wgsl,
-// atmosphere.wgsl, sky.wgsl and fog.wgsl.
+// frame.wgsl, trace.wgsl, sky_light.wgsl, noise.wgsl, lighting.wgsl,
+// light_sample.wgsl, atmosphere.wgsl, sky.wgsl and fog.wgsl.
 
 @group(1) @binding(0) var gbuffer_position: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_surface: texture_2d<u32>;
@@ -22,11 +22,12 @@ fn reflected_environment(direction: vec3<f32>) -> vec3<f32> {
     return mix(sky(direction), frame.ambient * OVERCAST_SKY_GAIN, overcast);
 }
 
-// The radiance seen along the mirror ray from `origin`.
+// The radiance seen along the mirror ray from `origin`; the sky and the
+// ambient light count as far as the sky light volume says they reach.
 fn reflected_radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     var hit: Hit;
     if (!world_trace_closest(origin, direction, REFLECTION_DISTANCE, &hit)) {
-        return reflected_environment(direction);
+        return reflected_environment(direction) * sky_light(origin + direction * REFLECTION_DISTANCE);
     }
     let record = grids[hit.grid];
     let color = palette_color(record.palette_offset, hit.material);
@@ -48,12 +49,13 @@ fn reflected_radiance(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         }
         irradiance += light.radiance * (lambert * s.attenuation);
     }
-    let lit = irradiance * (1.0 / 3.14159265) + frame.ambient;
+    let lit = irradiance * (1.0 / 3.14159265) + frame.ambient * sky_surface_light(position, normal);
     let shaded = color.rgb * (lit + color.a);
     if (frame.fog_enabled == 0u) {
         return shaded;
     }
-    return mix(fog_radiance(), shaded, fog_transmittance(origin, direction, min(hit.t, frame.fog_distance)));
+    let fog = fog_radiance() * sky_light(origin);
+    return mix(fog, shaded, fog_transmittance(origin, direction, min(hit.t, frame.fog_distance)));
 }
 
 // Traces the mirror reflection of each glossy representative pixel.

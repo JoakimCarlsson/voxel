@@ -4,8 +4,9 @@
 //! The frame follows the renderer's pass structure. A raster pass draws
 //! each grid's bounding box and traces primary rays into the G-buffer. Compute
 //! passes then light the surfaces without noise at full resolution, trace one
-//! jittered shadow ray per light and two ambient occlusion rays per half
-//! resolution pixel, accumulate and filter that visibility, composite the HDR
+//! jittered shadow ray per light and two ambient rays per half resolution
+//! pixel, which gather the sky's light from a volume around the camera,
+//! accumulate and filter that visibility, composite the HDR
 //! image, anti-alias it temporally, meter its exposure and build the bloom
 //! pyramid. A raster pass tone maps into the target. One frame is in flight.
 //!
@@ -17,6 +18,7 @@
 //! - `bindings`: the bind groups over the targets
 //! - `clouds`: the cloud noise and weather map
 //! - `volume`: the world volume of grid ids and its build passes
+//! - `sky_volume`: the sky light volume and the pass that updates it
 //! - `culling`: which grids the primary pass draws
 //! - `foliage`: the pass that draws foliage patches into the G-buffer
 //! - `water`: the pass that draws water surfaces for the composite to shade
@@ -40,6 +42,7 @@ mod pipelines;
 mod profile;
 mod renderer;
 mod shader;
+mod sky_volume;
 mod volume;
 mod water;
 

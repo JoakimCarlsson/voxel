@@ -665,6 +665,9 @@ impl WorldRenderer {
         zones.zone(encoder, "world volume", |encoder, _| {
             self.buffers.world().record(encoder, group);
         });
+        zones.zone(encoder, "sky light", |encoder, _| {
+            self.buffers.sky().record(encoder, group);
+        });
         if settings.clouds.enabled {
             zones.zone(encoder, "cloud shadow", |encoder, _| {
                 self.record_cloud_shadow(encoder, bindings);

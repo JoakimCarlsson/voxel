@@ -133,6 +133,10 @@ struct FrameUniforms {
     water_ripples: f32,
     water_scatter: vec3<f32>,
     water_foam: f32,
+    sky_base: array<vec4<i32>, 3>,
+    sky_cell: f32,
+    sky_cascades: u32,
+    sky_light_pad: vec2<u32>,
 }
 
 struct Light {

@@ -139,16 +139,26 @@ planet and its air under the physical sky. The defaults are Earth.
 | `Color` | Ambient is the flat ambient colour. |
 | `Sky` | Ambient is averaged from the sky, gradient or physical, so changing the sky or moving a sun changes the fill light. Default. |
 
-Ambient is multiplied by ambient occlusion per pixel, so it darkens in creases
-rather than flooding the scene flatly.
+With the `Sky` source the ambient light reaches a place only as far as the sky
+does. The renderer keeps, for the space around the camera, how much of the
+sky's light arrives at each point, straight from the sky or bounced off the
+world, and every ambient term is scaled by it: surfaces, fog, particles, water,
+glass and reflections. A cave is dark and gets darker with depth, the floor of
+a dense forest is dim, and a hole dug up to the surface lets light in over the
+next second or so. A sealed space receives no ambient light at all, so light it
+with a [light](light.md). Lightning is ambient light and is kept out the same
+way.
+
+With the `Color` source the ambient light is flat: it is the same everywhere,
+underground too, and only ambient occlusion darkens it.
 
 ## Ambient occlusion
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `ambient_occlusion: bool` | `true` | Disabling skips the occlusion rays entirely. |
-| `ambient_occlusion_distance: f32` | `2.4` | Ray length, clamped to [0.1, 50]. Shorter is cheaper and more contact-like. |
-| `ambient_occlusion_intensity: f32` | `1` | Clamped to [0, 1]. 0 leaves ambient unoccluded. |
+| `ambient_occlusion: bool` | `true` | Disabling skips the ambient rays entirely. With the `Sky` source a surface then takes the sky's light as it arrives in front of it, without contact shadows. |
+| `ambient_occlusion_distance: f32` | `2.4` | Ray length, clamped to [0.1, 50]. Shorter is cheaper and more contact-like. With the `Sky` source a hit dims the light by how near it is, so nothing further than this darkens a surface. |
+| `ambient_occlusion_intensity: f32` | `1` | Clamped to [0, 1]. 0 leaves ambient unoccluded by nearby surfaces. It never lifts the darkness of a cave: with the `Sky` source it only scales the contact shadows on top of the sky's light that reaches the surface. |
 
 `Environment` (`values()`) names these `ao_enabled`, `ao_distance` and
 `ao_intensity`.

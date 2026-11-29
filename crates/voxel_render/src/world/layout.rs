@@ -96,8 +96,8 @@ pub fn layout(
 
 /// The layout of group 0: the frame block, the lights, the grids with their
 /// previous poses, their voxels and palettes, the auxiliary words, the cloud
-/// shadow and cover maps, the world volume, the light clusters and the list of
-/// grids the primary pass draws.
+/// shadow and cover maps, the world volume, the light clusters, the list of
+/// grids the primary pass draws and the sky light volume.
 ///
 /// Each buffer is visible only to the stages that read it, which keeps every
 /// pipeline within the default limit of storage buffers per stage.
@@ -117,6 +117,7 @@ pub fn frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         storage_buffer(8, compute, false),
         storage_buffer(9, compute, false),
         storage_buffer(10, vertex, true),
+        storage_buffer(11, compute, false),
     ];
     layout(device, "frame", &entries)
 }

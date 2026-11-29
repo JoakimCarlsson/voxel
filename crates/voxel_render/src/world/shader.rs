@@ -9,6 +9,9 @@ pub const WORLD_VOLUME: &str = include_str!("../shaders/world_volume.wgsl");
 /// Ray traversal of grids, the world volume and the cell index.
 pub const TRACE: &str = include_str!("../shaders/trace.wgsl");
 
+/// Lookups of the sky light volume.
+pub const SKY_LIGHT: &str = include_str!("../shaders/sky_light.wgsl");
+
 /// Per-pixel noise and sampling.
 pub const NOISE: &str = include_str!("../shaders/noise.wgsl");
 

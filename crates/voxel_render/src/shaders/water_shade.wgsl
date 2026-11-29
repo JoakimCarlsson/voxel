@@ -90,11 +90,12 @@ fn water_sky(direction: vec3<f32>) -> vec3<f32> {
 }
 
 // What the mirror ray from `origin` along `direction` sees: the world, lit
-// by the directional lights and the ambient light, or the sky.
+// by the directional lights and the ambient light, or the sky; the sky and
+// the ambient light count as far as the sky light volume says they reach.
 fn water_reflection(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     var hit: Hit;
     if (!world_trace_closest(origin, direction, WATER_REFLECTION_DISTANCE, &hit)) {
-        return water_sky(direction);
+        return water_sky(direction) * sky_light(origin + direction * WATER_REFLECTION_DISTANCE);
     }
     let record = grids[hit.grid];
     let color = palette_color(record.palette_offset, hit.material);
@@ -112,11 +113,13 @@ fn water_reflection(origin: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         }
         irradiance += light.radiance * (saturate(dot(normal, s.direction)) * s.attenuation);
     }
-    let shaded = color.rgb * (irradiance * (0.6 / 3.14159265) + frame.ambient + color.a);
+    let ambient = frame.ambient * sky_surface_light(position, normal);
+    let shaded = color.rgb * (irradiance * (0.6 / 3.14159265) + ambient + color.a);
     if (frame.fog_enabled == 0u) {
         return shaded;
     }
-    return mix(fog_radiance(), shaded, fog_transmittance(origin, direction, min(hit.t, frame.fog_distance)));
+    let fog = fog_radiance() * sky_light(origin);
+    return mix(fog, shaded, fog_transmittance(origin, direction, min(hit.t, frame.fog_distance)));
 }
 
 // The colour of the water surface `surface` with flow `flow` in front of
@@ -159,7 +162,7 @@ fn shade_water(
     let column = max(surface.w, 0.0);
     let path = min(thickness, column / max(n_dot_v, 0.15) + 0.05);
     let transmittance = exp(-frame.water_absorption * path);
-    let lit = sun[0] * (1.0 / 3.14159265) + frame.ambient;
+    let lit = sun[0] * (1.0 / 3.14159265) + frame.ambient * sky_surface_light(position, normal);
     let scatter = frame.water_scatter * lit * (1.0 - exp(-0.9 * path));
     let refracted = behind * transmittance + scatter;
 
