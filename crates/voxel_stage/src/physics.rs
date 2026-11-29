@@ -349,6 +349,8 @@ impl Stage {
     ///
     /// When a step of the destruction pass fails.
     pub fn step_physics(&mut self) -> Result<(), StageError> {
+        let seconds = self.sim.world.settings().fixed_step_seconds;
+        self.step_water(seconds);
         let mut table = mem::take(&mut self.sim.table);
         let result = table.step(&mut StageHost::new(self));
         self.sim.stats = table.outcome().stats;

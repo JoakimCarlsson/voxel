@@ -172,6 +172,11 @@ pub struct Targets {
     pub reflection: Image,
     /// Radiance and transmittance of the sharp particle layer.
     pub weather_layer: Image,
+    /// The water surface in front of each pixel: view distance, the X and Z
+    /// of its normal and the depth of the water column; zero where none is.
+    pub water_surface: Image,
+    /// The water's velocity along X and Z, the ripple clock and one.
+    pub water_flow: Image,
     /// The light each froxel scatters, accumulated over frames.
     pub fog_froxels: Pair,
     /// The froxel light integrated from the camera, which the composite reads.
@@ -279,6 +284,8 @@ impl Targets {
             particles: hdr("particles", extent, Role::Both),
             reflection: hdr("reflection", visibility_extent, Role::Storage),
             weather_layer: hdr("weather layer", extent, Role::Both),
+            water_surface: hdr("water surface", extent, Role::Both),
+            water_flow: hdr("water flow", extent, Role::Both),
             fog_froxels: Pair {
                 images: [
                     froxel_volume(device, "fog froxels"),

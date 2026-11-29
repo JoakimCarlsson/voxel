@@ -19,6 +19,7 @@
 //! - `volume`: the world volume of grid ids and its build passes
 //! - `culling`: which grids the primary pass draws
 //! - `foliage`: the pass that draws foliage patches into the G-buffer
+//! - `water`: the pass that draws water surfaces for the composite to shade
 //! - `debug`: the pass that draws debug lines
 //! - `profile`: GPU zones and ray counters
 //! - `grow_buffer`: storage buffers that grow
@@ -40,6 +41,7 @@ mod profile;
 mod renderer;
 mod shader;
 mod volume;
+mod water;
 
 pub use particles::ParticleVolume;
 pub use profile::{GpuCounter, GpuProfile, GpuZone};

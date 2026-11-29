@@ -80,5 +80,6 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
     if (any(thread_id.xy >= frame.extent)) {
         return;
     }
-    textureStore(color_resolved, px, vec4<f32>(resolved_current(px), 1.0));
+    let reactive = textureLoad(color_current, px, 0).a;
+    textureStore(color_resolved, px, vec4<f32>(resolved_current(px), reactive));
 }

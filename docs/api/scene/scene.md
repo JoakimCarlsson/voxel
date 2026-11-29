@@ -9,7 +9,7 @@ editor's preview. It owns the entity hierarchy, cameras, voxel grids, the three
 light types, rigid and static bodies, destructible voxel bodies, audio sources,
 listeners and zones, animation players, particle emitters and the interface
 controls of authored entities, plus exactly one environment, one weather state,
-one foliage world, one world volume and one physics world. Physics, audio and animation advance
+one foliage world, one water world, one world volume and one physics world. Physics, audio and animation advance
 only when the engine loop (or a caller) steps or submits them, so the editor's
 stage keeps them inert and starts no thread; particles are live. Nothing in the
 stage needs a window or a graphics device.
@@ -383,6 +383,17 @@ particle world.
 Patches of grass and other fine plants, drawn over the grids and bent by the
 weather's wind, built and replaced by the game. See [Foliage](foliage.md).
 
+## Water
+
+| Method | Notes |
+| --- | --- |
+| `fn water(&self) -> &WaterWorld` | Always present. |
+| `fn water_mut(&mut self) -> &mut WaterWorld` | |
+
+Columns of water that flow over the ground a game describes, stepped with the
+physics, which float and drag the dynamic voxel bodies in them and are drawn
+as a reflecting, see-through surface. See [Water](water.md).
+
 ## World volume
 
 | Method | Notes |
@@ -397,7 +408,7 @@ Where the renderer's occupancy volume sits and how large it is. See
 
 `fn render_frame(&mut self, extent: Extent) -> RenderFrame<'_>` resolves
 transforms and assembles what the renderer draws from the current camera,
-lights, grids, particles, foliage, environment, weather and world volume. The frame
+lights, grids, particles, foliage, water, environment, weather and world volume. The frame
 borrows the scene, so the scene cannot change while it is held. The engine loop
 builds it after the structural boundary, so a game never calls it.
 
@@ -440,7 +451,7 @@ fn start(&mut self, context: &mut AppContext<'_>) -> EngineResult {
 ```
 
 See also: [Camera](camera.md), [Light](light.md), [Scene change](scene-change.md),
-[Foliage](foliage.md),
+[Foliage](foliage.md), [Water](water.md),
 [Environment](environment.md), [Weather](weather.md),
 [World volume](world-volume.md), [Voxel grid](../voxel/voxel-grid.md),
 [Voxel body](../voxel/voxel-body.md), [Rigid body](../physics/rigid-body.md),

@@ -9,7 +9,7 @@ pub use voxel_render::frame::LightKind;
 pub use voxel_stage::{
     AnimationEvent, AnimationStatusEvent, AnimationStatusKind, BodyKind, Camera, ChangeKind,
     ContactEvent, ContactPhase, FoliageWorld, Light, SceneChange, VoxelBodyConfig,
-    VoxelDestructionEvent,
+    VoxelDestructionEvent, WaterColumn, WaterField, WaterSample, WaterWorld,
 };
 
 pub use crate::property;

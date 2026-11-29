@@ -129,6 +129,10 @@ struct FrameUniforms {
     prev_jitter: vec2<f32>,
     fog_history_valid: u32,
     fog_pad: u32,
+    water_absorption: vec3<f32>,
+    water_ripples: f32,
+    water_scatter: vec3<f32>,
+    water_foam: f32,
 }
 
 struct Light {

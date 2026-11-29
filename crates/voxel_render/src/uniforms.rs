@@ -366,9 +366,17 @@ pub struct FrameUniforms {
     pub fog_history_valid: u32,
     /// Padding.
     pub fog_pad: u32,
+    /// What a metre of water takes out of the light passing through it.
+    pub water_absorption: [f32; 3],
+    /// Scale of the ripples on water.
+    pub water_ripples: f32,
+    /// The colour deep water scatters back.
+    pub water_scatter: [f32; 3],
+    /// Scale of the foam on water.
+    pub water_foam: f32,
 }
 
-const _: () = assert!(size_of::<FrameUniforms>() == 976);
+const _: () = assert!(size_of::<FrameUniforms>() == 1008);
 
 /// The value of the Halton sequence at `index` in `base`.
 fn halton(mut index: u32, base: u32) -> f32 {
@@ -538,6 +546,11 @@ impl FrameUniforms {
         uniforms.prev_jitter = history.jitter.to_array();
         uniforms.fog_history_valid = u32::from(history.fog_history_valid);
         uniforms.frame_index = history.frame_index;
+        let water = &frame.water_settings;
+        uniforms.water_absorption = [water.absorption.r, water.absorption.g, water.absorption.b];
+        uniforms.water_ripples = water.ripples;
+        uniforms.water_scatter = [water.scatter.r, water.scatter.g, water.scatter.b];
+        uniforms.water_foam = water.foam;
 
         let lightning = &frame.weather.lightning;
         uniforms.ambient =

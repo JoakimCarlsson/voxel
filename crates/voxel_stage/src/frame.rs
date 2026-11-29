@@ -202,6 +202,8 @@ impl Stage {
             particle_fields: assembled.fields,
             foliage: self.foliage.frame(),
             foliage_settings: *self.foliage.settings(),
+            water: self.water.frame(),
+            water_settings: *self.water.settings(),
             extent,
             delta_seconds: 0.0,
         }

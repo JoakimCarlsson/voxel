@@ -24,6 +24,7 @@ use crate::world::frame_buffers::{FrameBuffers, UploadOptions};
 use crate::world::particles::{ParticleBatch, ParticlePass};
 use crate::world::pipelines::{Pipelines, WORKGROUP_SIDE};
 use crate::world::profile::{GpuProfile, Timings, ZoneRecorder};
+use crate::world::water::WaterPass;
 
 /// The a-trous step sizes of the two iterations.
 const ATROUS_ITERATIONS: usize = 2;
@@ -117,6 +118,8 @@ pub struct WorldRenderer {
     particles: ParticlePass,
     /// The foliage pass.
     foliage: FoliagePass,
+    /// The water pass.
+    water: WaterPass,
     /// The cloud noise.
     cloud_noise: CloudNoise,
     /// The cloud noise generation the bindings were built over.
@@ -184,6 +187,7 @@ impl WorldRenderer {
             fog_rendered: None,
             particles: ParticlePass::new(gpu, buffers.layout()),
             foliage: FoliagePass::new(gpu, buffers.layout()),
+            water: WaterPass::new(gpu, buffers.layout()),
             buffers,
             pipelines,
             cloud_noise: CloudNoise::new(&gpu.device),
@@ -343,6 +347,7 @@ impl WorldRenderer {
         );
         self.foliage
             .prepare(gpu, frame, self.buffers.foliage_grid());
+        self.water.prepare(gpu, frame);
         self.write_bloom_params(gpu, frame);
         self.write_post_params(gpu, frame);
         let rect = output.rect();
@@ -752,6 +757,14 @@ impl WorldRenderer {
                 );
             });
         }
+        zones.zone(encoder, "water", |encoder, _| {
+            self.water.record(
+                encoder,
+                group,
+                [&targets.water_surface.view, &targets.water_flow.view],
+                &targets.depth.view,
+            );
+        });
         zones.zone(encoder, "composite hdr", |encoder, _| {
             pipelines
                 .composite

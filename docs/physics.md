@@ -384,6 +384,27 @@ and what is kept are the same as a flood from every cell gives.
 `Scene::destruction_stats` returns `DestructionStats`: the impacts, failed
 voxels and bodies created by the last step.
 
+## Water
+
+`Scene::step_physics` first steps the [water](api/scene/water.md) of the
+scene by the fixed step and then, before the bodies move, applies its forces.
+For each dynamic voxel body, in handle order, up to ten samples are taken
+along its longest side. A solid voxel sampled under the surface stands for a
+block of the sampling stride, and gets the weight of the water that block
+displaces, upwards, scaled by how much of the block is under, and a drag
+towards the water's velocity proportional to the displaced mass, both through
+`Rigid::apply_force` at the voxel's world position. The water itself is a
+plain function of its own state and the step, on the main thread, so the step
+stays deterministic. A sleeping body is left asleep, and so is a body that the
+water carries less than nine tenths of and that has all but stopped, so what
+sinks comes to rest. The lift is taken at where a voxel will be after the
+step, which damps bobbing, and scaled down to at most 1.6 times the body's
+weight; the drag is scaled to remove at most 15% of the body's slip in the
+step, low enough that drag at a body's corners cannot spin it up. Together
+they keep a body far lighter than water from bouncing on the surface. A
+sampled voxel near the surface that moves up or down shifts water into or out
+of the columns under it, which is what makes waves.
+
 ## Ray queries
 
 `World::ray_cast` is the public immediate-query boundary. It first

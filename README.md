@@ -122,6 +122,7 @@ API reference:
 | [Environment](docs/api/scene/environment.md) | Per-scene settings that are not attached to any object: what the camera sees where nothing is hit, where ambient light comes from, how strong ambient occlusion is, how thick the fog is, and how the final image is exposed and tonemapped. |
 | [Weather](docs/api/scene/weather.md) | The weather state a game asks the renderer to show: which way the wind blows, how wet or snowy the ground is and how bright a lightning flash is, plus the cover map that keeps all of it out from under roofs. |
 | [Foliage](docs/api/scene/foliage.md) | Grass, flowers, reeds and anything else too fine for a 10 cm voxel: patches of small upright boxes the renderer draws over the voxel grids and bends in the wind. |
+| [Water](docs/api/scene/water.md) | Rivers, lakes and seas: columns of water that flow over the ground, float what is lighter than they are, and are drawn as a surface that mirrors the world and shows what lies under it. |
 | [Animation](docs/api/scene/animation.md) | `voxel_animation::World` owns animation clips and players; a Scene owns one, reachable through `Scene::animation()` and `Scene::animation_mut()`, the way it owns its audio world and physics world. |
 | [Animation clips](docs/api/scene/animation-clip.md) | An animation clip is a `.anim` asset: UTF-8 JSON with a `.meta` sidecar, written by the same writer as `.scene` and `.audio`. |
 | [Scene animation](docs/api/scene/scene-animation.md) | The scene layer's glue between authored documents and the animation world, matching scene audio. |

@@ -226,6 +226,8 @@ impl Bindings {
                 &t.reflection.view,
                 &t.glass_tint.view,
                 &t.glass_front.view,
+                &t.water_surface.view,
+                &t.water_flow.view,
             ],
         );
         let cover_map = texture_group(device, "cover map", pipelines.cover_map.layout(), &[cover]);

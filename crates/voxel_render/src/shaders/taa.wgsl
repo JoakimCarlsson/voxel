@@ -123,6 +123,7 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
         let max_velocity = MAX_VELOCITY_AT_1080P * f32(frame.extent.x) / 1920.0;
         history_weight = mix(frame.taa_history_weight, MOVING_HISTORY_WEIGHT, min(velocity, max_velocity) / max_velocity);
     }
-    history_weight *= 1.0 - reactive_at(px);
+    let water = textureLoad(color_resolved, clamp(px, vec2<i32>(0), vec2<i32>(frame.extent) - 1), 0).a;
+    history_weight *= 1.0 - max(reactive_at(px), water);
     textureStore(color_history_out, px, vec4<f32>(mix(current, old, history_weight), accumulated));
 }

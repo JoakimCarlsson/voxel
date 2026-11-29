@@ -76,7 +76,8 @@ rays run from visible surfaces rather than from every grid.
 | 5d | Particle lighting | Compute, 64 particles per group, skips unlit and analytic particles | Sorted particles, density volume, group 0 | One SH lighting record per particle |
 | 5e | Particles | Vertex and fragment, own render pass; simulated particles of the `scene` layer, then each field effect's particles and impacts | Particle buffers, field records, cover map, G-buffer position, depth | Particle radiance and transmittance |
 | 5e2 | Reflections | Compute, 8x8 groups, half resolution, only while surface weather is set | G-buffer position, surface and material, world volume, group 0 | Mirror radiance for glossy pixels |
-| 5f | HDR composite | Compute, 8x8 groups, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, G-buffer, group 0 | Current HDR colour |
+| 5e3 | Water | Vertex and fragment, own render pass against the G-buffer depth | Per-patch water columns, group 0 | Water surface and water flow images |
+| 5f | HDR composite | Compute, 8x8 groups, full resolution | Unshadowed lighting, filtered visibility, resolved fog, particles, water surface and flow, G-buffer, group 0 | Current HDR colour |
 | 5g | Glass resolve, disocclusion and temporal antialiasing | Compute, 8x8 groups, full resolution, three dispatches | Current HDR colour, glass tint and front light, previous colour and metadata, G-buffer, particles, group 0 | Resolved colour, disocclusion mask, current colour history and metadata |
 | 5h | Exposure meter | Compute, one 8x8 group, only in `Auto` exposure mode | Current HDR colour history, group 0 | Log-average luminance, mapped by the host and adopted by the next frame |
 | 5h2 | Motion blur | Compute, 8x8 groups, full resolution, only with motion blur enabled | Current HDR colour history, G-buffer position and surface, group 0 | Post colour |
@@ -470,6 +471,52 @@ record has no voxels and is listed in neither the world volume nor the cell
 index, so no ray ever hits it: foliage receives shadows and occlusion and casts
 none. The sway is not carried into the reprojection, which the neighbourhood
 clamp of the antialiasing absorbs.
+
+## Water pass
+
+[Water](api/scene/water.md) is drawn in two steps: a raster pass that says
+where its surface is, and the composite, which shades it.
+
+`WaterPass` draws every water patch of the frame as a height field. A patch is
+a grid of 16-byte columns, surface height, depth and velocity, in a storage
+buffer written only when the patch's version changes, beside a 48-byte block
+with its origin, cell size and dimensions, the ripple clock and the rectangle a
+finer patch covers. The vertex stage of `water.wgsl` builds two triangles a
+cell from the vertex index, reads the heights of the four neighbours for the
+slope, and the pass tests against the G-buffer depth without writing it, so
+the ground hides the water where it rises through the surface. A fragment is
+discarded where its column holds no water, a depth far below zero, and where
+a patch with smaller cells covers it, drawn in by a cell and a half so the two
+overlap; patches are drawn coarsest first. The pass writes two full-resolution
+`Rgba16Float` images, cleared each frame: the water surface, holding the view
+distance, the X and Z of the surface normal and the depth of the column, and
+the water flow, holding the velocity and the ripple clock.
+
+The HDR composite shades every opaque or sky pixel as before and then, where
+the water surface image holds a distance, calls `shade_water` of
+`water_shade.wgsl` with the pixel's colour as what lies behind:
+
+- The normal is the surface's own slope plus small ripples: five summed sine
+  waves, evaluated twice at positions carried along by the flow for 2.6 s each
+  and cross-faded half a period apart, so the pattern drifts downstream
+  without stretching; they fade with distance.
+- The reflection is one ray traced through the world with
+  `world_trace_closest`, up to 90 m: a hit is lit by the directional lights and
+  the ambient light and fogged, a miss is the sky. The directional lights add a
+  glint through the specular lobe, behind one shadow ray each.
+- What lies behind is dimmed by `exp(-absorption * path)`, where the path is
+  the distance from the surface to it along the view ray, limited by the
+  column's depth over the cosine of the view angle, and the water adds its own
+  scattered colour as the path grows. Nothing is refracted: the view ray goes
+  straight on.
+- Fresnel, with a normal reflectance of 0.02, mixes the two, and foam is laid
+  over where the column is shallower than 0.14 m or the water faster than
+  2.2 m/s.
+
+Fog and particles are then applied for the distance of the water instead of
+what is behind it. Water is not shaded over glass samples, casts no shadow and
+does not appear in the reflections of other surfaces. `FrameUniforms` carries
+the absorption, scatter, ripple and foam settings.
 
 ## Lighting pass
 
@@ -954,6 +1001,8 @@ world volume and grid traversal steps for it.
 | `primary.wgsl` | One box per visible grid from the vertex index, and camera rays into the G-buffer |
 | `primary_front.wgsl` | The `fs_front` entry point with the early depth test |
 | `foliage.wgsl` | One tapering, leaning box per foliage blade from the vertex index and its instance record, the wind's bend, the stepped colour of the blade and its surface into the G-buffer |
+| `water.wgsl` | Water patches as height fields from the vertex index and their columns, tested against the G-buffer depth, into the water surface and flow images |
+| `water_shade.wgsl` | The colour of a water surface over a pixel: the traced mirror of the world, absorption and scatter of what lies behind, sun glints, ripples that drift with the flow and foam |
 | `light_cluster.wgsl` | Per-tile bounds and the light bitmask |
 | `lighting_pass.wgsl` | Unshadowed light falloff and GGX specular, full resolution |
 | `visibility.wgsl` | Shadow and occlusion rays into diffuse, specular and ambient visibility, half resolution |

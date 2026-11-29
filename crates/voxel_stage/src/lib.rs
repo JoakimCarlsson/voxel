@@ -23,6 +23,8 @@
 //! - `frame`: [`Stage::render_frame`]
 //! - `environment`: the environment, weather and world volume
 //! - `foliage`: [`FoliageWorld`], the patches of blades a frame draws
+//! - `water`: [`WaterWorld`], the simulated water field, its forces on bodies
+//!   and the patches a frame draws
 //! - `audio`: the audio world, its sources, listeners and zones, and the
 //!   per-frame submission
 //! - `animation`: the animation world, its players, their advance and events
@@ -53,6 +55,7 @@ pub mod records;
 pub mod stage;
 pub mod ui;
 mod voxel_bodies;
+pub mod water;
 
 pub use adapters::{ComponentAdapter, Context, Target, adapter_for};
 pub use animation::{
@@ -83,3 +86,4 @@ pub use voxel_scene::{
     Body, BodyKind, Break, DestructionStats, Settings as DestructionSettings,
     Split as VoxelBodySplit,
 };
+pub use water::{WaterColumn, WaterField, WaterSample, WaterWorld};

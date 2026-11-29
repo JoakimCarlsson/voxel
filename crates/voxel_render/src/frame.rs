@@ -1306,6 +1306,66 @@ impl FoliageSettings {
     }
 }
 
+/// One column of water: laid out with a fixed field order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WaterCell {
+    /// World height of the water surface over the cell.
+    pub surface: f32,
+    /// Metres of water between the bed and the surface; none at or below zero.
+    pub depth: f32,
+    /// Speed of the water along X in metres per second.
+    pub velocity_x: f32,
+    /// Speed of the water along Z in metres per second.
+    pub velocity_z: f32,
+}
+
+/// A rectangle of water columns borrowed for one frame.
+#[derive(Clone, Copy, Debug)]
+pub struct WaterPatch<'a> {
+    /// Which patch it is, the same from frame to frame.
+    pub key: u32,
+    /// Changes when the cells or the placement do.
+    pub version: u64,
+    /// World X and Z of the centre of the first cell.
+    pub origin: [f32; 2],
+    /// Side of a cell in metres.
+    pub cell: f32,
+    /// Cells along X and along Z.
+    pub dims: [u32; 2],
+    /// The cells, X fastest.
+    pub cells: &'a [WaterCell],
+}
+
+/// How water looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterSettings {
+    /// Whether water is drawn at all.
+    pub enabled: bool,
+    /// How much of each colour a metre of water takes out of the light that
+    /// passes through it.
+    pub absorption: Color,
+    /// The colour deep water scatters back.
+    pub scatter: Color,
+    /// Scales the small ripples on the surface.
+    pub ripples: f32,
+    /// Scales the foam on shallow and fast water.
+    pub foam: f32,
+}
+
+impl Default for WaterSettings {
+    /// Returns clear, slightly green fresh water with ripples and foam.
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            absorption: Color::new(0.5, 0.2, 0.17),
+            scatter: Color::new(0.012, 0.04, 0.042),
+            ripples: 1.0,
+            foam: 1.0,
+        }
+    }
+}
+
 /// Per-frame snapshot of everything the world renderer draws.
 #[derive(Clone, Debug, Default)]
 pub struct RenderFrame<'a> {
@@ -1331,6 +1391,11 @@ pub struct RenderFrame<'a> {
     pub foliage: Vec<FoliagePatch<'a>>,
     /// How foliage is drawn.
     pub foliage_settings: FoliageSettings,
+    /// The water patches; where two overlap, the one with the smaller cells
+    /// is drawn.
+    pub water: Vec<WaterPatch<'a>>,
+    /// How water looks.
+    pub water_settings: WaterSettings,
     /// Size the frame is rendered at.
     pub extent: Extent,
     /// Seconds since the previous frame.
@@ -1347,3 +1412,4 @@ const _: () = assert!(size_of::<FieldState>() == 40);
 const _: () = assert!(size_of::<ParticleImpact>() == 228);
 const _: () = assert!(size_of::<ParticleField>() == 708);
 const _: () = assert!(size_of::<FoliageBlade>() == 72);
+const _: () = assert!(size_of::<WaterCell>() == 16);

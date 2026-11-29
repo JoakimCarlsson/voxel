@@ -6,7 +6,7 @@ use voxel_math::{Basis, Transform, Vec3};
 use voxel_physics::body::RigidHandle;
 use voxel_scene::BodyKind;
 use voxel_slot::Handle;
-use voxel_stage::{LOWEST_BODY_HEIGHT, Stage, VoxelBodyConfig};
+use voxel_stage::{LOWEST_BODY_HEIGHT, Stage, VoxelBodyConfig, WaterColumn, WaterField};
 
 /// Creates a filled voxel body at a position and returns its handle.
 fn filled_body(
@@ -236,4 +236,157 @@ fn bodies_that_fall_out_of_the_world_are_removed() {
     run(&mut stage, 2);
     assert!(stage.is_destroy_queued(stage.voxel_body_entity(lost)));
     assert!(!stage.is_destroy_queued(stage.voxel_body_entity(kept)));
+}
+
+/// A body lighter than water rises to float at the surface of still water
+/// and one heavier than water sinks to the bed.
+#[test]
+fn wood_floats_and_rock_sinks_in_water() {
+    let mut stage = Stage::new();
+    let floor = filled_body(
+        &mut stage,
+        Dims { x: 60, y: 4, z: 60 },
+        BodyKind::Static,
+        0,
+        Vec3::new(-3.0, -3.4, -3.0),
+        MaterialType::Rock,
+    );
+    assert!(stage.voxel_body(floor).is_some());
+    stage
+        .water_mut()
+        .set_backdrop([-8.0, -8.0], 1.0, [17, 17], |_, _| {
+            WaterColumn::filled(-3.0, 0.0)
+        });
+    let dims = Dims { x: 4, y: 4, z: 4 };
+    let wood = filled_body(
+        &mut stage,
+        dims,
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(-1.5, -1.5, 0.0),
+        MaterialType::Wood,
+    );
+    let rock = filled_body(
+        &mut stage,
+        dims,
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(1.5, -1.5, 0.0),
+        MaterialType::Rock,
+    );
+    run(&mut stage, 600);
+    let height = |stage: &Stage, body: Handle| {
+        let rigid = stage
+            .voxel_body_rigid_body(body)
+            .and_then(|handle| stage.rigid_body(handle))
+            .expect("the body is dynamic");
+        rigid.world_center_of_mass().y
+    };
+    let floating = height(&stage, wood);
+    assert!((-0.25..0.2).contains(&floating), "wood at {floating}");
+    let sunk = height(&stage, rock);
+    assert!((-2.9..-2.6).contains(&sunk), "rock at {sunk}");
+}
+
+/// A stage with a pool of simulated water three metres deep, its surface at
+/// height zero, over a rock floor.
+fn pool() -> Stage {
+    let mut stage = Stage::new();
+    filled_body(
+        &mut stage,
+        Dims { x: 80, y: 4, z: 80 },
+        BodyKind::Static,
+        0,
+        Vec3::new(-4.0, -3.4, -4.0),
+        MaterialType::Rock,
+    );
+    stage
+        .water_mut()
+        .set_field(Some(WaterField::new([0.0, 0.0], 0.4, [64, 64], |_, _| {
+            WaterColumn::filled(-3.0, 0.0)
+        })));
+    stage
+}
+
+/// Bodies far lighter than water, of several shapes, dropped onto it tumbling,
+/// come to rest on the surface without being thrown back into the air.
+#[test]
+fn leaves_settle_on_water_without_bouncing() {
+    let shapes = [
+        [2, 1, 2],
+        [1, 1, 1],
+        [3, 3, 3],
+        [6, 3, 5],
+        [8, 2, 2],
+        [2, 7, 3],
+    ];
+    for (turn, shape) in shapes.into_iter().enumerate() {
+        let mut stage = pool();
+        let leaf = filled_body(
+            &mut stage,
+            Dims {
+                x: shape[0],
+                y: shape[1],
+                z: shape[2],
+            },
+            BodyKind::Dynamic,
+            -1,
+            Vec3::new(0.0, 2.5, 0.0),
+            MaterialType::Foliage,
+        );
+        let handle = stage
+            .voxel_body_rigid_body(leaf)
+            .expect("the leaf is dynamic");
+        if let Some(rigid) = stage.rigid_body_mut(handle) {
+            rigid.set_angular_velocity(Vec3::new(3.0, 1.0 + turn as f32, -2.0));
+            rigid.set_linear_velocity(Vec3::new(1.5, -4.0, 0.5));
+        }
+        let mut touched = false;
+        let mut highest_after = f32::MIN;
+        let mut late_speed = 0.0_f32;
+        for step in 0..600 {
+            run(&mut stage, 1);
+            let rigid = stage.rigid_body(handle).expect("the leaf is live");
+            let height = rigid.world_center_of_mass().y;
+            touched |= height < 0.1;
+            if touched {
+                highest_after = highest_after.max(height);
+            }
+            if step > 400 {
+                late_speed = late_speed.max(rigid.linear_velocity().length());
+            }
+        }
+        assert!(touched, "{shape:?} reached the water");
+        assert!(highest_after < 0.45, "{shape:?} rose to {highest_after}");
+        assert!(late_speed < 0.3, "{shape:?} still moves at {late_speed}");
+    }
+}
+
+/// A rock dropped into still water raises waves that travel away from it.
+#[test]
+fn a_body_landing_in_water_makes_waves() {
+    let mut stage = pool();
+    let rock = filled_body(
+        &mut stage,
+        Dims { x: 4, y: 4, z: 4 },
+        BodyKind::Dynamic,
+        -1,
+        Vec3::new(-0.2, 2.0, -0.2),
+        MaterialType::Rock,
+    );
+    assert!(stage.voxel_body(rock).is_some());
+    let mut largest = 0.0_f32;
+    for _ in 0..180 {
+        run(&mut stage, 1);
+        let surface = stage
+            .water()
+            .sample(2.0, 0.0)
+            .expect("the pool holds water")
+            .surface;
+        largest = largest.max(surface.abs());
+    }
+    assert!(
+        largest > 0.03,
+        "the surface two metres away moved {largest}"
+    );
 }

@@ -20,6 +20,7 @@ use crate::particles::GridCollider;
 use crate::physics::{Simulation, rigid_of, static_of};
 use crate::records::{GridEntry, default_palette};
 use crate::ui::StageUi;
+use crate::water::WaterWorld;
 
 /// The live scene: the entities, their components and what simulates them.
 ///
@@ -59,6 +60,8 @@ pub struct Stage {
     pub(crate) world_volume: WorldVolume,
     /// The foliage patches.
     pub(crate) foliage: FoliageWorld,
+    /// The water.
+    pub(crate) water: WaterWorld,
     /// The particles of the latest frame.
     pub(crate) frame_particles: Vec<voxel_render::frame::Particle>,
 }
@@ -138,6 +141,7 @@ impl Stage {
             weather: Weather::default(),
             world_volume: WorldVolume::default(),
             foliage: FoliageWorld::new(),
+            water: WaterWorld::new(),
             frame_particles: Vec::new(),
         }
     }

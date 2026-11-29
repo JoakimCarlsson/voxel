@@ -4,7 +4,8 @@
 // lies behind that passes through and the fog and particle light in front of
 // it, which the temporal pass combines with the neighbouring samples. Needs frame.wgsl, trace.wgsl,
 // lighting.wgsl, noise.wgsl, light_sample.wgsl, atmosphere.wgsl, sky.wgsl and
-// fog.wgsl.
+// fog.wgsl. A water surface in front of the pixel is shaded over it by
+// water_shade.wgsl, which it needs too.
 
 @group(1) @binding(0) var gbuffer_position: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_albedo: texture_2d<f32>;
@@ -21,8 +22,15 @@
 @group(1) @binding(12) var reflection_light: texture_2d<f32>;
 @group(1) @binding(13) var glass_tint: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(14) var glass_front: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(15) var water_surface: texture_2d<f32>;
+@group(1) @binding(16) var water_flow: texture_2d<f32>;
 
 const UPSAMPLE_PLANE_TOLERANCE: f32 = 0.25;
+
+// How much of its history a water pixel gives up, stored in the alpha of the
+// current colour for the antialiasing: a reflection moves with the camera
+// unlike the bed its pixel is reprojected by, and would trail behind it.
+const WATER_REACTIVE: f32 = 0.85;
 
 struct Clouds {
     light: vec4<f32>,
@@ -265,7 +273,16 @@ fn main(@builtin(global_invocation_id) thread_id: vec3<u32>) {
             color = shade_surface(px, position, surface);
         }
     }
-    textureStore(color_current, px, vec4<f32>(overlaid(px, color, position.w), 0.0));
+    var distance = position.w;
+    var reactive = 0.0;
+    let water = textureLoad(water_surface, px, 0);
+    if (water.x > 0.0 && tint.a == 0.0) {
+        let shade = shade_water(px, water, textureLoad(water_flow, px, 0), color, position.w);
+        color = shade.color;
+        distance = shade.distance;
+        reactive = WATER_REACTIVE;
+    }
+    textureStore(color_current, px, vec4<f32>(overlaid(px, color, distance), reactive));
     textureStore(glass_tint, px, tint);
     textureStore(glass_front, px, front);
 }
