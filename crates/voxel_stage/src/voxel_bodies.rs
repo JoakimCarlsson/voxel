@@ -10,7 +10,7 @@ use voxel_slot::Handle;
 use crate::destruction::replace_shapes;
 use crate::error::StageError;
 use crate::physics::{plain_rigid, plain_static};
-use crate::records::{GridEntry, VoxelBodyConfig, default_palette};
+use crate::records::{GridEntry, VoxelBodyConfig};
 use crate::stage::Stage;
 
 impl Stage {
@@ -76,8 +76,7 @@ impl Stage {
         config: VoxelBodyConfig,
     ) -> Result<Handle, StageError> {
         self.require_voxel_body_slots(entity)?;
-        let grid = Grid::new(config.dims, Vec3::ZERO, &default_palette())
-            .map_err(|error| StageError::new(format!("cannot create a voxel grid: {error:?}")))?;
+        let grid = self.default_grid(config.dims)?;
         Ok(self.insert_voxel_body(entity, config, GridEntry::new(grid), None))
     }
 
@@ -97,7 +96,7 @@ impl Stage {
         let transform = self.entity_global_transform(entity);
         entry.grid.set_transform(&transform);
         let version = entry.grid.version();
-        let grid = self.grids.insert(entry);
+        let grid = self.insert_grid(entry);
         self.register(entity, ComponentKind::VoxelGrid, grid);
         let (rigid, fixed) =
             self.new_physics_body(config.kind, &transform, &Motion::default(), grid);

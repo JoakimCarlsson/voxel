@@ -21,8 +21,10 @@ use crate::voxels::VoxelCollision;
 /// Fraction of its smallest extent a body must travel in a step to be swept.
 const FAST_TRAVEL_FRACTION: f32 = 0.5;
 
-/// Active bodies per block in the first sweep.
-const SWEEP_GRAIN: usize = 64;
+/// Active bodies per block in the first sweep. A sweep of a voxel shape
+/// costs far more than the test that finds a body slow, so blocks are small
+/// enough to spread the few bodies that are swept over the threads.
+const SWEEP_GRAIN: usize = 8;
 
 /// Bullets per block in the bullet sweep.
 const BULLET_GRAIN: usize = 8;

@@ -11,7 +11,7 @@
 use voxel_math::select_max;
 
 use crate::damage::Damage;
-use crate::grid::{Coord, Dims, Grid, VOXEL_SIZE_METERS};
+use crate::grid::{Coord, Dims, Grid, VOXEL_SIZE_METERS, first_empty, first_solid};
 
 /// Which kind of group of a [`Fracture`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +104,10 @@ pub struct Fracture {
     retained: Option<usize>,
     /// The mass of the failed cells in kilograms.
     failed_mass: f32,
+    /// The runs to clear from the source, when the groups were looked for
+    /// around the failed cells alone and the runs of the retained group are
+    /// therefore not known: the failed cells and the pieces that came loose.
+    cleared: Option<Vec<Run>>,
 }
 
 impl Fracture {
@@ -127,55 +131,60 @@ impl Fracture {
         let mut failed_cells = Vec::new();
         let mut failed_low = high;
         let mut failed_high = low;
-        for z in low.z..=high.z {
-            for y in low.y..=high.y {
-                let row = grid.index_of(Coord { x: 0, y, z });
-                for x in low.x..=high.x {
-                    let index = row + x as usize;
-                    let material = cells.get(index).copied().unwrap_or(0);
-                    if material == 0 {
-                        continue;
-                    }
-                    let strength = grid
-                        .palette()
-                        .get(usize::from(material))
-                        .map_or(f32::INFINITY, |entry| entry.strength);
-                    let stress = damage.stress().get(index).copied().unwrap_or(0.0);
-                    if strength.is_finite() && stress >= strength {
-                        let coord = Coord { x, y, z };
-                        failed_low = lowest(failed_low, coord);
-                        failed_high = highest(failed_high, coord);
-                        failed_cells.push(FailedCell { coord, material });
-                    }
-                }
+        for (coord, stress) in damage.stressed() {
+            let material = cells.get(grid.index_of(coord)).copied().unwrap_or(0);
+            if material == 0 {
+                continue;
+            }
+            let strength = grid
+                .palette()
+                .get(usize::from(material))
+                .map_or(f32::INFINITY, |entry| entry.strength);
+            if strength.is_finite() && stress >= strength {
+                failed_low = lowest(failed_low, coord);
+                failed_high = highest(failed_high, coord);
+                failed_cells.push(FailedCell { coord, material });
             }
         }
         if failed_cells.is_empty() {
             return None;
         }
-        let mut remaining = cells.to_vec();
-        let mut broken = vec![0u8; cells.len()];
-        for cell in &failed_cells {
-            let index = grid.index_of(cell.coord);
-            remaining[index] = 0;
-            broken[index] = 1;
-        }
-        let whole = Coord {
-            x: dims.x.saturating_sub(1),
-            y: dims.y.saturating_sub(1),
-            z: dims.z.saturating_sub(1),
+        let held = RowsWithout::new(grid, &failed_cells, (failed_low, failed_high));
+        let broken = BoxOf::new(&failed_cells, (failed_low, failed_high));
+        let anchors = Anchors {
+            below: anchor_below,
+            sides: anchor_sides,
         };
-        let solid = components(
-            dims,
-            &remaining,
-            (Coord { x: 0, y: 0, z: 0 }, whole),
-            Anchors {
-                below: anchor_below,
-                sides: anchor_sides,
-            },
-        );
         let failed = components(dims, &broken, (failed_low, failed_high), Anchors::NONE);
-        let retained = retained_group(&solid, dynamic_source);
+
+        let around = if grid.is_connected() {
+            solid_around(
+                grid,
+                &held,
+                (failed_low, failed_high),
+                anchors,
+                dynamic_source,
+            )
+        } else {
+            None
+        };
+        let (solid, retained, cleared) = match around {
+            Some(found) => {
+                let mut cleared = found.loose;
+                cleared.extend(failed.iter().flat_map(|group| group.runs.iter().copied()));
+                (found.solid, Some(found.retained), Some(cleared))
+            }
+            None => {
+                let whole = Coord {
+                    x: dims.x.saturating_sub(1),
+                    y: dims.y.saturating_sub(1),
+                    z: dims.z.saturating_sub(1),
+                };
+                let solid = components(dims, &held, (Coord { x: 0, y: 0, z: 0 }, whole), anchors);
+                let retained = retained_group(&solid, dynamic_source);
+                (solid, retained, None)
+            }
+        };
         let failed_mass = failed_mass(grid, &failed);
         let mut fracture = Self {
             failed_cells,
@@ -183,6 +192,7 @@ impl Fracture {
             failed,
             retained,
             failed_mass,
+            cleared,
         };
         fracture.cut_pieces(grid);
         Some(fracture)
@@ -220,11 +230,16 @@ impl Fracture {
     }
 
     /// Clears every cell of the source that is not in the retained group.
+    /// What is left is one group, which the source remembers.
     pub fn retain_in(&self, source: &mut Grid) {
         let Some(group) = self.retained.and_then(|index| self.solid.get(index)) else {
             return;
         };
-        source.retain_runs(&group.runs);
+        match &self.cleared {
+            Some(runs) => source.clear_runs(runs),
+            None => source.retain_runs(&group.runs),
+        }
+        source.mark_connected();
     }
 
     /// Cuts every group except the retained one out of the source as a grid.
@@ -258,6 +273,372 @@ fn highest(a: Coord, b: Coord) -> Coord {
         y: a.y.max(b.y),
         z: a.z.max(b.z),
     }
+}
+
+/// Cells the box of the failed cells is grown by on every side to look for
+/// the pieces that came loose, from the first try to the last.
+const AROUND_MARGINS: [u32; 3] = [6, 16, 40];
+
+/// The groups a fracture leaves, found around the failed cells alone.
+struct Around {
+    /// The groups, in the order of their first cells. The retained group
+    /// stands for everything that did not come loose and has no runs.
+    solid: Vec<Component>,
+    /// The index of the retained group.
+    retained: usize,
+    /// The runs of the groups that came loose.
+    loose: Vec<Run>,
+}
+
+/// Whether a solid cell outside the box from `low` through `high` anchors
+/// what it belongs to.
+fn anchored_outside(grid: &Grid, (low, high): (Coord, Coord), anchors: Anchors) -> bool {
+    let dims = grid.dims();
+    let cells = grid.cells();
+    let solid_outside = |y: u32, z: u32, first: u32, last: u32| {
+        let row = grid.index_of(Coord { x: 0, y, z });
+        let inside = (low.y..=high.y).contains(&y) && (low.z..=high.z).contains(&z);
+        let any = |from: u32, to: u32| {
+            from <= to
+                && cells
+                    .get(row + from as usize..=row + to as usize)
+                    .is_some_and(|part| first_solid(part).is_some())
+        };
+        if !inside {
+            return any(first, last);
+        }
+        (first < low.x && any(first, last.min(low.x - 1)))
+            || (last > high.x && any(first.max(high.x + 1), last))
+    };
+    let end = Coord {
+        x: dims.x - 1,
+        y: dims.y - 1,
+        z: dims.z - 1,
+    };
+    if anchors.below >= 0 {
+        let top = u32::try_from(anchors.below).unwrap_or(0).min(end.y);
+        for z in 0..=end.z {
+            for y in 0..=top {
+                if solid_outside(y, z, 0, end.x) {
+                    return true;
+                }
+            }
+        }
+    }
+    if anchors.sides {
+        for y in 0..=end.y {
+            if solid_outside(y, 0, 0, end.x) || solid_outside(y, end.z, 0, end.x) {
+                return true;
+            }
+            for z in 0..=end.z {
+                if solid_outside(y, z, 0, 0) || solid_outside(y, z, end.x, end.x) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The index of the first solid cell of the grid outside the box from `low`
+/// through `high`, in grid order.
+fn first_outside(grid: &Grid, (low, high): (Coord, Coord)) -> Option<usize> {
+    let dims = grid.dims();
+    let cells = grid.cells();
+    let width = dims.x as usize;
+    let before = grid.index_of(Coord {
+        x: 0,
+        y: low.y,
+        z: low.z,
+    });
+    if let Some(found) = cells.get(..before).and_then(first_solid) {
+        return Some(found);
+    }
+    for z in low.z..dims.z {
+        for y in 0..dims.y {
+            let row = grid.index_of(Coord { x: 0, y, z });
+            if row < before {
+                continue;
+            }
+            let inside = (low.y..=high.y).contains(&y) && (low.z..=high.z).contains(&z);
+            let parts = if inside {
+                [(0, low.x as usize), (high.x as usize + 1, width)]
+            } else {
+                [(0, width), (width, width)]
+            };
+            for (from, to) in parts {
+                let found = cells
+                    .get(row + from..row + to)
+                    .and_then(first_solid)
+                    .map(|offset| row + from + offset);
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+    }
+    None
+}
+
+/// One bit a cell of a grid.
+struct CellBits(Vec<u64>);
+
+impl CellBits {
+    /// No bit set, for a grid of `cells` cells.
+    fn new(cells: usize) -> Self {
+        Self(vec![0; cells.div_ceil(64)])
+    }
+
+    /// Whether the bit of a cell is set.
+    fn holds(&self, cell: usize) -> bool {
+        self.0
+            .get(cell / 64)
+            .is_some_and(|word| word & (1 << (cell % 64)) != 0)
+    }
+
+    /// Sets the bit of a cell.
+    fn set(&mut self, cell: usize) {
+        if let Some(word) = self.0.get_mut(cell / 64) {
+            *word |= 1 << (cell % 64);
+        }
+    }
+}
+
+/// Cells a search for the way from one group to another may visit for each
+/// cell of the margin the groups were found in.
+const JOIN_BUDGET_PER_MARGIN: usize = 5000;
+
+/// Whether every group that reaches the outermost layer of the box they were
+/// found in is joined to the group `kept` by cells outside the box.
+///
+/// The cells that held are flooded from each such group, through the box and
+/// outside it, until a cell of `kept` is met. Most groups are the leg of a
+/// table or the end of a beam that the box cut off from the floor or wall
+/// it stands on just outside, and meet it after a few cells. False when a
+/// group is not joined to `kept`, and also when the flood has visited more
+/// cells than the margin allows without finding out.
+fn joined_outside(
+    grid: &Grid,
+    held: &RowsWithout<'_>,
+    groups: &[Component],
+    reaches: &[bool],
+    kept: usize,
+    margin: u32,
+) -> bool {
+    let dims = grid.dims();
+    let count = dims.volume();
+    let (width, layer) = (dims.x as usize, dims.x as usize * dims.y as usize);
+    let mut target = CellBits::new(count);
+    for run in &groups[kept].runs {
+        for cell in run.start..run.start + run.len {
+            target.set(cell);
+        }
+    }
+    let mut visited = CellBits::new(count);
+    let mut budget = margin as usize * JOIN_BUDGET_PER_MARGIN;
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for (index, group) in groups.iter().enumerate() {
+        if !reaches[index] || index == kept {
+            continue;
+        }
+        if group
+            .runs
+            .first()
+            .is_some_and(|run| visited.holds(run.start))
+        {
+            continue;
+        }
+        queue.clear();
+        for run in &group.runs {
+            for cell in run.start..run.start + run.len {
+                visited.set(cell);
+                queue.push_back(cell);
+            }
+        }
+        let mut met = false;
+        'flood: while let Some(cell) = queue.pop_front() {
+            let at = grid.coord_of(cell);
+            let beside = [
+                (at.x > 0).then(|| cell - 1),
+                (at.x + 1 < dims.x).then(|| cell + 1),
+                (at.y > 0).then(|| cell - width),
+                (at.y + 1 < dims.y).then(|| cell + width),
+                (at.z > 0).then(|| cell - layer),
+                (at.z + 1 < dims.z).then(|| cell + layer),
+            ];
+            for next in beside.into_iter().flatten() {
+                if target.holds(next) {
+                    met = true;
+                    break 'flood;
+                }
+                if visited.holds(next) {
+                    continue;
+                }
+                let place = grid.coord_of(next);
+                let solid = held
+                    .row(dims, place.y, place.z, place.x, place.x)
+                    .is_some_and(|cells| cells.first().is_some_and(|&id| id != 0));
+                if !solid {
+                    continue;
+                }
+                if budget == 0 {
+                    return false;
+                }
+                budget -= 1;
+                visited.set(next);
+                queue.push_back(next);
+            }
+        }
+        if !met {
+            return false;
+        }
+    }
+    true
+}
+
+/// Finds the groups a fracture leaves by looking only around the failed
+/// cells, for a grid whose cells were all joined before.
+///
+/// The box of the failed cells is grown by a margin, and the groups of what
+/// is left inside it are found. A group that does not reach the outermost
+/// layer of the box lies wholly inside it and has come loose. The outermost
+/// layer is outside the failed cells, and every cell further out was joined
+/// to the rest through a cell of that layer or was never beside the failed
+/// cells at all; so when the groups that reach that layer are one group, or
+/// are found to be joined outside the box, they and all that lies outside the
+/// box are one group, the one the source keeps.
+///
+/// When that is not found out, a larger margin is tried, and then a larger
+/// one still. `None` when no margin tells: when the box became the whole
+/// grid, when no group reaches the outermost layer, when two that do are not
+/// joined or the search for their join gave up, and when the group that
+/// stays would not clearly be the one a search of the whole grid retains.
+fn solid_around(
+    grid: &Grid,
+    held: &RowsWithout<'_>,
+    failed: (Coord, Coord),
+    anchors: Anchors,
+    dynamic_source: bool,
+) -> Option<Around> {
+    AROUND_MARGINS
+        .into_iter()
+        .find_map(|margin| solid_within(grid, held, failed, margin, (anchors, dynamic_source)))
+}
+
+/// Looks for the groups a fracture leaves in the box of the failed cells
+/// grown by `margin` cells, as [`solid_around`] describes.
+fn solid_within(
+    grid: &Grid,
+    held: &RowsWithout<'_>,
+    (failed_low, failed_high): (Coord, Coord),
+    margin: u32,
+    (anchors, dynamic_source): (Anchors, bool),
+) -> Option<Around> {
+    let dims = grid.dims();
+    let end = Coord {
+        x: dims.x - 1,
+        y: dims.y - 1,
+        z: dims.z - 1,
+    };
+    let low = Coord {
+        x: failed_low.x.saturating_sub(margin),
+        y: failed_low.y.saturating_sub(margin),
+        z: failed_low.z.saturating_sub(margin),
+    };
+    let high = Coord {
+        x: (failed_high.x + margin).min(end.x),
+        y: (failed_high.y + margin).min(end.y),
+        z: (failed_high.z + margin).min(end.z),
+    };
+    if low == (Coord { x: 0, y: 0, z: 0 }) && high == end {
+        return None;
+    }
+    let mut groups = components(dims, held, (low, high), anchors);
+    let reaches_out = |group: &Component| {
+        group.runs.iter().any(|run| {
+            let first = grid.coord_of(run.start);
+            let last = first.x + run.len as u32 - 1;
+            (first.y == low.y && low.y > 0)
+                || (first.y == high.y && high.y < end.y)
+                || (first.z == low.z && low.z > 0)
+                || (first.z == high.z && high.z < end.z)
+                || (first.x == low.x && low.x > 0)
+                || (last == high.x && high.x < end.x)
+        })
+    };
+    let reaches: Vec<bool> = groups.iter().map(reaches_out).collect();
+    let kept = (0..groups.len())
+        .filter(|&index| reaches[index])
+        .max_by_key(|&index| (groups[index].count, usize::MAX - index))?;
+    let others = reaches.iter().filter(|&&reaching| reaching).count() > 1;
+    if others && !joined_outside(grid, held, &groups, &reaches, kept, margin) {
+        return None;
+    }
+    let merged = || {
+        groups
+            .iter()
+            .zip(&reaches)
+            .filter(|&(_, &reaching)| reaching)
+            .map(|(group, _)| group)
+    };
+    let kept_count: usize = merged().map(Component::len).sum();
+    let kept_anchored =
+        merged().any(|group| group.anchored) || anchored_outside(grid, (low, high), anchors);
+    let kept_first = merged()
+        .filter_map(|group| group.runs.first())
+        .map(|run| run.start)
+        .min()
+        .unwrap_or(usize::MAX);
+    let loose = || {
+        groups
+            .iter()
+            .zip(&reaches)
+            .filter(|&(_, &reaching)| !reaching)
+            .map(|(group, _)| group)
+    };
+    let prefers_anchored = !dynamic_source && kept_anchored;
+    if !dynamic_source && !kept_anchored && loose().any(|group| group.anchored) {
+        return None;
+    }
+    let rival = loose()
+        .filter(|group| !prefers_anchored || group.anchored)
+        .map(Component::len)
+        .max()
+        .unwrap_or(0);
+    if kept_count <= rival {
+        return None;
+    }
+
+    let first = first_outside(grid, (low, high)).map_or(kept_first, |found| found.min(kept_first));
+    let loose_runs: Vec<Run> = loose()
+        .flat_map(|group| group.runs.iter().copied())
+        .collect();
+    let stays = &mut groups[kept];
+    stays.runs = Vec::new();
+    stays.count = kept_count;
+    stays.min = Coord { x: 0, y: 0, z: 0 };
+    stays.max = end;
+    stays.anchored = kept_anchored;
+    let mut ordered: Vec<(usize, bool, Component)> = groups
+        .into_iter()
+        .enumerate()
+        .filter(|&(index, _)| index == kept || !reaches[index])
+        .map(|(index, group)| {
+            let start = if index == kept {
+                first
+            } else {
+                group.runs.first().map_or(usize::MAX, |run| run.start)
+            };
+            (start, index == kept, group)
+        })
+        .collect();
+    ordered.sort_by_key(|&(start, _, _)| start);
+    let retained = ordered.iter().position(|&(_, is_kept, _)| is_kept)?;
+    Some(Around {
+        solid: ordered.into_iter().map(|(_, _, group)| group).collect(),
+        retained,
+        loose: loose_runs,
+    })
 }
 
 /// Picks the solid group that stays in the source body: the largest anchored
@@ -367,27 +748,152 @@ fn join_rows(links: &mut [Link], row: (usize, usize), earlier: (usize, usize)) {
     }
 }
 
+/// Where a search for groups reads the cells of a grid from, a row at a time.
+trait Rows {
+    /// The cells from `first` through `last` along x of the row `y`, `z` of a
+    /// grid of `dims`; none where the source holds no such cells.
+    fn row(&self, dims: Dims, y: u32, z: u32, first: u32, last: u32) -> Option<&[u8]>;
+}
+
+impl Rows for [u8] {
+    /// The cells of a grid stored whole, x fastest, then y, then z.
+    fn row(&self, dims: Dims, y: u32, z: u32, first: u32, last: u32) -> Option<&[u8]> {
+        let start = (z as usize * dims.y as usize + y as usize) * dims.x as usize;
+        self.get(start + first as usize..=start + last as usize)
+    }
+}
+
+/// The cells of a grid with the cells that failed taken out, without a copy
+/// of the grid: only the rows that cross the box of the failed cells are
+/// copied and changed, and every other row is read from the grid itself.
+struct RowsWithout<'a> {
+    /// The cells of the grid.
+    cells: &'a [u8],
+    /// The lowest corner of the box of the failed cells.
+    low: Coord,
+    /// The highest corner of the box of the failed cells.
+    high: Coord,
+    /// The whole rows that cross the box, row by row, layer by layer, with
+    /// the failed cells cleared.
+    changed: Vec<u8>,
+}
+
+impl<'a> RowsWithout<'a> {
+    /// Copies the rows of `grid` that cross the box from `low` through `high`
+    /// and clears the failed cells in them.
+    fn new(grid: &'a Grid, failed: &[FailedCell], (low, high): (Coord, Coord)) -> Self {
+        let dims = grid.dims();
+        let cells = grid.cells();
+        let width = dims.x as usize;
+        let across = (high.y - low.y + 1) as usize;
+        let mut changed = Vec::with_capacity(width * across * (high.z - low.z + 1) as usize);
+        for z in low.z..=high.z {
+            for y in low.y..=high.y {
+                let start = grid.index_of(Coord { x: 0, y, z });
+                changed.extend_from_slice(cells.get(start..start + width).unwrap_or(&[]));
+            }
+        }
+        for cell in failed {
+            let row = (cell.coord.z - low.z) as usize * across + (cell.coord.y - low.y) as usize;
+            if let Some(slot) = changed.get_mut(row * width + cell.coord.x as usize) {
+                *slot = 0;
+            }
+        }
+        Self {
+            cells,
+            low,
+            high,
+            changed,
+        }
+    }
+}
+
+impl Rows for RowsWithout<'_> {
+    /// A changed row where the row crosses the box, the grid's own elsewhere.
+    fn row(&self, dims: Dims, y: u32, z: u32, first: u32, last: u32) -> Option<&[u8]> {
+        let inside =
+            (self.low.y..=self.high.y).contains(&y) && (self.low.z..=self.high.z).contains(&z);
+        if !inside {
+            return self.cells.row(dims, y, z, first, last);
+        }
+        let across = (self.high.y - self.low.y + 1) as usize;
+        let row = (z - self.low.z) as usize * across + (y - self.low.y) as usize;
+        let start = row * dims.x as usize;
+        self.changed
+            .get(start + first as usize..=start + last as usize)
+    }
+}
+
+/// The failed cells alone, as the cells of the box around them: one where a
+/// cell failed and zero elsewhere.
+struct BoxOf {
+    /// The lowest corner of the box.
+    low: Coord,
+    /// The highest corner of the box.
+    high: Coord,
+    /// The cells of the box, x fastest, then y, then z.
+    marks: Vec<u8>,
+}
+
+impl BoxOf {
+    /// Marks the failed cells in the box from `low` through `high`.
+    fn new(failed: &[FailedCell], (low, high): (Coord, Coord)) -> Self {
+        let size = [
+            (high.x - low.x + 1) as usize,
+            (high.y - low.y + 1) as usize,
+            (high.z - low.z + 1) as usize,
+        ];
+        let mut marks = vec![0u8; size[0] * size[1] * size[2]];
+        for cell in failed {
+            let index = (cell.coord.x - low.x) as usize
+                + size[0]
+                    * ((cell.coord.y - low.y) as usize + size[1] * (cell.coord.z - low.z) as usize);
+            if let Some(mark) = marks.get_mut(index) {
+                *mark = 1;
+            }
+        }
+        Self { low, high, marks }
+    }
+}
+
+impl Rows for BoxOf {
+    /// The marks of a row of the box; none outside it.
+    fn row(&self, _dims: Dims, y: u32, z: u32, first: u32, last: u32) -> Option<&[u8]> {
+        let inside = (self.low.y..=self.high.y).contains(&y)
+            && (self.low.z..=self.high.z).contains(&z)
+            && first >= self.low.x
+            && last <= self.high.x;
+        if !inside {
+            return None;
+        }
+        let width = (self.high.x - self.low.x + 1) as usize;
+        let across = (self.high.y - self.low.y + 1) as usize;
+        let start = ((z - self.low.z) as usize * across + (y - self.low.y) as usize) * width;
+        self.marks
+            .get(start + (first - self.low.x) as usize..=start + (last - self.low.x) as usize)
+    }
+}
+
 /// Cuts the rows of a box of the grid into runs of the cells of `cells` that
 /// are not zero, and returns them with where each row's runs start: one entry
 /// a row of the box, layer by layer, and one more at the end.
-fn cut_runs(dims: Dims, cells: &[u8], (low, high): (Coord, Coord)) -> (Vec<Link>, Vec<usize>) {
+fn cut_runs<R: Rows + ?Sized>(
+    dims: Dims,
+    cells: &R,
+    (low, high): (Coord, Coord),
+) -> (Vec<Link>, Vec<usize>) {
     let mut links: Vec<Link> = Vec::new();
     let mut rows = Vec::new();
-    let width = dims.x as usize;
     for z in low.z..=high.z {
         for y in low.y..=high.y {
             rows.push(links.len());
-            let start = (z as usize * dims.y as usize + y as usize) * width;
-            let Some(row) = cells.get(start + low.x as usize..=start + high.x as usize) else {
+            let Some(row) = cells.row(dims, y, z, low.x, high.x) else {
                 continue;
             };
             let mut x = 0;
-            while let Some(skip) = row[x..].iter().position(|cell| *cell != 0) {
+            while let Some(skip) = first_solid(&row[x..]) {
                 let first = x + skip;
-                let end = row[first..]
-                    .iter()
-                    .position(|cell| *cell == 0)
-                    .map_or(row.len(), |length| first + length);
+                let end = first_empty(&row[first..]).map_or(row.len(), |length| first + length);
                 let run = links.len() as u32;
                 links.push(Link {
                     first: low.x + first as u32,
@@ -434,9 +940,9 @@ impl Anchors {
 /// zero, inside the box from `low` through `high`, in the order of their
 /// first cells. A group is anchored when one of its cells is held by
 /// `anchors`.
-fn components(
+fn components<R: Rows + ?Sized>(
     dims: Dims,
-    cells: &[u8],
+    cells: &R,
     (low, high): (Coord, Coord),
     anchors: Anchors,
 ) -> Vec<Component> {
@@ -587,7 +1093,7 @@ mod tests {
                     .collect();
                 let found = components(
                     dims,
-                    &cells,
+                    cells.as_slice(),
                     whole,
                     Anchors {
                         below: 0,
@@ -778,15 +1284,156 @@ mod tests {
             cells
         };
         for (x, y, z) in [(0, 2, 2), (4, 2, 2), (2, 2, 0), (2, 2, 4)] {
-            let found = components(dims, &cell(x, y, z), whole, sides);
+            let found = components(dims, cell(x, y, z).as_slice(), whole, sides);
             assert_eq!(found.len(), 1);
             assert!(found[0].anchored(), "{x} {y} {z}");
-            let plain = components(dims, &cell(x, y, z), whole, Anchors::NONE);
+            let plain = components(dims, cell(x, y, z).as_slice(), whole, Anchors::NONE);
             assert!(!plain[0].anchored(), "{x} {y} {z}");
         }
         for (x, y, z) in [(2, 0, 2), (2, 3, 2), (1, 1, 3)] {
-            let found = components(dims, &cell(x, y, z), whole, sides);
+            let found = components(dims, cell(x, y, z).as_slice(), whole, sides);
             assert!(!found[0].anchored(), "{x} {y} {z}");
         }
+    }
+
+    /// Reading a row eight cells at a time finds the same first solid and
+    /// first empty cell as reading it a cell at a time, wherever they lie in
+    /// a word and whatever the length of the row.
+    #[test]
+    fn rows_are_scanned_the_same_a_word_at_a_time() {
+        for length in 0..40usize {
+            for marked in 0..=length {
+                let mut solid = vec![0u8; length];
+                let mut empty = vec![200u8; length];
+                if marked < length {
+                    solid[marked] = 1;
+                    empty[marked] = 0;
+                }
+                let expected = (marked < length).then_some(marked);
+                assert_eq!(first_solid(&solid), expected, "{length} {marked}");
+                assert_eq!(first_empty(&empty), expected, "{length} {marked}");
+                if marked + 3 < length {
+                    solid[marked + 3] = 255;
+                    empty[marked + 3] = 0;
+                    assert_eq!(first_solid(&solid), expected);
+                    assert_eq!(first_empty(&empty), expected);
+                }
+            }
+        }
+        let mixed: [u8; 18] = [0, 0, 7, 7, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 3];
+        let dims = Dims { x: 18, y: 1, z: 1 };
+        let whole = (Coord { x: 0, y: 0, z: 0 }, Coord { x: 17, y: 0, z: 0 });
+        let (links, rows) = cut_runs(dims, mixed.as_slice(), whole);
+        let runs: Vec<(u32, u32)> = links.iter().map(|link| (link.first, link.end)).collect();
+        assert_eq!(runs, [(2, 4), (5, 14), (17, 18)]);
+        assert_eq!(rows, [0, 3]);
+    }
+
+    /// A grid of scattered cells of which only the largest group is kept, so
+    /// every cell is joined to every other.
+    fn joined_grid(seed: u32) -> Grid {
+        let dims = Dims {
+            x: 70,
+            y: 64,
+            z: 60,
+        };
+        let whole = (
+            Coord { x: 0, y: 0, z: 0 },
+            Coord {
+                x: 69,
+                y: 63,
+                z: 59,
+            },
+        );
+        let scattered: Vec<u8> = (0..dims.volume() as u32)
+            .map(|index| {
+                if scramble(index ^ seed.wrapping_mul(7919)) % 100 < 70 {
+                    140
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let groups = components(dims, scattered.as_slice(), whole, Anchors::NONE);
+        let mut cells = vec![0u8; dims.volume()];
+        if let Some(largest) = groups.iter().max_by_key(|group| group.len()) {
+            for run in &largest.runs {
+                cells[run.start..run.start + run.len].fill(140);
+            }
+        }
+        let palette: Vec<_> = (0..=255u8).map(default_material).collect();
+        let Ok(grid) = Grid::from_cells(dims, Vec3::ZERO, &palette, cells) else {
+            panic!("the grid should be valid");
+        };
+        grid
+    }
+
+    /// Looking for loose pieces around the failed cells alone finds what a
+    /// search of the whole grid finds: the same groups in the same order, the
+    /// same retained group, the same pieces and the same cells left in the
+    /// source, whatever is anchored and wherever the grid is hit.
+    #[test]
+    fn looking_around_the_failed_cells_finds_the_same_groups() {
+        let mut looked_around = 0;
+        for seed in 0..240u32 {
+            let searched = joined_grid(seed);
+            let mut around = searched.clone();
+            around.mark_connected();
+            let point = Vec3::new(
+                (scramble(seed) % 70) as f32 * 0.1,
+                (scramble(seed + 1000) % 64) as f32 * 0.1,
+                (scramble(seed + 2000) % 60) as f32 * 0.1,
+            );
+            let params = ImpactParams {
+                radius: 0.15 + (seed % 4) as f32 * 0.07,
+                falloff_radius: 0.2,
+                fixed_step_seconds: 1.0 / 60.0,
+            };
+            let anchor_below = if seed % 3 == 0 { -1 } else { 1 };
+            let (sides, dynamic) = (seed % 5 == 0, seed % 4 == 1);
+            let mut fractures = Vec::new();
+            for grid in [&searched, &around] {
+                let mut damage = Damage::new(grid);
+                damage.add_impact(grid, &Transform::IDENTITY, point, 4.0e9, &params);
+                fractures.push(Fracture::analyze(
+                    grid,
+                    &damage,
+                    anchor_below,
+                    sides,
+                    dynamic,
+                ));
+            }
+            let (Some(local), Some(full)) = (fractures.pop().flatten(), fractures.pop().flatten())
+            else {
+                continue;
+            };
+            assert!(full.cleared.is_none());
+            if local.cleared.is_none() {
+                continue;
+            }
+            looked_around += 1;
+            assert_eq!(local.failed_cells(), full.failed_cells(), "seed {seed}");
+            assert_eq!(local.retained(), full.retained(), "seed {seed}");
+            assert_eq!(local.solid.len(), full.solid.len(), "seed {seed}");
+            for (index, (found, expected)) in local.solid.iter().zip(&full.solid).enumerate() {
+                assert_eq!(found.anchored(), expected.anchored(), "seed {seed} {index}");
+                if full.retained() == Some(index) {
+                    continue;
+                }
+                assert_eq!(found.runs, expected.runs, "seed {seed} group {index}");
+                assert_eq!(found.min(), expected.min());
+                assert_eq!(found.max(), expected.max());
+                assert_eq!(
+                    found.piece.as_ref().map(Grid::cells),
+                    expected.piece.as_ref().map(Grid::cells)
+                );
+            }
+            let (mut left, mut right) = (around.clone(), searched.clone());
+            local.retain_in(&mut left);
+            full.retain_in(&mut right);
+            assert_eq!(left.cells(), right.cells(), "seed {seed}");
+            assert!(left.is_connected() && right.is_connected());
+        }
+        assert!(looked_around > 20, "only {looked_around} looked around");
     }
 }

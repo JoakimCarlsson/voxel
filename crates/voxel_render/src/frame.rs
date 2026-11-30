@@ -818,6 +818,16 @@ impl Default for GridFade {
     }
 }
 
+/// An inclusive box of the voxels of a grid, from its lowest corner through
+/// its highest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoxelBox {
+    /// The lowest voxel along each axis.
+    pub min: [u32; 3],
+    /// The highest voxel along each axis.
+    pub max: [u32; 3],
+}
+
 /// A voxel grid borrowed for the frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Grid<'a> {
@@ -841,6 +851,14 @@ pub struct Grid<'a> {
     /// when whoever owns the grid built them ahead of the frame; the renderer
     /// builds them itself when there are none or their count is wrong.
     pub occupancy: Option<&'a [u32]>,
+    /// Boxes that between them hold every voxel that differs from the voxels
+    /// the grid had at the content version `changed_since`, when whoever owns
+    /// the grid knows them; empty when it does not. A renderer that holds the
+    /// voxels of that version writes the boxes and nothing else, so an edit
+    /// of a large grid costs what it changed.
+    pub changed: &'a [VoxelBox],
+    /// The content version `changed` starts from.
+    pub changed_since: u64,
 }
 
 /// Builds the occupancy words the renderer keeps beside the voxels of a grid

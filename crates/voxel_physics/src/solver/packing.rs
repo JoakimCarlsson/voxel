@@ -108,6 +108,8 @@ fn pack_range<F: Lane, const N: usize>(
 /// over the pool for a large solve.
 ///
 /// The blocks write disjoint bundles and only read the scalar constraints.
+/// Every bundle is written whole, so the storage keeps the bundles of the
+/// last solve rather than being cleared first.
 pub(crate) fn pack_bundles<F: Lane, const N: usize>(
     storage: &mut Vec<ContactConstraint<F, N>>,
     scalars: &[ScalarConstraint],
@@ -115,7 +117,6 @@ pub(crate) fn pack_bundles<F: Lane, const N: usize>(
     pool: Option<&Pool>,
 ) {
     let bundles = layout.bundle_start[graph::OVERFLOW_COLOR as usize];
-    storage.clear();
     storage.resize(bundles, ContactConstraint::default());
     let pool = pool.filter(|_| bundles >= PARALLEL_THRESHOLD / N);
     let shared = shared::Slice::new(storage);

@@ -62,6 +62,18 @@ const fn index_of(dims: [u32; 3], x: u32, y: u32, z: u32) -> usize {
     x as usize + dims[0] as usize * (y as usize + dims[1] as usize * z as usize)
 }
 
+/// Returns the first physical palette id when every id from it on is
+/// physical and none below it is, which is how the bands of a palette are
+/// laid out. The cells of such a palette are told solid from empty by one
+/// comparison, which the compiler turns into a pass over many cells at once.
+fn solid_threshold(physical: &[bool; PALETTE_SIZE]) -> Option<u8> {
+    let first = physical.iter().position(|&solid| solid)?;
+    physical[first..]
+        .iter()
+        .all(|&solid| solid)
+        .then_some(first as u8)
+}
+
 impl VoxelCollision {
     /// Builds the collision data of a grid of palette ids, x fastest, then y,
     /// then z. A cell is solid when its id is physical and every missing
@@ -87,18 +99,17 @@ impl VoxelCollision {
             .map_or(1, |id| usize::from(id) + 1);
         let mut table = materials[..used.min(materials.len())].to_vec();
         table.resize(used, Material::default());
-        let mut solid_count = 0_u32;
-        let flags = ids
-            .iter()
-            .map(|&id| {
-                if physical[usize::from(id)] {
-                    solid_count += 1;
-                    SOLID
-                } else {
-                    0
-                }
-            })
-            .collect();
+        let flags: Vec<u8> = match solid_threshold(physical) {
+            Some(first) => ids
+                .iter()
+                .map(|&id| if id >= first { SOLID } else { 0 })
+                .collect(),
+            None => ids
+                .iter()
+                .map(|&id| if physical[usize::from(id)] { SOLID } else { 0 })
+                .collect(),
+        };
+        let solid_count = flags.iter().filter(|&&flag| flag != 0).count() as u32;
         let mut collision = Self {
             dims,
             size,
@@ -141,6 +152,19 @@ impl VoxelCollision {
     /// first call.
     pub fn mass(&self) -> &VoxelMass {
         self.mass.get_or_init(|| self.compute_mass())
+    }
+
+    /// Tells whether two hold the same cells: the same extent and cell size,
+    /// the same palette id, solid bit and open faces in every cell, and the
+    /// same surface rows and count of solid cells. The material tables are
+    /// not compared; a table may hold entries no cell uses.
+    pub fn same_cells(&self, other: &Self) -> bool {
+        self.dims == other.dims
+            && self.size == other.size
+            && self.flags == other.flags
+            && self.ids == other.ids
+            && self.surface_rows == other.surface_rows
+            && self.solid_count == other.solid_count
     }
 
     /// Returns the flag byte of a cell, zero outside the grid.
@@ -239,7 +263,7 @@ impl VoxelCollision {
                 }
             })
             .collect();
-        let solid = |flags: &[u8], index: usize| flags[index] & SOLID != 0;
+
         for z in 0..nz {
             for y in 0..ny {
                 let slot = y + ny * z;
@@ -263,28 +287,122 @@ impl VoxelCollision {
                     self.surface_rows[slot] = [0, nx as i32 - 1];
                     continue;
                 }
-                let mut first = nx as i32;
-                let mut last = -1;
-                for x in 0..nx {
-                    let index = row + x;
-                    if self.flags[index] & SOLID == 0 {
-                        continue;
-                    }
-                    let flags = &self.flags;
-                    let mut bits = 0_u8;
-                    bits |= u8::from(x == 0 || !solid(flags, index - 1));
-                    bits |= u8::from(x + 1 == nx || !solid(flags, index + 1)) << 1;
-                    bits |= u8::from(y == 0 || !solid(flags, index - stride_y)) << 2;
-                    bits |= u8::from(y + 1 == ny || !solid(flags, index + stride_y)) << 3;
-                    bits |= u8::from(z == 0 || !solid(flags, index - stride_z)) << 4;
-                    bits |= u8::from(z + 1 == nz || !solid(flags, index + stride_z)) << 5;
-                    self.flags[index] |= bits;
-                    if bits != 0 {
-                        first = first.min(x as i32);
-                        last = x as i32;
+                self.mark_row(y, z);
+            }
+        }
+    }
+
+    /// Sets the open-face bits of the solid cells of one row, which must hold
+    /// none yet, and the bounds of its surface cells.
+    fn mark_row(&mut self, y: usize, z: usize) {
+        let [nx, ny, nz] = self.dims.map(|n| n as usize);
+        let stride_y = nx;
+        let stride_z = nx * ny;
+        let row = y * stride_y + z * stride_z;
+        let solid = |flags: &[u8], index: usize| flags[index] & SOLID != 0;
+        let mut first = nx as i32;
+        let mut last = -1;
+        for x in 0..nx {
+            let index = row + x;
+            if self.flags[index] & SOLID == 0 {
+                continue;
+            }
+            let flags = &self.flags;
+            let mut bits = 0_u8;
+            bits |= u8::from(x == 0 || !solid(flags, index - 1));
+            bits |= u8::from(x + 1 == nx || !solid(flags, index + 1)) << 1;
+            bits |= u8::from(y == 0 || !solid(flags, index - stride_y)) << 2;
+            bits |= u8::from(y + 1 == ny || !solid(flags, index + stride_y)) << 3;
+            bits |= u8::from(z == 0 || !solid(flags, index - stride_z)) << 4;
+            bits |= u8::from(z + 1 == nz || !solid(flags, index + stride_z)) << 5;
+            self.flags[index] |= bits;
+            if bits != 0 {
+                first = first.min(x as i32);
+                last = x as i32;
+            }
+        }
+        self.surface_rows[y + ny * z] = [first, last];
+    }
+
+    /// Brings the collision data up to date with a grid whose palette ids
+    /// `ids` differ from the ones the data was built from only inside the
+    /// boxes of `changed`, each from its lowest cell through its highest,
+    /// with the same extent, cell size and palette.
+    ///
+    /// The cells, their solid bits, their open faces, the surface rows and the
+    /// count of solid cells are then what [`VoxelCollision::new`] builds from
+    /// `ids`, at the cost of the rows the boxes touch: nothing of the size of
+    /// the grid is read, copied or allocated, so an impact that chips a large
+    /// body rebuilds its collider around the chip. The material table keeps
+    /// the entries it had and gains those the changed cells need.
+    ///
+    /// # Panics
+    ///
+    /// When `ids` does not hold one id per cell.
+    pub fn patch(
+        &mut self,
+        ids: &[u8],
+        physical: &[bool; PALETTE_SIZE],
+        materials: &[Material],
+        changed: &[([u32; 3], [u32; 3])],
+    ) {
+        assert_eq!(ids.len(), self.ids.len(), "one id per cell");
+        self.mass = OnceLock::new();
+        let [nx, ny, nz] = self.dims.map(|n| n as usize);
+        if nx == 0 || ny == 0 || nz == 0 {
+            return;
+        }
+        let last = [nx - 1, ny - 1, nz - 1];
+        let clamped =
+            |corner: [u32; 3]| [0, 1, 2].map(|axis| (corner[axis] as usize).min(last[axis]));
+        let mut highest = 0_u8;
+        for &(low, high) in changed {
+            let (from, to) = (clamped(low), clamped(high));
+            for z in from[2]..=to[2] {
+                for y in from[1]..=to[1] {
+                    let row = nx * (y + ny * z);
+                    for index in row + from[0]..=row + to[0] {
+                        let id = ids[index];
+                        let was = self.flags[index] & SOLID != 0;
+                        let is = physical[usize::from(id)];
+                        self.ids[index] = id;
+                        self.flags[index] = if is { SOLID } else { 0 };
+                        self.solid_count = self.solid_count + u32::from(is) - u32::from(was);
+                        highest = highest.max(id);
                     }
                 }
-                self.surface_rows[slot] = [first, last];
+            }
+        }
+        let used = usize::from(highest) + 1;
+        if self.materials.len() < used {
+            let from = self.materials.len();
+            self.materials.extend_from_slice(
+                &materials[from.min(materials.len())..used.min(materials.len())],
+            );
+            self.materials.resize(used, Material::default());
+        }
+        let rows_of = |&(low, high): &([u32; 3], [u32; 3])| {
+            let (from, to) = (clamped(low), clamped(high));
+            (
+                from[1].saturating_sub(1)..=(to[1] + 1).min(last[1]),
+                from[2].saturating_sub(1)..=(to[2] + 1).min(last[2]),
+            )
+        };
+        for (across, deep) in changed.iter().map(rows_of) {
+            for z in deep {
+                for y in across.clone() {
+                    let row = nx * (y + ny * z);
+                    for flag in &mut self.flags[row..row + nx] {
+                        *flag &= SOLID;
+                    }
+                }
+            }
+        }
+        for (across, deep) in changed.iter().map(rows_of) {
+            for z in deep {
+                for y in across.clone() {
+                    self.mark_row(y, z);
+                }
             }
         }
     }

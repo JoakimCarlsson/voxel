@@ -17,6 +17,7 @@ use voxel_slot::Handle;
 
 use crate::destruction::StageHost;
 use crate::error::StageError;
+use crate::handle_set::HandleSet;
 use crate::stage::Stage;
 
 /// The height, in metres, below which a voxel body that is still falling is
@@ -72,6 +73,23 @@ pub(crate) struct Simulation {
     pub(crate) interpolation: bool,
     /// Whether the render transforms hold interpolated poses.
     pub(crate) interpolation_applied: bool,
+    /// The rigid bodies whose two latest recorded poses differ, in index
+    /// order: the next step records their pose again even if they have
+    /// stopped, so that both poses become the one they rest at.
+    pub(crate) moving: Vec<RigidHandle>,
+    /// The rigid bodies whose render transforms a frame has yet to write, in
+    /// index order: those a step moved, until a frame has drawn them at rest.
+    pub(crate) unsettled: Vec<RigidHandle>,
+    /// The rigid bodies the latest step visited, in index order: those it
+    /// changed and those that were still moving.
+    pub(crate) stepped: Vec<RigidHandle>,
+    /// The grid of the piece the destruction pass in progress made last,
+    /// whose converted palette the next piece of the same source shares.
+    pub(crate) last_piece_grid: Handle,
+    /// The grids whose cells may have changed since the voxel bodies last
+    /// checked their colliders. Every path that hands out the cells of a grid
+    /// to be changed adds the grid here.
+    pub(crate) edited_grids: HandleSet,
     /// The counters of the transform cache.
     pub(crate) transform_stats: TransformStats,
 }
@@ -90,6 +108,11 @@ impl Simulation {
             fracture: None,
             interpolation: true,
             interpolation_applied: false,
+            moving: Vec::new(),
+            unsettled: Vec::new(),
+            last_piece_grid: Handle::default(),
+            stepped: Vec::new(),
+            edited_grids: HandleSet::default(),
             transform_stats: TransformStats::default(),
         }
     }
@@ -367,25 +390,30 @@ impl Stage {
     }
 
     /// Queues the entities of the dynamic voxel bodies that fell below
-    /// [`LOWEST_BODY_HEIGHT`] for destruction.
+    /// [`LOWEST_BODY_HEIGHT`] for destruction. A body gets there by moving or
+    /// by being put there, so only the bodies the step visited are looked at:
+    /// those it changed and those that were still moving.
     fn queue_fallen_bodies(&mut self) {
         let fallen: Vec<Handle> = self
             .sim
-            .table
-            .handles()
+            .stepped
             .iter()
-            .copied()
-            .filter(|&handle| {
+            .filter(|&&handle| {
                 self.sim
-                    .table
-                    .get(handle)
-                    .filter(|body| body.rigid.is_valid())
-                    .and_then(|body| self.sim.world.find_rigid_body(rigid_of(body.rigid)))
+                    .world
+                    .find_rigid_body(handle)
                     .is_some_and(|rigid| rigid.position().y < LOWEST_BODY_HEIGHT)
             })
+            .map(|&handle| plain_rigid(handle))
+            .filter_map(|rigid| {
+                let entity = self.components.owner(ComponentKind::RigidBody, rigid);
+                self.find(entity, ComponentKind::VoxelBody)
+                    .and_then(|body| self.sim.table.get(body))
+                    .is_some_and(|body| body.rigid == rigid)
+                    .then_some(entity)
+            })
             .collect();
-        for handle in fallen {
-            let entity = self.voxel_body_entity(handle);
+        for entity in fallen {
             if entity.is_valid() {
                 let _ = self.queue_destroy_entity(entity);
             }

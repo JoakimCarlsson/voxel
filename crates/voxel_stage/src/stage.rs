@@ -15,6 +15,7 @@ use crate::changes::ChangeKind;
 use crate::environment::SceneEnvironment;
 use crate::error::StageError;
 use crate::foliage::FoliageWorld;
+use crate::handle_set::HandleSet;
 use crate::light::Light;
 use crate::particles::GridCollider;
 use crate::physics::{Simulation, rigid_of, static_of};
@@ -66,6 +67,16 @@ pub struct Stage {
     pub(crate) frame_particles: Vec<voxel_render::frame::Particle>,
     /// How full the renderer's voxel buffer was after the last frame drawn.
     pub(crate) voxel_memory: VoxelMemory,
+    /// The grids whose palette may differ from the palette converted for the
+    /// frame: those added or handed out to be changed since the last frame.
+    pub(crate) palette_pending: HandleSet,
+    /// The grid whose palette the latest frame converted or shared last. The
+    /// next grid that needs a converted palette takes this one's when the two
+    /// share their palette, so grids of one palette convert it once.
+    pub(crate) palette_donor: Handle,
+    /// A grid that holds the default palette, which the grids the stage makes
+    /// with that palette share.
+    pub(crate) palette_template: Option<Grid>,
 }
 
 impl Default for Stage {
@@ -146,6 +157,9 @@ impl Stage {
             water: WaterWorld::new(),
             frame_particles: Vec::new(),
             voxel_memory: VoxelMemory::default(),
+            palette_pending: HandleSet::default(),
+            palette_donor: Handle::default(),
+            palette_template: None,
         }
     }
 
@@ -654,9 +668,34 @@ impl Stage {
         self.require_free(entity, ComponentKind::VoxelGrid, "a voxel grid")?;
         let transform = self.entity_global_transform(entity);
         grid.set_transform(&transform);
-        let handle = self.grids.insert(GridEntry::new(grid));
+        let handle = self.insert_grid(GridEntry::new(grid));
         self.register(entity, ComponentKind::VoxelGrid, handle);
         Ok(handle)
+    }
+
+    /// Adds a grid to the stage and queues its palette for the next frame.
+    pub(crate) fn insert_grid(&mut self, entry: GridEntry) -> Handle {
+        let handle = self.grids.insert(entry);
+        self.palette_pending.insert(handle);
+        handle
+    }
+
+    /// Creates an empty grid of the default palette, which it shares with
+    /// every other grid made here.
+    ///
+    /// # Errors
+    ///
+    /// When the extent is outside what a grid holds.
+    pub(crate) fn default_grid(&mut self, dims: Dims) -> Result<Grid, StageError> {
+        let failed = |error| StageError::new(format!("cannot create a voxel grid: {error:?}"));
+        let template = match self.palette_template.take() {
+            Some(template) => template,
+            None => Grid::new(Dims { x: 1, y: 1, z: 1 }, Vec3::ZERO, &default_palette())
+                .map_err(failed)?,
+        };
+        let grid = Grid::with_palette_of(dims, Vec3::ZERO, &template).map_err(failed);
+        self.palette_template = Some(template);
+        grid
     }
 
     /// Creates an empty voxel grid of the default palette on a new entity at an
@@ -666,8 +705,7 @@ impl Stage {
     ///
     /// When the extent is outside what a grid holds.
     pub fn create_voxel_grid_at(&mut self, dims: Dims, origin: Vec3) -> Result<Handle, StageError> {
-        let grid = Grid::new(dims, Vec3::ZERO, &default_palette())
-            .map_err(|error| StageError::new(format!("cannot create a voxel grid: {error:?}")))?;
+        let grid = self.default_grid(dims)?;
         let name = format!("VoxelGrid{}", self.components.next_name());
         let entity = self.create_entity(Config {
             name,
@@ -685,7 +723,10 @@ impl Stage {
 
     /// A voxel grid, mutably.
     pub fn voxel_grid_mut(&mut self, handle: Handle) -> Option<&mut Grid> {
-        self.grids.get_mut(handle).map(|entry| &mut entry.grid)
+        let entry = self.grids.get_mut(handle)?;
+        self.sim.edited_grids.insert(handle);
+        self.palette_pending.insert(handle);
+        Some(&mut entry.grid)
     }
 
     /// Sets how much of a voxel grid is drawn, for cross-fading grids that

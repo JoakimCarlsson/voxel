@@ -127,6 +127,13 @@ collision is against the grids as they are that step. Every emitter steps in
 the same sub-steps and one hash holds the gas of all of them, in world space, so
 smoke from two emitters crowds the same room rather than passing through itself.
 
+Collision and stirring cost what is near a particle, not the scene. The grids
+are sorted into blocks of 3.2 m the first time a particle is swept in a step,
+and a sweep looks at the grids of the blocks its segment crosses; the movers
+that stir gas are sorted into blocks of 4 m by how far they reach. Both find
+what trying every grid and every mover in turn finds, so smoke, sparks and
+embers can collide in a scene of thousands of pieces of debris.
+
 Moving voxel bodies stir gas. `Scene::advance_particles` hands each active body
 moving faster than 0.05 m/s to the simulation as a `ParticleMover`, an oriented
 box with its linear and angular velocity. Gas near the box is dragged towards
@@ -173,7 +180,11 @@ effect. The renderer then:
    nearest `RENDER_LIMIT` (131072), and packs them with their styles.
 2. **Builds the density volume** on the CPU. Every particle of a volumetric
    effect that self-shadows or casts shadows splats `alpha * density` into a grid of at most
-   32 cells per axis fitted around them all.
+   64 cells per axis around them all. Its cells lie on a lattice fixed in the
+   world: the cell size is 5 cm doubled until the smoke fits, and the corner is
+   a multiple of it, so the smoke is sampled the same way from frame to frame
+   and its shadows hold still while it drifts. A particle smaller than three
+   cells across is spread over three, thinned to dim a ray as much as before.
 3. **Lights each particle once**, in `particle_light.wgsl`: the ambient
    term, as far as the sky's light reaches the particle (see the
    [sky light volume](rendering.md#sky-light-volume)),

@@ -174,16 +174,66 @@ impl GrowBuffer {
         }
         replaced
     }
+
+    /// Writes `bytes` as [`GrowBuffer::write`] does, but only the part that
+    /// differs from `sent`, what the buffer was last written with, when the
+    /// buffer was not replaced and holds as many bytes as before. Both are
+    /// compared in items of `unit` bytes, a multiple of four. Returns whether
+    /// the buffer was replaced.
+    pub fn write_changed(&mut self, gpu: &Gpu, bytes: &[u8], sent: &[u8], unit: usize) -> bool {
+        let replaced = self.reserve(gpu, bytes.len() as u64);
+        let kept = usize::try_from(self.capacity)
+            .map_or(bytes.len(), |capacity| bytes.len().min(capacity));
+        let range = if replaced || sent.len() != bytes.len() {
+            0..kept
+        } else {
+            changed_range(&bytes[..kept], &sent[..kept], unit)
+        };
+        if !range.is_empty() {
+            gpu.queue
+                .write_buffer(&self.buffer, range.start as u64, &bytes[range]);
+        }
+        replaced
+    }
+}
+
+/// The bytes of `bytes` from the first item of `unit` bytes that differs from
+/// the item at its place in `sent` to the end of the last that does; empty
+/// when none does. The two are as long as each other.
+fn changed_range(bytes: &[u8], sent: &[u8], unit: usize) -> std::ops::Range<usize> {
+    let differs = |(now, before): &(&[u8], &[u8])| now != before;
+    let items = || bytes.chunks(unit).zip(sent.chunks(unit));
+    let Some(first) = items().position(|pair| differs(&pair)) else {
+        return 0..0;
+    };
+    let last = items().rposition(|pair| differs(&pair)).unwrap_or(first);
+    first * unit..bytes.len().min((last + 1) * unit)
 }
 
 #[cfg(test)]
 mod tests {
-    //! The sizes a buffer grows to.
+    //! The sizes a buffer grows to, and the part of it a write sends.
 
-    use super::{MIN_BUFFER_BYTES, capacity_for, largest_capacity};
+    use super::{MIN_BUFFER_BYTES, capacity_for, changed_range, largest_capacity};
 
     /// One gibibyte.
     const GIB: u64 = 1 << 30;
+
+    /// Only the items from the first that changed to the last that changed
+    /// are sent, and nothing when none did.
+    #[test]
+    fn only_the_changed_items_are_sent() {
+        let sent: Vec<u8> = (0..32).collect();
+        assert!(changed_range(&sent, &sent, 4).is_empty());
+        let mut bytes = sent.clone();
+        bytes[9] = 200;
+        assert_eq!(changed_range(&bytes, &sent, 4), 8..12);
+        bytes[22] = 200;
+        assert_eq!(changed_range(&bytes, &sent, 4), 8..24);
+        bytes[31] = 200;
+        assert_eq!(changed_range(&bytes, &sent, 8), 8..32);
+        assert_eq!(changed_range(&bytes[..30], &sent[..30], 8), 8..24);
+    }
 
     /// The limit is the smaller device limit, rounded down to whole words.
     #[test]

@@ -3,11 +3,12 @@
 //! space.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hasher};
 
 use voxel_math::{Vec3, select_clamp, select_max};
 
 use crate::frame::{
-    Grid, GridDims, GridFade, GridHandle, Material, PALETTE_SIZE, VOXEL_SIZE_METERS,
+    Grid, GridDims, GridFade, GridHandle, Material, PALETTE_SIZE, VOXEL_SIZE_METERS, VoxelBox,
 };
 
 /// Voxels per side of an occupancy brick, as a shift.
@@ -204,6 +205,144 @@ pub fn build_occupancy(dims: GridDims, materials: &[u8]) -> Vec<u32> {
     words
 }
 
+/// Voxels from which a grid's occupancy words are kept between updates, so
+/// that an edit of the grid can be written where it changed alone. A smaller
+/// grid is written whole, which costs little.
+const PATCH_MIN_VOXELS: usize = 1 << 16;
+
+/// The lowest and highest voxel of a box along each axis, kept inside a grid
+/// of `dims`; none when the box lies outside it or is inverted.
+fn clamped(dims: GridDims, cells: &VoxelBox) -> Option<([u32; 3], [u32; 3])> {
+    let extent = [dims.x, dims.y, dims.z];
+    let mut low = [0; 3];
+    let mut high = [0; 3];
+    for axis in 0..3 {
+        if extent[axis] == 0 || cells.min[axis] >= extent[axis] {
+            return None;
+        }
+        low[axis] = cells.min[axis];
+        high[axis] = cells.max[axis].min(extent[axis] - 1);
+        if high[axis] < low[axis] {
+            return None;
+        }
+    }
+    Some((low, high))
+}
+
+/// Sets or clears a bit of an occupancy level.
+fn write_bit(level: &mut [u32], bit: u64, set: bool) {
+    if let Some(word) = level.get_mut((bit >> 5) as usize) {
+        if set {
+            *word |= 1 << (bit & 31);
+        } else {
+            *word &= !(1 << (bit & 31));
+        }
+    }
+}
+
+/// Brings the occupancy words of a grid up to date with voxels that changed
+/// inside `boxes` alone: the bricks the boxes touch are read again, and the
+/// blocks that hold those bricks are worked out from their bricks. The words
+/// are then those [`build_occupancy`] gives for `materials`.
+fn patch_occupancy(dims: GridDims, materials: &[u8], words: &mut [u32], boxes: &[VoxelBox]) {
+    let brick_words = bit_words(level_bits(dims, BRICK_SHIFT)) as usize;
+    if words.len() < brick_words {
+        return;
+    }
+    let (bricks, blocks) = words.split_at_mut(brick_words);
+    let brick_count = [
+        cells_along(dims.x, BRICK_SHIFT),
+        cells_along(dims.y, BRICK_SHIFT),
+        cells_along(dims.z, BRICK_SHIFT),
+    ];
+    let block_count = [
+        cells_along(dims.x, BLOCK_SHIFT),
+        cells_along(dims.y, BLOCK_SHIFT),
+    ];
+    let brick_bit = |x: u32, y: u32, z: u32| {
+        (u64::from(z) * u64::from(brick_count[1]) + u64::from(y)) * u64::from(brick_count[0])
+            + u64::from(x)
+    };
+    let side = 1 << BRICK_SHIFT;
+    let per_block = 1 << (BLOCK_SHIFT - BRICK_SHIFT);
+    for (low, high) in boxes.iter().filter_map(|cells| clamped(dims, cells)) {
+        for z in low[2] >> BRICK_SHIFT..=high[2] >> BRICK_SHIFT {
+            for y in low[1] >> BRICK_SHIFT..=high[1] >> BRICK_SHIFT {
+                for x in low[0] >> BRICK_SHIFT..=high[0] >> BRICK_SHIFT {
+                    let across = (x * side) as usize..((x + 1) * side).min(dims.x) as usize;
+                    let solid = (z * side..((z + 1) * side).min(dims.z)).any(|cell_z| {
+                        (y * side..((y + 1) * side).min(dims.y)).any(|cell_y| {
+                            let row = (cell_z as usize * dims.y as usize + cell_y as usize)
+                                * dims.x as usize;
+                            materials
+                                .get(row + across.start..row + across.end)
+                                .is_some_and(|cells| cells.iter().any(|&material| material != 0))
+                        })
+                    });
+                    write_bit(bricks, brick_bit(x, y, z), solid);
+                }
+            }
+        }
+        for z in low[2] >> BLOCK_SHIFT..=high[2] >> BLOCK_SHIFT {
+            for y in low[1] >> BLOCK_SHIFT..=high[1] >> BLOCK_SHIFT {
+                for x in low[0] >> BLOCK_SHIFT..=high[0] >> BLOCK_SHIFT {
+                    let solid =
+                        (z * per_block..((z + 1) * per_block).min(brick_count[2])).any(|brick_z| {
+                            (y * per_block..((y + 1) * per_block).min(brick_count[1])).any(
+                                |brick_y| {
+                                    (x * per_block..((x + 1) * per_block).min(brick_count[0])).any(
+                                        |brick_x| {
+                                            let bit = brick_bit(brick_x, brick_y, brick_z);
+                                            bricks
+                                                .get((bit >> 5) as usize)
+                                                .is_some_and(|word| word & (1 << (bit & 31)) != 0)
+                                        },
+                                    )
+                                },
+                            )
+                        });
+                    let bit = (u64::from(z) * u64::from(block_count[1]) + u64::from(y))
+                        * u64::from(block_count[0])
+                        + u64::from(x);
+                    write_bit(blocks, bit, solid);
+                }
+            }
+        }
+    }
+}
+
+/// Writes the voxels of the boxes of a grid whose voxels start at byte
+/// `offset` of the voxel buffer: for each layer of a box, the words from its
+/// first voxel through its last. The last word of the grid is padded with
+/// empty voxels, as [`write_voxels`] pads it.
+fn write_voxel_boxes(grid: &Grid<'_>, offset: u64, target: &mut impl StoreBuffer) {
+    let materials = grid.materials;
+    let dims = grid.dims;
+    let index = |x: u32, y: u32, z: u32| {
+        x as usize + dims.x as usize * (y as usize + dims.y as usize * z as usize)
+    };
+    for (low, high) in grid.changed.iter().filter_map(|cells| clamped(dims, cells)) {
+        for z in low[2]..=high[2] {
+            let start = index(low[0], low[1], z) & !3;
+            let end = ((index(high[0], high[1], z) | 3) + 1).min(materials.len());
+            let whole = if end == materials.len() {
+                end & !3
+            } else {
+                end
+            };
+            if start < whole {
+                target.write_bytes(offset + start as u64, &materials[start..whole]);
+            }
+            if whole.max(start) < end {
+                let rest = &materials[whole.max(start)..end];
+                let mut last = [0u8; 4];
+                last[..rest.len()].copy_from_slice(rest);
+                target.write_bytes(offset + whole.max(start) as u64, &last);
+            }
+        }
+    }
+}
+
 /// The reciprocal of a column's squared length, or zero for a degenerate one.
 fn inverse_column(column: Vec3) -> f32 {
     let square = column.dot(column);
@@ -263,6 +402,10 @@ fn select_min_zero(value: f32) -> f32 {
 /// Where one grid's data sits in the shared buffers.
 #[derive(Clone, Copy, Debug)]
 struct Slot {
+    /// The generation of the grid the slot belongs to.
+    generation: u32,
+    /// The update that last saw the grid.
+    seen: u64,
     /// Word offset of the grid's voxels and occupancy.
     voxel_offset: u32,
     /// Words the grid's voxels and occupancy take.
@@ -282,10 +425,18 @@ pub const PALETTE_BYTES: u64 = PALETTE_SIZE as u64 * std::mem::size_of::<Palette
 /// streaming grids in and out costs only the grids that moved. The buffers
 /// have a largest size; a grid that does not fit below it gets no slot, and is
 /// tried again at every update until room is freed.
+///
+/// Slots are kept by the index of the grid's handle, so an update finds the
+/// slot of a grid without hashing: a frame of a hundred thousand grids that
+/// did not change costs a pass over them and nothing else.
 #[derive(Default)]
 pub struct GridStore {
-    /// Slots by grid.
-    slots: HashMap<GridHandle, Slot>,
+    /// The slot of the grid of each handle index, when it has one.
+    slots: Vec<Option<Slot>>,
+    /// How many grids have a slot.
+    held: usize,
+    /// The number of updates made, which marks the slots an update saw.
+    round: u64,
     /// Free voxel ranges as `(offset, len)` in words, sorted by offset.
     free_voxels: Vec<(u32, u32)>,
     /// Free palette indices.
@@ -294,6 +445,59 @@ pub struct GridStore {
     voxel_end: u32,
     /// Palettes in use or freed below this mark.
     palette_end: u32,
+    /// The palette at each palette index, while a grid reads it.
+    shared: Vec<Option<SharedPalette>>,
+    /// The palette indices of each hash of palette entries.
+    by_hash: HashMap<u64, Vec<u32>>,
+    /// The occupancy words the voxel buffer holds for each grid of at least
+    /// [`PATCH_MIN_VOXELS`] voxels, by handle index.
+    occupancy: HashMap<u32, Vec<u32>>,
+}
+
+/// A palette of the palette buffer and how many grids read it. Grids whose
+/// palettes hold the same entries read one palette between them, so the
+/// fragments of a body take no palette room of their own.
+#[derive(Clone, Debug)]
+struct SharedPalette {
+    /// The entries as the buffer holds them.
+    entries: Vec<PaletteEntry>,
+    /// The hash of the entries.
+    hash: u64,
+    /// The grids that read the palette.
+    users: u32,
+}
+
+/// Converts a palette to the entries the shaders read, padded to a whole
+/// palette.
+fn palette_entries(palette: &[Material]) -> Vec<PaletteEntry> {
+    let mut entries: Vec<PaletteEntry> = palette
+        .iter()
+        .take(PALETTE_SIZE)
+        .map(PaletteEntry::of)
+        .collect();
+    entries.resize(PALETTE_SIZE, PaletteEntry::default_entry());
+    entries
+}
+
+/// Hashes the entries of a palette.
+fn hash_entries(entries: &[PaletteEntry]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytemuck::cast_slice(entries));
+    hasher.finish()
+}
+
+/// The palette the latest changed grid of an update took, by the memory its
+/// palette lies in: grids of one update whose palettes are one slice hold the
+/// same materials, so the next grid takes the palette without converting its
+/// own.
+#[derive(Clone, Copy)]
+struct LastPalette {
+    /// Where the materials of the palette start.
+    start: *const Material,
+    /// How many materials it has.
+    len: usize,
+    /// The palette index it was given.
+    index: u32,
 }
 
 /// What a store update did to the buffers.
@@ -396,41 +600,198 @@ impl GridStore {
         Some(self.palette_end - 1)
     }
 
+    /// Gives a grid the palette that holds `entries`: one a grid already
+    /// reads, or a new one while that stays within `limit` palettes. Returns
+    /// its index and whether it is new, so that it must be written, or none
+    /// when there is no room.
+    fn acquire_palette(&mut self, entries: Vec<PaletteEntry>, limit: u32) -> Option<(u32, bool)> {
+        let hash = hash_entries(&entries);
+        let found = self.by_hash.get(&hash).and_then(|indices| {
+            indices.iter().copied().find(|&index| {
+                self.shared[index as usize]
+                    .as_ref()
+                    .is_some_and(|palette| palette.entries == entries)
+            })
+        });
+        if let Some(index) = found {
+            self.retain_palette(index);
+            return Some((index, false));
+        }
+        let index = self.allocate_palette(limit)?;
+        if self.shared.len() <= index as usize {
+            self.shared.resize(index as usize + 1, None);
+        }
+        self.shared[index as usize] = Some(SharedPalette {
+            entries,
+            hash,
+            users: 1,
+        });
+        self.by_hash.entry(hash).or_default().push(index);
+        Some((index, true))
+    }
+
+    /// Counts one more grid that reads a palette.
+    fn retain_palette(&mut self, index: u32) {
+        if let Some(Some(palette)) = self.shared.get_mut(index as usize) {
+            palette.users += 1;
+        }
+    }
+
+    /// Counts one grid fewer that reads a palette, and frees the palette when
+    /// that was the last.
+    fn release_palette(&mut self, index: u32) {
+        let Some(entry) = self.shared.get_mut(index as usize) else {
+            return;
+        };
+        let Some(palette) = entry.as_mut() else {
+            return;
+        };
+        palette.users -= 1;
+        if palette.users > 0 {
+            return;
+        }
+        let hash = palette.hash;
+        *entry = None;
+        if let Some(indices) = self.by_hash.get_mut(&hash) {
+            indices.retain(|&held| held != index);
+            if indices.is_empty() {
+                self.by_hash.remove(&hash);
+            }
+        }
+        self.free_palettes.push(index);
+    }
+
     /// Bytes of the voxel buffer in use: up to the end of the last slot, the
     /// free ranges before it included.
     pub fn voxel_bytes(&self) -> u64 {
         u64::from(self.voxel_end) * 4
     }
 
-    /// Gives a grid of `len` words a slot holding `version`, reusing the
-    /// palette of the slot it had. Returns false, leaving the grid without a
-    /// slot, when a buffer has no room within its limit.
-    fn place(&mut self, handle: GridHandle, len: u32, version: u64, limits: (u32, u32)) -> bool {
-        let old = self.slots.remove(&handle);
-        if let Some(slot) = old {
+    /// The slot of a grid, when it has one.
+    fn slot(&self, handle: GridHandle) -> Option<&Slot> {
+        self.slots
+            .get(handle.index as usize)?
+            .as_ref()
+            .filter(|slot| slot.generation == handle.generation)
+    }
+
+    /// Takes the slot at a handle index away, whichever grid holds it, and
+    /// returns it without freeing what it names.
+    fn take_slot(&mut self, index: usize) -> Option<Slot> {
+        let slot = self.slots.get_mut(index)?.take()?;
+        self.held -= 1;
+        self.occupancy.remove(&(index as u32));
+        Some(slot)
+    }
+
+    /// Returns the voxels of a slot to the free list and stops reading its
+    /// palette.
+    fn release(&mut self, slot: &Slot) {
+        self.free_voxels(slot.voxel_offset, slot.voxel_len);
+        self.release_palette(slot.palette);
+    }
+
+    /// Gives a grid of `len` words a slot, in place of the slot it had, whose
+    /// palette the caller releases. The slot reads no palette and holds no
+    /// version until the caller gives it both. Returns false, leaving the
+    /// grid without a slot, when the voxel buffer has no room within `limit`
+    /// words.
+    fn place(&mut self, handle: GridHandle, len: u32, limit: u32) -> bool {
+        let index = handle.index as usize;
+        if let Some(slot) = self.take_slot(index) {
             self.free_voxels(slot.voxel_offset, slot.voxel_len);
         }
-        let Some(voxel_offset) = self.allocate_voxels(len, limits.0) else {
-            if let Some(slot) = old {
-                self.free_palettes.push(slot.palette);
-            }
+        let Some(voxel_offset) = self.allocate_voxels(len, limit) else {
             return false;
         };
-        let kept = old.map(|slot| slot.palette);
-        let Some(palette) = kept.or_else(|| self.allocate_palette(limits.1)) else {
-            self.free_voxels(voxel_offset, len);
-            return false;
-        };
-        self.slots.insert(
-            handle,
-            Slot {
-                voxel_offset,
-                voxel_len: len,
-                palette,
-                version,
-            },
-        );
+        if self.slots.len() <= index {
+            self.slots.resize(index + 1, None);
+        }
+        self.slots[index] = Some(Slot {
+            generation: handle.generation,
+            seen: self.round,
+            voxel_offset,
+            voxel_len: len,
+            palette: u32::MAX,
+            version: 0,
+        });
+        self.held += 1;
         true
+    }
+
+    /// Gives a grid whose contents changed the palette that holds its
+    /// materials and counts the grid as reading it, or returns none when the
+    /// palette buffer has no room within `limit` palettes. `last` is the
+    /// palette the changed grid before it took, which is taken again without
+    /// converting anything when both grids' palettes are one slice, and
+    /// `written` collects the palettes that are new.
+    fn take_palette(
+        &mut self,
+        palette: &[Material],
+        last: &mut Option<LastPalette>,
+        written: &mut Vec<u32>,
+        limit: u32,
+    ) -> Option<u32> {
+        let reused = last.filter(|taken| {
+            std::ptr::eq(taken.start, palette.as_ptr()) && taken.len == palette.len()
+        });
+        let index = match reused {
+            Some(taken) => {
+                self.retain_palette(taken.index);
+                taken.index
+            }
+            None => {
+                let (index, new) = self.acquire_palette(palette_entries(palette), limit)?;
+                if new {
+                    written.push(index);
+                }
+                index
+            }
+        };
+        *last = Some(LastPalette {
+            start: palette.as_ptr(),
+            len: palette.len(),
+            index,
+        });
+        Some(index)
+    }
+
+    /// Frees the slots of the grids that are not among `grids`: those whose
+    /// handle index now names another grid, and those no grid of the update
+    /// names. Returns whether any slot was freed.
+    fn release_gone(&mut self, grids: &[Grid<'_>]) -> bool {
+        let mut freed = false;
+        let mut seen = 0;
+        for grid in grids {
+            let index = grid.handle.index as usize;
+            match self.slots.get_mut(index).and_then(Option::as_mut) {
+                Some(slot) if slot.generation == grid.handle.generation => {
+                    if slot.seen != self.round {
+                        slot.seen = self.round;
+                        seen += 1;
+                    }
+                }
+                Some(_) => {
+                    if let Some(slot) = self.take_slot(index) {
+                        self.release(&slot);
+                        freed = true;
+                    }
+                }
+                None => {}
+            }
+        }
+        if seen == self.held {
+            return freed;
+        }
+        for index in 0..self.slots.len() {
+            if self.slots[index].is_some_and(|slot| slot.seen != self.round)
+                && let Some(slot) = self.take_slot(index)
+            {
+                self.release(&slot);
+                freed = true;
+            }
+        }
+        freed
     }
 
     /// Brings the buffers up to date with `grids` and returns their records,
@@ -438,6 +799,10 @@ impl GridStore {
     /// room left below a buffer's limit has no record: it holds no slot, is
     /// counted in the change, and is tried again by the next update. Nothing
     /// is reserved or written past a buffer's limit.
+    ///
+    /// A grid whose contents changed is given the palette that holds its
+    /// materials, which it shares with every other grid of the same
+    /// materials; a palette is written when the first grid takes it.
     pub fn update(
         &mut self,
         grids: &[Grid<'_>],
@@ -449,41 +814,52 @@ impl GridStore {
             palette_limit(palettes.limit_bytes()),
         );
         let mut change = StoreChange::default();
-        let live: std::collections::HashSet<GridHandle> =
-            grids.iter().map(|grid| grid.handle).collect();
-        let gone: Vec<GridHandle> = self
-            .slots
-            .keys()
-            .copied()
-            .filter(|handle| !live.contains(handle))
-            .collect();
-        for handle in gone {
-            if let Some(slot) = self.slots.remove(&handle) {
-                self.free_voxels(slot.voxel_offset, slot.voxel_len);
-                self.free_palettes.push(slot.palette);
-                change.contents = true;
-            }
-        }
+        self.round += 1;
+        change.contents = self.release_gone(grids);
 
         let mut dirty = Vec::new();
+        let mut written = Vec::new();
+        let mut last: Option<LastPalette> = None;
         for (index, grid) in grids.iter().enumerate() {
             let len = grid_words(grid);
-            match self.slots.get_mut(&grid.handle) {
-                Some(slot) if slot.voxel_len == len => {
-                    if slot.version != grid.version {
-                        slot.version = grid.version;
-                        dirty.push(index);
-                    }
+            let slot_index = grid.handle.index as usize;
+            let held = self.slots.get(slot_index).copied().flatten();
+            if held.is_some_and(|slot| slot.voxel_len == len && slot.version == grid.version) {
+                continue;
+            }
+            let has_room = match held {
+                Some(slot) if slot.voxel_len == len => true,
+                _ => {
+                    change.contents |= held.is_some();
+                    self.place(grid.handle, len, limits.0)
                 }
-                existing => {
-                    change.contents |= existing.is_some();
-                    if self.place(grid.handle, len, grid.version, limits) {
-                        dirty.push(index);
-                    } else {
-                        change.refused += 1;
-                        change.refused_bytes += u64::from(len) * 4;
-                    }
+            };
+            let palette = if has_room {
+                self.take_palette(grid.palette, &mut last, &mut written, limits.1)
+            } else {
+                None
+            };
+            match (palette, self.slots.get_mut(slot_index)) {
+                (Some(palette), Some(Some(slot))) => {
+                    slot.palette = palette;
+                    slot.version = grid.version;
+                    let patch = !grid.changed.is_empty()
+                        && held.is_some_and(|before| {
+                            before.voxel_len == len && before.version == grid.changed_since
+                        });
+                    dirty.push((index, patch));
                 }
+                _ => {
+                    if let Some(slot) = self.take_slot(slot_index) {
+                        self.free_voxels(slot.voxel_offset, slot.voxel_len);
+                        change.contents |= held.is_some();
+                    }
+                    change.refused += 1;
+                    change.refused_bytes += u64::from(len) * 4;
+                }
+            }
+            if let Some(slot) = held {
+                self.release_palette(slot.palette);
             }
         }
 
@@ -494,13 +870,33 @@ impl GridStore {
         change.replaced = grew_voxels || grew_palettes;
         change.contents |= !dirty.is_empty();
 
+        for palette in written {
+            if let Some(Some(shared)) = self.shared.get(palette as usize) {
+                palettes.write_bytes(
+                    u64::from(palette) * PALETTE_BYTES,
+                    bytemuck::cast_slice(&shared.entries),
+                );
+            }
+        }
         let mut words = Vec::new();
-        for index in dirty {
+        for (index, patch) in dirty {
             let grid = &grids[index];
-            let Some(slot) = self.slots.get(&grid.handle).copied() else {
+            let Some(slot) = self.slot(grid.handle).copied() else {
                 continue;
             };
             let offset = u64::from(slot.voxel_offset) * 4;
+            let occupancy_offset = offset + u64::from(voxel_words(grid)) * 4;
+            let kept = self.occupancy.get_mut(&grid.handle.index).filter(|kept| {
+                patch
+                    && cfg!(target_endian = "little")
+                    && kept.len() == occupancy_words(grid.dims) as usize
+            });
+            if let Some(kept) = kept {
+                write_voxel_boxes(grid, offset, voxels);
+                patch_occupancy(grid.dims, grid.materials, kept, grid.changed);
+                voxels.write_bytes(occupancy_offset, bytemuck::cast_slice(kept));
+                continue;
+            }
             write_voxels(grid.materials, offset, voxels, &mut words);
             let built;
             let occupancy = match grid.occupancy {
@@ -510,27 +906,18 @@ impl GridStore {
                     &built
                 }
             };
-            voxels.write_bytes(
-                offset + u64::from(voxel_words(grid)) * 4,
-                bytemuck::cast_slice(occupancy),
-            );
-            let mut entries: Vec<PaletteEntry> = grid
-                .palette
-                .iter()
-                .take(PALETTE_SIZE)
-                .map(PaletteEntry::of)
-                .collect();
-            entries.resize(PALETTE_SIZE, PaletteEntry::default_entry());
-            palettes.write_bytes(
-                u64::from(slot.palette) * PALETTE_BYTES,
-                bytemuck::cast_slice(&entries),
-            );
+            voxels.write_bytes(occupancy_offset, bytemuck::cast_slice(occupancy));
+            if grid.materials.len() >= PATCH_MIN_VOXELS {
+                self.occupancy.insert(grid.handle.index, occupancy.to_vec());
+            } else {
+                self.occupancy.remove(&grid.handle.index);
+            }
         }
 
         let records = grids
             .iter()
             .map(|grid| {
-                self.slots.get(&grid.handle).map(|slot| {
+                self.slot(grid.handle).map(|slot| {
                     record_of(grid, slot.voxel_offset, slot.palette * PALETTE_SIZE as u32)
                 })
             })
@@ -584,7 +971,7 @@ mod tests {
         DISSOLVE_COMPLEMENT, DISSOLVE_LEVEL_MASK, DISSOLVE_NO_CAST, FADE_LEVELS, GridRecord,
         GridStore, PALETTE_BYTES, StoreBuffer, dissolve_of, record_of,
     };
-    use crate::frame::{Grid, GridDims, GridFade, GridHandle};
+    use crate::frame::{Grid, GridDims, GridFade, GridHandle, Material};
 
     /// Voxels along each side of the test grids.
     const SIDE: u32 = 8;
@@ -599,6 +986,8 @@ mod tests {
         bytes: Vec<u8>,
         /// The largest size in bytes.
         limit: u64,
+        /// How many bytes the writes so far carried.
+        written: usize,
     }
 
     impl Memory {
@@ -607,6 +996,7 @@ mod tests {
             Self {
                 bytes: Vec::new(),
                 limit,
+                written: 0,
             }
         }
     }
@@ -635,6 +1025,7 @@ mod tests {
                 "write out of bounds"
             );
             self.bytes[start..start + bytes.len()].copy_from_slice(bytes);
+            self.written += bytes.len();
         }
     }
 
@@ -662,6 +1053,8 @@ mod tests {
             transform_version: 1,
             fade: GridFade::OPAQUE,
             occupancy: None,
+            changed: &[],
+            changed_since: 0,
         }
     }
 
@@ -724,18 +1117,73 @@ mod tests {
     #[test]
     fn refuses_a_grid_without_a_palette() {
         let (first, second) = (voxels(1), voxels(2));
+        let glowing = [Material {
+            emissive: 1.0,
+            ..Material::default()
+        }];
         let mut store = GridStore::default();
         let mut voxel_buffer = Memory::new(GRID_BYTES * 8);
         let mut palettes = Memory::new(PALETTE_BYTES);
-        let both = [grid(1, &first), grid(2, &second)];
+        let mut other = grid(2, &second);
+        other.palette = &glowing;
+        let both = [grid(1, &first), other];
         let (records, change) = store.update(&both, &mut voxel_buffer, &mut palettes);
         assert!(records[0].is_some() && records[1].is_none());
         assert_eq!(change.refused, 1);
         assert_eq!(store.voxel_bytes(), GRID_BYTES);
 
-        let (records, change) = store.update(&[grid(2, &second)], &mut voxel_buffer, &mut palettes);
+        let (records, change) = store.update(&[other], &mut voxel_buffer, &mut palettes);
         assert!(records[0].is_some());
         assert_eq!(change.refused, 0);
+    }
+
+    /// Grids of the same materials read one palette, a grid whose materials
+    /// change takes a palette of its own, and the palette is written again
+    /// only for the grid that changed.
+    #[test]
+    fn grids_of_the_same_materials_share_a_palette() {
+        let (first, second) = (voxels(1), voxels(2));
+        let glowing = [Material {
+            emissive: 1.0,
+            ..Material::default()
+        }];
+        let mut store = GridStore::default();
+        let mut voxel_buffer = Memory::new(GRID_BYTES * 8);
+        let mut palettes = Memory::new(PALETTE_BYTES * 8);
+        let both = [grid(1, &first), grid(2, &second)];
+        let (records, _) = store.update(&both, &mut voxel_buffer, &mut palettes);
+        let offsets = |records: &[Option<GridRecord>]| -> Vec<Option<u32>> {
+            records
+                .iter()
+                .map(|record| record.map(|record| record.palette_offset))
+                .collect()
+        };
+        assert_eq!(offsets(&records), [Some(0), Some(0)]);
+        assert_eq!(palettes.bytes.len() as u64, PALETTE_BYTES);
+
+        let mut changed = grid(2, &second);
+        changed.palette = &glowing;
+        changed.version = 2;
+        let (records, _) = store.update(
+            &[grid(1, &first), changed],
+            &mut voxel_buffer,
+            &mut palettes,
+        );
+        assert_eq!(
+            offsets(&records),
+            [Some(0), Some(crate::frame::PALETTE_SIZE as u32)]
+        );
+        let emissive = bytemuck::bytes_of(&1.0_f32);
+        assert_eq!(
+            &palettes.bytes[PALETTE_BYTES as usize + 12..PALETTE_BYTES as usize + 16],
+            emissive
+        );
+        assert_eq!(&palettes.bytes[12..16], bytemuck::bytes_of(&0.0_f32));
+
+        let mut back = grid(2, &second);
+        back.version = 3;
+        let (records, _) = store.update(&[grid(1, &first), back], &mut voxel_buffer, &mut palettes);
+        assert_eq!(offsets(&records), [Some(0), Some(0)]);
     }
 
     /// A grid that outgrows the room left loses its slot rather than keeping
@@ -760,6 +1208,43 @@ mod tests {
         let (records, change) = store.update(&[grid(1, &small)], &mut voxel_buffer, &mut palettes);
         assert!(records[0].is_some());
         assert_eq!(change.refused, 0);
+    }
+
+    /// A grid that takes the handle index of a grid that went away gets that
+    /// grid's room and its own contents, and a grid no update names any more
+    /// gives its room back while the others keep theirs.
+    #[test]
+    fn a_reused_handle_index_replaces_the_grid_that_held_it() {
+        let (first, second, third) = (voxels(1), voxels(2), voxels(3));
+        let mut store = GridStore::default();
+        let mut voxel_buffer = Memory::new(GRID_BYTES * 8);
+        let mut palettes = Memory::new(PALETTE_BYTES * 8);
+        let both = [grid(1, &first), grid(2, &second)];
+        let (records, _) = store.update(&both, &mut voxel_buffer, &mut palettes);
+        assert_eq!(records[1].map(|record| record.voxel_word_offset), Some(130));
+
+        let mut reborn = grid(1, &third);
+        reborn.handle.generation = 2;
+        let (records, change) = store.update(
+            &[reborn, grid(2, &second)],
+            &mut voxel_buffer,
+            &mut palettes,
+        );
+        assert!(change.contents);
+        assert_eq!(records[0].map(|record| record.voxel_word_offset), Some(0));
+        assert_eq!(records[1].map(|record| record.voxel_word_offset), Some(130));
+        assert_eq!(voxel_buffer.bytes[0], 3);
+        assert_eq!(voxel_buffer.bytes[GRID_BYTES as usize], 2);
+
+        let (records, change) = store.update(&[grid(2, &second)], &mut voxel_buffer, &mut palettes);
+        assert!(change.contents);
+        assert_eq!(records[0].map(|record| record.voxel_word_offset), Some(130));
+        let (_, change) = store.update(&[grid(2, &second)], &mut voxel_buffer, &mut palettes);
+        assert!(!change.contents);
+
+        let (records, _) = store.update(&[], &mut voxel_buffer, &mut palettes);
+        assert!(records.is_empty());
+        assert_eq!(store.voxel_bytes(), 0);
     }
 
     #[test]
@@ -899,5 +1384,101 @@ mod tests {
             assert!(records[0].is_some());
             assert_eq!(voxel_buffer.bytes, expected);
         }
+    }
+
+    /// A large grid whose owner names the boxes that changed has only those
+    /// written, and the buffer then holds the bytes a whole write gives:
+    /// whatever the boxes clear or fill, wherever they lie, and whether or
+    /// not the last word of the grid is a whole one. Boxes for another
+    /// version than the one the buffer holds are not trusted.
+    #[test]
+    fn changed_boxes_are_written_alone_and_give_the_same_bytes() {
+        let dims = GridDims {
+            x: 50,
+            y: 37,
+            z: 43,
+        };
+        let count = (dims.x * dims.y * dims.z) as usize;
+        assert!(count >= super::PATCH_MIN_VOXELS && !count.is_multiple_of(4));
+        let mut materials = vec![7u8; count];
+        let mut store = GridStore::default();
+        let mut voxel_buffer = Memory::new(1 << 20);
+        let mut palettes = Memory::new(PALETTE_BYTES);
+        /// The grid of the test over `materials` at a content version.
+        fn described(materials: &[u8], dims: GridDims, version: u64) -> Grid<'_> {
+            let mut described = grid(1, materials);
+            described.dims = dims;
+            described.version = version;
+            described
+        }
+        store.update(
+            &[described(&materials, dims, 1)],
+            &mut voxel_buffer,
+            &mut palettes,
+        );
+        assert_eq!(voxel_buffer.bytes, reference_bytes(dims, &materials));
+
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = |limit: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % u64::from(limit)) as u32
+        };
+        for version in 2..60u64 {
+            let extent = [dims.x, dims.y, dims.z];
+            let mut boxes = Vec::new();
+            for _ in 0..1 + next(3) {
+                let mut cells = super::VoxelBox {
+                    min: [0; 3],
+                    max: [0; 3],
+                };
+                for axis in 0..3 {
+                    cells.min[axis] = next(extent[axis]);
+                    cells.max[axis] = (cells.min[axis] + next(9)).min(extent[axis] - 1);
+                }
+                let fill = [0, 0, 9][next(3) as usize];
+                for z in cells.min[2]..=cells.max[2] {
+                    for y in cells.min[1]..=cells.max[1] {
+                        for x in cells.min[0]..=cells.max[0] {
+                            materials[(x + dims.x * (y + dims.y * z)) as usize] = fill;
+                        }
+                    }
+                }
+                boxes.push(cells);
+            }
+            if version % 7 == 0 {
+                boxes.push(super::VoxelBox {
+                    min: [dims.x - 1, dims.y - 1, dims.z - 1],
+                    max: [dims.x + 5, dims.y, dims.z],
+                });
+                materials[count - 1] = 3;
+            }
+            let mut changed = described(&materials, dims, version);
+            changed.changed = &boxes;
+            changed.changed_since = version - 1;
+            let before = voxel_buffer.written;
+            store.update(&[changed], &mut voxel_buffer, &mut palettes);
+            assert!(
+                voxel_buffer.written - before < count / 2,
+                "version {version} wrote the whole grid"
+            );
+            assert_eq!(
+                voxel_buffer.bytes,
+                reference_bytes(dims, &materials),
+                "version {version}"
+            );
+        }
+
+        let stale = [super::VoxelBox {
+            min: [0; 3],
+            max: [0; 3],
+        }];
+        materials.fill(0);
+        let mut untrusted = described(&materials, dims, 100);
+        untrusted.changed = &stale;
+        untrusted.changed_since = 1;
+        store.update(&[untrusted], &mut voxel_buffer, &mut palettes);
+        assert_eq!(voxel_buffer.bytes, reference_bytes(dims, &materials));
     }
 }

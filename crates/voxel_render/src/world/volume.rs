@@ -30,13 +30,17 @@ pub const OCCUPANCY_LEVELS: usize = 4;
 /// Threads along one side of a volume workgroup.
 const GROUP_SIDE: u32 = 4;
 
+/// Workgroups that splat one grid, as `SPLAT_SLICES` in the shader.
+const SPLAT_SLICES: u32 = 64;
+
 /// Bytes between the parameter blocks of two dispatches, the largest uniform
 /// offset alignment a device may ask for.
 const PARAMS_STRIDE: u64 = 256;
 
-/// Dispatches one frame records at most: a gather per region, a downsample of
-/// every level per region, or a build and one downsample per level.
-const MAX_DISPATCHES: u64 = 1 + 16 * (1 + OCCUPANCY_LEVELS as u64);
+/// Dispatches one frame records at most: a gather and a splat per region and
+/// a downsample of every level per region, or a build and one downsample per
+/// level.
+const MAX_DISPATCHES: u64 = 1 + regions::MAX_REGIONS as u64 * (2 + OCCUPANCY_LEVELS as u64);
 
 /// The block one dispatch reads, as `VolumePass` in the shader.
 #[repr(C)]
@@ -59,8 +63,12 @@ enum Step {
     Clear,
     /// Splats every grid into the ids, one workgroup per grid; holds the grid count.
     Build(u32),
-    /// Gathers a box of ids from candidate grids, with its parameter slot.
+    /// Gathers a box of ids from candidate grids, with its parameter slot; a
+    /// gather of no candidates clears the box.
     Gather(u32, [u32; 3]),
+    /// Splats the candidate grids of a cleared region, with its parameter
+    /// slot and the number of candidates.
+    Splat(u32, u32),
     /// Downsamples a box into a level, with its parameter slot.
     Downsample(u32, [u32; 3]),
 }
@@ -109,6 +117,8 @@ pub struct Cells {
     build: wgpu::ComputePipeline,
     /// Gathers the ids of a box.
     gather: wgpu::ComputePipeline,
+    /// Splats the candidate grids of a region.
+    splat: wgpu::ComputePipeline,
     /// Reduces a box of a level into the next.
     downsample: wgpu::ComputePipeline,
     /// The layout of the pass group.
@@ -173,6 +183,7 @@ impl Cells {
             tracker: Tracker::default(),
             build: pipeline("build"),
             gather: pipeline("gather"),
+            splat: pipeline("splat"),
             downsample: pipeline("downsample"),
             layout: pass_layout,
             params,
@@ -229,7 +240,7 @@ impl Cells {
         &mut self,
         gpu: &Gpu,
         placement: &Placement,
-        grids: &[GridKey],
+        grids: &[GridKey<'_>],
         records: &[GridRecord],
     ) -> bool {
         let dims = [placement.dims.x, placement.dims.y, placement.dims.z];
@@ -275,15 +286,30 @@ impl Cells {
                     self.group =
                         Self::bind(&gpu.device, &self.layout, &self.params, &self.candidates);
                 }
+                let mut splats = Vec::new();
                 for region in regions {
                     steps.push(Step::Gather(blocks.len() as u32, region.cells.size()));
                     blocks.push(PassParams {
                         min: region.cells.min,
                         value: region.candidate_offset,
                         size: region.cells.size(),
-                        count: region.candidate_count,
+                        count: if region.splat {
+                            0
+                        } else {
+                            region.candidate_count
+                        },
                     });
+                    if region.splat && region.candidate_count > 0 {
+                        splats.push(Step::Splat(blocks.len() as u32, region.candidate_count));
+                        blocks.push(PassParams {
+                            min: region.cells.min,
+                            value: region.candidate_offset,
+                            size: region.cells.size(),
+                            count: region.candidate_count,
+                        });
+                    }
                 }
+                steps.extend(splats);
                 let boxes = regions.iter().map(|region| region.cells).collect();
                 steps.extend(downsample_steps(boxes, &mut blocks));
             }
@@ -316,8 +342,9 @@ impl Cells {
         for step in &self.steps {
             let (pipeline, slot, groups) = match *step {
                 Step::Clear => continue,
-                Step::Build(grids) => (&self.build, 0, [grids, 1, 1]),
+                Step::Build(grids) => (&self.build, 0, [grids, SPLAT_SLICES, 1]),
                 Step::Gather(slot, size) => (&self.gather, slot, box_groups(size)),
+                Step::Splat(slot, grids) => (&self.splat, slot, [grids, SPLAT_SLICES, 1]),
                 Step::Downsample(slot, size) => (&self.downsample, slot, box_groups(size)),
             };
             pass.set_pipeline(pipeline);

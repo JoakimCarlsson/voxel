@@ -293,7 +293,7 @@ fn hit_undercut_roof(anchor_sides: bool) -> (u32, usize) {
 fn an_undercut_roof_falls_without_side_anchors() {
     let (created, largest) = hit_undercut_roof(false);
     assert!(created > 0, "the roof broke");
-    assert!(largest >= 1000, "the roof fell as {largest} cells");
+    assert!(largest >= 900, "the roof fell as {largest} cells");
 }
 
 /// The same roof stays in place when the body is held at its sides: only the

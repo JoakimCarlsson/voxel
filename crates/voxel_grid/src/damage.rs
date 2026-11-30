@@ -1,5 +1,7 @@
 //! Stress that impacts leave in the cells of a grid.
 
+use std::collections::HashMap;
+
 use voxel_math::{Transform, Vec3, select_max};
 
 use crate::grid::{Coord, Grid, VOXEL_SIZE_METERS};
@@ -16,28 +18,62 @@ pub struct ImpactParams {
     pub fixed_step_seconds: f32,
 }
 
-/// The stress accumulated in every cell of one grid during a step.
+/// The stress accumulated in the cells of one grid during a step.
+///
+/// Stress is kept for the cells that took some and for no others, so a field
+/// costs the cells its impacts reached, however large the grid is and
+/// however far apart the impacts land.
 #[derive(Clone, Debug)]
 pub struct Damage {
-    /// One stress value per cell, in grid order.
-    stress: Vec<f32>,
+    /// The stress of each cell that took some, by the key of the cell.
+    stress: HashMap<u32, f32>,
     /// The corners of the box around every cell that took stress, once one
     /// did.
     touched: Option<(Coord, Coord)>,
 }
 
+/// The key of a cell: its coordinates packed so that keys are in grid order,
+/// x fastest, then y, then z. An axis of a grid has at most 256 cells.
+const fn key(coord: Coord) -> u32 {
+    (coord.z << 20) | (coord.y << 10) | coord.x
+}
+
+/// The cell of a key.
+const fn cell(key: u32) -> Coord {
+    Coord {
+        x: key & 1023,
+        y: (key >> 10) & 1023,
+        z: key >> 20,
+    }
+}
+
 impl Damage {
     /// Creates an empty field for a grid.
-    pub fn new(grid: &Grid) -> Self {
+    pub fn new(_grid: &Grid) -> Self {
         Self {
-            stress: vec![0.0; grid.cells().len()],
+            stress: HashMap::new(),
             touched: None,
         }
     }
 
-    /// The stress of every cell, in grid order.
-    pub fn stress(&self) -> &[f32] {
-        &self.stress
+    /// The stress of a cell; zero for a cell no impact reached.
+    pub fn stress_at(&self, coord: Coord) -> f32 {
+        self.stress.get(&key(coord)).copied().unwrap_or(0.0)
+    }
+
+    /// Every cell that took stress with its stress, in grid order: x fastest,
+    /// then y, then z.
+    pub fn stressed(&self) -> Vec<(Coord, f32)> {
+        let mut cells: Vec<(u32, f32)> = self
+            .stress
+            .iter()
+            .map(|(&key, &stress)| (key, stress))
+            .collect();
+        cells.sort_unstable_by_key(|&(key, _)| key);
+        cells
+            .into_iter()
+            .map(|(key, stress)| (cell(key), stress))
+            .collect()
     }
 
     /// The lowest and highest corner of the box around every cell that took
@@ -96,6 +132,10 @@ impl Damage {
         let force = impulse / params.fixed_step_seconds;
         let base_stress = force / (size * size);
         let falloff = select_max(params.falloff_radius, size * 0.5);
+        if min_x > max_x || min_y > max_y || min_z > max_z {
+            return;
+        }
+
         for z in min_z..=max_z {
             for y in min_y..=max_y {
                 for x in min_x..=max_x {
@@ -116,10 +156,9 @@ impl Damage {
                     let distance = (center - local).length();
                     if distance <= radius {
                         let ratio = distance / falloff;
-                        if let Some(stress) = self.stress.get_mut(index) {
-                            *stress += base_stress / (1.0 + ratio * ratio);
-                            self.touch(coord);
-                        }
+                        *self.stress.entry(key(coord)).or_insert(0.0) +=
+                            base_stress / (1.0 + ratio * ratio);
+                        self.touch(coord);
                     }
                 }
             }

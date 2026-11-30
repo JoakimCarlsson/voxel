@@ -352,11 +352,8 @@ impl Bodies {
         if !settings.enabled {
             return Ok(());
         }
-        let impacts = host.impacts();
-        if !impacts
-            .iter()
-            .any(|impact| impact.closing_speed >= settings.minimum_impact_speed)
-        {
+        let impacts = host.impacts(settings.minimum_impact_speed);
+        if impacts.is_empty() {
             return Ok(());
         }
         let outcome = self.destroy(host, &impacts, &settings);
@@ -488,12 +485,12 @@ impl Bodies {
             } else {
                 Some(host.change_kind(source, body, kind, &transform, &motion)?)
             };
-            if let Some(stored) = self.table.get_mut(handle) {
-                if let Some(replaced) = replaced {
-                    stored.kind = kind;
-                    stored.rigid = replaced.rigid;
-                    stored.fixed = replaced.fixed;
-                }
+            if let Some(stored) = self.get_mut(handle)
+                && let Some(replaced) = replaced
+            {
+                stored.kind = kind;
+                stored.rigid = replaced.rigid;
+                stored.fixed = replaced.fixed;
                 stored.collider_version = 0;
             }
             host.split(&Split {
@@ -651,7 +648,7 @@ impl Bodies {
                 return Err(failure);
             }
         };
-        if let Some(stored) = self.table.get_mut(handle) {
+        if let Some(stored) = self.get_mut(handle) {
             stored.grid = created.grid;
             stored.rigid = created.rigid;
             stored.fixed = created.fixed;

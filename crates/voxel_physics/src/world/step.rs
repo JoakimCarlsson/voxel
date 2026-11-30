@@ -10,7 +10,7 @@ use std::time::Instant;
 use voxel_math::select_min;
 
 use crate::body::WorldAccess;
-use crate::contact::{AWAKE_SET, SoftnessParams, make_softness};
+use crate::contact::{SoftnessParams, make_softness};
 
 use crate::solver::{BodyDelta, BodyInput};
 use crate::world::{StepTime, elapsed_ms};
@@ -95,13 +95,7 @@ impl world::World {
         stats.broad_phase_pairs =
             (self.contacts.contacts.len() - self.contacts.free_contacts.len()) as u32;
         stats.touching_contacts = self.contacts.graph.size() as u32 + self.sleeping_touching;
-        stats.contact_points = self.sleeping_points;
-        for &id in &self.touching_ids {
-            let contact = &self.contacts.contacts[id as usize];
-            if contact.set == AWAKE_SET {
-                stats.contact_points += contact.manifold.point_count;
-            }
-        }
+        stats.contact_points = self.sleeping_points + self.awake_points;
     }
 
     /// Builds the solver context of a step from the settings.

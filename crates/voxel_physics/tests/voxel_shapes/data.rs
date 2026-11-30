@@ -126,3 +126,51 @@ fn cells_and_points_agree() {
     assert_eq!(block.dims(), [5, 3, 4]);
     assert_eq!(PALETTE_SIZE, 256);
 }
+
+/// Collision data patched where a box of cells changed is the data built
+/// from the changed cells from nothing, whatever the box clears, fills or
+/// repaints and wherever it lies in the grid.
+#[test]
+fn patched_data_is_the_data_built_anew() {
+    let dims = [13_u32, 9, 11];
+    let count = (dims[0] * dims[1] * dims[2]) as usize;
+    let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+    let mut next = |limit: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % u64::from(limit)) as u32
+    };
+    let mut ids = vec![SOLID_ID; count];
+    let mut current = collision(dims, ids.clone());
+    for round in 0..200 {
+        let mut low = [0_u32; 3];
+        let mut high = [0_u32; 3];
+        for axis in 0..3 {
+            let a = next(dims[axis]);
+            let b = (a + next(4)).min(dims[axis] - 1);
+            low[axis] = a;
+            high[axis] = b;
+        }
+        let fill = [0, 0, 3, SOLID_ID, SOLID_ID + 7][next(5) as usize];
+        for z in low[2]..=high[2] {
+            for y in low[1]..=high[1] {
+                for x in low[0]..=high[0] {
+                    ids[(x + dims[0] * (y + dims[1] * z)) as usize] = fill;
+                }
+            }
+        }
+        let boxes = [(low, high), ([0, 0, 0], [0, 0, 0])];
+        let changed = &boxes[..1 + (round % 2) as usize];
+        if changed.len() == 2 {
+            ids[0] = fill;
+        }
+        current.patch(&ids, &physical(), &materials(), changed);
+        let anew = collision(dims, ids.clone());
+        assert!(
+            current.same_cells(&anew),
+            "round {round}: {low:?} to {high:?} with {fill}"
+        );
+        assert_eq!(current.mass(), anew.mass(), "round {round}");
+    }
+}

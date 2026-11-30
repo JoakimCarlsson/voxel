@@ -67,6 +67,8 @@ pub(crate) struct Block {
     pub events: Vec<Event>,
     /// Impact samples of the touching contacts of the block.
     pub impacts: Vec<Impact>,
+    /// Manifold points of the touching contacts of the block.
+    pub points: u32,
 }
 
 /// Builds the public event describing a contact. A contact that is not
@@ -105,6 +107,7 @@ pub(crate) fn describe(contact: &Contact, persisted: bool) -> Event {
 pub(crate) fn record_touching(contact: &mut Contact, block: &mut Block) {
     block.events.push(describe(contact, false));
     contact.was_touching = true;
+    block.points += contact.manifold.point_count;
     for index in 0..contact.manifold.point_count as usize {
         let point = &contact.manifold.points[index];
         if point.peak_normal_impulse > 0.0 {

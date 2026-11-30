@@ -178,7 +178,7 @@ fn separation_along(a: &BoxPose, b: &BoxPose, n: Vec3) -> f32 {
 }
 
 /// Returns a unit vector perpendicular to `n`.
-fn perpendicular(n: Vec3) -> Vec3 {
+pub(super) fn perpendicular(n: Vec3) -> Vec3 {
     if n.x.abs() > PERPENDICULAR_SWITCH {
         return Vec3::new(n.y, -n.x, 0.0).normalize();
     }
@@ -611,22 +611,62 @@ impl SeparationCache {
         self.count += 1;
     }
 
-    /// Finds the greatest separation for a displacement, retaining axis order and operand association.
-    pub(super) fn separation(&self, displacement: Vec3) -> BoxSeparation {
-        let mut best = BoxSeparation {
-            distance: -f32::MAX,
-            ..BoxSeparation::default()
-        };
+    /// Finds the index of the axis of greatest separation for a displacement
+    /// and that separation, retaining the axis order and operand association
+    /// of the box separation search; the first axis with the largest distance
+    /// wins.
+    pub(super) fn best(&self, displacement: Vec3) -> (usize, f32) {
+        let mut best = (0, -f32::MAX);
         for index in 0..self.count {
-            let axis = self.axes[index];
-            let distance =
-                displacement.dot(axis).abs() - self.radius_a[index] - self.radius_b[index];
-            if distance > best.distance {
-                best.distance = distance;
-                best.axis = oriented_along(axis, displacement);
+            let distance = displacement.dot(self.axes[index]).abs()
+                - self.radius_a[index]
+                - self.radius_b[index];
+            if distance > best.1 {
+                best = (index, distance);
             }
         }
         best
+    }
+
+    /// Returns the number of axes.
+    pub(super) const fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Returns an axis as it was prepared.
+    pub(super) const fn axis(&self, index: usize) -> Vec3 {
+        self.axes[index]
+    }
+
+    /// Returns an axis flipped when needed so that it points along a
+    /// displacement, and whether it was left as prepared.
+    pub(super) fn oriented(&self, index: usize, displacement: Vec3) -> (Vec3, bool) {
+        let axis = self.axes[index];
+        if axis.dot(displacement) >= 0.0 {
+            (axis, true)
+        } else {
+            (-axis, false)
+        }
+    }
+
+    /// Returns the projected radii of the two boxes along an axis.
+    pub(super) const fn radii(&self, index: usize) -> (f32, f32) {
+        (self.radius_a[index], self.radius_b[index])
+    }
+
+    /// Tells whether the greatest separation for a displacement is below
+    /// `depth`, stopping at the first axis that says otherwise. The answer is
+    /// that of comparing the distance of [`SeparationCache::best`] with `depth`.
+    pub(super) fn closer_than(&self, displacement: Vec3, depth: f32) -> bool {
+        for index in 0..self.count {
+            let distance = displacement.dot(self.axes[index]).abs()
+                - self.radius_a[index]
+                - self.radius_b[index];
+            if distance >= depth {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -701,6 +741,21 @@ fn face_contact(
         reduce_candidates(&mut candidates, count, normal, speculative, manifold);
     }
     (normal, count)
+}
+
+/// Tells whether two boxes are farther apart than the speculative distance,
+/// and returns a unit axis along which they are.
+///
+/// `hint`, the axis an earlier call returned for the pair, is tested first, so
+/// boxes that stay apart cost one projection rather than the full separating
+/// axis test; a zero hint is skipped.
+pub fn boxes_apart(a: &BoxPose, b: &BoxPose, hint: Vec3, tolerances: &Tolerances) -> Option<Vec3> {
+    let speculative = tolerances.speculative_distance;
+    if hint.dot(hint) > 0.5 && separation_along(a, b, hint) > speculative {
+        return Some(hint);
+    }
+    let separation = box_separation(a, b);
+    (separation.distance > speculative).then_some(separation.axis)
 }
 
 /// Builds the contact manifold of two boxes, updating `manifold` in place.

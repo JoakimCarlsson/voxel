@@ -193,9 +193,12 @@ impl Table {
         contacts[id as usize].edge_local[index] = NULL_LINK;
     }
 
-    /// Sets or clears the contact bit in the awake bitmap.
+    /// Sets or clears the contact bit in the awake bitmap. A contact another
+    /// contact owns never has its bit set: the narrowphase updates it with its
+    /// owner.
     pub fn mark_awake(&mut self, id: u32, awake: bool) {
-        mark_bit(&mut self.awake_bits, id, awake);
+        let stands_alone = self.contacts[id as usize].parent == NULL_LINK;
+        mark_bit(&mut self.awake_bits, id, awake && stands_alone);
     }
 
     /// Files a contact in the awake list.

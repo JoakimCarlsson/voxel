@@ -46,6 +46,7 @@ pub mod environment;
 pub mod error;
 pub mod foliage;
 mod frame;
+mod handle_set;
 pub mod light;
 mod motion;
 pub mod particles;

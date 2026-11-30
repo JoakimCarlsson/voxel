@@ -128,8 +128,13 @@ pub struct FrameBuffers {
     blank_group: wgpu::BindGroup,
     /// Where every grid's voxels and palette live, kept between frames.
     store: GridStore,
-    /// The records of the frame before, by grid.
-    previous: HashMap<GridHandle, GridRecord>,
+    /// The grids of the frame before, in table order.
+    previous_handles: Vec<GridHandle>,
+    /// The records of the frame before, in table order.
+    previous_records: Vec<GridRecord>,
+    /// The grid table as the grid buffer holds it, so that an upload writes
+    /// only the records that changed.
+    table: Vec<GridRecord>,
     /// The layouts the shadow cell indexes were built from.
     indexed: cell_index::Layouts,
     /// The shadow cell indexes as built.
@@ -174,7 +179,9 @@ impl FrameBuffers {
             blank_group: Self::placeholder(device),
             uniforms,
             store: GridStore::default(),
-            previous: HashMap::new(),
+            previous_handles: Vec::new(),
+            previous_records: Vec::new(),
+            table: Vec::new(),
             indexed: cell_index::Layouts::default(),
             index_words: Vec::new(),
             counts: GridCounts::default(),
@@ -363,7 +370,7 @@ impl FrameBuffers {
         replaced |= change.replaced;
         self.note_memory(&change);
         let mut handles: Vec<GridHandle> = Vec::with_capacity(slots.len());
-        let mut keys: Vec<GridKey> = Vec::with_capacity(slots.len());
+        let mut keys: Vec<GridKey<'_>> = Vec::with_capacity(slots.len());
         let mut current: Vec<GridRecord> = Vec::with_capacity(slots.len());
         for (grid, slot) in frame.grids.iter().zip(slots) {
             let Some(record) = slot else {
@@ -374,20 +381,46 @@ impl FrameBuffers {
                 handle: grid.handle,
                 version: grid.version,
                 transform_version: grid.transform_version,
+                changed: grid.changed,
+                changed_since: grid.changed_since,
             });
             current.push(record);
         }
 
         let mut table = current.clone();
         table.push(FOLIAGE_RECORD);
+        let mut places: Option<HashMap<GridHandle, usize>> = None;
         table.extend(
             handles
                 .iter()
                 .zip(&current)
-                .map(|(handle, record)| self.previous.get(handle).copied().unwrap_or(*record)),
+                .enumerate()
+                .map(|(place, (handle, record))| {
+                    let before = if self.previous_handles.get(place) == Some(handle) {
+                        Some(place)
+                    } else {
+                        places
+                            .get_or_insert_with(|| {
+                                self.previous_handles
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(place, handle)| (*handle, place))
+                                    .collect()
+                            })
+                            .get(handle)
+                            .copied()
+                    };
+                    before.map_or(*record, |place| self.previous_records[place])
+                }),
         );
         table.push(FOLIAGE_RECORD);
-        replaced |= self.grids.write(gpu, bytemuck::cast_slice(&table));
+        replaced |= self.grids.write_changed(
+            gpu,
+            bytemuck::cast_slice(&table),
+            bytemuck::cast_slice(&self.table),
+            size_of::<GridRecord>(),
+        );
+        self.table = table;
 
         let placement = frame.world_volume;
         let world = self.prepare_world(gpu, &placement, &keys, &current, &mut replaced);
@@ -437,7 +470,8 @@ impl FrameBuffers {
             tile_count_x: tiles_x,
             light_words,
         };
-        self.previous = handles.into_iter().zip(current).collect();
+        self.previous_handles = handles;
+        self.previous_records = current;
         if replaced {
             self.rebind(&gpu.device);
         }
@@ -459,7 +493,7 @@ impl FrameBuffers {
         &mut self,
         gpu: &Gpu,
         placement: &Placement,
-        keys: &[GridKey],
+        keys: &[GridKey<'_>],
         records: &[GridRecord],
         replaced: &mut bool,
     ) -> WorldState {

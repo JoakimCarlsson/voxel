@@ -71,6 +71,19 @@ copying them; the palette is copied. Fails as `new` does, and with
 `CellCountMismatch` unless there are `dims.volume()` cells. Its `version()` is
 1.
 
+```rust
+pub fn with_palette_of(dims: Dims, origin: Vec3, source: &Grid) -> Result<Grid, Error>
+```
+
+Creates an empty grid that shares the palette of `source`, at its
+`palette_version()`, without copying it. Fails with `DimensionOutOfRange` as
+`new` does. A palette is 256 materials, far more than the voxels of a small
+grid, so a game that makes many grids of one palette makes the first with
+`new` and the rest with this. A palette stays shared until it is written:
+`set_material` or `set_palette` on one grid copies the palette for that grid
+alone and the others keep theirs. A clone of a grid and the pieces destruction
+cuts from it share the palette of their source in the same way.
+
 ## Reading and writing
 
 | Method | Notes |
@@ -94,6 +107,9 @@ copying them; the palette is copied. Fails as `new` does, and with
 | `cells(&self) -> &[u8]` | All cells, x-fastest. |
 | `palette(&self) -> &[Material]` | Always 256 entries. |
 | `version(&self) -> u64` | Starts at 1, increases on every content mutation. |
+| `palette_version(&self) -> u64` | Starts at 1, increases on `set_material` and `set_palette` only. |
+| `shares_palette(&self, other: &Grid) -> bool` | Whether the two grids hold one palette between them. With equal `palette_version()` their materials are the same. |
+| `cells_changed_since(&self, version: u64) -> Vec<CellBox>` | Boxes that between them hold every cell written since the grid had that `version()`. Empty when that is not known. |
 | `transform_version(&self) -> u64` | Starts at 1, increases when the transform changes. |
 
 `version()` is how the renderer knows a grid's cells or palette changed. It
@@ -102,6 +118,15 @@ cleared), `set_material` and `set_palette`, and triggers a re-upload of the
 voxel data. `transform_version()` advances on `set_transform`, and only
 re-uploads the grid table, so a moving body is cheap. Compare either for
 inequality rather than counting.
+
+`cells_changed_since` is what keeps an edit of a large grid cheap. A grid
+remembers the boxes of its latest sixteen cell writes, uniting the oldest when
+there are more, and the physics collider and the renderer's copy of the grid
+are brought up to date inside those boxes instead of being rebuilt: a `set` or
+a small `fill` in a 256-cubed grid costs the rows it touched, not sixteen
+million cells. The answer is empty, and everything is rebuilt, when the
+version asked for is older than what the grid remembers or a write since then
+was not a box: `set_cells`, `set_material` and `set_palette`.
 
 `set_cells` and `set_palette` each advance `version()` exactly once, which is
 why loading a model uses them instead of a `set` per cell. A 64-cubed model is

@@ -62,6 +62,40 @@ impl Stage {
         ))
     }
 
+    /// Brings what the frame holds of every grid that was added or handed out
+    /// to be changed since the last frame up to date: the voxels written
+    /// since, and the converted palette when the palette differs from it.
+    /// A grid that shares its palette with the grid converted before it takes
+    /// that grid's converted palette, so a thousand grids of one palette
+    /// convert it once and hold it once.
+    fn convert_palettes(&mut self) {
+        let mut pending = Vec::new();
+        self.palette_pending.drain_into(&mut pending);
+        for handle in pending {
+            let Some(entry) = self.grids.get_mut(handle) else {
+                continue;
+            };
+            entry.note_frame();
+            if entry.palette_converted() {
+                continue;
+            }
+            let Some(entry) = self.grids.get(handle) else {
+                continue;
+            };
+            let shared = self
+                .grids
+                .get(self.palette_donor)
+                .and_then(|donor| donor.palette_for(&entry.grid));
+            if let Some(entry) = self.grids.get_mut(handle) {
+                match shared {
+                    Some(palette) => entry.set_converted_palette(palette),
+                    None => entry.refresh_palette(),
+                }
+                self.palette_donor = handle;
+            }
+        }
+    }
+
     /// Builds the frame of the stage at a target size.
     ///
     /// Transforms are resolved first. The frame borrows the voxels, palettes
@@ -69,11 +103,7 @@ impl Stage {
     /// is held; `delta_seconds` is left for the caller to set.
     pub fn render_frame(&mut self, extent: Extent) -> RenderFrame<'_> {
         self.sync_transforms();
-        for handle in self.grids.handles().to_vec() {
-            if let Some(entry) = self.grids.get_mut(handle) {
-                entry.refresh_palette();
-            }
-        }
+        self.convert_palettes();
 
         let lights = self.light_sources();
         let camera = self.camera_source();
@@ -188,6 +218,8 @@ impl Stage {
                     transform_version: entry.grid.transform_version(),
                     fade: entry.fade,
                     occupancy: entry.occupancy(),
+                    changed: &entry.changed,
+                    changed_since: entry.changed_since,
                 })
             })
             .collect();
