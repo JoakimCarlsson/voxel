@@ -250,9 +250,12 @@ impl BodiesHost for StageHost<'_> {
     /// Replaces the shapes of the physics body of a voxel body.
     ///
     /// When the collider names the cells that changed and the body has the
-    /// collision data of the same grid, that data is taken from the body and
-    /// patched in place around those cells, which gives the same shape as
-    /// building it from nothing for the cost of the cells that changed.
+    /// collision data of the same grid, that data is patched around those
+    /// cells, which gives the same shape as building it from nothing for the
+    /// cost of the cells that changed. A static or kinematic body is patched
+    /// in place, so it keeps its contacts and only what lies near the changed
+    /// cells is looked at again; the data of a rigid body is taken from it,
+    /// patched and given back as a new shape, since its mass changes with it.
     fn set_colliders(
         &mut self,
         body: &Body,
@@ -270,6 +273,27 @@ impl BodiesHost for StageHost<'_> {
                 && old.size() == collider.size
         });
         let shape = match before {
+            Some(old) if body.kind != BodyKind::Dynamic => {
+                drop(old);
+                let (physical, materials) = collider_tables(&collider);
+                let mut solid = 0;
+                let patched = world.static_body_mut(static_of(body.fixed)).patch_voxels(
+                    0,
+                    &collider.changed,
+                    |voxels| {
+                        voxels.patch(cells, &physical, &materials, &collider.changed);
+                        solid = voxels.solid_count();
+                    },
+                );
+                if patched.is_ok() && solid > 0 {
+                    return Ok(());
+                }
+                if patched.is_ok() {
+                    return replace_shapes(world, body, None, debris);
+                }
+                collider.ids = cells.to_vec();
+                voxel_shape(collider)
+            }
             Some(old) => {
                 replace_shapes(world, body, None, debris)?;
                 let mut voxels = Arc::try_unwrap(old).unwrap_or_else(|shared| (*shared).clone());

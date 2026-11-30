@@ -33,6 +33,9 @@ Fields `x`, `y`, `z`. Positions and directions.
 Scalar `min`, `max` and `clamp` are free functions in `voxel_math`. They take
 the first argument when the comparison is false and never panic, even for NaN
 or `low > high`, which `f32::min` and `f32::clamp` do not promise.
+`floor_to_i32` and `ceil_to_i32` give `value.floor() as i32` and
+`value.ceil() as i32` without a call into a mathematics library; out of range
+they give the nearest `i32`, and zero for NaN.
 
 ## `Mat4`
 

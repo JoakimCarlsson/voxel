@@ -69,7 +69,7 @@ pub struct CellBox {
 }
 
 /// Most boxes of changed cells a grid remembers; older ones are united.
-const EDIT_LOG: usize = 16;
+const EDIT_LOG: usize = 256;
 
 /// The cells an edit may have changed, and the version it left the grid at.
 #[derive(Clone, Copy, Debug)]
@@ -138,7 +138,7 @@ impl EditLog {
 }
 
 /// Most boxes one clearing of a grid is told apart into.
-const CLEARED_BOXES: usize = 4;
+const CLEARED_BOXES: usize = 64;
 
 /// Whether two boxes overlap or lie within a cell of each other on every
 /// axis.
@@ -151,18 +151,30 @@ const fn near(a: CellBox, b: CellBox) -> bool {
         && b.min.z <= a.max.z + 1
 }
 
+/// The number of cells of a box.
+const fn cells_of(cells: CellBox) -> u64 {
+    (cells.max.x - cells.min.x + 1) as u64
+        * (cells.max.y - cells.min.y + 1) as u64
+        * (cells.max.z - cells.min.z + 1) as u64
+}
+
 /// Adds a box of cleared cells to the boxes of a clearing: to one it
 /// overlaps or adjoins, else as a box of its own while there are fewer than
-/// [`CLEARED_BOXES`], else to the first. Holes punched far apart in one grid
-/// then stay boxes of their own rather than one box around them all.
+/// [`CLEARED_BOXES`], else to the one that grows least by it. Holes punched
+/// far apart in one grid then stay boxes of their own rather than one box
+/// around them all, and what is derived from the cells is redone around each
+/// hole and not across the grid between them.
 fn absorb(boxes: &mut Vec<CellBox>, cells: CellBox) {
     let found = boxes.iter().position(|held| near(*held, cells));
     match found {
         Some(index) => boxes[index] = united(boxes[index], cells),
         None if boxes.len() < CLEARED_BOXES => boxes.push(cells),
         None => {
-            if let Some(first) = boxes.first_mut() {
-                *first = united(*first, cells);
+            let nearest = boxes
+                .iter_mut()
+                .min_by_key(|held| cells_of(united(**held, cells)) - cells_of(**held));
+            if let Some(held) = nearest {
+                *held = united(*held, cells);
             }
         }
     }
@@ -229,6 +241,37 @@ const fn united(a: CellBox, b: CellBox) -> CellBox {
     }
 }
 
+/// Which palette ids a grid may hold: one bit an id. An id whose voxels were
+/// all cleared may still be marked, so the set never misses an id that is
+/// there.
+#[derive(Clone, Copy, Debug, Default)]
+struct Present([u64; 4]);
+
+impl Present {
+    /// Marks an id.
+    const fn add(&mut self, id: u8) {
+        self.0[(id >> 6) as usize] |= 1 << (id & 63);
+    }
+
+    /// The ids of the voxels of `cells`.
+    fn of(cells: &[u8]) -> Self {
+        let mut present = Self::default();
+        let mut last = 0;
+        for &id in cells {
+            if id != last {
+                present.add(id);
+                last = id;
+            }
+        }
+        present
+    }
+
+    /// Whether an id is marked.
+    const fn holds(&self, id: u8) -> bool {
+        self.0[(id >> 6) as usize] & (1 << (id & 63)) != 0
+    }
+}
+
 /// A dense grid of palette-indexed voxels with a pose and a versioned palette.
 ///
 /// The palette is shared until it is written: a clone of a grid and the
@@ -255,6 +298,8 @@ pub struct Grid {
     /// The content version at which every voxel was known to be joined to
     /// every other through faces; zero while that was never known.
     connected_at: u64,
+    /// The palette ids the voxels may have.
+    present: Present,
 }
 
 impl Grid {
@@ -281,6 +326,7 @@ impl Grid {
             transform_version: 1,
             edits: EditLog::starting_at(1),
             connected_at: 0,
+            present: Present::default(),
         })
     }
 
@@ -308,6 +354,7 @@ impl Grid {
         if cells.len() != dims.volume() {
             return Err(Error::CellCountMismatch);
         }
+        let present = Present::of(&cells);
         Ok(Self {
             dims,
             transform: Transform::new(Basis::IDENTITY, origin),
@@ -318,6 +365,7 @@ impl Grid {
             transform_version: 1,
             edits: EditLog::starting_at(1),
             connected_at: 0,
+            present,
         })
     }
 
@@ -342,6 +390,7 @@ impl Grid {
             transform_version: 1,
             edits: EditLog::starting_at(1),
             connected_at: 0,
+            present: Present::default(),
         })
     }
 
@@ -416,6 +465,7 @@ impl Grid {
             .get_mut(index)
             .ok_or(Error::CoordinateOutsideGrid)?;
         *cell = material;
+        self.present.add(material);
         self.version += 1;
         self.edits.record(
             self.version,
@@ -450,6 +500,7 @@ impl Grid {
                 }
             }
         }
+        self.present.add(material);
         self.version += 1;
         self.edits.record(self.version, cell_box);
         Ok(())
@@ -465,6 +516,7 @@ impl Grid {
             return Err(Error::CellCountMismatch);
         }
         self.cells.copy_from_slice(cells);
+        self.present = Present::of(cells);
         self.version += 1;
         self.edits.cut(self.version);
         Ok(())
@@ -487,44 +539,6 @@ impl Grid {
         }
         if let Some(cells) = cleared {
             self.version += 1;
-            self.edits.record(self.version, cells);
-        }
-    }
-
-    /// Clears every voxel outside `runs`, which are in grid order and do not
-    /// overlap, and bumps the version when one was cleared.
-    pub(crate) fn retain_runs(&mut self, runs: &[Run]) {
-        let width = (self.dims.x as usize).max(1);
-        let mut cleared: Vec<CellBox> = Vec::new();
-        for index in 0..=runs.len() {
-            let from = match index.checked_sub(1).and_then(|before| runs.get(before)) {
-                Some(before) => before.start + before.len,
-                None => 0,
-            };
-            let to = runs
-                .get(index)
-                .map_or(self.cells.len(), |run| run.start)
-                .min(self.cells.len());
-            let mut start = from;
-            while start < to {
-                let end = to.min((start / width + 1) * width);
-                let row = &mut self.cells[start..end];
-                if let Some(first) = first_solid(row) {
-                    let last = row.iter().rposition(|cell| *cell != 0).unwrap_or(first);
-                    row[first..=last].fill(0);
-                    let cells = CellBox {
-                        min: self.coord_of(start + first),
-                        max: self.coord_of(start + last),
-                    };
-                    absorb(&mut cleared, cells);
-                }
-                start = end;
-            }
-        }
-        if !cleared.is_empty() {
-            self.version += 1;
-        }
-        for cells in cleared {
             self.edits.record(self.version, cells);
         }
     }
@@ -563,6 +577,21 @@ impl Grid {
     /// The palette.
     pub fn palette(&self) -> &[Material] {
         &self.palette
+    }
+
+    /// The least finite strength among the materials the voxels may have, in
+    /// pascals; infinite when none of them breaks. A material whose voxels
+    /// were all cleared may still count, so no voxel is weaker than this.
+    pub fn weakest_strength(&self) -> f32 {
+        self.palette
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|&(id, entry)| {
+                entry.strength.is_finite()
+                    && u8::try_from(id).is_ok_and(|id| self.present.holds(id))
+            })
+            .fold(f32::INFINITY, |least, (_, entry)| least.min(entry.strength))
     }
 
     /// The content version.
@@ -620,6 +649,7 @@ impl Grid {
             transform_version: 1,
             edits: EditLog::starting_at(2),
             connected_at: 0,
+            present: Present::default(),
         };
         for run in runs {
             let coord = self.coord_of(run.start);
@@ -636,6 +666,7 @@ impl Grid {
                 cells.copy_from_slice(source);
             }
         }
+        piece.present = Present::of(&piece.cells);
         piece.version += 1;
         piece.connected_at = piece.version;
         piece
@@ -799,16 +830,20 @@ mod tests {
         );
     }
 
-    /// Clearing what lies outside the runs kept boxes the cells cleared, and
-    /// cells cleared far apart keep boxes of their own.
+    /// Clearing runs boxes the cells cleared, and cells cleared far apart
+    /// keep boxes of their own.
     #[test]
-    fn clearing_outside_runs_boxes_what_was_cleared() {
+    fn clearing_runs_boxes_what_was_cleared() {
         let mut grid = grid();
         assert!(grid.fill(cells([0, 0, 0], [7, 0, 0]), 60).is_ok());
         assert!(grid.fill(cells([2, 3, 1], [5, 4, 1]), 60).is_ok());
         assert!(grid.fill(cells([6, 6, 6], [7, 7, 7]), 60).is_ok());
         let before = grid.version();
-        grid.retain_runs(&[Run { start: 0, len: 8 }]);
+        let runs: Vec<Run> = [(90, 4), (98, 4), (438, 2), (446, 2), (502, 2), (510, 2)]
+            .into_iter()
+            .map(|(start, len)| Run { start, len })
+            .collect();
+        grid.clear_runs(&runs);
         assert_eq!(
             grid.cells_changed_since(before),
             [cells([2, 3, 1], [5, 4, 1]), cells([6, 6, 6], [7, 7, 7])]

@@ -18,6 +18,6 @@ pub use aabb_tree::{AabbTree, NULL_NODE, NodeId};
 pub use broad_phase::{BroadPhase, NULL_PROXY, ProxyId};
 pub use manifold::Manifold;
 pub use narrow_phase::{
-    BoxPose, BoxSeparation, Tolerances, box_aabb, box_separation, boxes_apart, collide_boxes,
-    world_pose,
+    BoxPose, BoxSeparation, Tolerances, box_aabb, box_separation, boxes_apart, boxes_parted_beyond,
+    collide_boxes, world_pose,
 };

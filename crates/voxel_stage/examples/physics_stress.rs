@@ -8,7 +8,7 @@
 //! milliseconds.
 //!
 //! ```sh
-//! cargo run --release -p voxel_stage --example physics_stress -- [pile|wreck|rest|crater] [scale]
+//! cargo run --release -p voxel_stage --example physics_stress -- [pile|wreck|rest|crater|blast] [scale]
 //! ```
 
 #![allow(
@@ -414,6 +414,133 @@ fn crater(scale: u32) {
     report("crater", &stage, &totals);
 }
 
+/// Creates a hollow building of brick walls and concrete floors with plaster
+/// partitions, `storeys` high, standing at `at`.
+fn building(stage: &mut Stage, storeys: u32, at: Vec3) {
+    let dims = Dims {
+        x: 200,
+        y: 30 * storeys + 2,
+        z: 120,
+    };
+    let body = stage
+        .create_voxel_body_at(
+            VoxelBodyConfig {
+                dims,
+                kind: BodyKind::Static,
+                anchor_below: 1,
+                anchor_sides: false,
+            },
+            Transform::new(Basis::IDENTITY, at),
+        )
+        .expect("the building is created");
+    let grid = stage.voxel_body(body).expect("the building is live").grid;
+    let grid = stage.voxel_grid_mut(grid).expect("the grid is live");
+    let mut fill = |min: [u32; 3], max: [u32; 3], material: MaterialType| {
+        grid.fill(
+            CellBox {
+                min: Coord {
+                    x: min[0],
+                    y: min[1],
+                    z: min[2],
+                },
+                max: Coord {
+                    x: max[0],
+                    y: max[1],
+                    z: max[2],
+                },
+            },
+            material_band_first(material),
+        )
+        .expect("the cells are filled");
+    };
+    let (far_x, top, far_z) = (dims.x - 1, dims.y - 1, dims.z - 1);
+    for storey in 0..=storeys {
+        let floor = storey * 30;
+        fill(
+            [0, floor, 0],
+            [far_x, floor + 1, far_z],
+            MaterialType::Concrete,
+        );
+    }
+    fill([0, 0, 0], [far_x, top, 3], MaterialType::Brick);
+    fill([0, 0, far_z - 3], [far_x, top, far_z], MaterialType::Brick);
+    fill([0, 0, 0], [3, top, far_z], MaterialType::Brick);
+    fill([far_x - 3, 0, 0], [far_x, top, far_z], MaterialType::Brick);
+    for wall in 1..5_u32 {
+        let x = wall * 40;
+        fill([x, 0, 0], [x + 1, top, far_z], MaterialType::Plaster);
+    }
+    fill([0, 0, 60], [far_x, top, 61], MaterialType::Plaster);
+}
+
+/// Carves explosion holes into buildings, a few every few steps, and blows
+/// the loose bodies near each away, so that most steps carve a large grid and
+/// simulate its rubble.
+fn blast(scale: u32) {
+    let mut stage = new_stage();
+    ground(&mut stage);
+    for index in 0..scale {
+        let along = f32::from(u16::try_from(index).unwrap_or(0));
+        building(&mut stage, 4, Vec3::new(-10.0, 0.0, -6.0 + along * 14.0));
+    }
+    let mut sequence = Sequence(23);
+    let mut totals = Totals::default();
+    for _ in 0..40 {
+        for index in 0..scale {
+            let along = f32::from(u16::try_from(index).unwrap_or(0));
+            let x = f32::from(u16::try_from(sequence.below(180)).unwrap_or(0)) * 0.1 - 9.0;
+            let y = f32::from(u16::try_from(sequence.below(110)).unwrap_or(0)) * 0.1 + 0.5;
+            let z = f32::from(u16::try_from(sequence.below(110)).unwrap_or(0)) * 0.1 - 5.5;
+            let point = Vec3::new(x, y, z + along * 14.0);
+            stage.make_hole(point, 3.6, 3.06, 2.16);
+            let pushed: Vec<(RigidHandle, Vec3)> = stage
+                .rigid_bodies()
+                .map(|handle| RigidHandle::new(handle.index, handle.generation))
+                .filter_map(|handle| {
+                    let body = stage.physics().find_rigid_body(handle)?;
+                    let away = body.position() - point;
+                    let distance = away.length();
+                    (distance < 8.0 && distance > 0.05).then(|| {
+                        let push = away * (12.0 * (1.0 - distance / 8.0) / distance);
+                        (handle, body.linear_velocity() + push)
+                    })
+                })
+                .collect();
+            for (handle, velocity) in pushed {
+                stage
+                    .physics_mut()
+                    .rigid_body_mut(handle)
+                    .set_linear_velocity(velocity);
+            }
+        }
+        run(&mut stage, 9, &mut totals);
+    }
+    report("blast", &stage, &totals);
+    let mut sizes = [0_u32; 6];
+    for &body in stage.voxel_bodies() {
+        if stage.voxel_body_kind(body) != Some(BodyKind::Dynamic) {
+            continue;
+        }
+        let Some(grid) = stage
+            .voxel_body_grid(body)
+            .and_then(|grid| stage.voxel_grid(grid))
+        else {
+            continue;
+        };
+        let cells = grid.cells().iter().filter(|cell| **cell != 0).count();
+        let slot = match cells {
+            0..=1 => 0,
+            2..=4 => 1,
+            5..=16 => 2,
+            17..=50 => 3,
+            51..=500 => 4,
+            _ => 5,
+        };
+        sizes[slot] += 1;
+    }
+    println!("    pieces of 1, 2-4, 5-16, 17-50, 51-500, more cells: {sizes:?}");
+}
+
 /// Runs the scenario named by the first argument, or all of them, at the
 /// scale given by the second.
 fn main() {
@@ -435,5 +562,8 @@ fn main() {
     }
     if matches!(name, "crater" | "all") {
         crater(scale);
+    }
+    if matches!(name, "blast" | "all") {
+        blast(scale);
     }
 }

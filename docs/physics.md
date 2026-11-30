@@ -142,8 +142,13 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   `VoxelCollision::patch`: the scene takes the collision data from the body,
   redoes the cells of the changed boxes and the open faces of the rows around
   them and gives it back, so nothing of the size of the grid is read, copied
-  or allocated and the data is what the whole pass gives. Contacts and the broadphase proxy are still
-  rebuilt for the body. A body created from a
+  or allocated and the data is what the whole pass gives. A static or
+  kinematic voxel body is patched where it is, with `Static::patch_voxels`:
+  its shape, proxy and contacts stay, the manifolds of the contacts near the
+  changed cells are rebuilt and only the bodies near them are woken, so a
+  building chipped at one end leaves a pile asleep at the other. A dynamic
+  body's shape is replaced, since its mass changes with it, and its contacts
+  are made again. A body created from a
   [`VoxelBodyBlueprint`](api/voxel/voxel-body-blueprint.md) skips it: the
   blueprint ran the same pass when it was built, on whichever thread the game
   chose, and the body gets the finished shape at creation. The shape is a
@@ -153,7 +158,11 @@ solve and one unbiased relax pass, rather than many iterations of one step.
   parted them last step is left as it is, at the cost of one projection, so the
   many pairs whose fat boxes overlap while the bodies do not touch cost almost
   nothing. Otherwise it visits only the cells with an open face inside the
-  overlap of the two bounding boxes. Cached surface bounds for each x row
+  overlap of the two bounding boxes. Of two voxel shapes it walks the grid of
+  more cells and looks the cells of the other up around each: the few rows of
+  a building that a piece of rubble lies within are read in a stretch, while
+  walking the rubble would look into the building around every cell of it.
+  Cached surface bounds for each x row
   skip empty rows and clip the scan to surface cells, and each row is clipped
   again to the stretch that can reach the other box. Each pair of cells is tested as two cubes
   by a separating axis test that gives one point halfway between them, or the
@@ -415,6 +424,10 @@ What the failures leave behind is decided by connectivity, never per voxel:
   hole. A wall built with weak mortar between strong bricks therefore sheds
   bricks, because the joints fail first and the bricks are what is left
   connected.
+- A group of fewer than 5 voxels that would leave its body, debris or not,
+  is pulverised instead of becoming a body: a crumb costs the solver and the
+  renderer as much as a chunk and is not seen. Its voxels are reported as
+  breaks like the rest of the dust.
 - Debris off a static body leaves along the accumulated impulse, but never
   faster than the closing speed of the impact that freed it. Without that cap a
   small failed mass divides a large impulse and the piece leaves at hundreds of
@@ -438,37 +451,51 @@ the grid's `Damage`, asks `Fracture::analyze` what failed and which components
 held, and then creates the bodies, entities and handles for the pieces.
 
 `Fracture::analyze` costs what the damage and the shape of the grid call for,
-not the grid's volume. `Damage` keeps the box around the cells that took
-stress, `Damage::touched`, and only that box is searched for failures. The
-flood fills run over runs of consecutive cells along x instead of over cells:
-runs that share an x in neighbouring rows are joined, and a group is its
-runs, in grid order. A solid chunk of a million cells is a run or two a row,
-so a small crater in it joins a few thousand runs. The groups, their order
-and what is kept are the same as a flood from every cell gives. Rows are read
-eight cells at a time, and the grid is not copied to take the failed cells
-out: only the rows that cross the box of the failed cells are. `Damage` keeps
-stress for the cells that took some and for no others, and the search for
-failures visits those cells in grid order, so a step in which a hundred pieces
-of shrapnel hit a building all over costs the cells around each hit and not
-the box around them all.
+not the grid's volume. `Damage` only notes the impacts of a step. Their
+stress is worked out when the fracture is analysed, and only for impacts
+that can break something: impacts whose reach overlaps are taken together,
+and a group whose peak stresses together stay below the strength of the
+weakest material the grid holds (`Grid::weakest_strength`) is dropped
+without a cell being read, which is most of the contacts of a pile at rest.
+For the others the most stress each cell can take is bounded from its plain
+distance first, and the ragged distance is worked out only for the cells
+that bound says can fail. The wobble of the ragged distance is a parabola
+shaped like a sine, not a library sine, so it costs a few multiplications
+and gives the same bits on every machine. A hole lists the cells it removes,
+row by row inside its ball.
+
+The flood fills run over runs of consecutive cells along x instead of over
+cells: runs that share an x in neighbouring rows are joined, and a group is
+its runs, in grid order. A solid chunk of a million cells is a run or two a
+row, so a small crater in it joins a few thousand runs. The groups, their
+order and what is kept are the same as a flood from every cell gives. Rows
+are read eight cells at a time, and the grid is not copied to take the failed
+cells out: only the rows that hold a failed cell are.
 
 A grid that a fracture has kept or cut out is known to be one group, until a
 cell of it is written. `Fracture::analyze` then does not search the whole of
-such a grid for what came loose. It grows the box of the failed cells by a
-margin of 6 cells and groups what is left inside: a group that does not reach
-the outermost layer of that box lies wholly inside it and has come loose, and
-when the groups that do reach it are one group, or a flood of a few thousand
-cells finds them joined just outside the box, they and everything outside are
-the group the body keeps. Otherwise margins of 16 and 40 cells are tried, and
-only when none tells, as when a wall is cut in two, is the whole grid
-searched. The groups, their order, the retained one and the cells left are
-the same either way; a hit on a block of seven million cells costs the few
-thousand around the crater. A grid a game filled is searched whole the first
-time it breaks, which is also when anything in it that was never joined to
-the rest comes away.
+such a grid for what came loose. The failed cells are told apart into sites,
+cells within 12 of each other on every axis being one site, so a building
+hit at both ends in one step is searched around each hit and not across
+everything between them. The box of each site is grown by a margin of 6
+cells and what is left inside is grouped: a group that does not reach the
+outermost layer of its box lies wholly inside it and has come loose, and
+when the groups of a box that do reach it are one group, or a flood of the
+cells just outside the boxes finds them joined, they and everything outside
+are the group the body keeps. A box whose groups could not be shown to be
+joined is grown alone, to 16 and then 40 cells, and only when that does not
+tell, as when a wall is cut in two, or when the boxes come to more than a
+quarter of the grid, is the whole grid searched. The flood visits at most
+one cell for every 256 of the grid, since a whole search reads rows a word
+at a time and is cheaper than a long flood. The groups, their order, the
+retained one and the cells left are the same either way; a hit on a block of
+seven million cells costs the few thousand around the crater. A grid a game
+filled is searched whole the first time it breaks, which is also when
+anything in it that was never joined to the rest comes away.
 
 `crates/voxel_stage/examples/physics_stress.rs` runs piles, wrecked walls,
-resting scenes and cratered terrain headless and prints the time per step and
+resting scenes, cratered terrain and buildings blown apart with holes
+(`blast`) headless and prints the time per step and
 per phase, with a checksum of the final poses that must not change with the
 thread count:
 

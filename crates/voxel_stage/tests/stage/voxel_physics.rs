@@ -135,6 +135,68 @@ fn a_static_voxel_body_holds_a_dynamic_one() {
     assert!(rigid.sleeping());
 }
 
+/// A hole carved in a static voxel body wakes what rests on the cells that
+/// went, which falls through, and leaves asleep what rests far from them.
+#[test]
+fn a_hole_wakes_only_what_rests_near_it() {
+    let mut stage = Stage::new();
+    filled_body(
+        &mut stage,
+        Dims {
+            x: 100,
+            y: 4,
+            z: 100,
+        },
+        BodyKind::Static,
+        3,
+        Vec3::new(-5.0, -0.4, -5.0),
+        MaterialType::Plaster,
+    );
+    let mut cube = |x: f32| {
+        filled_body(
+            &mut stage,
+            Dims { x: 6, y: 6, z: 6 },
+            BodyKind::Dynamic,
+            -1,
+            Vec3::new(x, 0.005, x),
+            MaterialType::Rock,
+        )
+    };
+    let near = cube(-3.0);
+    let far = cube(3.0);
+    run(&mut stage, 300);
+    for body in [near, far] {
+        let rigid = stage.physics().rigid_body(rigid_of(&stage, body));
+        assert!(rigid.sleeping());
+        assert!(
+            rigid.position().y.abs() < 0.03,
+            "rests at {}",
+            rigid.position().y
+        );
+    }
+    let rested = stage.physics().rigid_body(rigid_of(&stage, far)).position();
+    for across in 0..8_u8 {
+        for along in 0..8_u8 {
+            let x = -3.2 + f32::from(across) * 0.14;
+            let z = -3.2 + f32::from(along) * 0.14;
+            stage.make_hole(Vec3::new(x, -0.2, z), 0.18, 0.0, 0.0);
+        }
+    }
+    for _ in 0..90 {
+        run(&mut stage, 1);
+        let rigid = stage.physics().rigid_body(rigid_of(&stage, far));
+        assert!(rigid.sleeping(), "the far body stays asleep");
+    }
+    assert_eq!(stage.destruction_stats().bodies_created, 0);
+    let fallen = stage
+        .physics()
+        .rigid_body(rigid_of(&stage, near))
+        .position();
+    assert!(fallen.y < -1.0, "fell to {}", fallen.y);
+    let stayed = stage.physics().rigid_body(rigid_of(&stage, far)).position();
+    assert!((stayed - rested).length() < 1e-6);
+}
+
 /// A body the game made is never debris, however small.
 #[test]
 fn authored_bodies_are_not_debris() {

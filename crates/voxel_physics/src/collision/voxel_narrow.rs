@@ -9,13 +9,14 @@
 
 use crate::material::Material;
 use crate::voxels::{OPEN_FACES, SOLID, VoxelCollision};
-use voxel_math::{Basis, Vec3};
+use voxel_math::{Basis, Vec3, ceil_to_i32, floor_to_i32};
 
 use crate::collision::narrow_phase::{
     Candidate, SeparationCache, perpendicular, reduce_candidates, warm_start,
 };
 use crate::collision::{
-    BoxPose, Manifold, Tolerances, box_aabb, box_separation, collide_boxes, manifold,
+    BoxPose, Manifold, Tolerances, box_aabb, box_separation, boxes_parted_beyond, collide_boxes,
+    manifold,
 };
 
 /// Most manifolds, each with its own normal, that one pair of shapes keeps.
@@ -661,10 +662,10 @@ impl<'a> CellPair<'a> {
                     if apart.dot(apart) > self.reach_squared {
                         continue;
                     }
-                    let (index, separation) = self.cache.best(apart);
-                    if separation > self.speculative {
+                    let Some((index, separation)) = self.cache.best_within(apart, self.speculative)
+                    else {
                         continue;
-                    }
+                    };
                     let materials = (material_a, other.material_at(x, y, z));
                     if separation < -DEEP_OVERLAP_FRACTION * self.size {
                         return Some((*materials.0, *materials.1));
@@ -941,16 +942,18 @@ const CULL_SLACK: f32 = 0.01;
 /// cells within reach of the box are those whose centre lies in the box grown
 /// by the extent of a cell and the reach: an interval of the line.
 struct RowCull {
-    /// Turns a direction of the grid into the frame of the box.
-    to_box: Basis,
-    /// Centre of the box in the frame of the grid.
-    center: Vec3,
+    /// Centre of the first cell of the first row of the first layer, in the
+    /// frame of the box and from its centre.
+    base: Vec3,
     /// Half extents of the box grown by the extent of a cell along the axes
     /// of the box, the reach and the slack.
     extent: Vec3,
     /// Movement of a cell centre in the frame of the box for each cell along
-    /// the row.
-    step: Vec3,
+    /// a row, for each row and for each layer.
+    steps: [Vec3; 3],
+    /// One over the movement along a row on each axis of the box; zero for
+    /// an axis the row does not move along.
+    inverse: Vec3,
 }
 
 impl RowCull {
@@ -961,9 +964,12 @@ impl RowCull {
         let size = voxels.size();
         let half = size * 0.5;
         let grow = reach + CULL_SLACK * size;
+        let step = to_box * Vec3::new(size, 0.0, 0.0);
+        let inverse = |along: f32| {
+            if along.abs() < 1e-9 { 0.0 } else { 1.0 / along }
+        };
         Self {
-            to_box,
-            center: local.center,
+            base: to_box * (voxels.cell_center(0, 0, 0) - local.center),
             extent: Vec3::new(
                 local.half_extents.x
                     + half * (to_box.x.x.abs() + to_box.y.x.abs() + to_box.z.x.abs())
@@ -975,36 +981,42 @@ impl RowCull {
                     + half * (to_box.x.z.abs() + to_box.y.z.abs() + to_box.z.z.abs())
                     + grow,
             ),
-            step: to_box * Vec3::new(size, 0.0, 0.0),
+            steps: [
+                step,
+                to_box * Vec3::new(0.0, size, 0.0),
+                to_box * Vec3::new(0.0, 0.0, size),
+            ],
+            inverse: Vec3::new(inverse(step.x), inverse(step.y), inverse(step.z)),
         }
     }
 
     /// Returns the first and last x index of the cells of the row `y`, `z`
     /// that can lie within reach of the box; the first is above the last when
-    /// none can.
-    fn span(&self, voxels: &VoxelCollision, y: i32, z: i32) -> (i32, i32) {
-        let start = self.to_box * (voxels.cell_center(0, y, z) - self.center);
+    /// none can. The slack of the cull covers what the row's place loses to
+    /// rounding, so no cell the exact test of a cell would keep is left out.
+    fn span(&self, y: i32, z: i32) -> (i32, i32) {
+        let start = self.base + self.steps[1] * y as f32 + self.steps[2] * z as f32;
         let mut low = -f32::MAX;
         let mut high = f32::MAX;
-        for (position, step, extent) in [
-            (start.x, self.step.x, self.extent.x),
-            (start.y, self.step.y, self.extent.y),
-            (start.z, self.step.z, self.extent.z),
+        for (position, inverse, extent) in [
+            (start.x, self.inverse.x, self.extent.x),
+            (start.y, self.inverse.y, self.extent.y),
+            (start.z, self.inverse.z, self.extent.z),
         ] {
-            if step.abs() < 1e-9 {
+            if inverse == 0.0 {
                 if position.abs() > extent {
                     return (1, 0);
                 }
                 continue;
             }
-            let enter = (-extent - position) / step;
-            let leave = (extent - position) / step;
+            let enter = (-extent - position) * inverse;
+            let leave = (extent - position) * inverse;
             low = low.max(enter.min(leave));
             high = high.min(enter.max(leave));
         }
         (
-            (low - CULL_SLACK).ceil() as i32,
-            (high + CULL_SLACK).floor() as i32,
+            ceil_to_i32(low - CULL_SLACK),
+            floor_to_i32(high + CULL_SLACK),
         )
     }
 }
@@ -1018,7 +1030,7 @@ pub(crate) fn collide_voxels_with_scratch(
     scratch: &mut Scratch,
 ) -> Clusters {
     let (pose_a, voxels_a) = first;
-    if box_separation(pose_a, second.pose()).distance > tolerances.speculative_distance {
+    if boxes_parted_beyond(pose_a, second.pose(), tolerances.speculative_distance) {
         return Clusters::default();
     }
     let local = relative_pose(pose_a, second.pose());
@@ -1036,8 +1048,12 @@ pub(crate) fn collide_voxels_with_scratch(
         let cull = RowCull::new(voxels_a, &local, tolerances.speculative_distance);
         'cells: for z in low[2]..=high[2] {
             for y in low[1]..=high[1] {
-                let (first, last) = cull.span(voxels_a, y, z);
-                for x in voxels_a.surface_range(y, z, low[0].max(first), high[0].min(last)) {
+                let surface = voxels_a.surface_range(y, z, low[0], high[0]);
+                if surface.is_empty() {
+                    continue;
+                }
+                let (first, last) = cull.span(y, z);
+                for x in (*surface.start()).max(first)..=(*surface.end()).min(last) {
                     let flags = voxels_a.flags_at(x, y, z);
                     if flags & SOLID == 0 || flags & OPEN_FACES == 0 {
                         continue;
@@ -1199,15 +1215,71 @@ fn flip_manifold(manifold: &Manifold) -> Manifold {
     flipped
 }
 
+/// The number of cells of a grid, solid or not.
+fn cell_count(voxels: &VoxelCollision) -> u64 {
+    voxels
+        .dims()
+        .iter()
+        .map(|&cells| u64::from(cells))
+        .product()
+}
+
+/// Collides two voxel shapes and returns one manifold per distinct contact
+/// normal, in world space with the normal pointing from `a` to `b`.
+///
+/// A scan walks the cells of one grid inside the bounds of the other and
+/// looks the cells of the other up around each. It walks the grid of more
+/// cells: the few rows of a building that a piece of rubble lies within are
+/// read in a stretch and are mostly empty, while walking the rubble would
+/// look into the building around every cell of it. Which grid is walked
+/// follows from the two grids alone, so a pair is scanned the same way every
+/// step and its feature ids stay.
+pub(crate) fn collide_voxel_pair_with_scratch(
+    a: (&BoxPose, &VoxelCollision),
+    b: (&BoxPose, &VoxelCollision),
+    tolerances: &Tolerances,
+    scratch: &mut Scratch,
+) -> Clusters {
+    if cell_count(b.1) <= cell_count(a.1) {
+        return collide_voxels_with_scratch(
+            a,
+            &Collider::Voxels(b.0, b.1),
+            tolerances,
+            &[],
+            scratch,
+        );
+    }
+    let mut result =
+        collide_voxels_with_scratch(b, &Collider::Voxels(a.0, a.1), tolerances, &[], scratch);
+    for index in 0..result.count {
+        result.manifolds[index] = flip_manifold(&result.manifolds[index]);
+        let (second, first) = result.materials[index];
+        result.materials[index] = (first, second);
+    }
+    result
+}
+
 /// Tells whether any solid cell of `first` sinks into `second` by more than
 /// `depth`, stopping at the first that does. Closed faces are not considered:
-/// cells that touch have no depth.
+/// cells that touch have no depth. Of two voxel shapes the grid of more
+/// cells is the one walked, as in [`collide_voxel_pair_with_scratch`]; the
+/// answer does not depend on which.
 pub fn sinks_into(
     first: (&BoxPose, &VoxelCollision),
     second: &Collider<'_>,
     tolerances: &Tolerances,
     depth: f32,
 ) -> bool {
+    if let Collider::Voxels(pose, other) = second
+        && cell_count(other) > cell_count(first.1)
+    {
+        return sinks_into(
+            (pose, other),
+            &Collider::Voxels(first.0, first.1),
+            tolerances,
+            depth,
+        );
+    }
     let (pose_a, voxels_a) = first;
     let local = relative_pose(pose_a, second.pose());
     let bounds = box_aabb(&local);
@@ -1225,8 +1297,12 @@ pub fn sinks_into(
     let cull = RowCull::new(voxels_a, &local, tolerances.speculative_distance);
     for z in low[2]..=high[2] {
         for y in low[1]..=high[1] {
-            let (first, last) = cull.span(voxels_a, y, z);
-            for x in voxels_a.surface_range(y, z, low[0].max(first), high[0].min(last)) {
+            let surface = voxels_a.surface_range(y, z, low[0], high[0]);
+            if surface.is_empty() {
+                continue;
+            }
+            let (first, last) = cull.span(y, z);
+            for x in (*surface.start()).max(first)..=(*surface.end()).min(last) {
                 let flags = voxels_a.flags_at(x, y, z);
                 if flags & SOLID == 0 || flags & OPEN_FACES == 0 {
                     continue;

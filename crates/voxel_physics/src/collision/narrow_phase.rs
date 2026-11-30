@@ -567,6 +567,25 @@ pub fn box_separation(a: &BoxPose, b: &BoxPose) -> BoxSeparation {
     best
 }
 
+/// Tells whether two boxes are parted by more than `limit` along one of the
+/// 15 candidate axes, which is whether the distance of [`box_separation`]
+/// exceeds `limit`, stopping at the first axis that parts them so.
+pub fn boxes_parted_beyond(a: &BoxPose, b: &BoxPose, limit: f32) -> bool {
+    for i in 0..6 {
+        if separation_along(a, b, face_axis(a, b, i)) > limit {
+            return true;
+        }
+    }
+    for i in 0..3 {
+        for j in 0..3 {
+            if edge_axis(a, b, i, j).is_some_and(|n| separation_along(a, b, n) > limit) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Separating axes and projected radii shared by boxes with fixed extents and orientations.
 #[derive(Clone, Debug)]
 pub(super) struct SeparationCache {
@@ -614,18 +633,23 @@ impl SeparationCache {
     /// Finds the index of the axis of greatest separation for a displacement
     /// and that separation, retaining the axis order and operand association
     /// of the box separation search; the first axis with the largest distance
-    /// wins.
-    pub(super) fn best(&self, displacement: Vec3) -> (usize, f32) {
+    /// wins. Nothing when the separation exceeds `limit`: the search stops at
+    /// the first axis that parts the boxes by more, which most pairs of cells
+    /// that are not in contact have among their first.
+    pub(super) fn best_within(&self, displacement: Vec3, limit: f32) -> Option<(usize, f32)> {
         let mut best = (0, -f32::MAX);
         for index in 0..self.count {
             let distance = displacement.dot(self.axes[index]).abs()
                 - self.radius_a[index]
                 - self.radius_b[index];
+            if distance > limit {
+                return None;
+            }
             if distance > best.1 {
                 best = (index, distance);
             }
         }
-        best
+        Some(best)
     }
 
     /// Returns the number of axes.
@@ -655,8 +679,7 @@ impl SeparationCache {
     }
 
     /// Tells whether the greatest separation for a displacement is below
-    /// `depth`, stopping at the first axis that says otherwise. The answer is
-    /// that of comparing the distance of [`SeparationCache::best`] with `depth`.
+    /// `depth`, stopping at the first axis that says otherwise.
     pub(super) fn closer_than(&self, displacement: Vec3, depth: f32) -> bool {
         for index in 0..self.count {
             let distance = displacement.dot(self.axes[index]).abs()

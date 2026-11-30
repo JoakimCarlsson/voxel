@@ -113,7 +113,9 @@ physics body are destroyed and their entity keeps only its other components.
 
 Connectivity uses voxel faces only. Edge and corner contact do not connect
 cells. Each face-connected group of debris becomes a dynamic voxel body;
-remaining disconnected components also become voxel bodies. Dynamic pieces
+remaining disconnected components also become voxel bodies. A group of fewer
+than 5 voxels that would leave its body is pulverised instead and reported
+as breaks. Dynamic pieces
 inherit their source motion. Pieces an impact or a blow releases from static
 geometry receive its impulse; pieces a hole cuts out start at rest. A dynamic
 piece lighter than 1000 kg is also set spinning at 0.5 rad/s about an axis of

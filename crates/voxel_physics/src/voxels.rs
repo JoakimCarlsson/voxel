@@ -11,7 +11,7 @@
 use std::sync::OnceLock;
 
 use crate::material::Material;
-use voxel_math::{Basis, Vec3};
+use voxel_math::{Basis, Vec3, floor_to_i32};
 
 /// Bit of a cell that is set while the cell is solid.
 pub const SOLID: u8 = 0x80;
@@ -224,9 +224,9 @@ impl VoxelCollision {
         let half = self.half_extents();
         let inverse = 1.0 / self.size;
         [
-            ((point.x + half.x) * inverse).floor() as i32,
-            ((point.y + half.y) * inverse).floor() as i32,
-            ((point.z + half.z) * inverse).floor() as i32,
+            floor_to_i32((point.x + half.x) * inverse),
+            floor_to_i32((point.y + half.y) * inverse),
+            floor_to_i32((point.z + half.z) * inverse),
         ]
     }
 
@@ -294,34 +294,72 @@ impl VoxelCollision {
 
     /// Sets the open-face bits of the solid cells of one row, which must hold
     /// none yet, and the bounds of its surface cells.
+    ///
+    /// The bits of the row are worked out a face at a time, each a pass over
+    /// the row and the row across that face with no branch in it, into a
+    /// buffer beside the flags, so the compiler does many cells at once.
     fn mark_row(&mut self, y: usize, z: usize) {
+        /// Cells of a row whose bits fit a buffer on the stack.
+        const STACK_ROW: usize = 512;
         let [nx, ny, nz] = self.dims.map(|n| n as usize);
+        if nx == 0 {
+            return;
+        }
         let stride_y = nx;
         let stride_z = nx * ny;
         let row = y * stride_y + z * stride_z;
-        let solid = |flags: &[u8], index: usize| flags[index] & SOLID != 0;
-        let mut first = nx as i32;
-        let mut last = -1;
-        for x in 0..nx {
-            let index = row + x;
-            if self.flags[index] & SOLID == 0 {
-                continue;
-            }
-            let flags = &self.flags;
-            let mut bits = 0_u8;
-            bits |= u8::from(x == 0 || !solid(flags, index - 1));
-            bits |= u8::from(x + 1 == nx || !solid(flags, index + 1)) << 1;
-            bits |= u8::from(y == 0 || !solid(flags, index - stride_y)) << 2;
-            bits |= u8::from(y + 1 == ny || !solid(flags, index + stride_y)) << 3;
-            bits |= u8::from(z == 0 || !solid(flags, index - stride_z)) << 4;
-            bits |= u8::from(z + 1 == nz || !solid(flags, index + stride_z)) << 5;
-            self.flags[index] |= bits;
-            if bits != 0 {
-                first = first.min(x as i32);
-                last = x as i32;
+        let mut stack = [0_u8; STACK_ROW];
+        let mut heap = Vec::new();
+        let bits: &mut [u8] = if nx <= STACK_ROW {
+            &mut stack[..nx]
+        } else {
+            heap.resize(nx, 0_u8);
+            &mut heap
+        };
+        let flags = &self.flags;
+        let current = &flags[row..row + nx];
+        let open = |flag: u8| u8::from(flag & SOLID == 0);
+        bits[0] = 1;
+        for (bit, &before) in bits[1..].iter_mut().zip(current) {
+            *bit = open(before);
+        }
+        for (bit, &after) in bits.iter_mut().zip(&current[1..]) {
+            *bit |= open(after) << 1;
+        }
+        bits[nx - 1] |= 1 << 1;
+        let across = [
+            (y > 0).then(|| row - stride_y),
+            (y + 1 < ny).then(|| row + stride_y),
+            (z > 0).then(|| row - stride_z),
+            (z + 1 < nz).then(|| row + stride_z),
+        ];
+        for (face, start) in across.into_iter().enumerate() {
+            let shift = face + 2;
+            match start {
+                Some(start) => {
+                    for (bit, &other) in bits.iter_mut().zip(&flags[start..start + nx]) {
+                        *bit |= open(other) << shift;
+                    }
+                }
+                None => {
+                    for bit in bits.iter_mut() {
+                        *bit |= 1 << shift;
+                    }
+                }
             }
         }
-        self.surface_rows[y + ny * z] = [first, last];
+        for (bit, &own) in bits.iter_mut().zip(current) {
+            *bit &= 0_u8.wrapping_sub(own >> 7);
+        }
+        let first = bits.iter().position(|&bit| bit != 0);
+        let last = bits.iter().rposition(|&bit| bit != 0);
+        for (flag, &bit) in self.flags[row..row + nx].iter_mut().zip(bits.iter()) {
+            *flag |= bit;
+        }
+        self.surface_rows[y + ny * z] = match (first, last) {
+            (Some(first), Some(last)) => [first as i32, last as i32],
+            _ => [nx as i32, -1],
+        };
     }
 
     /// Brings the collision data up to date with a grid whose palette ids

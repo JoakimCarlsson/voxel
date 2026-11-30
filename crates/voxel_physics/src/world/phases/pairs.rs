@@ -164,11 +164,10 @@ fn scan_voxel_pair(
     let shape_a = shapes.shape_of(contact.shape_a);
     let shape_b = shapes.shape_of(contact.shape_b);
     match (&shape_a.voxels, &shape_b.voxels) {
-        (Some(first), Some(second)) => voxel_narrow::collide_voxels_with_scratch(
+        (Some(first), Some(second)) => voxel_narrow::collide_voxel_pair_with_scratch(
             (&poses.a, first),
-            &Collider::Voxels(&poses.b, second),
+            (&poses.b, second),
             tolerances,
-            &[],
             scratch,
         ),
         (Some(first), None) => voxel_narrow::collide_voxels_with_scratch(

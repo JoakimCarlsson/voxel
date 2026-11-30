@@ -106,6 +106,7 @@ cuts from it share the palette of their source in the same way.
 | --- | --- |
 | `cells(&self) -> &[u8]` | All cells, x-fastest. |
 | `palette(&self) -> &[Material]` | Always 256 entries. |
+| `weakest_strength(&self) -> f32` | The least finite `strength` among the materials the cells may have; infinite when none breaks. A material whose cells were all cleared may still count. |
 | `version(&self) -> u64` | Starts at 1, increases on every content mutation. |
 | `palette_version(&self) -> u64` | Starts at 1, increases on `set_material` and `set_palette` only. |
 | `shares_palette(&self, other: &Grid) -> bool` | Whether the two grids hold one palette between them. With equal `palette_version()` their materials are the same. |
@@ -120,7 +121,7 @@ re-uploads the grid table, so a moving body is cheap. Compare either for
 inequality rather than counting.
 
 `cells_changed_since` is what keeps an edit of a large grid cheap. A grid
-remembers the boxes of its latest sixteen cell writes, uniting the oldest when
+remembers the boxes of its latest 256 cell writes, uniting the oldest when
 there are more, and the physics collider and the renderer's copy of the grid
 are brought up to date inside those boxes instead of being rebuilt: a `set` or
 a small `fill` in a 256-cubed grid costs the rows it touched, not sixteen
