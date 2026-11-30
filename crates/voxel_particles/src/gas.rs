@@ -325,10 +325,15 @@ impl MoverFrame {
 }
 
 /// Pushes a gas body with a moving box, adding surface velocity and moving it
-/// out when it penetrates. A body further from the middle of the box than its
+/// out when it penetrates. A gas whose `stir` is zero is left alone: movers
+/// pass through it. A body further from the middle of the box than its
 /// corner and the reach together is out of reach, which is told before
 /// anything is turned into the frame of the box.
 fn stir(body: &mut GasBody, mover: &ParticleMover, frame: &MoverFrame) {
+    let strength = body.gas.stir;
+    if strength <= 0.0 {
+        return;
+    }
     let extent = mover.half_extents;
     let offset = body.position - mover.transform.origin;
     let bound =
@@ -354,7 +359,6 @@ fn stir(body: &mut GasBody, mover: &ParticleMover, frame: &MoverFrame) {
     }
     let arm = rotation * closest;
     let surface_velocity = mover.velocity + mover.angular_velocity.cross(arm);
-    let strength = body.gas.stir;
     let weight = 1.0 - (distance / reach);
     let wake = clamp(strength * weight * body.step * MOVER_WAKE_RATE, 0.0, 1.0);
     body.velocity = body.velocity.lerp(surface_velocity, wake);
@@ -494,5 +498,28 @@ mod tests {
             moved += usize::from(every.position != position);
         }
         assert!(moved > 200, "only {moved} bodies were pushed out");
+    }
+
+    /// A gas that is not stirred is neither dragged nor pushed out by a box
+    /// that moves through it, where one that is stirred is both.
+    #[test]
+    fn a_gas_with_no_stir_is_left_alone() {
+        let mover = ParticleMover {
+            transform: Transform::IDENTITY,
+            half_extents: Vec3::new(1.0, 1.0, 1.0),
+            velocity: Vec3::new(0.0, -9.0, 0.0),
+            angular_velocity: Vec3::ZERO,
+        };
+        let frame = MoverFrame::of(&mover);
+        let inside = Vec3::new(0.2, 0.1, 0.0);
+        let mut stirred = body(inside, 0.5);
+        stir(&mut stirred, &mover, &frame);
+        assert_ne!(stirred.position, inside);
+        let mut still = body(inside, 0.5);
+        still.gas.stir = 0.0;
+        let before = still.velocity;
+        stir(&mut still, &mover, &frame);
+        assert_eq!(still.position, inside);
+        assert_eq!(still.velocity, before);
     }
 }

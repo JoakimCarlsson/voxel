@@ -139,6 +139,9 @@ moving faster than 0.05 m/s to the simulation as a `ParticleMover`, an oriented
 box with its linear and angular velocity. Gas near the box is dragged towards
 the velocity of its surface, scaled by the effect's `stir`, and gas inside it is
 pushed out, so a crate thrown through smoke parts it and leaves a swirling wake.
+A gas whose `stir` is 0 is left alone: bodies pass through it, which is what
+keeps the smoke of an explosion from being carried to the ground by the debris
+that falls through it.
 
 ## Sub emitters
 

@@ -352,8 +352,9 @@ velocities towards their neighbours' by `viscosity`. Together with an upward
 `gravity` and `Rigid` collision this is what makes smoke fill a room from the
 ceiling down and leave through any opening. Gas from different emitters pushes
 together, so two plumes crowd one room rather than passing through each other.
-`stir`, 0 to 1, is how strongly a moving body drags the gas along with it;
-see `ParticleMover` in [ParticleWorld](particles.md).
+`stir`, 0 to 1, is how strongly a moving body drags the gas along with it; at 0
+bodies pass through the gas and neither drag it nor push it out of their way.
+See `ParticleMover` in [ParticleWorld](particles.md).
 
 ## Light
 
