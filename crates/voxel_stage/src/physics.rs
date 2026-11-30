@@ -93,6 +93,8 @@ pub(crate) struct Simulation {
     pub(crate) edited_grids: HandleSet,
     /// The blows struck since the last destruction pass.
     pub(crate) blows: Vec<voxel_scene::Blow>,
+    /// The holes carved since the last destruction pass.
+    pub(crate) holes: Vec<voxel_scene::Hole>,
     /// The counters of the transform cache.
     pub(crate) transform_stats: TransformStats,
 }
@@ -117,6 +119,7 @@ impl Simulation {
             stepped: Vec::new(),
             edited_grids: HandleSet::default(),
             blows: Vec::new(),
+            holes: Vec::new(),
             transform_stats: TransformStats::default(),
         }
     }
@@ -447,6 +450,37 @@ impl Stage {
             direction,
             impulse,
             speed,
+        });
+    }
+
+    /// Carves a hole out of the voxel bodies at a point of the world, as an
+    /// explosion or a tool does: in the next physics step every voxel body
+    /// the hole reaches loses a ragged ball of cells about `point`.
+    ///
+    /// Materials are removed by how hard they are
+    /// ([`voxel_grid::material_hardness`]): the softest class within
+    /// `soft_radius` metres of the point, the middle class within
+    /// `medium_radius` and the hard class within `hard_radius`; the hardest
+    /// class and every material of infinite strength stay. The soft radius is
+    /// at most [`voxel_grid::MAXIMUM_HOLE_RADIUS`], and each harder radius at
+    /// most the one before it. The cells at the rim of what a radius removes
+    /// are pulverised; the rest come away as chunks, cracked apart along a
+    /// few planes, that keep the motion of the body they were cut from. What
+    /// the hole cuts loose from the rest of a body becomes a body of its own.
+    /// Nothing has to touch the bodies, no impulse is applied, and a point in
+    /// the air does nothing.
+    pub fn make_hole(
+        &mut self,
+        point: Vec3,
+        soft_radius: f32,
+        medium_radius: f32,
+        hard_radius: f32,
+    ) {
+        self.sim.holes.push(voxel_scene::Hole {
+            point,
+            soft_radius,
+            medium_radius,
+            hard_radius,
         });
     }
 

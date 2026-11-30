@@ -364,13 +364,40 @@ fuses a multiply with an add, so a step gives the same bits on every run.
 ## Destruction
 
 Destruction runs after the solver, inside `Scene::step_physics`, and reads the
-impacts the step recorded. The pass is `voxel_scene::bodies`, which
+impacts the step recorded, the blows struck with `Scene::strike_voxels` and the
+holes carved with `Scene::make_hole`. The pass is `voxel_scene::bodies`, which
 keeps the table of voxel bodies and asks the scene to create, replace and
 destroy their grids, physics bodies and entities. An impact below `minimum_impact_speed` is ignored.
 Every other impact spreads stress over the voxels within
 `maximum_damage_radius` of its contact point, falling off with
 `stress_falloff_radius`, and a voxel fails when the stress it has taken this
 step reaches its material's `strength`.
+
+A hole does not go by stress. It removes every voxel within a radius of its
+middle that depends on the hardness class of the voxel's material band: the
+soft radius for the softest class, the medium radius for brick, concrete and
+weak metal, the hard radius for hard metal, and none for heavy metal, rock
+and the unbreakable. An explosion is one hole whose three radii shrink, so it
+takes plaster and wood far out, masonry nearer and steel only at its heart.
+
+Both break a ragged ball out of a grid. The distance of a voxel from the
+middle is warped by a fixed function of its direction, up to about a quarter
+either way in broad lobes, and by a few centimetres from one voxel to the
+next, so the edge is rough and the same hit always leaves the same edge.
+Not every failed voxel becomes debris:
+
+- The failed voxels within 0.185 m of the edge of what failed are pulverised.
+  For a hole that is the band inside each of its three radii; for stress it
+  is the voxels that would have held had the impact been that much further
+  away. They leave the grid, are reported as breaks for the game to show as
+  dust, and become no body. A hit that fails less than that depth only chips
+  voxels away and creates nothing to simulate, and debris does not sit flush
+  against the wall it came from.
+- The rest is cracked: up to eight planes of random direction, two for each
+  metre from the middle of the debris to its furthest face, pass near its
+  middle, and the voxels within 5 cm of a plane are pulverised as well. The
+  planes follow from the cells that failed, so a step is still
+  deterministic.
 
 What the failures leave behind is decided by connectivity, never per voxel:
 
@@ -383,14 +410,21 @@ What the failures leave behind is decided by connectivity, never per voxel:
   side: each body is analysed alone, so ground that is undercut in one body
   but continues into the next is held only by this flag. No connectivity is
   followed across bodies. A piece that becomes a body of its own never has it.
-- The voxels that failed are flood filled the same way, so what breaks out is
-  the chunk they form, not one body per voxel. A wall built with weak mortar
-  between strong bricks therefore sheds bricks, because the joints fail first
-  and the bricks are what is left connected.
+- The debris is flood filled the same way, so what breaks out is the chunks
+  the cracks leave, not one body per voxel and not one lump the shape of the
+  hole. A wall built with weak mortar between strong bricks therefore sheds
+  bricks, because the joints fail first and the bricks are what is left
+  connected.
 - Debris off a static body leaves along the accumulated impulse, but never
   faster than the closing speed of the impact that freed it. Without that cap a
   small failed mass divides a large impulse and the piece leaves at hundreds of
-  metres a second.
+  metres a second. A hole applies no impulse, so what it cuts out keeps the
+  motion of the body it came from and, off a static body, starts at rest.
+- A dynamic piece lighter than 1000 kg is set spinning at 0.5 rad/s about an
+  axis that follows from the step and its handle, so what breaks does not move
+  as one rigid shape. Dynamic voxel bodies start with an angular damping of
+  0.24 a second, which leaves 0.996 of a body's spin after a step, so the
+  debris tumbles to rest.
 - A body spends its first 8 steps unable to take part
   in destruction, as either side of an impact. Pieces are created exactly where
   they broke off, still touching what they came from, and without the settle

@@ -90,10 +90,20 @@ failure stress in pascals. Infinite strength is indestructible.
 ## Simulation
 
 `Scene::step_physics` rebuilds dirty box colliders, advances physics,
-then processes impacts. Only impacts whose pre-solve closing speed reaches
-`minimum_impact_speed` cause damage. Peak solved normal impulse is converted to
-force over the fixed step and distributed with a radial falloff. Contributions
-from the step accumulate before cells fail.
+then processes impacts, blows and holes. Only impacts whose pre-solve closing
+speed reaches `minimum_impact_speed` cause damage. Peak solved normal impulse
+is converted to force over the fixed step and distributed with a radial
+falloff. Contributions from the step accumulate before cells fail.
+
+What breaks is a ragged ball, not a smooth one: the distance of a cell from
+the hit is warped by a fixed wobble of its direction, so an edge looks rough
+and the same hit leaves the same edge. The failed cells within 0.185 m
+(`voxel_engine::grid::RIM_METERS`) of the edge of what broke are pulverised:
+they are reported as breaks and become no body. The cells deeper in come away
+as debris, cut apart by up to eight planes of random direction, two for each
+metre the debris reaches from its middle, whose cells are pulverised as well.
+A light hit therefore chips voxels away, and a heavy one leaves a hole with a
+few chunks in it.
 
 A split that turns a static voxel body dynamic replaces its static body with a
 rigid body and updates its entity's physics body slot. Each piece that leaves a
@@ -102,10 +112,17 @@ the same rules. When nothing remains to retain, the source voxel body, grid and
 physics body are destroyed and their entity keeps only its other components.
 
 Connectivity uses voxel faces only. Edge and corner contact do not connect
-cells. Each failed cell is conserved as a one-voxel dynamic body because its
-bonds have failed; remaining disconnected components also become voxel bodies.
-Dynamic pieces inherit their source motion. Pieces released from static
-geometry receive the impact impulse.
+cells. Each face-connected group of debris becomes a dynamic voxel body;
+remaining disconnected components also become voxel bodies. Dynamic pieces
+inherit their source motion. Pieces an impact or a blow releases from static
+geometry receive its impulse; pieces a hole cuts out start at rest. A dynamic
+piece lighter than 1000 kg is also set spinning at 0.5 rad/s about an axis of
+its own, so what breaks does not move as one.
+
+A dynamic voxel body starts with an angular damping of 0.24 a second
+(`VOXEL_BODY_ANGULAR_DAMP`), which leaves 0.996 of its spin after a step, so
+debris tumbles to rest. Set another with
+[`set_angular_damp`](../physics/rigid-body.md).
 
 `DestructionSettings` (`destruction_settings()` and `destruction_settings_mut()`)
 has `enabled`, `minimum_impact_speed`, `stress_falloff_radius` and
@@ -126,6 +143,28 @@ second. A point in the air does nothing, and a body made in the last eight
 steps is left alone, as it is by impacts. An explosion is many such blows
 scattered through its radius: each breaks out a lump, so the debris is pieces
 of what stood there.
+
+```rust
+pub fn make_hole(&mut self, point: Vec3, soft_radius: f32, medium_radius: f32, hard_radius: f32)
+```
+
+Carves a hole out of the voxel bodies at a point of the world, as an explosion
+or a tool does. In the next physics step every voxel body the hole reaches
+loses a ragged ball of cells about `point`. Materials go by their
+[hardness class](material.md): class 0 within `soft_radius` metres, class 1
+within `medium_radius`, class 2 within `hard_radius`, and class 3 and every
+material of infinite strength nowhere. The soft radius is at most 5 m
+(`voxel_engine::grid::MAXIMUM_HOLE_RADIUS`) and each harder radius at most the
+one before it. A sledgehammer is a small soft radius alone; an explosion of
+radius `r` is `make_hole(point, r, 0.85 * r, 0.6 * r)`.
+
+The cells within 0.185 m inside each of the three radii are pulverised and the
+rest come away as cracked chunks, as described under Simulation. A hole
+applies no impulse: the chunks start with the motion of the body they were cut
+from, so push them with the rigid bodies' own velocities if they should fly.
+Unlike impacts and blows, a hole also carves bodies made in the last eight
+steps. A point in the air does nothing. `DestructionStats::impacts` counts each
+hole once.
 
 ```rust
 pub struct Break {

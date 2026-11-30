@@ -1,5 +1,5 @@
-//! Which cells of a grid fail under stress and which groups of cells stay
-//! connected afterwards.
+//! Which cells of a grid fail under stress or are carved by holes, and which
+//! groups of cells stay connected afterwards.
 //!
 //! Connectivity is found over runs, not cells: every row of the grid is cut
 //! into runs of consecutive cells along x, and runs that share an x in
@@ -7,10 +7,15 @@
 //! grouping a grid of a million cells joins a few thousand runs instead of
 //! flooding a million cells, and only the stressed box is searched for
 //! failures.
+//!
+//! Not every failed cell comes away as debris. The cells at the rim of what
+//! breaks are pulverised, and the debris is cut by a few random planes whose
+//! cells are pulverised as well, so a hit leaves a ragged hole and chunks
+//! that fall apart instead of one lump the shape of the hole.
 
-use voxel_math::select_max;
+use voxel_math::{Vec3, select_max};
 
-use crate::damage::Damage;
+use crate::damage::{Carved, Damage};
 use crate::grid::{Coord, Dims, Grid, VOXEL_SIZE_METERS, first_empty, first_solid};
 
 /// Which kind of group of a [`Fracture`].
@@ -46,6 +51,9 @@ pub struct Component {
     /// Whether a cell of the group is at or below the anchor layer, or on a
     /// side face of a grid that is held at its sides.
     anchored: bool,
+    /// The mass of the cells in kilograms; zero for the group that stays in
+    /// the source, which is not weighed.
+    mass: f32,
     /// The group as a grid, until the caller takes it.
     piece: Option<Grid>,
 }
@@ -76,6 +84,12 @@ impl Component {
         self.anchored
     }
 
+    /// The mass of the group in kilograms, from the densities of the source
+    /// palette; zero for the group that stays in the source body.
+    pub const fn mass(&self) -> f32 {
+        self.mass
+    }
+
     /// Hands out the group as a grid with an identity pose; `None` once taken.
     pub const fn take_piece(&mut self) -> Option<Grid> {
         self.piece.take()
@@ -94,15 +108,15 @@ pub struct FailedCell {
 /// What a step's stress did to one grid.
 #[derive(Debug)]
 pub struct Fracture {
-    /// Every failed cell, in grid order.
+    /// Every failed cell, in grid order: the pulverised ones and the debris.
     failed_cells: Vec<FailedCell>,
     /// The groups of cells that held.
     solid: Vec<Component>,
-    /// The groups of cells that failed.
+    /// The groups of failed cells that come away as debris.
     failed: Vec<Component>,
     /// The solid group that stays in the source body.
     retained: Option<usize>,
-    /// The mass of the failed cells in kilograms.
+    /// The mass of the debris in kilograms.
     failed_mass: f32,
     /// The runs to clear from the source, when the groups were looked for
     /// around the failed cells alone and the runs of the retained group are
@@ -111,7 +125,15 @@ pub struct Fracture {
 }
 
 impl Fracture {
-    /// Finds the cells that fail under the stress and groups the rest.
+    /// Finds the cells that fail under the stress or were carved by a hole,
+    /// and groups the rest.
+    ///
+    /// A cell fails when a hole carved it or its stress reaches the strength
+    /// of its material; a material of infinite strength never fails. The
+    /// failed cells at the rim of what broke, and those on the planes that
+    /// crack the debris, are pulverised: they are among
+    /// [`Fracture::failed_cells`] and in no group. The rest are the
+    /// [`Group::Failed`] groups.
     ///
     /// `anchor_below` is the layer at or below which a group is anchored;
     /// negative anchors none. `anchor_sides` also anchors every group with a
@@ -129,9 +151,10 @@ impl Fracture {
         let cells = grid.cells();
         let dims = grid.dims();
         let mut failed_cells = Vec::new();
+        let mut debris = Vec::new();
         let mut failed_low = high;
         let mut failed_high = low;
-        for (coord, stress) in damage.stressed() {
+        for (coord, mark) in damage.marked() {
             let material = cells.get(grid.index_of(coord)).copied().unwrap_or(0);
             if material == 0 {
                 continue;
@@ -140,17 +163,28 @@ impl Fracture {
                 .palette()
                 .get(usize::from(material))
                 .map_or(f32::INFINITY, |entry| entry.strength);
-            if strength.is_finite() && stress >= strength {
-                failed_low = lowest(failed_low, coord);
-                failed_high = highest(failed_high, coord);
-                failed_cells.push(FailedCell { coord, material });
+            if !strength.is_finite() {
+                continue;
+            }
+            let dust = match mark.carved {
+                Carved::Dust => true,
+                Carved::Debris => false,
+                Carved::No if mark.stress >= strength => mark.core < strength,
+                Carved::No => continue,
+            };
+            failed_low = lowest(failed_low, coord);
+            failed_high = highest(failed_high, coord);
+            failed_cells.push(FailedCell { coord, material });
+            if !dust {
+                debris.push(FailedCell { coord, material });
             }
         }
         if failed_cells.is_empty() {
             return None;
         }
+        crack(&mut debris, failed_cells.len());
         let held = RowsWithout::new(grid, &failed_cells, (failed_low, failed_high));
-        let broken = BoxOf::new(&failed_cells, (failed_low, failed_high));
+        let broken = BoxOf::new(&debris, (failed_low, failed_high));
         let anchors = Anchors {
             below: anchor_below,
             sides: anchor_sides,
@@ -171,7 +205,7 @@ impl Fracture {
         let (solid, retained, cleared) = match around {
             Some(found) => {
                 let mut cleared = found.loose;
-                cleared.extend(failed.iter().flat_map(|group| group.runs.iter().copied()));
+                cleared.extend(runs_of(grid, &failed_cells));
                 (found.solid, Some(found.retained), Some(cleared))
             }
             None => {
@@ -185,20 +219,21 @@ impl Fracture {
                 (solid, retained, None)
             }
         };
-        let failed_mass = failed_mass(grid, &failed);
         let mut fracture = Self {
             failed_cells,
             solid,
             failed,
             retained,
-            failed_mass,
+            failed_mass: 0.0,
             cleared,
         };
         fracture.cut_pieces(grid);
+        fracture.failed_mass = fracture.failed.iter().map(Component::mass).sum();
         Some(fracture)
     }
 
-    /// Every failed cell, in grid order.
+    /// Every failed cell, in grid order, whether it was pulverised or came
+    /// away as debris.
     pub fn failed_cells(&self) -> &[FailedCell] {
         &self.failed_cells
     }
@@ -224,7 +259,8 @@ impl Fracture {
         self.retained
     }
 
-    /// The mass of the failed cells in kilograms.
+    /// The mass of the debris in kilograms: the failed cells that were not
+    /// pulverised.
     pub const fn failed_mass(&self) -> f32 {
         self.failed_mass
     }
@@ -242,19 +278,135 @@ impl Fracture {
         source.mark_connected();
     }
 
-    /// Cuts every group except the retained one out of the source as a grid.
+    /// Cuts every group except the retained one out of the source as a grid,
+    /// and weighs it.
     fn cut_pieces(&mut self, source: &Grid) {
         let retained = self.retained;
         for (index, component) in self.solid.iter_mut().enumerate() {
             if retained != Some(index) {
+                component.mass = mass_of(source, &component.runs);
                 component.piece =
                     Some(source.extract(&component.runs, component.min, component.max));
             }
         }
         for component in &mut self.failed {
+            component.mass = mass_of(source, &component.runs);
             component.piece = Some(source.extract(&component.runs, component.min, component.max));
         }
     }
+}
+
+/// Metres from a crack within which a cell of the debris is pulverised.
+const CRACK_HALF_WIDTH: f32 = 0.05;
+
+/// The most planes the debris of one fracture is cracked by.
+const MAXIMUM_CRACKS: usize = 8;
+
+/// Bits that look random, from a counter.
+const fn scrambled(value: u32) -> u32 {
+    let mut state = (value ^ 0x003D_0000 ^ (value >> 16)).wrapping_mul(9);
+    state = (state ^ (state >> 4)).wrapping_mul(0x27D4_EB2D);
+    state ^ (state >> 15)
+}
+
+/// A source of numbers that look random and follow from its seed alone.
+struct Scatter(u32);
+
+impl Scatter {
+    /// The next number, from zero up to one.
+    fn unit(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(0x000D_C769);
+        (scrambled(self.0) >> 8) as f32 / 16_777_216.0
+    }
+
+    /// The next direction, of length one.
+    fn direction(&mut self) -> Vec3 {
+        let found = Vec3::new(
+            self.unit() * 2.0 - 1.0,
+            self.unit() * 2.0 - 1.0,
+            self.unit() * 2.0 - 1.0,
+        );
+        let length = found.length();
+        if length > 1.0e-4 {
+            found / length
+        } else {
+            Vec3::new(0.0, 1.0, 0.0)
+        }
+    }
+}
+
+/// Cracks the debris of a fracture: pulverises the cells that lie on a few
+/// planes through it, so that it comes away as chunks.
+///
+/// The planes number two for each metre from the middle of the box of the
+/// debris to its furthest face, at most [`MAXIMUM_CRACKS`]; each has a random
+/// direction and passes within a quarter of that reach of the middle. A cell
+/// whose centre is within [`CRACK_HALF_WIDTH`] of a plane is taken out of
+/// `debris`, which is wide enough that no two cells on either side of a
+/// plane share a face. The planes follow from the box of the debris, the
+/// number of its cells and `failed`, the number of cells that failed, so the
+/// same fracture cracks the same way.
+fn crack(debris: &mut Vec<FailedCell>, failed: usize) {
+    let Some(first) = debris.first() else {
+        return;
+    };
+    let (low, high) = debris
+        .iter()
+        .fold((first.coord, first.coord), |(low, high), cell| {
+            (lowest(low, cell.coord), highest(high, cell.coord))
+        });
+    let size = VOXEL_SIZE_METERS;
+    let middle = Vec3::new(
+        (low.x + high.x + 1) as f32,
+        (low.y + high.y + 1) as f32,
+        (low.z + high.z + 1) as f32,
+    ) * (0.5 * size);
+    let widest = (high.x - low.x).max(high.y - low.y).max(high.z - low.z) + 1;
+    let reach = widest as f32 * (0.5 * size);
+    let count = ((2.0 * reach) as usize).min(MAXIMUM_CRACKS);
+    if count == 0 {
+        return;
+    }
+    let seed = [low.x, low.y, low.z, high.x, high.y, high.z]
+        .into_iter()
+        .fold(
+            debris.len() as u32 ^ (failed as u32).rotate_left(16),
+            |seed, value| scrambled(seed ^ value),
+        );
+    let mut scatter = Scatter(seed);
+    let planes: Vec<(Vec3, f32)> = (0..count)
+        .map(|_| {
+            let normal = scatter.direction();
+            let through = middle + scatter.direction() * (scatter.unit() * reach * 0.5);
+            (normal, normal.dot(through))
+        })
+        .collect();
+    debris.retain(|cell| {
+        let center = Vec3::new(
+            cell.coord.x as f32 + 0.5,
+            cell.coord.y as f32 + 0.5,
+            cell.coord.z as f32 + 0.5,
+        ) * size;
+        planes
+            .iter()
+            .all(|&(normal, offset)| (normal.dot(center) - offset).abs() >= CRACK_HALF_WIDTH)
+    });
+}
+
+/// The cells of `failed`, which are in grid order, as runs of the grid.
+fn runs_of(grid: &Grid, failed: &[FailedCell]) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    for cell in failed {
+        let index = grid.index_of(cell.coord);
+        match runs.last_mut() {
+            Some(run) if run.start + run.len == index && cell.coord.x != 0 => run.len += 1,
+            _ => runs.push(Run {
+                start: index,
+                len: 1,
+            }),
+        }
+    }
+    runs
 }
 
 /// The smaller of two coordinates on every axis.
@@ -673,20 +825,18 @@ fn retained_group(solid: &[Component], dynamic_source: bool) -> Option<usize> {
     })
 }
 
-/// The mass of every cell of the failed groups, from the source palette.
-fn failed_mass(grid: &Grid, failed: &[Component]) -> f32 {
+/// The mass of the cells of `runs` in kilograms, from the source palette.
+fn mass_of(grid: &Grid, runs: &[Run]) -> f32 {
     let volume = VOXEL_SIZE_METERS.powf(3.0);
     let mut mass = 0.0;
-    for component in failed {
-        for run in &component.runs {
-            for index in run.start..run.start + run.len {
-                let material = grid.cells().get(index).copied().unwrap_or(0);
-                let density = grid
-                    .palette()
-                    .get(usize::from(material))
-                    .map_or(0.0, |entry| entry.density);
-                mass += select_max(density, 0.001) * volume;
-            }
+    for run in runs {
+        for index in run.start..run.start + run.len {
+            let material = grid.cells().get(index).copied().unwrap_or(0);
+            let density = grid
+                .palette()
+                .get(usize::from(material))
+                .map_or(0.0, |entry| entry.density);
+            mass += select_max(density, 0.001) * volume;
         }
     }
     mass
@@ -991,6 +1141,7 @@ fn components<R: Rows + ?Sized>(
                 min: first,
                 max: last,
                 anchored: false,
+                mass: 0.0,
                 piece: None,
             });
         }
@@ -1013,7 +1164,7 @@ fn components<R: Rows + ?Sized>(
 mod tests {
     use super::*;
     use crate::bands::default_material;
-    use crate::damage::ImpactParams;
+    use crate::damage::{Hole, ImpactParams};
     use crate::grid::CellBox;
     use std::collections::VecDeque;
     use voxel_math::{Transform, Vec3};
@@ -1167,8 +1318,8 @@ mod tests {
         assert!(!solid[1].anchored());
         let top = fracture.groups_mut(Group::Solid)[1].take_piece();
         assert_eq!(top.as_ref().map(solid_cells), Some(3));
-        let chip = fracture.groups_mut(Group::Failed)[0].take_piece();
-        assert_eq!(chip.as_ref().map(solid_cells), Some(1));
+        assert!(fracture.groups(Group::Failed).is_empty());
+        assert!(fracture.failed_mass().abs() < 1e-6);
         fracture.retain_in(&mut grid);
         assert_eq!(solid_cells(&grid), 28);
         assert_eq!(grid.get(Coord { x: 2, y: 3, z: 2 }), Ok(140));
@@ -1193,6 +1344,125 @@ mod tests {
             &params,
         );
         assert!(Fracture::analyze(&grid, &damage, 0, false, false).is_none());
+    }
+
+    /// A solid block of plaster, `side` cells a side.
+    fn block(side: u32) -> Grid {
+        let palette: Vec<_> = (0..=255u8).map(default_material).collect();
+        let dims = Dims {
+            x: side,
+            y: side,
+            z: side,
+        };
+        let Ok(grid) = Grid::from_cells(dims, Vec3::ZERO, &palette, vec![100; dims.volume()])
+        else {
+            panic!("the grid should be valid");
+        };
+        grid
+    }
+
+    /// A hole in the middle of a block leaves the block, pulverises the rim
+    /// of the hole and the cracks, and breaks the rest into several chunks.
+    #[test]
+    fn a_hole_leaves_cracked_debris_inside_a_rim_of_dust() {
+        let mut grid = block(48);
+        let whole = solid_cells(&grid);
+        let mut damage = Damage::new(&grid);
+        damage.add_hole(
+            &grid,
+            &Transform::IDENTITY,
+            &Hole {
+                point: Vec3::new(2.4, 2.4, 2.4),
+                soft_radius: 1.6,
+                medium_radius: 0.0,
+                hard_radius: 0.0,
+            },
+        );
+        let Some(mut fracture) = Fracture::analyze(&grid, &damage, 0, false, false) else {
+            panic!("the block should break");
+        };
+        let failed = fracture.failed_cells().len();
+        assert_eq!(fracture.groups(Group::Solid).len(), 1);
+        assert_eq!(fracture.retained(), Some(0));
+        let chunks = fracture.groups(Group::Failed);
+        assert!(chunks.len() >= 4, "{} chunks", chunks.len());
+        let debris: usize = chunks.iter().map(Component::len).sum();
+        assert!(debris > failed / 4, "{debris} of {failed}");
+        assert!(debris < failed * 9 / 10, "{debris} of {failed}");
+        let mass: f32 = chunks.iter().map(Component::mass).sum();
+        assert!((mass - debris as f32 * 1.2).abs() < 0.01 * mass);
+        assert!((fracture.failed_mass() - mass).abs() < 1e-3 * mass);
+        let pieces: usize = fracture
+            .groups_mut(Group::Failed)
+            .iter_mut()
+            .filter_map(Component::take_piece)
+            .map(|piece| solid_cells(&piece))
+            .sum();
+        assert_eq!(pieces, debris);
+        fracture.retain_in(&mut grid);
+        assert_eq!(solid_cells(&grid), whole - failed);
+    }
+
+    /// The same hole cracks the same way every time.
+    #[test]
+    fn a_fracture_is_repeatable() {
+        let found: Vec<Vec<usize>> = (0..2)
+            .map(|_| {
+                let grid = block(32);
+                let mut damage = Damage::new(&grid);
+                damage.add_hole(
+                    &grid,
+                    &Transform::IDENTITY,
+                    &Hole {
+                        point: Vec3::new(1.6, 1.6, 1.6),
+                        soft_radius: 1.2,
+                        medium_radius: 0.0,
+                        hard_radius: 0.0,
+                    },
+                );
+                let Some(fracture) = Fracture::analyze(&grid, &damage, 0, false, false) else {
+                    panic!("the block should break");
+                };
+                fracture
+                    .groups(Group::Failed)
+                    .iter()
+                    .map(Component::len)
+                    .collect()
+            })
+            .collect();
+        assert!(!found[0].is_empty());
+        assert_eq!(found[0], found[1]);
+    }
+
+    /// A hard hit breaks a ball out of a block: its heart comes away as
+    /// debris and its rim is pulverised.
+    #[test]
+    fn an_impact_pulverises_its_rim() {
+        let grid = block(24);
+        let mut damage = Damage::new(&grid);
+        let params = ImpactParams {
+            radius: 0.5,
+            falloff_radius: 0.5,
+            fixed_step_seconds: 1.0 / 60.0,
+        };
+        damage.add_impact(
+            &grid,
+            &Transform::IDENTITY,
+            Vec3::new(1.2, 1.2, 1.2),
+            1.0e9,
+            &params,
+        );
+        let Some(fracture) = Fracture::analyze(&grid, &damage, 0, false, false) else {
+            panic!("the block should break");
+        };
+        let failed = fracture.failed_cells().len();
+        let debris: usize = fracture
+            .groups(Group::Failed)
+            .iter()
+            .map(Component::len)
+            .sum();
+        assert!(debris > 0);
+        assert!(debris < failed / 2, "{debris} of {failed}");
     }
 
     /// A grid of one material with a floor, a pillar from the floor up to a
@@ -1266,8 +1536,7 @@ mod tests {
         assert_eq!(solid.len(), 2);
         assert!(solid[0].anchored());
         assert!(solid[1].anchored());
-        assert_eq!(fracture.groups(Group::Failed).len(), 1);
-        assert!(!fracture.groups(Group::Failed)[0].anchored());
+        assert!(fracture.groups(Group::Failed).is_empty());
     }
 
     #[test]

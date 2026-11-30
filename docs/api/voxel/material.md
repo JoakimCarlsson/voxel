@@ -90,6 +90,21 @@ struct update syntax with `..default_material(id)`.
 | `default_material(id: u8) -> Material` | `material_preset(material_type(id))`. |
 | `material_band_first(MaterialType) -> u8` | First id in a band, 0 if the type has none. |
 | `material_type_name(MaterialType) -> &'static str` | Lower-case name, for user interface and logs. |
+| `material_hardness(MaterialType) -> u8` | The class a hole removes the type by, 0 to `HARDNESS_UNBREAKABLE` (3). |
+
+### Hardness
+
+A hole carved with [`Scene::make_hole`](voxel-body.md) does not compare
+stress with `strength`. It removes a material by the class of its band:
+
+| Class | Types | Removed within |
+| --- | --- | --- |
+| 0 | `Foliage`, `Glass`, `Ice`, `Plastic`, `Wood`, `Dirt`, `Plaster` | the soft radius |
+| 1 | `Brick`, `Concrete`, `WeakMetal` | the medium radius |
+| 2 | `HardMetal` | the hard radius |
+| 3 | `HeavyMetal`, `Rock`, `Unbreakable`, `Unphysical` | never |
+
+A material whose `strength` is infinite is never removed, whatever its band.
 
 ## Shading
 

@@ -13,9 +13,16 @@ use crate::physics::{plain_rigid, plain_static};
 use crate::records::{GridEntry, VoxelBodyConfig};
 use crate::stage::Stage;
 
+/// The angular damping a dynamic voxel body starts with, each second: it
+/// leaves 0.996 of a body's spin after a step of a sixtieth of a second, so
+/// that debris tumbles to a stop instead of spinning on. A game sets another
+/// with `Rigid::set_angular_damp`.
+pub const VOXEL_BODY_ANGULAR_DAMP: f32 = 0.24;
+
 impl Stage {
     /// Creates the physics body of a voxel body of a kind, at a pose, and
-    /// returns its rigid and static handles, of which one is invalid.
+    /// returns its rigid and static handles, of which one is invalid. A rigid
+    /// body gets [`VOXEL_BODY_ANGULAR_DAMP`].
     pub(crate) fn new_physics_body(
         &mut self,
         kind: BodyKind,
@@ -29,6 +36,7 @@ impl Stage {
             body.set_transform(transform);
             body.set_linear_velocity(motion.linear);
             body.set_angular_velocity(motion.angular);
+            body.set_angular_damp(VOXEL_BODY_ANGULAR_DAMP);
             body.set_voxel_grid(grid);
             return (plain_rigid(handle), Handle::default());
         }

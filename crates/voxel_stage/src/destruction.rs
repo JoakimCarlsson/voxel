@@ -42,6 +42,30 @@ impl<'a> StageHost<'a> {
             .as_ref()
             .ok_or_else(|| failure("no fracture is kept"))
     }
+
+    /// The grid and the stress field of a slot, which is made for the grid
+    /// when the slot is the next one.
+    ///
+    /// # Errors
+    ///
+    /// When the grid is gone or the slot is neither a field nor the next one.
+    fn field(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+    ) -> Result<(&voxel_grid::Grid, &mut Damage), voxel_scene::Failure> {
+        let Some(entry) = self.stage.grids.get(grid) else {
+            return Err(failure("the grid of the body is gone"));
+        };
+        let damages = &mut self.stage.sim.damages;
+        if slot as usize == damages.len() {
+            damages.push(Damage::new(&entry.grid));
+        }
+        let Some(damage) = damages.get_mut(slot as usize) else {
+            return Err(failure("the stress field is missing"));
+        };
+        Ok((&entry.grid, damage))
+    }
 }
 
 /// A failure of the step with a description.
@@ -292,6 +316,11 @@ impl BodiesHost for StageHost<'_> {
         std::mem::take(&mut self.stage.sim.blows)
     }
 
+    /// Takes the holes carved since the last pass.
+    fn take_holes(&mut self) -> Vec<voxel_scene::Hole> {
+        std::mem::take(&mut self.stage.sim.holes)
+    }
+
     /// The revision of the links between entities and components.
     fn link_revision(&mut self) -> u64 {
         self.stage.components.links()
@@ -378,18 +407,9 @@ impl BodiesHost for StageHost<'_> {
         impulse: f32,
         params: &ImpactParams,
     ) -> Result<(), voxel_scene::Failure> {
-        let Some(entry) = self.stage.grids.get(grid) else {
-            return Err(failure("the grid of the body is gone"));
-        };
-        let damages = &mut self.stage.sim.damages;
-        if slot as usize == damages.len() {
-            damages.push(Damage::new(&entry.grid));
-        }
-        let Some(damage) = damages.get_mut(slot as usize) else {
-            return Err(failure("the stress field is missing"));
-        };
+        let (grid, damage) = self.field(slot, grid)?;
         damage.add_impact(
-            &entry.grid,
+            grid,
             pose,
             point,
             impulse,
@@ -397,6 +417,28 @@ impl BodiesHost for StageHost<'_> {
                 radius: params.radius,
                 falloff_radius: params.falloff_radius,
                 fixed_step_seconds: params.fixed_step_seconds,
+            },
+        );
+        Ok(())
+    }
+
+    /// Carves a hole out of the grid of a stress field.
+    fn add_hole(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        hole: &voxel_scene::Hole,
+    ) -> Result<(), voxel_scene::Failure> {
+        let (grid, damage) = self.field(slot, grid)?;
+        damage.add_hole(
+            grid,
+            pose,
+            &voxel_grid::Hole {
+                point: hole.point,
+                soft_radius: hole.soft_radius,
+                medium_radius: hole.medium_radius,
+                hard_radius: hole.hard_radius,
             },
         );
         Ok(())
@@ -461,12 +503,14 @@ impl BodiesHost for StageHost<'_> {
                 max: coordinate(found.max()),
                 anchored: u32::from(found.anchored()),
                 cell_count: u32::try_from(found.len()).unwrap_or(u32::MAX),
+                mass: found.mass(),
             });
         found.unwrap_or(Component {
             min: [0; 3],
             max: [0; 3],
             anchored: 0,
             cell_count: 0,
+            mass: 0.0,
         })
     }
 

@@ -1,6 +1,7 @@
 //! The voxel bodies of a scene and the physics step that keeps them whole: the
 //! table of their state, the collision data of their grids, and the destruction
-//! that turns the step's impacts into damage, breaks and split-off pieces.
+//! that turns the step's impacts and holes into damage, breaks and split-off
+//! pieces.
 //!
 //! The grids, the physics bodies, the entities and the change log stay with
 //! their owners. The [`Bodies`] table decides what each step does to them, in
@@ -18,8 +19,8 @@ use crate::runtime::Failure;
 
 pub use colliders::{Collider, ColliderMaterial, GridView, build as build_colliders};
 pub use destruction::{
-    Blow, Break, Component, FailedCell, Group, Impact, ImpactParams, Motion, Piece, Pose, Replaced,
-    Settings, ShapeRef, Split, Stats, Summary,
+    Blow, Break, Component, FailedCell, Group, Hole, Impact, ImpactParams, Motion, Piece, Pose,
+    Replaced, Settings, ShapeRef, Split, Stats, Summary,
 };
 
 /// A profiler zone open until it is dropped.
@@ -107,6 +108,9 @@ pub trait Host {
     /// Takes the blows struck since the last call, in the order they were
     /// struck.
     fn take_blows(&mut self) -> Vec<Blow>;
+    /// Takes the holes carved since the last call, in the order they were
+    /// carved.
+    fn take_holes(&mut self) -> Vec<Hole>;
     /// A number that changes whenever the component an entity holds or the
     /// owner of a component is set to another value or cleared.
     fn link_revision(&mut self) -> u64;
@@ -135,6 +139,16 @@ pub trait Host {
         point: Vec3,
         impulse: f32,
         params: &ImpactParams,
+    ) -> Result<(), Failure>;
+    /// Carves a hole out of the grid of a stress field, which is made for the
+    /// grid when the slot is the next one. `pose` is the pose of the body
+    /// that owns the grid.
+    fn add_hole(
+        &mut self,
+        slot: u32,
+        grid: Handle,
+        pose: &Transform,
+        hole: &Hole,
     ) -> Result<(), Failure>;
     /// Finds what the stress of a field breaks, keeping the fracture; none when
     /// nothing fails. A group is anchored by a cell at or below the layer

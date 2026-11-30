@@ -136,6 +136,32 @@ pub fn material_is_solid(id: u8) -> bool {
     )
 }
 
+/// The hardest class of material, which no hole removes.
+pub const HARDNESS_UNBREAKABLE: u8 = 3;
+
+/// How hard a material type is for a hole to remove, from 0 to
+/// [`HARDNESS_UNBREAKABLE`]. A hole removes class 0 out to its soft radius,
+/// class 1 out to its medium radius, class 2 out to its hard radius and
+/// class 3 nowhere.
+pub const fn material_hardness(kind: MaterialType) -> u8 {
+    match kind {
+        MaterialType::Foliage
+        | MaterialType::Glass
+        | MaterialType::Ice
+        | MaterialType::Plastic
+        | MaterialType::Wood
+        | MaterialType::Dirt
+        | MaterialType::Plaster => 0,
+        MaterialType::Brick | MaterialType::Concrete | MaterialType::WeakMetal => 1,
+        MaterialType::HardMetal => 2,
+        MaterialType::Empty
+        | MaterialType::Unphysical
+        | MaterialType::HeavyMetal
+        | MaterialType::Rock
+        | MaterialType::Unbreakable => HARDNESS_UNBREAKABLE,
+    }
+}
+
 /// A preset from the properties that vary between families; everything else
 /// keeps the [`Material`] default.
 #[allow(
@@ -432,6 +458,21 @@ mod tests {
         assert!(material_is_solid(material_band_first(MaterialType::Wood)));
         assert!(material_is_solid(255));
         assert!(material_preset(MaterialType::Unphysical).density.abs() < 1e-6);
+    }
+
+    /// Hardness never falls from the soft materials to the unbreakable ones.
+    #[test]
+    fn hardness_classes() {
+        assert_eq!(material_hardness(MaterialType::Wood), 0);
+        assert_eq!(material_hardness(MaterialType::Plaster), 0);
+        assert_eq!(material_hardness(MaterialType::Brick), 1);
+        assert_eq!(material_hardness(MaterialType::Concrete), 1);
+        assert_eq!(material_hardness(MaterialType::HardMetal), 2);
+        assert_eq!(material_hardness(MaterialType::Rock), HARDNESS_UNBREAKABLE);
+        assert_eq!(
+            material_hardness(MaterialType::Unbreakable),
+            HARDNESS_UNBREAKABLE
+        );
     }
 
     /// Strength rises from foliage to heavy metal and the unbreakable never fails.
