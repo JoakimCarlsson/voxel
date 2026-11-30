@@ -305,6 +305,61 @@ fn an_undercut_roof_holds_with_side_anchors() {
     assert!(largest < 1000, "a piece of {largest} cells came loose");
 }
 
+/// A blow struck inside a static wall breaks it there with nothing touching
+/// it, a blow struck in the air breaks nothing, and what the wall sheds is
+/// made of the wall's own voxels.
+#[test]
+fn a_blow_breaks_a_body_nothing_touches() {
+    let mut stage = Stage::new();
+    let wall = filled_body(
+        &mut stage,
+        Dims { x: 40, y: 30, z: 6 },
+        BodyKind::Static,
+        0,
+        Vec3::ZERO,
+        MaterialType::Brick,
+    );
+    let grid = stage.voxel_body(wall).expect("the wall is live").grid;
+    let solid = |stage: &Stage| {
+        stage
+            .voxel_grid(grid)
+            .expect("the grid is live")
+            .cells()
+            .iter()
+            .filter(|cell| **cell != 0)
+            .count()
+    };
+    let whole = solid(&stage);
+    run(&mut stage, 10);
+    stage.strike_voxels(
+        Vec3::new(2.0, 9.0, 0.3),
+        Vec3::new(0.0, 0.0, 1.0),
+        4000.0,
+        12.0,
+    );
+    run(&mut stage, 1);
+    assert_eq!(stage.destruction_stats().failed_voxels, 0);
+    assert_eq!(solid(&stage), whole);
+
+    stage.strike_voxels(
+        Vec3::new(2.0, 1.5, 0.3),
+        Vec3::new(0.0, 0.0, 1.0),
+        4000.0,
+        12.0,
+    );
+    run(&mut stage, 1);
+    let stats = stage.destruction_stats();
+    assert!(
+        stats.failed_voxels > 50,
+        "{} voxels failed",
+        stats.failed_voxels
+    );
+    assert!(stats.bodies_created > 0);
+    assert!(solid(&stage) < whole);
+    run(&mut stage, 1);
+    assert_eq!(stage.destruction_stats().failed_voxels, 0);
+}
+
 /// A dynamic body that falls below the lowest height is queued for destruction
 /// and one above it is not.
 #[test]

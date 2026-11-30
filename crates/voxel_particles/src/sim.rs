@@ -351,6 +351,12 @@ pub(crate) fn spawn(particle: &mut Particle, seed: u32, context: &StepContext<'_
             (rotation * local_velocity) + (context.emitter_velocity * effect.inherit_velocity);
         particle.origin = context.emission.origin;
         particle.axis = rotation.y;
+        if effect.collision.mode != CollisionMode::Disabled
+            && let Some(collider) = context.collider
+            && let Some(contact) = collider.sweep(particle.origin, particle.position)
+        {
+            particle.position = particle.origin + ((contact.position - particle.origin) * 0.9);
+        }
     }
     particle.active = true;
     apply_display(particle, context);

@@ -103,6 +103,62 @@ fn smoke_noise(uv: vec2<f32>, seed: u32, age: f32) -> f32 {
     return sum / 0.9375;
 }
 
+// Noise for flames at a point of the world: four octaves, warped by a slower
+// noise so that it folds and curls, rising and boiling with the age of the
+// particle.
+fn flame_noise(world: vec3<f32>, age: f32) -> f32 {
+    let drift = vec3<f32>(0.0, -age * 1.4, age * 0.35);
+    var p = world * 0.85 + drift;
+    let warp = vec3<f32>(
+        value_noise(p * 0.6 + vec3<f32>(11.3, 0.0, age * 0.5), 5u),
+        value_noise(p * 0.6 + vec3<f32>(0.0, 37.1, age * 0.5), 6u),
+        value_noise(p * 0.6 + vec3<f32>(71.7, age * 0.5, 0.0), 7u),
+    ) - 0.5;
+    p += warp * 1.6;
+    var sum = 0.0;
+    var amplitude = 0.5;
+    for (var octave = 0u; octave < 4u; octave++) {
+        sum += value_noise(p, 9u + octave) * amplitude;
+        p = p * 2.11 + vec3<f32>(3.1, 1.7, 9.2);
+        amplitude *= 0.5;
+    }
+    return sum / 0.9375;
+}
+
+// A broader, cheaper noise at a point of the world for the heat of a fire:
+// three octaves that rise with the age of the particle.
+fn flame_veins(world: vec3<f32>, age: f32) -> f32 {
+    var p = world * 0.85 + vec3<f32>(0.0, -age * 1.4, age * 0.35);
+    var sum = 0.0;
+    var amplitude = 0.5;
+    for (var octave = 0u; octave < 3u; octave++) {
+        sum += value_noise(p, 17u + octave) * amplitude;
+        p = p * 2.11 + vec3<f32>(3.1, 1.7, 9.2);
+        amplitude *= 0.5;
+    }
+    return sum / 0.875;
+}
+
+// The glow of something burning at a heat from zero, soot, to one, white
+// hot, as radiance before exposure.
+fn flame_glow(heat: f32) -> vec3<f32> {
+    let soot = vec3<f32>(0.012, 0.01, 0.009);
+    let red = vec3<f32>(0.5, 0.035, 0.0);
+    let orange = vec3<f32>(2.4, 0.55, 0.03);
+    let yellow = vec3<f32>(5.5, 2.7, 0.45);
+    let white = vec3<f32>(9.0, 7.0, 3.6);
+    if (heat < 0.28) {
+        return mix(soot, red, smoothstep(0.1, 0.28, heat));
+    }
+    if (heat < 0.52) {
+        return mix(red, orange, (heat - 0.28) / 0.24);
+    }
+    if (heat < 0.78) {
+        return mix(orange, yellow, (heat - 0.52) / 0.26);
+    }
+    return mix(yellow, white, saturate((heat - 0.78) / 0.22));
+}
+
 struct CubeHit {
     hit: bool,
     normal: vec3<f32>,
@@ -158,6 +214,7 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     let radius_width = fwidth(sqrt(r2));
     var surface = input.world;
     var alpha = 1.0;
+    var heat = vec3<f32>(1.0);
     var normal = normalize(input.right * uv.x + input.up * uv.y + view * sqrt(max(1.0 - r2, 0.0)));
 
     if (style.sprite == SPRITE_CUBE) {
@@ -188,6 +245,23 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
             let n = smoke_noise(uv, particle.seed, particle.age);
             alpha = saturate((falloff * (0.5 + n) - SMOKE_EROSION) * SMOKE_CONTRAST);
             normal = normalize(normal + (input.right * (n - 0.5) + input.up * (0.5 - n)) * 0.6);
+        } else if (style.sprite == SPRITE_FLAME) {
+            // The noise is laid in the world and not on the sprite, so the
+            // sprites of one fire share its folds and read as one body and
+            // not as a heap of balls. One noise tears the edge of the sprite,
+            // further as the particle fades. A second, broader one is the
+            // heat of the fire at that place: hot veins and sooty patches
+            // that run across sprites. The brightness of the particle's
+            // colour is its temperature, and the glow of that heat is what
+            // is drawn, from white through yellow, orange and red to soot.
+            let n = flame_noise(input.world * 1.1, particle.age);
+            let veins = flame_veins(input.world * 0.7 + vec3<f32>(17.0, 5.0, 29.0), particle.age * 0.6);
+            let eaten = 0.22 + 0.45 * (1.0 - saturate(particle.alpha));
+            let body = falloff * (0.25 + 1.9 * n) - eaten;
+            alpha = smoothstep(0.0, 0.75, body);
+            let temperature = saturate(max(particle.color.r, max(particle.color.g, particle.color.b)));
+            let local = smoothstep(0.25, 0.7, veins);
+            heat = flame_glow(saturate(temperature * (0.42 + 0.78 * local)));
         }
     }
     alpha *= particle.alpha;
@@ -200,10 +274,22 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     if (alpha < MINIMUM_ALPHA) {
         discard;
     }
+    // A sprite of a particle that collides with the voxels is cut off where
+    // a voxel lies between a point of it and the middle of the particle, so
+    // fire and smoke that a wall stopped do not show on its other side.
+    if ((style.flags & STYLE_CLIPPED) != 0u) {
+        let inward = particle.position - surface;
+        let reach = length(inward);
+        if (reach > 0.12 && world_trace_any(surface, surface, inward / reach, reach - 0.06, NO_GRID)) {
+            discard;
+        }
+    }
 
     let color = particle.color;
     var radiance: vec3<f32>;
-    if (style.shading == SHADING_UNLIT) {
+    if (style.sprite == SPRITE_FLAME) {
+        radiance = heat;
+    } else if (style.shading == SHADING_UNLIT) {
         radiance = color;
     } else if (style.shading == SHADING_ANALYTIC) {
         radiance = color * (input.radiance + style.emission);

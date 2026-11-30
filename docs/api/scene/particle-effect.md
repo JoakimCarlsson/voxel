@@ -186,6 +186,14 @@ scrolled at `speed` metres per second, varied per particle by `speed_random`.
 `CollisionMode` is `Disabled`, `Rigid` or `HideOnContact`, and
 `SubEmitterMode` is `Disabled`, `Constant`, `AtEnd` or `AtCollision`.
 
+An effect whose collision is not `Disabled` stays on its side of the voxels in
+two more ways. A particle whose place in the emission shape lies behind a
+voxel, seen from the emitter, is born just in front of that voxel instead, so
+an effect started at a wall does not seed the room behind it. And its sprites
+are cut off wherever a voxel lies between a point of the sprite and the middle
+of the particle, so a large puff that a wall stopped does not show through
+the wall.
+
 ## Wind
 
 `wind_influence` (0 to 1, default 0, `"wind_influence"` in the file) is how much
@@ -229,7 +237,7 @@ all three shadow flags on.
 
 | Field | Meaning |
 | --- | --- |
-| `sprite` | `Soft`, `Disc`, `Smoke`, `Cube`, `Streak` (a quad tapering to a tail, for rain and sparks) or `Ring` (a thin ring, for ripples) |
+| `sprite` | `Soft`, `Disc`, `Smoke`, `Cube`, `Streak` (a quad tapering to a tail, for rain and sparks), `Ring` (a thin ring, for ripples) or `Flame` (fire: see below) |
 | `billboard` | `Camera`, `Velocity` or `Horizontal` |
 | `shading` | `Unlit` draws the colour as radiance; `Lit` lights it; `Volumetric` lights it as a scattering puff; `Analytic` lights it without any ray, from a share of the ambient light and a forward-scattering lobe of every light, cheap enough for a hundred thousand particles |
 | `layer` | `Scene` draws before temporal antialiasing; `Sharp` draws after it into a layer the tone map composes, so fast thin particles do not smear or ghost |
@@ -246,6 +254,16 @@ all three shadow flags on.
 | `self_shadow` | Volumetric particles shadow one another through the density volume |
 | `receive_shadows` | Lit and volumetric particles are shadowed by voxel grids |
 | `cast_shadows` | Volumetric particles shadow and occlude the world, and cut off light through fog |
+
+A `Flame` sprite draws fire by its heat and takes no light. The brightness of
+the particle's colour is its temperature, from 1, white hot, through yellow,
+orange and red to 0, black soot, so a colour ramp from white to black makes a
+flame that cools into smoke; hue, `shading` and `emission` are not used. The
+edge of the sprite is torn by noise, further as the alpha falls, and a broader
+noise makes hot veins and sooty patches. Both noises are laid in the world and
+not on the sprite, so the overlapping sprites of one fire share their folds
+and read as one body. Use `blend: alpha`: the sprites then cover one another
+and keep their detail, where additive ones would add up to a flat glow.
 
 ## Field
 

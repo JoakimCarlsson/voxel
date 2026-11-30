@@ -134,6 +134,8 @@ keyed_enum! {
         Streak = "streak",
         /// A ring.
         Ring = "ring",
+        /// A ragged tongue of flame.
+        Flame = "flame",
     }
 }
 

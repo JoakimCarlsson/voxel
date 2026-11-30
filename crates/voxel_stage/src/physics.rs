@@ -8,6 +8,7 @@
 use std::mem;
 
 use voxel_grid::Fracture;
+use voxel_math::Vec3;
 use voxel_physics::World;
 use voxel_physics::body::{Rigid, RigidHandle, Static, StaticHandle};
 use voxel_scene::{
@@ -90,6 +91,8 @@ pub(crate) struct Simulation {
     /// checked their colliders. Every path that hands out the cells of a grid
     /// to be changed adds the grid here.
     pub(crate) edited_grids: HandleSet,
+    /// The blows struck since the last destruction pass.
+    pub(crate) blows: Vec<voxel_scene::Blow>,
     /// The counters of the transform cache.
     pub(crate) transform_stats: TransformStats,
 }
@@ -113,6 +116,7 @@ impl Simulation {
             last_piece_grid: Handle::default(),
             stepped: Vec::new(),
             edited_grids: HandleSet::default(),
+            blows: Vec::new(),
             transform_stats: TransformStats::default(),
         }
     }
@@ -428,6 +432,22 @@ impl Stage {
     /// The destruction settings, mutably.
     pub const fn destruction_settings_mut(&mut self) -> &mut DestructionSettings {
         &mut self.sim.settings
+    }
+
+    /// Strikes the voxel bodies at a point of the world, as an explosion
+    /// does: in the next physics step every voxel body within the damage
+    /// radius of the point takes the stress an impact of that impulse there
+    /// would leave, breaks where its material gives and sheds what comes
+    /// loose, which flies along `direction` at no more than `speed` metres a
+    /// second. Nothing has to touch the body, and a point in the air does
+    /// nothing.
+    pub fn strike_voxels(&mut self, point: Vec3, direction: Vec3, impulse: f32, speed: f32) {
+        self.sim.blows.push(voxel_scene::Blow {
+            point,
+            direction,
+            impulse,
+            speed,
+        });
     }
 
     /// The counters of the latest destruction pass.

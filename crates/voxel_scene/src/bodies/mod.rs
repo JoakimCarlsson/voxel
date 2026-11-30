@@ -18,7 +18,7 @@ use crate::runtime::Failure;
 
 pub use colliders::{Collider, ColliderMaterial, GridView, build as build_colliders};
 pub use destruction::{
-    Break, Component, FailedCell, Group, Impact, ImpactParams, Motion, Piece, Pose, Replaced,
+    Blow, Break, Component, FailedCell, Group, Impact, ImpactParams, Motion, Piece, Pose, Replaced,
     Settings, ShapeRef, Split, Stats, Summary,
 };
 
@@ -104,6 +104,9 @@ pub trait Host {
     /// The impacts of the step that just ran whose closing speed is at least
     /// `minimum_closing_speed`, in the order the step recorded them.
     fn impacts(&mut self, minimum_closing_speed: f32) -> Vec<Impact>;
+    /// Takes the blows struck since the last call, in the order they were
+    /// struck.
+    fn take_blows(&mut self) -> Vec<Blow>;
     /// A number that changes whenever the component an entity holds or the
     /// owner of a component is set to another value or cleared.
     fn link_revision(&mut self) -> u64;

@@ -15,6 +15,9 @@ const STYLE_SELF_SHADOW: u32 = 1;
 /// The style flag for receiving shadows.
 const STYLE_RECEIVE_SHADOWS: u32 = 2;
 
+/// The style flag of sprites that the voxels cut off.
+const STYLE_CLIPPED: u32 = 4;
+
 /// The field flag for additive blending.
 const FIELD_ADDITIVE: u32 = 1;
 
@@ -123,7 +126,7 @@ impl From<&ParticleStyle> for GpuStyle {
                 STYLE_RECEIVE_SHADOWS
             } else {
                 0
-            }),
+            }) | (if style.clipped { STYLE_CLIPPED } else { 0 }),
             ambient_share: style.ambient_share,
             anisotropy: style.scatter_anisotropy,
             scatter_floor: style.scatter_floor,
@@ -264,7 +267,7 @@ fn field_shape(sprite: Sprite) -> u32 {
         Sprite::Disc => 1,
         Sprite::Streak => 2,
         Sprite::Ring => 3,
-        Sprite::Soft | Sprite::Smoke | Sprite::Cube => 0,
+        Sprite::Soft | Sprite::Smoke | Sprite::Cube | Sprite::Flame => 0,
     }
 }
 

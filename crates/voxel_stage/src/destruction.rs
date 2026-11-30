@@ -287,6 +287,11 @@ impl BodiesHost for StageHost<'_> {
             .collect()
     }
 
+    /// Takes the blows struck since the last pass.
+    fn take_blows(&mut self) -> Vec<voxel_scene::Blow> {
+        std::mem::take(&mut self.stage.sim.blows)
+    }
+
     /// The revision of the links between entities and components.
     fn link_revision(&mut self) -> u64 {
         self.stage.components.links()

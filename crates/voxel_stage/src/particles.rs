@@ -420,8 +420,10 @@ pub const fn field_state(state: &voxel_particles::field::FieldState) -> FieldSta
     }
 }
 
-/// Converts the draw settings of an effect to a particle style.
-fn style(draw: &doc::Draw) -> ParticleStyle {
+/// Converts the draw settings of an effect to a particle style. `clipped` is
+/// whether the particles collide with the voxels, which also cuts their
+/// sprites off at them.
+fn style(draw: &doc::Draw, clipped: bool) -> ParticleStyle {
     ParticleStyle {
         sprite: match draw.sprite {
             doc::Sprite::Soft => ParticleSprite::Soft,
@@ -430,6 +432,7 @@ fn style(draw: &doc::Draw) -> ParticleStyle {
             doc::Sprite::Cube => ParticleSprite::Cube,
             doc::Sprite::Streak => ParticleSprite::Streak,
             doc::Sprite::Ring => ParticleSprite::Ring,
+            doc::Sprite::Flame => ParticleSprite::Flame,
         },
         billboard: match draw.billboard {
             doc::Billboard::Camera => ParticleBillboard::Camera,
@@ -462,6 +465,7 @@ fn style(draw: &doc::Draw) -> ParticleStyle {
         self_shadow: draw.self_shadow,
         receive_shadows: draw.receive_shadows,
         cast_shadows: draw.cast_shadows,
+        clipped,
     }
 }
 
@@ -564,7 +568,10 @@ impl EffectData {
             local_coords: effect.local_coords,
             wind_influence: effect.wind_influence,
             color: frame_color(effect.color),
-            draw: style(&effect.draw),
+            draw: style(
+                &effect.draw,
+                effect.collision.mode != doc::CollisionMode::Disabled,
+            ),
             field: field(&effect.field),
             light: EffectLight {
                 enabled: effect.light.enabled,

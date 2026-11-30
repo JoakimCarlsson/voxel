@@ -44,6 +44,7 @@ const SPRITE_SMOKE: u32 = 2u;
 const SPRITE_CUBE: u32 = 3u;
 const SPRITE_STREAK: u32 = 4u;
 const SPRITE_RING: u32 = 5u;
+const SPRITE_FLAME: u32 = 6u;
 const BILLBOARD_CAMERA: u32 = 0u;
 const BILLBOARD_VELOCITY: u32 = 1u;
 const BILLBOARD_HORIZONTAL: u32 = 2u;
@@ -54,6 +55,7 @@ const SHADING_ANALYTIC: u32 = 3u;
 const BLEND_ADDITIVE: u32 = 1u;
 const STYLE_SELF_SHADOW: u32 = 1u;
 const STYLE_RECEIVE_SHADOWS: u32 = 2u;
+const STYLE_CLIPPED: u32 = 4u;
 
 const SH_BAND0: f32 = 0.282095;
 const SH_BAND1: f32 = 0.488603;

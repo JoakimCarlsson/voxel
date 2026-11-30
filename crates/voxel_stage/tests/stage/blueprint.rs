@@ -400,8 +400,8 @@ fn a_blueprint_of_the_wrong_size_is_refused() {
     let palette = palette();
     assert!(VoxelBodyBlueprint::build(CRATE, &palette, vec![0; 7]).is_err());
     assert!(VoxelBodyBlueprint::build(CRATE, &palette[..8], crate_cells()).is_err());
-    let oversized = Dims { x: 300, y: 1, z: 1 };
-    assert!(VoxelBodyBlueprint::build(oversized, &palette, vec![0; 300]).is_err());
+    let oversized = Dims { x: 600, y: 1, z: 1 };
+    assert!(VoxelBodyBlueprint::build(oversized, &palette, vec![0; 600]).is_err());
     let blueprint =
         VoxelBodyBlueprint::build(CRATE, &palette, crate_cells()).expect("the blueprint is built");
     assert_eq!(blueprint.dims(), CRATE);

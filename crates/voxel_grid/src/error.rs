@@ -3,7 +3,7 @@
 /// Why a grid operation was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// A dimension is outside `[1, 256]`.
+    /// A dimension is outside `[1, 512]`.
     DimensionOutOfRange,
     /// A coordinate is outside the grid.
     CoordinateOutsideGrid,

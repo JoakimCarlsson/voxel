@@ -114,6 +114,20 @@ has `enabled`, `minimum_impact_speed`, `stress_falloff_radius` and
 `failed_voxels` and `bodies_created` by the latest step.
 
 ```rust
+pub fn strike_voxels(&mut self, point: Vec3, direction: Vec3, impulse: f32, speed: f32)
+```
+
+Strikes the voxel bodies at a point of the world with nothing touching them,
+as an explosion does. In the next physics step every voxel body within
+`maximum_damage_radius` of the point takes the stress an impact of that
+impulse there would leave, breaks where its material gives and sheds what
+comes loose, which flies along `direction` at no more than `speed` metres a
+second. A point in the air does nothing, and a body made in the last eight
+steps is left alone, as it is by impacts. An explosion is many such blows
+scattered through its radius: each breaks out a lump, so the debris is pieces
+of what stood there.
+
+```rust
 pub struct Break {
     pub entity: Handle,
     pub body: Handle,

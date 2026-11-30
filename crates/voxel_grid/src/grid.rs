@@ -12,7 +12,7 @@ use crate::material::Material;
 pub const VOXEL_SIZE_METERS: f32 = 0.1;
 
 /// The largest extent of a grid along an axis.
-pub const MAX_DIM: u32 = 256;
+pub const MAX_DIM: u32 = 512;
 
 /// The number of palette entries.
 pub const PALETTE_SIZE: usize = 256;
@@ -262,7 +262,7 @@ impl Grid {
     ///
     /// # Errors
     ///
-    /// [`Error::DimensionOutOfRange`] when an extent is outside `[1, 256]` and
+    /// [`Error::DimensionOutOfRange`] when an extent is outside `[1, 512]` and
     /// [`Error::PaletteSizeMismatch`] when the palette is not 256 entries.
     pub fn new(dims: Dims, origin: Vec3, palette: &[Material]) -> Result<Self, Error> {
         if !dims.is_valid() {
@@ -289,7 +289,7 @@ impl Grid {
     ///
     /// # Errors
     ///
-    /// [`Error::DimensionOutOfRange`] when an extent is outside `[1, 256]`,
+    /// [`Error::DimensionOutOfRange`] when an extent is outside `[1, 512]`,
     /// [`Error::PaletteSizeMismatch`] when the palette is not 256 entries and
     /// [`Error::CellCountMismatch`] when the count of voxels differs from the
     /// volume.
@@ -327,7 +327,7 @@ impl Grid {
     ///
     /// # Errors
     ///
-    /// [`Error::DimensionOutOfRange`] when an extent is outside `[1, 256]`.
+    /// [`Error::DimensionOutOfRange`] when an extent is outside `[1, 512]`.
     pub fn with_palette_of(dims: Dims, origin: Vec3, source: &Self) -> Result<Self, Error> {
         if !dims.is_valid() {
             return Err(Error::DimensionOutOfRange);

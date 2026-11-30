@@ -36,7 +36,7 @@ drawn is not part of the grid: the scene holds it, see
 | Constant | Value | Meaning |
 | --- | --- | --- |
 | `VOXEL_SIZE_METERS` | `0.1` | Edge length of one voxel. |
-| `MAX_DIM` | `256` | Largest allowed dimension on any axis. |
+| `MAX_DIM` | `512` | Largest allowed dimension on any axis. |
 | `PALETTE_SIZE` | `256` | Palette entries per grid. |
 
 ## Types

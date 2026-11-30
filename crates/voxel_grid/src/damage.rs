@@ -33,7 +33,7 @@ pub struct Damage {
 }
 
 /// The key of a cell: its coordinates packed so that keys are in grid order,
-/// x fastest, then y, then z. An axis of a grid has at most 256 cells.
+/// x fastest, then y, then z. An axis of a grid has at most 512 cells.
 const fn key(coord: Coord) -> u32 {
     (coord.z << 20) | (coord.y << 10) | coord.x
 }

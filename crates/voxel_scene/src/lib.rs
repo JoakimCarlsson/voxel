@@ -32,7 +32,7 @@ mod world;
 
 pub use bodies::Host as BodiesHost;
 pub use bodies::{
-    Bodies, Body, Break, Collider, ColliderMaterial, Component, FailedCell, GridView, Group,
+    Blow, Bodies, Body, Break, Collider, ColliderMaterial, Component, FailedCell, GridView, Group,
     Impact, ImpactParams, Kind as BodyKind, Motion, Outcome as DestructionOutcome, Piece, Pose,
     Replaced, Settings, ShapeRef, Split, Stats as DestructionStats, Summary, build_colliders,
 };

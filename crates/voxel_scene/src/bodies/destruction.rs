@@ -69,6 +69,21 @@ pub struct Impact {
     pub impulse: f32,
 }
 
+/// A blow struck at a point of the world by nothing the physics knows of,
+/// such as an explosion: it damages every voxel body it reaches as an impact
+/// there would.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blow {
+    /// Where it strikes.
+    pub point: Vec3,
+    /// The unit direction it pushes along, which what breaks off flies in.
+    pub direction: Vec3,
+    /// Its impulse in newton seconds.
+    pub impulse: f32,
+    /// The fastest what breaks off may fly, in metres a second.
+    pub speed: f32,
+}
+
 /// How an impact spreads over a grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImpactParams {
@@ -353,19 +368,75 @@ impl Bodies {
             return Ok(());
         }
         let impacts = host.impacts(settings.minimum_impact_speed);
-        if impacts.is_empty() {
+        let blows = host.take_blows();
+        if impacts.is_empty() && blows.is_empty() {
             return Ok(());
         }
-        let outcome = self.destroy(host, &impacts, &settings);
+        let outcome = self.destroy(host, &impacts, &blows, &settings);
         host.end_pass();
         outcome
     }
 
     /// Accumulates the damage of the impacts, then fractures each damaged body.
+    /// Adds the stress of every blow to each settled body it reaches: one
+    /// whose grid, grown by the damage radius, holds the point of the blow.
+    /// Bodies are tried in index order.
+    fn strike<H: Host>(
+        &mut self,
+        host: &mut H,
+        blows: &[Blow],
+        pass: &mut Vec<Damage>,
+        indices: &mut [Option<usize>],
+        settings: &Settings,
+    ) -> Result<(), Failure> {
+        if blows.is_empty() {
+            return Ok(());
+        }
+        let reach = settings.maximum_damage_radius;
+        let mut within: Vec<(Handle, Transform, Vec3)> = Vec::new();
+        for &handle in self.table.handles() {
+            let Some(body) = self.table.get(handle) else {
+                continue;
+            };
+            if !settled(self, handle) {
+                continue;
+            }
+            let Some(dims) = host.grid_view(body.grid).map(|view| view.dims) else {
+                continue;
+            };
+            let size = Vec3::new(dims.x as f32, dims.y as f32, dims.z as f32) * VOXEL_SIZE_METERS;
+            within.push((handle, host.pose(body).transform, size));
+        }
+        for blow in blows {
+            self.outcome.stats.impacts += 1;
+            let hit = Hit {
+                world: blow.point,
+                direction: blow.direction,
+                closing_speed: blow.speed,
+            };
+            for &(handle, transform, size) in &within {
+                let local = transform.basis.transposed() * (blow.point - transform.origin);
+                let inside = local.x >= -reach
+                    && local.y >= -reach
+                    && local.z >= -reach
+                    && local.x <= size.x + reach
+                    && local.y <= size.y + reach
+                    && local.z <= size.z + reach;
+                if inside {
+                    self.accumulate(host, pass, indices, handle, &hit, blow.impulse, settings)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Accumulates the damage of the impacts and the blows, then fractures
+    /// each damaged body.
     fn destroy<H: Host>(
         &mut self,
         host: &mut H,
         impacts: &[Impact],
+        blows: &[Blow],
         settings: &Settings,
     ) -> Result<(), Failure> {
         let mut owners = Owners::default();
@@ -424,6 +495,7 @@ impl Bodies {
                 settings,
             )?;
         }
+        self.strike(host, blows, &mut pass, &mut indices, settings)?;
         pass.sort_by_key(|item| item.body.index);
         for damage in &pass {
             self.fracture(host, damage)?;

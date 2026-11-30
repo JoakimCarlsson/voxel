@@ -926,6 +926,10 @@ pub enum ParticleSprite {
     Streak = 4,
     /// A ring.
     Ring = 5,
+    /// Fire, drawn by its heat and not lit: the brightness of the particle's
+    /// colour is its temperature, from white hot down to soot, and noise
+    /// laid in the world tears its edge and veins it with heat.
+    Flame = 6,
 }
 
 /// How a particle quad is oriented.
@@ -1028,6 +1032,10 @@ pub struct ParticleStyle {
     pub receive_shadows: bool,
     /// Whether it shadows the world.
     pub cast_shadows: bool,
+    /// Whether a sprite is cut off where a voxel lies between a point of it
+    /// and the middle of its particle, so that what a wall stopped does not
+    /// show on the other side of the wall.
+    pub clipped: bool,
 }
 
 impl Default for ParticleStyle {
@@ -1051,6 +1059,7 @@ impl Default for ParticleStyle {
             self_shadow: false,
             receive_shadows: false,
             cast_shadows: false,
+            clipped: false,
         }
     }
 }
